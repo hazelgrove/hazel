@@ -45,7 +45,7 @@ let mk_data =
       ~refractors: Zipper.Refractor.Map.t,
       ~syntax: CachedSyntax.t,
       ~indicated: option(Indicated.piece),
-      ~statics: Language.Statics.Map.t,
+      ~statics: PageStatics.t,
       ~dynamics: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
       ~editor_active: bool,
@@ -76,7 +76,6 @@ let mk_data =
            ~sample_focus,
            ~statics,
            ~dynamics,
-           ~elaborated=None,
          );
        ProjectorView.Model.{
          p,
@@ -103,7 +102,6 @@ let mk_data =
          statics_map: statics,
          dynamics_map: dynamics,
          sample_focus,
-         elaborated: None,
        };
      });
 };

@@ -483,7 +483,7 @@ let ids = (p: Pat.t): Id.Set.t => {
 let rec errors_around = (statics, p: Pat.t, inner: Pat.t) => {
   let shown =
     Haz3lcore.Indicated.presented(
-      statics,
+      Haz3lcore.PageStatics.local(statics),
       Id.Map.find(statics, Pat.rep_id(p)),
     );
   [

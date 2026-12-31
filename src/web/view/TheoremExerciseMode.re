@@ -120,13 +120,13 @@ module Model = {
 
   /* That the lemmas change what the goal means */
   let redefinitions = (model: t): option(list(Redefinitions.part)) => {
-    let { term: scratch, info_map, _ }: CachedStatics.t =
-      model.cells.lemmas.editor.statics;
-    Redefinitions.message(
-      ~prelude=model.cells.prelude.editor.statics.term,
-      ~scratch,
-      info_map,
-    );
+    let prelude = PageStatics.of_cache(model.cells.prelude.editor.statics);
+    let lemmas = PageStatics.of_cache(model.cells.lemmas.editor.statics);
+    switch (PageStatics.term(prelude), PageStatics.term(lemmas)) {
+    | (Current(_, prelude), Current(_, scratch)) =>
+      Redefinitions.message(~prelude, ~scratch, lemmas)
+    | _ => None
+    };
   };
 };
 

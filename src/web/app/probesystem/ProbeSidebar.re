@@ -373,9 +373,14 @@ let collect_print_entries = (editor: CodeEditable.Model.t): list(print_entry) =>
          sample.Sample.value
          |> ExpToSegment.exp_to_segment(
               ~ctx=
-                ExpToSegment.context_at(
-                  sample.syntax_id,
-                  editor.statics.info_map,
+                Option.value(
+                  PageStatics.optional(
+                    PageStatics.ctx_of(
+                      sample.syntax_id,
+                      PageStatics.of_cache(editor.statics),
+                    ),
+                  ),
+                  ~default=ExpToSegment.in_scope_everywhere,
                 ),
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
@@ -519,7 +524,7 @@ let probearium =
        );
   let indicated_can_probe =
     Option.exists(indicated_id, ~f=id =>
-      ProbePerform.can_probe(id, editor.statics.info_map)
+      ProbePerform.can_probe(id, PageStatics.of_cache(editor.statics))
     );
   [div_c("header", [mode_title(~explain_this_inject)])]
   @ [toggle_controls_view(~globals, ~explain_this_inject)]

@@ -58,7 +58,10 @@ let introduced = (before: string): (option(string), option(bool)) => {
     {
       let* (zip, statics, _) = at_hole;
       let+ introduced =
-        Introduce.introduce(Indicated.ci_of(zip, statics), zip);
+        Introduce.introduce(
+          Indicated.ci_of(zip, PageStatics.local(statics)),
+          zip,
+        );
       let zip =
         Settle.go(~was=zip, ~merge_tokens=false, introduced, ~root=Exp);
       Printer.of_zipper(~holes="?", zip);
@@ -69,8 +72,7 @@ let introduced = (before: string): (option(string), option(bool)) => {
         ~inject=_ => Ui_effect.Ignore,
         ~inject_menu=_ => Ui_effect.Ignore,
         ~syntax=CachedSyntax.init(zip),
-        ~info_map,
-        ~elaborated,
+        ~info_map=PageStatics.local(~elaborated, info_map),
         ~font_metrics=Web.FontMetrics.init,
         ~model=Web.ContextMenu.Model.opened,
         zip,

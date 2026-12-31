@@ -865,7 +865,7 @@ let node_of_cursor =
      belongs to the whole module. */
   let enclosing = ci =>
     Option.bind(ci, ~f=info => lowest_enclosing_node_of(info, node_map));
-  switch (enclosing(Indicated.ci_of(z, info_map))) {
+  switch (enclosing(Indicated.ci_of(z, PageStatics.local(info_map)))) {
   | Some(node) => node
   | None =>
     enclosing(nearest_form(z, info_map, Left))

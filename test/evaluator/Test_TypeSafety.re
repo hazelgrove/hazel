@@ -430,7 +430,13 @@ let displayed_errors = (editor: Web.CodeSelectable.Model.t) => {
   let measured = editor.editor.syntax.measured;
   let info_map = editor.statics.info_map;
   List.fold(editor.statics.error_ids, ~init=Statics.Map.empty, ~f=(shown, id) =>
-    switch (Haz3lcore.ErrorSites.located(~info_map, ~measured, id)) {
+    switch (
+      Haz3lcore.ErrorSites.located(
+        ~info_map=Haz3lcore.PageStatics.local(info_map),
+        ~measured,
+        id,
+      )
+    ) {
     | None => shown
     | Some(_) =>
       Id.Map.set(shown, ~key=id, ~data=Id.Map.find_exn(info_map, id))
@@ -1824,7 +1830,7 @@ let cast_mark = (~expected, ~actual, src) => {
   let editor = result_editor(result);
   let drawn =
     Haz3lcore.ErrorSites.drawn(
-      ~info_map=editor.statics.info_map,
+      ~info_map=Haz3lcore.PageStatics.of_cache(editor.statics),
       ~measured=editor.editor.syntax.measured,
       editor.statics.error_ids,
     );

@@ -37,9 +37,8 @@ type t = {
   /* Inputs last used to compute shape_map/projector_errors/measured.
    * Kept so `calculate` can detect when statics changed and refresh
    * shapes automatically — callers don't need to plumb that signal. */
-  shape_info_map: Language.Statics.Map.t,
+  shape_info_map: PageStatics.t,
   shape_dyn_map: Language.Dynamics.Map.t,
-  shape_elaborated: option(Language.Exp.t),
   /* the "Implicit quantifiers" setting the shapes were computed with:
    * probe values are elaborated terms, shown with or without the
    * quantifiers implicit quantification inserts */
@@ -77,7 +76,6 @@ let mk_refractor_rows =
       term_data: TermData.t,
       info_map,
       dyn_map,
-      ~elaborated: option(Language.Exp.t),
     )
     : Id.Map.t(int) => {
   let entries =
@@ -99,7 +97,6 @@ let mk_refractor_rows =
           ~sample_focus=z.refractors.sample_focus,
           ~statics=info_map,
           ~dynamics=dyn_map,
-          ~elaborated,
         );
       let (module P) = ProjectorInit.to_module(entry.kind);
       let shape = P.placeholder(entry.model, info);
@@ -114,16 +111,7 @@ let mk_refractor_rows =
   );
 };
 
-let build =
-    (
-      ~previous,
-      ~show_implicit_quantifiers,
-      ~info_map,
-      ~dyn_map,
-      ~elaborated=None,
-      z,
-    )
-    : t => {
+let build = (~previous, ~show_implicit_quantifiers, ~info_map, ~dyn_map, z): t => {
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
@@ -134,7 +122,6 @@ let build =
       z.refractors,
       info_map,
       dyn_map,
-      ~elaborated,
     );
   let refractor_rows =
     mk_refractor_rows(
@@ -143,7 +130,6 @@ let build =
       term_data,
       info_map,
       dyn_map,
-      ~elaborated,
     );
   let measured =
     Measured.of_program_segment(
@@ -169,7 +155,6 @@ let build =
     missing_shards: Segment.global_missing_shards(segment),
     shape_info_map: info_map,
     shape_dyn_map: dyn_map,
-    shape_elaborated: elaborated,
     shape_show_implicit_quantifiers: show_implicit_quantifiers,
   };
 };
@@ -181,7 +166,7 @@ let init = (z: Zipper.t) =>
   mk(
     z,
     ~show_implicit_quantifiers=false,
-    ~info_map=Id.Map.empty,
+    ~info_map=PageStatics.empty,
     ~dyn_map=Id.Map.empty,
   );
 
@@ -193,14 +178,7 @@ let mark_old: t => t = old => {
 /* statics or refractor model changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */
 let refresh_shapes =
-    (
-      ~show_implicit_quantifiers,
-      z: Zipper.t,
-      info_map,
-      dyn_map,
-      ~elaborated=None,
-      old: t,
-    ) => {
+    (~show_implicit_quantifiers, z: Zipper.t, info_map, dyn_map, old: t) => {
   let (shape_map, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       ~show_implicit_quantifiers,
@@ -208,7 +186,6 @@ let refresh_shapes =
       z.refractors,
       info_map,
       dyn_map,
-      ~elaborated,
     );
   let refractor_rows =
     mk_refractor_rows(
@@ -217,7 +194,6 @@ let refresh_shapes =
       old.term_data,
       info_map,
       dyn_map,
-      ~elaborated,
     );
   let refractor_rows =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
@@ -239,30 +215,12 @@ let refresh_shapes =
     cached_ephemerals: z.refractors.multis.ephemerals,
     shape_info_map: info_map,
     shape_dyn_map: dyn_map,
-    shape_elaborated: elaborated,
     shape_show_implicit_quantifiers: show_implicit_quantifiers,
   };
 };
 
-/* phys-eq on option(Exp.t): phys_equal(None, None) holds but Some(x) and
- * Some(y) never match (new box), so compare the inner Exp ref. */
-let elaborated_phys_eq =
-    (a: option(Language.Exp.t), b: option(Language.Exp.t)): bool =>
-  switch (a, b) {
-  | (None, None) => true
-  | (Some(x), Some(y)) => phys_equal(x, y)
-  | _ => false
-  };
-
 let calculate =
-    (
-      ~show_implicit_quantifiers,
-      z: Zipper.t,
-      info_map,
-      dyn_map,
-      ~elaborated=None,
-      old: t,
-    ) => {
+    (~show_implicit_quantifiers, z: Zipper.t, info_map, dyn_map, old: t) => {
   let refractor_inputs_changed =
     !phys_equal(z.refractors.manuals, old.cached_manuals)
     || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
@@ -273,25 +231,16 @@ let calculate =
       ~show_implicit_quantifiers,
       ~info_map,
       ~dyn_map,
-      ~elaborated,
     );
-  } else if (!phys_equal(info_map, old.shape_info_map)
+  } else if (!PageStatics.same(info_map, old.shape_info_map)
              || !
                   Bool.equal(
                     show_implicit_quantifiers,
                     old.shape_show_implicit_quantifiers,
                   )
              || !phys_equal(dyn_map, old.shape_dyn_map)
-             || !elaborated_phys_eq(elaborated, old.shape_elaborated)
              || refractor_inputs_changed) {
-    refresh_shapes(
-      ~show_implicit_quantifiers,
-      z,
-      info_map,
-      dyn_map,
-      ~elaborated,
-      old,
-    );
+    refresh_shapes(~show_implicit_quantifiers, z, info_map, dyn_map, old);
   } else {
     let selection_ids = Selection.selection_ids(z.selection);
     List.equal(Id.equal, selection_ids, old.selection_ids)

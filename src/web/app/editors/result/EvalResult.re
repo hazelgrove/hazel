@@ -261,11 +261,12 @@ module Update = {
     };
   };
 
-  let calculate =
+  let calculate_checked =
       (
         ~settings: CoreSettings.t,
         ~queue_worker: option(WorkerServer.Request.value => unit),
         ~is_edited: bool,
+        ~info_map,
         statics: Haz3lcore.CachedStatics.t,
         {
           cached_settings,
@@ -309,7 +310,7 @@ module Update = {
         EvalInfo.of_info_map(
           ~targets=Calc.get_value(targets),
           ~probe_all=Calc.get_value(settings).probe_all,
-          statics.info_map,
+          info_map,
         )
       );
     let result =
@@ -369,7 +370,7 @@ module Update = {
       | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
         if (Calc.get_value(settings).dynamics) {
           switch (queue_worker) {
-          | Some(_) => EvalWorklist.pending_ids(statics.info_map)
+          | Some(_) => EvalWorklist.pending_ids(info_map)
           | None => Id.Map.empty
           };
         } else {
@@ -444,10 +445,7 @@ module Update = {
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
                  so the result editor is rooted at Exp. */
               let ctx =
-                Haz3lcore.ExpToSegment.result_context(
-                  statics.term,
-                  statics.info_map,
-                );
+                Haz3lcore.ExpToSegment.result_context(statics.term, info_map);
               Some((
                 exp,
                 exp
@@ -527,6 +525,24 @@ module Update = {
         theorems,
       }: Model.t
     );
+  };
+  /* A new result may arrive during the pause. Keep its NewValue flag
+     until we can give it the context of the checked program. */
+  let calculate = (~settings, ~queue_worker, ~is_edited, statics, model) => {
+    let refresh = info_map =>
+      calculate_checked(
+        ~settings,
+        ~queue_worker,
+        ~is_edited,
+        ~info_map,
+        statics,
+        model,
+      );
+    switch (Haz3lcore.PageStatics.(analysis(of_cache(statics)))) {
+    | Pending(_) => model
+    | Current(_, info_map) => refresh(info_map)
+    | NotAsked => refresh(Statics.Map.empty)
+    };
   };
 };
 

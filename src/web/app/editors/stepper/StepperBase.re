@@ -759,7 +759,11 @@ and Stepper: {
       info_map
       |> {
         let.calc (editor: CodeSelectable.Model.t) = editor;
-        editor.statics.info_map;
+        switch (Haz3lcore.PageStatics.(analysis(of_cache(editor.statics)))) {
+        | Current(_, map) => map
+        | NotAsked
+        | Pending(_) => Statics.Map.empty
+        };
       };
     let (step_kind, hidden, next_expr, inner_validity) =
       StepKind.calculate(

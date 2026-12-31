@@ -1810,7 +1810,8 @@ let probe_tydi = (acts: list(Action.t)): string => {
   let z = Test_Editing.perform(Zipper.init(), acts);
   let statics =
     Test_Editing.statics_of(~settings=Test_Editing.default_settings, z);
-  let ci = Indicated.ci_for_completion(z, statics.info_map);
+  let ci =
+    Indicated.ci_for_completion(z, Haz3lcore.PageStatics.of_cache(statics));
   let tok = "tok:" ++ Option.value(TyDi.token_to_left(z), ~default="NONE");
   let ci_s =
     switch (ci) {

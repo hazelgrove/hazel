@@ -128,6 +128,18 @@ let context_memo:
   ) =
   ref(None);
 
+/* Agent analyses need the whole checked program to resolve paths. */
+let tool_map = (z, statics) =>
+  switch (
+    PageStatics.analysis(
+      PageStatics.of_cache(CachedStatics.up_to_date(z, statics)),
+    )
+  ) {
+  | Current(_, map) => map
+  | NotAsked
+  | Pending(_) => Language.Statics.Map.empty
+  };
+
 let update_context =
     (
       ~session_mode: AgentGlobals.Model.session_mode,
@@ -142,12 +154,13 @@ let update_context =
      statics, probe values and the agent's collapse state: the same (physically
      identical) inputs give the same strings, and a reply's tools followed
      by its send ask several times for one program */
+  let info_map = tool_map(editor.editor.state.zipper, editor.statics);
   let (agent_editor_view_string, static_errors_info_string) =
     switch (context_memo^) {
     | Some((z, info, dyn, view, printed, errs))
         when
           phys_equal(z, editor.editor.state.zipper)
-          && phys_equal(info, editor.statics.info_map)
+          && phys_equal(info, info_map)
           && phys_equal(dyn, editor.dynamics)
           && view == curr_chat.agent_view => (
         printed,
@@ -155,7 +168,6 @@ let update_context =
       )
     | _ =>
       /* the statics the editor already computed for this program */
-      let info_map = editor.statics.info_map;
       let printed =
         CompositionView.Public.print(
           ~probe_map=editor.dynamics,
@@ -167,7 +179,7 @@ let update_context =
       context_memo :=
         Some((
           editor.editor.state.zipper,
-          editor.statics.info_map,
+          info_map,
           editor.dynamics,
           curr_chat.agent_view,
           printed,

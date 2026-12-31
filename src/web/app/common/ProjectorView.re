@@ -26,10 +26,9 @@ module Actions = {
  * whole model they were made for, and that would stay as long as the view. */
 module ViewCache = {
   type entry = {
-    statics_map: Language.Statics.Map.t,
+    statics_map: PageStatics.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
-    elaborated: option(Language.Exp.t),
     /* Code.view reads these even when history restores the settings. */
     core_settings: Language.CoreSettings.t,
     secondary_icons: bool,
@@ -76,7 +75,6 @@ module ViewCache = {
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
-        ~elaborated,
         ~settings: Settings.Model.t,
         ~status,
         ~model,
@@ -85,10 +83,9 @@ module ViewCache = {
       )
       : option(View.t) => {
     let same = e =>
-      phys_equal(e.statics_map, statics_map)
+      PageStatics.same(e.statics_map, statics_map)
       && phys_equal(e.dynamics_map, dynamics_map)
       && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
-      && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
       && Poly.equal(e.core_settings, settings.core)
       && e.secondary_icons == settings.secondary_icons
       && e.settings_version == ProbeProj.Settings.version^
@@ -119,14 +116,11 @@ module Model = {
     measurement: Measured.measurement,
     offside_base: int,
     status,
-    /* Map refs for view cache identity comparison. `elaborated` is the whole-
-     * editor elaborated Exp.t that P.view() may consume via info.elaborated;
-     * it must participate in the cache key since info.elaborated is derived
-     * from it. Refractors pass None. */
-    statics_map: Language.Statics.Map.t,
+    /* PageStatics.same checks both the map and the elaboration that
+       P.view may consume via info.elaborated. */
+    statics_map: PageStatics.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
-    elaborated: option(Language.Exp.t),
   };
 
   type t = list(projector_data);
@@ -174,11 +168,10 @@ module Model = {
       (
         ~syntax: CachedSyntax.t,
         ~indicated: option(Indicated.piece),
-        ~statics: Language.Statics.Map.t,
+        ~statics: PageStatics.t,
         ~dynamics: Language.Dynamics.Map.t,
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
-        ~elaborated: option(Language.Exp.t),
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
       ) => {
@@ -207,7 +200,6 @@ module Model = {
               ~sample_focus,
               ~statics,
               ~dynamics,
-              ~elaborated,
             );
           {
             p,
@@ -229,7 +221,6 @@ module Model = {
             statics_map: statics,
             dynamics_map: dynamics,
             sample_focus,
-            elaborated,
           };
         },
       Id.Map.to_alist(projectors),
@@ -548,7 +539,7 @@ let mk_view =
       make_active,
       ~globals as
         { settings, live, color_highlights, inject_global, _ }: Globals.t,
-      { p, status, statics_map, dynamics_map, sample_focus, elaborated, _ } as data: Model.projector_data,
+      { p, status, statics_map, dynamics_map, sample_focus, _ } as data: Model.projector_data,
       projector_list: list(Id.t),
     )
     : View.t => {
@@ -569,7 +560,6 @@ let mk_view =
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
-        ~elaborated,
         ~settings,
         ~status,
         ~model=p.model,
@@ -591,7 +581,6 @@ let mk_view =
         statics_map,
         dynamics_map,
         sample_focus,
-        elaborated,
         core_settings: settings.core,
         secondary_icons: settings.secondary_icons,
         settings_version: ProbeProj.Settings.version^,

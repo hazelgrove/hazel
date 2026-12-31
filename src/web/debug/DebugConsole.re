@@ -9,14 +9,26 @@ let print =
     (~settings: Settings.t, editor: CodeWithStatics.Model.t, key: string)
     : unit => {
   let { editor: { state: { zipper, _ }, _ }, statics, _ }: CodeWithStatics.Model.t = editor;
+  let statics = CachedStatics.up_to_date(zipper, statics);
+  let source = PageStatics.of_cache(statics);
   let term = statics.term;
-  let map = statics.info_map;
+  let map =
+    switch (PageStatics.analysis(source)) {
+    | Current(_, map) => map
+    | NotAsked
+    | Pending(_) => Language.Statics.Map.empty
+    };
   let print = print_endline;
   switch (key) {
   | "F1" => zipper |> Zipper.show |> print
   | "F2" => zipper |> Zipper.unselect_and_zip |> Segment.show |> print
   | "F3" => term |> Language.Exp.show |> print
-  | "F4" => map |> Language.Statics.Map.show |> print
+  | "F4" =>
+    switch (PageStatics.debug_info_map(source)) {
+    | Current(_, text) => print(text)
+    | NotAsked => print("Statics disabled")
+    | Pending(_) => print("Waiting for statics")
+    }
   | "F5" when settings.core.dynamics =>
     let env_init = Language.Builtins.env_init;
     let (result, _) =
@@ -28,7 +40,7 @@ let print =
     switch (index) {
     | Some(index) =>
       print("id:" ++ Id.to_string(index));
-      switch (Id.Map.find(map, index)) {
+      switch (PageStatics.optional(PageStatics.lookup(index, source))) {
       | Some(ci) => print(Language.Info.show(ci))
       | None => print("DEBUG: No CI found for index")
       };
@@ -58,8 +70,7 @@ let print =
       |> List.map(~f=(sample: Language.Sample.t) =>
            sample.value
            |> ExpToSegment.exp_to_segment(
-                ~ctx=
-                  ExpToSegment.context_at(sample.syntax_id, statics.info_map),
+                ~ctx=ExpToSegment.context_at(sample.syntax_id, map),
                 ~settings=
                   ExpToSegment.Settings.of_core(
                     ~inline=true,
@@ -91,7 +102,7 @@ let print =
     let probe_map = state.probes |> Language.Sample.Map.finalize;
     let text =
       ProbeText.of_zipper(
-        ~info_map=statics.info_map,
+        ~info_map=map,
         ~window=ProbeProj.Settings.s^.window,
         ~probe_map,
         zipper,

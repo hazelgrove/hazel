@@ -15,6 +15,9 @@ type answer('a) =
 let optional: answer(option('a)) => option('a);
 /* Local details including context and user syntax. Parent skips hidden ancestors. */
 let lookup: (Language.Id.t, t) => answer(option(Language.Info.t));
+let parent_ci_of: (t, Language.Id.t) => answer(option(Language.Info.t));
+let lookup_pat: (Language.Id.t, t) => answer(option(Language.Info.pat));
+let ctx_of: (Language.Id.t, t) => answer(option(Language.Ctx.t));
 let lookup_exp: (Language.Id.t, t) => answer(option(Language.Info.exp));
 let ty_of: (Language.Id.t, t) => answer(option(Language.Typ.t));
 let parent: (t, Language.Id.t) => answer(option(Language.Id.t));
@@ -50,3 +53,7 @@ let same: (t, t) => bool;
 /* Waiting has zero visible entries. */
 let count: t => int;
 
+let term: t => answer(Language.Exp.t);
+/* Only for existing whole-program analyses. Use the individual questions
+   above for the editor. */
+let analysis: t => answer(Language.Statics.Map.t);

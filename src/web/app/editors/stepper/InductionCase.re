@@ -120,6 +120,8 @@ module F = (Stepper: STEPPER) => {
         model.pattern,
       );
 
+    let source =
+      PageStatics.of_cache(CodeEditable.Model.get_statics(pattern));
     let elab_pattern =
       Calc.set(
         ~eq=Pat.fast_equal_with_annotations,
@@ -191,7 +193,11 @@ module F = (Stepper: STEPPER) => {
         // Note: we do not add any IHs that are captured by the added variables. (This should happen iff the inner exp is captured)
         let inductive_hypotheses =
           ProofHacks.get_inductive_hypotheses(
-            CodeEditable.Model.get_statics(pattern).info_map,
+            switch (PageStatics.analysis(source)) {
+            | Current(_, map) => map
+            | NotAsked
+            | Pending(_) => Statics.Map.empty
+            },
             scrut_ty,
             elab_pattern,
           )
@@ -244,9 +250,11 @@ module F = (Stepper: STEPPER) => {
       Poly.equal(a.constraint_, b.constraint_)
       && Pat.fast_equal_with_annotations(a.elab_term, b.elab_term);
     let pattern_info =
-      Statics.Map.lookup_pat(
-        elab_pattern |> Calc.get_value |> Pat.rep_id,
-        CodeWithStatics.Model.get_statics(pattern).info_map,
+      PageStatics.optional(
+        PageStatics.lookup_pat(
+          elab_pattern |> Calc.get_value |> Pat.rep_id,
+          source,
+        ),
       )
       |> Calc.set(~eq=Option.equal(same_info), _, model.pattern_info);
 

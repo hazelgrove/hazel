@@ -8465,14 +8465,14 @@ let shown_probes = (z: Zipper.t): string => {
     CachedSyntax.mk(
       z,
       ~show_implicit_quantifiers=false,
-      ~info_map,
+      ~info_map=PageStatics.local(info_map),
       ~dyn_map=Id.Map.empty,
     );
   let z =
     ProbeFocus.editor_effects(
       ~is_edited=true,
       ~syntax,
-      ~info_map,
+      ~info_map=PageStatics.local(info_map),
       ~dynamics=Id.Map.empty,
       z,
     );

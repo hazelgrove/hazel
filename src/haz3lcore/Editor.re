@@ -64,14 +64,13 @@ module Model = {
   let to_string = (model: t): string =>
     model.state.zipper |> PersistentZipper.to_string;
 
-  let trailing_hole_ctx =
-      (ed: t, info_map: Language.Statics.Map.t): option(Ctx.t) => {
+  let trailing_hole_ctx = (ed: t, info_map: PageStatics.t): option(Ctx.t) => {
     let* grout =
       ed.state.zipper
       |> Zipper.unselect_and_zip
       |> Segment.convex_grout
       |> List.last;
-    Language.Statics.Map.ctx_of(grout.id, info_map);
+    PageStatics.optional(PageStatics.ctx_of(grout.id, info_map));
   };
 };
 
@@ -136,9 +135,8 @@ module Update = {
           CachedSyntax.calculate(
             ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
             state.zipper,
-            old_statics.info_map,
+            PageStatics.of_cache(old_statics),
             old_dynamics,
-            ~elaborated=Some(old_statics.elaborated),
             syntax,
           );
         } else {
@@ -209,11 +207,13 @@ module Update = {
     /* Recalculating the page on undo or redo also sets is_edited.
        Only a fresh edit in this editor should request a suggestion or
        move the probe cursor to the indicated term. */
-    let edited_here = pending_edit && is_edited;
+    let source = PageStatics.of_cache(statics);
+    let waiting = PageStatics.pending(source);
+    let edited_here = pending_edit && (is_edited || !waiting);
     let zipper =
       if (edited_here && settings.assist && settings.statics) {
         Buffer.set_tydi_buffer(
-          Indicated.ci_for_completion(state.zipper, statics.info_map),
+          Indicated.ci_for_completion(state.zipper, source),
           state.zipper,
         );
       } else {
@@ -224,14 +224,15 @@ module Update = {
      * input changes (info_map/dyn_map/elaborated refs) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
-    let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
+    let syntax =
+      is_edited || !phys_equal(zipper, state.zipper)
+        ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
         ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
-        statics.info_map,
+        source,
         new_dynamics,
-        ~elaborated=Some(statics.elaborated),
         syntax,
       );
 
@@ -239,41 +240,47 @@ module Update = {
      *    step-into focus resolution, and cursor reset. May mutate
      *    refractors (manuals/ephemerals). */
     let zipper =
-      ProbeFocus.editor_effects(
-        ~is_edited=edited_here,
-        ~syntax,
-        ~info_map=statics.info_map,
-        ~dynamics=new_dynamics,
-        zipper,
-      );
+      waiting
+        ? zipper
+        : ProbeFocus.editor_effects(
+            ~is_edited=edited_here,
+            ~syntax,
+            ~info_map=source,
+            ~dynamics=new_dynamics,
+            zipper,
+          );
 
     /* 4. Handle auto probe (Off/Caret/All — see AutoProbe.t). */
     let zipper =
-      switch (autoprobe_mode) {
-      | Off =>
-        AutoProbePerform.clear_autoprobe(
-          ~syntax,
-          ~info_map=statics.info_map,
-          zipper,
-        )
-      | Caret
-      | All =>
-        let z =
-          AutoProbePerform.update_autoprobe(
-            ~mode=autoprobe_mode,
-            ~syntax,
-            ~info_map=statics.info_map,
-            zipper,
-          );
-        /* Resolve pending_probe_cursor again since update_autoprobe
-           may have set it after editor_effects already ran */
-        ProbeFocus.resolve_pending_probe_cursor(
-          ~dynamics=new_dynamics,
-          ~syntax,
-          ~info_map=statics.info_map,
-          z,
+      waiting
+        ? zipper
+        : (
+          switch (autoprobe_mode) {
+          | Off =>
+            AutoProbePerform.clear_autoprobe(
+              ~syntax,
+              ~info_map=source,
+              zipper,
+            )
+          | Caret
+          | All =>
+            let z =
+              AutoProbePerform.update_autoprobe(
+                ~mode=autoprobe_mode,
+                ~syntax,
+                ~info_map=source,
+                zipper,
+              );
+            /* Resolve pending_probe_cursor again since update_autoprobe
+               may have set it after editor_effects already ran */
+            ProbeFocus.resolve_pending_probe_cursor(
+              ~dynamics=new_dynamics,
+              ~syntax,
+              ~info_map=source,
+              z,
+            );
+          }
         );
-      };
 
     Model.{
       root,
@@ -282,7 +289,7 @@ module Update = {
         zipper,
       },
       syntax,
-      pending_edit: false,
+      pending_edit: waiting && pending_edit,
     };
   };
 };

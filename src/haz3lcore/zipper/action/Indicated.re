@@ -184,15 +184,24 @@ let direction = (z: ZipperBase.t): option(Direction.t) =>
 let index = (z: ZipperBase.t): option(Id.t) =>
   Option.map(for_index(z), ~f=({ piece, _ }) => Piece.id(piece));
 
+/* Secondary notation can borrow a context, never a binding. */
+let site = z =>
+  Option.map(for_decoration(z), ~f=({ piece, _ }) => Piece.id(piece));
+
+let binding = (z, source) =>
+  Option.bind(site(z), ~f=id =>
+    PageStatics.optional(PageStatics.binding(source, id))
+  );
+
 let ci_of =
-    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+    (z: ZipperBase.t, info_map: PageStatics.t)
     : option(Language.Statics.Info.t) =>
   /* First try the decoration indication function. If it succeeds,
    * look up the piece's info. If not (e.g. only secondary neighbors),
    * create a 'virtual' info map entry for the secondary notation,
    * borrowing semantic context from a nearby 'proxy' term. */
-  switch (for_decoration(z)) {
-  | Some({ piece, _ }) => Id.Map.find(info_map, Piece.id(piece))
+  switch (site(z)) {
+  | Some(id) => PageStatics.optional(PageStatics.lookup(id, info_map))
   | None =>
     let sibs = ZipperBase.sibs_with_sel(z);
     let* cls =
@@ -214,7 +223,7 @@ let ci_of =
       | (Some(p), _) => Some(Piece.id(p))
       | _ => None
       };
-    let+ ci = Id.Map.find(info_map, proxy_id);
+    let+ ci = PageStatics.optional(PageStatics.lookup(proxy_id, info_map));
     Language.Statics.Info.Secondary({
       id: proxy_id,
       cls: Secondary(cls),
@@ -230,7 +239,7 @@ let ci_of =
    (parentheses, projectors, annotations) presents that pattern, which has the
    error. */
 let presented_here =
-    (info_map: Language.Statics.Map.t, ci: option(Language.Statics.Info.t))
+    (info_map: PageStatics.t, ci: option(Language.Statics.Info.t))
     : option(Language.Statics.Info.t) =>
   switch (ci) {
   /* A duplicate member is marked once, on its declaration. Show that
@@ -243,36 +252,50 @@ let presented_here =
         InfoPat({ user_term: { term: Var(_), _ }, _ })
       ) as name,
     ) as ci =>
-    let rec declaration = id =>
-      switch (Language.Statics.Map.parent_ci_of(info_map, id)) {
-      | Some(
-          (
-            InfoMPat({ user_term: { term: Asc(_), _ }, _ }) |
-            InfoTPat({ user_term: { term: Parens(_), _ }, _ }) |
-            InfoPat({
-              user_term: { term: Asc(_) | Parens(_) | Projector(_), _ },
-              _,
-            })
-          ) as parent,
-        ) =>
-        declaration(Language.Info.id_of(parent))
-      | Some(
-          InfoTPat({ user_term: { term: Param(head, _), _ }, _ }) as parent,
-        )
-          when Id.equal(id, Language.TPat.rep_id(head)) =>
-        declaration(Language.Info.id_of(parent))
-      | Some(InfoSig({ marks: [SigDuplicateMember(_), ..._], _ })) as item => item
-      /* No other parent declares this name. */
-      | _ => ci
+    /* Closing a pattern inside an unfinished label can give nested
+       wrappers the same id. Following parent pointers can then visit
+       one wrapper forever. Consume the name's finite path instead. */
+    let rec declaration = (id, ancestors) =>
+      switch (ancestors) {
+      | [] => ci
+      | [parent_id, ...rest] =>
+        switch (
+          PageStatics.optional(PageStatics.lookup(parent_id, info_map))
+        ) {
+        | Some(
+            (
+              InfoMPat({ user_term: { term: Asc(_), _ }, _ }) |
+              InfoTPat({ user_term: { term: Parens(_), _ }, _ }) |
+              InfoPat({
+                user_term: { term: Asc(_) | Parens(_) | Projector(_), _ },
+                _,
+              })
+            ) as parent,
+          ) =>
+          declaration(Language.Info.id_of(parent), rest)
+        | Some(
+            InfoTPat({ user_term: { term: Param(head, _), _ }, _ }) as parent,
+          )
+            when Id.equal(id, Language.TPat.rep_id(head)) =>
+          declaration(Language.Info.id_of(parent), rest)
+        | Some(InfoSig({ marks: [SigDuplicateMember(_), ..._], _ })) as item => item
+        /* No other parent declares this name. */
+        | _ => ci
+        }
       };
-    declaration(Language.Info.id_of(name));
+    declaration(
+      Language.Info.id_of(name),
+      Language.Info.ancestors_of(name),
+    );
   | Some(
       InfoExp({
         user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
         _,
       }),
     ) =>
-    Id.Map.find(info_map, Language.Exp.rep_id(tuple))
+    PageStatics.optional(
+      PageStatics.lookup(Language.Exp.rep_id(tuple), info_map),
+    )
   | Some(
       InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
       InfoTyp({
@@ -284,7 +307,11 @@ let presented_here =
         _,
       }),
     ) as ci =>
-    switch (Id.Map.find(info_map, Language.Label.rep_id(label))) {
+    switch (
+      PageStatics.optional(
+        PageStatics.lookup(Language.Label.rep_id(label), info_map),
+      )
+    ) {
     | Some(InfoLabel({ marks, _ })) as label_ci
         when
           !List.is_empty(marks)
@@ -302,7 +329,7 @@ let presented_here =
     }
   | Some(InfoPat({ user_term, _ })) =>
     let inner = Language.Pat.(rep_id(unannotated(user_term)));
-    switch (Language.Statics.Map.lookup_pat(inner, info_map)) {
+    switch (PageStatics.optional(PageStatics.lookup_pat(inner, info_map))) {
     | Some({ marks: [ExpectedSignatureName], _ } as info) =>
       Some(InfoPat(info))
     | Some(_)
@@ -325,7 +352,7 @@ let presented = (info_map, ci) => {
   let name =
     Option.bind(ci, ~f=info =>
       List.find_map(Language.Info.all_ancestors_of(info), ~f=id =>
-        switch (Id.Map.find(info_map, id)) {
+        switch (PageStatics.optional(PageStatics.lookup(id, info_map))) {
         | Some(Language.Info.InfoHyp({ marks: [ExpectedTheoremName], _ })) as name => name
         | _ => None
         }
@@ -338,18 +365,19 @@ let presented = (info_map, ci) => {
 };
 
 let presented_ci =
-    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+    (z: ZipperBase.t, info_map: PageStatics.t)
     : option(Language.Statics.Info.t) =>
   presented(info_map, ci_of(z, info_map));
 
 /* The ci of the value of the entry whose label is indicated */
 let entry_value =
-    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+    (z: ZipperBase.t, info_map: PageStatics.t)
     : option(Language.Statics.Info.t) => {
   let* id = index(z);
-  let* entries = Language.Statics.Map.parent_term_of(info_map, id);
-  let* value = Language.Any.value_at_label(id, entries);
-  Id.Map.find(info_map, Language.Any.rep_id(value));
+  let* value = PageStatics.optional(PageStatics.entry_value(info_map, id));
+  PageStatics.optional(
+    PageStatics.lookup(Language.Any.rep_id(value), info_map),
+  );
 };
 
 /* While typing the last label of a type path one can still extend it. Offer
@@ -358,7 +386,7 @@ let entry_value =
 let complete_type_path = (info_map, id, label: Language.Info.label) => {
   open Language;
   let paths =
-    switch (Statics.Map.parent_ci_of(info_map, id)) {
+    switch (PageStatics.optional(PageStatics.parent_ci_of(info_map, id))) {
     | Some(InfoTyp({ ty: { term: Path(Select(carrier, _, _)), _ }, _ })) =>
       Option.value_map(
         Typ.path_sig(label.ctx, carrier), ~default=[], ~f=items =>
@@ -380,11 +408,12 @@ let complete_type_path = (info_map, id, label: Language.Info.label) => {
  * left neighbor tile, which is the token being completed.
  * Falls back to ci_of when no suitable left neighbor exists. */
 let ci_for_completion =
-    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
-    : option(Language.Statics.Info.t) =>
+    (z: ZipperBase.t, info_map: PageStatics.t)
+    : option(Language.Statics.Info.t) => {
+  let z = Zipper.clear_unparsed_buffer(z);
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
-    switch (Id.Map.find(info_map, Piece.id(p))) {
+    switch (PageStatics.optional(PageStatics.lookup(Piece.id(p), info_map))) {
     | Some(InfoLabel({ cls: Typ(ModuleMember), _ } as label)) =>
       Some(complete_type_path(info_map, Piece.id(p), label))
     | Some(_) as ci => ci
@@ -394,3 +423,4 @@ let ci_for_completion =
     }
   | _ => ci_of(z, info_map)
   };
+};

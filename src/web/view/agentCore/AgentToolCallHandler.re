@@ -11,16 +11,6 @@ type result =
   | Success(Model.t, Updated.t(CellEditor.Model.t))
   | Failure(string);
 
-/** The elaborated form cached alongside [syntax], for projectors that key their
-    init off elaboration ([[ProjectorInit]]'s [elaborate_syntax] kinds, e.g.
-    table). Falls back to the empty elaboration, in which case such projectors
-    simply decline to attach. */
-let elaborated_of_syntax = (syntax: CachedSyntax.t): Language.Exp.t =>
-  Option.value(
-    syntax.shape_elaborated,
-    ~default=CachedStatics.empty.elaborated,
-  );
-
 /** Shared dispatch for path-indexed overlay tools (probes, statics, syntax
     projectors). Each such tool takes a list of HighLevelNodeMap paths and
     runs a per-path operation; afterwards any paths that were actually
@@ -67,7 +57,14 @@ let apply_overlay_action =
           ((z, expanded, n_changed, unresolved), path) =>
             switch (resolve_path(node_map, path)) {
             | Some(id) =>
-              switch (perform(~info_map, ~syntax, z, id)) {
+              switch (
+                perform(
+                  ~info_map=PageStatics.local(info_map),
+                  ~syntax,
+                  z,
+                  id,
+                )
+              ) {
               | Some((z', should_expand)) =>
                 let expanded = should_expand ? [path, ...expanded] : expanded;
                 (z', expanded, n_changed + 1, unresolved);
@@ -197,8 +194,9 @@ let update =
       switch (
         CachedStatics.for_zipper(~settings=settings.core, z, editor.statics)
       ) {
-      | Some(st) when !Id.Map.is_empty(st.info_map) => st.info_map
-      | _ => full_statics(z).info_map
+      | Some(st) when PageStatics.count(PageStatics.of_cache(st)) > 0 =>
+        AgentUtils.tool_map(z, st)
+      | _ => AgentUtils.tool_map(z, full_statics(z))
       };
     let z_at_boundary =
       switch ((direction: Action.Structural.insert_target)) {
@@ -227,7 +225,7 @@ let update =
     | Ok(new_z) =>
       let new_full = full_statics(new_z);
       CachedStatics.offer(~settings=settings.core, new_z, new_full);
-      let new_statics = new_full.info_map;
+      let new_statics = AgentUtils.tool_map(new_z, new_full);
       let old_errors = ErrorPrint.all(initial_info_map);
       let new_errors = ErrorPrint.all(new_statics);
       if (List.length(new_errors) > List.length(old_errors)) {
@@ -376,13 +374,13 @@ let update =
       ~tool_label="Syntax projector",
       ~resolve_path=HighLevelNodeMap.Public.path_to_syntax_projector_target_id_opt,
       ~perform=
-        (~info_map as _, ~syntax, z, id) => {
+        (~info_map, ~syntax, z, id) => {
           let z_opt =
             switch (syntax_projector_action) {
             | PlaceSyntaxProjector(kind, _) =>
               ProjectorPerform.try_place_syntax_projector(
                 ~term_data=syntax.term_data,
-                ~elaborated=elaborated_of_syntax(syntax),
+                ~statics=info_map,
                 id,
                 kind,
                 z,
@@ -390,7 +388,7 @@ let update =
             | ToggleSyntaxProjector(kind, _) =>
               ProjectorPerform.try_toggle_syntax_projector(
                 ~term_data=syntax.term_data,
-                ~elaborated=elaborated_of_syntax(syntax),
+                ~statics=info_map,
                 id,
                 kind,
                 z,

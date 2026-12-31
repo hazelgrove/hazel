@@ -45,7 +45,15 @@ let buffer_accept =
     switch (TyDi.get_unparsed_buffer(z)) {
     | None => None
     /* An edit elsewhere can leave the id and prefix intact. */
-    | Some(completion) when !Option.equal(String.equal, Some(completion), TyDi.offer(~ci, Zipper.clear_unparsed_buffer(z))) => None
+    | Some(completion)
+        when
+          !
+            Option.equal(
+              String.equal,
+              Some(completion),
+              TyDi.offer(~ci, Zipper.clear_unparsed_buffer(z)),
+            ) =>
+      None
     | Some(completion) =>
       let quoted_label = TyDi.quoted_label_completion(~ci, z, completion);
       /* Drop the unparsed buffer before handing the completion to

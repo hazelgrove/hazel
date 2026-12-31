@@ -6,7 +6,7 @@ let view:
   (
     ~globals: Globals.t,
     ~refractors: Haz3lcore.Refractors.t,
-    ~info_map: Language.Statics.Map.t,
+    ~info_map: Haz3lcore.PageStatics.t,
     ~indicated_id: option(Uuidm.t)
   ) =>
   Virtual_dom.Vdom.Node.t;

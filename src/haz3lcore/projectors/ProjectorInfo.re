@@ -112,12 +112,11 @@ let mk_info =
       ~show_implicit_quantifiers: bool,
       p: Piece.projector,
       ~sample_focus: Sample.Focus.t,
-      ~statics: Statics.Map.t,
+      ~statics: PageStatics.t,
       ~dynamics: Dynamics.Map.t,
-      ~elaborated: option(Exp.t),
     )
     : ProjectorBase.info => {
-  let info = Statics.Map.lookup(p.id, statics);
+  let info = PageStatics.optional(PageStatics.lookup(p.id, statics));
   {
     id: p.id,
     syntax: Piece.unparenthesize(p.syntax),
@@ -141,7 +140,7 @@ let mk_info =
           | _ => None
           };
         Option.bind(inner_id, ~f=id =>
-          Option.bind(elaborated, ~f=Exp.find_by_id(id))
+          PageStatics.optional(PageStatics.projection(statics, id))
         );
       } else {
         None;
@@ -161,9 +160,8 @@ module ShapeMapSemantics = {
       (
         ~show_implicit_quantifiers: bool,
         sample_focus: Language.Sample.Focus.t,
-        statics: Statics.Map.t,
+        statics: PageStatics.t,
         dynamics: Dynamics.Map.t,
-        ~elaborated: option(Exp.t),
         p: Base.projector,
       )
       : (ProjectorCore.Shape.t, option(ProjectorBase.error)) => {
@@ -175,7 +173,6 @@ module ShapeMapSemantics = {
         ~sample_focus,
         ~statics,
         ~dynamics,
-        ~elaborated,
       );
     (P.placeholder(p.model, info), P.error(p.model, info));
   };
@@ -185,9 +182,8 @@ module ShapeMapSemantics = {
         ~show_implicit_quantifiers: bool,
         proj_map: Id.Map.t(Base.projector),
         refractors: ZipperBase.Refractor.t,
-        statics: Statics.Map.t,
+        statics: PageStatics.t,
         dynamics: Dynamics.Map.t,
-        ~elaborated: option(Exp.t),
       )
       : (Id.Map.t(ProjectorCore.Shape.t), Id.Map.t(ProjectorBase.error)) => {
     let both =
@@ -199,7 +195,6 @@ module ShapeMapSemantics = {
             refractors.sample_focus,
             statics,
             dynamics,
-            ~elaborated,
           ),
       );
     let shapes = Id.Map.map(both, ~f=((shape, _)) => shape);

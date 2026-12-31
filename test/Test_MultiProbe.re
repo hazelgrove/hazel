@@ -114,14 +114,18 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
         CachedSyntax.mk(
           ~show_implicit_quantifiers=true,
           zipper,
-          ~info_map,
+          ~info_map=PageStatics.local(info_map),
           ~dyn_map=Id.Map.empty,
         );
 
       /* Call MultiProbe to get probe term IDs using the sophisticated version.
          Use target_subterm_ids to narrow the anchor (e.g. Let/Module → def),
          matching the production pipeline in ProbePerform.add_multi. */
-      let target_ids = ProbeTargets.target_subterm_ids(root_id, info_map);
+      let target_ids =
+        ProbeTargets.target_subterm_ids(
+          root_id,
+          PageStatics.local(info_map),
+        );
       let probe_ids =
         List.concat_map(
           ~f=
@@ -132,7 +136,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
                   syntax.term_data,
                   syntax.terms,
                   syntax.measured,
-                  info_map,
+                  PageStatics.local(info_map),
                 )
               ) {
               | Some(ids) => List.filter_opt(ids)
@@ -514,14 +518,14 @@ let module_tests = [
           bool,
           code,
           true,
-          ProbePerform.is_definition_form(anchor, info),
+          ProbePerform.is_definition_form(anchor, PageStatics.local(info)),
         );
         check(
           list(string),
           code,
           [Id.to_string(Exp.rep_id(expected))],
           List.map(
-            ProbeTargets.target_subterm_ids(anchor, info),
+            ProbeTargets.target_subterm_ids(anchor, PageStatics.local(info)),
             ~f=Id.to_string,
           ),
         );
@@ -603,14 +607,20 @@ let module_sig_tests = [
           CachedSyntax.mk(
             ~show_implicit_quantifiers=true,
             z,
-            ~info_map,
+            ~info_map=Haz3lcore.PageStatics.local(info_map),
             ~dyn_map=Id.Map.empty,
           );
         let ids =
           Id.Map.to_alist(info_map)
           |> List.filter_map(~f=((id, i: Info.t)) =>
                switch (i) {
-               | InfoPat(_) when !MultiProbe.can_sample(info_map, Some(i)) =>
+               | InfoPat(_)
+                   when
+                     !
+                       MultiProbe.can_sample(
+                         PageStatics.local(info_map),
+                         Some(i),
+                       ) =>
                  Some(id)
                | _ => None
                }
@@ -623,34 +633,54 @@ let module_sig_tests = [
               bool,
               "no value",
               false,
-              ProbePerform.can_probe(id, info_map),
+              ProbePerform.can_probe(id, PageStatics.local(info_map)),
             );
             check(
               bool,
               "a type",
               true,
-              ProbePerform.can_statics(id, info_map),
+              ProbePerform.can_statics(id, PageStatics.local(info_map)),
             );
             let check_visible = (expected, z: Zipper.t) =>
               check(
                 bool,
                 source,
                 expected,
-                switch (ProbeTargets.probe_status(id, info_map, z.refractors)) {
+                switch (
+                  ProbeTargets.probe_status(
+                    id,
+                    PageStatics.local(info_map),
+                    z.refractors,
+                  )
+                ) {
                 | Statics([_]) => true
                 | _ => false
                 },
               );
-            let toggle = ProbePerform.toggle_statics(~syntax, id, info_map);
+            let toggle =
+              ProbePerform.toggle_statics(
+                ~syntax,
+                id,
+                PageStatics.local(info_map),
+              );
             let shown = toggle(z);
             check_visible(true, shown);
             check_visible(false, toggle(shown));
-            let place = ProbePerform.place_statics_at(~syntax, id, info_map);
+            let place =
+              ProbePerform.place_statics_at(
+                ~syntax,
+                id,
+                PageStatics.local(info_map),
+              );
             let placed = place(place(z));
             check_visible(true, placed);
             check_visible(
               false,
-              ProbePerform.remove_statics_at(id, info_map, placed),
+              ProbePerform.remove_statics_at(
+                id,
+                PageStatics.local(info_map),
+                placed,
+              ),
             );
           },
         );
@@ -671,9 +701,15 @@ let module_sig_tests = [
         |> List.filter_map(~f=((id, i: Info.t)) =>
              switch (i) {
              | InfoPat({ user_term: { term: Var(x), _ }, _ }) =>
-               Some((x, ProbePerform.can_probe(id, info)))
+               Some((
+                 x,
+                 ProbePerform.can_probe(id, PageStatics.local(info)),
+               ))
              | InfoPat({ user_term: { term: Asc(_), _ }, _ }) =>
-               Some(("ascription", ProbePerform.can_probe(id, info)))
+               Some((
+                 "ascription",
+                 ProbePerform.can_probe(id, PageStatics.local(info)),
+               ))
              | _ => None
              }
            )
@@ -799,11 +835,11 @@ let module_item_probe = (kind, can_probe) =>
         |> List.filter_map(~f=((id, info: Info.t)) =>
              switch (info) {
              | InfoMod({ user_term: { term: ModType(_), _ }, _ }) =>
-               Some(("type", can_probe(id, info_map)))
+               Some(("type", can_probe(id, PageStatics.local(info_map))))
              | InfoMod({ user_term: { term: ModLet(_), _ }, _ }) =>
-               Some(("let", can_probe(id, info_map)))
+               Some(("let", can_probe(id, PageStatics.local(info_map))))
              | InfoMod({ user_term: { term: ModuleMod(_), _ }, _ }) =>
-               Some(("module", can_probe(id, info_map)))
+               Some(("module", can_probe(id, PageStatics.local(info_map))))
              | _ => None
              }
            )

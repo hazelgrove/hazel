@@ -11,8 +11,7 @@ type command =
 module WithContext: {
   let update:
     (
-      ~info_map: Language.Statics.Map.t,
-      ~elaborated: Language.TermBase.exp_t,
+      ~info_map: Haz3lcore.PageStatics.t,
       ~zipper: Haz3lcore.ZipperBase.t,
       Model.action,
       Util.Menu.t
@@ -21,8 +20,7 @@ module WithContext: {
   /** `None` for keys the menu doesn't handle, so the editor sees them. */
   let handle_listener_key:
     (
-      ~info_map: Language.Statics.Map.t,
-      ~elaborated: Language.TermBase.exp_t,
+      ~info_map: Haz3lcore.PageStatics.t,
       ~zipper: Haz3lcore.ZipperBase.t,
       ~dispatch_menu: Model.action => Ui_effect.t(unit),
       ~dispatch_action: command => Ui_effect.t(unit),
@@ -39,8 +37,7 @@ let view:
     ~inject: command => Ui_effect.t(unit),
     ~inject_menu: Model.action => Ui_effect.t(unit),
     ~syntax: Haz3lcore.CachedSyntax.t,
-    ~info_map: Language.Statics.Map.t,
-    ~elaborated: Language.TermBase.exp_t,
+    ~info_map: Haz3lcore.PageStatics.t,
     ~font_metrics: FontMetrics.t,
     ~model: Util.Menu.t,
     Haz3lcore.ZipperBase.t

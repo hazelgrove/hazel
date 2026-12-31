@@ -658,7 +658,7 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
 /* Escalation from the body must keep it selected. Both keyboard
    selection and a click on a one-token body ask the same question. */
 let is_def_body = (id, parent_id, info_map) =>
-  switch (Language.Statics.Map.lookup_exp(parent_id, info_map)) {
+  switch (PageStatics.optional(PageStatics.lookup_exp(parent_id, info_map))) {
   | Some({
       user_term:
         {
@@ -696,9 +696,9 @@ let parent_is_rule = (id: Id.t, z: t, info_map): option(Id.t) => {
     };
   };
   let parent_cls = {
-    let* parent_id =
-      Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
-    let+ parent_statics = Language.Statics.Map.lookup(parent_id, info_map);
+    let* parent_id = PageStatics.optional(PageStatics.parent(info_map, id));
+    let+ parent_statics =
+      PageStatics.optional(PageStatics.lookup(parent_id, info_map));
     Language.Statics.Info.cls_of(parent_statics);
   };
   switch (is_inside_rule(z)) {
@@ -710,7 +710,7 @@ let parent_is_rule = (id: Id.t, z: t, info_map): option(Id.t) => {
 let parent_term_id = (id: Id.t, z: t, info_map) =>
   switch (parent_is_rule(id, z, info_map)) {
   | Some(rule_id) => Some(rule_id)
-  | None => Language.Statics.Map.ancestors_of(id, info_map) |> List.hd
+  | None => PageStatics.optional(PageStatics.parent(info_map, id))
   };
 
 let is_rule_tile =
@@ -781,7 +781,7 @@ let select_enclosing_term =
     (
       term_data: TermData.t,
       measured: Measured.t,
-      info_map: Language.Statics.Map.t,
+      info_map: PageStatics.t,
       z: t,
     )
     : option(t) => {
@@ -811,7 +811,8 @@ let select_enclosing_term =
           z'.selection.content == sel
         );
       if (sel_matches) {
-        let* info = Id.Map.find(info_map, root_id);
+        let* info =
+          PageStatics.optional(PageStatics.lookup(root_id, info_map));
         let* parent_id = Language.Info.ancestors_of(info) |> List.hd;
         escalate_from_term(root_id, parent_id, z0, term_data, info_map);
       } else {

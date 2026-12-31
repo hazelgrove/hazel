@@ -112,9 +112,8 @@ let probe_updated =
       ~show_implicit_quantifiers=false,
       Haz3lcore.ProjectorCore.mk(~id, Probe, syntax, entry.model),
       ~sample_focus=z.refractors.sample_focus,
-      ~statics=Language.Statics.Map.empty,
+      ~statics=Haz3lcore.PageStatics.empty,
       ~dynamics=Language.Dynamics.Map.empty,
-      ~elaborated=None,
     );
   let action =
     Haz3lcore.ProbeProj.sexp_of_action(a) |> Sexplib.Sexp.to_string;

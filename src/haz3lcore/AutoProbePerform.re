@@ -8,11 +8,11 @@ open Language;
  * enclosing Let / first component of a Seq / the bare expression at the cursor
  * (types aren't probeable); fall back to the cursor's own piece. A Test target
  * is rewritten to its body (unwrap_test) to probe the boolean condition. */
-let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) => {
+let toplevel_def_body_id = (~statics: PageStatics.t, ~id: Id.t): option(Id.t) => {
   open Language;
 
   let unwrap_test = (id: Id.t): Id.t =>
-    switch (Statics.Map.lookup(id, statics)) {
+    switch (PageStatics.optional(PageStatics.lookup(id, statics))) {
     | Some(
         InfoExp({
           user_term: { term: Test(body) | HintedTest(body, _), _ },
@@ -24,7 +24,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
     };
 
   let probe_for_piece = (id: Id.t): option(Id.t) =>
-    switch (Statics.Map.lookup(id, statics)) {
+    switch (PageStatics.optional(PageStatics.lookup(id, statics))) {
     | Some(
         InfoExp({
           user_term: { term: Let(_, def, _) | ModuleExp(_, def, _), _ },
@@ -67,7 +67,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
           } else {
             List.nth_exn(ancestors, idx - 1);
           };
-        switch (Statics.Map.lookup(anc_id, statics)) {
+        switch (PageStatics.optional(PageStatics.lookup(anc_id, statics))) {
         | Some(InfoExp({ user_term, _ })) when module_literal(user_term) =>
           walk(idx - 1)
         | Some(
@@ -126,7 +126,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
         : [x, ...dedup_adjacent([y, ...rest])]
     };
 
-  switch (Statics.Map.lookup(id, statics)) {
+  switch (PageStatics.optional(PageStatics.lookup(id, statics))) {
   | Some(info) =>
     let ancestors = dedup_adjacent(Info.ancestors_of(info));
     let target =
@@ -140,7 +140,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
 };
 
 let clear_autoprobe =
-    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+    (~syntax: CachedSyntax.t, ~info_map: PageStatics.t, z: Zipper.t): Zipper.t =>
   switch (z.refractors.autoprobe_target) {
   | [] => z
   | old_ids =>
@@ -173,7 +173,7 @@ let clear_autoprobe =
  * cursor-on-tile case; (2) left-bias fallback past secondaries (keeps the probe
  * sticky after a trailing space); (3) the enclosing tile (cursor on a blank line). */
 let current_toplevel_def =
-    (info_map: Statics.Map.t, z: Zipper.t): option(Id.t) => {
+    (info_map: PageStatics.t, z: Zipper.t): option(Id.t) => {
   let try_id = id => toplevel_def_body_id(~statics=info_map, ~id);
 
   let from_left = () => {
@@ -197,7 +197,12 @@ let current_toplevel_def =
   /* An indicated type can have no probe. Falling back to the braces there
      would probe the whole module while editing a type declaration. */
   switch (Indicated.index(z)) {
-  | Some(id) when Id.Map.mem(info_map, id) => try_id(id)
+  | Some(id)
+      when
+        Option.is_some(
+          PageStatics.optional(PageStatics.lookup(id, info_map)),
+        ) =>
+    try_id(id)
   | _ => [from_right, from_left, from_ancestor] |> List.find_map(~f=f => f())
   };
 };
@@ -238,7 +243,7 @@ let update_autoprobe =
     (
       ~mode: AutoProbe.t,
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       z: Zipper.t,
     )
     : Zipper.t => {

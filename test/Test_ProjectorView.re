@@ -11,11 +11,10 @@ let data = (~elaborated=None, syntax) =>
   PV.Model.mk(
     ~syntax,
     ~indicated=None,
-    ~statics=Id.Map.empty,
+    ~statics=PageStatics.local(~elaborated?, Id.Map.empty),
     ~dynamics=Id.Map.empty,
     ~sample_focus=Language.Sample.Focus.init,
     ~editor_active=true,
-    ~elaborated,
     ~error_ids=[],
     ~warning_ids=[],
   );
@@ -189,7 +188,7 @@ let probe_view = (run: Language.Dynamics.Info.t) => {
       ~refractors=Id.Map.singleton(id, entry),
       ~syntax,
       ~indicated=None,
-      ~statics,
+      ~statics=PageStatics.local(statics),
       ~dynamics,
       ~sample_focus,
       ~editor_active,

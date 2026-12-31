@@ -301,9 +301,8 @@ let tests = (
             ~show_implicit_quantifiers=true,
             p,
             ~sample_focus=Sample.Focus.init,
-            ~statics,
+            ~statics=PageStatics.local(statics),
             ~dynamics=Id.Map.empty,
-            ~elaborated=None,
           );
         };
         let render = x => {

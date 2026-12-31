@@ -33,7 +33,11 @@ let message = (~prelude, lemmas) => {
       ~lemmas,
       ~theorem=AtOnce.exp("()"),
     );
-  Web.Redefinitions.message(~prelude, ~scratch, fst(statics(scratch)))
+  Web.Redefinitions.message(
+    ~prelude,
+    ~scratch,
+    Haz3lcore.PageStatics.local(fst(statics(scratch))),
+  )
   |> Option.map(~f=Web.Redefinitions.to_string);
 };
 

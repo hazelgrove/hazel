@@ -8,7 +8,7 @@ open Test_Evaluator_Prelude;
 type editor = {
   z: Haz3lcore.Zipper.t,
   syntax: Haz3lcore.CachedSyntax.t,
-  info_map: Statics.Map.t,
+  statics: Haz3lcore.CachedStatics.t,
   dynamics: Dynamics.Map.t,
 };
 
@@ -50,8 +50,13 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
     | None => fail("Failed to parse: " ++ code)
     };
   let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  let (info_map, elaborated) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let statics =
+    Haz3lcore.CachedStatics.init_from_term(
+      ~settings=CoreSettings.on,
+      ~is_dynamic_term=false,
+      term,
+    );
+  let info_map = Haz3lcore.PageStatics.of_cache(statics);
   let syntax =
     Haz3lcore.CachedSyntax.mk(
       z,
@@ -85,14 +90,14 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
     |> Haz3lcore.ProbePerform.add_ids_from_multi_term(~syntax, ~info_map);
   let (_, state) =
     Evaluator.evaluate(
-      ~eval_info=EvalInfo.of_targets(targets_of_zipper(z, info_map)),
+      ~eval_info=EvalInfo.of_targets(targets_of_zipper(z, statics.info_map)),
       ~env=Builtins.env_init,
-      elaborated,
+      statics.elaborated,
     );
   {
     z,
     syntax,
-    info_map,
+    statics,
     dynamics: Sample.Map.finalize(EvaluatorState.get_probes(state)),
   };
 };
@@ -104,7 +109,7 @@ let samples_of = (ed: editor, id: Id.t): list(Sample.t) =>
   Dynamics.Map.lookup(id, ed.dynamics) |> Option.value(~default=[]);
 
 let ap_id_of = (ed: editor, id: Id.t): option(Id.t) =>
-  Statics.Map.lookup(id, ed.info_map)
+  Statics.Map.lookup(id, ed.statics.info_map)
   |> Option.bind(~f=Sample.Focus.cur_var_ap);
 
 /* What a row shows in One mode (as ProbeProj selects it): its aligned
@@ -190,10 +195,7 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
     ...CoreSettings.on,
     assist: false,
   };
-  let statics = {
-    ...CachedStatics.empty,
-    info_map: ed.info_map,
-  };
+  let statics = ed.statics;
   let focus_of = (m: Editor.Model.t) =>
     m.state.zipper.refractors.sample_focus;
   let kind_at = (m: Editor.Model.t, id) =>
@@ -259,7 +261,10 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
   };
   let take = (m: Editor.Model.t, step) => {
     let toggle = (toggle, id) =>
-      with_zipper(m, toggle(~syntax=m.syntax, id, ed.info_map));
+      with_zipper(
+        m,
+        toggle(~syntax=m.syntax, id, PageStatics.of_cache(ed.statics)),
+      );
     switch (step) {
     | Click(row) =>
       let id = probe_on_row(ed, row);

@@ -114,7 +114,7 @@ let resolve_pending_probe_cursor =
     (
       ~dynamics: Dynamics.Map.t,
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       z: Zipper.t,
     )
     : Zipper.t => {
@@ -184,7 +184,7 @@ let resolve_pending_probe_cursor =
     | Some((probe_id, samples)) =>
       let ap_id =
         Option.bind(
-          Statics.Map.lookup(probe_id, info_map),
+          PageStatics.optional(PageStatics.lookup(probe_id, info_map)),
           ~f=Sample.Focus.cur_var_ap,
         );
       let selected =
@@ -268,7 +268,7 @@ let editor_effects =
     (
       ~is_edited: bool,
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       ~dynamics: Dynamics.Map.t,
       z: Zipper.t,
     )

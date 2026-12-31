@@ -20,8 +20,7 @@ module Model: {
   let mk_persistent:
     (PersistentZipper.t, ~root: Language.Sort.t) => persistent;
   let to_string: t => string;
-  let trailing_hole_ctx:
-    (t, Language.Statics.Map.t) => option(Language.Ctx.t);
+  let trailing_hole_ctx: (t, PageStatics.t) => option(Language.Ctx.t);
 };
 module Update: {
   type t = Action.t;

@@ -61,29 +61,24 @@ module Model = {
   let get_statics = (model: t) => model.statics;
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
-    info: Indicated.ci_of(model.editor.state.zipper, model.statics.info_map),
-    inspected:
-      Indicated.presented_ci(
-        model.editor.state.zipper,
-        model.statics.info_map,
-      ),
-    entry_value:
-      Indicated.entry_value(
-        model.editor.state.zipper,
-        model.statics.info_map,
-      ),
-    implied_hole: Lazy.from_val(None),
-    indicated_piece:
-      Indicated.for_decoration(model.editor.state.zipper)
-      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-    selection: Some(model.editor.state.zipper.selection.content),
-    editor: Some(model.editor),
-    editor_read_only: true,
-    editor_action: x => Some(x),
-    undo_action: None,
-    redo_action: None,
-    error_ids: model.statics.error_ids,
-    contextual_actions: [],
+    let source = PageStatics.of_cache(model.statics);
+    {
+      info: Indicated.ci_of(model.editor.state.zipper, source),
+      inspected: Indicated.presented_ci(model.editor.state.zipper, source),
+      entry_value: Indicated.entry_value(model.editor.state.zipper, source),
+      implied_hole: Lazy.from_val(None),
+      indicated_piece:
+        Indicated.for_decoration(model.editor.state.zipper)
+        |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
+      selection: Some(model.editor.state.zipper.selection.content),
+      editor: Some(model.editor),
+      editor_read_only: true,
+      editor_action: x => Some(x),
+      undo_action: None,
+      redo_action: None,
+      error_ids: PageStatics.marks(source).errors,
+      contextual_actions: [],
+    };
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -203,12 +198,16 @@ module Update = {
     /* Undo can restore an edit after its timer has fired. A command
        and the timer both finish the request for this exact edit. */
     let waiting = CachedStatics.outdated(statics);
-    let missed = waiting && statics_mode == StaticsMode.Normal && !StaticsDebounce.pending();
+    let missed =
+      waiting
+      && statics_mode == StaticsMode.Normal
+      && !StaticsDebounce.pending();
     let needs_refresh =
       statics_mode == StaticsMode.Force
       || missed
       || probes_differ(editor.state.zipper, statics)
-      || is_edited && statics_mode != StaticsMode.Defer;
+      || is_edited
+      && statics_mode != StaticsMode.Defer;
     let statics =
       if (needs_refresh) {
         waiting && !is_edited
@@ -216,7 +215,13 @@ module Update = {
           : do_init(editor);
       } else if (is_edited && settings.statics) {
         CachedStatics.defer(statics, zipper =>
-          do_init({...editor, state: {...editor.state, zipper}})
+          do_init({
+            ...editor,
+            state: {
+              ...editor.state,
+              zipper,
+            },
+          })
         );
       } else {
         settings.statics ? statics : CachedStatics.empty;
@@ -250,7 +255,7 @@ module Update = {
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
-      is_dynamic_term
+      is_dynamic_term || CachedStatics.outdated(statics)
         ? statics
         : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
     {
@@ -286,9 +291,10 @@ module View = {
         },
       _,
     }: Model.t = model;
-    let info_map = model.statics.info_map;
+    let info_map = PageStatics.of_cache(model.statics);
+    let marks = PageStatics.marks(info_map);
     let refine_sort = (id, mold_out) =>
-      Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
+      PageStatics.refine_sort(~info_map, ~id, mold_out);
     let code_text_view =
       CodeViewable.view(
         ~globals,
@@ -310,13 +316,13 @@ module View = {
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
-          ~info_map=model.statics.info_map,
+          ~info_map,
           ~measured=model.editor.syntax.measured,
-          model.statics.error_ids,
+          marks.errors,
         ),
       );
     let warning_ids =
-      globals.settings.core.display_warnings ? model.statics.warning_ids : [];
+      globals.settings.core.display_warnings ? marks.warnings : [];
     let warning_decos =
       Arms.Errors.of_ids(
         ~refine_sort,
@@ -326,7 +332,7 @@ module View = {
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
-          ~info_map=model.statics.info_map,
+          ~info_map,
           ~measured=model.editor.syntax.measured,
           warning_ids,
         ),

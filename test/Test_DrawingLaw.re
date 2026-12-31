@@ -177,7 +177,7 @@ let refresh = (~root, previous, z) => {
         CachedSyntax.calculate(
           ~show_implicit_quantifiers=false,
           z,
-          Id.Map.empty,
+          PageStatics.empty,
           Id.Map.empty,
           CachedSyntax.mark_old(s),
         ),
@@ -303,7 +303,11 @@ let same_ancestors = (~info_map, measured, whole) =>
       )
       && Option.equal(
            Id.equal,
-           ErrorSites.located(~info_map, ~measured, id),
+           ErrorSites.located(
+             ~info_map=Haz3lcore.PageStatics.local(info_map),
+             ~measured,
+             id,
+           ),
            shown,
          );
     },
@@ -315,9 +319,8 @@ let picture = (~globals, ~statics: CachedStatics.t, editor: Editor.t) => {
     CachedSyntax.calculate(
       ~show_implicit_quantifiers=false,
       z,
-      statics.info_map,
+      Haz3lcore.PageStatics.of_cache(statics),
       Id.Map.empty,
-      ~elaborated=Some(statics.elaborated),
       CachedSyntax.mark_old(editor.syntax),
     );
   let whole = whole_for(Segment.ids(editor.syntax.segment), s);

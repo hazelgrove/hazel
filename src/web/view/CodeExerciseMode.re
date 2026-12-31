@@ -786,12 +786,12 @@ module View = {
         let correct_impl_trailing_hole_ctx =
           Haz3lcore.Editor.Model.trailing_hole_ctx(
             eds.correct_impl,
-            instructor.editor.statics.info_map,
+            Haz3lcore.PageStatics.of_cache(instructor.editor.statics),
           );
         let prelude_trailing_hole_ctx =
           Haz3lcore.Editor.Model.trailing_hole_ctx(
             eds.prelude,
-            prelude.editor.statics.info_map,
+            Haz3lcore.PageStatics.of_cache(prelude.editor.statics),
           );
         switch (correct_impl_trailing_hole_ctx, prelude_trailing_hole_ctx) {
         | (None, _) => Node.div([text("No context available (1)")])

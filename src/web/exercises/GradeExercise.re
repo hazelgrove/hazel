@@ -101,10 +101,10 @@ let grade_theorem = (spec: TheoremExercise.spec, persistent_state): report => {
       ~lemmas=term(lemmas),
       ~theorem=term(theorem),
     );
-  let { info_map, _ }: CachedStatics.t =
+  let checked =
     CachedStatics.init_from_term(~settings, ~is_dynamic_term=false, scratch);
   let redefinitions =
-    Redefinitions.message(~prelude, ~scratch, info_map)
+    Redefinitions.message(~prelude, ~scratch, PageStatics.of_cache(checked))
     |> Option.value_map(~default="", ~f=message =>
          Redefinitions.to_string(message) ++ "\n"
        );

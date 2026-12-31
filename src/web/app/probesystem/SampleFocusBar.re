@@ -7,8 +7,8 @@ open Language;
 open Poly;
 
 /* Check if an ID is in user code (present in info_map) */
-let is_in_user_code = (~info_map: Statics.Map.t, id: Id.t): bool =>
-  Option.is_some(Statics.Map.lookup(id, info_map));
+let is_in_user_code = (~info_map: PageStatics.t, id: Id.t): bool =>
+  Option.is_some(PageStatics.optional(PageStatics.lookup(id, info_map)));
 
 /* Extract function info from an application ID by looking up in statics.
  *
@@ -21,9 +21,9 @@ let is_in_user_code = (~info_map: Statics.Map.t, id: Id.t): bool =>
  * statics only runs on user surface syntax, not internalized built-in code.
  */
 let get_fn_info =
-    (~info_map: Statics.Map.t, app_id: Id.t)
+    (~info_map: PageStatics.t, app_id: Id.t)
     : (option(string), option(Id.t)) =>
-  switch (Statics.Map.lookup(app_id, info_map)) {
+  switch (PageStatics.optional(PageStatics.lookup(app_id, info_map))) {
   | Some(InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ })) =>
     let fn_id = Exp.rep_id(fn_exp);
     switch (fn_exp.term) {
@@ -35,14 +35,12 @@ let get_fn_info =
         if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
           None;
         } else {
-          Statics.Map.lookup(fn_id, info_map)
-          |> Option.bind(~f=Info.get_binding_site);
+          PageStatics.optional(PageStatics.binding(info_map, fn_id));
         };
       (Some(name), body_id);
     | Constructor(name, _) =>
       let body_id =
-        Statics.Map.lookup(fn_id, info_map)
-        |> Option.bind(~f=Info.get_binding_site);
+        PageStatics.optional(PageStatics.binding(info_map, fn_id));
       (Some(name), body_id);
     | Fun(_) =>
       /* Anonymous function - the fn_exp itself is the body */
@@ -73,7 +71,7 @@ let unpin = (~globals: Globals.t, pinned_stack: CallStack.t, _) =>
  * whose app_id is in user code. Used as a fallback for separator clicks
  * when the separator's own app_id comes from built-in internal code. */
 let find_nearest_user_app =
-    (~info_map: Statics.Map.t, ~call_stack: CallStack.t, ~from_index: int)
+    (~info_map: PageStatics.t, ~call_stack: CallStack.t, ~from_index: int)
     : option(Id.t) => {
   let rec search = (i: int): option(Id.t) =>
     if (i < 0) {
@@ -90,7 +88,7 @@ let find_nearest_user_app =
  * Otherwise, walk up the call stack to find the nearest user-visible
  * call site (e.g., for built-in internal calls). */
 let get_call_site_target =
-    (~info_map: Statics.Map.t, ~call_stack: CallStack.t, ~index: int)
+    (~info_map: PageStatics.t, ~call_stack: CallStack.t, ~index: int)
     : option(Id.t) => {
   let frame: CallStack.frame = List.nth_exn(call_stack, index);
   is_in_user_code(~info_map, frame.id)
@@ -115,7 +113,7 @@ let is_builtin_stack_name = (stack_name: option(string)): bool =>
  * Skips built-in names (non-navigable IDs). */
 let get_definition_target =
     (
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       ~app_id: Id.t,
       ~fn_def_id: option(Id.t),
       ~stack_name: option(string),
@@ -133,7 +131,7 @@ let get_definition_target =
  * parameter pattern ID from Fun(pat, _, _, _). */
 let get_param_target =
     (
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       ~app_id: Id.t,
       ~fn_def_id: option(Id.t),
       ~stack_name: option(string),
@@ -153,7 +151,7 @@ let get_param_target =
     switch (fn_id_opt) {
     | None => None
     | Some(fn_id) =>
-      switch (Statics.Map.lookup(fn_id, info_map)) {
+      switch (PageStatics.optional(PageStatics.lookup(fn_id, info_map))) {
       | Some(InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
         Some(Pat.rep_id(pat))
       | _ => None
@@ -172,7 +170,7 @@ type visible_item =
 
 /* Resolve the display name for a call stack frame */
 let resolve_display_name =
-    (~info_map: Statics.Map.t, frame: CallStack.frame): string =>
+    (~info_map: PageStatics.t, frame: CallStack.frame): string =>
   switch (frame.name) {
   | Some(name) => name
   | None =>
@@ -276,7 +274,7 @@ let key_handler =
       ~index: int,
       ~max_index: int,
       ~call_stack: CallStack.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       evt: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.keyboardEvent),
     ) => {
   open Effect;
@@ -319,7 +317,7 @@ let view =
     (
       ~globals: Globals.t,
       ~refractors: Zipper.Refractor.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       ~indicated_id as _: option(Id.t),
     )
     : Node.t =>

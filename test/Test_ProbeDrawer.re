@@ -1026,10 +1026,9 @@ let tests = (
                   error: false,
                   warning: false,
                 },
-                statics_map: Statics.Map.empty,
+                statics_map: PageStatics.empty,
                 dynamics_map: Dynamics.Map.empty,
                 sample_focus: Sample.Focus.init,
-                elaborated: None,
               },
               [info.id],
             );

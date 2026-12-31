@@ -142,7 +142,7 @@ type selection_env = {
   terms: TermMap.t,
   data: TermData.t,
   measured: Measured.t,
-  info_map: Language.Statics.Map.t,
+  info_map: PageStatics.t,
 };
 
 type row_context = {
@@ -253,12 +253,12 @@ let is_function_type = Language.Typ.is_arrow(~under_polys=true);
 /* Whether the term is a function: it synthesizes a function type, or a
    function is what it is expected to be, as for a `?`-typed term in a
    function's place. */
-let has_function_type = (id: Id.t, info_map: Language.Statics.Map.t): bool =>
-  switch (Language.Statics.Map.lookup_exp(id, info_map)) {
+let has_function_type = (id: Id.t, info_map: PageStatics.t): bool =>
+  switch (PageStatics.optional(PageStatics.lookup_exp(id, info_map))) {
   | Some({ elab_syn_ty, ana, _ }) =>
     is_function_type(elab_syn_ty) || is_function_type(ana)
   | None =>
-    Language.Statics.Map.ty_of(id, info_map)
+    PageStatics.optional(PageStatics.ty_of(id, info_map))
     |> Option.exists(~f=is_function_type)
   };
 
@@ -445,13 +445,12 @@ let candidate_allowed_by_let_hole =
    name under its type ascription. Look through the pattern to the
    construct that owns it. A value binding gets samples, a declaration
    has no evaluation. */
-let can_sample =
-    (info_map: Language.Statics.Map.t, info: option(Language.Info.t)) => {
+let can_sample = (info_map: PageStatics.t, info: option(Language.Info.t)) => {
   let rec binding = ids =>
     switch (ids) {
     | [] => true
     | [id, ...outer] =>
-      switch (Language.Statics.Map.lookup(id, info_map)) {
+      switch (PageStatics.optional(PageStatics.lookup(id, info_map))) {
       | Some(InfoPat(_) | InfoMPat(_))
       | None => binding(outer)
       | Some(InfoSig(_) | InfoTyp(_)) => false
@@ -464,18 +463,15 @@ let can_sample =
   };
 };
 
-/* Filter out terms that should never have probes. When the info_map
- * is empty (e.g. during the initial post-reload calculate, before
- * statics have been computed), short-circuit to true so the candidate
- * set isn't wiped. The downstream calculate pass will re-run this
- * filter once statics are available. */
+/* Before a check there is no basis for discarding a candidate. A
+   completed check can rule it out even when its map was empty. */
 let candidate_allowed_by_term_sort =
     (candidate_id: Id.t, env: selection_env): bool =>
-  Id.Map.is_empty(env.info_map)
-  || can_sample(
-       env.info_map,
-       Language.Statics.Map.lookup(candidate_id, env.info_map),
-     );
+  switch (PageStatics.lookup(candidate_id, env.info_map)) {
+  | NotAsked
+  | Pending(_) => true
+  | Current(_, info) => can_sample(env.info_map, info)
+  };
 
 /* Never probe InfixDelimiterPrefix tiles (partial keywords like `th`
  * for `then`). These are transient typing artifacts. */
@@ -650,7 +646,7 @@ let ids_to_multiprobe =
       data: TermData.t,
       terms: TermMap.t,
       measured: Measured.t,
-      info_map: Language.Statics.Map.t,
+      info_map: PageStatics.t,
     )
     : option(list(option(Id.t))) => {
   let+ row_term_ids = get_row_term_ids_prioritized(id, data, measured);

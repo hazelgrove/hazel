@@ -5,7 +5,11 @@ let parse = Test_Editing.parse_with_caret;
 let convert = z => {
   let elaborated = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (projected, id, offset) =
-    ProjectorPerform.newline_in_string(z, ~elaborated) |> Option.value_exn;
+    ProjectorPerform.newline_in_string(
+      z,
+      ~statics=PageStatics.local(~elaborated, Id.Map.empty),
+    )
+    |> Option.value_exn;
   (Settle.go(~was=z, projected, ~root=Exp), id, offset);
 };
 let content = z =>
@@ -183,7 +187,11 @@ let tests = (
               "conversion refused",
               true,
               Option.is_none(
-                ProjectorPerform.insert_text_in_string(z, text, ~elaborated),
+                ProjectorPerform.insert_text_in_string(
+                  z,
+                  text,
+                  ~statics=PageStatics.local(~elaborated, Id.Map.empty),
+                ),
               ),
             );
           },
@@ -335,7 +343,10 @@ let tests = (
         );
         let elaborated = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
         let (z, _, offset) =
-          ProjectorPerform.newline_in_string(z, ~elaborated)
+          ProjectorPerform.newline_in_string(
+            z,
+            ~statics=PageStatics.local(~elaborated, Id.Map.empty),
+          )
           |> Option.value_exn;
         check(string, "text value", "ab\nef", content(z));
         check(int, "UTF-16 caret after newline", 3, offset);
@@ -509,7 +520,7 @@ let tests = (
         let syntax =
           CachedSyntax.mk(
             ~show_implicit_quantifiers=false,
-            ~info_map=Util.Id.Map.empty,
+            ~info_map=PageStatics.empty,
             ~dyn_map=Language.Dynamics.Map.empty,
             projected,
           );
@@ -523,7 +534,7 @@ let tests = (
               projected,
               syntax.projector_list,
               ProjectorPerform.refractor_list(projected),
-              ~elaborated,
+              ~statics=PageStatics.local(~elaborated, Id.Map.empty),
               ~root=Exp,
             );
           check(bool, "focus action succeeds", true, Result.is_ok(res));

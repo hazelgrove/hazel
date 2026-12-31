@@ -67,11 +67,13 @@ let defer = (s, catch_up) => {
 /* Only the synchronous check of this request can finish it. */
 let finish = (pending, check) => {
   let checked: t = check();
-  checked.requested == 0 ? checked : {
-    ...checked,
-    revision: pending.requested,
-    requested: pending.requested,
-  };
+  checked.requested == 0
+    ? checked
+    : {
+      ...checked,
+      revision: pending.requested,
+      requested: pending.requested,
+    };
 };
 
 /* Statics for the text of [z]: [s] itself unless an edit has outrun it */
@@ -481,10 +483,14 @@ let offered_for = (~settings, z: Zipper.t): option(t) =>
   List.find(offered^, ~f=matches(~settings, z))
   |> Option.map(~f=e => e.statics);
 let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
-  List.find(last_inits^, ~f=e =>
-    phys_equal(e.statics.info_map, st.info_map) && matches(~settings, z, e)
-  )
-  |> Option.map(~f=_ => st);
+  if (outdated(st)) {
+    None;
+  } else {
+    List.find(last_inits^, ~f=e =>
+      phys_equal(e.statics.info_map, st.info_map) && matches(~settings, z, e)
+    )
+    |> Option.map(~f=_ => st);
+  };
 
 let init =
     (

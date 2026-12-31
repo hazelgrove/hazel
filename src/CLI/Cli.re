@@ -360,7 +360,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
           Haz3lcore.CachedSyntax.mk(
             ~show_implicit_quantifiers=false,
             zipper,
-            ~info_map,
+            ~info_map=Haz3lcore.PageStatics.local(info_map),
             ~dyn_map=Id.Map.empty,
           );
         let root_id =
@@ -375,7 +375,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
             syntax.term_data,
             syntax.terms,
             syntax.measured,
-            info_map,
+            Haz3lcore.PageStatics.local(info_map),
           )
         ) {
         | Some(ids) =>

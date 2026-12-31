@@ -75,7 +75,7 @@ let to_string = (parts: list(part)): string =>
     ),
   );
 
-let message = (~prelude, ~scratch, info_map: Statics.Map.t) => {
+let message = (~prelude, ~scratch, info_map: Haz3lcore.PageStatics.t) => {
   open OptUtil.Syntax;
   let at_the_end = program =>
     EditorUtil.fold_cell(
@@ -84,7 +84,7 @@ let message = (~prelude, ~scratch, info_map: Statics.Map.t) => {
       ~last=Exp.rep_id,
       program,
     )
-    |> Statics.Map.ctx_of(_, info_map);
+    |> (id => Haz3lcore.PageStatics.(optional(ctx_of(id, info_map))));
   let* given = at_the_end(prelude);
   let* after = at_the_end(scratch);
   let (ours, built_in) =

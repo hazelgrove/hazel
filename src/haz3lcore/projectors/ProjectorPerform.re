@@ -34,11 +34,7 @@ let seg_root_id = (seg: Base.segment): option(Id.t) =>
  * validates against the elaborated form but stores the original
  * syntax. The elaborated expression is used at view time instead. */
 let init =
-    (
-      kind: ProjectorCore.Kind.t,
-      seg: Base.segment,
-      ~elaborated: Language.Exp.t,
-    )
+    (kind: ProjectorCore.Kind.t, seg: Base.segment, ~statics: PageStatics.t)
     : option(syntax) => {
   let (module P) = ProjectorInit.to_module(kind);
   let orig_piece = Segment.parenthesize(seg);
@@ -50,7 +46,9 @@ let init =
   | (Some(_) as result, _) => result
   | (None, Some(Exp(exp))) when P.elaborate_syntax =>
     let* elab_exp =
-      Language.Exp.find_by_id(Language.Exp.rep_id(exp), elaborated);
+      PageStatics.optional(
+        PageStatics.projection(statics, Language.Exp.rep_id(exp)),
+      );
     let+ model_str = P.init(Exp(elab_exp));
     Base.Projector(ProjectorCore.mk(kind, orig_piece, model_str));
   | (None, _) => None
@@ -133,7 +131,7 @@ let string_range = (z: Zipper.t) => {
 let can_newline_in_string = (z: Zipper.t) =>
   Option.is_some(string_range(z));
 
-let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
+let insert_text_in_string = (z: Zipper.t, text: string, ~statics) => {
   let* (tile, body, start, finish) = string_range(z);
   /* Snap an endpoint inside an existing \n escape after the escape. */
   let split = idx => {
@@ -176,7 +174,7 @@ let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
           form: Tok(token),
         }),
       ],
-      ~elaborated,
+      ~statics,
     );
   switch (piece) {
   | Projector(pr) =>
@@ -189,9 +187,8 @@ let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
   };
 };
 
-let newline_in_string = (z, ~elaborated) =>
-  can_newline_in_string(z)
-    ? insert_text_in_string(z, "\n", ~elaborated) : None;
+let newline_in_string = (z, ~statics) =>
+  can_newline_in_string(z) ? insert_text_in_string(z, "\n", ~statics) : None;
 
 /* One action updates the string, removes the projector, and restores its
  * inner caret, so joining is a single undo step. Resolve by projector ID even
@@ -260,7 +257,7 @@ let go =
       z: Zipper.t,
       projector_list: list(Id.t),
       refractor_list: list(Id.t),
-      ~elaborated: Language.Exp.t,
+      ~statics: PageStatics.t,
       ~root,
     )
     : result(ZipperBase.t, Action.Failure.t) => {
@@ -308,7 +305,7 @@ let go =
       Some(remove(restore_syntax, focus, z));
     | [Projector(pr)] =>
       /* Switch projector kind: migrate refractor to new projector */
-      let+ piece = init(kind, Piece.unparenthesize(pr.syntax), ~elaborated);
+      let+ piece = init(kind, Piece.unparenthesize(pr.syntax), ~statics);
       let z =
         switch (piece) {
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
@@ -321,7 +318,7 @@ let go =
          like a `let ... in` header without its body, doesn't project:
          the code around it would expect the missing part. */
       let* term_id = seg_root_id(seg);
-      let+ piece = init(kind, seg, ~elaborated);
+      let+ piece = init(kind, seg, ~statics);
       let z =
         switch (piece) {
         | Projector(new_pr) => migrate_refractor(term_id, new_pr.id, z)
@@ -360,7 +357,7 @@ let go =
     | None => Error(Cant_project)
     };
   | NewlineInString =>
-    switch (newline_in_string(z, ~elaborated)) {
+    switch (newline_in_string(z, ~statics)) {
     | Some((z, id, offset)) =>
       FocusEffect.schedule_textarea(id, offset);
       Ok(z);
@@ -581,7 +578,7 @@ let with_selection_after_term =
 let try_place_syntax_projector =
     (
       ~term_data: TermData.t,
-      ~elaborated: Language.Exp.t,
+      ~statics: PageStatics.t,
       id: Id.t,
       kind: ProjectorCore.Kind.t,
       z: Zipper.t,
@@ -592,7 +589,7 @@ let try_place_syntax_projector =
     | [Projector(pr)] when ProjectorCore.Kind.equal(pr.kind, kind) =>
       Some(z)
     | [Projector(pr)] =>
-      let* piece = init(kind, Piece.unparenthesize(pr.syntax), ~elaborated);
+      let* piece = init(kind, Piece.unparenthesize(pr.syntax), ~statics);
       let z =
         switch (piece) {
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
@@ -600,7 +597,7 @@ let try_place_syntax_projector =
         };
       Some(replace_with(piece, focus, z));
     | seg =>
-      let* piece = init(kind, seg, ~elaborated);
+      let* piece = init(kind, seg, ~statics);
       let z =
         switch (seg_root_id(seg), piece) {
         | (Some(term_id), Projector(new_pr)) =>
@@ -616,7 +613,7 @@ let try_place_syntax_projector =
 let try_toggle_syntax_projector =
     (
       ~term_data: TermData.t,
-      ~elaborated: Language.Exp.t,
+      ~statics: PageStatics.t,
       id: Id.t,
       kind: ProjectorCore.Kind.t,
       z: Zipper.t,
@@ -633,7 +630,7 @@ let try_toggle_syntax_projector =
         };
       Some(remove(pr.syntax, focus, z));
     | [Projector(pr)] =>
-      let* piece = init(kind, Piece.unparenthesize(pr.syntax), ~elaborated);
+      let* piece = init(kind, Piece.unparenthesize(pr.syntax), ~statics);
       let z =
         switch (piece) {
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
@@ -641,7 +638,7 @@ let try_toggle_syntax_projector =
         };
       Some(replace_with(piece, focus, z));
     | seg =>
-      let* piece = init(kind, seg, ~elaborated);
+      let* piece = init(kind, seg, ~statics);
       let z =
         switch (seg_root_id(seg), piece) {
         | (Some(term_id), Projector(new_pr)) =>

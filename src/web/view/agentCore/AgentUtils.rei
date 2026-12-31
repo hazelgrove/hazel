@@ -12,6 +12,8 @@ let llm_context_snapshot_text:
     Chat.Model.t
   ) =>
   string;
+let tool_map:
+  (Haz3lcore.Zipper.t, Haz3lcore.CachedStatics.t) => Language.Statics.Map.t;
 let update_context:
   (
     ~session_mode: AgentGlobals.Model.session_mode,

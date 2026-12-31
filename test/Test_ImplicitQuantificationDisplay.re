@@ -1248,9 +1248,8 @@ let g : b -> a -> ? = f in g|},
             ~show_implicit_quantifiers,
             dummy_proj,
             ~sample_focus=Sample.Focus.init,
-            ~statics=Id.Map.empty,
+            ~statics=PageStatics.empty,
             ~dynamics=Id.Map.empty,
-            ~elaborated=None,
           ).
             utility;
         check(
@@ -1328,7 +1327,7 @@ let g : b -> a -> ? = f in g|},
         let s_off =
           CachedSyntax.mk(
             ~show_implicit_quantifiers=false,
-            ~info_map,
+            ~info_map=PageStatics.local(info_map),
             ~dyn_map,
             z,
           );
@@ -1355,7 +1354,7 @@ let g : b -> a -> ? = f in g|},
           CachedSyntax.calculate(
             ~show_implicit_quantifiers=false,
             z,
-            info_map,
+            PageStatics.local(info_map),
             dyn_map,
             s_off,
           );
@@ -1371,7 +1370,7 @@ let g : b -> a -> ? = f in g|},
           CachedSyntax.calculate(
             ~show_implicit_quantifiers=true,
             z,
-            info_map,
+            PageStatics.local(info_map),
             dyn_map,
             s_off,
           );
@@ -1405,7 +1404,7 @@ let g : b -> a -> ? = f in g|},
           CachedSyntax.calculate(
             ~show_implicit_quantifiers=false,
             z,
-            info_map,
+            PageStatics.local(info_map),
             dyn_map,
             s_on,
           );
@@ -1944,7 +1943,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
             CachedSyntax.mk(
               ~show_implicit_quantifiers,
               z,
-              ~info_map,
+              ~info_map=PageStatics.local(info_map),
               ~dyn_map=Dynamics.Map.empty,
             );
           let refractors = Id.Map.of_alist_exn(z.refractors.manuals);
@@ -1953,7 +1952,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
               ~refractors,
               ~syntax,
               ~indicated=None,
-              ~statics=info_map,
+              ~statics=PageStatics.local(info_map),
               ~dynamics=Dynamics.Map.empty,
               ~sample_focus=Sample.Focus.init,
               ~editor_active=true,

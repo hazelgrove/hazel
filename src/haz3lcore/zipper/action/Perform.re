@@ -50,8 +50,8 @@ let put_down = (z: Zipper.t, ~root) => {
   after == "" ? Some(z) : Zipper.move(Left, z);
 };
 
-let text_in_string = (~elaborated, z: Zipper.t, text: string) =>
-  ProjectorPerform.insert_text_in_string(z, text, ~elaborated)
+let text_in_string = (~statics, z: Zipper.t, text: string) =>
+  ProjectorPerform.insert_text_in_string(z, text, ~statics)
   |> Option.map(~f=((z, id, offset)) => {
        FocusEffect.schedule_textarea(id, offset);
        z;
@@ -406,6 +406,7 @@ let act =
     )
     : Action.Result.t((Zipper.t, option(Id.t))) => {
   /* Count the same automatic spaces that Enter put before a closing brace. */
+  let source = PageStatics.of_cache(statics);
   let new_member = settings.auto_reindent;
   let destruct = d =>
     Destruct.go(~new_member, d, z, ~root)
@@ -418,21 +419,17 @@ let act =
       ~case_rules=false,
       z,
     )
-    |> Option.bind(
-         ~f=Introduce.introduce(Indicated.ci_of(z, statics.info_map)),
-       )
+    |> Option.bind(~f=Introduce.introduce(Indicated.ci_of(z, source)))
     |> return(CantIntroduce)
   /* A linebreak never splits a string or label: an expression string
      becomes a text projector; anything else refuses the edit. */
   | Paste(clipboard)
       when
         String.contains(clipboard, '\n') && Zipper.within_string_or_label(z) =>
-    text_in_string(~elaborated=statics.elaborated, z, clipboard)
-    |> return(CantPaste)
+    text_in_string(~statics=source, z, clipboard) |> return(CantPaste)
   | Insert(char)
       when String.contains(char, '\n') && Zipper.within_string_or_label(z) =>
-    text_in_string(~elaborated=statics.elaborated, z, char)
-    |> return(Cant_insert)
+    text_in_string(~statics=source, z, char) |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
     switch (Parser.try_segment_paste(clipboard, z, ~root)) {
@@ -512,12 +509,7 @@ let act =
     |> Option.map(~f=LocalReformat.keep_inner_caret(~before=z))
     |> return(CantFormat)
   | Buffer(a) =>
-    Buffer.go(
-      ~ci=Indicated.ci_for_completion(z, statics.info_map),
-      a,
-      z,
-      ~root,
-    )
+    Buffer.go(~ci=Indicated.ci_for_completion(z, source), a, z, ~root)
     |> Result.map(~f=edited)
   | Project(a) =>
     ProjectorPerform.go(
@@ -526,25 +518,25 @@ let act =
       z,
       syntax.projector_list,
       ProjectorPerform.refractor_list(z),
-      ~elaborated=statics.elaborated,
+      ~statics=source,
       ~root,
     )
     |> Result.map(~f=edited)
   | AdjustIndent(d, _) => ok(adjust_indent_with_comments(~syntax, d, z))
   | Move(d) =>
     Move.go(
-      ~statics=statics.info_map,
+      ~statics=source,
       ~problem_ids=
         Sequence.append(
           /* A mark on syntax a projector folds away is reached at the
              projector. */
           Sequence.filter_map(
-            Sequence.of_list(statics.error_ids @ statics.warning_ids),
+            {
+              let marks = PageStatics.marks(source);
+              Sequence.of_list(marks.errors @ marks.warnings);
+            },
             ~f=
-              ErrorSites.located(
-                ~info_map=statics.info_map,
-                ~measured=syntax.measured,
-              ),
+              ErrorSites.located(~info_map=source, ~measured=syntax.measured),
           ),
           Sequence.filter_map(
             Sequence.of_list(Segment.holes(syntax.segment)), ~f=(g: Grout.t) =>
@@ -628,15 +620,10 @@ let act =
        )
     |> return(Cant_select)
   | Select(Term(Current)) =>
-    Select.select_enclosing_term(
-      syntax.term_data,
-      syntax.measured,
-      statics.info_map,
-      z,
-    )
+    Select.select_enclosing_term(syntax.term_data, syntax.measured, source, z)
     |> return(Cant_select)
   | Select(Smart(clicks, side)) =>
-    Select.smart(syntax.term_data, statics.info_map, ~side, clicks, z)
+    Select.smart(syntax.term_data, source, ~side, clicks, z)
     |> return(Cant_select)
   | Select(Term(Id(id, d))) =>
     switch (
@@ -909,7 +896,11 @@ let settle =
     )
     : Zipper.t => {
   let trigger = z =>
-    Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
+    Settle.trigger(
+      ~ci=Indicated.ci_of(was, PageStatics.of_cache(statics)),
+      z,
+      ~root,
+    );
   switch (a) {
   /* Layout keeps the code. Structural edits and comments settle before
      computing statics or reselecting lines. A selection can cut through

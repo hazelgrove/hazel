@@ -36,10 +36,9 @@ let cached_offside = (~globals: Web.Globals.t, ~model, ~dynamics=?, statics) => 
       error: false,
       warning: false,
     },
-    statics_map: Statics.Map.empty,
+    statics_map: PageStatics.empty,
     dynamics_map: Dynamics.Map.empty,
     sample_focus: Sample.Focus.init,
-    elaborated: None,
   };
   let view =
     Web.ProjectorView.mk_view(
@@ -110,10 +109,10 @@ module Frames = () => {
         error: false,
         warning: false,
       },
-      statics_map: Option.value(statics_map, ~default=info_map),
+      statics_map:
+        PageStatics.local(Option.value(statics_map, ~default=info_map)),
       dynamics_map: Dynamics.Map.empty,
       sample_focus: Sample.Focus.init,
-      elaborated: None,
     };
   };
   let acted = ref([]);

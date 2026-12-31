@@ -232,9 +232,8 @@ let check_page = (m: Web.History.Model.t) => {
     CachedSyntax.mk(
       ~show_implicit_quantifiers=
         globals.settings.core.show_implicit_quantifiers,
-      ~info_map=statics.info_map,
+      ~info_map=Haz3lcore.PageStatics.of_cache(statics),
       ~dyn_map=dynamics,
-      ~elaborated=Some(statics.elaborated),
       z,
     );
   require(
@@ -384,13 +383,14 @@ let discard = (z, old: CachedSyntax.t, shape_map, refractor_rows, id) => {
     measured,
     shape_map,
     refractor_rows,
-    shape_info_map: Id.Map.singleton(id, Test_ProbeDrawer.statics),
+    shape_info_map:
+      PageStatics.local(Id.Map.singleton(id, Test_ProbeDrawer.statics)),
   };
   let s =
     CachedSyntax.calculate(
       ~show_implicit_quantifiers=false,
       z,
-      Id.Map.empty,
+      PageStatics.empty,
       Id.Map.empty,
       stale,
     );

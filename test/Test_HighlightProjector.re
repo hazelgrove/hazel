@@ -47,7 +47,7 @@ let explain = (~caret_on=shown_projector, source: string) => {
     );
   let syntax =
     CachedSyntax.mk(
-      ~info_map=statics.info_map,
+      ~info_map=Haz3lcore.PageStatics.of_cache(statics),
       ~dyn_map=Dynamics.Map.empty,
       ~show_implicit_quantifiers=false,
       z,
@@ -58,7 +58,7 @@ let explain = (~caret_on=shown_projector, source: string) => {
     Web.ExplainThis.decide(
       ~docs=Web.ExplainThisModel.init,
       ~indicated=Indicated.index(z),
-      Indicated.ci_of(z, statics.info_map),
+      Indicated.ci_of(z, Haz3lcore.PageStatics.of_cache(statics)),
     );
   fst(Web.ExplainThis.color_map_of(~globals, decision))
   |> Id.Map.keys

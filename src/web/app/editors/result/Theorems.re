@@ -223,8 +223,9 @@ module Update = {
                      ctx
                      |> {
                        let.calc statics = statics;
-                       statics.info_map
-                       |> Statics.Map.ctx_of(id)
+                       Haz3lcore.PageStatics.(
+                         optional(ctx_of(id, of_cache(statics)))
+                       )
                        |> Option.value(~default=Ctx.empty)
                        |> List.fold_left(
                             ~f=Ctx.extend,

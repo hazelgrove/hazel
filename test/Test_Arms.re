@@ -543,7 +543,12 @@ let projection_drawing_law = {
     let info_map = statics.info_map;
     let error_ids = statics.error_ids;
     let measured = editor.syntax.measured;
-    let drawn = ErrorSites.drawn(~info_map, ~measured, error_ids);
+    let drawn =
+      ErrorSites.drawn(
+        ~info_map=Haz3lcore.PageStatics.local(info_map),
+        ~measured,
+        error_ids,
+      );
     let projs = measured_projections(editor);
     let proj_labels = List.concat_map(projs, ~f=p => p.label_ids);
     List.iter(
@@ -632,7 +637,12 @@ let test_issue_3709_examples = () =>
       let info_map = statics.info_map;
       let error_ids = statics.error_ids;
       let measured = editor.syntax.measured;
-      let drawn = ErrorSites.drawn(~info_map, ~measured, error_ids);
+      let drawn =
+        ErrorSites.drawn(
+          ~info_map=Haz3lcore.PageStatics.local(info_map),
+          ~measured,
+          error_ids,
+        );
       let projs = measured_projections(editor);
       let proj_labels = List.concat_map(projs, ~f=p => p.label_ids);
       let ok =

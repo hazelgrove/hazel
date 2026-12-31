@@ -11,7 +11,7 @@ open Language;
    around a tuple are drawn as part of it, and a projection's label is drawn by
    its projection (`.b` as one postfix operator). */
 let located =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) => {
+    (~info_map: PageStatics.t, ~measured: Measured.t, id: Id.t): option(Id.t) => {
   let is_measured = id =>
     Option.is_some(Measured.find_opt_by_id(id, measured));
   let rec on_body = e => {
@@ -25,14 +25,15 @@ let located =
     Some(id);
   } else {
     let body =
-      Option.bind(Statics.Map.lookup_exp(id, info_map), ~f=info =>
+      Option.bind(
+        PageStatics.optional(PageStatics.lookup_exp(id, info_map)), ~f=info =>
         on_body(info.user_term)
       );
     switch (body) {
     | Some(_) as site => site
     | None =>
       Option.bind(
-        Statics.Map.lookup(id, info_map),
+        PageStatics.optional(PageStatics.lookup(id, info_map)),
         ~f=Info.find_ancestor(~f=is_measured),
       )
     };
@@ -41,12 +42,15 @@ let located =
 
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */
-let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
+let enclosing_parens = (~info_map: PageStatics.t, id: Id.t): option(Id.t) =>
   switch (
-    Option.bind(Statics.Map.lookup(id, info_map), ~f=Info.parent_id_of)
+    Option.bind(
+      PageStatics.optional(PageStatics.lookup(id, info_map)),
+      ~f=Info.parent_id_of,
+    )
   ) {
   | Some(parent) =>
-    switch (Statics.Map.lookup(parent, info_map)) {
+    switch (PageStatics.optional(PageStatics.lookup(parent, info_map))) {
     | Some(
         InfoExp({
           user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
@@ -102,9 +106,9 @@ let is_projection_label = (id: Id.t, label: Label.t): bool =>
    are drawn together as one postfix operator, so a mark on the label (or on a
    term standing where a label belongs, inside a MultiHole label) is drawn by
    its enclosing projection. */
-let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) => {
+let enclosing_projection = (~info_map: PageStatics.t, id: Id.t): option(Id.t) => {
   let projection_at = parent =>
-    switch (Statics.Map.lookup(parent, info_map)) {
+    switch (PageStatics.optional(PageStatics.lookup(parent, info_map))) {
     | Some(
         InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
         InfoTyp({
@@ -129,7 +133,13 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       )
     | None => None
     };
-  switch (Statics.Map.ancestors_of(id, info_map)) {
+  switch (
+    Option.value_map(
+      PageStatics.optional(PageStatics.lookup(id, info_map)),
+      ~default=[],
+      ~f=Info.ancestors_of,
+    )
+  ) {
   | [parent, ...rest] =>
     switch (projection_at(parent)) {
     | Some(_) as found => found
@@ -147,7 +157,7 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
 
 /* The terms whose syntax draws the marks on `ids`, each once. */
 let drawn =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, ids: list(Id.t))
+    (~info_map: PageStatics.t, ~measured: Measured.t, ids: list(Id.t))
     : list(Id.t) =>
   List.concat_map(ids, ~f=id =>
     switch (located(~info_map, ~measured, id)) {

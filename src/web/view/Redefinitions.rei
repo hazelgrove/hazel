@@ -16,7 +16,7 @@ let message:
   (
     ~prelude: Language.Exp.t,
     ~scratch: Language.Exp.t,
-    Language.Statics.Map.t
+    Haz3lcore.PageStatics.t
   ) =>
   option(list(part));
 /* The same as text, code in backticks */

@@ -13,9 +13,8 @@ type t = {
   cached_ephemerals: Refractors.Map.t,
   projector_errors: Id.Map.t(ProjectorBase.error),
   missing_shards: list(Tile.t),
-  shape_info_map: Language.Statics.Map.t,
+  shape_info_map: PageStatics.t,
   shape_dyn_map: Language.Dynamics.Map.t,
-  shape_elaborated: option(Language.Exp.t),
   shape_show_implicit_quantifiers: bool,
 };
 let sexp_of_t: t => Sexplib.Sexp.t;
@@ -28,23 +27,19 @@ let refractor_syntax_piece: (Id.t, TermData.t) => Base.piece;
 let mk:
   (
     ~show_implicit_quantifiers: bool,
-    ~info_map: Language.Statics.Map.t,
+    ~info_map: PageStatics.t,
     ~dyn_map: Language.Dynamics.Map.t,
-    ~elaborated: option(Language.Exp.t)=?,
     Zipper.t
   ) =>
   t;
 let init: Zipper.t => t;
 let mark_old: t => t;
-let elaborated_phys_eq:
-  (option(Language.Exp.t), option(Language.Exp.t)) => bool;
 let calculate:
   (
     ~show_implicit_quantifiers: bool,
     Zipper.t,
-    Language.Statics.Map.t,
+    PageStatics.t,
     Language.Dynamics.Map.t,
-    ~elaborated: option(Language.Exp.t)=?,
     t
   ) =>
   t;

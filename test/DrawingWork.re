@@ -54,7 +54,7 @@ let probes = (~globals: Globals.t, model: CodeEditable.Model.t, run) => {
   let z = model.editor.state.zipper;
   let font_metrics = globals.live.font_metrics;
   let measured = syntax.measured;
-  let info_map = model.statics.info_map;
+  let info_map = PageStatics.of_cache(model.statics);
   let probe = (name, f) => {
     ignore(EditorWork.take_work());
     f();
@@ -71,7 +71,7 @@ let probes = (~globals: Globals.t, model: CodeEditable.Model.t, run) => {
         ~buffer_ids=[],
         ~refine_sort=
           (id, mold_out) =>
-            Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out),
+            PageStatics.refine_sort(~info_map, ~id, mold_out),
         syntax.segment,
       ),
     )

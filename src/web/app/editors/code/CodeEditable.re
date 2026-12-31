@@ -94,17 +94,19 @@ module Update = {
     | Structural(_) => u
     };
 
-  /* The actions that ask statics what the term at the caret, or a probed one,
-   * is. Typing asks too, and makes do with what it has: it is what statics
-   * waits for. */
+  /* These commands finish the deferred check before reading a type.
+     Typing itself can proceed without an answer. */
   let reads_term_info = (action: Action.t, z: Zipper.t): bool =>
     switch (action) {
     | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
     | Introduce
     | Select(Term(Current) | Smart(_))
-    | Move(Goal(BindingSiteOfIndicatedVar))
+    | Move(Goal(BindingSiteOfIndicatedVar | NextProblem(_)))
+    | Project(SetIndicated(_))
     | Buffer(Set(TyDi)) => true
     | Buffer(Accept) => z.selection.mode == Buffer(Unparsed)
+    | Insert(" ") =>
+      Option.exists(TyDi.token_to_left(z), ~f=Language.Token.is_livelit)
     | _ => false
     };
 
@@ -118,7 +120,8 @@ module Update = {
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) => {
       let model =
-        reads_term_info(action, model.editor.state.zipper) ? with_current_statics(model) : model;
+        reads_term_info(action, model.editor.state.zipper)
+          ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
           ~settings=settings.core,
@@ -215,8 +218,7 @@ module Update = {
       let model = opens ? with_current_statics(model) : model;
       let new_state =
         ContextMenu.WithContext.update(
-          ~info_map=model.statics.info_map,
-          ~elaborated=model.statics.elaborated,
+          ~info_map=PageStatics.of_cache(model.statics),
           ~zipper=model.editor.state.zipper,
           action,
           model.context_menu,
@@ -233,6 +235,38 @@ module Update = {
        * but can't immediately put down, move to next position of
        * interest, which is closet of: nearest position where can
        * put down, farthest position where can put down, next hole */
+      /* Only a fresh edit still at its original caret can be waiting
+         for an offer. Resolve that request before choosing between
+         acceptance and navigation. A visible buffer must pass validation
+         unchanged, including when history restored it. */
+      let editor = model.editor;
+      let z = editor.state.zipper;
+      let model =
+        if (editor.pending_edit
+            && CachedStatics.outdated(model.statics)
+            && settings.core.assist
+            && settings.core.statics
+            && !Selection.is_buffer(z.selection)) {
+          let current = with_current_statics(model);
+          let ci =
+            Indicated.ci_for_completion(
+              z,
+              PageStatics.of_cache(current.statics),
+            );
+          let zipper = Buffer.set_tydi_buffer(ci, z);
+          {
+            ...current,
+            editor: {
+              ...editor,
+              state: {
+                ...editor.state,
+                zipper,
+              },
+            },
+          };
+        } else {
+          model;
+        };
       let z = model.editor.state.zipper;
       let action: Action.t =
         Selection.is_buffer(z.selection)
@@ -531,7 +565,7 @@ module View = {
       (
         ~expand_selection=false,
         ~syntax: CachedSyntax.t,
-        ~info_map: Language.Statics.Map.t,
+        ~info_map: PageStatics.t,
         ~globals: Globals.t,
         ~on_apply: option(Id.t => Ui_effect.t(unit))=None,
         z: Zipper.t,
@@ -556,7 +590,7 @@ module View = {
       Arms.Indicated.term(
         ~refine_sort=
           (id, mold_out) =>
-            Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out),
+            PageStatics.refine_sort(~info_map, ~id, mold_out),
         ~simple_indication=globals.settings.simple_indication,
         ~font_metrics=globals.live.font_metrics,
         ~syntax,
@@ -812,6 +846,8 @@ module View = {
         ~shown,
         model: Model.t,
       ) => {
+    let source = PageStatics.of_cache(model.statics);
+    let marks = PageStatics.marks(source);
     let selected = EditMode.is_active(edit_mode);
     let inject =
       switch (edit_mode) {
@@ -899,8 +935,7 @@ module View = {
         ~handle_key=
           key_str =>
             ContextMenu.WithContext.handle_listener_key(
-              ~info_map=model.statics.info_map,
-              ~elaborated=model.statics.elaborated,
+              ~info_map=source,
               ~zipper=model.editor.state.zipper,
               ~dispatch_menu=a => inject(ContextMenu(a)),
               ~dispatch_action=perform_from_menu,
@@ -915,7 +950,7 @@ module View = {
         ? deco(
             ~expand_selection?,
             ~syntax=model.editor.syntax,
-            ~info_map=model.statics.info_map,
+            ~info_map=source,
             ~globals,
             ~on_apply=
               Some(id => inject(Perform(ApplyCompletion(One(id))))),
@@ -947,8 +982,7 @@ module View = {
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,
-                  ~info_map=model.statics.info_map,
-                  ~elaborated=model.statics.elaborated,
+                  ~info_map=source,
                   ~font_metrics=globals.live.font_metrics,
                   ~model=model.context_menu,
                   model.editor.state.zipper,
@@ -973,7 +1007,7 @@ module View = {
           ),
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
-        ~statics=model.statics.info_map,
+        ~statics=source,
         ~dynamics,
         ~sample_focus=zipper.refractors.sample_focus,
         ~editor_active=selected,
@@ -1004,13 +1038,12 @@ module View = {
         ProjectorView.Model.mk(
           ~syntax=model.editor.syntax,
           ~indicated=Indicated.for_decoration(zipper),
-          ~statics=model.statics.info_map,
+          ~statics=source,
           ~dynamics,
           ~sample_focus=zipper.refractors.sample_focus,
           ~editor_active=selected,
-          ~elaborated=Some(model.statics.elaborated),
-          ~error_ids=model.statics.error_ids,
-          ~warning_ids=model.statics.warning_ids,
+          ~error_ids=marks.errors,
+          ~warning_ids=marks.warnings,
         ),
         model.editor.syntax.projector_list,
       );

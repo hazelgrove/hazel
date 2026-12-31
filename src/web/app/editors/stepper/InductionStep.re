@@ -217,9 +217,12 @@ module F =
       };
     let scrut_statics = CodeEditable.Model.get_statics(scrut);
     let scrut_rep_id = Exp.rep_id(scrut_statics.elaborated);
+    let source = PageStatics.of_cache(scrut_statics);
     let scrut_ty = {
       let self_ty =
-        switch (Statics.Map.ty_of(scrut_rep_id, scrut_statics.info_map)) {
+        switch (
+          PageStatics.optional(PageStatics.ty_of(scrut_rep_id, source))
+        ) {
         | Some(ty) => ty
         | None =>
           raise(Failure("Missing type info for induction step scrutinee"))
@@ -228,7 +231,9 @@ module F =
     };
     let scrut_co_ctx = {
       let self_co_ctx =
-        switch (Statics.Map.lookup_exp(scrut_rep_id, scrut_statics.info_map)) {
+        switch (
+          PageStatics.optional(PageStatics.lookup_exp(scrut_rep_id, source))
+        ) {
         | Some({ co_ctx, _ }) => co_ctx
         | None => CoCtx.empty
         };

@@ -1144,7 +1144,7 @@ module View = {
       SampleFocusBar.view(
         ~globals,
         ~refractors=current_editor.editor.state.zipper.refractors,
-        ~info_map=current_editor.statics.info_map,
+        ~info_map=Haz3lcore.PageStatics.of_cache(current_editor.statics),
         ~indicated_id,
       );
 

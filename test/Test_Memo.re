@@ -331,7 +331,7 @@ let tests = (
         let mk_syntax = z =>
           CachedSyntax.mk(
             ~show_implicit_quantifiers=false,
-            ~info_map=Id.Map.empty,
+            ~info_map=PageStatics.empty,
             ~dyn_map=Id.Map.empty,
             z,
           );

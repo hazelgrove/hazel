@@ -76,10 +76,11 @@ let mk_diff =
        here was ~2 s of a 2.8 s update_definition */
     let mk_statics = (z: Zipper.t) =>
       switch (CachedStatics.offered_for(~settings, z)) {
-      | Some(st) => st.info_map
+      | Some(st) => Utils.tool_map(z, st)
       | None =>
         switch (CachedStatics.for_zipper(~settings, z, old_statics)) {
-        | Some(st) when !Id.Map.is_empty(st.info_map) => st.info_map
+        | Some(st) when PageStatics.count(PageStatics.of_cache(st)) > 0 =>
+          Utils.tool_map(z, st)
         | Some(_)
         | None => CompositionGo.Public.mk_statics(z)
         }
