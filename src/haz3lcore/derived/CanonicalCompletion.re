@@ -414,7 +414,9 @@ let keeps_forms =
         ~f=
           fun
           | Piece.Tile(t) => Tile.has_label(t, ["in"])
-          | _ => false,
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false,
       )
     );
   let takes_in = before => Option.is_some(Segment.take_in(before));
