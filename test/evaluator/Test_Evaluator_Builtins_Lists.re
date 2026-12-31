@@ -34,14 +34,63 @@ let cut = (xs, i) => {
   pair_result(source, int_list(before), int_list(after));
 };
 
+let sum = List.sum((module Int), ~f=Fn.id);
+let alternating_sum = xs =>
+  sum(List.mapi(xs, ~f=(i, x) => i mod 2 == 0 ? x : -x));
+
 /* Right subtraction alternates signs starting with plus. Left subtraction negates the sum. */
 let folds = xs => {
   let text = literal(xs);
   let source = Printf.sprintf("(fold_left(%s, fun (a,x) -> a - x, 0), fold_right(%s, fun (x,a) -> x - a, 0))", text, text);
-  let sum = List.sum((module Int), ~f=Fn.id);
-  let alternating = List.mapi(xs, ~f=(i, x) => i mod 2 == 0 ? x : -x);
-  pair_result(source, E.int(-sum(xs)), E.int(sum(alternating)));
+  pair_result(source, E.int(-sum(xs)), E.int(alternating_sum(xs)));
 };
+
+/* Every two-list operation stops at the shorter side, even when it is empty. */
+let paired = ((xs, ys)) => {
+  let n = min(List.length(xs), List.length(ys));
+  let pairs = List.zip_exn(List.take(xs, n), List.take(ys, n));
+  let source = Printf.sprintf(
+    {|let a = %s in let b = %s in
+    (zip(a, b), map2(a, b, fun (x,y) -> x - y),
+     all2(a, b, fun (x,y) -> x < y), any2(a, b, fun (x,y) -> x == y),
+     fold_left2(a, b, fun (acc,x,y) -> acc + x - y, 0),
+     fold_right2(a, b, fun (x,y,acc) -> x - y - acc, 0))|},
+    literal(xs), literal(ys));
+  let differences = List.map(pairs, ~f=((x,y)) => x - y);
+  let values = List.map(pairs, ~f=((x,y)) => E.tuple([E.int(x), E.int(y)]));
+  let expected = E.tuple([
+    E.list_lit(~ty=Language.IdTagged.FreshGrammar.Typ.unknown(Internal), values),
+    int_list(differences),
+    E.bool(List.for_all(pairs, ~f=((x,y)) => x < y)),
+    E.bool(List.exists(pairs, ~f=((x,y)) => x == y)),
+    E.int(sum(differences)), E.int(alternating_sum(differences)),
+  ]);
+  evaluation_test(source, expected, elaborate(AtOnce.exp(source)));
+};
+
+/* Sorting keeps all duplicates, unique keeps just the first of each. */
+let repeated = xs => {
+  let source = Printf.sprintf("let a = %s in (sort(int_compare, a), unique(a))", literal(xs));
+  pair_result(source, int_list(List.sort(xs, ~compare=Int.compare)),
+    int_list(List.stable_dedup(xs, ~compare=Int.compare)));
+};
+
+let unequal = QuickAndSlow.aim(~minimum=20, "unequal lengths");
+let duplicates = QuickAndSlow.aim(~minimum=3, "lists with duplicates");
+
+let paired_tests =
+  QuickAndSlow.law(
+    ~quick=2, ~count=48, ~aims=[unequal, duplicates],
+    "Paired calls consume a shared prefix and sorting and unique respect multiplicity",
+    QCheck.pair(lists, lists),
+    ((xs, ys)) => {
+      if (List.length(xs) != List.length(ys)) {QuickAndSlow.reach(unequal);};
+      if (List.contains_dup(xs, ~compare=Int.compare)) {QuickAndSlow.reach(duplicates);};
+      paired((xs,ys));
+      repeated(xs);
+      true;
+    },
+  );
 
 let position_tests =
   QuickAndSlow.law(
@@ -542,5 +591,6 @@ let tests = (
     ),
   ]
   @ DeclaredTypes.tests
-  @ position_tests,
+  @ position_tests
+  @ paired_tests,
 );

@@ -91,9 +91,58 @@ let needs_digits = ((sign, prefix)) => {
   true;
 };
 
+/* On small whole numbers every numeric representation denotes the same
+   integer. This table gives both arguments and expected results. */
+let forms = n => {
+  let signed = [("int", int(n)), ("sint", sint(n)), ("float", float(Float.of_int(n)))];
+  n < 0 ? signed : [("nat", nat(Bigint.of_int(n))), ...signed];
+};
+
+/* Conversion preserves a representable number, and only zero is false. */
+let numeric_conversions = n => {
+  let values = forms(n);
+  let digits = Int.to_string(n);
+  List.iter(values, ~f=((src, arg)) => {
+    List.iter(values, ~f=((dst, expected)) =>
+      if (!String.equal(src, dst)) {
+        expect(dst ++ "_of_" ++ src, arg, expected);
+      }
+    );
+    if (n < 0) {stopped("nat_of_" ++ src, arg);};
+    expect("bool_of_" ++ src, arg, bool(n != 0));
+    let text = String.equal(src, "float") ? digits ++ ".0" : digits;
+    expect("string_of_" ++ src, arg, string(text));
+    expect(src ++ "_of_string", string(text), arg);
+  });
+  if (n < 0) {stopped("nat_of_string", string(digits));};
+};
+
+/* A Boolean has the numeric value 0 or 1 and the literal text false or true. */
+let boolean_conversions = b => {
+  List.iter(forms(b ? 1 : 0), ~f=((dst, value)) =>
+    expect(dst ++ "_of_bool", bool(b), value)
+  );
+  let text = string(b ? "true" : "false");
+  expect("string_of_bool", bool(b), text);
+  expect("bool_of_string", text, bool(b));
+};
+
+let conversions =
+  QuickAndSlow.law(
+    ~quick=6, ~count=60,
+    "Every conversion agrees on small integers, booleans and their decimal or literal text",
+    QCheck.pair(Test_Atom.short_digits, QCheck.bool),
+    ((n, b)) => {
+      numeric_conversions(n);
+      boolean_conversions(b);
+      true;
+    },
+  );
+
 let tests = (
   "Builtins.Numbers",
   signed_arithmetic
+  @ conversions
   @ QuickAndSlow.law(~quick=20, ~count=200,
       "sint_of_float only converts in-range truncations", Test_Atom.any_float, small_integer)
   @ QuickAndSlow.law(~quick=8, ~count=60,
