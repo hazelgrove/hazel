@@ -1189,9 +1189,15 @@ let abbreviate_typ = (~render, ~available=12, t) => {
   (as_typ(x), w);
 };
 
-let whole_value = (~show_implicit_quantifiers, ~limit, e) =>
-  whole(~cleanup=cleanup_for(show_implicit_quantifiers), limit, Exp(e))
-  |> Option.map(~f=as_exp);
+/* A drawer shows the actual function, including its body. Only the
+   one-line probe may substitute <function>. Bound the syntax before
+   stripping casts, just as for the larger drawer's block printer. */
+let whole_value = (~show_implicit_quantifiers, ~limit, e) => {
+  let e =
+    show_implicit_quantifiers ? e : ImplicitQuantification.strip_exp_head(e);
+  whole(~cleanup=Syntax, limit, Exp(e))
+  |> Option.map(~f=t => DHExp.strip_ascriptions(as_exp(t)));
+};
 
 let small_type = (~limit, ty) =>
   Option.is_some(whole(~cleanup=Syntax, limit, Typ(ty)));

@@ -6926,7 +6926,13 @@ let rec print_written = (ty: t): string =>
     /* A single tuple argument has its own parentheses, `T((a, b))`, and several
        arguments have none, `T(a, b)`. */
     print_head(t1) ++ "(" ++ print_written(t2) ++ ")"
-  | TypTuple(ts) => String.concat(~sep=", ", List.map(~f=print_written, ts))
+  | TypTuple(ts) =>
+    /* As in ExpToSegment, write a labeled argument bare, including
+       before a call in a path has been resolved. */
+    String.concat(
+      ~sep=", ",
+      List.map(ts, ~f=t => print_written_entry(entry_of_arg(t))),
+    )
   | TypeMember(member) => print_written(member_as_written(member))
   | List(t) => "[" ++ print_written(t) ++ "]"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ print_written(t2)

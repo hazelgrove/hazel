@@ -10,7 +10,7 @@ let left(t : Tree(Int)) : Tree(Int) =
 in left
 ```
 
-The full outline reads as the printed type. Open Tree to see the definition with Int in place of a. A recursive mention stays a name. The random law checks the printed text through the parser, and separate tests check the one-step boundary with actual bindings and unreadable definitions.
+The full outline reads as the printed type. Open Tree to see the definition with Int in place of a. A recursive mention stays a name. When the checker records two different names for the same type, the inspector shows the type and reports both names. The random law checks the printed text through the parser, and separate tests check the one-step boundary with actual bindings and unreadable definitions.
 
 The outline tries the normal printer for one line up to a bounded number of occurrences. A product shared at both children on each level would otherwise print exponentially many entries. A wide signature can put its first few entries on screen before building a row for the rest. Naming is measured separately because it sees the enclosing scope.
 
