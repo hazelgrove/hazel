@@ -23,8 +23,14 @@ let rec text = (node: H.t): string =>
 /* The text the context panel shows for [entry], alone in its context: its
    columns (name, separator, type), each trimmed, a space apart. */
 let render = (entry: Ctx.entry): string =>
+  /* Check the whole declaration in a wide view. A narrow view can
+     replace a suffix with a count. */
   switch (
-    Web.ContextInspector.ctx_view(~globals, Ctx.of_entries([entry]))
+    Web.ContextInspector.ctx_view(
+      ~width=2048,
+      ~globals,
+      Ctx.of_entries([entry]),
+    )
     |> H.unsafe_convert_exn
   ) {
   | Element({ children: [Element({ children: columns, _ })], _ }) =>

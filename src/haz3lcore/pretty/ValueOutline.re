@@ -28,40 +28,59 @@ let change = (folds, key, choice) =>
   };
 
 let ellipsis = "…";
-let count_note = n => ellipsis ++ "+" ++ string_of_int(n);
+let count_note = (n, noun) =>
+  string_of_int(n) ++ " more " ++ noun ++ (n == 1 ? "" : "s");
 let cols = Unicode.Width.columns_of_string;
 let child_key = (key, i) =>
   String.is_empty(key) ? string_of_int(i) : key ++ "." ++ string_of_int(i);
 
 /* The count may walk a list spine. Taking a page neither allocates a node
    for the tail nor asks a printer about its members. */
-type node = {
+type node('source) = {
+  origin: option('source),
   inline: int => option(string),
-  shape,
+  shape: shape('source),
 }
-and shape =
+and shape('source) =
   | Leaf(int => Segment.t)
-  | Group(group)
-and group = {
+  | Group(group('source))
+and group('source) = {
   /* An alias is a reference. Never infer a request to follow it from the
      space occupied by its spelling. */
   reference: option(string),
+  noun: string,
   opener: string,
   closer: string,
   separator: string,
   count: Lazy.t(int),
-  take: int => list((string, node)),
+  take: int => list((string, node('source))),
+};
+let from = (value, n) => {
+  ...n,
+  origin: Some(value),
 };
 let leaf = (~inline, pretty) => {
+  origin: None,
   inline,
   shape: Leaf(pretty),
 };
 let group =
-    (~reference=?, ~inline, ~opener, ~closer, ~separator, ~child, items) => {
+    (
+      ~reference=?,
+      ~noun="item",
+      ~inline,
+      ~opener,
+      ~closer,
+      ~separator,
+      ~child,
+      items,
+    ) => {
+  origin: None,
   inline,
   shape:
     Group({
       reference,
+      noun,
       opener,
       closer,
       separator,
@@ -70,25 +89,26 @@ let group =
     }),
 };
 
-type body =
-  | Text(string)
+type body('source) =
+  | Text(string, option('source))
   | Summary(string, string)
+  | Reference(string, string, option('source))
   | Pretty(string, Segment.t, int)
-  | More(string, int, int);
+  | More(string, int, int, string);
 
-type out =
-  | Row(string, body, string)
-  | Block(block)
-and block = {
+type out('source) =
+  | Row(string, body('source), string)
+  | Block(block('source))
+and block('source) = {
   key: string,
   label: string,
   opener: string,
-  kids: list(out),
+  kids: list(out('source)),
   closer: string,
   suffix: string,
 };
 
-let rec rows = (o: out): int =>
+let rec rows = (o: out('source)): int =>
   switch (o) {
   | Row(_, Pretty(_, _, r), _) => max(1, r)
   | Row(_) => 1
@@ -187,7 +207,7 @@ let layout = (~width, ~rows, ~folds, root) => {
           ? [
             Row(
               "",
-              More(key, count - shown, min(count, shown + chunk)),
+              More(key, count - shown, min(count, shown + chunk), g.noun),
               "",
             ),
           ]
@@ -200,17 +220,23 @@ let layout = (~width, ~rows, ~folds, root) => {
         closer: g.closer,
         suffix,
       });
-    | Group({ reference: Some(name), _ }) => row(Summary(key, name))
+    | Group({ reference: Some(name), _ }) =>
+      row(Reference(key, name, n.origin))
     | Group(g) =>
       let brief = () => g.opener ++ ellipsis ++ g.closer;
-      let summary =
-        Poly.(choice == Some(false))
-          ? brief() : Option.value_or_thunk(flat(n, room), ~default=brief);
-      row(Summary(key, summary));
+      switch (Poly.(choice == Some(false)) ? None : flat(n, room)) {
+      | Some(s) => row(Text(s, n.origin))
+      | None => row(Summary(key, brief()))
+      };
     | Leaf(pretty) =>
       switch (flat(n, room)) {
-      | Some(s) => row(Text(s))
-      | None when opened || String.is_empty(key) && Option.is_none(choice) =>
+      | Some(s) => row(Text(s, n.origin))
+      | None
+          when
+            opened
+            || rows > 1
+            && String.is_empty(key)
+            && Option.is_none(choice) =>
         let seg = pretty(max(20, room));
         row(Pretty(key, seg, row_count(seg)));
       | None => row(Summary(key, ellipsis))

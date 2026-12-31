@@ -57,8 +57,8 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
     Abbreviate.small_type(~limit, ty) ? Some(text(print(ty))) : None;
   let atom = () =>
     leaf(~inline, width => print(ty) |> PrettySegment.prettify(~width));
-  let parts = (~opener, ~closer, ~separator="", ~child, xs) =>
-    group(~inline, ~opener, ~closer, ~separator, ~child, xs);
+  let parts = (~noun=?, ~opener, ~closer, ~separator="", ~child, xs) =>
+    group(~noun?, ~inline, ~opener, ~closer, ~separator, ~child, xs);
   let one = t => ("", child(t));
   let enclosed = t => ("", child(~already_paren=true, t));
   let entry = (item: Sig.t) =>
@@ -112,60 +112,65 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
         ),
       );
     };
-  switch (ty.term) {
-  | Sig(s) when !List.is_empty(Sig.items(s)) =>
-    parts(
-      ~opener="{",
-      ~closer="}",
-      ~separator=";",
-      ~child=entry,
-      Sig.items(s),
-    )
-  | Prod([_, ...rest] as xs) =>
-    parts(
-      ~opener=already_paren ? "" : "(",
-      ~closer=already_paren ? "" : ")",
-      ~separator=",",
-      ~child=component(~single=List.is_empty(rest)),
-      xs,
-    )
-  | Sum([_, ...rest] as xs) =>
-    let plus =
-      List.is_empty(rest)
-      || ConstructorMap.has_leading_plus(~ids=IdTagged.ids(ty), xs);
-    parts(
-      ~opener=plus ? "+" : "",
-      ~closer="",
-      ~separator=" +",
-      ~child=variant,
-      xs,
-    );
-  | Arrow(arg, result) =>
-    let side = ((place, t)) => one(operand(~settings, place, t));
-    parts(
-      ~opener="",
-      ~closer="",
-      ~separator=" ->",
-      ~child=side,
-      [(ExpToSegment.Argument, arg), (Result, result)],
-    );
-  | List(t) => parts(~opener="[", ~closer="]", ~child=one, [t])
-  | Parens(t) => parts(~opener="(", ~closer=")", ~child=enclosed, [t])
-  | _ =>
-    switch (Naming.definition(ctx, ty)) {
-    | None => atom()
-    | Some(def) =>
-      let name = text(print(ty));
-      group(
-        ~inline,
-        ~reference=name,
-        ~opener=name ++ " =",
+  let node =
+    switch (ty.term) {
+    | Sig(s) when !List.is_empty(Sig.items(s)) =>
+      parts(
+        ~opener="{",
+        ~closer="}",
+        ~separator=";",
+        ~noun="member",
+        ~child=entry,
+        Sig.items(s),
+      )
+    | Prod([_, ...rest] as xs) =>
+      parts(
+        ~opener=already_paren ? "" : "(",
+        ~closer=already_paren ? "" : ")",
+        ~separator=",",
+        ~child=component(~single=List.is_empty(rest)),
+        xs,
+      )
+    | Sum([_, ..._] as xs) =>
+      /* TypToSegment pads one id per variant at PadIds.pad_typ_ids.
+         Consequently a displayed sum always has its leading plus, even
+         when the inferred type came with a single id. */
+      parts(
+        ~opener="+",
         ~closer="",
-        ~separator="",
-        ~child=t => ("", child(Naming.called_applied(ctx, t))),
-        [def],
+        ~separator=" +",
+        ~noun="variant",
+        ~child=variant,
+        xs,
+      )
+    | Arrow(arg, result) =>
+      let side = ((place, t)) => one(operand(~settings, place, t));
+      parts(
+        ~opener="",
+        ~closer="",
+        ~separator=" ->",
+        ~child=side,
+        [(ExpToSegment.Argument, arg), (Result, result)],
       );
-    }
-  };
+    | List(t) => parts(~opener="[", ~closer="]", ~child=one, [t])
+    | Parens(t) => parts(~opener="(", ~closer=")", ~child=enclosed, [t])
+    | _ =>
+      switch (Naming.definition(ctx, ty)) {
+      | None => atom()
+      | Some(def) =>
+        let name = text(print(ty));
+        group(
+          ~inline,
+          ~reference=name,
+          ~opener=name ++ " =",
+          ~closer="",
+          ~separator="",
+          ~child=
+            t => ("", child(Naming.called_applied(ctx, Lazy.force(t)))),
+          [def],
+        );
+      }
+    };
+  already_paren ? node : from(ty, node);
 };
 let make = (~settings, ~ctx, ty) => make(~settings, ~ctx, ty);

@@ -31,14 +31,15 @@ let refocus = (head: Js.t(Dom_html.element), key, more) =>
     },
   );
 
-let mk = (~tabbable=true, ~change, ~view_seg, o: out) => {
-  let head = (~hidden=?, key, choice, label) => {
+let mk =
+    (~tabbable=true, ~view_inline=?, ~change, ~view_seg, o: out('source)) => {
+  let head = (~definition=false, key, choice, label) => {
     let (kind, attrs, caret) =
       switch (choice) {
       | Open(opening) => (
           "disclosure",
           [Attr.create("aria-expanded", Bool.to_string(!opening))],
-          opening ? "▸" : "▾",
+          definition ? "" : opening ? "▸" : "−",
         )
       | Show(_) => ("more", [], "")
       };
@@ -58,17 +59,15 @@ let mk = (~tabbable=true, ~change, ~view_seg, o: out) => {
       && !Util.Key.meta_held(evt)
       && !Js.to_bool(evt##.shiftKey);
     let name =
-      switch (choice) {
-      | Show(_) =>
-        "Show more, "
-        ++ Int.to_string(Option.value_exn(hidden))
-        ++ " remaining"
-      | Open(_) => String.is_empty(label) ? "Fold this entry" : label
-      };
+      definition
+        ? "Definition of " ++ label
+        : String.is_empty(label) ? "Fold this entry" : label;
     span(
       ~attrs=[
         Attr.create("aria-label", name),
-        Attr.classes(["fold-head", kind]),
+        Attr.classes(
+          ["fold-head", kind] @ (definition ? ["definition-name"] : []),
+        ),
         Attr.tabindex(tabbable ? 0 : (-1)),
         Attr.create("role", "button"),
         Attr.create("data-fold-head", key),
@@ -114,17 +113,27 @@ let mk = (~tabbable=true, ~change, ~view_seg, o: out) => {
   let row = nodes => div(~attrs=[Attr.classes(["fold-row"])], nodes);
   let rec view = o =>
     switch (o) {
-    | Row(label, Text(s), suffix) => row([text(label ++ s ++ suffix)])
+    | Row(label, Text(s, source), suffix) =>
+      switch (Option.both(view_inline, source)) {
+      | None => row([text(label ++ s ++ suffix)])
+      | Some((render, t)) => row([text(label), render(t), text(suffix)])
+      }
     | Row(label, Summary(key, s), suffix) =>
       row([head(key, Open(true), label ++ s), text(suffix)])
+    | Row(label, Reference(key, s, _), suffix) =>
+      row([
+        text(label),
+        head(~definition=true, key, Open(true), s),
+        text(suffix),
+      ])
     | Row(label, Pretty(key, seg, _), suffix) =>
       row([
         head(key, Open(false), label),
         div(~attrs=[Attr.classes(["fold-pretty"])], [view_seg(seg)]),
         text(suffix),
       ])
-    | Row(_, More(key, hidden, next), _) =>
-      row([head(~hidden, key, Show(next), count_note(hidden))])
+    | Row(_, More(key, hidden, next, noun), _) =>
+      row([head(key, Show(next), count_note(hidden, noun))])
     | Block(b) =>
       div(
         ~attrs=[Attr.classes(["fold-block"])],
