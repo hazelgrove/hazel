@@ -3565,18 +3565,11 @@ and uexp_to_info_map_core =
           let (elab_syn_ty, known, label_marks) =
             switch (l.term) {
             | Label(name) =>
-              switch (Typ.project_type(ts, name)) {
-              | Some(typ) =>
-                let place =
-                  List.findi(ts, ~f=(_, entry) =>
-                    phys_equal(TupleEntry.value(entry), typ)
-                  );
+              switch (Typ.project_field(ts, name)) {
+              | Some((place, typ)) =>
                 (
                   projected(typ),
-                  Option.value_map(
-                    place, ~default=Known.nothing, ~f=((i, _)) =>
-                    known(i)
-                  ),
+                  Option.value_map(place, ~default=Known.nothing, ~f=known),
                   [],
                 );
               | None => (
