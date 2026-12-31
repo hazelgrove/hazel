@@ -4681,7 +4681,7 @@ let probe_is_on_operand = (prefix, target, z) => {
 };
 
 /* A bracket at the end of a paste separates the pasted name from the
-   original operand, which keeps its id. */
+   original operand, which keeps its id and so its probe, if it has one. */
 let paste_keeps_operand = (prefix, target, i, actions, id, z) =>
   switch (i, actions) {
   | (0, [Action.Paste(s)])
@@ -4693,6 +4693,9 @@ let paste_keeps_operand = (prefix, target, i, actions, id, z) =>
          t.at == String.length(before)
          && String.equal(t.word, target)
          && Id.equal(t.tile, id)
+       )
+    && List.for_all(z.refractors.manuals, ~f=((probed, _)) =>
+         Id.equal(probed, id)
        )
     || QCheck.Test.fail_reportf(
          "paste_keeps_operand: %s in %s",
