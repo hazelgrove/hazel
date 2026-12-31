@@ -284,10 +284,7 @@ let group_targets = (~sort, targets, seg) =>
           switch (wrap_target(tree, i, target)) {
           | Some(p) => go(true, j + 1, [p, ...rev], after, todo)
           | None
-          | exception (
-                        Skel.Nonconvex_segment | Skel.Input_contains_secondary |
-                        Failure(_)
-                      ) =>
+          | exception (Skel.Nonconvex_segment | Failure(_)) =>
             go(changed, j + 1, List.rev_append(target, rev), after, todo)
           };
         | _ => go(changed, pos, rev, rest, todo)
@@ -490,23 +487,6 @@ let weave =
           let plus =
             Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
           loop([plus, ...List.rev_append(gap_pieces(gap), acc)], seg);
-        | [
-            Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile),
-            ...rest,
-          ]
-            when
-              Tile.is_paren_shaped(ap_tile)
-              && Tile.is_empty_tuple_shaped(unit_tile)
-              && peek(0) == Some("()") =>
-          /* nullary ap: the term prints f(()) (the nullary flag id is lost
-             to fresh annotations); the source spells f() — land the POSTFIX
-             empty-ap tile (operand-molded unit would read as juxtaposition) */
-          let (gap, _) = expect("()");
-          /* A module binder also takes a pattern here. The sort is
-             that of the application, not that of its argument. */
-          let sort = Tile.mold(ap_tile).out;
-          let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
-          loop([ap, ...List.rev_append(gap_pieces(gap), acc)], rest);
         | [p, ...rest] => loop(List.rev_append(weave_piece(p), acc), rest)
         }
       };
@@ -560,6 +540,20 @@ let weave =
       /* residual structural grout: either hole spelling is acceptable */
       let (gap, _) = expect_hole();
       gap_pieces(gap) @ [Piece.Grout(g)];
+    | Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile)
+        when
+          Tile.is_paren_shaped(ap_tile)
+          && Tile.is_empty_tuple_shaped(unit_tile)
+          && peek(0) == Some("()") =>
+      /* nullary ap: the term prints f(()) (the nullary flag id is lost
+         to fresh annotations); the source spells f() — land the POSTFIX
+         empty-ap tile (operand-molded unit would read as juxtaposition) */
+      let (gap, _) = expect("()");
+      /* A module binder also takes a pattern here. The sort is
+         that of the application, not that of its argument. */
+      let sort = Tile.mold(ap_tile).out;
+      let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
+      gap_pieces(gap) @ [ap];
     | Tile(t) when Tile.is_explicit_hole(t) =>
       /* source `?` keeps the explicit tile; `¿` means implicit Grout */
       let (gap, tok) = expect_hole();
@@ -851,16 +845,13 @@ let parsed_of_text =
        spliced separators (leading/trailing ;) fail the wrap parse and
        fall back — they are small. */
     switch (attempt(~materialize, "{" ++ String.strip(text) ++ "}")) {
-    | Some({
-        segment: [Tile({ children: [inner], _ } as bt)],
-        refractors,
-        targets,
-      })
+    | Some(
+        { segment: [Tile({ children: [inner], _ } as bt)], _ } as parsed,
+      )
         when Tile.has_label(bt, ["{", "}"]) =>
       Ok({
+        ...parsed,
         segment: inner,
-        refractors,
-        targets,
       })
     | _ =>
       /* keep the attempt's own note when it bailed; the generic wrap
