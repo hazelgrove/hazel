@@ -180,7 +180,7 @@ f@<{ type T; ? }>(1).v + 1|},
         "where no type parameter is expected",
         firsts ++ "let f : Counter -> Int = first in\nf(A)",
         Errors([
-          "first: Expecting type Counter -> Int but got inconsistent type poly t -> CounterOf(t) -> t",
+          "first: Expecting type Counter -> Int but got inconsistent type CounterOf(Int) -> Int",
         ]),
       ),
       row(
@@ -546,7 +546,7 @@ f@<{ type T; ? }>(1).v + 1|},
         sets
         ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<?>(IntOrd) in\nt.list(s.add(1, s.empty))",
         Gives({
-          ty: "[?]",
+          ty: "[Int]",
           value: "[1]",
         }),
       ),

@@ -200,25 +200,12 @@ let programs = [
 
 /* The members of `Counter`, as a value of it shows. */
 let counter_value = "{ type T = Int; let start = 0; let next = fun n:Int:Int -> (n + 1):Int; let read = fun n:Int:Int -> n:Int }";
-/* The same where the signature gives `type T = ?`: the module's own definition
-   of T stays, and its other members are cast to the signature's types. */
-let counter_value_around_a_hole = "{ type T = Int; let start = 0; let next = fun n:? -> n + 1; let read = fun n:? -> n:Int }";
 let list_of_two = value => "[" ++ value ++ ", " ++ value ++ "]";
 
 let design =
   List.concat_map(
-    List.map(programs, ~f=((name, program, value)) =>
-      (name, program, value, value)
-    )
-    @ [
-      (
-        "list",
-        two ++ "[A, Other]",
-        list_of_two(counter_value),
-        list_of_two(counter_value_around_a_hole),
-      ),
-    ],
-    ~f=((name, program, value, value_around_a_hole)) => {
+    programs @ [("list", two ++ "[A, Other]", list_of_two(counter_value))],
+    ~f=((name, program, value)) => {
     [
       line(
         name ++ ", T given",
@@ -233,18 +220,17 @@ let design =
       line(
         name ++ ", T given as a hole",
         by_name(~signature=with_hole, program),
-        Runs(value_around_a_hole),
+        Runs(value),
       ),
       line(
         name ++ ", T given as a hole, written out",
         written_out(~signature=with_hole, program),
-        Runs(value_around_a_hole),
+        Runs(value),
       ),
     ]
   });
 
-/* `a` is a type variable of the definition of `f`, which uses it: so it gets a
-   `typfun`, in which `same` is not at its type yet. A module `a` does neither. */
+/* Only the variable introduces a type binder in the scope of the path. */
 let variable_or_module = (binder, t) =>
   "let same : b -> b = fun x -> x in let f : a -> a = let n = ("
   ++ binder
@@ -252,7 +238,6 @@ let variable_or_module = (binder, t) =>
   ++ t
   ++ ")) in same in f@<Bool>(true)";
 let variable_is_used = [
-  "same: same has type b -> b; it needs a type argument, e.g. same@<Int>",
   "u: Expected a signature or tuple type, found type a",
 ];
 
@@ -2341,16 +2326,16 @@ let beside_left_out =
   Alcotest.test_case("a hole beside a member that is left out", `Quick, () =>
     List.iter(
       [
-        "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : ? } = m in (a.P : { let x : Int }).x",
-        "let m = { module P = { let h = 1; let x = 2; ? }$ } in ((m : { module P : ? }).P : { let x : Int }).x",
+        "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : Any } = m in (a.P : { let x : Int }).x",
+        "let m = { module P = { let h = 1; let x = 2; ? }$ } in ((m : { module P : Any }).P : { let x : Int }).x",
         "let a : { module P : { let x : Int; ? } } = { module P = { let h = 1; let x = 2; ? }$ } in a.P.h",
         "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : { let x : Int; ? } } = m in a.P.h",
         "(fun (a : { module P : { let x : Int; ? } }) -> a.P.h)({ module P = { let h = 1; let x = 2; ? }$ })",
         "module M = { module P = { let h = 1; let x = 2; ? }$ } in module N : { module P : { let x : Int; ? } } = M in module K = N.P in K.h",
         "module M : { module J : { let x : Int; ? } } = { module I = { let h = 1; let x = 2; ? }$; module J = I } in module K = M in K.J.h",
-        "let m = { let f = fun n : Int -> { let x = n; ? }$ } in let a : { let f : Int -> ? } = m in (a.f(1) : { let x : Int }).x",
-        "let m = { let xs = [{ let x = 1; ? }]$ } in let a : { let xs : [?] } = m in case a.xs | [p] => (p : { let x : Int }).x | _ => 0 end",
-        "let m = { let p = ({ let x = 1; ? }, 1)$ } in let a : { let p : (?, Int) } = m in let (q, _) = a.p in (q : { let x : Int }).x",
+        "let m = { let f = fun n : Int -> { let x = n; ? }$ } in let a : { let f : Int -> Any } = m in (a.f(1) : { let x : Int }).x",
+        "let m = { let xs = [{ let x = 1; ? }]$ } in let a : { let xs : [Any] } = m in case a.xs | [p] => (p : { let x : Int }).x | _ => 0 end",
+        "let m = { let p = ({ let x = 1; ? }, 1)$ } in let a : { let p : (Any, Int) } = m in let (q, _) = a.p in (q : { let x : Int }).x",
         "let a : { module Q : { let z : Int }; module P : { let x : Int; ? } } = { module Q = { let z = 1$ }; module P = { let h = 1; let x = 2; ? } } in a.P.h",
       ],
       ~f=program => {

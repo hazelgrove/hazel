@@ -7,7 +7,7 @@ let tests = (
       "The type of a fix is the outer one on its binder, not that of its name",
       `Quick,
       () => {
-        let fix = {|fix ((f : Int -> Int) : ?) -> fun n -> "x"|};
+        let fix = {|fix ((f : Int -> Int) : Any) -> fun n -> "x"|};
         check(
           int,
           "errors",

@@ -407,7 +407,7 @@ let reused_names = {
   let known = (~between="", u) =>
     "module M = { type A = Int; type B = (A, [B]); let x : B = (0, []) } in "
     ++ between
-    ++ "let known : M.B = M.x in let u : ? = "
+    ++ "let known : M.B = M.x in let u : Any = "
     ++ u
     ++ " in let v = if true then u else known in let (n, _) = v in n + 1";
   [
@@ -418,16 +418,16 @@ let reused_names = {
     ),
     runs(
       "a type expected inside a module of its name",
-      "type M = Int in let x : M = module M = { type T = String } in let u : ? = 2 in if true then u else 1 in x + 1",
+      "type M = Int in let x : M = module M = { type T = String } in let u : Any = 2 in if true then u else 1 in x + 1",
       "3",
     ),
     one_mismatch(
       "a value that fits only the inner module's type",
-      "module M = { type T = Int } in let x : M.T = module M = { type T = String } in let u : ? = \"hi\" in if true then u else \"bye\" in x + 1",
+      "module M = { type T = Int } in let x : M.T = module M = { type T = String } in let u : Any = \"hi\" in if true then u else \"bye\" in x + 1",
     ),
     runs(
       "a path that leaves its module's scope for another of that name",
-      "module M = { type T = String } in let x = module M = { type T = Int } in (1 : M.T) in let u : ? = 2 in let v = if true then u else x in v + 1",
+      "module M = { type T = String } in let x = module M = { type T = Int } in (1 : M.T) in let u : Any = 2 in let v = if true then u else x in v + 1",
       "3",
     ),
     one_mismatch(
@@ -441,7 +441,7 @@ let reused_names = {
     ),
     runs(
       "such a member at the cast of a function's argument",
-      "type F(b) = { type T = Int; let y : b } in let f = fun (m : { type T = Bool; let x : F(T) }) -> m in let u : ? = { type T = Bool; let x = { type T = Int; let y = true } } in f(u).x.y && true",
+      "type F(b) = { type T = Int; let y : b } in let f = fun (m : { type T = Bool; let x : F(T) }) -> m in let u : Any = { type T = Bool; let x = { type T = Int; let y = true } } in f(u).x.y && true",
       "true",
     ),
     runs(
@@ -452,7 +452,7 @@ let reused_names = {
     runs(
       "what does not fit a recursive member fails at its cast",
       known("(\"not an int\", [])"),
-      "let u : ? = \"not an int\" in (u : Int) + 1",
+      "let u : Any = \"not an int\" in (u : Int) + 1",
     ),
   ];
 };

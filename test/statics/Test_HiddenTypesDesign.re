@@ -1366,10 +1366,9 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
         ++ "(M.start, M.read)) | 2 => ? | _ => ("
         ++ other
         ++ "(N.start, N.read)) end) in\nr(x)",
-        Gives({
-          ty: "Int",
-          value: "0",
-        }),
+        Errors([
+          ": This expression hole would need a type outside its scope",
+        ]),
       ),
       row(
         "a value of one module and the function of another, in one branch",
@@ -1579,10 +1578,10 @@ module M : S = { type T = Int; let x = 1 } in M.x|},
         }),
       ),
       row(
-        "a question mark leaves the definition visible",
+        "a question mark takes the member definition",
         "type S={type T=?;type V=[T]} in module A:S={type T=Int;type V=[Int]} in A",
         Gives({
-          ty: "{ type T = ?; type V = [T] }",
+          ty: "{ type T = Int; type V = [T] }",
           value: "{ type T = Int; type V = [Int] }",
         }),
       ),
@@ -1673,15 +1672,15 @@ module M : S = { type T = Int; let x = 1 } in M.x|},
       ),
       row(
         "an explicit comparison at ?",
-        a ++ "(A.start : ?) == (A.start : ?)",
+        a ++ "(A.start : Any) == (A.start : Any)",
         Gives({
           ty: "Bool",
           value: "true",
         }),
       ),
       row(
-        "through ?",
-        a ++ "(A.start : ?) + 1",
+        "through Any",
+        a ++ "(A.start : Any) + 1",
         Gives({
           ty: "Int",
           value: "1",
@@ -2147,7 +2146,7 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
       ),
       row(
         "a value of unknown type at a hidden type",
-        a ++ "let h : ? = true in\nlet x : A.T = h in\n1",
+        a ++ "let h : Any = true in\nlet x : A.T = h in\n1",
         Gives({
           ty: "Int",
           value: "1",
@@ -2155,7 +2154,7 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
       ),
       row(
         "a failed cast names the submodule's type",
-        "type S={type T;let x:T} in type R={module B:S;type V=B.T;let f:V -> Int} in module M:R={module B={type T=Int;let x=1};type V=Int;let f(n)=n} in M.f((true:?))",
+        "type S={type T;let x:T} in type R={module B:S;type V=B.T;let f:V -> Int} in module M:R={module B={type T=Int;let x=1};type V=Int;let f(n)=n} in M.f((true:Any))",
         Gives({
           ty: "Int",
           value: "true:B.T",
@@ -2163,7 +2162,7 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
       ),
       row(
         "a value of unknown type, given to the module",
-        a ++ "let h : ? = true in\nA.read(h)",
+        a ++ "let h : Any = true in\nA.read(h)",
         Gives({
           ty: "Int",
           value: "true:T",

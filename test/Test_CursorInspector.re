@@ -437,16 +437,12 @@ let shown_on = (code: string, term: string): string => {
    drawn as a hole, which is no token, so of `(?)` only its parentheses would
    show here. */
 let unknown_entries = [
-  (
-    "let f : (Int, Int) -> Int = ? in fun x -> f(x, ?)",
-    "x, ?",
-    "(,)(Int,Int)",
-  ),
+  ("let f : (Int, Int) -> Int = ? in fun x -> f(x, ?)", "x, ?", "(Int,Int)"),
   /* nested */
   (
     "let f : ((Int, Int), Int) -> Int = ? in fun x -> f((x, ?), ?)",
     "(x, ?), ?",
-    "((,),)((Int,Int),Int)",
+    "((Int,Int),Int)",
   ),
   /* a pattern, expected to be of a type written with `(?)` */
   ("let p : [((?), Int)] = ? in let [(a, b)] = p in 1", "a, b", "(,)(?,Int)"),
@@ -2731,11 +2727,11 @@ let tests = (
              an implicit type function. */
           (
             "let g : (l=Int -> ?) = fun¦ x -> x in g",
-            "Int -> Int consistent with expected type Int -> ? lifted to ( l = Int -> Int ) by automatically adding label l",
+            "Int -> Int equals expected type lifted to ( l = Int -> Int ) by automatically adding label l",
           ),
           (
             "let g : (l=a -> ?) = fun¦ x -> x in g",
-            "a -> a consistent with expected type a -> ? lifted to ( l = a -> a ) by automatically adding label l",
+            "a -> a equals expected type lifted to ( l = a -> a ) by automatically adding label l",
           ),
           (
             "let v : (poly p -> (x=Int)) = 1¦ in v",
@@ -3341,21 +3337,7 @@ let tests = (
             /* the field's expectation refines the value's type */
             (
               "let r : (a=[Int]) = [] in r.a",
-              [
-                "[",
-                "]",
-                "[",
-                "Int",
-                "]",
-                "(",
-                "a",
-                "=",
-                "[",
-                "Int",
-                "]",
-                ")",
-                "a",
-              ],
+              ["[", "Int", "]", "(", "a", "=", "[", "Int", "]", ")", "a"],
             ),
             (
               "let r : (a=(b=Int)) = 1 in r.a",
@@ -3376,11 +3358,11 @@ let tests = (
             ),
             (
               "module M : { let x : (l = Int) } = { let x = fun y : a -> y } in M.x",
-              words("a -> a Int ( l = Int ) l"),
+              words("-> Int ( l = Int ) l"),
             ),
             (
               "module M : { let x : (l = (k = Int)) } = { let x = fun y : a -> y } in M.x",
-              words("a -> a Int ( l = ( k = Int ) ) l k"),
+              words("-> Int ( l = ( k = Int ) ) l k"),
             ),
             (
               "module M : { let x : (l = poly a -> a -> a) } = { let x = fun y : a -> y } in M.x",

@@ -1191,7 +1191,7 @@ let tests = (
       "a constructor at a recursive function type terminates",
       `Quick,
       () => {
-        /* The constructor is instantiated at `?`, as for any mismatch. */
+        /* Some(1) supplies Int even when the result cannot fit. */
         let none = ap(var("Option"), [t(Unknown(Internal))]);
         check_marks(
           "an arrow to itself",
@@ -1205,7 +1205,7 @@ let tests = (
         );
         check_marks(
           "a curried arrow",
-          [mismatch(var("T"), none)],
+          [mismatch(var("T"), ap(var("Option"), [int_t]))],
           "type T = Int -> Bool -> T in let x : T = Some(1) in x",
         );
         check_marks(
@@ -1339,12 +1339,12 @@ let tests = (
         );
         check_marks(
           "a unary constructor",
-          [mismatch(at_int, ap(var("Option"), [unknown]))],
+          [mismatch(at_int, ap(var("Option"), [int_t]))],
           grows ++ "let x : T(Int) = Some(1) in x",
         );
         check_marks(
           "two arrows per unfolding",
-          [mismatch(at_int, ap(var("Option"), [unknown]))],
+          [mismatch(at_int, ap(var("Option"), [int_t]))],
           "type T(a) = Int -> Int -> T((a, a)) in let x : T(Int) = Some(1) in x",
         );
       },
@@ -1365,7 +1365,7 @@ let tests = (
         );
         check_marks(
           "a unary constructor at two arrows",
-          [mismatch(t(Arrow(int_t, one_arrow)), option_unknown)],
+          [mismatch(t(Arrow(int_t, one_arrow)), option_int)],
           "let x : Int -> Int -> Option(Int) = Some(1) in x",
         );
         no_errors(

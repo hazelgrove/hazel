@@ -419,7 +419,7 @@ let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
 let coverage = (arms: list(string), arg: string, ty: string): verdict => {
   let src =
     Printf.sprintf(
-      "let f = fun (x : %s) -> case x %s end in f(%s : ?)",
+      "let f = fun (x : %s) -> case x %s end in f(%s : Any)",
       ty,
       Test_Statics_Prelude.numbered_arms(arms),
       arg,
@@ -528,6 +528,8 @@ let gives_the_same =
    program is then written with `?` for it, or with what it is. */
 let with_unknowns = (src: string): string =>
   Str.global_replace(Str.regexp("{[^{}]*}"), "?", src);
+let with_dynamic = (src: string): string =>
+  Str.global_replace(Str.regexp("{[^{}]*}"), "Any", src);
 let without_unknowns = (src: string): string =>
   String.filter(src, ~f=c => !Char.equal(c, '{') && !Char.equal(c, '}'));
 
@@ -1463,7 +1465,7 @@ let with_families: Gen.t((string, string)) = {
       raw_binding,
     ]);
   let* raw' = in_families(raw);
-  let* unknowns = pick([with_unknowns, without_unknowns]);
+  let* unknowns = pick([with_dynamic, without_unknowns]);
   Gen.return((unknowns(raw), unknowns(raw')));
 };
 
@@ -2552,7 +2554,7 @@ let program_with_repeated: Gen.t(string) = {
         weighted([
           (8, ""),
           (1, " : " ++ known),
-          (1, " : ?"),
+          (1, " : Any"),
           (1, " : Bool"),
         ]),
       ),
@@ -2586,7 +2588,7 @@ let program_with_repeated: Gen.t(string) = {
     let* parts =
       Gen.list_size(
         Gen.return(n),
-        weighted([(2, known), (2, "?"), (1, "Bool")]),
+        weighted([(2, known), (2, "Any"), (1, "Bool")]),
       );
     Gen.return(tuple(labels, parts));
   };
@@ -3210,7 +3212,7 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
           ~f=((ty2, ty3)) => {
             let src =
               Printf.sprintf(
-                "type R = (a=(R -> ?)) in type S = (a=(S -> Int)) in type T = (a=(T -> (T, ?))) in let v : ? = %s in (((((v : %s) : ?) : %s) : ?) : %s)",
+                "type R = (a=(R -> Any)) in type S = (a=(S -> Int)) in type T = (a=(T -> (T, Any))) in let v : Any = %s in (((((v : %s) : Any) : %s) : Any) : %s)",
                 v,
                 first,
                 ty2,
@@ -3661,43 +3663,45 @@ let tests = (
           "_",
         ],
         "[(a=1, b=2), (c=3, d=4)]",
-        "[?]",
+        "[Any]",
       )
     ),
     holds("Nor where the list is written whole", () =>
       coverage(
         ["[x : (a=Int, b=Int), (p, q)]", "[_, (c=p, d=q)]", "_"],
         "[(a=1, b=2), (c=3, d=4)]",
-        "[?]",
+        "[Any]",
       )
     ),
     holds(
       "An unlabeled value cast to a type with labels shows that it has none",
       () =>
-      soundness("let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : ?)")
+      soundness("let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : Any)")
     ),
     holds("A field an extension may replace has no known type", () =>
-      soundness("let x : (?, Int) = (a=1, 2) in ((a=true) ... x).a")
+      soundness("let x : (Any, Int) = (a=1, 2) in ((a=true) ... x).a")
     ),
     holds("A value with a label does not pass as one written with `_`", () =>
-      soundness("let f = fun (x : (_=?, Int)) -> x in f((a=1, 2) : ?)")
+      soundness("let f = fun (x : (_=Any, Int)) -> x in f((a=1, 2) : Any)")
     ),
     holds("A cast gives no tuple the same label twice", () =>
       soundness(
-        "let f = fun (x : (a=Int, ?)) -> (a=1) ... x in f((1, a=1) : ?)",
+        "let f = fun (x : (a=Int, Any)) -> (a=1) ... x in f((1, a=1) : Any)",
       )
     ),
-    holds("An entry of type (?) takes no label", () =>
-      soundness("let x : ((?), Int) = ((a=1, 2) : ?) in ((a=true) ... x).a")
-    ),
-    holds("An entry whose type is an alias of ? takes no label", () =>
+    holds("An entry of type (Any) takes no label", () =>
       soundness(
-        "type T = ? in let x : (T, Int) = ((a=1, 2) : ?) in ((a=true) ... x).a",
+        "let x : ((Any), Int) = ((a=1, 2) : Any) in ((a=true) ... x).a",
       )
     ),
-    holds("An entry whose type is a variable takes no label at ?", () =>
+    holds("An entry whose type is an alias of Any takes no label", () =>
       soundness(
-        "let f = typfun A -> fun (x : (A, Int)) -> if ((a=true) ... x).a then 1 else 0 in f@<?>((a=1, 2) : ?)",
+        "type T = Any in let x : (T, Int) = ((a=1, 2) : Any) in ((a=true) ... x).a",
+      )
+    ),
+    holds("An entry whose type is a variable takes no label at Any", () =>
+      soundness(
+        "let f = typfun A -> fun (x : (A, Int)) -> if ((a=true) ... x).a then 1 else 0 in f@<Any>((a=1, 2) : Any)",
       )
     ),
     /* 2782/F93: these showed `_=` */
@@ -3715,17 +3719,17 @@ let tests = (
     /* 2782/F104: the second gave 2, as its tuple had got a `_` */
     holds("A tuple gets no _ from the other branch", () =>
       precision(
-        "let x : {(Int, Bool)} = (1, true) in let y : ? = if true then x else (_=2, false) in case y | (a=u, b=v) => 1 | _ => 2 end",
+        "let x : {(Int, Bool)} = (1, true) in let y : Any = if true then x else (_=2, false) in case y | (a=u, b=v) => 1 | _ => 2 end",
       )
     ),
     holds("Branches of types that differ in what takes a label are cast", () =>
       soundness(
-        "let x : (?, Int) = (a=1, 2) in let y = if true then x else ((1, 2) : (_=?, Int)) in ((a=true) ... y).a",
+        "let x : (Any, Int) = (a=1, 2) in let y = if true then x else ((1, 2) : (_=Any, Int)) in ((a=true) ... y).a",
       )
     ),
-    holds("Also where an alias of ? is what takes none", () =>
+    holds("Also where an alias of Any is what takes none", () =>
       soundness(
-        "type A = ? in let x : (?, Int) = (a=1, 2) in let y = if true then x else ((1, 2) : (A, Int)) in ((a=true) ... y).a",
+        "type A = Any in let x : (Any, Int) = (a=1, 2) in let y = if true then x else ((1, 2) : (A, Int)) in ((a=true) ... y).a",
       )
     ),
     /* 2782/F108: the exception to Precision, which is to stay. Only a type that
@@ -3743,22 +3747,22 @@ let tests = (
           );
         gives(
           "2",
-          "let x : (a=Int, b=Int) = (1, 2) in ((x : ?) : (b=Int, a=Int)).b",
+          "let x : (a=Int, b=Int) = (1, 2) in ((x : Any) : (b=Int, a=Int)).b",
         );
         gives(
           "((1, 2):(b=Int, a=Int)).b",
-          "let x : ? = (1, 2) in ((x : ?) : (b=Int, a=Int)).b",
+          "let x : Any = (1, 2) in ((x : Any) : (b=Int, a=Int)).b",
         );
         gives(
           "2",
-          "let x : (a=Int, b=Int) = (1, 2) in case (x : ?) | (b=u, a=v) => u | _ => 0 end",
+          "let x : (a=Int, b=Int) = (1, 2) in case (x : Any) | (b=u, a=v) => u | _ => 0 end",
         );
         gives(
           "0",
-          "let x : ? = (1, 2) in case (x : ?) | (b=u, a=v) => u | _ => 0 end",
+          "let x : Any = (1, 2) in case (x : Any) | (b=u, a=v) => u | _ => 0 end",
         );
         gives("1", "let x : (a=Int, b=Int) = (1, 2) in ((a=7) ... x).a");
-        gives("7", "let x : ? = (1, 2) in ((a=7) ... x).a");
+        gives("7", "let x : Any = (1, 2) in ((a=7) ... x).a");
         gives("2", "let x : (b=Int, a=Int) = (a=1, b=2) in fst(x)");
         gives("1", "let x : ? = (a=1, b=2) in fst(x)");
       },
@@ -3793,20 +3797,20 @@ let tests = (
     ),
     holds("One that has them, in the type's order, does not depend on it", () =>
       precision(
-        "let x : {(a=Int, b=Int)} = (a=1, b=2) in ((x : ?) : (b=Int, a=Int)).b",
+        "let x : {(a=Int, b=Int)} = (a=1, b=2) in ((x : Any) : (b=Int, a=Int)).b",
       )
     ),
     /* 2782/F109: these were stuck and did not say why */
     holds("A function is put into a tuple of a recursive type", () =>
       gives_the_same(
         "1",
-        "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) -> 1) in (f : R).a(f)",
+        "type R = (a=(R -> Int)) in let f : Any = (fun (r : R) -> 1) in (f : R).a(f)",
       )
     ),
     holds("Also for a match", () =>
       gives_the_same(
         "1",
-        "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) -> 1) in let x = (f : R) in case x | (a=g) => g(x) end",
+        "type R = (a=(R -> Int)) in let f : Any = (fun (r : R) -> 1) in let x = (f : R) in case x | (a=g) => g(x) end",
       )
     ),
     /* 2782/F116: a second recursive type, or its unrolling, changed that */
@@ -3814,17 +3818,17 @@ let tests = (
       "But by no other cast that follows",
       `Quick,
       ~values=["1"],
-      ~types=["S", "?", "(a=?)", "(a=(R -> Int))"],
+      ~types=["S", "Any", "(a=Any)", "(a=(R -> Int))"],
     ),
     casts_after_recursive_type(
       "But by no other cast that follows, all of them",
       `Slow,
-      ~values=["1", "(fun (r : ?) -> 1)"],
+      ~values=["1", "(fun (r : Any) -> 1)"],
       ~types=[
         "R",
         "S",
         "T",
-        "?",
+        "Any",
         "(a=(R -> Int))",
         "(a=(S -> Int))",
         "(a=?)",
@@ -3838,7 +3842,7 @@ let tests = (
         ~f=e => {
           let src =
             Printf.sprintf(
-              "type R = (a=(?, R)) in let f = fun (_ : Int) -> ((a=(1, ?)) : R) in let (b, _) = (((%s : R) : (a=(Bool, ?))).a) in b",
+              "type R = (a=(Any, R)) in let f = fun (_ : Int) -> ((a=(1, ?)) : R) in let (b, _) = (((%s : R) : (a=(Bool, Any))).a) in b",
               e,
             );
           switch (result(src)) {
@@ -3892,8 +3896,8 @@ let tests = (
     ),
     holds("And keep their `_`", () =>
       gives_the_same(
-        "let f = fun (t : (?, ?)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_, _)(_=1, 2)",
-        "let f = fun (t : (?, ?)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_=1, 2)",
+        "let f = fun (t : (Any, Any)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_, _)(_=1, 2)",
+        "let f = fun (t : (Any, Any)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_=1, 2)",
       )
     ),
     test_case(
@@ -3913,7 +3917,7 @@ let tests = (
             "7",
           ),
           ("let g : (a=Int) -> Int = f(_, 3) in g(10)", "7"),
-          ("let g : ? = f(_, 3) in g(10)", "7"),
+          ("let g : Any = f(_, 3) in g(10)", "7"),
           ("let g : (Int, Int) -> Int = f(_, _) in g(10, 3)", "7"),
           ("f(b=_, a=_)(10, 3)", "-7"),
           ("let g : (Int, Int) -> Int = f(b=_, a=_) in g(10, 3)", "-7"),
@@ -3937,13 +3941,13 @@ let tests = (
     ),
     holds("A let shows the label that its value's type leaves open", () =>
       soundness(
-        "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
+        "let t : (a=Int, Any) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
       )
     ),
     holds(
       "A nested let pattern shows a label its value's type leaves open", () =>
       soundness(
-        "let t : ((?, ?), Int) = ((1, 2), 3) in let ((a=x, _), _) = t in x",
+        "let t : ((Any, Any), Int) = ((1, 2), 3) in let ((a=x, _), _) = t in x",
       )
     ),
     holds("A function that another calls shows the labels it asks for", () =>
@@ -3978,7 +3982,7 @@ let tests = (
     holds("Also where they are those of an alias", () =>
       switch (
         result(
-          "type P = (a=Int, b=Int) in let f = fun ((a=x, b=y) : P) -> x in let g : ? = f in g((1, 2))",
+          "type P = (a=Int, b=Int) in let f = fun ((a=x, b=y) : P) -> x in let g : Any = f in g((1, 2))",
         )
       ) {
       | Some(v) when shows_why(v) => Holds
@@ -3989,7 +3993,7 @@ let tests = (
     holds("A single value is put into the tuple of its label there", () =>
       gives_the_same(
         "(7, 17)",
-        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = sub(_, 3) in let call = fun h -> (h(10), h(20)) in call(g)",
+        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = sub(_, 3) in let call = fun (h : Any) -> (h(10), h(20)) in call(g)",
       )
     ),
     /* 2782/F128, F132, F135, F138, F139 */
@@ -4064,8 +4068,8 @@ let tests = (
       "Arguments of unknown type show the labels they lack", `Quick, () =>
       List.iter(
         [
-          "let g : ? = sub(b=_, a=_) in let v : ? = (10, 3) in g(v)",
-          "let g : ? = sub(_, _) in g(10, 3)",
+          "let g : Any = sub(b=_, a=_) in let v : Any = (10, 3) in g(v)",
+          "let g : Any = sub(_, _) in g(10, 3)",
           "map([(10, 3)], sub(_, _))",
         ],
         ~f=src =>
@@ -4079,7 +4083,7 @@ let tests = (
       )
     ),
     holds("Its size is shown", () =>
-      soundness("let t : ? = 1 in let (p : Int, q) = t in p")
+      soundness("let t : Any = 1 in let (p : Int, q) = t in p")
     ),
     /* 2782/F131: the first gave 7, and the others stopped without a word or
        gave the labeled tuple */
@@ -4087,12 +4091,12 @@ let tests = (
       "What asks for no labels, or for some further in, shows it", `Quick, () =>
       List.iter(
         [
-          "let f = fun (x : Int, y : Int) -> x - y in let v : ? = (a=10, b=3) in f(v)",
-          "let v : ? = (a=10, b=3) in let (x : Int, y : Int) = v in x - y",
-          "let f = fun ((a=x : Int, b=y : Int), z : Int) -> x - y + z in let v : ? = ((10, 3), 1) in f(v)",
-          "let v : ? = ((10, 3), 1) in let ((a=x : Int, b=y : Int), z : Int) = v in x - y + z",
-          "let v : ? = [(a=1, b=2)] in let l : [(Int, Int)] = v in l",
-          "let v : ? = fun x -> (a=1, b=2) in let f : Int -> (Int, Int) = v in f(1)",
+          "let f = fun (x : Int, y : Int) -> x - y in let v : Any = (a=10, b=3) in f(v)",
+          "let v : Any = (a=10, b=3) in let (x : Int, y : Int) = v in x - y",
+          "let f = fun ((a=x : Int, b=y : Int), z : Int) -> x - y + z in let v : Any = ((10, 3), 1) in f(v)",
+          "let v : Any = ((10, 3), 1) in let ((a=x : Int, b=y : Int), z : Int) = v in x - y + z",
+          "let v : Any = [(a=1, b=2)] in let l : [(Int, Int)] = v in l",
+          "let v : Any = fun x -> (a=1, b=2) in let f : Int -> (Int, Int) = v in f(1)",
         ],
         ~f=src =>
         switch (result(src)) {
@@ -4104,21 +4108,21 @@ let tests = (
     ),
     holds("A function shows the label, whatever its type became", () =>
       soundness(
-        "let f : (a=Int, ?) -> Int = fun (a=_, b=x : Int) -> x in f(a=1, c=2)",
+        "let f : (a=Int, Any) -> Int = fun (a=_, b=x : Int) -> x in f(a=1, c=2)",
       )
     ),
     /* 2782/F122: the exception to soundness for case patterns. */
     stops(
       "A case stops at a label its value's type leaves open",
-      "let t : (a=Int, ?) = (a=1, c=2) in case t | (a=_, b=x : Int) => x end",
+      "let t : (a=Int, Any) = (a=1, c=2) in case t | (a=_, b=x : Int) => x end",
     ),
     stops(
       "Also for a tuple within the value",
-      "type T = + A((a=Int, ?)) + B in case A((a=1, c=2)) | A((a=_, b=x : Int)) => x | B => 0 end",
+      "type T = + A((a=Int, Any)) + B in case A((a=1, c=2)) | A((a=_, b=x : Int)) => x | B => 0 end",
     ),
     /* 2782/F108: a cast shows the labels asked for in these */
     holds("A value of unknown type shows the labels that a let asks for", () =>
-      soundness("let t : ? = (a=1, 2) in let (b=x, y) = t in x")
+      soundness("let t : Any = (a=1, 2) in let (b=x, y) = t in x")
     ),
     holds("And those that a function asks for", () =>
       soundness(
@@ -4127,59 +4131,61 @@ let tests = (
     ),
     holds("Also in an order that the type would have told", () =>
       soundness(
-        "let x : ? = (b=1, a=2, 3) in let f = fun (a=p, b=q, r) -> p in f(x)",
+        "let x : Any = (b=1, a=2, 3) in let f = fun (a=p, b=q, r) -> p in f(x)",
       )
     ),
     holds("And a `_` that it asks for", () =>
-      soundness("let x : ? = (_=1, b=2) in let f = fun (p, _=q) -> p in f(x)")
+      soundness(
+        "let x : Any = (_=1, b=2) in let f = fun (p, _=q) -> p in f(x)",
+      )
     ),
     /* The programs of the review that had F115 taken out again: one did not
        end, one gave a value for `: ?` alone, and in the others the value was
        cast to what a rule asked that was not for it. */
     stops(
       "A function cast to another field stops at its own",
-      "let f = fun (a=_) -> 0 in ((f : ?) : (b=?) -> Int)((b=1))",
+      "let f = fun (a=_) -> 0 in ((f : Any) : (b=Any) -> Int)((b=1))",
     ),
     waits(
       "A field that is used is not found in it either",
-      "let v : ? = (b=2) in let f = fun (a=y : Int) -> y in f(v)",
+      "let v : Any = (b=2) in let f = fun (a=y : Int) -> y in f(v)",
     ),
     /* its cast shows why */
     waits(
       "A value of another label is not put into a parameter's field",
-      "let v : ? = (b=2) in let f = fun (a=(_ : Int)) -> 42 in f(v)",
+      "let v : Any = (b=2) in let f = fun (a=(_ : Int)) -> 42 in f(v)",
     ),
     waits(
-      "Nor if the function is ascribed `?`",
-      "let v : ? = (b=2) in let f = fun (a=(_ : Int)) -> 42 in (f : ?)(v)",
+      "Nor if the function is ascribed `Any`",
+      "let v : Any = (b=2) in let f = fun (a=(_ : Int)) -> 42 in (f : Any)(v)",
     ),
     waits(
       "Nor where the field is used",
-      "let v : ? = (b=2) in let f = fun (a=y : Int) -> y in (f : ?)(v)",
+      "let v : Any = (b=2) in let f = fun (a=y : Int) -> y in (f : Any)(v)",
     ),
     stops(
       "A case whose rules ascribe other labels",
-      "let v : (?, Bool) = (b=1, true) in case v | ((a=x, true) : (a=Int, Bool)) => x | ((b=x, false) : (b=Int, Bool)) => x end",
+      "let v : (Any, Bool) = (b=1, true) in case v | ((a=x, true) : (a=Int, Bool)) => x | ((b=x, false) : (b=Int, Bool)) => x end",
     ),
     stops_at_a_missing_case(
       "A case of a tuple rule and a rule for a number",
-      "let v : (Bool, ?) = (true, 42) in case v | (true, (a=x, b=_)) => x | (false, 42) => 0 end",
+      "let v : (Bool, Any) = (true, 42) in case v | (true, (a=x, b=_)) => x | (false, 42) => 0 end",
     ),
     stops_at_a_missing_case(
       "A case of tuples of two sizes",
-      "let v : (Bool, ?) = (true, (c=1, d=2, e=3)) in case v | (true, (a=x, b=_)) => x | (false, (c=x, d=_, e=_)) => x end",
+      "let v : (Bool, Any) = (true, (c=1, d=2, e=3)) in case v | (true, (a=x, b=_)) => x | (false, (c=x, d=_, e=_)) => x end",
     ),
     stops(
       "A case of a label in a pattern and one in its type",
-      "let v : (?, Bool) = (b=1, true) in case v | (a=x, true) => x | ((x : (b=Int)), false) => 0 end",
+      "let v : (Any, Bool) = (b=1, true) in case v | (a=x, true) => x | ((x : (b=Int)), false) => 0 end",
     ),
     stops_at_a_missing_case(
       "No rule is blamed that is not for the value",
-      "let v : (Bool, ?) = (true, 2) in case v | (false, (a=x, b=_)) => x | (true, 3) => 3 end",
+      "let v : (Bool, Any) = (true, 2) in case v | (false, (a=x, b=_)) => x | (true, 3) => 3 end",
     ),
     stops_at_a_missing_case(
       "Nor the first of two that miss it",
-      "let v : ? = (c=1, d=2) in case v | (a=x, b=y) => x | (e=x, f=y) => x end",
+      "let v : Any = (c=1, d=2) in case v | (a=x, b=y) => x | (e=x, f=y) => x end",
     ),
     test_case("Rules that ask for an open label cover the entry", `Quick, () =>
       List.iter(
@@ -4191,7 +4197,7 @@ let tests = (
         ],
         ~f=rules =>
         if (Option.is_none(
-              result("fun (t : (a=Int, ?)) -> case t " ++ rules ++ " end"),
+              result("fun (t : (a=Int, Any)) -> case t " ++ rules ++ " end"),
             )) {
           failf("%s has marks", rules);
         }
@@ -4200,7 +4206,7 @@ let tests = (
     holds("Rules of one constructor say nothing of another's", () =>
       gives_the_same(
         "4",
-        "type S = A(?) + B(?) in let s : S = B((c=1)) in case s | A((a=_)) => 1 | A((b=_)) => 2 | A(_) => 3 | B((c=_)) => 4 end",
+        "type S = A(Any) + B(Any) in let s : S = B((c=1)) in case s | A((a=_)) => 1 | A((b=_)) => 2 | A(_) => 3 | B((c=_)) => 4 end",
       )
     ),
     /* 2782/F117: the type left the label open, and the value got one */
@@ -4210,10 +4216,10 @@ let tests = (
       () =>
       List.iter(
         [
-          "let x : (a=Int, b=?) = (a=1, b=2) in (omit_all_labels(x) : (Int, c=Int))",
-          "let x : (a=?, c=?) = (a=1, c=2) in let (b=y, d=z) = omit_all_labels(x) in y",
-          "let x : (a=?, c=?) = (a=1, c=2) in let (b=y, z) = project_labels(x, `a`, `c`) in y",
-          "let t : ? = (a=1, c=2) in let (b=x, c=y) = select_labels(t, `a`, `c`) in x",
+          "let x : (a=Int, b=Any) = (a=1, b=2) in (omit_all_labels(x) : (Int, c=Int))",
+          "let x : (a=Any, c=Any) = (a=1, c=2) in let (b=y, d=z) = omit_all_labels(x) in y",
+          "let x : (a=Any, c=Any) = (a=1, c=2) in let (b=y, z) = project_labels(x, `a`, `c`) in y",
+          "let t : Any = (a=1, c=2) in let (b=x, c=y) = select_labels(t, `a`, `c`) in x",
         ],
         ~f=src =>
         if (Option.is_some(result(src))) {
@@ -4231,7 +4237,7 @@ let tests = (
           ("(a=1, b=2)", "let (b=y) = omit_labels(x, `a`) in y"),
         ],
         ~f=((v, use)) =>
-        switch (soundness("let x : (a=Int, ?) = " ++ v ++ " in " ++ use)) {
+        switch (soundness("let x : (a=Int, Any) = " ++ v ++ " in " ++ use)) {
         | Holds => ()
         | SaysNothing => failf("%s: the law says nothing", v)
         | Fails(message) => fail(message)
@@ -4250,16 +4256,16 @@ let tests = (
     /* 2782/F87: these gave p by its place, or 0 */
     waits(
       "A match does not take an entry by place that has its label",
-      "case ((1, a=2) : ?) | (a=p, q) => p | _ => 0 end",
+      "case ((1, a=2) : Any) | (a=p, q) => p | _ => 0 end",
     ),
     waits(
       "A match does not take an entry whose label is elsewhere",
-      "case ((a=1, 2) : ?) | (p, a=q) => p | _ => 0 end",
+      "case ((a=1, 2) : Any) | (p, a=q) => p | _ => 0 end",
     ),
     /* A more precise type has the entries in other places, where q is no Int. */
     waits(
       "Nor one whose type says another place",
-      "let v : (?, Int, ?) = ((a=1, 2, true) : ?) in case v | (p, q, a=r) => q + 1 | _ => 0 end",
+      "let v : (Any, Int, Any) = ((a=1, 2, true) : Any) in case v | (p, q, a=r) => q + 1 | _ => 0 end",
     ),
     /* 2782/F88: these gave 1 or 2, and another value or none for a valid fill
        of the hole */
@@ -4297,26 +4303,26 @@ let tests = (
     waits(
       "Two are not equal while a hole could give their types different labels",
       sums
-      ++ "let a : O((a=Int)) = N in let b : O((?=Int)) = N in (a : ?) == (b : ?)",
+      ++ "let a : O((a=Int)) = N in let b : O((?=Int)) = N in (a : Any) == (b : Any)",
     ),
     /* The elements of both lists have one type, whichever comes first. */
     waits(
       "Nor two lists, whose first element may say less than the others",
-      lists ++ "[(c : ?), (a : ?)] == [(b : ?)]",
+      lists ++ "[(c : Any), (a : Any)] == [(b : Any)]",
     ),
     waits(
       "And the other way round",
-      lists ++ "[(b : ?)] == [(c : ?), (a : ?)]",
+      lists ++ "[(b : Any)] == [(c : Any), (a : Any)]",
     ),
     waits(
       "And in a tuple in the lists",
-      lists ++ "[((c : ?), 1), ((a : ?), 1)] == [((b : ?), 1)]",
+      lists ++ "[((c : Any), 1), ((a : Any), 1)] == [((b : Any), 1)]",
     ),
     waits(
       "And in lists in them",
-      lists ++ "[[(c : ?)], [(a : ?)]] == [[], [(b : ?)]]",
+      lists ++ "[[(c : Any)], [(a : Any)]] == [[], [(b : Any)]]",
     ),
-    gives("false", lists ++ "[(c : ?), (a : ?)] == [(c : ?)]"),
+    gives("false", lists ++ "[(c : Any), (a : Any)] == [(c : Any)]"),
     gives("true", lists ++ "[(c : ?), (a : ?)] == [(a : ?), (c : ?)]"),
     waits(
       "A constructor function waits for the label it is cast to",
@@ -4381,30 +4387,30 @@ let tests = (
     waits(
       "It waits where the hole could be the label of the entry beside it",
       sums
-      ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
+      ++ "let x : O((?=Int, Any)) = N in let y : O((Any, a=Int)) = (x : Any) in y",
     ),
     filling_fault(
       "a label filled in a fixpoint pattern can stop a cast",
-      "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
+      "let x : (b=Any, Any) = fix (p0, ?=p1) -> ((b=true, true) : Any) in ((a=1) ... x).b",
     ),
     filling_fault(
       "equality with a constructor whose argument gains a label",
-      "type O(t) = + N + Got(t) in let x : O((?=Int, ?, ?)) = Got((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == Got((1, 2, true)))",
+      "type O(t) = + N + Got(t) in let x : O((?=Int, Any, Any)) = Got((1, 2, true)) in let u : Any = x in let y : O((?=Int, Int, Any)) = u in (y == Got@<Any>((1, 2, true)))",
     ),
     /* The exception to filling */
     gives(
       "N",
-      sums ++ "let x : O((?=Int)) = N in let y : O((?=Int)) = (x : ?) in y",
+      sums ++ "let x : O((?=Int)) = N in let y : O((?=Int)) = (x : Any) in y",
     ),
     waits(
       "It waits with the two filled apart",
-      sums ++ "let x : O((a=Int)) = N in let y : O((b=Int)) = (x : ?) in y",
+      sums ++ "let x : O((a=Int)) = N in let y : O((b=Int)) = (x : Any) in y",
     ),
     holds("An arm for one label leaves the values with another", () =>
-      coverage(["(a=p)", "(b=q)"], "(b=3)", "?")
+      coverage(["(a=p)", "(b=q)"], "(b=3)", "Any")
     ),
     holds("A wildcard after labeled entries is not redundant", () =>
-      coverage(["(a=p, b=q)", "_"], "(c=1, d=2)", "(?, ?)")
+      coverage(["(a=p, b=q)", "_"], "(c=1, d=2)", "(Any, Any)")
     ),
     /* The first is what seed 101 of the law found: its last rule was marked, as if
        the first two had no labels, and ran. */
@@ -4414,17 +4420,17 @@ let tests = (
       () =>
       List.iter(
         [
-          (["(b=p, q)", "(p, b=q)", "_"], "(?, ?)", []),
-          (["(p, b=q)", "(b=p, q)", "_"], "(?, ?)", []),
-          (["(a=p, b=q)", "(c=p, d=q)", "_"], "(?, ?)", []),
+          (["(b=p, q)", "(p, b=q)", "_"], "(Any, Any)", []),
+          (["(p, b=q)", "(b=p, q)", "_"], "(Any, Any)", []),
+          (["(a=p, b=q)", "(c=p, d=q)", "_"], "(Any, Any)", []),
           (
             ["(b=p, q, r)", "(p, b=q, r)", "(p, q, b=r)", "_"],
-            "(?, ?, ?)",
+            "(Any, Any, Any)",
             [],
           ),
-          (["(b=p, q)", "(p, b=q)", "_"], "?", []),
-          (["(b=p, q)", "(p, q)", "_"], "(?, ?)", [2]),
-          (["(p, q)", "(b=p, q)", "_"], "(?, ?)", [1, 2]),
+          (["(b=p, q)", "(p, b=q)", "_"], "Any", []),
+          (["(b=p, q)", "(p, q)", "_"], "(Any, Any)", [2]),
+          (["(p, q)", "(b=p, q)", "_"], "(Any, Any)", [1, 2]),
           (["(b=p, q)", "(p, b=q)", "_"], "(b=Int, Int)", [1, 2]),
         ],
         ~f=((arms, ty, expected)) => {
@@ -4461,10 +4467,10 @@ let tests = (
       "So does a value in a sum, a recursive or a polymorphic type", `Quick, () =>
       List.iter(
         [
-          "type T = (a=Int, b=[T]) in type U = + Box(T) in let v : ? = (1, []) in Box(v)",
-          "type U = + Box(poly a -> (x=Int, y=Int)) in let v : ? = typfun a -> (1, 2) in case Box(v) | Box(f) => f@<Int> end",
-          "type U = + Box(+ Some((a=Int, b=Int))) in let v : ? = Some((1, 2)) in Box(v)",
-          "let v : ? = Some((1, 2)) in type S = + Some((a=Int, b=Int)) in let f = fun (Some(a=p : Int, b=q : Int)) -> p in f(v)",
+          "type T = (a=Int, b=[T]) in type U = + Box(T) in let v : Any = (1, []) in Box(v)",
+          "type U = + Box(poly a -> (x=Int, y=Int)) in let v : Any = typfun a -> (1, 2) in case Box(v) | Box(f) => f@<Int> end",
+          "type U = + Box(+ Some((a=Int, b=Int))) in let v : Any = Some((1, 2)) in Box(v)",
+          "let v : Any = Some((1, 2)) in type S = + Some((a=Int, b=Int)) in let f = fun (Some(a=p : Int, b=q : Int)) -> p in f(v)",
         ],
         ~f=src =>
         switch (result(src)) {

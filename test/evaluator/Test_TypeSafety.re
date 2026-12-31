@@ -1914,14 +1914,14 @@ let tests = (
         /* A recursive definition meets the same label demand as a plain one. */
         let check =
           cast_mark(
-            ~expected="(z=Int -> Int, ?)",
+            ~expected="(z=Int -> Int, Any)",
             ~actual="(x=? -> Int, z=? -> Int)",
           );
         check(
-          "let ((x=f,z=g):(z=(Int -> Int),?)):(?,?) = (x=(fun n -> 1),z=(fun n -> 2)) in 0",
+          "let ((x=f,z=g):(z=(Int -> Int),Any)):(Any,Any) = (x=(fun n -> 1),z=(fun n -> 2)) in 0",
         );
         check(
-          "let ((x=f,z=g):(z=(Int -> Int),?)):(?,?) = (x=(fun n -> if n < 1 then 1 else f(n - 1)),z=(fun n -> 2)) in 0",
+          "let ((x=f,z=g):(z=(Int -> Int),Any)):(Any,Any) = (x=(fun n -> if n < 1 then 1 else f(n - 1)),z=(fun n -> 2)) in 0",
         );
       },
     ),
@@ -1941,7 +1941,7 @@ let tests = (
         );
         cast_mark(
           ~expected="[Int]",
-          ~actual="poly t -> t -> t",
+          ~actual="? -> ?",
           "let f = fun (x:t) -> x in (f : [Int])",
         );
         cast_mark(
@@ -2664,7 +2664,10 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       "let m : ? = {let a=1} in project_labels(m, `a`)",
     ),
     holds_of(~speed=`Quick, "select_labels(?, _)"),
-    holds_of(~speed=`Quick, "let m : ? = {let a=1} in select_labels(m, `a`)"),
+    holds_of(
+      ~speed=`Quick,
+      "let m : Any = {let a=1} in select_labels(m, `a`)",
+    ),
     holds_of("omit_labels(((a=1,?=true):?),`b`)"),
     holds_of("omit_labels((a=1,?=true),`a`)"),
     holds_of("group_by_label(?,`a`)"),

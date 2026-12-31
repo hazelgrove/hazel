@@ -436,7 +436,7 @@ let programs = [
   {|let p : (a=Int, b=Int) = (a=1, b="s", c=3) in p|},
   "let p : (a=Int, b=Int) = (a=1, c=3) in p",
   "let x : String = 4 in x",
-  {|if false then 1 else ("" : ?)|},
+  {|if false then 1 else ("" : Any)|},
   {|if true then 1 else "a"|},
   {|case 1 | 0 => true | _ => "a" end|},
   "module M = { let x = 1 } in M + 1",
@@ -540,7 +540,7 @@ let tests = (
       "Cases that do not meet leave a variable bound to them unknown, not to be inferred",
       {|let f = case 1 | 0 => (fun x -> x + 1) | _ => "a" end in f([1, "s"])|},
       [
-        "Expecting branches to have consistent types but got types: ? -> Int, String",
+        "Expecting branches to have consistent types but got types: Int -> Int, String",
       ],
     ),
     marked_with(
@@ -1686,7 +1686,7 @@ let tests = (
     ),
     unmarked(
       "A fix binder's elements written with different types leave the body's open",
-      {|let p : [?] = fix [x : String, y : Bool] -> ["s", true] in p|},
+      {|let p : [Any] = fix [x : String, y : Bool] -> ["s", true] in p|},
     ),
     unmarked(
       "A fix binder's empty label leaves an open entry of the body open",
@@ -1703,7 +1703,7 @@ let tests = (
     ),
     marks_by_sort(
       "A type on a fix binder's entry is kept beside repeated labels where the expected type is open",
-      "let p : (?, Int) = fix ((a=x : String, a=y), z) -> ((1, 2), 3) in p",
+      "let p : (Any, Int) = fix ((a=x : String, a=y), z) -> ((1, 2), 3) in p",
       [
         "Exp: Expecting type String but got inconsistent type Int",
         "Label: Duplicate label",
@@ -1722,7 +1722,7 @@ let tests = (
     ),
     marks_by_sort(
       "A type on a fix binder's element is kept beside one with repeated labels",
-      {|let p : ? = fix [(a=x, a=y), (z : Int, w)] -> [("s", 2)] in p|},
+      {|let p : Any = fix [(a=x, a=y), (z : Int, w)] -> [("s", 2)] in p|},
       [
         "Exp: Expecting type Int but got inconsistent type String",
         "Label: Duplicate label",

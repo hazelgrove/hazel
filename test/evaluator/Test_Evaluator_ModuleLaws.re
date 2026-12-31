@@ -826,41 +826,41 @@ let gen_sig: Gen.t(string) = {
 /* How a module gets to where it is `m`. What is never run is `?`, or its type would be
    expected of the module. */
 let through_unknown_ways_before = [
-  "let m : ? = $ in ",
-  "let m = ($ : ?) in ",
-  "let n = $ in let m : ? = n in ",
-  "let n = $ in let m = (n : ?) in ",
-  "let (u, m) : (Int, ?) = (0, $) in ",
-  "let f : ? = fun u -> $ in let m = f(0) in ",
-  "let g = fun u -> $ in let f : ? = g in let m = f(0) in ",
-  "let q : ? = { let i = $ } in let m = q.i in ",
-  "let q : { let i : ? } = { let i = $ } in let m = q.i in ",
-  "let m = (typfun a -> fun (z : a) -> z)@<?>($) in ",
-  "let m = (if true then ($ : ?) else (0 : ?)) in ",
-  "type S = + A(?) + B in let m = case (A($) : S) | A(m) => m | B => (0 : ?) end in ",
+  "let m : Any = $ in ",
+  "let m = ($ : Any) in ",
+  "let n = $ in let m : Any = n in ",
+  "let n = $ in let m = (n : Any) in ",
+  "let (u, m) : (Int, Any) = (0, $) in ",
+  "let f : Any = fun u -> $ in let m = f(0) in ",
+  "let g = fun u -> $ in let f : Any = g in let m = f(0) in ",
+  "let q : Any = { let i = $ } in let m = q.i in ",
+  "let q : { let i : Any } = { let i = $ } in let m = q.i in ",
+  "let m = (typfun a -> fun (z : a) -> z)@<Any>($) in ",
+  "let m = (if true then ($ : Any) else (0 : Any)) in ",
+  "type S = + A(Any) + B in let m = case (A($) : S) | A(m) => m | B => (0 : Any) end in ",
   /* beside a member that is left out */
-  "let q = { module I = $; let k = 3 } in let r : { module I : ? } = q in let m = r.I in ",
-  "let r : { module I : ? } = { let k = 3; module I = $ } in let m = r.I in ",
+  "let q = { module I = $; let k = 3 } in let r : { module I : Any } = q in let m = r.I in ",
+  "let r : { module I : Any } = { let k = 3; module I = $ } in let m = r.I in ",
 ];
 /* The same, where `*` is what is done with it. */
 let through_unknown_around = [
   "(fun m -> *)($)",
-  "(fun (m : ?) -> *)($)",
+  "(fun (m : Any) -> *)($)",
   "(fun (u, m) -> *)(0, $)",
   "(let f = fun m -> * in f($))",
-  "(case ([$] : [?]) | [m] => * | _ => (0 : ?) end)",
-  "(case ((0, $) : ?) | (_, m) => * end)",
-  "(case (0, $) | ((_, m) : ?) => * end)",
-  "(type S = + A(?) + B in case (A($) : S) | A(m) => * | B => (0 : ?) end)",
-  "(type S = + A(?) + B(Int) in let s : S = A($) in case s | A(m) => * | B(_) => (0 : ?) end)",
-  "(type S = + A(?) + B(?) in let s : ? = (A($) : S) in case (s : S) | A(m) => * | B(_) => (0 : ?) end)",
+  "(case ([$] : [Any]) | [m] => * | _ => (0 : Any) end)",
+  "(case ((0, $) : Any) | (_, m) => * end)",
+  "(case (0, $) | ((_, m) : Any) => * end)",
+  "(type S = + A(Any) + B in case (A($) : S) | A(m) => * | B => (0 : Any) end)",
+  "(type S = + A(Any) + B(Int) in let s : S = A($) in case s | A(m) => * | B(_) => (0 : Any) end)",
+  "(type S = + A(Any) + B(Any) in let s : Any = (A($) : S) in case (s : S) | A(m) => * | B(_) => (0 : Any) end)",
 ];
 let known = [
   "let m = $ in ",
   "let n = $ in let m = n in ",
   "let q = { let i = $ } in let m = q.i in ",
   "let f = fun u -> $ in let m = f(0) in ",
-  "let l = [$] in case l | [m] => * | _ => (0 : ?) end",
+  "let l = [$] in case l | [m] => * | _ => (0 : Any) end",
 ];
 
 let gen_hole_use = (~short): Gen.t(with_hole) => {
@@ -889,7 +889,7 @@ let gen_hole_use = (~short): Gen.t(with_hole) => {
   let* through_unknown = oneof_list_weighted([(4, true), (1, false)]);
   let* way =
     short
-      ? return(through_unknown ? "let m : ? = $ in " : "let m = $ in ")
+      ? return(through_unknown ? "let m : Any = $ in " : "let m = $ in ")
       : through_unknown
           ? oneof_list(
               List.map(through_unknown_ways_before, ~f=w => w ++ "*")

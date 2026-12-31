@@ -198,7 +198,7 @@ let refused_if_labels_do_not_fit = literal =>
 let pattern_program = ({ entries, label, field, _ } as literal) => {
   let vars = List.mapi(entries, ~f=(i, _) => "p" ++ Int.to_string(i));
   Printf.sprintf(
-    "let f : (%s=%s) -> ? = fun %s -> [%s] in f%s",
+    "let f : (%s=%s) -> Any = fun %s -> [%s] in f%s",
     label,
     fst(field),
     written(List.map2_exn(entries, vars, ~f=((l, _), var) => (l, var))),

@@ -485,8 +485,8 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "typfun T -> fun (x : T) -> ((typfun T -> x) : Int)",
-          "inconsistent type poly T -> T" ++ tag ++ "$",
+          "typfun T -> fun (x : T) -> ([(typfun T -> x)] : Int)",
+          "inconsistent type \\[poly T -> T" ++ tag ++ "]$",
         )
       ),
       test_case(
@@ -494,8 +494,8 @@ let tests = [
         `Quick,
         () =>
         reports(
-          "(typfun T -> fun (a : T) -> typfun T -> fun (b : T) -> typfun T -> fun (c : T) -> (a, b, c)) : Int",
-          "inconsistent type poly T -> T -> (poly T -> T -> (poly T -> T -> (T', T'', T)))$",
+          "[(typfun T -> fun (a : T) -> typfun T -> fun (b : T) -> typfun T -> fun (c : T) -> (a, b, c))] : Int",
+          "inconsistent type \\[poly T -> T -> (poly T -> T -> (poly T -> T -> (T', T'', T)))]$",
         )
       ),
       test_case(
@@ -750,64 +750,46 @@ let tests = [
         )
       ),
       test_case(
-        "missing type arguments are said, and no implicit poly is shown",
+        "only conflicting type arguments need advice",
         `Quick,
         () => {
           let id = "let id : a -> a = fun x -> x in ";
-          says(
-            id ++ "id(1)",
-            "id has type a -> a; it needs a type argument, e.g. id@<Int>",
+          List.iter(
+            [
+              id ++ "id(1)",
+              "let swap : (a, b) -> (b, a) = fun (x, y) -> (y, x) in swap((1, 2))",
+              "let id : poly a -> a -> a = fun x -> x in id(1)",
+              id ++ "type a = Int in id(1)",
+              id ++ "(fun (x : Int) -> id)(3)(1)",
+              id ++ "let g : Int -> Int = id in g",
+              "let map : (a -> b, [a]) -> [b] = fun (f, xs) -> case xs | [] => [] | x :: rest => f(x) :: map(f, rest) end in 1",
+              "(typfun a -> fun (x : a) -> x)(1)",
+              "type R = poly a -> a -> R in let r : R = ? in r(1)",
+            ],
+            ~f=src =>
+            check(list(string), src, [], errors_of(src))
           );
           says(
-            "let swap : (a, b) -> (b, a) = fun (x, y) -> (y, x) in swap((1, 2))",
-            "swap has type (a, b) -> (b, a); it needs type arguments, e.g. swap@<Int, Int>",
-          );
-          says(
-            "let id : poly a -> a -> a = fun x -> x in id(1)",
-            "id has type poly a -> a -> a; it needs a type argument, e.g. id@<Int>",
-          );
-          says(
-            id ++ "type a = Int in id(1)",
-            "id has type a' -> a'; it needs a type argument, e.g. id@<Int>",
-          );
-          says(
-            id ++ "(fun (x : Int) -> id)(3)(1)",
-            "This has type a -> a; it needs a type argument, e.g. e@<Int>",
-          );
-          says(
-            id ++ "let g : Int -> Int = id in g",
-            "id has type a -> a; it needs a type argument, e.g. id@<Int>",
-          );
-          says(
-            "let map : (a -> b, [a]) -> [b] = fun (f, xs) -> case xs | [] => [] | x :: rest => f(x) :: map(f, rest) end in 1",
-            "map has type (a' -> b', [a']) -> [b']; it needs type arguments, e.g. map@<a, b>",
+            "let pair : (a, a) -> [a] = fun (x, y) -> [x, y] in pair(true, 1)",
+            "Type argument 1 has conflicting types",
           );
           says(
             id ++ "let n : Int = id in n",
-            "Expecting type Int but got inconsistent type a -> a",
+            "Expecting type Int but got inconsistent type ? -> ?",
           );
           says(
             id ++ "type a = Int in let n : Int = id in n",
-            "Expecting type Int but got inconsistent type a' -> a'",
+            "Expecting type Int but got inconsistent type ? -> ?",
           );
           says(
             "let id : poly a -> a -> a = fun x -> x in let n : Int = id in n",
-            "Expecting type Int but got inconsistent type poly a -> a -> a",
+            "Expecting type Int but got inconsistent type ? -> ?",
           );
           says(
             "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",
             "Expecting elements to have consistent types but got types: a -> a, ? -> ?",
           );
-          says(
-            "(typfun a -> fun (x : a) -> x)(1)",
-            "This has type poly a -> a -> a; it needs a type argument, e.g. e@<Int>",
-          );
-          /* Of a recursive type, which is unfolded for its type argument, and
-             not for ever. */
-          says(
-            "type R = poly a -> a -> R in let r : R = ? in r(1)",
-            "r has type R; it needs a type argument, e.g. r@<Int>",
-          );
+          /* Unfolding a recursive type must stop at a cycle. */
           says(
             "type R = poly a -> R in let r : R = ? in r(1)",
             "Expecting type ? -> ? but got inconsistent type R",
@@ -832,8 +814,8 @@ let tests = [
           );
           /* One variable has one name, also under a binder of that name. */
           says(
-            "let mk : poly x -> poly a -> (x, a) = ? in let f(x : a) = mk@<a> in (f : Int)",
-            "Expecting type Int but got inconsistent type a' -> (poly a -> (a', a))",
+            "let mk : poly x -> poly a -> (x, a) = ? in let f(x : a) = mk@<a> in ([f] : Int)",
+            "Expecting type Int but got inconsistent type [poly a -> a -> (poly a -> (a', a))]",
           );
         },
       ),
@@ -1146,7 +1128,7 @@ let tests = [
             ("[{let x=1}] @ []", "[{ let x:Int }]"),
             ("({let x=1}, 2)", "({ let x:Int }, Int)"),
             ("fun x -> {let y=1}", "? -> { let y:Int }"),
-            ("typfun X -> {let x=1}", "poly X -> { let x:Int }"),
+            ("[(typfun X -> {let x=1})]", "[poly X -> { let x:Int }]"),
             ("fun x -> [({let x=1},1)]", "? -> [({ let x:Int }, Int)]"),
             /* An item hole declares no members. A written signature
                with a hole stays visible. */

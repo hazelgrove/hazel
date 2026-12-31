@@ -17,9 +17,9 @@ let tests = (
       pair ++ "let p : Pair((x=Int, y=Int), Bool) = ((1, 2), true) in p.fst.y",
     ),
     evaluates_to(
-      "and another order, through ?",
+      "and another order, through Any",
       "((x=1, y=2), true)",
-      "type Pair(s, t) = (s, t) in let p : Pair((x=Int, y=Int), Bool) = (((y=2, x=1), true) : ?) in p",
+      "type Pair(s, t) = (s, t) in let p : Pair((x=Int, y=Int), Bool) = (((y=2, x=1), true) : Any) in p",
     ),
     evaluates_to(
       "a constructor's payload is an argument with labels",
@@ -28,10 +28,10 @@ let tests = (
       ++ "let o : O((x=Int, y=Bool)) = S((1, true)) in case o | S((y=b, x=n)) => (n, b) | N => (0, false) end",
     ),
     evaluates_to(
-      "and is cast to another order, through ?",
+      "and is cast to another order, through Any",
       "(y=true, x=1)",
       opt
-      ++ "let o : ? = S((x=1, y=true)) in let q : O((y=Bool, x=Int)) = o in case q | S(r) => r | N => (y=false, x=0) end",
+      ++ "let o : Any = S@<Any>((x=1, y=true)) in let q : O((y=Bool, x=Int)) = o in case q | S(r) => r | N => (y=false, x=0) end",
     ),
     evaluates_to(
       "a poly over a labeled tuple",
@@ -77,7 +77,7 @@ let tests = (
       "a rule for another label is not for the payload",
       "2",
       opt
-      ++ "let o : ? = S((b=1)) in case o | S((a=x)) => x | S((b=x)) => x + 1 | _ => 0 end",
+      ++ "let o : Any = S((b=1)) in case o | S((a=x)) => x | S((b=x)) => x + 1 | _ => 0 end",
     ),
     evaluates_to(
       "the rest of a partial application keeps the labels of an argument",

@@ -325,25 +325,25 @@ let singleton_lift_tests = [
     [
       (
         "(fun (a=x : Int, b=y : Int) -> x - y)((10, 3) : (a=Int, b=Int))",
-        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = fun p -> sub(p) in g((10, 3))",
+        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = fun (p : Any) -> sub(p) in g((10, 3))",
       ),
       (
         "(1, 2) : (a=Int, b=Int)",
-        "let p : ? = (1, 2) in let r : (a=Int, b=Int) = p in r",
+        "let p : Any = (1, 2) in let r : (a=Int, b=Int) = p in r",
       ),
       (
         "((1, 2) : (a=Int, b=Int)).b",
-        "let p : ? = (1, 2) in (p : (a=Int, b=Int)).b",
+        "let p : Any = (1, 2) in (p : (a=Int, b=Int)).b",
       ),
       (
         "let (a=x, b=y) = ((1, 2) : (a=?, b=?)) in x + y",
-        "let f = fun p -> let (a=x, b=y) = p in x + y in f((1, 2))",
+        "let f = fun (p : Any) -> let (a=x, b=y) = p in x + y in f((1, 2))",
       ),
-      ("0", "case ((1, 2) : ?) | (a=x, b=y) => x | _ => 0 end"),
+      ("0", "case ((1, 2) : Any) | (a=x, b=y) => x | _ => 0 end"),
       /* one entry has the label asked for, and the other has none */
       (
         "(a=1, 2) : (a=Int, b=Int)",
-        "let p : ? = (a=1, 2) in let r : (a=Int, b=Int) = p in r",
+        "let p : Any = (a=1, 2) in let r : (a=Int, b=Int) = p in r",
       ),
     ],
   ),
@@ -786,19 +786,19 @@ let tests = (
           ("(b=1)", {|let (a=x) = (b=1) in x|}),
           (
             "(b=1)",
-            {|let f = fun (y : ?) -> let (a=x) = y in x in f((b=1))|},
+            {|let f = fun (y : Any) -> let (a=x) = y in x in f((b=1))|},
           ),
           (
             {|"b"|},
-            {|let t : ? = (b=1) in case t | (a=x) => "a" | (b=y) => "b" end|},
+            {|let t : Any = (b=1) in case t | (a=x) => "a" | (b=y) => "b" end|},
           ),
           (
             "0",
-            {|let f = fun (y : ?) -> case y | (a=x) => x | _ => 0 end in f((b=1))|},
+            {|let f = fun (y : Any) -> case y | (a=x) => x | _ => 0 end in f((b=1))|},
           ),
           (
             "2",
-            {|let t : ? = (c=(b=1), d=2) in case t | (c=(a=x), d=y) => 0 | (c=(b=x), d=y) => x + 1 end|},
+            {|let t : Any = (c=(b=1), d=2) in case t | (c=(a=x), d=y) => 0 | (c=(b=x), d=y) => x + 1 end|},
           ),
         ],
         ~f=((expected, program)) =>

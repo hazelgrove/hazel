@@ -623,7 +623,7 @@ let g = fun (s : { type T = Int; let x : T }) -> (s.x : Int) in
 let test_unknown_typed_root_is_not_an_error =
   no_marks_test(
     "A root of unknown type may be a module: its type path is not an error",
-    {|let n : ? = 1 in let y : n.T = 2 in y|},
+    {|let n : Any = 1 in let y : n.T = 2 in y|},
   );
 
 /* A type path binds tighter than `->` and `,`, so a function between
@@ -1195,7 +1195,7 @@ let last_bindings = {
   let integer = int();
   let boolean = bool();
   let arg = unknown(Internal);
-  let fn = arrow(arg, integer);
+  let fn = arrow(integer, integer);
   let nested = sig_([val_("a", integer)]);
   let item =
     QCheck.Gen.(
@@ -5444,8 +5444,8 @@ let test_meet_refining_submodule_does_not_tighten_sibling_path =
     `Quick,
     () => {
       let prog = branches =>
-        "let m1 : { module I : { type T = ? }; let x : (I.T, Int) } = { module I = { type T = Bool }; let x = (true, 1) } in "
-        ++ "let m2 : { module I : { type T = Int }; let x : (?, ?) } = { module I = { type T = Int }; let x = (\"a\", 2) } in "
+        "let m1 : { module I : { type T = Any }; let x : (I.T, Int) } = { module I = { type T = Bool }; let x = (true, 1) } in "
+        ++ "let m2 : { module I : { type T = Int }; let x : (Any, Any) } = { module I = { type T = Int }; let x = (\"a\", 2) } in "
         ++ "let m = "
         ++ branches
         ++ " in let (a, _) = m.x in (a : Bool)";
@@ -5713,7 +5713,7 @@ let implicit_field_mismatch = (title, src) =>
           }) =>
           Alcotest.(check(list(string)))(
             src,
-            ["Int", "poly a -> a -> a", "Int"],
+            ["Int", "? -> ?", "Int"],
             List.map(
               [ana, syn_ty, elab_syn_ty],
               ~f=Language.Typ.pretty_print,
@@ -5868,7 +5868,7 @@ let tests = (
     ),
     no_marks_test(
       "A sibling module with unknown type stays the owner of its member",
-      {|let q = { type M = { type T = Int }; module M : ? = true; let y : M.T = true } in (q.y : Bool)|},
+      {|let q = { type M = { type T = Int }; module M : Any = true; let y : M.T = true } in (q.y : Bool)|},
     ),
     no_marks_test(
       "The type and module under one label support distinct selections",
