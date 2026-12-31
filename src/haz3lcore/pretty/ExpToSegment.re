@@ -3460,7 +3460,11 @@ let rec drv_exp_to_pretty =
         when !reads_bare(outer, side, Some(precedence(inner))) =>
       let id = Id.derive(~salt="drv-parens", Drv.Exp.rep_id(e));
       [mk_form(Parens, id, [printed])];
-    | _ => printed
+    /* Only BinOp has a drv_bin_form to compare. Structural and Tuples
+       preserve the parentheses already present around arithmetic. */
+    | (Defensive, _)
+    | (Structural, _)
+    | (Tuples, _) => printed
     };
   };
   let prj = (name, e) => {
