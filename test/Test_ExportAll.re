@@ -611,6 +611,7 @@ let with_link = (~warnings=[], query, f) => {
 let load_pad = () =>
   switch (Editors.Store.load(~settings, ~instructor_mode=false)) {
   | Scratch(m) => m
+  /* Only Scratch can expose the imported scratchpad, whatever modes are added. */
   | _ => fail("expected scratch mode")
   };
 
