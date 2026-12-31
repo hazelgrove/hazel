@@ -1941,9 +1941,11 @@ let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) =>
 };
 
 let view_of_info =
-    (~globals, ~entry_value: option(Info.t), ci): list(Node.t) => {
+    (~globals, ~entry_value: option(Info.t), ~syntax_err, ci): list(Node.t) => {
   let wrapper = status_view =>
-    [term_view(~globals, ci), status_view]
+    [term_view(~globals, ~force_error=Option.is_some(syntax_err), ci)]
+    @ Option.to_list(syntax_err)
+    @ [status_view]
     @ (
       switch (Info.warnings_of(ci)) {
       | [_, ..._] as warnings
@@ -1984,18 +1986,19 @@ let view_of_info =
 };
 
 let inspector_view =
-    (~globals: Globals.t, ~entry_value: option(Info.t), ci): Node.t =>
+    (~globals: Globals.t, ~entry_value: option(Info.t), ~syntax_err, ci)
+    : Node.t =>
   div(
     ~attrs=[
       Attr.id("cursor-inspector"),
       clss([
-        Info.is_error(ci)
+        Option.is_some(syntax_err) || Info.is_error(ci)
           ? errc
           : Info.is_warning(ci) && globals.settings.core.display_warnings
               ? warnc : okc,
       ]),
     ],
-    view_of_info(~globals, ~entry_value, ci),
+    view_of_info(~globals, ~entry_value, ~syntax_err, ci),
   );
 
 let projector_error_inspector =
@@ -2012,14 +2015,32 @@ let projector_error_inspector =
     ],
   );
 
-let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
-  switch (
-    quiver && !cursor.editor_read_only
-      ? Lazy.force(cursor.implied_hole) : None
-  ) {
-  | Some(_) as info => info
-  | None => cursor.inspected
+/* Tokens joined as prose: `a` or `a and b`. No form in FormId has more than
+   three tokens, so an incomplete tile lacks at most two delimiters. */
+let join_and = (tokens: list(string)): list(Node.t) =>
+  List.intersperse(List.map(~f=code, tokens), ~sep=text("and"));
+
+/* The syntax error of the indicated piece: the delimiters a tile lacks,
+   as in `let x = 1` (no `in`), `case x` (no `end`), or an unmatched `(`
+   or `)`. Other malformed syntax is marked by statics: grout between
+   operands is a MultiHole, and other grout is an empty hole. Only a tile
+   can lack delimiters, so this never coincides with a projector error. */
+let syntax_error = (piece: Haz3lcore.Piece.t): option(Node.t) =>
+  switch (piece) {
+  | Tile(t) =>
+    switch (Haz3lcore.Tile.missing_tokens(t)) {
+    | [] => None
+    | missing => Some(div_err([text("Missing"), ...join_and(missing)]))
+    }
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
   };
+
+/* The hole the caret implies, which the inspector describes instead of the
+   indicated piece when quiver is on. */
+let implied_hole = (~quiver: bool, cursor: Cursor.cursor('action)) =>
+  quiver && !cursor.editor_read_only ? Lazy.force(cursor.implied_hole) : None;
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
@@ -2033,25 +2054,32 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   /* Look up projector error for the indicated piece */
   let projector_err =
     switch (cursor.indicated_piece, cursor.editor) {
-    | (Some(Projector({ id, kind, _ })), Some(editor)) =>
+    | (Some(Projector({ id, _ })), Some(editor)) =>
       Id.Map.find(editor.syntax.projector_errors, id)
-      |> Option.map(~f=err => (kind, err))
     | _ => None
     };
-  switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+  let normal = (~syntax_err, ci) =>
+    bar_view([
+      inspector_view(
+        ~globals,
+        ~entry_value=cursor.entry_value,
+        ~syntax_err,
+        ci,
+      ),
+    ]);
+  switch (implied_hole(~quiver=globals.settings.quiver, cursor)) {
   | _ when !globals.settings.core.statics => div_empty
-  | None => err_view("Whitespace or Comment")
-  | Some(ci) =>
-    /* Show projector error instead of normal status,
-     * unless there's a statics error (which takes priority) */
-    switch (projector_err) {
-    | Some((_, err)) when !Info.is_error(ci) =>
+  | Some(ci) => normal(~syntax_err=None, ci)
+  | None =>
+    switch (cursor.inspected, projector_err) {
+    | (None, _) => err_view("Whitespace or Comment")
+    | (Some(ci), Some(err)) when !Info.is_error(ci) =>
       bar_view([projector_error_inspector(~globals, ci, err)])
-    | Some(_)
-    | None =>
-      bar_view([
-        inspector_view(~globals, ~entry_value=cursor.entry_value, ci),
-      ])
+    | (Some(ci), _) =>
+      normal(
+        ~syntax_err=Option.bind(cursor.indicated_piece, ~f=syntax_error),
+        ci,
+      )
     }
   };
 };

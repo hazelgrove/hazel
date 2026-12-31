@@ -313,11 +313,21 @@ let named = (name: string, label: Info.label): bool =>
   | _ => false
   };
 
-let inspector_text = (z, info_map) => {
+let inspector_text =
+    (~read_only=false, ~implied_hole=lazy(None), ~indicate=false, z, info_map) => {
   Web.CursorInspector.view(
     ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
     {
       ...Web.Cursor.empty,
+      editor_read_only: read_only,
+      implied_hole,
+      indicated_piece:
+        indicate
+          ? Haz3lcore.Indicated.for_decoration(z)
+            |> Option.map(~f=({ piece, _ }: Haz3lcore.Indicated.piece) =>
+                 piece
+               )
+          : None,
       inspected: Haz3lcore.Indicated.presented_ci(z, info_map),
       entry_value: Haz3lcore.Indicated.entry_value(z, info_map),
     },
@@ -344,6 +354,72 @@ let at_caret = (code: string): string => {
   let z = Test_Editing.parse_zipper(code);
   inspector_text(z, editor_statics(z).info_map);
 };
+
+let bar_text = (~read_only, input) => {
+  let z = Test_TabDispatch.padding_zipper(input);
+  let statics = Test_ImpliedHole.checked(z);
+  inspector_text(
+    ~read_only,
+    ~indicate=true,
+    ~implied_hole=
+      Lazy.from_fun(() => Haz3lcore.ImpliedHole.at_caret(~statics, z)),
+    z,
+    statics.info_map,
+  );
+};
+
+/* The missing closing parenthesis adds a message and leaves the whole static report intact. */
+let missing_delimiter_keeps_statics = term => {
+  let z = Test_TabDispatch.padding_zipper("¦(" ++ Programs.show(term));
+  let map = editor_statics(z).info_map;
+  let ordinary = inspector_text(z, map);
+  let missing = inspector_text(~indicate=true, z, map);
+  !String.equal(ordinary, "Whitespace or Comment")
+  && String.is_substring(missing, ~substring="Missing ) ")
+  && String.equal(
+       String.substr_replace_first(missing, ~pattern="Missing ) ", ~with_=""),
+       ordinary,
+     );
+};
+
+let delimiter_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=50,
+    "missing_delimiter_keeps_statics",
+    QCheck_Util.arb_exp(~minimal_idents=true, 2),
+    missing_delimiter_keeps_statics,
+  );
+
+/* The inspector says which delimiters a tile at the caret lacks. */
+let syntax_error_case =
+    (~read_only=false, input: string, expected: option(string)) =>
+  test_case(
+    (read_only ? "read-only " : "")
+    ++ "syntax error at "
+    ++ String.escaped(input),
+    `Quick,
+    () => {
+      let text = bar_text(~read_only, input);
+      let says = message => String.is_substring(text, ~substring=message);
+      switch (expected) {
+      | Some(message) =>
+        check(
+          bool,
+          Printf.sprintf("%S says %S", text, message),
+          true,
+          says(message),
+        )
+      | None =>
+        check(
+          bool,
+          Printf.sprintf("%S says nothing is missing", text),
+          false,
+          says("Missing"),
+        )
+      };
+    },
+  );
 
 /* Inspect the ids actually printed in the name slot, including its children. */
 let check_name = (~wrong, code, z, cs: Haz3lcore.CachedStatics.t, cls, count) => {
@@ -1126,7 +1202,25 @@ let warnings_switched_off = () => {
 let tests = (
   "CursorInspector",
   warning_law
+  @ delimiter_law
   @ [
+    syntax_error_case("l¦et x = 1", Some("Missing in")),
+    syntax_error_case("1 + 2)¦", Some("Missing (")),
+    syntax_error_case("case¦ x | 1 => 2", Some("Missing end")),
+    syntax_error_case("if¦ true then 1", Some("Missing else")),
+    syntax_error_case("fun¦ x", Some("Missing ->")),
+    syntax_error_case("l¦et x", Some("Missing = and in")),
+    /* An implied hole outranks a syntax error, unless the editor is
+       read-only. */
+    syntax_error_case("let x : Int =¦ \nlet y = 2 in y", None),
+    syntax_error_case(
+      ~read_only=true,
+      "let x : Int =¦ \nlet y = 2 in y",
+      Some("Missing in"),
+    ),
+    syntax_error_case("l¦et x = 1 in x", None),
+    syntax_error_case("¦(1 + 2", Some("Missing )")),
+    syntax_error_case("¦(", Some("Missing )")),
     theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
     theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
     theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),
