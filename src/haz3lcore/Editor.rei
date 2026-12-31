@@ -5,10 +5,17 @@ module Model: {
   type t = {
     root: Language.Sort.t,
     state,
+    /* A successful action replaces the previous request. Only a new edit
+       triggers probe effects. A deferred edit still awaits its completion. */
+    pending_edit: [
+      | `Idle
+      | `Edited
+      | `Awaiting_statics
+    ],
     syntax: CachedSyntax.t,
-    tydi_pending: bool,
   };
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;
+  let refresh_ids: t => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     root: Language.Sort.t,
@@ -48,14 +55,11 @@ module Update: {
       Model.t
     ) =>
     Action.Result.t(Model.t);
-  /* ~statics_fresh: whether `statics` were computed for the current text. A
-   * completion made from older ones is made again when fresh ones come. */
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: AutoProbe.t,
       ~is_edited: bool,
-      ~statics_fresh: bool,
       CachedStatics.t,
       Language.Dynamics.Map.t,
       Model.t

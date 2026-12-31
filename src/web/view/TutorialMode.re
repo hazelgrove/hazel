@@ -40,20 +40,23 @@ module Model = {
   type persistent = Tutorial.persistent_tutorial_mode;
 
   /* Instructor mode decides what is shown and can be edited, not what is
-     saved. Hidden tests still as the lesson has them are left to the lesson,
-     so that its later changes to them are seen. */
-  let persist = (exercise: t) => {
-    let text = PersistentZipper.to_string;
+     saved. */
+  let persist = (exercise: t): persistent =>
     Tutorial.positioned_editors(exercise.editors)
-    |> List.filter(~f=((pos, editor: Editor.t)) =>
-         pos != Tutorial.HiddenTests
-         || text(editor.state.zipper)
-         != text(exercise.spec.hidden_tests.tests)
-       )
-    |> List.map(~f=((pos, editor: Editor.t)) =>
-         (pos, editor.state.zipper |> PersistentZipper.persist)
-       );
-  };
+    |> List.filter_map(~f=((pos, editor: Editor.t)) => {
+         let zipper = editor.state.zipper;
+         (
+           switch (pos) {
+           | Tutorial.HiddenTests =>
+             PersistentZipper.persist_changed(
+               ~original=exercise.spec.hidden_tests.tests,
+               zipper,
+             )
+           | YourImpl => Some(PersistentZipper.persist(zipper))
+           }
+         )
+         |> Option.map(~f=persisted => (pos, persisted));
+       });
 
   let unpersist = (~instructor_mode, positioned_zippers, spec, ~settings) => {
     let saved = Tutorial.unpersist(positioned_zippers, spec);
@@ -294,14 +297,41 @@ module Update = {
             ),
           ),
     );
-    /* The cells have calculated the editors. */
+    /* The following section pulls statics back from cells into the editors
+       There are many ad-hoc things about this code, including the fact that
+       one of the editors is shown in two cells, so we arbitrarily choose which
+       statics to take */
     let editors: Tutorial.p('a) = {
-      ...model.editors,
-      your_impl: cells.user_impl.editor.editor,
-      hidden_tests: {
-        ...model.editors.hidden_tests,
-        tests: cells.hidden_tests.editor.editor,
-      },
+      let calculate =
+        Editor.Update.calculate(~settings, ~autoprobe_mode, ~is_edited);
+      {
+        id: model.editors.id,
+        title: model.editors.title,
+        version: model.editors.version,
+        module_name: model.editors.module_name,
+        prompt: model.editors.prompt,
+        your_impl:
+          calculate(
+            cells.user_impl.editor.statics,
+            cells.user_impl.editor.dynamics,
+            model.editors.your_impl,
+          ),
+        display_hint: model.editors.display_hint,
+        task_reference: model.editors.task_reference,
+        hidden_tests: {
+          tests:
+            calculate(
+              cells.hidden_tests.editor.statics,
+              cells.hidden_tests.editor.dynamics,
+              model.editors.hidden_tests.tests,
+            ),
+          hints: model.editors.hidden_tests.hints,
+        },
+        solution: model.editors.solution,
+        wrapper: model.editors.wrapper,
+        show_report: model.editors.show_report,
+        // syntax_tests: model.editors.syntax_tests,
+      };
     };
     {
       spec: model.spec,
@@ -523,9 +553,9 @@ module View = {
             ~f=c => CellCommon.caption(c, ~rest=?subcaption),
             caption,
           ),
-        ~lines=true,
         /* the culling range is measured on the user cell; the instructor
            hidden-tests cell must not be culled with it */
+        ~lines=true,
         ~cull=this_pos == Tutorial.YourImpl,
         cell,
       );
