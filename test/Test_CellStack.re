@@ -1297,7 +1297,23 @@ module Mixed = {
     | Destruct(Local(d, _) | Line(d)) => edge(z, d)
     | Cut
     | AdjustIndent(_, AtBoundary) => edge(z, Left)
-    | _ => false
+    | AdjustIndent(_, Always)
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Project(_)
+    | Move(_)
+    | Select(_)
+    | Unselect
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Introduce
+    | Probe(_)
+    | Format(_)
+    | ToggleLineComment
+    | Structural(_) => false
     };
 
   /* A fold must fit in the view even if its first token is visible. */
