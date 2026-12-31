@@ -3,6 +3,7 @@
 let replace_shard:
   (
     ~auto_indent: bool=?,
+    ~partner: Util.Id.t=?,
     ~id: Util.Id.t=?,
     Util.Direction.t,
     Token.t,

@@ -78,7 +78,7 @@ let insert_shard =
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);
  * used by merge_or_noop to keep a tile's id through a shard merge. */
-let replace_shard_with =
+let replace_shard =
     (
       ~auto_indent: bool=true,
       ~partner: option(Id.t)=?,
@@ -113,11 +113,6 @@ let replace_shard_with =
   let+ z = delete(d, z);
   insert_shard(~auto_indent, ~partner?, ~id, ~d, t, z, ~root);
 };
-
-let replace_shard =
-    (~auto_indent: bool=true, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
-    : option(t) =>
-  replace_shard_with(~auto_indent, ~id?, d, t, z, ~root);
 
 /* Like insert_shard but uses put_down_no_reassemble (no adj_pos,
  * no reassembly). For Inner caret edits where adj_pos would flatten
@@ -660,7 +655,7 @@ let insert_or_append =
             ? Zipper.update_siblings(((l, r)) => (l, hole @ r), z') : z',
         );
       | Some((d, t)) =>
-        replace_shard_with(~auto_indent, ~partner?, d, t, z, ~root)
+        replace_shard(~auto_indent, ~partner?, d, t, z, ~root)
       };
     z |> move_into_string_or_comment(char) |> merge_or_noop(~root);
   };
