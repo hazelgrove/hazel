@@ -429,6 +429,8 @@ let quotation_examples =
       (false, "of_alfa_exp (1+2)(x) end"),
       (false, "of_alfa_exp (1+2).fst end"),
       (false, "of_alfa_exp (fun x -> x)(1) end"),
+      (false, "of_alfa_typ Num + (Bool + Num) end"),
+      (false, "of_alfa_typ (Num + Bool) + Num end"),
       (false, "of_alfa_exp (1+fun x -> x)+2 end"),
       (false, "of_alfa_exp (-if a then b else c)+1 end"),
       (false, "of_alfa_typ (Num + rec a -> Num) * Bool end"),

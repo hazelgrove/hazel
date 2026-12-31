@@ -3447,7 +3447,11 @@ let drv_group =
       | Left => right
       | Right => edges.open_at(Left)
       };
-    reads_bare(outer, side, exposed)
+    /* Skel.is_chainable joins consecutive type plus signs into one
+       chain. A derivation sum has exactly two operands. */
+    let chains =
+      outer == Precedence.type_plus && exposed == Some(Precedence.type_plus);
+    !chains && reads_bare(outer, side, exposed)
       ? bare
       : (
         [
