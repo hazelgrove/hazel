@@ -109,9 +109,28 @@ let reimport = () => {
 
 let bad_index = () => {
   save("scratch", 1, [("A", "1")]);
-  let deck =
-    Editors.Store.load_scratch(~settings)
-    |> P.hydrate_current(~settings, "scratch");
+  let (page, messages) = with_alerts(() => Test_SaveLeft.open_in(Scratch));
+  check(int, "one dialog on load", 1, List.length(messages));
+  check(
+    bool,
+    "names the bad position",
+    true,
+    String.is_substring(List.hd_exn(messages), ~substring="position 1"),
+  );
+  let ((deck, exported), more) =
+    with_alerts(() => {
+      let deck =
+        Test_SaveLeft.scratchpads(page)
+        |> P.hydrate_current(~settings, "scratch");
+      Page.Store.save(page.current);
+      let (current, _) =
+        export("scratch")
+        |> Sexplib.Sexp.of_string
+        |> ScratchMode.Model.persistent_of_sexp;
+      (deck, current);
+    });
+  check(list(string), "no repeat on hydration, save or export", [], more);
+  check(int, "exported position", 0, exported);
   check(int, "current", 0, deck.current);
   check(string, "A", "1", Seen.slide_text(List.hd_exn(deck.scratchpads)));
 };
