@@ -416,34 +416,16 @@ let tests = (
               [Select(Resize(Local(Right, ByChar)))],
             ),
           );
-        let mk_key =
-            (
-              ~sys=Util.Key.Mac,
-              ~shift=Util.Key.Up,
-              ~meta=Util.Key.Up,
-              ~ctrl=Util.Key.Up,
-              ~alt=Util.Key.Up,
-              name,
-            ) =>
-          Util.Key.{
-            key: D(name),
-            code: name,
-            sys,
-            shift,
-            meta,
-            ctrl,
-            alt,
-          };
         let is_ignore = Poly.equal(CodeEditable.View.Ignore);
         let is_cut = Poly.equal(CodeEditable.View.Cut);
         let is_copy = Poly.equal(CodeEditable.View.Copy);
         /* Cut and Copy do nothing without a selection on Mac and PC. */
         List.iter(
           [
-            mk_key(~sys=Mac, ~meta=Down, "x"),
-            mk_key(~sys=Mac, ~meta=Down, "c"),
-            mk_key(~sys=PC, ~ctrl=Down, "x"),
-            mk_key(~sys=PC, ~ctrl=Down, "c"),
+            Test_Keyboard.key(~cmd=true, Mac, "x"),
+            Test_Keyboard.key(~cmd=true, Mac, "c"),
+            Test_Keyboard.key(~ctrl=true, PC, "x"),
+            Test_Keyboard.key(~ctrl=true, PC, "c"),
           ],
           ~f=k =>
           check(
@@ -460,7 +442,7 @@ let tests = (
           is_cut(
             CodeEditable.View.dispatch_key(
               selected,
-              mk_key(~sys=Mac, ~meta=Down, "x"),
+              Test_Keyboard.key(~cmd=true, Mac, "x"),
             ),
           ),
         );
@@ -471,7 +453,7 @@ let tests = (
           is_copy(
             CodeEditable.View.dispatch_key(
               selected,
-              mk_key(~sys=PC, ~ctrl=Down, "c"),
+              Test_Keyboard.key(~ctrl=true, PC, "c"),
             ),
           ),
         );
@@ -485,38 +467,48 @@ let tests = (
             Keyboard.handle_key_event(key) |> Option.map(~f=Action.show),
           );
         check_action(
+          "Mac Opt+Shift+Left selects by word",
+          Test_Keyboard.key(~alt=true, ~shift=true, Mac, "ArrowLeft"),
+          Select(Resize(Local(Left, ByToken))),
+        );
+        check_action(
+          "PC Ctrl+Shift+Left selects by word",
+          Test_Keyboard.key(~ctrl=true, ~shift=true, PC, "ArrowLeft"),
+          Select(Resize(Local(Left, ByToken))),
+        );
+        check_action(
           "Mac Opt+Shift+Right selects by word",
-          mk_key(~sys=Mac, ~alt=Down, ~shift=Down, "ArrowRight"),
+          Test_Keyboard.key(~alt=true, ~shift=true, Mac, "ArrowRight"),
           Select(Resize(Local(Right, ByToken))),
         );
         check_action(
           "PC Ctrl+Shift+Right selects by word",
-          mk_key(~sys=PC, ~ctrl=Down, ~shift=Down, "ArrowRight"),
+          Test_Keyboard.key(~ctrl=true, ~shift=true, PC, "ArrowRight"),
           Select(Resize(Local(Right, ByToken))),
         );
         check_action(
           "Mac Ctrl+K deletes to line end",
-          mk_key(~sys=Mac, ~ctrl=Down, "k"),
+          Test_Keyboard.key(~ctrl=true, Mac, "k"),
           Destruct(Line(Right)),
         );
         check_action(
           "Mac Ctrl+T transposes",
-          mk_key(~sys=Mac, ~ctrl=Down, "t"),
+          Test_Keyboard.key(~ctrl=true, Mac, "t"),
           Transpose,
         );
         check_action(
           "Mac Ctrl+A moves to line start",
-          mk_key(~sys=Mac, ~ctrl=Down, "a"),
+          Test_Keyboard.key(~ctrl=true, Mac, "a"),
           Move(Line(Left)),
         );
         check_action(
           "Mac Ctrl+Shift+E selects to line end",
-          mk_key(~sys=Mac, ~ctrl=Down, ~shift=Down, "E"),
+          Test_Keyboard.key(~ctrl=true, ~shift=true, Mac, "E"),
           Select(Resize(Line(Right))),
         );
         check_action(
           "Mac Cmd+Shift+Backspace deletes to line start",
-          mk_key(~sys=Mac, ~meta=Down, ~shift=Down, "Backspace"),
+          Test_Keyboard.key(~cmd=true, ~shift=true, Mac, "Backspace"),
           Destruct(Line(Left)),
         );
       },
