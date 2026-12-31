@@ -165,19 +165,20 @@ module Terms = {
     | Fix
     | Let
     | PairLet
+    | ShadowPair
     | Left
     | Right;
   let scopes = n =>
     Gen.list_size(
       Gen.int_range(1, n),
-      Gen.oneof_list([Fun, Fix, Let, PairLet, Left, Right]),
+      Gen.oneof_list([Fun, Fix, Let, PairLet, ShadowPair, Left, Right]),
     );
 
   let under_scopes = (layers, ~binder, ~leaf) => {
     let var = x => Drv.Exp.fresh(Var(x));
     let pat = x => Drv.Pat.fresh(Var(x));
     let wrap = ((i, layer), body) => {
-      let y = binder(i);
+      let y = binder(2 * i);
       let p = pat(y);
       let body = Drv.Exp.fresh(Pair(var(y), body));
       let case = (l, a, r, b) =>
@@ -198,6 +199,9 @@ module Terms = {
         Drv.Exp.fresh(
           Let(Drv.Pat.fresh(Pair(p, pat("w"))), var(leaf), body),
         )
+      | ShadowPair =>
+        let first = pat(binder(2 * i + 1));
+        Drv.Exp.fresh(Let(Drv.Pat.fresh(Pair(first, p)), var(leaf), body));
       | Left => case(p, body, pat("x"), var("x"))
       | Right => case(pat("x"), var("x"), p, body)
       };

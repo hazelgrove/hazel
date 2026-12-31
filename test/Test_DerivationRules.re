@@ -284,111 +284,6 @@ let test_contexts = () => {
   wrong(Implies_I, "[A] |- B ==> A", ["[A, B, C] |- A"]);
 };
 
-let grade = (leaf, expected) => {
-    let answer =
-      Scopes.under_scopes(
-        layers,
-        ~binder=i => "b" ++ string_of_int(i),
-        ~leaf,
-      );
-    Bool.equal(let_step(original, answer), expected)
-    && Bool.equal(let_step(renamed, answer), expected);
-  };
-  grade("y", true) && grade("b0", false);
-};
-
-let substitution_law =
-  QuickAndSlow.law(
-    ~quick=40,
-    ~count=500,
-    "renaming before or after substitution preserves the grade",
-    QCheck.make(
-      ~print=
-        layers =>
-          show_jdmt(
-            Scopes.under_scopes(layers, ~binder=_ => "y", ~leaf="x"),
-          ),
-      Scopes.scopes(6),
-    ),
-    renaming_preserves_grade,
-  );
-
-/* Each branch has its own scope. The other branch must also bind a variable. */
-let test_case_binders = () => {
-  let left = "case L(2) | L(x) => x | R(y) => x end";
-  let right = "case R(2) | L(x) => y | R(y) => y end";
-  let step = (verdict, rule, inj, l, r, result) =>
-    verdict(
-      rule,
-      "case p | L(x) => " ++ l ++ " | R(y) => " ++ r ++ " end \\=/ 2",
-      ["p \\=/ " ++ inj ++ "(1)", result ++ " \\=/ 2"],
-    );
-  step(
-    correct,
-    E_Case_L,
-    "L",
-    left,
-    "r",
-    "case L(2) | L(x) => x | R(y) => 1 end",
-  );
-  step(
-    wrong,
-    E_Case_L,
-    "L",
-    left,
-    "r",
-    "case L(2) | L(x) => 1 | R(y) => 1 end",
-  );
-  step(
-    correct,
-    E_Case_R,
-    "R",
-    "l",
-    right,
-    "case R(2) | L(x) => 1 | R(y) => y end",
-  );
-};
-
-let test_unused_binder = () => {
-  wrong(
-    E_Case_L,
-    "case p | L(x) => x | R((y,w)) => r end \\=/ 1",
-    ["p \\=/ L(1)", "1 \\=/ 1"],
-  );
-  wrong(
-    E_Case_R,
-    "case p | L((x,w)) => l | R(y) => y end \\=/ 1",
-    ["p \\=/ R(1)", "1 \\=/ 1"],
-  );
-};
-
-let test_contexts = () => {
-  /* A hypothesis that is there already, and spacing. */
-  correct(Implies_I, "[A] |- A ==> B", ["[A] |- B"]);
-  correct(Implies_I, "[ A ] |- ( A ) ==> B", ["[A] |- B"]);
-  /* Any order. */
-  correct(Implies_I, "[A] |- B ==> A", ["[A, B] |- A"]);
-  correct(Implies_I, "[A] |- B ==> A", ["[B, A] |- A"]);
-  correct(And_I, "[A, B] |- A /\\ B", ["[B, A] |- A", "[A, B] |- B"]);
-  let id = "(fun x -> x) : (Num -> Num)";
-  correct(
-    T_Fun,
-    "[y : Bool] |- " ++ id,
-    ["[(y : Bool), (x : Num)] |- x : Num"],
-  );
-  /* A new x replaces the old one wherever that is. */
-  let outer = "[(y : Bool), (x : Bool)] |- ";
-  correct(T_Fun, outer ++ id, ["[(y : Bool), (x : Num)] |- x : Num"]);
-  wrong(T_Fun, outer ++ id, ["[(y : Bool), (x : Bool)] |- x : Num"]);
-  wrong(
-    T_Fun,
-    outer ++ id,
-    ["[(x : Num), (y : Bool), (x : Bool)] |- x : Num"],
-  );
-  wrong(Implies_I, "[A] |- B ==> A", ["[B] |- A"]);
-  wrong(Implies_I, "[A] |- B ==> A", ["[A, B, C] |- A"]);
-};
-
 let grade = failures =>
   List.is_empty(failures)
     ? `Full
@@ -691,15 +586,17 @@ let test_fix_ann = () => {
 };
 
 let test_a_case_gt = () => {
-  let prems = branch => [
+  let prems = (left, right) => [
     "|- s => Num + Bool",
     "matched_sum Num + Bool with Num + Bool",
-    "[x : Num] |- p <= " ++ branch,
-    "[y : Bool] |- q <= " ++ branch,
+    "[x : Num] |- p <= " ++ left,
+    "[y : Bool] |- q <= " ++ right,
   ];
-  let concl = "|- case s | L(x) => p | R(y) => q end <= Num";
-  wrong(A_Case_GT, concl, prems("Bool"));
-  correct(A_Case_GT, concl, prems("Num"));
+  let result = "Num * Bool";
+  let concl = "|- case s | L(x) => p | R(y) => q end <= " ++ result;
+  correct(A_Case_GT, concl, prems(result, result));
+  wrong(A_Case_GT, concl, prems("Num", result));
+  wrong(A_Case_GT, concl, prems(result, "Bool"));
 };
 
 let test_e_let_pair = () => {
