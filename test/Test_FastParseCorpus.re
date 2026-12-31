@@ -91,31 +91,39 @@ let exercises_keep_indentation = () => {
   );
 };
 
-/* A tutorial lesson loads with its .hzt source's indentation: every line
-   of the lesson's implementation, solution and hidden tests is a line of
-   its source, leading spaces included. */
+/* Compare each editor with the entire corresponding passage of the file.
+   These lessons have one marker per section, on a line of its own. */
 let lesson_keeps_indentation = ((lesson: Web.Tutorial.spec, (rel, raw))) => {
-  let source_lines = String.split(raw, ~on='\n');
-  let check_editor = (part, z) =>
-    MarkerParse.to_text(z)
-    |> String.split(~on='\n')
-    |> List.filter(~f=line => !String.is_empty(String.strip(line)))
-    |> List.iter(~f=line =>
-         check(
-           bool,
-           rel ++ " " ++ part ++ ": " ++ String.escaped(line),
-           true,
-           List.mem(source_lines, line, ~equal=String.equal),
-         )
+  let lines = String.split_lines(raw);
+  let passage = marker =>
+    List.findi(lines, ~f=(_, line) =>
+      String.equal(String.strip(line), marker)
+    )
+    |> Option.map(~f=((i, _)) =>
+         List.drop(lines, i + 1)
+         |> List.take_while(~f=l => !String.is_prefix(l, ~prefix="@"))
+         |> String.concat(~sep="\n")
+         |> String.strip
        );
-  check_editor("@code", lesson.your_impl);
-  /* a lesson without @test gets a default one */
-  if (List.exists(source_lines, ~f=l =>
-        String.equal(String.strip(l), "@test")
-      )) {
-    check_editor("@test", lesson.hidden_tests.tests);
-  };
-  Option.iter(lesson.solution, ~f=check_editor("@solution"));
+  let text = MarkerParse.to_text;
+  check(
+    option(string),
+    rel ++ " @code",
+    passage("@code"),
+    Some(text(lesson.your_impl)),
+  );
+  check(
+    option(string),
+    rel ++ " @solution",
+    passage("@solution"),
+    Option.map(lesson.solution, ~f=text),
+  );
+  check(
+    string,
+    rel ++ " @test",
+    Option.value(passage("@test"), ~default="test true end"),
+    text(lesson.hidden_tests.tests),
+  );
 };
 
 let tutorials_keep_indentation = (~only, ()) => {
