@@ -1215,22 +1215,29 @@ let destruct_tests = [
     `Quick,
     () => {
       let ids = z => Segment.IDs.all(Zipper.zip(z));
+      let check_key = (d, chunk, start, goal) => {
+        let z = parse_with_caret(start);
+        let result = perform(z, [Destruct(Local(d, chunk))]);
+        check(string, start, goal, printer(result));
+        check(
+          bool,
+          "piece ids in order",
+          true,
+          List.equal(Id.equal, ids(z), ids(result)),
+        );
+      };
+      /* A whole token can be deleted from inside it. */
+      check_key(
+        Right,
+        ByToken,
+        "let x = 5 in\n  to¦tal + 2",
+        "let x = 5 in\n  ?¦ + 2",
+      );
       /* From either side the hole takes the operand's position and id. */
       let replaces_operand = (before, after) => {
         let at = middle => before ++ middle ++ after;
-        let check_key = (d, start, goal) => {
-          let z = parse_with_caret(at(start));
-          let result = perform(z, [Destruct(Local(d, ByChar))]);
-          check(string, at(start), at(goal), printer(result));
-          check(
-            bool,
-            "piece ids in order",
-            true,
-            List.equal(Id.equal, ids(z), ids(result)),
-          );
-        };
-        check_key(Right, "¦1", "?¦");
-        check_key(Left, "1¦", "¦?");
+        check_key(Right, ByChar, at("¦1"), at("?¦"));
+        check_key(Left, ByChar, at("1¦"), at("¦?"));
       };
       replaces_operand("(1 +\n  ", ")");
       replaces_operand("#comment#\n", " + 2");
