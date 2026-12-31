@@ -204,6 +204,8 @@ let wrap i (name, speed, run) =
     let status = match run () with
       | () -> "ok"
       | exception Alcotest_engine.V1.Core.Skip -> "skip"
+      (* Exceptions are open. Every non-skip must leave a failure row
+         and reach Alcotest unchanged for its normal reporting. *)
       | exception exn ->
         Printf.fprintf log "fail\t%d\n%!" i;
         raise exn
