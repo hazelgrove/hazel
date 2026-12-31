@@ -2271,23 +2271,18 @@ module ModuleBindingWrittenTypes = {
 
   /* Property: every user-written pattern ascription on a module binding
      survives elaboration (none is stripped). */
-  let written_ascription_ids_survive = (e: Exp.t, elab: Exp.t): unit => {
-    let expected = user_module_pat_asc_ids(e);
-    if (!List.is_empty(expected)) {
-      let actual = elaborated_pat_asc_ids(elab);
-      let missing =
-        List.filter(expected, ~f=id =>
-          !List.mem(actual, id, ~equal=Id.equal)
-        );
-      if (!List.is_empty(missing)) {
-        QCheck.Test.fail_reportf(
-          "[written_ascription_ids_survive] stripped %d of %d user-written module pattern ascription(s) in:\n%s\nelab:\n%s",
-          List.length(missing),
-          List.length(expected),
-          QCheck_Util.show_core_exp(e),
-          QCheck_Util.show_core_exp(elab),
-        );
-      };
+  let written_ascription_ids_survive = (expected, e: Exp.t, elab: Exp.t): unit => {
+    let actual = elaborated_pat_asc_ids(elab);
+    let missing =
+      List.filter(expected, ~f=id => !List.mem(actual, id, ~equal=Id.equal));
+    if (!List.is_empty(missing)) {
+      QCheck.Test.fail_reportf(
+        "[written_ascription_ids_survive] stripped %d of %d user-written module pattern ascription(s) in:\n%s\nelab:\n%s",
+        List.length(missing),
+        List.length(expected),
+        QCheck_Util.show_core_exp(e),
+        QCheck_Util.show_core_exp(elab),
+      );
     };
   };
 
@@ -2295,34 +2290,19 @@ module ModuleBindingWrittenTypes = {
      the original program's type. */
   let elaboration_keeps_consistent_type =
       (m_user: Statics.Map.t, e: Exp.t, elab: Exp.t): unit => {
-    let ty_of = (m, exp) =>
-      switch (Statics.Map.lookup(Exp.rep_id(exp), m)) {
-      | Some(Info.InfoExp({ ctx, ana, elab_syn_ty, _ })) =>
-        Some(
-          Typ.match_synswitch(ana, elab_syn_ty)
-          |> Typ.normalize(ctx)
-          |> Typ.all_ids_temp,
-        )
-      /* Non-expression or missing root info has no expression type to compare. */
-      | _ => None
-      };
-    switch (ty_of(m_user, e)) {
-    | None => ()
-    | Some(user_ty) =>
-      let (m_elab, _) =
-        Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
-      switch (ty_of(m_elab, elab)) {
-      | None => ()
-      | Some(elab_ty) =>
-        if (!Typ.is_consistent(Ctx.empty, user_ty, elab_ty)) {
-          QCheck.Test.fail_reportf(
-            "[elaboration_keeps_consistent_type] program type %s disagrees with elaboration type %s in:\n%s",
-            QCheck_Util.show_core_typ(user_ty),
-            QCheck_Util.show_core_typ(elab_ty),
-            QCheck_Util.show_core_exp(e),
-          );
-        }
-      };
+    /* Both roots are expressions. Missing information at either is a
+       failure, even when the program itself has holes or errors. */
+    let user_ty = elaborated_type(m_user, e);
+    let (m_elab, _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+    let elab_ty = elaborated_type(m_elab, elab);
+    if (!Typ.is_consistent(Ctx.empty, user_ty, elab_ty)) {
+      QCheck.Test.fail_reportf(
+        "[elaboration_keeps_consistent_type] program type %s disagrees with elaboration type %s in:\n%s",
+        QCheck_Util.show_core_typ(user_ty),
+        QCheck_Util.show_core_typ(elab_ty),
+        QCheck_Util.show_core_exp(e),
+      );
     };
   };
 
@@ -2434,7 +2414,10 @@ module ModuleBindingWrittenTypes = {
 
   let laws = {
     let checked_asc =
-      QuickAndSlow.aim(~minimum=400, "checked a written module ascription");
+      QuickAndSlow.aim(
+        ~minimum=500,
+        "compared written annotations and both root types",
+      );
     let nested_sig =
       QuickAndSlow.aim(~minimum=100, "checked under an enclosing signature");
     let quick_cases =
@@ -2450,16 +2433,17 @@ module ModuleBindingWrittenTypes = {
       quick_cases,
       e => {
         let asc_ids = user_module_pat_asc_ids(e);
-        if (!List.is_empty(asc_ids)) {
-          QuickAndSlow.reach(checked_asc);
+        if (List.is_empty(asc_ids)) {
+          QCheck.Test.fail_report("No written module annotation to check");
         };
         if (List.length(asc_ids) >= 2) {
           QuickAndSlow.reach(nested_sig);
         };
         let (m_user, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
-        written_ascription_ids_survive(e, elab);
+        written_ascription_ids_survive(asc_ids, e, elab);
         elaboration_keeps_consistent_type(m_user, e, elab);
+        QuickAndSlow.reach(checked_asc);
         true;
       },
     );
