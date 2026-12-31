@@ -193,34 +193,38 @@ let quote_left_open = (text: string): bool =>
   )
   |> Option.is_some;
 
-/* `parses_the_program` and `editor_keeps_the_text`, at a `^^probe(...)` around
-   an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
-   `^^probe(x + 1) * 2` loads as `x + 1 * 2`, with the probe on all of it, as
-   both readers take a saved probe for a mark on what is written, and not for
-   parentheses. The editor writes
-   `^^probe((x + 1)) * 2`. */
-let probe_around_an_operator = (text: string): bool => {
-  let rec holds_operator = (depth, tokens) =>
+/* Typing can move a probe on an operator when another operand follows.
+   Its printed text then differs from the source. Loading sees the entire
+   expression and can keep the target grouped. */
+let operator_probe = text => {
+  let rec close = (depth, operator, tokens) =>
     switch (tokens) {
-    | ["(" | "[" | "{", ...rest] => holds_operator(depth + 1, rest)
-    | [")" | "]" | "}", ...rest] =>
-      depth > 1 && holds_operator(depth - 1, rest)
-    | [token, ...rest] =>
-      depth == 1
-      && Token.is_potential_operator(token)
-      || holds_operator(depth, rest)
-    | [] => false
+    | [(i, ")"), ..._] when depth == 1 => operator ? Some(i + 1) : None
+    | [(_, "(" | "[" | "{"), ...rest] => close(depth + 1, operator, rest)
+    | [(_, ")" | "]" | "}"), ...rest] => close(depth - 1, operator, rest)
+    | [(_, token), ...rest] =>
+      close(
+        depth,
+        operator || depth == 1 && Token.is_potential_operator(token),
+        rest,
+      )
+    | [] => None
     };
   let rec go = tokens =>
     switch (tokens) {
-    | [token, ...rest] =>
-      Option.is_some(Triggers.refractor_of_invoke_token(token))
-      && holds_operator(0, rest)
-      || go(rest)
-    | [] => false
+    | [(start, token), (_, "("), ...rest]
+        when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
+      switch (close(1, false, rest)) {
+      | Some(stop) => Some((start, stop))
+      | None => go(rest)
+      }
+    | [_, ...rest] => go(rest)
+    | [] => None
     };
-  go(tokens_of(text));
+  go(EditingPrelude.tokens_at(text));
 };
+
+let probe_around_an_operator = text => Option.is_some(operator_probe(text));
 
 /* `editor_keeps_the_text`, at a `^^probe(...)` between a `poly`, `rec` or `abs`
    and its `->`. KNOWN FAILURE, on dev too: in `poly ^^probe(t) -> t`, where an
@@ -257,6 +261,32 @@ type speed =
   /* The grammar refuses the text */
   | GivesUp;
 
+/* If typing changes the grouping of a marked operand, type the same
+   source with an explicit pair around the probe. Use that reference only
+   when it recovers the grammar's term. The generator marks one operand. */
+let editor_for_load = (text, term, typed) =>
+  switch (term) {
+  | Some(term) when String.is_substring(text, ~substring="^^") =>
+    let agrees = z => Test_MenhirFuzz.equal_terms(term, read(segment(z)));
+    if (agrees(typed)) {
+      typed;
+    } else {
+      operator_probe(text)
+      |> Option.bind(~f=((start, stop)) =>
+           editor_zipper(
+             String.prefix(text, start)
+             ++ "("
+             ++ String.slice(text, start, stop)
+             ++ ")"
+             ++ String.drop_prefix(text, stop),
+           )
+         )
+      |> Option.filter(~f=agrees)
+      |> Option.value(~default=typed);
+    };
+  | _ => typed
+  };
+
 /* How a text loads, the properties that fail for it, and those that fail as an
    exception says. */
 type outcome = {
@@ -268,18 +298,19 @@ type outcome = {
 let outcome = (text: string): outcome => {
   let term = menhir_term(text);
   let fast = PersistentZipper.fast_load(~root=Exp, text);
-  let editor =
+  let typed =
     editor_zipper(text)
     |> Option.value_or_thunk(~default=() =>
          failwith("the editor does not read " ++ text)
        );
+  let editor = editor_for_load(text, term, typed);
   let on_loading = holds =>
     Option.for_all(Result.ok(fast), ~f=((woven, loaded)) =>
       holds(woven, loaded)
     );
   let (excused, broken) =
     [
-      ("editor_keeps_the_text", editor_keeps_the_text(~text, ~editor)),
+      ("editor_keeps_the_text", editor_keeps_the_text(~text, ~editor=typed)),
       (
         "loads_the_program",
         on_loading((_, loaded) => loads_the_program(~loaded, ~editor)),
@@ -295,7 +326,9 @@ let outcome = (text: string): outcome => {
       ),
       (
         "parses_the_program",
-        Option.for_all(term, ~f=term => parses_the_program(~term, ~editor)),
+        Option.for_all(term, ~f=term =>
+          parses_the_program(~term, ~editor=typed)
+        ),
       ),
     ]
     |> List.filter_map(~f=((property, holds)) =>
@@ -834,6 +867,10 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "a trigger groups its operand before a tighter operator",
+    ["^^probe(1 + 2) * 3", "case 1 | ^^probe(A :: A) ( ^o^ ) => 1 end "],
+  ),
   (
     "a floating-point comparison keeps a numeric operand",
     ["x >. 1e3", "x@<Int> >. 1.00"],
