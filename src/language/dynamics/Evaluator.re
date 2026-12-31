@@ -137,6 +137,7 @@ let rec evaluate =
           ~delegations: list(delegation),
           // Inputs
           ~reuse_map: IncrEval.reuse_map,
+          ~parent: option(IncrEval.projected),
           env,
           exp: DHExp.t,
           // Outputs
@@ -168,15 +169,30 @@ let rec evaluate =
       },
     );
   /* What the program has here, if this is one of its expressions, evaluated in
-   * its place (EvalInfo.find_opt). */
-  let program = in_place ? EvalInfo.find_opt(expr_id, eval_info) : None;
+   * its place (EvalInfo.find_opt). Keep the last projection through
+   * administrative steps; project checks the actual change of scope before
+   * extending it. */
+  let (program, parent) =
+    if (in_place) {
+      switch (EvalInfo.find_opt(expr_id, eval_info)) {
+      | Some(program) =>
+        let projected = IncrEval.project(~parent, reuse_map, program.co_ctx);
+        (Some((program, projected)), Some(projected));
+      | None => (None, parent)
+      };
+    } else {
+      (None, None);
+    };
   /* When a pushed cast composed directly with this ascription (Ascriptions.ascribe),
      its type replaced the source term's type without going through an intermediate
      Ascription step on this id; record the resulting type in `ascribed` so the
      incremental cache invalidates whenever the outer cast changes. */
   let ascribed =
     switch (exp.term, program) {
-    | (Asc(_, ty), Some({ program_term: { term: Asc(_, t_prog), _ }, _ }))
+    | (
+        Asc(_, ty),
+        Some(({ program_term: { term: Asc(_, t_prog), _ }, _ }, _)),
+      )
         when !phys_equal(ty, t_prog) =>
       Some(ty)
     /* Only a composed Asc replaces the type at its own id without a step. */
@@ -220,6 +236,7 @@ let rec evaluate =
     Eval.transition(
       (~in_closure=?, env, child) =>
         evaluate(
+          ~parent,
           ~reuse_map,
           ~in_closure?,
           ~call_stack,
@@ -311,6 +328,7 @@ let rec evaluate =
         Trampoline.Next(
           () =>
             evaluate(
+              ~parent,
               ~reuse_map=body_reuse_map,
               ~in_closure?,
               ~call_stack,
@@ -327,7 +345,7 @@ let rec evaluate =
       | [] => next
       | [_, ..._] =>
         let.trampoline rest = next;
-        Trampoline.return(DHExp.with_items_in_front(items, rest));
+        Trampoline.return(Substitution.with_items_in_front(items, rest));
       };
     };
   };
@@ -438,11 +456,11 @@ let rec evaluate =
       );
     } else {
       switch (
-        Option.bind(program, ~f=program =>
+        Option.bind(program, ~f=((program, projected)) =>
           IncrEval.reuse_check(
             ~same,
             ~prev,
-            ~reuse_map,
+            ~projected,
             ~program,
             ~ascribed,
             ~id=expr_id,
@@ -459,7 +477,7 @@ let rec evaluate =
         state := EvaluatorState.append(state^, entry.state);
         update_outbox_current(state^);
         // Add the entry to the next incremental evaluation cache, with those
-        // for every sub-id of the reused subtree from prev
+        // for all descendants skipped by this hit
         cache :=
           IncrEval.add_reused(expr_id, entry, cache^)
           |> IncrEval.copy_descendant_entries(
@@ -483,19 +501,18 @@ let rec evaluate =
         // Record incremental entry if required
         switch (program) {
         | None => Trampoline.return(final_value)
-        | Some({
-            program_term: prev_program_term,
-            co_ctx,
-            probe_targets: prev_probe_targets,
-            _,
-          }) =>
+        | Some((
+            {
+              program_term: prev_program_term,
+              probe_targets: prev_probe_targets,
+              _,
+            },
+            projected,
+          )) =>
           let entry: IncrEval.entry(EvaluatorState.t) = {
             prev_program_term,
             prev_ascribed: ascribed,
-            prev_reuse_map:
-              IncrEval.make_clean(
-                IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
-              ),
+            prev_reuse_map: IncrEval.bindings(projected),
             prev_probe_targets,
             value: with_omitted_closure(omitted_closure, env, final_value),
             state: EvaluatorState.clear_transient(state^),
@@ -601,6 +618,7 @@ let prepare_evaluation =
       ~in_place=true,
       ~delegations=[],
       ~reuse_map,
+      ~parent=None,
       ~cache,
       ~parent_state=state,
       ~outbox,

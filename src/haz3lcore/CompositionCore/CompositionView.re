@@ -38,6 +38,7 @@ module Local = {
       | InfoTyp(_)
       | InfoTPat(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | InfoLabel(_)
       | Secondary(_) => None
@@ -182,15 +183,19 @@ module Local = {
         let all_top_level_ids =
           Id.Map.to_alist(node_map) |> List.map(~f=fst);
         let expanded_ids =
+          /* A folded ancestor would hide the requested member. A node's
+             path contains the ids of its ancestors and the node itself. */
           List.filter_map(
             ~f=(path: string) => path_to_id_opt(node_map, path),
             agent_context.expanded_paths,
-          );
+          )
+          |> List.concat_map(~f=id =>
+               HighLevelNodeMap.find(node_map, id).path
+             )
+          |> Id.Set.of_list;
         let ids_to_collapse =
           all_top_level_ids
-          |> List.filter(~f=(id: Id.t) =>
-               !List.mem(expanded_ids, id, ~equal=Poly.equal)
-             );
+          |> List.filter(~f=(id: Id.t) => !Id.Set.mem(expanded_ids, id));
         ViewUtils.collapse_definitions(
           ~z,
           ~ids=ids_to_collapse,
@@ -211,7 +216,12 @@ module Local = {
       let z' = zipper_for_agent_context(~info_map?, editor, agent_context);
       let has_probes = !List.is_empty(z'.refractors.manuals);
       if (has_probes) {
-        ProbeText.of_zipper(~projector_to_segment, ~probe_map, z');
+        ProbeText.of_zipper(
+          ~projector_to_segment,
+          ~info_map?,
+          ~probe_map,
+          z',
+        );
       } else {
         print_zipper(z');
       };

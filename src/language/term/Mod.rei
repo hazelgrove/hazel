@@ -17,6 +17,10 @@ let fresh: term => t;
 let hole: list(TermBase.Any.t) => TermBase.Mod.term;
 let cls_of_term: Grammar.mod_term('a) => cls;
 let temp: term => t;
+/* The rest of a running module, and the id of the first item at
+   which it can be cached. An expression item has no id of its own. */
+let suffix_id: t => option(Id.t);
+let suffix: list(t) => TermBase.Exp.t;
 /* A bare expression item is its expression: they share ids. */
 let of_exp: TermBase.Exp.t => t;
 /* An item that is a token and no item, as the expression item of that token,
@@ -37,8 +41,9 @@ let bound_names: t => list(string);
 let label: (t, string) => string;
 /* The labels of the members a binding item exports. */
 let labels: t => list(string);
-/* A renamed item as the `let` item it shows as: `let (y=y') = e` for the
-   member `y`, bound as `y'`. */
+let exported: t => list((string, TermBase.Typ.t));
+let with_exports: (list((string, TermBase.Typ.t)), t) => t;
+/* A single renamed item with its exported names. */
 let renamed_as_written:
   (list((string, string)), Pat.t, TermBase.Exp.t) => term;
 /* Replace the definition carried by an item. */
@@ -79,7 +84,7 @@ let member: (list(t), string) => option(TermBase.Exp.t);
 let member_through_unknown: (list(t), string) => option(TermBase.Exp.t);
 /* Record an evaluated binding at the end, replacing any earlier binding of
    [name]. */
-let add_modval: (list(t), string, TermBase.Exp.t) => list(t);
+let add_modval: (~item: t=?, list(t), string, TermBase.Exp.t) => list(t);
 /* Items that are done in front of [rest], what the items after them became,
    without the values that [rest] binds again. In time linear in the items that
    are put there, if [rest] was made by it. */

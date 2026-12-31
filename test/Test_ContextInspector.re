@@ -57,6 +57,7 @@ let alias_entry = (code: string, name: string): Ctx.tvar_entry =>
         | TVarEntry(_)
         | VarEntry(_)
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => None
         }
       )
@@ -272,6 +273,7 @@ let tests = (
                 | TVarEntry(_)
                 | VarEntry(_)
                 | ConstructorEntry(_)
+                | TheoremEntry(_)
                 | LivelitEntry(_) => None
                 }
               )

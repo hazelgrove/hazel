@@ -12,7 +12,7 @@ let stray_tokens =
       "Unknown Internal 1 007 1_0 1. 1.5 1e3 true \"s\" \"a\nb\" \"a\\\" `l` `a-b` ^x ^^fold(",
       "é Ćtr ^é ^Ć x\xc2\xa0y",
       "let in type module theorem use fun fix forall poly abs rec typfun if then",
-      "else case end test hint eval proof_of proof_object undefined",
+      "else case end test hint eval undefined",
     ],
   );
 

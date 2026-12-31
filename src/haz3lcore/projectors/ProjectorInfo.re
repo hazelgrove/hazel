@@ -20,7 +20,7 @@ let seg_settings =
 
 /* Gather utility functions/values to be passed to the projector.
  * See ProjectorBase.utility definition for more information */
-let utility_in =
+let make_utility =
     (~show_implicit_quantifiers: bool, ctx: Ctx.t): ProjectorBase.utility => {
   let inline_settings =
     seg_settings(~show_implicit_quantifiers, ~inline=true);
@@ -72,6 +72,17 @@ let utility_in =
   };
 };
 
+/* A renderer can reuse a cell while the value, scope and quantifier
+   setting stay the same. Give it the same utility in exactly that case. */
+let utility_in = {
+  let shown = Util.PhysMemo.create();
+  let hidden = Util.PhysMemo.create();
+  (~show_implicit_quantifiers, ctx) =>
+    Util.PhysMemo.find_or_add(
+      show_implicit_quantifiers ? shown : hidden, ctx, ~compute=() =>
+      make_utility(~show_implicit_quantifiers, ctx)
+    );
+};
 let utility_shown =
   utility_in(
     ~show_implicit_quantifiers=true,
