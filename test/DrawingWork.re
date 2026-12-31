@@ -24,12 +24,13 @@ let from_zipper = z => {
   };
 };
 
-let model = (z, token) => {
+let beside = (z, token) => {
   let open_tile =
     Test_HighlightProjector.tile(token, Zipper.zip(z)) |> Option.value_exn;
-  let z = Move.jump_to_side_of_id(Right, z, open_tile) |> Option.value_exn;
-  from_zipper(z);
+  Move.jump_to_side_of_id(Right, z, open_tile) |> Option.value_exn;
 };
+
+let model = (z, token) => from_zipper(beside(z, token));
 
 let view = (~globals, model: CodeEditable.Model.t) =>
   CodeEditable.View.view(
@@ -253,4 +254,86 @@ let decorated = (shape, n) => {
     );
   one("decorated", Insert("1"));
   one("select", Select(Resize(Local(Left, ByToken))));
+};
+
+let key_at = (key, line): (int, Action.t) =>
+  switch (key) {
+  | "first-letter"
+  | "middle-letter"
+  | "last-letter"
+  | "member" => (String.substr_index_exn(line, ~pattern=" ="), Insert("a"))
+  | "first-digit"
+  | "middle-digit"
+  | "last-digit" => (String.length(line) - 3, Insert("2"))
+  | "end" => (String.length(line), Insert("2"))
+  | "enter" => (String.length(line), Insert("\n"))
+  | "backspace" => (0, Destruct(Local(Left, ByChar)))
+  | "open"
+  | "close" => (String.length(line) - 3, Insert("("))
+  | _ => failwith("unknown key")
+  };
+
+/* Keep the line count and the key separate. A last digit is also
+   useful as a comparison with the worker's page measurements. */
+let at_key = (key, n) => {
+  let member = String.equal(key, "member");
+  let text =
+    member
+      ? snd(EditorWork.drawing_program(~brackets=true, "module", n + 2))
+      : EditorWork.let_chain(n - 1);
+  let z = EditorWork.zipper_of(text);
+  let row =
+    switch (key) {
+    | "first-digit"
+    | "first-letter" => 0
+    | "last-digit"
+    | "last-letter" => n - 2
+    | "end" => n - 1
+    | _ => n / 2
+    };
+  let line = List.nth_exn(String.split_lines(text), row);
+  let (col, a) = key_at(key, line);
+  let goal = Util.Point.mk(~row, ~col);
+  let measured = CachedSyntax.init(z).measured;
+  let near =
+    row == n - 1
+      ? z : beside(z, "x" ++ Int.to_string(member ? row - 1 : row));
+  let z = Move.to_point(~measured, ~goal, near) |> Option.value_exn;
+  if (!Util.Point.equals(goal, Zipper.Caret.point(measured, z))) {
+    failwith("missed row or column for " ++ key);
+  };
+  (member ? "module" : "chain", z, a);
+};
+
+let one_key = (key, n) => {
+  let (shape, z, a) = at_key(key, n);
+  let edit = (a: Action.t): Page.Update.t => Globals(ActiveEditor(a));
+  let (initial, a) =
+    if (String.equal(key, "close")) {
+      let changed = Test_Undo.apply(from_zipper(z), edit(a));
+      let opened =
+        Page.Update.get_editor(changed.current).editor.state.zipper;
+      (from_zipper(opened), Action.Insert(")"));
+    } else {
+      (from_zipper(z), a);
+    };
+  let after = count(shape, n, key, initial, edit(a));
+  let source = Test_ItemCompletionLaw.history_source;
+  let offset =
+    Test_TypingOrder.offset(
+      Page.Update.get_editor(initial.current).editor.state.zipper,
+    );
+  let change: Test_TypingOrder.edit =
+    switch (a) {
+    | Insert(s) => Type(offset, s)
+    | Destruct(_) => Key(offset, Left)
+    | _ => failwith("expected insertion or backspace")
+    };
+  if (!
+        String.equal(
+          Test_TypingOrder.text_after(source(initial), change),
+          source(after),
+        )) {
+    failwith("unexpected source after " ++ key);
+  };
 };
