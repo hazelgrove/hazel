@@ -35,7 +35,7 @@ let rec typ = (~vars, ~count, fuel, rs): string => {
 };
 
 type chain = {
-  aliases: string,
+  aliases: list(string),
   left: string,
   right: string,
 };
@@ -49,8 +49,7 @@ let chain: QCheck.Gen.t(chain) = rs => {
         alias(i),
         typ(~vars=["t", "u"], ~count=i + 1, 2, rs),
       )
-    )
-    |> String.concat;
+    );
   let closed = typ(~vars=["Bool"], ~count, 2);
   {
     aliases,
@@ -62,24 +61,12 @@ let chain: QCheck.Gen.t(chain) = rs => {
 let source = ({ aliases, left, right }) =>
   Printf.sprintf(
     "%slet x : (%s) = ? in 0",
-    aliases,
+    String.concat(aliases),
     [left, right, "Int", "Bool", "String"] |> String.concat(~sep=", "),
   );
 
-/* No hole is written in a chain, so a type of it is `?` only where a definition
-   leads back to itself, and that is where the error is: a definition with the error
-   is `?`, and without an error none is. */
-let only_itself_is_unknown = ({ aliases, _ }) => {
-  let count = List.length(Str.split(Str.regexp_string("type "), aliases));
-  let uses =
-    List.init(count, ~f=i => alias(i) ++ "(Int, Bool)")
-    |> String.concat(~sep=", ");
-  let infos =
-    statics_unchecked(
-      parse_menhir_exp(
-        Printf.sprintf("%slet x : (%s, Int) = ? in 0", aliases, uses),
-      ),
-    );
+/* The annotation on the only hole in the generated program. */
+let at_hole = infos => {
   let { ctx, ana, _ }: Info.exp =
     info_where(
       infos,
@@ -88,32 +75,63 @@ let only_itself_is_unknown = ({ aliases, _ }) => {
       /* Only the hole is sought. */
       | _ => false,
     );
-  let is_unknown =
-    switch (Typ.head(ctx, ana).term) {
-    | Prod(entries) =>
+  (ctx, ana);
+};
+
+let alias_uses = ({ aliases, _ }) => {
+  let uses = List.mapi(aliases, ~f=(i, _) => alias(i) ++ "(Int, Bool)");
+  Printf.sprintf(
+    "%slet x : (%s, Int) = ? in 0",
+    String.concat(aliases),
+    String.concat(uses, ~sep=", "),
+  );
+};
+
+let loops = QuickAndSlow.aim(~minimum=1, "self-only aliases");
+let inherited =
+  QuickAndSlow.aim(
+    "unknown aliases after a loop without a mark of their own",
+  );
+
+let check_alias = (~marked, ~after_loop, i, unknown) =>
+  if (marked) {
+    QuickAndSlow.reach(loops);
+    unknown || QCheck.Test.fail_reportf("%s is marked but known", alias(i));
+  } else if (unknown && after_loop) {
+    QuickAndSlow.reach(inherited);
+    true;
+  } else {
+    !unknown
+    || QCheck.Test.fail_reportf("%s is unknown without a mark", alias(i));
+  };
+
+/* Each alias marked as only itself is unknown. The first unknown must itself
+   be marked, since only a subsequent alias could inherit that unknown. */
+let only_itself_is_unknown = ({ aliases, _ } as chain) => {
+  let infos = statics_unchecked(parse_menhir_exp(alias_uses(chain)));
+  let (ctx, ana) = at_hole(infos);
+  let marks = marked(infos) |> List.concat_map(~f=Info.marks_of);
+  let marked = i =>
+    List.mem(marks, Mark.TypOnlyItself(alias(i)), ~equal=equal_mark);
+  switch (Typ.head(ctx, ana).term) {
+  | Prod(entries) when List.length(entries) == List.length(aliases) + 1 =>
+    let unknown =
       List.map(entries, ~f=entry =>
         Typ.is_unknown(Typ.head(ctx, TupleEntry.value(entry)))
-      )
-    /* The program annotates a tuple. */
-    | _ => QCheck.Test.fail_report("the annotation is a tuple")
-    };
-  let is_marked = i =>
-    List.exists(errors(infos), ~f=((_, marks)) =>
-      List.exists(
-        marks,
-        ~f=
-          fun
-          | Mark.TypOnlyItself(name) => String.equal(name, alias(i))
-          /* Only this error is of a definition as a whole. */
-          | _ => false,
-      )
-    );
-  let marked = List.init(count, ~f=is_marked);
-  List.for_all2_exn(
-    marked, List.take(is_unknown, count), ~f=(marked, unknown) =>
-    !marked || unknown
-  )
-  && (List.exists(marked, ~f=Fn.id) || !List.exists(is_unknown, ~f=Fn.id));
+      );
+    let first = List.findi(unknown, ~f=(_, u) => u);
+    List.take(unknown, List.length(aliases))
+    |> List.for_alli(~f=(i, u) =>
+         check_alias(
+           ~marked=marked(i),
+           ~after_loop=Option.exists(first, ~f=((j, _)) => j < i),
+           i,
+           u,
+         )
+       );
+  /* Every alias has an entry before the final Int. */
+  | _ => QCheck.Test.fail_report("the annotation is a tuple")
+  };
 };
 
 let make = (~contractive=false, name, prop) =>
@@ -127,14 +145,7 @@ let make = (~contractive=false, name, prop) =>
       if (contractive) {
         QCheck.assume(List.is_empty(errors(infos)));
       };
-      let { ctx, ana, _ }: Info.exp =
-        info_where(
-          infos,
-          fun
-          | EmptyHole => true
-          /* Only the hole is sought. */
-          | _ => false,
-        );
+      let (ctx, ana) = at_hole(infos);
       switch (Typ.head(ctx, ana).term) {
       | Prod(entries) =>
         switch (List.map(entries, ~f=TupleEntry.value)) {
@@ -213,17 +224,7 @@ let seen_through: QCheck.Gen.t(string) = rs => {
   chain([], int_range(0, 3, rs));
 };
 
-let annotation = (src: string): (Ctx.t, Typ.t) => {
-  let { ctx, ana, _ }: Info.exp =
-    info_where(
-      statics(parse_menhir_exp(src)),
-      fun
-      | EmptyHole => true
-      /* Only the hole is sought. */
-      | _ => false,
-    );
-  (ctx, ana);
-};
+let annotation = src => at_hole(statics(parse_menhir_exp(src)));
 
 let exposed =
   QuickAndSlow.law(
@@ -715,10 +716,12 @@ let x : mk(1).T = mk(1).cur in x|},
       ),
       exposed,
       QuickAndSlow.law(
-        ~quick=30,
+        ~quick=15,
+        ~parts=4,
         ~count=500,
-        "a definition is only itself where its type is unknown",
-        QCheck.make(chain, ~print=source),
+        ~aims=[loops, inherited],
+        "a loop is unknown and the first unknown alias is marked",
+        QCheck.make(chain, ~print=alias_uses),
         only_itself_is_unknown,
       ),
       make("consistency is symmetric", (ctx, left, right, _) =>
