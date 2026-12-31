@@ -645,7 +645,7 @@ module ResizeCursor = {
       listen(Dom_html.document, "keydown", on_key(true));
       listen(Dom_html.document, "keyup", on_key(false));
       /* The chip's own pointerup misses a drag that ends after the chip is
-         gone (Cmd+E mid-drag) or that the browser cancels */
+         gone (the Probe key mid-drag) or that the browser cancels */
       List.iter(["pointerup", "pointercancel"], ~f=name =>
         listen(
           Dom_html.document,
@@ -1717,37 +1717,37 @@ let key_handler =
     Js.Opt.iter(Dom_html.document##.activeElement, el => el##blur);
     FocusEffect.schedule_editor();
   };
-  switch (Key.chord(key)) {
-  | Some(([Meta], "e")) =>
-    /* the focused sample goes with the probe */
+  switch (key.sys, Key.chord(key)) {
+  | (_, Some(([Shift], "Escape"))) =>
     blur_to_editor();
-    parent(Remove);
-  | Some(([Shift], "Escape")) =>
-    blur_to_editor();
-    Many([local(ResetSettings), parent(SampleFocus(Reset))]);
-  | Some(([], "Escape")) when drawer_mode_active =>
+    Many([
+      local(ResetSettings),
+      parent(SampleFocus(Reset)),
+      Prevent_default,
+    ]);
+  | (_, Some(([], "Escape"))) when drawer_mode_active =>
     Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
-  | Some(([], "Escape")) =>
+  | (_, Some(([], "Escape"))) =>
     blur_to_editor();
     Many([Stop_propagation, Prevent_default]);
-  | Some(([Meta], "Enter")) =>
+  | (_, Some(([Meta], "Enter"))) =>
     blur_to_editor();
     Many([
       parent(EscapeToLineEnd(Probe)),
       Stop_propagation,
       Prevent_default,
     ]);
-  | Some(([Meta], "ArrowLeft")) =>
+  | (_, Some(([Meta], "ArrowLeft"))) =>
     blur_to_editor();
     Many([
       parent(EscapeToLineEnd(Probe)),
       Stop_propagation,
       Prevent_default,
     ]);
-  | Some(([], "Home")) =>
+  | (_, Some(([], "Home"))) =>
     blur_to_editor();
     Many([Stop_propagation, Prevent_default]);
-  | Some(([Shift], "ArrowRight")) =>
+  | (_, Some(([Shift], "ArrowRight"))) =>
     let effect =
       switch (indicated_sample(ctx)) {
       | Some(sample) =>
@@ -1764,7 +1764,7 @@ let key_handler =
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
-  | Some(([Shift], "ArrowLeft")) =>
+  | (_, Some(([Shift], "ArrowLeft"))) =>
     let effect =
       switch (indicated_sample(ctx)) {
       | Some(sample) =>
@@ -1783,20 +1783,21 @@ let key_handler =
     Many([effect, Stop_propagation, Prevent_default]);
   /* Keep PC Alt+Left/Right in the probe so that browser history cannot
      take the user away from Hazel. */
-  | Some(([] | [Meta] | [Alt], "ArrowRight"))
-      when key.alt == Up || key.sys == PC =>
+  | (PC, Some(([Meta2], "ArrowRight")))
+  | (_, Some(([] | [Meta], "ArrowRight"))) =>
     /* Prevent_default stops aggressive horizontal scroll, and on a Mac keeps
        Cmd+Right, which leads into a probe, from then leaving the page. */
     Many([move_cursor(ctx, -1), Stop_propagation, Prevent_default])
-  | Some(([] | [Alt], "ArrowLeft")) when key.alt == Up || key.sys == PC =>
+  | (PC, Some(([Meta2], "ArrowLeft")))
+  | (_, Some(([], "ArrowLeft"))) =>
     Many([move_cursor(ctx, 1), Stop_propagation, Prevent_default])
-  | Some(([Meta], "ArrowDown")) =>
+  | (_, Some(([Meta], "ArrowDown"))) =>
     /* Enter drawer mode (Cmd/Ctrl+ArrowUp exits). */
     Many([local(SetDrawerMode(true)), Stop_propagation, Prevent_default])
-  | Some(([Meta], "ArrowUp")) =>
+  | (_, Some(([Meta], "ArrowUp"))) =>
     /* Exit drawer mode. */
     Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
-  | Some(([], "ArrowDown")) =>
+  | (_, Some(([], "ArrowDown"))) =>
     let skip = Settings.skip_unaligned_nav;
     let effect =
       switch (JsUtil.navigate_probes(~skip_unaligned=skip, `Down)) {
@@ -1804,7 +1805,7 @@ let key_handler =
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
-  | Some(([], "ArrowUp")) =>
+  | (_, Some(([], "ArrowUp"))) =>
     let skip = Settings.skip_unaligned_nav;
     let effect =
       switch (JsUtil.navigate_probes(~skip_unaligned=skip, `Up)) {
@@ -1812,11 +1813,9 @@ let key_handler =
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
-  | Some(([], " ")) =>
+  | (_, Some(([], " "))) =>
     Many([local(ToggleWindowMode), Stop_propagation, Prevent_default])
-  | Some(([Meta], "p")) => Ignore /* Defer to page-level handler for auto-probe toggle */
-  | Some(([Meta] | [Ctrl], "k")) => Ignore /* Command palette (document-level hotkey) */
-  | Some(([], "p")) =>
+  | (_, Some(([], "p"))) =>
     /* Pin/Unpin the indicated sample, or Focus/Unfocus for non-ap probes */
     switch (indicated_sample(ctx), ap_id) {
     | (Some(_), Some(_)) =>
@@ -1825,7 +1824,7 @@ let key_handler =
       Many([focus_call(ctx), Stop_propagation, Prevent_default])
     | _ => Many([Stop_propagation, Prevent_default])
     }
-  | Some(([], "Enter")) =>
+  | (_, Some(([], "Enter"))) =>
     /* Step into the indicated sample */
     switch (indicated_sample(ctx), ap_id) {
     | (Some(sample), Some(ap_id)) =>
@@ -1836,10 +1835,10 @@ let key_handler =
       ])
     | _ => Many([Stop_propagation, Prevent_default])
     }
-  | Some(([] | [Shift], "/")) =>
+  | (_, Some(([] | [Shift], "/"))) =>
     /* Toggle sticky mode (web/Settings owns it). */
     Many([Settings.on_sticky_toggle^(), Stop_propagation, Prevent_default])
-  | Some(([Meta], "c")) =>
+  | (_, Some(([Meta], "c"))) =>
     switch (indicated_sample(ctx)) {
     | Some(sample) =>
       let seg =
@@ -1850,8 +1849,9 @@ let key_handler =
       Many([Stop_propagation, Prevent_default]);
     | None => Many([Stop_propagation, Prevent_default])
     }
-  | Some(([Meta] | [Meta, Shift], "z")) => Ignore // Defer to parent editor undo for now
-  | _ => Many([Stop_propagation])
+  /* The editor ignores events from probes. Unused chords can be bound
+     to page or palette actions by the user. */
+  | _ => Ignore
   };
 };
 

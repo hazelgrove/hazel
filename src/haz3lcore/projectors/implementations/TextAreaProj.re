@@ -124,21 +124,23 @@ let key_handler = (id, ~parent, evt) => {
       when WebUtil.TextArea.is_first_pos(Id.cls(id)) =>
     focus_parent_editor(id);
     Many([parent(Escape(Left)), Stop_propagation]);
-  /* Defer to parent editor undo for now. Ctrl+Y is the browser's redo, except
-     on a Mac. */
+  /* Keep native undo and redo from editing the text behind Hazel's
+     history. Let the palette decide whether these keys run a command. */
   | Some(([Meta] | [Meta, Shift], "z")) =>
     FocusEffect.schedule_editor_if_missing(id);
     Prevent_default;
   | Some(([Meta], "y")) when key.sys == PC =>
     FocusEffect.schedule_editor_if_missing(id);
     Prevent_default;
-  /* Hide quotes from both the textarea and parent editor */
-  | Some(([] | [Shift] | [Alt] | [Alt, Shift], "\"")) =>
+  /* AltGr has already been decoded by Key.mk. Only typed quotes
+     belong to the text field. */
+  | Some((_, "\"")) when Key.types_character(key) =>
     Many([Prevent_default, Stop_propagation])
-  /* AltGr, as Windows may report it */
-  | Some(([Meta, Alt] | [Meta, Alt, Shift], "\"")) when key.sys == PC =>
-    Many([Prevent_default, Stop_propagation])
-  | _ => Stop_propagation
+  | _ when Key.types_character(key) => Stop_propagation
+  /* Configured history keys can remove this projector. */
+  | _ =>
+    FocusEffect.schedule_editor_if_missing(id);
+    Ignore;
   };
 };
 

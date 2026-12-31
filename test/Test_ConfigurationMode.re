@@ -398,10 +398,51 @@ let slide_models = () => {
   );
 };
 
+let pending_shortcuts = () => {
+  let model =
+    CM.Model.unpersist(
+      ~settings=Language.CoreSettings.on,
+      CM.StoreConfig.default(),
+    )
+    |> CM.Model.switch_config(Shortcuts);
+  let keys = [(Web.ShortcutAction.label(Fold), Some("alt+j"))];
+  let current = ref(keys);
+  let _ =
+    CM.Update.update(
+      ~schedule_action=_ => (),
+      ~schedule_global=
+        fun
+        | Set(SetShortcutOverrides(next)) => current := next
+        | _ => (),
+      ~settings={
+        ...Web.Settings.Model.init,
+        shortcut_overrides: keys,
+      },
+      CellAction(
+        ResultAction(
+          UpdateResult(
+            ResultOk({
+              result: Language.Exp.fresh(Tuple([])),
+              state: Language.EvaluatorState.empty,
+            }),
+          ),
+        ),
+      ),
+      model,
+    );
+  check(list(pair(string, option(string))), "keep Alt+J", keys, current^);
+};
 let tests = [
   (
     "ConfigurationMode.models",
-    [test_case("save model-only changes", `Slow, slide_models)],
+    [
+      test_case(
+        "pending shortcuts keep active bindings",
+        `Slow,
+        pending_shortcuts,
+      ),
+      test_case("save model-only changes", `Slow, slide_models),
+    ],
   ),
   (
     "ConfigurationMode.default_source",

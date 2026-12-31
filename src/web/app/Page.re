@@ -728,6 +728,13 @@ module Selection = {
       (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Editors.Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
+    /* What is typed in a color's text is not in the program until it is
+       entered, so there it is the typing that is undone. */
+    let history = (command, action: Globals.Update.t) =>
+      Ui_effect.bind(
+        Ui_effect.of_sync_fun(JsUtil.run_in_color_text, command), ~f=in_text =>
+        in_text ? Ui_effect.Ignore : inject(Globals(action))
+      );
     Editors.Selection.get_cursor_info(
       ~inject=a => inject(Editors(a)),
       ~selection,
@@ -735,8 +742,12 @@ module Selection = {
     )
     |> Cursor.with_actions([
          /* Undo / Redo */
-         of_shortcut(~action=inject(Globals(Undo)), Undo),
-         of_shortcut(~action=inject(Globals(Redo)), Redo),
+         of_shortcut(~action=history("undo", Undo), Undo),
+         of_shortcut(~action=history("redo", Redo), Redo),
+         of_shortcut(
+           ~action=inject(Globals(Set(AutoprobeMode))),
+           AutoProbe,
+         ),
          /* Settings */
          of_shortcut(~action=inject(Globals(Set(Statics))), ToggleStatics),
          of_shortcut(
@@ -827,14 +838,10 @@ module Selection = {
 };
 
 module View = {
-  /* Page-level keys only. Editor-specific keys are handled by each editor's own
-   * Key.listener and won't bubble here (they call Stop_propagation). */
+  /* Editors can stop this key. Rebindable actions go through the palette. */
   let page_action = (key: Key.t): option(Update.t) =>
     switch (Key.chord(key)) {
     | Some(([Shift], "F7")) => Some(Benchmark(Start))
-    | Some(([Meta, Shift], "z")) => Some(Globals(Redo))
-    | Some(([Meta], "z")) => Some(Globals(Undo))
-    | Some(([Meta], "p")) => Some(Globals(Set(AutoprobeMode)))
     | _ => None
     };
 

@@ -348,6 +348,7 @@ module Selection = {
            ReparseCurrentEditor,
          ),
          of_shortcut(~action=action(Introduce), Introduce),
+         of_shortcut(~action=action(ApplyCompletion(All)), ApplyCompletion),
          of_shortcut(~action=action(Format(Indent)), ReIndent),
          of_shortcut(~action=action(Format(Spacing)), NormalizeSpacing),
          of_shortcut(~action=action(Format(Pretty)), PrettyPrint),
@@ -387,7 +388,8 @@ module Selection = {
   };
 
   let handle_key_event =
-      (~selection as (), model: Model.t, key: Key.t): option(Update.t) =>
+      (~overrides=[], ~selection as (), model: Model.t, key: Key.t)
+      : option(Update.t) =>
     switch (Key.chord(key)) {
     | Some((_, "Escape")) when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
@@ -410,7 +412,19 @@ module Selection = {
     | Some(([Shift], name)) when DebugConsole.has(name) =>
       Some(Update.DebugConsole(name))
     | _ =>
-      Keyboard.handle_key_event(key) |> Option.map(~f=x => Update.Perform(x))
+      Keyboard.handle_key_event(~overrides, key)
+      |> Option.map(~f=(action: Haz3lcore.Action.t) =>
+           switch (key, action) {
+           | ({ sys: Mac, alt: Down, _ }, Insert(" "))
+               when
+                 !
+                   ProjectorPerform.can_newline_in_string(
+                     model.editor.state.zipper,
+                   ) =>
+             Update.Perform(Insert(" "))
+           | _ => Update.Perform(action)
+           }
+         )
     };
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
@@ -653,7 +667,7 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch =>
+  let dispatch_key = (~overrides=[], model: Model.t, key: Key.t): key_dispatch =>
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
@@ -671,7 +685,9 @@ module View = {
       | _ =>
         /* 3. Normal editor key handling:
          *    context menu (capture listener) → Selection → Keyboard */
-        switch (Selection.handle_key_event(~selection=(), model, key)) {
+        switch (
+          Selection.handle_key_event(~overrides, ~selection=(), model, key)
+        ) {
         | Some(action) => Action(action)
         | None => Ignore
         }
@@ -833,6 +849,10 @@ module View = {
                   [],
                 ),
                 ContextMenu.view(
+                  ~key_label=
+                    ShortcutAction.key_label(
+                      ~overrides=globals.settings.shortcut_overrides,
+                    ),
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,
@@ -1134,42 +1154,54 @@ module View = {
       } else {
         /* This div already has a tabindex. A second one makes vdom warn
            on every render. */
-        Key.listener(~f=key =>
-          switch (dispatch_key(model, key)) {
-          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
-          | Copy =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          /* Check before touching the clipboard or cancelling the event.
-             In particular Tab must leave a selection-only editor. */
-          | Cut
-          | Paste when read_only => Effect.Ignore
-          | Action(action)
-              when Option.exists(accept_action, ~f=accept => !accept(action)) => Effect.Ignore
-          | Cut =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
-            ])
-          | Paste =>
-            Effect.Many([
-              paste_from_clipboard(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          | Action(action) =>
-            Effect.Many([
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(action),
-            ])
-          | Ignore => Effect.Ignore
-          }
+        Key.listener_except(
+          ~ignore=
+            evt => JsUtil.from_probe(evt) || JsUtil.from_text_projector(evt),
+          ~f=
+            key =>
+              switch (
+                dispatch_key(
+                  ~overrides=globals.settings.shortcut_overrides,
+                  model,
+                  key,
+                )
+              ) {
+              | Escape(dir) =>
+                Effect.Many([Effect.Prevent_default, escape(dir)])
+              | Copy =>
+                Effect.Many([
+                  copy_selection(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                ])
+              /* Check before touching the clipboard or cancelling the event.
+                 In particular Tab must leave a selection-only editor. */
+              | Cut
+              | Paste when read_only => Effect.Ignore
+              | Action(action)
+                  when
+                    Option.exists(accept_action, ~f=accept => !accept(action)) => Effect.Ignore
+              | Cut =>
+                Effect.Many([
+                  copy_selection(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                  inject(Perform(Destruct(Local(Right, ByChar)))),
+                ])
+              | Paste =>
+                Effect.Many([
+                  paste_from_clipboard(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                ])
+              | Action(action) =>
+                Effect.Many([
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                  inject(action),
+                ])
+              | Ignore => Effect.Ignore
+              },
         );
       };
     Node.div(

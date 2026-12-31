@@ -17,7 +17,7 @@ else 1
 ```
 
 # Tasks
-1. Before you start, right-click the `let` token of `clamp` and choose **Add multi probe**. Since definition expressions always have the same value as their body, they get their own special mode, specializing in showing **intermediate** values: a *multi probe* puts a probe on each line of the definition, updated as you type. (**Cmd/Ctrl+E** on the `let` does the same.)
+1. Before you start, right-click the `let` token of `clamp` and choose **Add multi probe**. Since definition expressions always have the same value as their body, they get their own special mode, specializing in showing **intermediate** values: a *multi probe* puts a probe on each line of the definition, updated as you type. (**Cmd/Ctrl+P** on the `let` does the same.)
 2. Over-watering drowns a plant. Complete `clamp` so it keeps `x` in the range 0 to 100: below 0 gives `0`, above 100 gives `100`, otherwise `x` unchanged. Take your time, and watch where values appear alongside each line as you type. (While `clamp` is incomplete, some hidden checks can't run yet; the 🤔 face means *not yet checkable*, not failure.)
 3. Once it works, add a line break or two (after the condition, say, or after a branch) to reveal other intermediate values. Under a multi probe, one probe lands on each line, so where you put line breaks determines the granularity of feedback you get.
 

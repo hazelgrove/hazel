@@ -128,18 +128,21 @@ let if_some = (action: option('a)): unit =>
 let both = (keys, _: Key.sys) => keys;
 let none = both([]);
 
-let undo_keys = both(["meta+z", "meta+shift+z"]);
-let page_and_palette_keys = sys => undo_keys(sys) @ ["meta+p", "meta+k"];
+let undo_keys = (sys: Key.sys) =>
+  ["meta+z", "meta+shift+z"] @ (Poly.equal(sys, Key.PC) ? ["meta+y"] : []);
+let page_and_palette_keys = sys =>
+  undo_keys(sys)
+  @ ["meta+p", "meta+k", Poly.equal(sys, Key.PC) ? "alt+p" : "ctrl+p"];
 
 let with_mods = (mods, keys) => List.map(keys, ~f=key => mods ++ key);
 let arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
 
 let editor_keys = (sys: Key.sys): list(string) =>
   arrows
-  @ ["Home", "End", "Backspace", "Delete", "Escape", "F12", "Enter", "Tab"]
+  @ ["Home", "End", "Backspace", "Delete", "Escape", "Enter", "Tab"]
   @ with_mods(
       "shift+",
-      arrows @ ["Home", "End", "Backspace", "Delete", "Enter", "Tab"],
+      arrows @ ["Home", "End", "Backspace", "Delete", "Enter"],
     )
   /* the context menu, and what a developer prints */
   @ with_mods(
@@ -148,7 +151,7 @@ let editor_keys = (sys: Key.sys): list(string) =>
     )
   @ with_mods(
       "meta+",
-      ["a", "c", "d", "e", "s", "v", "x", "/", ".", "[", "]"]
+      ["c", "s", "v", "x", "/", ".", "[", "]"]
       @ ["Backspace", "ArrowLeft", "ArrowRight"],
     )
   @ with_mods("meta+shift+", arrows @ ["/", ".", "[", "]"])
@@ -159,12 +162,10 @@ let editor_keys = (sys: Key.sys): list(string) =>
     | Mac =>
       with_mods("meta+", ["ArrowUp", "ArrowDown"])
       @ with_mods("alt+shift+", ["ArrowUp", "ArrowDown"])
-      @ with_mods("alt+", ["ƒ", "†", "¬", "µ"])
       @ with_mods("ctrl+", ["a", "e"])
     | PC =>
       with_mods("meta+", ["Delete", "Home", "End"])
       @ with_mods("meta+shift+", ["Home", "End", "Backspace"])
-      @ with_mods("alt+", ["f", "t", "l"])
     }
   );
 
@@ -174,9 +175,9 @@ let editor_may = both(["meta+Enter"]);
 /* Only navigation, selection and copying make sense in the stepper. */
 let selectable_keys = (sys: Key.sys) =>
   arrows
-  @ ["Home", "End", "Escape", "F12"]
-  @ with_mods("shift+", arrows @ ["Home", "End", "Tab"])
-  @ with_mods("meta+", ["a", "c", "d", "ArrowLeft", "ArrowRight"])
+  @ ["Home", "End", "Escape"]
+  @ with_mods("shift+", arrows @ ["Home", "End"])
+  @ with_mods("meta+", ["c", "ArrowLeft", "ArrowRight"])
   @ with_mods("meta+shift+", arrows)
   @ with_mods("alt+", ["ArrowLeft", "ArrowRight"])
   @ with_mods("alt+shift+", ["ArrowLeft", "ArrowRight"])
@@ -199,6 +200,7 @@ let fire = (node: H.t, evt): unit =>
     ~extra_fields=
       List.map(
         [
+          "target",
           "key",
           "code",
           "shiftKey",
@@ -248,38 +250,26 @@ let editor_place = (place, view): place => {
 };
 let probe_place = (~drawer_mode_active: bool): place => {
   let info = Test_ProbeDrawer.probe([Test_ProbeDrawer.table(1)]);
-  let ctx: ProbeProj.probe_ctx = {
-    id: info.id,
-    ap_id: None,
-    statics: Option.value_exn(info.statics),
-    settings: ProbeProj.Settings.init,
-    dynamics: Option.value_exn(info.dynamics),
-    utility: info.utility,
-    parent: act,
-    local: act,
-    sort: Exp,
-    active_renderer_id: None,
-    auto_rich_ready: false,
-    rich_model: None,
-    auto_rich_on: false,
-    auto_unbounded: false,
-    editor_active: true,
-    p_info: info,
-  };
   {
     place: "a probe" ++ (drawer_mode_active ? " with its drawer open" : ""),
     takes: (sys: Key.sys) =>
       arrows
       @ ["Home", "Enter", "Escape", " ", "p", "/", "shift+/"]
       @ with_mods("shift+", ["Escape", "ArrowLeft", "ArrowRight"])
-      @ with_mods("meta+", ["c", "e", "Enter"] @ arrows)
+      @ with_mods("meta+", ["c", "Enter"] @ arrows)
       @ (Poly.equal(sys, Key.PC) ? ["alt+ArrowLeft", "alt+ArrowRight"] : []),
     may_take: none,
-    passes_on: page_and_palette_keys,
+    passes_on: sys =>
+      ["meta+shift+c", "meta+e", "meta+shift+s"] @ page_and_palette_keys(sys),
     types: false,
     press:
-      fire_at(
-        ProbeProj.key_handler(ctx, ~id=info.id, ~drawer_mode_active, act),
+      fire(
+        Test_ProbeKeys.probe_node(
+          ~parent=act,
+          ~local=act,
+          ~drawer_mode_active,
+          info,
+        ),
       ),
   };
 };
@@ -304,11 +294,11 @@ let text_place = (~caret: int): place => {
   {
     place: "a projected text, at " ++ string_of_int(caret),
     takes: (sys: Key.sys) =>
-      ["\"", "shift+\"", "alt+\"", "alt+shift+\"", "meta+z", "meta+shift+z"]
+      ["\"", "shift+\"", "meta+z", "meta+shift+z"]
       @ (
         switch (sys) {
-        | Mac => []
-        | PC => ["meta+y", "meta+alt+\"", "meta+alt+shift+\""]
+        | Mac => ["alt+\"", "alt+shift+\""]
+        | PC => ["meta+y"]
         }
       ),
     may_take:
@@ -353,9 +343,9 @@ let menu_place = (~sub: bool): place => {
 
 let page_place: place = {
   place: "the page",
-  takes: sys => ["shift+F7", "meta+p"] @ undo_keys(sys),
+  takes: both(["shift+F7"]),
   may_take: none,
-  passes_on: both(["meta+k"]),
+  passes_on: page_and_palette_keys,
   types: false,
   press: evt => if_some(Web.Page.View.page_action(key_of(evt))),
 };
@@ -438,27 +428,28 @@ let places = (): list(place) => [
 /* ---- The laws ---- */
 
 let event_of = (p: press): Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => {
-  let bool = b => Js.Unsafe.inject(Js.bool(b));
-  let string = s => Js.Unsafe.inject(Js.string(s));
   let is_letter = String.length(p.key) == 1 && Char.is_alpha(p.key.[0]);
   let capital = is_letter && !Bool.equal(p.shift, p.caps);
-  Js.Unsafe.obj([|
-    ("key", string(capital ? String.uppercase(p.key) : p.key)),
-    ("code", string("")),
-    ("getModifierState", Js.Unsafe.inject(Js.wrap_callback(_ => Js._false))),
-    ("shiftKey", bool(p.shift)),
-    ("ctrlKey", bool(p.ctrl)),
-    ("altKey", bool(p.alt)),
-    ("metaKey", bool(p.os)),
-    (
-      "stopPropagation",
-      Js.Unsafe.inject(Js.wrap_callback(() => stopped := true)),
-    ),
-    (
-      "preventDefault",
-      Js.Unsafe.inject(Js.wrap_callback(() => prevented := true)),
-    ),
-  |]);
+  let evt =
+    Test_Keyboard.keydown(
+      ~shift=p.shift,
+      ~ctrl=p.ctrl,
+      ~cmd=p.os,
+      ~alt=p.alt,
+      capital ? String.uppercase(p.key) : p.key,
+    );
+  Js.Unsafe.set(evt, "target", Test_PaletteHotkeys.target(~in_probe=false));
+  Js.Unsafe.set(
+    evt,
+    "stopPropagation",
+    Js.wrap_callback(() => stopped := true),
+  );
+  Js.Unsafe.set(
+    evt,
+    "preventDefault",
+    Js.wrap_callback(() => prevented := true),
+  );
+  evt;
 };
 
 let take =
@@ -546,7 +537,7 @@ let check_place = (presses, place: place, sys) => {
       let key = name(p);
       let types =
         place.types
-        && !(p.ctrl || p.alt || p.os)
+        && !(p.ctrl || p.os || p.alt && Poly.equal(p.sys, Key.PC))
         && Unicode.length(p.key) == 1;
       let named =
         Set.mem(may_take, key)
@@ -602,6 +593,11 @@ let regressions = () =>
         "alt+t",
         "p",
         "meta+p",
+        "alt+p",
+        "ctrl+p",
+        "meta+y",
+        "F12",
+        "shift+Tab",
         "meta+z",
         "meta+shift+z",
         "Tab",

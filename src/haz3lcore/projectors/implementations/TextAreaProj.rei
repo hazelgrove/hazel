@@ -1,6 +1,7 @@
 module M: ProjectorBase.Projector;
 
-/* What a key pressed in the text does. */
+/* What a key pressed in the text does. Those that may be a shortcut are left to
+   the page. */
 let key_handler:
   (
     Util.Id.t,

@@ -91,7 +91,9 @@ let entries_of = (v: Exp.t): list(TupleEntry.t(Exp.t)) =>
    program leaves `Unbound` maps to None, which CLEARS a default binding
    rather than falling back to it. */
 let overrides_of_value = (value: Exp.t): list((string, option(string))) =>
-  List.concat_map(entries_of(value), ~f=section =>
+  /* An edited slide saved before a new action existed still has type
+     ascriptions around its value. Keep its bindings. */
+  List.concat_map(entries_of(DHExp.strip_ascriptions(value)), ~f=section =>
     switch (section) {
     | Language.Grammar.Labeled(_, _, group) =>
       List.filter_map(

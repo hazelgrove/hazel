@@ -23,7 +23,24 @@ let mouse_modifier_chunk =
 let kbd_default_chunk: Action.chunkiness = ByChar;
 let kbd_modifier_chunk: Action.chunkiness = BySmart;
 
-let handle_key_event = (k: Key.t): option(Action.t) => {
+let is_configured_option_shortcut = (~overrides, ~code, mods, key) => {
+  let names = [key] @ Option.to_list(Key.name_of_code(code));
+  let chords = List.map(~f=ShortcutAction.S.string_of_chord(mods), names);
+  List.exists(ShortcutAction.all, ~f=action =>
+    ShortcutAction.hotkey(~overrides, action)
+    |> Option.exists(~f=hotkey =>
+         List.exists(chords, ~f=String.Caseless.equal(hotkey))
+       )
+  );
+};
+
+/* Keys fixed in the code editor. One handled here never reaches the command
+   palette's hotkeys, so an action whose key the user can rebind must not have
+   that key here: ShortcutAction and the Shortcuts slide would no longer
+   decide it. */
+let handle_key_event =
+    (~overrides: list((string, option(string)))=[], k: Key.t)
+    : option(Action.t) => {
   let now = (a: Action.t) => Some(a);
   let def = kbd_default_chunk;
   let modif = kbd_modifier_chunk;
@@ -42,8 +59,6 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
   | (_, Some(([] | [Shift], "Delete"))) =>
     now(Destruct(Local(Right, ByChar)))
   | (_, Some(([], "Escape"))) => now(Unselect)
-  | (_, Some(([], "F12"))) => now(Move(Goal(BindingSiteOfIndicatedVar)))
-  | (_, Some(([Shift], "Tab"))) => now(Move(Goal(NextProblem(Left))))
   | (_, Some(([Shift], "ArrowLeft"))) =>
     now(Select(Resize(Local(Left, def))))
   | (_, Some(([Shift], "ArrowRight"))) =>
@@ -55,24 +70,13 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
   | (_, Some(([Shift], "Home"))) => now(Select(Resize(Line(Left))))
   | (_, Some(([Shift], "End"))) => now(Select(Resize(Line(Right))))
   | (_, Some(([] | [Shift], "Enter"))) => now(Insert(Token.linebreak))
-  | (_, Some(([] | [Shift], _))) =>
-    /* Insert the original grapheme, including its case. Named keys have
-       multiple graphemes. */
-    switch (k.key) {
-    | D(text) when Unicode.length(text) == 1 => now(Insert(text))
-    | D(_)
-    | U(_) => None
-    }
-  | (_, Some(([Meta], "d"))) => now(Select(Term(Current)))
-  | (_, Some(([Meta], "a"))) => now(Select(All))
-  | (_, Some(([Meta], "e"))) => now(Probe(ToggleManual))
   | (_, Some(([Meta], "s"))) => now(Format(Preferred))
   | (_, Some(([Meta] | [Meta, Shift], "["))) =>
     now(AdjustIndent(Left, Always))
   | (_, Some(([Meta] | [Meta, Shift], "]"))) =>
     now(AdjustIndent(Right, Always))
-  | (_, Some(([Ctrl], "a"))) => now(Move(Line(Left)))
-  | (_, Some(([Ctrl], "e"))) => now(Move(Line(Right)))
+  | (Mac, Some(([Meta2], "a"))) => now(Move(Line(Left)))
+  | (Mac, Some(([Meta2], "e"))) => now(Move(Line(Right)))
   | (Mac, Some(([Meta], "Backspace"))) => now(Destruct(Line(Left)))
   | (Mac, Some(([Meta], "ArrowLeft"))) => now(Move(Line(Left)))
   | (Mac, Some(([Meta], "ArrowRight"))) => now(Move(Line(Right)))
@@ -89,32 +93,27 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
   | (PC, Some(([Meta, Shift], "Home"))) => now(Select(Resize(Start)))
   | (PC, Some(([Meta, Shift], "End"))) => now(Select(Resize(End)))
   | (PC, Some(([Meta, Shift], "Backspace"))) => now(Destruct(Line(Left)))
-  | (PC, Some(([Alt], "f"))) =>
-    now(Project(SetIndicated(Specific(Fold))))
-  | (PC, Some(([Alt], "t"))) => now(Probe(ToggleStatics))
-  | (PC, Some(([Alt], "l"))) => now(Project(SetIndicated(ChooseLivelit)))
-  /* Option transforms F, T, L and M on a Mac. */
-  | (Mac, Some(([Alt], "ƒ"))) =>
-    now(Project(SetIndicated(Specific(Fold))))
-  | (Mac, Some(([Alt], "†"))) => now(Probe(ToggleStatics))
-  | (Mac, Some(([Alt], "¬"))) =>
-    now(Project(SetIndicated(ChooseLivelit)))
-  | (Mac, Some(([Alt], "µ"))) => now(ApplyCompletion(All))
-  | (_, Some(([Alt], "Backspace")))
+  | (Mac, Some(([Alt], "Backspace")))
+  | (PC, Some(([Meta2], "Backspace")))
   | (PC, Some(([Meta], "Backspace"))) =>
     now(Destruct(Local(Left, ByToken)))
-  | (_, Some(([Alt], "Delete")))
+  | (Mac, Some(([Alt], "Delete")))
+  | (PC, Some(([Meta2], "Delete")))
   | (PC, Some(([Meta], "Delete"))) =>
     now(Destruct(Local(Right, ByToken)))
-  | (_, Some(([Alt], "ArrowLeft")))
+  | (Mac, Some(([Alt], "ArrowLeft")))
+  | (PC, Some(([Meta2], "ArrowLeft")))
   | (PC, Some(([Meta], "ArrowLeft"))) => now(Move(Local(Left, ByToken)))
-  | (_, Some(([Alt], "ArrowRight")))
+  | (Mac, Some(([Alt], "ArrowRight")))
+  | (PC, Some(([Meta2], "ArrowRight")))
   | (PC, Some(([Meta], "ArrowRight"))) =>
     now(Move(Local(Right, ByToken)))
-  | (_, Some(([Alt, Shift], "ArrowLeft")))
+  | (Mac, Some(([Alt, Shift], "ArrowLeft")))
+  | (PC, Some(([Meta2, Shift], "ArrowLeft")))
   | (PC, Some(([Meta, Shift], "ArrowLeft"))) =>
     now(Select(Resize(Local(Left, modif))))
-  | (_, Some(([Alt, Shift], "ArrowRight")))
+  | (Mac, Some(([Alt, Shift], "ArrowRight")))
+  | (PC, Some(([Meta2, Shift], "ArrowRight")))
   | (PC, Some(([Meta, Shift], "ArrowRight"))) =>
     now(Select(Resize(Local(Right, modif))))
   | (Mac, Some(([Alt, Shift], "ArrowUp")))
@@ -123,6 +122,15 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
   | (Mac, Some(([Alt, Shift], "ArrowDown")))
   | (PC, Some(([Meta, Shift], "ArrowDown"))) =>
     now(Select(Resize(Vertical(Down, modif))))
+  | (Mac, Some((([Alt] | [Alt, Shift]) as mods, key)))
+      when is_configured_option_shortcut(~overrides, ~code=k.code, mods, key) =>
+    None
+  | _ when Key.types_character(k) =>
+    /* Preserve the original grapheme, unless Option names a configured action. */
+    switch (k.key) {
+    | D(text) => now(Insert(text))
+    | U(_) => None
+    }
   | _ => None
   };
 };

@@ -74,10 +74,49 @@ let expected_type_rejects_non_shortcut_leaf = () => {
   );
 };
 
+/* An older Shortcuts slide lacks actions added since the user edited it.
+   Those gaps must not erase its existing Probe binding. */
+let saved_probe = () => {
+  module C = Web.ShortcutConfiguration;
+  let saved =
+    C.source.backup_text
+    |> String.substr_replace_first(
+         ~pattern={|Fold = ^^keybinding(Bound([Meta2], "f")),|},
+         ~with_="",
+       )
+    |> String.substr_replace_first(
+         ~pattern={|Probe = ^^keybinding(Bound([Meta], "p"))|},
+         ~with_={|Probe = ^^keybinding(Bound([Meta], "e"))|},
+       )
+    |> Haz3lcore.Parser.to_zipper(~root=Exp)
+    |> Option.value_exn
+    |> Haz3lcore.PersistentZipper.persist;
+  let ana = C.expected_type;
+  check(
+    bool,
+    "a missing action",
+    true,
+    ConfigSlideCheck.error_count(~ana, saved) > 0,
+  );
+  let overrides =
+    ConfigSlideCheck.evaluate(~ana, saved) |> C.overrides_of_value;
+  check(
+    option(string),
+    "saved Probe",
+    Web.ShortcutAction.S.string_of_binding(Bound([Meta], "e")),
+    Web.ShortcutAction.hotkey(~overrides, Probe),
+  );
+};
+
 let tests = [
   (
     "ShortcutConfiguration.expected_type",
     [
+      test_case(
+        "a saved Probe key survives a missing action",
+        `Slow,
+        saved_probe,
+      ),
       test_case(
         "built-in source type-checks",
         `Quick,
