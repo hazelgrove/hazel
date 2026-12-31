@@ -7,9 +7,7 @@ type list_examples =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typfun_examples =
   | Basic
-  | EmptyHole
-  | MultiHole
-  | Var;
+  | Multi;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type fun_examples =
   | Basic
@@ -70,6 +68,7 @@ type numeric_bin_op_examples =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type example_id =
   | RecTyp
+  | RecTypFunction
   | Deferral
   | List(list_examples)
   | TypFun(typfun_examples)
@@ -91,11 +90,18 @@ type example_id =
   | TupleExtension3
   | Let(let_examples)
   | Theorem
-  | ProofOf
   | Forall
   | Yes
   | UseExp1
   | TypFunAp
+  | TypFunAp2
+  | TypAbsTyp1
+  | TypAbsTyp2
+  | TypParamAp1
+  | TypParamAp2
+  | DeferredTypParamAp
+  | ParamTyAlias1
+  | ParamTyAlias2
   | FunAp
   | ConAp
   | LivelitAp
@@ -142,9 +148,13 @@ type example_id =
   | ModType1
   | Sig1
   | SigLet1
+  | SigTypeAbstract1
   | SigType1
+  | SigModule1
   | ModuleKeyword1
-  | ModuleKeywordDecl1;
+  | ModuleKeywordDecl1
+  | ModuleDotTyp1
+  | ModuleDotExp1;
 type example = {
   sub_id: example_id,
   term: Core.Lazy.t(Haz3lcore.Segment.t),
@@ -202,7 +212,6 @@ type form_id =
   | LetExp(pat_sub_form_id)
   | FixExp(pat_sub_form_id)
   | TheoremExp
-  | ProofObjectExp
   | TypFunApExp
   | FunApExp
   | ConApExp
@@ -218,6 +227,7 @@ type form_id =
   | BinOpExp(Language.Operators.op_bin)
   | CaseExp
   | TyAliasExp
+  | ParamTyAliasExp
   | EmptyHolePat
   | MultiHolePat
   | WildPat
@@ -252,6 +262,11 @@ type form_id =
   | VarTyp
   | ListTyp
   | PolyTyp
+  | TypAbsTyp
+  | TypParamApTyp
+  | DeferredTypParamApTyp
+  | DeferralTyp
+  | TypArgsTyp
   | RecTyp
   | ArrowTyp
   | Arrow3Typ
@@ -263,13 +278,14 @@ type form_id =
   | DotTyp
   | Label
   | ForallExp
-  | ProofOfTyp
   | LabelledSumTyp
   | SumTypUnaryConstructorDef
   | SumTypNullaryConstructorDef
   | EmptyHoleTPat
   | MultiHoleTPat
   | VarTPat
+  | ParamTPat
+  | TupleTPat
   | PipelineExp
   | FilterPause
   | FilterEval
@@ -283,9 +299,15 @@ type form_id =
   | ModTypeDecl
   | SigTyp
   | SigLetDecl
+  | SigTypeAbstractDecl
   | SigTypeDecl
+  | SigModuleDecl
   | ModuleKeywordExp
-  | ModuleKeywordDecl;
+  | ModuleKeywordDecl
+  | ModuleRefTyp
+  | ModuleDotTyp
+  | ModuleMember
+  | ModuleDotExp;
 type form = {
   id: form_id,
   syntactic_form: Haz3lcore.Segment.t,

@@ -109,6 +109,7 @@ module Update: {
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
+    | ShowImplicitQuantifiers
     | FlipAnimations
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
@@ -121,6 +122,8 @@ module Update: {
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
+  /* A settings change, also used for the separate SetAgentGlobals action. */
+  let change: (~before: Model.t, Model.t) => Updated.t(Model.t);
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
   let update:

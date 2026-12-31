@@ -13,7 +13,7 @@ let eval_timeout_ms = 20000; // Evaluation timeout in ms
 type callbacks = {
   on_result: Response.t => unit,
   on_timeout: Request.batch => unit,
-  on_ack: ServerMessage.reuse_predictions => unit,
+  on_ack: Request.batch => unit,
   on_stream: (key, ServerMessage.stream_update) => unit,
 };
 
@@ -33,9 +33,6 @@ let worker_coverage = (): list(string) =>
 
 let next_request_id = ref(0);
 let latest_request: ref(option(latest)) = ref(None);
-/* Set by [cancel] until the next [request]: a result still pending in the
-   model then has no reply coming, and must be requested again. */
-let canceled = ref(false);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
 
@@ -139,18 +136,14 @@ let fail_latest = latest => {
 };
 
 /* Drop the in-flight request without invoking timeout/result callbacks.
- * Used when navigating away (slide/exercise switch, undo/redo) so stale
- * stream chunks and results cannot land on the newly shown editor. The
- * worker may still finish the abandoned request; client-side with_latest
- * ignores its messages. A subsequent request() posts Evaluate and the server
- * abandons stale slices. */
+ * Used when navigating away (slide/exercise switch) so stale stream chunks
+ * cannot land on the newly selected editor. The worker may still finish the
+ * abandoned request; client-side with_latest ignores its messages. A
+ * subsequent request() posts Evaluate and the server abandons stale slices. */
 let cancel = (): unit => {
   clear_timeouts();
   latest_request := None;
-  canceled := true;
 };
-
-let was_canceled = () => canceled^;
 
 let setup_worker_message_handler = worker => {
   worker##.onmessage :=
@@ -159,10 +152,13 @@ let setup_worker_message_handler = worker => {
       let now = Util.JsUtil.precise_timestamp();
       switch (Active.decode_response(evt##.data)) {
       | ServerMessage.Ack({ request_id }) =>
-        /* Liveness only — reuse tinting arrives next via ReusePlan. */
-        with_latest(request_id, _ => clear_timer(ack_timeout_id))
-      | ServerMessage.ReusePlan({ request_id, initial }) =>
-        with_latest(request_id, latest => latest.callbacks.on_ack(initial))
+        with_latest(
+          request_id,
+          latest => {
+            clear_timer(ack_timeout_id);
+            latest.callbacks.on_ack(latest.request.batch);
+          },
+        )
       | ServerMessage.Stream({ request_id, key, update }) =>
         with_latest(request_id, latest =>
           latest.callbacks.on_stream(key, update)
@@ -314,11 +310,10 @@ let request =
       batch: Request.batch,
       ~on_result: Response.t => unit,
       ~on_timeout: Request.batch => unit,
-      ~on_ack: ServerMessage.reuse_predictions => unit,
+      ~on_ack: Request.batch => unit,
       ~on_stream: (key, ServerMessage.stream_update) => unit,
     )
-    : unit => {
-  canceled := false;
+    : unit =>
   switch (batch) {
   | [] => ()
   | _ =>
@@ -356,4 +351,3 @@ let request =
     start_eval_timeout(latest);
     start_ack_timeout(~cold_start=false, latest);
   };
-};

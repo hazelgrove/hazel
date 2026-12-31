@@ -12,7 +12,9 @@ module Model: {
   /* The current lesson's reference panel, if in Tutorial and it has one. */
   let tutorial_reference_of:
     Editors.Model.t => option(TutorialReferencePanel.context);
-  let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
+  let with_live: (Globals.Live.t, t) => t;
+  let keep_environment: (~live_rows: bool=?, ~from: t, t) => t;
+  let reset: unit => t;
 };
 module Store: {
   let load: unit => Model.t;
@@ -59,8 +61,14 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
-  /* Apply or restore the Probes lesson settings after the page changes. */
-  let sync_tutorial_settings: (~schedule_action: t => unit, Model.t) => unit;
+  let restore:
+    (
+      ~schedule_action: t => unit,
+      ~from: Model.t,
+      ~removed: option((string, Agent.Persistent.t)),
+      Model.t
+    ) =>
+    Model.t;
   let update:
     (
       ~import_log: string => unit,
@@ -104,6 +112,9 @@ module View: {
       ~editors: Editors.Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;
+  /* The action that brings the visible rows up to date, if they are tracked
+     and other ones are on the screen */
+  let follow_rows: Model.t => option(Update.t);
   let main_view:
     (
       ~get_log_and: (string => unit) => unit,

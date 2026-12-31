@@ -28,7 +28,6 @@ module Scratchpad: {
     name: string,
     kind: kind_persistent,
   };
-  let persist: t => persistent;
   let mk_code: (~name: string, ~editor: CellEditor.Model.t, unit) => t;
   let blank_code: string => t;
   let dormant_code: string => t;
@@ -43,12 +42,8 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (int, list(Scratchpad.persistent));
   let scratchpad_names: t => list(string);
-  /* `model` as an undo entry holds it, with none of the assistant's state. */
   let without_chats: t => t;
-  /* The loaded slides of `from` that `model` no longer has, with their chats. */
-  let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
-  /* `model` with these chats, on the slides of these names. */
-  let with_chats: (list((string, Agent.Persistent.t)), t) => t;
+  let removed_chat: (~next: t, t) => option((string, Agent.Persistent.t));
 };
 module Persist: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -72,6 +67,14 @@ module Persist: {
   /* Saves what went off screen or changed there when `from` became the
      given model. */
   let save_left: (string, ~from: Model.t, Model.t) => unit;
+  let restore_chats:
+    (
+      string,
+      ~live: option(Model.t),
+      ~removed: option((string, Agent.Persistent.t)),
+      Model.t
+    ) =>
+    Model.t;
   let load_scratchpad: (~settings: 'a, string, string) => Scratchpad.t;
   let load_all:
     (
@@ -82,10 +85,6 @@ module Persist: {
     ) =>
     Model.t;
   let hydrate_current: (~settings: 'a, string, Model.t) => Model.t;
-  /* `restored`, a state from the undo history, with the assistant of each slide
-     as it is now: `live`, if the page shows this mode, or else storage. */
-  let with_present_chats:
-    (string, ~live: option(Model.t), Model.t) => Model.t;
   let export_all:
     (string, ~default_names: list(string), ~default_current: int) => string;
   let import_all: (string, string) => unit;

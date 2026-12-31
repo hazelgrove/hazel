@@ -209,12 +209,16 @@ let send_llm_request =
   pending_main_stream_handle := Some(handle);
 };
 
-/** True while a send/response cycle or compaction is active, including the
-    phase-1 → phase-2 dispatch gap. New user sends queue instead of firing. */
-let busy_for_send = (model: Model.t): bool =>
-  Option.is_some(model.compaction_in_progress)
-  || Option.is_some(model.awaiting_response)
-  || Option.is_some(model.pending_dispatch_send);
+/* One chat owns the send/response cycle, including deferred dispatch
+   and compaction. New user sends queue until that work ends. */
+let busy_chat = (model: Model.t) =>
+  switch (model.awaiting_response, model.compaction_in_progress) {
+  | (Some(id), _)
+  | (_, Some(id)) => Some(id)
+  | (None, None) => model.pending_dispatch_send
+  };
+
+let busy_for_send = model => Option.is_some(busy_chat(model));
 
 let enqueue_while_busy =
     (model: Model.t, chat_id: Id.t, text: string): Model.t => {
@@ -266,7 +270,7 @@ let dispatch_send =
       model,
     )
   | (Some(api_key), Some(llm_id)) =>
-    let main_flight_seq = model.main_llm_seq + 1;
+    let main_flight_seq = next_flight();
     send_llm_request(
       ~api_key,
       ~payload=
@@ -307,6 +311,7 @@ let dispatch_send =
       ...model,
       awaiting_response: Some(chat_id),
       main_llm_seq: main_flight_seq,
+      pending_ignore_main_reply_seq: None,
     };
   };
 };
@@ -687,7 +692,7 @@ let do_retry_api_send =
       editor |> Updated.return,
     );
   } else {
-    let main_flight_seq = model.main_llm_seq + 1;
+    let main_flight_seq = next_flight();
     let chat_system = model.chat_system;
     switch (
       settings.agent_globals.api_key,
@@ -786,7 +791,7 @@ let retry_empty_response =
       AgentGlobals.get_active_llm_id(settings.agent_globals),
     ) {
     | (Some(api_key), Some(llm_id)) =>
-      let main_flight_seq = model.main_llm_seq + 1;
+      let main_flight_seq = next_flight();
       send_llm_request(
         ~api_key,
         ~payload=

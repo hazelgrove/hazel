@@ -36,6 +36,9 @@ type opener_action =
 let partition_segment:
   (~use_indent_heuristic: bool=?, ~absorb_empty_lines: bool=?, Segment.t) =>
   list((Segment.t, list(Tile.t)));
+/* Whether a line that starts with the segment goes on with the partition before
+   it, whose unfinished tiles these are, whatever its indentation. */
+let continuation_line: (list(Tile.t), Segment.t) => bool;
 type trailing_site =
   | TrailWitness(int)
   | TrailJunction(int);
@@ -53,5 +56,5 @@ let materialize_one:
 type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
-let for_make_term: Segment.t => (Segment.t, list(shard_record));
+let for_make_term: Segment.t => completion_result;
 let for_editor: Core.Memo.fn(Segment.t, completion_result);

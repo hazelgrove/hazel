@@ -122,13 +122,7 @@ module Model = {
      prompt editors open as they are now in `live`, and closed where `live` does
      not have the exercise. */
   let with_present_editing = (~live: option(t), restored: t): t => {
-    let exercise = (e: exercise): exercise => {
-      let now =
-        Option.bind(live, ~f=(live: t) =>
-          List.find(live.exercises, ~f=l =>
-            get_exercise_id(l) == get_exercise_id(e)
-          )
-        );
+    let exercise = (e: exercise, now): exercise => {
       switch (e, now) {
       | (Code(c), now) =>
         let editing_flags =
@@ -171,7 +165,15 @@ module Model = {
             });
       };
     };
-    let exercises = List.map(restored.exercises, ~f=exercise);
+    /* Exercise lists are in registered order, as in unpersist. */
+    let exercises =
+      switch (live) {
+      | Some(live) =>
+        List.map2_exn(restored.exercises, live.exercises, ~f=(e, l) =>
+          exercise(e, Some(l))
+        )
+      | None => List.map(restored.exercises, ~f=e => exercise(e, None))
+      };
     List.for_all2_exn(exercises, restored.exercises, ~f=phys_equal)
       ? restored
       : {

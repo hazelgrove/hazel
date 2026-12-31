@@ -55,6 +55,7 @@ module Model = {
       indentation_ux: true,
       flip_animations: true,
       display_warnings: true,
+      show_implicit_quantifiers: false,
       selection_chunkiness: false,
       evaluation: {
         show_case_clauses: true,
@@ -186,6 +187,7 @@ module Model = {
         },
       },
       sidebar: from.sidebar,
+      context_inspector: from.context_inspector,
       explainThis: from.explainThis,
       show_log_panel: from.show_log_panel,
       show_debug_panel: from.show_debug_panel,
@@ -251,6 +253,7 @@ module Update = {
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
+    | ShowImplicitQuantifiers
     | FlipAnimations
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
@@ -264,10 +267,15 @@ module Update = {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
-  let equal_shortcut_overrides =
-    List.equal(((a, x), (b, y)) =>
-      String.equal(a, b) && Option.equal(String.equal, x, y)
-    );
+  /* The same projection that restores a page decides whether an action
+     would leave anything for undo to take back. */
+  let change = (~before, after) =>
+    Updated.return(~scroll=Never, after)
+    |> Updated.step_if_changed(
+         Model.equal,
+         Model.keep_non_undoable(~from=after, before),
+         Model.without_hover(after),
+       );
 
   let return_for =
       (~before: Model.t, action: t, after: Model.t): Updated.t(Model.t) =>
@@ -277,23 +285,14 @@ module Update = {
       Updated.return_quiet(after)
     /* Sent after every evaluation of the Shortcuts config slide, so the edit
        to the slide is the undo step, and there may be nothing new. */
-    | SetShortcutOverrides(_) =>
-      phys_equal(before, after)
-        ? Updated.return_quiet(after)
-        : Updated.return(~scroll=Never, ~historic=false, after)
+    | SetShortcutOverrides(_) when Model.equal(before, after) =>
+      Updated.return_quiet(before)
+    | SetShortcutOverrides(_)
     /* Sent along with a proof step (MissingStep.re), not chosen by the user. */
     | Evaluation(ForceShowRecord) =>
       Updated.return(~scroll=Never, ~historic=false, after)
-    /* The actions above are sent by the program and not chosen by the user.
-       Any other, also one added later, is an undo step exactly if undo would
-       take back something of it. */
-    | _ =>
-      Updated.return(~scroll=Never, after)
-      |> Updated.step_if_changed(
-           Model.equal,
-           Model.keep_non_undoable(~from=after, before),
-           Model.without_hover(after),
-         )
+    /* All other settings, including future ones, follow the same rule. */
+    | _ => change(~before, after)
     };
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
@@ -384,6 +383,14 @@ module Update = {
           core: {
             ...settings.core,
             display_warnings: !settings.core.display_warnings,
+          },
+        }
+      | ShowImplicitQuantifiers => {
+          ...settings,
+          core: {
+            ...settings.core,
+            show_implicit_quantifiers:
+              !settings.core.show_implicit_quantifiers,
           },
         }
       | Evaluation(u) =>
@@ -689,13 +696,10 @@ module Update = {
           ...settings,
           show_incremental_deco: !settings.show_incremental_deco,
         }
-      | SetShortcutOverrides(overrides) =>
-        equal_shortcut_overrides(overrides, settings.shortcut_overrides)
-          ? settings
-          : {
-            ...settings,
-            shortcut_overrides: overrides,
-          }
+      | SetShortcutOverrides(overrides) => {
+          ...settings,
+          shortcut_overrides: overrides,
+        }
       | SimpleIndication => {
           ...settings,
           simple_indication: !settings.simple_indication,

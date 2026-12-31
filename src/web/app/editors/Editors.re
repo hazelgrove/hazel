@@ -21,45 +21,42 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
-  /* Only scratchpads have an assistant (ScratchMode). */
-  let without_chats = (model: t): t =>
+  let slides_of = (~mode, model: t) =>
     switch (model) {
-    | Scratch(m) => Scratch(ScratchMode.Model.without_chats(m))
-    | Documentation(m) => Documentation(ScratchMode.Model.without_chats(m))
-    | Tutorial(_)
-    | Exercises(_)
-    | Config(_) => model
-    };
-
-  let with_present_chats = (~from: t, model: t): t =>
-    switch (model) {
-    | Scratch(m) =>
-      let live =
-        switch (from) {
-        | Scratch(live) => Some(live)
-        | Documentation(_)
-        | Tutorial(_)
-        | Exercises(_)
-        | Config(_) => None
-        };
-      Scratch(ScratchMode.Persist.with_present_chats("scratch", ~live, m));
+    | Scratch(m)
     | Documentation(m) =>
-      let live =
-        switch (from) {
-        | Documentation(live) => Some(live)
-        | Scratch(_)
-        | Tutorial(_)
-        | Exercises(_)
-        | Config(_) => None
-        };
-      Documentation(ScratchMode.Persist.with_present_chats("doc", ~live, m));
-    | Tutorial(_)
+      Option.some_if(EditorMode.equal(mode_of(model), mode), m)
     | Exercises(_)
-    | Config(_) => model
+    | Tutorial(_)
+    | Config(_) => None
     };
 
-  let with_present_editing = (~from: t, model: t): t =>
+  let snapshot = (~next, model: t) => {
+    let slides = (wrap, m) => {
+      let removed =
+        Option.bind(slides_of(~mode=mode_of(model), next), ~f=next =>
+          ScratchMode.Model.removed_chat(~next, m)
+        );
+      (wrap(ScratchMode.Model.without_chats(m)), removed);
+    };
     switch (model) {
+    | Scratch(m) => slides(s => Scratch(s), m)
+    | Documentation(m) => slides(s => Documentation(s), m)
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => (model, None)
+    };
+  };
+
+  let restore = (~from, ~removed, model: t): t => {
+    let slides =
+      ScratchMode.Persist.restore_chats(
+        ~live=slides_of(~mode=mode_of(model), from),
+        ~removed,
+      );
+    switch (model) {
+    | Scratch(m) => Scratch(slides("scratch", m))
+    | Documentation(m) => Documentation(slides("doc", m))
     | Exercises(m) =>
       let live =
         switch (from) {
@@ -71,34 +68,10 @@ module Model = {
         };
       let restored = ExercisesMode.Model.with_present_editing(~live, m);
       phys_equal(restored, m) ? model : Exercises(restored);
-    | Scratch(_)
-    | Documentation(_)
     | Tutorial(_)
     | Config(_) => model
     };
-
-  /* See ScratchMode.Model.gone_chats. Slides of another mode are not gone, only
-     stored. */
-  let gone_chats = (~from: t, model: t) =>
-    switch (from, model) {
-    | (Scratch(from), Scratch(m))
-    | (Documentation(from), Documentation(m)) =>
-      ScratchMode.Model.gone_chats(~from, m)
-    | (
-        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
-        _,
-      ) =>
-      []
-    };
-
-  let with_chats = (chats, model: t): t =>
-    switch (chats, model) {
-    | ([], _) => model
-    | (_, Scratch(m)) => Scratch(ScratchMode.Model.with_chats(chats, m))
-    | (_, Documentation(m)) =>
-      Documentation(ScratchMode.Model.with_chats(chats, m))
-    | (_, Tutorial(_) | Exercises(_) | Config(_)) => model
-    };
+  };
 
   let mode_string: t => string =
     fun
@@ -108,25 +81,36 @@ module Model = {
     | Tutorial(_) => "Tutorial"
     | Exercises(_) => "Exercises";
 
-  /* Viewport culling measures ONE code container (the first cell not opted
-     out via CellEditor ~cull=false) and keeps one row range, so it is only
-     supported when the mode renders a single probe-bearing editor: Code
-     scratchpads and Tutorial (whose instructor-only hidden-tests cell opts
-     out). Drv scratchpads and Exercises render several cells and stay
-     unculled. */
-  let supports_viewport_culling: t => bool =
-    fun
+  /* Whether the page keeps the range of visible rows (globals.live.visible_rows):
+     while automatic probes are on or code waits for evaluation, both of which
+     draw much for each row. The range is measured on ONE code container (the
+     first cell not opted out via CellEditor ~cull=false), so only modes that
+     render a single probe-bearing editor have it: Code scratchpads and
+     Tutorial (whose instructor-only hidden-tests cell opts out). Drv
+     scratchpads and Exercises render several cells and stay unculled. */
+  let tracks_visible_rows = (~settings: Settings.t, model: t): bool => {
+    let tracks = (cell: CellEditor.Model.t) =>
+      !
+        Haz3lcore.AutoProbe.equal(
+          settings.autoprobe_mode,
+          Haz3lcore.AutoProbe.Off,
+        )
+      || !Id.Map.is_empty(EvalResult.Model.pending_eval_ids(cell.result));
+    switch (model) {
     | Scratch(m)
     | Documentation(m) =>
       Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
         switch (sp.kind) {
-        | Code(_) => true
+        | Code({ editor, _ }) => tracks(editor)
         | Drv(_) => false
         }
       )
-    | Tutorial(_) => true
+    | Tutorial(m) =>
+      tracks(TutorialsMode.Model.get_current(m).cells.user_impl)
     | Config(_)
-    | Exercises(_) => false;
+    | Exercises(_) => false
+    };
+  };
 
   /* Identity of the editor Page.Update.get_editor returns: stable across
      frames of the same editor, distinct across slides/exercises/modes. For
@@ -316,6 +300,66 @@ module Store = {
       };
     };
 
+  let active_agent = (model: Model.t) =>
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Code(c) => Some(c.agent)
+      | Drv(_) => None
+      }
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => None
+    };
+
+  /* A slide kept in memory shares the outgoing agent even across a rename. */
+  let replace_agent = (~old, agent, next: Model.t) => {
+    let replace = (m: ScratchMode.Model.t) => {
+      ...m,
+      scratchpads:
+        List.map(m.scratchpads, ~f=s =>
+          switch (s.kind) {
+          | Code(c) when phys_equal(c.agent, old) => {
+              ...s,
+              kind:
+                Code({
+                  ...c,
+                  agent,
+                }),
+            }
+          | Code(_)
+          | Drv(_) => s
+          }
+        ),
+    };
+    switch (next) {
+    | Scratch(m) => Model.Scratch(replace(m))
+    | Documentation(m) => Documentation(replace(m))
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => next
+    };
+  };
+
+  /* The assistant can only edit the visible slide. Retire its work before
+     saving a departure, whether by a page action or by history navigation. */
+  let leave = (~from, next) => {
+    let next =
+      switch (active_agent(from)) {
+      | None => next
+      | Some(old) =>
+        let present = id =>
+          Option.exists(active_agent(next), ~f=a =>
+            Id.Map.mem(a.chat_system.chat_map, id)
+          );
+        let idle = Agent.Update.release_if_missing(~present, old);
+        phys_equal(idle, old) ? next : replace_agent(~old, idle, next);
+      };
+    save_left(~from, next);
+    next;
+  };
+
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
     HazelDB.kv_clear();
@@ -397,6 +441,8 @@ module Update = {
           m,
         );
       Model.Exercises(m');
+    | (Scratch(AgentAction(_)), Exercises(_) | Tutorial(_) | Config(_)) =>
+      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
@@ -474,8 +520,10 @@ module Update = {
         action,
         model,
       );
-    Store.save_left(~from=model, updated.model);
-    updated;
+    {
+      ...updated,
+      model: Store.leave(~from=model, updated.model),
+    };
   };
 
   let calculate =

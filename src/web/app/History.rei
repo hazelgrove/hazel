@@ -5,7 +5,8 @@ module Model: {
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
-    gone_chats: list((string, Agent.Persistent.t)),
+    /* Only a removed slide has no live conversation to come back to. */
+    removed: option((string, Agent.Persistent.t)),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
@@ -15,10 +16,9 @@ module Model: {
   };
   let equal: (t, t) => bool;
   let load: unit => t;
-  let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
+  let reset: unit => t;
 };
 module Update: {
-  let keep_environment: (~from: Model.state, Model.state) => Model.state;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
   let update:
