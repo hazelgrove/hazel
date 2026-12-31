@@ -187,6 +187,7 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
    left. */
 let type_keys =
     (
+      ~on_projector,
       ~loading,
       ~name: string,
       ~root,
@@ -198,6 +199,7 @@ let type_keys =
   let z =
     try(
       Settle.type_text(
+        ~on_projector?,
         ~loading,
         ~auto_indent=false,
         ~apart=is_apart(~loading, ~last, z, cs),
@@ -621,9 +623,16 @@ let read =
       str,
     ) => {
   let record = Option.map(spans, ~f=SourceSpans.start);
-  /* Only committed keys count. A closing trigger has disappeared by
-     now, so its ')' belongs to no adjacent piece. A hole inserted just
-     before a token has a position but consumes no input. */
+  /* Expansion replaces the invocation tile. Save the two IDs until the
+     key commits, as restoring a cut can cause that key to be retried. */
+  let replacement = ref(None);
+  let on_projector =
+    Option.map(spans, ~f=(spans, trigger, projector) =>
+      replacement := Some((spans, trigger, projector))
+    );
+  /* A closing probe has disappeared by now, so its ')' belongs to no
+     adjacent piece. A hole inserted
+     just before a token has a position but consumes no input. */
   let record_keys = (~closes_trigger, keys, next: Zipper.t) =>
     Option.iter(
       record,
@@ -635,7 +644,13 @@ let read =
           };
         let id =
           if (closes_trigger) {
-            None;
+            Option.map(
+              replacement^,
+              ~f=((spans, trigger, projector)) => {
+                SourceSpans.materialize(spans, trigger, projector);
+                projector;
+              },
+            );
           } else {
             let+ (piece, before) = Relatives.pop(side, next.relatives);
             switch (Siblings.neighbor(Left, before.siblings)) {
@@ -653,7 +668,8 @@ let read =
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      replacement := None;
+      switch (type_keys(~on_projector, ~loading, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
@@ -695,7 +711,7 @@ let read =
           | Some((settled, cuts, z)) => go(~last, settled, cuts, 0, z, rest)
           };
         };
-      }
+      };
     };
   go(~last="", [], [], 0, z, keys_of(str));
 };

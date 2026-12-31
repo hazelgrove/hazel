@@ -4,6 +4,14 @@ type t = Id.Map.t(Measured.measurement);
 let empty = Id.Map.empty;
 let find = (id, spans) => Id.Map.find(spans, id);
 
+/* A projector is created only once its closing parenthesis is read.
+   Give it the invocation's span, leaving the wrapped pieces untouched. */
+let materialize = (spans, trigger, projector) =>
+  Option.iter(find(trigger, spans^), ~f=span =>
+    spans :=
+      Id.Map.set(Id.Map.remove(spans^, trigger), ~key=projector, ~data=span)
+  );
+
 /* The end of the last line, even when an earlier line was wider. */
 let advance = (point: Point.t, text: string): Point.t =>
   switch (String.rsplit2(text, ~on='\n')) {

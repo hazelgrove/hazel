@@ -178,6 +178,12 @@ then a missing parenthesis.
   hazel: p.hz:1:15: error: Expecting type Int but got inconsistent type Bool (and 1 more error)
   [1]
 
+A folded alias points to the written projector.
+
+  $ run test 'type T = ^^fold(Missing) in test true end'
+  hazel: p.hz:1:10: error: Type variable Missing is not bound (and 1 more error)
+  [1]
+
 Places are those of the program as written, inside and after a fold or a probe.
 
   $ run test 'test true end;\n^^fold(test false end)'

@@ -141,7 +141,15 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
     seg,
   );
 
-let expand_projector = (z: t): option(t) => {
+let expand_projector = (~on_projector=?, z: t): option(t) => {
+  let replace = (nt: Tile.t, syntax, rest) => {
+    let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
+    Option.iter(on_projector, ~f=notify => notify(nt.id, Piece.id(piece)));
+    Zipper.update_siblings(
+      ((_, r)) => (List.rev([piece, ...rest]), r),
+      z,
+    );
+  };
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
       when
@@ -167,22 +175,13 @@ let expand_projector = (z: t): option(t) => {
       when
         Tile.is_paren_shaped(parens)
         && is_invoke_tile(Token.is_projector_invoke, nt) =>
-    let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
-    Zipper.update_siblings(
-      ((_, r)) => ([piece, ...rest] |> List.rev, r),
-      z,
-    );
+    replace(nt, syntax, rest)
   /* Special case for reparsing of projectors placed on holes */
   | [Tile(ht), Tile(nt), ...rest]
       when
         Tile.is_empty_tuple_shaped(ht)
         && is_invoke_tile(Token.is_projector_invoke, nt) =>
-    let+ piece =
-      invoked_projector(Tile.token(nt, 0), [Piece.mk_grout(Convex)]);
-    Zipper.update_siblings(
-      ((_, r)) => ([piece, ...rest] |> List.rev, r),
-      z,
-    );
+    replace(nt, [Piece.mk_grout(Convex)], rest)
   | _ => None
   };
 };
@@ -277,19 +276,15 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * conditionally perform a syntax operation which may (or may not) take caret
  * position into account. Morally these should be mutually exclusive;
  * otherwise the order below is load-bearing. */
-let insert = (~ci: option(Language.Info.t), z: t): t => {
+let insert = (~on_projector=?, ~ci: option(Language.Info.t), z: t): t => {
   let ctx =
     Option.value_map(
       ci,
       ~default=Language.Ctx.empty,
       ~f=Language.Info.ctx_of,
     );
-  let triggers = [expand_projector, expand_livelit(~ctx)];
-  List.fold_left(
-    ~f=(z, f) => Option.value(f(z), ~default=z),
-    ~init=z,
-    triggers,
-  );
+  let z = Option.value(expand_projector(~on_projector?, z), ~default=z);
+  Option.value(expand_livelit(~ctx, z), ~default=z);
 };
 
 /* These are just alternate conditional deletion logic, for a Backspace right
