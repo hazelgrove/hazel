@@ -1447,44 +1447,71 @@ module ConversationLaw = {
     );
 };
 
-/* A new tree before the goal must not displace the starter's premises. */
-let corrected_premise = () => {
+module ProofCorrections = {
   open DerivationExercise;
-  let goal: pos = Trees(0, Value);
-  let premise = (i): pos => Trees(i, Children(0, Value));
-  let spec =
-    blank_spec(~title="D", ~module_name="D")
-    |> mapi(_, pos => Haz3lcore.Editor.Model.mk(~root=root_of_pos(pos)))
-    |> add_premise(~pos=goal, ~index=0)
-    |> map(_, e => e.state.zipper);
-  let cell = text => zipper_of_code(text, ~root=Drv(Exp));
-  let added = Trees(0, Value);
-  let work =
-    mapi(spec, pos => Haz3lcore.Editor.Model.mk(~root=root_of_pos(pos)))
-    |> add_abbr(~index=0)
-    |> put_main_editor(
-         ~selection=added,
-         _,
-         Haz3lcore.Editor.Model.mk(~root=Drv(Exp), cell("7")),
-       )
-    |> persist(~spec)
-    |> students_part;
-  let corrected =
-    spec
-    |> put_main_editor(~selection=goal, _, cell("8"))
-    |> put_main_editor(~selection=premise(0), _, cell("9"));
-  let loaded = unpersist(work, ~spec=corrected);
-  let expect = (pos, expected) =>
+
+  let cases = {
+    open QCheck;
+    let few = cell => list_size(Gen.int_bound(4), cell);
+    pair(few(int_bound(9)), few(option(int_bound(9))));
+  };
+
+  let proof = (blank: transitionary_spec, extra, goal, premises) => {
+    let tree = (jdmt, children): tree(abbr(deduction(string))) =>
+      Node(
+        Just({
+          jdmt,
+          rule: None,
+        }),
+        children,
+      );
+    let leaves = List.map(~f=s => tree(s, []));
+    {
+      ...blank,
+      trees: leaves(extra) @ [tree(goal, leaves(premises))],
+    };
+  };
+
+  /* Added trees and student edits survive a correction while the goal
+     and every untouched premise take the corrected text. */
+  let corrected_proof = ((added, edits)) => {
+    let blank = blank_spec(~title="D", ~module_name="D") |> map(_, _ => "");
+    let extra = List.map(added, ~f=Int.to_string);
+    let starter = i => Int.to_string(i + 10);
+    let corrected = i => Int.to_string(i + 20);
+    let premises = f => List.mapi(edits, ~f=(i, _) => f(i));
+    let answers = f =>
+      List.mapi(edits, ~f=(i, edit) =>
+        switch (edit) {
+        | None => f(i)
+        | Some(0) => ""
+        | Some(n) => Int.to_string(n)
+        }
+      );
+    let spec = transition(proof(blank, [], "1", premises(starter)));
+    let work =
+      transition(proof(blank, extra, "1", answers(starter)))
+      |> mapi(_, pos => Haz3lcore.Editor.Model.mk(~root=root_of_pos(pos)))
+      |> persist(~spec)
+      |> students_part;
+    let current = transition(proof(blank, [], "8", premises(corrected)));
+    let text = map(_, Haz3lcore.PersistentZipper.to_string);
     check(
-      string,
-      show_pos(pos),
-      expected,
-      main_editor_of_state(~selection=pos, loaded)
-      |> Haz3lcore.PersistentZipper.to_string,
+      testable(pp_transitionary_spec, Poly.equal),
+      "corrected_proof",
+      text(transition(proof(blank, extra, "8", answers(corrected)))),
+      text(unpersist(work, ~spec=current)),
     );
-  expect(added, "7");
-  expect(Trees(1, Value), "8");
-  expect(premise(1), "9");
+    true;
+  };
+  let tests =
+    QuickAndSlow.law(
+      ~quick=6,
+      ~count=200,
+      "corrected_proof",
+      cases,
+      corrected_proof,
+    );
 };
 
 module Corrections = {
@@ -1910,8 +1937,8 @@ let tests = (
     ),
     quick("leaving a busy conversation", leaving_a_busy_conversation),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
-    quick("corrected premise after adding a tree", corrected_premise),
   ]
+  @ ProofCorrections.tests
   @ Corrections.tests
   @ Law.tests
   @ ConversationLaw.tests,
