@@ -574,6 +574,64 @@ let import_mixed_log = () =>
     );
   });
 
+/* Empty or all-unreadable sections are dropped and adjacent identical
+   sections merge; Configuration mode records its slide persistence keys. */
+let log_merge_and_config_sections = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let first: Log.Entry.t = (1., Globals(Undo));
+    let last: Log.Entry.t = (2., Globals(Redo));
+    let merged_input =
+      Sexplib.Sexp.(
+        to_string(
+          List([
+            section_b,
+            section,
+            Log.Entry.sexp_of_t(first),
+            section_b,
+            Atom("unreadable"),
+            section,
+            Log.Entry.sexp_of_t(last),
+          ]),
+        )
+      );
+    let ((), said) = with_alerts(() => Log.import(merged_input));
+    check(list(string), "one omission when merging", one_omission, said);
+    stored_actions(~flush, [first, last]);
+    let exported = exported_log(~flush);
+    check(int, "merged to one section", 1, occurrences(exported, "Section"));
+    check(int, "dropped section B", 0, occurrences(exported, "(B)"));
+    let tiny =
+      CellEditor.Model.from_persistent_zipper(
+        ~root=Exp,
+        {
+          zipper: "",
+          backup_text: "1",
+        },
+      );
+    ConfigurationMode.StoreConfig.save((
+      0,
+      [
+        (ConfigurationMode.Model.persistence_key(ColorScheme), Some(tiny)),
+        (ConfigurationMode.Model.persistence_key(Shortcuts), Some(tiny)),
+      ],
+    ));
+    let colors = Test_SaveLeft.open_in(Config);
+    let shortcuts =
+      Test_SaveLeft.run(colors, Editors(ShowConfig(Shortcuts)));
+    Log.DB.clear_and(() => ());
+    Log.update(Globals(Undo), Updated.return(colors));
+    Log.update(Globals(Redo), Updated.return(shortcuts));
+    let config_log = exported_log(~flush);
+    check(
+      int,
+      "configuration mode twice",
+      2,
+      occurrences(config_log, "Configuration"),
+    );
+    check(int, "Colors key", 1, occurrences(config_log, "(Colors)"));
+    check(int, "Shortcuts key", 1, occurrences(config_log, "(Shortcuts)"));
+  });
+
 let replay_mixed_log = () => {
   let file = Test_LivePage.small_export(Off);
   let (log, actions) = mixed_log();
@@ -1665,6 +1723,10 @@ let tests = (
     row("damaged settings leave no copy of an API key", private_settings),
     row("damaged preferences quietly use defaults", quiet_defaults),
     row("import keeps actions around an unreadable entry", import_mixed_log),
+    row(
+      "import drops empty sections, merges adjacent ones, and tags Configuration",
+      log_merge_and_config_sections,
+    ),
     row(
       ~speed=`Slow,
       "replay keeps actions around an unreadable entry",

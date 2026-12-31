@@ -1153,38 +1153,67 @@ module Law = {
       )
     };
 
-  /* Each run in the exported log identifies the work seen on screen. */
+  /* Each logged action in the exported log sits under the section for the
+     work seen on screen, with no empty or consecutive duplicate sections. */
   let sections_match = (~flush: Test_HazelDB.flush, places) => {
     let log = ref("");
     Log.get_and(text => log := text);
     flush();
-    let expected =
-      List.map(places, ~f=label)
-      |> List.remove_consecutive_duplicates(~equal=Poly.equal);
+    let expected = List.map(places, ~f=label);
     let actual =
       switch (Sexplib.Sexp.of_string(log^)) {
       | List(items) =>
-        List.filter_map(items, ~f=(item: Sexplib.Sexp.t) =>
-          switch (item) {
-          | List([
-              Atom("Section"),
-              List([Atom("build"), Atom(build)]),
-              List([Atom("mode"), Atom(mode)]),
-              List([Atom("assignment"), List([Atom(id)])]),
-            ])
-              when String.equal(build, BuildMeta.label) =>
-            Some((mode, id))
-          | _ => None
-          }
-        )
-      | _ => []
+        let current = ref(None);
+        let had_action = ref(false);
+        let assigned =
+          List.filter_map(items, ~f=(item: Sexplib.Sexp.t) =>
+            switch (item) {
+            | List([
+                Atom("Section"),
+                List([Atom("build"), Atom(build)]),
+                List([Atom("mode"), Atom(mode)]),
+                List([Atom("assignment"), List([Atom(id)])]),
+              ])
+                when String.equal(build, BuildMeta.label) =>
+              let next = (mode, id);
+              if (Option.is_some(current^) && ! had_action^) {
+                QCheck.Test.fail_reportf("empty section in %s", log^);
+              };
+              if (Option.equal(Poly.equal, current^, Some(next))) {
+                QCheck.Test.fail_reportf(
+                  "duplicate consecutive section in %s",
+                  log^,
+                );
+              };
+              current := Some(next);
+              had_action := false;
+              None;
+            | _ =>
+              ignore(Log.Entry.t_of_sexp(item));
+              had_action := true;
+              switch (current^) {
+              | Some(section) => Some(section)
+              | None =>
+                QCheck.Test.fail_reportf("action before section in %s", log^)
+              };
+            }
+          );
+        if (Option.is_some(current^) && ! had_action^) {
+          QCheck.Test.fail_reportf("trailing empty section in %s", log^);
+        };
+        assigned;
+      | Atom(_) => QCheck.Test.fail_reportf("non-list log %s", log^)
       };
     if (!Poly.equal(expected, actual)) {
       QCheck.Test.fail_reportf(
-        "sections_match: expected %s, exported %s",
+        "sections_match: expected %s, got %s\nexported: %s",
         QCheck.Print.list(
           QCheck.Print.pair(QCheck.Print.string, QCheck.Print.string),
           expected,
+        ),
+        QCheck.Print.list(
+          QCheck.Print.pair(QCheck.Print.string, QCheck.Print.string),
+          actual,
         ),
         log^,
       );
