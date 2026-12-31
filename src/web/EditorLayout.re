@@ -92,22 +92,27 @@ let track_cursor = () => {
       && Option.is_some(old)
       && Option.is_some(cursor.editor);
     previous := waiting ? old : Some((editor_key, cursor.editor));
-    let request =
+    let navigated =
       switch (old, cursor.editor) {
-      | (Some((key, before)), Some(editor))
-          when
-            !waiting
-            && (
-              !String.equal(key, editor_key)
-              || Option.value_map(before, ~default=true, ~f=prev =>
-                   moved(prev, editor)
-                 )
-            ) =>
+      | (Some((key, before)), Some(editor)) =>
+        !waiting
+        && (
+          !String.equal(key, editor_key)
+          || Option.value_map(before, ~default=true, ~f=prev =>
+               moved(prev, editor)
+             )
+        )
+      | (None, Some(_))
+      | (None | Some(_), None) => false
+      };
+    let request =
+      if (navigated) {
         announced := true;
         Some(announce(~editor_key, cursor));
-      | _ when announced^ && (edited || Option.is_none(cursor.editor)) =>
-        Some(clear)
-      | _ => None
+      } else if (announced^ && (edited || Option.is_none(cursor.editor))) {
+        Some(clear);
+      } else {
+        None;
       };
     schedule(editor_key, request);
   };
