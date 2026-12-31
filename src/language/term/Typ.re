@@ -2441,18 +2441,18 @@ let written_spelling = (scope, alias) =>
   )
   |> Option.value(~default=alias);
 
-/* VALID in the scope: the first place there of each hidden name. */
-let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
+/* VALID in the scope: the places there of each hidden name, the first one first. */
+let places_in_scope: (Ctx.t, TyVar.t) => list(t) = {
   let by_scope = ObjectTable.create();
   (ctx, h) =>
     switch (Ctx.type_scope(ctx)) {
-    | [] => None
+    | [] => []
     | [_, ..._] as scope =>
       Hashtbl.find_or_add(
         ObjectTable.find_or_add(by_scope, scope, Hashtbl.Poly.create),
         h,
         ~default=() =>
-        List.fold(scope, ~init=None, ~f=(found, entry: Ctx.entry) =>
+        List.fold(scope, ~init=[], ~f=(found, entry: Ctx.entry) =>
           switch (entry) {
           | VarEntry(entry) =>
             List.find_map(aliases_of(entry), ~f=((place, path)) =>
@@ -2462,7 +2462,7 @@ let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
               | _ => None
               }
             )
-            |> Option.first_some(_, found)
+            |> Option.value_map(~default=found, ~f=place => [place, ...found])
           | TVarEntry(_)
           | ConstructorEntry(_)
           | TheoremEntry(_)
@@ -2472,6 +2472,7 @@ let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
       )
     };
 };
+let place_in_scope = (ctx, h) => List.hd(places_in_scope(ctx, h));
 let at_places = place_of =>
   TypWalk.map_roots(path =>
     switch (path.term) {
@@ -5740,11 +5741,8 @@ let leave_scope =
          known of Q has `p(R.q)` for an R that has ended, and to call that `Q.R` where
          Q ends asks what is known of Q again. */
       let place_of = h =>
-        List.find_map([outer, inner], ~f=ctx =>
-          place_in_scope(ctx, h)
-          |> Option.filter(~f=place =>
-               !List.exists(free_vars(place), ~f=ends)
-             )
+        List.find(places_in_scope(inner, h), ~f=place =>
+          !List.exists(free_vars(place), ~f=ends)
         );
       let spelled = name =>
         has_arguments_or_view(name) && changes(name)
@@ -5794,7 +5792,10 @@ let leave_scope =
         let ty = by_first_names(~inner, ty);
         let (front, args) = head_and_args(ty);
         let in_scope = hidden_in_scope(outer, ty);
-        if (!is_defined(~keep, ~inner, front)) {
+        if (Known.is_a_hole(ty)) {
+          /* It is called by its path, whose names can end too. */
+          go(ty);
+        } else if (!is_defined(~keep, ~inner, front)) {
           continue(ty);
         } else if (List.is_empty(TypWalk.hidden_in(in_scope))
                    && !changes(in_scope)) {
