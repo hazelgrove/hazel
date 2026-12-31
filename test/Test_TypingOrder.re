@@ -5776,6 +5776,31 @@ let tests = [
     @ kept
     @ space_after_case
     @ single_edits
+    @ [
+      no_fault_case(~speed=`Quick, "{ ?. A", Complete(5)),
+      no_fault_case(~speed=`Quick, "{ ?. A", Complete(6)),
+      no_fault_case(~speed=`Quick, "{ ?.A", Complete(5)),
+      no_fault_case(~speed=`Quick, "{ ?.a", Complete(5)),
+      no_fault_case(~speed=`Quick, "{ M.A", Complete(5)),
+      no_fault_case(~speed=`Quick, "{ M. A", Complete(5)),
+      no_fault_case(~speed=`Quick, "{ M. A", Complete(6)),
+      no_fault_case(~speed=`Quick, "{ M.x", Complete(5)),
+      no_fault_case(~speed=`Quick, "{ x", Complete(3)),
+      no_fault_case(~speed=`Quick, "{ A", Complete(3)),
+      no_fault_case(~speed=`Quick, "{ let y = M.A", Complete(13)),
+      no_fault_case(~speed=`Quick, "{ let y = ?. A", Complete(13)),
+      no_fault_case(~speed=`Quick, "{ let y = ?. A", Complete(14)),
+      no_fault_case(~speed=`Quick, "{ module N = M.A", Complete(16)),
+      no_fault_case(~speed=`Quick, "{ module N = M", Complete(14)),
+      no_fault_case(~speed=`Quick, "{ type T = M.T", Complete(14)),
+      no_fault_case(~speed=`Quick, "let m = { M.A", Complete(13)),
+      no_fault_case(~speed=`Quick, "{ let y = 1; M.A", Complete(16)),
+      no_fault_case(~speed=`Quick, "{ let y = 1; z", Complete(14)),
+      no_fault_case(~speed=`Quick, "let m : { let x : M.T", Complete(21)),
+      no_fault_case(~speed=`Quick, "( ?. A", Complete(5)),
+      no_fault_case(~speed=`Quick, "( ?. A", Complete(6)),
+      no_fault_case(~speed=`Quick, "{ let y = f(M.A", Complete(15)),
+    ]
     @ tokens_as_typed
     @ [word_for_an_operator]
     @ members_with_in
