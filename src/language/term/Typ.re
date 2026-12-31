@@ -4577,6 +4577,10 @@ let labels_end = (ctx, ty) => {
   let s = Definition.scope(ctx);
   Definition.labels_end(s, Definition.of_typ(s, ty));
 };
+let is_function = (ctx, ty) => {
+  let s = Definition.scope(ctx);
+  Definition.is_function(s, Definition.of_typ(s, ty));
+};
 let grows = (ctx, ty) => {
   let s = Definition.scope(ctx);
   Question.grows(s, Definition.of_typ(s, ty));

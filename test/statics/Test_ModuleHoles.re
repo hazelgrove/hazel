@@ -56,6 +56,12 @@ let by_a_name = [
     "(Int -> Int)",
   ),
   row(
+    "a recursive function whose type gives itself",
+    "",
+    "type F = poly a -> (a -> F) in type R = □ in let f : R = typfun a -> fun (x : a) -> f in 1",
+    "F",
+  ),
+  row(
     "what the operators are read at",
     "",
     "type R = □ in use R in 1",
