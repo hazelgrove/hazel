@@ -139,6 +139,9 @@ type scope = {
   /* The same of the parts without a name, which mean the same in every scope. None
      for a part that has one. */
   nameless: ObjectTable.t(Part.t, option(facts)),
+  /* Converted tuple arguments in this scope, so shared tuple aliases are
+     converted once instead of exponentially. */
+  as_arguments: Lazy.t(ObjectTable.t(path, path)),
 };
 
 type search = {
@@ -179,6 +182,7 @@ let scope: (~casts: bool=?, Ctx.t) => scope = {
         )
       ),
     nameless: of_judgment(~casts, nameless),
+    as_arguments: lazy(ObjectTable.create()),
   };
 };
 
@@ -972,22 +976,24 @@ and tuple_argument = (entries: list(TupleEntry.t(path))) =>
    each labeled entry has a path even if nothing else is known of it.
    These projections are leaves, so recursive tuple types end here too. */
 and as_argument = (s, p: path) =>
-  switch (type_at(s, p)) {
-  | Some(Prod({ entries, _ })) =>
-    let leaf = x =>
-      Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
-    let project = name => field(s, p, name);
-    switch (
-      arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, p.about)
-    ) {
-    | Some(tuple) => {
-        ...tuple,
-        called: p.called,
-      }
-    | None => p
-    };
-  | _ => p
-  }
+  ObjectTable.find_or_add(Lazy.force(s.as_arguments), p, () =>
+    switch (type_at(s, p)) {
+    | Some(Prod({ entries, _ })) =>
+      let leaf = x =>
+        Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
+      let project = name => field(s, p, name);
+      switch (
+        arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, p.about)
+      ) {
+      | Some(tuple) => {
+          ...tuple,
+          called: p.called,
+        }
+      | None => p
+      };
+    | _ => p
+    }
+  )
 and arguments
     :
         'a.

@@ -199,6 +199,9 @@ type scope = {
   /* The same of the parts without a name, which mean the same in every scope. None
      for a part that has one. */
   nameless: ObjectTable.t(Part.t, option(facts)),
+  /* Converted tuple arguments in this scope, so shared tuple aliases are
+     converted once instead of exponentially. */
+  as_arguments: Lazy.t(ObjectTable.t(path, path)),
 };
 let facts: (scope, Part.t) => facts;
 
