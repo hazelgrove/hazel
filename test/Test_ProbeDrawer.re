@@ -573,6 +573,12 @@ let tests = (
         );
         let single = in_window(Single, () => drawer(info, model));
         check(int, "Single: one table", 1, count(single, "table"));
+        check(
+          int,
+          "Single: one anchor",
+          1,
+          count(single, ".indicated-sample"),
+        );
       },
     ),
     test_case(

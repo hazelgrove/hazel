@@ -2640,7 +2640,14 @@ module M: Projector = {
                   && List.length(List.concat(data.groups)) > 1 =>
               rich_samples(data)
             | Some(_)
-            | None => rich_of()
+            | None =>
+              rich_of()
+              |> Option.map(~f=content =>
+                   div(
+                     ~attrs=[Attr.classes(["indicated-sample"])],
+                     [content],
+                   )
+                 )
             }
           )
           |> Option.map(~f=content =>
