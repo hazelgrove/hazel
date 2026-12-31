@@ -563,6 +563,35 @@ async function tinyPane({page, scrolls}) {
   }
 }
 
+// The shaped run must fit inside its original one or two columns.
+async function graphemesFit(page) {
+  const clusters = ["🐱‍🚀", "🐱‍🚀‍🐶", "👩‍🔬", "🇫🇷", "心", "❤‍🚀"];
+  await scratch(page, '"' + clusters.join("b") + 'b" + 1', "1");
+  const cells = await code(page).locator(".grapheme-cell").evaluateAll(nodes =>
+    nodes.map(cell => {
+      const bounds = cell.getBoundingClientRect();
+      const range = new Range();
+      range.selectNodeContents(cell);
+      // A DOM range in SVG reports the unscaled advance. The text element
+      // itself reports the bounds after the browser has fitted the glyphs.
+      const text = cell.querySelector("text");
+      const glyphs = (text || range).getBoundingClientRect();
+      const advance = text ? text.getComputedTextLength() : glyphs.width;
+      range.setStart(cell.nextSibling, 0);
+      range.setEnd(cell.nextSibling, 1);
+      const column = range.getBoundingClientRect().width;
+      return {cluster: cell.textContent, width: bounds.width, column, advance,
+        left: glyphs.left - bounds.left, right: glyphs.right - bounds.right};
+    }));
+  for (const {cluster, width, column, advance, left, right} of cells) {
+    assert(advance > 0 && advance <= width + 0.02, `${cluster} advances ${advance}px in ${width}px`);
+    near(left, 0, cluster + " left edge");
+    near(right, 0, cluster + " right edge");
+    near(width, column * (cluster === "❤‍🚀" ? 1 : 2), cluster + " grid width");
+  }
+  assert.deepEqual(cells.map(c => c.cluster), clusters);
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
@@ -580,6 +609,7 @@ async function run(url, check) {
     if (check) {
       await sampleMenu(h.page);
       await firstFit(h, true);
+      await graphemesFit(h.page);
       await tinyPane(h);
     }
     const stats = await h.page.evaluate(() => {

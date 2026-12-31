@@ -34,7 +34,12 @@ let segments_for_token = (token: string): list(segment) => {
                Invisible(cluster, Unicode.Width.classify_cluster(cluster)),
                ...acc,
              ];
-           } else if (Unicode.Width.is_wide_cluster(cluster)) {
+           } else if (Unicode.Width.is_wide_cluster(cluster)
+                      /* A join can start with a narrow character, e.g. a text heart. */
+                      || String.is_substring(
+                           cluster,
+                           ~substring="\xe2\x80\x8d",
+                         )) {
              [
                Grapheme(cluster, Unicode.Width.classify_cluster(cluster)),
                ...acc,
@@ -67,12 +72,26 @@ let render = (~font_metrics: FontMetrics.t, token: string): list(Node.t) =>
        | Grapheme(grapheme, width) =>
          let cols = Unicode.Width.columns_of_width(width);
          let width_px = font_metrics.col_width *. float_of_int(cols);
-         span(
+         /* The font may draw several glyphs for one cluster. Fit the
+            shaped run as a whole, including when a fallback font is used. */
+         Node.create_svg(
+           "svg",
            ~attrs=[
              Attr.classes(["grapheme-cell", to_class(width)]),
-             Attr.create("style", "width: " ++ px(width_px)),
+             Attr.create("width", px(width_px)),
            ],
-           [Node.text(grapheme)],
+           [
+             Node.create_svg(
+               "text",
+               ~attrs=[
+                 Attr.create("textLength", "100%"),
+                 Attr.create("lengthAdjust", "spacingAndGlyphs"),
+                 Attr.create("y", "50%"),
+                 Attr.create("dominant-baseline", "central"),
+               ],
+               [Node.text(grapheme)],
+             ),
+           ],
          );
        | Invisible(cluster, width) =>
          let cols = Unicode.Width.columns_of_width(width);
