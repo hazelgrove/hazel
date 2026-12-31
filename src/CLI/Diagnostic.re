@@ -46,9 +46,6 @@ let suffix_from_column = (line: string, start_col: int): string =>
 let warning_string = (item: Language.Warning.list_item): string =>
   switch (item) {
   | Pat(UnusedVar(name)) => "unused variable: " ++ name
-  | TPat(NonContractive(name)) => "type " ++ name ++ " is defined as itself"
-  | Typ(NonContractive(name)) =>
-    "recursive type rec " ++ name ++ " is defined as itself"
   };
 
 /* Format a single diagnostic (error or warning) in Rust-style with source
@@ -68,7 +65,7 @@ let format_diagnostic_with_location =
     : string => {
   let header = severity ++ ": " ++ message;
   switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-  | Some({origin, last}) =>
+  | Some({ origin, last }) =>
     let lines = lines_of_string(source);
     let row = origin.row;
     let col = origin.col;

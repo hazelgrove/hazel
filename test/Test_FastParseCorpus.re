@@ -2,35 +2,10 @@ open Alcotest;
 open Haz3lcore;
 open Poly;
 
-let rec find_hz = (dir: string): list(string) =>
-  switch (Stdlib.Sys.readdir(dir)) {
-  | entries =>
-    entries
-    |> Array.to_list
-    |> List.concat_map(~f=entry => {
-         let path = Filename.concat(dir, entry);
-         switch (Stdlib.Sys.is_directory(path)) {
-         | true => find_hz(path)
-         | false => Filename.check_suffix(entry, ".hz") ? [path] : []
-         | exception _ => []
-         };
-       })
-  | exception _ => []
-  };
-
-let read_file = (path: string): string => {
-  let ic = Stdlib.open_in_bin(path);
-  let n = Stdlib.in_channel_length(ic);
-  let s = Stdlib.really_input_string(ic, n);
-  Stdlib.close_in(ic);
-  s;
-};
-
 /* Ratchet: every .hz program in the repo must take the FastParse zip
    path (parse + verbatim token zip). A bail here means some construct
    agents/users write falls back to the quadratic typing parser — fix
-   FastParse or the printer rather than tolerating it. Skips silently
-   when the corpus is unreachable (sandboxed dune runtest). */
+   FastParse or the printer rather than tolerating it. */
 /* Empty as of 2026-08-08: every .hz in the repo takes the fast path.
    A new entry here means a construct regressed off it — fix the
    grammar/printer rather than ledgering, unless the file is a
@@ -117,33 +92,43 @@ let exercises_keep_indentation = () => {
 };
 
 /* A tutorial lesson loads with its .hzt source's indentation: every line
-   of each lesson's implementation, solution and hidden tests is a line of
+   of the lesson's implementation, solution and hidden tests is a line of
    its source, leading spaces included. */
-let tutorials_keep_indentation = () =>
-  List.zip_exn(Web.TutorialText.all, Tutorialslides.Slides.all)
-  |> List.iter(~f=((lesson: Web.Tutorial.spec, (rel, raw))) => {
-       let source_lines = String.split(raw, ~on='\n');
-       let check_editor = (part, z) =>
-         MarkerParse.to_text(z)
-         |> String.split(~on='\n')
-         |> List.filter(~f=line => !String.is_empty(String.strip(line)))
-         |> List.iter(~f=line =>
-              check(
-                bool,
-                rel ++ " " ++ part ++ ": " ++ Stdlib.String.escaped(line),
-                true,
-                List.mem(source_lines, line, ~equal=String.equal),
-              )
-            );
-       check_editor("@code", lesson.your_impl);
-       /* a lesson without @test gets a default one */
-       if (List.exists(source_lines, ~f=l =>
-             String.equal(String.strip(l), "@test")
-           )) {
-         check_editor("@test", lesson.hidden_tests.tests);
-       };
-       Option.iter(lesson.solution, ~f=check_editor("@solution"));
-     });
+let lesson_keeps_indentation = ((lesson: Web.Tutorial.spec, (rel, raw))) => {
+  let source_lines = String.split(raw, ~on='\n');
+  let check_editor = (part, z) =>
+    MarkerParse.to_text(z)
+    |> String.split(~on='\n')
+    |> List.filter(~f=line => !String.is_empty(String.strip(line)))
+    |> List.iter(~f=line =>
+         check(
+           bool,
+           rel ++ " " ++ part ++ ": " ++ String.escaped(line),
+           true,
+           List.mem(source_lines, line, ~equal=String.equal),
+         )
+       );
+  check_editor("@code", lesson.your_impl);
+  /* a lesson without @test gets a default one */
+  if (List.exists(source_lines, ~f=l =>
+        String.equal(String.strip(l), "@test")
+      )) {
+    check_editor("@test", lesson.hidden_tests.tests);
+  };
+  Option.iter(lesson.solution, ~f=check_editor("@solution"));
+};
+
+let tutorials_keep_indentation = (~only, ()) => {
+  let lessons =
+    List.zip_exn(Web.TutorialSettings.lessons, Tutorialslides.Slides.all)
+    |> List.filter(~f=((lesson: Web.TutorialText.lesson, _)) =>
+         only(lesson.title)
+       );
+  check(bool, "there is such a lesson", false, List.is_empty(lessons));
+  List.iter(lessons, ~f=((lesson: Web.TutorialText.lesson, source)) =>
+    lesson_keeps_indentation((Lazy.force(lesson.spec), source))
+  );
+};
 
 let tests = (
   "FastParseCorpus",
@@ -160,9 +145,16 @@ let tests = (
       exercises_keep_indentation,
     ),
     test_case(
-      "tutorials keep their indentation",
+      "a tutorial keeps its indentation",
       `Quick,
-      tutorials_keep_indentation,
+      tutorials_keep_indentation(
+        ~only=String.equal("Probes / Task - Crop Plotter"),
+      ),
+    ),
+    test_case(
+      "tutorials keep their indentation",
+      `Slow,
+      tutorials_keep_indentation(~only=_ => true),
     ),
     test_case(
       "every corpus program fast-paths",
@@ -170,7 +162,7 @@ let tests = (
       () => {
         let files =
           ["hazel-programs", "../hazel-programs"]
-          |> List.concat_map(~f=find_hz)
+          |> List.concat_map(~f=ParsedCorpus.find_hz)
           |> List.dedup_and_sort(~compare=Poly.compare);
         let t0 = Stdlib.Sys.time();
         let (ok, bail, worst) =
@@ -181,7 +173,8 @@ let tests = (
                    committed indentation; the reader strips only the file's
                    final newline — other edge whitespace is content) */
                 let src =
-                  read_file(path) |> Util.StringUtil.strip_final_newline;
+                  In_channel.read_all(path)
+                  |> Util.StringUtil.strip_final_newline;
                 let f0 = Stdlib.Sys.time();
                 let known_gap =
                   List.mem(
@@ -226,6 +219,7 @@ let tests = (
           fst(worst),
           snd(worst),
         );
+        check(bool, "the corpus was found", true, !List.is_empty(files));
         check(int, "corpus files that bailed", 0, bail);
       },
     ),
