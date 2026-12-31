@@ -43,8 +43,6 @@ let result_summary_str =
   | (_, 0, 0) => "All " ++ ns_str ++ " " ++ r_str ++ "! "
   | (n, _, c) when n == c => "All " ++ ns_str ++ " " ++ q_str ++ " "
   | (n, f, _) when n == f => "All " ++ ns_str ++ " " ++ p_str ++ " "
-  | (1, 0, 1) => "One " ++ n_str ++ " " ++ q_str ++ " "
-  | (1, 1, 0) => "One " ++ n_str ++ " " ++ p_str ++ " "
   | (2, 1, 1) =>
     "One " ++ n_str ++ " " ++ p_str ++ " and one " ++ q_str ++ " "
   | (_, 0, 1) => of_n ++ one_q

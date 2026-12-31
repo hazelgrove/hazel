@@ -28,23 +28,33 @@ let hint_case = (name, code, expected) =>
     check(list(option(string)), code, expected, hints(code))
   );
 
-/* One call to f among independent tests, in any position. */
+/* The call can follow a completed test inside its own body. */
 let test_series = {
   let draw = st => {
     let n = QCheck.Gen.int_range(2, 6, st);
     let at = QCheck.Gen.int_bound(n - 1, st);
+    let nested = QCheck.Gen.bool(st);
     let tests =
       List.init(
         n,
         ~f=i => {
           let condition =
-            i == at
-              ? "f(1) == 1"
-              : QCheck.Gen.oneof_list(["true", "false", "?"], st);
+            if (i != at) {
+              QCheck.Gen.oneof_list(["true", "false", "?"], st);
+            } else if (nested) {
+              let inner =
+                Programs.gen_test(
+                  QCheck.Gen.oneof_list(["true", "false"], st),
+                  st,
+                );
+              "let _ = " ++ inner ++ " in f(1) == 1";
+            } else {
+              "f(1) == 1";
+            };
           Programs.gen_test(condition, st);
         },
       );
-    (at, String.concat(~sep="; ", tests));
+    (nested ? at + 1 : at, String.concat(~sep="; ", tests));
   };
   QCheck.make(~print=snd, draw);
 };
@@ -126,10 +136,75 @@ let total_limit = () => {
   };
 };
 
+/* Entering a nested scope spends the rest of the same allowance. */
+let scope_boundary = () => {
+  open Trampoline;
+  let timeout = () => Done("expired");
+  let last = Next(() => Done("finished"));
+  let scoped = (scope_limit, body) =>
+    run(~scope_limit, Scope(body, timeout));
+  check(string, "the last step counts", "finished", scoped(1, last));
+  check(
+    string,
+    "the outer deadline wins",
+    "expired",
+    scoped(2, Next(() => Scope(Next(() => last), () => Done("inner")))),
+  );
+};
+
+/* Expired calls must not leave partial work on the probe timeline. */
+let rollback = () => {
+  let term =
+    elaborate(
+      "let f = fun x -> f(x) in let g = fun x -> test f(x) end in g(0)",
+    );
+  let steps = test_step_limit => {
+    let evaluation =
+      Evaluator.start_yielding_evaluation(
+        ~test_step_limit,
+        ~env=Builtins.env_init,
+        term,
+      );
+    switch (Evaluator.run_yielding_slice(~step_budget=4000, evaluation)) {
+    | EvaluationCompleted((_, state)) =>
+      check(
+        int,
+        "one expired call",
+        1,
+        TestResults.mk_results(state.tests).timed_out,
+      );
+      state.step_count;
+    | EvaluationYielded(_) => fail("the call exhausted the whole run")
+    };
+  };
+  check(int, "discarded work", steps(100), steps(500));
+};
+
+/* A terminating test can take over ten thousand steps in the grader. */
+let countdown = () => {
+  let term =
+    elaborate(
+      "let f = fun (n : Int) -> if n == 0 then 0 else f(n - 1) in test f(300) == 0 end",
+    );
+  let ((_, state), work) =
+    Option.value_exn(
+      Evaluator.evaluate_counting_work_limited(
+        ~step_limit=1_000_000,
+        ~env=Builtins.env_init,
+        term,
+      ),
+    );
+  check(bool, "substantial work", true, work > 10_000);
+  check(int, "finished", 1, TestResults.mk_results(state.tests).passing);
+};
+
 let tests = (
   "Evaluator.HintedTest",
   [
+    test_case("expired work is rolled back", `Quick, rollback),
+    test_case("a long terminating test", `Quick, countdown),
     test_case("per invocation", `Quick, repeated_test),
+    test_case("scope boundary", `Quick, scope_boundary),
     test_case("the whole program stays bounded", `Quick, total_limit),
     hint_case("a literal", {|hint "a" test false end|}, [Some("a")]),
     hint_case(

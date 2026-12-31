@@ -86,7 +86,11 @@ let f = fun x -> f(x) in ¿
 @bug wrong
 let f = fun x -> 1 in ¿
 @test
-test true end; test f(1) == 1 end; test true end
+test let _ = test true end in f(1) == 1 end; test true end
+@hints
+inner
+outer
+later
 |};
   let spec =
     switch (ExerciseText.of_text(~rel="partial.hzt", source)) {
@@ -98,6 +102,14 @@ test true end; test f(1) == 1 end; test true end
     |> GradeExercise.grade_code;
   let (points, max) = CodeGrading.GradingReport.overall_score(report);
   check(float(0.), "available points", 3., max);
+  check(
+    list(pair(string, string)),
+    "completed tests keep their hints",
+    [("Pass", "inner"), ("Timeout", "outer"), ("Pass", "later")],
+    List.map(report.impl_grading_report.hinted_results, ~f=((status, hint)) =>
+      (TestStatus.to_string(status), hint)
+    ),
+  );
   check(float(0.), "earned points", 2., points);
   check(
     list(string),
@@ -1215,7 +1227,7 @@ let tests = [
   (
     "ExerciseText.grading",
     [
-      test_case("points around a timeout", `Quick, partial_credit),
+      test_case("points around a timeout", `Slow, partial_credit),
       ...grading_tests,
     ],
   ),

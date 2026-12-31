@@ -74,39 +74,31 @@ module Yielding = {
     if (remaining <= 0) {
       SliceYielded(Continuation(t, stack, count, scope));
     } else {
-      switch (scope) {
-      | Inside(limit, start, fallback, outer) when count - start >= limit =>
+      switch (t, stack, scope) {
+      /* Closing a scope costs no step, even at its deadline. */
+      | (Done(_), EndScope(rest), Inside(limit, _, _, _)) =>
+        run_slice(remaining, count, Outside(limit), t, rest)
+      | (_, _, Inside(limit, start, fallback, outer))
+          when count - start >= limit =>
         run_slice(remaining, count, Outside(limit), fallback(), outer)
-      | _ =>
-        switch (t) {
-        | Scope(body, fallback) =>
-          switch (scope) {
-          | Outside(limit) =>
-            run_slice(
-              remaining,
-              count,
-              Inside(limit, count, fallback, stack),
-              body,
-              EndScope(stack),
-            )
-          | Inside(_) => run_slice(remaining, count, scope, body, stack)
-          }
-        | Bind(t, f) =>
-          run_slice(remaining - 1, count + 1, scope, t, Continue(f, stack))
-        | Next(f) => run_slice(remaining - 1, count + 1, scope, f(), stack)
-        | Done(x) =>
-          switch (stack) {
-          | Finished => SliceDone(x, count)
-          | Continue(f, rest) =>
-            run_slice(remaining - 1, count + 1, scope, f(x), rest)
-          | EndScope(rest) =>
-            switch (scope) {
-            | Inside(limit, _, _, _) =>
-              run_slice(remaining, count, Outside(limit), t, rest)
-            | Outside(_) => assert(false)
-            }
-          }
-        }
+      | (Scope(body, fallback), _, Outside(limit)) =>
+        run_slice(
+          remaining,
+          count,
+          Inside(limit, count, fallback, stack),
+          body,
+          EndScope(stack),
+        )
+      | (Scope(body, _), _, Inside(_)) =>
+        run_slice(remaining, count, scope, body, stack)
+      | (Bind(t, f), _, _) =>
+        run_slice(remaining - 1, count + 1, scope, t, Continue(f, stack))
+      | (Next(f), _, _) =>
+        run_slice(remaining - 1, count + 1, scope, f(), stack)
+      | (Done(x), Finished, _) => SliceDone(x, count)
+      | (Done(x), Continue(f, rest), _) =>
+        run_slice(remaining - 1, count + 1, scope, f(x), rest)
+      | (Done(_), EndScope(_), Outside(_)) => assert(false)
       };
     };
 

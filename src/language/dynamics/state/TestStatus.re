@@ -5,12 +5,7 @@ type t =
   | Indet
   | Timeout;
 
-let to_string: t => string =
-  fun
-  | Pass => "Pass"
-  | Fail => "Fail"
-  | Indet => "Indet"
-  | Timeout => "Timeout";
+let to_string = show;
 
 let join: (t, t) => t = (a, b) =>
   switch (a, b) {

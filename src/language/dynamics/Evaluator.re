@@ -124,6 +124,8 @@ let rec evaluate =
              merged into those of the one around it at every level. */
           ~cache: ref(EvaluatorState.incr_eval),
           ~timeouts: ref(int),
+          /* In-place states awaiting their merge in eval_5. */
+          ~pending: ref(list(ref(EvaluatorState.t))),
           ~eval_info: EvalInfo.t,
           // Call Stack
           ~in_closure=?,
@@ -158,6 +160,7 @@ let rec evaluate =
       ~track_reuse,
       ~cache,
       ~timeouts,
+      ~pending,
       ~eval_info,
       ~outbox,
     );
@@ -249,10 +252,30 @@ let rec evaluate =
              unfinished probe spans and partial results with the stack. */
           let before = state^;
           let entries = cache^;
+          let parents = pending^;
           Trampoline.Scope(
             body,
             () => {
-              state := before;
+              /* A completed test may still belong to a child whose
+                 continuation we are dropping. Finish just the test merges,
+                 innermost first. Calls already share their parent's state. */
+              let rec collect = (frames: list(ref(EvaluatorState.t)), tests) =>
+                if (phys_equal(frames, parents)) {
+                  TestMap.append(state^.tests, tests);
+                } else {
+                  switch (frames) {
+                  | [] => assert(false)
+                  | [child, ...rest] =>
+                    collect(rest, TestMap.append(child^.tests, tests))
+                  };
+                };
+              let tests = collect(pending^, TestMap.empty);
+              pending := parents;
+              state :=
+                {
+                  ...before,
+                  tests,
+                };
               cache := entries;
               incr(timeouts);
               timeout();
@@ -551,6 +574,8 @@ let rec evaluate =
       (~call_stack: CallStack.t, ~delegations, ~state, ~expr_id, env, exp) =>
     if (in_place) {
       let inner_state = ref(EvaluatorState.enter(parent_state^));
+      let parents = pending^;
+      pending := [inner_state, ...parents];
       let.trampoline final_value =
         eval_4_reuse(
           ~call_stack,
@@ -560,6 +585,7 @@ let rec evaluate =
           env,
           exp,
         );
+      pending := parents;
       state := EvaluatorState.leave(state^, inner_state^);
       update_outbox_current(inner_state^);
       Trampoline.return(final_value);
@@ -636,6 +662,7 @@ let prepare_evaluation =
       ~parent=None,
       ~cache,
       ~timeouts=ref(0),
+      ~pending=ref([]),
       ~parent_state=state,
       ~outbox,
       ~current_top_id=None,

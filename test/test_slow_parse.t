@@ -53,3 +53,11 @@ must keep parser notes off stdout.
 
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report cli/theorem_submission.json >report 2>notes || { cat notes; exit 1; }
   $ diff -u cli/grade_report.expected report
+
+A failing site can also have a call that ran out of steps.
+
+  $ echo 'let f = fun x -> if x == 0 then f(x) else x in let _ = map([0,1], fun n -> test f(n) == 2 end) in test true end' > mixed.hz
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test mixed.hz > report 2>&1
+  [124]
+  $ grep FAIL report
+  FAIL / TIMEOUT [line 1]: test f(n) == 2 end
