@@ -4,6 +4,7 @@ Without a name, -q is mandatory. Trials alternate, pilots run concurrently.
 import argparse
 import json
 import os
+import re
 import resource
 import subprocess
 import time
@@ -18,6 +19,7 @@ args = argparse.ArgumentParser()
 args.add_argument('batch')
 args.add_argument('engines', nargs='+', choices=list(bins))
 args.add_argument('--match')
+args.add_argument('--families',nargs='+',choices=['statics','elaboration','evaluator'])
 args.add_argument('--cases')
 args.add_argument('--full-groups',action='store_true')
 args.add_argument('--stack',default='8192')
@@ -25,6 +27,15 @@ args.add_argument('--rounds',type=int,default=1)
 args.add_argument('--shards',type=int,default=1)
 args.add_argument('--turns',action='store_true')
 a = args.parse_args()
+if a.families:
+    if a.match:
+        args.error("choose families or a regex")
+    manifest = (tmp/'manifest.tsv').read_text().splitlines()
+    titles = [name for family,name,count in (row.split('\t') for row in manifest)
+              if family in a.families]
+    if not titles or len(set(titles)) != len(titles):
+        args.error("empty or ambiguous suite selection")
+    a.match = '^('+'|'.join(re.escape(s).replace(r'\ ', ' ') for s in titles)+')$'
 if (a.full_groups or a.cases) and not a.match:
     args.error("name full groups")
 out = tmp/a.batch
@@ -66,6 +77,8 @@ def shard(engine,d,i):
                NODE_COMPILE_CACHE=str(Path('_build/node-compile-cache').absolute()))
     if a.shards>1:
         env['HAZEL_LAW_REPORT'] = str(path)+'.laws'
+    if engine=='native':
+        env['HAZEL_MANIFEST'] = str(path)+'.manifest'
     return timed(command(engine),env,path)
 
 def trial(pair):

@@ -75,6 +75,16 @@ CAMLprim value hazel_no_browser(value unit) {
   if (started) { fprintf(stderr, "UNSUPPORTED %s\n", #name); exit(87); } \
   registrations++; return Val_unit; }
 REGISTER(caml_pure_js_expr)
+REGISTER(caml_js_pure_expr)
+REGISTER(caml_js_from_string)
+REGISTER(caml_js_to_string)
+REGISTER(caml_js_to_bool)
+REGISTER(caml_js_equals)
+REGISTER(caml_js_strict_equals)
+REGISTER(caml_js_typeof)
+REGISTER(caml_js_instanceof)
+REGISTER(caml_js_from_array)
+REGISTER(caml_js_wrap_meth_callback)
 REGISTER(caml_js_expr)
 REGISTER(caml_js_get)
 REGISTER(caml_js_set)

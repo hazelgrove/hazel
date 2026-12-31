@@ -116,7 +116,7 @@ def closure(modules):
         todo.extend(extra)
     return reached
 
-groups = ['Test_Statics','Test_Evaluator']
+groups = ['Test_Statics','Test_Evaluator','Test_Elaboration']
 selected = closure(groups+['SuiteRunner'])
 (root/'test').mkdir(exist_ok=True)
 for name in sorted(selected):
@@ -135,7 +135,21 @@ let bad_pattern = src => {
 runner = Path('test/haz3ltest.re').read_text().split('let suites =')[0]
 adapter('test/cut.re', '''Util.HostStrings.guard();
 '''+runner+'''
-let suites = SuiteRunner.prepare(Test_Statics.tests @ Test_Evaluator.tests);
+let groups = [
+  ("statics", Test_Statics.tests),
+  ("elaboration", Test_Elaboration.tests),
+  ("evaluator", Test_Evaluator.tests),
+];
+Option.iter(Stdlib.Sys.getenv_opt("HAZEL_MANIFEST"), ~f=file =>
+  Stdlib.Out_channel.with_open_text(file, out =>
+    List.iter(groups, ~f=((group, suites)) =>
+      List.iter(suites, ~f=((name, cases)) =>
+        Stdlib.Printf.fprintf(out, "%s\\t%s\\t%d\\n", group, name, List.length(cases))
+      )
+    )
+  )
+);
+let suites = SuiteRunner.prepare(List.concat_map(groups, ~f=snd));
 SuiteRunner.run(suites);
 ''')
 (root/'bench').mkdir(exist_ok=True)
