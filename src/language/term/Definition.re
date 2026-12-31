@@ -970,25 +970,20 @@ and tuple_argument = (entries: list(TupleEntry.t(path))) =>
   }
 /* Only a tuple with known entries supplies their paths here. Compare
    asks about projections when it meets a written tuple and a name. */
-and as_argument = (s, p: path) =>
-  switch (p.about.parts) {
-  | Entries(parts) =>
-    switch (type_at(s, p)) {
-    | Some(Prod({ entries, _ })) =>
-      let leaf = x =>
-        Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
-      let project = name => field(s, p, name);
-      switch (
-        arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, parts)
-      ) {
-      | Some(tuple) => {
-          ...tuple,
-          called: p.called,
-        }
-      | None => p
-      };
-    | _ => p
-    }
+and as_argument = (s, ~expand, p: path, parts) =>
+  switch (type_at(s, p)) {
+  | Some(Prod({ entries, _ })) =>
+    let leaf = x => Option.map(path_of_known(s, ~this=p, x), ~f=expand);
+    let project = name => field(s, p, name);
+    switch (
+      arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, parts)
+    ) {
+    | Some(tuple) => {
+        ...tuple,
+        called: p.called,
+      }
+    | None => p
+    };
   | _ => p
   }
 and arguments
@@ -1038,10 +1033,18 @@ and path = (s, p: Part.path, env: env): path => {
   let known = typ => lazy(Some(typ));
   let part = part => value(s, part, env);
   let seen = lazy(ObjectTable.create());
-  let rec argument = p =>
-    ObjectTable.find_or_add(Lazy.force(seen), p, () =>
-      as_argument(s, read(p))
-    )
+  let named = lazy(ObjectTable.create());
+  /* Distinct written arguments can lead to the same named tuple. */
+  let rec expand = (p: path) =>
+    switch (p.about.parts) {
+    | Entries(parts) =>
+      ObjectTable.find_or_add(Lazy.force(named), p, () =>
+        as_argument(s, ~expand, p, parts)
+      )
+    | _ => p
+    }
+  and argument = p =>
+    ObjectTable.find_or_add(Lazy.force(seen), p, () => expand(read(p)))
   and read = (p: Part.path) =>
     switch (p) {
     | Root(x) => module_named(s, x)
