@@ -1134,6 +1134,7 @@ and Typ: {
     /* Otherwise Menhir's AST has only Internal and EmptyHole unknowns (both
        print as `?`), plus InvalidTyp for invalid tokens. */
     | Unknown(Hole(Invalid(s))) => InvalidTyp(s)
+    | Unknown(Dynamic) => TypVar(Language.BaseAtom.dynamic_token)
     | Unknown(Erased(_) | Infer(_) | Internal) => UnknownType(Internal)
     | Unknown(Hole(EmptyHole) | SynSwitch) => UnknownType(EmptyHole)
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))

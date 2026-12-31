@@ -24,7 +24,9 @@ let has_projection: t => bool = {
     switch (written_term(ty), Grammar.written(ty).annotation.called) {
     /* These leaves have no parts or arguments. A hole can hold a type. */
     | (
-        Atom(_) | Unknown(Internal | Infer(_) | SynSwitch | Erased(_)) | Var(_) |
+        Atom(_) |
+        Unknown(Internal | Dynamic | Infer(_) | SynSwitch | Erased(_)) |
+        Var(_) |
         Deferral |
         Label(_),
         Names([]),

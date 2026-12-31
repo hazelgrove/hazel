@@ -818,7 +818,8 @@ and apply_written_abs_in = (ty: t): t =>
         /* Terms as the user wrote them */
         | Unknown(Hole(MultiHole(_))) => ty
         | Unknown(
-            Hole(EmptyHole | Invalid(_)) | SynSwitch | Erased(_) | Infer(_) |
+            Hole(EmptyHole | Invalid(_)) | SynSwitch | Erased(_) | Dynamic |
+            Infer(_) |
             Internal,
           )
         | Atom(_)

@@ -58,6 +58,7 @@ let rec print_written = (ty: t): string =>
   switch (written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty) => print_written(ty)
+  | Unknown(Dynamic) => BaseAtom.dynamic_token
   | Unknown(_) => "?"
   | Atom(Int) => "Int"
   | Atom(Float) => "Float"
@@ -346,6 +347,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
   let shorter = lazy(fast_equal(a, b) ? None : written_shorter(ctx, a, b));
   let find = () =>
     switch (written_term(a), written_term(b)) {
+    | (Unknown(Dynamic), Unknown(_)) => a
     | (Unknown(_), _) => b
     | (_, Unknown(_)) => a
     /* One can be unfolded further, its parts elsewhere than in the other. */

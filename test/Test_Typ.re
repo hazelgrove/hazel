@@ -48,6 +48,22 @@ let meet_tests = (
           answer.choices,
         );
         check(Alcotest.int, "four sites", 4, List.length(answer.sources));
+        let dynamic = unknown(Dynamic);
+        let fact: Solver.comparison = {
+          at: Id.mk(),
+          ctx,
+          left: Solver.variable(site),
+          right: dynamic,
+        };
+        let answer =
+          Solver.solve(Id.Map.singleton(site, root), [fact])
+          |> Id.Map.find_exn(_, site);
+        check(
+          typ,
+          "an explicit dynamic type answers a hole",
+          dynamic,
+          answer.ty,
+        );
       },
     ),
     test_case(
@@ -2114,7 +2130,8 @@ let references = (ty: Typ.t): list(reference) => {
     | Poly(tp, body)
     | Rec(tp, body) => under(tp, body)
     | Unknown(
-        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Infer(_) |
+        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Dynamic |
+        Infer(_) |
         Erased(_) |
         Internal,
       )

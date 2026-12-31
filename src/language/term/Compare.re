@@ -139,6 +139,9 @@ let rec parts =
     );
   };
   switch (a, b) {
+  /* A meet retains an explicit answer even inside a larger type. */
+  | (Unknown(p), Unknown(Dynamic)) when Poly.equal(judgment, More_precise) =>
+    when_(TypSyntax.is_dynamic(p), [])
   | (Unknown(_), Unknown(_)) =>
     when_(agree_by_a_hole(judgment, ~first=true, ~second=true), [])
   | (Unknown(_), _) =>
@@ -612,21 +615,25 @@ let types =
     : answer => {
   let written = (ty: TermBase.Typ.t) =>
     switch (Grammar.written(ty).term) {
+    | Unknown(Dynamic) => `Dynamic
     | Unknown(_) => `Hole
     | Atom(c) => `Atom(c)
     | _ =>
       let part = Part.of_typ(ty);
       switch (part.form) {
+      | Unknown(Dynamic) => `Dynamic
       | Unknown(_) => `Hole
       | _ => `Part(part)
       };
     };
   let is_hole =
     fun
+    | `Dynamic
     | `Hole => true
     | `Atom(_)
     | `Part(_) => false;
   switch (written(a), written(b)) {
+  | (`Hole, `Dynamic) when Poly.equal(judgment, More_precise) => No
   | (`Atom(c), `Atom(d)) when Atom.equal_cls(c, d) =>
     Yes(Lazy.from_val(false))
   | (x, y)
@@ -637,6 +644,7 @@ let types =
     let of_written = (ty, written) =>
       switch (written) {
       | `Part(part) => value(s, part, [])
+      | `Dynamic
       | `Hole
       | `Atom(_) => of_typ(s, ty)
       };

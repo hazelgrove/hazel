@@ -320,6 +320,7 @@ and type_hole('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
 and type_provenance('a) =
+  | Dynamic
   | SynSwitch
   | Hole(type_hole('a))
   /* A hidden type makes no runtime demand. Retain its checked
@@ -817,6 +818,7 @@ and map_type_provenance_annotation
     : 'a 'b. ('a => 'b, type_provenance('a)) => type_provenance('b) =
     (f, e) => {
   switch (e) {
+  | Dynamic => Dynamic
   | SynSwitch => SynSwitch
   | Hole(h) => Hole(map_type_hole_annotation(f, h))
   | Erased(t) => Erased(map_typ_annotation(f, t))

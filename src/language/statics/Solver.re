@@ -207,7 +207,7 @@ let collect = (roots, facts) => {
         switch (Typ.view(ctx, ty)) {
         | Unknown(Infer(other, parts)) when Id.Map.mem(roots, other) =>
           link(queue, here, projected(other, parts, ctx, at))
-        | Unknown(_) => ()
+        | Unknown(p) when !Typ.is_dynamic(p) => ()
         /* All concrete heads, including visible names for abstract types. */
         | _ =>
           give(

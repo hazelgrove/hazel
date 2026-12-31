@@ -352,6 +352,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
   let refined = (): option(TermBase.Typ.t) => {
     let ty = f(Build.Typ.unknown(Internal));
     switch (TermBase.Typ.written_term(ty)) {
+    | Unknown(Dynamic) => Some(ty)
     | Unknown(_) => None
     | _ => Some(ty)
     };
