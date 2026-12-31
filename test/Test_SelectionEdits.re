@@ -709,6 +709,28 @@ let tests = (
     replacement_examples,
     multiline_example,
     Alcotest.test_case(
+      "Multiline paste after an accented opening quote",
+      `Quick,
+      () => {
+        open Test_EditSequence;
+        /* Deleting the tab joins the accent to the opening quote. */
+        let clip = "x\ny";
+        let observe = observe_multiline(clip, "\"́x\nyc\"", false);
+        run(
+          ~observe,
+          ~attempt=_ => (),
+          [
+            Edit(Paste("\"\t́abc\"")),
+            Edit(Select(PointToPoint((at(1), at(2))))),
+            backspace,
+            Edit(Select(PointToPoint((at(1), at(3))))),
+            Edit(Paste(clip)),
+            Undo,
+          ],
+        );
+      },
+    ),
+    Alcotest.test_case(
       "Pasting through a delimiter keeps indentation",
       `Quick,
       () => {
