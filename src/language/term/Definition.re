@@ -1257,7 +1257,7 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
     );
   | Abs(n, body, env) => ("abs" ++ binder_text(n), [Under(body, env)])
   | Poly(n, body, env) => ("poly" ++ binder_text(n), [Under(body, env)])
-  | Sig({ members, holes, open_items }, env) =>
+  | Sig({ members, named_members: _, holes, open_items }, env) =>
     let of_member = ((name, member: Part.member)) =>
       switch (member) {
       | Value(ty) => (quoted(name), [Under(ty, env)])
@@ -2138,34 +2138,27 @@ let may_have_module =
       | _ => false,
   );
 
-let hidden_by = (~through=false, s, ty: Typ.t): option(string) =>
-  switch (Part.of_typ(ty)) {
-  | { form: Project(e, Some(name)), _ } =>
-    let e = look(s, value(s, e, []));
-    switch (e.head) {
-    | Sig(signature, _)
-        when
-          switch (Part.type_member(signature, name)) {
-          | Some(Abstract(_)) => true
-          | Some(Value(_) | Manifest(_))
-          | None => false
-          } =>
-      Some(name)
-    | Sig(signature, _)
-        when through && Option.is_none(Part.type_member(signature, name)) =>
-      None
-    | Sig(_) =>
-      Option.bind(entry(s, e, name), ~f=v =>
-        List.find(needs(s, v), ~f=({ what, _ }) =>
-          equal_needed(what, Of_nobody)
-        )
-      )
-      |> Option.map(~f=({ member, _ }) =>
-           Option.value(member, ~default=name)
-         )
-    /* Only a signature hides a type. */
-    | _ => None
-    };
-  /* Only a type is projected from. */
-  | _ => None
+let hidden_by = (~through=false, s, ty: Typ.t): (string => option(string)) => {
+  let e = look(s, of_typ(s, ty));
+  switch (e.head) {
+  | Sig(signature, _) => (
+      name =>
+        switch (Part.type_member(signature, name)) {
+        | Some(Abstract(_)) => Some(name)
+        | None when through => None
+        | Some(Value(_) | Manifest(_))
+        | None =>
+          Option.bind(entry(s, e, name), ~f=v =>
+            List.find(needs(s, v), ~f=({ what, _ }) =>
+              equal_needed(what, Of_nobody)
+            )
+          )
+          |> Option.map(~f=({ member, _ }) =>
+               Option.value(member, ~default=name)
+             )
+        }
+    )
+  /* Only a signature hides a type. */
+  | _ => (_ => None)
   };
+};
