@@ -838,7 +838,7 @@ let tests = [
         },
       ),
       test_case(
-        "Cmd-S explains a refused layout",
+        "Reformat explains a refused layout",
         `Quick,
         () => {
           let z =

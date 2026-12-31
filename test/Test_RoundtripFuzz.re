@@ -117,42 +117,34 @@ let deletions = (d: Util.Direction.t): list(Action.t) =>
    word, projecting and probing: for laws whose domain includes projectors. */
 let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
   let k = n / 10;
+  let pick = edits => List.nth_exn(edits, k mod List.length(edits));
   switch (n mod 10) {
   | 5 => select_of(k)
   | 6 =>
-    List.nth_exn(
-      [
-        Action.Insert("("),
-        Insert("["),
-        Insert("{"),
-        Insert("x"),
-        Insert("="),
-      ],
-      k mod 5,
-    )
+    pick([
+      Action.Insert("("),
+      Insert("["),
+      Insert("{"),
+      Insert("x"),
+      Insert("="),
+    ])
   | 7 =>
-    List.nth_exn(
-      [
-        Action.Put_down,
-        ApplyCompletion(Next),
-        Paste("1"),
-        Paste(other_paste),
-        Probe(ToggleManual),
-        Probe(RemoveAll),
-      ],
-      k mod 6,
-    )
+    pick([
+      Action.Put_down,
+      ApplyCompletion(Next),
+      Paste("1"),
+      Paste(other_paste),
+      Probe(ToggleManual),
+      Probe(RemoveAll),
+    ])
   | 8 =>
-    List.nth_exn(
-      [
-        Action.Format(TidySpacing),
-        Format(Reformat),
-        AdjustIndent(Right, Always),
-        AdjustIndent(Left, Always),
-        ToggleLineComment,
-      ],
-      k mod 6,
-    )
+    pick([
+      Action.Format(TidySpacing),
+      Format(Reformat),
+      AdjustIndent(Right, Always),
+      AdjustIndent(Left, Always),
+      ToggleLineComment,
+    ])
   | 0 => select_of(k)
   | 1 =>
     switch (k mod 6) {
@@ -163,13 +155,7 @@ let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
     | 4 => Probe(ToggleAuto)
     | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
     }
-  | 2 =>
-    let edits = [
-      Action.Unselect,
-      Cut,
-      ...deletions(Left) @ deletions(Right),
-    ];
-    List.nth_exn(edits, k mod List.length(edits));
+  | 2 => pick([Action.Unselect, Cut, ...deletions(Left) @ deletions(Right)])
   | _ => action_of(k)
   };
 };

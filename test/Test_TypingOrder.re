@@ -4957,7 +4957,7 @@ let range_tests = {
       [AdjustIndent(Right, Always), AdjustIndent(Left, Always)],
       " x =\n  1 in",
     ),
-    check("let§ x =\n  1 in¦\nx", [Format(TidySpacing)], " x =\n  1 in"),
+    check("let§ x =\n  1 in¦\nx", [Format(TidySpacing)], "x =\n  1 in"),
     check(
       "let x =\n§1 in\nx¦",
       [ToggleLineComment, ToggleLineComment],

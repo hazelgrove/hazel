@@ -548,7 +548,7 @@ fun x ->
        - `in z` (completing keyword - should NOT be indented)
 
      DESIGN DECISION: We use conservative auto-indent at typing time
-     (no indent when uncertain), and re-indenting (Cmd+S) fixes it based on
+     (no indent when uncertain), and Tidy Spacing (Cmd+S) fixes it based on
      the actual final structure.
 
      Compare to cases where linebreak comes RIGHT AFTER `=`:
