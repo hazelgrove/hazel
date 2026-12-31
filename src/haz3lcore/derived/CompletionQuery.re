@@ -150,7 +150,8 @@ let chips_at_caret =
         | Some((_, _, Grout(_) | Secondary(_) | Projector(_)))
         | None => false
         }
-      | _ => false
+      | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_))
+      | None => false
       };
     /* A missing opener can move across the newly finished form
        if the slot starts at a stranded closer, as in `let x y}`. */
