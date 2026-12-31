@@ -12,7 +12,7 @@ type place =
   | Comparison(string, int, int, OutlineDifference.side, Typ.t);
 let comparison_open: (Typ.t, Typ.t) => ref(bool);
 let in_editor: string => unit;
-type activate = Typ.t => list(Attr.t);
+type activate = (Ctx.t, Typ.t) => list(Attr.t);
 let mk:
   (
     ~globals: Globals.t,
@@ -20,7 +20,7 @@ let mk:
     ~ctx: Ctx.t,
     ~place: place,
     ~original: Typ.t,
-    ~view_inline: (~activate: activate, Typ.t) => Node.t,
+    ~view_inline: (~activate: activate, (Ctx.t, Typ.t)) => Node.t,
     ~view_seg: Segment.t => Node.t,
     Typ.t
   ) =>

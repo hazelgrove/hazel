@@ -17,6 +17,22 @@ let from: ('source, node('source)) => node('source);
 let leaf:
   (~reveal: bool=?, ~inline: int => option(string), int => Segment.t) =>
   node('source);
+/* In a signature, an entry can introduce a name for the rest of
+   this page. The adapter gets precisely the prefix being drawn. */
+let group_by:
+  (
+    ~reveal: bool=?,
+    ~reference: string=?,
+    ~noun: string=?,
+    ~inline: int => option(string),
+    ~opener: string,
+    ~closer: string,
+    ~separator: string,
+    ~children: list('a) => list((string, node('source))),
+    list('a)
+  ) =>
+  node('source);
+
 let group:
   (
     ~reveal: bool=?,

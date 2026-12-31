@@ -59,9 +59,13 @@ let mk =
       && !Util.Key.meta_held(evt)
       && !Js.to_bool(evt##.shiftKey);
     let name =
-      definition
-        ? "Definition of " ++ label
-        : String.is_empty(label) ? "Fold this entry" : label;
+      switch (choice) {
+      | Show(_) => label
+      | Open(_) when definition => "Definition of " ++ label
+      | Open(opening) =>
+        let action = opening ? "Expand " : "Collapse ";
+        action ++ (String.is_empty(label) ? "this entry" : "entry " ++ label);
+      };
     span(
       ~attrs=[
         Attr.create("aria-label", name),

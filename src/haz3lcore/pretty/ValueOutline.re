@@ -66,7 +66,7 @@ let leaf = (~reveal=false, ~inline, pretty) => {
   inline,
   shape: Leaf(pretty),
 };
-let group =
+let group_by =
     (
       ~reveal=false,
       ~reference=?,
@@ -75,7 +75,7 @@ let group =
       ~opener,
       ~closer,
       ~separator,
-      ~child,
+      ~children,
       items,
     ) => {
   origin: None,
@@ -89,9 +89,33 @@ let group =
       closer,
       separator,
       count: lazy(List.length(items)),
-      take: n => List.take(items, n) |> List.map(~f=child),
+      take: n => List.take(items, n) |> children,
     }),
 };
+
+let group =
+    (
+      ~reveal=false,
+      ~reference=?,
+      ~noun=?,
+      ~inline,
+      ~opener,
+      ~closer,
+      ~separator,
+      ~child,
+      items,
+    ) =>
+  group_by(
+    ~reveal,
+    ~reference?,
+    ~noun?,
+    ~inline,
+    ~opener,
+    ~closer,
+    ~separator,
+    ~children=List.map(~f=child),
+    items,
+  );
 
 type body('source) =
   | Text(string, option('source))

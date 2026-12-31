@@ -731,7 +731,7 @@ let typ_ok_view = (~place, ~globals, info: Info.typ, ok: Message.ok_typ) => {
 };
 
 let typ_mark_err_view = (~place, ~globals, info: Info.typ, m: Mark.t) => {
-  let ctx = info.ctx;
+  let ctx = Haz3lcore.ErrorPrint.definition_context(info.ctx, m);
   let as_root = Cls.equal(info.cls, Typ(ModuleRef));
   let projection = TypExpectation.equal(info.expects, EntryExpected);
   let view_type = view_type(~place, ~globals, ~ctx);
@@ -944,6 +944,7 @@ let exp_mark_err_view =
       info: Info.exp,
       { ctx, lifted_ty, introduced_labels, suggestion, _ } as readings: Readings.t,
     ) => {
+  let ctx = Haz3lcore.ErrorPrint.definition_context(ctx, m);
   let inferred_label = info.inferred_label;
   let view_type = view_type(~place, ~globals, ~ctx);
   let ana = info.ana;

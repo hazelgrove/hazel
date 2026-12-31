@@ -219,6 +219,7 @@ let name_in_a_row = () => {
       ~ctx,
       ~settings,
       ~outline=Context(id),
+      ~link=_ => [Virtual_dom.Vdom.Attr.class_("binding-link")],
       t,
     )
     |> H.unsafe_convert_exn;
@@ -227,6 +228,18 @@ let name_in_a_row = () => {
   let start = draw(entry.id, ty);
   check(bool, "nothing hidden", false, present(start, ".disclosure"));
   let name = H.select_first_exn(start, ~selector=".definition-name");
+  check(
+    bool,
+    "the jump link has its own place",
+    true,
+    present(start, ".definition-jump"),
+  );
+  check(
+    bool,
+    "no link nested in the definition button",
+    false,
+    present(name, ".definition-jump"),
+  );
   let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
   H.User_actions.click_on(
     name,
@@ -263,9 +276,51 @@ let name_in_a_row = () => {
   );
 };
 
+/* Names in a member row belong to this signature. A hidden member of
+   identical spelling offers no definition at either width. */
+let sibling_definition = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let member = annotation =>
+    Test_ContextInspector.value_entry(
+      "module M "
+      ++ annotation
+      ++ " = {type T = Int; let size(x : T) = x + 1} in M",
+      "M",
+    ).
+      typ;
+  let known = member("");
+  let hidden = member(": {type T; let size : T -> Int}");
+  let count = (width, typ) => {
+    let globals = Test_ContextInspector.globals;
+    Web.CodeViewable.view_typ(
+      ~globals,
+      ~ctx=Ctx.empty,
+      ~settings,
+      ~outline=Panel("test", width, 12),
+      typ,
+    )
+    |> H.unsafe_convert_exn
+    |> H.select(~selector=".definition-name")
+    |> List.length;
+  };
+  List.iter(
+    [26, 120],
+    ~f=width => {
+      check(
+        bool,
+        "size can open its argument type",
+        true,
+        count(width, known) > 0,
+      );
+      check(int, "a hidden type has no body", 0, count(width, hidden));
+    },
+  );
+};
+
 let tests = (
   "OutlineType",
   [
+    test_case("sibling_definition", `Quick, sibling_definition),
     test_case("name_in_a_row", `Quick, name_in_a_row),
     test_case("declaration_name", `Quick, declaration_name),
     test_case("one_definition", `Quick, one_definition),

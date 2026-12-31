@@ -57,7 +57,7 @@ let rec make =
         (~compare, ~reveal, ~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
   let print = t =>
     TypToSegment.named_to_segment(~already_paren, ~settings, t);
-  let child = (~already_paren=false, t) =>
+  let child = (~ctx=ctx, ~already_paren=false, t) =>
     make(~compare, ~reveal, ~already_paren, ~settings, ~ctx, t);
   let visible = Id.Set.mem(reveal, Typ.rep_id(ty));
   let inline = limit =>
@@ -80,11 +80,11 @@ let rec make =
     );
   let one = t => ("", child(t));
   let enclosed = t => ("", child(~already_paren=true, t));
-  let entry = (item: Sig.t) =>
+  let entry = (ctx, item: Sig.t) =>
     switch (Sig.typ_of_item(item)) {
     | Some(t) when !Sig.has_unknown_type(item) => (
         prefix(~settings, item),
-        child(t),
+        child(~ctx, t),
       )
     | _ => (
         "",
@@ -138,12 +138,14 @@ let rec make =
   let node =
     switch (ty.term) {
     | Sig(s) when !List.is_empty(Sig.items(s)) =>
-      parts(
+      group_by(
+        ~reveal=visible,
+        ~inline,
         ~opener="{",
         ~closer="}",
         ~separator=";",
         ~noun="member",
-        ~child=entry,
+        ~children=items => Naming.in_signature(ctx, items, ~f=entry),
         Sig.items(s),
       )
     | Prod([_, ...rest] as xs) =>
@@ -189,12 +191,19 @@ let rec make =
           ~closer="",
           ~separator="",
           ~child=
-            t => ("", child(Naming.called_applied(ctx, Lazy.force(t)))),
+            t =>
+              (
+                "",
+                child(
+                  Naming.called_applied(ctx, Lazy.force(t))
+                  |> Typ.members_as_written,
+                ),
+              ),
           [def],
         );
       }
     };
-  already_paren && !compare ? node : from(ty, node);
+  already_paren && !compare ? node : from((ctx, ty), node);
 };
 let make = (~compare=false, ~reveal=Id.Set.empty, ~settings, ~ctx, ty) =>
-  make(~compare, ~reveal, ~settings, ~ctx, ty);
+  make(~compare, ~reveal, ~settings, ~ctx, Typ.members_as_written(ty));
