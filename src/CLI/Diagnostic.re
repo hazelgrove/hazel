@@ -108,8 +108,8 @@ let format_diagnostic_with_location =
   };
 };
 
-/* Syntax a projector folds away has no position of its own: report it where
-   the editor shows it, at the nearest enclosing term that has one. */
+/* Prefer the term itself, including inside a fold. Implicit syntax can
+   still need the nearest enclosing term with a source position. */
 let located_id =
     (
       ~info_map: Language.Statics.Map.t,
