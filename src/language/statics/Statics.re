@@ -3381,14 +3381,15 @@ and uexp_to_info_map_core =
           | None => l_elab
           };
         let receiver =
-          switch (qualified, l_elab.term) {
-          | (None, Label(_)) =>
+          switch (qualified, Label.name(l_elab)) {
+          | (None, Some(_)) =>
             CoCtx.select(
               ~receiver=e1_elab,
               ~dot=Exp.rep_id(uexp),
               info_e1.co_ctx,
             )
-          | _ => info_e1.co_ctx
+          | (Some(_), Some(_) | None)
+          | (None, None) => info_e1.co_ctx
           };
         let co_ctx = CoCtx.union([receiver, label_co_ctx]);
         switch (qualified) {
