@@ -152,7 +152,8 @@ module Utils = {
     let after = tool_digest(after);
     (chat: Model.t) =>
       switch (chat.program) {
-      | Unseen | UserEdited => chat
+      | Unseen
+      | UserEdited => chat
       | Known(_) => {
           ...chat,
           program: user_edited(chat, before) ? UserEdited : Known(after),

@@ -226,12 +226,26 @@ module Update = {
       | Ok(updated_chat) =>
         let model = Utils.update_chat(updated_chat, model);
         switch (chat_action) {
-        | AppendMessage({role: ToolResult({
-            success: true, before_text: Some(before), after_text: Some(after), _
-          }), _}) =>
-          Ok({...model, chat_map: Id.Map.map(model.chat_map, ~f=Chat.Utils.after_tool(~before, ~after))})
+        | AppendMessage({
+            role:
+              ToolResult({
+                success: true,
+                before_text: Some(before),
+                after_text: Some(after),
+                _,
+              }),
+            _,
+          }) =>
+          Ok({
+            ...model,
+            chat_map:
+              Id.Map.map(
+                model.chat_map,
+                ~f=Chat.Utils.after_tool(~before, ~after),
+              ),
+          })
         | _ => Ok(model)
-        }
+        };
       | Error(error) => Error(error)
       }
     };

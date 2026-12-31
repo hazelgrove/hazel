@@ -12,26 +12,46 @@ let sexp_len = (p: Agent.Persistent.t): int =>
 /* A saved chat needs the comparison state even before its first send. */
 let require_program = () => {
   let agent = Agent.Utils.init();
-  let chat = ChatSystem.Utils.find_chat(agent.chat_system.current, agent.chat_system);
+  let chat =
+    ChatSystem.Utils.find_chat(agent.chat_system.current, agent.chat_system);
   let saved = Chat.Model.sexp_of_t(chat);
   ignore(Chat.Model.t_of_sexp(saved));
-  let incomplete = switch (saved) {
-  | Sexplib.Sexp.List(fields) =>
-    Sexplib.Sexp.List(List.filter(fields, ~f=fun
-      | Sexplib.Sexp.List([Atom("program"), _]) => false
-      | _ => true))
-  | _ => fail("expected a record")
-  };
-  check(bool, "missing saved program", true,
-    Result.is_error(Result.try_with(() => Chat.Model.t_of_sexp(incomplete))));
+  let incomplete =
+    switch (saved) {
+    | Sexplib.Sexp.List(fields) =>
+      Sexplib.Sexp.List(
+        List.filter(
+          fields,
+          ~f=
+            fun
+            | Sexplib.Sexp.List([Atom("program"), _]) => false
+            | _ => true,
+        ),
+      )
+    | _ => fail("expected a record")
+    };
+  check(
+    bool,
+    "missing saved program",
+    true,
+    Result.is_error(Result.try_with(() => Chat.Model.t_of_sexp(incomplete))),
+  );
   let json = Chat.Model.yojson_of_t(chat);
   ignore(Chat.Model.t_of_yojson(json));
-  let incomplete = switch (json) {
-    | `Assoc(fields) => `Assoc(List.Assoc.remove(fields, "program", ~equal=String.equal))
+  let incomplete =
+    switch (json) {
+    | `Assoc(fields) =>
+      `Assoc(List.Assoc.remove(fields, "program", ~equal=String.equal))
     | _ => fail("expected a JSON record")
-  };
-  check(bool, "missing exported program", true,
-    Result.is_error(Result.try_with(() => Chat.Model.t_of_yojson(incomplete))));
+    };
+  check(
+    bool,
+    "missing exported program",
+    true,
+    Result.is_error(
+      Result.try_with(() => Chat.Model.t_of_yojson(incomplete)),
+    ),
+  );
 };
 
 let tests = (
