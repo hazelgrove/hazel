@@ -13,21 +13,20 @@ let source = ty => OutlineType.make(~settings, ~ctx=Ctx.empty, named(ty));
 let opened = ty => {
   let root = source(ty);
   let rec open_next = folds => {
-    let drawn = layout(~width=32, ~rows=12, ~folds, root);
-    let rec next = o =>
+    let drawn = layout(~width=1, ~rows=12, ~folds, root);
+    let rec next = (acc, o) =>
       switch (o) {
-      | Block(b) => List.find_map(b.kids, ~f=next)
-      | Row(_, Summary(key, _), _) => Some(change(folds, key, Open(true)))
-      | Row(_, More(key, _, n), _) => Some(change(folds, key, Show(n)))
-      | _ => None
+      | Block(b) => List.fold(b.kids, ~init=acc, ~f=next)
+      | Row(_, Summary(key, _), _) => change(acc, key, Open(true))
+      | Row(_, More(key, _, n, _), _) => change(acc, key, Show(n))
+      | _ => acc
       };
-    switch (next(drawn)) {
-    | None =>
-      Test_ValueOutline.lines(drawn)
-      |> String.concat(~sep=" ")
-      |> String.strip
-    | Some(folds) => open_next(folds)
-    };
+    let clicked = next(folds, drawn);
+    phys_equal(clicked, folds)
+      ? Test_ValueOutline.lines(drawn)
+        |> String.concat(~sep=" ")
+        |> String.strip
+      : open_next(clicked);
   };
   open_next(no_folds);
 };
@@ -40,7 +39,11 @@ let print = ty =>
 let outline_reads_back = ty => {
   let expected = print(ty);
   let actual = opened(ty);
-  Typ.fast_equal(read(expected), read(actual))
+  let inline = read(expected);
+  let outline = read(actual);
+  let spelling = String.filter(~f=Fn.non(Char.is_whitespace));
+  Typ.fast_equal(inline, outline)
+  && String.equal(spelling(expected), spelling(actual))
   || QCheck.Test.fail_reportf(
        "outline_reads_back: [%s] versus [%s]",
        expected,
@@ -127,7 +130,7 @@ let one_definition = () => {
   let ctx = Ctx.of_entries([TVarEntry(entry)]);
   let ty =
     ImplicitQuantification.resolve_written(ctx, read("Tree(Int, Bool)"));
-  let body = Naming.definition(ctx, ty) |> Option.value_exn;
+  let body = Naming.definition(ctx, ty) |> Option.value_exn |> Lazy.force;
   let message =
     TypToSegment.typ_to_segment(~settings, ~ctx, body)
     |> Printer.of_segment(~holes="?");
@@ -173,7 +176,9 @@ let declaration_name = () => {
     String.equal("T", printed(Ctx.empty)),
   );
   let body =
-    Naming.definition(ctx, Typ.temp(Var(entry.name))) |> Option.value_exn;
+    Naming.definition(ctx, Typ.temp(Var(entry.name)))
+    |> Option.value_exn
+    |> Lazy.force;
   let root = OutlineType.make(~ctx, ~settings, Typ.temp(Var(entry.name)));
   let draw = folds =>
     layout(~width=60, ~rows=8, ~folds, root)
@@ -188,12 +193,83 @@ let declaration_name = () => {
   );
 };
 
+/* A complete function has no disclosure. Activate its name in context.
+   A different binding and a replacement type begin closed. */
+let name_in_a_row = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Js = Js_of_ocaml.Js;
+  let entry = Test_ContextInspector.alias_entry("type Age = Int in 1", "Age");
+  let ctx = Ctx.of_entries([TVarEntry(entry)]);
+  let ty =
+    Typ.fresh(Arrow(Typ.fresh(Var(entry.name)), Typ.fresh(Atom(Bool))));
+  let redraws = ref(0);
+  let globals = {
+    ...Test_ContextInspector.globals,
+    inject_global: action =>
+      switch (action) {
+      | Redraw =>
+        incr(redraws);
+        Ui_effect.Ignore;
+      | _ => fail("a definition opens without jumping away")
+      },
+  };
+  let draw = (id, t) =>
+    Web.CodeViewable.view_typ(
+      ~globals,
+      ~ctx,
+      ~settings,
+      ~outline=Context(id),
+      t,
+    )
+    |> H.unsafe_convert_exn;
+  let present = (view, selector) =>
+    !List.is_empty(H.select(view, ~selector));
+  let start = draw(entry.id, ty);
+  check(bool, "nothing hidden", false, present(start, ".disclosure"));
+  let name = H.select_first_exn(start, ~selector=".definition-name");
+  let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+  H.User_actions.click_on(
+    name,
+    ~extra_event_fields=[
+      ("stopPropagation", nothing),
+      ("preventDefault", nothing),
+    ],
+  );
+  check(int, "one view update", 1, redraws^);
+  check(
+    bool,
+    "definition shown",
+    true,
+    present(draw(entry.id, ty), ".with-definition"),
+  );
+  check(
+    bool,
+    "another binding",
+    false,
+    present(draw(Id.mk(), ty), ".with-definition"),
+  );
+  check(
+    bool,
+    "a replacement",
+    false,
+    present(draw(entry.id, Typ.fresh(ty.term)), ".with-definition"),
+  );
+  Web.TypeOutlineView.in_editor("next");
+  check(
+    bool,
+    "a new slide",
+    false,
+    present(draw(entry.id, ty), ".with-definition"),
+  );
+};
+
 let tests = (
   "OutlineType",
   [
+    test_case("name_in_a_row", `Quick, name_in_a_row),
     test_case("declaration_name", `Quick, declaration_name),
     test_case("one_definition", `Quick, one_definition),
-    test_case("printed_forms", `Quick, printed_forms),
+    test_case("printed_forms", `Slow, printed_forms),
     test_case("one_screen", `Quick, one_screen),
   ]
   @ QuickAndSlow.law(

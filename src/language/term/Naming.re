@@ -382,7 +382,7 @@ let definition = (ctx, ty) =>
         | None => Typ.member_definition(ctx, by.name)
         };
       Option.map(body, ~f=definition =>
-        apply_definition(definition, by.args)
+        lazy(apply_definition(definition, by.args))
       );
     },
   );

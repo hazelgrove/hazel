@@ -256,7 +256,16 @@ let with_keyboard = (f: keyboard => unit): unit => {
 /* A fold changes the actual drawer and the height reserved for it together. */
 let fold_and_measure = () => {
   module Js = Js_of_ocaml.Js;
-  let inner = G.module_([Mod.fresh(ModVal("x", G.int(7)))]);
+  let small = probe([G.module_([Mod.fresh(ModVal("x", G.int(7)))])]);
+  let short = plain |> update(small, SetDrawerMode(true));
+  check(
+    int,
+    "complete rows have no disclosure",
+    0,
+    count(drawer(small, short), ".disclosure"),
+  );
+  let inner =
+    G.module_([Mod.fresh(ModVal("x", G.string(String.make(88, 'x'))))]);
   let info = probe([G.module_([Mod.fresh(ModVal("N", inner))])]);
   let model = plain |> update(info, SetDrawerMode(true));
   let click = key => {
@@ -297,13 +306,15 @@ let fold_and_measure = () => {
       count(drawer(info, model), ".fold-row"),
     );
   };
+  height(5);
+  click("0");
+  height(3);
+  click("");
   height(1);
   click("");
   height(3);
   click("0");
   height(5);
-  click("0");
-  height(3);
 };
 
 let tests = (

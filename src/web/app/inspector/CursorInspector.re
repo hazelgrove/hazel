@@ -215,6 +215,7 @@ let view_type =
     )
     : Node.t => {
   CodeViewable.view_linked_typ(
+    ~outline=Bar,
     ~globals,
     ~ctx,
     ~together?,

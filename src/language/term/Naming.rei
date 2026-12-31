@@ -53,6 +53,6 @@ let show:
   (Typ.t, Util.Id.Map.t(Typ.shown_var));
 
 /* One definition, at the arguments given. Abstract members have none. */
-let definition: (Ctx.t, Typ.t) => option(Typ.t);
+let definition: (Ctx.t, Typ.t) => option(Lazy.t(Typ.t));
 /* A declaration binds its own recursive name. */
 let alias_body: (~id: Id.t, ~name: TyVar.t, Typ.t) => Typ.t;

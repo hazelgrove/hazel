@@ -1,0 +1,1 @@
+Add signatures, functions, tuples, sums and type names to the inspector outline

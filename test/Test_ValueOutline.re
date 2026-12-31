@@ -12,15 +12,16 @@ let value =
 
 /* Compare what the drawer actually draws, including labels and counts.
    Independently printed tiles can have different fresh IDs. */
-let rec lines = (o: out) =>
+let rec lines = (o: out('source)) =>
   switch (o) {
   | Row(l, body, s) =>
     let text =
       switch (body) {
-      | Text(t)
+      | Text(t, _)
+      | Reference(_, t, _)
       | Summary(_, t) => t
       | Pretty(_, seg, _) => Printer.of_segment(~holes="?", seg)
-      | More(_, n, _) => count_note(n)
+      | More(_, n, _, noun) => count_note(n, noun)
       };
     [l ++ text ++ s];
   | Block(b) =>
@@ -73,7 +74,7 @@ let tests = (
   "ValueOutline",
   [test_case("module members open in place", `Quick, nested)]
   @ QuickAndSlow.law(
-      ~quick=6,
+      ~quick=3,
       ~count=120,
       "reopening_restores_the_rows",
       QCheck.make(

@@ -5,40 +5,47 @@ type choice =
 type folds;
 let no_folds: folds;
 let change: (folds, string, choice) => folds;
-let count_note: int => string;
+let count_note: (int, string) => string;
 let row_count: Segment.t => int;
 
 /* [inline] can decline before printing if the one-line budget runs out.
    [child] supplies the prefix and subtree of a visible entry. */
-type node;
-let leaf: (~inline: int => option(string), int => Segment.t) => node;
+type node('source);
+/* The caller can attach the original item for its ordinary, linked
+   one-line view. A truncated row never carries that item. */
+let from: ('source, node('source)) => node('source);
+let leaf:
+  (~inline: int => option(string), int => Segment.t) => node('source);
 let group:
   (
     ~reference: string=?,
+    ~noun: string=?,
     ~inline: int => option(string),
     ~opener: string,
     ~closer: string,
     ~separator: string,
-    ~child: 'a => (string, node),
+    ~child: 'a => (string, node('source)),
     list('a)
   ) =>
-  node;
+  node('source);
 
-type body =
-  | Text(string)
+type body('source) =
+  | Text(string, option('source))
   | Summary(string, string)
+  | Reference(string, string, option('source))
   | Pretty(string, Segment.t, int)
-  | More(string, int, int);
-type out =
-  | Row(string, body, string)
-  | Block(block)
-and block = {
+  | More(string, int, int, string);
+type out('source) =
+  | Row(string, body('source), string)
+  | Block(block('source))
+and block('source) = {
   key: string,
   label: string,
   opener: string,
-  kids: list(out),
+  kids: list(out('source)),
   closer: string,
   suffix: string,
 };
-let rows: out => int;
-let layout: (~width: int, ~rows: int, ~folds: folds, node) => out;
+let rows: out('source) => int;
+let layout:
+  (~width: int, ~rows: int, ~folds: folds, node('source)) => out('source);

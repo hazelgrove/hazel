@@ -1,0 +1,1 @@
+Naming visits the distinct parts of a signature before fitting the display. In the counts, growing a signature from 100 to 1,000 members changes that cost. The layout of the first eight rows is the same size. The cursor panel, comparison and grouping by scope come next.
