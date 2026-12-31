@@ -6241,7 +6241,8 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
     QuickAndSlow.aim(~maximum=60, "not asked for a meet: a label twice");
   let order_law =
     QuickAndSlow.law(
-      ~quick=20,
+      ~quick=10,
+      ~parts=5,
       ~count=500,
       ~aims=[strict, unordered, repeated],
       "precision is an order, a name in any form has the place of its definition",
