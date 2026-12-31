@@ -429,7 +429,7 @@ module M: Projector = {
       }
     };
 
-  /* A defined livelit's use (LivelitCtx.Defined): the definition's value,
+  /* A defined livelit's use (LivelitCtx.Defined): its interpreter fallback,
      the model as the statics elaborated it (as its expansion is given it),
      and the HTML view answers for that model with its splices' values
      (UserLivelitEval); or why the use can't be drawn. */
@@ -443,7 +443,7 @@ module M: Projector = {
         def: option(Exp.t),
         model: Exp.t,
       )
-      : result((Exp.t, Exp.t, Exp.t), string) =>
+      : result((Lazy.t(result(Exp.t, string)), Exp.t, Exp.t), string) =>
     switch (def) {
     /* The statics' own message for the definition: it gives no members to
        run. */
@@ -470,25 +470,31 @@ module M: Projector = {
         let view =
           UserLivelitEval.view(~handlers=view_handlers, ~use=info.id);
         let viewed = with_splice_values(info, model_elab);
-        Result.bind(
-          UserLivelitEval.definition(
-            ~statics_at=info.statics_at,
-            ~binder,
-            def,
-          ),
-          ~f=value => {
-            let compiled =
-              Option.bind(jit_closed(info, ~binder, def), ~f=closed =>
-                compiled_view_once(~use=info.id, closed, viewed)
-              );
-            let html =
-              switch (compiled) {
-              | Some(Ok(_) as html) => html
-              | _ => view(value, viewed)
-              };
-            Result.map(html, ~f=html => (value, model_elab, html));
-          },
-        );
+        /* A compiled view and update do not need an interpreter closure.
+           Running the same dependencies first in the interpreter can
+           exhaust its budget before compiled code gets a chance to run. */
+        let fallback =
+          lazy(
+            UserLivelitEval.definition(
+              ~statics_at=info.statics_at,
+              ~binder,
+              def,
+            )
+          );
+        let compiled =
+          Option.bind(jit_closed(info, ~binder, def), ~f=closed =>
+            compiled_view_once(~use=info.id, closed, viewed)
+          );
+        let html =
+          switch (compiled) {
+          | Some(Ok(_) as html) => html
+          | Some(Error(_))
+          | None =>
+            Result.bind(Lazy.force(fallback), ~f=value =>
+              view(value, viewed)
+            )
+          };
+        Result.map(html, ~f=html => (fallback, model_elab, html));
       /* Only an application carries the argument of expand. Refuse
          any other form instead of guessing which term is the model. */
       | _ =>
@@ -737,7 +743,7 @@ module M: Projector = {
               def,
               model,
             )
-            |> Result.map(~f=((value, model_elab, html)) => {
+            |> Result.map(~f=((fallback, model_elab, html)) => {
                  /* The model an update answers, with the splices it makes
                     or sets written into the use (SpliceStore). */
                  let existing =
@@ -793,11 +799,13 @@ module M: Projector = {
                          },
                        )
                      | None =>
-                       UserLivelitEval.update_with(
-                         ~finish,
-                         value,
-                         base,
-                         action,
+                       Result.bind(Lazy.force(fallback), ~f=value =>
+                         UserLivelitEval.update_with(
+                           ~finish,
+                           value,
+                           base,
+                           action,
+                         )
                        )
                      }
                    ) {

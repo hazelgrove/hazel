@@ -663,6 +663,35 @@ let now = (): float =>
 let serial = ref(0);
 let revision = (view: view) => view.revision;
 
+/* A definition can run arbitrary dependencies before it returns its
+   view. Bound that work just like a view or update, including on the
+   first draw when no interpreter fallback has run. */
+let main_thread_ms = 50.;
+let main_thread_fuel = 50_000_000;
+/* f () with that budget on the compiled code's runtime, taken off after, whatever happens */
+let with_budget = (f: unit => 'a): 'a => {
+  let r = Lazy.force(runtime);
+  let off = () => ignore(Js.Unsafe.meth_call(r, "unlimit", [||]));
+  ignore(
+    Js.Unsafe.meth_call(
+      r,
+      "limit",
+      [|
+        Js.Unsafe.inject(main_thread_fuel),
+        Js.Unsafe.inject(main_thread_ms),
+      |],
+    ),
+  );
+  switch (f()) {
+  | v =>
+    off();
+    v;
+  | exception exn =>
+    off();
+    raise(exn);
+  };
+};
+
 let compile_view =
     (~env: Environment.t(Exp.t), def: Exp.t): result(view, string) => {
   let t0 = now();
@@ -670,7 +699,7 @@ let compile_view =
   | exception (HazelJit.Unsupported(why)) => Error(why)
   | c =>
     let t1 = now();
-    switch (instantiate(c.src)) {
+    switch (with_budget(() => instantiate(c.src))) {
     | exception exn =>
       Error("the compiled definition did not run: " ++ message(exn))
     | m =>
@@ -942,8 +971,6 @@ let prepare_update =
   };
 };
 
-/* (^ticket(763)) a compiled view's budget on the main thread: 50 ms (three frames), or 50 million calls; one past the
-   budget stops, and the view is drawn through Hazel instead */
 let call_update = (v, model, action) =>
   Result.map(
     prepare_update(v, model, action),
@@ -952,29 +979,3 @@ let call_update = (v, model, action) =>
       result;
     },
   );
-
-let main_thread_ms = 50.;
-let main_thread_fuel = 50_000_000;
-/* f () with that budget on the compiled code's runtime, taken off after, whatever happens */
-let with_budget = (f: unit => 'a): 'a => {
-  let r = Lazy.force(runtime);
-  let off = () => ignore(Js.Unsafe.meth_call(r, "unlimit", [||]));
-  ignore(
-    Js.Unsafe.meth_call(
-      r,
-      "limit",
-      [|
-        Js.Unsafe.inject(main_thread_fuel),
-        Js.Unsafe.inject(main_thread_ms),
-      |],
-    ),
-  );
-  switch (f()) {
-  | v =>
-    off();
-    v;
-  | exception exn =>
-    off();
-    raise(exn);
-  };
-};

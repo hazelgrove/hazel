@@ -473,6 +473,53 @@ let error_shape_table: list((string, string, string)) = [
   ),
 ];
 
+/* This finite dependency is shallow enough to run in JS but visits more
+   terms than the editor interpreter allows. Test the same use both ways. */
+let compiled_definition_tests = [
+  test_case(
+    "compiled drawing and update skip the interpreter definition budget",
+    `Quick,
+    () => {
+      let src =
+        uses_k(
+          ~lets=
+            "let count : Int -> Int = fun n -> if n == 0 then 1 else count(n - 1) + count(n - 1) in let k = count(13) in",
+          "^^livelit(^dbl(1))",
+        );
+      let old = HazelJitValue.enabled^;
+      Exn.protect(
+        ~finally=() => HazelJitValue.enabled := old,
+        ~f=
+          () => {
+            HazelJitValue.enabled := false;
+            check(
+              bool,
+              "interpreter still enforces the limit",
+              true,
+              String.is_substring(
+                Test_HazelDOM.shape(inline(src)),
+                ~substring=too_long,
+              ),
+            );
+            HazelJitValue.enabled := true;
+            check(
+              string,
+              "compiled view",
+              "button('8192')",
+              Test_HazelDOM.shape(drawn(src)),
+            );
+            check(
+              list(string),
+              "compiled click",
+              ["^dbl(8193)"],
+              click(src),
+            );
+          },
+      );
+    },
+  ),
+];
+
 let shape_tests =
   List.map(error_shape_table, ~f=((name, src, message)) =>
     test_case(
@@ -2666,6 +2713,7 @@ let tests = (
   @ foreign_tests
   @ splice_ref_type_tests
   @ splice_store_tests
+  @ compiled_definition_tests
   @ jit_tests
   @ action_tests,
 );
