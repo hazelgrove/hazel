@@ -1263,12 +1263,21 @@ and uexp_to_info_map_core =
   /* The same where the part stands for many things: the body of a function, or an
      element of a list. What nothing in it can name any more is marked. */
   let leaving_many =
-      (~ctx=ctx, ~inner=ctx, ~ana, ~parameter=_ => false, e: Info.exp, m) => {
+      (
+        ~ctx=ctx,
+        ~inner=ctx,
+        ~ana,
+        ~argument=?,
+        ~parameter=_ => false,
+        e: Info.exp,
+        m,
+      ) => {
     let leave = Typ.leave_scope(~inner, ~outer=ctx, ());
     let elab = leave.typ(e.elab_syn_ty);
     let ending =
       Path.result(
         ~ctx,
+        ~argument?,
         ~ana,
         ~expected=leave.typ(e.ana),
         ~typ=elab,
@@ -1330,14 +1339,14 @@ and uexp_to_info_map_core =
      leaves it in the body even if the pattern said nothing about
      that type. A dependent annotation already marks the escape. */
   let leaving_binder =
-      (~inner: Ctx.t, ~result_scope=ctx, ~pat, written, body: Info.exp, m) => {
+      (~inner: Ctx.t, ~argument=?, ~pat, written, body: Info.exp, m) => {
     let (parameter, lost) = outside_pattern(~inner, written);
     let of_parameter = x =>
       Option.is_some(Ctx.lookup_var_named(inner, x))
       && Option.is_none(Ctx.lookup_var_named(ctx, x));
     let (body, marked) =
       leaving_many(
-        ~ctx=result_scope,
+        ~argument?,
         ~inner,
         ~ana,
         ~parameter=of_parameter,
@@ -4327,54 +4336,16 @@ and uexp_to_info_map_core =
           m,
         );
       let bound =
-        Option.filter(parameter, ~f=({ name, _ }: Ctx.var_entry) =>
-          Path.depends(p.ctx, name, e.elab_syn_ty)
-          || !phys_equal(e.syn_ty, e.elab_syn_ty)
-          && Path.depends(p.ctx, name, e.syn_ty)
-        );
-      let result_scope = Option.is_some(bound) ? p.ctx : ctx;
+        Option.map(parameter, ~f=({ name, _ }: Ctx.var_entry) => name);
       let (p_ty, returned, m) =
         leaving_binder(
-          ~result_scope,
+          ~argument=?bound,
           ~inner=p.ctx,
           ~pat=p.user_term,
           p.ty,
           e,
           m,
         );
-      let bound = Option.map(bound, ~f=({ name, _ }: Ctx.var_entry) => name);
-      /* A result that also exports the parameter may speak of it by
-         its member as before (§6). Its identity stays in Known. */
-      let returned =
-        switch (bound) {
-        | Some(x)
-            when
-              List.exists(Known.paths(returned.known), ~f=path =>
-                List.mem(Typ.free_vars(path), x, ~equal=TyVar.equal)
-              ) =>
-          let leave = leaving(~inner=p.ctx);
-          let typ = leave.typ(returned.elab_syn_ty);
-          let ending =
-            Path.result(
-              ~ctx,
-              ~ana,
-              ~expected=syn,
-              ~typ,
-              leave.known(returned.known),
-            );
-          switch (ending.typ(typ)) {
-          | (_, Some(_)) => returned
-          | (elab_syn_ty, None) => {
-              ...returned,
-              elab_syn_ty,
-              syn_ty:
-                phys_equal(returned.syn_ty, returned.elab_syn_ty)
-                  ? elab_syn_ty
-                  : fst(ending.typ(leave.typ(returned.syn_ty))),
-            }
-          };
-        | _ => returned
-        };
       let domain =
         switch (bound) {
         | Some(name)
@@ -4422,6 +4393,7 @@ and uexp_to_info_map_core =
             ~outer=ctx,
             ~inner=p.ctx,
             ~pat=p.user_term,
+            ~parameter=() => ModuleNames.parameter(p.ctx, m, p.user_term),
             ~input=p_ty,
             ~typ=elab_syn_ty_fun,
             ~bound,

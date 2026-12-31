@@ -106,6 +106,12 @@ let rows = [
     "S",
   ),
   row(
+    "the domain of a forwarded function",
+    s0,
+    "fun (f:Int -> Int) -> fun (h:(Int -> Int) -> S) -> h(f).read(h(fun (x:□) -> f(x)).x)",
+    "Int",
+  ),
+  row(
     "the body of a forwarded function",
     s0,
     "fun (f:Int -> Int) -> fun (h:(Int -> Int) -> S) -> h(f).read(h(fun x -> □).x)",

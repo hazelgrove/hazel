@@ -23,6 +23,7 @@ let note:
   ) =>
   (Ctx.TyVarMap.t(Known.t), Ctx.TyVarMap.t(Known.t));
 
+let parameter: (Ctx.t, StaticsBase.Map.t, Pat.t) => Known.t;
 let result_of: Exp.t => Exp.t;
 /* Bind the equations that still need an owner on the elaborated
    items. Recover such an equation when rechecking a step. */

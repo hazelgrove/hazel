@@ -16,6 +16,7 @@ let function_path:
     ~outer: Ctx.t,
     ~inner: Ctx.t,
     ~pat: Pat.t,
+    ~parameter: unit => Known.t,
     ~input: Typ.t,
     ~typ: Typ.t,
     ~bound: option(TyVar.t),
@@ -82,6 +83,13 @@ type ending = {
   typ: Typ.t => (Typ.t, option(lost)),
   known: Known.t,
 };
-let depends: (Ctx.t, TyVar.t, Typ.t) => bool;
 let result:
-  (~ctx: Ctx.t, ~ana: Typ.t, ~expected: Typ.t, ~typ: Typ.t, Known.t) => ending;
+  (
+    ~argument: TyVar.t=?,
+    ~ctx: Ctx.t,
+    ~ana: Typ.t,
+    ~expected: Typ.t,
+    ~typ: Typ.t,
+    Known.t
+  ) =>
+  ending;

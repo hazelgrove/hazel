@@ -352,9 +352,15 @@ f@<{ type T; ? }>(1).v + 1|},
         int("0"),
       ),
       row(
-        "in an if, with another module in the other branch",
+        "in an if, with the same module written out in the other branch",
         boxes
         ++ "let a = box@<A.T>(A) in\nlet b = if true then box@<A.T>(A) else box@<A.T>({ type T = A.T; let start = A.start; let next = A.next; let read = A.read }) in\nA.read(a.unwrap(b.wrap(A.start)))",
+        int("0"),
+      ),
+      row(
+        "in an if, with another module in the other branch",
+        boxes
+        ++ "let a = box@<A.T>(A) in\nlet b = if true then box@<A.T>(A) else box@<A.T>({ type T = A.T; let start = A.start; let next = fun x -> x; let read = A.read }) in\nA.read(a.unwrap(b.wrap(A.start)))",
         Errors([
           "b.wrap(A.start): Expecting type a.T but got inconsistent type b.T",
         ]),

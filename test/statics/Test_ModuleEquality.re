@@ -3644,13 +3644,14 @@ let eta_argument = (d: Laws.draw) => {
   let f = input ++ " -> Int";
   let source =
     fmt(
-      "fun (f:%s) -> fun (h:(%s) -> %s) -> h(f).read(h(%s).x)",
+      "fun (f:%s) -> fun (h:(%s) -> %s) -> let it=h(%s).x in it",
       f,
       f,
       sig0,
       expansion,
     );
-  ignore(accept(~property="eta argument", source));
+  let (ctx, ty) = Laws.at_it(Laws.clean(source));
+  Laws.reads(source, ctx, ty, "h(f).T");
 };
 
 /* Merely forwarding the same number of arguments is insufficient. */
@@ -3696,16 +3697,18 @@ let eta_known =
 
 /* Expanding functions independently inside a tuple preserves the whole argument. */
 let eta_pair =
-  Alcotest.test_case("eta for functions in a tuple", `Quick, () =>
-    ignore(
-      accept(
-        ~property="eta in a tuple",
+  Alcotest.test_case(
+    "eta for functions in a tuple",
+    `Quick,
+    () => {
+      let source =
         fmt(
-          "fun (f:Int -> Int,g:Bool -> Bool) -> fun (h:((Int -> Int),(Bool -> Bool)) -> %s) -> h(f,g).read(h((fun x -> f(x)),(fun y -> g(y))).x)",
+          "fun (f:Int -> Int,g:Bool -> Bool) -> fun (h:((Int -> Int),(Bool -> Bool)) -> %s) -> let it=h((fun x -> f(x)),(fun y -> g(y))).x in h(f,g).read(it)",
           sig0,
-        ),
-      ),
-    )
+        );
+      let (ctx, ty) = Laws.at_it(Laws.clean(source));
+      Laws.reads(source, ctx, ty, "h(f,g).T");
+    },
   );
 
 /* A projection of a supplied or deferred tuple argument has its own
@@ -3872,6 +3875,131 @@ let smaller_view =
     )
   );
 
+/* A forwarded call must give the concrete parent's path. An unknown
+   identity could accidentally accept the use of the wrong function. */
+let forwarded_member =
+  Alcotest.test_case(
+    "the function member at its fresh argument",
+    `Quick,
+    () => {
+      let pre =
+        decl_a0
+        ++ decl_f
+        ++ "module N={type T=A.T;let x=A.x;let read=fun n -> A.read(n)} in ";
+      let source = pre ++ "let it=F(N).x in it";
+      let (ctx, ty) = Laws.at_it(Laws.clean(source));
+      Laws.reads(source, ctx, ty, "F(A).T");
+    },
+  );
+
+/* An application in a larger body is no longer a forwarding. */
+let changed_function =
+  Alcotest.test_case("the function changes the result", `Quick, () =>
+    separate_arguments(
+      "type S={let read:Int -> Int} in fun (p:S) -> module N={let read=fun n -> p.read(n)+1} in "
+      ++ fmt("fun (h:S -> %s) -> ", sig0),
+      "p",
+      "N",
+    )
+  );
+
+/* A comparison has one key under renaming. Capturing a different
+   argument must change the key even if its domain is the same. */
+let question_keys =
+  Alcotest.test_case(
+    "comparison keys distinguish the argument in scope",
+    `Quick,
+    () => {
+      let (ctx, _) =
+        Laws.at_it(Laws.clean("type S=" ++ sig0 ++ " in let it=1 in it"));
+      List.iter(
+        [false, true],
+        ~f=casts => {
+          let key = text =>
+            Compare.question(
+              ~casts,
+              ctx,
+              Laws.Show.read(ctx, text),
+              Typ.temp(Atom(Int)),
+            );
+          let same = (a, b) => {
+            let (x, xs) = key(a);
+            let (y, ys) = key(b);
+            String.equal(x, y) && List.equal(Definition.equal_needed, xs, ys);
+          };
+          let outer = "(m:S) -> (n:S) -> m.T";
+          Alcotest.(check(bool))(
+            "renaming",
+            true,
+            same(outer, "(x:S) -> (y:S) -> x.T"),
+          );
+          Alcotest.(check(bool))(
+            "capture",
+            false,
+            same(outer, "(x:S) -> (y:S) -> y.T"),
+          );
+          Alcotest.(check(bool))(
+            "unused",
+            true,
+            same("(m:S) -> Int", "S -> Int"),
+          );
+        },
+      );
+    },
+  );
+
+/* The parameter entries are identified by their labels in either order. */
+let labeled_eta = (d: Laws.draw) => {
+  let pre =
+    "type F=(a=Int,b=Int) -> Int in fun (f:F) -> "
+    ++ fmt("fun (h:F -> %s) -> ", sig0);
+  List.iter(
+    ["(b=y,a=x)", "(a=x,b=y)"],
+    ~f=pat => {
+      let g = (x, y) => {
+        let args =
+          d.shadow ? fmt("b=%s,a=%s", y, x) : fmt("a=%s,b=%s", x, y);
+        fmt("fun %s -> f(%s)", pat, args);
+      };
+      let use = fn => pre ++ fmt("h(f).read(h(%s).x)", fn);
+      ignore(Laws.clean(use(g("x", "y"))));
+      refuse(
+        ~property="swapping forwarded entries changes the argument",
+        use(g("y", "x")),
+      );
+    },
+  );
+};
+
+/* The returned argument still selects the same abstract type in a further
+   call, independently of any use of it in a second field. */
+let returned_client = (d: Laws.draw) => {
+  let items =
+    switch (d.head) {
+    | Simple => "module M=m"
+    | Field
+    | Family => "module M=m;let v=?"
+    | Member => "let v=?;module M=m"
+    | Apply
+    | Both => d.other_first ? "module M=m;let v=m.x" : "let v=m.x;module M=m"
+    };
+  let pre =
+    fmt(
+      "type C={type T;let x:T} in fun (a:C,b:C) -> fun (h:C -> %s) -> let f=fun (m:C) -> {%s} in ",
+      sig0,
+      items,
+    );
+  let source =
+    pre
+    ++ Laws.by(d, "a", x => fmt("let it=h(f(%s).M).x in h(a).read(it)", x));
+  let (ctx, ty) = Laws.at_it(Laws.clean(source));
+  Laws.reads(source, ctx, ty, "h(a).T");
+  refuse(
+    ~property="the result still distinguishes arguments",
+    pre ++ "h(b).read(h(f(a).M).x)",
+  );
+};
+
 let dependent_results =
   List.concat([
     [
@@ -3941,7 +4069,23 @@ let dependent_results =
       "changing a module projection changes the argument",
       different_module,
     ),
-    [sealed_again, smaller_view],
+    [
+      sealed_again,
+      smaller_view,
+      forwarded_member,
+      changed_function,
+      question_keys,
+    ],
+    results(
+      ~quick=1,
+      "eta preserves the binding of labeled arguments",
+      labeled_eta,
+    ),
+    results(
+      ~quick=1,
+      "a returned argument has the same clients with an unused or missing field",
+      returned_client,
+    ),
   ]);
 
 let tests = (

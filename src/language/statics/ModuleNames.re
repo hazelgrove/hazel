@@ -35,6 +35,32 @@ let as_matched =
   | None => None
   };
 
+let matched = (info, entries) => {
+  let labels = Option.bind(info, ~f=(it: Info.pat) => it.label_inference);
+  as_matched(labels, entries);
+};
+
+/* The fresh argument of a function uses the same correspondence as a
+   pattern binding. In particular the source may give b before a. */
+let rec parameter = (ctx, m, pat) => {
+  let pat = Pat.unannotated(pat);
+  switch (pat.term) {
+  | Var(name) =>
+    Option.value_map(
+      Ctx.lookup_var(ctx, name),
+      ~default=Known.nothing,
+      ~f=Path.of_var,
+    )
+  | Tuple(entries) =>
+    let info = StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m);
+    matched(info, entries)
+    |> Option.value_map(~default=Known.nothing, ~f=ps =>
+         Known.entries(List.map(ps, ~f=parameter(ctx, m)))
+       );
+  | _ => Known.nothing
+  };
+};
+
 /* What is known of each variable of [pat] where it matches a value of which
    [known] is, in the order they are bound. By its place, as a pattern can have
    two of one name. [m] has what the parts of [pat] were found to be. */
@@ -55,16 +81,12 @@ let rec known_of_vars =
     | None => []
     }
   | Tuple(entries) =>
-    let label_inference =
-      Option.bind(info, ~f=({ label_inference, _ }: Info.pat) =>
-        label_inference
-      );
     let entry =
       switch (info) {
       | Some({ ctx, ty, _ }) => Path.entry(ctx, ty, known)
       | None => Known.entry(known)
       };
-    as_matched(label_inference, entries)
+    matched(info, entries)
     |> Option.value(~default=[])
     |> List.concat_mapi(~f=(i, p) => known_of_vars(m, p, entry(i)));
   | ListLit(ps) =>

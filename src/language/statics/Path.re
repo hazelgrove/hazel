@@ -30,21 +30,17 @@ let of_var = ({ name, known, _ }: Ctx.var_entry): Known.t => {
   ...known,
   at: Some(Typ.temp(Var(name))),
 };
-/* The fresh argument of a function. A tuple pattern gives one fresh
-   path per entry, in the order checked by pattern statics. */
-let rec parameter = (ctx, pat) =>
-  switch (Pat.unannotated(pat).term) {
-  | Var(name) =>
-    Option.value_map(
-      Ctx.lookup_var(ctx, name),
-      ~default=Known.nothing,
-      ~f=of_var,
-    )
-  | Tuple(entries) =>
-    Known.entries(
-      List.map(entries, ~f=e => parameter(ctx, TupleEntry.value(e))),
-    )
-  | _ => Known.nothing
+/* In the eta question alone an omitted domain can be read at the
+   callee's domain. An explicit annotation stays in the comparison.
+   The projected function supplies the same information in a signature. */
+let at_domain = (ctx, path, typ) =>
+  switch (Typ.term_of(typ)) {
+  | Arrow({ term: Unknown(Internal | SynSwitch), _ }, result) =>
+    open Util.OptUtil.Syntax;
+    let* fn = Typ.path_value_type(ctx, path());
+    let* (input, _) = MatchedTyp.arrow(ctx, fn);
+    Some(Typ.temp(Arrow(input, result)));
+  | _ => None
   };
 
 /* A function has the path of the function it calls exactly where the
@@ -54,6 +50,7 @@ let function_path =
       ~outer,
       ~inner,
       ~pat,
+      ~parameter,
       ~input,
       ~typ,
       ~bound,
@@ -61,6 +58,14 @@ let function_path =
       ~body: Known.t,
       returned,
     ) => {
+  let bound =
+    Option.filter(bound, ~f=x =>
+      List.mem(
+        TypWalk.mentioned_vars_in_known(returned),
+        x,
+        ~equal=TyVar.equal,
+      )
+    );
   let known = Known.result(~parameter=?bound, returned);
   let candidate =
     switch (body.at) {
@@ -76,7 +81,12 @@ let function_path =
       at: Known.hole.at,
     }
   | (Some(f), Some(result)) when is_bound(outer, f) =>
-    switch (Definition.argument(inner, input, parameter(inner, pat))) {
+    let typ =
+      switch (Pat.strip_wrappers(pat).term) {
+      | Var(_) => Option.value(at_domain(inner, () => f, typ), ~default=typ)
+      | _ => typ
+      };
+    switch (Definition.argument(inner, input, parameter())) {
     | Some(argument) =>
       switch (Compare.eta(inner, ~parameter=argument, ~body=result, ~typ, f)) {
       | Yes(holes) when !Lazy.force(holes) => {
@@ -91,7 +101,7 @@ let function_path =
       | Stopped => known
       }
     | None => known
-    }
+    };
   | _ => known
   };
 };
@@ -350,9 +360,31 @@ let module_path =
     switch (Typ.path_value_type(ctx, parent)) {
     | None => Is_not
     | Some(given) =>
-      let (fit, used) =
-        Compare.fits(~seal=false, ~holes, ctx, Known.at(parent), typ, given);
-      Compare.does_fit(fit) ? Lazy.force(used) ? Open : Is : Is_not;
+      let check = ty => {
+        let (fit, used) =
+          Compare.fits(
+            ~seal=false,
+            ~holes,
+            ctx,
+            Known.at(parent),
+            ty,
+            given,
+          );
+        Compare.does_fit(fit) ? Lazy.force(used) ? Open : Is : Is_not;
+      };
+      switch (check(typ)) {
+      | Open =>
+        let items =
+          Sig.map_values(items, ~f=(label, ty) =>
+            at_domain(
+              ctx,
+              () => Typ.project(~last=ModuleStep, parent, [label]),
+              ty,
+            )
+          );
+        check(Typ.temp(Sig(Closed(ClosedSig.of_items(items)))));
+      | is => is
+      };
     };
   let rec check = (parent, open_, rest: list(export)) =>
     switch (rest) {
@@ -1468,13 +1500,23 @@ let needed_names = (scope, ty) => {
        }
      );
 };
-/* A spelling such as m.T where T = Int leaves as Int. Only a name
-   still needed after reduction calls for a binder. */
-let depends = (ctx, x, ty) =>
-  List.mem(Typ.free_vars(ty), x, ~equal=TyVar.equal)
-  && List.mem(needed_names(ctx, ty), x, ~equal=TyVar.equal);
-
-let result = (~ctx, ~ana, ~expected, ~typ as typ_of_all, k: Known.t): ending => {
+/* Let a returned member name the parameter where it can. What is
+   still needed may refer to the parameter itself. The same binder is
+   available in known paths, even when the type needs no such name. */
+let result =
+    (~argument=?, ~ctx, ~ana, ~expected, ~typ as typ_of_all, k: Known.t)
+    : ending => {
+  let is_argument = name => Option.exists(argument, ~f=TyVar.equal(name));
+  let restore =
+    lazy(
+      TypWalk.map_roots(path =>
+        switch (path.term) {
+        | Path(Hidden({ name, _ })) when is_argument(name) =>
+          Typ.temp(Var(name))
+        | _ => path
+        }
+      )
+    );
   let from_inside = from_inside(ctx, ~ana);
   let own_in = tys =>
     List.concat_map(tys, ~f=TypWalk.hidden_in) |> names |> from_inside;
@@ -1490,7 +1532,8 @@ let result = (~ctx, ~ana, ~expected, ~typ as typ_of_all, k: Known.t): ending => 
       let is_needed = path =>
         names(TypWalk.hidden_in(path))
         |> List.find(~f=x =>
-             List.mem(own, x, ~equal=TyVar.equal)
+             !is_argument(x)
+             && List.mem(own, x, ~equal=TyVar.equal)
              && List.mem(needed, x, ~equal=TyVar.equal)
            )
         |> Option.map(~f=owner =>
@@ -1499,6 +1542,8 @@ let result = (~ctx, ~ana, ~expected, ~typ as typ_of_all, k: Known.t): ending => 
                owner,
              }
            );
+      let ty =
+        List.exists(needed, ~f=is_argument) ? Lazy.force(restore, ty) : ty;
       (
         forget(scope, own, ty),
         List.find_map(List.rev(lost^), ~f=is_needed),
@@ -1530,6 +1575,13 @@ let result = (~ctx, ~ana, ~expected, ~typ as typ_of_all, k: Known.t): ending => 
      ([is_direct]). What has no place is forgotten. */
   let known = {
     let own = own_in(Known.paths(k));
+    let (own, k) =
+      List.exists(own, ~f=is_argument)
+        ? (
+          List.filter(own, ~f=x => !is_argument(x)),
+          Known.map(k, ~f=p => Some(Lazy.force(restore, p))),
+        )
+        : (own, k);
     let (_, of_path, _) = naming(ctx, ~own, ());
     let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));
     let rec of_part = (~inside=?, ctx, typ, k) => {
