@@ -227,15 +227,11 @@ let delete_to_line_start = (z: t, ~root) => {
     };
   let row_start = ((left, _) as neighbors) =>
     Zipper.linebreak_on(Left, neighbors) || is_multiline_comment(left);
-  let rec select_chars = (n, z) =>
-    n <= 0
-      ? Some(z)
-      : Option.bind(Select.local_by_char(Left, z), ~f=select_chars(n - 1));
   let* z =
     switch (in_multiline_comment) {
     | Some((_, before)) when String.contains(before, '\n') =>
       Select.to_linebreak(Left, z)
-    | Some((idx, _)) when idx > 0 => select_chars(idx, z)
+    | Some((idx, _)) when idx > 0 => Select.by_chars(Left, idx, z)
     | Some(_)
     | None =>
       let z =
