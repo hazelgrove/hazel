@@ -298,6 +298,13 @@ let classification_tests = [
 ];
 
 let law_tests = [
+  test_case("a lone deferral has the empty hole as its head", `Quick, () => {
+    let ty = deferred();
+    let hole = t(Unknown(Hole(EmptyHole)));
+    check(bool, "head", true, Poly.equal(Typ.written_term(hole), Typ.written_term(Typ.head(Ctx.empty, ty))));
+    check(bool, "matched head", true, Poly.equal(Typ.written_term(hole), Typ.written_term(MatchedTyp.head(Ctx.empty, ty))));
+    check(bool, "view", true, Poly.equal(Typ.view(Ctx.empty, ty), Typ.view(Ctx.empty, hole)));
+  }),
   test_case(
     "each form equals, meets and differs from itself not at all", `Quick, () =>
     each((n, ty) => {

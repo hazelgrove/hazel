@@ -59,8 +59,8 @@ let rec rigid = (s, args, h: Definition.head): View.t =>
 let view = (ctx, ty): View.t =>
   switch (written_term(ty)) {
   | Var(x) when !is_bound(ctx, x) => Variable(x, [])
-  /* Part reads a deferred slot outside an application as a hole. */
-  | _ when is_own_head(ty) && !TypDeferral.is_deferral(ty) => concrete(ty)
+  /* These forms need no reduction or argument reconstruction. */
+  | _ when is_own_head(ty) => concrete(ty)
   | _ =>
     let (s, seen) = look(ctx, ty);
     switch (seen.head) {

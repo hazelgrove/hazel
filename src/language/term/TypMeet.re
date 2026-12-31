@@ -69,10 +69,10 @@ let is_own_head = (ty: t): bool =>
   | List(_)
   | Arrow(_)
   | Sum(_)
-  | Deferral
   | Label(_)
   | Poly(_)
   | TypAbs(_) => true
+  | Deferral
   | Var(_)
   | Prod(_)
   | Parens(_)
