@@ -55,6 +55,7 @@ module Model = {
       indentation_ux: true,
       flip_animations: true,
       display_warnings: true,
+      show_implicit_quantifiers: false,
       selection_chunkiness: false,
       evaluation: {
         show_case_clauses: true,
@@ -204,6 +205,7 @@ module Update = {
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
+    | ShowImplicitQuantifiers
     | FlipAnimations
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
@@ -312,6 +314,14 @@ module Update = {
           core: {
             ...settings.core,
             display_warnings: !settings.core.display_warnings,
+          },
+        }
+      | ShowImplicitQuantifiers => {
+          ...settings,
+          core: {
+            ...settings.core,
+            show_implicit_quantifiers:
+              !settings.core.show_implicit_quantifiers,
           },
         }
       | Evaluation(u) =>
@@ -631,50 +641,9 @@ module Update = {
          ~scroll=Never,
          ~historic=
            switch (action) {
+           /* Only opening or closing the stepper settings is outside history. */
            | Evaluation(ShowSettings) => false
-           | Evaluation(
-               ShowRecord | ForceShowRecord | EnableProof | ShowCaseClauses |
-               ShowFnBodies |
-               ShowAscriptionSteps |
-               ShowAscriptions |
-               ShowCaseSteps |
-               ShowFixpoints |
-               ShowLookups |
-               ShowFilters |
-               ShowHiddenSteps |
-               ProjectTables,
-             )
-           | Captions
-           | SecondaryIcons
-           | Statics
-           | Dynamics
-           | ProbeAll
-           | IncrementalEval
-           | AutoReindent
-           | FormatShortcut(_)
-           | SelectionChunkiness
-           | Assist
-           | Elaborate
-           | Benchmark
-           | ContextInspector
-           | InstructorMode
-           | ShowLogPanel
-           | ShowDebugPanel
-           | Sidebar(_)
-           | ExplainThis(_)
-           | DisplayWarnings
-           | FlipAnimations
-           | CompletionDisplay(_)
-           | AutoprobeMode
-           | SetAutoprobe(_)
-           | SampleStickyInPlace
-           | ToggleLineNumbers
-           | ToggleRelativeLineNumbers
-           | CapUndoStack
-           | ShowRowLines
-           | ShowIncrementalDeco
-           | SetShortcutOverrides(_)
-           | SimpleIndication => true
+           | _ => true
            },
        );
   };

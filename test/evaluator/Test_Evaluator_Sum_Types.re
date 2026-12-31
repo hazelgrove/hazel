@@ -100,18 +100,7 @@ let tests = (
     test_case("Invalid constructor match", `Quick, () => {
       evaluation_test(
         "let T = 1 in ?",
-        {
-          let t =
-            Typ.sum([
-              Variant("T", ConstructorMap.empty_variant_ann, None),
-              BadEntry(Typ.unknown(Internal)),
-            ]);
-          let_(
-            Pat.(constructor("T", Some(Some(t)))),
-            asc(int(1), t),
-            empty_hole(),
-          );
-        },
+        let_(Pat.(constructor("T", Some(None))), int(1), empty_hole()),
         elaborate(
           let_(Pat.(constructor("T", Some(None))), int(1), empty_hole()),
         ),
@@ -207,29 +196,44 @@ let tests = (
           "Indet when unboxing constructor as bool",
           if_(
             asc(
-              constructor(
-                "B",
-                Some(
+              /* It is under a cast to its own type. */
+              asc(
+                constructor(
+                  "B",
                   Some(
-                    Typ.(
-                      arrow(
-                        float(),
-                        sum([
-                          Variant(
-                            "B",
-                            ConstructorMap.empty_variant_ann,
-                            Some(float()),
-                          ),
-                        ]),
-                      )
+                    Some(
+                      Typ.(
+                        arrow(
+                          float(),
+                          sum([
+                            Variant(
+                              "B",
+                              ConstructorMap.empty_variant_ann,
+                              Some(float()),
+                            ),
+                          ]),
+                        )
+                      ),
                     ),
                   ),
+                ),
+                Typ.(
+                  arrow(
+                    float(),
+                    sum([
+                      Variant(
+                        "B",
+                        ConstructorMap.empty_variant_ann,
+                        Some(float()),
+                      ),
+                    ]),
+                  )
                 ),
               ),
               Typ.bool(),
             ),
-            asc(bool(false), Typ.unknown(Internal)),
-            asc(constructor("A", Some(None)), Typ.unknown(Internal)),
+            bool(false),
+            asc(constructor("A", Some(None)), Typ.bool()),
           ),
           elaborate(
             parse_exp("type y = + B(Float) in if B then false else A"),

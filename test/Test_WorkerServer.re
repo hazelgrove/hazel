@@ -160,7 +160,6 @@ let test_supersede_keeps_other_keys = () =>
         expr: parse("1"),
         eval_info_map: EvalInfo.empty,
         prev: IncrEval.empty,
-        incremental: true,
       };
       let replies = ref([]);
       let callbacks = (caller): Web.WorkerClient.callbacks => {
@@ -207,7 +206,6 @@ let supersede_value = (): WorkerServer.Request.value => {
   expr: parse("1"),
   eval_info_map: EvalInfo.empty,
   prev: IncrEval.empty,
-  incremental: true,
 };
 
 let logging_callbacks =
@@ -237,7 +235,7 @@ let fire_all = (callbacks: Web.WorkerClient.callbacks, keys) => {
   let ok = Ok((parse("1"), EvaluatorState.empty));
   callbacks.on_result(List.map(keys, ~f=key => (key, ok)));
   callbacks.on_timeout(List.map(keys, ~f=key => (key, supersede_value())));
-  callbacks.on_ack(List.map(keys, ~f=key => (key, IncrEval.empty)));
+  callbacks.on_ack(List.map(keys, ~f=key => (key, supersede_value())));
   List.iter(keys, ~f=key => callbacks.on_stream(key, IncrEval.empty_outbox));
 };
 
@@ -399,7 +397,7 @@ let test_cancel_drops_in_flight = () =>
  * re-parsing would mint fresh ids and nothing could be reused regardless of
  * the gate. */
 let request =
-    (~prev=IncrEval.empty, ~incremental=true, exp: Exp.t)
+    (~prev=IncrEval.empty, exp: Exp.t)
     : (WorkerServer.key, WorkerServer.Request.value) => {
   let (info_map, elab) = Test_Evaluator_Incremental.statics_and_elab(exp);
   (
@@ -409,20 +407,25 @@ let request =
       eval_info_map:
         Test_Evaluator_Incremental.eval_info_of_statics(info_map),
       prev,
-      incremental,
     },
   );
 };
 
-/* The worker's reuse plan for a request, and the cache its evaluation leaves. */
-let run = (~prev=?, ~incremental=?, exp: Exp.t) => {
-  let item = request(~prev?, ~incremental?, exp);
-  let (_, plan) = WorkerServer.predict_reuse_for_request(item);
-  switch (WorkerServer.evaluate_sync(snd(item))) {
-  | Ok((_, state)) => (plan, state.incr_eval)
-  | Error(_) => fail("evaluation failed")
+/* The cache that the worker's evaluation of a request leaves. */
+let run_request = value => {
+  switch (WorkerServer.start_evaluation(value)) {
+  | CompletedImmediately(_) => fail("evaluation failed")
+  | Yielding(evaluation) =>
+    switch (
+      Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
+    ) {
+    | EvaluationCompleted((_, state)) => state.incr_eval
+    | EvaluationYielded(_) => fail("evaluation yielded")
+    }
   };
 };
+
+let run = (~prev=?, exp) => run_request(snd(request(~prev?, exp)));
 
 /* Id-preserving edit of the program's top-level `_ + n`: only the addend
  * literal's payload changes, every id stays (the zipper keeps the ids of
@@ -451,8 +454,8 @@ let set_addend = (n: int, exp: Exp.t): Exp.t => {
   go(exp);
 };
 
-/* Id of the `fib(19)` application in the elaboration. */
-let fib_19_id = (elab: Exp.t): Id.t => {
+/* Id of the `fib(17)` application in the elaboration. */
+let fib_17_id = (elab: Exp.t): Id.t => {
   let found = ref(None);
   let rec strip = (e: Exp.t) =>
     switch (e.term) {
@@ -463,7 +466,7 @@ let fib_19_id = (elab: Exp.t): Id.t => {
     switch (e.term) {
     | Ap(_, _, arg) =>
       switch (strip(arg).term) {
-      | Atom(Int(n)) when String.equal(Bigint.to_string(n), "19") =>
+      | Atom(Int(n)) when String.equal(Bigint.to_string(n), "17") =>
         found := Some(Exp.rep_id(e))
       | _ => ()
       }
@@ -474,17 +477,20 @@ let fib_19_id = (elab: Exp.t): Id.t => {
   ignore(TermBase.Exp.map_term(~f_exp, elab));
   switch (found^) {
   | Some(id) => id
-  | None => fail("no fib(19) application in the elaboration")
+  | None => fail("no fib(17) application in the elaboration")
   };
 };
 
-/* the bug report's program, verbatim */
-let fib_src = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(19) + 1";
+/* The bug report's program, which had 19 for the 17: this is just over the
+   threshold. */
+let fib_src = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(17) + 1";
 
+/* Crossing 100,000 steps for real takes over half a second. The quick test
+   below gives the same edit costs on both sides of that boundary. */
 let test_expensive_small_program_reuses = (): test_case(_) =>
   test_case(
     "an expensive small program reuses its last evaluation",
-    `Quick,
+    `Slow,
     () => {
       let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
       let (_, req1) = request(exp1);
@@ -495,12 +501,12 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         Id.Map.length(req1.eval_info_map.statics)
         < WorkerServer.incremental_min_statics,
       );
-      let (plan1, incr1) = run(exp1);
+      let incr1 = run_request(req1);
       check(
         bool,
         "cold run has nothing to reuse",
         true,
-        IncrEval.is_empty(plan1),
+        Id.Map.is_empty(incr1.reused),
       );
       /* the cold run went from scratch (no prev) and still recorded entries */
       let cold_steps = incr1.steps;
@@ -516,29 +522,29 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
 
       let exp2 = set_addend(2, exp1);
       let (_, req2) = request(~prev=incr1, exp2);
-      let fib_id = fib_19_id(req2.expr);
-      let (plan2, incr2) = run(~prev=incr1, exp2);
+      let fib_id = fib_17_id(req2.expr);
+      let incr2 = run_request(req2);
       check(
         bool,
-        "the reuse plan includes fib(19)",
+        "the edit reuses fib(17)",
         true,
-        Id.Map.mem(plan2.entries, fib_id),
+        Id.Map.mem(incr2.reused, fib_id),
       );
       /* replayed entries carry their steps, so the gate stays on */
       check(int, "cost survives reuse", cold_steps, incr2.steps);
 
       let exp3 = set_addend(3, exp2);
-      let (plan3, _) = run(~prev=incr2, exp3);
+      let incr3 = run(~prev=incr2, exp3);
       check(
         bool,
-        "and the next edit reuses fib(19) again",
+        "and the next edit reuses fib(17) again",
         true,
-        Id.Map.mem(plan3.entries, fib_id),
+        Id.Map.mem(incr3.reused, fib_id),
       );
     },
   );
 
-let test_cheap_small_program_skips_prepass = (): test_case(_) =>
+let test_cheap_small_program_skips_reuse = (): test_case(_) =>
   test_case(
     "a cheap small program still evaluates from scratch",
     `Quick,
@@ -547,7 +553,7 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
         Test_Evaluator_Prelude.parse_exp(
           "let x = 1 + 2 in let y = x + 10 in y + 7",
         );
-      let (_, incr1) = run(exp1);
+      let incr1 = run(exp1);
       check(
         bool,
         "the cold run left a cache",
@@ -560,144 +566,36 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
         "the cache has something reusable for the edit",
         true,
         Test_Evaluator_Incremental.has_reuse(
-          Test_Evaluator_Incremental.reuse_plan(~prev=incr1, exp2),
+          Test_Evaluator_Incremental.rerun(~prev=incr1, exp2),
         ),
       );
-      let (plan2, _) = run(~prev=incr1, exp2);
-      check(
-        bool,
-        "the worker skips the pre-pass anyway",
-        true,
-        IncrEval.is_empty(plan2),
-      );
-    },
-  );
-
-let test_setting_off_forces_from_scratch = (): test_case(_) =>
-  test_case(
-    "turning incremental evaluation off skips reuse for an expensive program",
-    `Quick,
-    () => {
-      let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
-      let (_, incr1) = run(exp1);
-      let exp2 = set_addend(2, exp1);
-      let (plan_on, _) = run(~prev=incr1, exp2);
-      check(
-        bool,
-        "with the setting on, the expensive program reuses",
-        false,
-        IncrEval.is_empty(plan_on),
-      );
-      let (plan_off, incr_off) = run(~prev=incr1, ~incremental=false, exp2);
-      check(
-        bool,
-        "with the setting off, the worker skips the pre-pass",
-        true,
-        IncrEval.is_empty(plan_off),
-      );
-      let (_, req_off) = request(~prev=incr1, ~incremental=false, exp2);
-      check(
-        bool,
-        "and the request does not want incremental",
-        false,
-        WorkerServer.wants_incremental(req_off),
-      );
-      check(
-        bool,
-        "the from-scratch run still leaves a cache",
-        false,
-        IncrEval.is_empty(incr_off),
-      );
-    },
-  );
-
-/* evaluate_sync (the main-thread path) honors the setting too: a poisoned
- * cache entry for fib(19) is replayed when on, and ignored when off. */
-let test_setting_off_sync_evaluation_ignores_cache = (): test_case(_) =>
-  test_case(
-    "evaluate_sync with the setting off ignores the previous cache",
-    `Quick,
-    () => {
-      let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
-      let (_, incr1) = run(exp1);
-      let exp2 = set_addend(2, exp1);
-      let (_, req2) = request(~prev=incr1, exp2);
-      let fib_id = fib_19_id(req2.expr);
-      let poison = (entry: IncrEval.entry(_)) => {
-        ...entry,
-        value: Exp.fresh(Atom(Int(Bigint.of_int(-1)))),
-      };
-      let poisoned = {
-        ...incr1,
-        entries:
-          Id.Map.change(incr1.entries, fib_id, ~f=Option.map(~f=poison)),
-      };
-      let eval = (~prev=IncrEval.empty, ~incremental=true, ()) => {
-        let (_, req) = request(~prev, ~incremental, exp2);
-        switch (WorkerServer.evaluate_sync(req)) {
-        | Ok((result, _)) => DHExp.show(result)
-        | Error(_) => fail("evaluation failed")
-        };
-      };
-      let on = eval(~prev=poisoned, ());
-      let off = eval(~prev=poisoned, ~incremental=false, ());
-      let clean = eval();
-      check(
-        bool,
-        "with the setting on, the poisoned entry is replayed",
-        false,
-        String.equal(on, clean),
-      );
-      check(
-        string,
-        "with the setting off, the result is from scratch",
-        clean,
-        off,
-      );
-    },
-  );
-
-/* On the main thread EvalResult predicts reuse itself, for the frozen tint;
- * with the setting off it must predict none, as the evaluation reuses none. */
-let test_setting_off_main_thread_predicts_no_reuse = (): test_case(_) =>
-  test_case(
-    "with the setting off, the main thread predicts no reuse",
-    `Quick,
-    () => {
-      let calculate = (~incremental=true, exp, model) => {
-        let settings = {
-          ...CoreSettings.on,
-          incremental_eval: incremental,
-        };
-        Web.EvalResult.Update.calculate(
-          ~settings,
-          ~queue_worker=None,
-          ~is_edited=true,
-          Haz3lcore.CachedStatics.init_from_term(
-            ~settings,
-            ~is_dynamic_term=false,
-            exp,
-          ),
-          model,
+      let run_at = steps =>
+        run(
+          ~prev={
+            ...incr1,
+            steps,
+          },
+          exp2,
         );
-      };
-      let predicts_nothing = model =>
-        IncrEval.is_empty(Web.EvalResult.Model.predicted_reuse(model));
-      let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
-      let first = calculate(exp1, Web.EvalResult.Model.init);
-      let exp2 = set_addend(2, exp1);
+      let reused = steps => !Id.Map.is_empty(run_at(steps).reused);
       check(
         bool,
-        "with the setting on, reuse is predicted",
+        "the worker evaluates it all anyway",
         false,
-        predicts_nothing(calculate(exp2, first)),
+        reused(incr1.steps),
       );
+      let threshold = WorkerServer.incremental_min_prev_steps;
+      check(bool, "just below the threshold", false, reused(threshold - 1));
+      let incr_at = run_at(threshold);
       check(
         bool,
-        "with the setting off, none is",
+        "at the threshold",
         true,
-        predicts_nothing(calculate(~incremental=false, exp2, first)),
+        !Id.Map.is_empty(incr_at.reused),
       );
+      check(bool, "cold run recorded steps", true, incr1.steps > 0);
+      /* Replayed entries carry their steps, so the gate stays on. */
+      check(int, "cost survives reuse", incr1.steps, incr_at.steps);
     },
   );
 
@@ -716,10 +614,7 @@ let tests = [
     "WorkerServer cost gate",
     [
       test_expensive_small_program_reuses(),
-      test_cheap_small_program_skips_prepass(),
-      test_setting_off_forces_from_scratch(),
-      test_setting_off_sync_evaluation_ignores_cache(),
-      test_setting_off_main_thread_predicts_no_reuse(),
+      test_cheap_small_program_skips_reuse(),
     ],
   ),
   (
