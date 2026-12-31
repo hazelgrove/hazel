@@ -33,6 +33,12 @@ Put examples in the corresponding `test/Test_*.re` suite and remove
 temporary debug prints before submitting.
 
 ## Editor Setup
+
+To use the OCaml language server, follow the
+[optional editor setup](INSTALL.md#install-library-dependencies).
+With opam 2.2 or newer, `OPAMWITHDEVSETUP=true make deps` installs
+`ocamllsp` in the Hazel switch.
+
 ### Visual Studio Code
 
 Most of our team uses Visual Studio Code (VS Code) to write code. 
@@ -61,18 +67,14 @@ breadcrumbs bar visible:
 
 ### NeoVim
 
-If you enjoy your Vim setup, the following may help you set up your Reason IDE in NeoVim. If you use vi/vim/gvim, I recommend you to switch to NeoVim since it has a better support for multi-threading, and thus is less likely to block you when you are programming.
+Start NeoVim with the Hazel switch active. If you use
+[LanguageClient-neovim](https://github.com/autozimu/LanguageClient-neovim),
+point both file types at the switch's language server.
 
-To set up the LSP (Language Server Protocol), you need to set up your Language Client for Neovim and Language Server for ocaml.
-- [ocaml-language-server](https://www.npmjs.com/package/ocaml-language-server)
-- [LanguageClient-neovim](https://github.com/autozimu/LanguageClient-neovim)
-
-After installing the previous two, you may want to copy the following to your neovim config file. 
-(assuming `npm` has `ocaml-language-server` installed under `/usr/bin`)
-```
+```vim
 let g:LanguageClient_serverCommands = {
-    \ 'ocaml': ['/usr/bin/ocaml-language-server', '--stdio'],
-    \ 'reason': ['/usr/bin/ocaml-language-server', '--stdio']
+    \ 'ocaml': ['ocamllsp'],
+    \ 'reason': ['ocamllsp']
     \ }
 " LanguageClient-neovim
 nnoremap <F5> :call LanguageClient_contextMenu()<CR>
@@ -140,18 +142,19 @@ dune build test/haz3ltest.bc.js test/idb_stub.js
 bash test/run_node.sh test 'ProblemCollection.Collect' 2
 ```
 
-This test asks whether the editor collects a static error. If it passes but
-the underline is missing, look at the error's location and how it gets
-drawn. If both checks miss the error, inspect the parsed term and the
+Check that the passing test is named **Type mismatch**. If the cases move,
+use the number beside that name in the output. This test checks that the
+editor collects a static error. If it passes but the underline is missing,
+look at the error's location and how it gets drawn. If both checks miss the error, inspect the parsed term and the
 checker first. After editing a test, rebuild the JavaScript before rerunning it.
 
 In a local development build, open the browser console, focus the code
-editor and put the caret on `true`. Press **Shift+F3** to print the term
-and **Shift+F6** to see the indicated id and its static information. Use
+editor and put the caret on `true`. Press [**Shift+F3**](src/web/debug/DebugConsole.re)
+to print the term and **Shift+F6** to see the indicated id and its static
+information. Use
 **Shift+F4** for the whole map. If the term is wrong, **Shift+F2** shows
 the segment before parsing and **Shift+F1** shows the zipper with the
-caret and selection. See [DebugConsole.re](src/web/debug/DebugConsole.re)
-for the other shortcuts.
+caret and selection.
 
 For an evaluation problem, change the example to `1 + 2`. With dynamics
 enabled, **Shift+F5** evaluates the elaborated term directly and prints
