@@ -2061,18 +2061,75 @@ let shadowed_builtin = () => {
 };
 
 /* A gap can have several causes, so offer checks without diagnosing one. */
-let broken_expression = () => {
-  let info =
-    info_map_of("let x = 1 2 in x")
-    |> Id.Map.data
-    |> List.find_exn(~f=i => Cls.equal(Info.cls_of(i), Exp(MultiHole)));
-  let message = Option.value_exn(doc_of(~docs, info)).explanation;
-  List.iter(["expression", "operator", "delimiter"], ~f=substring =>
-    Alcotest.(check(bool))(
-      message,
-      true,
-      String.is_substring(message, ~substring),
-    )
+let broken_terms = () => {
+  let check_hint = (info_map, cls, sort) => {
+    let info =
+      Id.Map.data(info_map)
+      |> List.find_exn(~f=i => Cls.equal(Info.cls_of(i), cls));
+    let message =
+      switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+      | Doc(d) => d.explanation
+      | Prose(text) => text
+      | NoDoc
+      | DrvSyntax(_)
+      | Markdown(_) => Alcotest.fail(sort)
+      };
+    List.iter(["one " ++ sort ++ ".", "operator", "delimiter"], ~f=substring =>
+      Alcotest.(check(bool))(
+        sort ++ " " ++ message,
+        true,
+        String.is_substring(message, ~substring),
+      )
+    );
+  };
+  check_hint(info_map_of("let x = 1 2 in x"), Exp(MultiHole), "expression");
+  /* A recovery hole can contain any sort. Give each its own id so that
+     its children cannot take ownership of its explanation. */
+  let parts = (): list(Any.t) => [
+    Exp(Exp.fresh(Var("x"))),
+    Exp(Exp.fresh(Var("y"))),
+  ];
+  List.iter(
+    [
+      (
+        Pat(Pat.fresh(MultiHole(parts()))): Any.t,
+        Cls.Pat(MultiHole),
+        "pattern",
+      ),
+      (
+        Typ(Typ.fresh(Unknown(Hole(MultiHole(parts()))))),
+        Typ(MultiHole),
+        "type",
+      ),
+      (
+        TPat(TPat.fresh(MultiHole(parts()))),
+        TPat(MultiHole),
+        "type pattern",
+      ),
+      (Mod(Mod.fresh(MultiHole(parts()))), Mod(MultiHole), "module item"),
+      (
+        Sig(Sig.fresh(MultiHole(parts()))),
+        Sig(MultiHole),
+        "signature item",
+      ),
+      (
+        MPat(MPat.fresh(MultiHole(parts()))),
+        MPat(MultiHole),
+        "module name",
+      ),
+      (
+        Hyp(Hyp.fresh(MultiHole(parts()))),
+        Hyp(MultiHole),
+        "theorem name",
+      ),
+      (
+        Label(IdTagged.fresh(MultiHole(parts()): Label.term)),
+        Label(MultiHole),
+        "label",
+      ),
+    ],
+    ~f=((term, cls, sort)) =>
+    check_hint(statics(Exp.fresh(MultiHole([term]))), cls, sort)
   );
 };
 
@@ -2080,11 +2137,7 @@ let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
-    Alcotest.test_case(
-      "broken expression guidance",
-      `Quick,
-      broken_expression,
-    ),
+    Alcotest.test_case("broken term guidance", `Quick, broken_terms),
     Alcotest.test_case("a shadowed string_compare", `Quick, shadowed_builtin),
     Alcotest.test_case(
       "primitive functions before and after lookup",
