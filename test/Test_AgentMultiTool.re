@@ -75,7 +75,10 @@ let run_handle_llm_response =
         agent.main_llm_seq,
         0,
       ),
-      agent,
+      {
+        ...agent,
+        awaiting_response: Some(chat_id),
+      },
       cell_editor,
       settings,
       schedule_action,

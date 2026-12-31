@@ -38,8 +38,8 @@ module Store: {
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
-  /* Saves what left the screen when `from` became the given model. */
-  let save_left: (~from: Model.t, Model.t) => unit;
+  /* Retires work on the departing slide and saves what left the screen. */
+  let leave: (~from: Model.t, Model.t) => Model.t;
   let reset:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
 };

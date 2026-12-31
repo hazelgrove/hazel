@@ -596,7 +596,8 @@ module Update = {
      replace preferences too, so only share Model.keep_environment with them. */
   let restore = (~schedule_action, ~from: Model.t, ~removed, state: Model.t) => {
     let editors =
-      Editors.Model.restore(~from=from.editors, ~removed, state.editors);
+      Editors.Model.restore(~from=from.editors, ~removed, state.editors)
+      |> Editors.Store.leave(~from=from.editors);
     let settings =
       Settings.Model.keep_non_undoable(
         ~from=from.globals.settings,
@@ -617,7 +618,6 @@ module Update = {
           },
         };
     let page = Model.keep_environment(~from, state);
-    Editors.Store.save_left(~from=from.editors, page.editors);
     sync_tutorial_settings(~schedule_action, page);
     page;
   };

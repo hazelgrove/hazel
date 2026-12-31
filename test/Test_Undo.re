@@ -126,7 +126,7 @@ let llm_reply = (~tool_calls=[], content, id): Agent.Update.Action.t =>
       reasoning: None,
     },
     id,
-    0,
+    1,
     0,
   );
 
@@ -1065,10 +1065,80 @@ let tests = (
       },
     ),
     test_case(
+      "Stop still blocks a queued tool edit after undoing a mode switch",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        Test_SidebarDefaults.small_config();
+        let waiting = Test_SaveLeft.busy(mk_model());
+        let id = chat_id(waiting);
+        let edit: Util.OpenRouter.Reply.Model.tool_call = {
+          id: "cancelled",
+          name: "insert_after",
+          args: `Assoc([("code", `String("2"))]),
+        };
+        let stopped = apply(waiting, assistant(StopAgenticLoop));
+        let config = apply(stopped, Editors(SwitchMode(Config)));
+        let back = apply(config, undo);
+        let late = assistant(llm_reply(~tool_calls=[edit], "late", id));
+        check(
+          int,
+          "delivery in Configuration",
+          1,
+          undo_len(apply(config, late)),
+        );
+        let after = apply(back, late);
+        check(string, "still empty", text_of(waiting), text_of(after));
+        check(
+          list(string),
+          "still cancelled",
+          transcript(stopped, id),
+          transcript(after, id),
+        );
+        check(int, "can still redo", 1, redo_len(after));
+        let fresh = Test_SaveLeft.busy(~seq=2, back);
+        let still_waiting = apply(fresh, late);
+        check(
+          bool,
+          "no effect on the next request",
+          true,
+          same_parts(fresh, still_waiting),
+        );
+      }),
+    ),
+    test_case(
+      "an answer delivered on B leaves neither B nor A waiting",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let a = Test_SaveLeft.busy(mk_model());
+        let id = chat_id(a);
+        let b = apply(a, Editors(Scratch(AddSlide)));
+        let late = apply(b, assistant(llm_reply("late", id)));
+        let back = apply(late, undo);
+        check(
+          bool,
+          "back on A",
+          true,
+          Haz3lcore.Id.equal(id, chat_id(back)),
+        );
+        List.iter(
+          [late, back],
+          ~f=m => {
+            check(
+              bool,
+              "idle",
+              true,
+              Option.is_none(scratchpad_of(m).agent.awaiting_response),
+            );
+            check(bool, "discarded", false, says(m, chat_id(m), "late"));
+          },
+        );
+      }),
+    ),
+    test_case(
       "an edit by the assistant is undoable",
       `Quick,
       () => {
-        let m = apply(mk_model(), insert("1"));
+        let m = Test_SaveLeft.busy(apply(mk_model(), insert("1")));
         let id = chat_id(m);
         /* at the program's end, so that no statics are needed for a path */
         let edit: Util.OpenRouter.Reply.Model.tool_call = {
@@ -1108,7 +1178,13 @@ let tests = (
         List.iter(
           ~f=
             ((label, a)) => {
-              let after = apply(m, assistant(a));
+              let before =
+                switch ((a: Agent.Update.Action.t)) {
+                | HandleLLMResponse(_)
+                | ApiErrorResponse(_) => Test_SaveLeft.busy(m)
+                | _ => m
+                };
+              let after = apply(before, assistant(a));
               check(int, label ++ ": no undo entry", 0, undo_len(after));
               check(int, label ++ ": redo kept", 1, redo_len(after));
             },
@@ -1125,7 +1201,7 @@ let tests = (
               ApiErrorResponse(
                 id,
                 Message.Utils.mk_api_failure_message("down"),
-                MainRequest(0),
+                MainRequest(1),
               ),
             ),
             (

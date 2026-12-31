@@ -16,60 +16,90 @@ let tool_allowed_in_mode = AgentSend.tool_allowed_in_mode;
 let backoff_ms = AgentSend.backoff_ms;
 let format_api_error_content = AgentSend.format_api_error_content;
 
-/* The chat an action is about, if it names one. */
-let chat_of = (action: Action.t): option(Id.t) =>
+/* A restored chat has its transcript, but no outstanding requests. Only
+   deliver to the request that owns the reply. Stop also consumes its own
+   final callback to clear the ignore marker. */
+let accepts = (model: Model.t, action: Action.t) => {
+  let present = Id.Map.mem(model.chat_system.chat_map);
+  let owns = (id, pending) => Option.equal(Id.equal, pending, Some(id));
+  let accepts_reply = (id, seq, current, owner, ignored) =>
+    present(id)
+    && seq == current
+    && (owns(id, owner) || Option.equal(Int.equal, ignored, Some(seq)));
   switch (action) {
-  | ChatSystemAction(
-      ChatAction(_, chat_id) | SwitchChat(chat_id) | DeleteChat(chat_id),
+  | HandleLLMResponse(_, id, seq, _)
+  | ApiErrorResponse(id, _, MainRequest(seq))
+  | StreamDelta(id, seq, _, _) =>
+    accepts_reply(
+      id,
+      seq,
+      model.main_llm_seq,
+      model.awaiting_response,
+      model.pending_ignore_main_reply_seq,
     )
-  | SendMessage(_, chat_id)
-  | DispatchSend(chat_id)
-  | HandleLLMResponse(_, chat_id, _, _)
-  | HandleCompactionLLMReply(_, chat_id, _)
-  | HandleChatNamingResponse(_, chat_id)
-  | ApiErrorResponse(chat_id, _, _)
-  | RetryApiError(chat_id, _)
-  | DoRetryApiSend(chat_id, _)
-  | RetryEmptyResponse(chat_id, _)
-  | RequestForcedCompaction(chat_id)
-  | FlushPendingSend(chat_id)
-  | RunSlashCommandCost(chat_id)
-  | RunSlashCommandHelp(chat_id)
-  | RunSlashCommandShowKey(chat_id)
-  | RunSlashCommandFetchCredits(chat_id)
-  | RunSlashCommandFetchUsage(chat_id)
-  | AppendSlashCommandOutput(chat_id, _)
-  | StreamDelta(chat_id, _, _, _) => Some(chat_id)
+  | HandleCompactionLLMReply(_, id, seq)
+  | ApiErrorResponse(id, _, CompactionRequest(seq)) =>
+    accepts_reply(
+      id,
+      seq,
+      model.compaction_llm_seq,
+      model.compaction_in_progress,
+      model.pending_ignore_compaction_reply_seq,
+    )
+  | RetryApiError(id, _)
+  | DoRetryApiSend(id, _)
+  | RetryEmptyResponse(id, _) =>
+    present(id) && owns(id, model.awaiting_response)
+  | ChatSystemAction(ChatAction(_, id) | SwitchChat(id) | DeleteChat(id))
+  | SendMessage(_, id)
+  | DispatchSend(id)
+  | HandleChatNamingResponse(_, id)
+  | RequestForcedCompaction(id)
+  | FlushPendingSend(id)
+  | RunSlashCommandCost(id)
+  | RunSlashCommandHelp(id)
+  | RunSlashCommandShowKey(id)
+  | RunSlashCommandFetchCredits(id)
+  | RunSlashCommandFetchUsage(id)
+  | AppendSlashCommandOutput(id, _) => present(id)
+  | StopAgenticLoop => present(model.chat_system.current)
   | ChatSystemAction(
       NewChat(_) | SwitchScreen(_) | SaveTextBoxContent(_) |
       SlashMenuAdjustSelection(_),
     )
-  | StopAgenticLoop
   | LoadTimelineSegment(_)
   | RestoreOriginal
   | LoadSegmentIntoEditor(_)
   | SetActiveTimelineNode(_)
   | SetToolEnabled(_)
   | SetToolsInCategoryEnabled(_)
-  | ToggleToolsViewExpanded(_) => None
-  };
-
-/* Forgets whatever is in flight for a chat that this model does not have: it
-   was deleted, or the answer arrived on another slide. */
-let release_chat = (chat_id: Id.t, model: Model.t): Model.t => {
-  let drop = (pending: option(Id.t)) =>
-    Option.equal(Id.equal, pending, Some(chat_id)) ? None : pending;
-  /* the streamed text is shown under whichever chat is awaited */
-  let model =
-    Option.equal(Id.equal, model.awaiting_response, Some(chat_id))
-      ? AgentUtils.clear_pending_assistant_stream(model) : model;
-  {
-    ...model,
-    awaiting_response: drop(model.awaiting_response),
-    pending_dispatch_send: drop(model.pending_dispatch_send),
-    compaction_in_progress: drop(model.compaction_in_progress),
+  | ToggleToolsViewExpanded(_) => true
   };
 };
+
+/* When the owner goes away there is no chat to receive a cancellation
+   message or flush queued messages into. */
+let release_if_missing = (~present, model: Model.t): Model.t =>
+  switch (AgentSend.busy_chat(model)) {
+  | Some(id) when !present(id) =>
+    if (Option.is_some(model.awaiting_response)) {
+      AgentSend.abort_main_stream_handle();
+    };
+    if (Option.is_some(model.compaction_in_progress)) {
+      AgentCompaction.abort_compaction_stream_handle();
+    };
+    Utils.clear_pending_assistant_stream({
+      ...model,
+      awaiting_response: None,
+      pending_dispatch_send: None,
+      compaction_in_progress: None,
+      compaction_method_override: None,
+      last_empty_retry_attempt: None,
+      last_active_task_nudge_attempt: None,
+    });
+  | Some(_)
+  | None => model
+  };
 
 /* `update`, for an action whose chat, if any, is one of `model`'s. */
 let update_present =
@@ -86,13 +116,16 @@ let update_present =
     let chat_system =
       ChatSystem.Update.update(chat_archive_action, model.chat_system);
     switch (chat_system) {
-    | Ok(chat_system) => (
+    | Ok(chat_system) =>
+      let model =
+        release_if_missing(~present=Id.Map.mem(chat_system.chat_map), model);
+      (
         {
           ...model,
           chat_system,
         },
         editor |> Updated.return,
-      )
+      );
     | Error(error) =>
       failwith(
         switch (error) {
@@ -457,16 +490,9 @@ let update =
     )
     : (Model.t, Updated.t(CellEditor.Model.t)) => {
   let (model, updated) =
-    switch (chat_of(action)) {
-    /* Answers arrive late and go to whichever slide is current, so any action
-       may name a chat that is not here. */
-    | Some(chat_id) when !Id.Map.mem(model.chat_system.chat_map, chat_id) => (
-        release_chat(chat_id, model),
-        editor |> Updated.return_quiet,
-      )
-    | Some(_)
-    | None => update_present(action, model, editor, settings, schedule_action)
-    };
+    accepts(model, action)
+      ? update_present(action, model, editor, settings, schedule_action)
+      : (model, editor |> Updated.return_quiet);
   /* The conversation is not undone, so the only undo step is for an edit of
      the program. */
   let zipper = (e: CellEditor.Model.t) => e.editor.editor.state.zipper;

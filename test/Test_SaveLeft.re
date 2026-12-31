@@ -757,7 +757,7 @@ let renamed_and_undone = (~renames: list(string), ()) => {
 };
 
 /* As while the model speaks. */
-let busy = (m: History.Model.t): History.Model.t => {
+let busy = (~seq=1, m: History.Model.t): History.Model.t => {
   let agent = conversation(m);
   let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
   let on_screen = List.nth_exn(scratchpads, current);
@@ -771,6 +771,7 @@ let busy = (m: History.Model.t): History.Model.t => {
             agent: {
               ...agent,
               awaiting_response: Some(agent.chat_system.current),
+              main_llm_seq: seq,
             },
           }),
       }
@@ -894,6 +895,7 @@ module Law = {
             oneof_list(
               Settings.Update.[
                 Sidebar(ToggleShow),
+                ContextInspector,
                 ShowDebugPanel,
                 AutoprobeMode,
               ],
@@ -947,6 +949,9 @@ module Law = {
         Undo,
         Panel(Sidebar(ToggleShow)),
         Redo,
+        Reply,
+        Delete,
+        Undo,
       ];
     };
     /* Deleting the only Scratch slide reuses its name immediately. */
@@ -1150,7 +1155,7 @@ module Law = {
   };
 
   /* `known` tells what becomes of what was seen before by the action itself. */
-  let act = (~known=Fn.id, t: t, action): t => {
+  let act = (~known=Fn.id, ~step=?, t: t, action): t => {
     let page = run(t.page, action);
     let (here, text) = on_screen(page);
     let before = known(t.now.seen);
@@ -1173,6 +1178,12 @@ module Law = {
             },
           ];
     let historic = !phys_equal(page.undo_stack, t.page.undo_stack);
+    if (Option.exists(step, ~f=expected => !Bool.equal(expected, historic))) {
+      QCheck.Test.fail_reportf(
+        "wrong history step for %s",
+        Page.Update.show(action),
+      );
+    };
     {
       ...t,
       page,
@@ -1206,9 +1217,8 @@ module Law = {
 
   /* Panels and replies leave both histories untouched. */
   let outside_history = (t, action) => {
-    let after = act(t, action);
-    if (!phys_equal(t.page.undo_stack, after.page.undo_stack)
-        || !phys_equal(t.page.redo_stack, after.page.redo_stack)) {
+    let after = act(~step=false, t, action);
+    if (!phys_equal(t.page.redo_stack, after.page.redo_stack)) {
       QCheck.Test.fail_reportf(
         "changed history: %s",
         Page.Update.show(action),
@@ -1252,6 +1262,7 @@ module Law = {
       switch (t.page.current.editors) {
       | Scratch(_) =>
         act(
+          ~step=true,
           t,
           Editors(
             Scratch(
@@ -1282,7 +1293,7 @@ module Law = {
               : s
           );
         answering([name], () =>
-          act(~known, t, Editors(Scratch(RenameSlide)))
+          act(~known, ~step=true, t, Editors(Scratch(RenameSlide)))
         );
       | Slide(_)
       | Lesson(_)
@@ -1294,7 +1305,7 @@ module Law = {
         let known = List.filter(~f=s => !is_at(t.now.here, s));
         /* asked for if the only documentation slide goes */
         answering(["A"], () =>
-          act(~known, t, Editors(Scratch(DeleteSlide)))
+          act(~known, ~step=true, t, Editors(Scratch(DeleteSlide)))
         );
       | Lesson(_)
       | Exercise(_) => t

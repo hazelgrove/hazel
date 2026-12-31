@@ -300,6 +300,66 @@ module Store = {
       };
     };
 
+  let active_agent = (model: Model.t) =>
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Code(c) => Some(c.agent)
+      | Drv(_) => None
+      }
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => None
+    };
+
+  /* A slide kept in memory shares the outgoing agent even across a rename. */
+  let replace_agent = (~old, agent, next: Model.t) => {
+    let replace = (m: ScratchMode.Model.t) => {
+      ...m,
+      scratchpads:
+        List.map(m.scratchpads, ~f=s =>
+          switch (s.kind) {
+          | Code(c) when phys_equal(c.agent, old) => {
+              ...s,
+              kind:
+                Code({
+                  ...c,
+                  agent,
+                }),
+            }
+          | Code(_)
+          | Drv(_) => s
+          }
+        ),
+    };
+    switch (next) {
+    | Scratch(m) => Model.Scratch(replace(m))
+    | Documentation(m) => Documentation(replace(m))
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => next
+    };
+  };
+
+  /* The assistant can only edit the visible slide. Retire its work before
+     saving a departure, whether by a page action or by history navigation. */
+  let leave = (~from, next) => {
+    let next =
+      switch (active_agent(from)) {
+      | None => next
+      | Some(old) =>
+        let present = id =>
+          Option.exists(active_agent(next), ~f=a =>
+            Id.Map.mem(a.chat_system.chat_map, id)
+          );
+        let idle = Agent.Update.release_if_missing(~present, old);
+        phys_equal(idle, old) ? next : replace_agent(~old, idle, next);
+      };
+    save_left(~from, next);
+    next;
+  };
+
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
     HazelDB.kv_clear();
@@ -381,6 +441,8 @@ module Update = {
           m,
         );
       Model.Exercises(m');
+    | (Scratch(AgentAction(_)), Exercises(_) | Tutorial(_) | Config(_)) =>
+      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
@@ -458,8 +520,10 @@ module Update = {
         action,
         model,
       );
-    Store.save_left(~from=model, updated.model);
-    updated;
+    {
+      ...updated,
+      model: Store.leave(~from=model, updated.model),
+    };
   };
 
   let calculate =
