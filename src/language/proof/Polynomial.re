@@ -58,8 +58,9 @@ let rec mul_monomials = (m: monomial, n: monomial): monomial =>
     }
   };
 
-let mul = (p: t, q: t): option(t) =>
-  if (Terms.cardinal(p) * Terms.cardinal(q) > max_products) {
+let mul = (p: t, q: t): option(t) => {
+  let size = Terms.cardinal(q);
+  if (size > 0 && Terms.cardinal(p) > max_products / size) {
     None;
   } else {
     let product =
@@ -76,7 +77,7 @@ let mul = (p: t, q: t): option(t) =>
       );
     is_small(product) ? Some(product) : None;
   };
-
+};
 let pow = (p: t, exponent: Bigint.t): option(t) => {
   let rec go = (n: int): option(t) =>
     if (n == 0) {

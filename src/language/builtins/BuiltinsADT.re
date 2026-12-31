@@ -22,6 +22,11 @@ let meta_type: Typ.t = sum_type([("$e", None), ("$v", None)]);
 
 module Ord = {
   let t: Typ.t = sum_type([("Lt", None), ("Eq", None), ("Gt", None)]);
+  /* `Ord` (the surface name). Used in builtin function signatures
+     so the cursor inspector displays `(?, ?) -> Ord` rather than
+     `(?, ?) -> + Lt + Eq + Gt`. Not parameterized, so the named
+     form is just `Var("Ord")`. */
+  let named: Typ.t = (Var(TyVar.of_written("Ord")): Typ.term) |> Typ.fresh;
 
   open IdTagged.FreshGrammar;
   let lt = Exp.constructor("Lt", Some(Some(t)));
@@ -32,39 +37,72 @@ module Ord = {
   let gt_pat = Pat.constructor("Gt", Some(Some(t)));
 };
 
-module Either = {
-  let t: Typ.t =
-    sum_type([
-      ("Left", Some(Unknown(Internal) |> Typ.fresh)),
-      ("Right", Some(Unknown(Internal) |> Typ.fresh)),
-    ]);
+/* `Option` and `Either` are parameterized in the prelude:
 
-  open IdTagged.FreshGrammar;
-  let pat_left =
-    Pat.constructor("Left", Some(Some(arrow(unknown(SynSwitch), t))));
-  let pat_right =
-    Pat.constructor("Right", Some(Some(arrow(unknown(SynSwitch), t))));
-};
+     Option : (Type) -> Type   ≡   abs a -> + None + Some(a)
+     Either : (Type, Type) -> Type
+                                 ≡   abs a, b -> + L(a) + R(b)
+
+   The user's ctx holds them as `TypAbs`-bodied alias entries with
+   `(Type, …) -> Type` kind, and the constructors get polymorphic
+   schemas (`Some : poly a -> a -> Option(a)`, etc.) via
+   `Ctx.add_ctrs_with_params`.
+
+   The prelude functions (`option_map`, `option_bind`, etc.) stay
+   *gradually typed* rather than polymorphic — their signatures use
+   the applied form `Option(?)` / `Either(?, ?)` (which normalizes
+   to a `Sum` whose payloads are `?`), and the constructor
+   annotations baked into their `imp` Exps follow suit. */
+let var_typ = (name: string): Typ.t =>
+  Var(TyVar.of_written(name)) |> Typ.fresh;
+let var_tpat = (name: string): TPat.t => builtin_binder(name);
+let unknown_internal = Unknown(Internal) |> Typ.fresh;
 
 module Option = {
-  let t: Typ.t =
-    sum_type([
-      ("None", None),
-      ("Some", Some(Unknown(Internal) |> Typ.fresh)),
-    ]);
+  let params: list(TPat.t) = [var_tpat("a")];
+  /* `+ None + Some(a)` — the alias body before the `TypAbs`
+     wrapping. Used to derive both the stored alias type and the
+     constructor map. */
+  let body: Typ.t =
+    sum_type([("None", None), ("Some", Some(var_typ("a")))]);
+  /* The full parameterized alias type stored in the ctx:
+     `TypAbs(a, body)` (kind `(Type) -> Type`). */
+  let t: Typ.t = TypAbs(List.hd_exn(params), body) |> Typ.fresh;
+  /* `Option(?)` — gradually-typed instance. Used in builtin
+     function signatures (so the cursor inspector displays
+     `(Option(?), ? -> ?) -> Option(?)` rather than the noisy
+     `(+ None + Some(?), ? -> ?) -> + None + Some(?)`). The
+     parameterized alias itself (`t` above) is what's registered in
+     the user's typing ctx; the runtime annotations on the BUILTIN
+     constructors are monomorphic-with-`?` because the BUILTIN
+     functions are gradually typed. */
+  let applied: Typ.t =
+    TypParamAp(var_typ("Option"), unknown_internal) |> Typ.fresh;
+  /* Normalized form `Sum[None, Some(?)]` used as constructor
+     annotations baked into BUILTIN `imp` Exps. The runtime
+     constructor-match and `DHExp.ty_comparable` traversals don't
+     carry a ctx, so they can't resolve `Var("Option")` —
+     pre-normalize here. */
+  let applied_normalized: Typ.t =
+    sum_type([("None", None), ("Some", Some(unknown_internal))]);
 
   open IdTagged.FreshGrammar;
 
-  // Confirm that we want the type on the constructors for both expressions and patterns
-  let none = Exp.constructor("None", Some(Some(t)));
+  let none = Exp.constructor("None", Some(Some(applied_normalized)));
 
   let some =
-    Exp.constructor("Some", Some(Some(arrow(unknown(SynSwitch), t))));
+    Exp.constructor(
+      "Some",
+      Some(Some(arrow(unknown_internal, applied_normalized))),
+    );
 
-  let pat_none = Pat.constructor("None", Some(Some(t)));
+  let pat_none = Pat.constructor("None", Some(Some(applied_normalized)));
 
   let pat_some =
-    Pat.constructor("Some", Some(Some(arrow(unknown(SynSwitch), t))));
+    Pat.constructor(
+      "Some",
+      Some(Some(arrow(unknown_internal, applied_normalized))),
+    );
 
   let builtins: list(hazel_fn) = [
     {
@@ -73,13 +111,17 @@ module Option = {
                | Some(x) => Some(f(x))
              end|},
       name: "option_map",
-      arg: Prod([t, arrow(unknown(Internal), unknown(Internal))]),
-      ret: Unknown(Internal),
+      arg:
+        Prod([
+          Unlabeled(applied),
+          Unlabeled(arrow(unknown_internal, unknown_internal)),
+        ]),
+      ret: applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_map"),
+            fixpoint(
+              "option_map",
               fn(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
@@ -95,7 +137,6 @@ module Option = {
                 None,
                 Some("option_map+"),
               ),
-              None,
             )
           )
         );
@@ -107,13 +148,17 @@ module Option = {
                | Some x => f(x)
              end|},
       name: "option_bind",
-      arg: Prod([t, arrow(unknown(Internal), unknown(Internal))]),
-      ret: Unknown(Internal),
+      arg:
+        Prod([
+          Unlabeled(applied),
+          Unlabeled(arrow(unknown_internal, applied)),
+        ]),
+      ret: applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_bind"),
+            fixpoint(
+              "option_bind",
               fn(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
@@ -129,7 +174,6 @@ module Option = {
                 None,
                 Some("option_bind+"),
               ),
-              None,
             )
           )
         );
@@ -137,8 +181,8 @@ module Option = {
     },
     {
       name: "option_to_list",
-      arg: t.term,
-      ret: List(unknown(Internal)),
+      arg: applied.term,
+      ret: List(unknown_internal),
       str: {|fix option_to_list -> fun opt -> case opt
                | None => []
                | Some x => [x]
@@ -146,30 +190,416 @@ module Option = {
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_to_list"),
+            fixpoint(
+              "option_to_list",
               fn(
                 Pat.var("opt"),
                 match(
                   var("opt"),
                   [
-                    (pat_none, list_lit([])),
+                    (pat_none, list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.ap(pat_some, Pat.var("x")),
-                      list_lit([var("x")]),
+                      list_lit(~ty=unknown(Internal), [var("x")]),
                     ),
                   ],
                 ),
                 None,
                 Some("option_to_list+"),
               ),
-              None,
             )
           )
         );
       },
     },
   ];
+};
+
+/* A named handler takes one field of the general event, or is the
+   message itself. Its type and what is read from the browser's event
+   (HazelDOMEvent) both come from the tables here. */
+module Event = {
+  /* How a field of a record is read, and so its type. */
+  type source =
+    | Float
+    | Int
+    | Bool
+    | String
+    /* a TouchList */
+    | Points
+    /* the plain text of a DataTransfer */
+    | Transfer
+    /* a number of the element the event is about, not of the event */
+    | OfTarget;
+
+  /* Its label, and the browser's name for it. */
+  type field = (string, source, string);
+
+  type payload =
+    | Position
+    | Value
+    | Check
+    | Paste
+    /* a labeled tuple, by the name of its type */
+    | Record(string, list(field));
+
+  let same = (source, names) =>
+    List.map(String.split(names, ~on=' '), ~f=name => (name, source, name));
+  let modifiers = [
+    ("ctrl", Bool, "ctrlKey"),
+    ("shift", Bool, "shiftKey"),
+    ("alt", Bool, "altKey"),
+    ("meta", Bool, "metaKey"),
+  ];
+  let at = [("x", Float, "clientX"), ("y", Float, "clientY")];
+  let pointed = at @ same(Int, "button") @ modifiers;
+  let touch_point = [("id", Int, "identifier"), ...at];
+
+  let mouse = Record("MouseEvent", pointed);
+  let key = Record("KeyEvent", same(String, "key code") @ modifiers);
+  let wheel =
+    Record(
+      "WheelEvent",
+      pointed @ same(Float, "deltaX deltaY deltaZ") @ same(Int, "deltaMode"),
+    );
+  let pointer =
+    Record(
+      "PointerEvent",
+      pointed
+      @ same(Int, "pointerId")
+      @ same(String, "pointerType")
+      @ same(Int, "buttons")
+      @ same(Float, "pressure")
+      @ same(Bool, "isPrimary")
+      @ same(Float, "width height")
+      @ same(Int, "tiltX tiltY"),
+    );
+  let touch =
+    Record(
+      "TouchEvent",
+      same(Points, "touches changedTouches targetTouches") @ modifiers,
+    );
+  let drag =
+    Record("DragEvent", pointed @ [("text", Transfer, "dataTransfer")]);
+  let scroll =
+    Record(
+      "ScrollEvent",
+      [("left", OfTarget, "scrollLeft"), ("top", OfTarget, "scrollTop")],
+    );
+
+  /* The parts of the general event. */
+  let parts = [
+    ("mouse", mouse),
+    ("position", Position),
+    ("keyboard", key),
+    ("value", Value),
+    ("checked", Check),
+    ("wheel", wheel),
+    ("pointer", pointer),
+    ("touch", touch),
+    ("drag", drag),
+    ("paste", Paste),
+    ("scroll", scroll),
+  ];
+
+  let payload_type =
+    fun
+    | Position => prod([int(), int()])
+    | Value
+    | Paste => string()
+    | Check => bool()
+    | Record(name, _) => var(name);
+
+  let aliases = {
+    let record = fields =>
+      prod_entries(
+        List.map(fields, ~f=((label, source, _)) =>
+          labeled(
+            label,
+            switch (source) {
+            | Float
+            | OfTarget => float()
+            | Int => int()
+            | Bool => bool()
+            | String
+            | Transfer => string()
+            | Points => list(var("TouchPoint"))
+            },
+          )
+        ),
+      );
+    List.filter_map(
+      parts,
+      ~f=
+        fun
+        | (_, Record(name, fields)) => Some((name, record(fields)))
+        | (_, Position | Value | Check | Paste) => None,
+    )
+    @ [
+      ("TouchPoint", record(touch_point)),
+      (
+        "DomEvent",
+        prod_entries([
+          labeled("name", string()),
+          labeled("fields", var("JSON")),
+          ...List.map(parts, ~f=((label, payload)) =>
+               labeled(label, payload_type(payload))
+             ),
+        ]),
+      ),
+    ];
+  };
+
+  /* The exceptions to On + the browser's name include OnCheck on
+     change, and the At handlers on the same events as their siblings. */
+  let named: list((string, string, option(payload))) = {
+    let group = (payload, names) =>
+      List.map(names, ~f=name =>
+        ("On" ++ name, String.lowercase(name), payload)
+      );
+    group(
+      None,
+      ["Click", "MouseEnter", "MouseLeave", "Focus", "Blur", "Submit"],
+    )
+    @ [
+      ("OnDoubleClick", "dblclick", None),
+      ("OnCheck", "change", Some(Check)),
+    ]
+    @ group(Some(mouse), ["MouseDown", "MouseUp", "MouseMove"])
+    @ List.map(["Click", "MouseDown", "MouseUp", "MouseMove"], ~f=name =>
+        ("On" ++ name ++ "At", String.lowercase(name), Some(Position))
+      )
+    @ group(Some(key), ["KeyDown", "KeyUp"])
+    @ group(Some(Value), ["Input", "Change"])
+    @ group(Some(wheel), ["Wheel"])
+    @ group(
+        Some(pointer),
+        [
+          "PointerDown",
+          "PointerUp",
+          "PointerMove",
+          "PointerCancel",
+          "PointerEnter",
+          "PointerLeave",
+          "PointerOver",
+          "PointerOut",
+          "GotPointerCapture",
+          "LostPointerCapture",
+        ],
+      )
+    @ group(
+        Some(touch),
+        ["TouchStart", "TouchMove", "TouchEnd", "TouchCancel"],
+      )
+    @ group(
+        Some(drag),
+        [
+          "Drag",
+          "DragStart",
+          "DragEnd",
+          "DragEnter",
+          "DragLeave",
+          "DragOver",
+          "Drop",
+        ],
+      )
+    @ group(Some(Paste), ["Paste"])
+    @ group(Some(scroll), ["Scroll"]);
+  };
+
+  let attributes = msg => {
+    let on = result =>
+      Some(prod([string(), arrow(var("DomEvent"), result)]));
+    let response =
+      prod_entries([
+        labeled("message", msg),
+        labeled("preventDefault", bool()),
+        labeled("stopPropagation", bool()),
+      ]);
+    [("On", on(msg)), ("OnCustom", on(response))]
+    @ List.map(named, ~f=((name, _, payload)) =>
+        (
+          name,
+          Some(
+            switch (payload) {
+            | None => msg
+            | Some(payload) => arrow(payload_type(payload), msg)
+            },
+          ),
+        )
+      );
+  };
+};
+
+/* What a livelit draws, as a value. HazelDOM (haz3lcore) renders these
+   constructors, and only these, to the page: the sum is the list of
+   allowed elements and attributes. Event handlers are values too, and
+   what they produce is the msg the renderer dispatches.
+
+   The constructors of Html and Attr are global, like JSON's, until
+   Modules II, when they move into Html and Attr modules, as on
+   livelits-mvp-core2. */
+module HTML = {
+  /* Children and attributes all dispatch the enclosing view's message. */
+  let params = [var_tpat("m")];
+  let msg = () => var_typ("m");
+  let item = name => TypParamAp(var_typ(name), msg()) |> Typ.fresh;
+  /* The many occurrences in the sum share one type, so that expanding
+     Html in an elaborated term only visits the payload once. */
+  let attrs_only = list(item("Attr"));
+  let children = list(item("Html"));
+  let elem_body = prod([attrs_only, children]);
+
+  /* One table for the type and the renderer. Most elements only differ
+     in their tag. A select and its options share the selected value. */
+  type element =
+    | Parent(string)
+    | Leaf(string)
+    | Text
+    | Break
+    | TextArea
+    | Select
+    | Option
+    | Custom
+    | Keyed;
+
+  let elements = {
+    let tags = (kind, names) =>
+      String.split(names, ~on=' ')
+      |> List.map(~f=name => (name, kind(String.lowercase(name))));
+    let parents = tags(tag => Parent(tag));
+    [
+      ("Text", Text),
+      ("Br", Break),
+      ("TextArea", TextArea),
+      ("Select", Select),
+      ("Option", Option),
+      ("Anchor", Parent("a")),
+      ("Node", Custom),
+      ("Keyed", Keyed),
+    ]
+    @ tags(tag => Leaf(tag), "Input Img Hr Wbr Col Source Track")
+    @ parents("Div Span P Pre Code Blockquote H1 H2 H3 H4 H5 H6")
+    @ parents("Header Footer Nav Main Section Article Aside Address")
+    @ parents("Ul Ol Li Dl Dt Dd Figure Figcaption")
+    @ parents("Strong Em B I U S Small Sub Sup Mark Q Cite Dfn Abbr Time")
+    @ parents("Var Samp Kbd Bdi Bdo Ins Del Ruby Rt Rp")
+    @ parents("Table Caption Colgroup Thead Tbody Tfoot Tr Th Td")
+    @ parents("Form Label Button Fieldset Legend Datalist Optgroup Output")
+    @ parents("Progress Meter Details Summary Menu Audio Video Math");
+  };
+
+  let t: Typ.t =
+    sum_type(
+      List.map(elements, ~f=((name, kind)) =>
+        (
+          name,
+          switch (kind) {
+          | Text => Some(string())
+          | Break => None
+          | Parent(_)
+          | Select => Some(elem_body)
+          | Leaf(_) => Some(attrs_only)
+          | TextArea
+          | Option => Some(prod([attrs_only, string()]))
+          | Custom => Some(prod([string(), attrs_only, children]))
+          | Keyed =>
+            Some(
+              prod([
+                string(),
+                attrs_only,
+                list(prod([string(), item("Html")])),
+              ]),
+            )
+          },
+        )
+      ),
+    );
+
+  let attr: Typ.t =
+    sum_type(
+      [
+        /* Identity */
+        ("Id", Some(string())),
+        ("For", Some(string())),
+        ("TabIndex", Some(int())),
+        ("Class", Some(string())),
+        ("Classes", Some(list(string()))),
+        /* Common properties */
+        ("Disabled", Some(bool())),
+        ("Placeholder", Some(string())),
+        ("Value", Some(string())),
+        ("Checked", Some(bool())),
+        ("Selected", Some(bool())),
+        ("ReadOnly", Some(bool())),
+        ("Required", Some(bool())),
+        ("AutoFocus", Some(bool())),
+        /* Links and media. No Alt: that name is KeyMod's; write
+           Create("alt", text). */
+        ("Href", Some(string())),
+        ("Src", Some(string())),
+        ("Title", Some(string())),
+        ("Target", Some(string())),
+        /* Inputs */
+        ("Type", Some(string())),
+        ("Name", Some(string())),
+        ("Min", Some(string())),
+        ("Max", Some(string())),
+        ("Step", Some(string())),
+        ("MaxLength", Some(int())),
+        ("Pattern", Some(string())),
+        /* Layout */
+        ("Width", Some(string())),
+        ("Height", Some(string())),
+        ("ColSpan", Some(int())),
+        ("RowSpan", Some(int())),
+        /* Styling: (property, value) pairs */
+        ("Style", Some(list(prod([string(), string()])))),
+        /* data-{name}={value} */
+        ("Data", Some(prod([string(), string()]))),
+        /* Any other attribute: (name, value), or a boolean one */
+        ("Create", Some(prod([string(), string()]))),
+        ("BoolAttr", Some(prod([string(), bool()]))),
+      ]
+      @ Event.attributes(msg()),
+    );
+};
+
+module Either = {
+  let params: list(TPat.t) = [var_tpat("a"), var_tpat("b")];
+  let body: Typ.t =
+    sum_type([("L", Some(var_typ("a"))), ("R", Some(var_typ("b")))]);
+  /* `TypAbs(Tuple([a, b]), body)` — the parameterized alias stored
+     in the ctx with kind `(Type, Type) -> Type`. */
+  let t: Typ.t = {
+    let tuple_binder: TPat.t = Tuple(params) |> TPat.fresh;
+    TypAbs(tuple_binder, body) |> Typ.fresh;
+  };
+  /* `Either(?, ?)` — gradually-typed instance used in builtin
+     function signatures. Surface form for nice display. */
+  let applied: Typ.t = {
+    let args: Typ.t =
+      TypTuple([unknown_internal, unknown_internal]) |> Typ.fresh;
+    TypParamAp(var_typ("Either"), args) |> Typ.fresh;
+  };
+  /* Normalized form for runtime constructor annotations. */
+  let applied_normalized: Typ.t =
+    sum_type([
+      ("L", Some(unknown_internal)),
+      ("R", Some(unknown_internal)),
+    ]);
+
+  open IdTagged.FreshGrammar;
+  let pat_left =
+    Pat.constructor(
+      "L",
+      Some(Some(arrow(unknown_internal, applied_normalized))),
+    );
+  let pat_right =
+    Pat.constructor(
+      "R",
+      Some(Some(arrow(unknown_internal, applied_normalized))),
+    );
 };
 
 module JSON = {
@@ -283,7 +713,10 @@ module Shortcut = {
           Forward,
           ctr("Bound"),
           tuple([
-            list_lit(List.map(~f=exp_of_key_mod, mods)),
+            list_lit(
+              ~ty=unknown(Internal),
+              List.map(~f=exp_of_key_mod, mods),
+            ),
             string(key),
           ]),
         )
@@ -314,7 +747,7 @@ module Shortcut = {
             Unboxing.unbox(ListLit, mods),
             Unboxing.unbox(Atom(String), key),
           ) {
-          | (Matches(ms), Matches(k)) =>
+          | (Matches((ms, _)), Matches(k)) =>
             Some(Bound(List.filter_map(~f=key_mod_of_exp, ms), k))
           | _ => None
           }
@@ -407,21 +840,29 @@ module Color = {
   let ctr = (name: string): Exp.t =>
     IdTagged.FreshGrammar.Exp.constructor(name, None);
 
-  let rec exp_of: t => Exp.t =
-    fun
-    | Transparent => ctr("Transparent")
-    | Oklch(l, c, h) =>
+  /* The color as a value, which is what the color builtins return. Unlike
+     `ctr`, which writes syntax, its constructors carry their type, as they do
+     in every elaborated term: a cast to ColorValue comes off a constructor
+     only if that type agrees. */
+  let rec exp_of: t => Exp.t = {
+    let applied = (name, arg) =>
       IdTagged.FreshGrammar.Exp.(
-        ap(Forward, ctr("Oklch"), tuple([float(l), float(c), float(h)]))
-      )
-    | Rgb(r, g, b) =>
-      IdTagged.FreshGrammar.Exp.(
-        ap(Forward, ctr("Rgb"), tuple([int(r), int(g), int(b)]))
-      )
-    | Fade(inner, a) =>
-      IdTagged.FreshGrammar.Exp.(
-        ap(Forward, ctr("Fade"), tuple([exp_of(inner), float(a)]))
+        ap(
+          Forward,
+          constructor(name, Some(Some(arrow(unknown(SynSwitch), typ)))),
+          arg,
+        )
       );
+    IdTagged.FreshGrammar.Exp.(
+      fun
+      | Transparent => constructor("Transparent", Some(Some(typ)))
+      | Oklch(l, c, h) =>
+        applied("Oklch", tuple([float(l), float(c), float(h)]))
+      | Rgb(r, g, b) => applied("Rgb", tuple([int(r), int(g), int(b)]))
+      | Fade(inner, a) =>
+        applied("Fade", tuple([exp_of(inner), float(a)]))
+    );
+  };
 
   /* Strip ascriptions first: a builtin's result carries an ascription to its
      declared return type, so `color_with_lightness(...)` decodes as
@@ -723,48 +1164,92 @@ module Color = {
     };
 };
 
-// List of type aliases to add to the context
-let type_aliases: list((string, Typ.t)) = [
-  ("Ord", Ord.t),
-  ("Option", Option.t),
-  ("Either", Either.t),
-  ("JSON", JSON.t),
-  ("KeyMod", Shortcut.key_mod_typ),
-  ("Shortcut", Shortcut.typ),
-  ("ColorValue", Color.typ),
-  ("$Meta", meta_type),
+/* Type aliases registered in the prelude ctx, with their type
+   parameters (none for most; [a] for `Option`, [a, b] for `Either`) so
+   their constructors get matching polymorphic schemas
+   (`Some : poly a -> a -> Option(a)`) via `add_ctrs_with_params`. The
+   stored type of a parameterized alias is its `abs` (`Option.t`); the
+   constructors come from its body. */
+let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
+  ("Ord", [], Ord.t, Ord.t),
+  ("Option", Option.params, Option.t, Option.body),
+  ("Either", Either.params, Either.t, Either.body),
+  ("JSON", [], JSON.t, JSON.t),
+  (
+    "Html",
+    HTML.params,
+    rec_(builtin_binder("Html"), Typ.type_function(HTML.params, HTML.t)),
+    HTML.t,
+  ),
+  (
+    "Attr",
+    HTML.params,
+    Typ.type_function(HTML.params, HTML.attr),
+    HTML.attr,
+  ),
+  ("KeyMod", [], Shortcut.key_mod_typ, Shortcut.key_mod_typ),
+  ("Shortcut", [], Shortcut.typ, Shortcut.typ),
+  ("ColorValue", [], Color.typ, Color.typ),
+  ("$Meta", [], meta_type, meta_type),
 ];
 
-let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
+let create_type_alias =
+    (~params: list(TPat.t)=[], name: string, typ: Typ.t): Ctx.entry =>
   Ctx.TVarEntry({
     name: TyVar.of_written(name),
+    in_term: TyVar.of_written(name),
     id: Id.invalid,
+    written_at: None,
     kind: Ctx.Singleton(typ),
+    typ_kind: TypKind.of_param_count(List.length(params)),
   });
 
-// Convert type aliases to context entries
-let types: list(Ctx.entry) =
-  List.map(~f=((name, typ)) => create_type_alias(name, typ), type_aliases);
+/* Product types: names to annotate with, but no constructors. */
+let product_aliases: list((string, Typ.t)) = Event.aliases;
 
-// Add constructors for type aliases to the context
+/* TVarEntries for each alias, with the kind matching the param count
+   (`Type` for n=0, `(Type) -> Type` for n=1, etc.), and for each
+   product alias, of kind `Type`. */
+let types: list(Ctx.entry) =
+  List.map(
+    ~f=
+      ((name, params, typ, _body)) => create_type_alias(~params, name, typ),
+    parameterized_aliases
+    @ List.map(~f=((name, typ)) => (name, [], typ, typ), product_aliases),
+  );
+
+/* Constructor entries. For each parameterized alias, register its
+   constructors with the params so they get polymorphic schemas
+   (`Some : poly a -> a -> Option(a)`, etc.). For non-parameterized
+   aliases (Ord, $Meta), `add_ctrs_with_params` with `params=[]`
+   collapses to the original `add_ctrs` behavior. */
 let constructors: Ctx.t = {
   List.fold_left(
     ~f=
-      (ctx, (name, typ)) => {
+      (ctx, (name, params, _typ, body)) => {
         let cons_map =
-          switch (Typ.term_of(typ)) {
+          switch (Typ.term_of(body)) {
           | Sum(cons_map) => cons_map
           | Rec(_, tbody) =>
             switch (Typ.term_of(tbody)) {
             | Sum(cons_map) => cons_map
-            | _ => failwith("Type alias must be a sum type")
+            /* Builtin ADTs are all sum types, so any other body under `rec` is
+               a mistake in the builtin's definition. */
+            | _ => failwith("Type alias body must be a sum type")
             }
-          | _ => failwith("Type alias must be a sum type")
+          /* Builtin ADTs are all sum types, so any other body is a mistake in
+             the builtin's definition. */
+          | _ => failwith("Type alias body must be a sum type")
           };
-        Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map);
+        Ctx.add_ctrs_with_params(
+          ctx,
+          TyVar.of_written(name),
+          List.is_empty(params) ? [] : [params],
+          cons_map,
+        );
       },
     ~init=Ctx.empty,
-    type_aliases,
+    parameterized_aliases,
   );
 };
 
@@ -779,8 +1264,8 @@ let of_atom_compare =
   let ty = Typ.fresh_atom(Atom.cls_of_kind(kind));
   BuiltinsUtil.{
     name,
-    arg: Prod([ty, ty]),
-    ret: Ord.t.term,
+    arg: Prod([Unlabeled(ty), Unlabeled(ty)]),
+    ret: Ord.named.term,
     imp:
       binary((d1, d2) => {
         let-unbox n1 = (Atom(kind), d1);
@@ -802,8 +1287,8 @@ let of_atom_compare =
 let invert_ord: BuiltinsUtil.fn =
   BuiltinsUtil.{
     name: "invert_ord",
-    arg: Ord.t.term,
-    ret: Ord.t.term,
+    arg: Ord.named.term,
+    ret: Ord.named.term,
     imp: d =>
       switch (DHExp.term_of(d)) {
       | Constructor("Lt", _) => Some(Ord.gt)

@@ -1,18 +1,28 @@
 open Language;
 
-/* Whether an algebra step may replace `from_`, a part of `goal`, by `to_`.
-   `ctx` is the context of the goal, whose variables stand for values.
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type refusal =
+  | UnknownType
+  | Float
+  | HasHole
+  | TooLarge
+  | NotEqual;
 
-   Both sides are read as polynomials over Int, SInt or Nat: literals, `+`,
-   `-`, `*`, and `**` whose exponent is a constant. Any other operand of that
-   type, such as a division or a function call, is opaque: equal only to
-   itself. Accepted are sides that are the same polynomial and have the same
-   operands that may fail or run forever. Then, whatever the variables stand
-   for, either both sides have the same value or neither has one.
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type result =
+  | Valid
+  | Refused(refusal);
 
-   Refused altogether are:
-   - Float: its `+` and `*` round, so that they are not even associative;
-   - an operand whose type is not known: `x + 0` fails on a string `x`;
-   - an operand with a hole in it, as two holes can be filled differently. */
+let refusal_message: refusal => string;
+
+/* For all values of the variables in ctx, a valid replacement of from_
+   in goal by to_ preserves the numeric result, including having no value.
+   Both terms are elaborated. We compare polynomials over Int, SInt or Nat
+   with constant nonnegative powers, up to an expansion limit. We refuse
+   Float arithmetic, unknown operand types, static errors and holes.
+
+   A division, call or other opaque operand is equal only to itself. It
+   must occur on both sides since it may fail or diverge. This applies
+   even to variables bound inside the goal, such as function parameters. */
 let check_rewrite:
-  (~ctx: SemanticCtx.t, ~goal: Exp.t, ~from_: Exp.t, ~to_: Exp.t) => bool;
+  (~ctx: SemanticCtx.t, ~goal: Exp.t, ~from_: Exp.t, ~to_: Exp.t) => result;

@@ -2,8 +2,6 @@
 // This file is bundled into bundle.js as part of the build process.
 import {NinjaKeys} from 'ninja-keys';
 import hotkeys from 'hotkeys-js'
-// Hazel's algebra steps no longer use Algebrite. It stays for PR 3004, which
-// checks its own algebra steps with it.
 import Algebrite from 'algebrite';
 window.Algebrite = Algebrite;
 

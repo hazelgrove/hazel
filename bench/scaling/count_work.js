@@ -1,9 +1,9 @@
-// Preloaded by node (-r) ahead of scaling.bc.js: defines takeWork(), the work
+// Preloaded by node (-r) ahead of scaling.bc.js or hazel_bench.bc.js: defines takeWork(), the work
 // done since it was last called. See docs/performance.md, "Scaling benchmarks".
 //
 // Work is V8's precise block coverage, summed over the bundle: how many times
 // each function was entered and each loop body, branch and continuation ran.
-// Function entries alone (perf_work.re's editor_calls) are not enough here:
+// Function entries alone are not enough here:
 // js_of_ocaml compiles a self tail call to a loop, so a quadratic walk down a
 // list can be a single entry. V8 only instruments blocks in functions compiled
 // after coverage starts, so this has to run before the bundle loads.

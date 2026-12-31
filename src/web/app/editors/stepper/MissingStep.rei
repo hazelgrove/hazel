@@ -5,11 +5,9 @@ module Model: {
     | RewritesOpen({
         editor: CodeEditable.Model.t,
         cached_exp: Util.Calc.saved(Language.Exp.t),
-        cached_result: option(bool),
+        cached_result: option(RewriteChecker.result),
       })
     | NoneOpen;
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type assumptions = list(AssumptionBox.Model.t);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     next_steps: Util.Calc.saved(Language.EvaluatorStep.status),
@@ -17,7 +15,6 @@ module Model: {
     selected_id: Util.Calc.saved(option(Haz3lcore.Id.t)),
     selected_exp: Util.Calc.saved(option(Language.Exp.t)),
     full_exp: Util.Calc.saved(Language.Exp.t),
-    assumptions: Util.Calc.saved(option(assumptions)),
     open_box,
     cached_ctx: Util.Calc.saved(Language.SemanticCtx.t),
   };
@@ -32,7 +29,7 @@ module Update: {
   type t =
     | ToggleAxioms
     | ProposeRewrite
-    | UpdateResult(bool)
+    | UpdateResult(RewriteChecker.result)
     | RewriteEditorAction(CodeEditable.Update.t)
     | AxiomBoxAction(AxiomsBox.Update.t);
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);

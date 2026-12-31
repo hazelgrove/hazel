@@ -2,9 +2,9 @@ open Util;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
-  test_map: TestMap.t,
+  test_map: list(TestMap.report),
   statuses: list(TestStatus.t),
-  hints: list(string),
+  hints: list(option(string)),
   descriptions: list(string),
   total: int,
   passing: int,
@@ -12,15 +12,18 @@ type t = {
   unfinished: int,
 };
 
-let mk_results = (~descriptions=[], test_map: TestMap.t): t => {
-  test_map,
-  statuses: test_map |> List.map(~f=r => r |> snd |> TestMap.joint_status),
-  descriptions,
-  hints: TestMap.hints(test_map),
-  total: TestMap.count(test_map),
-  passing: TestMap.count_status(Pass, test_map),
-  failing: TestMap.count_status(Fail, test_map),
-  unfinished: TestMap.count_status(Indet, test_map),
+let mk_results = (~descriptions=[], tests: TestMap.t): t => {
+  let test_map = TestMap.to_list(tests);
+  {
+    test_map,
+    statuses: test_map |> List.map(~f=r => r |> snd |> TestMap.joint_status),
+    descriptions,
+    hints: TestMap.hints(test_map),
+    total: List.length(test_map),
+    passing: TestMap.count_status(Pass, test_map),
+    failing: TestMap.count_status(Fail, test_map),
+    unfinished: TestMap.count_status(Indet, test_map),
+  };
 };
 
 let result_summary_str =

@@ -614,11 +614,27 @@ and Stepper: {
          ~print="get_validity called before calculate on stepper",
        );
 
+  /* A refused algebra step keeps its continuation for the next edit.
+     The continuation has no current goal, so only persistence sees it. */
+  let refused = (kind: step_kind_model) =>
+    switch (kind) {
+    | AlgebriteStep({ next_exp: Calculated(None), _ }) => true
+    | AlgebriteStep(_)
+    | SingleStep(_)
+    | AxiomStep(_)
+    | MissingStep(_)
+    | InductionStep(_)
+    | ForallStep(_) => false
+    };
+
+  let active_next = (step: step_model) =>
+    refused(step.step_kind) ? None : step.next_step;
+
   let rec update =
           (~settings, action: step_action, model: step_model)
           : Updated.t(step_model) => {
     Updated.(
-      switch (action, model.step_kind, model.next_step) {
+      switch (action, model.step_kind, active_next(model)) {
       | (EditorAction(ea), _, _) =>
         switch (model.editor) {
         | Calc.Pending => model |> raise_invalid_action
@@ -641,6 +657,7 @@ and Stepper: {
         {
           ...model,
           step_kind: MissingStep(MissingStep.Model.init),
+          next_step: None,
         }
         |> return
       | (StepForward(idx), MissingStep(ms), _) =>
@@ -746,9 +763,14 @@ and Stepper: {
       |> {
         let.calc settings = settings
         and.calc expr = expr
-        and.calc _ctx = ctx
+        and.calc scope = ctx
         and.calc _ana = ana;
-        expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
+        expr
+        |> CodeWithStatics.Model.mk_from_exp(
+             ~ctx=SemanticCtx.get_ctx(scope),
+             ~settings,
+             ~root=Exp,
+           );
       };
     let info_map =
       info_map
@@ -787,7 +809,7 @@ and Stepper: {
         let (next_step, last_expr, next_validity) =
           calculate(~settings, ~exp=next_expr, ~ctx, ~ana, next_step);
         (Some(next_step), last_expr, next_validity);
-      | None => (None, expr, inner_validity)
+      | None => (refused(step_kind) ? next_step : None, expr, inner_validity)
       };
 
     let proof_validity =
@@ -811,12 +833,17 @@ and Stepper: {
       || Calc.is_new(settings)
       || Calc.is_new(ctx)
       || Calc.is_new(ana);
+    /* The expression is already elaborated, so its operators and literals are
+       decided. A theorem's context comes from the program's and has its use
+       mode, which would decide them again. */
+    let elaborated_ctx =
+      Ctx.set_use_mode(Calc.get_value(ctx) |> SemanticCtx.get_ctx, None);
     let editor =
       CodeSelectable.Update.calculate(
         ~is_dynamic_term=true,
         ~settings=Calc.get_value(settings),
         ~is_edited,
-        ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
+        ~ctx=elaborated_ctx,
         ~dynamics=Dynamics.Map.empty,
         ~ana=Calc.get_value(ana),
         ~stitch=_ => Calc.get_value(expr),
@@ -843,7 +870,7 @@ and Stepper: {
           (~inject, ~focus: step_focus, model: step_model)
           : Cursor.cursor(step_action) => {
     Cursor.(
-      switch (focus, model.step_kind, model.next_step) {
+      switch (focus, model.step_kind, active_next(model)) {
       | (StepKindFocus(sk), skm, _) =>
         let+ ci =
           StepKind.get_cursor_info(
@@ -891,6 +918,7 @@ and Stepper: {
     let showing_history = globals.settings.core.evaluation.stepper_history;
     let this_step_shown =
       is_last_step
+      || refused(model.step_kind)
       || showing_history
       && (!is_skipped_step || showing_skiped_steps);
     let current_step =
@@ -920,10 +948,10 @@ and Stepper: {
             |> List.map(~f=step => step |> EvaluatorStep.get_step_id)
           | _ => []
           };
-        let selected_exp =
+        let selected_id =
           switch (model.step_kind) {
           | MissingStep(m) =>
-            m.selected_exp |> Calc.get_saved_opt |> Option.join
+            m.selected_id |> Calc.get_saved_opt |> Option.join
           | _ => None
           };
         let refls =
@@ -968,7 +996,7 @@ and Stepper: {
               | Some(Here(_)) => true
               | _ => false
               },
-            ~selected_id=selected_exp |> Option.map(~f=Exp.rep_id),
+            ~selected_id,
             ~overlays=
               switch (model.step_kind) {
               | MissingStep(m)
@@ -1030,20 +1058,34 @@ and Stepper: {
             },
           );
         let justification =
-          StepKind.view_justification(
-            ~globals: Globals.t,
-            ~take_focus=f => take_focus(StepKindFocus(f)),
-            ~hide_stepper,
-            ~inject=a => inject(StepKindAction(a)),
-            ~is_toplevel,
-            ~focus=
-              switch (focus) {
-              | Some(StepKindFocus(sk)) => Some(sk)
-              | _ => None
-              },
-            ~undo,
-            model.step_kind,
-          );
+          if (refused(model.step_kind)) {
+            WebUtil.div_c(
+              "stepper-controls",
+              [
+                WebUtil.Node.text("Algebra cannot verify this step"),
+                Widgets.button(
+                  Icons.trash,
+                  _ => inject(RemoveStep),
+                  ~tooltip="Remove step",
+                ),
+              ],
+            );
+          } else {
+            StepKind.view_justification(
+              ~globals: Globals.t,
+              ~take_focus=f => take_focus(StepKindFocus(f)),
+              ~hide_stepper,
+              ~inject=a => inject(StepKindAction(a)),
+              ~is_toplevel,
+              ~focus=
+                switch (focus) {
+                | Some(StepKindFocus(sk)) => Some(sk)
+                | _ => None
+                },
+              ~undo,
+              model.step_kind,
+            );
+          };
         let step_content =
           StepKind.view_content(
             ~globals,
@@ -1099,7 +1141,7 @@ and Stepper: {
                 Some(inject(RemoveStep));
               },
           ),
-        model.next_step,
+        active_next(model),
       )
       |> Option.value(~default=[]);
     current_step @ next_step;

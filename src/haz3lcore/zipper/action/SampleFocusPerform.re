@@ -89,8 +89,7 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
   );
 };
 
-let toggle_pin_call =
-    (z: Zipper.t, call_stack, capture: option(Sample.Capture.t)): Zipper.t =>
+let toggle_pin_call = (z: Zipper.t, call_stack): Zipper.t =>
   update(z, sample_focus => {
     switch (sample_focus.pinned_stack) {
     | Some(existing) when CallStack.equal(call_stack, existing) => {
@@ -99,28 +98,20 @@ let toggle_pin_call =
         pinned_span: None,
       }
     | _ =>
-      /* Prefer the pinned sample's own identity (carried on the action
-       * by sites that have it in hand); fall back to decomposing the
-       * pin stack [probed_ap_frame, ...sample_stack] — identity without
-       * `opened`, ambiguous across iterations of the same site. */
+      /* The pin stack [call_frame, ...sample_stack] names the call, whose
+       * span is the call site's sample at sample_stack (opened=None
+       * takes the first). If the call site is not probed, nothing
+       * resolves the span and the pin filters by stack instead
+       * (Selection.filter_by_pin). */
       let pinned_span: option(Sample.span_ref) =
-        switch (capture) {
-        | Some(c) =>
+        switch (call_stack) {
+        | [head, ...sample_stack] =>
           Some({
-            probe_id: c.probe_id,
-            stack: c.call_stack,
-            opened: Some(c.step_start),
+            probe_id: head.id,
+            stack: sample_stack,
+            opened: None,
           })
-        | None =>
-          switch (call_stack) {
-          | [head, ...sample_stack] =>
-            Some({
-              probe_id: head.id,
-              stack: sample_stack,
-              opened: None,
-            })
-          | [] => None
-          }
+        | [] => None
         };
       {
         ...sample_focus,
@@ -180,7 +171,7 @@ let set_index = (z: Zipper.t, i: int): Zipper.t =>
 let go = (z: Zipper.t, a: Action.sample_focus): Zipper.t =>
   switch (a) {
   | Capture(sample, id) => capture(z, sample, id)
-  | TogglePin(call_stack, capture) => toggle_pin_call(z, call_stack, capture)
+  | TogglePin(call_stack) => toggle_pin_call(z, call_stack)
   | SetIndex(i) => set_index(z, i)
   | Reset => reset(z)
   };
