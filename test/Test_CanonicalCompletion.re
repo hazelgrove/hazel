@@ -2359,26 +2359,26 @@ let project_token = (token: string, seg: Segment.t): Segment.t => {
   );
 };
 
-let rec has_projector = (seg: Segment.t): bool =>
-  List.exists(
-    ~f=
-      (p: Piece.t) =>
-        switch (p) {
-        | Projector(_) => true
-        | Tile(t) => List.exists(~f=has_projector, t.children)
-        | Grout(_)
-        | Secondary(_) => false
-        },
-    seg,
-  );
-
 let projected_content_test = (~name, ~input, ~projected, ~expected) =>
   test_case(
     name,
     `Quick,
     () => {
       let seg = project_token(projected, must_parse(input));
-      check(bool, "fixture has a projector", true, has_projector(seg));
+      check(
+        bool,
+        "fixture has a projector",
+        true,
+        Segment.exists_deep(
+          ~f=
+            fun
+            | Piece.Projector(_) => true
+            | Tile(_)
+            | Grout(_)
+            | Secondary(_) => false,
+          seg,
+        ),
+      );
       let result =
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       check(
