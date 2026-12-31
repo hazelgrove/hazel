@@ -636,7 +636,8 @@ module Session = {
       | Some(PTheorem(saved)) =>
         check(option(string), "no local title", None, saved.title);
         proved("student export", reopen(exercise, saved));
-      | _ => fail("expected theorem")
+      | None
+      | Some(PCode(_) | PDerivation(_)) => fail("expected theorem")
       };
     });
 
