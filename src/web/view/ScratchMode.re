@@ -602,6 +602,8 @@ let read_share = () =>
   |> Option.map(~f=text => {
        let name =
          JsUtil.QueryParams.get_param("name")
+         /* IndexedDB would replace invalid bytes after the name collision check. */
+         |> Option.filter(~f=Stdlib.String.is_valid_utf_8)
          |> Option.value(~default="Unknown Share");
        (name, text);
      });

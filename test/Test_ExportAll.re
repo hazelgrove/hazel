@@ -665,6 +665,14 @@ let share_utf8 = () => {
   );
 };
 
+let truncated_name = () =>
+  with_link("share=1:8&name=%E4", _ => {
+    let opened = load_pad();
+    check_current("Unknown Share", "8", opened);
+    Editors.Store.link_followed(Scratch(opened));
+    check_current("Unknown Share", "8", load_pad());
+  });
+
 let rejected_in_tutorial = () =>
   with_link(
     ~warnings=["This share link is incomplete."],
@@ -723,6 +731,7 @@ let tests = (
       `Quick,
       rejected_in_tutorial,
     ),
+    test_case("a cut name leaves the program intact", `Quick, truncated_name),
     test_case("an unreadable link is removed", `Quick, malformed_share),
     test_case(
       "complete empty and non-ASCII links open",
