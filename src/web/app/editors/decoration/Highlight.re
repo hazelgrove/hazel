@@ -88,7 +88,7 @@ let multiline = (~comment, token, (m: Measured.measurement, (left, right))) => {
         };
       },
     );
-  ListUtil.interleave(shards, List.init(last, ~f=_ => [None])) |> List.concat;
+  List.intersperse(shards, ~sep=[None]) |> List.concat;
 };
 
 /* A row to draw, or a blank row (whitespace only, or empty) inside the
@@ -437,7 +437,6 @@ let outline_path =
   | [] => []
   | [first, ..._] =>
     let last = List.last_exn(rows);
-    let n = List.length(rows);
 
     let lx = (row: row_data) => left_x(row) -. origin_col;
     let rx = (row: row_data) => right_x(row) -. origin_col;
@@ -452,50 +451,27 @@ let outline_path =
         H({ x: rx(first) }),
       ];
 
-    let right_side =
-      rows
-      |> List.mapi(~f=(i, row) => {
-           let chevron = ShardDec.chevron(row.right_tip, Right);
-           let step =
-             if (i < n - 1) {
-               let next = List.nth_exn(rows, i + 1);
-               let rx_cur = rx(row);
-               let rx_next = rx(next);
-               if (Float.equal(rx_cur, rx_next)) {
-                 [];
-               } else {
-                 [SvgUtil.Path.H({ x: rx_next })];
-               };
-             } else {
-               [];
-             };
-           chevron @ step;
-         })
+    /* Each edge starts where the previous row left off. */
+    let side = (direction, x, tip, start, rows) =>
+      List.folding_map(
+        rows,
+        ~init=x(start),
+        ~f=(previous, row) => {
+          let current = x(row);
+          let edge = ShardDec.chevron(tip(row), direction);
+          (
+            current,
+            Float.equal(previous, current)
+              ? edge : [SvgUtil.Path.H({ x: current }), ...edge],
+          );
+        },
+      )
       |> List.concat;
 
+    let right_side = side(Right, rx, row => row.right_tip, first, rows);
     let bottom = [SvgUtil.Path.H({ x: lx(last) })];
-
-    let rows_rev = List.rev(rows);
     let left_side =
-      rows_rev
-      |> List.mapi(~f=(i, row) => {
-           let chevron = ShardDec.chevron(row.left_tip, Left);
-           let step =
-             if (i < n - 1) {
-               let next_up = List.nth_exn(rows_rev, i + 1);
-               let lx_cur = lx(row);
-               let lx_next = lx(next_up);
-               if (Float.equal(lx_cur, lx_next)) {
-                 [];
-               } else {
-                 [SvgUtil.Path.H({ x: lx_next })];
-               };
-             } else {
-               [];
-             };
-           chevron @ step;
-         })
-      |> List.concat;
+      side(Left, lx, row => row.left_tip, last, List.rev(rows));
 
     top @ right_side @ bottom @ left_side @ [SvgUtil.Path.Z];
   };
