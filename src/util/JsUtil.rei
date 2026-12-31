@@ -109,6 +109,7 @@ let watch_font:
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
+  let remove_params: list(string) => unit;
   /* `None` removes the param */
   let set_param: (string, option(string)) => unit;
 };
