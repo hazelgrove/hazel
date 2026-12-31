@@ -274,7 +274,7 @@ let rec evaluate =
               state :=
                 {
                   ...before,
-                  tests,
+                  tests: TestMap.rollback(~before=before.tests, tests),
                 };
               cache := entries;
               incr(timeouts);

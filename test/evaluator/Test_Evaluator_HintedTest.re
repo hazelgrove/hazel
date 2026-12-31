@@ -68,22 +68,13 @@ let test_series = {
 };
 
 let reports = (definition, tests) => {
-  let term =
+  let (state, _) =
     Web.EditorUtil.append_exp(
       parse_exp("let f = fun x -> " ++ definition ++ " in ()"),
       tests,
     )
-    |> elaborate_term;
-  switch (
-    Evaluator.evaluate_and_limit(
-      ~step_limit=4000,
-      ~env=Builtins.env_init,
-      term,
-    )
-  ) {
-  | StepLimitExceeded => fail("a test exhausted the program budget")
-  | LimitedCompleted((_, state)) => TestResults.mk_results(state.tests)
-  };
+    |> Test_TypeSafety.checked_reports;
+  TestResults.mk_results(state.tests);
 };
 
 let grade = (before: TestResults.t, after, hints) =>
