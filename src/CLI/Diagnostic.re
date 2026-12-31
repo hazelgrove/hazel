@@ -3,13 +3,13 @@
 // Centralizes the source-location lookup, gutter/caret rendering, and
 // severity-prefix machinery used by every command that surfaces statics
 // output to the terminal. Callers supply the original program text, the
-// path string used in headers, a Measured.t for id->position lookups, and
+// path string used in headers, a SourceSpans.t for id->position lookups, and
 // either an `Info.t` (for the error/warning variants) or a raw message.
 
 let lines_of_string = (s: string): array(string) =>
   Array.of_list(String.split(Util.StringUtil.unix_linebreaks(s), ~on='\n'));
 
-/* `Measured` positions are display COLUMNS (a wide cluster counts two, same
+/* Source positions are display COLUMNS (a wide cluster counts two, same
    as a terminal cell), so padding by `col` spaces lines the carets up. Raw
    source lines, on the other hand, are bytes — see `slice_columns`. */
 let make_caret_line = (col: int, len: int): string => {
@@ -101,12 +101,18 @@ let format_diagnostic =
   };
 };
 
-/* A term with no syntax of its own in `measured`, as parentheses that a
+/* A term with no syntax of its own in `spans`, as parentheses that a
    projector's invocation stands for, is reported at the nearest enclosing term
    that has some. */
-let span = (~info_map, measured, id) =>
-  Haz3lcore.ErrorSites.located(~info_map, ~measured, id)
-  |> Option.bind(~f=id => Haz3lcore.Measured.find_opt_by_id(id, measured));
+let span = (~info_map, spans, id) => {
+  let find = id => Haz3lcore.SourceSpans.find(id, spans);
+  Haz3lcore.ErrorSites.located_by(
+    ~info_map,
+    ~is_measured=id => Option.is_some(find(id)),
+    id,
+  )
+  |> Option.bind(~f=find);
+};
 
 type error = {
   message: string,
@@ -145,7 +151,7 @@ let in_source_order = (errors: list(error)): list(error) =>
 
 /* Delimiters the text leaves out. The parser completes the program for
    statics, so statics does not mark these. */
-let syntax_errors = (~lines, ~path, ~unclosed, measured, segment) => {
+let syntax_errors = (~lines, ~path, ~unclosed, spans, segment) => {
   let incomplete_tiles =
     Haz3lcore.Segment.incomplete_tiles_deep(segment)
     |> List.map(~f=(t: Haz3lcore.Tile.t) =>
@@ -153,16 +159,18 @@ let syntax_errors = (~lines, ~path, ~unclosed, measured, segment) => {
            ~lines,
            ~path,
            ~message=Haz3lcore.ProblemCollection.incomplete_description(t),
-           Haz3lcore.Measured.find_opt_by_id(t.id, measured),
+           Haz3lcore.SourceSpans.find(t.id, spans),
          )
        );
   let unclosed_at_end =
     Option.map(
       unclosed,
       ~f=((before, delimiter)) => {
-        let prefix = lines_of_string(before);
-        let row = Array.length(prefix) - 1;
-        let col = Util.Unicode.Width.columns_of_string(prefix[row]);
+        let { row, col }: Util.Point.t =
+          Haz3lcore.SourceSpans.advance(
+            Util.Point.zero,
+            Util.StringUtil.unix_linebreaks(before),
+          );
         error(
           ~lines,
           ~path,
@@ -186,7 +194,7 @@ let syntax_errors = (~lines, ~path, ~unclosed, measured, segment) => {
 /* Statics selects one id per term, including derivations whose errors are
    recorded separately from the usual marks. Keep equal messages at distinct
    sites, with deterministic order for ties. */
-let errors = (~lines, ~path, ~unclosed, ~info_map, measured, segment) => {
+let errors = (~lines, ~path, ~unclosed, ~info_map, spans, segment) => {
   open Language;
   let static_errors =
     Statics.Map.error_ids(info_map)
@@ -198,16 +206,16 @@ let errors = (~lines, ~path, ~unclosed, ~info_map, measured, segment) => {
            ~message=
              Haz3lcore.ErrorPrint.string_of_marks(info, Info.marks_of(info)),
            ~fallback="in term: " ++ Haz3lcore.ErrorPrint.term_string_of(info),
-           span(~info_map, measured, id),
+           span(~info_map, spans, id),
          );
        })
     |> List.sort(~compare=Poly.compare);
   in_source_order(
-    syntax_errors(~lines, ~path, ~unclosed, measured, segment) @ static_errors,
+    syntax_errors(~lines, ~path, ~unclosed, spans, segment) @ static_errors,
   );
 };
 
-let warnings = (~lines, ~path, ~info_map, measured) => {
+let warnings = (~lines, ~path, ~info_map, spans) => {
   Language.(
     Statics.Map.warning_ids(info_map)
     |> List.map(~f=id => {
@@ -221,7 +229,7 @@ let warnings = (~lines, ~path, ~info_map, measured) => {
            ~message,
            ~lines,
            ~path,
-           span(~info_map, measured, id),
+           span(~info_map, spans, id),
          );
        })
     |> List.sort(~compare=String.compare)

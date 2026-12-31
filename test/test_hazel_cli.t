@@ -108,7 +108,7 @@ The reason counts the other tests that did not pass.
 Syntax errors, with no tests run:
 
   $ run test 'let x = in in ) test 1 == 1 end'
-  hazel: p.hz:1:13: error: Variable in is not bound (and 2 more errors)
+  hazel: p.hz:1:12: error: Variable in is not bound (and 2 more errors)
   [1]
   $ run test 'let x = (1 in test 1 == 1 end'
   hazel: p.hz:1:9: error: Incomplete: missing )
@@ -197,6 +197,57 @@ Places are those of the program as written, inside and after a fold or a probe.
   FAIL [line 1]: test false end
   FAIL [line 1]: test 1 == 2 end
   hazel: p.hz:1:9: test failed (and 1 more test did not pass)
+  [1]
+
+The newline after the opening parenthesis stays inside the probe.
+
+  $ run test '^^probe(\n  test false end )'
+  Test Results: All tests failing
+  FAIL [line 2]: test false end
+  hazel: p.hz:2:3: test failed
+  [1]
+  $ run analyze '^^probe(\n  test 1 end )'
+  Found 1 static error:
+  error: Expecting type Bool but got inconsistent type Int
+    --> p.hz:2:8
+    |
+  2 |   test 1 end )
+    |        ^
+  hazel: Static errors found
+  [1]
+
+Both openings count when two probes share a target.
+
+  $ run test '^^probe(^^probe(test false end))'
+  Test Results: All tests failing
+  FAIL [line 1]: test false end
+  hazel: p.hz:1:17: test failed
+  [1]
+  $ run analyze '^^probe(^^probe(test 1 end))'
+  Found 1 static error:
+  error: Expecting type Bool but got inconsistent type Int
+    --> p.hz:1:22
+    |
+  1 | ^^probe(^^probe(test 1 end))
+    |                      ^
+  hazel: Static errors found
+  [1]
+
+A probe after a fold starts after the whole invocation.
+
+  $ run test '^^fold(test true end); ^^probe(test false end)'
+  Test Results: Out of 2 tests, one is failing
+  FAIL [line 1]: test false end
+  hazel: p.hz:1:32: test failed
+  [1]
+  $ run analyze '^^fold(test true end); ^^probe(test 1 end)'
+  Found 1 static error:
+  error: Expecting type Bool but got inconsistent type Int
+    --> p.hz:1:37
+    |
+  1 | ^^fold(test true end); ^^probe(test 1 end)
+    |                                     ^
+  hazel: Static errors found
   [1]
 
 A probe inside another form is counted too.

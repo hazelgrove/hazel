@@ -176,6 +176,7 @@ let weave =
     (
       ~materialize: materialize,
       ~loading,
+      ~spans,
       ~collect_refractors: bool,
       tokens: list(tok),
       seg: Segment.t,
@@ -216,10 +217,18 @@ let weave =
     | (None, None)
     | (Some(_), Some(_)) => String.equal(src, printed)
     };
+  /* Count even the trigger tokens we consume without landing a piece.
+     A gapless pair accepted below has exactly the spelling of its tile. */
+  let record = Option.map(spans, ~f=SourceSpans.start);
+  let consume = (~id=?, ~count=1, gap, text) => {
+    idx := idx^ + count;
+    Option.iter(record, ~f=write => write(~gap, ~id?, text));
+    (gap, text);
+  };
   /* Returns (gap before the token, the SOURCE spelling that matched).
      The source spelling is what must land in the zipped piece: it equals
      the segment's token except through the float-equivalence accept. */
-  let expect = (text: string): (string, string) => {
+  let expect = (~id=?, text: string): (string, string) => {
     if (idx^ >= Array.length(toks)) {
       note(
         "segment expects '" ++ text ++ "' but source tokens are exhausted",
@@ -230,16 +239,19 @@ let weave =
     if (String.equal(t.text, text)
         || float_equal_toks(t.text, text)
         || label_equal_toks(t.text, text)) {
-      incr(idx);
-      (t.gap, t.text);
+      consume(~id?, t.gap, t.text);
     } else if (idx^
                + 1 < Array.length(toks)
                && String.equal(toks[idx^ + 1].gap, "")
                && String.equal(t.text ++ toks[idx^ + 1].text, text)) {
       /* the segment fuses adjacent source tokens into one (e.g. the
          empty list "[]" vs lexed "[", "]") — accept when gapless */
-      idx := idx^ + 2;
-      (t.gap, text);
+      consume(
+        ~id?,
+        ~count=2,
+        t.gap,
+        text,
+      );
     } else {
       note(
         "token "
@@ -257,7 +269,7 @@ let weave =
      recovering-parser half): markers become Grout directly in the weave. */
   let implicit_hole = Token.implicit_hole_marker;
   let concave_hole = Token.concave_hole_marker;
-  let expect_hole = (): (string, string) => {
+  let expect_hole = (id): (string, string) => {
     if (idx^ >= Array.length(toks)) {
       note("segment expects a hole but source tokens are exhausted");
       raise(Mismatch);
@@ -266,8 +278,7 @@ let weave =
     if (String.equal(t.text, "?")
         || String.equal(t.text, implicit_hole)
         || String.equal(t.text, concave_hole)) {
-      incr(idx);
-      (t.gap, t.text);
+      consume(~id, t.gap, t.text);
     } else {
       note(
         "token "
@@ -353,14 +364,11 @@ let weave =
            sum the printer omitted (menhir terms lose the leading-plus id
            evidence this branch's printer reads) — land the prefix tile
            the typing parser would make */
-        let (gap, _) = expect("+");
+        let plus = Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
+        let (gap, _) = expect(~id=Piece.id(plus), "+");
         operator();
         let tail = weave_seg(seg);
-        gap_pieces(gap)
-        @ [
-          Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
-          ...tail,
-        ];
+        gap_pieces(gap) @ [plus, ...tail];
       | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
           when
             Tile.is_paren_shaped(ap_tile)
@@ -369,11 +377,11 @@ let weave =
         /* nullary ap: the term prints f(()) (the nullary flag id is lost
            to fresh annotations); the source spells f() — land the POSTFIX
            empty-ap tile (operand-molded unit would read as juxtaposition) */
-        let (gap, _) = expect("()");
         let sort = Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
+        let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
+        let (gap, _) = expect(~id=Piece.id(ap), "()");
         let tail = weave_seg(rest);
-        gap_pieces(gap)
-        @ [Piece.mk_tile((Form.Compound(ApEmpty), sort), []), ...tail];
+        gap_pieces(gap) @ [ap, ...tail];
       | [p, ...rest] =>
         let head = weave_piece(p);
         head @ weave_seg(rest);
@@ -416,11 +424,11 @@ let weave =
     | Secondary(_) => []
     | Grout(g) =>
       /* residual structural grout: either hole spelling is acceptable */
-      let (gap, _) = expect_hole();
+      let (gap, _) = expect_hole(g.id);
       gap_pieces(gap) @ [Piece.Grout(g)];
     | Tile(t) when Tile.is_explicit_hole(t) =>
       /* source `?` keeps the explicit tile; `¿` means implicit Grout */
-      let (gap, tok) = expect_hole();
+      let (gap, tok) = expect_hole(t.id);
       gap_pieces(gap)
       @ [
         String.equal(tok, implicit_hole)
@@ -444,7 +452,7 @@ let weave =
         };
       };
       let label = Tile.label(t);
-      let (gap0, tok0) = expect(List.hd_exn(label));
+      let (gap0, tok0) = expect(~id=t.id, List.hd_exn(label));
       let (children, label_rev) =
         List.fold2_exn(
           ~f=
@@ -460,7 +468,7 @@ let weave =
                     ),
                   () => {
                     let child = weave_seg(child_seg);
-                    (child, expect(label_tok));
+                    (child, expect(~id=t.id, label_tok));
                   },
                 );
               (
@@ -550,6 +558,7 @@ let attempt =
     (
       ~materialize: materialize,
       ~loading,
+      ~spans,
       ~collect_refractors: bool,
       text: string,
     )
@@ -580,7 +589,16 @@ let attempt =
       switch (ExpToSegment.exp_to_segment(~settings, term)) {
       | exception _ => None
       | seg =>
-        switch (weave(~materialize, ~loading, ~collect_refractors, toks, seg)) {
+        switch (
+          weave(
+            ~materialize,
+            ~loading,
+            ~spans,
+            ~collect_refractors,
+            toks,
+            seg,
+          )
+        ) {
         | exception _ => None
         | (woven, refractors) =>
           Some({
@@ -697,6 +715,7 @@ let parsed_of_text =
     (
       ~materialize: materialize=(_, _) => None,
       ~loading=false,
+      ~spans=?,
       ~collect_refractors: bool=false,
       ~root: Sort.t,
       text: string,
@@ -704,7 +723,7 @@ let parsed_of_text =
     : result(parsed, string) => {
   bail_note := None;
   let text = StringUtil.unix_linebreaks(text);
-  let attempt = attempt(~loading, ~collect_refractors);
+  let attempt = attempt(~loading, ~spans, ~collect_refractors);
   let fail = (): result(parsed, string) =>
     Error(Option.value(bail_note^, ~default="no note"));
   if (root == Sort.Mod) {

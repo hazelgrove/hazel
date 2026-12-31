@@ -15,8 +15,10 @@ let read_input = path => {
    (PersistentZipper.parse_text); the difference is failure policy —
    a CLI caller wants a reported error (None → failwith below), where
    persistence loads an empty buffer rather than brick boot. */
-let parse_to_zipper = (s: string): option(Haz3lcore.Zipper.t) =>
-  Haz3lcore.(PersistentZipper.parse_text(~source="cli", ~root=Exp, s));
+let parse_to_zipper = (~spans=?, s: string): option(Haz3lcore.Zipper.t) =>
+  Haz3lcore.(
+    PersistentZipper.parse_text(~spans?, ~source="cli", ~root=Exp, s)
+  );
 
 let parse_program = (s: string) =>
   switch (parse_to_zipper(s)) {
@@ -84,7 +86,7 @@ type checked = {
   term: Language.Exp.t,
   elaborated: Language.Exp.t,
   info_map: Language.Statics.Map.t,
-  measured: Haz3lcore.Measured.t,
+  spans: Haz3lcore.SourceSpans.t,
   errors: list(Diagnostic.error),
 };
 
@@ -93,20 +95,16 @@ let check_program = (path: string): checked => {
     try(read_input(path)) {
     | Sys_error(message) => fail(message)
     };
-  /* Parse to zipper to preserve structure for measurement */
-  switch (parse_to_zipper(source)) {
+  /* Record the written tokens before the editor strips wrappers and
+     combines manual pins that have the same target. */
+  let spans = ref(Haz3lcore.SourceSpans.empty);
+  switch (parse_to_zipper(~spans, source)) {
   | None => fail(path ++ ": failed to parse")
   | Some(zipper) =>
     let segment =
       Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
     let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-    /* Positions are of the program as written, where projectors and probes
-       are spelled out as their invocations. */
-    let measured =
-      Haz3lcore.Printer.measured_no_projectors(
-        ~refractors=zipper.refractors.manuals,
-        segment,
-      );
+    let spans = spans^;
     let (info_map, elaborated) = Run.statics_and_elab(term);
     let lines = Diagnostic.lines_of_string(source);
     let errors =
@@ -115,7 +113,7 @@ let check_program = (path: string): checked => {
         ~path,
         ~unclosed=Haz3lcore.Token.unclosed_at_end(source),
         ~info_map,
-        measured,
+        spans,
         segment,
       );
     {
@@ -123,20 +121,19 @@ let check_program = (path: string): checked => {
       term,
       elaborated,
       info_map,
-      measured,
+      spans,
       errors,
     };
   };
 };
 
 let analyze_hazel = (show_warnings: bool, path: string): unit => {
-  let { lines, info_map, measured, errors, _ } = check_program(path);
+  let { lines, info_map, spans, errors, _ } = check_program(path);
   let formatted_errors =
     List.map(~f=(e: Diagnostic.error) => e.report, errors);
 
   let formatted_warnings =
-    show_warnings
-      ? Diagnostic.warnings(~lines, ~path, ~info_map, measured) : [];
+    show_warnings ? Diagnostic.warnings(~lines, ~path, ~info_map, spans) : [];
 
   let print_diagnostics = (label, items) =>
     switch (items) {
@@ -181,9 +178,9 @@ let analyze_hazel = (show_warnings: bool, path: string): unit => {
 };
 
 /* One line of the test listing, quoting the first line of a multiline test. */
-let format_test_line = (~lines, ~measured, ~status, ~hint, id) => {
+let format_test_line = (~lines, ~spans, ~status, ~hint, id) => {
   let (location, text) =
-    switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
+    switch (Haz3lcore.SourceSpans.find(id, spans)) {
     | Some({ origin, last })
         when origin.row >= 0 && origin.row < Array.length(lines) =>
       let line = lines[origin.row];
@@ -275,7 +272,7 @@ let and_more = (~one: string, ~many: string, rest: list('a)): string =>
    program has no errors, has a test, and every test ran and passed. */
 let test_hazel = (verbose: bool, path: string): unit => {
   open Language;
-  let { lines, term, elaborated, info_map, measured, errors } =
+  let { lines, term, elaborated, info_map, spans, errors } =
     check_program(path);
   let place = (origin: option(Util.Point.t)) =>
     switch (origin) {
@@ -297,7 +294,7 @@ let test_hazel = (verbose: bool, path: string): unit => {
   };
 
   let origin_of = id =>
-    Diagnostic.span(~info_map, measured, id)
+    Diagnostic.span(~info_map, spans, id)
     |> Option.map(~f=(m: Haz3lcore.Measured.measurement) => m.origin);
 
   let results = Run.test_results(elaborated);
@@ -344,7 +341,7 @@ let test_hazel = (verbose: bool, path: string): unit => {
       ~f=((id, status, hint)) => {
         let show = status =>
           print_endline(
-            format_test_line(~lines, ~measured, ~status, ~hint, id),
+            format_test_line(~lines, ~spans, ~status, ~hint, id),
           );
         let reject = (label, reason) => {
           show(label);

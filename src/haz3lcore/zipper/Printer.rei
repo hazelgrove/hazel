@@ -1,7 +1,4 @@
-/* Positions in the printed text of a segment with no projectors or probes
-   left standing: each is measured as its invocation. */
-let measured_no_projectors:
-  (~refractors: list((Id.t, Refractors.entry))=?, Segment.t) => Measured.t;
+let measured_no_projectors: Segment.t => Measured.t;
 let of_segment:
   (
     ~holes: string=?,

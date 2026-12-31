@@ -7,7 +7,7 @@ let suffix_from_column: (string, int) => string;
 /* `path:line:column`, counting from one. */
 let location: (~path: string, Util.Point.t) => string;
 let span:
-  (~info_map: Language.Statics.Map.t, Haz3lcore.Measured.t, Util.Id.t) =>
+  (~info_map: Language.Statics.Map.t, Haz3lcore.SourceSpans.t, Util.Id.t) =>
   option(Haz3lcore.Measured.measurement);
 type error = {
   message: string,
@@ -25,7 +25,7 @@ let errors:
     ~path: string,
     ~unclosed: option((string, char)),
     ~info_map: Language.Statics.Map.t,
-    Haz3lcore.Measured.t,
+    Haz3lcore.SourceSpans.t,
     Haz3lcore.Segment.t
   ) =>
   list(error);
@@ -34,6 +34,6 @@ let warnings:
     ~lines: array(string),
     ~path: string,
     ~info_map: Language.Statics.Map.t,
-    Haz3lcore.Measured.t
+    Haz3lcore.SourceSpans.t
   ) =>
   list(string);

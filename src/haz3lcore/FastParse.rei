@@ -27,6 +27,7 @@ let parsed_of_text:
   (
     ~materialize: materialize=?,
     ~loading: bool=?,
+    ~spans: ref(SourceSpans.t)=?,
     ~collect_refractors: bool=?,
     ~root: Sort.t,
     string
