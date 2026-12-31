@@ -186,7 +186,7 @@ let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   | Asc(d, _) when is_nullary(d) => None
   | Asc(d, ty) =>
     switch (Typ.term_of(head_of(ty))) {
-    | Arrow(t1, t2) => Some((d, t1, t2))
+    | Arrow(t1, t2) => Some((d, TypWalk.input(t1), t2))
     /* A cast to a type of any other form is no function's. */
     | _ => None
     }
@@ -978,7 +978,8 @@ let overrides = {
       | (_, Unknown(_)) => false
       | (List(a), List(b)) => !says_all(b, a) || go(~first=a, ~last=b)
       | (Arrow(a1, r1), Arrow(a2, r2)) =>
-        go(~first=a2, ~last=a1) || go(~first=r1, ~last=r2)
+        go(~first=TypWalk.input(a2), ~last=TypWalk.input(a1))
+        || go(~first=r1, ~last=r2)
       | (Prod(tys1), Prod(tys2)) =>
         switch (
           TupleEntry.line_up_all(
@@ -1384,7 +1385,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
            phys_equal(d', d) ? e : Closure(ce, d') |> DHExp.fresh
          )
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
-      let p' = add_cast_pat(p, t1);
+      let p' = add_cast_pat(p, TypWalk.input(t1));
       let body' = add_cast_exp(body, t2);
       phys_equal(p', p) && phys_equal(body', body)
         ? Some(e)
@@ -1395,7 +1396,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             ),
           );
     | (BuiltinFun(_) | DeferredAp(_), Arrow(t1, t2))
-        when Typ.is_unknown(t1) && Typ.is_unknown(t2) =>
+        when Typ.is_unknown(TypWalk.input(t1)) && Typ.is_unknown(t2) =>
       Some(e)
     | (Module(items), Sig(s)) =>
       switch (guard(t_head)) {

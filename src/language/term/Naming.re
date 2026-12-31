@@ -524,7 +524,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
           );
         let left =
           List.mem(Typ.free_vars(result), x, ~equal=TyVar.equal)
-            ? Typ.domain(node, go(input)) : go(input);
+            ? Typ.domain(~written=t1, node, go(input)) : go(input);
         Arrow(left, result) |> rewrap;
       }
     | TypParamAp(fn, arg) =>

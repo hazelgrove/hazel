@@ -15,6 +15,36 @@ let rec parameter = (domain: t) =>
   | _ => None
   };
 
+/* Retain the ids of a written ascription and any outer parentheses
+   and projectors. A synthesized domain has no such source. */
+let rec domain = (~written=?, node, input): t => {
+  let temp = (term: Typ.term): t => {
+    term,
+    annotation: IdTagged.IdTag.temp(),
+  };
+  let asc: Typ.term = Path(Narrow(node, input));
+  switch (written) {
+  | None => temp(Parens(temp(asc)))
+  | Some(ty: t) =>
+    let inside = t => domain(~written=t, node, input);
+    let term: Typ.term =
+      switch (ty.term) {
+      | Parens(t) => Parens(inside(t))
+      | Projector(data, t) => Projector(data, inside(t))
+      | _ => asc
+      };
+    {
+      ...ty,
+      term,
+    };
+  };
+};
+let input = left =>
+  switch (parameter(left)) {
+  | Some((_, _, input)) => input
+  | None => left
+  };
+
 let map_parts = (~made=?, f: t => t, ty: t): t => {
   let changed = ref(false);
   let f = ty => {

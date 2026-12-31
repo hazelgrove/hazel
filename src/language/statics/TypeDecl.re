@@ -439,7 +439,7 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             let input = close_in(~scope, ~own, ~known?, ctx, input);
             let inner = Typ.under_argument(ctx, x, node, input);
             Arrow(
-              Typ.domain(node, input),
+              Typ.domain(~written=left, node, input),
               close_in(~scope, ~own, ~known?, inner, body),
             )
             |> rewrap;

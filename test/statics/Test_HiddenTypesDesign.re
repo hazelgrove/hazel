@@ -2194,6 +2194,62 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
       ),
     ],
   ),
+  (
+    "a result at the argument",
+    [
+      row(
+        "named with a different parameter",
+        a ++ "let f : (p:Counter) -> p.T = fun m -> m.start in A.read(f(A))",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a cast through the unknown type",
+        a
+        ++ "let f : (p:Counter) -> p.T = ((fun (m:Counter) -> m.start) : ?) in A.read(f(A))",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a hole in the result of one branch",
+        a
+        ++ "let f=if true then (fun (m:Counter) -> (m.start,1)) else (fun (q:Counter) -> ((q.start : ?),2)) in let (x,n)=f(A) in A.read(x)+n",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "a result that needs no path",
+        two
+        ++ "let f : (m:Counter) -> Int = fun m -> m.read(m.start) in f(if true then A else O)",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a pathless argument at a partial result annotation",
+        two
+        ++ "let f=fun (m:Counter) -> (m.start,1) in let (_,n)=(f(if true then A else O) : (?, Int)) in n",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "a pathless argument where the result needs its path",
+        two ++ "let f=fun (m:Counter) -> m.start in f(if true then A else O)",
+        Errors([
+          "f(if true then A else O): The result type needs this argument’s path. Give the argument a name with let first, or annotate the result with ? where it depends on the argument",
+        ]),
+      ),
+    ],
+  ),
 ];
 
 let show =

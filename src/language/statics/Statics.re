@@ -8969,7 +8969,8 @@ and resolved_utyp_to_info_map_once =
     let (body, m) = go(~ctx=inner, ~seen=under_names([x], seen), body, m);
     add(
       ~co_ctx=CoCtx.union([input.co_ctx, CoCtx.mk(ctx, inner, body.co_ctx)]),
-      ~ty=Arrow(Typ.domain(node, input.ty), body.ty) |> rewrap,
+      ~ty=
+        Arrow(Typ.domain(~written=left, node, input.ty), body.ty) |> rewrap,
       m,
     );
   | Arrow(t1, t2) =>

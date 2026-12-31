@@ -3094,6 +3094,16 @@ let gen_call = rs => {
           (f, arg) => fmt("%s(%s).read(%s(%s).x)", f, arg, f, arg),
         ),
         (
+          "the result of an argument's type",
+          (f, arg) =>
+            fmt(
+              "let project : (m:%s) -> m.T = fun n -> n.x in let u=%s(%s) in u.read(project(u))",
+              sig0,
+              f,
+              arg,
+            ),
+        ),
+        (
           "beside the names",
           (f, arg) => fmt("F(A).read(%s(%s).x)", f, arg),
         ),
@@ -3638,6 +3648,12 @@ let rename_argument = (d: Laws.draw) => {
   });
   ignore(
     Laws.clean(assign("", fmt("(m:%s) -> Int", sig0), sig0 ++ " -> Int")),
+  );
+  let rec_at = x => fmt("(%s:%s) -> R(%s.T)", x, sig0, x);
+  ignore(
+    Laws.clean(
+      assign("type R(a) = (a,R([a])) in ", rec_at("m"), rec_at("p")),
+    ),
   );
   refuse(
     ~property="different parameters",

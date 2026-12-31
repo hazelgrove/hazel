@@ -1189,8 +1189,7 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
                 go(body),
               );
             };
-          Arrow(temp(Parens(temp(Path(Narrow(node, input))))), body)
-          |> rewrap;
+          Arrow(TypWalk.domain(~written=ty1, node, input), body) |> rewrap;
         }
       | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
       | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
@@ -1678,7 +1677,7 @@ let bind_var =
 
 /* A domain is written with the existing parenthesized ascription. Its
    name is a value binder only when this is the left child of Arrow. */
-let domain = (x, input) => temp(Parens(temp(Path(Narrow(x, input)))));
+let domain = TypWalk.domain;
 let under_argument = (ctx, x, node, input) =>
   fst(
     bind_value(
@@ -1899,6 +1898,37 @@ let shared_binder =
   | (Some(x), _) => fresh_binder(x, tp1)
   | (None, Some(x)) => fresh_binder(x, tp2)
   | (None, None) => (tp2, body1, body2)
+  };
+};
+
+/* Join domains outside their binders and results under a common
+   argument. As for poly, choose a name free in neither other body. */
+let combine_arrows = (ctx, ~combine: (Ctx.t, t, t) => t, a, b, c, d): term => {
+  let split = left =>
+    switch (TypWalk.parameter(left)) {
+    | Some((x, node, input)) => (
+        {
+          term: Var(x),
+          annotation: node.annotation,
+        }: TPat.t,
+        input,
+      )
+    | None => (TPat.temp(EmptyHole), left)
+    };
+  switch (TypWalk.parameter(a), TypWalk.parameter(c)) {
+  | (None, None) => Arrow(combine(ctx, a, c), combine(ctx, b, d))
+  | _ =>
+    let (tp1, a) = split(a);
+    let (tp2, c) = split(c);
+    let input = combine(ctx, a, c);
+    let (tp, b, d) = shared_binder(~apart=true, ctx, tp1, b, tp2, d);
+    let x = Option.value_exn(TPat.tyvar_of_utpat(tp));
+    let node: t = {
+      term: Var(x),
+      annotation: tp.annotation,
+    };
+    let inner = under_argument(ctx, x, node, input);
+    Arrow(domain(node, input), combine(inner, b, d));
   };
 };
 
@@ -4722,21 +4752,24 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
   }
   /* The parts of a head. */
   and parts = (forms, ctx, ty: t): Trampoline.t(t) => {
-    let under = (tp, body) => {
-      let (inner, tp, body) = under_binder(ctx, tp, body);
-      let names = TPat.tyvars_of(tp);
+    let below = names => {
       let under = forms => {
         ...forms,
         made: TypWalk.under(names, forms.made),
         recursive: TypWalk.under(names, forms.recursive),
       };
-      let forms = {
+      {
         ...under(forms),
         in_names:
           Option.map(forms.in_names, ~f=forms =>
             lazy(under(Lazy.force(forms)))
           ),
       };
+    };
+    let under = (tp, body) => {
+      let (inner, tp, body) = under_binder(ctx, tp, body);
+      let names = TPat.tyvars_of(tp);
+      let forms = below(names);
       let.trampoline body = Trampoline.Next(() => out(forms, inner, body));
       return((tp, body));
     };
@@ -4745,10 +4778,11 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       let (x, node, input) = Option.value_exn(TypWalk.parameter(left));
       let.trampoline input = Trampoline.Next(() => out(forms, ctx, input));
       let inner = under_argument(ctx, x, node, input);
-      let.trampoline body = Trampoline.Next(() => out(forms, inner, body));
+      let.trampoline body =
+        Trampoline.Next(() => out(below([x]), inner, body));
       let left =
         List.mem(free_vars(body), x, ~equal=TyVar.equal)
-          ? domain(node, input) : input;
+          ? domain(~written=left, node, input) : input;
       typ({
         ...ty,
         term: Arrow(left, body),
@@ -5284,6 +5318,7 @@ let rec resolve_vars =
       let body = resolve_vars(~in_hole, ~on_line, inner, body);
       let left =
         domain(
+          ~written=left,
           {
             ...node,
             term: Var(x),
@@ -5613,7 +5648,7 @@ let erase_hidden = {
       | _ => false
       }
     );
-  (ctx, ty) =>
+  let rec erase = (ctx, ty) =>
     switch (term_of(ty)) {
     | Atom(_)
     | Unknown(_)
@@ -5635,6 +5670,17 @@ let erase_hidden = {
               ? t
               : ObjectTable.find_or_add(erased, t, () =>
                   switch (term_of(t)) {
+                  | Arrow(left, body)
+                      when Option.is_some(TypWalk.parameter(left)) =>
+                    let (x, node, input) =
+                      Option.value_exn(TypWalk.parameter(left));
+                    let inner = under_argument(ctx, x, node, input);
+                    let left =
+                      domain(~written=left, node, erase(ctx, input));
+                    {
+                      ...t,
+                      term: (Arrow(left, erase(inner, body)): term),
+                    };
                   | Path(Select(_, TypeStep, _))
                   | TypParamAp(_) =>
                     let (head, args) = head_and_args(t);
@@ -5671,6 +5717,7 @@ let erase_hidden = {
         ty,
       );
     };
+  erase;
 };
 
 let sig_module_member_names =
@@ -6428,7 +6475,9 @@ let meet_of =
     | (_, Unknown(_)) => with_a_hole(a)
     | (List(x), List(y)) => made(List(part(x, y)))
     | (Arrow(x1, y1), Arrow(x2, y2)) =>
-      made(Arrow(part(x1, x2), part(y1, y2)))
+      made(
+        combine_arrows(ctx, ~combine=meet(~making, ~bound), x1, y1, x2, y2),
+      )
     | (Prod(xs), Prod(ys)) => entries(~part, a, xs, ys)
     | (Sum(xs), Sum(ys)) =>
       ConstructorMap.meet(equal, (x, y) => Some(part(x, y)), xs, ys)
@@ -6671,7 +6720,15 @@ and match_within = (~filled, t1, t2) => {
      synswitches from. */
   | (TypTuple(_), _) => t1
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
-    Arrow(match_synswitch(ty1, ty1'), match_synswitch(ty2, ty2')) |> rewrap1
+    combine_arrows(
+      Ctx.empty,
+      ~combine=(_, x, y) => match_synswitch(x, y),
+      ty1,
+      ty2,
+      ty1',
+      ty2',
+    )
+    |> rewrap1
   | (Arrow(_), _) => t1
   | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
     /* an unknown label takes t2's */
