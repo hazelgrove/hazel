@@ -408,8 +408,9 @@ let entry_of_label = (label: string, value: int): TupleEntry.t(int) =>
 let entries_of_labels = List.mapi(~f=(i, l) => entry_of_label(l, i));
 
 /* PROPERTY. A tuple of several entries loses each `_=`. A single entry keeps it,
-   as there would be no tuple without. All else stays. */
-let loses_nonlabels = (before: list(TupleEntry.t(int)), after): bool => {
+   as there would be no tuple without. Only a dropped label calls on_drop. */
+let loses_nonlabels =
+    (~on_drop, before: list(TupleEntry.t(int)), after): bool => {
   let several = List.length(before) > 1;
   let shown = e =>
     TupleEntry.(label_status(e), is_explicit_nonlabel(e), value(e));
@@ -417,7 +418,7 @@ let loses_nonlabels = (before: list(TupleEntry.t(int)), after): bool => {
     List.map(after, ~f=shown),
     List.map(before, ~f=e =>
       several && TupleEntry.is_explicit_nonlabel(e)
-        ? shown(Unlabeled(TupleEntry.value(e))) : shown(e)
+        ? shown(Unlabeled(on_drop(TupleEntry.value(e)))) : shown(e)
     ),
   );
 };
@@ -426,11 +427,13 @@ let drop_explicit_nonlabel_law = () =>
   |> List.filter(~f=ls => !List.mem(ls, any, ~equal=String.equal))
   |> List.iter(~f=ls => {
        let entries = entries_of_labels(ls);
-       if (!
-             loses_nonlabels(
-               entries,
-               TupleEntry.drop_explicit_nonlabel(entries),
-             )) {
+       let check = on_drop =>
+         loses_nonlabels(
+           ~on_drop,
+           entries,
+           TupleEntry.drop_explicit_nonlabel(~on_drop, entries),
+         );
+       if (!check(Fn.id) || !check(i => i + 1)) {
          failf("(%s)", written(ls));
        };
      });
