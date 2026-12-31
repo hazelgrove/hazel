@@ -62,8 +62,7 @@ let sections = (~rel, ~marker_of, ~default, ~repeatable, ~equal, content) => {
       ];
     };
   };
-  let content =
-    Util.StringUtil.replace(Util.StringUtil.regexp("\r\n?"), content, "\n");
+  let content = Util.StringUtil.unix_linebreaks(content);
   let (acc, cur) =
     Util.StringUtil.strip_final_newline(content)
     |> String.split(~on='\n')

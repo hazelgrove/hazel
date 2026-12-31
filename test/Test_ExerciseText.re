@@ -41,6 +41,214 @@ let bundled =
        (rel, src, ExerciseText.of_text(~rel, src))
      );
 
+let code_specs =
+  List.filter_map(bundled, ~f=((rel, _, e: Exercise.t)) =>
+    switch (e) {
+    | Code(s) => Some((rel, s))
+    | Theorem(_)
+    | Derivation(_) => None
+    }
+  );
+
+/* ---------- grading ---------- */
+
+/* A student who submits the solution, with the hidden tests as their own. */
+let model_submission = (s: CodeExercise.spec): CodeExercise.spec => {
+  ...s,
+  your_impl: s.correct_impl,
+  your_tests: {
+    ...s.your_tests,
+    tests: s.hidden_tests.tests,
+  },
+};
+
+/* The mutation report already compares the submitted tests against each
+   bug. Check it independently of how many points mutation testing earns. */
+let grading_tests =
+  code_specs
+  |> List.map(~f=((rel, s)) =>
+       test_case(
+         rel
+         ++ ": the solution earns full credit and the tests catch every bug",
+         `Slow,
+         () => {
+           let r =
+             model_submission(s)
+             |> CodeExercise.eds_of_spec(~settings=CoreSettings.on)
+             |> GradeExercise.grade_code;
+           let (earned, max) = CodeGrading.GradingReport.overall_score(r);
+           check(
+             int,
+             "one result per bug",
+             List.length(s.hidden_bugs),
+             List.length(r.mutation_testing_report.results),
+           );
+           check(bool, "has points", true, Float.is_positive(max));
+           check(float(0.), "full credit", max, earned);
+           List.iter(r.mutation_testing_report.results, ~f=((status, hint)) =>
+             check(
+               string,
+               hint,
+               TestStatus.show(Pass),
+               TestStatus.show(status),
+             )
+           );
+         },
+       )
+     );
+
+/* ---------- loading and round trips ---------- */
+
+let exercises_dir = () =>
+  switch (
+    List.find(
+      [
+        "hazel-programs/exercises",
+        "../hazel-programs/exercises",
+        "../../../hazel-programs/exercises",
+      ],
+      ~f=Stdlib.Sys.file_exists,
+    )
+  ) {
+  | Some(dir) => dir
+  | None => fail("could not locate hazel-programs/exercises/")
+  };
+
+let loading_tests =
+  [
+    test_case(
+      "every hazel-programs/exercises/*.hzt is listed in ExerciseSettings_base.sources",
+      `Quick,
+      () => {
+        let on_disk =
+          Stdlib.Sys.readdir(exercises_dir())
+          |> Array.to_list
+          |> List.filter(~f=f => Filename.check_suffix(f, ".hzt"))
+          |> List.sort(~compare=String.compare);
+        let listed =
+          ExerciseSettings_base.sources
+          |> List.map(~f=fst)
+          |> List.sort(~compare=String.compare);
+        check(list(string), "bundled .hzt files", on_disk, listed);
+      },
+    ),
+    test_case(
+      "derivation exercises keep the transitionary export",
+      `Quick,
+      () => {
+        let derivations =
+          ExerciseSettings_base.exercises()
+          |> List.filter(~f=(e: Exercise.t) =>
+               switch (e) {
+               | Derivation(_) => true
+               | Code(_)
+               | Theorem(_) => false
+               }
+             );
+        check(bool, "some derivation", false, List.is_empty(derivations));
+        List.iter(
+          derivations,
+          ~f=e => {
+            let ex =
+              ExercisesMode.Model.exercise_of_spec(
+                ~settings=Settings.Model.init,
+                ~instructor_mode=true,
+                e,
+              );
+            check(
+              bool,
+              "offered",
+              true,
+              ExercisesMode.Model.has_transitionary_export(ex),
+            );
+            check(
+              bool,
+              "exported",
+              true,
+              Option.is_some(
+                ExercisesMode.Model.export_transitionary_file(ex),
+              ),
+            );
+          },
+        );
+      },
+    ),
+  ]
+  @ (
+    bundled
+    |> List.concat_map(~f=((rel, src, e)) =>
+         [
+           /* The file is what printing its exercise gives: every editor
+              loads as the program written in it, indentation included, and a
+              file exported from the app reads like a committed one. */
+           test_case(rel ++ ": prints back to its source", `Quick, () =>
+             check(string, rel, src, to_text(e))
+           ),
+           /* Text survives a Zipper.t change, so the instructor menus
+              offer "Export Transitionary Exercise Module" only for
+              derivations. */
+           test_case(
+             rel
+             ++ ": instructor export is the source, with no transitionary export",
+             `Quick,
+             () => {
+               let ex =
+                 ExercisesMode.Model.exercise_of_spec(
+                   ~settings=Settings.Model.init,
+                   ~instructor_mode=true,
+                   e,
+                 );
+               check(
+                 pair(string, string),
+                 "current editors",
+                 (rel, src),
+                 ExercisesMode.Model.export_exercise_file(ex),
+               );
+               check(
+                 bool,
+                 "offered",
+                 false,
+                 ExercisesMode.Model.has_transitionary_export(ex),
+               );
+               check(
+                 bool,
+                 "exported",
+                 false,
+                 Option.is_some(
+                   ExercisesMode.Model.export_transitionary_file(ex),
+                 ),
+               );
+             },
+           ),
+           test_case(rel ++ ": the id is the file's id= flag", `Quick, () =>
+             check(
+               bool,
+               rel,
+               true,
+               Util.StringUtil.match(
+                 Util.StringUtil.regexp(
+                   "id=" ++ Id.to_string(Exercise.id_of(e)),
+                 ),
+                 src,
+               ),
+             )
+           ),
+         ]
+       )
+  );
+
+let fails_to_load = (src: string): bool => {
+  let src =
+    String.is_substring(src, ~substring="@theorem")
+      ? src : src ++ "@code\n@solution\n@test\n";
+  switch (ExerciseText.of_text(~rel="t.hzt", src)) {
+  | Code(_)
+  | Theorem(_)
+  | Derivation(_) => false
+  | exception (Failure(_)) => true
+  };
+};
+
 let blank =
   CodeExercise.blank_spec(
     ~title="Blank",
@@ -158,6 +366,7 @@ let segments = (e: Exercise.t) =>
   )
   |> List.map(~f=z => Zipper.unselect_and_zip(z));
 
+/* Export followed by reload preserves every field and each program segment. */
 let roundtrips = e => {
   let (rel, src) = Option.value_exn(ExerciseText.to_file(e));
   let loaded = ExerciseText.of_text(~rel, src);
@@ -221,29 +430,506 @@ let rejection_tests = {
              )
              && String.is_substring(msg, ~substring=expected),
            )
-         | _ => fail("accepted " ++ body)
+         | Code(_)
+         | Theorem(_)
+         | Derivation(_) => fail("accepted " ++ body)
          }
        )
      );
 };
 
 let format_tests = [
-test_case("prompt line resembling a test marker", `Quick, () => {
-  let e = Exercise.Code({...blank, prompt: "Intro\n@test\nmore"});
-  check(string, "prompt and hidden tests", describe(e),
-    describe(ExerciseText.of_text(~rel="blank.hzt", to_text(e))));
-}),
+  test_case(
+    "prompt line resembling a test marker",
+    `Quick,
+    () => {
+      let e =
+        Exercise.Code({
+          ...blank,
+          prompt: "Intro\n@test\nmore",
+        });
+      check(
+        string,
+        "prompt and hidden tests",
+        describe(e),
+        describe(ExerciseText.of_text(~rel="blank.hzt", to_text(e))),
+      );
+    },
+  ),
+  test_case(
+    "a spec round-trips through text",
+    `Quick,
+    () => {
+      let spec: CodeExercise.spec = {
+        ...blank,
+        module_name: "My_Odd_Name",
+        prompt: "# Heading\n\nSome *markdown*.",
+        syntax_tests: [
+          ("f is recursive", IsRecursive("f")),
+          ("g is not", IsNotRecursive("g")),
+          ("h is tail recursive", IsTailRecursive("h")),
+          ("map is used", VarApplied("map")),
+        ],
+        hidden_tests: {
+          ...blank.hidden_tests,
+          hints: ["first", "second"],
+        },
+      };
+      let e = Exercise.Code(spec);
+      let (rel, src) =
+        switch (ExerciseText.to_file(e)) {
+        | Some(file) => file
+        | None => fail("expected file")
+        };
+      check(string, "to_file filename", "my_odd_name.hzt", rel);
+      check(
+        string,
+        "describe",
+        describe(e),
+        describe(ExerciseText.of_text(~rel, src)),
+      );
+    },
+  ),
+  test_case(
+    "a theorem exercise round-trips through text",
+    `Quick,
+    () => {
+      let e =
+        Exercise.Theorem(
+          TheoremExercise.blank_spec(~title="T", ~module_name="Ex_T"),
+        );
+      check(
+        string,
+        "describe",
+        describe(e),
+        describe(ExerciseText.of_text(~rel="t.hzt", to_text(e))),
+      );
+    },
+  ),
+  test_case(
+    "the filename gives the module name, and back",
+    `Quick,
+    () => {
+      check(
+        string,
+        "module_name_of",
+        "Ex_OddlyRecursive",
+        ExerciseText.module_name_of("oddly-recursive.hzt"),
+      );
+      check(
+        string,
+        "sanitize_module_name collapses whitespace",
+        "My_Exercise_Name",
+        ExerciseText.sanitize_module_name("  My\tExercise\r\nName "),
+      );
+      check(
+        string,
+        "sanitize_module_name whitespace-only",
+        "",
+        ExerciseText.sanitize_module_name(" \t\r\n "),
+      );
+      check(
+        string,
+        "filename_of",
+        "oddly-recursive.hzt",
+        ExerciseText.filename_of("Ex_OddlyRecursive"),
+      );
+      check(
+        string,
+        "filename_of bare Ex_",
+        "exercise.hzt",
+        ExerciseText.filename_of("Ex_"),
+      );
+      check(
+        string,
+        "filename_of empty",
+        "exercise.hzt",
+        ExerciseText.filename_of(""),
+      );
+      check(
+        string,
+        "filename_of underscores",
+        "my_odd_name.hzt",
+        ExerciseText.filename_of("My_Odd_Name"),
+      );
+      check(
+        string,
+        "filename_of hyphens",
+        "my-odd-name.hzt",
+        ExerciseText.filename_of("My-Odd-Name"),
+      );
+      check(
+        bool,
+        "to_file returns None for Derivation",
+        true,
+        Option.is_none(
+          ExerciseText.to_file(Ex_EvaluationDerivation.exercise),
+        ),
+      );
+    },
+  ),
+  test_case("sections parse in any order; bugs keep theirs", `Quick, () =>
+    switch (
+      ExerciseText.of_text(
+        ~rel="t.hzt",
+        "@bug second\n1\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@title\nT\n@bug first\n2\n@solution\n@code\n@test\n",
+      )
+    ) {
+    | Code(s) =>
+      check(
+        list(string),
+        "hints",
+        ["second", "first"],
+        List.map(s.hidden_bugs, ~f=(b: CodeExercise.wrong_impl(Zipper.t)) =>
+          b.hint
+        ),
+      )
+    | Theorem(_)
+    | Derivation(_) => fail("expected a code exercise")
+    }
+  ),
+  test_case(
+    "CRLF endings and escaped column-0 @ Hazel lines parse cleanly",
+    `Quick,
+    () => {
+      let src =
+        "@code\r\n"
+        ++ "@test\r\n"
+        ++ "@title\r\nCRLF Title\r\n"
+        ++ "@flags\r\nid=3335e34d-d211-4332-91e2-815e9e183885\r\n"
+        ++ "@solution\r\nlet xs = [1]\r\n@@ [2]\r\nin xs\r\n";
+      switch (ExerciseText.of_text(~rel="t.hzt", src)) {
+      | Code(s) =>
+        check(string, "title", "CRLF Title", s.title);
+        check(
+          bool,
+          "solution keeps column-0 @ list concat",
+          true,
+          String.is_substring(text(s.correct_impl), ~substring="@ [2]"),
+        );
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+    },
+  ),
+  test_case(
+    "malformed sources fail to load",
+    `Quick,
+    () => {
+      check(bool, "no id", true, fails_to_load("@title\nT\n"));
+      check(
+        bool,
+        "empty @title",
+        true,
+        fails_to_load(
+          "@title\n   \n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n",
+        ),
+      );
+      check(
+        bool,
+        "invalid UUID",
+        true,
+        fails_to_load("@title\nT\n@flags\nid=not-a-uuid\n"),
+      );
+      check(
+        bool,
+        "non-integer @flags setting",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests=abc\n",
+        ),
+      );
+      check(
+        bool,
+        "non-integer @points setting",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nimpl_grading=two\n",
+        ),
+      );
+      check(
+        bool,
+        "non-integer theorem @points max",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@points\nmax=nope\n@theorem\n¿\n",
+        ),
+      );
+      check(
+        bool,
+        "unknown flag",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 requried_tests=3\n",
+        ),
+      );
+      check(
+        bool,
+        "a code section in a theorem exercise",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@theorem\n¿\n@bug b\n¿\n",
+        ),
+      );
+      check(
+        bool,
+        "bad predicate",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\nIsRecursive f\n",
+        ),
+      );
+      check(
+        bool,
+        "unparseable predicate",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\n)\n",
+        ),
+      );
+      check(
+        bool,
+        "incomplete predicate",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\n(IsRecursive f\n",
+        ),
+      );
+      check(
+        bool,
+        "unknown predicate",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n@syntax h\n(IsFast f)\n",
+        ),
+      );
+      check(
+        bool,
+        "non key=value @flags token",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 required_tests\n",
+        ),
+      );
+      check(
+        bool,
+        "empty module= flag",
+        true,
+        fails_to_load(
+          "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885 module=\n",
+        ),
+      );
+    },
+  ),
+  test_case(
+    "empty positional @hints preserve test indices",
+    `Quick,
+    () => {
+      let spec: CodeExercise.spec = {
+        ...blank,
+        hidden_tests: {
+          ...blank.hidden_tests,
+          hints: ["", "handles negative input"],
+        },
+      };
+      let txt = ExerciseText.code_to_text(spec);
+      switch (ExerciseText.of_text(~rel="blank.hzt", txt)) {
+      | Code(loaded) =>
+        check(
+          list(string),
+          "leading empty hint kept",
+          ["", "handles negative input"],
+          loaded.hidden_tests.hints,
+        )
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+      let spec2: CodeExercise.spec = {
+        ...blank,
+        hidden_tests: {
+          ...blank.hidden_tests,
+          hints: ["first", "", "third"],
+        },
+      };
+      switch (
+        ExerciseText.of_text(
+          ~rel="blank.hzt",
+          ExerciseText.code_to_text(spec2),
+        )
+      ) {
+      | Code(loaded) =>
+        check(
+          list(string),
+          "internal empty hint kept",
+          ["first", "", "third"],
+          loaded.hidden_tests.hints,
+        )
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+      let spec3: CodeExercise.spec = {
+        ...blank,
+        hidden_tests: {
+          ...blank.hidden_tests,
+          hints: ["", "   "],
+        },
+      };
+      switch (
+        ExerciseText.of_text(
+          ~rel="blank.hzt",
+          ExerciseText.code_to_text(spec3),
+        )
+      ) {
+      | Code(loaded) =>
+        check(
+          list(string),
+          "trailing empty hints keep their positions",
+          ["", "   "],
+          loaded.hidden_tests.hints,
+        )
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+    },
+  ),
+  test_case(
+    "whitespace in module_name and cleared title export parseable .hzt",
+    `Quick,
+    () => {
+      let spec: CodeExercise.spec = {
+        ...blank,
+        title: "   ",
+        module_name: "My Exercise",
+        hidden_bugs: [
+          {
+            impl: blank.your_impl,
+            hint: "  \n  ",
+          },
+        ],
+      };
+      let (rel, txt) =
+        switch (ExerciseText.to_file(Code(spec))) {
+        | Some(f) => f
+        | None => fail("expected file")
+        };
+      check(string, "sanitized filename", "my_exercise.hzt", rel);
+      check(
+        bool,
+        "whitespace-only bug hint emits no trailing space",
+        false,
+        String.is_substring(txt, ~substring="@bug "),
+      );
+      switch (ExerciseText.of_text(~rel, txt)) {
+      | Code(loaded) =>
+        check(string, "fallback title", "Untitled Exercise", loaded.title);
+        check(
+          string,
+          "sanitized module_name",
+          "My_Exercise",
+          loaded.module_name,
+        );
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+      let trailing: CodeExercise.spec = {
+        ...blank,
+        module_name: "Ex_OddlyRecursive ",
+      };
+      let (rel2, txt2) =
+        switch (ExerciseText.to_file(Code(trailing))) {
+        | Some(f) => f
+        | None => fail("expected file")
+        };
+      check(string, "trimmed filename", "oddly-recursive.hzt", rel2);
+      switch (ExerciseText.of_text(~rel=rel2, txt2)) {
+      | Code(loaded) =>
+        check(
+          string,
+          "trimmed module_name",
+          "Ex_OddlyRecursive",
+          loaded.module_name,
+        )
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+      let thm: TheoremExercise.spec =
+        TheoremExercise.blank_spec(~title="", ~module_name="My Theorem");
+      let (trel, ttxt) =
+        switch (ExerciseText.to_file(Theorem(thm))) {
+        | Some(f) => f
+        | None => fail("expected file")
+        };
+      check(string, "theorem filename", "my_theorem.hzt", trel);
+      switch (ExerciseText.of_text(~rel=trel, ttxt)) {
+      | Theorem(loaded) =>
+        check(
+          string,
+          "theorem fallback title",
+          "Untitled Exercise",
+          loaded.title,
+        );
+        check(
+          string,
+          "theorem module_name",
+          "My_Theorem",
+          loaded.module_name,
+        );
+      | Code(_)
+      | Derivation(_) => fail("expected a theorem exercise")
+      };
+    },
+  ),
+  test_case(
+    "indented @ lines do not hijack sections and tabs split markers/tokens",
+    `Quick,
+    () => {
+      let src =
+        "@title\nT\n"
+        ++ "@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\trequired_tests=3\n"
+        ++ "@points\ntest_validation=1\timpl_grading=2\n"
+        ++ "@prompt\nSee:\n  @code\n  @bug example\n"
+        ++ "@solution\nlet xs = [1]\n  @bug @ [2]\nin xs\n"
+        ++ "@bug\ttab hint\n1\n@code\n@test\n";
+      switch (ExerciseText.of_text(~rel="t.hzt", src)) {
+      | Code(s) =>
+        check(int, "required_tests via tab", 3, s.your_tests.required);
+        check(
+          int,
+          "impl_grading via tab",
+          2,
+          s.point_distribution.impl_grading,
+        );
+        check(
+          string,
+          "prompt preserves indented @ lines",
+          "See:\n  @code\n  @bug example",
+          s.prompt,
+        );
+        check(
+          list(string),
+          "only real column-0 @bug parsed",
+          ["tab hint"],
+          List.map(s.hidden_bugs, ~f=(b: CodeExercise.wrong_impl(Zipper.t)) =>
+            b.hint
+          ),
+        );
+        check(
+          bool,
+          "solution kept @bug line",
+          true,
+          String.is_substring(text(s.correct_impl), ~substring="in xs"),
+        );
+      | Theorem(_)
+      | Derivation(_) => fail("expected a code exercise")
+      };
+    },
+  ),
 ];
-let migration =
-  List.map2_exn(List.take(ExerciseSettings_base.exercises, 3), bundled,
-    ~f=(old, (rel, _, loaded)) =>
-      test_case(rel, `Quick, () => {
-        check(string, "every field and editor", describe(old), describe(loaded));
-        check(bool, "programs", true, List.equal(EditingPrelude.equal_segment, segments(old), segments(loaded)));
-      }));
+
 let tests = [
-  ("ExerciseText.migration", migration),
   ("ExerciseText.format", format_tests),
   ("ExerciseText.law", laws),
   ("ExerciseText.reject", rejection_tests),
+  ("ExerciseText.bundled", loading_tests),
+  ("ExerciseText.grading", grading_tests),
 ];

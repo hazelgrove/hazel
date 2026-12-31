@@ -36,3 +36,20 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   $ node -e 'JSON.parse(require("fs").readFileSync("grades.json", "utf8"))'
   $ grep '^Warning' notes
   Warning: using backup text! Serialization may be for an older version of Hazel.
+
+The bundled theorem is read from reverse-reverse.hzt. Both report formats
+must keep parser notes off stdout.
+
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json cli/theorem_submission.json 2>notes || { cat notes; exit 1; }
+  [
+    {
+      "name": "Reverse! Reverse!",
+      "report": {
+        "summary": "Theorem: manual grading required (10 points possible)\n",
+        "overall": [ 0.0, 10.0 ]
+      }
+    }
+  ]
+
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report cli/theorem_submission.json >report 2>notes || { cat notes; exit 1; }
+  $ diff -u cli/grade_report.expected report

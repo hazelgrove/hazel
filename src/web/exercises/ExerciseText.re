@@ -148,10 +148,18 @@ let of_text = (~rel: string, text: string): Exercise.t => {
   let get = m => List.hd(all(m));
   let has = m => Option.is_some(get(m));
   let lines = m => Option.value_map(get(m), ~default=[], ~f=s => s.lines);
+  let eof =
+    lazy(
+      1
+      + String.count(
+          Util.StringUtil.unix_linebreaks(text),
+          ~f=Char.equal('\n'),
+        )
+    );
   let location = m =>
     switch (get(m)) {
     | Some(s) => s.line
-    | None => 1 + String.count(text, ~f=Char.equal('\n'))
+    | None => Lazy.force(eof)
     };
   let require = m =>
     if (!has(m)) {
