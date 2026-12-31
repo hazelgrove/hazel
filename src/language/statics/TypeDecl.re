@@ -346,39 +346,58 @@ let together = (ctx, decls) => {
   let scope = Definition.scope(ctx);
   let seen = Hash_set.create((module Int));
   let nonrec_line = List.find(decls, ~f=d => d.previous);
-  List.map2_exn(
-    decls,
-    labels,
-    ~f=(d, label) => {
-      let typ =
-        Typ.temp(ProdProjection(signature, Label.temp(Label(label))));
-      let bad = circle => {
-        let typ = Typ.type_function(d.params, Typ.temp(Unknown(Internal)));
+  let project = (signature, label) => {
+    let typ =
+      Typ.temp(ProdProjection(signature, Label.temp(Label(label))));
+    (typ, Definition.of_typ(scope, typ));
+  };
+  let check = (d, label) => {
+    let bad = circle => {
+      let typ = Typ.type_function(d.params, Typ.temp(Unknown(Internal)));
+      (
         {
           ...d,
           typ,
           inside: typ,
           equation: typ,
           circle,
-        };
+        },
+        None,
+      );
+    };
+    switch (nonrec_line) {
+    | Some(first) => bad(phys_equal(first, d))
+    | None =>
+      let (typ, value) = project(signature, label);
+      switch (Definition.head_circle(scope, value)) {
+      | [] => (d, Some((typ, value)))
+      | cycle =>
+        let marked =
+          List.exists(cycle, ~f=(p: Part.t) => Hash_set.mem(seen, p.id));
+        List.iter(cycle, ~f=(p: Part.t) => Hash_set.add(seen, p.id));
+        bad(!marked);
       };
-      switch (nonrec_line) {
-      | Some(first) => bad(phys_equal(first, d))
-      | None =>
-        switch (Definition.head_circle(scope, Definition.of_typ(scope, typ))) {
-        | [] => {
-            ...d,
-            typ,
-            inside: typ,
-          }
-        | cycle =>
-          let marked =
-            List.exists(cycle, ~f=(p: Part.t) => Hash_set.mem(seen, p.id));
-          List.iter(cycle, ~f=(p: Part.t) => Hash_set.add(seen, p.id));
-          bad(!marked);
-        }
+    };
+  };
+  let checked = List.map2_exn(decls, labels, ~f=check);
+  /* B=(x=A,y=Int) has a head even when A=B..x does not. Recover A
+     inside B too, or checking the projection reports the circle again. */
+  let recovered = lazy(snd(group_signature(List.map(checked, ~f=fst))));
+  List.map2_exn(checked, labels, ~f=((d, result), label) =>
+    switch (result) {
+    | None => d
+    | Some(original) =>
+      let (typ, value) =
+        Hash_set.is_empty(seen)
+          ? original : project(Lazy.force(recovered), label);
+      {
+        /* Only now can an alias have the kind of a later family. */
+        ...d,
+        kind: Definition.kind(scope, value),
+        typ,
+        inside: typ,
       };
-    },
+    }
   );
 };
 
@@ -387,7 +406,7 @@ type reader = (Ctx.t, TPat.t, Typ.t) => option(t);
 /* Read a dependency at most once, when a line first asks for it. Already
    bound declarations stay in the ordinary scope, including any recovery
    from the signature that the module is checked against. */
-let reader = (~read: reader, ~prepare, lines, deps, ~paths, ~record): reader => {
+let reader = (~read, ~prepare, lines, deps, ~paths, ~record): reader => {
   let count = Array.length(lines);
   let done_ = Array.create(~len=count, None);
   let by_site =
@@ -408,8 +427,8 @@ let reader = (~read: reader, ~prepare, lines, deps, ~paths, ~record): reader => 
       Option.is_some(Ctx.lookup_var_named(ctx, v.name))
         ? ctx : Ctx.extend(ctx, VarEntry(v))
     );
-  let peers = (ctx, i) =>
-    List.fold(next(ctx, i), ~init=at(ctx, i), ~f=(ctx, j) =>
+  let peers = (ctx, i, js) =>
+    List.fold(js, ~init=at(ctx, i), ~f=(ctx, j) =>
       switch (done_[j]) {
       | Some(d) => bind(ctx, d)
       | None =>
@@ -427,8 +446,15 @@ let reader = (~read: reader, ~prepare, lines, deps, ~paths, ~record): reader => 
   let finish = (ctx, group) => {
     let one = i => {
       let { tp, body, _ } = lines[i];
-      let inner = peers(ctx, i);
-      let d = Option.value_exn(read(inner, tp, body));
+      let js = next(ctx, i);
+      let inner = peers(ctx, i, js);
+      /* Like self, an unfinished peer can have entries. Kinding must
+         keep selections from it until we close the equations. */
+      let pending =
+        List.filter_map(js, ~f=j =>
+          Option.some_if(Option.is_none(done_[j]), lines[j].name)
+        );
+      let d = Option.value_exn(read(~pending, inner, tp, body));
       let keep = name =>
         Option.exists(Ctx.TyVarMap.find(by_site, name), ~f=j =>
           Option.is_none(done_[j])
@@ -468,7 +494,8 @@ let reader = (~read: reader, ~prepare, lines, deps, ~paths, ~record): reader => 
       );
     };
     /* By this line all preceding values are in scope as well. */
-    let here = prepare(peers(ctx, i), lines[i].tp, lines[i].body);
+    let here =
+      prepare(peers(ctx, i, next(ctx, i)), lines[i].tp, lines[i].body);
     Some({
       ...d,
       peers: here,
@@ -481,16 +508,17 @@ let reader = (~read: reader, ~prepare, lines, deps, ~paths, ~record): reader => 
         Ctx.TyVarMap.find(by_site, TyVar.named_at(x, TPat.rep_id(head)))
       ) {
       | Some(i) => resolve(ctx, i)
-      | None => read(ctx, tp, def)
+      | None => read(~pending=[], ctx, tp, def)
       }
-    | None => read(ctx, tp, def)
+    | None => read(~pending=[], ctx, tp, def)
     };
 };
 
 /* Only a forward reference across a value used as a path can need a
    second pass. Its binding comes from checking the actual value. */
 let with_lines = (~read, ~prepare=(ctx, _, _) => ctx, ctx, defs, f) => {
-  let read = (ctx, tp, def) => read(prepare(ctx, tp, def), tp, def);
+  let read = (~pending, ctx, tp, def) =>
+    read(~pending, prepare(ctx, tp, def), tp, def);
   let lines = Array.of_list(List.filter_map(defs, ~f=line));
   let ctx =
     Ctx.with_type_items(
@@ -499,7 +527,7 @@ let with_lines = (~read, ~prepare=(ctx, _, _) => ctx, ctx, defs, f) => {
     );
   let deps = dependencies(lines);
   if (!Array.existsi(deps, ~f=(i, js) => List.exists(js, ~f=j => j > i))) {
-    f(ctx, read);
+    f(ctx, read(~pending=[]));
   } else {
     let paths = Array.create(~len=Array.length(lines), []);
     let rec pass = () => {
@@ -732,7 +760,9 @@ and sig_item_scopes_in =
           }
         );
   with_lines(
-    ~read=resolve_in(~scope, ~own),
+    ~read=
+      (~pending, ctx, tp, def) =>
+        resolve_in(~scope, ~own=pending @ own, ctx, tp, def),
     ~prepare,
     ctx,
     defs,
@@ -904,4 +934,11 @@ let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
     );
 
 let with_module = (ctx, items, f) =>
-  with_lines(~read=resolve, ctx, TermBase.module_equations(items), f);
+  with_lines(
+    ~read=
+      (~pending, ctx, tp, def) =>
+        resolve_in(~scope=closing(), ~own=pending, ctx, tp, def),
+    ctx,
+    TermBase.module_equations(items),
+    f,
+  );

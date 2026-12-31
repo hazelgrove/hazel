@@ -90,10 +90,10 @@ type sig_item_scope =
     ctx: Ctx.t,
   };
 
-/* Each item of a signature written where [ctx] is in scope, its names resolved
-   (Typ.resolve_vars), read in order. An item is read as the program's own
-   declarations are, where the members before it are bound: a type member by
-   [resolve], and its name is in scope in its own definition. */
+/* Read the resolved items in order. Type equations can also mention
+   themselves and the first later local type of a name. A literal
+   re-export or nonrec equation sees only the preceding scope. Head
+   parameters are local to the equation in either case. */
 let sig_item_scopes:
   (~known: Typ.t => option(TypKind.t)=?, Ctx.t, list(Sig.t)) =>
   list(sig_item_scope);
@@ -102,7 +102,7 @@ let sig_item_scopes:
 let closed_of_scopes: list(sig_item_scope) => ClosedSig.t(Sig.t);
 
 /* [ty], its names resolved, with every signature in it closed. In a closed
-   signature an item refers to a member before it by where it is, `this.T` or
+   signature an item refers to a sibling by where it is, `this.T` or
    `this.I.T` (Grammar.member_ref), and never by name, so a signature can be
    copied, compared and substituted into with no name captured. A member
    `type T(a) = def` is the type function `T = abs a -> def`. An outer alias

@@ -4899,16 +4899,18 @@ let rec signature_reading = (ctx, s): Sig.prefix => {
       Sig.read_in_order(
         items,
         ~f=read_item(scope, `Alone),
-        ~recursive=name => {
-          let receiver = Option.value(equations_of(s, name), ~default=s);
-          Sig.Manifest(
-            temp(
-              ProdProjection(
-                temp(Sig(receiver)),
-                Label.temp(Label(name)),
-              ),
-            ),
-          );
+        /* Fold recursive forward edges even if the later member was
+           read first. Otherwise the order in which clients ask for
+           Even and Odd determines how far a cast unrolls them. */
+        ~recursive=(~busy, name) => {
+          let project = s =>
+            temp(ProdProjection(temp(Sig(s)), Label.temp(Label(name))));
+          if (busy || Option.is_some(folded(scope, project(s)))) {
+            let receiver = Option.value(equations_of(s, name), ~default=s);
+            Some(Sig.Manifest(project(receiver)));
+          } else {
+            None;
+          };
         },
       );
     switch (

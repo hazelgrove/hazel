@@ -314,19 +314,7 @@ let rings = most =>
 let examples = {
   open Test_Statics_Modules;
   open Test_Statics_Naming;
-  let good = (name, src) =>
-    Alcotest.test_case(
-      name,
-      `Quick,
-      () => {
-        let map = statics(parse_exp(src));
-        Alcotest.(check(list(string)))(
-          src,
-          [],
-          Haz3lcore.ErrorPrint.all(map),
-        );
-      },
-    );
+  let good = no_marks_test;
   let two = "{ type A = + X + Y(B); type B = + Z(A) }";
   let reversed = "{ type B = + Z(A); type A = + X + Y(B) }";
   let loop = (name, src) =>
@@ -502,6 +490,82 @@ let examples = {
       "One mark for two families",
       "{ type A(a) = B(a); type B(b) = A(b) }",
     ),
+    good(
+      "A fold preserves a literal re-export",
+      "type T=Int in type T=^^fold(T) in (1:T)",
+    ),
+    has_mark_test(
+      "Permuted parameters make a recursive call",
+      "type T(a,b)=Int in type T(a,b)=T(b,a) in ()",
+      fun
+      | TypOnlyItself(_) => true
+      | _ => false,
+    ),
+    loop("A cycle cannot take parameters forever", "{type A=B;type B(a)=A}"),
+    loop(
+      "A cycle through a sibling projection",
+      "{type A=B..x;type B=(x=A,y=Int)}",
+    ),
+    good(
+      "A sibling projection keeps the selected type",
+      "{type A=B..x;type B=(x=Int,y=A);let x:A=1}",
+    ),
+    single_mark_test(
+      "A Boolean cannot inhabit the sibling's Int field",
+      "module M={type A=B..x;type B=(x=Int,y=A);let x:A=true} in M.x+1",
+      fun
+      | ExpectationMismatch(_) => true
+      | _ => false,
+    ),
+    single_mark_test(
+      "A sibling alias of a family needs its argument",
+      "{type A=B;type B(a)=[A]}",
+      fun
+      | TypKindMismatch(_) => true
+      | _ => false,
+    ),
+    single_mark_test(
+      "A sibling alias accepts only the family's arity",
+      "module M={type A=B;type B(a)=[A(a)];let x:A(Int,Int)=1} in if M.x then 0 else 1",
+      fun
+      | TypParamApplyArityMismatch(_) => true
+      | _ => false,
+    ),
+    test("Checking and naming choose the same first later T", () => {
+      switch (
+        Test_Statics_ParameterizedTypes.parse_menhir_exp(
+          "{ type A=T; type T=Int; type T=Bool }",
+        ).
+          term
+      ) {
+      | Module(items) =>
+        let defs = TermBase.module_equations(items);
+        let (tp, body) = List.hd_exn(defs);
+        let heads = List.map(defs, ~f=fst);
+        let first = TPat.rep_id(List.nth_exn(heads, 1));
+        let check = (place, ctx) => {
+          let t = Option.value_exn(Ctx.lookup_tvar_as_written(ctx, "T"));
+          Alcotest.(check(bool))(
+            place,
+            true,
+            TyVar.equal(t, TyVar.at("T", Binder(first))),
+          );
+        };
+        check(
+          "naming",
+          Typ.forward_scope(~by_site=true, heads, Ctx.empty, body),
+        );
+        TypeDecl.with_module(
+          Ctx.empty,
+          items,
+          (ctx, resolve) => {
+            let decl = Option.value_exn(resolve(ctx, tp, body));
+            check("checking", decl.peers);
+          },
+        );
+      | _ => Alcotest.fail("expected a module")
+      }
+    }),
     loop("One mark for two aliases", "{ type A = B; type B = A }"),
     loop(
       "A circle through a changing argument",
@@ -861,7 +925,6 @@ let cost = (shape, n) => {
   let (m, _) = Statics.mk(CoreSettings.on, ctx, prog);
   let work = TypWalk.work^ - work;
   let built = IdTagged.built^ - built;
-  Printf.printf("GROUP COST %s %d %d %d\n%!", shape, n, work, built);
   if (!List.is_empty(errors(m))) {
     Alcotest.fail("bad type in the counts");
   };

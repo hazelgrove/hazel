@@ -96,7 +96,9 @@ A literal re-export `type T = T` also uses the previous `T`. So does
 `type T(a, b) = T(a, b)` with exactly the same parameters in order.
 Without an earlier binding, that `T` is unbound. This rule also holds for
 `type … in` outside modules. Other definitions such as `type T = [T]`
-remain recursive. The word `nonrec` can still name a value, module or field.
+remain recursive. The word `nonrec` is reserved in type patterns, including a `typfun`
+parameter. If a program used `type nonrec = Int in (1 : nonrec)`, rename
+the type, for example to `N`. The word can still name a value, module or field.
 
 ### Using constructors outside a module
 

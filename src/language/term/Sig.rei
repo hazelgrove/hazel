@@ -117,9 +117,11 @@ type prefix = {
   items: Lazy.t(list(t)),
   lookup: Grammar.member_root => meaning,
 };
+/* [recursive] can keep a forward type reference folded. With None,
+   read the definition unless it is busy, in which case it is missing. */
 let read_in_order:
   (
-    ~recursive: string => meaning=?,
+    ~recursive: (~busy: bool, string) => option(meaning)=?,
     list(t),
     ~f: (Grammar.member_root => meaning, t) => t
   ) =>

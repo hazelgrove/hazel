@@ -616,13 +616,17 @@ type prefix = {
   items: Lazy.t(list(t)),
   lookup: Grammar.member_root => meaning,
 };
-let read_in_order = (~recursive=_ => Missing, items, ~f) => {
+let read_in_order = (~recursive=(~busy as _, _) => None, items, ~f) => {
   let table = Index.create(List.length(items));
   let read = (before, k) =>
     switch (Index.find_opt(table, k)) {
     | Some((pos, reading, m)) =>
       switch (k) {
-      | Grammar.TypeRoot(label) when reading^ => recursive(label)
+      | Grammar.TypeRoot(label) when pos >= before || reading^ =>
+        switch (recursive(~busy=reading^, label)) {
+        | Some(answer) => answer
+        | None => reading^ ? Missing : Lazy.force(m)
+        }
       | ValueRoot(_) when pos >= before || reading^ => Missing
       | _ => Lazy.force(m)
       }
