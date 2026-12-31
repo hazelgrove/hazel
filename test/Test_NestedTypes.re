@@ -66,14 +66,18 @@ let families = [
     value: (n, inner) => around(n, "M(", ")", inner),
   },
 ];
-/* As Two, with one of the two arguments under a binder: each level is in two
-   scopes, and it means the same in both. */
-let under_binders =
+/* As Two, with one of the two arguments under a binder or in a signature: each
+   level is in two scopes, and it means the same in both. */
+let in_two_scopes =
   List.map(
-    [("poly", "poly c -> B"), ("rec", "rec c -> + N + C(c, B)")],
-    ~f=((binder, right)) =>
+    [
+      ("under a poly", "poly c -> B"),
+      ("under a rec", "rec c -> + N + C(c, B)"),
+      ("in a signature", "{ type U = Int; let y : (U, B) }"),
+    ],
+    ~f=((where, right)) =>
     {
-      name: "Two, one under a " ++ binder,
+      name: "Two, one " ++ where,
       def:
         "type P(A, B) = + L(A) + R("
         ++ right
@@ -317,7 +321,7 @@ let growth = {
       )
     );
   List.concat_map(families, ~f=at(places))
-  @ List.concat_map(under_binders, ~f=at([List.hd_exn(places)]));
+  @ List.concat_map(in_two_scopes, ~f=at([List.hd_exn(places)]));
 };
 
 let t: Typ.term => Typ.t = Typ.fresh;
