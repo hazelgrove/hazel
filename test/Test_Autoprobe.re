@@ -471,8 +471,15 @@ let check_step =
 /* Regression: sugar defs resolved to "<no body>" because Pat.bindings
    dropped the function name. */
 let step_into_resolution =
-    (~destination, ~recorded, ~reachable, ~fn: string, program: string)
-    : (string, string) => {
+    (
+      ~destination,
+      ~written,
+      ~recorded,
+      ~reachable,
+      ~fn: string,
+      program: string,
+    )
+    : (string, list(string)) => {
   let zipper =
     switch (Parser.to_zipper(~root=Exp, program)) {
     | Some(z) => z
@@ -526,20 +533,19 @@ let step_into_resolution =
   switch (body) {
   | None =>
     check_step(~syntax, ~info_map, zipper, frame, None, None);
-    ("<no body>", "<none>");
+    ("<no body>", []);
   | Some(body_id) =>
-    let params = ProbeTargets.function_sugar_param_anchors(info_map, body_id);
-    let button =
-      switch (destination) {
-      | Some(source) =>
-        Id.Map.keys(info_map)
-        |> List.find_exn(~f=id =>
-             Option.is_some(Statics.Map.lookup_pat(id, info_map))
-             && String.equal(render(id), source)
-           )
-      | None => body_id
-      };
-    let jump = Option.value(List.hd(params), ~default=button);
+    /* Find the expected parameter by its written text, independently of
+       the anchors chosen by probe expansion and navigation. */
+    let pattern = source =>
+      Id.Map.keys(info_map)
+      |> List.find_exn(~f=id =>
+           Option.is_some(Statics.Map.lookup_pat(id, info_map))
+           && String.equal(render(id), source)
+         );
+    let button = Option.value_map(destination, ~default=body_id, ~f=pattern);
+    let jump =
+      Option.value_map(List.hd(written), ~default=button, ~f=pattern);
     check_step(
       ~syntax,
       ~info_map,
@@ -548,25 +554,21 @@ let step_into_resolution =
       Option.some_if(reachable, jump),
       Option.some_if(reachable, button),
     );
-    let param =
-      switch (params) {
-      | [] => "<none>"
-      | ps => ps |> List.map(~f=render) |> String.concat(~sep=" | ")
-      };
-    (render(body_id), param);
+    let params = ProbeTargets.function_sugar_param_anchors(info_map, body_id);
+    (render(body_id), List.map(params, ~f=render));
   };
 };
 
 let step_into =
     (
       ~destination=None,
+      ~written=[],
       ~recorded=None,
       ~reachable=true,
       ~name,
       ~fn,
       ~program,
       ~body,
-      ~param,
       (),
     ) =>
   test_case(
@@ -576,13 +578,14 @@ let step_into =
       let (b, p) =
         step_into_resolution(
           ~destination,
+          ~written,
           ~recorded,
           ~reachable,
           ~fn,
           program,
         );
       check(testable(Fmt.string, String.equal), "body", body, b);
-      check(testable(Fmt.string, String.equal), "param", param, p);
+      check(list(string), "written parameters", written, p);
     },
   );
 
@@ -594,7 +597,6 @@ let step_into_tests = [
     ~recorded=Some("fun x -> x + 1"),
     ~body="f",
     ~destination=Some("x"),
-    ~param="<none>",
     (),
   ),
   step_into(
@@ -602,7 +604,7 @@ let step_into_tests = [
     ~fn="f",
     ~program="module M = ^^fold({ let f(x) = x }) in M.f(1)",
     ~body="x",
-    ~param="x",
+    ~written=["x"],
     ~reachable=false,
     (),
   ),
@@ -612,7 +614,6 @@ let step_into_tests = [
     ~program="let f = fun x -> x in (fun map -> (map)(1))(f)",
     ~body="fun x -> x",
     ~destination=Some("x"),
-    ~param="<none>",
     ~recorded=Some("fun x -> x"),
     (),
   ),
@@ -622,7 +623,6 @@ let step_into_tests = [
     ~program="let f = fun x -> x in (fun g -> (g)(1))(f)",
     ~body="fun x -> x",
     ~destination=Some("x"),
-    ~param="<none>",
     ~recorded=Some("fun x -> x"),
     (),
   ),
@@ -632,7 +632,6 @@ let step_into_tests = [
     ~program="module M = { let f = fun x -> x } in M.f(1)",
     ~body="fun x -> x",
     ~destination=Some("x"),
-    ~param="<none>",
     (),
   ),
   step_into(
@@ -640,7 +639,7 @@ let step_into_tests = [
     ~fn="f",
     ~program="module M = { module N = { let f(x) = x + 2 } } in (M.N.f)(1)",
     ~body="x + 2",
-    ~param="x",
+    ~written=["x"],
     (),
   ),
   step_into(
@@ -650,7 +649,6 @@ let step_into_tests = [
       "let f = fun y -> 0 in module M = { let f = fun x -> x } in ^^fold(M.f)(1)",
     ~body="fun x -> x",
     ~destination=Some("x"),
-    ~param="<none>",
     (),
   ),
   step_into(
@@ -658,7 +656,6 @@ let step_into_tests = [
     ~fn="map",
     ~program="(map)(1)",
     ~body="<no body>",
-    ~param="<none>",
     (),
   ),
   step_into(
@@ -666,7 +663,6 @@ let step_into_tests = [
     ~fn="missing",
     ~program="(missing)(1)",
     ~body="<no body>",
-    ~param="<none>",
     (),
   ),
   step_into(
@@ -674,7 +670,6 @@ let step_into_tests = [
     ~fn="f",
     ~program="fun f -> f(1)",
     ~body="<no body>",
-    ~param="<none>",
     (),
   ),
   step_into(
@@ -682,7 +677,7 @@ let step_into_tests = [
     ~fn="f",
     ~program="module f(x: Int) = x + 1 in f(2)",
     ~body="x + 1",
-    ~param="x: Int",
+    ~written=["x: Int"],
     (),
   ),
   step_into(
@@ -690,7 +685,7 @@ let step_into_tests = [
     ~fn="f",
     ~program="{ let f(x) = x + 1; let y = f(2) }",
     ~body="x + 1",
-    ~param="x",
+    ~written=["x"],
     (),
   ),
   step_into(
@@ -698,7 +693,7 @@ let step_into_tests = [
     ~fn="f",
     ~program="let f(x: Int, y: Int): Int = x + y in f(1, 2)",
     ~body="x + y",
-    ~param="x: Int, y: Int",
+    ~written=["x: Int, y: Int"],
     (),
   ),
   step_into(
@@ -706,7 +701,7 @@ let step_into_tests = [
     ~fn="f",
     ~program="let f(x: Int) = x + 1 in f(2)",
     ~body="x + 1",
-    ~param="x: Int",
+    ~written=["x: Int"],
     (),
   ),
   step_into(
@@ -714,7 +709,7 @@ let step_into_tests = [
     ~fn="f",
     ~program="let f(x: Int)(y: Int): Int = x + y in f(1)(2)",
     ~body="x + y",
-    ~param="x: Int | y: Int",
+    ~written=["x: Int", "y: Int"],
     (),
   ),
   step_into(
@@ -722,7 +717,7 @@ let step_into_tests = [
     ~fn="f",
     ~program="let f(x: Int): Int = x + 1 in let g = 5 in f(g)",
     ~body="x + 1",
-    ~param="x: Int",
+    ~written=["x: Int"],
     (),
   ),
   step_into(
@@ -731,7 +726,6 @@ let step_into_tests = [
     ~program="let f = fun (x: Int, y: Int) -> x + y in f(1, 2)",
     ~body="fun (x: Int, y: Int) -> x + y",
     ~destination=Some("(x: Int, y: Int)"),
-    ~param="<none>",
     (),
   ),
 ];
@@ -752,7 +746,6 @@ let wrapped_definitions =
           ~body,
           ~reachable,
           ~destination=Some("x"),
-          ~param="<none>",
           (),
         );
       },
@@ -767,7 +760,6 @@ let wrapped_calls =
       ~program="let f = fun (a, b) -> a + b in " ++ head ++ "(1)",
       ~body="fun (a, b) -> a + b",
       ~destination=Some("(a, b)"),
-      ~param="<none>",
       (),
     )
   );
