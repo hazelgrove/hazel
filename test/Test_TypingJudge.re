@@ -553,8 +553,7 @@ let first_lost_id = (~observe=_ => (), history): option((string, string)) =>
         switch (edit) {
         | Add(Pasted, _)
         | Over(Pasted, _, _)
-        | Copy(_)
-        | Move(_) => true
+        | Copy(_) => true
         | _ => false
         };
       let now = forms(~paste, after, z');
