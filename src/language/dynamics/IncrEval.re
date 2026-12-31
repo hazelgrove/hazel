@@ -224,6 +224,8 @@ let ids_under =
               ...e,
               term: (Module(items): Exp.term),
             });
+          /* Only Module stores separate suffix roots on its items.
+             For all ordinary children the entry check above owns the cut. */
           | _ => later(continue, e)
           };
         };
