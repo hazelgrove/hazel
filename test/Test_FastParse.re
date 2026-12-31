@@ -275,14 +275,21 @@ let cut_keeps_tuple = ((_, source, _)) =>
   Test_ParserPieces.reads_as_typed(~root=Exp, ~loading=true, "1, " ++ source);
 
 /* Fast loading and typing agree on where a probe at the start of a file ends. */
-let tuple_probe_boundary = (source, grouped) =>
+let tuple_probe_boundary = (lead, trail, source, grouped) => {
+  let norm = String.map(~f=c => Char.equal(c, '\t') ? ' ' : c);
+  let lead' = norm(lead);
+  let trail' = norm(trail);
   List.for_all(
-    [(source, source), (source ++ "+3", grouped ++ "+3")],
+    [
+      (lead ++ source ++ trail, lead' ++ source ++ trail'),
+      (lead ++ source ++ trail ++ "+3", lead' ++ grouped ++ trail' ++ "+3"),
+    ],
     ~f=((text, _) as pair) =>
     tuple_probe_keeps_its_slot(pair)
     && Test_ParserPieces.recovers_as_a_file(text)
     || QCheck.Test.fail_reportf("tuple_probe_boundary: %s", text)
   );
+};
 
 let tuple_probes = {
   open QCheck.Gen;
@@ -291,14 +298,16 @@ let tuple_probes = {
     let* left = bool;
     let* (before, after) =
       oneof_list([("(", ")"), ("[", "]"), ("f(", ")")]);
+    let* lead = oneof_list(["", " ", "\t", " #c# "]);
+    let* trail = oneof_list(["", " ", "\t", "#c#", "\t#c#"]);
     let+ kind = oneof_list(["^^probe", "^^statics"]);
     let tuple =
       String.concat(~sep=", ", List.map(entries, ~f=Int.to_string));
     let place = x => before ++ (left ? x ++ ", 3" : "3, " ++ x) ++ after;
     let mark = x => kind ++ "(" ++ x ++ ")";
-    (place, mark(tuple), mark("(" ++ tuple ++ ")"));
+    (lead, trail, place, mark(tuple), mark("(" ++ tuple ++ ")"));
   };
-  QCheck.make(~print=((place, source, _)) => place(source), gen);
+  QCheck.make(~print=((_, _, place, source, _)) => place(source), gen);
 };
 
 let tests = (
@@ -308,17 +317,18 @@ let tests = (
     ~count=60,
     "tuple_probe_boundary, tuple_probe_keeps_its_slot and paste_keeps_two_entries",
     tuple_probes,
-    ((place, source, grouped) as input) =>
-    tuple_probe_boundary(source, grouped)
+    ((lead, trail, place, source, grouped)) =>
+    tuple_probe_boundary(lead, trail, source, grouped)
     && tuple_probe_keeps_its_slot((place(source), place(grouped)))
-    && paste_keeps_two_entries(input)
+    && paste_keeps_two_entries((place, source, grouped))
   )
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=20,
       "cut_keeps_tuple",
       tuple_probes,
-      cut_keeps_tuple,
+      ((_, _, place, source, grouped)) =>
+      cut_keeps_tuple((place, source, grouped))
     )
   @ [
     test_case(
