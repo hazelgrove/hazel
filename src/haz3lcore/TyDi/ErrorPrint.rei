@@ -16,6 +16,7 @@ let type_member_mismatch_parts:
     ~actual: Language.Typ.t
   ) =>
   list(part);
+let module_self_reference: string => string;
 let module_missing_members_parts: list(string) => list(part);
 /* How to ascribe a module when the ascription would fix the mismatch. */
 let signature_hint:
