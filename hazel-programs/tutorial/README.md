@@ -41,7 +41,8 @@ tests and any solution. Review it before sharing it with students.
 To load the edited lesson, replace its source file and rebuild.
 **Export Submission** still saves a submission as JSON.
 
-Start each marker at column zero and use it only once. Write a literal
+Start each marker at column zero and use it only once. Older lessons
+may indent a marker on its own line. It still starts a section. Write a literal
 `@` at the start of a body line as `@@`, including in Hazel code.
 For example, `@@test` in a prompt displays as `@test`. One blank line
 before the next marker separates sections. Additional blank lines are
@@ -52,8 +53,8 @@ content. Each flag can appear once and versions are nonnegative integers.
 | `@title` | `title` | the lesson name; defaults to one derived from the filename |
 | `@prompt` | `prompt` | markdown for the instructions panel |
 | `@code` | `your_impl` | editor contents (parsed with `MarkerParse.of_text`) |
-| `@test` | `hidden_tests.tests` | defaults to `test true end` |
-| `@solution` | `solution` | optional; a `@code` replacement that must pass every `@test` (checked by `Test_Tutorial`), never shown to the student |
+| `@test` | `hidden_tests.tests` | defaults to `test true end` when absent or blank |
+| `@solution` | `solution` | optional; a `@code` replacement that must pass every `@test` (checked by `Test_Tutorial`), hidden in the student editor but included in lesson exports |
 | `@hint` | `display_hint` | short one-liner |
 | `@reference` | `task_reference` | markdown for the Task Reference sidebar |
 | `@hints` | `hidden_tests.hints` | one hint per line |

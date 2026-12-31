@@ -42,7 +42,16 @@ let marker_line = line => {
 /* Each body line has a terminator. Exactly one empty line immediately
    before another marker is a separator, if present. Further empty lines,
    and all empty lines at EOF, belong to the body. */
-let sections = (~rel, ~marker_of, ~default, ~repeatable, ~equal, content) => {
+let sections =
+    (
+      ~indented_markers=false,
+      ~rel,
+      ~marker_of,
+      ~default,
+      ~repeatable,
+      ~equal,
+      content,
+    ) => {
   let close = (~last, cur, acc) => {
     let lines =
       switch (cur.lines) {
@@ -85,6 +94,22 @@ let sections = (~rel, ~marker_of, ~default, ~repeatable, ~equal, content) => {
                lines: [s, ...cur.lines],
              },
            );
+           /* Old lessons allowed indentation before a complete marker.
+              Other indented lines, including Hazel's @ operator, are content. */
+           let raw =
+             if (indented_markers) {
+               let trimmed = String.strip(raw);
+               if (String.is_prefix(trimmed, ~prefix="@")
+                   && Option.is_some(
+                        marker_of(String.drop_prefix(trimmed, 1), ""),
+                      )) {
+                 trimmed;
+               } else {
+                 raw;
+               };
+             } else {
+               raw;
+             };
            if (String.is_prefix(raw, ~prefix="@@")) {
              add(String.drop_prefix(raw, 1));
            } else if (String.is_prefix(raw, ~prefix="@")) {
@@ -202,25 +227,4 @@ let zipper_of = (~source, text) =>
   ) {
   | Some(z) => z
   | None => failwith(source ++ ": expected a Hazel program")
-  };
-
-/* Compare stored programs independently of freshly allocated piece IDs. */
-open Haz3lcore;
-let rec equal_segment = (a: Base.segment, b: Base.segment) =>
-  List.equal(equal_piece, a, b)
-and equal_piece = (a: Base.piece, b: Base.piece) =>
-  switch (a, b) {
-  | (Tile(t1), Tile(t2)) =>
-    Poly.equal(t1.form, t2.form)
-    && List.equal(equal_segment, t1.children, t2.children)
-    && Mold.equal(Tile.mold(t1), Tile.mold(t2))
-    && List.equal(Int.equal, t1.shards, t2.shards)
-  | (Grout(g1), Grout(g2)) => Grout.equal_shape(g1.shape, g2.shape)
-  | (Secondary(s1), Secondary(s2)) =>
-    Language.Secondary.equal_secondary_content(s1.content, s2.content)
-  | (Projector(p1), Projector(p2)) =>
-    ProjectorCore.Kind.equal(p1.kind, p2.kind)
-    && String.equal(p1.model, p2.model)
-    && equal_piece(p1.syntax, p2.syntax)
-  | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
   };

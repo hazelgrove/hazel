@@ -50,10 +50,16 @@ let solution_cases =
   |> List.filter(~f=((_, (_, source))) =>
        TutorialText.has_solution(source)
      )
-  |> List.map(~f=((lesson: TutorialText.lesson, _)) =>
+  |> List.map(~f=((lesson: TutorialText.lesson, (rel, _))) =>
        test_case(
          lesson.title ++ " @solution passes its tests",
-         `Quick,
+         /* These solutions evaluate long probe traces. */
+         switch (rel) {
+         | "task-growth-plotter.hzt"
+         | "task-harvest-streak.hzt"
+         | "task-planting-bug.hzt" => `Slow
+         | _ => `Quick
+         },
          () => {
            let spec = Lazy.force(lesson.spec);
            let results =

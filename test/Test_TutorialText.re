@@ -56,7 +56,14 @@ let store_tests = [
                 (
                   l.id,
                   Haz3lcore.Id.equal(l.id, lesson.id)
-                    ? [(Tutorial.YourImpl, saved)] : [],
+                    ? [
+                      (Tutorial.YourImpl, saved),
+                      (
+                        Tutorial.HiddenTests,
+                        Haz3lcore.PersistentZipper.of_text("test 3 == 4 end"),
+                      ),
+                    ]
+                    : [],
                 )
               ),
           },
@@ -93,10 +100,16 @@ let store_tests = [
         Haz3lcore.MarkerParse.to_text(reloaded.your_impl),
       );
       check(
+        string,
+        "edited hidden tests",
+        "test 3 == 4 end",
+        Haz3lcore.MarkerParse.to_text(reloaded.hidden_tests.tests),
+      );
+      check(
         bool,
         "export preserves the edited program's structure",
         true,
-        HztText.equal_segment(
+        EditingPrelude.equal_segment(
           Haz3lcore.Zipper.unselect_and_zip(
             exercise.editors.your_impl.state.zipper,
           ),
@@ -341,8 +354,87 @@ string_mean(["1", "2", "3"])|},
   ),
 ];
 
+/* Exercise the page action all the way to the file offered for download. */
+let page_download = () => {
+  open Js_of_ocaml;
+  let anchor =
+    Js.Unsafe.eval_string(
+      {|({
+    setAttribute(k, v) { this[k] = v; },
+    click() { this.offered = this.download; URL.revokeObjectURL(this.href); }
+  })|},
+    );
+  let create = _ => anchor;
+  let page = OneLessonPage.first();
+  FakePage.with_props(
+    FakePage.document(),
+    [("createElement", Js.Unsafe.inject(Js.wrap_callback(create)))],
+    () =>
+    ignore(
+      Page.Update.update_global(
+        ~import_log=ignore,
+        ~schedule_action=ignore,
+        ~globals=page.globals,
+        ExportForInit,
+        page,
+      ),
+    )
+  );
+  check(
+    string,
+    "lesson file",
+    Filename.basename(fst(List.hd_exn(Tutorialslides.Slides.all))),
+    Js.to_string(Js.Unsafe.get(anchor, "offered")),
+  );
+};
+
 let export_tests =
   [
+    test_case("Export for Init offers the lesson", `Quick, page_download),
+    test_case(
+      "indented lesson solution stays out of student code",
+      `Quick,
+      () => {
+        let spec =
+          Lazy.force(
+            TutorialText.lesson_of(
+              0,
+              ("answer.hzt", "@code\n1\n @solution\n2"),
+            ).
+              spec,
+          );
+        check(
+          string,
+          "starter",
+          "1",
+          Haz3lcore.MarkerParse.to_text(spec.your_impl),
+        );
+        check(
+          string,
+          "solution",
+          "2",
+          Haz3lcore.MarkerParse.to_text(Option.value_exn(spec.solution)),
+        );
+      },
+    ),
+    test_case(
+      "a blank lesson test still passes",
+      `Quick,
+      () => {
+        let spec =
+          Lazy.force(
+            TutorialText.lesson_of(0, ("blank.hzt", "@code\n1\n@test\n")).
+              spec,
+          );
+        let results = Test_Tutorial.test_results_with(spec, spec.your_impl);
+        check(
+          pair(int, int),
+          "score",
+          (1, 1),
+          (results.passing, results.total),
+        );
+      },
+    ),
     test_case(
       "lesson export preserves literal markers and edge whitespace",
       `Quick,

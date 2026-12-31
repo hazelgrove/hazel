@@ -16,6 +16,10 @@ type lesson = {
 /* The lesson at an index of the list, from its filename and source. */
 let lesson_of: (int, (string, string)) => lesson;
 
+/* Decoded source lines of the starter, solution and tests before parsing. */
+let program_lines:
+  (~rel: string, string) => (list(string), list(string), list(string));
+
 /* Whether a lesson's source has a solution, read as `lesson_of` reads it but
    without parsing its programs. */
 let has_solution: string => bool;
