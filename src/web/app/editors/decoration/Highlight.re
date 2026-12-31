@@ -272,7 +272,6 @@ let segment_rows =
     | Space => true
     | Content
     | Linebreak => false;
-  let physical_row = (((m: Measured.measurement, _), _)) => m.origin.row;
   /* Each row with its items other than the linebreak ending it */
   let rows =
     of_segment(shape_init, segment)
@@ -284,9 +283,7 @@ let segment_rows =
            fun
            | [] => [[]]
            | items =>
-             List.group(items, ~break=(a, b) =>
-               physical_row(a) != physical_row(b)
-             ),
+             Measured.group_by_row(~measure=(((m, _), _)) => m, items),
        )
     |> List.map(~f=row =>
          (

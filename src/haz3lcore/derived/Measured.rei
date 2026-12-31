@@ -16,6 +16,7 @@ module Rows: {
   type t = Util.IntMap.t(shape);
   let min_content_start: (list(Util.Point.row), t) => int;
 };
+let group_by_row: (~measure: 'a => measurement, list('a)) => list(list('a));
 module Shards: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type shard = (int, measurement);

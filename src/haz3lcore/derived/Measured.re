@@ -53,23 +53,18 @@ module Rows = {
     |> List.fold_left(~f=min, ~init=Int.max_value);
 };
 
+let group_by_row = (~measure: 'a => measurement, items: list('a)) =>
+  List.group(items, ~break=(a, b) =>
+    measure(a).origin.row != measure(b).origin.row
+  );
+
 module Shards = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type shard = (int, measurement);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
 
-  // elements of returned list are nonempty
-  let rec split_by_row: t => list(t) =
-    fun
-    | [] => []
-    | [hd, ...tl] =>
-      switch (split_by_row(tl)) {
-      | [] => [[hd]]
-      | [row, ...rows] =>
-        snd(List.hd_exn(row)).origin.row == snd(hd).origin.row
-          ? [[hd, ...row], ...rows] : [[hd], row, ...rows]
-      };
+  let split_by_row = shards => group_by_row(~measure=snd, shards);
 };
 
 type t = {
