@@ -4610,6 +4610,9 @@ and uexp_to_info_map_core =
         go(
           ~ctx=ctx_body,
           ~ana=mode_body,
+          /* A written type function owns its local lets just as a
+             term function does. An inserted binder changes no boundary. */
+          ~inference=implicit ? inference : Inference.body(inference),
           /* What stands under an added `typfun` is written at the signature. */
           ~ana_written=ana_written && implicit,
           ~chain=implicit ? chain : ImplicitQuantification.empty_chain,
@@ -7854,9 +7857,7 @@ and utyp_to_ty_and_info_map =
     utyp_to_info_map(
       ~inference,
       ~seen?,
-      /* A type-only probe closes the whole annotation at once.
-         A written hole needs its own context under each binder. */
-      ~only_type=only_type && !Typ.has_hole(utyp),
+      ~only_type,
       ~ctx,
       ~ancestors,
       utyp,
@@ -9076,10 +9077,10 @@ and resolved_utyp_to_info_map_once =
     );
   };
   switch (term) {
-  /* Whatever the form: only this node's type can be read (see
-     any_to_info_map), and closing it at once gives what the walk below
-     builds. */
-  | _ when only_type =>
+  /* Closing at once gives the type the walk below builds. A written
+     question mark also needs its context under the binders. Visit only
+     the paths to those holes, including in a type-only probe. */
+  | _ when only_type && !Inference.has_written_hole(utyp) =>
     add_with_status(
       ~co_ctx=CoCtx.empty,
       ~ty=TypeDecl.close(ctx, utyp),

@@ -372,9 +372,9 @@ let mutual_test = () => {
       );
     },
   );
-  /* With one function left at ?, even the flat binder incurs casts. */
-  let (_, flat) = work(~binder="(e : Int -> Bool, o : ?)", ());
-  let (_, nested) = work(~binder="((e : Int -> Bool), o) : (?, ?)", ());
+  /* With one function left at Any, even the flat binder incurs casts. */
+  let (_, flat) = work(~binder="(e : Int -> Bool, o : Any)", ());
+  let (_, nested) = work(~binder="((e : Int -> Bool), o) : (Any, Any)", ());
   /* The name is unpacked from the type of the whole by its own at each call, as
      by a let: 7,846 vs 7,042, where 7,246 was with both types in the body. */
   within_budget(
@@ -383,13 +383,23 @@ let mutual_test = () => {
     ~budget=flat * 12 / 10,
     nested,
   );
-  /* The functions are checked against the outer ?s, and each call casts the
+  /* The functions are checked against the outer dynamic types, and each call casts the
      one that it takes from the fixpoint to its inner type. Count the extra nodes
      over the same functions checked against those types directly (9,653 vs
      4,243; 8,452 where each unrolling cast both). */
   let (_, flat) = work(~binder="(e : Int -> Bool, o : Int -> Bool)", ());
   let (_, nested) =
+    work(~binder="((e : Int -> Bool), (o : Int -> Bool)) : (Any, Any)", ());
+  /* The inferred outer types agree with the inner ones. This binder
+     should cost about the same as the flat one. */
+  let (_, inferred) =
     work(~binder="((e : Int -> Bool), (o : Int -> Bool)) : (?, ?)", ());
+  within_budget(
+    "nodes: mutual recursion, both outer types inferred",
+    ~what=Nodes,
+    ~budget=flat * 11 / 10,
+    inferred,
+  );
   within_budget(
     "nodes: mutual recursion, both functions annotated",
     ~what=Nodes,
@@ -397,7 +407,7 @@ let mutual_test = () => {
     flat,
   );
   within_budget(
-    "extra nodes: both functions inside (?, ?)",
+    "extra nodes: both functions inside (Any, Any)",
     ~what=Nodes,
     ~budget=5_900,
     nested - flat,
@@ -419,15 +429,22 @@ let single_recursion_test = () => {
     (steps, nodes);
   };
   let (_, flat) = work("f : Int -> Int");
-  let (steps, nested) = work("(f : Int -> Int) : ?");
+  let (steps, nested) = work("(f : Int -> Int) : Any");
+  let (_, inferred) = work("(f : Int -> Int) : ?");
+  within_budget(
+    "nodes: single recursion, outer type inferred",
+    ~what=Nodes,
+    ~budget=flat * 11 / 10,
+    inferred,
+  );
   within_budget("nodes: single recursion", ~what=Nodes, ~budget=2_900, flat);
   within_budget(
-    "extra nodes: one function inside ?",
+    "extra nodes: one function inside Any",
     ~what=Nodes,
     ~budget=3_950,
     nested - flat,
   );
-  within_budget("single recursion, inside ?", ~budget=27_000, steps);
+  within_budget("single recursion, inside Any", ~budget=27_000, steps);
 };
 
 /* A list of a sum type that grows by a constructor at each call, through a typed

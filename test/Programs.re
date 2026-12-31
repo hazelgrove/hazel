@@ -1843,6 +1843,14 @@ let gen_member_read = st => {
   ++ fst(List.hd_exn(vars(scope)));
 };
 
+/* Both forms of typed draws can contain quantified uses. Keep the
+   declarations in scope even when testing just one generated value. */
+let alias_prefix = (options, program) => {
+  let (prefix, aliases) = quantified_aliases(options);
+  String.is_substring(program, ~substring=prefix)
+    ? written_out(aliases) : "";
+};
+
 let gen = (~one_result=false, options: options, st): string => {
   let (scope, types) = gen_types(options, st);
   let fuel = min(options.size, 3);
@@ -1872,9 +1880,7 @@ let gen = (~one_result=false, options: options, st): string => {
   let result =
     one_result ? pick(shown, st) : String.concat(~sep=", ", shown);
   let program = written_out(types @ definitions) ++ "(" ++ result ++ ")";
-  let (prefix, aliases) = quantified_aliases(options);
-  String.is_substring(program, ~substring=prefix)
-    ? written_out(aliases) ++ program : program;
+  alias_prefix(options, program) ++ program;
 };
 
 type typed = {
@@ -1929,32 +1935,41 @@ and gen_two = (scope, part, types, st) => {
     wrap ? "{ let a = " ++ e ++ " }" : e;
   };
 
-  if (percent(30, st)) {
-    /* Even without fuel a value can carry an annotation. Only [alone]
-       sees the type names outside L. */
-    let value = generate(0);
-    let of_module =
-      Str.global_replace(
-        Str.regexp({|\b\([TU][0-9]*\|R\|S\|P\)\b|}),
-        {|L.\1|},
-      );
-    {
-      types: "module L = { " ++ String.concat(~sep="; ", types) ++ " } in\n",
-      typ: of_module(typ),
-      value: Printf.sprintf("(%s : %s)", of_module(value), of_module(typ)),
-      other: of_module(generate(0)),
-      alone: written_out(types) ++ value,
+  let draw =
+    if (percent(30, st)) {
+      /* Even without fuel a value can carry an annotation. Only [alone]
+         sees the type names outside L. */
+      let value = generate(0);
+      let of_module =
+        Str.global_replace(
+          Str.regexp({|\b\([TU][0-9]*\|R\|S\|P\)\b|}),
+          {|L.\1|},
+        );
+      {
+        types:
+          "module L = { " ++ String.concat(~sep="; ", types) ++ " } in\n",
+        typ: of_module(typ),
+        value:
+          Printf.sprintf("(%s : %s)", of_module(value), of_module(typ)),
+        other: of_module(generate(0)),
+        alone: written_out(types) ++ value,
+      };
+    } else {
+      let types = written_out(types);
+      let value = generate(1);
+      {
+        types,
+        typ,
+        value,
+        other: generate(1),
+        alone: types ++ value,
+      };
     };
-  } else {
-    let types = written_out(types);
-    let value = generate(1);
-    {
-      types,
-      typ,
-      value,
-      other: generate(1),
-      alone: types ++ value,
-    };
+  let aliases = alias_prefix(scope.options, draw.value ++ " " ++ draw.other);
+  {
+    ...draw,
+    types: aliases ++ draw.types,
+    alone: aliases ++ draw.alone,
   };
 };
 

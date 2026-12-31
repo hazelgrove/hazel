@@ -225,17 +225,27 @@ let put_labels = (t, entries) =>
       | Labeled(_) as e => e,
   );
 
+/* A malformed type can contain an entire expression. The expression
+   rule owns that subtree. Inspect only the type parts of this annotation,
+   once per syntax object even if several probes ask about it. */
+let written_hole = ty =>
+  switch (Typ.written_term(ty)) {
+  | Unknown(Hole(EmptyHole)) => !Id.equal(Typ.rep_id(ty), Id.invalid)
+  /* This asks about the syntax of a question mark, not its meaning. */
+  | _ => false
+  };
+let has_written_hole = TypWalk.somewhere(written_hole);
+
 /* Keep ids and annotations on the user's type. Change only what the
    annotation denotes, after resolving names and erasing kind errors. */
 let annotation = (~map=StaticsBase.Map.empty, t, ctx, ty) =>
-  t.book.detached || !Typ.has_hole(ty)
+  t.book.detached || !has_written_hole(ty)
     ? ty
     : Typ.map_term(
         ~f_typ=
           TypWalk.once((continue, ty) =>
             switch (Typ.written_term(ty)) {
-            | Unknown(Hole(EmptyHole))
-                when !Id.equal(Typ.rep_id(ty), Id.invalid) =>
+            | _ when written_hole(ty) =>
               /* Under a poly or signature the binder is in scope here,
                  even when it is absent at the outer annotation. Declarations
                  are closed before the map exists, in their own context. */
@@ -254,6 +264,8 @@ let annotation = (~map=StaticsBase.Map.empty, t, ctx, ty) =>
               };
             | Prod(es) when !Id.Map.is_empty(t.book.labels) =>
               continue(Typ.with_term(ty, Prod(put_labels(t, es))))
+            /* Do not look for annotation holes in embedded expressions. */
+            | Unknown(Hole(MultiHole(_))) when !has_written_hole(ty) => ty
             /* Only a written '?' is a root. */
             | _ => continue(ty)
             }

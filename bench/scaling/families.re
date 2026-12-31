@@ -1104,6 +1104,21 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Many holes describe the same open structure in a function. */
+    name: "shared list demands",
+    text: n =>
+      "fun (x : ?) -> ("
+      ++ String.concat(
+           ", ",
+           List.init(n, i => Printf.sprintf("((x : [?]), %s)", lit(i))),
+         )
+      ++ ")",
+    edit_after: middle_lit,
+    largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
     /* Every call asks for the same argument and result. The solver
        must not compare a new arrow skeleton with every older one. */
     name: "calls of an inferred function",

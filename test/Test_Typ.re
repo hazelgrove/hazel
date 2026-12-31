@@ -14,38 +14,71 @@ let same_type =
     Typ.equal_up_to_aliases(Builtins.ctx_init(None)),
   );
 
+/* A compound demand and two open parts. The same site can make
+   more than one demand when a comparison visits repeated arguments. */
+let three_holes = () => {
+  let ctx = Ctx.empty;
+  let outer = Id.mk();
+  let a = Id.mk();
+  let b = Id.mk();
+  let roots =
+    List.fold([outer, a, b], ~init=Id.Map.empty, ~f=(acc, site) =>
+      Id.Map.set(
+        acc,
+        ~key=site,
+        ~data=
+          Solver.{
+            ctx,
+            site,
+            place: Written,
+            instances: false,
+          },
+      )
+    );
+  let fact = (~at=Id.mk(), site, right) =>
+    Solver.{
+      at,
+      ctx,
+      left: variable(site),
+      right,
+    };
+  (outer, a, b, roots, fact);
+};
+
 let meet_tests = (
   "Typ.meet",
   IdTagged.FreshGrammar.Typ.[
     test_case(
+      "one site gives two lists whose distinct elements must agree",
+      `Quick,
+      () => {
+        let (outer, a, b, roots, fact) = three_holes();
+        let at = Id.mk();
+        let need = elem => fact(~at, outer, Typ.temp(List(elem)));
+        let m =
+          Solver.solve(
+            roots,
+            [
+              need(Solver.variable(a)),
+              need(Solver.variable(b)),
+              need(int()),
+            ],
+          );
+        List.iter([a, b], ~f=site =>
+          check(
+            same_type,
+            "an element is Int",
+            int(),
+            Id.Map.find_exn(m, site).ty,
+          )
+        );
+      },
+    ),
+    test_case(
       "independent choices are enumerated only by a query",
       `Quick,
       () => {
-        let ctx = Ctx.empty;
-        let outer = Id.mk();
-        let a = Id.mk();
-        let b = Id.mk();
-        let roots =
-          List.fold([outer, a, b], ~init=Id.Map.empty, ~f=(acc, site) =>
-            Id.Map.set(
-              acc,
-              ~key=site,
-              ~data=
-                Solver.{
-                  ctx,
-                  site,
-                  place: Written,
-                  instances: false,
-                },
-            )
-          );
-        let fact = (site, right) =>
-          Solver.{
-            at: Id.mk(),
-            ctx,
-            left: variable(site),
-            right,
-          };
+        let (outer, a, b, roots, fact) = three_holes();
         let both = Typ.temp(Arrow(Solver.variable(a), Solver.variable(b)));
         let m =
           Solver.solve(

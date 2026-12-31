@@ -130,7 +130,7 @@ type cell = {
   mutable parent: option(cell),
   mutable size: int,
   mutable demands: list(demand),
-  mutable open_demands: list(demand),
+  mutable open_demands: list((Typ.t, demand)),
   mutable seen: Id.Map.t(list(Typ.t)),
   mutable state,
 };
@@ -168,33 +168,51 @@ let shape = (id, path, part: Grammar.type_part) => {
 };
 
 let compare_demands = (queue, a: demand, b: demand) =>
-  if (Typ.is_open(a.ty) || Typ.is_open(b.ty)) {
-    Queue.enqueue(
-      queue,
-      {
-        at: b.at,
-        ctx: b.ctx,
-        left: a.ty,
-        right: b.ty,
-      },
-    );
+  Queue.enqueue(
+    queue,
+    {
+      at: b.at,
+      ctx: b.ctx,
+      left: a.ty,
+      right: b.ty,
+    },
+  );
+
+/* Named arguments can themselves give evidence. Keep applications
+   separate even if the bodies have identical syntax. */
+let has_name = Typ.somewhere(ty => !List.is_empty(Typ.names_of(ty)));
+let slot = variable(Id.invalid);
+
+/* Two demands with the same syntax apart from references, e.g. [a]
+   and [b], make the comparison link the corresponding references.
+   Comparing with one representative then reaches all of them. Keep
+   both demands and sites for the final meet and explanations. */
+let compare_open = (queue, c, d: demand) => {
+  let skeleton = replace((_, _) => slot, d.ty);
+  let same = ((ty, _)) => Typ.equal(skeleton, ty) && !has_name(ty);
+  switch (has_name(d.ty) ? None : List.find(c.open_demands, ~f=same)) {
+  | Some((_, other)) => compare_demands(queue, d, other)
+  | None =>
+    c.open_demands = [(skeleton, d), ...c.open_demands];
+    List.iter(c.demands, ~f=compare_demands(queue, d));
   };
+};
 
 let give = (queue, c, d: demand) => {
   let c = find(c);
   let seen = Id.Map.find(c.seen, d.at) |> Option.value(~default=[]);
-  if (!List.exists(seen, ~f=Typ.fast_equal(d.ty))) {
+  /* Two facts from one expression can mention different references.
+     Equality here must distinguish their ids and paths. */
+  if (!List.exists(seen, ~f=Typ.equal(d.ty))) {
     c.seen = Id.Map.set(c.seen, ~key=d.at, ~data=[d.ty, ...seen]);
-    /* Closed demands never teach each other anything. Keep them for
-       resolution and compare only with the open ones. */
-    let others =
-      if (Typ.is_open(d.ty)) {
-        c.open_demands = [d, ...c.open_demands];
-        c.demands;
-      } else {
-        c.open_demands;
-      };
-    List.iter(others, ~f=compare_demands(queue, d));
+    if (Typ.is_open(d.ty)) {
+      compare_open(queue, c, d);
+    } else {
+      /* Closed demands never teach each other anything. */
+      List.iter(c.open_demands, ~f=((_, other)) =>
+        compare_demands(queue, d, other)
+      );
+    };
     c.demands = [d, ...c.demands];
   };
 };

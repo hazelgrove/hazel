@@ -579,8 +579,11 @@ let permutation = d => {
     let (m, _, _) = observe("fun (x : ?) -> " ++ uses("x", ts));
     answers(m);
   };
-  let a = inspect(d.types);
-  !String.equal(a, "-") && String.equal(a, inspect(List.rev(d.types)));
+  /* A draw like A,B,A is its own reverse. Put equal uses together
+     so that any two different demands change order. */
+  let types = List.sort(d.types, ~compare=String.compare);
+  let a = inspect(types);
+  !String.equal(a, "-") && String.equal(a, inspect(List.rev(types)));
 };
 
 /* The type, elaboration and marks of a function are independent of its clients. */
@@ -686,6 +689,7 @@ let mk = "let mk : a -> [b] = fun _ -> [] in ";
 /* What a program without errors is. */
 let pair = "let pair : (a,a) -> [a] = fun (x,y) -> [x,y] in ";
 let extra = [
+  ("type function", "typfun a -> let x = ? in x + 1", "e=Int", "", "fn"),
   (
     "permuted binders",
     "let g : poly a,b -> (a,b) -> ? = typfun b,a -> fun (x,y) -> (y,x) in g(1,true)",
@@ -1228,6 +1232,33 @@ let evidence_examples = [
   ),
 ];
 
+/* In the common shape, equal disagreements share one fresh part.
+   Erasing the solution to gradual syntax would hide this distinction. */
+let sharing = (calls, same) =>
+  test_case(
+    calls,
+    `Quick,
+    () => {
+      let (m, _, _) = observe("fun () -> let f = ? in " ++ calls);
+      let answer =
+        Id.Map.to_alist(m)
+        |> List.concat_map(~f=((id, _)) => Inference.answers(m, id))
+        |> List.find_exn(~f=(a: Solver.answer) =>
+             Solver.equal_place(a.place, Expression)
+           );
+      let ctx = Info.ctx_of(Id.Map.find_exn(m, answer.site));
+      let (domain, result) =
+        Option.value_exn(MatchedTyp.arrow(ctx, answer.ty));
+      check(
+        bool,
+        "both parts are open",
+        true,
+        Typ.is_open(domain) && Typ.is_open(result),
+      );
+      check(bool, "the same variable", same, Typ.equal(domain, result));
+    },
+  );
+
 let tests = (
   "Inference",
   List.map(rows, ~f=row)
@@ -1236,6 +1267,10 @@ let tests = (
   @ law("permutation", permutation)
   @ law("callers", callers)
   @ law("replacement", replacement)
+  @ [
+    sharing("(f(1) + 1, !f(true))", true),
+    sharing("(!f(1), f(true) + 1)", false),
+  ]
   @ List.map(extra, ~f=row)
   @ List.map(evidence_examples, ~f=evidence)
   @ QuickAndSlow.law(
