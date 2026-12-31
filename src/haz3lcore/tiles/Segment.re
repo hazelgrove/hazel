@@ -2798,10 +2798,7 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
 
 let is_hole_tile = (t: Tile.t): bool =>
   switch (t.form) {
-  | Tok(word) =>
-    Token.is_explicit_hole(word)
-    || Token.is_llm_hole(word)
-    || Token.is_implicit_hole_marker(word)
+  | Tok(word) => Token.is_hole(word)
   | Compound(_)
   | TokInfix(_) => false
   };

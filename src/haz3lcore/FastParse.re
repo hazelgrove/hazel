@@ -109,10 +109,7 @@ let with_hole_tokens = (toks, term) => {
     } else {
       let holes =
         List.filter_map(toks, ~f=t =>
-          Token.is_llm_hole(t.text)
-          || Token.is_explicit_hole(t.text)
-          || Token.is_implicit_hole_marker(t.text)
-            ? Some(t.text) : None
+          Token.is_hole(t.text) ? Some(t.text) : None
         );
       let rec ids = (seg: Segment.t, rest) =>
         List.fold_right(Segment.tiles(seg), ~init=rest, ~f=(t, rest) =>
