@@ -16,7 +16,7 @@ def read(d):
         cases = list(xml.iter('testcase'))
         if len(rows)!=len(cases):
             raise ValueError((path,len(rows),len(cases)))
-        for (suite,index,label,cpu,elapsed,*work),case in zip(rows,reversed(cases)):
+        for (suite,index,label,cpu,elapsed,*work),case in zip(rows,cases):
             plain = lambda s: re.sub(r'[\t-\r]', ' ', s)
             if (plain(case.get('classname')) != 'HazelTests.'+suite
                     or plain(case.get('name')) != label):

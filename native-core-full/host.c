@@ -81,7 +81,19 @@ REGISTER(caml_js_to_bool)
 REGISTER(caml_js_equals)
 REGISTER(caml_js_strict_equals)
 REGISTER(caml_js_typeof)
-REGISTER(caml_js_instanceof)
+/* Js_of_ocaml.Js registers a printer that asks if any OCaml exception
+   is an instance of JavaScript Error. Native exceptions never are. */
+CAMLprim value caml_js_instanceof(value e, value constructor) {
+  if (started && !(Is_block(e) &&
+       (Tag_val(e) == Object_tag ||
+        (Tag_val(e) == 0 && Wosize_val(e) && Is_block(Field(e,0))
+         && Tag_val(Field(e,0)) == Object_tag)))) {
+    fprintf(stderr, "UNSUPPORTED caml_js_instanceof\n");
+    exit(87);
+  }
+  if (!started) registrations++;
+  return Val_false;
+}
 REGISTER(caml_js_from_array)
 REGISTER(caml_js_wrap_meth_callback)
 REGISTER(caml_js_expr)
