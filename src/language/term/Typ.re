@@ -4673,6 +4673,14 @@ let hides_members = (~by_a_hole=?, ctx, ty) => {
   let s = Definition.scope(ctx);
   Definition.hides(~by_a_hole?, s, Definition.of_typ(s, ty));
 };
+let labels_end = (ctx, ty) => {
+  let s = Definition.scope(ctx);
+  Definition.labels_end(s, Definition.of_typ(s, ty));
+};
+let grows = (ctx, ty) => {
+  let s = Definition.scope(ctx);
+  Question.grows(s, Definition.of_typ(s, ty));
+};
 let may_have_module = (ctx, ty) => {
   let s = Definition.scope(ctx);
   Definition.may_have_module(s, Definition.of_typ(s, ty));
@@ -5550,46 +5558,59 @@ let leave_scope =
     };
   };
   /* [ty] is by first names, which can start at a hidden name. */
-  let is_defined = (~keep, ty) =>
+  let is_defined = (~keep, ~inner, ty) =>
     (is_member(~keep, ty) || !List.is_empty(TypWalk.hidden_in(ty)))
     && Option.is_none(hidden_path(inner, ty))
     && Option.is_none(folded_member(inner, ty));
-  /* Whether a type variable is in it that a binder around it has. */
-  let is_open = ty =>
-    List.exists(mentioned_vars(ty), ~f=x =>
-      Option.is_none(Ctx.newest_tvar_or_var(inner, x))
-    );
+  let is_bound = (inner, x) =>
+    Option.is_some(Ctx.newest_tvar_or_var(inner, x));
   /* One object for each name, whatever types it is in. */
   let hidden = Hashtbl.Poly.create();
   let first_names = Hashtbl.Poly.create();
   /* A path by its first names, at the front of a type. */
-  let rec by_first_names = (ty: t): t => {
+  let rec by_first_names = (~inner, ty: t): t => {
     let with_ = (term): t => {
       ...ty,
       term,
     };
     switch (term_of(ty)) {
     | Path(Select(owner, TypeStep, name)) =>
-      with_(Path(Select(canonical_path(inner, owner), TypeStep, name)))
+      let owner = canonical_path(inner, owner);
+      /* `(Σ@•).T(τ̄) = ?` */
+      Known.is_a_hole(owner)
+        ? owner : with_(Path(Select(owner, TypeStep, name)));
     | ProdProjection(owner, name) =>
-      with_(ProdProjection(by_first_names(owner), name))
-    | TypParamAp(fn, arg) => with_(TypParamAp(by_first_names(fn), arg))
+      with_(ProdProjection(by_first_names(~inner, owner), name))
+    | TypParamAp(fn, arg) =>
+      switch (by_first_names(~inner, fn)) {
+      | { term: Unknown(_), _ } as unknown => unknown
+      | fn => with_(TypParamAp(fn, arg))
+      }
     /* Nothing else starts with the name of a module. */
     | _ => ty
     };
   };
   let in_entries = TypWalk.visits();
-  let rec leave = (~keep, visits, ty) => {
-    let go = leave(~keep, visits);
-    let binds_ended = tp =>
-      List.exists(TPat.tyvars_of(tp), ~f=x => !keep(x) && has_ended(x));
+  /* [bound]: the type variables that binders around [ty] have, which are so in
+     [inner] too. Where `type Q = {type F = S(Q)..F}` ends together with S, `Q` is
+     a name of the variable below `rec Q -> …`, and no longer that type. */
+  let rec leave = (~keep, ~bound, ~inner, visits, ty) => {
+    let go = leave(~keep, ~bound, ~inner, visits);
+    let shadows = tp => List.exists(TPat.tyvars_of(tp), ~f=is_bound(inner));
     let below = tp => {
-      let bound = TPat.tyvars_of(tp);
+      let names = TPat.tyvars_of(tp);
       leave(
-        ~keep=x => keep(x) || List.mem(bound, x, ~equal=TyVar.equal),
+        ~keep=x => keep(x) || List.mem(names, x, ~equal=TyVar.equal),
+        ~bound=names @ bound,
+        ~inner=bind_binders(inner, TPat.binders_of(tp)),
         TypWalk.visits(),
       );
     };
+    /* Whether a type variable is in it that a binder around it has. */
+    let is_open = ty =>
+      List.exists(mentioned_vars(ty), ~f=x =>
+        List.mem(bound, x, ~equal=TyVar.equal) || !is_bound(inner, x)
+      );
     let one = (continue, ty) => {
       let ty =
         map_names(
@@ -5619,10 +5640,10 @@ let leave_scope =
       | Path(Select(_, TypeStep, _))
       | ProdProjection(_)
       | TypParamAp(_) when is_member(~keep, fst(head_and_args(ty))) =>
-        let ty = by_first_names(ty);
+        let ty = by_first_names(~inner, ty);
         let (front, args) = head_and_args(ty);
         let in_scope = hidden_in_scope(outer, ty);
-        if (!is_defined(~keep, front)) {
+        if (!is_defined(~keep, ~inner, front)) {
           continue(ty);
         } else if (List.is_empty(TypWalk.hidden_in(in_scope))
                    && !changes(in_scope)) {
@@ -5659,17 +5680,17 @@ let leave_scope =
           ...ty,
           term: Prod(map_entries(go, entries)),
         }
-      /* A name that is bound here has not ended, as the `B` below `rec B -> …`,
+      /* A name that is bound here is no name of [inner], as the `B` below `rec B -> …`,
          which is what `type B = (A, [B])` stands for where `A` ends. */
-      | Rec(tp, body) when binds_ended(tp) => {
+      | Rec(tp, body) when shadows(tp) => {
           ...ty,
           term: Rec(tp, below(tp, body)),
         }
-      | Poly(tp, body) when binds_ended(tp) => {
+      | Poly(tp, body) when shadows(tp) => {
           ...ty,
           term: Poly(tp, below(tp, body)),
         }
-      | TypAbs(tp, body) when binds_ended(tp) => {
+      | TypAbs(tp, body) when shadows(tp) => {
           ...ty,
           term: TypAbs(tp, below(tp, body)),
         }
@@ -5701,13 +5722,14 @@ let leave_scope =
         ),
       )
     )
-  and in_an_entry = ty => leave(~keep=_ => false, in_entries, ty)
+  and in_an_entry = ty =>
+    leave(~keep=_ => false, ~bound=[], ~inner, in_entries, ty)
   and in_what_is_known = known =>
     Known.map(known, ~f=path =>
       Some(changes(path) ? in_an_entry(canonical_path(inner, path)) : path)
     );
   {
-    typ: leave(~keep, TypWalk.visits()),
+    typ: leave(~keep, ~bound=[], ~inner, TypWalk.visits()),
     known: in_what_is_known,
   };
 };

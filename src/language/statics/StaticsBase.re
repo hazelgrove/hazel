@@ -1,31 +1,6 @@
 open Util.OptUtil.Syntax;
 module Info = Info;
 
-/* The terms whose info came first after a type has come to the limit of
-   unfolding: while it was found, or while the infos of its parts were put
-   together. They are marked at the end (with_endless_marked), as an info can be
-   replaced until then. */
-let endless: ref(list(Id.t)) = ref([]);
-let note_endless = (info: Info.t) =>
-  if (Unfolding.is_unmarked^) {
-    switch (info) {
-    | InfoExp(_)
-    | InfoPat(_)
-    | InfoTyp(_) =>
-      Unfolding.is_unmarked := false;
-      endless := [Info.id_of(info), ...endless^];
-    /* What is around it is an expression. */
-    | InfoTPat(_)
-    | InfoHyp(_)
-    | InfoLabel(_)
-    | InfoMPat(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoDrv(_)
-    | Secondary(_) => ()
-    };
-  };
-
 module Map = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Id.Map.t(Info.t);
@@ -33,7 +8,6 @@ module Map = {
   let empty = Id.Map.empty;
   let lookup = (id, m) => Id.Map.find(m, id);
   let add_info = (ids: list(Id.t), info: Info.t, m: t): t => {
-    note_endless(info);
     ids
     |> List.fold_left(
          ~f=(m, id) => Id.Map.set(m, ~key=id, ~data=info),
@@ -769,43 +743,11 @@ let rec same_type_function = (ctx: Ctx.t, fn1: Typ.t, fn2: Typ.t): bool =>
     }
   );
 
-/* How many times refined_where_consistent unrolls a type function that calls
-   itself. Its argument can double each time. */
-let max_refining_unrollings = 8;
-
 /* Pair equal-sized tuples in the order of the type being refined. */
 let refine_entries = (~entry, tys, entries, ~f) => {
   let entries =
     TupleEntry.arrange(~place=Typ.label_claim, ~entry, tys, entries);
   List.map2_exn(tys, entries, ~f);
-};
-
-/* The infos and what [find] gives beside them, where each term at which a type
-   came to the limit of unfolding has an error for it. [e]: all of the program,
-   which has it if the term is not there any more. */
-let with_endless_marked = (e: Exp.t, find: unit => (Map.t, 'a)): (Map.t, 'a) => {
-  let (before, was_unmarked) = (endless^, Unfolding.is_unmarked^);
-  endless := [];
-  Unfolding.is_unmarked := false;
-  let (m, found) = find();
-  let sites =
-    Unfolding.is_unmarked^ ? [Exp.rep_id(e), ...endless^] : endless^;
-  endless := before;
-  Unfolding.is_unmarked := was_unmarked;
-  let mark = (m, id) =>
-    switch (Map.lookup(id, m)) {
-    | Some(Info.InfoTyp({ user_term, _ })) =>
-      append_mark_any(m, Typ(user_term), [TypDoesNotEnd])
-    | Some(Info.InfoPat({ user_term, _ })) =>
-      append_mark_any(m, Pat(user_term), [TypDoesNotEnd])
-    | Some(Info.InfoExp({ user_term, _ })) =>
-      append_mark_exp(m, user_term, [TypDoesNotEnd])
-    /* No other sort of term is noted. */
-    | Some(_)
-    | None => append_mark_exp(m, e, [TypDoesNotEnd])
-    };
-  let sites = List.dedup_and_sort(sites, ~compare=Id.compare);
-  (List.fold(sites, ~init=m, ~f=mark), found);
 };
 
 /* `syn` refined by `ana` where the two agree: their meet if they have one;
@@ -816,21 +758,20 @@ let with_endless_marked = (e: Exp.t, find: unit => (Map.t, 'a)): (Map.t, 'a) => 
    own; otherwise `syn`. So a binder that conflicts with
    `ana` in one part still has what `ana` expects of the others.
 
-   `seen` holds the recursive types being refined on the way here.
-   At a pair in it, the types only repeat, and `syn` is kept as it is. A type
-   function that calls itself at an argument that grows, `P((a, a))` in `P(a)`,
-   never repeats: `unrollings` is how many are left, in all.
+   RULE (the page, §4, refining). A pair of recursive types is gone into once.
+   Where it comes back, `syn` is kept as it is. If a definition of the two grows,
+   as `P(a)` that calls `P((a, a))`, the pairs would not come back, and the two
+   definitions are gone into once. So this ends as a comparison does (Compare).
 
    With [only_conflicts] nothing is refined: `syn`, with `?` for each part that
    conflicts with `ana` as a whole. */
 let refined_where_consistent =
     (~only_conflicts=false, ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
-  let unrollings = ref(max_refining_unrollings);
+  /* What each pair of recursive types gave. */
+  let refined_calls: ref(list(((Typ.t, Typ.t), ref(Typ.t)))) = ref([]);
   let conflicting = syn =>
     only_conflicts ? Unknown(Internal) |> Typ.temp : syn;
-  let rec go =
-          (~seen: list((Typ.t, Typ.t)), ctx: Ctx.t, ana: Typ.t, syn: Typ.t)
-          : Typ.t =>
+  let rec go = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t =>
     switch (Typ.meet(ctx, ana, syn)) {
     | Some(ty) => only_conflicts ? syn : ty
     | None =>
@@ -840,16 +781,11 @@ let refined_where_consistent =
         Option.is_some(ana_call) || Option.is_some(syn_call);
       let ana_call = Option.value(ana_call, ~default=ana);
       let syn_call = Option.value(syn_call, ~default=syn);
-      let is_seen =
-        List.exists(seen, ~f=((ana, syn)) =>
-          Typ.fast_equal(ana, ana_call) && Typ.fast_equal(syn, syn_call)
-        );
-      let seen = is_recursive ? [(ana_call, syn_call), ...seen] : seen;
-      let refine = go(~seen, ctx);
+      let refine = go(ctx);
       let under_binders = (form, (ana_tp, ana_body), (syn_tp, syn_body)) =>
         switch (Typ.shared_binders(ctx, ana_tp, ana_body, syn_tp, syn_body)) {
         | Some((tp, ana_body, syn_body)) =>
-          form(tp, go(~seen, Typ.bind_apart(ctx, tp), ana_body, syn_body))
+          form(tp, go(Typ.bind_apart(ctx, tp), ana_body, syn_body))
           |> Typ.temp
         /* They bind different numbers of variables. */
         | None => conflicting(syn)
@@ -879,15 +815,6 @@ let refined_where_consistent =
           },
         );
       };
-      let rec is_application = (ty: Typ.t) =>
-        switch (ty.term) {
-        | TypParamAp(_) => true
-        /* An entry of one that is recursive. */
-        | Path(Select(ty, _, _))
-        | ProdProjection(ty, _) => is_application(ty)
-        /* Every other form is none. */
-        | _ => false
-        };
       let unapplied = ty => Typ.last_call(ctx, ty);
       let by_arguments =
         switch (unapplied(ana).term, unapplied(syn).term) {
@@ -912,17 +839,7 @@ let refined_where_consistent =
         /* Any other two types have no arguments to compare. */
         | _ => None
         };
-      let has_arguments =
-        is_recursive
-        && (is_application(ana_call) || is_application(syn_call));
-      switch (by_arguments) {
-      | Some(ty) => ty
-      | None when is_seen || has_arguments && unrollings^ <= 0 =>
-        conflicting(syn)
-      | None =>
-        if (has_arguments) {
-          unrollings := unrollings^ - 1;
-        };
+      let by_heads = () => {
         let ana_head = Typ.head(ctx, ana);
         let syn_head = Typ.head(ctx, syn);
         let refined =
@@ -1026,8 +943,41 @@ let refined_where_consistent =
         /* By its names where nothing refines it. */
         Typ.fast_equal(refined, syn_head) ? syn : refined;
       };
+      let once = () => {
+        let same_pair = ((ana, syn)) =>
+          Typ.fast_equal(ana, ana_call) && Typ.fast_equal(syn, syn_call);
+        let same_definitions = ((ana, syn)) => {
+          let is_one = (a, b) =>
+            Option.equal(
+              Id.equal,
+              Typ.recursive_site(ctx, a),
+              Typ.recursive_site(ctx, b),
+            );
+          is_one(ana, ana_call) && is_one(syn, syn_call);
+        };
+        let find = (~f) =>
+          List.find(refined_calls^, ~f=((pair, _)) => f(pair));
+        switch (find(~f=same_pair)) {
+        | Some((_, refined)) => refined^
+        | None
+            when
+              Option.is_some(find(~f=same_definitions))
+              && (Typ.grows(ctx, ana_call) || Typ.grows(ctx, syn_call)) =>
+          conflicting(syn)
+        | None =>
+          let refined = ref(conflicting(syn));
+          refined_calls :=
+            [((ana_call, syn_call), refined), ...refined_calls^];
+          refined := by_heads();
+          refined^;
+        };
+      };
+      switch (by_arguments) {
+      | Some(ty) => ty
+      | None => is_recursive ? once() : by_heads()
+      };
     };
-  go(~seen=[], ctx, ana, syn);
+  go(ctx, ana, syn);
 };
 
 /* The type that the binder of a recursive `let` gives the names in it, where the

@@ -51,13 +51,6 @@ let append_mark_any: (Map.t, Any.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for a type; None if it has no info of its own */
 let append_mark_typ: (Map.t, Typ.t, list(Mark.t)) => option(Map.t);
 
-/* For a type that has come to the limit of unfolding (Unfolding): takes note of
-   the first info after it. */
-let note_endless: Info.t => unit;
-
-/* The infos and what [find] gives beside them, with an error at each term noted
-   while it ran, or at the whole program if that term has no info. */
-let with_endless_marked: (Exp.t, unit => (Map.t, 'a)) => (Map.t, 'a);
 let map_m:
   (('a, Map.t) => Core.Tuple2.t('b, Map.t), list('a), Map.t) =>
   Core.Tuple2.t(list('b), Map.t);

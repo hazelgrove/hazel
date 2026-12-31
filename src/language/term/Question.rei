@@ -32,3 +32,7 @@ let opened: (scope, Part.t, env, ~by: int => unknown, ~self: unknown) => value;
 let union: (list(needed), list(needed)) => list(needed);
 /* Where each is among [among]. */
 let places: (list(needed), ~among: list(needed)) => list(int);
+
+/* Whether a definition that this type leads to grows (the page, §3), so that there
+   can be no end of types below it. */
+let grows: (scope, value) => bool;

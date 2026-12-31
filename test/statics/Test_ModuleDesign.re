@@ -118,29 +118,14 @@ let show_outcome =
   | Unread(errors)
   | Errors(errors) => errors;
 
-/* In levels, as the limit is. The deepest here is 76, at an identity whose
-   argument is a recursive type. */
-let far_from_the_limit = () =>
-  Alcotest.(check(bool))(
-    "at most half the limit of unfolding",
-    true,
-    Unfolding.deepest^ * 2 <= Unfolding.default_limit,
-  );
-
 let line = (name, program, expected: outcome) =>
-  Alcotest.test_case(
-    name,
-    `Quick,
-    () => {
-      Unfolding.deepest := 0;
-      Alcotest.(check(list(string)))(
-        program,
-        show_outcome(expected),
-        show_outcome(gives(~expected, program)),
-      );
-      far_from_the_limit();
-    },
-  );
+  Alcotest.test_case(name, `Quick, () => {
+    Alcotest.(check(list(string)))(
+      program,
+      show_outcome(expected),
+      show_outcome(gives(~expected, program)),
+    )
+  });
 
 /* `Counter` in a program, by its name and written out. */
 let by_name = (~signature, program) =>
@@ -1074,6 +1059,38 @@ type R(a) = { module P : { module Q : { type F(b) = [R(a)..P..Q..F(b)]; module J
     "an entry that returns through a module argument stays folded",
     {|type R(a) = { module J : a; type F = [R(R(a))..J..F] } in (([]: R(Int)..F) : [R(Int)..F])|},
     Runs("[]"),
+  ),
+  line(
+    "types that end together are written out, though one comes back through the other",
+    {|let y = (module M = { type S(a) = { type J = a; type F = [S(a)..J..F] };
+        type Q = { type F = S(Q)..F }; let y : Q..F = [] } in M.y) in (y : Int)|},
+    Errors([
+      "S(a)..J: Expected a signature or tuple type, found type a",
+      "y: Expecting type Int but got inconsistent type (rec Q -> { type F = (rec S -> abs a -> { type J = a; type F = [S(a)..J..F] })(Q)..F })..F",
+    ]),
+  ),
+  line(
+    "the variable of a type that comes back is not the type of that name outside",
+    {|type Q = Int in let y = (type S(a) = { type J = a; type F = [S(a)..J..F] } in
+        type Q = { type F = S(Q)..F } in ([] : Q..F)) in (y : Int)|},
+    Errors([
+      "S(a)..J: Expected a signature or tuple type, found type a",
+      "y: Expecting type Int but got inconsistent type (rec Q -> { type F = [Q..F] })..F",
+    ]),
+  ),
+  line(
+    "refining a binder ends for two definitions that both grow",
+    {|type P(a) = (a, Int, [P((a, a))]) in type Q(a) = (a, Bool, [Q((a, a))]) in
+      let (x : Q(Int)) : P(Int) = ? in 1|},
+    Errors([
+      "Q(Int): Expecting type P(Int) but got inconsistent type Q(Int)",
+    ]),
+  ),
+  line(
+    "a type of a submodule of a module that has ended is shown by both",
+    {|type S = { type T; module J : S; let x : T } in
+      let y = (module N : S = ? in N.J.x) in (y : Int)|},
+    Errors(["y: Expecting type Int but got inconsistent type N~.J.T"]),
   ),
   line(
     "an unguarded return through an argument in a nested signature is reported",

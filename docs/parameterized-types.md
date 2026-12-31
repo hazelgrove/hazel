@@ -734,23 +734,9 @@ bound on the way differ: for `type F(b) = [poly p -> (b, F(p))]` each step
 brings a new `p`. And a function hands on `?` to itself for an argument that
 does not matter, so no such argument is in either side of a pair.
 
-Before it unrolls two recursive functions, the meet compares their
-definitions, with one name for both. That decides functions whose arguments
-grow alike. The meet of the definitions is that of the types if neither has a
-`?` where the other has a parameter or a call of itself, or if it is one of the
-two, and the meet of the arguments is those of the same one. Any other meet of
-definitions can say more than the two types do: that of `F(a) = + N + C(a)` and
-`G(a) = + N + C(?)` has `a`, but `F(?)` and `G(Int)` both have `?` there.
-Where the definitions say that one type is less precise, the unrollings are
-asked too, as it may not be at the arguments it has.
-
-One definition can also spell out a step of the other. For example,
-`F(a) = (a, F([a]))` and `G(a) = (a, ([a], G([[a]])))` agree at every
-argument. To see this, compare the two bodies at an arbitrary `a`. After
-two pairs with the same first component the question comes back at
-`[[a]]`. Since the argument was arbitrary and a constructor was matched,
-the comparison can stop there. The same reasoning applies to two
-recursive entries.
+Two definitions that are written alike, up to the names in them, count as one,
+so their uses are compared by the arguments that matter too. Any other two are
+unrolled.
 
 How a type is written says nothing: a type is what it reduces to. So where the
 meet asks whether a type is `?`, or whether a call has come up before, it asks
@@ -758,16 +744,13 @@ that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.
 When checking a deferred application, `Kinding.judge` exposes a hole under
 a recursive binder so that `(rec R -> ?)(_)` stays a hole like `?(_)`.
 
-If no recursive call changes an argument that matters, there are finitely many
-pairs, and this ends. Otherwise it may not. So what is below a function that is
-called again in another pair is limited, by all the work it takes: pairs,
-reductions and unrollings (`TypWalk.work`). Past the limit two
-types count as different, though they may be the same. Issue #3384 says why
-there is no simple way to decide this. An argument that does not matter counts
-as one that does where it is inside another argument, as `Ph([b])` in
-`type G(b) = [(b, G(Ph([b])))]`, or where the call of the function itself is in
-parentheses or has a deferred slot, `(F)([a], Int)` or `F([a], _)(Int)`. If it
-grows there, the limit is reached.
+A definition *grows* if an argument that matters comes back to itself with
+something around it, as `F(a)` calls `F([a])`. If none does that a comparison
+leads to, there are finitely many pairs, and it ends. Otherwise it may not: it
+stops after 1,000 heads of growing definitions (`Compare.max_heads`). Then it has
+found neither that the two are the same nor that they differ, and the error says
+so. Issue #3384 says why there is no simple way to decide this. What is no
+comparison has no limit: it goes into each definition that grows once.
 
 Each pair is settled once in a comparison, so the work is in proportion to
 what is written. Records whose fields name other records are written small and

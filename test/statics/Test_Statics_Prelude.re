@@ -162,7 +162,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
     Constructor.equal(c1, c2)
   | (TypWantPath, TypWantPath)
-  | (TypDoesNotEnd, TypDoesNotEnd)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
   | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
   | (TypOnlyItself(n1), TypOnlyItself(n2)) => String.equal(n1, n2)
@@ -239,7 +238,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypWantModule(_) |
       TypEntryDependsOnItself(_) |
       TypOnlyItself(_) |
-      TypDoesNotEnd |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
@@ -895,11 +893,3 @@ let errors_each_time =
     |> fst
     |> Haz3lcore.ErrorPrint.all
   );
-
-/* With another limit on how deep types are unfolded. */
-let at_limit = (limit: int, run: unit => 'a): 'a => {
-  Unfolding.limit := limit;
-  Exn.protect(~f=run, ~finally=() =>
-    Unfolding.limit := Unfolding.default_limit
-  );
-};

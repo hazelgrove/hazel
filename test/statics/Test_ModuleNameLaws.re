@@ -1291,28 +1291,9 @@ let leads_back_between = d => {
   };
 };
 
-/* A type that comes to the limit of unfolding has an error each time that it is
-   checked, and no other notices the limit. */
-let holds_at_any_limit = d => {
-  let errors_at = (limit, source) => {
-    let before = Unfolding.stopped^;
-    let errors =
-      Test_Statics_Prelude.(
-        at_limit(limit, () =>
-          errors_each_time(Test_ModuleDesign.read(source))
-        )
-      )
-      |> List.map(~f=String.concat(~sep="\n"));
-    List.iteri(List.tl_exn(errors), ~f=(i, again) =>
-      expect(
-        source,
-        fmt("the same errors with a limit of %d at check %d", limit, i + 2),
-        List.hd_exn(errors),
-        again,
-      )
-    );
-    (List.hd_exn(errors), Unfolding.stopped^ > before);
-  };
+/* What is found of a type is kept, and a program checked again has the errors that it
+   had. */
+let same_errors_again = d =>
   List.iter(
     [
       signature(d) |> fmt("fun (m:%s) -> m"),
@@ -1320,26 +1301,19 @@ let holds_at_any_limit = d => {
       followed_between(d, ground(d)),
     ],
     ~f=source => {
-      /* The low limits first: the types that are worked out at one are
-         remembered, and are not unfolded again at the next. */
-      let low =
-        List.map([5, 10], ~f=limit => (limit, errors_at(limit, source)));
-      let (usual, _) = errors_at(Unfolding.default_limit, source);
-      List.iter(low, ~f=((limit, (errors, is_stopped))) =>
-        if (!is_stopped) {
-          expect(
-            source,
-            fmt("the same errors with a limit of %d", limit),
-            usual,
-            errors,
-          );
-        } else if (!String.is_substring(errors, ~substring="come to an end")) {
-          fail(source, fmt("no error at the limit of %d", limit));
-        }
+      let errors =
+        Test_Statics_Prelude.errors_each_time(Test_ModuleDesign.read(source))
+        |> List.map(~f=String.concat(~sep="\n"));
+      List.iteri(List.tl_exn(errors), ~f=(i, again) =>
+        expect(
+          source,
+          fmt("the same errors at check %d", i + 2),
+          List.hd_exn(errors),
+          again,
+        )
       );
     },
   );
-};
 
 /* A program that is refused, and only for a type that does not fit. */
 let refused = source => {
@@ -2548,8 +2522,8 @@ let entries = [
     ~parts=2,
     ~paths=false,
     ~more=[],
-    "only a type that comes to the limit of unfolding notices it",
-    holds_at_any_limit,
+    "a program that is checked again has the same errors",
+    same_errors_again,
   ),
   law(
     ~count=48,

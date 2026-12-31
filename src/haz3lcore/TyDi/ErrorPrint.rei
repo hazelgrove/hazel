@@ -1,5 +1,4 @@
 let only_itself: string => string;
-let type_does_not_end: string;
 let comparison_stopped: string;
 /* Whether the comparison of two of these types was stopped. */
 let is_stopped: (Language.Ctx.t, list(Language.Typ.t)) => bool;
