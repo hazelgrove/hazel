@@ -158,6 +158,33 @@ let arb_typ_full = (~size=?, ~fuel=?, ()) =>
 module Terms = {
   let choose = (st, forms) => Gen.oneof_list(forms, st, ());
 
+  /* A path to a free variable under binders. Each layer uses its own
+     binder. The other arm of a case shadows the variable being replaced. */
+  type scope = Fun | Fix | Let | PairLet | Left | Right;
+  let scopes = n =>
+    Gen.list_size(Gen.int_range(1, n), Gen.oneof_list([Fun, Fix, Let, PairLet, Left, Right]));
+
+  let under_scopes = (layers, ~binder, ~leaf) => {
+    let var = x => Drv.Exp.fresh(Var(x));
+    let pat = x => Drv.Pat.fresh(Var(x));
+    let wrap = ((i, layer), body) => {
+      let y = binder(i);
+      let p = pat(y);
+      let body = Drv.Exp.fresh(Pair(var(y), body));
+      let case = (l, a, r, b) =>
+        Drv.Exp.fresh(Case(var(leaf), Drv.Pat.fresh(InjL(l)), a, Drv.Pat.fresh(InjR(r)), b));
+      switch (layer) {
+      | Fun => Drv.Exp.fresh(Fun(p, body))
+      | Fix => Drv.Exp.fresh(Fix(p, body))
+      | Let => Drv.Exp.fresh(Let(p, var(leaf), body))
+      | PairLet => Drv.Exp.fresh(Let(Drv.Pat.fresh(Pair(p, pat("w"))), var(leaf), body))
+      | Left => case(p, body, pat("x"), var("x"))
+      | Right => case(pat("x"), var("x"), p, body)
+      };
+    };
+    List.fold_right(List.mapi(layers, ~f=(i, layer) => (i, layer)), ~init=var(leaf), ~f=wrap);
+  };
+
   /* Derivations have their own grammar, inside quotes and broken terms. */
   let rec drv = (depth, st): Drv.Any.t => {
     open DrvGrammar;
@@ -273,6 +300,7 @@ module Terms = {
               () => InjL(e()),
               () => InjR(e()),
               () => Case(e(), p(), e(), p(), e()),
+              () => under_scopes(scopes(n, st), ~binder=_ => "y", ~leaf="x") |> Drv.Exp.term_of,
               () => Roll(e()),
               () => Unroll(e()),
               () => ExpHole,

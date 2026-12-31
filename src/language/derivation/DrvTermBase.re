@@ -327,36 +327,63 @@ and Exp: {
     x |> f_exp(rec_call);
   };
 
-  let rec subst = (v: t, x: string, e: t) => {
+  let rec bound_vars = (p: pat_t): String.Set.t =>
+    switch (IdTagged.term_of(p)) {
+    | Var(x) => String.Set.singleton(x)
+    | Parens(p)
+    | Cast(p, _)
+    | InjL(p)
+    | InjR(p) => bound_vars(p)
+    | Pair(p, q) => Set.union(bound_vars(p), bound_vars(q))
+    | Hole(_)
+    | Quote(_) => String.Set.empty
+    };
+
+  /* Keep the scope of each pattern the same for variable collection,
+     renaming and substitution. Judgments, contexts and holes are opaque. */
+  let rec map_vars = (~var, ~under, e: t): t => {
+    let go = map_vars(~var, ~under);
     let (term, rewrap: term => t) = IdTagged.unwrap(e);
-    let subst = subst(v, x);
-    let rec is_shadow = (p: pat_t) =>
-      switch (IdTagged.term_of(p)) {
-      | Var(x') => String.equal(x', x)
-      | Cast(p, _) => is_shadow(p)
-      | Pair(p1, p2) => is_shadow(p1) || is_shadow(p2)
-      | _ => false
-      };
-    let subst' = p => is_shadow(p) ? Fn.id : subst;
     switch (term) {
-    | Hole(_) => e
-    | Var(x') => String.equal(x', x) ? v : e
-    | Quote(_) => e
-    | Parens(e) => Parens(subst(e)) |> rewrap
-    | Tuple(es) => Tuple(List.map(~f=subst, es)) |> rewrap
-    // Jdmt
+    | Var(y) => var(y, e)
+    | Parens(e) => Parens(go(e)) |> rewrap
+    | Tuple(es) => Tuple(List.map(~f=go, es)) |> rewrap
+    | Neg(e) => Neg(go(e)) |> rewrap
+    | BinOp(op, a, b) => BinOp(op, go(a), go(b)) |> rewrap
+    | If(c, a, b) => If(go(c), go(a), go(b)) |> rewrap
+    | Let(p, def, body) =>
+      let (p, body) = under(p, body);
+      Let(p, go(def), body) |> rewrap;
+    | Fix(p, body) =>
+      let (p, body) = under(p, body);
+      Fix(p, body) |> rewrap;
+    | Fun(p, body) =>
+      let (p, body) = under(p, body);
+      Fun(p, body) |> rewrap;
+    | Ap(a, b) => Ap(go(a), go(b)) |> rewrap
+    | Pair(a, b) => Pair(go(a), go(b)) |> rewrap
+    | PrjL(e) => PrjL(go(e)) |> rewrap
+    | PrjR(e) => PrjR(go(e)) |> rewrap
+    | InjL(e) => InjL(go(e)) |> rewrap
+    | InjR(e) => InjR(go(e)) |> rewrap
+    | Case(e, p, a, q, b) =>
+      let (p, a) = under(p, a);
+      let (q, b) = under(q, b);
+      Case(go(e), p, a, q, b) |> rewrap;
+    | Roll(e) => Roll(go(e)) |> rewrap
+    | Unroll(e) => Unroll(go(e)) |> rewrap
+    | Hole(_)
+    | Quote(_)
     | Val(_)
     | Eval(_)
     | Entail(_)
     | Consistent(_)
     | MatchedArrow(_)
     | MatchedProd(_)
-    | MatchedSum(_) => e
-    // Ctx
+    | MatchedSum(_)
     | Ctx(_)
     | Cons(_)
-    | Concat(_) => e
-    // Prop
+    | Concat(_)
     | Type(_)
     | HasType(_)
     | Syn(_)
@@ -365,41 +392,127 @@ and Exp: {
     | Or(_)
     | Impl(_)
     | Truth
-    | Falsity => e
-    // Typ
-    | NumLit(_) => e
-    | Neg(e) => Neg(subst(e)) |> rewrap
-    | BinOp(op, e1, e2) => BinOp(op, subst(e1), subst(e2)) |> rewrap
+    | Falsity
+    | NumLit(_)
     | True
-    | False => e
-    | If(e1, e2, e3) => If(subst(e1), subst(e2), subst(e3)) |> rewrap
-    | Let(x, e1, e2) => Let(x, subst(e1), subst'(x, e2)) |> rewrap
-    | Fix(x, e) => Fix(x, subst'(x, e)) |> rewrap
-    | Fun(x, e) => Fun(x, subst'(x, e)) |> rewrap
-    | Ap(e1, e2) => Ap(subst(e1), subst(e2)) |> rewrap
-    | Pair(e1, e2) => Pair(subst(e1), subst(e2)) |> rewrap
-    | Triv => e
-    | PrjL(e) => PrjL(subst(e)) |> rewrap
-    | PrjR(e) => PrjR(subst(e)) |> rewrap
-    | InjL(e) => InjL(subst(e)) |> rewrap
-    | InjR(e) => InjR(subst(e)) |> rewrap
-    | Case(e, x, e1, y, e2) =>
-      Case(subst(e), x, subst'(x, e1), y, subst'(y, e2)) |> rewrap
-    | Roll(e) => Roll(subst(e)) |> rewrap
-    | Unroll(e) => Unroll(subst(e)) |> rewrap
+    | False
+    | Triv
     | ExpHole => e
     };
   };
 
-  let rec eq = (x: t, y: t, ~skip_hole: bool) => {
-    let eq = eq(~skip_hole);
+  /* Include bound names when choosing a name fresh even under nested
+     binders. Otherwise collect only free variables. */
+  let rec vars = (~include_bound=false, e) => {
+    let names = ref(String.Set.empty);
+    let var = (x, e) => {
+      names := Set.add(names^, x);
+      e;
+    };
+    let under = (p, body) => {
+      let inner = vars(~include_bound, body);
+      let bound = bound_vars(p);
+      let scoped =
+        include_bound ? Set.union(inner, bound) : Set.diff(inner, bound);
+      names := Set.union(names^, scoped);
+      (p, body);
+    };
+    let _ = map_vars(~var, ~under, e);
+    names^;
+  };
+
+  let rename_pat = (p, x, name) =>
+    Pat.map_term(
+      ~f_pat=
+        (continue, p: pat_t) =>
+          switch (IdTagged.term_of(p)) {
+          | Var(y) when String.equal(x, y) => {
+              ...p,
+              term: Var(name),
+            }
+          | Hole(_) => p
+          | Var(_)
+          | Quote(_)
+          | Parens(_)
+          | Cast(_)
+          | InjL(_)
+          | InjR(_)
+          | Pair(_) => continue(p)
+          },
+      ~f_typ=(_, t) => t,
+      p,
+    );
+
+  /* What a variable becomes, and the free variables of that. */
+  type replacement = {
+    by: t => t,
+    free: String.Set.t,
+  };
+
+  /* Replaces the free occurrences of the variables in [map], all at once.
+     Renames a binder that would capture a variable of a replacement; [eq]
+     does not see such renaming. */
+  let rec replace = (map: String.Map.t(replacement), e: t): t => {
+    let var = (y, e) =>
+      switch (Map.find(map, y)) {
+      | Some({ by, _ }) => by(e)
+      | None => e
+      };
+    let under = (p, body) => {
+      let bound = bound_vars(p);
+      let reaching = Set.diff(vars(body), bound);
+      let map = Map.filter_keys(map, ~f=Set.mem(reaching));
+      let free =
+        Map.data(map)
+        |> List.map(~f=({ free, _ }) => free)
+        |> Set.union_list((module String));
+      let taken =
+        Set.union_list(
+          (module String),
+          [bound, free, vars(~include_bound=true, body)],
+        );
+      /* Carry renamings down with the substitution. No fresh name occurs
+         under this binder, even as the name of a nested binder. */
+      let rename = ((p, map, taken), y) => {
+        let name = Var.free_name(y, taken);
+        let renamed = {
+          by: e => {...e, term: Var(name)},
+          free: String.Set.singleton(name),
+        };
+        (rename_pat(p, y, name), Map.set(map, ~key=y, ~data=renamed), [name, ...taken]);
+      };
+      let (p, map, _) =
+        Set.fold(Set.inter(bound, free), ~init=(p, map, Set.to_list(taken)), ~f=rename);
+      (p, Map.is_empty(map) ? body : replace(map, body));
+    };
+    map_vars(~var, ~under, e);
+  };
+
+  let replace_with = (v: t): replacement => {
+    by: _ => v,
+    free: vars(v),
+  };
+
+  let subst = (v: t, x: string, e: t): t =>
+    replace(String.Map.singleton(x, replace_with(v)), e);
+
+  /* [bound] pairs the variables bound around [x] with those bound around
+     [y], the innermost first. */
+  let rec eq_under = (bound, x: t, y: t, ~skip_hole: bool) => {
+    let eq = eq_under(bound, ~skip_hole);
+    let eq_body = ((p1, e1), (p2, e2)) =>
+      Pat.pair_names(p1, p2, ~skip_hole)
+      |> Option.exists(~f=names =>
+           eq_under(Alphas.combine(names, bound), e1, e2, ~skip_hole)
+         );
     switch (x |> IdTagged.term_of, y |> IdTagged.term_of) {
     | (Hole(_), _)
     | (_, Hole(_)) when skip_hole => true
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
     | (Hole(_), _) => x == y
-    | (Var(v1), Var(v2)) => String.equal(v1, v2)
+    | (Var(v1), Var(v2)) =>
+      Alphas.same_name(bound, v1, v2)
     | (Var(_), _) => false
     | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
     | (Quote(_), _) => false
@@ -471,13 +584,11 @@ and Exp: {
       eq(e1, e1') && eq(e2, e2') && eq(e3, e3')
     | (If(_), _) => false
     | (Let(p1, e11, e12), Let(p2, e21, e22)) =>
-      Pat.eq(p1, p2, ~skip_hole) && eq(e11, e21) && eq(e12, e22)
+      eq(e11, e21) && eq_body((p1, e12), (p2, e22))
     | (Let(_), _) => false
-    | (Fix(p1, e1), Fix(p2, e2)) =>
-      Pat.eq(p1, p2, ~skip_hole) && eq(e1, e2)
+    | (Fix(p1, e1), Fix(p2, e2)) => eq_body((p1, e1), (p2, e2))
     | (Fix(_), _) => false
-    | (Fun(p1, e1), Fun(p2, e2)) =>
-      Pat.eq(p1, p2, ~skip_hole) && eq(e1, e2)
+    | (Fun(p1, e1), Fun(p2, e2)) => eq_body((p1, e1), (p2, e2))
     | (Fun(_), _) => false
     | (Ap(e11, e12), Ap(e21, e22)) => eq(e11, e21) && eq(e12, e22)
     | (Ap(_), _) => false
@@ -495,10 +606,8 @@ and Exp: {
     | (InjR(_), _) => false
     | (Case(e1, x1, e11, y1, e12), Case(e2, x2, e21, y2, e22)) =>
       eq(e1, e2)
-      && Pat.eq(x1, x2, ~skip_hole)
-      && eq(e11, e21)
-      && Pat.eq(y1, y2, ~skip_hole)
-      && eq(e12, e22)
+      && eq_body((x1, e11), (x2, e21))
+      && eq_body((y1, e12), (y2, e22))
     | (Case(_), _) => false
     | (Roll(e1), Roll(e2)) => eq(e1, e2)
     | (Roll(_), _) => false
@@ -508,6 +617,8 @@ and Exp: {
     | (ExpHole, _) => false
     };
   };
+
+  let eq = eq_under([]);
 
   let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
     eq(~skip_hole, x, y)
@@ -574,6 +685,9 @@ and Pat: {
     ) =>
     t;
 
+  let pair_names:
+    (t, t, ~skip_hole: bool) => option(list((string, string)));
+
   let eq: (t, t, ~skip_hole: bool) => bool;
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -612,31 +726,43 @@ and Pat: {
     x |> f_pat(rec_call);
   };
 
-  let rec eq = (x: t, y: t, ~skip_hole: bool) => {
-    let eq = eq(~skip_hole);
+  /* The names that two patterns bind, pairwise, if the patterns are equal up
+     to those names. The last is first, as it shadows the others. */
+  let rec pair_names = (x: t, y: t, ~skip_hole: bool) => {
+    let go = pair_names(~skip_hole);
+    let nothing_bound = equal => equal ? Some([]) : None;
     switch (x |> IdTagged.term_of, y |> IdTagged.term_of) {
     | (Hole(_), _)
-    | (_, Hole(_)) when skip_hole => true
+    | (_, Hole(_)) when skip_hole => Some([])
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
-    | (Hole(_), _) => x == y
-    | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
-    | (Quote(_), _) => false
-    | (Var(v1), Var(v2)) => String.equal(v1, v2)
-    | (Var(_), _) => false
-    | (Parens(p1), Parens(p2)) => eq(p1, p2)
-    | (Parens(_), _) => false
+    | (Hole(_), _) => nothing_bound(x == y)
+    | (Quote(s1), Quote(s2)) => nothing_bound(String.equal(s1, s2))
+    | (Quote(_), _) => None
+    | (Var(v1), Var(v2)) => Some([(v1, v2)])
+    | (Var(_), _) => None
+    | (Parens(p1), Parens(p2)) => go(p1, p2)
+    | (Parens(_), _) => None
     | (Cast(p1, t1), Cast(p2, t2)) =>
-      eq(p1, p2) && Typ.eq(t1, t2, ~skip_hole)
-    | (Cast(_), _) => false
-    | (InjL(p1), InjL(p2)) => eq(p1, p2)
-    | (InjL(_), _) => false
-    | (InjR(p1), InjR(p2)) => eq(p1, p2)
-    | (InjR(_), _) => false
-    | (Pair(p1, p2), Pair(p1', p2')) => eq(p1, p1') && eq(p2, p2')
-    | (Pair(_), _) => false
+      Typ.eq(t1, t2, ~skip_hole) ? go(p1, p2) : None
+    | (Cast(_), _) => None
+    | (InjL(p1), InjL(p2)) => go(p1, p2)
+    | (InjL(_), _) => None
+    | (InjR(p1), InjR(p2)) => go(p1, p2)
+    | (InjR(_), _) => None
+    | (Pair(p1, q1), Pair(p2, q2)) =>
+      Option.map2(go(p1, p2), go(q1, q2), ~f=(first, second) =>
+        second @ first
+      )
+    | (Pair(_), _) => None
     };
   };
+
+  let eq = (x, y, ~skip_hole) =>
+    pair_names(x, y, ~skip_hole)
+    |> Option.exists(
+         ~f=List.for_all(~f=((v1, v2)) => String.equal(v1, v2)),
+       );
 }
 and Typ: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

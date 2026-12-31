@@ -1,0 +1,207 @@
+open Alcotest;
+open Haz3lcore;
+open Language;
+
+/* ----------------------- judgements as text ----------------------- */
+
+/* Text that is no judgement, whatever it is instead, fails the test. */
+let jdmt = (code: string): Drv.Exp.t =>
+  switch (Parser.to_zipper(~root=Drv(Exp), code)) {
+  | None => failf("could not parse %S", code)
+  | Some(z) =>
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Drv(Exp)).term;
+    let resolved =
+      ValueChecker.CV.drv_transition(Environment.empty, term) |> Exp.term_of;
+    switch (resolved) {
+    | DrvQuote(Exp(d), _) when !DrvTerm.Any.contains_hole(Exp(d)) => d
+    | _ => failf("%S is not a judgement", code)
+    };
+  };
+
+let accepts = (rule: Rule.t, (concl, prems)): bool =>
+  RuleVerify.verify(RuleSpec.of_spec(rule), (concl, prems)) |> List.is_empty;
+
+let check_step = (expected, rule, concl, prems) =>
+  check(
+    bool,
+    Rule.show(rule)
+    ++ ": "
+    ++ concl
+    ++ " from "
+    ++ String.concat(~sep="; ", prems),
+    expected,
+    accepts(rule, (jdmt(concl), List.map(~f=jdmt, prems))),
+  );
+let correct = check_step(true);
+let wrong = check_step(false);
+
+let test_bound_names = () => {
+  let step = (verdict, body, result) =>
+    verdict(
+      Rule.E_Let,
+      "(let x = y in " ++ body ++ ") \\=/ " ++ result,
+      ["y \\=/ y", result ++ " \\=/ " ++ result],
+    );
+  let body = "(fun y -> x + y)";
+  step(correct, body, "(fun y' -> y + y')");
+  step(correct, body, "(fun z -> y + z)");
+  step(wrong, body, "(fun y -> y + y)");
+  step(wrong, body, "(fun z -> y + y)");
+  step(wrong, body, "(fun z -> z + z)");
+  step(wrong, body, "(fun z -> z + y)");
+
+  let body = "(fix y -> x + y)";
+  step(correct, body, "(fix z -> y + z)");
+  step(wrong, body, "(fix z -> z + y)");
+
+  /* A let binds in its body only. */
+  let body = "(let y = y in x + y)";
+  step(correct, body, "(let z = y in y + z)");
+  step(wrong, body, "(let z = z in y + z)");
+
+  let body = "(let (y, w) = p in x + y * w)";
+  step(correct, body, "(let (a, b) = p in y + a * b)");
+  step(wrong, body, "(let (a, b) = p in y + b * a)");
+
+  /* Each branch has its own binder. */
+  let case = (l, e1, r, e2) =>
+    "(case p | L("
+    ++ l
+    ++ ") => "
+    ++ e1
+    ++ " | R("
+    ++ r
+    ++ ") => "
+    ++ e2
+    ++ " end)";
+  let body = case("y", "x + y", "u", "x + u");
+  step(correct, body, case("a", "y + a", "b", "y + b"));
+  step(wrong, body, case("a", "y + b", "b", "y + b"));
+
+  /* The innermost binder counts, on both sides. */
+  let body = "(fun u -> fun u -> x + u)";
+  step(correct, body, "(fun a -> fun b -> y + b)");
+  step(wrong, body, "(fun a -> fun b -> y + a)");
+  let body = "(fun a -> fun b -> x + a)";
+  step(wrong, body, "(fun u -> fun u -> y + u)");
+
+  /* An annotation still counts. */
+  let body = "(fun (y : Num) -> x + y)";
+  step(correct, body, "(fun (z : Num) -> y + z)");
+  step(wrong, body, "(fun (z : Bool) -> y + z)");
+
+  /* A binder with an annotation is not one without. */
+  let body = "(fun (u : Num) -> x)";
+  step(correct, body, "(fun (w : Num) -> y)");
+  step(wrong, body, "(fun w -> y)");
+  step(wrong, "(fun u -> x)", "(fun (w : Num) -> y)");
+
+  /* Substitution reaches into every form. */
+  List.iter(
+    [
+      a => "(-" ++ a ++ ")",
+      a => "(if " ++ a ++ " then 1 else 2)",
+      a => "(if True then " ++ a ++ " else " ++ a ++ ")",
+      a => a ++ ".fst",
+      a => a ++ ".snd",
+      a => "roll(" ++ a ++ ")",
+      a => "unroll(" ++ a ++ ")",
+    ],
+    ~f=form => {
+      step(correct, form("x"), form("y"));
+      step(wrong, form("x"), form("x"));
+    },
+  );
+
+  /* The same between a premise and the conclusion. */
+  let applied = f =>
+    check_step(
+      _,
+      Rule.T_Ap,
+      "|- (fun x -> x)(1) : Num",
+      ["|- " ++ f ++ " : (Num -> Num)", "|- 1 : Num"],
+    );
+  applied("(fun z -> z)", true);
+  applied("(fun z -> x)", false);
+
+  /* So does `==` between two quoted terms in a program. */
+  let quote = (e): Exp.t =>
+    Exp.fresh(DrvQuote(DrvGrammar.Exp(jdmt("val " ++ e ++ " end")), Jdmt));
+  let equal = (e1, e2) => DHExp.poly_equal(quote(e1), quote(e2));
+  check(
+    option(bool),
+    "bound",
+    Some(true),
+    equal("fun x -> x", "fun z -> z"),
+  );
+  check(
+    option(bool),
+    "free",
+    Some(false),
+    equal("fun x -> y", "fun z -> z"),
+  );
+
+  /* A variable that the context binds keeps its name. */
+  let id = "|- (fun x -> x) : (Num -> Num)";
+  correct(T_Fun, id, ["[x : Num] |- x : Num"]);
+  wrong(T_Fun, id, ["[z : Num] |- z : Num"]);
+};
+
+let show_jdmt = (d: Drv.Exp.t): string =>
+  ExpToSegment.drv_exp_to_pretty(
+    ~settings=ExpToSegment.Settings.editable(~inline=true),
+    ~sort=Jdmt,
+    d,
+  )
+  |> Printer.of_segment(~holes="?", _);
+
+module Scopes = QCheck_Util.Terms;
+
+let let_step = (body, answer) => {
+  let eval = (e, v) => Drv.Exp.fresh(Eval(e, v));
+  let y = Drv.Exp.fresh(Var("y"));
+  let program = Drv.Exp.fresh(Let(Drv.Pat.fresh(Var("x")), y, body));
+  accepts(E_Let, (eval(program, answer), [eval(y, y), eval(answer, answer)]));
+};
+
+/* Renaming the binders before substituting y for x or in the answer
+   gives the same grade, with full credit exactly when y stays free. */
+let renaming_preserves_grade = layers => {
+  let body = Scopes.under_scopes(layers, ~leaf="x");
+  let original = body(~binder=_ => "y");
+  let renamed = body(~binder=i => "a" ++ string_of_int(i));
+  let grade = (leaf, expected) => {
+    let answer = Scopes.under_scopes(layers, ~binder=i => "b" ++ string_of_int(i), ~leaf);
+    Bool.equal(let_step(original, answer), expected)
+    && Bool.equal(let_step(renamed, answer), expected);
+  };
+  grade("y", true) && grade("b0", false);
+};
+
+let substitution_law =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=500,
+    "renaming before or after substitution preserves the grade",
+    QCheck.make(~print=layers => show_jdmt(Scopes.under_scopes(layers, ~binder=_ => "y", ~leaf="x")), Scopes.scopes(6)),
+    renaming_preserves_grade,
+  );
+
+/* Each branch has its own scope. The other branch must also bind a variable. */
+let test_case_binders = () => {
+  let left = "case L(2) | L(x) => x | R(y) => x end";
+  let right = "case R(2) | L(x) => y | R(y) => y end";
+  let step = (verdict, rule, inj, l, r, result) =>
+    verdict(rule, "case p | L(x) => " ++ l ++ " | R(y) => " ++ r ++ " end \\=/ 2",
+      ["p \\=/ " ++ inj ++ "(1)", result ++ " \\=/ 2"]);
+  step(correct, E_Case_L, "L", left, "r", "case L(2) | L(x) => x | R(y) => 1 end");
+  step(wrong, E_Case_L, "L", left, "r", "case L(2) | L(x) => 1 | R(y) => 1 end");
+  step(correct, E_Case_R, "R", "l", right, "case R(2) | L(x) => 1 | R(y) => y end");
+  wrong(E_Case_L, "case p | L(x) => x | R((y,w)) => r end \\=/ 1", ["p \\=/ L(1)", "1 \\=/ 1"]);
+  wrong(E_Case_R, "case p | L((x,w)) => l | R(y) => y end \\=/ 1", ["p \\=/ R(1)", "1 \\=/ 1"]);
+};
+
+let tests = (
+  "DerivationRules",
+  [test_case("case binders", `Quick, test_case_binders),test_case("names of bound variables", `Slow, test_bound_names)] @ substitution_law,
+);

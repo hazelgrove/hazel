@@ -33,7 +33,7 @@ module Any = TermBase.Any;
    names, whatever their ids and whitespace. What only the printer shows
    ([IdTagged.annotation_entry]) is compared here, as [same_annotations] does
    not look inside a quote. Not [Drv.Any.eq], which rule checking uses: it
-   compares holes by id and renames [rec] binders. */
+   compares holes by id and ignores bound names. */
 let drv_equal = (d1: Drv.Any.t, d2: Drv.Any.t): bool =>
   DrvGrammar.equal_any_t(
     (a, b) =>
@@ -47,47 +47,16 @@ let drv_equal = (d1: Drv.Any.t, d2: Drv.Any.t): bool =>
     d2,
   );
 
-module Alphas = {
-  type t('a) = list(('a, 'a));
-
-  let singleton = (x, y) => [(x, y)];
-  let empty: t(_) = [];
-
-  type is_equiv =
-    | Free
-    | Equiv
-    | NotEquiv;
-
-  // Note[Matt]: Thomas told me to do this
-  let rec are_alpha_equiv =
-          (~equal: ('a, 'a) => bool, x: 'a, y: 'a, alphas: t('a)): is_equiv =>
-    switch (alphas) {
-    | [] => Free
-    | [(a, b), ..._] when equal(a, x) => equal(b, y) ? Equiv : NotEquiv
-    | [(_, b), ..._] when equal(b, y) => NotEquiv
-    | [(_, _), ...rest] => are_alpha_equiv(~equal, x, y, rest)
-    };
-
-  /* Concatenate; `are_alpha_equiv` is first-match, so the left list wins on
-     conflict. Call sites walking patterns left-to-right pass the later
-     binders on the left, so later binders shadow earlier ones. */
-  let combine: (t('a), t('a)) => t('a) = (@);
-};
+module Alphas = Alphas;
 
 /* The names that they quote are variables of the expression around. */
 let drv_equal_under = (alphas, d1: Drv.Any.t, d2: Drv.Any.t): bool =>
   switch (alphas) {
   | [] => drv_equal(d1, d2)
   | [_, ..._] =>
-    let same_name = (x, y) =>
-      switch (Alphas.are_alpha_equiv(~equal=String.equal, x, y, alphas)) {
-      | Equiv => true
-      | NotEquiv => false
-      | Free => String.equal(x, y)
-      };
     let without_names = Drv.Any.map_quoted(_ => DrvTermBase.Name("$"));
     List.equal(
-      same_name,
+      Alphas.same_name(alphas),
       Drv.Any.quoted_names(d1),
       Drv.Any.quoted_names(d2),
     )
