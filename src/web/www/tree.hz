@@ -19,23 +19,27 @@ test speed(0) == 1 end;
 test speed(9) == 8 end;
 test speed(3) == 3 end;
 
-type OrbitAction = + StartOrbit + PauseOrbit + Slower + Faster + ResetCamera in
-type Camera = (moving = Bool, rpm = Int, home = Int) in
-let initial : Camera = (moving = true, rpm = 2, home = 0) in
+type OrbitAction = + StartOrbit + PauseOrbit + Slower + Faster + ResetCamera + ToggleFullscreen in
+type Camera = (moving = Bool, rpm = Int, home = Int, fs = Int) in
+let initial : Camera = (moving = true, rpm = 2, home = 0, fs = 0) in
 let step = fun (m : Camera, a : OrbitAction) ->
   case a
-  | StartOrbit => (moving = true, rpm = m.rpm, home = m.home)
-  | PauseOrbit => (moving = false, rpm = m.rpm, home = m.home)
-  | Slower => (moving = m.moving, rpm = speed(m.rpm - 1), home = m.home)
-  | Faster => (moving = m.moving, rpm = speed(m.rpm + 1), home = m.home)
-  | ResetCamera => (moving = m.moving, rpm = m.rpm, home = m.home + 1)
+  | StartOrbit => (moving = true, rpm = m.rpm, home = m.home, fs = m.fs)
+  | PauseOrbit => (moving = false, rpm = m.rpm, home = m.home, fs = m.fs)
+  | Slower => (moving = m.moving, rpm = speed(m.rpm - 1), home = m.home, fs = m.fs)
+  | Faster => (moving = m.moving, rpm = speed(m.rpm + 1), home = m.home, fs = m.fs)
+  | ResetCamera => (moving = m.moving, rpm = m.rpm, home = m.home + 1, fs = m.fs)
+  | ToggleFullscreen => (moving = m.moving, rpm = m.rpm, home = m.home, fs = m.fs + 1)
   end in
 let paused = step(initial, PauseOrbit) in
 test paused.moving == false end;
 test step(paused, StartOrbit) == initial end;
-test step(paused, Faster) == (moving = false, rpm = 3, home = 0) end;
+test step(paused, Faster) == (moving = false, rpm = 3, home = 0, fs = 0) end;
 test step(step(initial, Slower), Slower).rpm == 1 end;
-test step(paused, ResetCamera) == (moving = false, rpm = 2, home = 1) end;
+test step(paused, ResetCamera) == (moving = false, rpm = 2, home = 1, fs = 0) end;
+
+# fs counts requests. The browser also allows Escape to exit. #
+test step(paused, ToggleFullscreen) == (moving = false, rpm = 2, home = 0, fs = 1) end;
 
 let ^tree = {
   type Model = Camera;
@@ -87,8 +91,10 @@ let ^tree = {
       Node("hazel-tree", [
         Data("scene", scene(())),
         Data("rpm", if m.moving then string_of_int(m.rpm) else "0"),
+        Data("fullscreen", string_of_int(m.fs)),
         Data("home", string_of_int(m.home))
       ], []),
+      Button([Class("tree-fs"), Title("Toggle full screen"), OnClick(ToggleFullscreen)], [Text("FS")]),
       Div([Class("tree-controls")], [
         Button([OnClick(if m.moving then PauseOrbit else StartOrbit)], [Text(if m.moving then "Pause orbit" else "Start orbit")]),
         Button([OnClick(Slower), Disabled(m.rpm == 1)], [Text("Slower")]),
@@ -99,4 +105,4 @@ let ^tree = {
     ]));
   let expand = fun m : Model -> m
 } in
-^^livelit(^tree(moving = true, rpm = 2, home = 0))
+^^livelit(^tree(moving = true, rpm = 2, home = 0, fs = 0))

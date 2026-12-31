@@ -21,6 +21,10 @@ async function smoke(browser) {
     return canvas.screenshot();
   };
 
+  await click("FS");
+  await page.waitForFunction(() => document.fullscreenElement?.classList.contains("tree-study"), null, {timeout: 8000});
+  await click("FS");
+  await page.waitForFunction(() => !document.fullscreenElement, null, {timeout: 8000});
   await click("Pause orbit");
   await panel.getByText("Start orbit").waitFor();
   let before = await frame();

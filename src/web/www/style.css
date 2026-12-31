@@ -570,6 +570,7 @@ ninja-keys {
 
 /* Part 9-B. Keep the scene dimensions stable while Three.js loads. */
 .tree-study {
+  position: relative;
   width: min(100%, 440px);
   height: min(100%, 552px);
   box-sizing: border-box;
@@ -608,3 +609,27 @@ ninja-keys {
 .tree-study .tree-controls button:first-child { background: #205640; color: white; }
 .tree-study .tree-controls button:hover { filter: brightness(0.92); }
 .tree-study .tree-controls button:disabled { opacity: 0.45; cursor: default; }
+.tree-study .tree-fs {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  border: 1px solid #adc1ad;
+  border-radius: 14px;
+  background: #fffef9;
+  color: #205640;
+  font: 600 12px system-ui;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.tree-study .tree-fs:hover,
+.tree-study:fullscreen .tree-fs { background: #205640; color: white; }
+.tree-study:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border: none;
+  border-radius: 0;
+}
+.tree-study:fullscreen .tree-controls {
+  justify-content: center;
+  gap: 16px;
+}
