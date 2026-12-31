@@ -79,7 +79,7 @@ let statics = z => EditorWork.statics(~is_dynamic_term=false, z);
 /* A recovered program is a different workload. Check outside the count,
    only on complete programs (not between deletion and insertion). */
 let check_program = (st: CachedStatics.t) =>
-  switch (List.length(Statics.Map.error_ids(st.info_map))) {
+  switch (List.length(st.error_ids)) {
   | 0 => ()
   | n => failwith(Printf.sprintf("%d static error(s)", n))
   };
