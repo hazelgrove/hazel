@@ -719,6 +719,318 @@ let x : S1 = C(7) in let y : S2 = (x : ?) in y|},
   ),
 ];
 
+/* These terms are already in the evaluator. The two casts say different
+   things about the same pair. Check the whole step, including the branches
+   that never run, without asking the cast rules what the pair should be. */
+let check_push = (outer, before, expected) => {
+  let input = Exp.fresh(Asc(before, outer));
+  let show = QCheck_Util.show_core_exp;
+  switch (Ascriptions.transition(input)) {
+  | Some(actual) when Equality.syntactic.exp(expected, actual) => true
+  /* A missing step also fails the comparison. */
+  | actual =>
+    QCheck.Test.fail_reportf(
+      "pushed checks in %s\nexpected %s\ngot %s",
+      show(input),
+      show(expected),
+      Option.value_map(actual, ~default="no step", ~f=show),
+    )
+  };
+};
+
+/* Put a cast at each result position of a stuck expression or a wrapper. */
+let cast_results = (last, before, after) => {
+  open IdTagged.FreshGrammar;
+  let hole = () => Exp.empty_hole();
+  let check = form => check_push(last, form(before), form(after));
+  check(p => Exp.if_(hole(), p(), p()))
+  && check(p =>
+       Exp.match(hole(), [(Pat.int(1), p()), (Pat.wild(), p())])
+     )
+  && check(p => Exp.let_(Pat.int(1), hole(), p()))
+  && check(p => Exp.seq(hole(), p()))
+  && check(p => Exp.parens(p()))
+  && check(p => Test_DHExp.fold(p()));
+};
+
+/* A cons tail and both operands of append are checked as lists. */
+let checks_list_parts = (element, before, after) => {
+  open IdTagged.FreshGrammar;
+  let outer = Typ.list(element);
+  let tail = () => Exp.asc(Exp.empty_hole(), outer);
+  let cons = p => Exp.cons(~ty=element, p(), tail());
+  let append = () => Exp.list_concat(~ty=element, tail(), tail());
+  check_push(outer, cons(before), cons(after))
+  && check_push(outer, append(), append());
+};
+
+/* Refining +C(?) to +C(t) pushes t onto the existing payload. */
+let checks_payload = (t, before, after) => {
+  open IdTagged.FreshGrammar;
+  let sum = ty => Typ.sum([Test_DHExp.variant("C", Some(ty))]);
+  let value = (ty, payload) => {
+    let con = Exp.constructor("C", Some(Some(Typ.arrow(ty, sum(ty)))));
+    Exp.ap(Forward, con, payload());
+  };
+  check_push(sum(t), value(Typ.empty_hole(), before), value(t, after));
+};
+
+/* A pair checked at (A, ?) and then (?, B) keeps one check at (A, B). */
+let keeps_both_fields = ((a, b)) => {
+  let member = p => Exp.fresh(Module([Mod.fresh(ModVal("x", p()))]));
+  open IdTagged.FreshGrammar;
+  let first = Typ.prod([a, Typ.empty_hole()]);
+  let last = Typ.prod([Typ.empty_hole(), b]);
+  let both = Typ.prod([a, b]);
+  let before = () => Exp.asc(Exp.empty_hole(), first);
+  let after = () => Exp.asc(Exp.empty_hole(), both);
+  let pair = p => Exp.tuple([p(), p()]);
+  let list = (ty, p) => Exp.list_lit(~ty, [p(), p()]);
+  let items = ClosedSig.of_items([Language.Sig.val_item("x", last)]);
+  let signature = Language.Typ.temp(Sig(Closed(items)));
+  cast_results(last, before, after)
+  && check_push(Typ.prod([last, last]), pair(before), pair(after))
+  && check_push(Typ.list(last), list(first, before), list(last, after))
+  && checks_list_parts(last, before, after)
+  && checks_payload(last, before, after)
+  && check_push(signature, member(before), member(after));
+};
+
+/* A cast to a pair replaces a cast to `?`, which checked nothing. */
+let replaces_unknown = ((a, b)) => {
+  open IdTagged.FreshGrammar;
+  let pair = Typ.prod([a, b]);
+  let before = () => Exp.asc(Exp.empty_hole(), Typ.unknown(Internal));
+  let after = () => Exp.asc(Exp.empty_hole(), pair);
+  cast_results(pair, before, after);
+};
+
+let qcheck_keeps_both_fields = {
+  /* Remove the parentheses added by the printer around a nested pair. */
+  let field =
+    QCheck.make(~print=QCheck_Util.show_core_typ, rs =>
+      Test_Evaluator_ListTypes.(random_ty(rs) |> print_ty)
+      |> typ
+      |> Typ.strip_wrappers
+    );
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=300,
+    "A pushed cast keeps the checks on both fields",
+    QCheck.pair(field, field),
+    fields =>
+    keeps_both_fields(fields) && replaces_unknown(fields)
+  );
+};
+
+/* A conflicting check and a change of list element type both need two casts. */
+let keeps_separate_checks = () => {
+  open IdTagged.FreshGrammar;
+  let separate = (first, last) => {
+    let before = () => Exp.asc(Exp.empty_hole(), first);
+    let after = () => Exp.asc(before(), last);
+    check(
+      bool,
+      "both checks remain",
+      true,
+      cast_results(last, before, after),
+    );
+  };
+  separate(Typ.int(), Typ.bool());
+  separate(Typ.list(Typ.int()), Typ.list(Typ.unknown(Internal)));
+};
+
+/* `m : { let x : Int; ? }` pushed under `?` keeps both casts: by a step of its
+   own the second makes the module forget x. */
+let keeps_guard = () => {
+  open IdTagged.FreshGrammar;
+  let guarded = () =>
+    parse_and_evaluate("{ let x = 1; ? } : { let x : Int; ? }");
+  let unknown = Typ.unknown(Internal);
+  check(
+    bool,
+    "both checks remain",
+    true,
+    check_push(
+      Typ.prod([unknown]),
+      Exp.tuple([guarded()]),
+      Exp.tuple([Exp.asc(guarded(), unknown)]),
+    ),
+  );
+};
+
+/* A push takes no cast away on which a probe can be: each of `x : Int : ?` runs
+   once, also where the cast from outside says what the inner one does. */
+let keeps_samples = () => {
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  let program = AtOnce.exp("(let x = 1 in x : Int : ?) : Int");
+  let (info_map, elab) = statics_with_probes(probes, program);
+  let eval_info = eval_info_with_probes(probes, program, info_map);
+  let (_, state) =
+    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  let samples = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    let here =
+      Id.Map.find(state.probes, Exp.rep_id(e))
+      |> Option.value_map(~default=0, ~f=List.length);
+    samples := [(QCheck_Util.show_core_exp(e), here), ...samples^];
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, program): Exp.t);
+  check(
+    list(pair(string, int)),
+    "samples",
+    List.map(samples^, ~f=((e, _)) => (e, 1)),
+    samples^,
+  );
+};
+
+/* The reference is a separate step at the pair itself. Only a join
+   retains the operand under a single cast. Lifts and seals change it.
+   A module's first cast may be a guard, which only a step of its own
+   takes off. */
+let has_joinable_pair =
+  Programs.has(
+    fun
+    | Asc({ term: Asc({ term: Module(_), _ }, _), _ }, _)
+    | Asc(
+        {
+          term: Asc({ term: Closure(_, { term: Module(_), _ }), _ }, _),
+          _,
+        },
+        _,
+      ) =>
+      false
+    | Asc({ term: Asc(body, _), _ } as inner, _) as pair =>
+      switch (Ascriptions.transition(Exp.temp(pair))) {
+      | Some(result) when phys_equal(result, inner) => true
+      | Some({ term: Asc(operand, _), _ }) => phys_equal(operand, body)
+      | Some(_)
+      | None => false
+      }
+    /* A pair starts at a cast with another cast immediately inside. */
+    | _ => false,
+  );
+
+let has_pair =
+  Programs.has(
+    fun
+    | Asc({ term: Asc(_), _ }, _) => true
+    /* Only adjacent ascriptions count. */
+    | _ => false,
+  );
+
+/* Whether a part of [exp], not one further in, is a cast. */
+let has_cast_part = (exp: Exp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Exp.t) =>
+    if (phys_equal(e, exp)) {
+      continue(e);
+    } else {
+      switch (e.term) {
+      | Asc(_) => found := true
+      /* Only a cast can be joined. */
+      | _ => ()
+      };
+      e;
+    };
+  ignore(Exp.map_term(~f_exp, exp): Exp.t);
+  found^;
+};
+
+/* One step into parts without cast chains leaves no pair that can join. */
+let joins_in_one_step = stepped =>
+  !has_joinable_pair(stepped)
+  || QCheck.Test.fail_reportf(
+       "one step left a joinable pair in %s",
+       QCheck_Util.show_core_exp(stepped),
+     );
+
+/* Evaluation introduces no joinable pair into the result. */
+let joins_in_result = result =>
+  !has_joinable_pair(result)
+  || QCheck.Test.fail_reportf(
+       "evaluation left a joinable pair in %s",
+       QCheck_Util.show_core_exp(result),
+     );
+
+let skip = reason => {
+  QuickAndSlow.reach(reason);
+  true;
+};
+
+let check_step = (~folded, ~chain, ~stuck, ~steps, ~onto_cast, elab: Exp.t) => {
+  QuickAndSlow.(
+    switch (elab.term) {
+    /* A push joins one level. Inner levels keep their probe sites. */
+    | Asc(inner, _) when has_pair(inner) => skip(chain)
+    | Asc(inner, _) =>
+      switch (Ascriptions.transition(elab)) {
+      | None => skip(stuck)
+      | Some(stepped) =>
+        reach(steps);
+        /* The other steps have nothing to join. */
+        if (has_cast_part(inner)) {
+          reach(onto_cast);
+        };
+        joins_in_one_step(stepped);
+      }
+    /* Elaboration can absorb the cast, leaving no push to check. */
+    | _ => skip(folded)
+    }
+  );
+};
+
+let check_result = (~existing, ~limit, ~results, elab) =>
+  /* A branch that never runs can keep a pair already present. */
+  if (has_joinable_pair(elab)) {
+    skip(existing);
+  } else {
+    switch (
+      Evaluator.evaluate_and_limit(
+        ~step_limit=2000,
+        ~env=Builtins.env_init,
+        elab,
+      )
+    ) {
+    /* Arbitrary syntax can diverge. There is no result to inspect. */
+    | StepLimitExceeded => skip(limit)
+    | LimitedCompleted((result, _)) =>
+      QuickAndSlow.reach(results);
+      joins_in_result(result);
+    };
+  };
+
+let qcheck_pushed_casts_compose = {
+  open QuickAndSlow;
+  let folded = aim("no outer cast after elaboration");
+  let chain = aim("parts already contain a cast chain");
+  let stuck = aim("no ascription step");
+  let steps = aim(~minimum=50, "steps checked");
+  let onto_cast = aim(~minimum=20, "steps where a part was a cast");
+  let existing = aim("input already contains a joinable pair");
+  let limit = aim("step limit reached");
+  let results = aim(~minimum=100, "results checked");
+  law(
+    ~quick=40,
+    ~count=500,
+    ~aims=[steps, onto_cast, folded, chain, stuck, results, existing, limit],
+    "Pushing a cast leaves no new joinable pair",
+    QCheck.pair(
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+      QCheck_Util.arb_typ_full(~fuel=2, ~size=4, ()),
+    ),
+    ((exp, ty)) => {
+      let elab = elaborate(Exp.fresh(Asc(exp, ty)));
+      check_step(~folded, ~chain, ~stuck, ~steps, ~onto_cast, elab)
+      && check_result(~existing, ~limit, ~results, elab);
+    },
+  );
+};
+
 let tests = (
   "Ascriptions",
   memo_tests
@@ -726,7 +1038,24 @@ let tests = (
   @ label_value_tests
   @ row_tests
   @ kept_type_tests
+  @ qcheck_keeps_both_fields
+  @ qcheck_pushed_casts_compose
   @ [
+    test_case(
+      "A push keeps checks that need to run separately",
+      `Quick,
+      keeps_separate_checks,
+    ),
+    test_case(
+      "A push keeps the cast on a guarded module",
+      `Quick,
+      keeps_guard,
+    ),
+    test_case(
+      "A push keeps the sample of each cast it goes over",
+      `Quick,
+      keeps_samples,
+    ),
     test_case(
       "a value that already has the type is given back, not copied",
       `Quick,
