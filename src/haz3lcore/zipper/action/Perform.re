@@ -1108,8 +1108,9 @@ let go =
        |> reformat
        |> (
          switch (a) {
-         | ApplyCompletion(Next)
-         | Put_down => Move.after_completion
+         /* Put_down is also used to place consecutive missing shards
+            without a displayed offer. Keep its insertion point. */
+         | ApplyCompletion(Next) => Move.after_completion
          | _ => Fun.id
          }
        )

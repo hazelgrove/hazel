@@ -674,7 +674,7 @@ let put_down_tests = [
               Alcotest.check(
                 Alcotest.string,
                 "kept b",
-                "if a +¦? then b",
+                "if a +? then¦ b",
                 Test_Editing.printer(Zipper.clear_buffer(zipper(after))),
               );
             },

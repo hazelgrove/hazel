@@ -673,9 +673,8 @@ let compare_acceptance = (~partial, z, accepted): acceptance => {
   };
 };
 
-let accepted_is_running = (~accept, z) =>
-  has_guess(z)
-    ? compare_acceptance(~partial=false, z, accept(z)) : Not_finished;
+let accepted_is_running = (~partial=false, ~accept, z) =>
+  has_guess(z) ? compare_acceptance(~partial, z, accept(z)) : Not_finished;
 
 /* --- Generator --- */
 
@@ -1495,7 +1494,15 @@ let still_wrong = ({ name, covers, example: (gesture, history) }) =>
     `Slow,
     () => {
       let { z, _ } = List.last_exn(List.last_exn(stages(history)).steps);
-      switch (accepted_is_running(~accept=accept(gesture), z)) {
+      /* A Tab can land in an earlier operand while further offers
+         remain. Compare that step just as the generated law does. */
+      switch (
+        accepted_is_running(
+          ~partial=Poly.equal(gesture, Tab),
+          ~accept=accept(gesture),
+          z,
+        )
+      ) {
       | Another(_) =>
         Alcotest.(check(bool))(
           "is of its kind",
@@ -2168,10 +2175,14 @@ let tab_after_arrow =
     `Slow,
     () => {
       let z = Order.enter(Typed, Zipper.init(), "@<rec-");
-      switch (accepted_is_running(~accept=accept(Tab), z)) {
+      /* Completing the arrow returns to the missing operand.
+         Move back to the end to accept the closing bracket. */
+      let arrow = accept_by_tab(~tries=1, z);
+      Alcotest.(check(string))("arrow", "@<rec->", text_in(arrow));
+      let closed = accept_by_tab(Order.perform(arrow, Move(End)));
+      switch (compare_acceptance(~partial=false, z, closed)) {
       | Same => ()
-      | Not_finished =>
-        Alcotest.fail("unfinished: " ++ text_in(accept(Tab, z)))
+      | Not_finished => Alcotest.fail("unfinished: " ++ text_in(closed))
       | Another(what) => Alcotest.fail(what)
       };
     },

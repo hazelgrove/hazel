@@ -1885,7 +1885,7 @@ let tab_dispatch_tests = [
     ~name="multi-delimiter chip: second tab takes the next",
     ~acts=Test_Editing.mk("let _: (Int, Bool) ¦"),
     ~tabs=2,
-    ~expected="let _: (Int, Bool) = ? in ¦?",
+    ~expected="let _: (Int, Bool) = ¦? in ?",
     (),
   ),
   tab_case(
