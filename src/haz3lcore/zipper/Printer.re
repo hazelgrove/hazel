@@ -6,19 +6,22 @@ let remove_projector: Piece.t => Segment.t =
   | Projector(pr) => Triggers.projector_to_invoke(pr)
   | x => [x];
 
-/* Measure the invocation text with the original term IDs. As in
+/* Restore the invocation text with the original term IDs. As in
    Base.segment_to_string, restore manual triggers before descending
    into children. Each pin wraps its target only once. */
-let measured_no_projectors = (~refractors=[], segment: Segment.t) => {
+let invocations = (~refractors=[], segment: Segment.t) => {
   let pending = ref(refractors);
   segment
   |> Segment.map_deep(seg => {
        let (rest, seg) = Triggers.refractor_seg_to_seg(pending^, seg);
        pending := rest;
        List.concat_map(seg, ~f=remove_projector);
-     })
-  |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
+     });
 };
+
+let measured_no_projectors = segment =>
+  invocations(segment)
+  |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 
 let insert_string = (s: string, point: Point.t, rows: list(string)) => {
   switch (ListUtil.split_nth_opt(point.row, rows)) {

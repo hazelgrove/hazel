@@ -73,3 +73,19 @@ the unbound variable named in the diagnostic.
   >     n + " | " + lines[line], pad + " | " + " ".repeat(col) + "^".repeat(name.length)];
   >   if (!errors.includes(expected.join("\n"))) console.log("wrong file position for " + name);
   > }'
+
+The opening parenthesis and the newline can be on either side of each
+other. The caret belongs under x in both files.
+
+  $ printf '^^probe(\nx)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^2 \||\^$' errors
+    --> -:2:1
+  2 | x)
+    | ^
+  $ printf '\n^^probe(x)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^2 \||\^$' errors
+    --> -:2:9
+  2 | ^^probe(x)
+    |         ^
