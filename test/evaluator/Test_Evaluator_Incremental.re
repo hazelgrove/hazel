@@ -4776,6 +4776,7 @@ let closure_edits = {
                     inner,
                   ),
               }
+            /* Only a projector owns the model being edited. */
             | _ => continue(e)
             },
         exp,
