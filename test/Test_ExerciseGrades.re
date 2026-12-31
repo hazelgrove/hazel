@@ -350,7 +350,10 @@ let student_export = (~spec, eds: CodeExercise.eds) => {
         | YourImpl
         | YourTestsValidation
         | YourTestsTesting => false
-        | _ => true
+        | Prelude
+        | CorrectImpl
+        | HiddenBugs(_)
+        | HiddenTests => true
         }
       )) {
     QCheck.Test.fail_report("student export includes an instructor editor");
