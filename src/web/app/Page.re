@@ -315,6 +315,17 @@ module Update = {
       |> Updated.return(~scroll=Never);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
+      /* A text slide can still have the default implementation selection. */
+      let visible =
+        switch (model.editors, model.selection) {
+        | (Tutorial(lessons), Tutorial(Cell(pos, _))) =>
+          Tutorial.shown_in(
+            TutorialsMode.Model.get_current(lessons).editors,
+            pos,
+            ~instructor_mode=model.globals.settings.instructor_mode,
+          )
+        | _ => true
+        };
       let cursor_info =
         Editors.Selection.get_cursor_info(
           ~inject=_ => Ui_effect.Ignore,
@@ -325,9 +336,10 @@ module Update = {
         switch (cursor_info.editor) {
         | Some(editor)
             when
-              Option.is_some(
-                Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
-              ) =>
+              visible
+              && Option.is_some(
+                   Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
+                 ) =>
           cursor_info.editor_action(Move(Goal(TileId(id))))
         | _ => None
         };

@@ -419,73 +419,247 @@ let export_tests =
       )
     );
 
-/* A jump selects and updates the editor containing the tile. */
-let jump_target = (~settings, model, editor: Haz3lcore.Editor.t) => {
-  let tile = List.hd_exn(Haz3lcore.Id.Map.keys(editor.syntax.term_data));
-  switch (TutorialMode.Selection.jump_to_tile(~settings, tile, model)) {
-  | None => None
-  | Some((Editor(pos, _), Cell(selected, _)))
-      when Poly.equal(pos, selected) =>
-    Some(Tutorial.show_pos(pos))
-  | Some(_) => fail("jump and selection disagree")
-  };
-};
+module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* Only the editors shown on this slide may be jump destinations. */
-let jump_destinations = () => {
-  let settings = Globals.Model.init().settings;
+let lessons_of = (page: Page.Model.t) =>
+  switch (page.editors) {
+  | Tutorial(lessons) => lessons
+  | _ => fail("expected a lesson")
+  };
+
+let current = page => TutorialsMode.Model.get_current(lessons_of(page));
+
+/* Calculate stitched cells synchronously, including the report shown by the view. */
+let lesson_page = (~instructor_mode, ~marked, ~code="1 +", ()) => {
   let lesson =
     TutorialText.lesson_of(
       0,
-      ("jump.hzt", "@code\n1\n@test\ntest true end"),
+      (
+        "jump.hzt",
+        "@flags\nwrapper show_report\n@code\n"
+        ++ code
+        ++ "\n@test\ntest true end",
+      ),
     );
   let spec = Lazy.force(lesson.spec);
-  List.iter(
-    [false, true],
-    ~f=instructor_mode => {
-      let settings = {
-        ...settings,
+  let prompt = marked ? "Read {{no_editor}} this {{no_editor}}." : "Task";
+  let page =
+    OneLessonPage.of_lesson(
+      ~settings={
+        ...Settings.Model.init,
         instructor_mode,
-      };
-      let model =
-        TutorialMode.Model.of_spec(~settings, ~instructor_mode, spec);
-      let targets = prompt => {
-        let editors = {
-          ...model.editors,
-          prompt,
+        line_numbers: true,
+      },
+      {
+        ...spec,
+        prompt,
+      },
+    );
+  let model = current(page);
+  let cells =
+    Tutorial.map2_stitched(
+      (_, item: Tutorial.TermItem.t, cell) =>
+        CellEditor.Update.calculate(
+          ~settings=page.globals.settings.core,
+          ~is_edited=true,
+          ~queue_worker=None,
+          ~stitch=_ => item.term,
+          cell,
+        ),
+      Tutorial.stitch_term(model.editors),
+      model.cells,
+    );
+  let lessons =
+    TutorialsMode.Model.put_current(
+      lessons_of(page),
+      {
+        ...model,
+        cells,
+      },
+    );
+  {
+    ...page,
+    editors: Tutorial(lessons),
+  };
+};
+
+let render = (~inject_global=_ => Ui_effect.Ignore, page: Page.Model.t) =>
+  TutorialMode.View.view(
+    ~globals={
+      ...page.globals,
+      inject_global,
+    },
+    ~signal=_ => Ui_effect.Ignore,
+    ~inject=_ => Ui_effect.Ignore,
+    ~inject_explainthis=_ => Ui_effect.Ignore,
+    ~selection=None,
+    ~is_first=true,
+    ~is_last=true,
+    current(page),
+  )
+  |> Test_LineNumbers.html;
+
+/* A slide contributes exactly its visible implementation to Problems. */
+let visible_cells = (~instructor_mode, ~marked, ()) => {
+  let page = lesson_page(~instructor_mode, ~marked, ());
+  let nodes = render(page);
+  check(
+    bool,
+    "implementation",
+    !marked,
+    Test_LineNumbers.renders(".your-impl-wrapper", nodes),
+  );
+  check(
+    int,
+    "editor gutters",
+    Bool.to_int(!marked) + Bool.to_int(instructor_mode),
+    Test_LineNumbers.count_line_numbers(nodes),
+  );
+  let problems =
+    Page.Update.get_problem_editors(page) |> List.concat_map(~f=snd);
+  check(
+    int,
+    "problem editors",
+    Bool.to_int(!marked),
+    List.length(problems),
+  );
+  List.iter(problems, ~f=editor =>
+    check(
+      bool,
+      "implementation in Problems",
+      true,
+      phys_equal(editor, current(page).cells.user_impl.editor),
+    )
+  );
+};
+
+let apply_jump = (page: Page.Model.t, action) =>
+  Page.Update.update_global(
+    ~globals=page.globals,
+    ~import_log=_ => (),
+    ~schedule_action=_ => (),
+    action,
+    page,
+  ).
+    model;
+
+/* Check the selected subeditor and the actual caret for the requested ID. */
+let check_jump = (page, pos, id, action) => {
+  let zipper = page =>
+    Tutorial.main_editor_of_state(~selection=pos, current(page).editors).
+      state.
+      zipper;
+  let after = apply_jump(page, action);
+  switch (after.selection) {
+  | Tutorial(Cell(selected, MainEditor)) when Poly.equal(pos, selected) =>
+    ()
+  | _ => fail("wrong jump selection")
+  };
+  let expected =
+    Option.value_exn(Haz3lcore.Move.jump_to_tile(zipper(page), id));
+  check(
+    bool,
+    "requested tile",
+    true,
+    Haz3lcore.Zipper.equal(expected, zipper(after)),
+  );
+};
+
+/* Both jump routes must reject a hidden selection, even on a fresh page. */
+let jump_destinations = (~instructor_mode, ~marked, ()) => {
+  let page = lesson_page(~instructor_mode, ~marked, ());
+  List.iter(
+    Tutorial.positioned_editors(current(page).editors),
+    ~f=((pos, editor: Haz3lcore.Editor.t)) => {
+      let visible =
+        switch (pos) {
+        | YourImpl => !marked
+        | HiddenTests => instructor_mode
         };
-        let jump =
-          jump_target(
-            ~settings,
-            {
-              ...model,
-              editors,
-            },
+      let z = editor.state.zipper;
+      let id =
+        Haz3lcore.Id.Map.keys(editor.syntax.term_data)
+        |> List.find_exn(~f=id =>
+             Option.exists(Haz3lcore.Move.jump_to_tile(z, id), ~f=next =>
+               !Haz3lcore.Zipper.equal(z, next)
+             )
+           );
+      List.iter(
+        [Globals.Action.JumpToTile(id), JumpToTileInActiveEditor(id)],
+        ~f=action =>
+        if (visible) {
+          check_jump(page, pos, id, action);
+        } else {
+          check_raises("hidden destination", Updated.InvalidAction, () =>
+            ignore(apply_jump(page, action))
           );
-        [jump(editors.your_impl), jump(editors.hidden_tests.tests)];
-      };
-      let tests = instructor_mode ? Some("HiddenTests") : None;
-      check(
-        list(option(string)),
-        "task",
-        [Some("YourImpl"), tests],
-        targets(""),
-      );
-      check(
-        list(option(string)),
-        "text",
-        [None, tests],
-        targets("{{no_editor}}"),
+        }
       );
     },
   );
 };
 
+/* The report remains visible. A link selects and moves to the test. */
+let report_link = (selector, ~instructor_mode, ~marked, ()) => {
+  let page = lesson_page(~instructor_mode, ~marked, ~code="1", ());
+  let model = current(page);
+  let results =
+    Option.value_exn(
+      EvalResult.Model.test_results(model.cells.hidden_tests.result),
+    );
+  let id = fst(List.hd_exn(results.test_map));
+  let sent = ref([]);
+  let inject_global = action => {
+    sent := [action, ...sent^];
+    Ui_effect.Ignore;
+  };
+  let nodes = render(~inject_global, page);
+  switch (Test_LineNumbers.select(selector, nodes)) {
+  | [Element(el) as row] =>
+    if (instructor_mode) {
+      H.User_actions.click_on(row);
+      switch (sent^) {
+      | [JumpToTile(tile) as action] when Haz3lcore.Id.equal(tile, id) =>
+        check_jump(page, HiddenTests, id, action)
+      | _ => fail("the link did not request the test tile")
+      };
+    } else {
+      check(
+        bool,
+        "no link to hidden tests",
+        true,
+        List.is_empty(el.handlers),
+      );
+    }
+  | _ => fail("expected one " ++ selector)
+  };
+};
+
+let visibility_tests =
+  List.concat_map([false, true], ~f=instructor_mode =>
+    List.concat_map(
+      [false, true],
+      ~f=marked => {
+        let case = (name, f) =>
+          test_case(
+            (instructor_mode ? "instructor " : "student ")
+            ++ (marked ? "text " : "task ")
+            ++ name,
+            `Quick,
+            f(~instructor_mode, ~marked),
+          );
+        [
+          case("editors and Problems", visible_cells),
+          case("jump destinations", jump_destinations),
+          case("report link", report_link(".test-report")),
+          case("report bar", report_link(".segment")),
+        ];
+      },
+    )
+  );
+
 let tests = [
-  (
-    "TutorialMode.visibility",
-    [test_case("jump destinations", `Quick, jump_destinations)],
-  ),
+  ("TutorialMode.visibility", visibility_tests),
   ("TutorialText.export", export_tests),
   ("TutorialText.laziness", store_tests),
   (

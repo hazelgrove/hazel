@@ -721,23 +721,8 @@ module View = {
           };
 
         div([checkmark_view]);
-      } else if (test_count > 1) {
-        TutorialGrading.ImplGradingReport.view(
-          ~signal_jump=
-            id =>
-              inject(
-                Editor(
-                  HiddenTests,
-                  MainEditor(Perform(Move(Goal(TileId(id))))),
-                ),
-              ),
-          ~report=grading_report.impl_grading_report,
-          ~max_points=1,
-        );
       } else {
-        div(
-          [] // Ensure nothing appears if test_count is 0
-        );
+        div([]);
       };
     [title_view, prompt_view]
     @ (
@@ -767,14 +752,21 @@ module View = {
           ),
           eds.show_report
             ? TutorialGrading.ImplGradingReport.view(
-                ~signal_jump=
+                ~jump_attr=
                   id =>
-                    inject(
-                      Editor(
-                        HiddenTests,
-                        MainEditor(Perform(Move(Goal(TileId(id))))),
-                      ),
-                    ),
+                    switch (
+                      Selection.jump_to_tile(
+                        ~settings=globals.settings,
+                        id,
+                        model,
+                      )
+                    ) {
+                    | Some(_) =>
+                      Attr.on_click_js_of_ocaml(_ =>
+                        globals.inject_global(JumpToTile(id))
+                      )
+                    | None => Attr.class_("no-jump")
+                    },
                 ~report=grading_report.impl_grading_report,
                 ~max_points=1,
               )
