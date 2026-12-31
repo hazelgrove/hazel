@@ -144,10 +144,20 @@ let mount = (three, orbit, element, emit, bind_svg, watch_frames) => {
   let bindings =
     obj([|
       ("effectLimit", js(2048)),
-      ("retryEvents", obj([|("Build", js(true)), ("Sync", js(true))|])),
+      /* Only unpublished phases can replay. A Tick can stall while
+         painting a transition after the camera has already advanced. */
+      (
+        "retryEvents",
+        obj([|
+          ("Build", js(Js._true)),
+          ("Sync", js(Js._true)),
+          ("Tick", js(Js._true)),
+        |]),
+      ),
       (
         "continuations",
-        obj([|("Build", js(6000)), ("Sync", js(2)), ("Tick", js(2))|]),
+        /* Sync draws the visible fan in batches, then aligns and paints. */
+        obj([|("Build", js(6000)), ("Sync", js(20)), ("Tick", js(2))|]),
       ),
     |]);
   let install = entries =>

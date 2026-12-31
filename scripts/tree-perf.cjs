@@ -4,9 +4,9 @@ const { chromium, firefox } = require("playwright");
 const assert = require("node:assert/strict");
 const os = require("node:os");
 
-const [url, engine = "firefox", runs = "3", clicks = "5"] = process.argv.slice(2);
-assert(url && [chromium.name(), firefox.name()].includes(engine),
-  "node scripts/tree-perf.cjs <part9b.html URL> [firefox|chromium] [runs] [clicks]");
+const [url, engine = "firefox", runs = "3", clicks = "5", mode] = process.argv.slice(2);
+assert(url && [chromium.name(), firefox.name()].includes(engine) && (!mode || mode === "--wide"),
+  "node scripts/tree-perf.cjs <part9b.html URL> [firefox|chromium] [runs] [clicks] [--wide]");
 for (const n of [runs, clicks]) assert(Number.isSafeInteger(+n) && +n > 0);
 
 async function measure(browser) {
@@ -15,6 +15,8 @@ async function measure(browser) {
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", msg => {
     if (msg.type() === "error") console.error(msg.text().slice(0, 250));
+    // The surface can recover on a later update, hiding a failed frame.
+    if (msg.text().startsWith("Hazel surface:")) errors.push(msg.text().slice(0, 250));
   });
   page.setDefaultTimeout(180000);
   try {
@@ -35,7 +37,7 @@ async function measure(browser) {
     await page.waitForFunction(() => (window.treeTimings.diagram && window.treeTimings.result)
       || document.querySelector("hazel-tree[data-surface-error]"));
     assert(await page.evaluate(() => !!window.treeTimings.diagram), "Diagram failed to mount");
-    const measurements = await page.evaluate(async n => {
+    const measurements = await page.evaluate(async ({n, wide}) => {
       const panel = document.querySelector(".tree-study");
       const canvas = panel.querySelector("canvas");
       const result = document.querySelector(".cell-result");
@@ -56,6 +58,22 @@ async function measure(browser) {
       button("Pause orbit").click();
       await until(() => /moving\s*=\s*false/.test(result.textContent));
       const diagram = panel.querySelector("section");
+      // Widen through real controls so this exercises all intermediate
+      // diagrams and their transitions before timing the largest fan.
+      if (wide) {
+        // Offscreen canvases suspend their animation clock.
+        canvas.scrollIntoView({block:"center"});
+        await frame();
+        await frame();
+        for (const side of ["up", "down"]) {
+          for (const level of [3, 4]) {
+            panel.querySelector(`button[title="More levels ${side}"]`).click();
+            const expected = new RegExp(side + "\\s*=\\s*" + level + "\\b");
+            await until(() => expected.test(result.textContent)
+              && diagram.querySelector("svg:not([data-moving])"));
+          }
+        }
+      }
       const measureChange = async (dispatch, changed, matches) => {
         await frame();
         const row = {};
@@ -102,9 +120,9 @@ async function measure(browser) {
         new RegExp('focus\\s*=\\s*"' + next + '"')));
       }
       return {startup: window.treeTimings, clicks, navigation, jit: window.hazelJit?.counts};
-    }, +clicks);
+    }, {n:+clicks, wide:mode === "--wide"});
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({url, engine, version: browser.version(), load: os.loadavg(), ...measurements}));
+    console.log(JSON.stringify({url, engine, mode, version: browser.version(), load: os.loadavg(), ...measurements}));
   } catch (error) {
     console.error(url, errors, await page.evaluate(() => ({
       times: window.treeTimings,

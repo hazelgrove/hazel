@@ -27,6 +27,9 @@ async function smoke(browser) {
               let observe;
               view.bindings = () => {
                 const devices = bindings();
+                // The compiled driver must grant actual JS booleans. OCaml
+                // true crosses Unsafe.inject as 1 and fails the JIT check.
+                window.retryEvents ??= devices.retryEvents;
                 devices.observePhase = observe;
                 return devices;
               };
@@ -150,6 +153,9 @@ async function smoke(browser) {
   await result(/rpm\s*=\s*2/);
   const specimens = () => page.evaluate(() => window.specimens);
   const initial = await specimens();
+  const grants = await page.evaluate(() => window.retryEvents);
+  for (const tag of ["Build", "Sync", "Tick"])
+    assert.equal(grants?.[tag], true, tag + " cannot retry a stalled phase");
   assert.deepEqual(initial.at(-1), [137,822]);
   // The slide supplies the button labels, visible curves and separate
   // transparent pick paths. Both paths must follow the same curve.

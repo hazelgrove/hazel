@@ -7,8 +7,8 @@ import {runInNewContext} from "node:vm";
 const source = readFileSync(new URL("../../language/dynamics/HazelJit.re", import.meta.url), "utf8")
   .match(/module Runtime = \{\s*let source = \{\|([\s\S]*?)\|\};/)[1];
 
-function fixture(devices) {
-  const runtime = runInNewContext(source, {performance});
+function fixture(devices, clock = performance) {
+  const runtime = runInNewContext(source, {performance:clock});
   const batches = [];
   const install = (f, name) => runtime.bindSurface(f, Object.assign(
     effects => devices ? effects.forEach(f => f()) : batches.push(effects),
@@ -304,4 +304,25 @@ test("an opted-in build or sync can retry a small timed-out phase without publis
     assert.throws(() => fail({c:tag}),/step limit/);
     assert.equal(calls,attempts);
   }
+});
+
+test("a stalled paint retries without advancing the camera twice", () => {
+  const log = [];
+  const device = {continuations:{Tick:1}, retryEvents:{Tick:true},
+    Viewport:{target:{advance:() => log.push("advance"), paint:() => log.push("paint")},
+      methods:{advance:[],paint:[]}}};
+  let now = 0, paints = 0;
+  const {install,bind,pure,host,call} = fixture(new Map([["view",device]]), {now:() => now});
+  const run = install(event => bind([host("Viewport"), view => {
+    if (event.c === "Tick") return bind([call([view,"advance",[]]), () =>
+      pure({c:"Continue",v:{c:"Paint"}})]);
+    return bind([call([view,"paint",[]]), () => {
+      // Cross the phase deadline after staging a draw but before committing.
+      if (++paints === 1) now += 60;
+      return pure("done");
+    }]);
+  }]), "view");
+  assert.equal(run({c:"Tick"}), "done");
+  assert.equal(paints, 2);
+  assert.deepEqual(log, ["advance", "paint"]);
 });

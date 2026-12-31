@@ -523,12 +523,23 @@ single short stroke could hit the wall clock limit early in a build.
 Log the starting event, phase number and time since the previous phase.
 That separates one slow stroke from exhaustion of the whole build budget.
 A retry is safe only before publication and only if every tentative write
-can be undone. The Three driver opts in for `Build` and `Sync`. A live
-edit can also hit the limit when it lays out the diagram. Input and
-animation ticks get no retry. The JIT can retry a small timed-out phase
-once, at most three times across the chain,
+can be undone. The Three driver opts in for `Build`, `Sync` and `Tick`.
+When a tick stalls in `Paint`, retrying that phase leaves the committed
+camera movement alone. Input events get no retry. The JIT can retry a
+small timed-out phase once, at most three times across the chain,
 within the original chain deadline. A fuel failure or a failure delivering
 effects propagates immediately.
+
+Check grants in the compiled browser app. In js_of_ocaml,
+`Js.Unsafe.inject(true)` passes the number `1`, which fails a strict
+JavaScript boolean check. Use `Js.Unsafe.inject(Js._true)` for a
+JavaScript flag. A test with a hand-written JS device can miss this.
+
+If the same phase times out twice, split its work. Tree lays out the
+visible nodes, then `Network.decorate` converts 32 symbols per phase.
+It reacquires the graph lookup each time and carries plain data between
+phases. The diagram appears only after the final batch, with the original
+paint order intact.
 
 ### Uploading typed columns
 
@@ -1177,8 +1188,10 @@ alternates Faster and Slower. Each click reports elapsed milliseconds
 until the handler returns, the control label changes, the result changes
 and a frame after the label update. The last measurement bounds a paint
 opportunity. It cannot tell when pixels reached the screen. The benchmark
-fails if the canvas is replaced. Use `tree-smoke.cjs` for visible geometry,
-picking and live edits.
+fails on surface errors or a replaced canvas. Append `--wide` to scroll
+the Tree into view and raise both extents to four before timing clicks
+and navigation. This also checks that each resize animation finishes.
+Use `tree-smoke.cjs` for visible geometry, picking and live edits.
 
 When the handler is fast but the next frame is late, profile the main
 thread between those events. For Tree, even clearing a nonexistent

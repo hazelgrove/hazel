@@ -698,13 +698,13 @@ module Svg = {
       end in loop;
   # Store the static children once. Frames change only the outer attributes. #
   type Mark = (id = String, tag = String, attrs = [Attr], children = [HTML]);
-  let mark = fun number : (Float -> String) -> fun (id : String, element : Element) ->
+  let mark = fun number : (Float -> String) ->
     let attributes = map@<Attribute>@<Attr>(attr(number)) in
     let html : Element -> HTML = fun e -> case e
       | Words(s) => Text(s)
       | Shape(s) => Node(tag_name(s.tag), attributes(s.attrs), map@<Element>@<HTML>(html)(s.children))
     end in
-    case element
+    fun (id : String, element : Element) -> case element
       | Words(s) => ((id = id, tag = "text", attrs = [], children = [Text(s)]) : Mark)
       | Shape(s) => ((id = id, tag = tag_name(s.tag), attrs = attributes(s.attrs),
           children = map@<Element>@<HTML>(html)(s.children)) : Mark)
@@ -744,10 +744,10 @@ module Svg = {
     shape(Line, [Left(g.left), Right(g.right), Stroke(g.color),
       Dash(string_of_int(g.dash) ++ " " ++ string_of_int(g.gap))]);
   # A thin visible stroke and a wider transparent pick target share one curve. #
-  type Connector = (child = String, stroke = Element, hit = Element);
-  type Edge = (child = String, target = String, color = String, hit_width = Int);
+  type Connector = (stroke = Element, hit = Element);
+  type Edge = (target = String, color = String, hit_width = Int);
   let connector = fun e : Edge ->
-    ((child = e.child, stroke = shape(Path, [Fill("none"), Stroke(e.color)]),
+    ((stroke = shape(Path, [Fill("none"), Stroke(e.color)]),
       hit = shape(Path, [Fill("none"), Stroke("transparent"), StrokeWidth(float_of_int(e.hit_width)),
         Pick(e.target), ValueTag(e.target)])) : Connector)
 } in
@@ -1311,9 +1311,10 @@ module Network = {
   type Step = (lookup = Lookup, id = String, key = Keys.Arrow);
   type Outcome = (handled = Bool, chord = Keys.Chord, choice = String);
   type Walk = (ids = [String], direction = Direction, levels = Int);
-  type Icon = (id = String, pose = Animation.Pose, drawing = Svg.Element);
-  type Sheet = (icons = [Icon], wires = [Svg.Connector], ground = String);
-  type DrawingPlan = (sheet = Sheet, heading = String, spec = WindowSpec, tree = [Fan(String)]);
+  type Icon = (id = String, value = Animation.Pose);
+  type Sheet = (icons = [Icon], wires = [Svg.Mark], buttons = [Svg.Mark], ground = String);
+  type DrawingPlan = (sheet = Sheet, heading = String, spec = WindowSpec, tree = [Fan(String)],
+    focus = String, pending = [FocusMap.Glyph]);
   let size = length@<String>;
   let neighbors = fun v : Vertex -> fun d : Direction -> case d
     | Upward => v.up
@@ -1353,26 +1354,41 @@ module Network = {
     let above = fan(ids = focus.up, direction = Upward, levels = spec.above) in
     let below = fan(ids = focus.down, direction = Downward, levels = spec.below) in
     let positions = FocusMap.layout(id = focus.id, above = above, below = below, up = spec.above, down = spec.below) in
-    let symbol = fun g : FocusMap.Glyph -> fun v : Vertex ->
-      ((id = v.id, kind = v.kind, depth = v.depth, glyph = v.glyph, selected = v.id == focus.id,
-        underground = v.height <. 0., y = g.y, radius = g.size, span = g.span) : Symbols.SymbolInput) in
-    let paint : [FocusMap.Glyph] -> Sheet = fun xs -> case xs
-      | [] => (icons = [], wires = [], ground = "")
-      | g :: rest =>
-        let v = view.lookup(g.id) in
-        let pose : Animation.Pose = (x = g.x, y = g.y, size = g.size, opacity = 1.) in
-        let style = Symbols.style(symbol(g)(v)) in
-        let drawing = Svg.button(id = v.id, title = style.title, selected = v.id == focus.id, marks = style.marks) in
-        let icon : Icon = (id = v.id, pose = pose, drawing = drawing) in
-        let tail = paint(rest) in
-        let wires = if g.parent == "" then tail.wires else
-          let color = Symbols.ink(symbol(g)(view.lookup(g.branch))) in
-          Svg.connector(child = g.id, target = g.branch, color = color, hit_width = spec.hit_width) :: tail.wires in
-        (icons = icon :: tail.icons, wires = wires,
-          ground = if v.geometry != BranchLine && v.depth == spec.baseline then v.id else tail.ground)
+    # Take the last glyph first so that prepending each finished button
+      preserves the original paint order across batches. #
+    let stack : [FocusMap.Glyph] -> [FocusMap.Glyph] -> [FocusMap.Glyph] = fun xs -> fun acc -> case xs
+      | [] => acc
+      | g :: rest => stack(rest)(g :: acc)
     end in
-    ((heading = focus.kind, sheet = paint(positions), spec = spec,
-      tree = [Fan(id = focus.id, edge = focus.geometry == BranchLine, children = above @ below)]) : DrawingPlan)
+    ((heading = focus.kind, sheet = (icons = [], wires = [], buttons = [], ground = ""), spec = spec,
+      focus = focus.id, pending = stack(positions)([]),
+      tree = [Fan(id = focus.id, edge = edge, children = above @ below)]) : DrawingPlan);
+  # Finish a bounded group of symbols without publishing a partial diagram.
+    The next phase gets a fresh lookup for the same graph. #
+  let decorate = fun lookup : Lookup -> fun plan : DrawingPlan ->
+    let mark = Svg.mark(js_string) in
+    let symbol = fun g : FocusMap.Glyph -> fun v : Vertex ->
+      ((id = v.id, kind = v.kind, depth = v.depth, glyph = v.glyph, selected = v.id == plan.focus,
+        underground = v.height <. 0., y = g.y, radius = g.size, span = g.span) : Symbols.SymbolInput) in
+    let paint : Int -> [FocusMap.Glyph] -> Sheet -> DrawingPlan = fun left -> fun xs -> fun sheet ->
+      let finish = fun _ : () -> ((sheet = sheet, heading = plan.heading, spec = plan.spec,
+        tree = plan.tree, focus = plan.focus, pending = xs) : DrawingPlan) in
+      if left == 0 then finish(()) else case xs
+        | [] => finish(())
+        | g :: rest =>
+          let v = lookup(g.id) in
+          let pose : Animation.Pose = (x = g.x, y = g.y, size = g.size, opacity = 1.) in
+          let style = Symbols.style(symbol(g)(v)) in
+          let drawing = Svg.button(id = v.id, title = style.title, selected = v.id == plan.focus, marks = style.marks) in
+          let h = Svg.names(g.id)(false) in
+          let wires = if g.parent == "" then sheet.wires else
+            let color = Symbols.ink(symbol(g)(lookup(g.branch))) in
+            let c = Svg.connector(target = g.branch, color = color, hit_width = plan.spec.hit_width) in
+            mark(h.stroke, c.stroke) :: mark(h.hit, c.hit) :: sheet.wires in
+          paint(left - 1)(rest)(icons = (id = v.id, value = pose) :: sheet.icons, wires = wires,
+            buttons = mark(h.icon, drawing) :: sheet.buttons,
+            ground = if v.geometry != BranchLine && v.depth == plan.spec.baseline then v.id else sheet.ground)
+      end in paint(32)(plan.pending)(plan.sheet)
 } in
 
 # Orbit and picking use screen pixels. Sample the object on press, so that
@@ -1665,16 +1681,9 @@ module Interaction = {
 module Sketch = {
   type Snapshot = (tree = [Fan(String)], find = String -> [Animation.Drawing]);
   type Change = (before = Snapshot, after = Network.DrawingPlan,
-    lookup = String -> [Network.Icon], reduced = Bool, number = Float -> String);
+    lookup = String -> [Animation.Pose], reduced = Bool, number = Float -> String);
   type Sequence = (timeline = Animation.Timeline, enter = [Animation.Track],
     marks = [Svg.Mark]);
-  let paths = fun number : (Float -> String) ->
-    let draw : [Svg.Connector] -> [Svg.Mark] = fun xs -> case xs
-      | [] => []
-      | c :: rest =>
-        let h = Svg.names(c.child)(false) in
-        Svg.mark(number)(h.stroke, c.stroke) :: Svg.mark(number)(h.hit, c.hit) :: draw(rest)
-    end in draw;
   let prepare = fun c : Change ->
     let plan = c.after in
     let sheet = plan.sheet in
@@ -1682,14 +1691,12 @@ module Sketch = {
       find = fun id : String -> case c.before.find(id) | [] => [] | d :: _ => [d.pose] end,
       radius = fun id : String -> case c.before.find(id) | [] => 1. | d :: _ => d.radius end) in
     let after : Animation.Layout = (tree = plan.tree, origin = sheet.ground,
-      find = fun id : String -> case c.lookup(id) | [] => [] | i :: _ => [i.pose] end,
-      radius = fun id : String -> case c.lookup(id) | [] => 1. | i :: _ => i.pose.size end) in
+      find = c.lookup,
+      radius = fun id : String -> case c.lookup(id) | [] => 1. | p :: _ => p.size end) in
     let timeline = Animation.transition(before = before, after = after, reduced = c.reduced) in
     let ground = if sheet.ground == "" then [] else [Svg.mark(c.number)("ground", plan.spec.line)] in
-    let icons = Svg.map@<Network.Icon>@<Svg.Mark>(fun i : Network.Icon ->
-      Svg.mark(c.number)(Svg.names(i.id)(false).icon, i.drawing))(sheet.icons) in
     ((timeline = timeline, enter = timeline.enter,
-      marks = ground @ paths(c.number)(sheet.wires) @ icons) : Sequence);
+      marks = ground @ sheet.wires @ sheet.buttons) : Sequence);
 
   # Retain only the visible poses and two layers of static marks. If a new move interrupts a zoom, start
     from the last displayed frame, even when the browser skipped a tick. #
@@ -1744,13 +1751,11 @@ module Sketch = {
     bind(read(()), fun old ->
       let poses = Svg.map@<Animation.Drawing>@<Entry(Animation.Drawing)>(
         fun d : Animation.Drawing -> (id = d.id, value = d))(old.latest) in
-      let icons = Svg.map@<Network.Icon>@<Entry(Network.Icon)>(
-        fun i : Network.Icon -> (id = i.id, value = i))(r.after.sheet.icons) in
       bind(host("Graphics"), fun h ->
         bind(call(h, "newIndex", ("poses", poses)), fun _ ->
-        bind(call(h, "newIndex", ("icons", icons)), fun _ ->
+        bind(call(h, "newIndex", ("icons", r.after.sheet.icons)), fun _ ->
         bind(call(h, "indexFind", "poses"), fun find : (String -> [Animation.Drawing]) ->
-        bind(call(h, "indexFind", "icons"), fun lookup : (String -> [Network.Icon]) ->
+        bind(call(h, "indexFind", "icons"), fun lookup : (String -> [Animation.Pose]) ->
           let scene = prepare(before = (tree = old.tree, find = find), after = r.after,
             reduced = r.clock.reduced, number = js_string, lookup = lookup) in
           bind(save(tree = r.after.tree, latest = [], timeline = scene.timeline, previous = [], elapsed = 0.,
@@ -1907,7 +1912,7 @@ module Graphics = {
     + Tick(Viewer.Clock) + Sync(Viewer.Refresh)
     + Input(Interaction.Event) + Sample(Pointer.Ray)
     + Build([Tree.CameraPose]) + Tessellate(Job) + Appearance(Viewer.CameraChange)
-    + Camera(Viewer.CameraChange) + Align(Sketch.Request) + Animate(Sketch.Start)
+    + Camera(Viewer.CameraChange) + Decorate(Sketch.Request) + Align(Sketch.Request) + Animate(Sketch.Start)
     + Paint(Viewer.Step);
   type SurfaceReply =
     + Aimed(Pointer.Aim)
@@ -1929,8 +1934,15 @@ module Graphics = {
         starts a fresh graphics callback after committing the preceding phase. #
       | Sync(s) => bind(Viewer.update(s.snapshot), fun plans -> case plans
         | [] => reply(Done)
-        | plan :: _ => reply(Continue(Align(after = plan, clock = (now = s.now, reduced = s.reduced))))
+        | plan :: _ => reply(Continue(Decorate(after = plan, clock = (now = s.now, reduced = s.reduced))))
       end)
+      | Decorate(r) => bind(Interaction.graph(()), fun lookup : Network.Lookup ->
+        let plan = Network.decorate(lookup)(r.after) in
+        let next : Sketch.Request = (after = plan, clock = r.clock) in
+        case plan.pending
+          | [] => reply(Continue(Align(next)))
+          | _ => reply(Continue(Decorate(next)))
+        end)
       | Align(change) => bind(Sketch.align(change), fun start -> reply(Continue(Animate(start))))
       | Animate(start) => bind(Sketch.animate(start.clock), fun sample ->
         reply(Poses(tree = start.tree, enter = start.enter, sample = sample)))
