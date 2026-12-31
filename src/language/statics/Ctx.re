@@ -785,14 +785,28 @@ let added_bindings = (ctx_after: t, ctx_before: t): t =>
   );
 
 let same_entries = (a: t, b: t): bool => {
+  let same_entry = (e: entry, e': entry) =>
+    switch (e) {
+    /* A livelit contains functions. Reuse only the very same one. */
+    | LivelitEntry(l) =>
+      switch (e') {
+      | LivelitEntry(r) => phys_equal(l, r)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | TheoremEntry(_) => false
+      }
+    | VarEntry(_)
+    | ConstructorEntry(_)
+    | TVarEntry(_)
+    | TheoremEntry(_) => Poly.equal(e, e')
+    };
   let rec same = (es: list(entry), es': list(entry)) =>
     phys_equal(es, es')
     || (
       switch (es, es') {
-      /* A livelit contains functions. Reuse only the very same one. */
-      | ([LivelitEntry(l), ...es], [LivelitEntry(r), ...es']) =>
-        phys_equal(l, r) && same(es, es')
-      | ([e, ...es], [e', ...es']) => Poly.equal(e, e') && same(es, es')
+      | ([e, ...es], [e', ...es']) => same_entry(e, e') && same(es, es')
+      /* Two empty lists already passed the physical equality check. */
       | ([], _)
       | (_, []) => false
       }
