@@ -1,53 +1,9 @@
-/* A data-constructor application is a value, unlike a function call.
-   Filter/closure/presentation wrappers are transparent to matching. */
-let rec is_constructor_head = (exp: Exp.t): bool =>
-  switch (exp.term) {
-  | Constructor(_, _) => true
-  | Filter(_, body)
-  | Closure(_, body)
-  | Parens(body)
-  | Projector(_, body)
-  | Asc(body, _) => is_constructor_head(body)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | FilterAction(_)
-  | Wildcard(_)
-  | Module(_)
-  | ModuleExp(_) => false
+/* A type application still has a step, even if it will produce a
+   constructor. Only the usual value wrappers are transparent here. */
+let is_constructor_head = exp =>
+  switch (Exp.strip_value_wrappers(exp).term) {
+  | Constructor(_) => true
+  | _ => false
   };
 
 /* Variables remain non-values even when an environment binds them.

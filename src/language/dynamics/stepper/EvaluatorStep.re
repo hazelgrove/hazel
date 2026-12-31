@@ -125,51 +125,16 @@ let keep = (ins_lvl, (act, level), ids, ctx): EvalCtx.t =>
         ids,
       });
 
-let is_complete_filter_kind: step_kind => bool =
-  fun
-  | CompleteFilter => true
-  | InvalidStep
-  | VarLookup
-  | Seq
-  | LetBind(_)
-  | TheoremBind(_)
-  | WrapClosure
-  | FixUnwrap(_)
-  | FixClosure
-  | UpdateTest
-  | TypFunAp(_)
-  | FunAp(_)
-  | DeferredAp
-  | AscriptionAp
-  | BuiltinWrap
-  | BuiltinAp(_)
-  | UnOp(_)
-  | BinOp(_)
-  | MarkIncomparable
-  | Dot
-  | Conditional(_)
-  | Projection
-  | TupleExtension
-  | ListCons
-  | ListConcat
-  | CaseApply(_)
-  | CompleteClosure
-  | Ascription
-  | RemoveTypeAlias
-  | RemoveUse
-  | RemoveParens
-  | RemoveExplicitNonlabel
-  | ModuleBind(_)
-  | ModuleDiscardExp => false;
-
 let matches = (env, x: EvalObj.t) => {
-  let complete_filter = is_complete_filter_kind(x.knd);
+  let complete_filter = equal_step_kind(x.knd, CompleteFilter);
   let rec walk =
           (env, flt, ctx: EvalCtx.t, exp: DHExp.t, s: State.t)
           : (State.t, EvalCtx.t) => {
     let (s, residue) =
       switch (ctx) {
       | Term({ term: Filter(_), _ }) => (s, None)
+      /* Cleanup itself is always hidden by should_hide_step_kind. Only
+         ancestors can acquire residues on the way to this leaf. */
       | Mark when complete_filter => (s, None)
       | _ when List.is_empty(flt) => (s, None)
       | _ => lookup(env, flt, EvalCtx.compose(ctx, exp), s)
@@ -178,68 +143,6 @@ let matches = (env, x: EvalObj.t) => {
     let (let+) = map;
     let (result, rctx) =
       switch (ctx) {
-      | Mark when complete_filter =>
-        /* Only the cleanup leaf skips lookup. Ancestors have already
-           propagated their actions and residues along this path. */
-        let act_lvl =
-          switch (exp.term) {
-          | Filter(Residue(act, level), _) =>
-            bump((s.act, s.act_lvl), (act, level)) |> snd
-          | Filter(Filter(_) | Unresolved(_), _)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_)
-          | DynamicErrorHole(_)
-          | Deferral(_)
-          | Undefined
-          | Atom(_)
-          | DrvQuote(_)
-          | ListLit(_)
-          | Constructor(_)
-          | Fun(_)
-          | TypFun(_)
-          | Tuple(_)
-          | LabelLit(_)
-          | Dot(_)
-          | LivelitName(_)
-          | Var(_)
-          | Let(_)
-          | Theorem(_)
-          | Forall(_)
-          | FixF(_)
-          | TyAlias(_)
-          | Use(_)
-          | Ap(_)
-          | TypAp(_)
-          | DeferredAp(_)
-          | If(_)
-          | Seq(_)
-          | Test(_)
-          | HintedTest(_)
-          | Closure(_)
-          | Cons(_)
-          | ListConcat(_)
-          | UnOp(_)
-          | BinOp(_)
-          | BuiltinFun(_)
-          | Match(_)
-          | TupleExtension(_)
-          | Asc(_)
-          | Parens(_)
-          | Projector(_)
-          | FilterAction(_)
-          | Wildcard(_)
-          | Module(_)
-          | ModuleExp(_) => s.act_lvl
-          };
-        (
-          {
-            ...s,
-            act: Eval,
-            act_lvl,
-          },
-          EvalCtx.Mark,
-        );
       | Mark => (s, EvalCtx.Mark)
       | Term({ term, ids }) =>
         let rewrap = term =>
@@ -556,7 +459,7 @@ module Decompose = {
           when
             !List.is_empty(rq_steps)
             && (
-              is_complete_filter_kind(s.kind)
+              equal_step_kind(s.kind, CompleteFilter)
               || Poly.equal(s.kind, AscriptionAp)
               || Poly.equal(s.kind, ModuleDiscardExp)
               || binds_quoted(undo)
