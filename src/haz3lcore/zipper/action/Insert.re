@@ -456,7 +456,8 @@ let split =
         Id.mk(),
         id,
       )
-    | _ => (id, Id.mk())
+    | Some(_)
+    | None => (id, Id.mk())
     };
   let (_, label, _) = Form.Expansion.typed(place(z, ~root), l);
   let z =
