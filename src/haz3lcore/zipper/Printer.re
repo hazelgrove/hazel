@@ -1,14 +1,16 @@
 open Util;
 open Poly;
 
-let remove_projector: Piece.t => Segment.t =
-  fun
-  | Projector(pr) => Triggers.projector_to_invoke(pr)
-  | x => [x];
+let expand_projectors =
+  ZipperBase.MapPiece.of_segment(
+    fun
+    | Projector(pr) => Triggers.projector_to_invoke(pr)
+    | (Tile(_) | Grout(_) | Secondary(_)) as p => [p],
+  );
 
 let measured_no_projectors = (segment: Segment.t) =>
   segment
-  |> ZipperBase.MapPiece.of_segment(remove_projector)
+  |> expand_projectors
   |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 
 let insert_string = (s: string, point: Point.t, rows: list(string)) => {

@@ -442,26 +442,18 @@ let same_characters = (a, b) => {
   List.equal(String.equal, runs(a), runs(b));
 };
 
-/* Segment.map_deep stops at a projector. Expose its contents as the
-   printer does so the gaps inside a fold count too. */
-let unfold =
-  ZipperBase.MapPiece.of_segment(
-    fun
-    | Projector(pr) => Triggers.projector_to_invoke(pr)
-    | p => [p],
-  );
-
 /* An added separator must stand between recovered items of the source. */
 let only_recovered = (typed, words, printed) =>
   Option.exists(
     Typed.parse(typed),
     ~f=((parsed, snapshot)) => {
+      /* Segment.map_deep stops at a projector. Expose the gaps inside folds. */
       let expanded =
         recovered_items(
           ~include_splits=true,
           parsed.terms,
-          unfold(snapshot.completed),
-          unfold(snapshot.source),
+          Printer.expand_projectors(snapshot.completed),
+          Printer.expand_projectors(snapshot.source),
         );
       let (source, allowed) = words_and_separators(print_seg(expanded));
       same_characters(words, source) && contains_separators(allowed, printed);
