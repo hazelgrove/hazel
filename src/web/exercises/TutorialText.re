@@ -231,7 +231,8 @@ let lesson_of = (i, (rel, raw)): lesson => {
 };
 
 let to_text = (spec: Tutorial.spec) => {
-  let section = (m, body) => HztText.section(name_of(m), body);
+  let section = (m, body) =>
+    HztText.section(~indented_markers=true, name_of(m), body);
   let program = z => Haz3lcore.MarkerParse.to_text(z);
   let test = program(spec.hidden_tests.tests);
   let flags =

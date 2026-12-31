@@ -457,6 +457,39 @@ let export_tests =
         );
       },
     ),
+    test_case(
+      "edited marker lines survive lesson export",
+      `Quick,
+      () => {
+        let rel = "answer.hzt";
+        let read = source =>
+          Lazy.force(TutorialText.lesson_of(0, (rel, source)).spec);
+        let spec = read("@code\n1\n@solution\n2\n");
+        List.iter(["", " ", "  "], ~f=indent =>
+          List.iter(
+            ["@solution", "@@solution", "@test", "@ [2]"],
+            ~f=line => {
+              let code = "# note\n" ++ indent ++ line ++ "\n#\n1";
+              let your_impl =
+                Haz3lcore.PersistentZipper.from_backup_text(code, ~root=Exp);
+              let loaded =
+                read(
+                  TutorialText.to_text({
+                    ...spec,
+                    your_impl,
+                  }),
+                );
+              check(
+                string,
+                "edited starter",
+                code,
+                Haz3lcore.MarkerParse.to_text(loaded.your_impl),
+              );
+            },
+          )
+        );
+      },
+    ),
     test_case("ambiguous lessons identify the file and line", `Quick, () =>
       List.iter(
         [

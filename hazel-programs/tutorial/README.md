@@ -43,7 +43,7 @@ To load the edited lesson, replace its source file and rebuild.
 
 Start each marker at column zero and use it only once. Older lessons
 may indent a marker on its own line. It still starts a section. Write a literal
-`@` at the start of a body line as `@@`, including in Hazel code.
+`@` at the start of a body line as `@@`, even after indentation in Hazel code.
 For example, `@@test` in a prompt displays as `@test`. One blank line
 before the next marker separates sections. Additional blank lines are
 content. Each flag can appear once and versions are nonnegative integers.

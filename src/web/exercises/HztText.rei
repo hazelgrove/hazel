@@ -11,7 +11,8 @@ type section('m) = {
 let error: (string, int, string) => 'a;
 
 /* Writes a section; [sections] reads the same body again. */
-let section: (~arg: string=?, string, string) => string;
+let section:
+  (~indented_markers: bool=?, ~arg: string=?, string, string) => string;
 let body: list(string) => string;
 let sections:
   (

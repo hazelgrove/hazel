@@ -9,9 +9,16 @@ type section('m) = {
 let error = (rel, line, msg) =>
   failwith(Printf.sprintf("%s:%d: %s", rel, line, msg));
 
-let section = (~arg="", name, body) => {
-  let escape = line =>
-    String.is_prefix(line, ~prefix="@") ? "@" ++ line : line;
+let split_indent = (indented_markers, line) => {
+  let text = indented_markers ? String.lstrip(line) : line;
+  (String.prefix(line, String.length(line) - String.length(text)), text);
+};
+
+let section = (~indented_markers=false, ~arg="", name, body) => {
+  let escape = line => {
+    let (indent, text) = split_indent(indented_markers, line);
+    String.is_prefix(text, ~prefix="@") ? indent ++ "@" ++ text : line;
+  };
   let escaped =
     String.split(body, ~on='\n')
     |> List.map(~f=escape)
@@ -94,25 +101,23 @@ let sections =
                lines: [s, ...cur.lines],
              },
            );
-           /* Old lessons allowed indentation before a complete marker.
-              Other indented lines, including Hazel's @ operator, are content. */
-           let raw =
-             if (indented_markers) {
-               let trimmed = String.strip(raw);
-               if (String.is_prefix(trimmed, ~prefix="@")
-                   && Option.is_some(
-                        marker_of(String.drop_prefix(trimmed, 1), ""),
+           /* Resolve escapes before recognizing an indented marker. Only
+              complete markers start sections after indentation, so an
+              indented Hazel append operator remains ordinary content. */
+           let (indent, text) = split_indent(indented_markers, raw);
+           if (String.is_prefix(text, ~prefix="@@")) {
+             add(indent ++ String.drop_prefix(text, 1));
+           } else if (String.is_prefix(text, ~prefix="@")
+                      && (
+                        String.is_empty(indent)
+                        || Option.is_some(
+                             marker_of(
+                               String.drop_prefix(String.rstrip(text), 1),
+                               "",
+                             ),
+                           )
                       )) {
-                 trimmed;
-               } else {
-                 raw;
-               };
-             } else {
-               raw;
-             };
-           if (String.is_prefix(raw, ~prefix="@@")) {
-             add(String.drop_prefix(raw, 1));
-           } else if (String.is_prefix(raw, ~prefix="@")) {
+             let raw = text;
              let (name, arg) = marker_line(raw);
              let marker =
                switch (marker_of(name, arg)) {
