@@ -2,5 +2,8 @@ Searching the context finds exactly the variable that Hazel resolves at the curs
 
 Γ opens local names, modules and a folded prelude, in that order. Search by name to see matching members with their ancestors. Clear the field to restore your folds. Activate a local name to jump to its binding, or open a type in place. This carries forward the context part of Matthew Hammer’s #2698 using Andrew Blinn’s rows from #2865.
 
+The bar lists the first five names. Open cursor details to read every candidate in a long diagnostic. Projector errors have the same priority as on the bar. When a module member has the wrong type, the comparison identifies that member by name.
+
 Fixes #623
+Fixes #1419
 Part of #3403

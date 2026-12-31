@@ -21,6 +21,8 @@ The search must find the same binding the checker resolves. The law uses shadowe
 
 Put the caret on the final distance. Open Γ. The local declarations precede the modules. Open Units and its Length member. Search for km, then JSON. Clear the field to return to your open modules. Activate distance to return to the declaration.
 
+Change the final expression to Geometry.absent. The message lists the available members. The browser test uses a module with twelve entries so truncation would be visible. It checks the full list, opens the next page of the signature, resizes and closes the panel by keyboard, checks the program text, opens a recursive alias one level and searches the context including the prelude.
+
 ## The changed files <!-- changetour:files -->
 
 ### Context
@@ -28,10 +30,20 @@ Put the caret on the final distance. Open Γ. The local declarations precede the
 - `src/haz3lcore/pretty/ScopeOutline.re`, `src/haz3lcore/pretty/ScopeOutline.rei`, `test/Test_ScopeOutline.re`, `test/haz3ltest.re`: Partition the visible context at the built-ins, search for members with ancestors and test shadowing, display and layout costs.
 - `src/web/view/ContextInspector.re`, `src/web/view/ContextInspector.rei`, `test/Test_ContextInspector.re`: Render the section pages, jump buttons, search field and visible declarations and check the tags in the new tree.
 - `src/web/app/Page.re`: Reset scope choices on changing the editor.
-- `src/web/app/inspector/InspectorPanel.re`, `src/web/app/inspector/InspectorPanel.rei`, `src/web/app/inspector/CursorInspector.re`: Share the panel dimensions with the context.
-- `src/web/www/style/cursor-inspector.css`: Replace the floating list and hover expansion with scope headings and search in the panel.
+- `src/web/app/inspector/InspectorPanel.re`, `src/web/app/inspector/InspectorPanel.rei`, `src/web/app/inspector/CursorInspector.re`: Share the panel dimensions with the context, use full message lists and choose the same error as the bar.
+- `src/web/www/style/cursor-inspector.css`: Replace the floating list and hover expansion with scope headings and search in the panel and improve the contrast of Γ on expressions.
 
 ### Layout
 
 - `src/haz3lcore/pretty/ValueOutline.re`, `src/haz3lcore/pretty/ValueOutline.rei`, `src/haz3lcore/pretty/ValueOutlineView.re`: Allow a smaller automatic budget than a requested page and count a closing row only when it contains text.
 - `src/haz3lcore/pretty/OutlineType.re`, `src/haz3lcore/pretty/OutlineType.rei`, `src/web/app/editors/code/TypeOutlineView.re`, `src/web/app/editors/code/TypeOutlineView.rei`: Display module members on separate rows and reveal paths during search.
+
+### Messages
+
+- `src/haz3lcore/TyDi/ErrorPrint.re`, `src/haz3lcore/TyDi/ErrorPrint.rei`: Let an open panel request every name in a suggestion list.
+- `src/web/app/inspector/TypeComparisonView.re`, `src/web/app/inspector/TypeComparisonView.rei`: Prefix a difference within a type member with its name.
+- `test/layout_browser.js`, `test/inspector_browser.js`: Share the scratch editor driver and check the two panels in Chromium.
+
+### Handoff
+
+- `outbox/4/title.txt`, `outbox/4/description.md`, `outbox/4/faults.md`, `outbox/4/tour.md`: Give a program to explore, the checks and their scope.

@@ -5,6 +5,11 @@ open Language;
 open Poly;
 module Readings = Haz3lcore.TypeReadings;
 
+let expanded = (place: TypeOutlineView.place) =>
+  switch (place) {
+  | Panel(_) => true
+  | _ => false
+  };
 let errc = "error";
 let warnc = "warning";
 let okc = "ok";
@@ -627,6 +632,7 @@ let underdetermined_typ_view =
     parts_view(
       ~view_type,
       Haz3lcore.ErrorPrint.member_not_found_parts(
+        ~all=expanded(place),
         TypExpectation.module_member_to_string(member),
         not_found,
       ),
@@ -730,13 +736,9 @@ let typ_ok_view = (~place, ~globals, info: Info.typ, ok: Message.ok_typ) => {
   };
 };
 
-let typ_mark_err_view = (~place, ~globals, info: Info.typ, m: Mark.t) => {
-  let ctx = Haz3lcore.ErrorPrint.definition_context(info.ctx, m);
-  let as_root = Cls.equal(info.cls, Typ(ModuleRef));
-  let projection = TypExpectation.equal(info.expects, EntryExpected);
-  let view_type = view_type(~place, ~globals, ~ctx);
-  switch (m) {
-  | ModuleTypeMemberMismatch({ name, expected, actual }) =>
+let member_difference =
+    (~place, ~globals, ~view_type, ~ctx, name, ~expected, ~actual) => {
+  let ordinary = () =>
     parts_view(
       ~view_type,
       Haz3lcore.ErrorPrint.type_member_mismatch_parts(
@@ -745,6 +747,37 @@ let typ_mark_err_view = (~place, ~globals, info: Info.typ, m: Mark.t) => {
         ~expected,
         ~actual,
       ),
+    );
+  if (Haz3lcore.ErrorPrint.is_stopped(ctx, [expected, actual])) {
+    ordinary();
+  } else {
+    TypeComparisonView.draw(
+      ~member=name,
+      ~place,
+      ~globals,
+      ~ctx,
+      ~expected,
+      ~actual,
+      ordinary,
+    );
+  };
+};
+
+let typ_mark_err_view = (~place, ~globals, info: Info.typ, m: Mark.t) => {
+  let ctx = Haz3lcore.ErrorPrint.definition_context(info.ctx, m);
+  let as_root = Cls.equal(info.cls, Typ(ModuleRef));
+  let projection = TypExpectation.equal(info.expects, EntryExpected);
+  let view_type = view_type(~place, ~globals, ~ctx);
+  switch (m) {
+  | ModuleTypeMemberMismatch({ name, expected, actual }) =>
+    member_difference(
+      ~place,
+      ~globals,
+      ~view_type,
+      ~ctx,
+      name,
+      ~expected,
+      ~actual,
     )
   | TypFreeTypeVariable(name) when as_root =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.free_path_root_parts(name))
@@ -756,7 +789,9 @@ let typ_mark_err_view = (~place, ~globals, info: Info.typ, m: Mark.t) => {
       text(" to bind it"),
     ]
   | TypFreeTypeVariable(name) =>
-    switch (Haz3lcore.ErrorPrint.free_type_parts(~ctx, name)) {
+    switch (
+      Haz3lcore.ErrorPrint.free_type_parts(~all=expanded(place), ~ctx, name)
+    ) {
     | Some(parts) => parts_view(~view_type, parts)
     /* Here the name means no variable: view_type would prime it, to tell it
        from the one that a `typfun` calls otherwise or leaves out. */
@@ -849,6 +884,7 @@ let typ_mark_err_view = (~place, ~globals, info: Info.typ, m: Mark.t) => {
     parts_view(
       ~view_type,
       Haz3lcore.ErrorPrint.member_not_found_parts(
+        ~all=expanded(place),
         TypExpectation.module_member_to_string(member),
         not_found,
       ),
@@ -1156,7 +1192,11 @@ let exp_mark_err_view =
     div_err(
       parts_view(
         ~view_type,
-        Haz3lcore.ErrorPrint.member_not_found_parts("member", not_found),
+        Haz3lcore.ErrorPrint.member_not_found_parts(
+          ~all=expanded(place),
+          "member",
+          not_found,
+        ),
       ),
     )
   | ModuleMemberIsType(name) =>
@@ -1168,14 +1208,14 @@ let exp_mark_err_view =
     )
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     div_err(
-      parts_view(
+      member_difference(
+        ~place,
+        ~globals,
         ~view_type,
-        Haz3lcore.ErrorPrint.type_member_mismatch_parts(
-          ~ctx,
-          name,
-          ~expected,
-          ~actual,
-        ),
+        ~ctx,
+        name,
+        ~expected,
+        ~actual,
       ),
     )
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
@@ -1279,7 +1319,11 @@ let exp_view = (~place, ~globals, ~show_type_colon=true, info: Info.exp) => {
       div_ok(
         parts_view(
           ~view_type=view_type(~place, ~globals, ~ctx=info.ctx),
-          Haz3lcore.ErrorPrint.member_not_found_parts("member", not_found),
+          Haz3lcore.ErrorPrint.member_not_found_parts(
+            ~all=expanded(place),
+            "member",
+            not_found,
+          ),
         ),
       )
     | (Exp(ModuleMemberIsType(name)), _) =>
@@ -1660,7 +1704,11 @@ let label_info_view =
         Text(sort),
         as_part(name),
         Text(of_),
-        ...Haz3lcore.ErrorPrint.some_of(~as_part, Lazy.force(dot_labels)),
+        ...Haz3lcore.ErrorPrint.some_of(
+             ~all=expanded(place),
+             ~as_part,
+             Lazy.force(dot_labels),
+           ),
       ],
     );
   let is_member =
@@ -1717,7 +1765,11 @@ let label_info_view =
   | Some(ModuleMemberNotFound(not_found)) =>
     div_err(
       parts_view(
-        Haz3lcore.ErrorPrint.member_not_found_parts("member", not_found),
+        Haz3lcore.ErrorPrint.member_not_found_parts(
+          ~all=expanded(place),
+          "member",
+          not_found,
+        ),
       ),
     )
   | Some(ModuleMemberIsType(name)) =>
@@ -1730,6 +1782,7 @@ let label_info_view =
     div_err(
       parts_view(
         Haz3lcore.ErrorPrint.member_not_found_parts(
+          ~all=expanded(place),
           TypExpectation.module_member_to_string(member),
           not_found,
         ),
@@ -2085,6 +2138,21 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   | None => cursor.inspected
   };
 
+/* The panel and bar describe the same error. A statics mark takes
+   precedence over a projector's error on the same piece. */
+let projector_error =
+    (cursor: Cursor.cursor(Editors.Update.t), info)
+    : option(Haz3lcore.ProjectorBase.error) =>
+  if (Info.is_error(info)) {
+    None;
+  } else {
+    switch (cursor.indicated_piece, cursor.editor) {
+    | (Some(Projector({ id, _ })), Some(editor)) =>
+      Id.Map.find(editor.syntax.projector_errors, id)
+    | _ => None
+    };
+  };
+
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let bar_view = contents =>
     div(
@@ -2098,24 +2166,12 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
         [div_c("icon", [Icons.magnify]), text(err)],
       ),
     ]);
-  /* Look up projector error for the indicated piece */
-  let projector_err =
-    switch (cursor.indicated_piece, cursor.editor) {
-    | (Some(Projector({ id, kind, _ })), Some(editor)) =>
-      Id.Map.find(editor.syntax.projector_errors, id)
-      |> Option.map(~f=err => (kind, err))
-    | _ => None
-    };
   switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
   | _ when !globals.settings.core.statics => div_empty
   | None => err_view("Whitespace or Comment")
   | Some(ci) =>
-    /* Show projector error instead of normal status,
-     * unless there's a statics error (which takes priority) */
-    switch (projector_err) {
-    | Some((_, err)) when !Info.is_error(ci) =>
-      bar_view([projector_error_inspector(~globals, ci, err)])
-    | Some(_)
+    switch (projector_error(cursor, ci)) {
+    | Some(err) => bar_view([projector_error_inspector(~globals, ci, err)])
     | None =>
       bar_view([
         inspector_view(~globals, ~entry_value=cursor.entry_value, ci),
@@ -2145,7 +2201,16 @@ let expanded_view =
               )
             | _ => place
             };
-          view_of_info(~place, ~globals, ~entry_value=cursor.entry_value, ci);
+          switch (projector_error(cursor, ci)) {
+          | Some(err) => [div_err([text(err.message)])]
+          | None =>
+            view_of_info(
+              ~place,
+              ~globals,
+              ~entry_value=cursor.entry_value,
+              ci,
+            )
+          };
         },
     ~context=
       (~width, ~rows) =>
