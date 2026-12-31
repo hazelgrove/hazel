@@ -964,6 +964,33 @@ let tests = (
         false,
       )),
     ),
+    same(
+      "a fold after a probed operand",
+      ~min_segment_size=1,
+      "1.^^probe(a+) ^^fold()",
+    ),
+    same(
+      "a fold after a probed tuple",
+      ~min_segment_size=1,
+      "1.^^probe(x,y) ^^fold(t)",
+    ),
+    same(
+      "a pasted comment before and after a probed operand",
+      ~min_segment_size=1,
+      "#c#1.^^probe(a#d#+b)#e# ^^fold(2)",
+    ),
+    Alcotest.test_case(
+      "a later key keeps the boundary of a probed operand",
+      `Quick,
+      () => {
+        let z = Test_RoundtripFuzz.type_string("probe", "1.^^probe(a+b) ");
+        Alcotest.(check(string))(
+          "the two operands still lack an operator",
+          "1. a+b ",
+          EditingPrelude.print_seg(Zipper.zip(z)),
+        );
+      },
+    ),
     Alcotest.test_case(
       "a pasted comment before a hole, as on the keyboard",
       `Quick,
@@ -1488,5 +1515,33 @@ let tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "a pasted hash can close a comment across a cut", `Quick, () => {
+      /* The next hash can reach back over a cut to an earlier
+         line. Compare the caret and holes as well as the words. */
+      List.iter(
+        [
+          ("#\nx y", 2, "x #"),
+          ("(#\nx y)", 3, "x #"),
+          ("#\n`", 3, "` (##)"),
+        ],
+        ~f=((program, n, text)) => {
+          let was = with_caret(program, n);
+          List.iter([true, false], ~f=loading =>
+            Alcotest.(check(bool))(
+              "closing across an earlier line",
+              true,
+              reads_as_typed(
+                ~loading,
+                ~was,
+                ~zipper_init=was,
+                text,
+                ~root=Exp,
+              ),
+            )
+          );
+        },
+      )
+    }),
   ],
 );

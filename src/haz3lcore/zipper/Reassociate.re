@@ -1402,6 +1402,57 @@ let before_hash = (~writes_hash, action: Action.t, z: t) => {
   };
 };
 
+/* A probe invocation separates its argument from its neighbors. After
+   expansion the operator hole between the two words records that boundary.
+   A later edit must not join them again just because the probe belongs to
+   an operator inside the argument, as in 1.^^probe(a+b). Only a new gap
+   or one whose neighbors changed needs another decision. At the other
+   end, a dot can start an operator directly after a number, without
+   a hole. In ^^probe(a+1)... the number records that boundary. */
+let word_gaps = (code: Segment.t) => {
+  let rec collect = (gaps, seg: Segment.t) =>
+    switch (seg) {
+    | [] => gaps
+    | [Tile(t), ...rest] =>
+      let record = (key, u) =>
+        Id.Map.set(gaps, ~key, ~data=(Tile.token(t, 0), Tile.token(u, 0)));
+      let gaps =
+        switch (rest) {
+        | [Grout({ id, spaces: 0, shape: Concave }), Tile(u), ..._]
+            when Tile.arity(t) == 1 && Tile.arity(u) == 1 =>
+          record(id, u)
+        | [Tile(u), ..._]
+            when
+              Tile.arity(t) == 1
+              && Tile.arity(u) == 1
+              && String.is_prefix(Tile.token(u, 0), ~prefix=".")
+              && Token.is_potential_operand(
+                   Token.append(Tile.token(t, 0), "."),
+                 ) =>
+          record(t.id, u)
+        | _ => gaps
+        };
+      collect(List.fold(t.children, ~init=gaps, ~f=collect), rest);
+    | [_, ...rest] => collect(gaps, rest)
+    };
+  collect(Id.Map.empty, code);
+};
+
+let protected = (~was, z: t, code) => {
+  let probed = Zipper.has_manual(z);
+  let gaps = word_gaps(code);
+  if (Id.Map.is_empty(gaps)) {
+    probed;
+  } else {
+    let old = word_gaps(was);
+    id =>
+      probed(id)
+      || Option.exists(Id.Map.find(gaps, id), ~f=words =>
+           Id.Map.find(old, id) == Some(words)
+         );
+  };
+};
+
 /* Extra work done by the comment reader. */
 let comment_pieces = ref(0);
 let comment_bytes = ref(0);
@@ -1548,11 +1599,9 @@ let comments = (~root, z) =>
    its complete forms keep their delimiters until the text is finished. It is
    unfinished as long as a form lacks a delimiter, or two operands an operator: the
    `->` of `fu x -> x` waits for the `n`, and the `let` of `xlet y = 1` for a space.
-   `join` is whether tokens that touch become one. */
-let finish = (~join: bool, ~root, z: t) => {
-  let code = Zipper.zip(z);
+   Tokens that touch can join unless a probe or a settled gap keeps them apart. */
+let finish = (~is_probed, ~root, z: t, code) => {
   let apart = taken_apart(code);
-  let is_probed = id => !join || Zipper.has_manual(z, id);
   let { tokens, caret, is_changed } =
     cut_runs(
       ~is_probed,
@@ -1603,8 +1652,7 @@ let finish = (~join: bool, ~root, z: t) => {
    tokens still join. A paste can end inside a different form from the
    one it started in. When the reading found a join, look in every
    segment, including the other children and siblings of ancestors. */
-let join_loose = (~root, ~deep, z: t): t => {
-  let is_probed = Zipper.has_manual(z);
+let join_loose = (~root, ~deep, ~is_probed, z: t): t => {
   let (pre, suf) = z.relatives.siblings;
   /* Only at the caret do the two sides have to be read together,
      tracking the caret through the new tokens. */
@@ -1956,22 +2004,25 @@ let expand_released = (~writes_hash, (_, (old, now), _), z: t) => {
   };
 };
 
-let reassociate = (~join, ~root, edit, z: t) => {
+let reassociate = (~was, ~join, ~root, edit, z: t) => {
   let repair = (needs_repair, ()) => {
     let repaired = go_request(~root, z);
     phys_equal(repaired, z) && needs_repair()
       ? flatten_and_repair(~root, z) : repaired;
   };
-  let read_or_repair = repair =>
-    switch (finish(~join, ~root, z)) {
+  let read_or_repair = repair => {
+    let code = Zipper.zip(z);
+    let is_probed = join ? protected(~was, z, code) : (_ => true);
+    switch (finish(~is_probed, ~root, z, code)) {
     | (Some(z), _, _) => z
     | (None, deep, original) =>
       /* The old boundaries can themselves make an unfinished text look
          finished, as when `_...` is held as two tokens. */
       let repaired =
         Option.value_or_thunk(Lazy.force(original), ~default=repair);
-      join ? join_loose(~root, ~deep, repaired) : repaired;
+      join ? join_loose(~root, ~deep, ~is_probed, repaired) : repaired;
     };
+  };
   switch (edit) {
   | Of_no_form => z
   | Of_no_delimiter => read_or_repair(() => z)
@@ -2009,7 +2060,7 @@ let go = (~was, ~join, ~root, ~writes_hash=false, ~d: Direction.t=Right, z) => {
         let changes = differences(was, Zipper.zip(read));
         (changes, edit_of(changes));
       };
-    reassociate(~join, ~root, edit, read)
+    reassociate(~was, ~join, ~root, edit, read)
     |> expand_released(~writes_hash, changes);
   };
 };

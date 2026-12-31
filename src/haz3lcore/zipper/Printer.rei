@@ -22,6 +22,7 @@ let selected_text:
     ~concave_holes: string=?,
     ~refractors: Zipper.Refractor.RefractorList.t,
     ~printed: Segment.t=?,
+    ~after_wrapping: Segment.t => Segment.t=?,
     Zipper.t
   ) =>
   (string, string);

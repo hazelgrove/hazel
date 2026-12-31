@@ -358,8 +358,13 @@ let read_on = (z: t, ~root): t => {
     };
   /* It can open a form, as `@<` does. */
   let typed = (id, token) => Zipper.typed_piece(~id, token, z, ~root);
-  /* A hole that only stands for a missing operand keeps no symbols apart. */
-  let is_gap = p => Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p));
+  /* A missing operand between symbols need not keep them apart.
+     A missing operator separates two words. Leave it for Reassociate,
+     which knows whether either word changed. */
+  let is_gap = p =>
+    Piece.is_gap(p)
+    && Piece.is_convex(p)
+    && !Zipper.has_manual(z, Piece.id(p));
   let goes_on = (token, next) =>
     Token.is_potential_operator(token)
       ? Token.is_potential_operator(next)
@@ -750,16 +755,39 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   };
 };
 
-/* Get the text of a segment for wrapping in the given quote. A string's or a
- * label's is what was typed, with nothing for a hole; a comment has a space
- * for each hole. */
+/* A comment puts a space at each hole to keep tokens apart.
+   The delimiters of a restored invocation already do that, on
+   both sides. Keep any real spaces, even those held in a hole. */
+let comment_calls = written => {
+  let trim = List.drop_while(~f=Piece.is_gap);
+  let rec restore = (acc, pieces: Segment.t) =>
+    switch (pieces) {
+    | [] => List.rev(acc)
+    | [
+        Tile(name) as call,
+        Tile({ form: Compound(Ap), children: [arg], _ } as parens),
+        ...rest,
+      ]
+        when Triggers.is_refractor_invoke(name) =>
+      let arg = arg |> trim |> List.rev |> trim |> List.rev;
+      let body =
+        Piece.Tile({
+          ...parens,
+          children: [arg],
+        });
+      restore([body, call, ...trim(acc)], trim(rest));
+    | [p, ...rest] => restore([p, ...acc], rest)
+    };
+  restore([], written);
+};
+
 let quote_selection = (delim: string, z: t) => {
   let comment = Token.is_comment_delim(delim);
   let hole = comment ? " " : "";
   let (refractors, z) =
     comment ? Zipper.take_manuals(z.selection.content, z) : ([], z);
   let (text, _) =
-    Printer.selected_text(~holes=hole, ~concave_holes=hole, ~refractors, z);
+    Printer.selected_text(~holes=hole, ~concave_holes=hole, ~refractors, ~after_wrapping=comment_calls, z);
   (text, z);
 };
 
