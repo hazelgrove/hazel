@@ -74,6 +74,7 @@ let tests = (
               mask.present
             ),
           )
+        /* Only this alias with one applied Int has the payload under test. */
         | _ => fail("expected a single applied Int constructor")
         };
       },
