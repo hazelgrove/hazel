@@ -509,6 +509,10 @@ and settle_one = (s, part, head) => {
    of the round with what it made of each code before: if all these are the same,
    the same follows under each, for good. */
 and settle = (s, group: list(Part.t)) => {
+  /* Zero denotes a single variable. A recursive call can already carry
+     several variables while their order is being found. Keep its code
+     distinct from zero and from the positive numbers of settled texts. */
+  let provisional = (-1);
   let heads =
     List.map(group, ~f=part => (part, head_of(s, symbolic(s, part))));
   let set = (part: Part.t, code, vars) =>
@@ -537,7 +541,7 @@ and settle = (s, group: list(Part.t)) => {
           (part, after, List.length(after) > List.length(before));
         },
       );
-    List.iter(more, ~f=((part, vars, _)) => set(part, 0, vars));
+    List.iter(more, ~f=((part, vars, _)) => set(part, provisional, vars));
     if (List.exists(more, ~f=((_, _, is_more)) => is_more)) {
       find_orders();
     };
@@ -570,7 +574,7 @@ and settle = (s, group: list(Part.t)) => {
   };
   let go = () => {
     search.settling = true;
-    List.iter(group, ~f=part => set(part, 0, []));
+    List.iter(group, ~f=part => set(part, provisional, []));
     find_orders();
     let rounds =
       find_codes(1)
