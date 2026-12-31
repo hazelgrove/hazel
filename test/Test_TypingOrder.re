@@ -4805,6 +4805,118 @@ let probe_edits = {
   );
 };
 
+/* Regrouting with ~protect must agree with marking probed holes before
+   Relatives.regrout and restoring them after, while keeping untouched tiles
+   that hold a probed hole physically shared. */
+let regrout_probed_holes = {
+  let reference_regrout = (d: Util.Direction.t, z: Zipper.t): Zipper.t => {
+    let (mark, restore) =
+      Zipper.hole_markers(~protect=Zipper.has_manual(z), ());
+    Zipper.MapPiece.go(p => [mark(p)], z)
+    |> (
+      z => {
+        ...z,
+        relatives: Relatives.regrout(~protect=_ => false, d, z.relatives),
+      }
+    )
+    |> restore;
+  };
+  let normalize_unprobed_grout = (z: Zipper.t): Zipper.t =>
+    Zipper.MapPiece.go(
+      fun
+      | Grout(g) when !Zipper.has_manual(z, g.id) => [
+          Grout({
+            ...g,
+            id: Id.invalid,
+          }),
+        ]
+      | p => [p],
+      z,
+    );
+  let gen = {
+    open QCheck.Gen;
+    let* body = int_bound(2) >>= gen_tree(E);
+    let* hole_form =
+      oneof_list([
+        "let h =  in ",
+        "let h = (1 + ) in ",
+        "let h = 1 +  in ",
+        "let h = (1, ) in ",
+      ]);
+    let* probe_body = bool;
+    let* insert_at_hole = bool;
+    let* d = oneof_list([Util.Direction.Left, Util.Direction.Right]);
+    let+ pos = int_bound(String.length(text_of(body)) + 1);
+    (hole_form, text_of(body), probe_body, insert_at_hole, d, pos);
+  };
+  let cases =
+    QCheck.make(
+      gen, ~print=((hole_form, body, probe_body, insert_at_hole, d, pos)) =>
+      Printf.sprintf(
+        "%S ++ %S (probe_body=%b, insert_at_hole=%b, d=%s, pos=%d)",
+        hole_form,
+        body,
+        probe_body,
+        insert_at_hole,
+        Util.Direction.show(d),
+        pos,
+      )
+    );
+  /* The first tile must contain a real operand hole for every case. */
+  let binding = z => List.hd_exn(Segment.tiles(Zipper.zip(z)));
+  let setup = (text, probe_body) => {
+    let z = enter(Typed, Zipper.init(), text);
+    let hole =
+      Segment.holes([Piece.Tile(binding(z))])
+      |> List.find_exn(~f=(g: Grout.t) => Poly.equal(g.shape, Convex));
+    let z = Zipper.add_manual(hole.id, Probe, z);
+    let z =
+      if (probe_body) {
+        let p = Option.value_exn(Zipper.generalized_neighbor(Left, z));
+        Zipper.add_manual(Piece.id(p), Probe, z);
+      } else {
+        z;
+      };
+    (z, hole.id);
+  };
+  let beside_hole = (z, id) => {
+    let at = Option.value_exn(Move.jump_to_side_of_id(Right, z, id));
+    Zipper.update_siblings(
+      Siblings.prepend(
+        Left,
+        [Piece.mk_tile((Form.Tok("i"), Sort.Exp), [])],
+      ),
+      at,
+    );
+  };
+  /* Both algorithms give the same zipper up to fresh unprobed grout ids. */
+  let matches_markers = (d, z, actual) =>
+    Zipper.equal(
+      normalize_unprobed_grout(actual),
+      normalize_unprobed_grout(reference_regrout(d, z)),
+    )
+    || QCheck.Test.fail_report("matches_markers");
+  /* Editing in the body leaves the enclosing let tile of the probe shared. */
+  let shares_binding = (z, actual) =>
+    phys_equal(binding(z), binding(actual))
+    || QCheck.Test.fail_report("shares_binding");
+  QuickAndSlow.law(
+    ~quick=15,
+    ~count=200,
+    "regrouting with probed holes matches marker substitution and preserves sharing",
+    cases,
+    ((hole_form, body, probe_body, insert_at_hole, d, pos)) => {
+      let (z, id) = setup(hole_form ++ body, probe_body);
+      let z =
+        insert_at_hole
+          ? beside_hole(z, id) : move_to(String.length(hole_form) + pos, z);
+      let actual = Zipper.regrout(d, z);
+      matches_markers(d, z, actual)
+      && (insert_at_hole || shares_binding(z, actual));
+    },
+  );
+};
+
 /* Select across the same two lines of a declaration in either direction.
    Layout keeps the nonblank characters and commenting selects both lines. */
 let layout = {
@@ -5117,6 +5229,7 @@ let tests = [
     "Typing Order: Probe Edits",
     probe_edits
     @ probe_sharing
+    @ regrout_probed_holes
     @ [
       Alcotest.test_case(
         "a stray let stays a keyword in a signature", `Quick, () =>
