@@ -112,6 +112,7 @@ let tests = (
             parse_exp("[1.0, 2.0] : [Int]"),
             v,
           )
+        /* Only a suspended match exposes the input map is waiting on. */
         | _ => fail("map must wait for its input")
         };
         parse_and_evaluate_test(
