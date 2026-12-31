@@ -230,7 +230,10 @@ module BindingLaw = {
           | TSum =>
             int_bound(3, rs) == 0
               ? PA
-              : PB(oneof_list([PlainHead, ParenHead, FoldHead], rs), go(TBool))
+              : PB(
+                  oneof_list([PlainHead, ParenHead, FoldHead], rs),
+                  go(TBool),
+                )
           | TList(t) =>
             switch (int_bound(3, rs)) {
             | 0 => PListLit([])
@@ -273,39 +276,32 @@ module BindingLaw = {
     | xs => "(" ++ String.concat(~sep=", ", xs) ++ ")"
     };
 
-  let eval_src = full_src => {
-    let (map, elab) =
-      StandaloneProgram.statics_and_elab(AtOnce.exp(full_src));
-    if (Test_Statics_Prelude.collect_errors(map)
-        |> Id.Map.exists(~f=marks =>
-             !
-               List.for_all(
-                 marks,
-                 ~f=
-                   fun
-                   | Mark.Redundant
-                   | Mark.InexhaustiveMatch(_) => true
-                   /* Only coverage errors are expected on these patterns. */
-                   | _ => false,
-               )
-           )) {
-      failwith("unexpected static error in: " ++ full_src);
-    };
+  let eval_src = src => {
+    let (_, elab) =
+      Test_CoverageLaws.checked_program(~allow_redundant=true, src);
     Test_Evaluator_Prelude.evaluate(elab);
   };
 
   let same_result =
-    Alcotest.equal(Test_Evaluator_Prelude.testable_exp(~ignore_constructor_types=true, ()));
+    Alcotest.equal(
+      Test_Evaluator_Prelude.testable_exp(~ignore_constructor_types=true, ()),
+    );
 
-  /* Both programs have the same sum. A qualified pattern must name the
+  /* All three scopes supply the same sum. A qualified pattern must name the
      constructor exported by the module, even under a fold or parentheses. */
   let scope = (ty, rs) =>
     if (uses_sum(ty)) {
-      QCheck.Gen.oneof_list([
-        ("type S = + A + B(Bool) in ", ""),
-        ("module Shape = { type T = + A + B(Bool) } in type S = Shape.T in ", "Shape."),
-        ("let m = { type T = + A + B(Bool) } in type S = m.T in ", "m."),
-      ], rs);
+      QCheck.Gen.oneof_list(
+        [
+          ("type S = + A + B(Bool) in ", ""),
+          (
+            "module Shape = { type T = + A + B(Bool) } in type S = Shape.T in ",
+            "Shape.",
+          ),
+          ("let m = { type T = + A + B(Bool) } in type S = m.T in ", "m."),
+        ],
+        rs,
+      );
     } else {
       ("", "");
     };
@@ -321,10 +317,16 @@ module BindingLaw = {
   };
 
   let gen = rs => {
-    let ty = gen_ty(rs);
+    /* Exercise reordering through ? even in short runs. */
+    let by_name = QCheck.Gen.int_bound(4, rs) == 0;
+    let ty =
+      by_name
+        ? TLabeledPair(gen_leaf_ty(rs), gen_leaf_ty(rs)) : gen_ty(rs);
     let v = gen_val(ty, rs);
     let n = 1 + QCheck.Gen.int_bound(3, rs);
     let arms = List.init(n, ~f=_ => gen_pat(ty, rs)) @ [PVar("v_fb")];
+    let arms =
+      by_name ? [PLabeledPair(true, PVar("x"), PVar("y")), ...arms] : arms;
     let (winner, pat, bindings) =
       List.find_mapi_exn(arms, ~f=(i, p) =>
         Option.map(ref_match(p, v), ~f=bs => (i, p, bs))
@@ -333,56 +335,96 @@ module BindingLaw = {
     let arms = List.map(arms, ~f=pat_src(path));
     let annotation = ty_src(ty);
     {
-      prefix, annotation, arms, winner, bindings,
+      prefix,
+      annotation,
+      arms,
+      winner,
+      bindings,
       scrut: Printf.sprintf("(%s : %s)", val_src(v), annotation),
-      reorder: switch (pat) {
+      reorder:
+        switch (pat) {
         | PLabeledPair(true, _, _) => true
         /* Only this spelling asks for reordering without an annotation. */
         | _ => false
-      },
+        },
     };
   };
 
   let arb_case =
-    QCheck.make(~print=p =>
-      p.prefix ++ p.scrut ++ " with " ++ String.concat(~sep=" | ", p.arms), gen);
+    QCheck.make(
+      ~print=
+        p =>
+          p.prefix ++ p.scrut ++ " with " ++ String.concat(~sep=" | ", p.arms),
+      gen,
+    );
 
   let expected = p =>
     exp_tuple_of(List.map(p.bindings, ~f=((_, v)) => val_to_exp(v)));
   let body = p => tuple_of(List.map(p.bindings, ~f=fst));
-  let otherwise = p => tuple_of(List.map(p.bindings, ~f=((_, v)) => val_src(v)));
+  let otherwise = p =>
+    tuple_of(List.map(p.bindings, ~f=((_, v)) => val_src(v)));
 
   let gives = (p, src, expected) => {
     let program = p.prefix ++ src;
     let result = eval_src(program);
     same_result(result, expected)
-    || QCheck.Test.fail_reportf("on %s got %s, expected %s", program, Exp.show(result), Exp.show(expected));
+    || QCheck.Test.fail_reportf(
+         "on %s got %s, expected %s",
+         program,
+         Exp.show(result),
+         Exp.show(expected),
+       );
   };
 
   /* The chosen arm returns its own number and every bound value in order. */
   let first_arm_binds_its_values = p => {
     let rules =
       List.mapi(p.arms, ~f=(i, pat) =>
-        Printf.sprintf("| %s => (%d, %s)", pat, i, i == p.winner ? body(p) : otherwise(p))
-      ) |> String.concat(~sep=" ");
-    gives(p, Printf.sprintf("case %s %s end", p.scrut, rules),
-      IdTagged.FreshGrammar.Exp.(tuple([int(p.winner), expected(p)])));
+        Printf.sprintf(
+          "| %s => (%d, %s)",
+          pat,
+          i,
+          i == p.winner ? body(p) : otherwise(p),
+        )
+      )
+      |> String.concat(~sep=" ");
+    gives(
+      p,
+      Printf.sprintf("case %s %s end", p.scrut, rules),
+      IdTagged.FreshGrammar.Exp.(tuple([int(p.winner), expected(p)])),
+    );
   };
 
   /* Let and function application bind the same parts of the winning value. */
   let let_and_fun_bind_its_values = p => {
     let pat = List.nth_exn(p.arms, p.winner);
     let param = Printf.sprintf("(%s : %s)", pat, p.annotation);
-    gives(p, Printf.sprintf("let %s = %s in %s", param, p.scrut, body(p)), expected(p))
-    && gives(p, Printf.sprintf("(fun %s -> %s)(%s)", param, body(p), p.scrut), expected(p));
+    gives(
+      p,
+      Printf.sprintf("let %s = %s in %s", param, p.scrut, body(p)),
+      expected(p),
+    )
+    && gives(
+         p,
+         Printf.sprintf("(fun %s -> %s)(%s)", param, body(p), p.scrut),
+         expected(p),
+       );
   };
 
   /* Even through ?, a reversed pair binds by name. */
   let binds_by_name = p => {
     let pat = List.nth_exn(p.arms, p.winner);
-    gives(p, Printf.sprintf("case (%s : ?) | %s => (0, %s) | _ => (1, %s) end",
-      p.scrut, pat, body(p), otherwise(p)),
-      IdTagged.FreshGrammar.Exp.(tuple([int(0), expected(p)])));
+    gives(
+      p,
+      Printf.sprintf(
+        "case (%s : ?) | %s => (0, %s) | _ => (1, %s) end",
+        p.scrut,
+        pat,
+        body(p),
+        otherwise(p),
+      ),
+      IdTagged.FreshGrammar.Exp.(tuple([int(0), expected(p)])),
+    );
   };
 
   let note = p => {
@@ -390,8 +432,12 @@ module BindingLaw = {
         || List.exists(p.arms, ~f=String.is_substring(_, ~substring=".A"))) {
       QuickAndSlow.reach(qualified);
     };
-    if (List.length(p.bindings) > 1) {QuickAndSlow.reach(multiple);};
-    if (p.reorder) {QuickAndSlow.reach(reordered);};
+    if (List.length(p.bindings) > 1) {
+      QuickAndSlow.reach(multiple);
+    };
+    if (p.reorder) {
+      QuickAndSlow.reach(reordered);
+    };
   };
 
   /* Every binding form returns the sub-values selected by the reference pattern. */
@@ -441,15 +487,33 @@ module HoleMatchLaw = {
     );
 
   let leaves =
-    F.Exp.[int(1), int(2), bool(true), bool(false), float(-0.), float(0.),
-           tag, box(true), box(false)];
-  let gen_val = QCheck.Gen.oneof_list([F.Exp.empty_hole(), ...leaves]);
+    F.Exp.[
+      int(1),
+      int(2),
+      bool(true),
+      bool(false),
+      float(-0.),
+      float(0.),
+      tag,
+      box(true),
+      box(false),
+    ];
+  let empty_list = F.Exp.list_lit(~ty=F.Typ.unknown(Internal), []);
+  let gen_val =
+    QCheck.Gen.oneof_list([F.Exp.empty_hole(), empty_list, ...leaves]);
 
   let gen_pat = name =>
     QCheck.Gen.oneof_list(
       F.Pat.[
-        wild(), var(name), int(1), int(2), bool(true), bool(false),
-        float(-0.), float(0.), constructor("A", None),
+        wild(),
+        var(name),
+        int(1),
+        int(2),
+        bool(true),
+        bool(false),
+        float(-0.),
+        float(0.),
+        constructor("A", None),
         ap(constructor("B", None), bool(true)),
         ap(parens(constructor("B", None)), bool(true)),
       ],
@@ -467,33 +531,46 @@ module HoleMatchLaw = {
       F.Exp.list_lit(~ty=F.Typ.unknown(Internal), vs);
     };
 
-  let fills = [exp_list(~open_tail=false, []), exp_list(~open_tail=false, leaves), ...leaves];
+  let fills = [empty_list, exp_list(~open_tail=false, leaves), ...leaves];
 
   let fill = (replacement, d) =>
-    Exp.map_term(~f_exp=(continue, e) =>
-      switch (e.term) {
-      | EmptyHole => replacement
-      /* Only the empty holes are inputs to this substitution. */
-      | _ => continue(e)
-      }, d);
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | EmptyHole => replacement
+          /* Only the empty holes are inputs to this substitution. */
+          | _ => continue(e)
+          },
+      d,
+    );
+
+  let undecided = QuickAndSlow.aim("undecided before filling");
+  let decisive = QuickAndSlow.aim(~minimum=10, "mismatch beside uncertainty");
+  let tails = QuickAndSlow.aim(~minimum=10, "checked tail binding");
+  let open_miss =
+    QuickAndSlow.aim(~minimum=10, "open tail ruled out by prefix");
 
   /* Filling holes preserves a definite decision and fills its bindings too. */
-  let filling_preserves_the_match = (p, d, result: PatternMatch.match_result) =>
+  let filling_preserves_the_match = (p, d, result: PatternMatch.match_result) => {
+    let agrees = expected =>
+      List.for_all(fills, ~f=v =>
+        expect(
+          "filling_preserves_the_match",
+          match_of(p, fill(v, d)),
+          expected(v),
+        )
+      );
     switch (result) {
-    /* Either outcome is possible until more of the value is known. */
-    | IndetMatch => true
-    | DoesNotMatch
-    | Matches(_) =>
-      List.for_all(fills, ~f=v => {
-        let expected =
-          switch (result) {
-          | Matches(env) => Unboxing.Matches(List.map(env, ~f=((x, e)) => (x, fill(v, e))))
-          | DoesNotMatch => DoesNotMatch
-          | IndetMatch => assert(false)
-          };
-        expect("filling_preserves_the_match", match_of(p, fill(v, d)), expected);
-      })
+    /* No definite decision to preserve. The judge still checks IndetMatch. */
+    | IndetMatch =>
+      QuickAndSlow.reach(undecided);
+      true;
+    | DoesNotMatch => agrees(_ => DoesNotMatch)
+    | Matches(env) =>
+      agrees(v => Matches(List.map(env, ~f=((x, e)) => (x, fill(v, e)))))
     };
+  };
 
   /* A leaf binds only at a variable. Final.pattern decides whether it fits. */
   let judge = (p, d, bindings): PatternMatch.match_result =>
@@ -517,22 +594,32 @@ module HoleMatchLaw = {
       let b = gen_pat("y", rs);
       let x = gen_val(rs);
       let y = gen_val(rs);
+      /* A variable bound to a hole can acquire a whole list on filling. */
+      let (a, b, x) =
+        QCheck.Gen.int_bound(9, rs) == 0
+          ? (F.Pat.var("x"), F.Pat.var("y"), F.Exp.empty_hole())
+          : (a, b, x);
       let (p, d) =
         switch (QCheck.Gen.int_bound(2, rs)) {
         | 0 => (F.Pat.tuple([a, b]), F.Exp.tuple([x, y]))
+        /* The other draws use the two spellings of a list. */
         | i =>
           let list = i == 1 ? F.Pat.list_lit([a, b]) : list_of_cons([a, b]);
           (list, exp_list(~open_tail=false, [x, y]));
         };
       (p, d, [(a, x), (b, y)]);
     };
-    QCheck.make(~print=((p,d,_)) => show(p,d), gen);
+    QCheck.make(~print=((p, d, _)) => show(p, d), gen);
   };
 
   /* One definite mismatch rules out the whole arm, even beside a hole. */
   let mismatch_beats_indet = ((p, d, parts)) => {
     let actual = match_of(p, d);
     let env = List.concat_map(parts, ~f=((p, d)) => binding(p, d));
+    if (Final.pattern(p, d) == Next
+        && List.exists(parts, ~f=((p, d)) => Final.pattern(p, d) == Blocked)) {
+      QuickAndSlow.reach(decisive);
+    };
     List.for_all(parts, ~f=((p, d)) =>
       expect("leaf", match_of(p, d), judge(p, d, binding(p, d)))
     )
@@ -547,27 +634,59 @@ module HoleMatchLaw = {
       let ps = List.init(n, ~f=i => gen_pat("x" ++ Int.to_string(i), rs));
       let open_tail = QCheck.Gen.bool(rs);
       let vs = List.init(m, ~f=_ => gen_val(rs));
-      let d = exp_list(~open_tail, vs);
-      (ps, vs, open_tail, d);
+      /* Concentrate some draws on a hole next to a known mismatch.
+         Vary its depth and whether the hole is the remaining list. */
+      let (ps, vs, open_tail) =
+        switch (QCheck.Gen.int_bound(7, rs)) {
+        | 0 =>
+          let i = QCheck.Gen.int_range(0, 3, rs);
+          ([F.Pat.int(i)], [F.Exp.int(i + 1)], true);
+        | 1 => ([F.Pat.int(0)], [F.Exp.empty_hole(), gen_val(rs)], false)
+        /* The other draws vary the prefix, length, and tail independently. */
+        | _ => (ps, vs, open_tail)
+        };
+      (ps, vs, open_tail, exp_list(~open_tail, vs));
     };
-    QCheck.make(~print=((ps, _, _, d)) => show(F.Pat.list_lit(ps), d), gen);
+    QCheck.make(
+      ~print=((ps, _, _, d)) => show(F.Pat.list_lit(ps), d),
+      gen,
+    );
   };
 
   /* A cons with a variable tail binds exactly the remaining list. */
   let binds_the_tail = (ps, vs, open_tail, d) =>
     switch (ps, vs) {
     | ([p, ..._], [v, ...rest]) =>
+      QuickAndSlow.reach(tails);
       let env = binding(p, v) @ [("tl", exp_list(~open_tail, rest))];
-      expect("binds_the_tail", match_of(F.Pat.cons(p, F.Pat.var("tl")), d), judge(p, v, env));
+      expect(
+        "binds_the_tail",
+        match_of(F.Pat.cons(p, F.Pat.var("tl")), d),
+        judge(p, v, env),
+      );
     /* No pair of heads to compare. The length check still applies. */
-    | ([], _) | (_, []) => true
+    | ([], _)
+    | (_, []) => true
     };
 
   /* A list literal and its cons spelling agree on the decision and bindings. */
   let list_lit_matches_like_cons = ((ps, vs, open_tail, d)) => {
     let p = F.Pat.list_lit(ps);
     let actual = match_of(p, d);
-    expect("list_lit_matches_like_cons", actual, match_of(list_of_cons(ps), d))
+    if (open_tail
+        && List.length(ps) >= List.length(vs)
+        && Final.pattern(p, d) == Next) {
+      QuickAndSlow.reach(open_miss);
+    };
+    let bindings =
+      List.length(ps) == List.length(vs)
+        ? List.concat(List.map2_exn(ps, vs, ~f=binding)) : [];
+    expect(
+      "list_lit_matches_like_cons",
+      actual,
+      match_of(list_of_cons(ps), d),
+    )
+    && expect("list literal", actual, judge(p, d, bindings))
     && binds_the_tail(ps, vs, open_tail, d)
     && filling_preserves_the_match(p, d, actual);
   };
@@ -815,6 +934,7 @@ let tests = (
   @ QuickAndSlow.law(
       ~quick=100,
       ~count=2000,
+      ~aims=HoleMatchLaw.[decisive, undecided],
       "mismatch_beats_indet",
       HoleMatchLaw.arb_compound,
       HoleMatchLaw.mismatch_beats_indet,
@@ -822,6 +942,7 @@ let tests = (
   @ QuickAndSlow.law(
       ~quick=100,
       ~count=2000,
+      ~aims=HoleMatchLaw.[open_miss, tails, undecided],
       "list_lit_matches_like_cons",
       HoleMatchLaw.arb_list_match,
       HoleMatchLaw.list_lit_matches_like_cons,

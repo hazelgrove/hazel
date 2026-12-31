@@ -310,7 +310,8 @@ let rec observe =
     })
   | Cons(h, t) =>
     on_list(check => {
-      let cons = (x, xs) => together(check(h, x), observe(~annotations, t, xs));
+      let cons = (x, xs) =>
+        together(check(h, x), observe(~annotations, t, xs));
       switch (v.term) {
       | ListLit(([], _)) => Next
       | ListLit(([x, ...xs], ty)) => cons(x, Exp.temp(ListLit((xs, ty))))

@@ -34,8 +34,12 @@ let match_cons = (recur, p, tail, d) => {
 let rec match_list_lit = (recur, ps, d) =>
   switch (ps, DHExp.term_of(d)) {
   | ([p, ...ps], Cons(_)) =>
-    match_cons(recur, p, xs =>
-      match_list_lit(recur, ps, Ascriptions.transition_multiple(xs)), d)
+    match_cons(
+      recur,
+      p,
+      xs => match_list_lit(recur, ps, Ascriptions.transition_multiple(xs)),
+      d,
+    )
   /* For [] or a value without an exposed cons, unbox the length once. */
   | _ =>
     let* vs = Unboxing.unbox(ListLitn(List.length(ps)), d);
