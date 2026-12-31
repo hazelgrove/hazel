@@ -2041,7 +2041,7 @@ let go = (~was, ~join, ~root, ~writes_hash=false, ~d: Direction.t=Right, z) => {
   let changes = differences(was, code);
   switch (edit_of(changes)) {
   | Of_no_form => z
-  | edit =>
+  | (Of_no_delimiter | Of_one_token | Of_several) as edit =>
     let read =
       Option.value_map(
         comment_work(~writes_hash, changes), ~default=z, ~f=work =>
