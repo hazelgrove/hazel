@@ -183,6 +183,14 @@ let check_forms = (require, id, info, decision: ET.decision, links) => {
   };
 };
 
+let rec is_folded_type = (t: Typ.t) =>
+  switch (t.term) {
+  | Parens(inner) => is_folded_type(inner)
+  | Projector({ kind: Fold, _ }, _) => true
+  /* Any other type form is not a visible fold. */
+  | _ => false
+  };
+
 let at_tile = (~key as id, ~data as info) => {
   QuickAndSlow.reach(explained);
   let decision = ET.decide(~docs, ~indicated=Some(id), Some(info));
@@ -192,14 +200,26 @@ let at_tile = (~key as id, ~data as info) => {
     };
   require("has_answer", has_answer(decision));
   require("same_boolean", same_boolean(info, decision));
+  let links = fst(ET.color_map_of(~globals, decision));
   switch (info) {
   | InfoExp({ user_term: { term: Atom(Bool(_)), _ }, _ }) =>
     QuickAndSlow.reach(booleans)
-  | InfoTyp({ user_term: { term: Projector(_), _ }, _ }) =>
-    QuickAndSlow.reach(folds)
+  | InfoTyp({ user_term, _ }) when is_folded_type(user_term) =>
+    QuickAndSlow.reach(folds);
+    require(
+      "folded_type_hides_inner",
+      switch (decision) {
+      | Prose(msg) =>
+        String.is_substring(msg, ~substring="fold hides a type")
+        && Id.Map.is_empty(links)
+      | NoDoc
+      | Markdown(_)
+      | DrvSyntax(_)
+      | Doc(_) => false
+      },
+    );
   | _ => ()
   };
-  let links = fst(ET.color_map_of(~globals, decision));
   let term = Info.any_of(info);
   require("actual_targets", actual_targets(term, links));
   switch (term) {
