@@ -108,6 +108,7 @@ let samples_toggle = (~explain_this_inject, ~is_new: bool) => {
           if (active) {
             Effect.Ignore;
           } else {
+            Util.SampleAnchor.preserve();
             ProbeProj.Settings.go(SetWindow(mode));
             explain_this_inject(ExplainThisUpdate.SpecificityOpen(true));
           }

@@ -2417,12 +2417,15 @@ module M: Projector = {
       Settings.version := Settings.version^ + 1;
       model;
     | ToggleWindowMode =>
+      SampleAnchor.preserve(~scope=Id.cls(info.id), ());
       Settings.go(ToggleWindow);
       model;
-    | ToggleAutoRich => {
+    | ToggleAutoRich =>
+      SampleAnchor.preserve(~scope=Id.cls(info.id), ());
+      {
         ...model,
         rich_off: !model.rich_off,
-      }
+      };
     | ToggleDrawerMode =>
       Settings.version := Settings.version^ + 1;
       /* the chevron's handler schedules the focus restore (nav_bar_view) */

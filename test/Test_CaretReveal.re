@@ -248,6 +248,38 @@ let focus_in_drawer = () =>
     close("only when focus moved", 100., scroll());
   });
 
+/* Switching between Single and Many keeps the indicated sample at its screen
+   position, even if resizing the box first clamps its scroll offset. */
+let sample_position = () =>
+  on_page((_, box, _) => {
+    open Test_ProbeDrawer;
+    let info = probe([G.int(1), G.int(2)]);
+    let left = () =>
+      Js.Unsafe.get(box, "sampleX") -. Js.Unsafe.get(box, "scrollLeft");
+    let toggle = (x, clamped) => {
+      let before = left();
+      ignore(update(info, ToggleWindowMode, plain));
+      render("probe");
+      Js.Unsafe.set(box, "sampleX", x);
+      Js.Unsafe.set(box, "scrollLeft", clamped);
+      FakePage.layout();
+      close("same sample position", before, left());
+    };
+    Js.Unsafe.set(box, "sampleX", 600.);
+    Js.Unsafe.set(box, "scrollLeft", 100.);
+    in_window(
+      Single,
+      () => {
+        toggle(690., 100.);
+        toggle(600., 125.);
+      },
+    );
+    Js.Unsafe.set(box, "scrollLeft", 150.);
+    render("probe");
+    FakePage.layout();
+    close("later manual scroll", 450., left());
+  });
+
 /* Undo and redo can move the sample without giving focus to a new node. */
 let undo_drawer = () => {
   open Test_Undo;
@@ -559,6 +591,11 @@ let law =
 let tests = (
   "CaretReveal",
   [
+    test_case(
+      "a visible sample stays in place when toggled",
+      `Quick,
+      sample_position,
+    ),
     test_case("the margin band", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("one reading of the visible pane", `Quick, viewport),
