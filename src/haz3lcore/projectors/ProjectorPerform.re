@@ -732,7 +732,8 @@ let revalidate_projectors_in_segment =
     | Projector(pr) =>
       let inner0 = Piece.unparenthesize(pr.syntax);
       let (z1, inner_seg, inner_ch) = go_seg(z, inner0);
-      switch (MakeTerm.for_projection(inner_seg)) {
+      let (module P) = ProjectorInit.to_module(pr.kind);
+      switch (Option.bind(MakeTerm.for_projection(inner_seg), ~f=P.init)) {
       | None =>
         let z2 =
           switch (seg_root_id(inner_seg)) {
@@ -740,19 +741,21 @@ let revalidate_projectors_in_segment =
           | None => z1
           };
         (z2, inner_seg, true);
-      | Some(any) =>
-        switch (
-          ProjectorInit.init(pr.kind, Segment.parenthesize(inner_seg), any)
-        ) {
-        | None =>
-          let z2 =
-            switch (seg_root_id(inner_seg)) {
-            | Some(tid) => migrate_refractor(pr.id, tid, z1)
-            | None => z1
-            };
-          (z2, inner_seg, true);
-        | Some(syn) => inner_ch ? (z1, [syn], true) : (z1, [piece], false)
-        }
+      | Some(_) when inner_ch =>
+        /* Only a descendant changed. The enclosing view is still valid,
+           including its model and any probe attached to its ID. */
+        let syntax = Segment.parenthesize(inner_seg);
+        (
+          z1,
+          [
+            Projector({
+              ...pr,
+              syntax,
+            }),
+          ],
+          true,
+        );
+      | Some(_) => (z1, [piece], false)
       };
     };
 
