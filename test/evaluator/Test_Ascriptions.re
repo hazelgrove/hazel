@@ -126,6 +126,16 @@ let label_tests = [
     "let xs : ? = ([] : [Int]) in xs : [(a=?)]",
   ),
   cast_case(
+    "an empty list carrying a label hole keeps intermediate casts",
+    ~expect="[]:[(a=Int)]:[(b=Int)]:[(a=Int)]",
+    "let xs : [(?=Int)] = [] in let u : ? = xs in let y : ? = (u : [(a=Int)]) in let z : ? = (y : [(b=Int)]) in (z : [(a=Int)])",
+  ),
+  cast_case(
+    "that empty list with the label filled keeps the failed intermediate cast",
+    ~expect="[]:[(b=Int)]:[(a=Int)]",
+    "let xs : [(a=Int)] = [] in let u : ? = xs in let y : ? = (u : [(a=Int)]) in let z : ? = (y : [(b=Int)]) in (z : [(a=Int)])",
+  ),
+  cast_case(
     "a cast to a tuple type with a different label fails",
     ~expect="(a=2):(b=Int)",
     "let f = fun (x : (b=Int)) -> x in f((a=2) : ?)",
