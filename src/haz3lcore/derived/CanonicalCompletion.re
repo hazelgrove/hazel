@@ -421,7 +421,14 @@ let keeps_forms =
   /* complete_middle_shards settles a moved expression before the
      general pass that protects the owners of added delimiters. */
   let reads_again = shard < Tile.r_shard(outer) && Sort.equal(sort, Exp);
-  let rec check = (owner, place: Form.Expansion.place, before, seg: Segment.t) =>
+  let rec check =
+          (
+            ~inside: Form.Expansion.place,
+            owner,
+            place: Form.Expansion.place,
+            before,
+            seg: Segment.t,
+          ) =>
     switch (seg) {
     /* While the closer is still an offer, an inner definition
        can take the outer `in` only if another one can replace it.
@@ -451,25 +458,33 @@ let keeps_forms =
            && Segment.is_cut_at(~following=finishes ? rest : [], place, t)
          )
       && !(Tile.has_label(t, ["in"]) && takes_in(before))
-      && List.for_alli(t.children, ~f=(i, child) =>
-           check(
-             t.id,
-             Segment.place_inside(
-               ~in_case=place.in_case,
-               t,
-               List.nth_exn(t.shards, i),
-             ),
-             [],
-             child,
-           )
+      && List.for_alli(
+           t.children,
+           ~f=(i, child) => {
+             let child_place =
+               Segment.place_inside(
+                 ~in_case=place.in_case,
+                 t,
+                 List.nth_exn(t.shards, i),
+               );
+             check(~inside=child_place, t.id, child_place, [], child);
+           },
          )
       && check(
+           ~inside,
            owner,
-           Segment.after_form(place, t),
+           /* Completion closes an unfinished pattern before the next
+              item, as in {let[1;type}. */
+           Tile.is_semi(t)
+           && (
+             Sort.equal(inside.local, Mod) || Sort.equal(inside.local, Sig)
+           )
+             ? inside : Segment.after_form(place, t),
            [piece, ...before],
            rest,
          );
-    | [piece, ...rest] => check(owner, place, [piece, ...before], rest)
+    | [piece, ...rest] =>
+      check(~inside, owner, place, [piece, ...before], rest)
     };
   let rec fits = (before: Segment.t, after: Segment.t) =>
     switch (before, after) {
@@ -507,7 +522,7 @@ let keeps_forms =
              )
         )
         && TokenRuns.keeps_tokens(moved)
-        && check(t.id, inside, [], moved);
+        && check(~inside, t.id, inside, [], moved);
       };
       /* Until a bracket gets its closer the tokens to its right are
          still its peers. They can become its child on a split. */

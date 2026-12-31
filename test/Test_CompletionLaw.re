@@ -1225,6 +1225,7 @@ let unfinished = {
       ("let " ++ name ++ String.make(gap, ' '), "in", Some(3)),
       ("if(", "then", Some(2)),
       ("type", "{type", None),
+      ("module M:T{let[1;type", "}", None),
       ("type " ++ name, "{type==a=}in", None),
       ("type " ++ name, "{type " ++ name ++ "==a=1}in", None),
       ("module:a", "{let " ++ name ++ " == b = 1}", None),

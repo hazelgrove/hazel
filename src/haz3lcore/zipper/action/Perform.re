@@ -16,7 +16,7 @@ let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
   | None => Error(error)
   };
 
-/* When trailing padding separates an inserted delimiter from an
+/* When trailing padding separates an inserted delimiter from a
    word, operator or closing bracket on the right (including across gaps,
    which Settle.recut joins symbols across), place that space ahead of
    typing so letters or symbols never merge into the neighbor. */
