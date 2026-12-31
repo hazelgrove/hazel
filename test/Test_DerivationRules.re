@@ -539,6 +539,15 @@ let test_contexts_with_holes = () => {
     true,
     and_step([hole()], [a], [b]) == `Wrong,
   );
+  let incomplete = p => [p, hole()];
+  let shared = p => and_step(incomplete(a), incomplete(b), incomplete(p));
+  check(
+    bool,
+    "three assumptions cannot fit in two places",
+    true,
+    shared(v("C")) == `Wrong,
+  );
+  check(bool, "two assumptions fit", true, shared(a) == `Partial);
   is_partial(true, "[A, B], [?, B]", [a, b], [hole(), b]);
   is_partial(true, "[A, B], [B, ?]", [a, b], [b, hole()]);
   is_partial(true, "[B, ?], [A, B]", [b, hole()], [a, b]);

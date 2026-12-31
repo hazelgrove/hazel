@@ -72,6 +72,12 @@ let each_has_own = (~fits, ps: list(Drv.Exp.t), qs: list(Drv.Exp.t)): bool => {
   );
 };
 
+let is_complete = p => !DrvTerm.Any.contains_hole(Exp(p));
+let distinct = (ctx: list(Drv.Exp.t)) =>
+  List.fold(ctx, ~init=[], ~f=(ctx, p) =>
+    Drv.Exp.mem_ctx(p, ctx) ? ctx : [p, ...ctx]
+  );
+
 /* Whether filling the holes can make two contexts equal as sets. Any number
    of hypotheses can be filled to be the same as one without holes in the
    other context. Each of the rest needs a partner of its own there. (If each
@@ -82,11 +88,6 @@ let each_has_own = (~fits, ps: list(Drv.Exp.t), qs: list(Drv.Exp.t)): bool => {
    with a hole in the other, as in [?, ?] and [?], and this says no. */
 let fillable_ctx = (ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
   let fits = Drv.Exp.eq(~skip_hole=true);
-  let is_complete = p => !DrvTerm.Any.contains_hole(Exp(p));
-  let distinct =
-    List.fold(~init=[], ~f=(ctx, p) =>
-      Drv.Exp.mem_ctx(p, ctx) ? ctx : [p, ...ctx]
-    );
   let (ctx1, ctx2) = (distinct(ctx1), distinct(ctx2));
   let fits_in = (ctx, ctx') => {
     let complete = List.filter(ctx', ~f=is_complete);
@@ -96,6 +97,36 @@ let fillable_ctx = (ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
   };
   fits_in(ctx1, ctx2) && fits_in(ctx2, ctx1);
 };
+
+/* With three or more incomplete occurrences, different pairs can use
+   the same blank for different hypotheses. Every complete hypothesis
+   anywhere in the group needs its own place in every occurrence. */
+let conflicting_context = (group: list(specced)) =>
+  switch (group) {
+  | [_, _, _, ..._] =>
+    let contexts =
+      List.filter_map(
+        group,
+        ~f=
+          fun
+          | (_, Exp({ term: Ctx(ctx), _ })) as matched =>
+            Some((matched, ctx))
+          /* Only concrete context lists constrain the available slots. */
+          | _ => None,
+      );
+    let required =
+      List.concat_map(contexts, ~f=((_, ctx)) =>
+        List.filter(ctx, ~f=is_complete)
+      )
+      |> distinct;
+    List.find_map(contexts, ~f=((matched, ctx)) =>
+      each_has_own(~fits=Drv.Exp.eq(~skip_hole=true), required, ctx)
+        ? None : Some(FailMatch(matched))
+    );
+  | []
+  | [_]
+  | [_, _] => None
+  };
 
 let agree_ctx = (~skip_hole) => skip_hole ? fillable_ctx : Drv.Exp.eq_ctx;
 
@@ -537,6 +568,11 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
       [concl_syntax, ...prems_syntax],
       (String.Map.empty, []),
     );
+  let res =
+    switch (List.find_map(Map.data(matches), ~f=conflicting_context)) {
+    | Some(failure) => res @ [failure]
+    | None => res
+    };
   let (m, n) = (List.length(prems), List.length(prems_syntax));
   if (m != n) {
     res @ [Mismatch(m, n)];
