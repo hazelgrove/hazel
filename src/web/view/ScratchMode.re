@@ -589,6 +589,9 @@ let encode_share = text =>
 let decode_share = data =>
   switch (String.lsplit2(data, ~on=':')) {
   | None => None
+  /* Query decoding can leave a partial UTF-8 sequence. Converting it to
+     JavaScript would silently substitute a three-byte replacement character. */
+  | Some((_, encoded)) when !Stdlib.String.is_valid_utf_8(encoded) => None
   | Some((length, encoded)) =>
     Option.try_with(() => StringUtil.decompress(encoded))
     |> Option.filter(~f=text => String.equal(length, share_length(text)))

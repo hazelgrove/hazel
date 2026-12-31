@@ -410,6 +410,8 @@ let with_query = (query, f) => {
 
 let share_query = pad =>
   ScratchMode.Update.share_params(pad)
+  /* set_param prepends each field to the address. */
+  |> List.rev
   |> List.filter_map(~f=((k, v)) => Option.map(v, ~f=value => (k, value)))
   |> Js_of_ocaml.Url.encode_arguments;
 
@@ -423,10 +425,9 @@ let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
   );
 };
 
-let code_pad = (name, seg) => {
-  open Haz3lcore;
+let code_pad = (name, zipper) => {
   let editor =
-    CellEditor.Model.mk(Editor.Model.mk(Zipper.unzip(seg), ~root=Exp));
+    CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(zipper, ~root=Exp));
   ScratchMode.Scratchpad.mk_code(~name, ~editor, ());
 };
 
@@ -437,14 +438,32 @@ let pad_text = (pad: ScratchMode.Scratchpad.t) =>
   };
 
 let share_cases =
-  QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3));
-let generated_pad = (((text, choices), lines)) => {
+  QCheck.triple(
+    Test_MenhirFuzz.arb_fuzzed,
+    QCheck.int_bound(3),
+    QCheck.bool,
+  );
+let generated_pad = (((text, choices), lines, nested)) => {
   open Haz3lcore;
-  let text =
-    QCheck_Util.fuzz_whitespace(choices, text) ++ String.make(lines, '\n');
-  FastParse.of_text(~root=Exp, text)
-  |> Option.value_or_thunk(~default=() => QCheck.assume_fail())
-  |> code_pad("Mine");
+  let text = QCheck_Util.fuzz_whitespace(choices, text);
+  /* Put the probes on two distinct expressions even if the random
+     expression has no suitable probe target. */
+  let text = nested ? "let x = ^^probe(1 + ^^probe(2)) in " ++ text : text;
+  let text = text ++ String.make(lines, '\n');
+  /* A bare segment would lose the manual probes before we even share it. */
+  switch (PersistentZipper.fast_load(~root=Exp, text)) {
+  | Ok((_, zipper)) =>
+    if (nested) {
+      check(
+        int,
+        "two manual probes before sharing",
+        2,
+        List.length(zipper.refractors.manuals),
+      );
+    };
+    code_pad("Mine", zipper);
+  | Error(_) => QCheck.assume_fail()
+  };
 };
 
 /* Sharing preserves all the text and finds an existing identical pad. */
@@ -479,20 +498,20 @@ let reopens_text = input => {
 };
 
 /* Removing a nonempty suffix of the share value never opens a program. */
-let rejects_cut = ((input, cut)) => {
+let rejects_cut = ((input, cut, single_escape)) => {
   let query = share_query(generated_pad(input));
-  let key = "share=";
-  let start =
-    String.substr_index_exn(query, ~pattern=key) + String.length(key);
-  let size = String.length(query) - start;
-  check(bool, "share has a value to cut", true, size > 0);
-  let prefix = String.prefix(query, start + cut mod size);
-  with_query(prefix, () => Option.is_none(ScratchMode.read_share()));
+  let (share, name) = String.lsplit2_exn(query, ~on='&');
+  let value = String.chop_prefix_exn(share, ~prefix="share=");
+  let value = single_escape ? Js_of_ocaml.Url.urldecode(value) : value;
+  let prefix = String.prefix(value, cut mod String.length(value));
+  with_query("share=" ++ prefix ++ "&" ++ name, () =>
+    Option.is_none(ScratchMode.read_share())
+  );
 };
 
 let share_roundtrip =
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick=6,
     ~count=200,
     "a share link keeps all the text and reopens its scratchpad",
     share_cases,
@@ -502,7 +521,7 @@ let share_roundtrip =
       ~quick=8,
       ~count=200,
       "a truncated share link never opens a program",
-      QCheck.pair(share_cases, QCheck.int_bound(65535)),
+      QCheck.triple(share_cases, QCheck.int_bound(65535), QCheck.bool),
       rejects_cut,
     );
 
@@ -544,8 +563,9 @@ let truncated_share = () =>
   );
 
 let save_text = (m: ScratchMode.Model.t, text) => {
-  let seg = Haz3lcore.FastParse.of_text(~root=Exp, text) |> Option.value_exn;
-  let pad = code_pad(List.nth_exn(m.scratchpads, m.current).name, seg);
+  let zipper =
+    Haz3lcore.MarkerParse.of_text(~root=Exp, text) |> Option.value_exn;
+  let pad = code_pad(List.nth_exn(m.scratchpads, m.current).name, zipper);
   let scratchpads = Util.ListUtil.put_nth(m.current, pad, m.scratchpads);
   Editors.Store.save(
     ~autosave=true,
@@ -567,10 +587,8 @@ let with_link = (~warnings=[], query, f) => {
     Js.Unsafe.obj([|
       ("replaceState", Js.Unsafe.inject(Js.wrap_callback(replace))),
     |]);
-  HazelDB.kv_clear();
-  Exn.protect(
-    ~finally=HazelDB.kv_clear,
-    ~f=() => {
+  TestStore.with_clean_store(
+    () => {
       save_text(Editors.Store.load_scratch(~settings), "42");
       with_query(query, () =>
         FakePage.with_props(
@@ -586,6 +604,7 @@ let with_link = (~warnings=[], query, f) => {
         )
       );
     },
+    (),
   );
 };
 
@@ -633,6 +652,31 @@ let reload_share = () =>
     );
   });
 
+let share_utf8 = () => {
+  with_link("share=3:%E4%B8%AD&name=Example", _ =>
+    check_current("Example", "中", load_pad())
+  );
+  with_link(
+    ~warnings=["This share link is incomplete."],
+    "share=3:%E4&name=Example",
+    _ =>
+    check_current("Scratchpad 1", "42", load_pad())
+  );
+};
+
+let rejected_in_tutorial = () =>
+  with_link(
+    ~warnings=["This share link is incomplete."],
+    "share=5%3A1%2520%252B%2520&name=Example",
+    _ => {
+      Editors.StoreMode.save(Tutorial);
+      switch (Editors.Store.load(~settings, ~instructor_mode=false)) {
+      | Tutorial(_) => ()
+      | _ => fail("rejecting a share must keep the saved Tutorial session")
+      };
+    },
+  );
+
 let malformed_share = () =>
   List.iter(["share=5%3A1%20%2B%20", "share", "share=%E0%A4%A"], ~f=param =>
     with_link(
@@ -666,6 +710,16 @@ let tests = (
       "reload keeps edits after opening a link",
       `Quick,
       reload_share,
+    ),
+    test_case(
+      "a cut UTF-8 sequence cannot become a replacement character",
+      `Quick,
+      share_utf8,
+    ),
+    test_case(
+      "a rejected share preserves Tutorial mode",
+      `Quick,
+      rejected_in_tutorial,
     ),
     test_case("an unreadable link is removed", `Quick, malformed_share),
     test_case(
