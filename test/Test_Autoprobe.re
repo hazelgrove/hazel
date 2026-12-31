@@ -591,31 +591,6 @@ let step_into_tests = [
     (),
   ),
   step_into(
-    ~name="a call through a module before evaluation",
-    ~fn="f",
-    ~program="module M = { let f = fun x -> x } in M.f(1)",
-    ~body="fun x -> x",
-    ~param="<none>",
-    (),
-  ),
-  step_into(
-    ~name="a nested member through parens",
-    ~fn="f",
-    ~program="module M = { module N = { let f(x) = x + 2 } } in (M.N.f)(1)",
-    ~body="x + 2",
-    ~param="x",
-    (),
-  ),
-  step_into(
-    ~name="a folded member does not resolve to a same-named local",
-    ~fn="f",
-    ~program=
-      "let f = fun y -> 0 in module M = { let f = fun x -> x } in ^^fold(M.f)(1)",
-    ~body="fun x -> x",
-    ~param="<none>",
-    (),
-  ),
-  step_into(
     ~name="a builtin is not a static jump target",
     ~fn="map",
     ~program="(map)(1)",
@@ -697,17 +672,45 @@ let step_into_tests = [
   ),
 ];
 
-let wrapped_calls =
-  List.map(["(f)", "^^fold(f)", "(^^fold((f)))"], ~f=head =>
-    step_into(
-      ~name="no recorded frame for " ++ head,
-      ~fn="f",
-      ~program="let f = fun (a, b) -> a + b in " ++ head ++ "(1)",
-      ~body="fun (a, b) -> a + b",
-      ~param="<none>",
-      (),
-    )
+/* Qualifying the call and wrapping its head preserve the destination
+   of Step Into, even in the presence of another f. */
+let visible_definition = ((modules, folds, sugar, n)) => {
+  let rhs = "x + " ++ Int.to_string(n);
+  let body = sugar ? rhs : "fun x -> " ++ rhs;
+  let binding = (sugar ? "let f(x) = " : "let f = ") ++ body;
+  let definition =
+    List.fold_right(modules, ~init=binding, ~f=(name, inner) =>
+      "module " ++ name ++ " = { " ++ inner ++ " }"
+    );
+  let path = String.concat(~sep=".", modules @ ["f"]);
+  let head =
+    List.fold(folds, ~init=path, ~f=(head, fold) =>
+      (fold ? "^^fold(" : "(") ++ head ++ ")"
+    );
+  let program =
+    "let f = fun y -> 0 in " ++ definition ++ " in " ++ head ++ "(1)";
+  let expected = (body, sugar ? "x" : "<none>");
+  let target =
+    step_into_resolution(~recorded=None, ~reachable=true, ~fn="f", program);
+  check(pair(string, string), program, expected, target);
+  true;
+};
+
+let wrapped_calls = {
+  let name =
+    QCheck.make(
+      ~print=Fn.id,
+      MenhirParser.AST.gen_constructor_ident(~minimal_idents=true),
+    );
+  let chain = item => QCheck.list_size(QCheck.Gen.int_bound(3), item);
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    "Step Into reaches the visible definition through paths and wrappers",
+    QCheck.(quad(chain(name), chain(bool), bool, int_bound(9))),
+    visible_definition,
   );
+};
 
 /* The syntax that each call in [program] records as the definition of what it
    calls, for all expressions probed. */
