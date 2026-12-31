@@ -394,6 +394,38 @@ let resolve =
   | Structural(_) => (a, z)
   };
 
+/* Typing a closing quote steps past the rest of its literal. If the paste
+   can close it, read that rest after the clipboard, then put the caret
+   back between them. */
+let paste_text = (clipboard, z: Zipper.t, ~root) => {
+  OptUtil.Syntax.(
+    switch (z.caret, Zipper.caret_token(z)) {
+    | (Inner(i), Some(token))
+        when
+          Token.is_string_or_comment(token)
+          && String.contains(clipboard, token.[0]) =>
+      let (before, after) = Token.split_nth(token, i + 1);
+      let (_, closing) = Token.delims(token);
+      let* zipper_init =
+        Insert.replace_shard_inplace(Right, before ++ closing, z, ~root);
+      let* pasted = Parser.to_zipper(~root, ~zipper_init, clipboard ++ after);
+      /* An unmatched quote can leave the caret inside a new literal.
+         move_over counts from the token boundary. */
+      let inside =
+        switch (pasted.caret) {
+        | Outer => 0
+        | Inner(n) => n + 1
+        };
+      Zipper.move_over(
+        Left,
+        Token.length(after) - inside,
+        Zipper.Caret.set(Outer, pasted),
+      );
+    | _ => Parser.to_zipper(~root, ~zipper_init=z, clipboard)
+    }
+  );
+};
+
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
@@ -451,12 +483,11 @@ let act =
                around it, which pasted text replaces. Read the first key
                before joining the two sides. Otherwise replacing the space in
                `hint a` starts by turning the keyword into `hinta`. */
-            : Parser.to_zipper(
-                ~root,
-                ~zipper_init=
-                  Selection.is_empty(z.selection)
-                    ? z : Zipper.normalize_and_destroy_selection(z, ~root),
+            : paste_text(
                 clipboard,
+                Selection.is_empty(z.selection)
+                  ? z : Zipper.normalize_and_destroy_selection(z, ~root),
+                ~root,
               )
         )
         |> return(CantPaste);

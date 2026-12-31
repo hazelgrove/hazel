@@ -371,6 +371,37 @@ let wrap_law =
     keeps_outside,
   );
 
+/* Pasting in a string keeps the suffix immediately to the right of the caret. */
+let paste_in_order = ((n, clip, selected)) => {
+  let rest = (n == 0 ? "b" : string_of_int(n)) ++ "\"";
+  let start = "\"a" ++ (selected ? "§z¦" : "¦") ++ rest;
+  let after =
+    Test_Editing.perform(Test_Editing.parse_zipper(start), [Paste(clip)]);
+  let expected = "\"a" ++ clip ++ "!" ++ rest;
+  let got = text(Test_Editing.perform(after, [Insert("!")]));
+  String.equal(text(after), "\"a" ++ clip ++ rest)
+  && String.equal(got, expected)
+  || QCheck.Test.fail_reportf(
+       "paste_in_order: %S gave %S instead of %S",
+       start,
+       got,
+       expected,
+     );
+};
+
+let paste_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=30,
+    "paste_in_order",
+    QCheck.triple(
+      QCheck.int_bound(89),
+      QCheck.oneof_list([{|"x"|}, {|#"x"#|}, "#x#"]),
+      QCheck.bool,
+    ),
+    paste_in_order,
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -381,7 +412,7 @@ let tests = (
     ),
     delete_suffix,
     sum_probe,
-    ...probe_law @ wrap_law @ law,
+    ...probe_law @ wrap_law @ paste_law @ law,
   ]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>
