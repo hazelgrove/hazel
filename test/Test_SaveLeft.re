@@ -446,7 +446,7 @@ let file_without_documentation = () => {
       ...Test_LivePage.small_export(Off),
       documentation: "",
     }
-    |> Export.yojson_of_all
+    |> Export.to_json
     |> Yojson.Safe.to_string;
   /* Not a color scheme, so the import applies no theme: that needs a
      document, which Node has not. */

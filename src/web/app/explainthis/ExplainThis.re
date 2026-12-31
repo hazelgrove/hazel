@@ -1428,7 +1428,8 @@ let decide =
         | (FilterAction(act), _, _) =>
           get_message(FilterExp.filter_action_exps(act))
         | (_, _, Some(v)) => basic(AppExp.conaps(~name=v, ~x_id, ~arg_id))
-        | (_, LivelitName(_), None) => basic(AppExp.livelitaps(~x_id, ~arg_id))
+        | (_, LivelitName(_), None) =>
+          basic(AppExp.livelitaps(~x_id, ~arg_id))
         | (_, _, None) => basic(AppExp.funaps(~x_id, ~arg_id))
         };
       | DeferredAp(x, args) =>

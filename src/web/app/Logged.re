@@ -33,7 +33,7 @@ module Update = {
   // let sexp = History.Update.sexp_of_t(action);
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  let update =
+  let apply =
       (
         ~import_log,
         ~get_log_and,
@@ -215,6 +215,17 @@ module Update = {
           replay_messages: model.replay_messages,
         },
       };
+    };
+
+  /* Refusal unwinds before saving the page, logging the action, clearing
+     undo or resetting for replay. There is no import dialog in the page. */
+  let update = (~import_log, ~get_log_and, ~schedule_action, action, model) =>
+    try(apply(~import_log, ~get_log_and, ~schedule_action, action, model)) {
+    | ExportFormat.Refused =>
+      Js_of_ocaml.Dom_html.window##alert(
+        Js_of_ocaml.Js.string(ExportFormat.message),
+      );
+      Updated.return_quiet(model);
     };
 
   let calculate =

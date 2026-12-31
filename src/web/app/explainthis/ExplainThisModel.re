@@ -157,10 +157,18 @@ let get_form_and_options =
 [@deriving (show({ with_path: false }), yojson, sexp)]
 type explainthismodel = t;
 
-module Store =
-  Store.F({
-    [@deriving (show({ with_path: false }), yojson, sexp)]
+/* Form and example ids changed together. Check the version before
+   attempting to decode feedback, even an empty selection. */
+module Store = {
+  include Store.F({
+    [@deriving (show({ with_path: false }), yojson)]
     type t = explainthismodel;
+    let sexp_of_t = ExportFormat.write_sexp(sexp_of_explainthismodel);
+    let t_of_sexp = ExportFormat.read_sexp(explainthismodel_of_sexp);
     let default = () => init;
     let key = Store.ExplainThis;
   });
+
+  /* The generic store exports raw bytes, which could be stale. */
+  let export = () => serialize(load());
+};
