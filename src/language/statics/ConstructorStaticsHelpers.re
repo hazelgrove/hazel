@@ -507,9 +507,9 @@ let applied_marks = (~applied, name, typ, marks) =>
   applied && List.is_empty(marks) && takes_no_argument(typ)
     ? [Mark.CtrExtraArg(name)] : marks;
 
-let exp_typ = (~applied=false, ctx, name, ana, ty) => {
+let exp_typ = (ctx, name, ana, ty) => {
   let { typ, marks, _ } = resolve(ctx, name, ana, ty);
-  (typ, applied_marks(~applied, name, typ, marks));
+  (typ, marks);
 };
 
 let pat_typ = (~is_ap_head, ~qualified=?, ctx, name, ana, ty) => {

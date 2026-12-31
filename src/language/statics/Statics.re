@@ -298,21 +298,21 @@ let constructor_target = (head, ana) =>
    If C takes no argument we still know which C it is. Check it against
    the same arrow as any other function position. */
 let any_fn = Arrow(syn, syn) |> Typ.temp;
-let constructor_head = (ctx, ana, name) =>
+let constructor_head = (~deferred=false, ctx, ana, name) =>
   switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
-  /* A function expected of the application can identify the family,
-     but its eventual result cannot supply this call's type arguments.
-     Let owner_args count the application itself as an arrow. */
+  /* The expected result identifies the family even under several arrows.
+     A deferred call still has its input arrow. Only a full call
+     needs another arrow for owner_args to count. */
   | Some(_) when Typ.is_arrow(Typ.head(ctx, ana)) => (
       any_fn,
-      Arrow(syn, ana) |> Typ.temp,
+      deferred ? ana : Arrow(syn, ana) |> Typ.temp,
     )
   | Some(ty) => (Typ.is_arrow(ty) ? ty : any_fn, ty)
   | None => (any_fn, any_fn)
   };
 
 /* A capitalized name may name a variable, as a module's name does. */
-let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t) => {
+let fn_ana = (~deferred, ctx: Ctx.t, ana: Typ.t, fn: Exp.t) => {
   let names_variable = name =>
     switch (Ctx.lookup_value(ctx, name)) {
     | Some(Variable(_)) => true
@@ -321,7 +321,7 @@ let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t) => {
     };
   switch (Exp.strip_wrappers(fn).term) {
   | Constructor(name, _) when !names_variable(name) =>
-    constructor_head(ctx, ana, name)
+    constructor_head(~deferred, ctx, ana, name)
   /* C@<T> needs the result to find C's family. The type arguments
      themselves determine which instance is applied here. */
   | Dot(_)
@@ -3878,7 +3878,7 @@ and uexp_to_info_map_core =
         /* If this is a builtin with custom statics */
         let custom_statics = custom_statics_of_head(ctx, fn);
 
-        let (fn_ana, lookup) = fn_ana(ctx, ana, fn);
+        let (fn_ana, lookup) = fn_ana(~deferred=false, ctx, ana, fn);
         let (fn, fn_elab, m) =
           go(~ana=fn_ana, ~ap_head=Direct(lookup), fn, m);
         switch (custom_statics) {
@@ -4043,9 +4043,21 @@ and uexp_to_info_map_core =
       /* If this is a builtin with custom statics */
       let custom_statics = custom_statics_of_head(ctx, fn);
 
-      let (fn_ana, lookup) = fn_ana(ctx, ana, fn);
+      let (fn_ana, lookup) = fn_ana(~deferred=true, ctx, ana, fn);
       let (fn, fn_elab, m) =
         go(~ana=fn_ana, ~ap_head=Deferred(lookup), fn, m);
+      /* Parentheses and projectors leave the mark on the inner head. */
+      let head = Exp.strip_wrappers(fn.user_term);
+      let head_info =
+        phys_equal(head, fn.user_term)
+          ? fn
+          : Option.value(Map.lookup_exp(Exp.rep_id(head), m), ~default=fn);
+      let extra_argument =
+        switch (head_info.marks) {
+        | [CtrExtraArg(_)] => true
+        /* Only that diagnostic already accounts for the missing function. */
+        | _ => false
+        };
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       /* As for a tuple */
@@ -4226,13 +4238,7 @@ and uexp_to_info_map_core =
                   partial,
                 ),
               ~elab_syn_ty=Arrow(partial.left, ty_out) |> Typ.temp,
-              /* The head already explains why there is no partial function. */
-              ~mark_mismatch=
-                !
-                  Option.exists(
-                    DHExp.constructor_type(fn_elab),
-                    ~f=ConstructorStaticsHelpers.takes_no_argument,
-                  ),
+              ~mark_mismatch=!extra_argument,
               ~marks,
               ~co_ctx=CoCtx.union([fn_co_ctx, arg_co_ctx]),
               ~probe_targets=

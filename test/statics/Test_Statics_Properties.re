@@ -917,7 +917,14 @@ let constructor_use: QCheck.arbitrary(constructor_use) = {
     let expected =
       oneof_list(in_scope ? ["", " : Int"] @ by_sum : by_sum, rs);
     let ctr = oneof_list(["A", "B"], rs);
-    let head = oneof_list([ctr, "(" ++ ctr ++ ")"], rs);
+    let pattern = oneof_list([ctr, "(" ++ ctr ++ ")"], rs);
+    let head =
+      switch (sum) {
+      | "M.T" when bool(rs) => "M." ++ ctr
+      | "T(Int)" when bool(rs) => ctr ++ "@<Int>"
+      | _ => ctr
+      };
+    let head = oneof_list([head, "(" ++ head ++ ")"], rs);
     let (in_exp, applied, use) =
       oneof_list(
         [
@@ -926,8 +933,8 @@ let constructor_use: QCheck.arbitrary(constructor_use) = {
           (true, true, head ++ "(_)"),
           (true, true, head ++ "(1, _)"),
           (true, true, "1 |> " ++ head),
-          (false, false, head),
-          (false, true, head ++ "(n)"),
+          (false, false, pattern),
+          (false, true, pattern ++ "(n)"),
         ],
         rs,
       );
@@ -998,6 +1005,58 @@ let extra_arguments_are_marked =
         || fail("exactly_the_extra_argument")
       );
     },
+  );
+
+let deferred_constructor = {
+  open QCheck.Gen;
+  let gen = rs => {
+    let (prefix, head, sum) =
+      oneof_list(
+        [
+          ("type T(a) = + B(a) in ", "B", "T(Int)"),
+          ("type T(a) = + B(a) in ", "B@<Int>", "T(Int)"),
+          ("module M = { type T(a) = + B(a) } in ", "M.B", "M.T(Int)"),
+        ],
+        rs,
+      );
+    let head =
+      oneof_list(
+        [
+          head,
+          "(" ++ head ++ ")",
+          "^^fold(" ++ head ++ ")",
+          "^^probe(" ++ head ++ ")",
+        ],
+        rs,
+      );
+    let expected =
+      oneof_list(
+        ["Bool -> " ++ sum, "Int -> Bool", "Int -> Int -> " ++ sum],
+        rs,
+      );
+    let program = suffix =>
+      prefix ++ "(" ++ head ++ suffix ++ " : " ++ expected ++ ")";
+    (program(""), program("(_)"));
+  };
+  QCheck.make(~print=snd, gen);
+};
+
+/* Deferring the only payload preserves the bare constructor's mismatch. */
+let deferred_mismatch = ((bare, deferred)) =>
+  switch (constructor_errors(bare)) {
+  | [Mark.ExpectationMismatch(_)] as expected =>
+    List.equal(equal_mark, expected, constructor_errors(deferred))
+    || QCheck.Test.fail_report("deferred_mismatch")
+  | _ => QCheck.Test.fail_report("bare constructor must have one mismatch")
+  };
+
+let deferred_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=60,
+    "Deferring a unary constructor preserves its mismatch",
+    deferred_constructor,
+    deferred_mismatch,
   );
 
 let tests = (
@@ -1326,5 +1385,6 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
     ),
   ]
   @ extra_arguments_are_marked
+  @ deferred_law
   @ elaboration_laws,
 );

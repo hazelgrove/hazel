@@ -1320,6 +1320,21 @@ let tests = (
       "Constructor A takes no argument",
     ),
     marked_once(
+      "A deferred constructor keeps its expected payload",
+      "(Some(_) : Bool -> Option(Int))",
+      "Expecting type Bool -> Option(Int) but got inconsistent type Int -> Option(Int)",
+    ),
+    marked_once(
+      "A supplied field of a deferred constructor is checked at its instance",
+      "type T(a) = + B((a,a)) in let f : Int -> T(Int) = B(true,_) in f(0)",
+      "Expecting type Int but got inconsistent type Bool",
+    ),
+    marked_once(
+      "An explicitly instantiated nullary constructor cannot be deferred",
+      "None@<Int>(_)",
+      "Constructor None takes no argument",
+    ),
+    marked_once(
       "A nullary constructor given its types and applied is marked once",
       "(None@<Int>)(3)",
       "Constructor None takes no argument",
