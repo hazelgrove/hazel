@@ -130,7 +130,9 @@ module Update = {
       switch (state.editors) {
       | Scratch(m) => restore_mode(m, x => Scratch(x))
       | Documentation(m) => restore_mode(m, x => Documentation(x))
-      | _ => state
+      | Tutorial(_)
+      | Exercises(_)
+      | Config(_) => state
       };
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
