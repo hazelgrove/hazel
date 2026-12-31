@@ -1039,21 +1039,36 @@ let leads_to_its_binder = (map, info: Info.t, site: Id.t) =>
     )
   };
 
+/* Every reference in these closed programs has a declaration, except the
+   built-in Int. A declaration itself has no outgoing link. */
+let needs_link = (info: Info.t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Var(_) | Constructor(_), _ }, _ })
+  | InfoPat({ user_term: { term: Constructor(_), _ }, _ }) => true
+  | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+    !is_declared_here(info) && !String.equal(TyVar.written(x), "Int")
+  /* Other terms are binders or have no name. */
+  | _ => false
+  };
+
 let each_name_leads_to_its_binder = (map: Statics.Map.t): bool =>
-  Id.Map.for_alli(map, ~f=(~key as id, ~data as info) =>
-    switch (Info.get_binding_site(info)) {
-    | Some(site) when Id.equal(id, Info.id_of(info)) =>
-      !is_declared_here(info)
-      && leads_to_its_binder(map, info, site)
+  List.for_all(
+    Test_CursorInspector.infos_in(map),
+    ~f=info => {
+      let needed = needs_link(info);
+      (
+        switch (Info.get_binding_site(info)) {
+        | Some(site) => needed && leads_to_its_binder(map, info, site)
+        | None => !needed
+        }
+      )
       || QCheck.Test.fail_reportf(
-           "%s, a %s, does not lead to its binder",
+           "%s, a %s, %s",
            Option.value(name_of(info), ~default="a term without a name"),
            Cls.show(Info.cls_of(info)),
-         )
-    /* The other ids of a term say the same. */
-    | Some(_)
-    | None => true
-    }
+           needed ? "does not lead to its binder" : "has an unexpected link",
+         );
+    },
   );
 
 /* Programs mixing outer type aliases with sums whose constructors may share
