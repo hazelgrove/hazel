@@ -699,7 +699,7 @@ let depth = () => {
     );
   let shown = (model: Web.EvalResult.Model.t) =>
     Util.Calc.get_value(model.result);
-  let stage = (expected, model) => {
+  let footer = model => {
     let settings = Web.Settings.Model.init;
     let globals =
       Web.Globals.Model.init(
@@ -722,7 +722,16 @@ let depth = () => {
         model,
       );
     module H = Virtual_dom_test_helpers.Node_helpers;
-    let node = Virtual_dom.Vdom.Node.div(footer) |> H.unsafe_convert_exn;
+    Virtual_dom.Vdom.Node.div(footer) |> H.unsafe_convert_exn;
+  };
+  let stage = (expected, model) => {
+    let node = footer(model);
+    check(
+      int,
+      "no stepper for a missing program",
+      0,
+      List.length(H.select(node, ~selector=".stepper")),
+    );
     check(
       string,
       "the footer reports the stage",
@@ -741,10 +750,34 @@ let depth = () => {
         "shallow program ran",
         Equality.syntactic.exp(result, F.Exp.int(expected)),
       )
-    | _ => fail("evaluation did not resume")
+    | ResultPending(_)
+    | ResultFail(_) => fail("evaluation did not resume")
     };
   let short = calculate(statics("2"), failed);
   value(2, short);
+  let stepping =
+    Web.EvalResult.Update.update(
+      ~settings=Web.Settings.Model.init,
+      ToggleStepper,
+      short,
+    ).
+      model;
+  let failed = calculate(deep, stepping);
+  stage(Checking, failed);
+  let resumed = calculate(statics("6"), failed);
+  value(6, resumed);
+  let shows_stepper = model =>
+    check_true(
+      "stepper visible",
+      !List.is_empty(H.select(footer(model), ~selector=".stepper")),
+    );
+  shows_stepper(resumed);
+  List.iter([ProgramResult.Timeout, NestedTooDeeply(Evaluation)], ~f=err =>
+    shows_stepper({
+      ...resumed,
+      result: OldValue(ResultFail(err)),
+    })
+  );
   let request = statics("3");
   let failed =
     calculate(

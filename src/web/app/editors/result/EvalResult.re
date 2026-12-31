@@ -498,6 +498,9 @@ module Update = {
            )
         |> Calc.save
         |> (x => Model.Evaluation(x));
+      /* Keep the chosen display for the next edit. The placeholder for
+         failed checking has no steps. */
+      | Stepper(_) when Haz3lcore.CachedStatics.is_too_deep(statics) => display
       | Stepper(stepper) =>
         Model.Stepper(
           StepperView.Update.calculate(
@@ -620,6 +623,7 @@ module Selection = {
       mr.display,
     ) {
     | (Nothing, _, _)
+    | (Message(NestedTooDeeply(Checking)), Stepper(_), Stepper(_))
     | (Message(_), Evaluation(_), Evaluation(_)) => Cursor.empty
     | (Message(_) | Editor(_), _, _) => of_selection()
     };
@@ -751,28 +755,35 @@ module View = {
         ~selected: option(Selection.t),
         ~locked,
         model: Model.t,
-      ) =>
-    switch (model.display) {
-    | _
-        when
-          Model.shown(
-            ~dynamics=globals.settings.core.dynamics,
-            Calc.get_value(model.result),
-          )
-          == Nothing =>
-      []
-    | Evaluation(editor) => [
-        live_eval(
-          ~globals,
-          ~signal,
-          ~inject,
-          ~selected=selected == Some(Evaluation()),
+      ) => {
+    let result = Calc.get_value(model.result);
+    let evaluation = (~locked, editor) =>
+      live_eval(
+        ~globals,
+        ~signal,
+        ~inject,
+        ~selected=selected == Some(Evaluation()),
+        ~locked,
+        result,
+        editor,
+      );
+    switch (
+      Model.shown(~dynamics=globals.settings.core.dynamics, result),
+      model.display,
+    ) {
+    | (Nothing, _) => []
+    /* A failed evaluation still has a program to step through. A failed
+       check has only the message, so omit the stepper toggle too. */
+    | (Message(NestedTooDeeply(Checking)), _) => [
+        evaluation(~locked=true, None),
+      ]
+    | (Message(_) | Editor(_), Evaluation(editor)) => [
+        evaluation(
           ~locked,
-          model.result |> Calc.get_value,
           editor |> Calc.get_saved_exc(~print="result editor missing"),
         ),
       ]
-    | Stepper(s) =>
+    | (Message(_) | Editor(_), Stepper(s)) =>
       StepperView.View.view(
         ~globals,
         ~selected=
@@ -788,6 +799,7 @@ module View = {
         s,
       )
     };
+  };
 
   let test_status_icon_view =
       (~font_metrics, insts, ms: Haz3lcore.Measured.Shards.t): option(Node.t) =>
