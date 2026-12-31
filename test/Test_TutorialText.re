@@ -321,6 +321,16 @@ string_mean(["1", "2", "3"])|},
 
 let export_tests =
   [
+    test_case("indented lesson solution stays out of student code", `Quick, () => {
+      let spec = Lazy.force(TutorialText.lesson_of(0, ("answer.hzt", "@code\n1\n @solution\n2")).spec);
+      check(string, "starter", "1", Haz3lcore.MarkerParse.to_text(spec.your_impl));
+      check(string, "solution", "2", Haz3lcore.MarkerParse.to_text(Option.value_exn(spec.solution)));
+    }),
+    test_case("a blank lesson test still passes", `Quick, () => {
+      let spec = Lazy.force(TutorialText.lesson_of(0, ("blank.hzt", "@code\n1\n@test\n")).spec);
+      let results = Test_Tutorial.test_results_with(spec, spec.your_impl);
+      check(pair(int,int), "score", (1,1), (results.passing,results.total));
+    }),
     test_case(
       "lesson export preserves literal markers and edge whitespace",
       `Quick,

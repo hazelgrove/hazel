@@ -35,7 +35,8 @@ The `.hzt` extension marks this format: prose plus marker sections, NOT a
 Hazel program (a `.hz` file anywhere in the repo must parse, and these do
 not).
 
-Start each marker at column zero and use it only once. Write a literal
+Start each marker at column zero and use it only once. Older lessons
+may indent a marker on its own line. It still starts a section. Write a literal
 `@` at the start of a body line as `@@`, including in Hazel code.
 For example, `@@test` in a prompt displays as `@test`. One blank line
 before the next marker separates sections. Additional blank lines are
@@ -46,7 +47,7 @@ content. Each flag can appear once and versions are nonnegative integers.
 | `@title` | `title` | the lesson name; defaults to one derived from the filename |
 | `@prompt` | `prompt` | markdown for the instructions panel |
 | `@code` | `your_impl` | editor contents (parsed with `MarkerParse.of_text`) |
-| `@test` | `hidden_tests.tests` | defaults to `test true end` |
+| `@test` | `hidden_tests.tests` | defaults to `test true end` when absent or blank |
 | `@solution` | `solution` | optional; a `@code` replacement that must pass every `@test` (checked by `Test_Tutorial`), never shown to the student |
 | `@hint` | `display_hint` | short one-liner |
 | `@reference` | `task_reference` | markdown for the Task Reference sidebar |

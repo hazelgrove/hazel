@@ -15,6 +15,7 @@ let section: (~arg: string=?, string, string) => string;
 let body: list(string) => string;
 let sections:
   (
+    ~indented_markers: bool=?,
     ~rel: string,
     ~marker_of: (string, string) => option('m),
     ~default: 'm,

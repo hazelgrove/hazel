@@ -42,6 +42,7 @@ let name_of =
 
 let parse_sections = (~rel, content) =>
   HztText.sections(
+    ~indented_markers=true,
     ~marker_of=
       (name, arg) =>
         List.find(all_of_marker, ~f=m =>
@@ -67,6 +68,12 @@ let optional = (sections, marker) =>
       String.is_empty(String.strip(body)) ? None : Some(body);
     },
   );
+
+let program_lines = (~rel, raw) => {
+  let sections = parse_sections(~rel, raw);
+  let lines = marker => Option.value_map(get(sections, marker), ~default=[], ~f=s => s.lines);
+  (lines(Code), lines(Solution), lines(Test));
+};
 
 let has_solution = source =>
   Option.is_some(optional(parse_sections(~rel="lesson", source), Solution));
@@ -200,7 +207,7 @@ let lesson_of = (i, (rel, raw)): lesson => {
           your_impl:
             Haz3lcore.Zipper.caret_to_start(zipper(Code, body(Code))),
           hidden_tests: {
-            tests: zipper(Test, body(~default=default_test, Test)),
+            tests: zipper(Test, Option.value(optional(sections, Test), ~default=default_test)),
             hints:
               Option.value_map(get(sections, Hints), ~default=[], ~f=s =>
                 s.lines
