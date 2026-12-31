@@ -537,6 +537,8 @@ let rec sides = (piece: Any.t): sides => {
     | Var(_)
     | Invalid(_)
     | DrvQuote(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | EmptyHole
     | Deferral(_)
     | BuiltinFun(_)
@@ -1132,6 +1134,8 @@ let rec starts_in_type = (piece: Any.t): bool =>
       external_precedence(Exp(e)) == Precedence.max
     /* Nor do these start with anything a type could go on with. */
     | Atom(Bool(_))
+    | FilterAction(_)
+    | FilterSelector(_)
     | Undefined
     | LivelitName(_)
     | DrvQuote(_)
@@ -1335,6 +1339,8 @@ let rec is_float_by_form = (exp: Exp.t): bool =>
   | DynamicErrorHole(_)
   | Invalid(_)
   | DrvQuote(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | Deferral(_)
   | BuiltinFun(_)
@@ -1434,6 +1440,8 @@ let rec parenthesize =
   | Invalid(_)
   | Atom(_)
   | DrvQuote(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | LivelitName(_)
   //| Constructor(_) // Not indivisible because of the type annotation!
@@ -1446,11 +1454,18 @@ let rec parenthesize =
   /* any_to_segment removes these before parenthesizing. */
   | Closure(_, x)
   | DynamicErrorHole(x, _) => parenthesize(~already_paren, x)
-  | Filter(Filter({ pat, act }), x) =>
+  | Filter(Unresolved(exp), x) =>
+    Filter(
+      Unresolved(parenthesize(exp) |> paren_at(Precedence.min)),
+      parenthesize(x) |> paren_at(Precedence.let_),
+    )
+    |> rewrap
+  | Filter(Filter({ pat, act, ids }), x) =>
     Filter(
       Filter({
         pat: parenthesize(pat),
         act,
+        ids,
       }),
       parenthesize(x),
     )
@@ -4078,22 +4093,37 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
      Strip rather than fail so printing can't abort. */
   | DynamicErrorHole(e, _)
   | Filter(Residue(_), e) => go(e)
-  | Filter(Filter({ pat, act }), e) =>
+  | Filter(Unresolved(filt_exp), e) =>
     let id = exp |> Exp.rep_id;
-    let* p = go(pat);
+    let* p = go(filt_exp);
     let+ e = go(e);
     wrap(
       exp,
       settings.show_filters
         ? {
-          let form: Form.family =
-            switch (act) {
-            | (Step, One) => FilterPause
-            | (Step, All) => FilterDebug
-            | (Eval, One) => FilterHide
-            | (Eval, All) => FilterEval
-            };
-          [mk_form(form, id, [p])] @ e;
+          [mk_form(Form.Filter, id, [p])] @ e;
+        }
+        : e,
+    );
+  | Filter(Filter({ pat, act, ids }), e) =>
+    let id = exp |> Exp.rep_id;
+    let filter =
+      Ap(
+        Forward,
+        {
+          term: FilterAction(act),
+          annotation: ids,
+        },
+        pat,
+      )
+      |> Exp.fresh;
+    let* p = go(filter);
+    let+ e = go(e);
+    wrap(
+      exp,
+      settings.show_filters
+        ? {
+          [mk_form(Form.Filter, id, [p])] @ e;
         }
         : e,
     );
@@ -4144,6 +4174,22 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       | TPat => OfAlfaTPat
       };
     wrap(exp, [mk_form(form, exp |> Exp.rep_id, [d])]);
+  | FilterAction(act) =>
+    wrap(
+      exp,
+      text_to_pretty(
+        exp |> Exp.rep_id,
+        Sort.Exp,
+        FilterAction.string_of_t(act),
+      ),
+    )
+  | FilterSelector(sel) =>
+    let token =
+      switch (sel) {
+      | Exp => "$e"
+      | Val => "$v"
+      };
+    wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, token));
   // TODO: Make sure types are correct
   | Constructor(c, _t) =>
     // let id = Id.mk();
@@ -4256,11 +4302,18 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       |> fold_fun_if(settings.fold_fn_bodies, name, _, inner_exp),
     );
   | Parens({ term: FixF(p, e, _), _ } as inner_exp) =>
+    // TODO: Add optional newlines
     let id = inner_exp |> Exp.rep_id;
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
+    let name = Exp.get_fn_name(inner_exp) |> Option.value(~default="fun");
     let name =
-      "<" ++ (Exp.get_fn_name(exp) |> Option.value(~default="fun")) ++ ">";
+      if (settings.hide_fixpoints && String.is_suffix(~suffix="+", name)) {
+        String.sub(name, ~pos=0, ~len=String.length(name) - 1);
+      } else {
+        name;
+      };
+    let name = "<" ++ name ++ ">";
     let fix_form = wrap(inner_exp, [mk_form(Fix, id, [p])] @ e);
     wrap(
       exp,
@@ -4375,8 +4428,14 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
+    let name = Exp.get_fn_name(exp) |> Option.value(~default="fun");
     let name =
-      "<" ++ (Exp.get_fn_name(exp) |> Option.value(~default="fun")) ++ ">";
+      if (settings.hide_fixpoints && String.is_suffix(~suffix="+", name)) {
+        String.sub(name, ~pos=0, ~len=String.length(name) - 1);
+      } else {
+        name;
+      };
+    let name = "<" ++ name ++ ">";
     wrap(
       exp,
       [mk_form(Fix, id, [p])]
@@ -7068,7 +7127,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
     | Closure(_, x)
     | DynamicErrorHole(x, _)
     | Filter(Residue(_), x) => x
-    | Filter(Filter(_), x) when !settings.show_filters => x
+    | Filter(Unresolved(_) | Filter(_), x) when !settings.show_filters => x
     | Asc(x, t) when hidden_asc || Ascriptions.says_nothing_new(x, t) => x
     /* A negative overflow literal is read as the negation of a
        positive one. Keep the literal on that second print too. */
@@ -7094,6 +7153,8 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
     | Asc(_)
     | Filter(Filter(_), _)
     | Invalid(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | EmptyHole
     | MultiHole(_)
     | Deferral(_)
@@ -7129,6 +7190,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
     | BinOp(_)
     | BuiltinFun(_)
     | Match(_)
+    | Filter(Unresolved(_), _)
     | TupleExtension(_)
     | Module(_)
     | ModuleExp(_) => e

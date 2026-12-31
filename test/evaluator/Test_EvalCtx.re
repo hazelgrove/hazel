@@ -242,11 +242,11 @@ let unary_frame_tests = [
         in_frame(m => Closure(env, m)),
         Exp.closure(env, hole_fill()),
       );
-      let flt: TermBase.StepperFilterKind.t = Residue(0, (Step, One));
+      let flt: TermBase.StepperFilterKind.t = Residue(Step, 0);
       check_compose(
         "Filter",
         in_frame(m => Filter(flt, m)),
-        Exp.filter(flt, hole_fill()),
+        Language.Exp.fresh(Filter(flt, hole_fill())),
       );
     },
   ),

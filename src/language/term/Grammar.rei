@@ -77,6 +77,8 @@ and exp_term('a) =
   | Dot(exp_t('a), label_t('a))
   | LivelitName(string)
   | Var(Var.t)
+  | FilterAction(FilterAction.t)
+  | FilterSelector(FilterSelector.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
   | Theorem(hyp_t('a), exp_t('a), exp_t('a))
   | Forall(pat_t('a), exp_t('a))
@@ -265,8 +267,9 @@ and hyp_term('a) =
   | Var(Var.t)
 and hyp_t('a) = Annotated.t(hyp_term('a), 'a)
 and stepper_filter_kind_t('a) =
+  | Unresolved(exp_t('a))
   | Filter(filter('a))
-  | Residue(int, FilterAction.t)
+  | Residue(FilterAction.action, int)
 and type_hole('a) =
   | Invalid(string)
   | EmptyHole
@@ -283,6 +286,7 @@ and type_provenance('a) =
 and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
+  ids: 'a,
 };
 let map_known: (typ_t('a) => typ_t('b), known('a)) => known('b);
 let map_exp_annotation: ('a => 'b, exp_t('a)) => exp_t('b);
@@ -564,10 +568,32 @@ module Factory:
           exp_t(DefaultAnnotation.t)
         ) =>
         exp_t(DefaultAnnotation.t);
+      let filter_action:
+        (~ann: DefaultAnnotation.t=?, FilterAction.t) =>
+        exp_t(DefaultAnnotation.t);
+      let filter_selector:
+        (~ann: DefaultAnnotation.t=?, FilterSelector.t) =>
+        exp_t(DefaultAnnotation.t);
+      let filter_unresolved:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          exp_t(DefaultAnnotation.t),
+          exp_t(DefaultAnnotation.t)
+        ) =>
+        exp_t(DefaultAnnotation.t);
       let filter:
         (
           ~ann: DefaultAnnotation.t=?,
-          stepper_filter_kind_t(DefaultAnnotation.t),
+          ~act: FilterAction.t,
+          ~pat: exp_t(DefaultAnnotation.t),
+          exp_t(DefaultAnnotation.t)
+        ) =>
+        exp_t(DefaultAnnotation.t);
+      let residue:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          ~lvl: int,
+          ~act: FilterAction.action,
           exp_t(DefaultAnnotation.t)
         ) =>
         exp_t(DefaultAnnotation.t);
@@ -1003,10 +1029,11 @@ module Factory:
     };
     module StepperFilter: {
       let filter:
-        filter(DefaultAnnotation.t) =>
+        (exp_t(DefaultAnnotation.t), FilterAction.t, DefaultAnnotation.t) =>
         stepper_filter_kind_t(DefaultAnnotation.t);
       let residue:
-        (int, FilterAction.t) => stepper_filter_kind_t(DefaultAnnotation.t);
+        (FilterAction.action, int) =>
+        stepper_filter_kind_t(DefaultAnnotation.t);
     };
     module TypeHole: {
       let invalid: string => type_hole(DefaultAnnotation.t);
@@ -1123,8 +1150,15 @@ module UnitGrammar: {
     let test: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
     let hinted_test:
       (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
+    let filter_action: (~ann: unit=?, FilterAction.t) => exp_t(unit);
+    let filter_selector: (~ann: unit=?, FilterSelector.t) => exp_t(unit);
+    let filter_unresolved:
+      (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
     let filter:
-      (~ann: unit=?, stepper_filter_kind_t(unit), exp_t(unit)) =>
+      (~ann: unit=?, ~act: FilterAction.t, ~pat: exp_t(unit), exp_t(unit)) =>
+      exp_t(unit);
+    let residue:
+      (~ann: unit=?, ~lvl: int, ~act: FilterAction.action, exp_t(unit)) =>
       exp_t(unit);
     let closure:
       (~ann: unit=?, Environment.t(exp_t(unit)), exp_t(unit)) =>
@@ -1275,8 +1309,9 @@ module UnitGrammar: {
     let var: (~ann: unit=?, Var.t) => hyp_t(unit);
   };
   module StepperFilter: {
-    let filter: filter(unit) => stepper_filter_kind_t(unit);
-    let residue: (int, FilterAction.t) => stepper_filter_kind_t(unit);
+    let filter:
+      (exp_t(unit), FilterAction.t, unit) => stepper_filter_kind_t(unit);
+    let residue: (FilterAction.action, int) => stepper_filter_kind_t(unit);
   };
   module TypeHole: {
     let invalid: string => type_hole(unit);

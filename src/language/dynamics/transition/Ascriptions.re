@@ -306,6 +306,8 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
      application have. Any other cast has failed. */
   | Asc(_) => is_function(d) ? Some([]) : None
   | Invalid(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -349,6 +351,8 @@ and is_function = (d: DHExp.t): bool =>
   | Constructor(_) => true
   /* None of these is called as it is. */
   | Invalid(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -1692,6 +1696,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Invalid(_), _)
     | (MultiHole(_), _)
     | (Var(_), _)
+    | (FilterAction(_), _)
+    | (FilterSelector(_), _)
     | (Ap(_), _)
     | (DeferredAp(_), _)
     | (Deferral(_), _)

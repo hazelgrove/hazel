@@ -8,27 +8,6 @@ module IndicatedG =
     type t = bool;
     let default_value = () => false;
   });
-module FilterAction = {
-  open Language.FilterAction;
-  let of_menhir_ast = (a: AST.filter_action): t => {
-    switch (a) {
-    | Eval => (Eval, All)
-    | Pause => (Step, One)
-    | Debug => (Step, All)
-    | Hide => (Eval, One)
-    };
-  };
-
-  let of_core = (a: t): AST.filter_action => {
-    switch (a) {
-    | (Eval, All) => Eval
-    | (Step, One) => Pause
-    | (Step, All) => Debug
-    | (Eval, One) => Hide
-    };
-  };
-};
-
 module Operators = {
   open Language.Operators;
 
@@ -334,6 +313,8 @@ module rec Exp: {
     /* Grammar stores the name caret-less (MakeTerm parity) */
     | LivelitName(l) =>
       livelit_name(String.sub(l, ~pos=1, ~len=String.length(l) - 1))
+    | FilterAction(a) => filter_action(a)
+    | FilterSelector(a) => filter_selector(a)
     | Constructor(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
     /* An application places its own (see ApExp) */
@@ -395,6 +376,8 @@ module rec Exp: {
         | Language.Grammar.Deferral(_) => Some(bare.annotation)
         | DynamicErrorHole(_)
         | Tuple(_)
+        | FilterAction(_)
+        | FilterSelector(_)
         | EmptyHole
         | Invalid(_)
         | MultiHole(_)
@@ -463,6 +446,8 @@ module rec Exp: {
           annotation: bare.annotation,
         }
       | Tuple(_)
+      | FilterAction(_)
+      | FilterSelector(_)
       | EmptyHole
       | Invalid(_)
       | MultiHole(_)
@@ -542,17 +527,28 @@ module rec Exp: {
         of_menhir_ast(e1),
         of_menhir_ast(e2),
       )
-    | Filter(a, cond, body) =>
+    | Filter(cond, body) =>
       let dcond = of_menhir_ast(cond);
       let dbody = of_menhir_ast(body);
-      let act = FilterAction.of_menhir_ast(a);
-      filter(
-        Filter({
-          pat: dcond,
-          act,
-        }),
-        dbody,
-      );
+      switch (dcond.term) {
+      | Ap(Forward, { term: Var(name), annotation }, pat) =>
+        switch (Language.FilterAction.t_of_string(name)) {
+        | Some(act) =>
+          filter_unresolved(
+            ap(
+              Forward,
+              {
+                term: FilterAction(act),
+                annotation,
+              },
+              pat,
+            ),
+            dbody,
+          )
+        | None => filter_unresolved(dcond, dbody)
+        }
+      | _ => filter_unresolved(dcond, dbody)
+      };
     | TypAp(e, ty) => typ_ap(of_menhir_ast(e), Typ.of_menhir_ast(ty))
     | UnOp(op, e) =>
       un_op(Operators.op_un_of_menhir_ast(op), of_menhir_ast(e))
@@ -591,6 +587,8 @@ module rec Exp: {
     | ParenExp(_)
     | Atom(_)
     | Var(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | LivelitName(_)
     | Constructor(_)
     | ListExp(_)
@@ -676,6 +674,8 @@ module rec Exp: {
       | MultiHole(_) =>
         IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
       };
+    | FilterAction(_)
+    | FilterSelector(_)
     | ParenExp(_)
     | Constructor(_, Some(_))
     | ListExp(_)
@@ -718,6 +718,8 @@ module rec Exp: {
        through here via `~rev`. */
     | Invalid(s) => InvalidExp(s)
     | Atom(c) => Atom(c)
+    | FilterAction(a) => FilterAction(a)
+    | FilterSelector(a) => FilterSelector(a)
     | Var(x) => Var(x)
     | LivelitName(s) => LivelitName("^" ++ s)
     | Deferral(InAp | InApNth(_)) => Deferral
@@ -751,8 +753,10 @@ module rec Exp: {
     | HintedTest(e, hint) => HintedTest(of_core(e), of_core(hint))
     | Cons(e1, e2, _) => Cons(of_core(e1), of_core(e2))
     | ListConcat(e1, e2, _) => ListConcat(of_core(e1), of_core(e2))
-    | Filter(Filter({ pat, act }), body) =>
-      Filter(FilterAction.of_core(act), of_core(pat), of_core(body))
+    | Filter(Unresolved(e), body) => Filter(of_core(e), of_core(body))
+    | Filter(Filter({ act, pat, ids: _ }), body) =>
+      Filter(ApExp(FilterAction(act), of_core(pat)), of_core(body))
+    | Filter(Residue(_), _) => raise(Failure("Residue not supported"))
     | TypAp(e, ty) => TypAp(of_core(e), Typ.of_core(ty))
     | UnOp(op, e) => UnOp(Operators.of_core_op_un(op), of_core(e))
     | DynamicErrorHole(e, s) =>
@@ -761,7 +765,6 @@ module rec Exp: {
         Sexplib.Sexp.to_string(Language.InvalidOperationError.sexp_of_t(s)),
       )
     | Deferral(_) => Deferral
-    | Filter(Residue(_), _) => raise(Failure("Residue not supported"))
     | MultiHole([Exp(e)]) => of_core(e) // unwrap single exp multi-holes. just used for label parse failure
     | MultiHole(es) =>
       BinHoleChain.of_items(

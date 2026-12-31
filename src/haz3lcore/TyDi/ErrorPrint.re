@@ -620,6 +620,8 @@ let core_mark_string =
   | IsDeferral(_)
   | Redundant
   | ExpectedConstructor
+  | FilterSelectorOutsideFilter
+  | InvalidFilter
   | ExpectedStringLiteral => "(static error)"
   };
 };
@@ -691,6 +693,8 @@ let exp_mark_to_string =
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
+  | FilterSelectorOutsideFilter => "Filter selector ($e/$v) can only be used inside a debug filter"
+  | InvalidFilter => "Expected a filter action (eval, hide, step, or stop)"
   | LabelNotFound(name, labels) =>
     string_of_parts(ctx, label_not_found_parts(name, labels))
   | HiddenType(error) => hidden_type(error)
@@ -886,6 +890,8 @@ let typ_mark_string =
   | ExpectedConstructor
   | ExpectedSignatureName
   | ExpectedTheoremName
+  | FilterSelectorOutsideFilter
+  | InvalidFilter
   | ExpectedStringLiteral
   | IsMulti
   | ModuleMissingMembers(_)
@@ -964,6 +970,8 @@ let sig_mark_string: Mark.t => string =
   | ExpectedConstructor
   | ExpectedSignatureName
   | ExpectedTheoremName
+  | FilterSelectorOutsideFilter
+  | InvalidFilter
   | DuplicateLabel(_)
   | DuplicateVar(_) => "(static error)";
 
@@ -1028,6 +1036,8 @@ let tpat_mark_string: Mark.t => string =
   | ExpectedConstructor
   | ExpectedSignatureName
   | ExpectedTheoremName
+  | FilterSelectorOutsideFilter
+  | InvalidFilter
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(_) => "(static error)";

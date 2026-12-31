@@ -170,6 +170,8 @@ let rec split_layers = (~value, ~casts, e: t): (t, t => t) => {
   | Match(_)
   | TupleExtension(_)
   | Asc(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | Module(_)
   | ModuleExp(_) => (e, (replacement => replacement))
   };
@@ -232,7 +234,9 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | LivelitName(_) => LivelitName
   | Asc(_) => Asc
   | Module(_) => Module
-  | ModuleExp(_) => ModuleExp;
+  | ModuleExp(_) => ModuleExp
+  | FilterAction(_) => Filter
+  | FilterSelector(_) => Filter;
 
 let show_cls: cls => string =
   fun
@@ -298,6 +302,8 @@ let info_ids = (e: t): list(Id.t) =>
   | Tuple(entries)
   | DeferredAp(_, entries) => IdTagged.ids(e) @ TupleEntry.eq_ids(entries)
   | Invalid(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -385,6 +391,8 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | UnOp(_)
   | BinOp(_)
   | Match(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | LivelitName(_)
   | Constructor(_)
   | Module(_)
@@ -438,7 +446,9 @@ let rec is_fun = (e: t) => {
   | LivelitName(_)
   | Constructor(_)
   | Module(_)
-  | ModuleExp(_) => false
+  | ModuleExp(_)
+  | FilterAction(_)
+  | FilterSelector(_) => false
   };
 };
 
@@ -468,6 +478,8 @@ let module_items = (e: t): option(list(Mod.t)) =>
   | Closure(_)
   | BuiltinFun(_)
   | Var(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | Let(_)
   | Theorem(_)
   | Forall(_)
@@ -543,7 +555,9 @@ let rec is_tuple_of_functions = (e: t) =>
     | LivelitName(_)
     | Constructor(_)
     | Module(_)
-    | ModuleExp(_) => false
+    | ModuleExp(_)
+    | FilterAction(_)
+    | FilterSelector(_) => false
     }
   );
 
@@ -591,6 +605,8 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | Match(_)
   | TupleExtension(_)
   | Asc(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | Module(_)
   | ModuleExp(_) => None
   };
@@ -684,7 +700,9 @@ let rec get_num_of_functions = (e: t) =>
     | Constructor(_)
     | Module(_)
     | ModuleExp(_)
-    | DrvQuote(_) => None
+    | DrvQuote(_)
+    | FilterAction(_)
+    | FilterSelector(_) => None
     };
   };
 
@@ -815,6 +833,8 @@ let rec value_path = (e: t): list(t) => [
      | Fun(_)
      | TypFun(_)
      | Invalid(_)
+     | FilterAction(_)
+     | FilterSelector(_)
      | EmptyHole
      | MultiHole(_)
      | DynamicErrorHole(_)
@@ -913,6 +933,8 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | BuiltinFun(_)
   | Match(_)
   | TupleExtension(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | Module(_)
   | ModuleExp(_) => e
   };
@@ -999,6 +1021,8 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Asc(_)
   | Parens(_)
   | Projector(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | Module(_)
   | ModuleExp(_) => None
   };
@@ -1131,6 +1155,8 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
     // Only the body, as above: names in the env's values aren't seen.
     | Closure(_)
     | Invalid(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -1232,6 +1258,8 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | DrvQuote(d, _) => drv(d)
     | Constructor(_, None | Some(None))
     | Invalid(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)

@@ -437,6 +437,8 @@ module Transition = (EV: EV_MODE) => {
     /* Nothing else is a function that is written somewhere. */
     | BuiltinFun(_)
     | Invalid(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -1222,6 +1224,8 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       Constructor;
     | Atom(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | LivelitName(_)
     | LabelLit(_)
     | BuiltinFun(_) =>
@@ -1962,7 +1966,7 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | InvalidStep
   | VarLookup => false
   | AscriptionAp
-  | Ascription => !settings.show_ascription_steps
+  | Ascription => !settings.show_ascriptions || !settings.show_ascription_steps
   | FixUnwrap(_) => !settings.show_fixpoints
   | CompleteClosure
   | CompleteFilter

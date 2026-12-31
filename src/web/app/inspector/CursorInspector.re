@@ -428,6 +428,8 @@ let core_mark_err_view =
     | ModuleTypeMemberMismatch(_)
     | BadOperator(_)
     | BadLivelitModel(_)
+    | FilterSelectorOutsideFilter
+    | InvalidFilter
     | Redundant
     | ExpectedConstructor
     | ExpectedStringLiteral
@@ -904,6 +906,8 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | ExpectedSignatureName
   | ExpectedTheoremName
   | ExpectedStringLiteral
+  | FilterSelectorOutsideFilter
+  | InvalidFilter
   | IsMulti
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
@@ -1013,6 +1017,8 @@ let exp_mark_err_view =
           ExpectedConstructor |
           ExpectedTheoremName |
           ExpectedStringLiteral |
+          FilterSelectorOutsideFilter |
+          InvalidFilter |
           IsMulti |
           DuplicateLabel(_) |
           DuplicateVar(_),
@@ -1164,6 +1170,12 @@ let exp_mark_err_view =
       ),
     )
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
+  | FilterSelectorOutsideFilter =>
+    div_err([
+      text("Filter selector ($e/$v) can only be used inside a debug filter"),
+    ])
+  | InvalidFilter =>
+    div_err([text("Expected a filter action (eval, hide, step, or stop)")])
   | TypFreeTypeVariable(_)
   | TypVariableCalled(_)
   | TypKindMismatch(_)
@@ -1440,6 +1452,8 @@ let mod_view =
       ExpectedConstructor |
       IsMulti |
       DuplicateLabel(_) |
+      FilterSelectorOutsideFilter |
+      InvalidFilter |
       DuplicateVar(_),
     ) =>
     div_err([text("Type error")])
@@ -1594,6 +1608,8 @@ let tpat_view =
       | ExpectedSignatureName
       | ExpectedTheoremName
       | ExpectedStringLiteral
+      | FilterSelectorOutsideFilter
+      | InvalidFilter
       | IsMulti
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
@@ -1740,6 +1756,8 @@ let label_info_view =
       Redundant |
       ExpectedTheoremName |
       ExpectedStringLiteral |
+      FilterSelectorOutsideFilter |
+      InvalidFilter |
       DuplicateVar(_),
     ) =>
     div_err([text("Invalid label")])
@@ -1835,6 +1853,8 @@ let sig_view =
       ExpectedTheoremName |
       ExpectedConstructor |
       DuplicateLabel(_) |
+      FilterSelectorOutsideFilter |
+      InvalidFilter |
       DuplicateVar(_),
     ) =>
     div_err([text("Signature error")])
@@ -1905,6 +1925,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       Redundant |
       ExpectedConstructor |
       ExpectedStringLiteral |
+      FilterSelectorOutsideFilter |
+      InvalidFilter |
       DuplicateLabel(_) |
       DuplicateVar(_),
     ) =>

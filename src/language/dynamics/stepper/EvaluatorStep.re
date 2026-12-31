@@ -43,212 +43,391 @@ module EvalObj = {
   };
 };
 
-let rec matches =
-        (
-          env: Environment.t(Exp.t),
-          flt: FilterEnvironment.t,
-          ctx: EvalCtx.t,
-          exp: DHExp.t,
-          act: FilterAction.t,
-          idx: int,
-        )
-        : (FilterAction.t, int, EvalCtx.t) => {
-  let composed = EvalCtx.compose(ctx, exp);
-  let (pact, pidx) = (act, idx);
-  let (mact, midx) = FilterMatcher.matches(~env, ~exp=composed, ~act, flt);
-  let (act, idx) =
-    switch (ctx) {
-    | Term({ term: Filter(_, _), _ }) => (pact, pidx)
-    /* No filter picks out a filter form, only what is in it. Every other
-       form takes the newest action whose pattern it matches. */
-    | _ => midx > pidx ? (mact, midx) : (pact, pidx)
-    };
-  let map = ((a, i, c), f) => {
-    (a, i, f(c));
-  };
-  let (let+) = map;
-  let (ract, ridx, rctx) =
-    switch (ctx) {
-    | Mark => (act, idx, EvalCtx.Mark)
-    | Term({ term, ids }) =>
-      let rewrap = term =>
-        EvalCtx.Term({
-          term,
-          ids,
-        });
-      switch ((term: EvalCtx.term)) {
-      | Closure(env, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Closure(env, ctx) |> rewrap;
-      | Filter(Filter(flt'), ctx) =>
-        let flt = flt |> FilterEnvironment.extends(flt');
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Filter(Filter(flt'), ctx) |> rewrap;
-      | Filter(Residue(idx, act), ctx) =>
-        let (ract, ridx, rctx) = matches(env, flt, ctx, exp, act, idx);
-        if (ridx == idx && FilterAction.equal_count(snd(ract), All)) {
-          (ract, ridx, Filter(Residue(idx, act), rctx) |> rewrap);
-        } else {
-          (ract, ridx, rctx);
-        };
-      | Seq1(ctx, d2) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Seq1(ctx, d2) |> rewrap;
-      | Seq2(d1, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Seq2(d1, ctx) |> rewrap;
-      | Let1(d1, ctx, d3) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Let1(d1, ctx, d3) |> rewrap;
-      | Let2(d1, d2, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Let2(d1, d2, ctx) |> rewrap;
-      | Theorem(dp, d1, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Theorem(dp, d1, ctx) |> rewrap;
-      | ModuleItem(prefix, item, ctx, suffix) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ModuleItem(prefix, item, ctx, suffix) |> rewrap;
-      | ModuleVal(items, ctx, ds) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ModuleVal(items, ctx, ds) |> rewrap;
-      | Fun(dp, ctx, ty, name) =>
-        // TODO: Should this env include the bound variables?
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Fun(dp, ctx, ty, name) |> rewrap;
-      | FixF(name, ctx, env') =>
-        let+ ctx =
-          matches(Option.value(~default=env, env'), flt, ctx, exp, act, idx);
-        FixF(name, ctx, env') |> rewrap;
-      | Ap1(dir, ctx, d2) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Ap1(dir, ctx, d2) |> rewrap;
-      | Ap2(dir, d1, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Ap2(dir, d1, ctx) |> rewrap;
-      | TypAp(ctx, ty) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        TypAp(ctx, ty) |> rewrap;
-      | DeferredAp1(ctx, d2) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        DeferredAp1(ctx, d2) |> rewrap;
-      | DeferredAp2(d1, entry, ds) =>
-        let+ ctx = matches(env, flt, TupleEntry.value(entry), exp, act, idx);
-        DeferredAp2(d1, TupleEntry.map(_ => ctx, entry), ds) |> rewrap;
-      | If1(ctx, d2, d3) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        If1(ctx, d2, d3) |> rewrap;
-      | If2(d1, ctx, d3) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        If2(d1, ctx, d3) |> rewrap;
-      | If3(d1, d2, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        If3(d1, d2, ctx) |> rewrap;
-      | UnOp(op, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        UnOp(op, ctx) |> rewrap;
-      | BinOp1(op, ctx, d1) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        BinOp1(op, ctx, d1) |> rewrap;
-      | BinOp2(op, d1, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        BinOp2(op, d1, ctx) |> rewrap;
-      | TupleExtension1(ctx, d2) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        TupleExtension1(ctx, d2) |> rewrap;
-      | TupleExtension2(d1, ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        TupleExtension2(d1, ctx) |> rewrap;
-      | Tuple(entry, ds) =>
-        let+ ctx = matches(env, flt, TupleEntry.value(entry), exp, act, idx);
-        Tuple(TupleEntry.map(_ => ctx, entry), ds) |> rewrap;
-      | Dot(ctx, l) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Dot(ctx, l) |> rewrap;
-      | Test(ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Test(ctx) |> rewrap;
-      | HintedTest(ctx, hint) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        HintedTest(ctx, hint) |> rewrap;
-      | Parens(ctx) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Parens(ctx) |> rewrap;
-      | ListLit(ctx, ds, ty) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListLit(ctx, ds, ty) |> rewrap;
-      | Cons1(ctx, d2, ty) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Cons1(ctx, d2, ty) |> rewrap;
-      | Cons2(d1, ctx, ty) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Cons2(d1, ctx, ty) |> rewrap;
-      | ListConcat1(ctx, d2, ty) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListConcat1(ctx, d2, ty) |> rewrap;
-      | ListConcat2(d1, ctx, ty) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListConcat2(d1, ctx, ty) |> rewrap;
-      | MultiHole(ctx, (dl, dr)) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        MultiHole(ctx, (dl, dr)) |> rewrap;
-      | Asc(ctx, ty) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Asc(ctx, ty) |> rewrap;
-      | MatchScrut(ctx, rs) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        MatchScrut(ctx, rs) |> rewrap;
-      | MatchRule(scr, p, ctx, rs) =>
-        let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        MatchRule(scr, p, ctx, rs) |> rewrap;
-      };
-    };
-  switch (ctx) {
-  | Term({ term: Filter(_), _ }) => (ract, ridx, rctx)
-  | _
-      when
-        midx == ridx
-        && midx > pidx
-        && FilterAction.equal_count(snd(mact), All) => (
-      ract,
-      ridx,
-      Term({
-        term: Filter(Residue(midx, mact), rctx),
-        ids: [Id.mk()],
-      }),
-    )
-  /* What was found inside stands, whatever the form. */
-  | _ => (ract, ridx, rctx)
+/* The context is rebuilt by the path walk below. Keep the action's
+   priority separate from the level already represented by a residue. */
+module State = {
+  type t = {
+    act: FilterAction.action,
+    act_lvl: int,
+    ins_lvl: int,
   };
 };
 
-let should_hide_eval_obj =
-    (~settings: CoreSettings.t, x: EvalObj.t)
-    : (FilterAction.action, EvalObj.t) =>
-  if (should_hide_step_kind(~settings=settings.evaluation, x.knd)
-      || !settings.show_implicit_quantifiers
-      && ImplicitQuantification.is_implicit_typap(x.d_loc)) {
-    (Eval, x);
-  } else {
-    let (act, _, ctx) =
-      matches(Environment.empty, [], x.ctx, x.d_loc, (Step, One), 0);
-    switch (act) {
-    | (Eval, _) => (
-        Eval,
-        {
-          ...x,
-          ctx,
-        },
-      )
-    | (Step, _) => (
-        Step,
-        {
-          ...x,
-          ctx,
-        },
-      )
+/* Filter patterns retain the environment of their definition when the
+   candidate path later crosses a closure with a different environment. */
+module ScopedFilters = {
+  type t = list((TermBase.filter, Environment.t(Exp.t)));
+};
+
+/* Equal levels keep the action already selected. */
+let bump = ((act, level), (candidate, candidate_level)) =>
+  candidate_level > level ? (candidate, candidate_level) : (act, level);
+
+/* Filters are innermost first. A one-shot match may decide the action,
+   but scanning continues to find the persistent match whose own action
+   must be recorded. At most one residue is added at this position. */
+let lookup =
+    (env, flt: ScopedFilters.t, exp, s: State.t)
+    : (State.t, option((FilterAction.action, int))) => {
+  let rec scan = (flt: ScopedFilters.t, level, s: State.t) =>
+    switch (flt) {
+    | [] => (s, None)
+    | _ when level <= s.ins_lvl => (s, None)
+    | [(f, definition_env), ...rest] =>
+      if (FilterMatcher.matches_exp(
+            ~denv=env,
+            exp,
+            ~fenv=definition_env,
+            f.pat,
+          )) {
+        let (f_act, f_count) = f.act;
+        let (act, act_lvl) = bump((s.act, s.act_lvl), (f_act, level));
+        let s = {
+          ...s,
+          act,
+          act_lvl,
+        };
+        switch (f_count) {
+        | One => scan(rest, level - 1, s)
+        | All => (
+            {
+              ...s,
+              ins_lvl: level,
+            },
+            Some((f_act, level)),
+          )
+        };
+      } else {
+        scan(rest, level - 1, s);
+      }
     };
+  scan(flt, List.length(flt), s);
+};
+
+/* Coverage, not the winning action, determines whether an existing
+   residue remains around its body. Preserve its original syntax ids. */
+let keep = (ins_lvl, (act, level), ids, ctx): EvalCtx.t =>
+  level <= ins_lvl
+    ? ctx
+    : Term({
+        term: Filter(Residue(act, level), ctx),
+        ids,
+      });
+
+let is_complete_filter_kind: step_kind => bool =
+  fun
+  | CompleteFilter => true
+  | InvalidStep
+  | VarLookup
+  | Seq
+  | LetBind(_)
+  | TheoremBind(_)
+  | WrapClosure
+  | FixUnwrap(_)
+  | FixClosure
+  | UpdateTest
+  | TypFunAp(_)
+  | FunAp(_)
+  | DeferredAp
+  | AscriptionAp
+  | BuiltinWrap
+  | BuiltinAp(_)
+  | UnOp(_)
+  | BinOp(_)
+  | MarkIncomparable
+  | Dot
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CaseApply(_)
+  | CompleteClosure
+  | Ascription
+  | RemoveTypeAlias
+  | RemoveUse
+  | RemoveParens
+  | RemoveExplicitNonlabel
+  | ModuleBind(_)
+  | ModuleDiscardExp => false;
+
+let matches =
+    (
+      ~complete_filter=false,
+      env: Environment.t(Exp.t),
+      flt: FilterEnvironment.t,
+      ctx: EvalCtx.t,
+      exp: DHExp.t,
+      act: FilterAction.action,
+      idx: int,
+    )
+    : (FilterAction.action, int, EvalCtx.t) => {
+  let rec walk =
+          (env, flt, ctx: EvalCtx.t, exp: DHExp.t, s: State.t)
+          : (State.t, EvalCtx.t) => {
+    let (s, residue) =
+      switch (ctx) {
+      | Term({ term: Filter(_), _ }) => (s, None)
+      | Mark when complete_filter => (s, None)
+      | _ => lookup(env, flt, EvalCtx.compose(ctx, exp), s)
+      };
+    let map = ((s, ctx), f) => (s, f(ctx));
+    let (let+) = map;
+    let (result, rctx) =
+      switch (ctx) {
+      | Mark when complete_filter =>
+        /* Only the cleanup leaf skips lookup. Ancestors have already
+           propagated their actions and residues along this path. */
+        let act_lvl =
+          switch (exp.term) {
+          | Filter(Residue(act, level), _) =>
+            bump((s.act, s.act_lvl), (act, level)) |> snd
+          | Filter(Filter(_) | Unresolved(_), _)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | DynamicErrorHole(_)
+          | Deferral(_)
+          | Undefined
+          | Atom(_)
+          | DrvQuote(_)
+          | ListLit(_)
+          | Constructor(_)
+          | Fun(_)
+          | TypFun(_)
+          | Tuple(_)
+          | LabelLit(_)
+          | Dot(_)
+          | LivelitName(_)
+          | Var(_)
+          | Let(_)
+          | Theorem(_)
+          | Forall(_)
+          | FixF(_)
+          | TyAlias(_)
+          | Use(_)
+          | Ap(_)
+          | TypAp(_)
+          | DeferredAp(_)
+          | If(_)
+          | Seq(_)
+          | Test(_)
+          | HintedTest(_)
+          | Closure(_)
+          | Cons(_)
+          | ListConcat(_)
+          | UnOp(_)
+          | BinOp(_)
+          | BuiltinFun(_)
+          | Match(_)
+          | TupleExtension(_)
+          | Asc(_)
+          | Parens(_)
+          | Projector(_)
+          | FilterAction(_)
+          | FilterSelector(_)
+          | Module(_)
+          | ModuleExp(_) => s.act_lvl
+          };
+        (
+          {
+            ...s,
+            act: Eval,
+            act_lvl,
+          },
+          EvalCtx.Mark,
+        );
+      | Mark => (s, EvalCtx.Mark)
+      | Term({ term, ids }) =>
+        let rewrap = term =>
+          EvalCtx.Term({
+            term,
+            ids,
+          });
+        switch ((term: EvalCtx.term)) {
+        | Closure(env, ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Closure(env, ctx) |> rewrap;
+        | Filter(Unresolved(fexp), ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Filter(Unresolved(fexp), ctx) |> rewrap;
+        | Filter(Filter(flt'), ctx) =>
+          let flt = [(flt', env), ...flt];
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Filter(Filter(flt'), ctx) |> rewrap;
+        | Filter(Residue(act, level), ctx) =>
+          let (next_act, next_level) =
+            bump((s.act, s.act_lvl), (act, level));
+          let next: State.t = {
+            act: next_act,
+            act_lvl: next_level,
+            ins_lvl: max(s.ins_lvl, level),
+          };
+          let (result, ctx) = walk(env, flt, ctx, exp, next);
+          (result, keep(s.ins_lvl, (act, level), ids, ctx));
+        | Seq1(ctx, d2) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Seq1(ctx, d2) |> rewrap;
+        | Seq2(d1, ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Seq2(d1, ctx) |> rewrap;
+        | Let1(d1, ctx, d3) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Let1(d1, ctx, d3) |> rewrap;
+        | Let2(d1, d2, ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Let2(d1, d2, ctx) |> rewrap;
+        | Theorem(dp, d1, ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Theorem(dp, d1, ctx) |> rewrap;
+        | ModuleItem(prefix, item, ctx, suffix) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          ModuleItem(prefix, item, ctx, suffix) |> rewrap;
+        | ModuleVal(items, ctx, ds) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          ModuleVal(items, ctx, ds) |> rewrap;
+        | Fun(dp, ctx, ty, name) =>
+          // TODO: Should this env include the bound variables?
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Fun(dp, ctx, ty, name) |> rewrap;
+        | FixF(name, ctx, env') =>
+          let+ ctx =
+            walk(Option.value(~default=env, env'), flt, ctx, exp, s);
+          FixF(name, ctx, env') |> rewrap;
+        | Ap1(dir, ctx, d2) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Ap1(dir, ctx, d2) |> rewrap;
+        | Ap2(dir, d1, ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Ap2(dir, d1, ctx) |> rewrap;
+        | TypAp(ctx, ty) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          TypAp(ctx, ty) |> rewrap;
+        | DeferredAp1(ctx, d2) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          DeferredAp1(ctx, d2) |> rewrap;
+        | DeferredAp2(d1, entry, ds) =>
+          let+ ctx = walk(env, flt, TupleEntry.value(entry), exp, s);
+          DeferredAp2(d1, TupleEntry.map(_ => ctx, entry), ds) |> rewrap;
+        | If1(ctx, d2, d3) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          If1(ctx, d2, d3) |> rewrap;
+        | If2(d1, ctx, d3) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          If2(d1, ctx, d3) |> rewrap;
+        | If3(d1, d2, ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          If3(d1, d2, ctx) |> rewrap;
+        | UnOp(op, ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          UnOp(op, ctx) |> rewrap;
+        | BinOp1(op, ctx, d1) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          BinOp1(op, ctx, d1) |> rewrap;
+        | BinOp2(op, d1, ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          BinOp2(op, d1, ctx) |> rewrap;
+        | TupleExtension1(ctx, d2) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          TupleExtension1(ctx, d2) |> rewrap;
+        | TupleExtension2(d1, ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          TupleExtension2(d1, ctx) |> rewrap;
+        | Tuple(entry, ds) =>
+          let+ ctx = walk(env, flt, TupleEntry.value(entry), exp, s);
+          Tuple(TupleEntry.map(_ => ctx, entry), ds) |> rewrap;
+        | Dot(ctx, l) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Dot(ctx, l) |> rewrap;
+        | Test(ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Test(ctx) |> rewrap;
+        | HintedTest(ctx, hint) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          HintedTest(ctx, hint) |> rewrap;
+        | Parens(ctx) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Parens(ctx) |> rewrap;
+        | ListLit(ctx, ds, ty) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          ListLit(ctx, ds, ty) |> rewrap;
+        | Cons1(ctx, d2, ty) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Cons1(ctx, d2, ty) |> rewrap;
+        | Cons2(d1, ctx, ty) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Cons2(d1, ctx, ty) |> rewrap;
+        | ListConcat1(ctx, d2, ty) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          ListConcat1(ctx, d2, ty) |> rewrap;
+        | ListConcat2(d1, ctx, ty) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          ListConcat2(d1, ctx, ty) |> rewrap;
+        | MultiHole(ctx, (dl, dr)) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          MultiHole(ctx, (dl, dr)) |> rewrap;
+        | Asc(ctx, ty) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          Asc(ctx, ty) |> rewrap;
+        | MatchScrut(ctx, rs) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          MatchScrut(ctx, rs) |> rewrap;
+        | MatchRule(scr, p, ctx, rs) =>
+          let+ ctx = walk(env, flt, ctx, exp, s);
+          MatchRule(scr, p, ctx, rs) |> rewrap;
+        };
+      };
+    let rctx =
+      switch (residue) {
+      | None => rctx
+      | Some((act, level)) =>
+        EvalCtx.Term({
+          term: Filter(Residue(act, level), rctx),
+          ids: [Id.mk()],
+        })
+      };
+    (result, rctx);
   };
+  let initial: State.t = {
+    act,
+    act_lvl: idx,
+    ins_lvl: 0,
+  };
+  let scoped_filters = List.map(~f=f => (f, env), flt);
+  let (result, ctx) = walk(env, scoped_filters, ctx, exp, initial);
+  (result.act, result.act_lvl, ctx);
+};
+
+let should_hide_eval_obj =
+    (~settings: CoreSettings.t, ~env, x: EvalObj.t)
+    : (FilterAction.action, EvalObj.t) => {
+  let (act, _idx, ctx) =
+    matches(
+      ~complete_filter=is_complete_filter_kind(x.knd),
+      env,
+      [],
+      x.ctx,
+      x.d_loc,
+      Step,
+      0,
+    );
+  let x = {
+    ...x,
+    ctx,
+  };
+  switch (act) {
+  | Eval => (Eval, x)
+  | Step
+      when
+        should_hide_step_kind(~settings=settings.evaluation, x.knd)
+        || !settings.show_implicit_quantifiers
+        && ImplicitQuantification.is_implicit_typap(x.d_loc) => (
+      Eval,
+      x,
+    )
+  | Step => (Step, x)
+  };
+};
 
 /* Substituting an unfinished expression for a name quoted by a
    derivation freezes it there, since quoted terms do not step. */
@@ -382,34 +561,39 @@ module Decompose = {
           when
             !List.is_empty(rq_steps)
             && (
-              Poly.equal(s.kind, AscriptionAp)
+              is_complete_filter_kind(s.kind)
+              || Poly.equal(s.kind, AscriptionAp)
               || Poly.equal(s.kind, ModuleDiscardExp)
               || binds_quoted(undo)
             ) => r
       | Step(s) =>
-        Result.Step([
-          EvalObj.mk(
-            ~is_early=!List.is_empty(rq_steps),
-            Mark,
-            env,
-            undo,
-            s.kind,
-            s.at,
-          ),
-          ...rq_steps,
-        ])
+        Result.Step(
+          rq_steps
+          @ [
+            EvalObj.mk(
+              ~is_early=!List.is_empty(rq_steps),
+              Mark,
+              env,
+              undo,
+              s.kind,
+              s.at,
+            ),
+          ],
+        )
       | ModuleStep({ kind, _ }) =>
-        Result.Step([
-          EvalObj.mk(
-            ~is_early=!List.is_empty(rq_steps),
-            Mark,
-            env,
-            undo,
-            kind,
-            None,
-          ),
-          ...rq_steps,
-        ])
+        Result.Step(
+          rq_steps
+          @ [
+            EvalObj.mk(
+              ~is_early=!List.is_empty(rq_steps),
+              Mark,
+              env,
+              undo,
+              kind,
+              None,
+            ),
+          ],
+        )
       // TODO: Actually show these exceptions to the user!
       | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
@@ -479,7 +663,7 @@ let take_step = TakeStep.take_step;
 
 let decompose = (d: DHExp.t, env: Environment.t(Exp.t)) => {
   let rs = Decompose.decompose(env, d);
-  Decompose.Result.unbox(rs) |> List.rev;
+  Decompose.Result.unbox(rs);
 };
 
 /* ========== PUBLIC METHODS ========== */
@@ -501,7 +685,7 @@ type status =
 let get_status = (~settings: CoreSettings.t, exp, env) => {
   let eos =
     decompose(exp, env)
-    |> List.map(~f=should_hide_eval_obj(~settings))  // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    |> List.map(~f=should_hide_eval_obj(~settings, ~env))  // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
     |> List.filter(~f=((action, step: EvalObj.t)) =>
          !(step.is_early && FilterAction.equal_action(action, Eval))
        );
@@ -538,7 +722,8 @@ let refresh_step =
       step: persistent,
     ) => {
   let eos =
-    decompose(exp, env) |> List.map(~f=should_hide_eval_obj(~settings)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    decompose(exp, env)
+    |> List.map(~f=should_hide_eval_obj(~settings, ~env)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
   let* desired_id =
     ProofHacks.nth_exp(step.at_exp, step.exp_idx, exp)
     |> Option.map(~f=IdTagged.ids);

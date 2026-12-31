@@ -132,6 +132,8 @@ let custom_statics_of_head =
     Ctx.lookup_var(Builtins.ctx_init(None), name)
     |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
   | Invalid(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -463,6 +465,8 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
      does it for those builtins, which read a type only once they have all. */
   | DeferredAp(_, args) => List.map(args, ~f=TupleEntry.value)
   | Invalid(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -2776,16 +2780,6 @@ and uexp_to_info_map_core =
           m,
         )
       };
-    | Var(("$e" | "$v") as name) when is_in_filter =>
-      /* Inside a filter, the meta-variables `$e` and `$v` stand for any
-         expression/value, so we synthesize to `?` without consulting the ctx. */
-      add(
-        ~elab_term=Var(name) |> rewrap,
-        ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-        ~marks=[],
-        ~co_ctx=CoCtx.empty,
-        m,
-      )
     | Var(name) =>
       let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
 
@@ -2809,6 +2803,22 @@ and uexp_to_info_map_core =
         ~co_ctx,
         m,
       );
+    | FilterSelector(sel) =>
+      add(
+        ~elab_term=FilterSelector(sel) |> rewrap,
+        ~elab_syn_ty=SynTy.unknown_internal(),
+        ~marks=is_in_filter ? [] : [FilterSelectorOutsideFilter],
+        ~co_ctx=CoCtx.empty,
+        m,
+      )
+    | FilterAction(act) =>
+      add(
+        ~elab_term=FilterAction(act) |> rewrap,
+        ~elab_syn_ty=SynTy.unknown_internal(),
+        ~marks=is_in_filter ? [] : [InvalidFilter],
+        ~co_ctx=CoCtx.empty,
+        m,
+      )
     | DynamicErrorHole(e, err) =>
       let (e, e_elab, m) = go(~ana, e, m);
       add(
@@ -3751,7 +3761,84 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all([e.probe_targets, hint.probe_targets]),
         m,
       );
-    | Filter(Filter({ pat: cond, act }), body) =>
+    | Filter(Unresolved(fexp), body) =>
+      /* Recognize the parsed Ap form `act(pat)` as a resolved filter; lift
+         it into Filter(Filter({...})). Anything else stays Unresolved
+         (marking non-hole conditions with InvalidFilter) and we still
+         descend into body. */
+      switch (fexp.term) {
+      | Ap(Forward, { term: FilterAction(act), annotation: act_ann }, _) =>
+        let (fexp_info, fexp_elab, m) =
+          go(~ana=syn, fexp, m, ~is_in_filter=true);
+        let cond_elab =
+          switch (fexp_elab.term) {
+          | Ap(Forward, _, pat_elab) => pat_elab
+          | _ =>
+            /* Unreachable: Ap(Forward, FilterAction _, pat) elaborated under
+               ~ana=syn always keeps its Ap(Forward, _, pat_elab) shape. */
+            failwith(
+              "Statics: expected elaborated filter Ap to retain Ap shape",
+            )
+          };
+        let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
+        add(
+          ~elab_term=
+            Filter(
+              Filter({
+                act,
+                pat: cond_elab,
+                ids: act_ann,
+              }),
+              body_elab,
+            )
+            |> rewrap,
+          ~elab_syn_ty=body.elab_syn_ty,
+          ~syn_ty=body.syn_ty,
+          ~disputed=_ => body.disputed,
+          ~known=body.known,
+          ~marks=[],
+          ~co_ctx=CoCtx.union([fexp_info.co_ctx, body.co_ctx]),
+          ~probe_targets=
+            SubexpProbeTargets.union_all([
+              fexp_info.probe_targets,
+              body.probe_targets,
+            ]),
+          m,
+        );
+      | _ =>
+        let (fexp_info, fexp_elab, m) =
+          go(~ana=syn, fexp, m, ~is_in_filter=true);
+        let m =
+          switch (fexp.term) {
+          | EmptyHole => m
+          | _ =>
+            add_info(
+              IdTagged.ids(fexp_info.user_term),
+              Info.InfoExp({
+                ...fexp_info,
+                marks: fexp_info.marks @ [InvalidFilter],
+              }),
+              m,
+            )
+          };
+        let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
+        add(
+          ~elab_term=Filter(Unresolved(fexp_elab), body_elab) |> rewrap,
+          ~elab_syn_ty=body.elab_syn_ty,
+          ~syn_ty=body.syn_ty,
+          ~disputed=_ => body.disputed,
+          ~known=body.known,
+          ~marks=[],
+          ~co_ctx=CoCtx.union([fexp_info.co_ctx, body.co_ctx]),
+          ~probe_targets=
+            SubexpProbeTargets.union_all([
+              fexp_info.probe_targets,
+              body.probe_targets,
+            ]),
+          m,
+        );
+      }
+    | Filter(Filter({ pat: cond, act, ids: filter_ids }), body) =>
       let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
       let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
       add(
@@ -3760,6 +3847,7 @@ and uexp_to_info_map_core =
             Filter({
               act,
               pat: cond_elab,
+              ids: filter_ids,
             }),
             body_elab,
           )
@@ -3777,10 +3865,10 @@ and uexp_to_info_map_core =
           ]),
         m,
       );
-    | Filter(Residue(i, act), body) =>
+    | Filter(Residue(act, i), body) =>
       let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
       add(
-        ~elab_term=Filter(Residue(i, act), body_elab) |> rewrap,
+        ~elab_term=Filter(Residue(act, i), body_elab) |> rewrap,
         ~elab_syn_ty=body.elab_syn_ty,
         ~syn_ty=body.syn_ty,
         ~disputed=_ => body.disputed,

@@ -476,6 +476,8 @@ let rec type_of =
         };
       check_quotes(~quoted, drv) || gradual
         ? Some(DrvQuoteTy(sort) |> temp) : None;
+    | FilterAction(_)
+    | FilterSelector(_)
     | EmptyHole
     | Undefined => Some(unknown)
     | Var(x) =>

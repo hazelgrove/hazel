@@ -18,8 +18,6 @@ let sum_type = (variants: list((string, option(Typ.t)))): Typ.t =>
 let builtin_binder = (name: string): TPat.t =>
   Var(TyVar.of_written(name)) |> TPat.temp;
 
-let meta_type: Typ.t = sum_type([("$e", None), ("$v", None)]);
-
 module Ord = {
   let t: Typ.t = sum_type([("Lt", None), ("Eq", None), ("Gt", None)]);
   /* `Ord` (the surface name). Used in builtin function signatures
@@ -1190,7 +1188,6 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
   ("KeyMod", [], Shortcut.key_mod_typ, Shortcut.key_mod_typ),
   ("Shortcut", [], Shortcut.typ, Shortcut.typ),
   ("ColorValue", [], Color.typ, Color.typ),
-  ("$Meta", [], meta_type, meta_type),
 ];
 
 let create_type_alias =

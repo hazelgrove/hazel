@@ -4669,22 +4669,22 @@ let paste_funnel_tests = (
         ),
       )
     }),
-    test_case("insert of `let eval = ...` fails naming keyword", `Quick, () => {
+    test_case("insert of `let debug = ...` fails naming keyword", `Quick, () => {
       expect_failure_mentioning(
         "let a = 1 in a",
-        Insert(After, "a", "let eval = 1 in"),
+        Insert(After, "a", "let debug = 1 in"),
         [
-          "Note: `eval` is a reserved keyword in Hazel and cannot be used as a variable name.",
+          "Note: `debug` is a reserved keyword in Hazel and cannot be used as a variable name.",
         ],
-        "insert_let_eval",
+        "insert_let_debug",
       )
     }),
     test_case("module also needs a binder", `Quick, () =>
       expect_failure_mentioning(
         "let x = 1 in x",
-        Insert(Before, "x", "module eval = { let a = 1 }"),
-        ["Note: `eval` is a reserved keyword"],
-        "insert_module_eval",
+        Insert(Before, "x", "module debug = { let a = 1 }"),
+        ["Note: `debug` is a reserved keyword"],
+        "insert_module_debug",
       )
     ),
     /* A reserved word where a binder is due is refused by name, whatever
@@ -4692,12 +4692,12 @@ let paste_funnel_tests = (
     test_case("keyword where a binder is due is named", `Quick, () =>
       List.iter(
         [
-          ("let (eval, x) = (1, 2) in", "eval"),
+          ("let (debug, x) = (1, 2) in", "debug"),
           ("let [[test]] = 1 in", "test"),
-          ("let f = fun (eval, y) -> y in", "eval"),
-          ("let {eval = 1 in", "eval"),
+          ("let f = fun (debug, y) -> y in", "debug"),
+          ("let {debug = 1 in", "debug"),
           ("module # c # test = {} in", "test"),
-          ("let # c # eval = 1 in", "eval"),
+          ("let # c # debug = 1 in", "debug"),
         ],
         ~f=((code, word)) =>
         expect_failure_mentioning(
@@ -4782,30 +4782,30 @@ let paste_funnel_tests = (
           )
         | _ => fail("expected oversized edit to fail")
         };
-        let pad = String.make(1024 - String.length("let eval"), ' ');
+        let pad = String.make(1024 - String.length("let debug"), ' ');
         check(
           option(string),
           "an unbounded suffix is skipped",
           None,
-          U.find_reserved_binder(long ++ " let eval = "),
+          U.find_reserved_binder(long ++ " let debug = "),
         );
         check(
           option(string),
           "partial name",
           None,
-          U.find_reserved_binder(pad ++ "let evalStep = " ++ long),
+          U.find_reserved_binder(pad ++ "let debugStep = " ++ long),
         );
         check(
           option(string),
           "first word is not a binder",
           None,
-          U.find_reserved_binder("eval " ++ long),
+          U.find_reserved_binder("debug " ++ long),
         );
         check(
           option(string),
           "complete name",
-          Some("eval"),
-          U.find_reserved_binder("let eval = " ++ long),
+          Some("debug"),
+          U.find_reserved_binder("let debug = " ++ long),
         );
       },
     ),
@@ -4815,8 +4815,8 @@ let paste_funnel_tests = (
       () => {
         List.iter(
           [
-            ("let eval = 1 === 2", Some("eval")),
-            ("let x = 1 === 2 in let eval = 3 in x", Some("eval")),
+            ("let debug = 1 === 2", Some("debug")),
+            ("let x = 1 === 2 in let debug = 3 in x", Some("debug")),
             ("let x = 1 === 2 in x", None),
           ],
           ~f=((code, expected)) =>
@@ -4829,7 +4829,7 @@ let paste_funnel_tests = (
         );
         let pad =
           String.make(CompositionGo.Local.PerformUtils.max_chunk_chars, ' ');
-        let oversized = "let eval = 1 === 2 in " ++ pad ++ "1";
+        let oversized = "let debug = 1 === 2 in " ++ pad ++ "1";
         switch (
           CompositionGo.Local.PerformUtils.introduce(
             ~fast=true,
@@ -4842,7 +4842,7 @@ let paste_funnel_tests = (
             bool,
             "oversized edit names reserved keyword: " ++ msg,
             true,
-            contains_str(~needle="`eval` is a reserved keyword", msg),
+            contains_str(~needle="`debug` is a reserved keyword", msg),
           )
         | Ok(_) => Alcotest.fail("expected oversized edit to fail")
         | Error(err) =>
@@ -4850,16 +4850,42 @@ let paste_funnel_tests = (
         };
       },
     ),
-    test_case("insert of `let evalStep = ...` succeeds", `Quick, () => {
+    test_case("insert of `let debugStep = ...` succeeds", `Quick, () => {
       check_rendered(
-        "insert_let_evalStep",
-        "let a = 1 in let evalStep = 1 in a",
+        "insert_let_debugStep",
+        "let a = 1 in let debugStep = 1 in a",
         apply_and_render(
           "let a = 1 in a",
-          Insert(After, "a", "let evalStep = 1 in"),
+          Insert(After, "a", "let debugStep = 1 in"),
         ),
       )
     }),
+    test_case(
+      "eval is accepted as an ordinary identifier",
+      `Quick,
+      () => {
+        check_rendered(
+          "insert_let_eval",
+          "let a = 1 in let eval = 1 in a",
+          apply_and_render(
+            "let a = 1 in a",
+            Insert(After, "a", "let eval = 1 in"),
+          ),
+        );
+        check_rendered(
+          "update_body_let_eval",
+          "let a = 1 in let eval : Int -> Int = fun t -> t in eval(a)",
+          apply_and_render(
+            "let a = 1 in a",
+            Update(
+              Body,
+              "a",
+              "let eval : Int -> Int = fun t -> t in eval(a)",
+            ),
+          ),
+        );
+      },
+    ),
     test_case("unannotated binding without self-ref succeeds", `Quick, () => {
       check_rendered(
         "insert_unannotated_no_self_ref",
@@ -4897,12 +4923,12 @@ let paste_funnel_tests = (
       )
     }),
     test_case(
-      "update_body with annotated `let eval` fails naming keyword", `Quick, () => {
+      "update_body with annotated `let debug` fails naming keyword", `Quick, () => {
       expect_failure_mentioning(
         "let a = 1 in a",
-        Update(Body, "a", "let eval : Int -> Int = fun t -> t in ?"),
-        ["`eval` is a reserved keyword"],
-        "update_body_let_eval",
+        Update(Body, "a", "let debug : Int -> Int = fun t -> t in ?"),
+        ["`debug` is a reserved keyword"],
+        "update_body_let_debug",
       )
     }),
     test_case(

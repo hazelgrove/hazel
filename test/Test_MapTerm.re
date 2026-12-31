@@ -476,6 +476,7 @@ module Coverage = {
       | Filter(kind, _) =>
         switch (kind) {
         | Filter(_) => seen("Filter.Filter")
+        | Unresolved(_) => seen("Filter.Unresolved")
         | Residue(_) => seen("Filter.Residue")
         }
       /* Every form is noted below. A kind of filter that is held elsewhere and

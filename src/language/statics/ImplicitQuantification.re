@@ -31,6 +31,8 @@ let is_implicit_typap = (e: Exp.t): bool =>
     switch (fn.term) {
     | Constructor(_, _) => has_implicit_id(fn.annotation.ids)
     | Invalid(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -75,6 +77,8 @@ let is_implicit_typap = (e: Exp.t): bool =>
     | ModuleExp(_) => false
     }
   | Invalid(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -234,6 +238,8 @@ let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   | Parens(e)
   | Projector(_, e) => fun_of(e)
   | Invalid(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -289,6 +295,8 @@ and returned = (body: Exp.t): list(Typ.t) =>
   | Fun(p, b, _, _) => fun_signature(p, b)
   | Asc(_, t) => [t]
   | Invalid(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -594,6 +602,8 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Dot(_)
     | LivelitName(_)
     | Var(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | Theorem(_)
     | Forall(_)
     | FixF(_)
@@ -727,7 +737,7 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | Match(scrut, rules) =>
     Inside([Exp(scrut), ...List.map(rules, ~f=((p, _)): Any.t => Pat(p))])
   | Seq(first, _) => Inside([Exp(first)])
-  | Filter(Filter({ pat, _ }), _) => Inside([Exp(pat)])
+  | Filter(Unresolved(pat) | Filter({ pat, _ }), _) => Inside([Exp(pat)])
   | Filter(Residue(_), _)
   | Parens(_)
   | Projector(_) => Inside([])
@@ -736,6 +746,8 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   /* have the type of something else, which can be a `poly` */
   | Var(_)
   | BuiltinFun(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | LivelitName(_)
   | Dot(_)
   | TypAp(_)
@@ -899,6 +911,8 @@ let example_instantiation =
     /* No name, and can be too long to repeat. */
     | Dot(_)
     | Invalid(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -1278,6 +1292,8 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   switch (e.term) {
   | TypFun(tp, body, _) => is_implicit_tpat(tp) ? Some(body) : None
   | Invalid(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -1335,6 +1351,8 @@ let strip_layer = (~keep=_ => false, recurse, continue, e: Exp.t): Exp.t =>
       annotation: e.annotation,
     };
   | Invalid(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)

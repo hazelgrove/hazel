@@ -169,6 +169,8 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
             | LivelitName(_)
             | DynamicErrorHole(_)
             | Filter(_)
+            | FilterAction(_)
+            | FilterSelector(_)
             | If(_)
             | EmptyHole
             | Invalid(_)
@@ -510,7 +512,9 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Fun(_), _)
   | (TypFun(_), _)
   | (Use(_), _)
-  | (BuiltinFun(_), _) => None
+  | (BuiltinFun(_), _)
+  | (FilterAction(_), _)
+  | (FilterSelector(_), _) => None
 
   // Wrapping forms: just look through them, on either side. The wildcards are
   // safe: whatever the other operand is, the recursive call classifies it.

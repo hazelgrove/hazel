@@ -167,6 +167,7 @@ let form = (any: Any.t): Any.t => {
     | DynamicErrorHole(x, _)
     | Closure(_, x)
     | Filter(Residue(_), x) => exp(continue, x)
+    | Filter(Unresolved(_), _) => continue(e)
     | Tuple([Unlabeled(x)]) =>
       continue(rewrap(Tuple([marked(e.annotation, x)])))
     /* An ascription is the only way to write the argument's type. */
@@ -205,6 +206,8 @@ let form = (any: Any.t): Any.t => {
       | _ => formed
       };
     | Invalid(_)
+    | FilterAction(_)
+    | FilterSelector(_)
     | Undefined
     | DrvQuote(_)
     | Tuple(_)

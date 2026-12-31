@@ -209,12 +209,12 @@ type exp_end =
 let rec exp_end = function
   | Asc (_, t) -> Ascription t
   | Let (_, _, _) | Theorem (_, _, _) | Use (_, _) | TyAlias (_, _, _)
-  | ModuleExp (_, _, _) | Filter (_, _, _) -> BodyAfterIn
+  | ModuleExp (_, _, _) | Filter (_, _) -> BodyAfterIn
   | BinExp (_, _, e) | BinHole (_, e) | UnOp (_, e) | Cons (_, e)
   | ListConcat (_, e) | PipelineExp (_, e) | TupleExtension (_, e) | Seq (_, e)
   | Dot (_, e) | If (_, _, e) | Fun (_, e, _) | ForallExp (_, e) | FixF (_, e)
   | TypFun (_, e) | TupLabel (_, e) -> exp_end e
-  | ParenExp _ | Atom _ | Var _ | LivelitName _ | Constructor (_, _)
+  | ParenExp _ | Atom _ | Var _ | FilterAction _ | FilterSelector _ | LivelitName _ | Constructor (_, _)
   | ListExp _ | TupleExp _ | CaseExp (_, _) | Label _
   | ExplicitNonlabel | ApExp (_, _) | EmptyHole | BuiltinFun _ | Undefined
   | Test _ | HintedTest (_, _) | Deferral | TypAp (_, _)
@@ -254,12 +254,12 @@ let entries es =
 let mod_exp e =
   match e with
   | Let (_, _, _) | TyAlias (_, _, _) | ModuleExp (_, _, _) -> give_up ()
-  | Asc (_, _) | ParenExp _ | Atom _ | Var _ | LivelitName _ | Constructor (_, _)
+  | Asc (_, _) | ParenExp _ | Atom _ | Var _ | FilterAction _ | FilterSelector _ | LivelitName _ | Constructor (_, _)
   | ListExp _ | TupleExp _ | BinExp (_, _, _) | UnOp (_, _)
   | Theorem (_, _, _) | Fun (_, _, _) | ForallExp (_, _)
   | CaseExp (_, _) | Label _ | ExplicitNonlabel | TupLabel (_, _) | Dot (_, _)
   | ApExp (_, _) | PipelineExp (_, _) | FixF (_, _) | EmptyHole
-  | BinHole (_, _) | Filter (_, _, _) | BuiltinFun _ | Undefined | Seq (_, _)
+  | BinHole (_, _) | Filter (_, _) | BuiltinFun _ | Undefined | Seq (_, _)
   | Test _ | HintedTest (_, _) | Deferral | TypFun (_, _) | Cons (_, _)
   | ListConcat (_, _) | If (_, _, _) | InvalidExp _ | TypAp (_, _)
   | DynamicErrorHole (_, _) | Use (_, _) | IndicationExp _
@@ -296,10 +296,7 @@ let mod_exp e =
 %token HINT
 %token HINT_TEST
 %token ERROR_HOLE
-%token PAUSE
 %token DEBUG
-%token HIDE
-%token EVAL
 %token <string> IDENT
 %token <string> CONSTRUCTOR_IDENT
 %token <string> STRING
@@ -389,6 +386,9 @@ let mod_exp e =
 
 %token SEMI_COLON
 
+(* filter selector *)
+%token FILTER_SELECTOR_EXP
+%token FILTER_SELECTOR_VAL
 
 
 (* Precedences *)
@@ -875,12 +875,6 @@ funExp:
 %inline ifExp:
     | IF; e1 = exp; THEN; e2 = exp; ELSE; e3 = exp { If (e1, e2, e3) } %prec IF_EXP
 
-filterAction:
-    | PAUSE { Pause }
-    | DEBUG { Debug }
-    | HIDE { Hide }
-    | EVAL { Eval }
-
 tpat:
     | TP_TPAT; s = STRING {InvalidTPat(s)}
     | p = PROJECTOR_INVOKE {InvalidTPat(p)}
@@ -958,7 +952,9 @@ exp:
     | FIX;  p = funPat; DASH_ARROW; e = exp { FixF(p, e) } %prec BINDER_BODY
     | TYP_FUN; t = polyTpat; DASH_ARROW; e = exp {TypFun(t, e)} %prec BINDER_BODY
     | QUESTION { EmptyHole }
-    | a = filterAction; cond = exp; IN; body = exp { Filter(a, cond, body)} %prec LET_EXP
+    | DEBUG; cond = exp; IN; body = exp { Filter(cond, body) } %prec LET_EXP
+    | FILTER_SELECTOR_EXP { FilterSelector(Exp) }
+    | FILTER_SELECTOR_VAL { FilterSelector(Val) }
     | TEST; e = exp; END { Test(e) }
     (* HINT_TEST: see open_hints in the lexer. *)
     | HINT; hint = exp; HINT_TEST; e = exp; END { HintedTest(e, hint) }

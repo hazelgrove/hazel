@@ -209,6 +209,8 @@ and visible = (cleanup, e: Exp.t): Exp.t =>
     }
   /* All other forms keep their source syntax. */
   | Invalid(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | EmptyHole
   | MultiHole(_)
   | Deferral(_)

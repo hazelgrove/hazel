@@ -124,6 +124,8 @@ and exp_term('a) =
   | Dot(exp_t('a), label_t('a))
   | LivelitName(string)
   | Var(Var.t)
+  | FilterAction(FilterAction.t)
+  | FilterSelector(FilterSelector.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
   | Theorem(hyp_t('a), exp_t('a), exp_t('a))
   | Forall(pat_t('a), exp_t('a))
@@ -313,8 +315,9 @@ and hyp_term('a) =
   | Var(Var.t)
 and hyp_t('a) = Annotated.t(hyp_term('a), 'a)
 and stepper_filter_kind_t('a) =
+  | Unresolved(exp_t('a))
   | Filter(filter('a))
-  | Residue(int, FilterAction.t)
+  | Residue(FilterAction.action, int)
 and type_hole('a) =
   | Invalid(string)
   | EmptyHole
@@ -330,6 +333,7 @@ and type_provenance('a) =
 and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
+  ids: 'a,
 };
 
 let rec map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
@@ -390,6 +394,8 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | Dot(e, l) =>
       Dot(map_exp_annotation(f, e), map_label_annotation(f, l))
     | Var(v) => Var(v)
+    | FilterAction(act) => FilterAction(act)
+    | FilterSelector(sel) => FilterSelector(sel)
     | Let(p, e1, e2) =>
       Let(
         map_pat_annotation(f, p),
@@ -780,12 +786,14 @@ and map_stepper_filter_kind_annotation
        =
     (f, e) => {
   switch (e) {
+  | Unresolved(exp) => Unresolved(map_exp_annotation(f, exp))
   | Filter(filter) =>
     Filter({
       pat: map_exp_annotation(f, filter.pat),
       act: filter.act,
+      ids: f(filter.ids),
     })
-  | Residue(i, act) => Residue(i, act)
+  | Residue(act, i) => Residue(act, i)
   };
 }
 
@@ -975,6 +983,14 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Var(v),
       annotation: default_annotation(ann),
     };
+    let filter_action = (~ann=?, act): exp_t(DefaultAnnotation.t) => {
+      term: FilterAction(act),
+      annotation: default_annotation(ann),
+    };
+    let filter_selector = (~ann=?, sel): exp_t(DefaultAnnotation.t) => {
+      term: FilterSelector(sel),
+      annotation: default_annotation(ann),
+    };
     let livelit_name = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
       term: LivelitName(s),
       annotation: default_annotation(ann),
@@ -1036,8 +1052,24 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: HintedTest(e, h),
       annotation: default_annotation(ann),
     };
-    let filter = (~ann=?, k, e): exp_t(DefaultAnnotation.t) => {
-      term: Filter(k, e),
+    let filter_unresolved = (~ann=?, p, e): exp_t(DefaultAnnotation.t) => {
+      term: Filter(Unresolved(p), e),
+      annotation: default_annotation(ann),
+    };
+    let filter = (~ann=?, ~act, ~pat, e): exp_t(DefaultAnnotation.t) => {
+      term:
+        Filter(
+          Filter({
+            act,
+            pat,
+            ids: default_annotation(None),
+          }),
+          e,
+        ),
+      annotation: default_annotation(ann),
+    };
+    let residue = (~ann=?, ~lvl, ~act, e): exp_t(DefaultAnnotation.t) => {
+      term: Filter(Residue(act, lvl), e),
       annotation: default_annotation(ann),
     };
     let closure = (~ann=?, env, e): exp_t(DefaultAnnotation.t) => {
@@ -1485,14 +1517,17 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
   };
 
   module StepperFilter = {
-    let filter = (f): stepper_filter_kind_t(DefaultAnnotation.t) => {
+    let filter =
+        (pat: exp_t('a), act: FilterAction.t, ids: DefaultAnnotation.t)
+        : stepper_filter_kind_t(DefaultAnnotation.t) => {
       Filter({
-        pat: map_exp_annotation(x => x, f.pat),
-        act: f.act,
+        pat: map_exp_annotation(x => x, pat),
+        act,
+        ids,
       });
     };
-    let residue = (i, act): stepper_filter_kind_t(DefaultAnnotation.t) => {
-      Residue(i, act);
+    let residue = (act, i): stepper_filter_kind_t(DefaultAnnotation.t) => {
+      Residue(act, i);
     };
   };
 

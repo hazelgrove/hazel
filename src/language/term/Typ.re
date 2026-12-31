@@ -2031,6 +2031,8 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   | Match(_)
   | LivelitName(_)
   | Constructor(_)
+  | FilterAction(_)
+  | FilterSelector(_)
   | Module(_)
   | ModuleExp(_) => false
   };

@@ -1,13 +1,6 @@
 open Sexplib.Std;
 
 [@deriving (show({ with_path: false }), sexp, qcheck, eq)]
-type filter_action =
-  | Pause
-  | Debug
-  | Hide
-  | Eval;
-
-[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type op_bin_float =
   | Plus
   | Minus
@@ -564,6 +557,9 @@ and exp =
   | ParenExp(exp)
   | Atom([@gen gen_ppx_atom] Language.Atom.t)
   | Var([@gen Var.gen] string)
+  /* Drawn only in the condition of a filter, below. */
+  | [@weight 0] FilterAction([@gen not_generated] Language.FilterAction.t)
+  | [@weight 0] FilterSelector([@gen not_generated] Language.FilterSelector.t)
   | LivelitName([@gen gen_ppx_livelit_ident] string) /* lexeme with the leading caret */
   /* No type, as for `ConstructorPat`. A variable of the same name, such as a
      module, is found only this way. */
@@ -625,7 +621,33 @@ and exp =
   | EmptyHole
   /* Not generated, like `BinHoleTPat`. */
   | [@weight 0] BinHole([@gen not_generated] exp, [@gen not_generated] exp) /* concave grout: an operator hole (the `⧖` marker) */
-  | Filter(filter_action, exp, exp)
+  | Filter(
+      [@gen
+        QCheck.Gen.(
+          oneof_weighted([
+            (
+              4,
+              map2(
+                (act, pat) => ApExp(FilterAction(act), pat),
+                oneof_list(Language.FilterAction.all),
+                oneof_weighted([
+                  (
+                    1,
+                    map(
+                      sel => FilterSelector(sel),
+                      oneof_list(Language.FilterSelector.all),
+                    ),
+                  ),
+                  (2, gen_exp_sized(n / 2)),
+                ]),
+              ),
+            ),
+            (1, gen_exp_sized(n / 2)),
+          ])
+        )
+      ] exp,
+      exp,
+    )
   /* Prints as a bare name. */
   | BuiltinFun([@gen Var.gen] string)
   | Undefined
@@ -1254,10 +1276,36 @@ let rec gen_exp_sized =
             FixF(p, e);
           },
           {
-            let* fa = gen_filter_action;
-            let* e1 = self((n - 1) / 2);
+            /* Real programs write `debug act(pat) in body`: the condition is
+               a filter action applied to a pattern, which is what the parser
+               produces and statics resolves. Generate that canonical form
+               most of the time — with filter selectors ($e / $v) showing up
+               in pattern position — and keep a small share of arbitrary
+               conditions to cover the Unresolved fallback. */
+            let* e1 =
+              oneof_weighted([
+                (
+                  4,
+                  {
+                    let* act = oneof_list(Language.FilterAction.all);
+                    let+ pat =
+                      oneof_weighted([
+                        (
+                          1,
+                          oneof_list([
+                            FilterSelector(Language.FilterSelector.Exp),
+                            FilterSelector(Language.FilterSelector.Val),
+                          ]),
+                        ),
+                        (2, self((n - 1) / 2)),
+                      ]);
+                    ApExp(FilterAction(act), pat);
+                  },
+                ),
+                (1, self((n - 1) / 2)),
+              ]);
             let+ e2 = self((n - 1) / 2);
-            Filter(fa, e1, e2);
+            Filter(e1, e2);
           },
           {
             let* e1 = self((n - 1) / 2);
@@ -1771,6 +1819,8 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             | _ => Iter.empty
             }
           )
+        | FilterAction(_) => Iter.empty
+        | FilterSelector(_) => Iter.empty
         | Var(x) =>
           return(TupleExp([]))
           <+> (shrink_ident(x) >|= ((x: string) => Var(x)))
@@ -2003,17 +2053,17 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_typ(t);
             return(Asc(e, shrunk));
           }
-        | Filter(fa, e1, e2) =>
+        | Filter(e1, e2) =>
           {
             of_list([e1, e2]);
           }
           <+> {
             let* shrunk = shrink_exp(e1);
-            return(Filter(fa, shrunk, e2));
+            return(Filter(shrunk, e2));
           }
           <+> {
             let* shrunk = shrink_exp(e2);
-            return(Filter(fa, e1, shrunk));
+            return(Filter(e1, shrunk));
           }
         | Seq(e1, e2) =>
           {
