@@ -123,22 +123,17 @@ update-css-defaults:
 # Report unused values (including exports) and values used only by tests.
 # See scripts/find_dead_code.py for the predicate and its limits.
 # Do not point these at a bisect_ppx-instrumented build.
-# check-dead-code reuses the release build from ci-check.
 check-dead-code:
-	dune build @ocaml-index scripts/dead_code_marks.exe --profile release
-	python3 scripts/find_dead_code.py --no-build --check
+	python3 scripts/find_dead_code.py --check
 
 dead-code:
-	dune build @ocaml-index scripts/dead_code_marks.exe --profile dev
-	python3 scripts/find_dead_code.py --no-build
+	python3 scripts/find_dead_code.py
 
 dead-code-json:
-	dune build @ocaml-index scripts/dead_code_marks.exe --profile dev
-	python3 scripts/find_dead_code.py --no-build --format=json
+	python3 scripts/find_dead_code.py --format=json
 
 dead-code-summary:
-	dune build @ocaml-index scripts/dead_code_marks.exe --profile dev
-	python3 scripts/find_dead_code.py --no-build --format=markdown
+	python3 scripts/find_dead_code.py --format=markdown
 
 # Put before a dune command, makes the tests run although dune has their result
 # (test/dune).
@@ -182,8 +177,8 @@ ci-coverage:
 # the tests but breaks deep self tail calls under js_of_ocaml.
 ci-check:
 	scripts/check_ppx_fuse_fun.sh
-	dune build @check --profile release
-	$(MAKE) check-dead-code
+	dune build @check @ocaml-index scripts/dead_code_marks.exe --profile release
+	python3 scripts/find_dead_code.py --no-build --check
 
 # The nightly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and

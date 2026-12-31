@@ -193,7 +193,7 @@ def check_freshness():
     """Advisory per-library mtime check.
 
     `dune build @ocaml-index` is the actual freshness guarantee -- this runs by
-    default and the make targets run it explicitly. This check is a canary for
+    default, including via make. This check is a canary for
     the `--no-build` path only, and it is deliberately non-fatal: dune rewrites
     an index only when content changes, so mtime(source) > mtime(index) is
     ambiguous between "the index is stale" and "dune correctly had nothing to
@@ -699,45 +699,47 @@ def read_marks(paths):
         yield file, int(number), name, mark
 
 
-def apply_marks(rows, marks):
+def apply_marks(rows, marks, *, check=False):
     """Match the exact binding, even if another module defines the same name."""
     candidates = {(r["file"], r["line"], r["name"]): r for r in rows if not r["sup"]}
     errors = []
     seen = set()
     for path, line, name, mark in marks:
         key = path, line, name
-        row = candidates.get(key)
+        row = candidates.pop(key, None)
         where = f"{path}:{line} {row['qual'] if row else name}"
         if key in seen:
             errors.append(f"{where}: use only one mark.")
-        elif mark == "misplaced":
+            continue
+        seen.add(key)
+        if mark == "misplaced":
             errors.append(f"{where}: put the mark on a named let in the implementation.")
         elif mark == "pr_keep":
             errors.append(f"{where}: a pull request cannot justify [@keep]. "
                           "Remove the mark and remove the definition if unused. "
                           "The pull request that needs it can restore it from Git.")
-            if row and row["kind"] == "DEAD":
-                row["invalid_keep"] = True
         elif mark == "bad_keep":
             errors.append(f'{where}: give a nonempty reason, e.g. [@keep "for manual debugging"].')
         elif mark == "bad_for_tests":
             errors.append(f"{where}: use [@for_tests] without a payload.")
         elif not row:
             errors.append(f"{where}: remove [@{mark}]. This binding is used or outside the check.")
-        elif (mark == "keep" and row["kind"] == "DEAD") or (
-            mark == "for_tests" and row["kind"] == "TEST-ONLY"
-        ):
+        elif mark == ("keep" if row["kind"] == "DEAD" else "for_tests"):
             row["sup"].append(mark)
-        seen.add(key)
+        elif row["kind"] == "TEST-ONLY":
+            errors.append(f"{where}: only tests use this. Replace [@keep] with [@for_tests].")
+        else:
+            errors.append(f"{where}: no test uses this. Remove the definition or replace "
+                          '[@for_tests] with [@keep "reason"].')
 
+    if check:
+        errors.extend(unmarked(candidates.values()))
     return errors
 
 
 def unmarked(rows):
     errors = []
     for row in rows:
-        if row["sup"] or row.get("invalid_keep"):
-            continue
         where = f'{row["file"]}:{row["line"]} {row["qual"]}'
         if row["kind"] == "TEST-ONLY":
             errors.append(f"{where}: only tests use this. Remove it or mark it [@for_tests].")
@@ -832,7 +834,7 @@ and the blank exercise templates. See the module docstring for details.""",
     ap.add_argument(
         "--no-build",
         action="store_true",
-        help="skip `dune build @ocaml-index` (the Makefile target runs it first)",
+        help="reuse the indexes and mark reader already built by dune",
     )
     ap.add_argument("--format", choices=("text", "json", "markdown"), default="text")
     ap.add_argument("--show-suppressed", action="store_true")
@@ -863,12 +865,11 @@ and the blank exercise templates. See the module docstring for details.""",
     analyzer = Analyzer(load_occurrences(indexes), build_module_map())
     rows, skipped = analyzer.run()
     check_coverage(analyzer.counts)
-    errors = apply_marks(rows, read_marks(analyzer.marked_files))
+    errors = apply_marks(rows, read_marks(analyzer.marked_files), check=args.check)
     if args.check:
-        errors.extend(unmarked(rows))
         if errors:
             die("\n".join(sorted(errors)) +
-                "\nPut marks on the implementation let, then rerun make check-dead-code "
+                "\nEdit the implementation, then rerun make check-dead-code "
                 "(see CONTRIBUTING.md).", 1)
         print(f"Checked {analyzer.counts['src']} source and {analyzer.counts['test']} test "
               f"bindings including {analyzer.counts['exports']} explicit exports.")
