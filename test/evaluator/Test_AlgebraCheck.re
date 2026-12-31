@@ -149,10 +149,116 @@ let selection_changes = () => {
 };
 
 let defs = "let f = fun x : Int -> 10 / x in let loop : Int -> Int = fun x -> loop(x) in ";
+let algebra = (ctx, at, replacement, next_step): StepperBase.step_model => {
+  ...StepperBase.init_step,
+  step_kind: AlgebriteStep({
+    at_idx: 0,
+    at_exp: typed_in(ctx, at),
+    with_exp: typed_in(ctx, replacement),
+    next_exp: Calc.Pending,
+  }),
+  next_step,
+};
+
+let replay = ({ctx, goal}, step) =>
+  calculate(~exp=NewValue(goal), ~ctx=NewValue(ctx), step);
+
+let step_case = (name, program, ~at, ~with_, expected) =>
+  test_case(name, `Quick, () => {
+    let theorem = theorem_of(program);
+    let step = algebra(theorem.ctx, at, with_, None);
+    check(bool, "selection present in " ++ QCheck_Util.show_core_exp(theorem.goal), true,
+      Option.is_some(ProofHacks.nth_exp(typed_in(theorem.ctx, at), 0, theorem.goal)));
+    let (_, last, _) = replay(theorem, step);
+    let last = Calc.get_value(last);
+    switch (expected) {
+    | None => check(bool, "unchanged goal", true, Exp.fast_equal(theorem.goal, last))
+    | Some(text) => check(string, name, text, QCheck_Util.show_core_exp(DHExp.strip_ascriptions(last)))
+    };
+  });
+
+let proof = ctx => {
+  let refl: StepperBase.step_model = {
+    ...StepperBase.init_step,
+    step_kind: Test_StepperBase.StepKindHelpers.mk_axiom_step(typed_in(ctx, "2 * n == 2 * n")),
+  };
+  algebra(ctx, "n + n + 0", "n + n", Some(algebra(ctx, "n + n", "2 * n", Some(refl))));
+};
+
+let recovery = () => {
+  let theorem = typ =>
+    theorem_of("theorem t = forall n : " ++ typ ++ " -> n + n + 0 == 2 * n in t");
+  let good = theorem("Int");
+  let broken = theorem("In");
+  let proven = ((step, _, verdict)) => {
+    check(option(bool), "complete proof", Some(true), Calc.get_value(verdict));
+    step;
+  };
+  let incomplete = ((step, last, verdict)) => {
+    check(option(bool), "incomplete", None, Calc.get_value(verdict));
+    check(bool, "unchanged goal", true, Exp.fast_equal(good.goal, Calc.get_value(last)));
+    step;
+  };
+  let done_ = proof(good.ctx) |> replay(good) |> proven;
+  let paused = done_ |> calculate(~exp=OldValue(good.goal), ~ctx=NewValue(broken.ctx)) |> incomplete;
+  let still = paused |> calculate(~exp=OldValue(good.goal), ~ctx=OldValue(broken.ctx)) |> incomplete;
+  ignore(still |> replay(good) |> proven);
+  let saved = StepperBase.Stepper.persist(paused);
+  let opened = StepperBase.Stepper.unpersist(saved) |> replay(broken) |> incomplete;
+  ignore(opened |> replay(good) |> proven);
+  check(bool, "remove discards tail", true, Option.is_none(update(RemoveStep, opened).next_step));
+};
+
 let tests = (
   "AlgebraCheck",
   [
     test_case("a verdict belongs to its selection and scope", `Quick, selection_changes),
+    step_case(
+      "an algebra step replaces one side by the other",
+      "theorem t = forall n : Int -> n + n == 2 * n in t",
+      ~at="n + n",
+      ~with_="2 * n",
+      Some("2 * n == 2 * n"),
+    ),
+    step_case(
+      "an algebra step that does not hold is not taken",
+      "theorem half = forall n : Int -> n / 2 * 2 == n in half",
+      ~at="n / 2 * 2",
+      ~with_="n",
+      None,
+    ),
+    /* The parameter can be bound to `1 / 0`, which evaluation goes past. */
+    step_case(
+      "a function's parameter need not stand for a value",
+      "theorem t = forall n : Int -> (fun x : Int -> 0 * x)(1 / n) == 0 in t",
+      ~at="0 * x",
+      ~with_="0",
+      None,
+    ),
+    test_case("a function parameter hides a goal variable", `Quick, () => {
+      let { ctx, _ } = theorem_of("theorem t = forall x : Int -> x == x in t");
+      /* Substitution normally renames the inner x. Supply a goal with
+         both names still present to test the binder lookup itself. */
+      let (_,goal) = Statics.mk(CoreSettings.on, SemanticCtx.get_ctx(ctx),
+        AtOnce.exp("(fun x : Int -> 0 * x)(1 / x) == 0"));
+      let from_ = ProofHacks.nth_exp(typed_in(ctx, "0 * x"), 0, goal) |> Option.value_exn;
+      check(result_typ, "the local x can fail", Refused(NotEqual),
+        Web.RewriteChecker.check_rewrite(~ctx, ~goal, ~from_, ~to_=typed_in(ctx,"0")));
+    }),
+    step_case(
+      "algebra under a function",
+      "theorem t = (fun x : Int -> x + x)(1) == 2 in t",
+      ~at="x + x",
+      ~with_="2 * x",
+      Some("(fun x:Int -> 2 * x)(1) == 2"),
+    ),
+    test_case("a refused step and its tail recover after a type edit", `Quick, recovery),
+    step_case(
+      "a saved step cannot reassociate floats",
+      "theorem t = forall x : Float -> forall y : Float -> forall z : Float -> (x +. y) +. z ==. x +. (y +. z) in t",
+      ~at="(x +. y) +. z", ~with_="x +. (y +. z)",
+      None,
+    ),
     case(
       "Int division is not exact",
       false,
@@ -259,12 +365,14 @@ let tests = (
       false,
       ~binders="forall x : Float -> ",
       ~eq="==.",
-      [
-
-        ("x", "x"),
-
-
-      ],
+      [("x", "x")],
+    ),
+    case(
+      "a module type defined as Int",
+      true,
+      ~defs="module M = { type T = Int } in",
+      ~binders="forall n : M.T -> ",
+      [("n + n", "2 * n")],
     ),
     case(
       "Nat polynomials",

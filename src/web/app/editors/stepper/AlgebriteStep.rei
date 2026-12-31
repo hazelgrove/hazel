@@ -3,7 +3,7 @@ type model'('stepper) = {
   at_idx: int,
   at_exp: Language.Exp.t,
   with_exp: Language.Exp.t,
-  next_exp: Util.Calc.saved(Language.Exp.t),
+  next_exp: Util.Calc.saved(option(Language.Exp.t)),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = {
