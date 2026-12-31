@@ -363,12 +363,12 @@ module MutationTestingReport = {
         ~inject_update_mut_test_rep,
         ~eval_pending,
         ~score,
-        ~total,
         ~found,
         ~results: list((TestStatus.t, hint)),
         ~max_points,
       )
       : Node.t => {
+    let total = List.length(results);
     let score_node = eval_pending ? pending_score_view() : score_view(score);
     div(
       ~attrs=[Attr.class_("test-text")],
@@ -480,7 +480,6 @@ module MutationTestingReport = {
           ~select_textbox,
           ~eval_pending,
           ~score=score_of_percent(percentage(report), max_points),
-          ~total,
           ~found,
           ~results=report.results,
           ~max_points,

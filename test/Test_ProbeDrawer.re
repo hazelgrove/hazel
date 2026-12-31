@@ -439,23 +439,25 @@ let tests = (
           },
         );
         /* The next frame can find a new owner or just the page background. */
-        List.iter(
-          [
-            ("INPUT", "other-input", "other-input"),
-            ("BODY", "", "active-code-editor"),
-            ("DIV", "page", "active-code-editor"),
-          ],
-          ~f=((tag, id, expected)) =>
-          check(
-            string,
-            "focus moved to " ++ tag ++ " #" ++ id,
-            expected,
-            focus_after(
-              ~moved_to=(tag, id),
-              ~indication=None,
-              ~dropped=false,
-              "active-code-editor",
-            ),
+        List.iter(["active-code-editor", Id.cls(info.id)], ~f=focused =>
+          List.iter(
+            [
+              ("INPUT", "other-input", "other-input"),
+              ("BODY", "", focused),
+              ("DIV", "page", focused),
+            ],
+            ~f=((tag, id, expected)) =>
+            check(
+              string,
+              focused ++ " moved to " ++ tag ++ " #" ++ id,
+              expected,
+              focus_after(
+                ~moved_to=(tag, id),
+                ~indication=None,
+                ~dropped=false,
+                focused,
+              ),
+            )
           )
         );
         check(

@@ -1988,48 +1988,60 @@ let view_doc =
   | Doc({ group, form, options, explanation, colorings, _ }) =>
     let (explanation, color_map) =
       mk_explanation(~globals, ~inject, group.id, form.id, explanation, docs);
-    let root =
-      switch (info) {
-      | None => Sort.Any
-      | Some(ci) => Info.sort_of(ci)
-      };
-    let highlights =
-      colorings
-      |> List.map(~f=((syntactic_form_id: Id.t, code_id: Id.t)) => {
-           let (color, _) = ColorSteps.get_color(code_id, color_map);
-           (syntactic_form_id, color);
-         })
-      |> Id.Map.of_list
-      |> Option.some;
-    let editor = Editor.Model.mk(form.syntactic_form |> Zipper.unzip, ~root);
-    let expander_deco =
-      expander_deco(
-        ~globals,
-        ~docs,
-        ~inject,
-        ~options,
-        ~group,
-        ~doc=form,
-        editor,
-      );
-    let highlight_deco = [
-      Highlight.colors(
-        ~font_metrics=globals.live.font_metrics,
-        ~syntax=editor.syntax,
-        highlights,
-      ),
-    ];
     let syntactic_form_view =
-      CodeWithStatics.View.view(
-        ~globals,
-        ~overlays=highlight_deco @ [expander_deco],
-        {
-          editor,
-          statics: CachedStatics.empty,
-          dynamics: Dynamics.Map.empty,
-          context_menu: None,
-        },
-      );
+      switch (form.id, colorings, form.expandable_id) {
+      /* The standalone pattern already has its sort. Reparsing it as
+         an editor program would give it an expression context. */
+      | (IntPat | SIntPat | FloatPat, [], None) =>
+        div_c(
+          "code-container",
+          [CodeViewable.view_segment(~globals, form.syntactic_form)],
+        )
+      /* Forms with overlays need editor measurements. */
+      | _ =>
+        let root =
+          switch (info) {
+          | None => Sort.Any
+          | Some(ci) => Info.sort_of(ci)
+          };
+        let highlights =
+          colorings
+          |> List.map(~f=((syntactic_form_id: Id.t, code_id: Id.t)) => {
+               let (color, _) = ColorSteps.get_color(code_id, color_map);
+               (syntactic_form_id, color);
+             })
+          |> Id.Map.of_list
+          |> Option.some;
+        let editor =
+          Editor.Model.mk(form.syntactic_form |> Zipper.unzip, ~root);
+        let expander_deco =
+          expander_deco(
+            ~globals,
+            ~docs,
+            ~inject,
+            ~options,
+            ~group,
+            ~doc=form,
+            editor,
+          );
+        let highlight_deco = [
+          Highlight.colors(
+            ~font_metrics=globals.live.font_metrics,
+            ~syntax=editor.syntax,
+            highlights,
+          ),
+        ];
+        CodeWithStatics.View.view(
+          ~globals,
+          ~overlays=highlight_deco @ [expander_deco],
+          {
+            editor,
+            statics: CachedStatics.empty,
+            dynamics: Dynamics.Map.empty,
+            context_menu: None,
+          },
+        );
+      };
     let example_view =
       example_view(
         ~globals,

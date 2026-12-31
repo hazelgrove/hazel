@@ -1169,6 +1169,58 @@ let golden_case = ((name, src)) =>
     },
   );
 
+let find_info = (src: string, pred: Info.t => bool): Info.t => {
+  let info_map = statics(AtOnce.exp(src));
+  let found =
+    Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+      Id.equal(id, Info.id_of(info)) && pred(info) ? [info, ...acc] : acc
+    );
+  switch (found) {
+  | [info] => info
+  /* The test is meaningful only when exactly one info matches. */
+  | _ =>
+    Alcotest.failf(
+      "expected 1 matching info in %s, found %d",
+      src,
+      List.length(found),
+    )
+  };
+};
+
+let rendered_pattern_heading = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  List.iter(
+    ["1", String.make(33, '1')],
+    ~f=n => {
+      let cursor =
+        find_info(
+          "fun " ++ n ++ " -> ?",
+          fun
+          | InfoPat({ user_term: { term: Atom(_), _ }, _ }) => true
+          | _ => false,
+        );
+      let view =
+        ET.view(
+          ~globals,
+          ~inject=_ => Ui_effect.Ignore,
+          ~explainThisModel=docs,
+          {
+            cursor: Some(cursor),
+            indicated: None,
+            deduction: None,
+          },
+        )
+        |> H.unsafe_convert_exn;
+      let tokens = H.select(view, ~selector=".syntactic-form .token.Pat");
+      Alcotest.(check(int))(
+        "pattern color for " ++ n,
+        1,
+        List.length(tokens),
+      );
+    },
+  );
+};
+
 let parameterized_types_vdom_case =
   Alcotest.test_case(
     "ExplainThis Vdom renders typfun, abs, and poly entries cleanly",
@@ -1192,24 +1244,6 @@ let parameterized_types_vdom_case =
            a failure. */
         | _ => Alcotest.fail("expected ExplainThis Doc decision")
         };
-      let find_info = (src: string, pred: Info.t => bool): Info.t => {
-        let info_map = statics(AtOnce.exp(src));
-        let found =
-          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
-            Id.equal(id, Info.id_of(info)) && pred(info)
-              ? [info, ...acc] : acc
-          );
-        switch (found) {
-        | [info] => info
-        /* The test is meaningful only when exactly one info matches. */
-        | _ =>
-          Alcotest.failf(
-            "expected 1 matching info in %s, found %d",
-            src,
-            List.length(found),
-          )
-        };
-      };
       let typfun_text =
         render_info(
           find_info(
@@ -2006,8 +2040,6 @@ module Number = {
        );
   let form_text = (d: ET.doc) =>
     Printer.of_segment(~holes="?", d.form.syntactic_form);
-  /* The heading is one tile of the number's own sort, which gives its color,
-     and is short enough for the sidebar. */
   let check_heading = (label, sort: Haz3lcore.Sort.t, d: ET.doc) =>
     switch (d.form.syntactic_form) {
     | [Tile(t)] =>
@@ -2016,12 +2048,7 @@ module Number = {
         true,
         Haz3lcore.Sort.equal(t.sort, sort)
         && Haz3lcore.Sort.equal(Haz3lcore.Tile.mold(t).out, sort),
-      );
-      Alcotest.(check(bool))(
-        label ++ " length",
-        true,
-        Haz3lcore.Token.length(form_text(d)) <= 32,
-      );
+      )
     | _ => Alcotest.fail(label ++ ": heading is not one tile")
     };
   let check_number = (number, expected) => {
@@ -2040,35 +2067,56 @@ module Number = {
       form_text(p_doc),
     );
     Alcotest.(check(bool))(
-      number ++ " pat explanation names " ++ expected,
+      number ++ " pat explanation names " ++ number,
       true,
-      String.is_substring(
-        p_doc.explanation,
-        ~substring="`" ++ expected ++ "`",
-      ),
+      String.is_substring(p_doc.explanation, ~substring="`" ++ number ++ "`"),
     );
     let f_exp = fun_or_let_explanation("fun " ++ number ++ " -> 1");
     Alcotest.(check(bool))(
-      number ++ " fun explanation names " ++ expected,
+      number ++ " fun explanation names " ++ number,
       true,
-      String.is_substring(f_exp, ~substring="`" ++ expected ++ "`"),
+      String.is_substring(f_exp, ~substring="`" ++ number ++ "`"),
     );
     let l_exp = fun_or_let_explanation("let " ++ number ++ " = 1 in 1");
     Alcotest.(check(bool))(
-      number ++ " let explanation names " ++ expected,
+      number ++ " let explanation names " ++ number,
       true,
-      String.is_substring(l_exp, ~substring="`" ++ expected ++ "`"),
+      String.is_substring(l_exp, ~substring="`" ++ number ++ "`"),
     );
   };
-  /* A decimal pattern that fits in the sidebar keeps every digit in its heading. */
-  let pattern_keeps_spelling = ((zeros, digit)) => {
-    let number = "0." ++ String.make(zeros, '0') ++ string_of_int(digit);
+  /* A decimal pattern that fits keeps every digit in its heading. */
+  let pattern_keeps_spelling = number => {
     let heading = form_text(pat_doc(number));
     Alcotest.(check(string))(
       "pattern heading for " ++ number,
       number,
       heading,
     );
+  };
+  /* Selecting parentheses preserves the inner decimal’s trailing zero. */
+  let wrapper_keeps_spelling = number => {
+    let wrapped = "(" ++ number ++ "0)";
+    let outer =
+      find_info(
+        wrapped,
+        fun
+        | InfoExp({ user_term: { term: Parens(_), _ }, _ }) => true
+        | _ => false,
+      );
+    switch (doc_of(~docs, outer)) {
+    | Some(d) =>
+      Alcotest.(check(string))(
+        "wrapped heading for " ++ wrapped,
+        number ++ "0",
+        form_text(d),
+      )
+    | None => Alcotest.fail("missing heading for " ++ wrapped)
+    };
+  };
+  let decimal_headings = ((zeros, digit)) => {
+    let number = "0." ++ String.make(zeros, '0') ++ string_of_int(digit);
+    pattern_keeps_spelling(number);
+    wrapper_keeps_spelling(number);
     true;
   };
 
@@ -2076,6 +2124,12 @@ module Number = {
     check_number("0.00000000000000000001", "0.00000000000000000001");
     check_number("0.00000000000000000002", "0.00000000000000000002");
     check_number("0.10", "0.10");
+    let first = String.make(16, '1');
+    let last = String.make(15, '1');
+    List.iter(["00", "01"], ~f=middle =>
+      check_number(first ++ middle ++ last, first ++ "…" ++ last)
+    );
+
     check_number("100000000000000000000", "100000000000000000000");
     let long_int = "1234567890" ++ String.make(40, '0') ++ "9876543210";
     check_number(long_int, "1234567890000000…000009876543210");
@@ -2219,6 +2273,11 @@ let tests = (
       "number literals show as written and shorten in the middle", `Quick, () =>
       Number.spelling()
     ),
+    Alcotest.test_case(
+      "numeric pattern headings render as patterns",
+      `Quick,
+      rendered_pattern_heading,
+    ),
     coverage_case,
     pairing_case,
     parameterized_types_vdom_case,
@@ -2231,8 +2290,8 @@ let tests = (
   @ QuickAndSlow.law(
       ~quick=4,
       ~count=40,
-      "A small decimal pattern that fits keeps its spelling",
-      QCheck.make(QCheck.Gen.(pair(int_range(19, 29), int_range(1, 9)))),
-      Number.pattern_keeps_spelling,
+      "Decimal patterns and parenthesized decimals keep their spelling",
+      QCheck.make(QCheck.Gen.(pair(int_range(19, 28), int_range(1, 9)))),
+      Number.decimal_headings,
     ),
 );

@@ -179,9 +179,7 @@ let grading_box_has_largest_number = () => {
   check(option(string), "max", Some("2147483647"), max);
 };
 
-/* All three point editors can be open at once, and Confirm looks its box up
-   by id, so no two may share one. */
-let grading_boxes_have_distinct_ids = () => {
+let grading_setup = () => {
   let globals =
     Web.Globals.Model.init(
       ~settings={
@@ -190,11 +188,18 @@ let grading_boxes_have_distinct_ids = () => {
       },
       (),
     );
-  let ignore = Virtual_dom.Vdom.Effect.Ignore;
   let syntax_report: Web.CodeGrading.SyntaxReport.t = {
     hinted_results: [],
     percentage: 0.0,
   };
+  (globals, syntax_report);
+};
+
+/* All three point editors can be open at once, and Confirm looks its box up
+   by id, so no two may share one. */
+let grading_boxes_have_distinct_ids = () => {
+  let (globals, syntax_report) = grading_setup();
+  let ignore = Virtual_dom.Vdom.Effect.Ignore;
   let panels = [
     Web.CodeGrading.TestValidationReport.view(
       ~globals,
@@ -265,18 +270,7 @@ let grading_boxes_have_distinct_ids = () => {
 let impl_grading_confirm_without_hint_inputs = () => {
   module Js = Js_of_ocaml.Js;
   module H = Virtual_dom_test_helpers.Node_helpers;
-  let globals =
-    Web.Globals.Model.init(
-      ~settings={
-        ...Web.Settings.Model.init,
-        instructor_mode: true,
-      },
-      (),
-    );
-  let syntax_report: Web.CodeGrading.SyntaxReport.t = {
-    hinted_results: [],
-    percentage: 0.0,
-  };
+  let (globals, syntax_report) = grading_setup();
   let report =
     Web.CodeGrading.ImplGradingReport.mk(
       ~hints=["first hint", "second hint"],
@@ -344,22 +338,27 @@ let impl_grading_confirm_without_hint_inputs = () => {
     updated^,
   );
   /* Present hint input overrides stored hint; missing one keeps stored. */
-  updated := None;
-  closed := false;
-  with_elems(
-    [
-      ("impl-grd-point-max-input", points_box),
-      ("impl-hint-input-0", text_box("edited hint")),
-    ],
-    () =>
-    H.trigger(confirm, ~event_name="onmousedown")
-  );
-  check(bool, "exits edit mode with hint input", true, closed^);
-  check(
-    option(pair(int, list(string))),
-    "reads present hint input and keeps missing stored hint",
-    Some((25, ["edited hint", "second hint"])),
-    updated^,
+  List.iter(
+    ["edited hint", ""],
+    ~f=entered => {
+      updated := None;
+      closed := false;
+      with_elems(
+        [
+          ("impl-grd-point-max-input", points_box),
+          ("impl-hint-input-0", text_box(entered)),
+        ],
+        () =>
+        H.trigger(confirm, ~event_name="onmousedown")
+      );
+      check(bool, "exits edit mode with hint input", true, closed^);
+      check(
+        option(pair(int, list(string))),
+        "reads present hint input and keeps missing stored hint",
+        Some((25, [entered, "second hint"])),
+        updated^,
+      );
+    },
   );
 };
 
