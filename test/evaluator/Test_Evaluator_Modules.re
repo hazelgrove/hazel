@@ -2163,7 +2163,8 @@ module ModuleBindingWrittenTypes = {
           ~f_pat=
             (cont, p) => {
               switch (p.term) {
-              | Asc(_, _) => found := [Pattern(Pat.rep_id(p)), ...found^]
+              | Asc(_, t) =>
+                found := [(Pattern(Pat.rep_id(p)), t), ...found^]
               /* Nested patterns can carry annotations of their own. */
               | _ => ()
               };
@@ -2182,7 +2183,7 @@ module ModuleBindingWrittenTypes = {
             collect_pat(arg);
             header(body);
           | TypFun(_, body, _) => header(body)
-          | Asc(_, _) => found := [Result(Exp.rep_id(e)), ...found^]
+          | Asc(_, t) => found := [(Result(Exp.rep_id(e)), t), ...found^]
           /* Only functions and a result cast can surround the definition. */
           | _ =>
             QCheck.Test.fail_report("Unexpected module binding expansion")
@@ -2265,7 +2266,8 @@ module ModuleBindingWrittenTypes = {
         ~f_exp=
           (cont, e) => {
             switch (e.term) {
-            | Asc(_, _) => found := [Result(Exp.rep_id(e)), ...found^]
+            | Asc(_, t) =>
+              found := [(Result(Exp.rep_id(e)), t), ...found^]
             /* A result cast can occur inside any expression. */
             | _ => ()
             };
@@ -2274,7 +2276,8 @@ module ModuleBindingWrittenTypes = {
         ~f_pat=
           (cont, p) => {
             switch (p.term) {
-            | Asc(_, _) => found := [Pattern(Pat.rep_id(p)), ...found^]
+            | Asc(_, t) =>
+              found := [(Pattern(Pat.rep_id(p)), t), ...found^]
             /* Any other pattern form is not an ascription. */
             | _ => ()
             };
@@ -2285,8 +2288,11 @@ module ModuleBindingWrittenTypes = {
     found^;
   };
 
-  /* Every written binding annotation survives as a pattern or result cast. */
-  let written_ascription_ids_survive = (expected, e: Exp.t, elab: Exp.t): unit => {
+  /* The written annotations that no pattern or result cast of the elaboration
+     keeps with their type. The written type is the one the program's own check
+     resolved, with the names elaboration gives to abstract types. */
+  let lost_annotations =
+      (m_user: Statics.Map.t, expected, elab: Exp.t): list(annotation) => {
     let actual = elaborated_annotations(elab);
     let equal = (a, b) =>
       switch (a, b) {
@@ -2295,12 +2301,59 @@ module ModuleBindingWrittenTypes = {
       | (Result(_), Pattern(_))
       | (Pattern(_), Result(_)) => false
       };
-    let missing =
-      List.filter(expected, ~f=id => !List.mem(actual, id, ~equal));
-    if (!List.is_empty(missing)) {
+    List.filter_map(
+      expected,
+      ~f=((annotation, written: Typ.t)) => {
+        let info =
+          switch (Id.Map.find(m_user, Typ.rep_id(written))) {
+          | Some(Info.InfoTyp(info)) => info
+          /* A type's id leads to nothing but its own info. */
+          | _ => QCheck.Test.fail_report("No info for a written annotation")
+          };
+        let ctx = info.ctx;
+        let embedded = ty => Typ.normalize(ctx, ty) |> Typ.erase_hidden(ctx);
+        let resolved = embedded(info.ty);
+        /* Elaboration writes out the implicit `poly` that the annotation's
+           unbound type variables stand for. A written one has to match. */
+        let rec same = (ty: Typ.t) =>
+          Typ.equal_up_to_aliases(ctx, resolved, embedded(ty))
+          || (
+            switch (ImplicitQuantification.split_implicit_poly(ty)) {
+            | Some((_, body)) => same(body)
+            | None => false
+            }
+          );
+        let keeps = (ty: Typ.t) =>
+          switch (resolved.term) {
+          /* A type family written where a type belongs, as `abs a -> Int` or
+             `?(Int)`, is not the type of any value and elaborates to `?`. */
+          | TypAbs(_) =>
+            switch (ty.term) {
+            | Unknown(_) => true
+            /* Nothing else stands for a refused annotation. */
+            | _ => false
+            }
+          /* `abs` is the only form of a type family. */
+          | _ => same(ty)
+          };
+        let kept =
+          List.filter(actual, ~f=((other, _)) => equal(annotation, other));
+        !List.is_empty(kept)
+        && List.for_all(kept, ~f=((_, ty)) => keeps(ty))
+          ? None : Some(annotation);
+      },
+    );
+  };
+
+  /* Every written binding annotation survives, with its type, as a pattern or
+     result cast. */
+  let written_ascription_ids_survive =
+      (m_user, expected, e: Exp.t, elab: Exp.t): unit => {
+    let lost = lost_annotations(m_user, expected, elab);
+    if (!List.is_empty(lost)) {
       QCheck.Test.fail_reportf(
-        "[written_ascription_ids_survive] stripped %d of %d written module annotation(s) in:\n%s\nelab:\n%s",
-        List.length(missing),
+        "[written_ascription_ids_survive] stripped or changed %d of %d written module annotation(s) in:\n%s\nelab:\n%s",
+        List.length(lost),
         List.length(expected),
         QCheck_Util.show_core_exp(e),
         QCheck_Util.show_core_exp(elab),
@@ -2418,6 +2471,9 @@ module ModuleBindingWrittenTypes = {
       ),
     );
 
+  let statics_and_elab = e =>
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+
   /* Each functor has a parameter annotation. The first also has a result
      annotation, which has a different home in the elaborated term. */
   let functor_annotations =
@@ -2432,9 +2488,61 @@ module ModuleBindingWrittenTypes = {
           let e = parse_exp(source);
           let expected = written_annotations(e);
           check(int, source, count, List.length(expected));
-          written_ascription_ids_survive(expected, e, elaborate(e));
+          let (m_user, elab) = statics_and_elab(e);
+          written_ascription_ids_survive(m_user, expected, e, elab);
         },
       )
+    );
+
+  /* The negative control: a cast that keeps its id and loses its type. */
+  let lost_result_type =
+    test_case(
+      "A result signature that elaborates to ? is reported as lost",
+      `Quick,
+      () => {
+        let e =
+          parse_exp(
+            "module F(x : Int) : { let y : Int } = { let y = x } in F",
+          );
+        let expected = written_annotations(e);
+        let result =
+          List.filter_map(expected, ~f=((annotation, _)) =>
+            switch (annotation) {
+            | Result(id) => Some(id)
+            | Pattern(_) => None
+            }
+          );
+        let (m_user, elab) = statics_and_elab(e);
+        let forgotten =
+          Exp.map_term(
+            ~f_exp=
+              (cont, node) =>
+                switch (node.term) {
+                | Asc(body, _)
+                    when List.mem(result, Exp.rep_id(node), ~equal=Id.equal) => {
+                    ...node,
+                    term:
+                      Asc(body, IdTagged.FreshGrammar.Typ.unknown(Internal)),
+                  }
+                /* Every other node is the elaboration's own. */
+                | _ => cont(node)
+                },
+            elab,
+          );
+        check(
+          list(testable(Fmt.of_to_string(Id.show), Id.equal)),
+          "lost result casts",
+          result,
+          List.map(
+            lost_annotations(m_user, expected, forgotten),
+            ~f=
+              fun
+              | Result(id)
+              | Pattern(id) => id,
+          ),
+        );
+        check(int, "one result signature", 1, List.length(result));
+      },
     );
 
   let laws = {
@@ -2477,7 +2585,7 @@ module ModuleBindingWrittenTypes = {
         };
         let (m_user, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
-        written_ascription_ids_survive(asc_ids, e, elab);
+        written_ascription_ids_survive(m_user, asc_ids, e, elab);
         elaboration_keeps_consistent_type(m_user, e, elab);
         count_case(kind);
         true;
@@ -2702,7 +2810,10 @@ let tests = (
     test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
     test_sealed_value_reads_back_without_capture,
   ]
-  @ [ModuleBindingWrittenTypes.functor_annotations]
+  @ [
+    ModuleBindingWrittenTypes.functor_annotations,
+    ModuleBindingWrittenTypes.lost_result_type,
+  ]
   @ ModuleBindingWrittenTypes.laws
   @ retained_module_interfaces,
 );
