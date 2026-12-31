@@ -2173,6 +2173,10 @@ module ModuleBindingWrittenTypes = {
       | Asc(inner, _) =>
         found := [MPat.rep_id(mp), ...found^];
         collect_mpat(inner);
+      | Arguments(inner, p) =>
+        collect_mpat(inner);
+        collect_pat(p);
+      | TypeParams(inner, _) => collect_mpat(inner)
       | Var(_)
       | Invalid(_)
       | EmptyHole
