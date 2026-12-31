@@ -3,7 +3,7 @@ open ExplainThisForm;
 open Example;
 
 let filter_hide_example = {
-  sub_id: Filter(Hide),
+  sub_id: Filter((Eval, One)),
   term:
     mk_example(
       {|# evaluate everything silently: no visible steps #
@@ -25,13 +25,13 @@ fib(3)|},
 };
 
 let filter_eval_example = {
-  sub_id: Filter(Eval),
+  sub_id: Filter((Eval, All)),
   term: mk_example("debug eval(1 + 2) in\n(1 + 2) + (3 + 4)"),
   message: "Here eval means any expression matching the pattern 1 + 2 is evaluated to completion silently, while the rest of the program (like 3 + 4) still steps normally. Using the pattern $e would instead evaluate the whole program silently.",
 };
 
 let filter_stop_example = {
-  sub_id: Filter(Stop),
+  sub_id: Filter((Step, One)),
   term:
     mk_example(
       {|# evaluate everything silently: no visible steps #
@@ -51,7 +51,7 @@ fib(3)|},
 };
 
 let filter_step_example = {
-  sub_id: Filter(Step),
+  sub_id: Filter((Step, All)),
   term:
     mk_example(
       {|# evaluate everything silently: no visible steps #

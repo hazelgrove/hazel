@@ -49,12 +49,6 @@ type let_examples =
   | Ctr
   | Ap;
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type filter_action_examples =
-  | Step
-  | Eval
-  | Hide
-  | Stop;
-[@deriving (show({ with_path: false }), sexp, yojson)]
 type numeric_bin_op_examples =
   | Plus
   | Minus
@@ -139,7 +133,7 @@ type example_id =
   | CaseBool
   | VoidAbsurd
   | Pipeline1
-  | Filter(filter_action_examples)
+  | Filter(Language.FilterAction.t)
   | Wildcard(Language.Wildcard.t)
   | Undefined1
   | Undefined2
