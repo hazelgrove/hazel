@@ -5,7 +5,6 @@ type step_kind =
   | Seq
   | LetBind(list(string))
   | TheoremBind(list(string))
-  | RecordTheorem
   | WrapClosure
   | FixUnwrap(list(string))
   | FixClosure
@@ -54,7 +53,7 @@ type rule =
     })
   /* A module's item is done, in `Environment mode: [rest] is the module of the
      items after it, still to be evaluated, and [items] go in front of what that
-     becomes (DHExp.with_items_in_front). No later step goes through them again,
+     becomes (Substitution.with_items_in_front). No later step goes through them again,
      so a module runs in time linear in its members. */
   | ModuleStep({
       items: list(Mod.t),
@@ -121,9 +120,12 @@ module Transition:
   };
 let should_hide_step_kind:
   (~settings: CoreSettings.Evaluation.t, step_kind) => bool;
-/* A step names its substitutions in the label or, if abbreviated, in the popup. */
+/* A step's label, the names it binds, to be shown after it, whether they fit in
+   the line, and what stands above them if they do not. */
 type justification = {
   label: string,
-  popup: list(string),
+  names: list(string),
+  names_fit: bool,
+  heading: string,
 };
 let stepper_justification: step_kind => justification;

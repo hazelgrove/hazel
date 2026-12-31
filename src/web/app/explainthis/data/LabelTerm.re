@@ -24,6 +24,10 @@ let module_member = (n: string, ~what: string): group =>
     colorings: [],
     expandable_id: None,
     explanation:
-      sprintf("`%s` names a %s of the module left of the dot.", n, what),
+      sprintf(
+        "`%s` names a %s. A single dot selects from a module and two dots select from a signature.",
+        n,
+        what,
+      ),
     examples: [],
   });

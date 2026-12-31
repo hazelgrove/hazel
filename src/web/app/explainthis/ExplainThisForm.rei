@@ -90,7 +90,6 @@ type example_id =
   | TupleExtension3
   | Let(let_examples)
   | Theorem
-  | ProofOf
   | Forall
   | Yes
   | UseExp1
@@ -149,6 +148,7 @@ type example_id =
   | ModType1
   | Sig1
   | SigLet1
+  | SigTypeAbstract1
   | SigType1
   | SigModule1
   | ModuleKeyword1
@@ -212,7 +212,6 @@ type form_id =
   | LetExp(pat_sub_form_id)
   | FixExp(pat_sub_form_id)
   | TheoremExp
-  | ProofObjectExp
   | TypFunApExp
   | FunApExp
   | ConApExp
@@ -279,7 +278,6 @@ type form_id =
   | DotTyp
   | Label
   | ForallExp
-  | ProofOfTyp
   | LabelledSumTyp
   | SumTypUnaryConstructorDef
   | SumTypNullaryConstructorDef
@@ -301,6 +299,7 @@ type form_id =
   | ModTypeDecl
   | SigTyp
   | SigLetDecl
+  | SigTypeAbstractDecl
   | SigTypeDecl
   | SigModuleDecl
   | ModuleKeywordExp

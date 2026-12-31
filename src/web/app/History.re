@@ -99,6 +99,7 @@ module Update = {
 
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
+    SampleAnchor.restore_focus();
     let editors = keep_cells(from.editors, state.editors);
     let state =
       phys_equal(editors, state.editors)

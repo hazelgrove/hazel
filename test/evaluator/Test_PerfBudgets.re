@@ -1049,7 +1049,10 @@ let middle_key_test = () => {
       ("a digit beside a comma", 23800, Right, "6", [], typed("5")),
       ("a space", 23800, Right, "6", [], typed(" ")),
       ("an operator", 23800, Right, "6", [], typed("+")),
-      ("a delimiter deleted", 11900, Right, "8", [], [delete]),
+      /* The `in` that loses its opener looks back once: 13 steps, and one
+         pass over the items for the closers that have an opener. That pass
+         keeps many such searches from crossing the program each. */
+      ("a delimiter deleted", 12920, Right, "8", [], [delete]),
       (
         "a delimiter typed, that finishes the item",
         23800,
@@ -1058,7 +1061,7 @@ let middle_key_test = () => {
         [delete],
         typed(")"),
       ),
-      ("a delimiter typed, that does not", 11900, Left, "6", [], typed("(")),
+      ("a delimiter typed, that does not", 12920, Left, "6", [], typed("(")),
     ],
     ~f=((name, budget, d, word, before, keys)) => {
       let count = z =>
@@ -1140,7 +1143,8 @@ let pasted_tests = {
     ),
     pasted(
       "an abstract type in a signature",
-      ~budget=n => 47 * n,
+      /* 146 tiles for 20 lines and 566 for 80, plus 2% rounded up. */
+      ~budget=n => (102 * (7 * n + 6) + 99) / 100,
       n =>
         "type S = { type t; "
         ++ parts(~sep="; ", n, i => "let x" ++ i ++ " : Int")

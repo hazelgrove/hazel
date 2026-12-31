@@ -441,18 +441,17 @@ let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
     )
   | (
       SelectLabels | ProjectLabels | OmitLabels,
-      Tuple([Unlabeled(receiver), lab, ...labs]),
+      Tuple([Unlabeled({ term: Tuple(es), _ }), lab, ...labs]),
     ) =>
     List.for_all(
       [lab, ...labs],
       ~f=
         fun
         | Unlabeled({ term: LabelLit(name), _ }) =>
-          switch (kind, receiver.term) {
-          | (OmitLabels, Tuple(es)) => !may_hide(es, name)
-          | (OmitLabels, _) => false
-          /* Projection and selection return field accesses. Only
-             omission needs the actual set of remaining entries. */
+          /* All three operations need a tuple, even if a module would
+             support the same dots. Only omission needs the other names. */
+          switch (kind) {
+          | OmitLabels => !may_hide(es, name)
           | _ => true
           }
         /* Every requested label must be a bare label literal. */

@@ -4,6 +4,8 @@
    site from the correct `Unicode.to_list` and silently splits any
    non-ASCII character into its bytes. */
 
+let repeat = (n, s) => String.concat(~sep="", List.init(n, ~f=_ => s));
+
 /* Truncates on a grapheme boundary: cutting mid-cluster would emit
    invalid UTF-8. */
 let abbreviate = (max_len, s) =>

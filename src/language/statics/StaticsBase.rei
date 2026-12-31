@@ -50,6 +50,7 @@ let set_marks_label: (Map.t, Label.t, list(Mark.t)) => Map.t;
 let append_mark_any: (Map.t, Any.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for a type; None if it has no info of its own */
 let append_mark_typ: (Map.t, Typ.t, list(Mark.t)) => option(Map.t);
+
 let map_m:
   (('a, Map.t) => Core.Tuple2.t('b, Map.t), list('a), Map.t) =>
   Core.Tuple2.t(list('b), Map.t);
@@ -61,11 +62,13 @@ let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
 /* Whether two callees of type applications are the same type function, though
    possibly at other arguments */
 let same_type_function: (Ctx.t, Typ.t, Typ.t) => bool;
-let refined_where_consistent: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let refined_where_consistent:
+  (~only_conflicts: bool=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
 let binder_typ: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_binder: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
-let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
+let meet_syn_types:
+  (~joining: Typ.joining=?, Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
 let should_emit_nomeet_mark: (Ctx.t, Typ.t, Typ.t) => bool;
 /* Three things that follow from how a node's type (the last) fits what is
@@ -76,7 +79,14 @@ let settled_typ: (~met: option(Typ.t), Typ.t, Typ.t) => Typ.t;
 let syn_ana_ok_common:
   (~met: option(Typ.t), Typ.t, Typ.t) => Message.ok_common;
 let expectation_mismatch_mark:
-  (~written_size: int=?, ~met: option(Typ.t), Typ.t, Typ.t) => option(Mark.t);
+  (
+    ~written_size: int=?,
+    ~is_undecided: bool=?,
+    ~met: option(Typ.t),
+    Typ.t,
+    Typ.t
+  ) =>
+  option(Mark.t);
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
@@ -159,7 +169,7 @@ let fold_patterns_with_modes:
     list(Pat.t),
   );
 /* Whether a module's members that the expected signature does not list are left
-   out ([ModuleHelpers.narrowed]). */
+   out ([ModuleHelpers.fits]). */
 type leaves_out =
   | Nothing
   | At_signature

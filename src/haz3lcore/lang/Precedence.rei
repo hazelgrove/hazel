@@ -26,6 +26,7 @@ let semi: t;
 let if_: int;
 let fun_: int;
 let lab: int;
+let case_: int;
 let comma: int;
 let let_: int;
 let rule_sep: int;

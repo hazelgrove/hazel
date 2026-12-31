@@ -51,6 +51,7 @@ let terms_have_right_sorts =
     | Drv(_) => "Drv"
     | Mod(_) => "Mod"
     | Sig(_) => "Sig"
+    | Hyp(_) => "Hyp"
     | MPat(_) => "MPat"
     | Label(_) => "Label"
     | Any(_) => "Any";
@@ -69,6 +70,7 @@ let terms_have_right_sorts =
       ~f_tpat=see(tp => Grammar.TPat(tp)),
       ~f_mod=see(m => Grammar.Mod(m)),
       ~f_sig=see(s => Grammar.Sig(s)),
+      ~f_hyp=see(h => Grammar.Hyp(h)),
       ~f_mpat=see(mp => Grammar.MPat(mp)),
       ~f_label=see(l => Grammar.Label(l)),
       term,
@@ -339,28 +341,30 @@ let fuzz_parse =
 let programs_parse_right = () =>
   List.iter(
     [
-      QuickAndSlow.is_quick_run
-        ? "let f = fun x -> [x] in f(1)"
-        : "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
+      "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
       "?:1(",
       "{ ? !!! 1 }",
-      ...QuickAndSlow.is_quick_run
-           ? ["{ let x = 1 let y = 2 }", "1 : { let a let b }"]
-           : Array.to_list(programs),
+      "{ let x = 1 let y = 2 }",
+      "1 : { let a let b }",
+      ...Array.to_list(programs),
     ],
     ~f=s => {
-      let typed =
-        Haz3lcore.Zipper.unselect_and_zip(
-          ~erase_buffer=true,
-          Test_RoundtripFuzz.type_string("typed: " ++ s, s),
+      /* Each character typed has the statics of all before it made. The quick
+         run types the short programs, and reads the long ones only at once. */
+      if (!QuickAndSlow.is_quick_run || String.length(s) <= 24) {
+        let typed =
+          Haz3lcore.Zipper.unselect_and_zip(
+            ~erase_buffer=true,
+            Test_RoundtripFuzz.type_string("typed: " ++ s, s),
+          );
+        let (masks, completed) = Test_RoundtripFuzz.complete(typed);
+        check(
+          list(string),
+          "typed: " ++ s,
+          [],
+          parse_faults(~masks, completed),
         );
-      let (masks, completed) = Test_RoundtripFuzz.complete(typed);
-      check(
-        list(string),
-        "typed: " ++ s,
-        [],
-        parse_faults(~masks, completed),
-      );
+      };
       switch (Haz3lcore.Parser.to_segment(~root=Exp, s)) {
       | Some(seg) => check(list(string), s, [], parse_faults(seg))
       | None => Alcotest.fail("Failed to parse: " ++ s)
@@ -620,6 +624,7 @@ let any_sort_tag = (a: Language.Any.t): string =>
   | Drv(_) => "Drv"
   | Mod(_) => "Mod"
   | Sig(_) => "Sig"
+  | Hyp(_) => "Hyp"
   | MPat(_) => "MPat"
   | Label(_) => "Label"
   | Any(_) => "Any"
@@ -634,6 +639,7 @@ let concrete_sorts: list((Haz3lcore.Sort.t, string)) = [
   (Mod, "Mod"),
   (Sig, "Sig"),
   (MPat, "MPat"),
+  (Hyp, "Hyp"),
   (Label, "Label"),
 ];
 
@@ -770,8 +776,9 @@ let tests =
               let text = String.make(n, 'y') ++ " : (a=Int) ... B";
               exp_check(parens(parse_exp(text)), "(" ++ text ++ ")");
             },
+          /* Either side of the 100-character cut at each blank. */
           QuickAndSlow.is_quick_run
-            ? [80, 84, 90, 98, 100] : List.range(80, 101),
+            ? [84, 85, 88, 89, 96, 97, 98, 99] : List.range(80, 101),
         )
       ),
       /* Test_ParserPieces finds wrong splits, but not that text is split too
@@ -1592,7 +1599,36 @@ x",
           )
         }
       ),
-      test_case("A semicolon ends an unfinished signature item", `Quick, () =>
+      test_case("Signature with abstract type member", `Quick, () =>
+        exp_check(
+          let_(
+            Pat.asc(
+              Pat.var("m"),
+              Typ.sig_([
+                Language.Sig.fresh(SigType(TPat.var("T"), None)),
+                Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+              ]),
+            ),
+            module_([
+              Mod.mod_type(TPat.var("T"), Typ.int()),
+              Mod.mod_let(Pat.var("x"), int(1)),
+            ]),
+            var("m"),
+          ),
+          {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m|},
+        )
+      ),
+      test_case("Signature with only an abstract type member", `Quick, () =>
+        exp_check(
+          ty_alias(
+            TPat.var("S"),
+            Typ.sig_([Language.Sig.fresh(SigType(TPat.var("T"), None))]),
+            int(1),
+          ),
+          {|type S = { type T } in 1|},
+        )
+      ),
+      test_case("A semicolon ends a hidden type declaration", `Quick, () =>
         List.iter(
           [
             (
@@ -1611,7 +1647,7 @@ x",
               MPat.asc(
                 MPat.var("M"),
                 Typ.sig_([
-                  Sig.sig_type(TPat.var("T"), Typ.empty_hole()),
+                  Language.Sig.fresh(SigType(TPat.var("T"), None)),
                   item,
                 ]),
               ),
@@ -1985,9 +2021,11 @@ x",
             "let s : { let x : Int 1abc } = ? in s",
             [SigLet, MultiHole],
           );
+          /* A declaration can only begin another item. Keep the missing
+             separator as a hole between the two declarations. */
           check_sig(
             "let s : { let x : Int let y : Int } = ? in s",
-            [SigLet, MultiHole],
+            [SigLet, SigLet],
           );
           /* An operator keeps both operands in one broken item. */
           switch (sig_items("let s : { let x : Int; x + 1 } = ? in s")) {
@@ -2055,10 +2093,13 @@ x",
               Option.is_none(Haz3lcore.MakeTerm.for_projection(seg)),
             );
           expect_some("Exp", "Exp", seg_of(Exp, "1 + 2"));
+          expect_some("Exp unit", "Exp", seg_of(Exp, "()"));
           expect_none("Exp bare tuple", seg_of(Exp, "1, 2"));
           expect_some("Pat", "Pat", seg_of(Pat, "x"));
+          expect_some("Pat unit", "Pat", seg_of(Pat, "()"));
           expect_none("Pat bare tuple", seg_of(Pat, "x, y"));
           expect_some("Typ", "Typ", seg_of(Typ, "Int"));
+          expect_some("Typ unit", "Typ", seg_of(Typ, "()"));
           expect_none("Typ bare prod", seg_of(Typ, "Int, Bool"));
           expect_some("Drv", "Drv", seg_of(Drv(Exp), "A"));
           expect_none("Drv bare tuple", seg_of(Drv(Exp), "A, B"));
@@ -2698,9 +2739,8 @@ module InvalidText = {
           },
         )
       ),
-      /* Inside the first declaration, the second `let` opens an expression.
-         The operator joins `a` and that unfinished expression in one broken
-         pattern. A space leaves `let a` an item of its own. */
+      /* An operator joins `a` and an unfinished expression in one
+         broken pattern. A space lets the second `let` start an item. */
       test_case(
         "An unknown operator after a declaration's name",
         `Quick,
@@ -2736,8 +2776,8 @@ module InvalidText = {
             "joined by a space",
             true,
             switch (items("1 : { let a let b }")) {
-            | [SigLet({ term: Var("a"), _ }), MultiHole([Exp(e)])] =>
-              unfinished_let_b(e)
+            | [SigLet({ term: Var("a"), _ }), SigLet({ term: Var("b"), _ })] =>
+              true
             | _ => false
             },
           );

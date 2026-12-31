@@ -145,8 +145,8 @@ let mark_cast = (m, cast, v: Exp.t, ana) => {
   /* A tuple already has its shape even when a field is unfinished.
      A cast waiting for a label hole has not failed. */
   let ready = () =>
-    switch (v.term, Ascriptions.unroll(ana)) {
-    | (Tuple(es), Some({ term: Prod(ts), _ })) =>
+    switch (v.term, Ascriptions.head_of(ana)) {
+    | (Tuple(es), { term: Prod(ts), _ }) =>
       switch (
         TupleEntry.line_up_all(
           List.map(es, ~f=TupleEntry.value_claim),
@@ -189,6 +189,7 @@ let mark_cast = (m, cast, v: Exp.t, ana) => {
           ana,
           syn: own.syn_ty,
           written_size,
+          is_undecided: false,
         }),
       ],
     );
@@ -251,7 +252,6 @@ let mark_dynamic_errors = (term, info_map) => {
     | LivelitName(_)
     | Var(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -266,8 +266,8 @@ let mark_dynamic_errors = (term, info_map) => {
   and fields = (m, es) =>
     List.fold(es, ~init=m, ~f=(m, e) => visit(m, TupleEntry.value(e)))
   /* A case that coverage could not refute can miss the value actually
-     shown. For instance C(2) still has type + C(?) in the result of
-     matching it against C(1). Report the existing missing-case error
+     shown. For instance C(L) still has type + C(?) in the result of
+     matching it against C(K), and K is all there is of its own sum. Report the existing missing-case error
      with the value that failed, leaving source coverage alone. */
   and check = (m, id, patterns, value) => {
     /* A partial application can be a value and have a supplied argument
@@ -306,6 +306,33 @@ let mark_dynamic_errors = (term, info_map) => {
       };
     };
   };
+  /* A displayed term can still have written annotations, for instance
+     while editing a pattern. The matcher and the cast rules read
+     signatures by their closed member references. Keep the displayed
+     value exactly as it is, including its labels, and supply just the
+     checked annotations to those rules. */
+  let written =
+    Id.Map.exists(info_map, ~f=info =>
+      switch (info) {
+      | Info.InfoTyp({ user_term: { term: Sig(Open(_)), _ }, _ }) => true
+      | _ => false
+      }
+    );
+  let term =
+    if (written) {
+      let f_typ = (_, t) =>
+        if (!Typ.has_open_sig(t)) {
+          t;
+        } else {
+          switch (Statics.Map.lookup_typ(Typ.rep_id(t), info_map)) {
+          | Some({ ctx, ty, _ }) => StaticsBase.embedded_typ(ctx, ty)
+          | None => TypeDecl.close(Ctx.empty, t)
+          };
+        };
+      Exp.map_term(~f_typ, term);
+    } else {
+      term;
+    };
   visit(info_map, term);
 };
 

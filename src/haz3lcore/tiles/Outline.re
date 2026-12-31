@@ -123,7 +123,12 @@ let heading = (terms: TermMap.t, tile: Tile.t) => {
     switch (e.term) {
     | Let(p, d, _) => row(binding(p, d))
     | ModuleExp(p, d, _) => row(md(p, d))
-    | Theorem(p, _, _) => row((Theorem, names(p), None))
+    | Theorem(h, _, _) =>
+      row((
+        Theorem,
+        Option.value_or_thunk(Hyp.name(h), ~default=first),
+        None,
+      ))
     | TyAlias(p, _, _) => row(alias(p))
     | Use(_) => row((Use, "use " ++ first(), None))
     | Filter(_) =>
@@ -171,6 +176,7 @@ let heading = (terms: TermMap.t, tile: Tile.t) => {
     | Pat({ term: MultiHole([kid]), _ })
     | TPat({ term: MultiHole([kid]), _ })
     | MPat({ term: MultiHole([kid]), _ })
+    | Hyp({ term: MultiHole([kid]), _ })
     | Typ({ term: Unknown(Hole(MultiHole([kid]))), _ })
     | Sig({ term: MultiHole([kid]), _ })
     | Mod({ term: MultiHole([kid]), _ }) => title(kid)

@@ -361,8 +361,7 @@ let project = (~parent, scope, names) => {
   };
 };
 
-// For builtins
-let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
+let clean_bindings = (env: Environment.t(Exp.t)): reuse_map =>
   env
   |> Environment.to_list
   |> List.fold_left(
@@ -380,6 +379,16 @@ let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
        ~init=empty_reuse_map,
      );
 
+/* Every evaluation starts with the same clean bindings for the same
+   immutable environment. Only nonempty environments are JS objects. */
+let clean_reuse_map_of_env = {
+  let maps = ObjectTable.create();
+  fun
+  | Environment.Empty => empty_reuse_map
+  | (E(_) | Fact(_)) as env =>
+    ObjectTable.find_or_add(maps, env, () => clean_bindings(env));
+};
+
 let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map =>
   List.fold_left(
     ~f=(acc, name) => Maps.StringMap.remove(acc, name),
@@ -391,12 +400,14 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
   let rec go =
           (path: list(projection), pat: Pat.t): list((string, provenance)) =>
     switch (pat.term) {
+    | TypeParams(_)
     | EmptyHole
     | MultiHole(_)
     | Wild
     | Invalid(_)
     | Atom(_)
     | LabelLit(_)
+    | Qualified(_)
     | Constructor(_) => []
     | Var(name) => [
         (

@@ -65,18 +65,22 @@ let rec strip_wrappers = (p: t): t =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_)
   | Asc(_) => p
   };
 
 let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   switch (p.term) {
+  | Qualified(_, { term: Label(name), _ })
   | Constructor(name, _) => Some(name)
+  | Qualified(_) => None
   | Parens(p)
   | Projector(_, p) => ctr_name(p)
   | Asc(_)
@@ -90,6 +94,7 @@ let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   | Var(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => None
   };
 
@@ -101,6 +106,7 @@ let cls_of_term: Grammar.pat_term('a) => cls =
   | Wild => Wild
   | Atom(c) => Atom(Atom.cls_of_t(c))
   | ListLit(_) => ListLit
+  | Qualified(_)
   | Constructor(_) => Constructor
   | Cons(_) => Cons
   | Var(_) => Var
@@ -108,6 +114,7 @@ let cls_of_term: Grammar.pat_term('a) => cls =
   | Tuple(_) => Tuple
   | Parens(_) => Parens
   | Projector(_) => Projector
+  | TypeParams(_) => ApFunc
   | Ap(f, _) => Option.is_some(ctr_name(f)) ? ApCons : ApFunc
   | Asc(_) => Asc;
 
@@ -144,6 +151,7 @@ let rec has_hole_binder = (pat: t): bool =>
   | Parens(pat)
   | Projector(_, pat)
   | Asc(pat, _) => has_hole_binder(pat)
+  | TypeParams(p, _) => has_hole_binder(p)
   | Ap(p1, p2) => has_hole_binder(p1) || has_hole_binder(p2)
   | Tuple(entries) =>
     List.exists(entries, ~f=entry =>
@@ -156,6 +164,7 @@ let rec has_hole_binder = (pat: t): bool =>
   | Var(_)
   | Atom(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_) => false
   };
 
@@ -175,7 +184,9 @@ let rec unannotated = (pat: t): t => {
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_)
+  | TypeParams(_)
   | Ap(_)
   | Parens(_)
   | Projector(_) => p
@@ -194,7 +205,9 @@ let is_var = pat =>
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_)
+  | TypeParams(_)
   | Ap(_)
   | Parens(_)
   | Projector(_)
@@ -222,7 +235,9 @@ let rec is_tuple_of_vars = (pat: t) =>
     | ListLit(_)
     | Cons(_, _)
     | Var(_)
+    | Qualified(_)
     | Constructor(_)
+    | TypeParams(_)
     | Ap(_) => false
     }
   );
@@ -245,15 +260,17 @@ let rec get_num_of_vars = (pat: t) =>
     | ListLit(_)
     | Cons(_, _)
     | Var(_)
+    | Qualified(_)
     | Constructor(_)
+    | TypeParams(_)
     | Ap(_) => None
     }
   };
 
 /* The ids p's statics info is stored under: a tuple also owns its
    entries' `=` tiles, as it owns its commas. A name or `_` is one token; that
-   a `module` binds it is told by a second id, which owns nothing
-   (MPat.to_pat). */
+   a `module` binds it is told by a marker, which owns nothing
+   (MPat.to_pat). A copy also remembers the original binding site. */
 let info_ids = (p: t): list(Id.t) =>
   switch (p.term) {
   | Tuple(entries) => IdTagged.ids(p) @ TupleEntry.eq_ids(entries)
@@ -264,16 +281,18 @@ let info_ids = (p: t): list(Id.t) =>
   | MultiHole(_)
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | LabelLit(_)
   | Parens(_)
   | Projector(_)
+  | TypeParams(_)
   | Ap(_)
   | Asc(_) => IdTagged.ids(p)
   };
 
-let rec bindings = (dp: t): Binding.s =>
+let rec map_bindings = (dp: t, ~f: (Var.t, t) => 'a): list('a) =>
   switch (dp |> term_of) {
   | EmptyHole
   | MultiHole(_)
@@ -281,25 +300,33 @@ let rec bindings = (dp: t): Binding.s =>
   | Invalid(_)
   | Atom(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_) => []
   | Asc(y, _)
   | Parens(y)
-  | Projector(_, y) => bindings(y)
-  | Var(name) => [
-      {
-        name,
-        id: rep_id(dp),
-      },
-    ]
+  | Projector(_, y)
+  | Ap(_, y) => map_bindings(y, ~f)
+  | Var(name) => [f(name, dp)]
   | Tuple(dps) =>
-    List.concat_map(~f=entry => bindings(TupleEntry.value(entry)), dps)
-  | Cons(dp1, dp2) => bindings(dp1) @ bindings(dp2)
-  | ListLit(dps) => List.concat_map(~f=bindings, dps)
-  | Ap(_, dp1) => bindings(dp1)
+    List.concat_map(
+      ~f=entry => map_bindings(TupleEntry.value(entry), ~f),
+      dps,
+    )
+  | Cons(dp1, dp2) => map_bindings(dp1, ~f) @ map_bindings(dp2, ~f)
+  | ListLit(dps) => List.concat_map(~f=map_bindings(~f), dps)
+  | TypeParams(_) => []
   };
 
+let bindings = (dp: t): Binding.s =>
+  map_bindings(dp, ~f=(name, pat) =>
+    Binding.{
+      name,
+      id: rep_id(pat),
+    }
+  );
+
 let bound_vars = (dp: t): list(Var.t) =>
-  dp |> bindings |> List.map(~f=(b: Binding.t) => b.name);
+  map_bindings(dp, ~f=(name, _) => name);
 
 let get_duplicate_bindings = (pat: t) => {
   let bindings = bound_vars(pat);
