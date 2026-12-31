@@ -530,6 +530,8 @@ module Law = {
     ("doc", "C", "3"),
   ];
   let chat = P.agent_key("scratch", "A");
+  let chat_only = "Conversation";
+  let only_key = P.agent_key("scratch", chat_only);
   let config = ConfigurationMode.StoreConfig.key_string;
   let theorem = lazy(Test_SaveLeft.index_of_kind(`Theorem));
   let lesson = 1;
@@ -539,6 +541,7 @@ module Law = {
       P.meta_key("scratch"),
       P.meta_key("doc"),
       chat,
+      only_key,
       Settings.Store.key_string,
       ExplainThisModel.Store.key_string,
       config,
@@ -586,8 +589,27 @@ module Law = {
     HazelDB.kv_clear();
     Test_ExportAll.leave_out_lessons();
     save("scratch", 1, [("A", "1"), ("B", "2")]);
+    /* An untouched editor can have only the conversation key. */
+    P.save_meta(
+      "scratch",
+      {
+        current: 1,
+        names: ["A", "B", chat_only],
+      },
+    );
     save("doc", 0, [("C", "3")]);
     let agent = Agent.Persistent.persist(Agent.Utils.init());
+    P.save_agent(
+      "scratch",
+      chat_only,
+      {
+        ...agent,
+        prompting: {
+          ...agent.prompting,
+          dev_notes: "notes",
+        },
+      },
+    );
     P.save_agent(
       "scratch",
       "A",
@@ -751,6 +773,26 @@ module Law = {
   /* Edits in a lesson, a theorem and a chat survive independently. */
   let edits = faults => {
     let good = intact(faults);
+    if (good(only_key)) {
+      let deck = Editors.Store.load_scratch(~settings);
+      check(
+        bool,
+        "chat alone identifies the slide",
+        true,
+        List.mem(
+          ScratchMode.Model.scratchpad_names(deck),
+          chat_only,
+          ~equal=String.equal,
+        ),
+      );
+      let saved = P.load_agent("scratch", chat_only) |> Option.value_exn;
+      check(
+        string,
+        "chat without editor",
+        "notes",
+        saved.prompting.dev_notes,
+      );
+    };
     if (good(chat)) {
       check(
         string,
@@ -853,6 +895,16 @@ module Law = {
     round_trip(faults);
     HazelDB.kv_clear();
     true;
+  };
+
+  let chat_without_roster = () => {
+    seed();
+    HazelDB.kv_save(P.meta_key("scratch"), "(");
+    let faults =
+      List.map(keys(), ~f=key =>
+        (key, String.equal(key, P.meta_key("scratch")) ? Cut : Keep)
+      );
+    round_trip(faults);
   };
 
   let tests =
@@ -985,6 +1037,10 @@ let tests = (
     ),
     row("a rejected file makes no selection announcement", rejected_position),
     row("an empty chat map gets a usable selection", empty_chats),
+    row(
+      "a chat alone recovers its slide through import",
+      Law.chat_without_roster,
+    ),
     row("#3935 damaged tutorial leaves every key alone", damaged_import),
     row("#3936 open B beside a truncated A", () => {
       truncated();
