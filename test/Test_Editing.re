@@ -9307,17 +9307,42 @@ module Selecting = {
       ],
     );
 
-  let law = (name, steps, holds) =>
-    QuickAndSlow.law(
-      ~quick=6,
-      ~count=200,
-      name,
+  /* Start and finish inside different tokens, at independent offsets. */
+  let across_tokens = {
+    open QCheck.Gen;
+    let (left, right) = ("first", "second");
+    let text = left ++ " + " ++ right;
+    let* a = int_range(1, String.length(left) - 1);
+    let* b =
+      int_range(
+        String.length(text) - String.length(right) + 1,
+        String.length(text) - 1,
+      );
+    let+ backwards = bool;
+    let (start, stop) = backwards ? (b, a) : (a, b);
+    let d = backwards ? Direction.Left : Right;
+    let steps =
+      List.init(abs(stop - start), ~f=_ => Action.Resize(Local(d, ByChar)));
+    (text, String.length(text) - start, steps);
+  };
+
+  let law = (~aims=[], name, steps, holds) => {
+    let random =
       QCheck.(
         triple(
           programs,
           int_bound(30),
           list_small(oneof_list(~print=show_select, steps)),
         )
+      );
+    QuickAndSlow.law(
+      ~quick=6,
+      ~count=200,
+      ~aims,
+      name,
+      QCheck.set_gen(
+        QCheck.Gen.oneof_weighted([(3, random.gen), (1, across_tokens)]),
+        random,
       ),
       ((text, chars_after, steps)) => {
         let chars_after =
@@ -9325,21 +9350,32 @@ module Selecting = {
         holds(perform(parse_text(text), mv_l(chars_after)), steps);
       },
     );
+  };
 
   /* Whatever the reason, a refused step leaves the zipper as it was */
   let step = (z: Zipper.t, step: Action.select): Zipper.t =>
     perform_one(Select(step), z) |> Result.ok |> Option.value(~default=z);
 
   /* A law of every selection, whatever steps made it */
-  let law_of_selections = (name, holds) =>
+  let law_of_ranges = (name, holds) => {
+    let inner = QuickAndSlow.aim(~minimum=15, "both ends inside tokens");
     law(
+      ~aims=[inner],
       name,
       extending @ switching_ends,
       (z, steps) => {
         let z = List.fold_left(steps, ~init=z, ~f=step);
-        Selection.is_empty(z.selection) || holds(z);
+        switch (z.caret, z.selection.anchor_caret) {
+        | (Inner(_), Inner(_)) => QuickAndSlow.reach(inner)
+        | _ => ()
+        };
+        holds(z);
       },
     );
+  };
+  /* Copy, deletion and switching ends require a nonempty selection. */
+  let law_of_selections = (name, holds) =>
+    law_of_ranges(name, z => Selection.is_empty(z.selection) || holds(z));
 };
 
 /* Law: extending a selection moves only its focus, so any run of extending
@@ -9441,10 +9477,10 @@ let selection_laws = {
     && Poly.equal(z.relatives, Relatives.reassemble(z.relatives));
   [
     extending_keeps_start,
-    Selecting.law_of_selections("Selecting keeps every form joined", joined),
+    Selecting.law_of_ranges("Selecting keeps every form joined", joined),
     /* A walk joins once, at its end, so its steps meet forms that are not
      * joined yet; one step at a time, they meet only joined ones */
-    Selecting.law_of_selections("A long walk is many short ones", z =>
+    Selecting.law_of_ranges("A long walk is many short ones", z =>
       List.for_all(
         [(Direction.Left, Start), (Right, End)],
         ~f=((d, extreme: Action.move)) => {
@@ -9462,7 +9498,7 @@ let selection_laws = {
       )
     ),
     /* So a walk can ask for them at every step without joining its forms */
-    Selecting.law_of_selections(
+    Selecting.law_of_ranges(
       "The tokens next to the focus are those next to the caret it leaves", z =>
       switch (z.caret) {
       | Inner(_) => true
@@ -9497,13 +9533,11 @@ let selection_laws = {
         },
       )
     ),
-    Selecting.law_of_selections(
-      "Formatting keeps the text selected or selects nothing", z => {
+    Selecting.law_of_ranges("Formatting keeps the selected text", z => {
       let z' = perform(z, [Format(Pretty)]);
-      Selection.is_empty(z'.selection)
-      || String.equal(without_space(copied(z)), without_space(copied(z')));
+      String.equal(without_space(copied(z)), without_space(copied(z')));
     }),
-    Selecting.law_of_selections("Indenting keeps the text selected", z => {
+    Selecting.law_of_ranges("Indenting keeps the text selected", z => {
       let z' = perform(z, [AdjustIndent(Right, Always)]);
       String.equal(without_space(copied(z)), without_space(copied(z')));
     }),
@@ -9511,17 +9545,20 @@ let selection_laws = {
       let (_, selected, _) = shown(z);
       String.equal(selected, copied(z));
     }),
-    Selecting.law_of_selections("Deleting removes the text shown selected", z =>
-      ends_within_string_or_comment(z)
-      || {
-        let (before, _, after) = shown(z);
-        let deleted = perform(z, [Destruct(Local(Left, ByChar))]);
-        String.equal(
-          without_space(before ++ after),
-          without_space(Printer.of_zipper(~holes="", deleted)),
-        );
-      }
-    ),
+    Selecting.law_of_selections("Deleting removes the text shown selected", z => {
+      let expected =
+        if (ends_within_string_or_comment(z)) {
+          EditingPrelude.without_selection(z);
+        } else {
+          let (before, _, after) = shown(z);
+          before ++ after;
+        };
+      let deleted = perform(z, [Destruct(Local(Left, ByChar))]);
+      String.equal(
+        without_space(expected),
+        without_space(Printer.of_zipper(~holes="", deleted)),
+      );
+    }),
     Selecting.law_of_selections(
       "What is offered and restored depends only on the range selected",
       z => {
