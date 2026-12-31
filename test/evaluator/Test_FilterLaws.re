@@ -673,6 +673,8 @@ let rejects_incomplete_list = ((before, after)) => {
     /* Only an empty hole at the chosen index exercises the stated law. */
     | _ => fail("no hole at the chosen position", list)
     }
+  /* Only a list of exactly the generated length can exercise the chosen
+     index. */
   | _ => fail("expected a list with a hole", list)
   };
 };
