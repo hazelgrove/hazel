@@ -76,7 +76,7 @@ let tests = (
         ),
         (
           "1",
-          "let m : { let id : a -> a } = { let id = fun x -> x } in let n : (id = poly b -> b -> b) = m in n.id@<Int>(1)",
+          "let m : { let id : a -> a } = { let id = fun x -> x } in let n : { let id : b -> b } = m in n.id@<Int>(1)",
         ),
       ])
     ),
@@ -473,25 +473,24 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
       },
     ),
     test_case(
-      "a module literal with another label is an error, as the tuple is",
+      "a module literal with another label is not put into a module of the label",
       `Quick,
       () =>
       List.iter(
         [
-          "module M : { let sub : { let id : a -> a } } = { let id = fun x -> x } in M.sub.id@<Int>(1)",
-          "module M : { let sub : { let x : Int } } = { let x = 1 } in M.sub.x",
+          "module M : { let sub : { let id : a -> a } } = { let id = fun x -> x } in 1",
+          "module M : { let sub : { let x : Int } } = { let x = 1 } in 1",
           "let m : (sub = (id = poly a -> a -> a)) = (id = fun x -> x) in 1",
         ],
         ~f=src =>
         check(
           bool,
-          src,
+          src ++ " has an error",
           false,
-          List.is_empty(
-            Haz3lcore.ErrorPrint.all(
-              fst(StandaloneProgram.statics_and_elab(parse_exp(src))),
-            ),
-          ),
+          Haz3lcore.ErrorPrint.all(
+            fst(StandaloneProgram.statics_and_elab(parse_exp(src))),
+          )
+          |> List.is_empty,
         )
       )
     ),

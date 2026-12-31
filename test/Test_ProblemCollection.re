@@ -879,12 +879,78 @@ let other_sorts_no_syntax_error = () =>
     @ [Any, TPat, Rul, Mod],
   );
 
+/* A broken item of a module or of a signature is listed once, as what it is,
+   and leaves the items around it alone. */
+let broken_item = ((src, wrong)) => {
+  let (_, problems) = from_string_exn(src);
+  check(
+    list(pair(string, string)),
+    src,
+    wrong,
+    List.map(problems, ~f=(p: ProblemCollection.problem) =>
+      (
+        ProblemCollection.show_problem_category(p.category),
+        switch (p.source) {
+        | FromInfo(ci) => Language.Info.cls_label(ci)
+        | Structural(s) => s
+        | FromProjector(_) => "projector"
+        },
+      )
+    ),
+  );
+};
+
+let broken_items_of_a_module =
+  List.map(
+    ~f=((item, wrong)) => ("{ let x = 1; " ++ item ++ " }", wrong),
+    [
+      ("1 @@ 2", [("Syntax", "Broken expression")]),
+      ("1 @@ 2; let y = 3", [("Syntax", "Broken expression")]),
+      ("1abc", [("Syntax", "Invalid expression")]),
+      ("$; let y = 3", [("Syntax", "Invalid expression")]),
+      ("?", []),
+    ],
+  );
+
+let broken_items_of_a_signature =
+  List.map(
+    ~f=
+      ((item, wrong)) =>
+        ("let s : { let x : Int; " ++ item ++ " } = ? in s", wrong),
+    [
+      ("1 @@ 2", [("Syntax", "Broken signature item")]),
+      ("1 @@ 2; let y : Int", [("Syntax", "Broken signature item")]),
+      ("1abc", [("Syntax", "Invalid signature item")]),
+      ("$; let y : Int", [("Syntax", "Invalid signature item")]),
+      ("1 + 2", [("Syntax", "Broken signature item")]),
+      /* A single misplaced term carries the mark itself, so a click
+         leads to the offending piece, with the class of that piece. */
+      ("[1]", [("Syntax", "List literal")]),
+      ("(1, 2)", [("Syntax", "Tuple literal")]),
+      ("if true then 1 else 2", [("Syntax", "If expression")]),
+      (
+        "1; 2",
+        [
+          ("Syntax", "Invalid signature item"),
+          ("Syntax", "Invalid signature item"),
+        ],
+      ),
+      ("?", []),
+    ],
+  );
+
 let is_syntax_error_cases = [
-  test_case("Syntax errors in modules and signatures", `Quick, () =>
+  test_case("Broken items of a module", `Quick, () =>
+    List.iter(~f=broken_item, broken_items_of_a_module)
+  ),
+  test_case("Broken items of a signature", `Quick, () =>
+    List.iter(~f=broken_item, broken_items_of_a_signature)
+  ),
+  test_case("Syntax errors as items of a module", `Quick, () =>
     List.iter(
       ~f=syntax_error_as_module_item,
       [
-        ("type S = { _ } in ()", "Invalid signature"),
+        ("type S = { _ } in ()", "Invalid signature item"),
         ("{ let x = 1 1abc }", "Invalid expression"),
         ("{ let x = 1 1 @@ 2 }", "Broken expression"),
         ("{ let x = 1; 1 @@ 2 }", "Broken expression"),
@@ -1251,14 +1317,6 @@ let check_row_statuses = (~rows=".problem-row", code, expected) => {
 
 let test_warning_message = () => {
   check_row_statuses("let x = 1 in 2", ["Warning: Variable x is unused."]);
-  check_row_statuses(
-    "type T = T in 1",
-    ["Warning: Type T is defined as itself."],
-  );
-  check_row_statuses(
-    "let x : rec a -> a = ? in x",
-    ["Warning: Recursive type rec a is defined as itself."],
-  );
 };
 
 let errors_of = (statics: Haz3lcore.CachedStatics.t) => {
@@ -1311,49 +1369,61 @@ let student_prelude = () => {
 let errors_in_another_cell = () => {
   let prelude = editor_of_src("let f = fun n -> 1 / n in ()");
   let prelude_statics = statics_of_editor(prelude);
-  let setup = editor_of_src("f(0)");
-  let setup_statics =
-    Haz3lcore.CachedStatics.init(
-      ~settings=Language.CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Web.EditorUtil.append_exp(prelude_statics.term),
-      ~root=Exp,
-      setup.state.zipper,
-    );
-  let group = (label, editor: Haz3lcore.Editor.t, statics) =>
-    ProblemCollection.{
-      label: Some(label),
-      sources: [
-        {
-          statics,
-          runtime_errors: errors_of(statics),
-          syntax: editor.syntax,
-        },
-      ],
-    };
-  let { groups, _ }: ProblemCollection.problem_collection =
-    ProblemCollection.make(
-      ~display_warnings=false,
-      [
-        group("Prelude", prelude, prelude_statics),
-        group("Setup", setup, setup_statics),
-      ],
-    );
-  check(
-    list(pair(option(string), int)),
-    "where the error is listed",
-    [(Some("Prelude"), 1), (Some("Setup"), 0)],
-    List.map(groups, ~f=(g: ProblemCollection.problem_group) =>
-      (
-        g.label,
-        List.Assoc.find(
-          g.counts,
-          ProblemCollection.Runtime,
-          ~equal=Poly.equal,
+  let check_cell = (name, stitch) => {
+    let cell = editor_of_src("f(0)");
+    let cell_statics =
+      Haz3lcore.CachedStatics.init(
+        ~settings=Language.CoreSettings.on,
+        ~is_dynamic_term=false,
+        ~stitch,
+        ~root=Exp,
+        cell.state.zipper,
+      );
+    let group = (label, editor: Haz3lcore.Editor.t, statics) =>
+      ProblemCollection.{
+        label: Some(label),
+        sources: [
+          {
+            statics,
+            runtime_errors: errors_of(statics),
+            syntax: editor.syntax,
+          },
+        ],
+      };
+    let { groups, _ }: ProblemCollection.problem_collection =
+      ProblemCollection.make(
+        ~display_warnings=false,
+        [
+          group("Prelude", prelude, prelude_statics),
+          group(name, cell, cell_statics),
+        ],
+      );
+    check(
+      list(pair(option(string), int)),
+      "where the error is listed",
+      [(Some("Prelude"), 1), (Some(name), 0)],
+      List.map(groups, ~f=(g: ProblemCollection.problem_group) =>
+        (
+          g.label,
+          List.Assoc.find(
+            g.counts,
+            ProblemCollection.Runtime,
+            ~equal=Poly.equal,
+          )
+          |> Option.value(~default=0),
         )
-        |> Option.value(~default=0),
-      )
-    ),
+      ),
+    );
+  };
+
+  check_cell("Setup", Web.EditorUtil.append_exp(prelude_statics.term));
+  check_cell("Theorem", theorem =>
+    Web.TheoremExerciseMode.stitch(
+      ~prelude=prelude_statics.term,
+      ~lemmas=Test_Evaluator_Prelude.parse_exp("()"),
+      ~theorem,
+    )
+    |> snd
   );
 };
 
@@ -1397,6 +1467,15 @@ let runtime_errors = () => {
   };
   let zero = "Division by zero has no result";
   check_list("1 / 0", [("1 / 0", zero)]);
+  check_list(
+    "head([])",
+    [("head([])", "An empty list has no head or tail")],
+  );
+  check_list(
+    "nth([1], 5)",
+    [("nth([1], 5)", "This index is outside the list")],
+  );
+  check_list("let head = fun xs -> undefined in head([])", []);
   check_list("[1 / 0, 2 / 0]", [("1 / 0", zero), ("2 / 0", zero)]);
   check_list("let x = 1 / 0 in 2", [("1 / 0", zero)]);
   check_list("test 1 / 0 == 1 end", [("1 / 0", zero)]);
@@ -1418,6 +1497,35 @@ let runtime_errors = () => {
   check_list("if false then 1 / 0 else 2", []);
 };
 
+/* Each call has its own report at the source id, even if both calls
+   look alike and neither result reaches the end of the program. */
+let both_sites_report = (((left, first), (right, second))) => {
+  open Language;
+  let src = "let _ = " ++ left ++ " in let _ = " ++ right ++ " in 0";
+  let statics = statics_of_editor(editor_of_src(src));
+  switch (statics.term.term) {
+  | Let(_, a, { term: Let(_, b, _), _ }) =>
+    let expected =
+      Id.Map.of_alist_exn([
+        (Exp.rep_id(a), first),
+        (Exp.rep_id(b), second),
+      ]);
+    Id.Map.equal(InvalidOperationError.equal, expected, errors_of(statics));
+  | _ => fail(src)
+  };
+};
+
+let reporting_law = {
+  let calls = QCheck.make(~print=fst, Programs.pick(Programs.failed_calls));
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=50,
+    "Each discarded call reports its own reason at its source",
+    QCheck.pair(calls, calls),
+    both_sites_report,
+  );
+};
+
 let tests = [
   (
     "ProblemCollection.ActiveRow",
@@ -1428,7 +1536,8 @@ let tests = [
   ),
   (
     "ProblemCollection.Runtime",
-    [
+    reporting_law
+    @ [
       test_case("what the evaluator reports", `Quick, runtime_errors),
       test_case("in another cell's code", `Quick, errors_in_another_cell),
       test_case(

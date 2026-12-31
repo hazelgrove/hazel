@@ -66,3 +66,6 @@ let float_op:
 let undefined_call:
   (string, DHExp.t, InvalidOperationError.t) => option(DHExp.t);
 let of_atom_builtin: ((string, Atom.builtin)) => builtin;
+
+/* A constructor's type at this instance of its sum, if declared. */
+let constructor_type: (Typ.t, string) => option(Typ.t);

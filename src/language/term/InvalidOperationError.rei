@@ -10,6 +10,10 @@ type t =
   | NegativeNat
   | IntegerTooBig
   | NonFiniteFloat
+  | EmptyList
+  | ListIndexOutOfBounds
+  | NoMatchingElement
+  | MissingKey
   | Incomparable;
 
 let err_msg: t => string;

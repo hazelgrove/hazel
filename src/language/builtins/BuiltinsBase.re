@@ -217,7 +217,11 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         if (Bigint.equal(n, Bigint.zero)) {
           undefined_call("int_mod", tuple([d1, d2]), DivideByZero);
         } else {
-          Some(big_int(Bigint.(%)(m, n)));
+          /* Euclidean residue is independent of the divisor's sign.
+             Bigint.% requires a positive divisor. */
+          Some(
+            big_int(Bigint.(%)(m, Bigint.abs(n))),
+          );
         };
       }),
     custom_statics: None,

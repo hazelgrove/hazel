@@ -12,8 +12,8 @@
  * or grout are left alone, so line structure and comments are never
  * affected. Canonicalize is opt-in (explicit Format action only). */
 
-let tight_after = ["(", "[", "^^", "@<", "."];
-let tight_before = [")", "]", ",", ";", ">", "."];
+let tight_after = ["(", "[", "^^", "@<", ".", ".."];
+let tight_before = [")", "]", ",", ";", ">", ".", ".."];
 
 /* Self-delimiting punctuation: adjacency without spacing is normal in
  * user code (`(a)(b)`, `f(x)`), so never treat it as synthesized */

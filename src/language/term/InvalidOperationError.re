@@ -10,6 +10,10 @@ type t =
   | NegativeNat
   | IntegerTooBig
   | NonFiniteFloat
+  | EmptyList
+  | ListIndexOutOfBounds
+  | NoMatchingElement
+  | MissingKey
   | Incomparable;
 
 /* What the inspector says at the operation that is marked. */
@@ -25,6 +29,10 @@ let err_msg = (err: t): string =>
   | NegativeNat => "This number is negative, and a Nat is 0 or more"
   | IntegerTooBig => "This operation cannot take an integer of this size"
   | NonFiniteFloat => "nan and the infinities are not whole numbers"
+  | EmptyList => "An empty list has no head or tail"
+  | ListIndexOutOfBounds => "This index is outside the list"
+  | NoMatchingElement => "No list element satisfies the predicate"
+  | MissingKey => "This key is absent from the list"
   | Incomparable => "These values cannot be compared with each other"
   };
 
@@ -41,5 +49,9 @@ let short_msg = (err: t): string =>
   | NegativeNat => "negative Nat"
   | IntegerTooBig => "out of range"
   | NonFiniteFloat => "not a whole number"
+  | EmptyList => "empty list"
+  | ListIndexOutOfBounds => "index out of range"
+  | NoMatchingElement => "no match"
+  | MissingKey => "missing key"
   | Incomparable => "not comparable"
   };

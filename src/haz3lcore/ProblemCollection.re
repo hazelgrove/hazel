@@ -266,8 +266,11 @@ let collect_category =
 
 /* ---------- Convenience: all problems ---------- */
 
+let categories = [Syntax, Hole, Static, Runtime, Warning];
+
 let collect_all_problems = (ctx: problem_context): list(problem) => {
-  [Syntax, Hole, Static, Runtime, Warning, Projector]
+  categories
+  @ [Projector]
   |> List.concat_map(~f=cat => collect_category(ctx, cat) |> Sequence.to_list);
 };
 
@@ -381,7 +384,7 @@ let make =
               |> List.sort(~compare=(a, b) => compare(a.pos, b.pos));
             (cat, located);
           },
-        [Syntax, Hole, Static, Runtime, Warning],
+        categories,
       );
     problems_by_category;
   };
@@ -408,7 +411,7 @@ let make =
                       per_source,
                     ),
                   ),
-              [Syntax, Hole, Static, Runtime, Warning],
+              categories,
             );
           let counts =
             List.map(
@@ -430,7 +433,7 @@ let make =
       inputs,
     );
   let counts =
-    [Syntax, Hole, Static, Runtime, Warning]
+    categories
     |> List.map(~f=cat =>
          (
            cat,
