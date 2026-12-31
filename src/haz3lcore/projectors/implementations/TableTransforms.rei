@@ -1,4 +1,5 @@
 type transform =
+  | Columns(list(string))
   | Rowwise(Language.Exp.t)
   | Listwise(Language.Exp.t);
 let get_column_type_from_ty:

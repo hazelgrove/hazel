@@ -979,7 +979,7 @@ let labeled_exp = (label: entry_label, e: exp): exp =>
   };
 
 /* The builtins that take a tuple and labels */
-let label_builtins = ["select_labels", "omit_labels", "project_labels"];
+let label_builtins = ["group_by_label", "omit_labels", "project_labels"];
 
 /* Both F(A, B) and e@<A, B> pack two or more arguments in TypTuple.
    Keep it out of the generator for standalone types. */
@@ -1107,14 +1107,15 @@ let rec gen_exp_sized =
             TupleExp(entries);
           },
           {
-            /* A label is an expression where a builtin takes it. */
+            /* Label positions in a call or after a dot. */
             let* name = oneof_list(label_builtins);
             let* e = self(n - 1);
             let+ ls = list_size(int_range(1, 2), gen_label);
-            ApExp(
-              Var(name),
-              TupleExp([e, ...List.map(ls, ~f=l => Label(l))]),
-            );
+            let names = List.map(ls, ~f=l => Label(l));
+            switch (name) {
+            | "group_by_label" when List.length(names) > 1 => Dot(e, ParenExp(TupleExp(names)))
+            | _ => ApExp(Var(name), TupleExp([e, ...names]))
+            };
           },
           {
             let+ l = gen_label;

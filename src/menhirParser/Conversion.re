@@ -356,7 +356,15 @@ module rec Exp: {
     /* a lone `_` is a deferral, as MakeTerm reads it */
     | ExplicitNonlabel => deferral(OutsideAp)
     | TupLabel(_) as tl => tuple_entries([entry_of_menhir_ast(tl)])
-    | Dot(e1, e2) => dot(of_menhir_ast(e1), label_of_menhir_ast(e2))
+    | Dot(e1, e2) =>
+      let many = (ls): Language.Grammar.label_t(bool) => {term: Many(List.map(ls, ~f=label_of_menhir_ast)), annotation: false};
+      let label = switch (e2) {
+      | TupleExp([]) => many([])
+      | ParenExp(TupleExp(ls)) => many(ls)
+      | ParenExp(l) => many([l])
+      | _ => label_of_menhir_ast(e2)
+      };
+      dot(of_menhir_ast(e1), label)
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | Theorem(p, e1, e2) =>
@@ -388,7 +396,7 @@ module rec Exp: {
          application partial, and each such `_` is an InAp deferral. An error
          mark around it doesn't print. */
       let f = of_menhir_ast(e1);
-      let arg = of_menhir_ast(args);
+      let arg = Language.LabelArguments.label_arguments(f, of_menhir_ast(args));
       let deferral_annotation = (e: IndicatedG.exp) => {
         let bare = unmarked(e);
         switch (bare.term) {
@@ -671,6 +679,7 @@ module rec Exp: {
       switch (label.term) {
       | Label(_)
       | EmptyHole => label
+      | Many(_)
       | ExplicitNonlabel
       | Invalid(_)
       | MultiHole(_) =>
@@ -801,6 +810,9 @@ module rec Exp: {
     }
   and label_of_core = (l: Language.Grammar.label_t(bool)): AST.exp =>
     switch (l.term) {
+    | Many([]) => TupleExp([])
+    | Many([l]) => ParenExp(label_of_core(l))
+    | Many(ls) => ParenExp(TupleExp(List.map(ls, ~f=label_of_core)))
     | Label(s) => Label(s)
     | ExplicitNonlabel => ExplicitNonlabel
     | EmptyHole => EmptyHole
@@ -1168,6 +1180,7 @@ and Typ: {
   and label_of_core = (l: Language.Grammar.label_t(bool)): AST.typ =>
     switch (l.term) {
     | Label(s) => LabelType(s)
+    | Many(_) => BinHoleChain.unsupported()
     | ExplicitNonlabel => ExplicitNonlabelType
     | EmptyHole => UnknownType(EmptyHole)
     | Invalid(s) => InvalidTyp(s)
@@ -1444,6 +1457,7 @@ and Pat: {
   and label_of_core = (l: Language.Grammar.label_t(bool)): AST.pat =>
     switch (l.term) {
     | Label(s) => LabelPat(s)
+    | Many(_) => BinHoleChain.unsupported()
     | ExplicitNonlabel => ExplicitNonlabelPat
     | EmptyHole => EmptyHolePat
     | Invalid(s) => InvalidPat(s)

@@ -710,7 +710,8 @@ module PlainTests = {
             ("((_)=1, 2)", 0),
             ("((_)=1)", 0),
             ("(a=1).(_)", 0),
-            ("omit_labels((a=_, b=2), _)", 1),
+            ("omit_labels((a=_, b=2), _)", 0),
+            ("omit_labels(_, _)", 1),
             ("(fun (a=x, y) -> y)((_)=1, _)", 1),
           ],
           ~f=((source, expected)) =>

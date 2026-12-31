@@ -1489,7 +1489,7 @@ let tests = (
       },
     ),
     test_case("Function call with label arguments", `Quick, () => {
-      equivalent_to_make_term({|omit_labels((a=1), `a`)|})
+      equivalent_to_make_term({|omit_labels((a=1), a)|})
     }),
     test_case("Doc page labeled tuple example", `Quick, () => {
       equivalent_to_make_term(
@@ -2663,6 +2663,9 @@ let roundtrip_ids_test = (name: string, input: string) =>
 let roundtrip_tests = (
   "Secondary Round-Trip",
   [
+    roundtrip_test("Projection with a quoted label", "f(x).(a, `two words`, b).a"),
+    roundtrip_ids_test("Parentheses and comma ids in a projection", "t.(c,b,a)"),
+    roundtrip_test("Label call with deferred tuple", "omit_labels(_, a, b)"),
     test_case(
       "A missing item separator stays out and leaves later tile ids in place",
       `Quick,

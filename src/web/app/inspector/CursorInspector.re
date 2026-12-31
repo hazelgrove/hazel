@@ -421,7 +421,7 @@ let core_mark_err_view =
     | BadTrivAp(_)
     | DotOperatorRequiresTuple
     | TupleExtensionRequiresTuples
-    | LabelNotFound(_)
+    | ProjectionError(_) | LabelNotFound(_)
     | ModuleMissingMembers(_)
     | ModuleMemberNotFound(_)
     | ModuleMemberIsType(_)
@@ -629,6 +629,7 @@ let underdetermined_typ_view =
       | Invalid(token) => [code(token), text("is not a valid label")]
       | EmptyHole => [text("the label is missing")]
       | MultiHole(_) => [text("the label is not a single name")]
+      | Many(_)
       | ExplicitNonlabel => [code("_"), text("names no entry")]
       | Label(name) => [label_view(name), text("names no entry")]
       }
@@ -886,7 +887,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
-  | LabelNotFound(_)
+  | ProjectionError(_) | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
   | IsLivelitName(_)
@@ -968,7 +969,7 @@ let exp_mark_err_view =
           BadTrivAp(_) |
           DotOperatorRequiresTuple |
           TupleExtensionRequiresTuples |
-          LabelNotFound(_) |
+          ProjectionError(_) | LabelNotFound(_) |
           ModuleMissingMembers(_) |
           ModuleMemberNotFound(_) |
           ModuleMemberIsType(_) |
@@ -1126,6 +1127,7 @@ let exp_mark_err_view =
       div_err([text("(internal) livelit should not surface as error")])
     }
   | BadOperator(msg) => div_err([text("Invalid operator: "), text(msg)])
+  | ProjectionError(message) => div_err([text(message)])
   | LabelNotFound(name, labels) =>
     div_err(label_not_found_view(~view_type, name, labels))
   | HiddenType(error) =>
@@ -1392,7 +1394,7 @@ let mod_view =
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
-      LabelNotFound(_) |
+      ProjectionError(_) | LabelNotFound(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -1561,7 +1563,7 @@ let tpat_view =
       | BadTrivAp(_)
       | DotOperatorRequiresTuple
       | TupleExtensionRequiresTuples
-      | LabelNotFound(_)
+      | ProjectionError(_) | LabelNotFound(_)
       | BadOperator(_)
       | BadLivelitModel(_)
       | IsLivelitName(_)
@@ -1657,6 +1659,7 @@ let label_info_view =
         ),
       )
     | (EmptyHole, _) => div_ok([text("Fillable by any label")])
+    | (Many(_), _) => div_ok([text("Projection labels")])
     | (ExplicitNonlabel, _) => div_ok([text("Explicitly unlabeled entry")])
     | (Invalid(_) | MultiHole(_), _) => div_ok([text(Cls.show(cls))])
     }
@@ -1669,6 +1672,7 @@ let label_info_view =
   | Some(InvalidLabel(name, expected)) =>
     div_err(invalid_label_view(name, expected))
   | Some(DuplicateLabel(name, _)) => div_err(duplicate_label_view(name))
+  | Some(ProjectionError(message)) => div_err([text(message)])
   | Some(LabelNotFound(name, labels)) =>
     div_err(
       parts_view(Haz3lcore.ErrorPrint.label_not_found_parts(name, labels)),
@@ -1791,7 +1795,7 @@ let sig_view =
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
-      LabelNotFound(_) |
+      ProjectionError(_) | LabelNotFound(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -1855,7 +1859,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
   | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
   /* Not marks statics puts on a module's name. */
   | Some(
-      InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
+      InvalidLabel(_) | ProjectionError(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
       Free(_) |
       IsBadPartialAp(_) |
       InexhaustiveMatch(_) |

@@ -151,6 +151,21 @@ let dot_label_tests = (
   "TyDi.DotLabel",
   [
     tydi_test(
+      ~name="First field in a projection",
+      ~code="(x=1, length=5).(le¦,x)",
+      ~expect=Some("ngth"),
+    ),
+    tydi_test(
+      ~name="Second column in a projection",
+      ~code="[(x=1, length=5)].(x,le¦)",
+      ~expect=Some("ngth"),
+    ),
+    tydi_test(
+      ~name="A label argument",
+      ~code="omit_labels((x=1, length=5), le¦)",
+      ~expect=Some("ngth"),
+    ),
+    tydi_test(
       ~name="Labeled tuple: prefix match",
       ~code="let m : (x=Int, length=Int) = (x=1, length=5) in m.le¦",
       ~expect=Some("ngth"),

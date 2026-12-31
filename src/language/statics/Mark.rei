@@ -68,6 +68,7 @@ type t =
   | BadTrivAp(Typ.t)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
+  | ProjectionError(string)
   | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
   | HiddenType(hidden_error)
   | ModuleMissingMembers(list(Var.t))

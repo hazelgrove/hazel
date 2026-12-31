@@ -137,7 +137,9 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
   | (SigModule, _) => ["module %n : %t"]
   | (SigLet, _) => ["let %p : %t"]
   | (UnaryMinus, Pat) => ["-1"]
-  | (Dot, Exp | Typ) => ["(" ++ hole(out) ++ ") . a"]
+  | (Comma | Parens, Label) => []
+  | (Dot, Exp) => ["(%e).a", "(%e).(a,b)", "(%e).(a)", "(%e).(a,`two words`).a"]
+  | (Dot, Typ) => ["(" ++ hole(out) ++ ") . a"]
   | (TupleLabeled, _) => ["(a = " ++ hole(out) ++ ")"]
   | (Comma, Exp | Pat | Typ | Drv(Pat)) => [
       "(" ++ hole(out) ++ ", " ++ hole(out) ++ ")",
@@ -3793,6 +3795,7 @@ let compact_source = {
           ? pure(leaf(T, "A+B"))
           : oneof_weighted([
               (4, gen_tree(E, size)),
+              (1, oneof_list(List.map(["t.(a,b)", "t.u.(b,a).a", "f(x).(a)", "omit_labels(t,a,b)", "group_by_label(_,k)", "project_labels(t,a)"], ~f=leaf(E)))) ,
               (1, pure(leaf(E, string_over_lines))),
             ])
     );

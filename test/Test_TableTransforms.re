@@ -184,13 +184,13 @@ let transform_tests = [
   test_case("drop_column", `Quick, () =>
     assert_transforms(
       [TableTransforms.drop_column("col")],
-      {|table |> map(_, omit_labels(_, `col`))|},
+      {|table |> map(_, omit_labels(_, col))|},
     )
   ),
   test_case("rename_column", `Quick, () =>
     assert_transforms(
       [TableTransforms.rename_column("old_col", "new_col")],
-      {|table |> map(_, fun r -> (omit_labels(r, `old_col`)) ... (new_col=r.old_col))|},
+      {|table |> map(_, fun r -> (omit_labels(r, old_col)) ... (new_col=r.old_col))|},
     )
   ),
   test_case("add_column", `Quick, () =>
@@ -479,7 +479,7 @@ let type_utility_tests = {
         | Some(t) =>
           assert_transforms(
             [t],
-            {|table |> map(_, select_labels(_, `b`, `a`, `c`))|},
+            {|table.(b, a, c)|},
           )
         | None => fail("Expected Some transform for move")
         };

@@ -629,6 +629,7 @@ let rec sides = (piece: Any.t): sides => {
   | Label(l) =>
     switch (l.term) {
     | Label(_)
+    | Many(_)
     | ExplicitNonlabel
     | Invalid(_)
     | EmptyHole => closed
@@ -1199,7 +1200,7 @@ let rec starts_in_type = (piece: Any.t): bool =>
   | Label({ term: MultiHole([first, ..._]), _ }) => starts_in_type(first)
   | Label({
       term:
-        MultiHole([]) | Label(_) | ExplicitNonlabel | Invalid(_) | EmptyHole,
+        MultiHole([]) | Many(_) | Label(_) | ExplicitNonlabel | Invalid(_) | EmptyHole,
       _,
     })
   | TPat(_)
@@ -2834,10 +2835,8 @@ and parenthesize_label =
     )
     : Label.t =>
   switch (l.term) {
-  | Invalid(_)
-  | EmptyHole
-  | Label(_)
-  | ExplicitNonlabel => l
+  | Many(ls) => {...l, term: Many(List.map(ls, ~f=parenthesize_label(~beside=Precedence.comma, ~parenthesization, ~show_filters, ~show_ascriptions)))}
+  | Invalid(_) | EmptyHole | Label(_) | ExplicitNonlabel => l
   | MultiHole(kids) =>
     let kids =
       List.map(
@@ -4068,7 +4067,9 @@ let item_name =
 
 /* Precedence parentheses are in place. Grouping that depends on the
    printed tiles is decided here, for hints and module items. */
-let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
+let rec exp_to_pretty = (~settings, exp) =>
+  print_expression(~labels=false, ~settings, exp)
+and print_expression = (~labels, ~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
     exp_to_pretty(
       ~settings={
@@ -4082,6 +4083,15 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let mk_form = (~sort=Sort.Exp, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   let entry_to_pretty = tuple_entry_to_pretty(~settings, ~sort=Sort.Exp, ~go);
+  let label_arg = entry =>
+    switch (entry) {
+    | Grammar.Unlabeled(arg) =>
+      switch (LabelArguments.argument_label(arg)) {
+      | Some(l) => p_just(label_to_seg(~settings, l))
+      | None => entry_to_pretty(entry)
+      }
+    | Labeled(_) => entry_to_pretty(entry)
+    };
   switch (exp |> Exp.term_of) {
   /* Runtime-only wrappers; parenthesize should already have removed these.
      Strip rather than fail so printing can't abort. */
@@ -4321,7 +4331,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Tuple([x, ...xs]) =>
     // TODO: Add optional newlines
     let+ x = entry_to_pretty(x)
-    and+ xs = xs |> List.map(~f=entry_to_pretty) |> all;
+    and+ xs = xs |> List.map(~f=labels ? label_arg : entry_to_pretty) |> all;
     let ids = IdTagged.ids(exp) |> PadIds.pad_ids(List.length(xs));
     wrap(
       exp,
@@ -4417,7 +4427,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Ap(Forward, e1, e2) =>
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1)
-    and+ e2 = go(e2);
+    and+ e2 = print_expression(~settings, ~labels=LabelArguments.takes_labels(e1), e2);
     wrap(exp, e1 @ [mk_form(Ap, id, [e2])]);
   | Ap(Reverse, e1, e2) =>
     // TODO: Add optional newlines
@@ -4448,7 +4458,9 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | DeferredAp(e, es) =>
     // TODO: Add optional newlines
     let+ e = go(e)
-    and+ es = es |> List.map(~f=entry_to_pretty) |> all;
+    and+ es = (LabelArguments.takes_labels(e) ?
+      List.mapi(es, ~f=(i, x) => i == 0 ? entry_to_pretty(x) : label_arg(x)) :
+      List.map(es, ~f=entry_to_pretty)) |> all;
     /* ids = [ap tile, comma tiles...]: n args have n-1 commas, so pad
        the tail to n-1 and use it directly (padding to n and dropping
        the head would mint a fresh id for the first comma) */
@@ -5542,6 +5554,14 @@ and label_to_seg =
         name,
         id,
       )
+    | Many([]) => text_to_pretty(id, Sort.Label, "()")
+    | Many([first, ...rest]) =>
+      let form = mk_form(~secondary=settings.secondary, ~sort=Sort.Label);
+      let print = label_to_seg(~settings, ~around?);
+      let commas = PadIds.pad_ids(List.length(rest), List.tl_exn(Label.ids(l)));
+      let inside = print(first) @ List.concat(List.map2_exn(commas, rest, ~f=(comma, name) =>
+        [form(Comma, comma, []), ...print(name)]));
+      [form(Parens, id, [inside])];
     | ExplicitNonlabel => text_to_pretty(id, Sort.Label, Token.wild)
     | Invalid(t) => invalid_to_pretty(~around?, id, Sort.Label, t)
     | EmptyHole =>

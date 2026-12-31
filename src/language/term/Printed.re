@@ -149,6 +149,7 @@ let form = (any: Any.t): Any.t => {
       };
     | Invalid(_)
     | Label(_)
+    | Many(_)
     | ExplicitNonlabel =>
       continue({
         ...l,

@@ -33,7 +33,8 @@ let graph = ty => {
   let labelled = (l: Label.t) =>
     switch (l.term) {
     | Label(name) => "label " ++ name
-    | ExplicitNonlabel => "no label"
+    | Many(_) => "label hole"
+  | ExplicitNonlabel => "no label"
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => "label hole"

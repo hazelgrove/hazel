@@ -1,6 +1,6 @@
 /* Statics for the builtins whose result type depends on the labels written at
    the call site, and so cannot be given as an ordinary arrow type:
-   `project_labels`, `select_labels`, `omit_labels`, `omit_all_labels`,
+   `project_labels`, `omit_labels`, `omit_all_labels`,
    `group_by_label` and `to_lvs`, all defined in BuiltinsTupleOperations.
    Each carries a `Ctx.custom_statics` tag on its context entry, and that tag
    selects the rule applied here.

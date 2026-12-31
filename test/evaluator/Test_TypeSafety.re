@@ -1657,7 +1657,7 @@ let observations = () => {
       ),
     );
   List.iter(
-    ["project_labels", "select_labels", "omit_labels"],
+    ["project_labels", "omit_labels"],
     ~f=builtin => {
       expect_stop("a tuple supplies a", false, ask(builtin, ab, "a"));
       expect_stop(
@@ -2509,7 +2509,7 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of("option_bind(Some(1), (fun f:(Int,Int) -> None)(_,3))"),
     holds_of("let (x,x) = (1,true) in x"),
     holds_of(
-      "let t=(a=1,b=true) in (project_labels(t,`a`), omit_all_labels(t))",
+      "let t=(a=1,b=true) in (project_labels(t,a), omit_all_labels(t))",
     ),
     holds_of("to_lvs(1)"),
     holds_of("let (a=f,b=_):(c=(Int->Int),d=Int)=? in f(1)"),
@@ -2647,20 +2647,20 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     ),
     Alcotest.test_case("what omit_labels leaves", `Quick, omission),
     holds_of(~speed=`Quick, "omit_labels((a=1,b=true), ?) : (a=Int)"),
-    holds_of(~speed=`Quick, "omit_labels((a=1,b=true), `b`) : (a=Int)"),
-    holds_of(~speed=`Quick, "project_labels(`b`, `a`)"),
+    holds_of(~speed=`Quick, "omit_labels((a=1,b=true), b) : (a=Int)"),
+    holds_of(~speed=`Quick, "project_labels(`b`, a)"),
     holds_of(
       ~speed=`Quick,
-      "let m : ? = {let a=1} in project_labels(m, `a`)",
+      "let m : ? = {let a=1} in project_labels(m, a)",
     ),
-    holds_of(~speed=`Quick, "let m : ? = {let a=1} in select_labels(m, `a`)"),
-    holds_of("omit_labels(((a=1,?=true):?),`b`)"),
-    holds_of("omit_labels((a=1,?=true),`a`)"),
-    holds_of("group_by_label(?,`a`)"),
-    holds_of("group_by_label(5,`a`)"),
+    holds_of(~speed=`Quick, "let m : ? = {let a=1} in m.(a)"),
+    holds_of("omit_labels(((a=1,?=true):?),b)"),
+    holds_of("omit_labels((a=1,?=true),a)"),
+    holds_of("group_by_label(?,a)"),
+    holds_of("group_by_label(5,a)"),
     holds_of("group_by_label()"),
     holds_of("group_by_label((1:?),_)(`a`)"),
-    holds_of({|let t : ? = [(a="x",b=2)] in group_by_label(t,`a`)|}),
+    holds_of({|let t : ? = [(a="x",b=2)] in group_by_label(t,a)|}),
     holds_of("let t : (a=Int,b=Bool) = (1, ?=true) in t"),
     holds_of("((1,?=true) : (a=poly t -> Int,b=Bool))"),
     holds_of("type U=+C(Int) in ((C,?=true) : (a=Int -> U,b=Bool))"),

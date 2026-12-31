@@ -433,7 +433,8 @@ let is_meet =
     | Written(_, l) =>
       switch (l.term) {
       | Label(name) => `Name(name)
-      | ExplicitNonlabel => unless_as_unknown(`None)
+      | Many(_) => unless_as_unknown(`Unknown)
+  | ExplicitNonlabel => unless_as_unknown(`None)
       | EmptyHole
       | Invalid(_)
       | MultiHole(_) => unless_as_unknown(`Unknown)

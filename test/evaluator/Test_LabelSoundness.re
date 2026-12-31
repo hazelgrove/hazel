@@ -883,7 +883,10 @@ let body = (~as_typed=?, es: list((string, string))): Gen.t(string) => {
       ),
       (2, "fst(x)"),
       (2, "snd(x)"),
-      (1, "omit_labels(x, `" ++ l ++ "`)"),
+      (1, "omit_labels(x, " ++ l ++ ")"),
+      (1, "x.(b,a)"),
+      (1, "x.(a)"),
+      (1, "[x].(a,b)"),
       (1, "omit_all_labels(x)"),
     ]);
   weighted([(2, e), (3, "(" ++ e ++ ")." ++ l)]);
@@ -1284,7 +1287,7 @@ let builtin_partial_application: Gen.t(string) = {
     Printf.sprintf("omit_all_labels(_, _)(%s1, %s2)", m1, m2),
     Printf.sprintf("omit_all_labels(_, 1, _)(%s1, %s2)", m1, m2),
     Printf.sprintf("omit_all_labels(_, 1)(%s1)", ""),
-    Printf.sprintf("omit_labels(_, `a`)((%s1, %s2))", m1, m2),
+    Printf.sprintf("omit_labels(_, a)((%s1, %s2))", m1, m2),
   ]);
 };
 
@@ -1527,7 +1530,7 @@ let label_operation_of = (~grouped: bool): Gen.t(label_operation) => {
   let args =
     String.concat(
       List.map(asked, ~f=((l, _)) =>
-        ", `" ++ String.chop_suffix_exn(l, ~suffix="=") ++ "`"
+        ", " ++ String.chop_suffix_exn(l, ~suffix="=")
       ),
     );
   let left = List.filter(es, ~f=e => !List.mem(asked, e, ~equal=Poly.equal));
@@ -1535,10 +1538,10 @@ let label_operation_of = (~grouped: bool): Gen.t(label_operation) => {
   let* (call, returned) =
     pick(
       grouped
-        ? [("case group_by_label([x], `k`).v | [y] => y | _ => ? end", es)]
+        ? [("case group_by_label([x], k).v | [y] => y | _ => ? end", es)]
         : [
           ("project_labels(x" ++ args ++ ")", unlabeled(asked)),
-          ("select_labels(x" ++ args ++ ")", asked),
+          ("x.(" ++ String.lstrip(args, ~drop=c => Char.equal(c, ',')) ++ ")", asked),
           ("omit_labels(x" ++ args ++ ")", left),
           ("omit_all_labels(x)", unlabeled(es)),
         ],
@@ -1591,7 +1594,7 @@ let grouped_as_omitted = ({ bind, call, use }): verdict => {
     String.substr_replace_all(
       use,
       ~pattern=call,
-      ~with_="(omit_labels(x, `k`) : ?)",
+      ~with_="(omit_labels(x, k) : ?)",
     );
   gives_the_same(
     with_unknowns(bind ++ use),
@@ -3234,9 +3237,78 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
     )
   );
 
+module Projection = {
+  /* Draw different fields with equal types as well as different types. */
+  let inputs = {
+    let* n = Gen.int_range(2, 3);
+    let* order = Gen.shuffle_list(List.take(["a", "b", "c"], n));
+    let* values = entries_of(Gen.return(n));
+    let row = List.mapi(values, ~f=(i, (_, v)) =>
+      (List.nth_exn(order, i) ++ "=", String.equal(v, "true") ? v : Int.to_string(i)));
+    let* names = Gen.shuffle_list(order);
+    let* size = Gen.int_range(1, n);
+    let* missing = Gen.bool;
+    let names = List.take(names, size);
+    let names = missing ? ["missing", ...List.tl_exn(names)] : names;
+    Gen.return((row, names));
+  };
+
+  let select = (t, names) => t ++ ".(" ++ String.concat(~sep=",", names) ++ ")";
+  let individual = (t, names) =>
+    written(List.map(names, ~f=name => (name ++ "=", t ++ "." ++ name)));
+
+  let observe = program => {
+    let exp = parse_exp(program);
+    let (map, elab) = statics(exp);
+    let marks = List.concat_map(errors(map), ~f=snd) |> List.map(~f=Mark.show) |> List.sort(~compare=String.compare);
+    (Option.value_exn(synthesized_type(~normalize=true, map, exp)), marks, evaluate(elab))
+  };
+
+  /* Compare all errors and the result even when a requested name is missing. */
+  let agree = (left, right) => {
+    let (t, errors, value) = observe(left);
+    let (t', errors', value') = observe(right);
+    Typ.equal(t,t') && List.equal(String.equal, errors, errors') && Exp.fast_equal(value, value')
+    || QCheck.Test.fail_reportf("%s : %s gives %s [%s]\n%s : %s gives %s [%s]",
+         left, Typ.pretty_print(t), show(value), String.concat(errors),
+         right, Typ.pretty_print(t'), show(value'), String.concat(errors'))
+  };
+
+  /* Selecting fields agrees with making one labeled entry per projection. */
+  let tuple = ((row, names)) => {
+    let bind = "let t=" ++ written(row) ++ " in ";
+    agree(bind ++ select("t", names), bind ++ individual("t", names))
+  };
+
+  /* Selecting columns acts on each row, preserving the order of both. */
+  let table = ((row, names)) => {
+    let bind = "let r=" ++ written(row) ++ " in ";
+    agree(bind ++ "[r].(" ++ String.concat(~sep=",", names) ++ ")",
+          bind ++ "[" ++ individual("r", names) ++ "]")
+  };
+
+  /* Omitting a field keeps exactly the remaining entries in source order. */
+  let omit = ((row, _)) => {
+    let names = List.map(row, ~f=((l,_)) => String.chop_suffix_exn(l, ~suffix="="));
+    let bind = "let t=" ++ written(row) ++ " in ";
+    agree(bind ++ "omit_labels(t," ++ List.hd_exn(names) ++ ")",
+          bind ++ select("t", List.tl_exn(names)))
+  };
+
+  let law = (name, property) =>
+    QuickAndSlow.law(~quick=5, ~count=100, name,
+      QCheck.make(~print=((row,names)) => select(written(row), names), inputs), property);
+
+  let tests =
+    law("A projection agrees with its individual fields", tuple)
+    @ law("Column selection agrees with selecting fields in each row", table)
+    @ law("Omission selects the remaining fields in order", omit);
+};
+
 let tests = (
   "LabelSoundness",
   List.concat([
+    Projection.tests,
     law(
       "A program without marks gives a value of its type or shows why not",
       ~count=400,
@@ -4203,8 +4275,8 @@ let tests = (
         [
           "let x : (a=Int, b=?) = (a=1, b=2) in (omit_all_labels(x) : (Int, c=Int))",
           "let x : (a=?, c=?) = (a=1, c=2) in let (b=y, d=z) = omit_all_labels(x) in y",
-          "let x : (a=?, c=?) = (a=1, c=2) in let (b=y, z) = project_labels(x, `a`, `c`) in y",
-          "let t : ? = (a=1, c=2) in let (b=x, c=y) = select_labels(t, `a`, `c`) in x",
+          "let x : (a=?, c=?) = (a=1, c=2) in let (b=y, z) = project_labels(x, a, c) in y",
+          "let t : ? = (a=1, c=2) in let (b=x, c=y) = t.(a, c) in x",
         ],
         ~f=src =>
         if (Option.is_some(result(src))) {
@@ -4218,8 +4290,8 @@ let tests = (
       () =>
       List.iter(
         [
-          ("(a=1, 2)", "let (b=y) = omit_labels(x, `a`) in y"),
-          ("(a=1, b=2)", "let (b=y) = omit_labels(x, `a`) in y"),
+          ("(a=1, 2)", "let (b=y) = omit_labels(x, a) in y"),
+          ("(a=1, b=2)", "let (b=y) = omit_labels(x, a) in y"),
         ],
         ~f=((v, use)) =>
         switch (soundness("let x : (a=Int, ?) = " ++ v ++ " in " ++ use)) {
@@ -4232,11 +4304,11 @@ let tests = (
     /* 2782/F118: the row left had an entry that took any label */
     waits(
       "What group_by_label leaves of a row matches no other label",
-      "let g = group_by_label([(k=\"a\", 1)], `k`) in case g.a | [(b=x)] => x | _ => 0 end",
+      "let g = group_by_label([(k=\"a\", 1)], k) in case g.a | [(b=x)] => x | _ => 0 end",
     ),
     waits(
       "Nor does a cast give it one",
-      "let g = group_by_label([(k=\"a\", 1)], `k`) in (g.a : [(b=Int)])",
+      "let g = group_by_label([(k=\"a\", 1)], k) in (g.a : [(b=Int)])",
     ),
     /* 2782/F87: these gave p by its place, or 0 */
     waits(

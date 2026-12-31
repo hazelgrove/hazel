@@ -3,6 +3,7 @@ open ProjectorBase;
 open Language;
 
 type transform =
+  | Columns(list(string))
   | Rowwise(Exp.t)
   | Listwise(Exp.t);
 
@@ -100,18 +101,13 @@ let atom_cls_of_typ = (ty: Typ.t): option(Atom.cls) =>
  * piped result: base |> transform1 |> transform2 |> ... */
 let apply_transforms = (base: Exp.t, transforms: list(transform)): Exp.t => {
   open IdTagged.FreshGrammar;
-  let to_listwise = (t: transform): Exp.t =>
-    switch (t) {
-    | Rowwise(row_fn) =>
-      Exp.(deferred_ap(var("map"), [deferral(InAp), row_fn]))
-    | Listwise(expr) => expr
-    };
-  let transformations = List.map(~f=to_listwise, transforms);
-  let base = strip_parens(base);
-  List.fold_left(
-    ~f=(acc, transformation) => Exp.ap(Reverse, transformation, acc),
-    ~init=base,
-    transformations,
+  List.fold_left(transforms, ~init=strip_parens(base), ~f=(acc, transform) =>
+    switch (transform) {
+    | Rowwise(row_fn) => Exp.(ap(Reverse, deferred_ap(var("map"), [deferral(InAp), row_fn]), acc))
+    | Listwise(fn) => Exp.ap(Reverse, fn, acc)
+    | Columns(names) =>
+      Exp.dot(acc, IdTagged.fresh(Grammar.Many(List.map(names, ~f=name => Label.label(name)))))
+    }
   );
 };
 
@@ -441,16 +437,7 @@ let move_column =
                 },
             columns,
           );
-        Some(
-          Rowwise(
-            IdTagged.FreshGrammar.Exp.(
-              deferred_ap(
-                var("select_labels"),
-                [deferral(InAp)] @ List.map(~f=label_lit, new_columns),
-              )
-            ),
-          ),
-        );
+        Some(Columns(new_columns));
       };
     | None => None
     };

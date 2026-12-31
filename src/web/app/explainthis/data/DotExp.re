@@ -50,6 +50,25 @@ let dot_exp_form = (~lab_id: Id.t, ~tup_id: Id.t): form => {
 let dot_exp = (~lab_id: Id.t, ~tup_id: Id.t): group =>
   singleton(dot_exp_form(~lab_id, ~tup_id));
 
+let fields = (~lab_id, ~tup_id) => {
+  let labels: Label.t = IdTagged.fresh(Grammar.Many([IdTagged.fresh(Grammar.Label("a"): TermBase.label_term), IdTagged.fresh(Grammar.Label("b"): TermBase.label_term)]));
+  let form = dot_exp_form(~lab_id, ~tup_id);
+  singleton({
+    ...form,
+    syntactic_form: ExpToSegment.(
+      exp_to_segment(~ctx=in_scope_everywhere,
+        ~settings=Settings.of_core(~inline=true, CoreSettings.on),
+        Exp.fresh(Dot(tup, labels)))
+    ),
+    colorings: [(Exp.rep_id(tup), tup_id), (Label.rep_id(labels), lab_id)],
+    explanation: "Select these fields in the order written, keeping their labels. On a table, select them from each row.",
+    examples: [
+      {sub_id: Dot1, term: mk_example("(a=1,b=2,c=3).(b,a)"), message: "The result is (b=2, a=1)."},
+      {sub_id: Dot2, term: mk_example("[(a=1,b=2),(a=3,b=4)].(b)"), message: "The result is [(b=2), (b=4)]."}
+    ],
+  })
+};
+
 let module_ = Var("M") |> Exp.fresh;
 let member: Language.Label.t =
   IdTagged.fresh(Grammar.Label("x"): TermBase.label_term);

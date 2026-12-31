@@ -419,8 +419,16 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
     List.for_all(rest, ~f=p => Piece.is_secondary(p) || Piece.is_grout(p))
       ? List.rev_append(rest, name) : remold_pat(acc, shape, seg);
   | Label =>
-    let (acc, _, rest) = remold_one(s, acc, shape, seg);
-    List.rev_append(rest, acc);
+    /* The inside of .(a,b) is a sequence of names and commas. */
+    let rec names = (acc: t, shape, pieces: t) =>
+      switch (pieces) {
+      | [] => acc
+      | [Tile(t), ...tl] =>
+        let t = Option.value(remold_tile(Label, shape, t), ~default=t);
+        names([Tile(t), ...acc], snd(Tile.shapes(t)), tl);
+      | [p, ...tl] => names([p, ...acc], shape, tl)
+      };
+    names(acc, shape, seg);
   }
 /* Remolding runs left to right, but a tuple label is only known to be one
    once the `=` after it is seen: look one piece ahead and mold the operand
@@ -441,6 +449,7 @@ and remold_operand =
     | [] => false;
   let as_label =
     label_fits_after(shape) && precedes_tuple_label_eq(rest)
+    && !Tile.has_label_of(t, Parens) && !Tile.has_label_of(t, Comma)
       ? remold_tile(Label, shape, t) : None;
   switch (as_label) {
   | Some(_) => as_label

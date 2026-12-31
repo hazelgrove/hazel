@@ -124,6 +124,7 @@ and label = (acc, l: TermBase.label_t) =>
   | EmptyHole
   | Label(_)
   | ExplicitNonlabel => acc
+  | Many(ls) => List.fold(ls, ~init=acc, ~f=label)
   | MultiHole(l) => list(any, acc, l)
   }
 and environment = (acc: acc, env: Environment.t(TermBase.exp_t)) =>

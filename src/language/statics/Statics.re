@@ -2195,7 +2195,7 @@ and uexp_to_info_map_core =
             _,
             {
               term:
-                Label(_) | ExplicitNonlabel | EmptyHole | Invalid(_) |
+                Many(_) | Label(_) | ExplicitNonlabel | EmptyHole | Invalid(_) |
                 MultiHole(_),
               _,
             },
@@ -3337,6 +3337,7 @@ and uexp_to_info_map_core =
           (
             ~cls: Exp.cls,
             ~checked_selection=?,
+            ~field=?,
             ~labels_to_apply=[],
             ~qualified=?,
             ~label_cls=?,
@@ -3347,27 +3348,12 @@ and uexp_to_info_map_core =
             ~known=Known.nothing,
             elab_syn_ty,
           ) => {
-        let label_marks =
-          switch (l.term) {
-          | ExplicitNonlabel => [Mark.BadLabel(Label(l)), ...label_marks]
-          | Label(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => label_marks
-          };
         let (label_co_ctx, l_elab, m) =
           label_to_info_map(
-            ~only_type,
-            ~ctx,
-            ~ancestors=ancestors_inclusive,
-            ~probe_ids,
-            ~cls=?label_cls,
-            ~marks=label_marks,
+            ~only_type, ~ctx, ~ancestors=ancestors_inclusive, ~probe_ids,
+            ~cls=?label_cls, ~marks=label_marks, ~field?, ~projection=true,
             ~dot_labels=Lazy.from_val(labels),
-            ~labels_to_apply=Lazy.from_val(labels_to_apply),
-            l,
-            m,
-          );
+            ~labels_to_apply=Lazy.from_val(labels_to_apply), l, m);
         /* A step rebuilds the context around a call. Its label
            travels with the selection through every such context. */
         let l_elab =
@@ -3400,6 +3386,8 @@ and uexp_to_info_map_core =
         };
       };
       switch (Typ.head_sig(ctx, info_e1.elab_syn_ty)) {
+      | Some(_) when Label.is_many(l) =>
+        dot(~cls=Dot, ~label_marks=[ProjectionError("A module cannot be projected onto several labels.")], ~labels=[], unknown)
       | Some(s) =>
         /* `m.x`: the module's value member x. A missing member, or a type
            member named as a value, is marked on the label; the dot carries
@@ -3467,7 +3455,7 @@ and uexp_to_info_map_core =
                   };
               (unknown, [mark], Some(Message.Exp(message)), None);
             }
-          | ExplicitNonlabel
+          | Many(_) | ExplicitNonlabel
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => (unknown, [], None, None)
@@ -3531,7 +3519,7 @@ and uexp_to_info_map_core =
               elab_syn_ty,
               Path.member(info_e1.known, name),
             )
-          | (_, ExplicitNonlabel | Invalid(_) | EmptyHole | MultiHole(_)) => (
+          | (_, Many(_) | ExplicitNonlabel | Invalid(_) | EmptyHole | MultiHole(_)) => (
               elab_syn_ty,
               Known.nothing,
             )
@@ -3559,37 +3547,33 @@ and uexp_to_info_map_core =
       | None =>
         /* `t.x`: the entry x of a tuple, or the column x of a list of
            tuples, at the type [projected] from the entry's. */
-        let project = (ts, ~projected, ~known) => {
-          let labels =
-            List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
-          let (elab_syn_ty, known, label_marks) =
-            switch (l.term) {
-            | Label(name) =>
+        let project = (~table=false, ts, ~known) => {
+          let labels = List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
+          let field = (label: Label.t) =>
+            switch (Label.name(label)) {
+            | Some(name) =>
               switch (Typ.project_field(ts, name)) {
               | Some((place, typ)) =>
-                (
-                  projected(typ),
-                  Option.value_map(place, ~default=Known.nothing, ~f=known),
-                  [],
-                );
-              | None => (
-                  unknown,
-                  Known.nothing,
-                  [Mark.LabelNotFound(name, labels)],
-                )
+                (typ, Option.value_map(place, ~default=Known.nothing, ~f=known), [])
+              | None => (unknown, Known.nothing, [Mark.LabelNotFound(name, labels)])
               }
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_)
-            | ExplicitNonlabel => (unknown, Known.nothing, [])
+            | None => (unknown, Known.nothing, [])
             };
-          dot(
-            ~cls=TupleProjection,
-            ~label_marks,
-            ~labels,
-            ~known,
-            elab_syn_ty,
-          );
+          let (ty, known, label_marks, field) =
+            switch (l.term) {
+            | Many(ls) =>
+              let fields = List.map(ls, ~f=field);
+              let parts = List.map2_exn(ls, fields, ~f=(label, (ty, _, _)) =>
+                LabelOperations.selected(label, ty));
+              let known = Known.entries(List.map(fields, ~f=((_, k, _)) => k));
+              (LabelOperations.type_(parts), known, [], Some(List.map(fields, ~f=((_, _, marks)) => marks)));
+            | _ =>
+              let (ty, k, marks) = field(l);
+              (ty, k, marks, None)
+            };
+          dot(~cls=TupleProjection, ~label_marks, ~labels, ~field?,
+            ~known=table ? Known.elements(known) : known,
+            table ? List(ty) |> Typ.fresh : ty);
         };
         let not_a_tuple = () =>
           dot(
@@ -3603,7 +3587,6 @@ and uexp_to_info_map_core =
         | Prod(ts) =>
           project(
             ts,
-            ~projected=Fun.id,
             ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
           )
         | List(elem) =>
@@ -3611,12 +3594,8 @@ and uexp_to_info_map_core =
           | Prod(ts) =>
             project(
               ts,
-              ~projected=typ => List(typ) |> Typ.fresh,
-              ~known=
-                i =>
-                  Known.elements(
-                    Known.entry(Known.element_of(info_e1.known), i),
-                  ),
+              ~table=true,
+              ~known=i => Known.entry(Known.element_of(info_e1.known), i),
             )
           | Unknown(_) =>
             dot(
@@ -3651,7 +3630,7 @@ and uexp_to_info_map_core =
           let known =
             switch (l.term) {
             | Label(name) => Path.member(info_e1.known, name)
-            | ExplicitNonlabel
+            | Many(_) | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
             | MultiHole(_) => Known.nothing
@@ -3861,6 +3840,10 @@ and uexp_to_info_map_core =
             kind,
             (module
              {
+               let argument_label = (~ancestors, ~labels, l, m) => {
+                 let (_, _, m) = label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, ~projection=true, ~dot_labels=Lazy.from_val(labels), l, m);
+                 m
+               };
                let uexp_to_info_map =
                    (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
                  go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
@@ -4064,6 +4047,10 @@ and uexp_to_info_map_core =
             kind,
             (module
              {
+               let argument_label = (~ancestors, ~labels, l, m) => {
+                 let (_, _, m) = label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, ~projection=true, ~dot_labels=Lazy.from_val(labels), l, m);
+                 m
+               };
                let uexp_to_info_map =
                    (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
                  go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
@@ -8516,7 +8503,7 @@ and resolved_utyp_to_info_map_once =
                 ]
               };
             | Label(_)
-            | ExplicitNonlabel
+            | Many(_) | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
             | MultiHole(_) => []
@@ -8537,7 +8524,7 @@ and resolved_utyp_to_info_map_once =
                 [InvalidLabel(name, labels)],
               )
             | Label(_)
-            | ExplicitNonlabel
+            | Many(_) | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
             | MultiHole(_) => (Lazy.from_val(labels), false, [])
@@ -8576,7 +8563,7 @@ and resolved_utyp_to_info_map_once =
     let marks =
       switch (label.term) {
       /* `_` leaves an entry unlabeled; it names nothing to project */
-      | ExplicitNonlabel => [Mark.BadLabel(Label(label))]
+      | Many(_) | ExplicitNonlabel => [Mark.BadLabel(Label(label))]
       | Label(_)
       | Invalid(_)
       | EmptyHole
@@ -9814,6 +9801,7 @@ and label_to_info_map =
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~marks as context_marks: list(Mark.t)=[],
+      ~field: option(list(list(Mark.t)))=?, ~projection=false,
       ~dot_labels: lazy_t(list(string))=lazy([]),
       ~labels_to_apply: lazy_t(list(string))=lazy([]),
       ~cls: option(Cls.t)=?,
@@ -9823,6 +9811,24 @@ and label_to_info_map =
     : (CoCtx.t, Label.t, Map.t) => {
   let (co_ctx, l_elab, marks, m): (CoCtx.t, Label.t, list(Mark.t), Map.t) =
     switch (l.term) {
+    | Many(ls) =>
+      let seen = Hash_set.create((module String));
+      let checks = Option.value_or_thunk(field, ~default=() => List.map(ls, ~f=_ => []));
+      let (children, m) =
+        List.fold2_exn(ls, checks, ~init=([], m), ~f=((acc,m), child, marks) => {
+          let marks = switch (Label.name(child)) {
+          | Some(name) when Hash_set.mem(seen,name) => [Mark.DuplicateLabel(name, Typ.temp(Label(name)))]
+          | Some(name) => Hash_set.add(seen,name); marks
+          | None => marks
+          };
+          let (co, elab, m) = label_to_info_map(~only_type, ~pending, ~ctx,
+            ~ancestors=[Label.rep_id(l), ...ancestors], ~probe_ids, ~marks, ~dot_labels, ~projection=true, child, m);
+          ([(co,elab), ...acc], m)
+        });
+      let (cos, ls) = List.unzip(List.rev(children));
+      let marks = List.is_empty(ls) ? [Mark.ProjectionError("Expected at least one label.")] : [];
+      (CoCtx.union(cos), {...l, term: Many(ls)}, marks, m)
+    | ExplicitNonlabel when projection => (CoCtx.empty, l, [Mark.BadLabel(Label(l))], m)
     | Label(_)
     | ExplicitNonlabel
     | EmptyHole => (CoCtx.empty, l, [], m)
@@ -9873,6 +9879,7 @@ and label_to_info_map =
       l_elab,
       add_missing_info(IdTagged.ids(l), info, m),
     )
+  | Many(_)
   | Label(_)
   | ExplicitNonlabel
   | EmptyHole

@@ -58,6 +58,8 @@ and label_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Label(string)
+  /* Parentheses and their commas own the list of names after a dot. */
+  | Many(list(label_t('a)))
   /* `_ = e`: an entry explicitly left unlabeled */
   | ExplicitNonlabel
 and label_t('a) = Annotated.t(label_term('a), 'a)
@@ -119,7 +121,7 @@ and exp_term('a) =
   | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t)) // typ_t is the input's type, for display and for the cast of an argument that lacks its labels
   | TypFun(tpat_t('a), exp_t('a), option(Var.t))
   | Tuple(list(tuple_entry('a, exp_t('a))))
-  /* A backtick label used as a value, e.g. an argument to select_labels */
+  /* A literal label argument. Outside a label position this is a sort error. */
   | LabelLit(string)
   | Dot(exp_t('a), label_t('a))
   | LivelitName(string)
@@ -769,6 +771,7 @@ and map_label_annotation: 'a 'b. ('a => 'b, label_t('a)) => label_t('b) =
     | MultiHole(l) =>
       MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
     | Label(s) => Label(s)
+    | Many(ls) => Many(List.map(ls, ~f=map_label_annotation(f)))
     | ExplicitNonlabel => ExplicitNonlabel
     },
   annotation: f(e.annotation),
