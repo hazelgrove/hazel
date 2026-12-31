@@ -692,11 +692,12 @@ let in_cell =
     };
   | Perform(Destruct(Local(d, _) | Line(d))) => erase(d)
   | Perform(Cut | AdjustIndent(_, AtBoundary)) => erase(Left)
-  /* Typing at the caret needs the surrounding grammar. A command
-     that takes a range or a target chooses it in the pane. */
+  /* A jump can lead to a closed definition. Resolve its destination
+     in the whole program, including a sample's function parameters. */
+  | Perform(Move(Goal(_)) | Probe(StepInto(_)))
+  /* Typing at the caret needs the surrounding grammar. */
   | Perform(
-      Move(Goal(_)) | Buffer(_) | Paste(_) | Insert(_) | Put_down |
-      ApplyCompletion(Next),
+      Buffer(_) | Paste(_) | Insert(_) | Put_down | ApplyCompletion(Next),
     )
   | TAB => edit(~bounded=false, ())
   | Perform(Move(_) | Select(_) | Unselect | Copy)

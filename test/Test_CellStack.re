@@ -807,6 +807,60 @@ let same_editor = (~past=([], []), label, source, whole, cell) => {
   };
 };
 
+/* A call can lead out of the pane. It must open the function and
+   record the same probes and pin as stepping in the full editor. */
+let follow_call = (m, opened, tail) => {
+  let call =
+    Id.Map.to_alist(editor(m).statics.info_map)
+    |> List.find_map(
+         ~f=
+           fun
+           | (
+               _,
+               Language.Info.InfoExp({
+                 user_term: { term: Ap(_), _ } as app,
+                 _,
+               }),
+             ) =>
+             Some(Language.Exp.rep_id(app))
+           | _ => None,
+       )
+    |> Option.value_exn;
+  let frame: Language.CallStack.frame = {
+    id: call,
+    name: Some("f"),
+    fn_def_id: None,
+  };
+  let a: Action.t = Probe(StepInto([], frame));
+  let expected = key(m, a);
+  let actual = step(opened, act(In(tail, Perform(a))));
+  same_editor("step into f", Zipper.zip(zipper(m)), expected, actual);
+  check(
+    bool,
+    "call pinned",
+    true,
+    Poly.equal(
+      zipper(actual).refractors.sample_focus.pinned_stack,
+      Some([frame]),
+    ),
+  );
+  actual;
+};
+
+let step_into = () =>
+  with_slide("let f = fun x -> x + 1 in\nf(3)", (m, rows) => {
+    let f = List.hd_exn(rows).id;
+    let tail = List.last_exn(rows).id;
+    let inside = follow_call(m, show(m, tail), tail);
+    visible(inside, [f, tail]);
+    check(
+      bool,
+      "focus the function",
+      true,
+      CellStack.active(stack(inside), f),
+    );
+  });
+
 let required_edit = (source, whole, here, (anchor, focus, op)) => {
   let drag = m =>
     Fn.apply_n_times(
@@ -1962,6 +2016,7 @@ let tests = (
       `Slow,
       key_work,
     ),
+    test_case("step into a closed function", `Quick, step_into),
     test_case("arrows cross open definitions", `Quick, arrows),
     test_case("F12 follows x in Scratch and Documentation", `Quick, jump),
     test_case("views survive undo and redo", `Quick, undo),

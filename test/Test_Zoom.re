@@ -21,6 +21,35 @@ let open_one = (z, entry: Outline.entry) => {
   (x, only);
 };
 
+let step_into = () => {
+  with_slide("module M = {let f(x) = x + 1; let y = f(3)} in M.y", (m, rows) => {
+    let md = List.hd_exn(rows);
+    let (body, z) = enter(m, md);
+    let f = List.hd_exn(md.children).id;
+    let y = List.last_exn(md.children).id;
+    let at = follow_call(m, show(z, y), y);
+    visible(at, [f, y]);
+    check(
+      bool,
+      "still in M at f",
+      true,
+      inside(at, body) && CellStack.active(stack(at), f),
+    );
+  });
+  with_slide(
+    "let f = fun x -> x + 1 in\nmodule M = {let y = f(3)} in M.y", (m, rows) => {
+    let md = List.nth_exn(rows, 1);
+    let (body, z) = enter(m, md);
+    let at = follow_call(m, z, body);
+    visible(at, []);
+    check(
+      bool,
+      "outside M at f",
+      true,
+      Option.is_none(stack(at).zoom) && fst(site(at)).row == 0,
+    );
+  });
+};
 let edit = () =>
   with_slide(
     "let a = 1 in\nmodule M = {let x = a + 2; let y = x} in\nM.y", (m, rows) => {
@@ -1662,6 +1691,7 @@ module Refresh = {
 let tests = (
   "Module zoom",
   [
+    test_case("step into a member or an outer function", `Quick, step_into),
     test_case("edit a member and jump out to a", `Quick, edit),
     test_case(
       "skip the signature",
