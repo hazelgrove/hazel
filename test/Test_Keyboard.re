@@ -979,6 +979,7 @@ let dispatch = (~prevented=true, ~overrides=[], ~event=?, send, data, hotkey) =>
       prevented,
       J.to_bool(actual),
     );
+  /* Only an unhandled keydown can reach the palette. */
   | _ => fail(hotkey ++ " intercepted before palette dispatch")
   };
 };
