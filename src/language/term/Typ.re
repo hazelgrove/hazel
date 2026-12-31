@@ -5975,7 +5975,7 @@ let meet_of =
     )
   /* `D(σ̄) ⊓ D(τ̄)` is `D(σ̄ ⊓ τ̄)`, unless an argument that goes into a path is
      not the same. */
-  and by_arguments = (~making, ~bound, ctx, a, b) =>
+  and by_arguments = (~making, ~bound, ~through=true, ctx, a, b) =>
     switch (term_of(a), term_of(b)) {
     | (TypParamAp(f, xs), TypParamAp(g, ys)) when is(Equal, ctx, f, g) =>
       let uses =
@@ -6001,6 +6001,18 @@ let meet_of =
         |> Option.map(~f=args => at_args(f, [argument_group(args)]))
       | Unequal_lengths => None
       };
+    /* Compare can see one family through projections and aliases.
+       Take its arguments there too, before unfolding a growing call. */
+    | _ when through && !is_own_head(a) && !is_own_head(b) =>
+      by_arguments(
+        ~making,
+        ~bound,
+        ~through=false,
+        ctx,
+        last_call(ctx, a),
+        last_call(ctx, b),
+      )
+    /* No common application. The heads have to meet by parts. */
     | _ => None
     }
   and by_question = (~making, ~bound, ctx, a, b) => {

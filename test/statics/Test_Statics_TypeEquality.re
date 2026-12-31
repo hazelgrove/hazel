@@ -2037,6 +2037,20 @@ let tests = {
       "B(Int)",
     ),
     test_case(
+      "the meet sees a growing family through a projection",
+      `Quick,
+      () => {
+        let (ctx, left, right) =
+          pair_of(
+            "type T(a) = ((x=T([a]))..x, a) in let x : ((x=T((Int, ?)))..x, T((?, Bool))) = ? in 0",
+          );
+        let combines = (a, b) =>
+          Option.exists(Typ.meet(ctx, a, b), ~f=is_meet(ctx, a, b));
+        check(bool, "both arguments", true, combines(left, right));
+        check(bool, "swapped", true, combines(right, left));
+      },
+    ),
+    test_case(
       "the meet keeps an argument that matters to one of the two only",
       `Quick,
       () => {
