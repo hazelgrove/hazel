@@ -406,7 +406,10 @@ let update_impl_grd_rep =
       ...eds,
       hidden_tests: {
         ...eds.hidden_tests,
-        hints: new_hints,
+        /* Confirm sends only the rows drawn from the last evaluation. */
+        hints:
+          new_hints
+          @ List.drop(eds.hidden_tests.hints, List.length(new_hints)),
       },
       point_distribution: {
         ...eds.point_distribution,
