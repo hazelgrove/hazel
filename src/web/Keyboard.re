@@ -116,7 +116,6 @@ let handle_key_event =
     }
   | { key: D(key), sys: Mac, shift: Down, meta: Down, ctrl: Up, alt: Up, _ } =>
     switch (key) {
-    | "s" => now(Format(Pretty))
     | "ArrowLeft" => now(Select(Resize(Line(Left))))
     | "ArrowRight" => now(Select(Resize(Line(Right))))
     | "ArrowUp" => now(Select(Resize(Start)))
@@ -125,7 +124,6 @@ let handle_key_event =
     }
   | { key: D(key), sys: PC, shift: Down, meta: Up, ctrl: Down, alt: Up, _ } =>
     switch (key) {
-    | "s" => now(Format(Pretty))
     | "ArrowLeft" => now(Select(Resize(Local(Left, modif))))
     | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
     | "ArrowUp" => now(Select(Resize(Vertical(Up, modif))))
