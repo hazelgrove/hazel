@@ -673,25 +673,49 @@ let map_types_in_exp =
       ~f_typ=(_, ty) => f_typ(ctx, ty),
       exp,
     )
-  and node = (ctx, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
+  and node = (ctx, continue, e) =>
+    TermBase.Exp.program(
+      ~enter,
+      ~f_exp=ordinary,
+      ~f_typ=(ctx, _, ty) => f_typ(ctx, ty),
+      ctx,
+      continue,
+      e,
+    )
+  and enter = (ctx, exp: TermBase.Exp.t) => {
+    let (term, rewrap) = IdTagged.unwrap(exp);
+    switch (term) {
+    | TyAlias(tp, def, _) =>
+      let (ctx, tp, def) = f_decl(~forward=Fn.id, ctx, tp, def);
+      Some((
+        ctx,
+        (body => (TyAlias(tp, def, body): TermBase.Exp.term) |> rewrap),
+      ));
+    | Let(p, def, _) =>
+      let (below, p, def) = binding(ctx, p, def);
+      Some((
+        below,
+        (body => (Let(p, def, body): TermBase.Exp.term) |> rewrap),
+      ));
+    | ModuleExp(mp, def, _) =>
+      let (below, mp, def) = module_binding(ctx, mp, def);
+      Some((
+        below,
+        (body => (ModuleExp(mp, def, body): TermBase.Exp.term) |> rewrap),
+      ));
+    | _ => None
+    };
+  }
+  and ordinary = (ctx, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
     let (term, rewrap) = IdTagged.unwrap(exp);
     switch (term) {
     | TypFun(tp, body, name) =>
       let ctx = f_binder(ctx, tp);
       (TypFun(tp, go(ctx, body), name): TermBase.Exp.term) |> rewrap;
-    | TyAlias(tp, def, body) =>
-      let (ctx, tp, def) = f_decl(~forward=Fn.id, ctx, tp, def);
-      (TyAlias(tp, def, go(ctx, body)): TermBase.Exp.term) |> rewrap;
     | Fun(p, body, typ, name) =>
       let (below, p) = pat(ctx, p);
       let typ = Option.map(typ, ~f=f_typ(ctx));
       (Fun(p, go(below, body), typ, name): TermBase.Exp.term) |> rewrap;
-    | Let(p, def, body) =>
-      let (below, p, def) = binding(ctx, p, def);
-      (Let(p, def, go(below, body)): TermBase.Exp.term) |> rewrap;
-    | ModuleExp(mp, def, body) =>
-      let (below, mp, def) = module_binding(ctx, mp, def);
-      (ModuleExp(mp, def, go(below, body)): TermBase.Exp.term) |> rewrap;
     | Forall(p, body) =>
       let (below, p) = pat(ctx, p);
       (Forall(p, go(below, body)): TermBase.Exp.term) |> rewrap;

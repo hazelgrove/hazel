@@ -549,37 +549,46 @@ let (replace_all_ids, replace_all_ids_typ, freshen_pattern) = {
   /* A type object gets new ids once, wherever it is. The ids are the nodes'
      own: a type variable is named by the site that bound it, whatever ids the
      copies of that binder have. */
+  let freshen = (~f_typ, ~f_mod, ~f_sig, any) =>
+    TermBase.map_program(
+      ~f_exp=f,
+      ~f_pat=fresh_pat,
+      ~f_typ,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_mod,
+      ~f_sig,
+      ~f_mpat=fresh_mpat,
+      ~f_label=f,
+      ~f_hyp=fresh_hyp,
+      ~f_eq=fresh,
+      any,
+    );
   (
     e =>
-      map_term(
-        ~f_exp=f,
-        ~f_pat=fresh_pat,
-        ~f_typ=TypWalk.once_in_term(Grammar.map_written(f)),
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_mod=fresh_mod,
-        ~f_sig=fresh_item,
-        ~f_mpat=fresh_mpat,
-        ~f_label=f,
-        ~f_hyp=fresh_hyp,
-        ~f_eq=fresh,
-        e,
-      ),
+      switch (
+        freshen(
+          ~f_typ=TypWalk.once_in_term(Grammar.map_written(f)),
+          ~f_mod=fresh_mod,
+          ~f_sig=fresh_item,
+          Exp(e),
+        )
+      ) {
+      | Exp(e) => e
+      | _ => assert(false)
+      },
     ty =>
-      Typ.map_term(
-        ~f_exp=f,
-        ~f_pat=fresh_pat,
-        ~f_typ=TypWalk.once(Grammar.map_written(f)),
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_mod=f,
-        ~f_sig=f,
-        ~f_mpat=fresh_mpat,
-        ~f_label=f,
-        ~f_hyp=fresh_hyp,
-        ~f_eq=fresh,
-        ty,
-      ),
+      switch (
+        freshen(
+          ~f_typ=TypWalk.once(Grammar.map_written(f)),
+          ~f_mod=f,
+          ~f_sig=f,
+          Typ(ty),
+        )
+      ) {
+      | Typ(ty) => ty
+      | _ => assert(false)
+      },
     pat => Pat.map_term(~f_pat=fresh_pat, ~f_typ=(_, ty) => ty, pat),
   );
 };
@@ -835,7 +844,22 @@ let free_vars = (e: t): list(Var.t) => {
     if (!List.exists(bound, ~f=(b: Binding.t) => String.equal(b.name, x))) {
       found := [x, ...found^];
     };
-  let rec f_exp = (bound: Binding.s, cont, e: t): t => {
+  let rec f_exp = (bound, cont, e) =>
+    program(~enter, ~f_exp=ordinary, ~f_typ, ~f_rul, bound, cont, e)
+  and enter = (bound, e: t) => {
+    let bind = (p, def) => {
+      let (p, def) = SugaredLet.desugar(p, def);
+      go_pat(bound, p);
+      go(bound, def);
+      Some((Pat.bindings(p) @ bound, _ => e));
+    };
+    switch (e.term) {
+    | Let(p, def, _) => bind(p, def)
+    | ModuleExp(mp, def, _) => bind(MPat.to_pat(mp), def)
+    | _ => None
+    };
+  }
+  and ordinary = (bound: Binding.s, cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
     | Var(x) => find(bound, x)
@@ -850,16 +874,8 @@ let free_vars = (e: t): list(Var.t) => {
     | FixF(p, body, _) =>
       go_pat(bound, p);
       under(Pat.bindings(p) @ bound, [body]);
-    | Let(p, def, body) =>
-      let (p, def) = SugaredLet.desugar(p, def);
-      go_pat(bound, p);
-      go(bound, def);
-      under(Pat.bindings(p) @ bound, [body]);
-    | ModuleExp(mp, def, body) =>
-      let (p, def) = SugaredLet.desugar(MPat.to_pat(mp), def);
-      go_pat(bound, p);
-      go(bound, def);
-      under(Pat.bindings(p) @ bound, [body]);
+    | Let(_)
+    | ModuleExp(_) => assert(false)
     | Forall(p, body) =>
       go_pat(bound, p);
       under(Pat.bindings(p) @ bound, [body]);
@@ -1051,6 +1067,28 @@ let mentions = (bound, def) => {
   has_other_use^ || has_name^ && List.exists(free_vars(def), ~f=is_bound);
 };
 
+/* A read-only map_term visitor can return the node immediately. Run
+   the saved continuations outside the calls that encountered them. */
+let pending_lines = () => {
+  let pending = ref([]);
+  let visit = (continue, e: t) =>
+    switch (Grammar.program_body(e)) {
+    | None => continue(e)
+    | Some(_) =>
+      pending := [(() => ignore(continue(e): t)), ...pending^];
+      e;
+    };
+  let rec finish = () =>
+    switch (pending^) {
+    | [] => ()
+    | [next, ...rest] =>
+      pending := rest;
+      next();
+      finish();
+    };
+  (visit, finish);
+};
+
 /* Written out by form, as map_term leaves out a constructor's type, a closure's
    environment and a derivation's terms. */
 let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
@@ -1071,6 +1109,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     note(tag);
     tag;
   };
+  let (visit, finish) = pending_lines();
   let drv = d => ignore(DrvGrammar.map_any_annotation(note, d));
   let rec f_exp = (continue, e: t): t => {
     switch (e.term) {
@@ -1120,7 +1159,8 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | Module(_)
     | ModuleExp(_) => ()
     };
-    f(continue, e);
+    note(e.annotation);
+    visit(continue, e);
   }
   and f_pat = (continue, p: Pat.t): Pat.t => {
     switch (p.term) {
@@ -1199,4 +1239,5 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
       ),
     );
   exp(e);
+  finish();
 };

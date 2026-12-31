@@ -306,6 +306,18 @@ module Update = {
         ...model,
         theorems,
       };
+    /* No evaluation is under way for a program that is nested too deeply, so
+       this is the answer for the one before it. */
+    | (
+        UpdateResult(_) | StartStreamingEval | MergeStreamingEval(_),
+        {
+          result:
+            NewValue(ResultFail(NestedTooDeeply(_))) |
+            OldValue(ResultFail(NestedTooDeeply(_))),
+          _,
+        },
+      ) =>
+      model |> Updated.return_quiet
     | (UpdateResult(result), _) =>
       {
         ...model,
@@ -408,6 +420,8 @@ module Update = {
         switch (queue_worker) {
         // Dynamics is off:
         | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
+        | _ when Haz3lcore.CachedStatics.is_too_deep(statics) =>
+          ProgramResult.ResultFail(NestedTooDeeply(Checking))
         // Using the webworker:
         | Some(queue_worker) =>
           queue_worker({
@@ -496,6 +510,7 @@ module Update = {
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
+        | (ProgramResult.ResultFail(NestedTooDeeply(_)), _) => None
         | (ProgramResult.ResultPending(_), None)
         | (ProgramResult.ResultFail(_), _) =>
           dynamics |> Calc.get_saved(None)
@@ -544,6 +559,7 @@ module Update = {
                      ~root=Exp,
                    ),
               ));
+            | ResultFail(NestedTooDeeply(_)) => None
             | ResultFail(_)
             | ResultPending(_) =>
               ev_display |> Calc.get_saved_opt |> Option.join
@@ -615,6 +631,30 @@ module Update = {
       }: Model.t
     );
   };
+
+  /* Preparing the request or displaying the answer can exhaust the
+     stack here as well as in the worker. Keep the keys so the same
+     program is not retried on every update, and drop the stream. */
+  let calculate =
+      (
+        ~settings,
+        ~queue_worker,
+        ~is_edited,
+        statics: Haz3lcore.CachedStatics.t,
+        model: Model.t,
+      )
+      : Model.t =>
+    try(calculate(~settings, ~queue_worker, ~is_edited, statics, model)) {
+    | Stack_overflow => {
+        ...Model.init,
+        theorems: model.theorems,
+        cached_settings: Calculated(settings),
+        cached_targets: Calculated(statics.targets),
+        elab: Calculated(statics.elaborated),
+        display: Evaluation(Calculated(None)),
+        result: OldValue(ResultFail(NestedTooDeeply(Evaluation))),
+      }
+    };
 };
 
 module Selection = {
@@ -685,6 +725,7 @@ module View = {
     switch (err) {
     | EvaulatorError(err) => EvaluatorError.show(err)
     | UnknownException(str) => str
+    | NestedTooDeeply(stage) => ProgramResult.depth_message(stage)
     | Timeout =>
       Printf.sprintf(
         "Evaluation timed out after %d s",

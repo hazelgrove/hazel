@@ -445,6 +445,7 @@ let map: ref(TermMap.t) = ref(Id.Map.empty);
 /* A read also populates the indexes below. Remember those writes in order.
    A nested read contributes one replay to its parent, so no parent copies
    the records of all its descendants. Never keep the surrounding maps. */
+open Trampoline.Syntax;
 module Writes = {
   type t = list(unit => unit);
   let current: ref(option(t)) = ref(None);
@@ -460,12 +461,12 @@ module Writes = {
   let recording = f => {
     let parent = current^;
     current := Some([]);
-    let result = f();
+    let.trampoline result = f();
     let fs = List.rev(Option.value_exn(current^));
     current := parent;
     let replay = () => List.iter(fs, ~f=run => run());
     remember(replay);
-    (result, replay);
+    Trampoline.return((result, replay));
   };
 };
 
@@ -1367,9 +1368,9 @@ let operand = (~inside, sort, t: Tile.t, read) => {
         && Poly.equal(secondary, old.secondary)
         && Poly.equal(masks, old.masks) =>
     Writes.put(old.replay);
-    old.value;
+    Trampoline.return(old.value);
   | _ =>
-    let (value, replay) = Writes.recording(read);
+    let.trampoline (value, replay) = Writes.recording(read);
     slot :=
       Some({
         sort,
@@ -1379,7 +1380,7 @@ let operand = (~inside, sort, t: Tile.t, read) => {
         value,
         replay,
       });
-    value;
+    Trampoline.return(value);
   };
 };
 
@@ -1401,6 +1402,8 @@ let enter = seg =>
   };
 
 /* [holes]: sorts_of_holes of the level */
+/* A prefix owns the rest of its segment. Read operands on the
+   trampoline, reserving nested calls for child segments. */
 let rec go_s =
         (
           ~holes: Lazy.t(Id.Map.t(Sort.t)),
@@ -1409,7 +1412,7 @@ let rec go_s =
           skel: Skel.t,
           level: level,
         )
-        : Any.t => {
+        : Trampoline.t(Any.t) => {
   let read = record => read_s(~holes, ~record, ~inside, s, skel, level);
   switch (s, skel) {
   | (Exp | Pat | Typ | TPat | MPat | Rul | Mod | Sig, Op(([i], [])))
@@ -1423,38 +1426,28 @@ let rec go_s =
   | _ => read(true)
   };
 }
-and read_s = (~holes, ~record, ~inside, s: Sort.t, skel, level): Any.t => {
+and read_s =
+    (~holes, ~record, ~inside, s: Sort.t, skel, level): Trampoline.t(Any.t) => {
+  let read = (~inside=`Other, sort, make: unsorted => Any.t) => {
+    let.trampoline node =
+      unsorted(~holes, ~record, ~inside, sort, skel, level);
+    Trampoline.return(make(node));
+  };
   switch (s) {
-  | Drv(drv) =>
-    Drv(
-      switch (drv) {
-      | Jdmt
-      | Ctx
-      | Prop
-      | Exp =>
-        Exp(drv_exp(unsorted(~holes, ~record, Drv(Exp), skel, level)))
-      | Pat =>
-        Pat(drv_pat(unsorted(~holes, ~record, Drv(Pat), skel, level)))
-      | Typ =>
-        Typ(drv_typ(unsorted(~holes, ~record, Drv(Typ), skel, level)))
-      | TPat =>
-        TPat(drv_tpat(unsorted(~holes, ~record, Drv(TPat), skel, level)))
-      },
-    )
-  | Pat => Pat(pat(unsorted(~holes, ~record, Pat, skel, level)))
-  | TPat => TPat(tpat(unsorted(~holes, ~record, TPat, skel, level)))
+  | Drv(Jdmt | Ctx | Prop | Exp) =>
+    read(Drv(Exp), x => Drv(Exp(drv_exp(x))))
+  | Drv(Pat) => read(Drv(Pat), x => Drv(Pat(drv_pat(x))))
+  | Drv(Typ) => read(Drv(Typ), x => Drv(Typ(drv_typ(x))))
+  | Drv(TPat) => read(Drv(TPat), x => Drv(TPat(drv_tpat(x))))
+  | Pat => read(Pat, x => Pat(pat(x)))
+  | TPat => read(TPat, x => TPat(tpat(x)))
   | Typ =>
-    Typ(
-      typ(
-        ~in_argument=inside == `Argument,
-        unsorted(~holes, ~record, ~inside, Typ, skel, level),
-      ),
-    )
-  | Exp => Exp(exp(unsorted(~holes, ~record, Exp, skel, level)))
-  | Rul => Rul(rul(unsorted(~holes, ~record, Rul, skel, level)))
-  | Mod => Mod(mod_(unsorted(~holes, ~record, Mod, skel, level)))
-  | Sig => Sig(sig_(unsorted(~holes, ~record, Sig, skel, level)))
-  | MPat => MPat(mpat(unsorted(~holes, ~record, MPat, skel, level)))
+    read(~inside, Typ, x => Typ(typ(~in_argument=inside == `Argument, x)))
+  | Exp => read(Exp, x => Exp(exp(x)))
+  | Rul => read(Rul, x => Rul(rul(x)))
+  | Mod => read(Mod, x => Mod(mod_(x)))
+  | Sig => read(Sig, x => Sig(sig_(x)))
+  | MPat => read(MPat, x => MPat(mpat(x)))
   | Label =>
     /* Parse at the root tile's own sort, which is Label only for a real
        label: `x + y` left of a lone `=` stays an Exp and is not shown as
@@ -1464,8 +1457,8 @@ and read_s = (~holes, ~record, ~inside, s: Sort.t, skel, level): Any.t => {
       | Any => Sort.Exp
       | sort => sort
       };
-    Label(label(root, unsorted(~holes, ~record, root, skel, level)));
-  | Hyp => Hyp(hyp(unsorted(~holes, ~record, Hyp, skel, level)))
+    read(root, x => Label(label(root, x)));
+  | Hyp => read(Hyp, x => Hyp(hyp(x)))
   | Any =>
     switch (
       sort_of(skel, level),
@@ -1477,9 +1470,9 @@ and read_s = (~holes, ~record, ~inside, s: Sort.t, skel, level): Any.t => {
       switch (Id.Map.find(Lazy.force(holes), id)) {
       | Some(sort) when sort != Any => go_s(~holes, sort, skel, level)
       | Some(_)
-      | None => Exp(exp(unsorted(~holes, ~record, Exp, skel, level)))
+      | None => read(Exp, x => Exp(exp(x)))
       }
-    | (Any, _) => Exp(exp(unsorted(~holes, ~record, Exp, skel, level)))
+    | (Any, _) => read(Exp, x => Exp(exp(x)))
     | (sort, _) => go_s(~holes, sort, skel, level)
     }
   };
@@ -2958,7 +2951,7 @@ and unsorted =
       skel: Skel.t,
       level: level,
     )
-    : unsorted => {
+    : Trampoline.t(unsorted) => {
   /* Remove projectors. We do this here as opposed to removing
    * them in an external call to save a whole-syntax pass. */
   let tile_kids = (p: Piece.t): list(Any.t) =>
@@ -2971,7 +2964,10 @@ and unsorted =
       let seg = Piece.unparenthesize(syntax);
       let level = enter(seg);
       let holes = lazy(sorts_of_holes(sort, seg));
-      let inner = go_s(~holes, sort, skel_of(~sort=Exp, level), level);
+      let inner =
+        Trampoline.run(
+          go_s(~holes, sort, skel_of(~sort=Exp, level), level),
+        );
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
       let projector_data: Grammar.projector_data = {
@@ -3036,7 +3032,9 @@ and unsorted =
              | (Compound(Parens), _) => `Parens
              | _ => `Other
              };
-           go_s(~holes, ~inside, s, skel_of(~sort=s, level), level);
+           Trampoline.run(
+             go_s(~holes, ~inside, s, skel_of(~sort=s, level), level),
+           );
          })
     };
 
@@ -3079,7 +3077,7 @@ and unsorted =
          let (_, s_l) = Piece.nib_sorts(p_l);
          let (s_r, _) = Piece.nib_sorts(p_r);
          let s = s_l == s_r ? s_l : Sort.Any;
-         go_s(~holes, operand_sort(s, kid), kid, level);
+         Trampoline.run(go_s(~holes, operand_sort(s, kid), kid, level));
        })
     |> Aba.map_a(p
          // TODO throw proper exception
@@ -3101,26 +3099,33 @@ and unsorted =
     let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
+  let operand = (sort, child) =>
+    Trampoline.Next(() => go_s(~holes, sort, child, level));
   switch (skel) {
-  | Op(_) => Op(tiles)
-  | Pre(_, r) => Pre(tiles, go_s(~holes, r_sort, r, level))
-  | Post(l, _) => Post(go_s(~holes, l_sort, l, level), tiles)
+  | Op(_) => Trampoline.return(Op(tiles))
+  | Pre(_, r) =>
+    let.trampoline right = operand(r_sort, r);
+    Trampoline.return(Pre(tiles, right));
+  | Post(l, _) =>
+    let.trampoline left = operand(l_sort, l);
+    Trampoline.return(Post(left, tiles));
   | Bin(l, _, r) =>
-    Bin(
-      go_s(~holes, operand_sort(l_sort, l), l, level),
-      tiles,
-      go_s(~holes, operand_sort(r_sort, r), r, level),
-    )
+    /* Preserve the evaluation order of the constructor arguments. */
+    let.trampoline right = operand(operand_sort(r_sort, r), r);
+    let.trampoline left = operand(operand_sort(l_sort, l), l);
+    Trampoline.return(Bin(left, tiles, right));
   };
 };
 
 let unsorted_at = (sort, skel, level: level) =>
-  unsorted(
-    ~holes=lazy(sorts_of_holes(sort, level.seg)),
-    ~record=true,
-    sort,
-    skel,
-    level,
+  Trampoline.run(
+    unsorted(
+      ~holes=lazy(sorts_of_holes(sort, level.seg)),
+      ~record=true,
+      sort,
+      skel,
+      level,
+    ),
   );
 
 let unsorted = (sort, skel, seg) => unsorted_at(sort, skel, level_of(seg));
