@@ -41,6 +41,11 @@ let warm = m => {
   MakeTerm.from_zip_for_sem(z, ~root=Exp);
 };
 
+let retained = (before: MakeTerm.t, after: MakeTerm.t) =>
+  Id.Map.counti(before.terms, ~f=(~key, ~data) =>
+    Option.exists(Id.Map.find(after.terms, key), ~f=phys_equal(data))
+  );
+
 let count = (label, m, action) => {
   let original = warm(m);
   ignore(EditorWork.take_work());
@@ -65,10 +70,7 @@ let count = (label, m, action) => {
   let refresh = EditorWork.take_work();
   /* Count this outside the measured stages. Equal ids alone cannot show
      whether a row was read again. */
-  let kept =
-    Id.Map.counti(original.terms, ~f=(~key, ~data) =>
-      Option.exists(Id.Map.find(parsed.terms, key), ~f=phys_equal(data))
-    );
+  let kept = retained(original, parsed);
   Stdlib.Printf.printf(
     "%s %.0f %.0f %.0f %.0f %d %d %d\n%!",
     label,
