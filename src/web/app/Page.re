@@ -324,7 +324,14 @@ module Update = {
             pos,
             ~instructor_mode=model.globals.settings.instructor_mode,
           )
-        | _ => true
+        | (Tutorial(_), Tutorial(TextBox))
+        | (
+            Tutorial(_),
+            Scratch(_) | Exercises(_) | Configuration(_) | Assistant,
+          )
+        /* No selection in another mode can address a tutorial cell. */
+        | (Scratch(_) | Documentation(_) | Exercises(_) | Config(_), _) =>
+          true
         };
       let cursor_info =
         Editors.Selection.get_cursor_info(
