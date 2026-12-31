@@ -543,7 +543,7 @@ let unchanged_reads = (~select: selections, ~prev, ~env, dirty) => {
           (),
         );
       Id.Map.set(ids, ~key=dot, ~data=());
-    | _ => None
+    | _ => None // Only a Dot can witness this selection id.
     };
   };
   OptUtil.fold_left_opt(
