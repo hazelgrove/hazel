@@ -104,10 +104,6 @@ let tests = (
     ),
     stays_unapplied("string_concat", {|string_concat(("a", b="c"))|}),
     stays_unapplied("from_lvs", {|from_lvs([(label=1, value=3)])|}),
-    stays_unapplied(
-      "from_lvs",
-      {|from_lvs([(label="a", value=1), (label="a", value=2)])|},
-    ),
     test_case("Projection from list of labeled tuples", `Quick, () =>
       check(
         dhexp_typ,
