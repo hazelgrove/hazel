@@ -45,6 +45,41 @@ let answers = () => {
   );
 };
 
+/* Showing a meet and refining a declaration must agree with reuse under a list. */
+let preferences = () => {
+  let x = TyVar.of_written("X");
+  let identity =
+    Typ.fresh(TypAbs(TPat.fresh(Var(x)), Typ.fresh(Var(x))));
+  let apply = t =>
+    Typ.resolve_vars(ctx, Typ.fresh(TypParamAp(identity, t)));
+  let (d, h) = (apply(dynamic), apply(hole));
+  let list = t => Typ.fresh(List(t));
+  List.iter(
+    [(d, h), (h, d)],
+    ~f=((a, b)) => {
+      let t = Typ.refine_member(ctx, a, b);
+      check(
+        bool,
+        "refining applications",
+        true,
+        Typ.equal(dynamic, Typ.normalize(ctx, t)),
+      );
+    },
+  );
+  List.iter(
+    [(list(dynamic), list(hole)), (list(hole), list(dynamic))],
+    ~f=((a, b)) => {
+      let met = Option.value_exn(Typ.meet(ctx, a, b));
+      check(
+        bool,
+        "showing the meet",
+        true,
+        Typ.equal(list(dynamic), Typ.shared_names(ctx, ~met, a, b)),
+      );
+    },
+  );
+};
+
 /* Normalization may share applications but must preserve which arguments are holes. */
 let normalized = () => {
   let check_payload = (source, applied) =>
@@ -77,20 +112,42 @@ let programs = {
   let gen = st => {
     let arg = QCheck_Util.gen_program(~stuck=bool(st), st);
     let use =
-      oneof_list(["x + 1", "!x", "x + true", "(x : Bool)", "[x]"], st);
+      oneof_list(
+        [
+          "x + 1",
+          "!x",
+          "x + true",
+          "(x : Bool)",
+          "[x]",
+          "Some(x) : Option(?)",
+          "None : Option(?)",
+        ],
+        st,
+      );
     Printf.sprintf("let check = fun (x : ?) -> %s in check((%s))", use, arg);
   };
   QCheck.make(~print=Fn.id, gen);
 };
 
-let fill = (~result=false, ~provenance: TermBase.type_provenance=Dynamic, e) =>
-  Exp.map_term(e, ~f_typ=(continue, ty) =>
+/* A module receiver is a value. Edit only type arguments and views in a path.
+   The generic walk leaves stored constructor types to its caller. */
+let fill = (~result=false, ~provenance: TermBase.type_provenance=Dynamic, e) => {
+  let rec edit = (continue, ty) =>
     switch (Typ.written_term(ty)) {
-    | Unknown(Internal) when result => Typ.with_term(ty, Unknown(Dynamic))
+    | Path(Select(_)) => TypWalk.map_path_types(map_typ, ty)
     | Unknown(Hole(EmptyHole)) => Typ.with_term(ty, Unknown(provenance))
+    | Unknown(Internal) when result => Typ.with_term(ty, Unknown(Dynamic))
     | _ => continue(ty)
     }
+  and map_typ = t => Typ.map_term(~f_typ=edit, t);
+  Exp.map_term(
+    ~f_typ=edit,
+    ~f_exp=(continue, e) => continue(Exp.map_constructor_typ(map_typ, e)),
+    ~f_pat=
+      (continue, p) => continue(Exp.map_constructor_pat_typ(map_typ, p)),
+    e,
   );
+};
 
 /* The edit must remove a real hole and leave no fillable type in its place. */
 let holes_removed = (before, after) => {
@@ -129,20 +186,57 @@ let same_result = (v, w) =>
   Equality.syntactic.exp(fill(~result=true, v), fill(~result=true, w))
   || QCheck.Test.fail_report("same_result");
 
-/* The editor must explain each stop at the same offending operand. */
+/* Evaluator.finish gives each result fresh ids. Locate each required operand
+   in the expression walk, independently of ids and sharing in its types. */
+let cast_positions = (e, observation: Final.observation) => {
+  let operands =
+    List.filter_map(
+      observation.required,
+      ~f=
+        fun
+        | (site, Failed_ascription(_)) => Some(Exp.rep_id(site))
+        | (_, Rejected(_)) => None,
+    );
+  if (List.is_empty(operands)) {
+    Some([]);
+  } else {
+    let ids = ref([]);
+    ignore(
+      Exp.map_term(
+        e,
+        ~f_exp=(continue, node) => {
+          ids := [Exp.rep_id(node), ...ids^];
+          continue(node);
+        },
+      ),
+    );
+    List.map(operands, ~f=id =>
+      List.findi(ids^, ~f=(_, x) => Id.equal(x, id)) |> Option.map(~f=fst)
+    )
+    |> Option.all;
+  };
+};
+
+/* Check the actual display against the same observation that supplies the sites. */
+let observed_stop = (info, e) => {
+  let observation = Final.observe(info, e);
+  (
+    Test_TypeSafety.classify_observed(info, e, observation),
+    cast_positions(e, observation),
+  );
+};
+
+/* Both results must explain the same stop at corresponding operands. */
 let failed_cast_site = (info, v, info', w) =>
-  switch (
-    Test_TypeSafety.classify(info, v),
-    Test_TypeSafety.classify(info', w),
-  ) {
-  | (Value, Value) => true
-  | (Indeterminate(a), Indeterminate(b)) when Poly.equal(a, b) => true
-  | _ => QCheck.Test.fail_report("failed_cast_site")
+  switch (observed_stop(info, v), observed_stop(info', w)) {
+  | ((Value, Some([])), (Value, Some([]))) => true
+  | ((Indeterminate(a), Some(xs)), (Indeterminate(b), Some(ys))) =>
+    Poly.equal(a, b) && List.equal(Int.equal, xs, ys)
+  | _ => false
   };
 
 /* The editor and Menhir must both read the printed annotation as written. */
-let round_trip = ty => {
-  let text = QCheck_Util.show_core_typ(ty);
+let reads_as = (ty, text) => {
   let editor = Test_Statics_Prelude.parse_typ(text);
   let menhir = Test_ParserAgreement.menhir_term("1 : " ++ text);
   Typ.equal(ty, editor)
@@ -154,6 +248,11 @@ let round_trip = ty => {
   )
   || QCheck.Test.fail_reportf("round_trip: %s", text);
 };
+
+/* Read back both the editor rendering and the diagnostic spelling. */
+let round_trip = ty =>
+  reads_as(ty, QCheck_Util.show_core_typ(ty))
+  && reads_as(ty, Typ.pretty_print(ty));
 
 /* The dynamic type is a built-in name in both readers, like Int. */
 let built_in = () => {
@@ -206,17 +305,61 @@ let failed_cast = () => {
   );
 };
 
+/* A stale observation cannot identify an operand, and moving the same failed
+   cast between two identical values must change the reported position. */
+let blame = () => {
+  let cast = "((true : " ++ BaseAtom.dynamic_token ++ ") : Int)";
+  let pair = (a, b) =>
+    Test_Evaluator_Prelude.parse_and_evaluate("(" ++ a ++ ", " ++ b ++ ")");
+  let left = pair(cast, "true");
+  let right = pair("true", cast);
+  let info = Statics.Map.empty;
+  let original = Final.observe(info, left);
+  let refreshed = Exp.replace_all_ids(left);
+  let sites = cast_positions(left, original);
+  check(
+    bool,
+    "one required operand",
+    true,
+    switch (sites) {
+    | Some([_]) => true
+    | _ => false
+    },
+  );
+  check(
+    option(list(int)),
+    "stale ids",
+    None,
+    cast_positions(refreshed, original),
+  );
+  check(
+    bool,
+    "same operand after refresh",
+    true,
+    failed_cast_site(info, left, info, refreshed),
+  );
+  check(
+    bool,
+    "different operands",
+    false,
+    failed_cast_site(info, left, info, right),
+  );
+};
+
 /* Keep both spellings at different depths, including in argument position. */
 let mixed = {
   QCheck.Gen.(
     QCheck.make(
       ~print=QCheck_Util.show_core_typ,
-      map(
-        steps =>
-          List.fold(
-            steps, ~init=Typ.fresh(Arrow(dynamic, hole)), ~f=(t, wrap) =>
+      map2(
+        (base, steps) =>
+          List.fold(steps, ~init=base, ~f=(t, wrap) =>
             Typ.fresh(wrap ? List(t) : Arrow(dynamic, t))
           ),
+        oneof_list([
+          Typ.fresh(Arrow(dynamic, hole)),
+          IdTagged.FreshGrammar.Typ.(parens(prod([parens(dynamic), hole]))),
+        ]),
         list_size(int_bound(5), bool),
       ),
     )
@@ -258,9 +401,89 @@ let signatures = () =>
     },
   );
 
+/* The original gradual boundary is now Internal. Compare that boundary
+   with Any. A written ? instead requests inference. For check, keep
+   the generated client fixed on both sides of this comparison. */
+let replacement = text => {
+  let a = AtOnce.exp(text);
+  let b = fill(a);
+  let (written, _) = StandaloneProgram.statics_and_elab(a);
+  let gradual = e => fill(~provenance=Internal, e);
+  let baseline: Exp.t =
+    switch (a.term) {
+    | Let(p, def, body) => {
+        ...a,
+        term: Let(p, gradual(def), fill(body)),
+      }
+    /* The constructor example has no separate client. */
+    | _ => gradual(a)
+    };
+  let before = StandaloneProgram.statics_and_elab(baseline);
+  let after = StandaloneProgram.statics_and_elab(b);
+  let v = Test_Evaluator_Prelude.evaluate(snd(before));
+  let w = Test_Evaluator_Prelude.evaluate(snd(after));
+  holes_removed(written, fst(after))
+  && same_marks(fst(before), fst(after))
+  && same_result(v, w)
+  && (
+    failed_cast_site(fst(before), v, fst(after), w)
+    || QCheck.Test.fail_report("failed_cast_site")
+  );
+};
+
+/* The root of a selection can denote a module with the same name. */
+let value_root = () => {
+  let name = BaseAtom.dynamic_token;
+  let select = root =>
+    AtOnce.exp("module " ++ name ++ "={type T=Bool} in 1 : " ++ root ++ ".T");
+  let e = select("?");
+  let errors = e =>
+    List.length(
+      Statics.Map.error_ids(fst(StandaloneProgram.statics_and_elab(e))),
+    );
+  check(
+    bool,
+    "the name would select Bool",
+    true,
+    errors(select(name)) > errors(e),
+  );
+  check(
+    bool,
+    "leave the receiver alone",
+    true,
+    Equality.syntactic.exp(e, fill(e)),
+  );
+  let applied = arg => AtOnce.exp("1 : M@<" ++ arg ++ ">.T");
+  check(
+    bool,
+    "edit the type argument",
+    true,
+    Equality.syntactic.exp(applied(name), fill(applied("?"))),
+  );
+};
+
 let tests = (
   "DynamicType",
   [
+    test_case("cast positions", `Quick, blame),
+    test_case("meet preferences", `Quick, preferences),
+    test_case("value root", `Quick, value_root),
+    test_case("constructor result", `Quick, () =>
+      check(bool, "replacement", true, replacement("None : Option(?)"))
+    ),
+    test_case(
+      "closed dynamic entry",
+      `Quick,
+      () => {
+        let text = "((" ++ BaseAtom.dynamic_token ++ "), ?)";
+        check(
+          string,
+          "closed entry",
+          text,
+          Typ.pretty_print(Test_Statics_Prelude.parse_typ(text)),
+        );
+      },
+    ),
     test_case("tuple and table signatures", `Quick, signatures),
     test_case("a mixed list", `Quick, mixed_list),
     test_case("a failed cast", `Quick, failed_cast),
@@ -273,32 +496,7 @@ let tests = (
       ~count=400,
       "Any keeps the marks and evaluation of a gradual annotation",
       programs,
-      text => {
-        let a = AtOnce.exp(text);
-        let b = fill(a);
-        /* The old gradual annotation is now the internal unknown.
-           A written ? can instead be solved by the body of check. */
-        let (written, _) = StandaloneProgram.statics_and_elab(a);
-        /* The argument can itself contain parameters solved by Any.
-           Keep that argument identical and vary the checked binder. */
-        let baseline: Exp.t =
-          switch (a.term) {
-          | Let(p, def, body) => {
-              ...a,
-              term: Let(p, fill(~provenance=Internal, def), fill(body)),
-            }
-          /* The generator above always binds check. */
-          | _ => QCheck.Test.fail_report("missing check definition")
-          };
-        let before = StandaloneProgram.statics_and_elab(baseline);
-        let after = StandaloneProgram.statics_and_elab(b);
-        let v = Test_Evaluator_Prelude.evaluate(snd(before));
-        let w = Test_Evaluator_Prelude.evaluate(snd(after));
-        holes_removed(written, fst(after))
-        && same_marks(fst(before), fst(after))
-        && same_result(v, w)
-        && failed_cast_site(fst(before), v, fst(after), w);
-      },
+      replacement,
     )
   @ QuickAndSlow.law(
       ~quick=6,

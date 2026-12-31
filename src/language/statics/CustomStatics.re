@@ -704,7 +704,8 @@ let to_lvs_statics =
         Util.OptUtil.fold_left_opt(
           (acc, t) => Typ.meet(ctx, acc, t),
           val_typs,
-          unknown,
+          /* An empty tuple supplies no evidence to refine the declared payload. */
+          List.is_empty(val_typs) ? dynamic : unknown,
         )
         |> Option.value(~default=dynamic);
 
