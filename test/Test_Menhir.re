@@ -1713,6 +1713,9 @@ let (parse_cases, agreement_cases, read_back_cases) =
           [
             "x : A(1)",
             "x : A(a=1)",
+            "x : A(1, 2).T",
+            "x : A((X, 1), (2, X)).T",
+            "x : A(a=1, b=2).T",
             "x : A(_=1)",
             "x : Int(1)",
             "x : A@<B>",
@@ -1725,6 +1728,10 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "let x : F(A).T = 1 in 2",
             "fun y : F@<B>(A).T -> y",
           ],
+        ),
+        gives_up_on_each_test(
+          "literal entries outside a path argument",
+          ["x : (Int, 1)", "x : [Int, 1]", "x : A@<Int, 1>"],
         ),
         gives_up_on_each_test(
           "an expression argument after a bare ascription",
