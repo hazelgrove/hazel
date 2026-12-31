@@ -55,3 +55,20 @@ ContextInspector.view gates on settings and info. ctx_view and ctx_sorts_view di
 * ExplainThisForm.singleton, Simple.to_group and Simple.mk_2 build groups and pair placeholders. Example.mk_tile, mk_monotile, operand, operator and the individual sort and glyph builders make the pieces. operand rejects a non-operand. space, linebreak, abbreviate and mk_example format and lazily read examples. comma_list, tpat_list, typ_list, zip_colorings, named_links and links pair repeated pieces. Try mismatched lengths. The pairing example checks only membership on the template side.
 * The data modules supply form, coloring, explanation and example builders. TerminalExp, TerminalPat, TerminalTyp, VarTPat and LabelTerm should retain spelling and kind (float and type-name examples). HoleTemplate and Hole variants should distinguish empty and broken. FunctionExp, LetExp, AppExp, AppPat, Tuple and List families should attach each child at every menu level (goldens). TupLabel, Dot, AscExp, TypAnnPat, ArrowTyp, PolyTyp, RecTyp, ParamTPat, TupleTPat, TypAbsTyp, TypFunctionExp, TypAppExp, TypParamApTyp, SumTyp and TyAliasExp should name the written children (parameterized types and labels). OpExp, PipelineExp, CaseExp, SeqExp, IfExp, FilterExp, TestExp, HintedTestExp, FixFExp, UndefinedExp and UseExp should preserve operand roles. Try two operands with the same spelling and distinct ids. I read the dispatch and sampled builders, not every example's prose.
 * memo_parse caches fenced code. mk_translation_doc with translate_inline and translate_block, mk_translation, code_node, highlight and mk_explanation turn links into hover and jump targets. ColorSteps.empty, get_color and to_list reuse a color per id. color_map_of, narrow_color_map and get_color_map project those targets into Page. See One, All, absent id and hidden sidebar cases. view, section, view_doc, expander_deco and example_view render a title, template, options and live examples. The menu takes the head of each option segment. Try forcing every reachable view. Deduction-specific paths are outside this reading.
+
+## Ten changes chosen before running
+
+One temporary build. Each Node process enabled just one change. Each row names the group I ran. Seed 42 first with `-e` and the quick filter, then 43 and 44 for survivors. I also ran the slow ExplainThis property on all three seeds. The old slow CursorInspector cases read only status nodes and cannot see the header. I reserved the single whole quick run for the final clean build, so survival here means in the named groups. Removed the saved patch with git apply -R.
+
+| Change | Group | Before |
+| --- | --- | --- |
+| 1 Give a warning the OK header | CursorInspector | missed |
+| 2 Omit the type colon | CursorInspector | warnings switched off |
+| 3 Show shadowed entries | ContextInspector | missed |
+| 4 Reverse binding order | ContextInspector | missed |
+| 5 Use the first field at any equals | ExplainThis | missed |
+| 6 Negate the displayed Boolean | ExplainThis | missed |
+| 7 Start at the least specific form | ExplainThis | missed |
+| 8 Reverse each category's order | ProblemCollection | missed |
+| 9 Reverse the flat list | ProblemCollection | missed |
+| 10 Omit warnings even when enabled | ProblemCollection | the warning message |
