@@ -62,7 +62,7 @@ let work_or_raise =
         MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
       );
     errors := Some(List.length(Statics.Map.error_ids(info_map)));
-    let eval_info = StandaloneProgram.eval_info(info_map, elab);
+    let eval_info = StandaloneProgram.eval_info(info_map);
     /* Under a limit, so a program that diverges cannot hang the report. */
     switch (
       Evaluator.evaluate_counting_work_limited(
@@ -121,84 +121,7 @@ let write_json = (out: option(string), json: Yojson.Safe.t): unit =>
     close_out(oc);
   };
 
-/* js_of_ocaml stubs Gc.counters. V8 precise coverage counts calls even
-   for hot functions. Local Inspector commands complete synchronously.
-   Sum only this bundle's function ranges, excluding Node and its GC. */
-let editor_calls = () => {
-  open Js_of_ocaml;
-  let count =
-    Js.Unsafe.pure_js_expr(
-      {|(function(run) {
-    const session = new (require("node:inspector").Session)();
-    session.connect();
-    function post(method, params) {
-      let response;
-      session.post("Profiler." + method, params || {}, function(error, data) {
-        response = {error, data};
-      });
-      if (!response || response.error) throw new Error("Inspector failed: " + method);
-      return response.data;
-    }
-    try {
-      post("enable");
-      post("startPreciseCoverage", {callCount:true, detailed:false});
-      run();
-      const scripts = post("takePreciseCoverage").result;
-      post("stopPreciseCoverage");
-      const bundle = scripts.find(s => s.url === require("node:url").pathToFileURL(__filename).href);
-      return bundle.functions.reduce((sum, f) => sum + f.ranges[0].count, 0);
-    } finally {
-      session.disconnect();
-    }
-  })|},
-    );
-  EditorWork.(
-    List.concat_map(
-      n => {
-        let z = zipper_of(let_chain(n));
-        List.map(
-          ((label, actions)) => {
-            let copy = fresh_copy(z);
-            prime(copy);
-            let changed = perform(copy, actions);
-            let name = Printf.sprintf("let%d/%s", n, label);
-            /* so that a crash or hang names the pass */
-            Printf.eprintf("editor calls: %s\n%!", name);
-            let calls: int =
-              Js.Unsafe.fun_call(
-                count,
-                [|
-                  Js.Unsafe.inject(Js.wrap_callback(() => prime(changed))),
-                |],
-              );
-            if (calls <= 0) {
-              failwith("missing editor work counts");
-            };
-            (name, `Int(calls));
-          },
-          [("move", move), ("edit", edit)],
-        );
-      },
-      [100, 500],
-    )
-  );
-};
-
 let () = {
-  /* A mode of its own, run as a separate process: a profiling crash or hang
-     cannot take the evaluator's counts with it, and the corpus cannot affect
-     editor ids or memo state. */
-  switch (List.tl(Array.to_list(Sys.argv))) {
-  | ["--editor-calls", "--out", path] =>
-    write_json(
-      Some(path),
-      `Assoc([("editor_calls", `Assoc(editor_calls()))]),
-    );
-    exit(0);
-  /* Wildcard on purpose: command lines are open-ended, and every one but the
-     above is a corpus run, which parse_args below reads and validates. */
-  | _ => ()
-  };
   let rec parse_args = ((step_limit, out, paths)) =>
     fun
     | [] => (step_limit, out, List.rev(paths))
@@ -249,8 +172,6 @@ let () = {
     `Assoc([
       ("step_limit", `Int(step_limit)),
       ("programs", `List(results)),
-      /* tells perf_report.py this harness has --editor-calls */
-      ("editor_calls_supported", `Bool(true)),
     ]),
   );
 };

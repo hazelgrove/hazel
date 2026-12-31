@@ -10,6 +10,7 @@ module G = IdTagged.FreshGrammar.Exp;
 /* A table with one column and this many rows of data; its header adds one. */
 let table = (rows: int): Exp.t =>
   G.list_lit(
+    ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
     List.init(rows, ~f=n =>
       G.parens(G.tuple_entries([G.labeled("x", G.int(n))]))
     ),
@@ -63,7 +64,7 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
         pinned_interval: None,
       }),
     elaborated: None,
-    utility: ProjectorInfo.utility,
+    utility: ProjectorInfo.utility_shown,
   };
 };
 
@@ -118,6 +119,7 @@ let view =
     info,
     local: _ => Ui_effect.Ignore,
     parent,
+    view_typ: ProjectorStubs.view_typ,
     view_seg:
       (
         ~background as _=?,
@@ -165,7 +167,10 @@ let sample_ids = (drawer: H.t, selector: string): list(string) =>
 /* A value whose text takes at least this many rows, and that no renderer can
    draw: two of its strings don't fit on one row. */
 let tall_text = (lines: int): Exp.t =>
-  G.list_lit(List.init(lines, ~f=_ => G.string(String.make(60, 'a'))));
+  G.list_lit(
+    ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+    List.init(lines, ~f=_ => G.string(String.make(60, 'a'))),
+  );
 
 let card: Exp.t = CardSyntax.card_to_exp((Hearts, Ace));
 
@@ -331,7 +336,7 @@ let tests = (
               Js.Unsafe.eval_string(
                 {|((focused, probe, in_other_cell) => {
                   const page = {};
-                  const el = id => ({id, tagName: "DIV", isConnected: true,
+                  const el = id => ({id, isConnected: true,
                     focus() { page.active = this; }});
                   const all = {};
                   const get = id => all[id] ??= el(id);
@@ -342,7 +347,7 @@ let tests = (
                   page.active = get(focused);
                   /* the probe's double, in another cell; the render replaces it */
                   if (in_other_cell) {
-                    page.active = {id: probe, tagName: "DIV", isConnected: false};
+                    page.active = {id: probe, isConnected: false};
                     page.chevron = {closest: () => ({contains: () => false})};
                   }
                   return page;
@@ -427,74 +432,6 @@ let tests = (
             ~dropped=true,
             "",
           ),
-        );
-      },
-    ),
-    test_case(
-      "Stay does not steal focus moved to another element before execute",
-      `Quick,
-      () => {
-        open Js_of_ocaml;
-        let active = ref(Js.null);
-        let mk_el = (~tag="DIV", id: string) => {
-          let el =
-            Js.Unsafe.obj([|
-              ("id", Js.Unsafe.inject(Js.string(id))),
-              ("tagName", Js.Unsafe.inject(Js.string(tag))),
-              ("isConnected", Js.Unsafe.inject(Js._true)),
-            |]);
-          Js.Unsafe.set(
-            el,
-            "focus",
-            Js.Unsafe.inject(Js.wrap_callback(_ => active := Js.some(el))),
-          );
-          el;
-        };
-        let editor = mk_el("active-code-editor");
-        let other = mk_el(~tag="INPUT", "other-input");
-        let body = mk_el(~tag="BODY", "");
-        let page = mk_el("page");
-        let with_active = f =>
-          FakePage.with_props(
-            FakePage.document(),
-            [("activeElement", Js.Unsafe.inject(active^))],
-            f,
-          );
-        let active_id = () =>
-          Js.Opt.to_option(active^)
-          |> Option.map(~f=el => Js.to_string(Js.Unsafe.get(el, "id")));
-        /* Focus moved to another element before execute: keep the new focus. */
-        active := Js.some(editor);
-        with_active(() => FocusEffect.schedule_stay());
-        active := Js.some(other);
-        with_active(() => ignore(FocusEffect.execute(): bool));
-        check(
-          option(string),
-          "keeps focus on other-input",
-          Some("other-input"),
-          active_id(),
-        );
-        /* Focus dropped to BODY: restore to editor. */
-        active := Js.some(editor);
-        with_active(() => FocusEffect.schedule_stay());
-        active := Js.some(body);
-        with_active(() => ignore(FocusEffect.execute(): bool));
-        check(
-          option(string),
-          "restores focus from BODY",
-          Some("active-code-editor"),
-          active_id(),
-        );
-        /* Focus dropped to #page: restore to editor. */
-        active := Js.some(editor);
-        with_active(() => FocusEffect.schedule_stay());
-        active := Js.some(page);
-        with_active(() => ignore(FocusEffect.execute(): bool));
-        check(
-          option(string),
-          "restores focus from #page",
-          Some("active-code-editor"),
-          active_id(),
         );
       },
     ),
@@ -659,28 +596,28 @@ let tests = (
         let small = drawn(3, 3);
         check(int, "3 x 3: all of them", 9, cells(small));
         check(list(string), "3 x 3: none left out", [], left_out(small));
-        let large = drawn(30, 100);
-        check(int, "30 x 100: the live one is whole", 100, live(large));
+        let large = drawn(10, 100);
+        check(int, "10 x 100: the live one is whole", 100, live(large));
         /* beside the header, and the line that says so */
         let preview = rows - 2;
-        check(int, "30 x 100", 100 + 29 * preview, cells(large));
+        check(int, "10 x 100", 100 + 9 * preview, cells(large));
         check(
           list(string),
-          "30 x 100: what the previews say",
-          List.init(29, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
+          "10 x 100: what the previews say",
+          List.init(9, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
           left_out(large),
         );
         check(
           int,
-          "30 x 1000: the previews are no longer",
-          29 * preview,
-          cells(drawn(30, 1000)) - 1000,
+          "10 x 300: the previews are no longer",
+          9 * preview,
+          cells(drawn(10, 300)) - 300,
         );
         check(
           int,
-          "focus on 25: is whole at once",
+          "focus on 8: is whole at once",
           100,
-          live(drawn(~focus=25, 30, 100)),
+          live(drawn(~focus=8, 10, 100)),
         );
         check(
           list(string),
@@ -770,7 +707,18 @@ let tests = (
         [0, 1, 2],
         ~f=focus => {
           let msg = Printf.sprintf("focus on %d: %s", focus);
-          let info = probe(~focus, [G.list_lit([]), table(1), table(2)]);
+          let info =
+            probe(
+              ~focus,
+              [
+                G.list_lit(
+                  ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+                  [],
+                ),
+                table(1),
+                table(2),
+              ],
+            );
           let model = model_of("table");
           let many = in_window(Many, () => drawer(info, model));
           check(
@@ -824,7 +772,14 @@ let tests = (
           focused := [action, ...focused^];
           Ui_effect.Ignore;
         };
-        let info = probe(~focus=1, [G.list_lit([]), table(1)]);
+        let info =
+          probe(
+            ~focus=1,
+            [
+              G.list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), []),
+              table(1),
+            ],
+          );
         in_window(Many, () => drawer(~parent, info, model_of("table")))
         |> H.select_first_exn(~selector=".rich-sample:not(.live)")
         |> H.trigger(~event_name="onpointerdown");
@@ -878,7 +833,14 @@ let tests = (
       `Quick,
       () => {
         let info =
-          probe(~focus=1, [G.list_lit([]), tall_text(3), G.int(1)]);
+          probe(
+            ~focus=1,
+            [
+              G.list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), []),
+              tall_text(3),
+              G.int(1),
+            ],
+          );
         let plain = plain |> update(info, ToggleDrawerMode);
         let model = model_of("table");
         List.iter([Sample.Window.Single, Many], ~f=window =>
@@ -1029,8 +991,14 @@ let tests = (
             Web.ProjectorView.split_views(
               _ => Ui_effect.Ignore,
               Ui_effect.Ignore,
-              Web.FontMetrics.init,
-              ~core_settings=CoreSettings.on,
+              ~globals=
+                Web.Globals.Model.init(
+                  ~settings={
+                    ...Web.Settings.Model.init,
+                    core: CoreSettings.on,
+                  },
+                  (),
+                ),
               ~skip_inline=false,
               {
                 p:

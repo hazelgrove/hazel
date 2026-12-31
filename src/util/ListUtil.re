@@ -159,11 +159,16 @@ let sublist = ((i, j), xs: list('x)): list('x) => {
   sublist;
 };
 
-let split_nth_opt = (n, xs) =>
-  switch (split_n_opt(n, xs)) {
-  | Some((prefix, [x, ...suffix])) => Some((prefix, x, suffix))
-  | Some((_, []))
-  | None => None
+let rec split_nth_opt = (n, xs) =>
+  switch (n, xs) {
+  | _ when n < 0 => None
+  | (_, []) => None
+  | (0, [x, ...suffix]) => Some(([], x, suffix))
+  | (_, [x, ...xs]) =>
+    split_nth_opt(n - 1, xs)
+    |> Option.map(~f=((prefix, subject, suffix)) =>
+         ([x, ...prefix], subject, suffix)
+       )
   };
 let rec put_nth = (n: int, x: 'x, xs: list('x)): list('x) =>
   switch (n, xs) {
@@ -346,19 +351,6 @@ let rec remove_nth = (n: int, xs: list('a)): option(list('a)) =>
     remove_nth(n - 1, tl) |> Option.map(~f=tl' => [hd, ...tl'])
   };
 
-let map_with_history = (f: (list('y), 'x) => 'y, xs: list('x)): list('y) => {
-  let rec aux = (acc: list('y), remaining: list('x)) => {
-    switch (remaining) {
-    | [] => []
-    | [x, ...xs] =>
-      let y = f(acc, x);
-      let acc' = acc @ [y];
-      [y, ...aux(acc', xs)];
-    };
-  };
-  aux([], xs);
-};
-
 /**
  * Similar to List.for_all2 but for functions that return option(bool)
  * Returns None if any call returns None
@@ -408,6 +400,11 @@ let assoc_update = (key, f, assoc) => {
       }
     };
   go(assoc);
+};
+
+let map_keep = (f, xs) => {
+  let ys = List.map(~f, xs);
+  List.for_all2_exn(ys, xs, ~f=phys_equal) ? xs : ys;
 };
 
 let max = (cmp: ('a, 'a) => Direction.t, xs: list('a)): option('a) => {

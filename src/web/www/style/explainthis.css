@@ -133,7 +133,6 @@
 #explain-this .arrow {
   width: 0;
   height: 0;
-  border-style: solid solid none;
   border-color: transparent;
   border-top-color: var(--explain-this-expander);
 }

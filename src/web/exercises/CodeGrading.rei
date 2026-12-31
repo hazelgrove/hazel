@@ -50,12 +50,11 @@ module MutationTestingReport: {
       ~select_textbox: Virtual_dom__.Effect.t(unit),
       ~inject_editing_mut_test_rep: Virtual_dom.Vdom.Effect.t(unit),
       ~inject_update_mut_test_rep:
-        (int, list(CodeExercise.hint)) => Virtual_dom.Vdom.Effect.t(unit),
+        (int, list('a)) => Virtual_dom.Vdom.Effect.t(unit),
       ~eval_pending: bool,
       ~score: (points, points),
       ~total: int,
       ~found: int,
-      ~results: list((Language.TestStatus.t, CodeExercise.hint)),
       ~max_points: int
     ) =>
     Virtual_dom.Vdom.Node.t;
@@ -68,7 +67,7 @@ module MutationTestingReport: {
       ~editing_mut_test_rep: bool,
       ~inject_editing_mut_test_rep: Virtual_dom.Vdom.Effect.t(unit),
       ~inject_update_mut_test_rep:
-        (int, list(CodeExercise.hint)) => Virtual_dom.Vdom.Effect.t(unit),
+        (int, list('a)) => Virtual_dom.Vdom.Effect.t(unit),
       ~select_textbox: Virtual_dom__.Effect.t(unit),
       ~eval_pending: bool,
       ~report: t,
@@ -99,7 +98,7 @@ module MutationTestingReport: {
       ~editing_mut_test_rep: bool,
       ~inject_editing_mut_test_rep: Virtual_dom.Vdom.Effect.t(unit),
       ~inject_update_mut_test_rep:
-        (int, list(CodeExercise.hint)) => Virtual_dom.Vdom.Effect.t(unit),
+        (int, list('a)) => Virtual_dom.Vdom.Effect.t(unit),
       ~select_textbox: Virtual_dom__.Effect.t(unit),
       ~eval_pending: bool=?,
       t,
@@ -137,8 +136,7 @@ module SyntaxReport: {
       ~globals: Globals.t,
       ~editing_syntax_rep: bool,
       ~inject_set_editing_syntax_rep: Virtual_dom.Vdom.Effect.t(unit),
-      ~inject_update_syntax_rep:
-        list(CodeExercise.hint) => Virtual_dom.Vdom.Effect.t(unit),
+      ~inject_update_syntax_rep: list('a) => Virtual_dom.Vdom.Effect.t(unit),
       ~select_textbox: Virtual_dom__.Effect.t(unit),
       t
     ) =>
@@ -189,7 +187,7 @@ module ImplGradingReport: {
       ~signal_jump: Util.Id.t => Virtual_dom__.Effect.t(unit),
       ~inject_set_editing_impl_grd_rep: Virtual_dom.Vdom.Effect.t(unit),
       ~inject_update_impl_grd_rep:
-        (int, list(CodeExercise.hint)) => Virtual_dom.Vdom.Effect.t(unit),
+        (int, list('a)) => Virtual_dom.Vdom.Effect.t(unit),
       ~select_textbox: Virtual_dom__.Effect.t(unit),
       ~eval_pending: bool,
       ~report: t,

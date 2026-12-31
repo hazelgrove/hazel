@@ -10,13 +10,13 @@ let functions_multi_hole:
 let functions_wild:
   (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t) => ExplainThisForm.group;
 let functions_int:
-  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~i: string) =>
+  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~i: Bigint.t) =>
   ExplainThisForm.group;
 let functions_sint:
-  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~i: string) =>
+  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~i: int) =>
   ExplainThisForm.group;
 let functions_float:
-  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~f: string) =>
+  (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~f: float) =>
   ExplainThisForm.group;
 let functions_bool:
   (~pat_id: Haz3lcore.Id.t, ~body_id: Haz3lcore.Id.t, ~b: bool) =>

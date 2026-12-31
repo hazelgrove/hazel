@@ -205,3 +205,33 @@ test('two entries for the same test in one seed keep both details and list the s
   assert.equal(count(body, 'shard 1/2 left no complete report'), 1);
   assert.doesNotMatch(body, /seeds `1`, `1`/);
 });
+
+test('failing parts of a split law share one issue and deduplicate counterexamples', async () => {
+  const partFail = (k, input, steps = 3) =>
+    `test \`p, more (${k}/48)\`\nfailed on ≥ 1 cases:\n${input} (after ${steps} shrink steps)`;
+  const seen = await reportOn({
+    1: fail({
+      'p, more (1/48)': partFail(1, 'x < 1', 2),
+      'p, more (17/48)': partFail(17, 'x < 1', 5),
+      'p, more (48/48)': partFail(48, 'y < 2', 1),
+    }),
+    2: fail({
+      'p, more (9/48)': partFail(9, 'x < 1', 4),
+    }),
+  });
+  assert.equal(seen.created.length, 1);
+  const { title, body } = seen.created[0];
+  assert.equal(title, 'Extended Tests: `p, more` fails');
+  assert.ok(body.includes('<!-- extended-tests-property: G :: p, more -->'));
+  assert.equal(count(body, 'x < 1'), 1);
+  assert.equal(count(body, 'y < 2'), 1);
+  assert.match(body, /With seeds `1`, `2`, this test failed/);
+
+  // Matches an open issue filed before the law was split.
+  const open = [{ number: 9, body: '<!-- extended-tests-property: G :: p, more -->\nold' }];
+  const commented = await reportOn(
+    { 1: fail({ 'p, more (12/48)': partFail(12, 'x < 1') }) },
+    { open });
+  assert.equal(commented.created.length, 0);
+  assert.deepEqual(commented.comments.map((c) => c.issue_number), [9]);
+});

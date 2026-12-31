@@ -49,15 +49,15 @@ class PerfCompare(unittest.TestCase):
         (self.head / "bench").mkdir(parents=True)
         base.mkdir()
         shutil.copy(SCRIPT, self.head / "bench")
-        for name in ["dune", "editorWork.re", "editorWork.rei", "perf_work.re",
-                     "perf_incr.re", "hazel_bench.re"]:
+        for name in ["dune", "editorWork.re", "editorWork.rei", "sameResults.re",
+                     "sameResults.rei", "perf_work.re", "perf_incr.re", "hazel_bench.re"]:
             (self.head / "bench" / name).write_text("")
         prefix, tools = root / "switch", root / "tools"
         (prefix / "bin").mkdir(parents=True)
         tools.mkdir()
         executable(prefix / "bin" / "dune", FAKE_DUNE)
         executable(tools / "opam", FAKE_OPAM)
-        executable(tools / "python3", "#!/bin/sh\n")  # the report
+        executable(tools / "python3", '#!/bin/sh\nif [ "$1" = -c ]; then exit 1; fi\n')
         self.env = dict(os.environ, OPAM_SWITCH_PREFIX=str(prefix), CI="1",
                         PATH=os.pathsep.join([str(prefix / "bin"), str(tools),
                                               os.environ["PATH"]]))
@@ -73,27 +73,19 @@ class PerfCompare(unittest.TestCase):
                 bundle = self.head / "_perf/report/bundles" / side / f"{target}.bc.js"
                 self.assertTrue(bundle.is_file(), f"{side} {target}")
 
+    def test_time_checks_usage_before_load(self):
+        for args, status in (([], 2), (["--bogus", self.base], 2), ([self.base], 1)):
+            run = subprocess.run(["bash", self.head / "bench/perf-compare.sh", "--time", *args],
+                                 env=self.env, capture_output=True)
+            self.assertEqual(run.returncode, status, run.stderr)
+
     def test_runs_again_in_the_same_checkout(self):
         for _ in range(3):
             self.compare()
 
-    def test_rebuilds_a_deleted_bundle(self):
+    def test_reports_a_deleted_bundle(self):
         self.compare()
         (self.head / "_build/default/bench/perf_incr.bc.js").unlink()
-        self.compare()
-
-    def test_missing_bundle_after_retry_reports_build_failure(self):
-        prefix = Path(self.env["OPAM_SWITCH_PREFIX"])
-        executable(
-            prefix / "bin" / "dune",
-            "#!/usr/bin/env bash\n"
-            "set -eu\n"
-            'root="$3" target="${6#./}"\n'
-            'mkdir -p "$root/_build/default/bench"\n'
-            'if [ "$target" != "bench/perf_incr.bc.js" ]; then\n'
-            '  echo built >"$root/_build/default/$target"\n'
-            "fi\n",
-        )
         result = subprocess.run(
             ["bash", str(self.head / "bench/perf-compare.sh"), str(self.base)],
             env=self.env, capture_output=True, text=True, timeout=60)

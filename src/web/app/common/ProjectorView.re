@@ -7,123 +7,103 @@ open Util.OptUtil.Syntax;
 open Util.WebUtil;
 open Poly;
 
-/* Re-export visible_rows type from Globals for convenience */
-type visible_rows = Globals.VisibleRows.t;
-
 let offside_offset = 4; /* Num characters offset to the right of the end of the line */
+
+/* What a projector's view does to the page. */
+module Actions = {
+  type t = {
+    inject: Action.t => Ui_effect.t(unit),
+    make_active: Ui_effect.t(unit),
+    inject_global: Globals.Action.t => Ui_effect.t(unit),
+  };
+};
 
 /* Cache projector view results to avoid expensive P.view() calls
  * when statics/dynamics haven't changed (e.g. during debounced typing).
- * Per-projector cache keyed on map identity + status + model. Handles
- * multiple editors calling into the same cache without thrashing. */
+ * It holds only the views of the last two frames. A view reaches the page only
+ * through `actions`, which each frame renews: the page's own callbacks hold the
+ * whole model they were made for, and that would stay as long as the view. */
 module ViewCache = {
   type entry = {
     statics_map: Language.Statics.Map.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
     elaborated: option(Language.Exp.t),
+    /* Code.view reads these even when history restores the settings. */
     core_settings: Language.CoreSettings.t,
+    secondary_icons: bool,
     settings_version: int,
     open_menu: option((string, Menu.state)),
     status: View.status,
     model: string,
+    actions: ref(Actions.t),
     view: View.t,
   };
-  let cache: Hashtbl.t(Id.t, entry) =
-    Hashtbl.create(~size=64, (module Id.Key));
+  /* Several cells of an exercise can draw one projector. */
+  type frame = Hashtbl.t(Id.t, list(entry));
+  let mk_frame = (): frame => Hashtbl.create(~size=64, (module Id.Key));
 
-  let lookup =
-      (
-        id,
-        ~statics_map,
-        ~dynamics_map,
-        ~sample_focus,
-        ~elaborated,
-        ~core_settings,
-        ~status,
-        ~model,
-      )
-      : option(View.t) =>
-    switch (Hashtbl.find(cache, id)) {
-    | Some(e)
-        when
-          phys_equal(e.statics_map, statics_map)
-          && phys_equal(e.dynamics_map, dynamics_map)
-          && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
-          && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
-          && Poly.equal(e.core_settings, core_settings)
-          && e.settings_version == ProbeProj.Settings.version^
-          && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
-          && Poly.equal(e.status, status)
-          && String.equal(e.model, model) =>
-      Some(e.view)
-    | _ => None
-    };
-
-  let store =
-      (
-        id,
-        ~statics_map,
-        ~dynamics_map,
-        ~sample_focus,
-        ~elaborated,
-        ~core_settings,
-        ~status,
-        ~model,
-        ~view,
-      ) =>
-    Hashtbl.set(
-      cache,
-      ~key=id,
-      ~data={
-        statics_map,
-        dynamics_map,
-        sample_focus,
-        elaborated,
-        core_settings,
-        settings_version: ProbeProj.Settings.version^,
-        open_menu: OpenMenu.of_probe(id),
-        status,
-        model,
-        view,
-      },
-    );
-
-  let clear = () => Hashtbl.clear(cache);
+  let last: ref(frame) = ref(mk_frame());
+  let current: ref(frame) = ref(mk_frame());
 
   let hits = ref(0);
   let misses = ref(0);
-  let log_frame = () => {
+
+  let new_frame = () => {
+    last := current^;
+    current := mk_frame();
     hits := 0;
     misses := 0;
   };
-};
 
-/* Filter projector data to only include items in visible row range.
- * For multi-line projectors (like large text areas), we check if ANY part
- * of the projector overlaps with the visible range, not just the origin. */
-let filter_by_visibility =
-    (
-      visible: option(visible_rows),
-      data: list('a),
-      get_row_range: 'a => (int, int),
-    )
-    : list('a) =>
-  switch (visible) {
-  | None => data
-  | Some({ first, last }) =>
-    List.filter(
-      ~f=
-        item => {
-          let (origin_row, last_row) = get_row_range(item);
-          /* Projector is visible if it overlaps with visible range:
-           * - Starts before visible area ends: origin_row <= last
-           * - Ends after visible area starts: last_row >= first */
-          origin_row <= last && last_row >= first;
-        },
-      data,
-    )
+  let clear = () => {
+    last := mk_frame();
+    current := mk_frame();
   };
+
+  let store = (id, entry) =>
+    Hashtbl.update(current^, id, ~f=entries =>
+      Option.value(entries, ~default=[]) @ [entry]
+    );
+
+  /* The view that the last frame drew for the same inputs. It is taken out:
+   * a second cell in this frame needs a view with its own actions. */
+  let reuse =
+      (
+        id,
+        ~statics_map,
+        ~dynamics_map,
+        ~sample_focus,
+        ~elaborated,
+        ~settings: Settings.Model.t,
+        ~status,
+        ~model,
+        ~actions: Actions.t,
+      )
+      : option(View.t) => {
+    let same = e =>
+      phys_equal(e.statics_map, statics_map)
+      && phys_equal(e.dynamics_map, dynamics_map)
+      && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
+      && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
+      && Poly.equal(e.core_settings, settings.core)
+      && e.secondary_icons == settings.secondary_icons
+      && e.settings_version == ProbeProj.Settings.version^
+      && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
+      && Poly.equal(e.status, status)
+      && String.equal(e.model, model);
+    switch (
+      List.split_while(Hashtbl.find_multi(last^, id), ~f=e => !same(e))
+    ) {
+    | (_, []) => None
+    | (before, [e, ...after]) =>
+      Hashtbl.set(last^, ~key=id, ~data=before @ after);
+      e.actions := actions;
+      store(id, e);
+      Some(e.view);
+    };
+  };
+};
 
 module Model = {
   type status = ProjectorBase.View.status;
@@ -214,7 +194,10 @@ module Model = {
           let* p = Id.Map.find(projectors, id);
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
+            /* as the shapes were computed */
             ProjectorInfo.mk_info(
+              ~show_implicit_quantifiers=
+                syntax.shape_show_implicit_quantifiers,
               p,
               ~sample_focus,
               ~statics,
@@ -268,7 +251,7 @@ let projector_clss =
       ~id: Id.t,
       { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
     ) =>
-  ["projector", ProjectorCore.Kind.name(kind), Sort.class_of(sort)]
+  ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (selected ? ["selected"] : [])
   @ (error || view_error ? ["error"] : [])
   @ (warning ? ["warning"] : [])
@@ -387,16 +370,28 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
   );
 
 let simple_code =
-    (~background=false, ~bare=false, ~classes=?, font_metrics, _sort, segment)
+    (
+      ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
+      ~background=false,
+      ~bare=false,
+      ~classes=?,
+      font_metrics,
+      _sort,
+      segment,
+    )
     : Node.t => {
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
   let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
+  let settings = {
+    ...Settings.Model.init,
+    core: core_settings,
+  };
   let code =
     Code.view(
       ~classes?,
       ~measured,
-      ~settings=Settings.Model.init,
+      ~settings,
       ~shape_map,
       ~refractor_rows,
       ~font_metrics,
@@ -448,6 +443,7 @@ let text_code = (segment): Node.t =>
 
 let flex_code =
     (
+      ~core_settings: Language.CoreSettings.t,
       ~font_metrics,
       ~background=?,
       ~text_only=false,
@@ -459,6 +455,7 @@ let flex_code =
   text_only
     ? text_code(segment)
     : simple_code(
+        ~core_settings,
         ~background?,
         ~bare?,
         ~classes?,
@@ -468,41 +465,107 @@ let flex_code =
       );
 };
 
-/* Route top-level metadata to the projector view function. */
+/* Route top-level metadata to the projector view function. The view is cached,
+ * so nothing here may hold the page's callbacks: it gets `actions` instead. */
+let draw =
+    (
+      ~actions: ref(Actions.t),
+      ~settings: Settings.Model.t,
+      ~live: Globals.Live.t,
+      ~color_highlights,
+      { p, info, status, _ }: Model.projector_data,
+      projector_list: list(Id.t),
+    )
+    : View.t => {
+  let inject = a => actions^.inject(a);
+  let core_settings = settings.core;
+  let font_metrics = live.font_metrics;
+  let globals: Globals.t = {
+    ...Globals.Model.init(~settings, ()),
+    live,
+    color_highlights,
+    /* The only global action of a projector is to follow a link out of it. */
+    inject_global: a =>
+      Effect.Many([actions^.make_active, actions^.inject_global(a)]),
+  };
+  let (module P) = ProjectorInit.to_module(p.kind);
+  let index = id =>
+    List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
+    |> Option.map(~f=fst);
+  let idx = Option.value_exn(index(p.id));
+  P.view({
+    model: p.model,
+    info,
+    local: a => {
+      let new_model = P.update(p.model, info, a);
+      inject(Project(SetModel(idx, p.kind, new_model)));
+    },
+    parent: a =>
+      switch (a) {
+      | FocusById(id) =>
+        switch (index(id)) {
+        | Some(target_idx) =>
+          Effect.Many([
+            actions^.make_active,
+            inject(Project(Focus(target_idx, Probe, None))),
+          ])
+        | None => Effect.Ignore
+        }
+      | a => inject(handle(idx, p.kind, a))
+      },
+    view_typ:
+      CodeViewable.view_linked_typ(
+        ~globals,
+        ~settings=CodeViewable.code_view_settings,
+      ),
+    view_seg:
+      (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
+      flex_code(
+        ~core_settings,
+        ~font_metrics,
+        ~background?,
+        ~classes?,
+        ~text_only?,
+        ~bare?,
+        sort,
+        segment,
+      ),
+    status,
+    core_settings,
+  });
+};
+
 let mk_view =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      font_metrics: FontMetrics.t,
-      ~core_settings: Language.CoreSettings.t,
-      {
-        p,
-        info,
-        status,
-        statics_map,
-        dynamics_map,
-        sample_focus,
-        elaborated,
-        _,
-      }: Model.projector_data,
+      ~globals as
+        { settings, live, color_highlights, inject_global, _ }: Globals.t,
+      { p, status, statics_map, dynamics_map, sample_focus, elaborated, _ } as data: Model.projector_data,
       projector_list: list(Id.t),
     )
     : View.t => {
+  let actions: Actions.t = {
+    inject,
+    make_active,
+    inject_global,
+  };
   /* A cached view keeps the same properties, which the vdom differ skips,
    * hooks included. A checkbox needs its hook run at every patch. */
   let cached: option(View.t) =
     switch (p.kind) {
     | Checkbox => None
     | _ =>
-      ViewCache.lookup(
+      ViewCache.reuse(
         p.id,
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
         ~elaborated,
-        ~core_settings,
+        ~settings,
         ~status,
         ~model=p.model,
+        ~actions,
       )
     };
   switch (cached) {
@@ -511,59 +574,32 @@ let mk_view =
     view;
   | None =>
     ViewCache.misses := ViewCache.misses^ + 1;
-    let (module P) = ProjectorInit.to_module(p.kind);
-    let idx =
-      List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
-      |> Option.map(~f=fst)
-      |> Option.value_exn;
+    let actions = ref(actions);
     let view =
-      P.view({
-        model: p.model,
-        info,
-        local: a => {
-          let new_model = P.update(p.model, info, a);
-          inject(Project(SetModel(idx, p.kind, new_model)));
-        },
-        parent: a =>
-          switch (a) {
-          | FocusById(id) =>
-            let target_idx =
-              List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
-              |> Option.map(~f=fst);
-            switch (target_idx) {
-            | Some(target_idx) =>
-              Effect.Many([
-                make_active,
-                inject(Project(Focus(target_idx, Probe, None))),
-              ])
-            | None => Effect.Ignore
-            };
-          | a => inject(handle(idx, p.kind, a))
-          },
-        view_seg:
-          (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
-          flex_code(
-            ~font_metrics,
-            ~background?,
-            ~classes?,
-            ~text_only?,
-            ~bare?,
-            sort,
-            segment,
-          ),
-        status,
-        core_settings,
-      });
+      draw(
+        ~actions,
+        ~settings,
+        ~live,
+        ~color_highlights,
+        data,
+        projector_list,
+      );
     ViewCache.store(
       p.id,
-      ~statics_map,
-      ~dynamics_map,
-      ~sample_focus,
-      ~elaborated,
-      ~core_settings,
-      ~status,
-      ~model=p.model,
-      ~view,
+      {
+        statics_map,
+        dynamics_map,
+        sample_focus,
+        elaborated,
+        core_settings: settings.core,
+        secondary_icons: settings.secondary_icons,
+        settings_version: ProbeProj.Settings.version^,
+        open_menu: OpenMenu.of_probe(p.id),
+        status,
+        model: p.model,
+        actions,
+        view,
+      },
     );
     view;
   };
@@ -575,8 +611,7 @@ let split_views =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      font_metrics: FontMetrics.t,
-      ~core_settings: Language.CoreSettings.t,
+      ~globals: Globals.t,
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
@@ -586,15 +621,9 @@ let split_views =
     List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
     |> Option.map(~f=fst)
     |> Option.value_exn;
+  let font_metrics = globals.live.font_metrics;
   let views =
-    mk_view(
-      inject,
-      make_active,
-      font_metrics,
-      ~core_settings,
-      projector_data,
-      projector_list,
-    );
+    mk_view(inject, make_active, ~globals, projector_data, projector_list);
   let wrapper =
     view_wrapper(
       ~inject,
@@ -644,9 +673,8 @@ let all =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      font_metrics: FontMetrics.t,
-      ~core_settings: Language.CoreSettings.t,
-      ~visible: option(visible_rows)=?,
+      ~globals: Globals.t,
+      ~visible: option(Globals.VisibleRows.t)=?,
       projector_data: list(Model.projector_data),
       projector_list: list(Id.t),
     ) => {
@@ -662,16 +690,15 @@ let all =
   );
   let (base_views, overlay_views) =
     projector_data
-    |> filter_by_visibility(visible, _, get_row_range)
+    |> Globals.VisibleRows.filter(visible, _, get_row_range)
     |> List.sort(~compare=by_measurement)
     |> List.map(
          ~f=
            split_views(
              ~skip_inline=false,
-             ~core_settings,
+             ~globals,
              inject,
              make_active,
-             font_metrics,
              _,
              projector_list,
            ),
@@ -711,14 +738,14 @@ let move_dir = (key: Key.t): option(Direction.t) =>
   | _ => None
   };
 
-/* When the caret is directly adjacent to a projector, keyboard commands
- * can be overidden here. Right now, trying to move into the projector,
- * that is, pressing left when it's to the right or vice-versa, without
- * holding down a modifier, will give the projector focus (if its can_focus)
- * flag is set. Be conservative about these kind of overloads; you need
- * to consider how they interact with all the editor keyboard commands.
- * For example, without the modifiers check, this would break selection
- * around a projector. */
+/* When a bare caret (the caller checks that nothing is selected) is
+ * directly adjacent to a projector, keyboard commands can be overridden
+ * here. Right now, trying to move into the projector, that is, pressing
+ * left when it's to the left or right when it's to the right, without
+ * holding down a modifier, will give the projector focus if its
+ * focusable.keyboard is set. Be conservative about these kind of
+ * overloads; you need to consider how they interact with all the editor
+ * keyboard commands. */
 let key_handoff =
     (editor: Editor.t, key: Key.t, projector_list: list(Id.t))
     : option(Action.project) => {
@@ -733,9 +760,7 @@ let key_handoff =
     Option.is_some(P.focusable.keyboard)
       ? Some(Action.Focus(idx, kind, Some(dir))) : None;
   };
-  /* With a selection, plain arrows collapse it rather than moving into an
-   * adjacent projector. */
-  if (z.caret != Outer || !Selection.is_empty(z.selection)) {
+  if (z.caret != Outer) {
     None;
   } else {
     let (l, r) = Siblings.neighbors(z.relatives.siblings);

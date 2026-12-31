@@ -55,13 +55,6 @@ let read_int_input = (id: string): option(int) =>
     ),
   );
 
-let read_text_input = (id: string): option(string) =>
-  JsUtil.get_elem_by_id_opt(id)
-  |> Option.bind(~f=el =>
-       Js_of_ocaml.Js.Opt.to_option(Js_of_ocaml.Dom_html.CoerceTo.input(el))
-     )
-  |> Option.map(~f=el => Js_of_ocaml.Js.to_string(el##.value));
-
 module TestValidationReport = {
   /* Its own, as other panels' point editors can be open at the same time. */
   let points_input_id = "test-val-point-max-input";
@@ -362,7 +355,6 @@ module MutationTestingReport = {
         ~score,
         ~total,
         ~found,
-        ~results: list((TestStatus.t, hint)),
         ~max_points,
       )
       : Node.t => {
@@ -390,9 +382,14 @@ module MutationTestingReport = {
                     switch (read_int_input(points_input_id)) {
                     | Some(dist) =>
                       let new_hints =
-                        List.mapi(results, ~f=(i, (_, stored)) =>
-                          read_text_input("hint-input-" ++ string_of_int(i))
-                          |> Option.value(~default=stored)
+                        List.init(total, ~f=i =>
+                          Obj.magic(
+                            Js_of_ocaml.Js.some(
+                              JsUtil.get_elem_by_id(
+                                "hint-input-" ++ string_of_int(i),
+                              ),
+                            ),
+                          )##.value
                         );
                       Virtual_dom.Vdom.Effect.Many([
                         inject_editing_mut_test_rep,
@@ -483,7 +480,6 @@ module MutationTestingReport = {
           ~score=score_of_percent(percentage(report), max_points),
           ~total,
           ~found,
-          ~results=report.results,
           ~max_points,
         ),
       ]
@@ -776,14 +772,19 @@ module SyntaxReport = {
                                 Icons.confirm,
                                 _ => {
                                   let new_hints =
-                                    List.mapi(
-                                      syntax_report.hinted_results,
-                                      ~f=(i, (_, stored)) =>
-                                      read_text_input(
-                                        "syntax-hint-input-"
-                                        ++ string_of_int(i),
-                                      )
-                                      |> Option.value(~default=stored)
+                                    List.init(
+                                      List.length(
+                                        syntax_report.hinted_results,
+                                      ),
+                                      ~f=i =>
+                                      Obj.magic(
+                                        Js_of_ocaml.Js.some(
+                                          JsUtil.get_elem_by_id(
+                                            "syntax-hint-input-"
+                                            ++ string_of_int(i),
+                                          ),
+                                        ),
+                                      )##.value
                                     );
 
                                   let update_events = [
@@ -1106,14 +1107,17 @@ module ImplGradingReport = {
                                   switch (read_int_input(points_input_id)) {
                                   | Some(dist) =>
                                     let new_hints =
-                                      List.mapi(
-                                        report.hinted_results,
-                                        ~f=(i, (_, stored)) =>
-                                        read_text_input(
-                                          "impl-hint-input-"
-                                          ++ string_of_int(i),
-                                        )
-                                        |> Option.value(~default=stored)
+                                      List.init(
+                                        List.length(report.hinted_results),
+                                        ~f=i =>
+                                        Obj.magic(
+                                          Js_of_ocaml.Js.some(
+                                            JsUtil.get_elem_by_id(
+                                              "impl-hint-input-"
+                                              ++ string_of_int(i),
+                                            ),
+                                          ),
+                                        )##.value
                                       );
                                     Virtual_dom.Vdom.Effect.Many([
                                       inject_set_editing_impl_grd_rep,

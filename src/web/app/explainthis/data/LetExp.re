@@ -134,11 +134,7 @@ let let_base_exp = (~def_id: Id.t, ~pat_id: Id.t): form => {
   explanation: let_base_exp_explanation(~def_id, ~pat_id),
   examples: [let_base_ex],
 };
-let p =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let p = Piece.Grout(Grout.mk(Convex));
 let exp_def = exp("e_def");
 let let_empty_hole_exp_coloring_ids =
   pat_def_let_exp_coloring_ids(Piece.id(p), Piece.id(exp_def));
@@ -148,11 +144,7 @@ let let_empty_hole_exp_form = [
   linebreak(),
   exp("e_body"),
 ];
-let let_empty_hole_exp_expandable =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let let_empty_hole_exp_expandable = Piece.Grout(Grout.mk(Convex));
 let let_empty_hole_exp = (~pat_id: Id.t, ~def_id: Id.t): form => {
   id: let_empty_hole_exp_id,
   syntactic_form: let_empty_hole_exp_form,
@@ -238,7 +230,7 @@ let let_int_exp_form = [
   exp_body,
 ];
 let let_int_exp =
-    (~def_id: Id.t, ~pat_id: Id.t, ~i: string, ~body_id: Id.t): form => {
+    (~def_id: Id.t, ~pat_id: Id.t, ~i: Bigint.t, ~body_id: Id.t): form => {
   id: let_int_exp_id,
   syntactic_form: let_int_exp_form,
   colorings: let_int_exp_coloring_ids(~pat_id, ~def_id, ~body_id),
@@ -248,7 +240,7 @@ let let_int_exp =
       "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%s`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
       Id.to_string(def_id),
       Id.to_string(pat_id),
-      i,
+      Bigint.to_string(i),
       Id.to_string(def_id),
       Id.to_string(body_id),
     ),
@@ -271,14 +263,14 @@ let let_sint_exp_form = [
   exp_body,
 ];
 let let_sint_exp =
-    (~def_id: Id.t, ~pat_id: Id.t, ~i: string, ~body_id: Id.t): form => {
+    (~def_id: Id.t, ~pat_id: Id.t, ~i: int, ~body_id: Id.t): form => {
   id: let_sint_exp_id,
   syntactic_form: let_sint_exp_form,
   colorings: let_sint_exp_coloring_ids(~pat_id, ~def_id, ~body_id),
   expandable_id: Some((Piece.id(p), [pat("IntLit")])),
   explanation:
     sprintf(
-      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%s`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
+      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%d`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
       Id.to_string(def_id),
       Id.to_string(pat_id),
       i,
@@ -304,7 +296,7 @@ let let_float_exp_form = [
   exp_body,
 ];
 let let_float_exp =
-    (~def_id: Id.t, ~pat_id: Id.t, ~f: string, ~body_id: Id.t): form => {
+    (~def_id: Id.t, ~pat_id: Id.t, ~f: float, ~body_id: Id.t): form => {
   id: let_float_exp_id,
   syntactic_form: let_float_exp_form,
   colorings: let_float_exp_coloring_ids(~pat_id, ~def_id, ~body_id),
@@ -314,7 +306,7 @@ let let_float_exp =
       "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%s`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
       Id.to_string(def_id),
       Id.to_string(pat_id),
-      f,
+      Language.Atom.to_literal(Float(f)),
       Id.to_string(def_id),
       Id.to_string(body_id),
     ),
@@ -827,7 +819,7 @@ let lets_wild = (~def_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): group => {
 };
 
 let lets_int =
-    (~def_id: Id.t, ~pat_id: Id.t, ~i: string, ~body_id: Id.t): group => {
+    (~def_id: Id.t, ~pat_id: Id.t, ~i: Bigint.t, ~body_id: Id.t): group => {
   id: LetExp(Int),
   forms: [
     let_int_exp(~def_id, ~pat_id, ~i, ~body_id),
@@ -835,8 +827,7 @@ let lets_int =
   ],
 };
 
-let lets_sint =
-    (~def_id: Id.t, ~pat_id: Id.t, ~i: string, ~body_id: Id.t): group => {
+let lets_sint = (~def_id: Id.t, ~pat_id: Id.t, ~i: int, ~body_id: Id.t): group => {
   id: LetExp(SInt),
   forms: [
     let_sint_exp(~def_id, ~pat_id, ~i, ~body_id),
@@ -845,7 +836,7 @@ let lets_sint =
 };
 
 let lets_float =
-    (~def_id: Id.t, ~pat_id: Id.t, ~f: string, ~body_id: Id.t): group => {
+    (~def_id: Id.t, ~pat_id: Id.t, ~f: float, ~body_id: Id.t): group => {
   id: LetExp(Float),
   forms: [
     let_float_exp(~def_id, ~pat_id, ~f, ~body_id),

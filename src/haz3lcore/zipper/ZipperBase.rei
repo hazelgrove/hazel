@@ -22,31 +22,18 @@ let update_refractor:
 let update_siblings: (Siblings.t => Siblings.t, t) => t;
 let parent: t => option(Piece.t);
 let sibs_with_sel: t => Siblings.t;
+/* Apply f once to each outer segment. Open tiles sit outside those
+   segments, so their ids can be transformed separately. */
+let map_segments:
+  (~ancestor_id: Util.Id.t => Util.Id.t=?, Segment.t => Segment.t, t) => t;
 module MapPiece: {
   type updater = Piece.t => Segment.t;
   let of_segment: (updater, Tile.segment) => Segment.t;
-  let of_piece: (updater, Piece.t) => Piece.t;
-  let of_tile: (updater, Tile.t) => Tile.t;
-  let of_siblings: (updater, Siblings.t) => Siblings.t;
-  let of_ancestor: (updater, Ancestor.t) => Ancestor.t;
-  let of_generation: (updater, Ancestors.generation) => Ancestors.generation;
-  let of_ancestors: (updater, Ancestors.t) => Ancestors.t;
-  let of_selection: (updater, Selection.t) => Selection.t;
   let go: (updater, t) => t;
-  let sib_has_id: (Siblings.t => option(Piece.t), t, Util.Id.t) => bool;
   let left_sib_has_id: (t, Util.Id.t) => bool;
-  let right_sib_has_id: (t, Util.Id.t) => bool;
-  let update_left_sib: (Piece.t => Segment.t, t) => t;
-  let update_right_sib: (Piece.t => Segment.t, t) => t;
   let fast_local_seg: (Piece.t => Segment.t, Util.Id.t, t) => t;
 };
 module MapSegment: {
   type updater = Segment.t => Segment.t;
-  let of_segment: (updater, Segment.t) => Segment.t;
-  let of_siblings: (updater, Siblings.t) => Siblings.t;
-  let of_ancestor: (updater, Ancestor.t) => Ancestor.t;
-  let of_generation: (updater, Ancestors.generation) => Ancestors.generation;
-  let of_ancestors: (updater, Ancestors.t) => Ancestors.t;
-  let of_selection: (updater, Selection.t) => Selection.t;
   let go: (updater, t) => t;
 };

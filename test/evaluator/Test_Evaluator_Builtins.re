@@ -4,9 +4,56 @@ open Test_Evaluator_Prelude;
 open IdTagged.FreshGrammar;
 open Exp;
 
+/* A call that reaches every other builtin the named one uses, but for the
+   `reverse` in `sort`, which no call reaches: it is for merging two empty
+   lists. */
+let call_of_builtin = (name: string): string =>
+  switch (name) {
+  | "mem" => "mem([1, 2], 2)"
+  | "flat_map"
+  | "concat_map" => name ++ "([1, 2], fun x -> [x, x])"
+  | "slice" => "slice(1, 3, [10, 20, 30, 40])"
+  | "sort" => "sort(fun (x, y) -> if x < y then Lt else Gt, [3, 1, 2])"
+  | "unique" => "unique([1, 1, 2])"
+  | "group_on_key" => "group_on_key([1, 2, 3], fun x -> x == 2)"
+  | "pivot_table" => {|pivot_table([("r", "c", 1), ("r", "d", 2)], fun (_, c, _) -> c, fun (r, _, _) -> r, fun rows -> rows)|}
+  | _ =>
+    fail("no call that shows what " ++ name ++ " does with other builtins")
+  };
+
 let tests = (
   "Evaluator.Builtins",
   [
+    test_case(
+      "a local shadows a builtin before and after another binding",
+      `Quick,
+      () => {
+        let base = Builtins.env_init;
+        let local = int(7);
+        let env = Environment.extend(base, ("string_of_int", local));
+        let nested = Environment.extend(env, ("x", int(8)));
+        List.iter([env, nested], ~f=ctx =>
+          check(
+            Alcotest.bool,
+            "local binding",
+            true,
+            Option.exists(
+              Environment.lookup(ctx, "string_of_int"),
+              ~f=phys_equal(local),
+            ),
+          )
+        );
+        check(
+          Alcotest.bool,
+          "outer environment unchanged",
+          false,
+          Option.exists(
+            Environment.lookup(base, "string_of_int"),
+            ~f=phys_equal(local),
+          ),
+        );
+      },
+    ),
     /* A builtin that refers to one declared after it fails here: its closure
        binds only builtins before it. One closed over more than it refers to
        fails too: printing it could then take exponential space. */
@@ -31,22 +78,34 @@ let tests = (
         }
       )
     ),
+    /* Issue 2685. */
     test_case(
-      "a Hazel builtin that is not a fixpoint is rejected",
+      "a user's names do not change the Hazel builtins that use them",
       `Quick,
-      () => {
-        let bad: BuiltinsUtil.hazel_fn = {
-          name: "not_a_fix",
-          arg: Unknown(Internal),
-          ret: Unknown(Internal),
-          str: "",
-          imp: int(1),
-        };
-        check_raises(
-          "raises", Builtins.HazelFnNotRecursiveFunction("not_a_fix"), () =>
-          ignore(Builtins.close_hazel_fns(Environment.empty, [bad]))
-        );
-      },
+      () =>
+      List.iter(
+        Builtins.hazel_fns,
+        ~f=({ name, _ }: BuiltinsUtil.hazel_fn) => {
+          let fix = Environment.lookup(Builtins.env_init, name);
+          let used =
+            Option.value_map(fix, ~default=[], ~f=Language.Exp.free_vars);
+          if (!List.is_empty(used)) {
+            let call = call_of_builtin(name);
+            let expected = parse_and_evaluate(call);
+            List.iter(
+              used,
+              ~f=x => {
+                let program = "let " ++ x ++ " = 0 in " ++ call;
+                evaluation_test(
+                  program,
+                  expected,
+                  elaborate(parse_exp(program)),
+                );
+              },
+            );
+          };
+        },
+      )
     ),
     test_case("Builtin Function application", `Quick, () =>
       evaluation_test(

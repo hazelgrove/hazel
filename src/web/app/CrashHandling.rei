@@ -43,6 +43,8 @@ module View: {
       ~inject_rethrow: Ui_effect.t(unit)
     ) =>
     Util.WebUtil.Node.t;
+  /* Page.View.follow_rows, for after each display */
+  let follow_rows: Model.t => option(Update.t);
   let view:
     (
       ~get_log_and: (string => unit) => unit,

@@ -56,7 +56,6 @@ Two things run before that pipeline can:
 |---|---|
 | `theme-generated.css` | **Generated.** Every color the theme owns. Do not edit; run `make update-css-defaults`. |
 | `variables.css` | Hand-written, and deliberately color-free: type, timing, the z-index ladder. Plus `color-scheme`, which is a real property and so must be *used* somewhere. |
-| `sorts.css` | Binds each sort class (`.Exp`, `.Pat`, …) to the `--sort-*` roles once, so component rules write `var(--sort-token)` instead of one rule per sort. Adding a sort is one block here. |
 | everything else | Component stylesheets. They consume role names and define no colors. |
 
 ## The two layers
@@ -207,7 +206,11 @@ To branch on either from CSS, use a style query:
 2. Add it to `role_groups` in `BuiltinsColorScheme.re`, and a row to
    `ColorConfiguration.aliases` if it should write CSS properties under
    different names.
-3. `make update-css-defaults` to regenerate the stylesheet.
+3. Run `make update-css-defaults` to regenerate the stylesheet. The quick
+   test checks the slide source digest and compares the sheet with the light
+   scheme in `test/goldens/colors.tsv`. The full test evaluates the slide.
+   If colors changed intentionally, update the golden as described in
+   `test/Test_ColorConfiguration.re` and review the changes.
 
 A stylesheet may fade a role without a new field —
 `color-mix(in oklch, var(--role) 40%, transparent)` or

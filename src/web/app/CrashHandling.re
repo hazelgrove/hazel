@@ -43,16 +43,11 @@ module Update = {
 
   let map_page =
       (f: Page.Model.t => Page.Model.t, state: Model.state): Model.state => {
-    let page = f(state.current.current);
-    phys_equal(page, state.current.current)
-      ? state
-      : {
-        ...state,
-        current: {
-          ...state.current,
-          current: page,
-        },
-      };
+    ...state,
+    current: {
+      ...state.current,
+      current: f(state.current.current),
+    },
   };
 
   let keep_environment =
@@ -66,15 +61,13 @@ module Update = {
      window blur sends, so nothing counts as held on leaving it. */
   let release_modifier: Model.state => Model.state =
     map_page(page =>
-      page.globals.meta_down
-        ? {
-          ...page,
-          globals: {
-            ...page.globals,
-            meta_down: false,
-          },
-        }
-        : page
+      Page.Model.with_live(
+        {
+          ...page.globals.live,
+          meta_down: false,
+        },
+        page,
+      )
     );
 
   let update =
@@ -139,7 +132,7 @@ module Update = {
       | Haz3lcore.Action.Failure.Exception(t) =>
         printf(
           "ERROR: Action.Failure: %s\n",
-          t |> Haz3lcore.Action.Failure.show,
+          t |> Haz3lcore.Action.Failure.message,
         );
         model |> Updated.return_quiet;
       | Updated.InvalidAction =>
@@ -258,6 +251,14 @@ module View = {
         ),
       ],
     );
+
+  /* Not on the crash screen: it shows no code, so the page would ask to forget
+     its rows, and as Update.update drops that, ask again at each frame. */
+  let follow_rows = (model: Model.t): option(Update.t) =>
+    switch (current_exception^) {
+    | Some(_) => None
+    | None => Page.View.follow_rows(model.model.current.current)
+    };
 
   let view =
       (~get_log_and, ~inject: Update.t => Ui_effect.t(unit), model: Model.t) =>
