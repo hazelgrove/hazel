@@ -48,7 +48,14 @@ module M:
       | ExpVar(t(Var.t, 'b)): term(DrvTermBase.exp_t, 'b)
       | HasType(t(DrvTermBase.exp_t, 'b), t(DrvTermBase.typ_t, 'b))
         : term(DrvTermBase.exp_t, 'b)
-      | Binds(t(DrvTermBase.pat_t, 'b), t(DrvTermBase.typ_t, 'b))
+      | Binds(
+          [
+            | `Plain
+            | `Check
+          ],
+          t(DrvTermBase.pat_t, 'b),
+          t(DrvTermBase.typ_t, 'b),
+        )
         : term(DrvTermBase.exp_t, 'b)
       | Type(t(DrvTermBase.typ_t, 'b)): term(DrvTermBase.exp_t, 'b)
       | Fix(t(DrvTermBase.pat_t, 'b), t(DrvTermBase.exp_t, 'b))
@@ -127,7 +134,14 @@ module M_Annotated: {
       | ExpVar(t(Var.t, 'b)): term(DrvTermBase.exp_t, 'b)
       | HasType(t(DrvTermBase.exp_t, 'b), t(DrvTermBase.typ_t, 'b))
         : term(DrvTermBase.exp_t, 'b)
-      | Binds(t(DrvTermBase.pat_t, 'b), t(DrvTermBase.typ_t, 'b))
+      | Binds(
+          [
+            | `Plain
+            | `Check
+          ],
+          t(DrvTermBase.pat_t, 'b),
+          t(DrvTermBase.typ_t, 'b),
+        )
         : term(DrvTermBase.exp_t, 'b)
       | Type(t(DrvTermBase.typ_t, 'b)): term(DrvTermBase.exp_t, 'b)
       | Fix(t(DrvTermBase.pat_t, 'b), t(DrvTermBase.exp_t, 'b))
@@ -211,7 +225,14 @@ module M_Id: {
       | ExpVar(t(Var.t, 'b)): term(DrvTermBase.exp_t, 'b)
       | HasType(t(DrvTermBase.exp_t, 'b), t(DrvTermBase.typ_t, 'b))
         : term(DrvTermBase.exp_t, 'b)
-      | Binds(t(DrvTermBase.pat_t, 'b), t(DrvTermBase.typ_t, 'b))
+      | Binds(
+          [
+            | `Plain
+            | `Check
+          ],
+          t(DrvTermBase.pat_t, 'b),
+          t(DrvTermBase.typ_t, 'b),
+        )
         : term(DrvTermBase.exp_t, 'b)
       | Type(t(DrvTermBase.typ_t, 'b)): term(DrvTermBase.exp_t, 'b)
       | Fix(t(DrvTermBase.pat_t, 'b), t(DrvTermBase.exp_t, 'b))

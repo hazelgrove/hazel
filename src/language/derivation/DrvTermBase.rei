@@ -18,6 +18,13 @@ type tpat_t = DrvGrammar.tpat_t(IdTagged.IdTag.t);
 type tpat_term = DrvGrammar.tpat_term(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type type_hole = DrvGrammar.type_hole(IdTagged.IdTag.t);
+
+/* What to put in place of a name that is quoted, `$x` */
+type unquoted =
+  | Name(Var.t)
+  /* a term, which has to be of the sort that is quoted there */
+  | Term(any_t)
+  | NoTerm(type_hole);
 module rec Any: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
@@ -33,6 +40,10 @@ module rec Any: {
     t;
   let eq: (t, t, ~skip_hole: bool) => bool;
   let sort: t => DrvSort.t;
+  /* The term with something else for each name that is quoted in it, of any
+     sort. A term of another sort than the name gives a hole. */
+  let map_quoted: (Var.t => unquoted, t) => t;
+  let quoted_names: t => list(Var.t);
 }
 
 and Exp: {
@@ -51,15 +62,10 @@ and Exp: {
     ) =>
     t;
   let subst: (t, string, t) => t;
-  /* [subst_pair((v1, v2), (x, y), e)] replaces the free occurrences of [x]
-     and [y] in [e] with [v1] and [v2] at once: an [x] in [v2] or a [y] in
-     [v1] stays as it is. [y] shadows an equal [x], as in [(x, y)]. */
+  /* Replace both names simultaneously. The second shadows the first. */
   let subst_pair: ((t, t), (string, string), t) => t;
-  /* Up to the names of bound variables, as is [Typ.eq]. */
   let eq: (t, t, ~skip_hole: bool) => bool;
   let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
-  /* Contexts are sets: neither the order of the hypotheses nor how they are
-     spaced matters. */
   let mem_ctx: (t, list(t)) => bool;
   let subset_ctx: (list(t), list(t)) => bool;
   let eq_ctx: (list(t), list(t)) => bool;

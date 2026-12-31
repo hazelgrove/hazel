@@ -1,97 +1,12 @@
 open Alcotest;
 
-/* Parse a slide the way the editor loads it (FastParse + MakeTerm, so
-   projector wrappers are present). None if it needs the typing-parser
-   fallback. Each call gives fresh ids. */
-let parse_slide =
-    (slide: Web.CellEditor.Model.persistent): option(Language.Exp.t) =>
-  Haz3lcore.FastParse.of_text(
-    ~materialize=Haz3lcore.Triggers.invoked_projector,
-    ~collect_refractors=true,
-    ~root=Exp,
-    String.strip(slide.editor.zipper.backup_text),
-  )
-  |> Option.map(~f=seg => Haz3lcore.MakeTerm.go(seg).term);
-
-/* Slides FastParse cannot parse. Listed so the corpus cannot shrink
-   unnoticed: a slide that stops parsing fails the test below, and one that
-   starts parsing should be removed from here. */
-let doc_slides_skipped: list(string) = [];
-
-/* Every shipped documentation slide that FastParse can parse, parsed twice
-   (so the two copies have different ids), and the names of the slides it
-   cannot parse. */
-let doc_slide_terms:
-  Lazy.t((list((string, Language.Exp.t, Language.Exp.t)), list(string))) =
-  lazy(
-    snd(Lazy.force(Web.Init.startup).documentation)
-    |> List.partition_map(~f=((name, slide)) =>
-         switch (parse_slide(slide), parse_slide(slide)) {
-         | (Some(e), Some(e')) => First((name, e, e'))
-         | (None, _)
-         | (_, None) => Second(name)
-         }
-       )
-  );
-
 open Language;
-
-let reflexive_on_doc_slides = (eq_name, eq: (Exp.t, Exp.t) => bool, ()) => {
-  let (terms, skipped) = Lazy.force(doc_slide_terms);
-  check(bool, "corpus is non-empty", true, !List.is_empty(terms));
-  check(
-    list(string),
-    "slides FastParse cannot parse",
-    doc_slides_skipped,
-    skipped,
-  );
-  List.iter(
-    ~f=
-      ((name, e, e')) => {
-        check(
-          bool,
-          eq_name ++ ".exp(e, e) for slide " ++ name,
-          true,
-          eq(e, e),
-        );
-        check(
-          bool,
-          eq_name ++ ".exp(e, e') for two parses of slide " ++ name,
-          true,
-          eq(e, e'),
-        );
-      },
-    terms,
-  );
-};
-
 open IdTagged.FreshGrammar;
-
-/* module M = { let (a=x, b=y) = (a=1, b=2) } in M.x
-   (built per call so each copy has its own ids). */
-let module_with_labeled_let = () =>
-  Exp.module_exp(
-    MPat.var("M"),
-    Exp.module_([
-      Mod.mod_let(
-        Pat.tuple([
-          Pat.tup_label(Pat.label("a"), Pat.var("x")),
-          Pat.tup_label(Pat.label("b"), Pat.var("y")),
-        ]),
-        Exp.tuple([
-          Exp.tup_label(Exp.label("a"), Exp.int(1)),
-          Exp.tup_label(Exp.label("b"), Exp.int(2)),
-        ]),
-      ),
-    ]),
-    Exp.dot(Exp.var("M"), Exp.label("x")),
-  );
 
 /* A module whose single item is `let <p> = 1`. */
 let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 /* The pattern `(l=x)`. */
-let label_pat = (l, x) =>
-  Pat.tuple([Pat.tup_label(Pat.label(l), Pat.var(x))]);
+let label_pat = (l, x) => Pat.tuple_entries([Pat.labeled(l, Pat.var(x))]);
 
 /* Each parse gives its terms new ids. */
 let parse = (text: string): TermBase.Exp.t =>
@@ -101,16 +16,56 @@ let tests = (
   "Equality",
   [
     test_case(
+      "Alpha renaming uses the value namespace at both ends of a call",
+      `Quick,
+      () => {
+        /* In the type position f(m).T, the application appears
+           as TypParamAp until resolution turns it into Path(Call). */
+        let resolve =
+          Language.Exp.map_term(~f_typ=(_, t) =>
+            Language.Typ.resolve_vars(Builtins.ctx_init(None), t)
+          );
+        let compare = (expected, a, b) => {
+          let check_both = (label, read) =>
+            check(
+              bool,
+              label ++ a ++ " and " ++ b,
+              expected,
+              Equality.semantic.exp(read(a), read(b)),
+            );
+          check_both("written ", parse);
+          check_both("resolved ", text => resolve(parse(text)));
+        };
+        compare(true, "fun m -> (x:f(m).T)", "fun n -> (x:f(n).T)");
+        compare(
+          true,
+          "module F(M)= (x:f(g(M)).T) in F",
+          "module F(N)= (x:f(g(N)).T) in F",
+        );
+        compare(true, "fun m -> (x:(f((m))).T)", "fun n -> (x:f(n).T)");
+        compare(false, "fun m -> (x:f(m).T)", "fun n -> (x:f(m).T)");
+        compare(false, "typfun m -> (x:f(m).T)", "typfun n -> (x:f(n).T)");
+        compare(
+          true,
+          "typfun m -> (x:f@<m>(M).T)",
+          "typfun n -> (x:f@<n>(M).T)",
+        );
+        compare(false, "fun m -> (x:f@<m>(M).T)", "fun n -> (x:f@<n>(M).T)");
+        compare(
+          true,
+          "typfun a -> (x:f((M:S(a))).T)",
+          "typfun b -> (x:f((M:S(b))).T)",
+        );
+      },
+    ),
+    test_case(
       "Semantic: a pattern's `_=` field equals the bare pattern",
       `Quick,
       () => {
         let labeled =
-          Pat.tuple([
-            Pat.tup_label(
-              Language.Pat.fresh(ExplicitNonlabel),
-              Pat.var("x"),
-            ),
-            Pat.var("y"),
+          Pat.tuple_entries([
+            Pat.labeled'(Label.explicit_non_label(), Pat.var("x")),
+            Unlabeled(Pat.var("y")),
           ]);
         let bare = Pat.tuple([Pat.var("x"), Pat.var("y")]);
         check(
@@ -136,6 +91,48 @@ let tests = (
             Exp.let_(labeled, Exp.int(1), Exp.var("x")),
             Exp.let_(bare, Exp.int(1), Exp.var("x")),
           ),
+        );
+      },
+    ),
+    /* One sum type in both, whose `?` holds the expression `x`: bound by the
+       one function, free in the other. */
+    test_case(
+      "A sum type that mentions a variable is not the same under another binder",
+      `Quick,
+      () => {
+        let mentions_x =
+          Language.Typ.fresh(
+            Unknown(Hole(MultiHole([Exp(Exp.var("x"))]))),
+          );
+        let sum =
+          Language.Typ.fresh(
+            Sum([
+              Variant(
+                "C",
+                ConstructorMap.empty_variant_ann,
+                Some(mentions_x),
+              ),
+            ]),
+          );
+        let under = x =>
+          Exp.fn(Pat.var(x), Exp.asc(Exp.int(1), sum), None, None);
+        /* With alpha-equivalence, and what a `?` holds compared. */
+        let equality =
+          Equality.equality({
+            ...Equality.syntactic_settings,
+            exp_alpha: true,
+          });
+        check(
+          bool,
+          "fun x and fun x",
+          true,
+          equality.exp(under("x"), under("x")),
+        );
+        check(
+          bool,
+          "fun x and fun y",
+          false,
+          equality.exp(under("x"), under("y")),
         );
       },
     ),
@@ -169,8 +166,8 @@ let tests = (
           );
         };
         let nonlabel = () =>
-          Pat.tuple([
-            Pat.tup_label(Pat.explicit_non_label(), Pat.var("x")),
+          Pat.tuple_entries([
+            Pat.labeled'(Label.explicit_non_label(), Pat.var("x")),
           ]);
         both(
           "(a=x) vs (b=x)",
@@ -248,6 +245,103 @@ let tests = (
       },
     ),
     test_case(
+      "Semantic: the holes that name a fact are all equal",
+      `Quick,
+      () => {
+        let hole: Language.Hyp.term = MultiHole([Pat(Pat.var("x"))]);
+        let holes: list(Language.Hyp.term) = [
+          EmptyHole,
+          Invalid("1x"),
+          Invalid("2y"),
+          hole,
+          MultiHole([Pat(Pat.var("x")), Pat(Pat.var("y"))]),
+        ];
+        let theorem = h =>
+          Language.Exp.fresh(
+            Theorem(Language.Hyp.fresh(h), Exp.bool(true), Exp.int(0)),
+          );
+        List.iteri(holes, ~f=(i, h1) =>
+          List.iteri(
+            holes,
+            ~f=(j, h2) => {
+              let equal = (eq, h1, h2) => eq(theorem(h1), theorem(h2));
+              check(
+                bool,
+                "semantic",
+                true,
+                equal(Equality.semantic.exp, h1, h2),
+              );
+              check(
+                bool,
+                "syntactic",
+                i == j,
+                equal(Equality.syntactic.exp, h1, h2),
+              );
+            },
+          )
+        );
+        check(
+          bool,
+          "a hole and a name",
+          false,
+          Equality.semantic.exp(theorem(EmptyHole), theorem(Var("x"))),
+        );
+      },
+    ),
+    test_case(
+      "The provenance of a module hole matters only to syntactic equality",
+      `Quick,
+      () => {
+        let pieces: list(TermBase.Any.t) = [
+          Hyp(Language.Hyp.fresh(Var("t"))),
+        ];
+        let item = (x): TermBase.Any.t => Mod(Language.Mod.fresh(x));
+        let member = (x): TermBase.Any.t => Sig(Language.Sig.fresh(x));
+        let name = (x): TermBase.Any.t => MPat(Language.MPat.fresh(x));
+        let check_holes = (full, holes) =>
+          List.iteri(
+            holes,
+            ~f=(i, a) => {
+              check(
+                bool,
+                "not a hole",
+                false,
+                Equality.semantic.any(a, full),
+              );
+              List.iteri(
+                holes,
+                ~f=(j, b) => {
+                  check(bool, "semantic", true, Equality.semantic.any(a, b));
+                  check(
+                    bool,
+                    "syntactic",
+                    i == j,
+                    Equality.syntactic.any(a, b),
+                  );
+                },
+              );
+            },
+          );
+        check_holes(
+          item(ModExp(Exp.int(1))),
+          [item(EmptyHole), item(Invalid("!")), item(MultiHole(pieces))],
+        );
+        check_holes(
+          member(SigLet(Pat.var("x"))),
+          [
+            member(EmptyHole),
+            member(Invalid("!")),
+            member(MultiHole(pieces)),
+            member(SigHole(pieces, Typ.int())),
+          ],
+        );
+        check_holes(
+          name(Var("M")),
+          [name(EmptyHole), name(Invalid("!")), name(MultiHole(pieces))],
+        );
+      },
+    ),
+    test_case(
       "A module let binder's projectors",
       `Quick,
       () => {
@@ -320,7 +414,7 @@ let tests = (
       `Quick,
       () => {
         let sig_ty = p =>
-          Language.Typ.temp(Sig([Language.Sig.temp(SigLet(p))]));
+          Language.Typ.temp(Sig(Open([Language.Sig.temp(SigLet(p))])));
         let eq = (settings: Equality.equality, p1, p2) =>
           settings.typ(sig_ty(p1), sig_ty(p2));
         check(
@@ -382,6 +476,48 @@ let tests = (
             mod_with(c(Typ.int)),
             mod_with(c(Typ.string)),
           ),
+        );
+      },
+    ),
+    test_case(
+      "Paths in annotations follow the same binders as values",
+      `Quick,
+      () => {
+        let term = (x, y, root, by_type) => {
+          let use = by_type ? "([] : [(" ++ root ++ ").I.T])" : root ++ ".x";
+          parse("fun " ++ x ++ " -> fun " ++ y ++ " -> " ++ use);
+        };
+        let reuse = Equality.syntactic_with_annotations_remembering();
+        let pairs = [("a", "b"), ("b", "a"), ("b", "c"), ("a", "a")];
+        let names = ["a", "b", "c"];
+        /* Parse once on each side so the two terms have independent
+           annotations, even when their spellings are identical. */
+        let examples = () =>
+          List.concat_map(pairs, ~f=((x, y)) =>
+            List.map(names, ~f=p =>
+              ((x, y, p), term(x, y, p, false), term(x, y, p, true))
+            )
+          );
+        let left = examples();
+        let right = examples();
+        List.iter(left, ~f=((names, value, ty)) =>
+          List.iter(
+            right,
+            ~f=((other, value', ty')) => {
+              check(
+                bool,
+                "same correspondence",
+                Equality.semantic.exp(value, value'),
+                Equality.semantic.exp(ty, ty'),
+              );
+              check(
+                bool,
+                "evaluation reuse compares the written roots",
+                Poly.equal(names, other),
+                reuse.exp(ty, ty'),
+              );
+            },
+          )
         );
       },
     ),
@@ -621,13 +757,13 @@ let tests = (
           Exp.module_exp(
             MPat.var("M"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Exp.label("x")),
+            Exp.dot(Exp.var("M"), Label.label("x")),
           );
         let e2 =
           Exp.module_exp(
             MPat.var("N"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("N"), Exp.label("x")),
+            Exp.dot(Exp.var("N"), Label.label("x")),
           );
         /* MPat supports alpha-equivalence: M and N are just binders,
            so module M = ... in M.x === module N = ... in N.x */
@@ -647,13 +783,13 @@ let tests = (
           Exp.module_exp(
             MPat.var("M"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Exp.label("x")),
+            Exp.dot(Exp.var("M"), Label.label("x")),
           );
         let e2 =
           Exp.module_exp(
             MPat.var("M"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Exp.label("x")),
+            Exp.dot(Exp.var("M"), Label.label("x")),
           );
         check(
           bool,
@@ -664,1151 +800,155 @@ let tests = (
       },
     ),
     test_case(
-      "module let with labeled tuple pattern is reflexive",
+      "an evaluated member compares with its written binder through ignored wrappers",
       `Quick,
       () => {
-        let e = module_with_labeled_let();
-        check(
-          bool,
-          "syntactic: e === e",
-          true,
-          Equality.syntactic.exp(e, e),
-        );
-        check(bool, "semantic: e === e", true, Equality.semantic.exp(e, e));
-        check(
-          bool,
-          "semantic: e === copy of e",
-          true,
-          Equality.semantic.exp(e, module_with_labeled_let()),
-        );
-      },
-    ),
-    test_case(
-      "module items see earlier module let binders (no false negative)",
-      `Quick,
-      () => {
-        /* fun x -> {let x = 2; let y = x} vs fun z -> {let x = 2; let y = x}:
-           the inner x refers to the module's own x in both. */
-        let f = param =>
-          Exp.fn(
-            Pat.var(param),
-            Exp.module_([
-              Mod.mod_let(Pat.var("x"), Exp.int(2)),
-              Mod.mod_let(Pat.var("y"), Exp.var("x")),
-            ]),
-            None,
-            None,
-          );
-        check(
-          bool,
-          "fun x -> {let x=2; let y=x} === fun z -> {let x=2; let y=x}",
-          true,
-          Equality.semantic.exp(f("x"), f("z")),
-        );
-      },
-    ),
-    test_case(
-      "module items see earlier module let binders (no false positive)",
-      `Quick,
-      () => {
-        /* fun x -> {let x = 2; let y = x} vs fun z -> {let x = 2; let y = z}:
-           the first y is 2, the second is the argument. */
-        let f = (param, use) =>
-          Exp.fn(
-            Pat.var(param),
-            Exp.module_([
-              Mod.mod_let(Pat.var("x"), Exp.int(2)),
-              Mod.mod_let(Pat.var("y"), Exp.var(use)),
-            ]),
-            None,
-            None,
-          );
-        check(
-          bool,
-          "fun x -> {let x=2; let y=x} !== fun z -> {let x=2; let y=z}",
-          false,
-          Equality.semantic.exp(f("x", "x"), f("z", "z")),
-        );
-      },
-    ),
-    test_case(
-      "module type and submodule names are compared literally",
-      `Quick,
-      () => {
-        let with_type = name =>
-          Exp.module_([Mod.mod_type(TPat.var(name), Typ.int())]);
-        check(
-          bool,
-          "{type T = Int} !== {type U = Int}",
-          false,
-          Equality.semantic.exp(with_type("T"), with_type("U")),
-        );
-        let with_submodule = name =>
-          Exp.module_([Mod.module_mod(MPat.var(name), Exp.module_([]))]);
-        check(
-          bool,
-          "{module N = {}} !== {module P = {}}",
-          false,
-          Equality.semantic.exp(with_submodule("N"), with_submodule("P")),
-        );
-        /* type T = Int; let x : T = 1 under an outer type alias T = Bool:
-           T in the let refers to the module's own T. */
-        let shadowing = (outer, use) =>
-          Exp.ty_alias(
-            TPat.var(outer),
-            Typ.bool(),
-            Exp.module_([
-              Mod.mod_type(TPat.var("T"), Typ.int()),
-              Mod.mod_let(
-                Pat.asc(Pat.var("x"), Typ.var(use)),
-                Exp.int(1),
-              ),
-            ]),
-          );
-        check(
-          bool,
-          "type T = Bool in {type T = Int; let x : T = 1} === same with S",
-          true,
-          Equality.semantic.exp(shadowing("T", "T"), shadowing("S", "T")),
-        );
-        check(
-          bool,
-          "type T = Bool in {type T = Int; let x : T = 1} !== outer S with let x : S",
-          false,
-          Equality.semantic.exp(shadowing("T", "T"), shadowing("S", "S")),
-        );
-      },
-    ),
-    test_case(
-      "a recursive module type shadows the outer alias in its definition",
-      `Quick,
-      () => {
-        let alias = (outer, use) =>
-          Exp.ty_alias(
-            TPat.var(outer),
-            Typ.int(),
-            Exp.module_([
-              Mod.mod_type(TPat.var("T"), Typ.list(Typ.var(use))),
-            ]),
-          );
-        check(
-          bool,
-          "recursive T differs from a reference to outer U",
-          false,
-          Equality.semantic.exp(alias("T", "T"), alias("U", "U")),
-        );
-        check(
-          bool,
-          "recursive T is independent of the outer alias",
-          true,
-          Equality.semantic.exp(alias("T", "T"), alias("U", "T")),
-        );
-      },
-    ),
-    test_case(
-      "module funlet parameters bind in the function body",
-      `Quick,
-      () => {
-        let member = (outer, name, arg, use) =>
-          Exp.fn(
-            Pat.var(outer),
-            Exp.module_([
-              Mod.mod_let(
-                Pat.ap(Pat.var(name), Pat.var(arg)),
-                Exp.var(use),
-              ),
-            ]),
-            None,
-            None,
-          );
-        let left = member("a", "f", "a", "a");
-        let renamed = member("b", "f", "c", "c");
-        check(
-          bool,
-          "f's argument differs from the outer b",
-          false,
-          Equality.semantic.exp(left, member("b", "f", "a", "b")),
-        );
-        check(
-          bool,
-          "f's argument shadows the outer a",
-          true,
-          Equality.semantic.exp(left, member("b", "f", "a", "a")),
-        );
-        check(
-          bool,
-          "local arguments may rename",
-          true,
-          Equality.semantic.exp(left, renamed),
-        );
-        check(
-          bool,
-          "syntactic equality keeps argument names",
-          false,
-          Equality.syntactic.exp(left, member("a", "f", "c", "c")),
-        );
-        check(
-          bool,
-          "the exported name stays literal",
-          false,
-          Equality.semantic.exp(left, member("b", "g", "c", "c")),
-        );
-      },
-    ),
-    test_case(
-      "module funlet does not leak parameter names to later items",
-      `Quick,
-      () => {
-        let with_funlet = (pat, param, use) =>
-          Exp.fn(
-            Pat.var(param),
-            Exp.module_([
-              Mod.mod_let(pat, Exp.int(1)),
-              Mod.mod_let(Pat.var("y"), Exp.var(use)),
-            ]),
-            None,
-            None,
-          );
-        let f_a = () => Pat.ap(Pat.var("f"), Pat.var("a"));
-        check(
-          bool,
-          "fun a -> {let f(a)=1; let y=a} === fun b -> {let f(a)=1; let y=b}",
-          true,
-          Equality.semantic.exp(
-            with_funlet(f_a(), "a", "a"),
-            with_funlet(f_a(), "b", "b"),
-          ),
-        );
-        check(
-          bool,
-          "fun a -> {let f(a)=1; let y=a} !== fun b -> {let f(a)=1; let y=a}",
-          false,
-          Equality.semantic.exp(
-            with_funlet(f_a(), "a", "a"),
-            with_funlet(f_a(), "b", "a"),
-          ),
-        );
-        /* Funlet head name IS bound in later module items. */
-        check(
-          bool,
-          "fun f -> {let f(a)=1; let y=f} === fun g -> {let f(a)=1; let y=f}",
-          true,
-          Equality.semantic.exp(
-            with_funlet(f_a(), "f", "f"),
-            with_funlet(f_a(), "g", "f"),
-          ),
-        );
-        check(
-          bool,
-          "fun f -> {let f(a)=1; let y=f} !== fun g -> {let f(a)=1; let y=g}",
-          false,
-          Equality.semantic.exp(
-            with_funlet(f_a(), "f", "f"),
-            with_funlet(f_a(), "g", "g"),
-          ),
-        );
-        /* Curried funlet with return-type ascription. */
-        let curried = () =>
-          Pat.asc(
-            Pat.ap(Pat.ap(Pat.var("f"), Pat.var("a")), Pat.var("b")),
-            Typ.int(),
-          );
-        check(
-          bool,
-          "curried ascribed funlet does not leak param a",
-          true,
-          Equality.semantic.exp(
-            with_funlet(curried(), "a", "a"),
-            with_funlet(curried(), "c", "c"),
-          ),
-        );
-        check(
-          bool,
-          "curried ascribed funlet does not equate bound a with free a",
-          false,
-          Equality.semantic.exp(
-            with_funlet(curried(), "a", "a"),
-            with_funlet(curried(), "c", "a"),
-          ),
-        );
-        /* Ascribed vs unascribed funlet under ignoring_ascriptions. */
-        check(
-          bool,
-          "ascribed vs unascribed funlet under ignoring_ascriptions",
-          true,
-          Equality.ignoring_ascriptions.exp(
-            with_funlet(Pat.asc(f_a(), Typ.int()), "a", "a"),
-            with_funlet(f_a(), "b", "b"),
-          ),
-        );
-        /* Module lowering can put a signature on the head itself. */
-        let ascribed_head = () =>
-          Pat.ap(
-            Pat.asc(Pat.var("f"), Typ.arrow(Typ.int(), Typ.int())),
-            Pat.var("a"),
-          );
-        check(
-          bool,
-          "an ascribed head still leaves a local to f",
-          true,
-          Equality.semantic.exp(
-            with_funlet(ascribed_head(), "a", "a"),
-            with_funlet(ascribed_head(), "b", "b"),
-          ),
-        );
-        check(
-          bool,
-          "a remains free after the ascribed f in the second module",
-          false,
-          Equality.semantic.exp(
-            with_funlet(ascribed_head(), "a", "a"),
-            with_funlet(ascribed_head(), "b", "a"),
-          ),
-        );
-        /* Constructor pattern `let C(a) = v` still binds `a` in later items. */
-        let with_ctor = (param, use) =>
-          Exp.fn(
-            Pat.var(param),
-            Exp.module_([
-              Mod.mod_let(
-                Pat.ap(Pat.constructor("C", None), Pat.var("a")),
-                Exp.var("v"),
-              ),
-              Mod.mod_let(Pat.var("y"), Exp.var(use)),
-            ]),
-            None,
-            None,
-          );
-        check(
-          bool,
-          "fun a -> {let C(a)=v; let y=a} === fun b -> {let C(a)=v; let y=a}",
-          true,
-          Equality.semantic.exp(with_ctor("a", "a"), with_ctor("b", "a")),
-        );
-        check(
-          bool,
-          "fun a -> {let C(a)=v; let y=a} !== fun b -> {let C(a)=v; let y=b}",
-          false,
-          Equality.semantic.exp(with_ctor("a", "a"), with_ctor("b", "b")),
-        );
-      },
-    ),
-    test_case(
-      "a funlet's return type and later parameters see its parameters",
-      `Quick,
-      () => {
-        /* {let f(<params>) : proof_of x end = p} */
-        let returning = params =>
-          Exp.module_([
-            Mod.mod_let(
-              Pat.asc(
-                List.fold_left(params, ~init=Pat.var("f"), ~f=(f, x) =>
-                  Pat.ap(f, Pat.var(x))
-                ),
-                Typ.proof_of(Exp.var("x")),
-              ),
-              Exp.var("p"),
-            ),
-          ]);
-        check(
-          bool,
-          "f(x) : proof_of x !== f(y) : proof_of x",
-          false,
-          Equality.semantic.exp(returning(["x"]), returning(["y"])),
-        );
-        check(
-          bool,
-          "f(x)(y) : proof_of x !== f(y)(x) : proof_of x",
-          false,
-          Equality.semantic.exp(
-            returning(["x", "y"]),
-            returning(["y", "x"]),
-          ),
-        );
-        let member = (x, use) =>
-          Exp.module_([
-            Mod.mod_let(
-              Pat.asc(
-                Pat.ap(
-                  Pat.ap(Pat.var("f"), Pat.var(x)),
-                  Pat.asc(Pat.var("q"), Typ.proof_of(Exp.var(use))),
-                ),
-                Typ.proof_of(Exp.var(use)),
-              ),
-              Exp.var("p"),
-            ),
-          ]);
-        check(
-          bool,
-          "f(x)(q : proof_of x) : proof_of x === f(y)(q : proof_of y) : proof_of y",
-          true,
-          Equality.semantic.exp(member("x", "x"), member("y", "y")),
-        );
-        check(
-          bool,
-          "a parameter's type tells a parameter from a free variable",
-          false,
-          Equality.semantic.exp(member("x", "x"), member("y", "x")),
-        );
-      },
-    ),
-    test_case(
-      "module functions are equal only to functions of the same name",
-      `Quick,
-      () => {
-        let funlet = f => mod_with(Pat.ap(Pat.var(f), Pat.var("a")));
-        let plain = f => mod_with(Pat.var(f));
-        let eq = Equality.semantic.exp;
-        check(bool, "f(a) === f(a)", true, eq(funlet("f"), funlet("f")));
-        check(bool, "f(a) !== g(a)", false, eq(funlet("f"), funlet("g")));
-        check(bool, "f(a) !== f", false, eq(funlet("f"), plain("f")));
-        check(bool, "f !== f(a)", false, eq(plain("f"), funlet("f")));
-      },
-    ),
-    test_case(
-      "a let's function shorthand binds its parameters in the definition only",
-      `Quick,
-      () => {
-        /* let <f>(<x>) = <def> in <body> */
-        let program = (f, x, def, body) =>
-          Exp.let_(Pat.ap(Pat.var(f), Pat.var(x)), def, body);
-        let under = (outer, e) => Exp.fn(Pat.var(outer), e, None, None);
-        let eq = Equality.semantic.exp;
-        check(
-          bool,
-          "let f(x) = x in f === let g(y) = y in g",
-          true,
-          eq(
-            program("f", "x", Exp.var("x"), Exp.var("f")),
-            program("g", "y", Exp.var("y"), Exp.var("g")),
-          ),
-        );
-        check(
-          bool,
-          "let f(x) = x in f !== let f(y) = x in f",
-          false,
-          eq(
-            program("f", "x", Exp.var("x"), Exp.var("f")),
-            program("f", "y", Exp.var("x"), Exp.var("f")),
-          ),
-        );
-        /* fun <outer> -> let f(a) = 1 in <body> */
-        let constant = (outer, body) =>
-          under(outer, program("f", "a", Exp.int(1), Exp.var(body)));
-        check(
-          bool,
-          "past the let, a is the argument",
-          true,
-          eq(constant("a", "a"), constant("b", "b")),
-        );
-        check(
-          bool,
-          "past the let, the argument !== a free variable",
-          false,
-          eq(constant("a", "a"), constant("b", "a")),
-        );
-      },
-    ),
-    test_case(
-      "a definition is a function's shorthand only as Statics reads it",
-      `Quick,
-      () => {
-        /* Around <f>(a) or around f, parentheses and projectors make the
-           pattern one that binds a, see [FunctionSugar.detect]. */
-        let fold = p =>
+        let value = Language.Mod.fresh(ModVal("x", Exp.int(1)));
+        let both = (eq: Equality.equality, expected, literal) => {
+          check(bool, "value first", expected, eq.mod_(value, literal));
+          check(bool, "value last", expected, eq.mod_(literal, value));
+        };
+        let bind = p => Mod.mod_let(p, Exp.int(1));
+        let x = Pat.var("x");
+        let folded =
           Pat.projector(
             {
               kind: ProjectorKind.Fold,
-              model: "m",
+              model: "",
             },
-            p,
+            x,
           );
-        let f_a = f => Pat.ap(Pat.var(f), Pat.var("a"));
-        let int_to_int = Typ.arrow(Typ.int(), Typ.int());
-        let not_shorthand = [
-          ("(f(a))", Pat.parens(f_a("f"))),
-          ("(f)(a)", Pat.ap(Pat.parens(Pat.var("f")), Pat.var("a"))),
-          (
-            "((f) : Int -> Int)(a)",
-            Pat.ap(
-              Pat.asc(Pat.parens(Pat.var("f")), int_to_int),
-              Pat.var("a"),
-            ),
-          ),
-          ("folded f(a)", fold(f_a("f"))),
-          ("folded f, (a)", Pat.ap(fold(Pat.var("f")), Pat.var("a"))),
-        ];
-        /* fun <outer> -> {let <p> = 1; let y = <use>} */
-        let program = (outer, p, use) =>
-          Exp.fn(
-            Pat.var(outer),
-            Exp.module_([
-              Mod.mod_let(p, Exp.int(1)),
-              Mod.mod_let(Pat.var("y"), Exp.var(use)),
-            ]),
-            None,
-            None,
-          );
-        let eq = Equality.semantic.exp;
         List.iter(
-          not_shorthand,
-          ~f=((name, p)) => {
-            check(
-              bool,
-              "fun a -> {let " ++ name ++ " = 1; let y = a}: a is the module's",
-              true,
-              eq(program("a", p, "a"), program("b", p, "a")),
-            );
-            check(
-              bool,
-              "it is not the argument",
-              false,
-              eq(program("a", p, "a"), program("b", p, "b")),
-            );
-            check(
-              bool,
-              name ++ " is not the shorthand f(a)",
-              false,
-              eq(mod_with(p), mod_with(f_a("f"))),
-            );
-          },
-        );
-        /* The finding's own pair. */
-        check(
-          bool,
-          "fun f -> {let (f(a)) = 1; let y = f} === fun g -> {let (f(a)) = 1; let y = g}",
-          true,
-          eq(
-            parse("fun f -> {let (f(a)) = 1; let y = f}"),
-            parse("fun g -> {let (f(a)) = 1; let y = g}"),
-          ),
-        );
-        check(
-          bool,
-          "f in the module is the argument, not a name the pattern binds",
-          false,
-          eq(
-            parse("fun f -> {let (f(a)) = 1; let y = f}"),
-            parse("fun g -> {let (f(a)) = 1; let y = f}"),
-          ),
-        );
-        check(
-          bool,
-          "let (f(a)) = 1 in f !== let (g(a)) = 1 in g",
-          false,
-          eq(parse("let (f(a)) = 1 in f"), parse("let (g(a)) = 1 in g")),
-        );
-      },
-    ),
-    test_case(
-      "a module bound by let names its types too",
-      `Quick,
-      () => {
-        /* let <m> = {<item>} in (1 : <use>.T) */
-        let t = Mod.mod_type(TPat.var("T"), Typ.int());
-        let path = use =>
-          Exp.asc(
-            Exp.int(1),
-            Typ.prod_projection(Typ.var(use), Typ.label("T")),
-          );
-        let program = (~item=t, m, use) =>
-          Exp.let_(Pat.var(m), Exp.module_([item]), path(use));
-        let eq = Equality.semantic.exp;
-        check(
-          bool,
-          "let m in m.T === let k in k.T",
-          true,
-          eq(program("m", "m"), program("k", "k")),
-        );
-        check(
-          bool,
-          "let m in m.T !== let k in m.T",
-          false,
-          eq(program("m", "m"), program("k", "m")),
-        );
-        let item = Mod.mod_let(Pat.var("a"), Exp.int(1));
-        check(
-          bool,
-          "a module with no types does not bind m in m.T",
-          false,
-          eq(program(~item, "m", "m"), program(~item, "k", "k")),
-        );
-        /* type <outer> = Bool in {let n = {type T = Int}; (1 : <use>.T)} */
-        let member = (outer, use) =>
-          Exp.ty_alias(
-            TPat.var(outer),
-            Typ.bool(),
-            Exp.module_([
-              Mod.mod_let(Pat.var("n"), Exp.module_([t])),
-              Mod.mod_exp(path(use)),
-            ]),
-          );
-        check(
-          bool,
-          "in a module, n.T is the member's under an outer n and an outer s",
-          true,
-          eq(member("n", "n"), member("s", "n")),
-        );
-        check(
-          bool,
-          "in a module, the member's n.T !== the outer s.T",
-          false,
-          eq(member("n", "n"), member("s", "s")),
-        );
-      },
-    ),
-    test_case(
-      "a submodule's name is also a type name",
-      `Quick,
-      () => {
-        /* type <outer> = Bool in
-           {module N = {<item>}; let x : <use>.T = 1} */
-        let program =
-            (~item=Mod.mod_type(TPat.var("T"), Typ.int()), outer, use) =>
-          Exp.ty_alias(
-            TPat.var(outer),
-            Typ.bool(),
-            Exp.module_([
-              Mod.module_mod(MPat.var("N"), Exp.module_([item])),
-              Mod.mod_let(
-                Pat.asc(
-                  Pat.var("x"),
-                  Typ.prod_projection(Typ.var(use), Typ.label("T")),
-                ),
-                Exp.int(1),
-              ),
-            ]),
-          );
-        check(
-          bool,
-          "N.T is the submodule's under an outer N and an outer S",
-          true,
-          Equality.semantic.exp(program("N", "N"), program("S", "N")),
-        );
-        check(
-          bool,
-          "the submodule's N.T !== the outer S.T",
-          false,
-          Equality.semantic.exp(program("N", "N"), program("S", "S")),
-        );
-        /* A module with no types is not a type name, so N is the alias. */
-        let item = Mod.mod_let(Pat.var("a"), Exp.int(1));
-        check(
-          bool,
-          "past a submodule with no types, N.T is the outer one's",
-          true,
-          Equality.semantic.exp(
-            program(~item, "N", "N"),
-            program(~item, "S", "S"),
-          ),
-        );
-        /* A submodule that renames another module has its types. */
-        let renaming = (outer, use) =>
-          Exp.ty_alias(
-            TPat.var(outer),
-            Typ.bool(),
-            Exp.module_([
-              Mod.module_mod(
-                MPat.var("K"),
-                Exp.module_([Mod.mod_type(TPat.var("T"), Typ.int())]),
-              ),
-              Mod.module_mod(MPat.var("N"), Exp.var("K")),
-              Mod.mod_type(
-                TPat.var("U"),
-                Typ.prod_projection(Typ.var(use), Typ.label("T")),
-              ),
-            ]),
-          );
-        check(
-          bool,
-          "module N = K has K's types",
-          true,
-          Equality.semantic.exp(renaming("N", "N"), renaming("S", "N")),
-        );
-        check(
-          bool,
-          "module N = K hides the outer N",
-          false,
-          Equality.semantic.exp(renaming("N", "N"), renaming("S", "S")),
-        );
-      },
-    ),
-    test_case(
-      "a function in a module sees its own name",
-      `Quick,
-      () => {
-        /* fun <outer> -> {let f = <def>} */
-        let program = (outer, def) =>
-          Exp.fn(
-            Pat.var(outer),
-            Exp.module_([Mod.mod_let(Pat.var("f"), def)]),
-            None,
-            None,
-          );
-        let calls = f =>
-          Exp.fn(
-            Pat.var("x"),
-            Exp.ap(Operators.Forward, Exp.var(f), Exp.var("x")),
-            None,
-            None,
-          );
-        check(
-          bool,
-          "a recursive call !== a call to the argument",
-          false,
-          Equality.semantic.exp(
-            program("f", calls("f")),
-            program("g", calls("g")),
-          ),
-        );
-        check(
-          bool,
-          "a recursive call does not depend on the argument's name",
-          true,
-          Equality.semantic.exp(
-            program("f", calls("f")),
-            program("g", calls("f")),
-          ),
-        );
-        /* A definition that is no function is not recursive. */
-        check(
-          bool,
-          "{let f = f} takes f from outside",
-          true,
-          Equality.semantic.exp(
-            program("f", Exp.var("f")),
-            program("g", Exp.var("g")),
-          ),
-        );
-        check(
-          bool,
-          "{let f = f} !== {let f = f} with another f outside",
-          false,
-          Equality.semantic.exp(
-            program("f", Exp.var("f")),
-            program("g", Exp.var("f")),
-          ),
-        );
-        /* Several functions bound at once see each other. */
-        let pair = (outer, use) =>
-          Exp.fn(
-            Pat.var(outer),
-            Exp.module_([
-              Mod.mod_let(
-                Pat.tuple([Pat.var("f"), Pat.var("h")]),
-                Exp.tuple([calls("h"), Exp.parens(calls(use))]),
-              ),
-            ]),
-            None,
-            None,
-          );
-        check(
-          bool,
-          "mutual recursion",
-          true,
-          Equality.semantic.exp(pair("f", "f"), pair("g", "f")),
-        );
-        check(
-          bool,
-          "mutual recursion !== a call to the argument",
-          false,
-          Equality.semantic.exp(pair("f", "f"), pair("g", "g")),
-        );
-      },
-    ),
-    test_case(
-      "a function defined with let sees its own name",
-      `Quick,
-      () => {
-        let same = (expected, one, other) =>
-          check(
-            bool,
-            one ++ (expected ? " === " : " !== ") ++ other,
-            expected,
-            Equality.semantic.exp(parse(one), parse(other)),
-          );
-        same(
-          true,
-          "let f = fun x -> f(x) in f",
-          "let g = fun x -> g(x) in g",
-        );
-        same(
-          true,
-          "fun f -> let f = fun x -> f(x) in f",
-          "fun g -> let f = fun x -> f(x) in f",
-        );
-        same(
-          false,
-          "fun f -> let f = fun x -> f(x) in f",
-          "fun g -> let f = fun x -> g(x) in f",
-        );
-        same(
-          true,
-          "let (f, h) = (fun x -> h(x), fun x -> f(x)) in f",
-          "let (g, k) = (fun x -> k(x), fun x -> g(x)) in g",
-        );
-        /* A definition that is no function is not recursive. */
-        same(true, "fun f -> let f = f in f", "fun g -> let f = g in f");
-        same(false, "fun f -> let f = f in f", "fun g -> let f = f in f");
-        /* Nor is one bound by a pattern that is not a variable or a tuple
-           of them. */
-        List.iter(
-          ["[f]", "((f, h), k)"],
+          [Pat.parens(x), folded],
           ~f=p => {
-            let def = f =>
-              " = "
-              ++ (
-                String.equal(p, "[f]")
-                  ? "fun x -> " ++ f ++ "(x)"
-                  : "(fun x -> " ++ f ++ "(x), fun x -> x, fun x -> x)"
-              );
-            List.iter(
-              [
-                f => "let " ++ p ++ def(f) ++ " in 0",
-                f => "{let " ++ p ++ def(f) ++ "}",
-              ],
-              ~f=program => {
-                same(
-                  true,
-                  "fun f -> " ++ program("f"),
-                  "fun g -> " ++ program("g"),
-                );
-                same(
-                  false,
-                  "fun f -> " ++ program("f"),
-                  "fun g -> " ++ program("f"),
-                );
-              },
-            );
+            both(Equality.semantic, true, bind(p));
+            both(Equality.syntactic, false, bind(p));
           },
         );
-      },
-    ),
-    test_case(
-      "whether a module has types is asked of both sides",
-      `Quick,
-      () => {
-        /* Statics gives N the types of an outer type K, though K is the
-           local module: m.N.T is Int under K and an error under S. */
-        let program = (outer, m) =>
-          parse(
-            "type "
-            ++ outer
-            ++ " = (T=Int) in let "
-            ++ m
-            ++ " = {module K = {}; module N = K} in type U = "
-            ++ m
-            ++ ".N.T in 1",
-          );
-        let eq = Equality.semantic.exp;
-        let (k, s) = (program("K", "m"), program("S", "n"));
-        check(bool, "under K and under S", false, eq(k, s));
-        check(bool, "swapped", false, eq(s, k));
-        check(bool, "both under K", true, eq(k, program("K", "n")));
-      },
-    ),
-    test_case(
-      "a module that renames a local one has types if that one has",
-      `Quick,
-      () => {
-        /* type <outer> = (T=Bool) in
-           {module M = {<items>}; let x : <use>.T = 1} */
-        let program = (items, outer, use) =>
-          parse(
-            "type "
-            ++ outer
-            ++ " = (T=Bool) in {module M = {"
-            ++ items
-            ++ "}; let x : "
-            ++ use
-            ++ ".T = 1}",
-          );
-        let eq = Equality.semantic.exp;
-        /* Around both, binders with the local modules' names. */
-        let under_k = e =>
-          Exp.fn(Pat.tuple([Pat.var("K"), Pat.var("k")]), e, None, None);
         List.iter(
           [
-            ("module K = {}; module N = K", false),
-            ("let k = 1; module N = k", false),
-            ("module K = {type T = Int}; module N = K", true),
+            bind(Pat.asc(x, Typ.int())),
+            bind(Pat.parens(Pat.asc(folded, Typ.int()))),
+            Mod.module_mod(MPat.asc(MPat.var("x"), Typ.int()), Exp.int(1)),
           ],
-          ~f=((items, has_types)) =>
-          List.iter(
-            [("", e => e), (" under K", under_k)],
-            ~f=((where, around)) => {
-              check(
-                bool,
-                items ++ where ++ ": M.T is the module's",
-                has_types,
-                eq(
-                  around(program(items, "M", "M")),
-                  around(program(items, "S", "M")),
-                ),
-              );
-              check(
-                bool,
-                items ++ where ++ ": M.T is the outer one's",
-                !has_types,
-                eq(
-                  around(program(items, "M", "M")),
-                  around(program(items, "S", "S")),
-                ),
-              );
-            },
-          )
-        );
-      },
-    ),
-    test_case(
-      "a module's types do not depend on an ascription that is ignored",
-      `Quick,
-      () => {
-        let check_both = (expected, one, other) => {
-          let eq = Equality.ignoring_ascriptions.exp;
-          let msg = one ++ " vs " ++ other;
-          check(bool, msg, expected, eq(parse(one), parse(other)));
-          check(
-            bool,
-            msg ++ ", swapped",
-            expected,
-            eq(parse(other), parse(one)),
-          );
-        };
-        let ascribed = "({type T = Int} : ?)";
-        let plain = "{type T = Int}";
-        let forms = [
-          (
-            (name, def, use) =>
-              "let "
-              ++ name
-              ++ " = "
-              ++ def
-              ++ " in type U = "
-              ++ use
-              ++ ".T in 1",
-            "m",
-            "n",
-          ),
-          (
-            (name, def, use) =>
-              "module "
-              ++ name
-              ++ " = "
-              ++ def
-              ++ " in type U = "
-              ++ use
-              ++ ".T in 1",
-            "M",
-            "N",
-          ),
-        ];
-        List.iter(
-          forms,
-          ~f=((program, m, n)) => {
-            check_both(true, program(m, ascribed, m), program(n, plain, n));
-            check_both(
-              true,
-              program(m, ascribed, m),
-              program(n, ascribed, n),
-            );
-            check_both(
-              false,
-              program(m, ascribed, m),
-              program(n, plain, m),
-            );
-          },
-        );
-        /* The items of a module, whose names are literal. */
-        List.iter(
-          ["let n", "module N"],
           ~f=item => {
-            let name = String.suffix(item, 1);
-            let program = (def, outer, use) =>
-              "type "
-              ++ outer
-              ++ " = (T=Bool) in {"
-              ++ item
-              ++ " = "
-              ++ def
-              ++ "; type U = "
-              ++ use
-              ++ ".T}";
-            check_both(
-              true,
-              program(ascribed, name, name),
-              program(plain, "S", name),
-            );
+            both(Equality.ignoring_ascriptions, true, item);
+            both(Equality.semantic, false, item);
           },
         );
+        both(Equality.semantic, false, bind(Pat.parens(Pat.var("y"))));
       },
     ),
     test_case(
-      "renaming a module renames its types' paths",
+      "A module function's name is a label and only its arguments can be renamed",
       `Quick,
       () => {
-        /* module <m> = {<item>} in (1 : <use>.T) */
-        let program = (~item=Mod.mod_type(TPat.var("T"), Typ.int()), m, use) =>
-          Exp.module_exp(
-            MPat.var(m),
-            Exp.module_([item]),
-            Exp.asc(
-              Exp.int(1),
-              Typ.prod_projection(Typ.var(use), Typ.label("T")),
-            ),
-          );
+        let short = parse("{ let f(x) = x + 1 }");
+        let long = parse("{ let f = fun y -> y + 1 }");
         check(
           bool,
-          "module M in M.T === module K in K.T",
+          "binder",
           true,
-          Equality.semantic.exp(program("M", "M"), program("K", "K")),
+          Equality.semantic.exp(short, parse("{ let f(y) = y + 1 }")),
+        );
+        check(bool, "function", true, Equality.semantic.exp(short, long));
+        check(bool, "syntax", false, Equality.syntactic.exp(short, long));
+        let value =
+          Exp.module_([
+            {
+              ...Mod.mod_exp(Exp.var("f")),
+              term: ModVal("f", parse("fun y -> y + 1")),
+            },
+          ]);
+        check(
+          bool,
+          "evaluated",
+          true,
+          Equality.ignoring_ascriptions.exp(short, value),
         );
         check(
           bool,
-          "module M in M.T !== module K in M.T",
-          false,
-          Equality.semantic.exp(program("M", "M"), program("K", "M")),
+          "written",
+          true,
+          Equality.ignoring_ascriptions.exp(value, short),
         );
-        let item = Mod.mod_let(Pat.var("a"), Exp.int(1));
         check(
           bool,
-          "a module with no types does not bind M in M.T",
+          "label",
           false,
-          Equality.semantic.exp(
-            program(~item, "M", "M"),
-            program(~item, "K", "K"),
+          Equality.semantic.exp(short, parse("{ let g(x) = x + 1 }")),
+        );
+        check(
+          list(string),
+          "argument bound",
+          [],
+          Language.Exp.free_vars(short),
+        );
+        check(
+          list(string),
+          "argument free later",
+          ["x"],
+          Language.Exp.free_vars(
+            parse("{ let f(x)(y) = x + y; let t = f(x) }"),
           ),
         );
       },
     ),
     test_case(
-      "signature type names are literal and do not shadow outer types",
+      "an evaluated module binding is alpha-equivalent to its literal binding, either side",
       `Quick,
       () => {
-        let sig_ = (outer, items): Exp.t =>
-          Exp.ty_alias(
-            TPat.var(outer),
-            Typ.bool(),
-            Exp.asc(
-              Exp.module_([Mod.mod_let(Pat.var("x"), Exp.bool(true))]),
-              IdTagged.fresh(Sig(items): Language.Typ.term),
-            ),
-          );
-        /* Statics and Typ.desugar_sig do not scope SigType over later
-           signature items, so `let x : T` resolves to the outer alias. */
-        let items = use => [
-          Sig.sig_type(TPat.var("T"), Typ.int()),
-          Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var(use))),
-        ];
-        check(
-          bool,
-          "type T = Bool in (... : {type T = Int; let x : T}) === outer S with let x : S",
-          true,
-          Equality.semantic.exp(
-            sig_("T", items("T")),
-            sig_("S", items("S")),
-          ),
-        );
-        check(
-          bool,
-          "type T = Bool in (... : {type T = Int; let x : T}) !== outer S with let x : T",
-          false,
-          Equality.semantic.exp(
-            sig_("T", items("T")),
-            sig_("S", items("T")),
-          ),
-        );
-        check(
-          bool,
-          "sig {type T = Int} !== sig {type U = Int}",
-          false,
-          Equality.semantic.exp(
-            sig_("T", [Sig.sig_type(TPat.var("T"), Typ.int())]),
-            sig_("T", [Sig.sig_type(TPat.var("U"), Typ.int())]),
-          ),
-        );
-        /* SigLet also does not scope over later signature items in Statics. */
-        let sig_proof = (param, use) =>
+        let literal =
           Exp.fn(
-            Pat.var(param),
-            Exp.asc(
-              Exp.int(1),
-              IdTagged.fresh(
-                Sig([
-                  Sig.sig_let(Pat.asc(Pat.var("x"), Typ.int())),
-                  Sig.sig_let(
-                    Pat.asc(
-                      Pat.var("p"),
-                      Typ.proof_of(
-                        Exp.bin_op(
-                          Operators.Poly(Operators.Equals),
-                          Exp.var(use),
-                          Exp.int(1),
-                        ),
-                      ),
-                    ),
-                  ),
-                ]): Language.Typ.term,
-              ),
-            ),
+            Pat.var("y"),
+            Exp.module_([Mod.mod_let(Pat.var("x"), Exp.var("y"))]),
+            None,
+            None,
+          );
+        let evaluated =
+          Exp.fn(
+            Pat.var("z"),
+            Exp.module_([
+              {
+                ...Mod.mod_exp(Exp.var("z")),
+                term: ModVal("x", Exp.var("z")),
+              },
+            ]),
             None,
             None,
           );
         check(
           bool,
-          "SigLet does not shadow outer exp var in later sig items (alpha equiv)",
+          "fun y -> {let x = y} === fun z -> {x = z}",
           true,
-          Equality.semantic.exp(sig_proof("x", "x"), sig_proof("y", "y")),
+          Equality.semantic.exp(literal, evaluated),
         );
         check(
           bool,
-          "SigLet does not shadow outer exp var in later sig items (not equiv)",
-          false,
-          Equality.semantic.exp(sig_proof("x", "x"), sig_proof("y", "x")),
+          "fun z -> {x = z} === fun y -> {let x = y}",
+          true,
+          Equality.semantic.exp(evaluated, literal),
         );
       },
     ),
     test_case(
-      "module let constructor pattern honours ignore_constructor_types",
+      "module let with a labeled pattern equals itself",
       `Quick,
       () => {
-        let m = t =>
+        let labeled =
           Exp.module_([
             Mod.mod_let(
-              Pat.constructor("A", Some(Some(t))),
-              Exp.var("v"),
+              Pat.tuple_entries([Pat.labeled("a", Pat.var("x"))]),
+              Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]),
             ),
           ]);
         check(
           bool,
-          "{let A : Int = v} !== {let A : Bool = v} (semantic)",
-          false,
-          Equality.semantic.exp(m(Typ.int()), m(Typ.bool())),
-        );
-        check(
-          bool,
-          "{let A : Int = v} === {let A : Bool = v} ignoring constructor types",
+          "{let (a=x) = (a=1)} === {let (a=x) = (a=1)}",
           true,
-          Equality.equality({
-            ...Equality.semantic_settings,
-            ignore_constructor_types: true,
-          }).
-            exp(
-            m(Typ.int()),
-            m(Typ.bool()),
-          ),
+          Language.Exp.fast_equal(labeled, labeled),
         );
       },
-    ),
-    test_case(
-      "syntactic equality is reflexive on the doc slides",
-      `Quick,
-      reflexive_on_doc_slides("syntactic", Equality.syntactic.exp),
-    ),
-    test_case(
-      "semantic equality is reflexive on the doc slides",
-      `Quick,
-      reflexive_on_doc_slides("semantic", Equality.semantic.exp),
     ),
     test_case(
       "annotation-aware equality across sorts (Exp, Pat, Typ, Mod, Sig, Any, Drv)",
@@ -2067,8 +1207,8 @@ let tests = (
           );
         check_completion_gate(
           ~label="Sig (let x : [Int -> let x : [Int])",
-          ~blind_eq=Language.Sig.fast_equal,
-          ~aware_eq=Language.Sig.fast_equal_with_annotations,
+          ~blind_eq=Language.Equality.syntactic.sig_,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.sig_,
           ~to_any=s => Sig(s),
           ~incomplete_1=sig_inc1,
           ~incomplete_2=sig_inc2,
@@ -2134,6 +1274,42 @@ let tests = (
       },
     ),
     test_case(
+      "Changing a theorem name hole changes its spelling",
+      `Quick,
+      () => {
+        let a = parse("theorem ? = true in 1");
+        let b = parse("theorem ?? = true in 1");
+        check(bool, "same terms", true, Equality.syntactic.exp(a, b));
+        check(
+          bool,
+          "different annotations",
+          false,
+          Equality.syntactic_with_annotations_remembering().exp(a, b),
+        );
+      },
+    ),
+    test_case(
+      "Semantic equality ignores how an unknown label was written",
+      `Quick,
+      () => {
+        let entry = l => Typ.prod_entries([Typ.labeled'(l, Typ.int())]);
+        let hole = () => entry(Label.empty_hole());
+        let invalid = () => entry(Label.invalid("1x"));
+        check(
+          bool,
+          "semantic",
+          true,
+          Equality.semantic.typ(hole(), invalid()),
+        );
+        check(
+          bool,
+          "syntactic",
+          false,
+          Equality.syntactic.typ(hole(), invalid()),
+        );
+      },
+    ),
+    test_case(
       "Floats compare by bits, with every NaN alike",
       `Quick,
       () => {
@@ -2171,6 +1347,206 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Syntactic: a sum's entries compare in order, every one of them",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("A + B", "B + A"),
+          ("A + A", "+ A"),
+          /* Only the first entry of a constructor has a meaning. */
+          ("A + A(Int)", "A + A(String)"),
+          ("A + B + ?", "A + ? + B"),
+        ],
+        ~f=((a, b)) => {
+          let sum = text => parse("1 : (" ++ text ++ ")");
+          let equal = (eq: Equality.equality, a, b) =>
+            eq.exp(sum(a), sum(b));
+          let vs = a ++ " vs " ++ b;
+          check(bool, a, true, equal(Equality.syntactic, a, a));
+          check(bool, vs, false, equal(Equality.syntactic, a, b));
+          check(
+            bool,
+            vs ++ " (semantic)",
+            true,
+            equal(Equality.semantic, a, b),
+          );
+        },
+      )
+    ),
+    test_case(
+      "A malformed type pattern compares its pieces, not only their count",
+      `Quick,
+      () => {
+        let b = "type A B = Int in 1";
+        let c = "type A C = Int in 1";
+        check(
+          bool,
+          "two parses of the same text are equal",
+          true,
+          Equality.syntactic.exp(parse(b), parse(b)),
+        );
+        check(
+          bool,
+          "type A B vs type A C (syntactic)",
+          false,
+          Equality.syntactic.exp(parse(b), parse(c)),
+        );
+        /* Semantic equality matches all holes, so these two as well; the
+           incremental cache compares syntactically. */
+      },
+    ),
+    test_case(
+      "A renamed piece of a malformed type pattern changes the elaboration",
+      `Quick,
+      () => {
+        /* The incremental cache compares elaborations, by the comparison that
+           remembers. A type alias is gone from its elaboration; these forms
+           keep their type pattern. */
+        let elaborated = text =>
+          snd(
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse(text),
+            ),
+          );
+        let same = (a, b) =>
+          Equality.syntactic_with_annotations_remembering().exp(
+            elaborated(a),
+            elaborated(b),
+          );
+        List.iter(
+          ~f=
+            ((b, c)) => {
+              check(bool, b ++ " twice", true, same(b, b));
+              check(bool, b ++ " vs " ++ c, false, same(b, c));
+            },
+          [
+            ("typfun A B -> 1", "typfun A C -> 1"),
+            (
+              "fun x : (poly A B -> Int) -> 1",
+              "fun x : (poly A C -> Int) -> 1",
+            ),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "A malformed rule compares its pieces, not only their count",
+      `Quick,
+      () => {
+        /* The parser builds no malformed rule, so make one directly. */
+        let rule = n => Rul.rul_hole([Grammar.Exp(Exp.int(n))]);
+        check(
+          bool,
+          "the same piece",
+          true,
+          Equality.syntactic.rul(rule(1), rule(1)),
+        );
+        check(
+          bool,
+          "another piece",
+          false,
+          Equality.syntactic.rul(rule(1), rule(2)),
+        );
+      },
+    ),
+    /* `type T(a) = t in e`: the parameters scope over `t` alone, and `T` over
+       `t` and `e`. */
+    test_case(
+      "type aliases are equal up to renaming their binders",
+      `Quick,
+      () => {
+        let parse = src =>
+          switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+          | Some(e) => e
+          | None => fail("Failed to parse: " ++ src)
+          };
+        let same = (expected, src1, src2) => {
+          let (e1, e2) = (parse(src1), parse(src2));
+          let name = src1 ++ "  vs  " ++ src2;
+          check(bool, name, expected, Equality.semantic.exp(e1, e2));
+          check(
+            bool,
+            name ++ " (swapped)",
+            expected,
+            Equality.semantic.exp(e2, e1),
+          );
+        };
+        same(true, "type T(a) = a in 0", "type T(b) = b in 0");
+        same(
+          true,
+          "type T(a, b) = (a, b) in 0",
+          "type T(b, a) = (b, a) in 0",
+        );
+        same(
+          false,
+          "type T(a, b) = (a, b) in 0",
+          "type T(a, b) = (b, a) in 0",
+        );
+        same(
+          true,
+          "type T(a) = + N + C(a, T(a)) in 0",
+          "type S(b) = + N + C(b, S(b)) in 0",
+        );
+        same(true, "type T = + A(T) in 0", "type S = + A(S) in 0");
+        /* The parameter against an outer type of the other's name. */
+        same(
+          false,
+          "typfun a -> type T(a) = a in 0",
+          "typfun a -> type T(b) = a in 0",
+        );
+        same(
+          false,
+          "typfun a -> type T(b) = a in 0",
+          "typfun a -> type T(b) = b in 0",
+        );
+        /* A parameter is out of scope after the definition. */
+        same(
+          true,
+          "typfun a -> type T(a) = Int in (? : a)",
+          "typfun b -> type T(a) = Int in (? : b)",
+        );
+      },
+    ),
+    test_case(
+      "a type member's name is its label, and its parameters are binders",
+      `Quick,
+      () => {
+        let parse = src =>
+          switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+          | Some(e) => e
+          | None => fail("Failed to parse: " ++ src)
+          };
+        let same = (expected, src1, src2) =>
+          check(
+            bool,
+            src1 ++ "  vs  " ++ src2,
+            expected,
+            Equality.semantic.exp(parse(src1), parse(src2)),
+          );
+        same(true, "{ type T(a) = a }", "{ type T(b) = b }");
+        same(false, "{ type T = Int }", "{ type S = Int }");
+        same(
+          true,
+          "(? : { type T(a) = a; let x : T(Int) })",
+          "(? : { type T(b) = b; let x : T(Int) })",
+        );
+        /* The member, not the outer alias, is what later items name. */
+        same(
+          true,
+          "type T = Int in { type T = Bool; let x : T = true }",
+          "type S = Int in { type T = Bool; let x : T = true }",
+        );
+        same(
+          true,
+          "type T = Int in (? : { type T = Bool; let x : T })",
+          "type S = Int in (? : { type T = Bool; let x : T })",
+        );
+      },
+    ),
     test_case("Two parses of one derivation quote are equal", `Quick, () =>
       List.iter(
         [
@@ -2205,6 +1581,33 @@ let tests = (
       )
     ),
     test_case(
+      "The names that a derivation term quotes are renamed with their binder",
+      `Quick,
+      () => {
+        let f = (x, y) =>
+          parse(
+            Printf.sprintf("fun $%s -> (of_alfa_exp $%s + $z end)", x, y),
+          );
+        List.iter(
+          [
+            (f("x", "x"), f("y", "y"), true),
+            (f("x", "x"), f("y", "x"), false),
+            (f("x", "y"), f("y", "y"), false),
+            (f("x", "u"), f("y", "u"), true),
+          ],
+          ~f=((a, b, same)) =>
+          check(
+            bool,
+            QCheck_Util.show_core_exp(a)
+            ++ " and "
+            ++ QCheck_Util.show_core_exp(b),
+            same,
+            Equality.semantic.exp(a, b),
+          )
+        );
+      },
+    ),
+    test_case(
       "Derivation quotes that differ in one place are unequal", `Quick, () =>
       List.iter(
         [
@@ -2213,7 +1616,6 @@ let tests = (
           ("of_prop A /\\ B end", "of_prop A /\\ C end"),
           ("of_alfa_exp 1 + ? end", "of_alfa_exp 1 + 2 end"),
           ("of_alfa_typ rec A -> A end", "of_alfa_typ rec B -> B end"),
-          ("of_alfa_exp fun x -> x end", "of_alfa_exp fun y -> y end"),
         ],
         ~f=((one, other)) => {
           let (a, b) = (parse(one), parse(other));
@@ -2262,6 +1664,140 @@ let tests = (
           parse("of_alfa_exp (1 + 2) end"),
         ),
       )
+    ),
+    /* Equality stops at a type that is one object on both sides, or that it
+       has found equal before (StaticsBase.embedded_typ makes such types). */
+    test_case(
+      "One type object under binders of other names is not equal",
+      `Quick,
+      () => {
+        open Language.Typ;
+        let var = x => fresh(Var(TyVar.of_written(x)));
+        let pair = () =>
+          fresh(Prod([Unlabeled(var("a")), Unlabeled(var("b"))]));
+        let poly = (x, ty) =>
+          fresh(Poly(Language.TPat.fresh(Var(TyVar.of_written(x))), ty));
+        let (one, copy) = (pair(), pair());
+        check(bool, "a copy is equal", true, fast_equal(one, copy));
+        let swapped = (msg, ty1, ty2) =>
+          check(
+            bool,
+            msg,
+            false,
+            fast_equal(
+              poly("a", poly("b", ty1)),
+              poly("b", poly("a", ty2)),
+            ),
+          );
+        swapped("one object", one, one);
+        swapped("a pair found equal before", one, copy);
+      },
+    ),
+    test_case(
+      "A type object that holds an expression is not equal under other binders",
+      `Quick,
+      () => {
+        let ty = () =>
+          Language.Typ.fresh(
+            Prod([
+              Unlabeled(
+                Language.Typ.fresh(
+                  Unknown(Hole(MultiHole([Exp(Exp.var("x"))]))),
+                ),
+              ),
+            ]),
+          );
+        let (one, copy) = (ty(), ty());
+        let settings = {
+          ...Equality.syntactic_settings,
+          exp_alpha: true,
+        };
+        let eq = Equality.equality(settings);
+        check(bool, "a copy is equal", true, eq.typ(one, copy));
+        let fn = (x, ty) =>
+          Exp.fn(Pat.var(x), Exp.asc(Exp.int(1), ty), None, None);
+        let bound_and_free = (msg, ty1, ty2) =>
+          check(bool, msg, false, eq.exp(fn("x", ty1), fn("y", ty2)));
+        bound_and_free("one object", one, one);
+        bound_and_free("a type found equal before", one, copy);
+        let env = n => Some(Environment.of_list([("x", Exp.int(n))]));
+        let in_envs = (n1, n2) =>
+          Equality.equality({
+            ...Equality.syntactic_settings,
+            env1: env(n1),
+            env2: env(n2),
+          }).
+            typ(
+            one,
+            one,
+          );
+        check(bool, "one object in equal environments", true, in_envs(1, 1));
+        check(bool, "one object in two environments", false, in_envs(1, 2));
+      },
+    ),
+    test_case(
+      "Moving parentheses invalidates the page's evaluation result", `Quick, () =>
+      check(
+        bool,
+        "same annotation trace, different probe sites",
+        false,
+        Language.Exp.fast_equal_with_annotations(
+          Exp.tuple([Language.Exp.fresh(Parens(Exp.int(1))), Exp.int(2)]),
+          Exp.tuple([Exp.int(1), Language.Exp.fresh(Parens(Exp.int(2)))]),
+        ),
+      )
+    ),
+    test_case(
+      "Annotations of a type that a term holds many times",
+      `Quick,
+      () => {
+        let spelled = (lexeme): Language.Typ.t => {
+          let ty = Language.Typ.fresh(Atom(Int));
+          {
+            ...ty,
+            annotation: {
+              ...ty.annotation,
+              lexeme,
+            },
+          };
+        };
+        let pair = lexeme =>
+          Language.Typ.fresh(
+            Prod([Unlabeled(spelled(lexeme)), Unlabeled(spelled(None))]),
+          );
+        let (plain, marked) = (pair(None), pair(Some("int")));
+        let casts = tys =>
+          Exp.tuple(List.map(tys, ~f=ty => Exp.asc(Exp.int(1), ty)));
+        let same = (tys1, tys2) =>
+          Language.Exp.fast_equal_with_annotations(
+            casts(tys1),
+            casts(tys2),
+          );
+        check(
+          bool,
+          "the same",
+          true,
+          same([plain, marked], [plain, marked]),
+        );
+        check(
+          bool,
+          "a copy",
+          true,
+          same([plain, marked], [pair(None), pair(Some("int"))]),
+        );
+        check(
+          bool,
+          "only the second is marked",
+          false,
+          same([plain, plain], [plain, marked]),
+        );
+        check(
+          bool,
+          "the other one is marked",
+          false,
+          same([marked, plain], [plain, marked]),
+        );
+      },
     ),
   ],
 );

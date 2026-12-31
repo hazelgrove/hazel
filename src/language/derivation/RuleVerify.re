@@ -5,7 +5,7 @@
   conclusion/premises drawn from the user's derivation, [verify] returns a list
   of [failure]s describing why the step does not match, or the empty list if it
   checks. [go_spec] walks the spec and the syntax in lockstep, binding
-  spec-side variables to their actual matches in a [map]; [go_test] then runs
+  all occurrences of each spec-side variable; [go_test] then runs
   the rule's side-conditions (e.g. membership, equality) over those bindings.
  */
 open Util;
@@ -45,22 +45,86 @@ type failure =
 
 exception Unreachable;
 
+/* Whether each of [ps] can have one of [qs] for itself that it fits: a
+   matching in a bipartite graph, found by augmenting paths. */
+let each_has_own = (~fits, ps: list(Drv.Exp.t), qs: list(Drv.Exp.t)): bool => {
+  let qs = Array.of_list(qs);
+  let owner = Array.create(~len=Array.length(qs), None);
+  /* Gives [p] a free one, or one whose owner can move to another. */
+  let rec place = (tried, p) =>
+    Array.existsi(qs, ~f=(i, q) =>
+      !tried[i]
+      && fits(p, q)
+      && {
+        tried[i] = true;
+        let is_free =
+          switch (owner[i]) {
+          | None => true
+          | Some(p') => place(tried, p')
+          };
+        if (is_free) {
+          owner[i] = Some(p);
+        };
+        is_free;
+      }
+    );
+  List.for_all(ps, ~f=p =>
+    place(Array.create(~len=Array.length(qs), false), p)
+  );
+};
+
+/* Whether filling the holes can make two contexts equal as sets. Any number
+   of hypotheses can be filled to be the same as one without holes in the
+   other context. Each of the rest needs a partner of its own there. (If each
+   side can be matched into the other, one matching does both.)
+
+   A yes is always right. A no is right unless both contexts have hypotheses
+   with holes; then two of one context might be filled to be the same as one
+   with a hole in the other, as in [?, ?] and [?], and this says no. */
+let fillable_ctx = (ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
+  let fits = Drv.Exp.eq(~skip_hole=true);
+  let is_complete = p => !DrvTerm.Any.contains_hole(Exp(p));
+  let distinct =
+    List.fold(~init=[], ~f=(ctx, p) =>
+      Drv.Exp.mem_ctx(p, ctx) ? ctx : [p, ...ctx]
+    );
+  let (ctx1, ctx2) = (distinct(ctx1), distinct(ctx2));
+  let fits_in = (ctx, ctx') => {
+    let complete = List.filter(ctx', ~f=is_complete);
+    ctx
+    |> List.filter(~f=p => !List.exists(complete, ~f=fits(p)))
+    |> each_has_own(~fits, _, ctx');
+  };
+  fits_in(ctx1, ctx2) && fits_in(ctx2, ctx1);
+};
+
 /* Whether two occurrences of a spec-side variable matched the same thing. */
-let agree = (syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
+let agree = (~skip_hole, syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
   switch (syntax, syntax') {
   | (Exp({ term: Ctx(ctx), _ }), Exp({ term: Ctx(ctx'), _ })) =>
-    Drv.Exp.eq_ctx(ctx, ctx')
+    skip_hole ? fillable_ctx(ctx, ctx') : Drv.Exp.eq_ctx(ctx, ctx')
   | (Exp(_) | Pat(_) | Typ(_) | TPat(_), _) =>
-    Drv.Any.eq(syntax, syntax', ~skip_hole=false)
+    Drv.Any.eq(syntax, syntax', ~skip_hole)
   };
+
+/* A blank in the conclusion can fit two incompatible premises. Keep each
+   incomplete context until a complete one fixes the set for the whole step. */
+let incomplete_context = ((_, syntax)) =>
+  switch ((syntax: Drv.Any.t)) {
+  | Exp({ term: Ctx(_) | Hole(_), _ }) => DrvTerm.Any.contains_hole(syntax)
+  | _ => false
+  };
+
+type matches = String.Map.t(list(specced));
 
 /* Walk a spec term and the concrete syntax in lockstep:
    - atomic specs (e.g. [Truth]) must match the syntax exactly;
-   - spec-side [Var(name)]s are looked up in [map] and either bound, or
-     required to match their previous binding (yielding [NotEqual] on a
+   - spec-side [Var(name)]s are looked up in [matches] and either bound, or
+     required to match their previous bindings (yielding [NotEqual] on a
      mismatch);
    - shape mismatches produce [FailMatch]. */
-let rec go_spec: ((map, list(failure)), specced) => (map, list(failure)) =
+let rec go_spec
+        : ((matches, list(failure)), specced) => (matches, list(failure)) =
         ((map, res) as info, (spec, syntax) as specced) => {
   let go_exp = (spec, syntax) =>
     go_spec(_, (Exp(spec), Exp(syntax)): specced);
@@ -72,14 +136,20 @@ let rec go_spec: ((map, list(failure)), specced) => (map, list(failure)) =
     go_spec(_, (TPat(spec), TPat(syntax)): specced);
   let failunbox = (map, [FailMatch(specced), ...res]);
   let register = s => {
-    switch (Map.find(map, s)) {
-    | Some((_, syntax') as specced') => (
-        map,
-        agree(syntax, syntax')
-          ? res : [NotEqual(specced, specced'), ...res],
-      )
-    | None => (Map.set(map, ~key=s, ~data=specced), res)
-    };
+    let previous = Map.find_multi(map, s);
+    let res =
+      List.fold(previous, ~init=res, ~f=(res, (_, other) as prior) =>
+        agree(~skip_hole=false, syntax, other)
+          ? res : [NotEqual(specced, prior), ...res]
+      );
+    let map =
+      switch (previous) {
+      | [first, ..._] when !incomplete_context(first) => map
+      | _ when incomplete_context(specced) =>
+        Map.add_multi(map, ~key=s, ~data=specced)
+      | _ => Map.set(map, ~key=s, ~data=[specced])
+      };
+    (map, res);
   };
   switch (spec, syntax) {
   | (Exp(spec), Exp(syntax)) =>
@@ -253,6 +323,25 @@ let go_test = (map: map, test: test): option(failure) => {
     fun
     | (_, TPat(syntax)) => syntax
     | _ => raise(Unreachable);
+  /* Evaluation erases annotations. Typing rules either match the
+     annotation explicitly or check it against the type of the binding. */
+  let binder = (s, ~annotation) => {
+    let (spec, _) as specced = lookup(s);
+    let rec name = p =>
+      switch (Drv.Pat.term_of(p)) {
+      | Var(x) => x
+      | Parens(p) => name(p)
+      | Cast(p, t) =>
+        annotation(spec, t);
+        name(p);
+      | Hole(_)
+      | Quote(_)
+      | InjL(_)
+      | InjR(_)
+      | Pair(_) => raise(Failure(FailUnbox((spec, Pat(p)), Pat(Var))))
+      };
+    name(pat_of_specced(specced));
+  };
   let rec go: type a. RuleFormula.t(a) => a = formula =>
     switch (formula.term) {
     | LookUpExp(s) => s |> lookup |> exp_of_specced
@@ -326,19 +415,7 @@ let go_test = (map: map, test: test): option(failure) => {
       f(exp_of_specced(specced));
     | UnboxExpVar(_) => raise(Unreachable)
     | UnboxPatVar({ term: LookUpPat(s), _ }) =>
-      let specced = lookup(s);
-      let rec f = p =>
-        switch (Drv.Pat.term_of(p)) {
-        | Var(s) => s
-        | Parens(p)
-        | Cast(p, _) => f(p)
-        | Hole(_)
-        | Quote(_)
-        | InjL(_)
-        | InjR(_)
-        | Pair(_) => raise(Failure(FailUnbox(specced, Pat(Var))))
-        };
-      f(pat_of_specced(specced));
+      binder(s, ~annotation=(_, _) => ())
     /* Listed because [Bigint.t] is abstract, so the compiler cannot tell
        that a number is never a pattern. */
     | UnboxPatVar({
@@ -352,22 +429,10 @@ let go_test = (map: map, test: test): option(failure) => {
       raise(Unreachable)
     | UnboxTypVar({ term: LookUpTyp(s), _ }) =>
       let specced = lookup(s);
-      let rec f = t =>
-        switch (Drv.Typ.term_of(t)) {
-        | Var(s) => s
-        | Parens(t) => f(t)
-        | Hole(_)
-        | Quote(_)
-        | Num
-        | Bool
-        | Arrow(_)
-        | Prod(_)
-        | Unit
-        | Sum(_)
-        | Rec(_)
-        | TypHole => raise(Failure(FailUnbox(specced, Typ(Var))))
-        };
-      f(typ_of_specced(specced));
+      switch (Drv.Typ.term_of(typ_of_specced(specced))) {
+      | Var(s) => s
+      | _ => raise(Failure(FailUnbox(specced, Typ(Var))))
+      };
     | UnboxTypVar(_) => raise(Unreachable)
     | UnboxTPatVar({ term: LookUpTPat(s), _ }) =>
       let specced = lookup(s);
@@ -378,26 +443,19 @@ let go_test = (map: map, test: test): option(failure) => {
       };
     | ExpVar(s) => Var(go(s)) |> Drv.Exp.fresh
     | HasType(e, t) => HasType(go(e), go(t)) |> Drv.Exp.fresh
-    | Binds({ term: LookUpPat(x), _ }, { term: LookUpTyp(t), _ }) =>
-      let (spec_x, _) as specced_x = lookup(x);
-      let specced_t = lookup(t);
-      let t = typ_of_specced(specced_t);
-      let rec name = p =>
-        switch (Drv.Pat.term_of(p)) {
-        | Var(x) => x
-        | Parens(p) => name(p)
-        | Cast(p, ann) =>
-          Drv.Typ.eq(ann, t, ~skip_hole=false)
-            ? name(p)
-            : raise(Failure(NotEqual((spec_x, Typ(ann)), specced_t)))
-        | Hole(_)
-        | Quote(_)
-        | InjL(_)
-        | InjR(_)
-        | Pair(_) => raise(Failure(FailUnbox(specced_x, Pat(Var))))
+    | Binds(mode, { term: LookUpPat(x), _ }, { term: LookUpTyp(t), _ }) =>
+      let expected = lookup(t);
+      let typ = typ_of_specced(expected);
+      let annotation = (spec, ann) =>
+        switch (mode) {
+        | `Plain => raise(Failure(FailUnbox(lookup(x), Pat(Var))))
+        | `Check =>
+          if (!Drv.Typ.eq(ann, typ, ~skip_hole=false)) {
+            raise(Failure(NotEqual((spec, Typ(ann)), expected)));
+          }
         };
-      let x = name(pat_of_specced(specced_x));
-      HasType(Var(x) |> Drv.Exp.fresh, t) |> Drv.Exp.fresh;
+      let x = binder(x, ~annotation);
+      HasType(Drv.Exp.fresh(Var(x)), typ) |> Drv.Exp.fresh;
     | Binds(_) => raise(Unreachable)
     | Type(t) => Type(go(t)) |> Drv.Exp.fresh
     | Fix(p, e) => Fix(go(p), go(e)) |> Drv.Exp.fresh
@@ -434,68 +492,6 @@ let go_test = (map: map, test: test): option(failure) => {
 
 type res = list(failure);
 
-/* Whether each of [ps] can have one of [qs] for itself that it fits: a
-   matching in a bipartite graph, found by augmenting paths. */
-let each_has_own = (~fits, ps: list(Drv.Exp.t), qs: list(Drv.Exp.t)): bool => {
-  let qs = Array.of_list(qs);
-  let owner = Array.create(~len=Array.length(qs), None);
-  /* Gives [p] a free one, or one whose owner can move to another. */
-  let rec place = (tried, p) =>
-    Array.existsi(qs, ~f=(i, q) =>
-      !tried[i]
-      && fits(p, q)
-      && {
-        tried[i] = true;
-        let is_free =
-          switch (owner[i]) {
-          | None => true
-          | Some(p') => place(tried, p')
-          };
-        if (is_free) {
-          owner[i] = Some(p);
-        };
-        is_free;
-      }
-    );
-  List.for_all(ps, ~f=p =>
-    place(Array.create(~len=Array.length(qs), false), p)
-  );
-};
-
-/* Whether filling the holes can make two contexts equal as sets. Any number
-   of hypotheses can be filled to be the same as one without holes in the
-   other context. Each of the rest needs a partner of its own there. (If each
-   side can be matched into the other, one matching does both.)
-
-   A yes is always right. A no is right unless both contexts have hypotheses
-   with holes; then two of one context might be filled to be the same as one
-   with a hole in the other, as in [?, ?] and [?], and this says no. */
-let fillable_ctx = (ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
-  let fits = Drv.Exp.eq(~skip_hole=true);
-  let is_complete = p => !DrvTerm.Any.contains_hole(Exp(p));
-  let distinct =
-    List.fold(~init=[], ~f=(ctx, p) =>
-      Drv.Exp.mem_ctx(p, ctx) ? ctx : [p, ...ctx]
-    );
-  let (ctx1, ctx2) = (distinct(ctx1), distinct(ctx2));
-  let fits_in = (ctx, ctx') => {
-    let complete = List.filter(ctx', ~f=is_complete);
-    ctx
-    |> List.filter(~f=p => !List.exists(complete, ~f=fits(p)))
-    |> each_has_own(~fits, _, ctx');
-  };
-  fits_in(ctx1, ctx2) && fits_in(ctx2, ctx1);
-};
-
-/* [agree], but for holes. */
-let could_agree = (syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
-  switch (syntax, syntax') {
-  | (Exp({ term: Ctx(ctx), _ }), Exp({ term: Ctx(ctx'), _ })) =>
-    fillable_ctx(ctx, ctx')
-  | (Exp(_) | Pat(_) | Typ(_) | TPat(_), _) =>
-    Drv.Any.eq(syntax, syntax', ~skip_hole=true)
-  };
-
 /* If this failure corresponds to a "partially correct" outcome — i.e. the
    user's syntax contains a hole in the position we were trying to match —
    return the [specced] that locates the hole. Otherwise return [None]. */
@@ -505,7 +501,7 @@ let partial_correct_specced: failure => option(specced) =
   | FailUnbox((_, syntax) as specced, _) =>
     DrvTerm.Any.is_hole(syntax) ? Some(specced) : None
   | NotEqual((_, syntax1) as specced1, (_, syntax2) as specced2) =>
-    could_agree(syntax1, syntax2)
+    agree(~skip_hole=true, syntax1, syntax2)
       ? DrvTerm.Any.contains_hole(syntax1)
           ? Some(specced1) : Some(specced2)
       : None
@@ -527,7 +523,7 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
       go_specs(xs, ys, go_spec(acc, (Exp(x), Exp(y))))
     | _ => acc
     };
-  let (map, res) =
+  let (matches, res) =
     go_specs(
       [concl, ...prems],
       [concl_syntax, ...prems_syntax],
@@ -546,7 +542,8 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
       | Some(failure) => [failure, ...res]
       }
     );
-  List.is_empty(res) ? go_tests(map, res, tests) : res;
+  List.is_empty(res) && !List.is_empty(tests)
+    ? go_tests(Map.map(matches, ~f=List.hd_exn), res, tests) : res;
 };
 
 /* Debug helper: print every rule's spec (premises, conclusion, test count)

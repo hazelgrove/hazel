@@ -21,6 +21,24 @@ let run = (actions: list(Action.t)): string =>
 
 let reformat_tests = [
   test_case(
+    "Automatic indentation keeps trailing spaces inside a completed form",
+    `Quick,
+    () => {
+      check(
+        string,
+        "body",
+        "let x = 1  \nin 2",
+        run(type_all("let x = 1  \nin 2")),
+      );
+      check(
+        string,
+        "parentheses",
+        "(\n  1  \n  + 2)",
+        run(type_all("(\n1  \n+ 2)")),
+      );
+    },
+  ),
+  test_case(
     "closing paren re-indents multiline contents",
     `Quick,
     () => {
