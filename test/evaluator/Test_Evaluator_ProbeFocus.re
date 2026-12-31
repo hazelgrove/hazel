@@ -680,16 +680,13 @@ let removed_pin =
         true,
         Option.is_none(removed.refractors.sample_focus.pinned_stack),
       );
-      /* KNOWN FAILURE #2985. A stale span still makes selection prefer
-         the first call. Only that exact outcome is excused. */
-      switch (removed.refractors.sample_focus.pinned_span) {
-      | Some({ probe_id, stack: [], opened: None })
-          when Id.equal(site, probe_id) =>
-        shows(ed, removed, 1, "1")
-      | stale =>
-        check(bool, "removed pin has no span", true, Option.is_none(stale));
-        shows(ed, removed, 1, "2");
-      };
+      shows(ed, removed, 1, "2");
+      check(
+        bool,
+        "removed pin has no span",
+        true,
+        Option.is_none(removed.refractors.sample_focus.pinned_span),
+      );
     },
   );
 
