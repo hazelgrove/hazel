@@ -206,27 +206,63 @@ let toggles: list((ProjectorKind.t, Action.probe)) = [
 ];
 
 /* A kind, the sort of a term that can have it, a program with one, and the
-   first token of a tile of it */
-let places: list((ProjectorKind.t, string, string, string)) = [
-  (Fold, "Exp", "fun (a, b) -> a", "fun"),
-  (Fold, "Pat", "fun (a, b) -> a", "("),
-  (Fold, "Typ", "let x : Int = ? in x", "Int"),
-  (Fold, "TPat", "type T(a, b) = Int in ?", "("),
-  (Fold, "Mod", "{ let x = 1 }", "let"),
-  (Fold, "Sig", "type S = { let x : Int } in ?", "let"),
-  (Fold, "MPat", "module M = ? in ?", "M"),
-  (Fold, "Drv", "of_alfa_exp 1 end", "1"),
-  (Checkbox, "Exp", "true", "true"),
-  (Slider, "Exp", "1", "1"),
-  (SliderF, "Exp", "1.5", "1.5"),
-  (Card, "Exp", "(Spades, Jack)", "("),
-  (Card, "Pat", "fun (Spades, _) -> 1", "("),
-  (Livelit, "Exp", "^slider(50)", "("),
-  (TextArea, "Exp", "\"a\"", "\"a\""),
-  (Table, "Exp", "[(a=1)]", "["),
-  (Csv, "Exp", "[]", "[]"),
-  (Keybinding, "Exp", "Unbound", "Unbound"),
-  (Color, "Exp", "Oklch(1.0, 0.1, 0.2)", "("),
+   first token of its tile, and distinctive words in its explanation */
+let places: list((ProjectorKind.t, string, string, string, string)) = [
+  (Fold, "Exp", "fun (a, b) -> a", "fun", "hides a function, which runs"),
+  (
+    Fold,
+    "Pat",
+    "fun (a, b) -> a",
+    "(",
+    "hides a pattern, which is still part",
+  ),
+  (Fold, "Typ", "let x : Int = ? in x", "Int", "hides a type, which"),
+  (
+    Fold,
+    "TPat",
+    "type T(a, b) = Int in ?",
+    "(",
+    "hides a type pattern, which",
+  ),
+  (Fold, "Mod", "{ let x = 1 }", "let", "hides a module item, which"),
+  (
+    Fold,
+    "Sig",
+    "type S = { let x : Int } in ?",
+    "let",
+    "hides a signature item,",
+  ),
+  (Fold, "MPat", "module M = ? in ?", "M", "hides a module name, which"),
+  (Fold, "Drv", "of_alfa_exp 1 end", "1", "hides a derivation-mode term,"),
+  (Checkbox, "Exp", "true", "true", "A checkbox for a boolean literal"),
+  (Slider, "Exp", "1", "1", "A slider for a number literal"),
+  (SliderF, "Exp", "1.5", "1.5", "A slider for a floating-point literal"),
+  (
+    Card,
+    "Exp",
+    "(Spades, Jack)",
+    "(",
+    "stands for a tuple of its suit and rank",
+  ),
+  (
+    Card,
+    "Pat",
+    "fun (Spades, _) -> 1",
+    "(",
+    "stands for a pattern of a suit and",
+  ),
+  (Livelit, "Exp", "^slider(50)", "(", "A livelit is a live GUI widget"),
+  (TextArea, "Exp", "\"a\"", "\"a\"", "A text box for a string literal"),
+  (Table, "Exp", "[(a=1)]", "[", "A table for a list of labeled tuples"),
+  (Csv, "Exp", "[]", "[]", "An import of a CSV file"),
+  (
+    Keybinding,
+    "Exp",
+    "Unbound",
+    "Unbound",
+    "A recorder for a keyboard shortcut",
+  ),
+  (Color, "Exp", "Oklch(1.0, 0.1, 0.2)", "(", "A color picker"),
 ];
 
 let sort_name = (code: option(Any.t)): string =>
@@ -280,35 +316,18 @@ let check_explained = (kind, (z, pr: Base.projector)) => {
 };
 
 let every_kind =
-  test_case(
-    "caret on every kind",
-    `Quick,
-    () => {
-      check(
-        list(string),
-        "each kind has a place or a toggle",
-        List.map(ProjectorKind.all, ~f=ProjectorKind.show)
-        |> List.sort(~compare=String.compare),
-        List.map(places, ~f=((kind, _, _, _)) => kind)
-        @ List.map(toggles, ~f=fst)
-        |> List.map(~f=ProjectorKind.show)
-        |> List.dedup_and_sort(~compare=String.compare),
-      );
-      List.iter(
-        places,
-        ~f=((kind, sort, source, token)) => {
-          let z = parse(source);
-          let p = Option.value_exn(tile(token, Zipper.unselect_and_zip(z)));
-          switch (project(kind, z, p)) {
-          | None => fail(source ++ ": no " ++ ProjectorKind.show(kind))
-          | Some((_, pr) as projected) =>
-            check(string, source, sort, sort_name(code_of(pr)));
-            check_explained(kind, projected);
-          };
-        },
-      );
-    },
-  );
+  test_case("every projector kind has a place or a toggle", `Quick, () => {
+    check(
+      list(string),
+      "each kind has a place or a toggle",
+      List.map(ProjectorKind.all, ~f=ProjectorKind.show)
+      |> List.sort(~compare=String.compare),
+      List.map(places, ~f=((kind, _, _, _, _)) => kind)
+      @ List.map(toggles, ~f=fst)
+      |> List.map(~f=ProjectorKind.show)
+      |> List.dedup_and_sort(~compare=String.compare),
+    )
+  });
 
 /* === What the sidebar and the cursor inspector show === */
 
@@ -360,40 +379,25 @@ let check_shows = (what: string, shown: string, part: string) =>
     String.is_substring(shown, ~substring=part),
   );
 
-/* A projector on the tile with this token, and a part of its text */
-let texts = [
-  (
-    ProjectorKind.Fold,
-    "fun (a, b) -> a",
-    "fun",
-    "hides a function, which runs",
-  ),
-  (Fold, "1 + 2", "+", "hides an expression, which runs as usual."),
-  (Fold, "fun (a, b) -> a", "(", "hides a pattern, which is still part"),
-  (Fold, "let x : Int = ? in x", "Int", "hides a type, which"),
-  (Fold, "type T(a, b) = Int in ?", "(", "hides a type pattern, which"),
-  (Fold, "{ let x = 1 }", "let", "hides a module item, which"),
-  (Fold, "type S = { let x : Int } in ?", "let", "hides a signature item,"),
-  (Fold, "module M = ? in ?", "M", "hides a module name, which"),
-  (Fold, "1", "1", "Remove the fold to see and edit it."),
-  (Card, "(Spades, Jack)", "(", "stands for a tuple of its suit and rank"),
-  (Card, "fun (Spades, _) -> 1", "(", "stands for a pattern of a suit and"),
-];
-
-let sidebar_text =
-  test_case("the sidebar's title and text", `Quick, () =>
-    List.iter(
-      texts,
-      ~f=((kind, source, token, text)) => {
-        let z = parse(source);
-        let p = Option.value_exn(tile(token, Zipper.unselect_and_zip(z)));
-        let (z, pr) = Option.value_exn(project(kind, z, p));
+/* Each placement names the code it covers in the rendered sidebar. */
+let sidebar_text = ((kind, sort, source, token, text)) =>
+  test_case(
+    ProjectorKind.show(kind) ++ " on " ++ sort ++ " at " ++ token,
+    `Quick,
+    () => {
+      let z = parse(source);
+      let p = Option.value_exn(tile(token, Zipper.unselect_and_zip(z)));
+      switch (project(kind, z, p)) {
+      | None => fail(source ++ ": no " ++ ProjectorKind.show(kind))
+      | Some((z, pr) as projected) =>
+        check(string, source, sort, sort_name(code_of(pr)));
+        check_explained(kind, projected);
         let shown =
           sidebar(editor_of(z), caret_at(Left, z, Projector(pr)));
         check_shows(source, shown, ProjectorKind.label(kind));
         check_shows(source, shown, text);
-      },
-    )
+      };
+    },
   );
 
 /* The caret on the first of these pieces: the sidebar's text */
@@ -558,7 +562,7 @@ let everywhere =
           List.concat_map(places, ~f)
           |> List.dedup_and_sort(~compare=String.compare);
         let found =
-          sorts_of(((_, _, source, _)) => {
+          sorts_of(((_, _, source, _, _)) => {
             let z = parse(source);
             shown(Zipper.unselect_and_zip(z))
             |> List.filter_map(~f=project(kind, z))
@@ -568,7 +572,7 @@ let everywhere =
                });
           });
         let listed =
-          sorts_of(((k, sort, _, _)) =>
+          sorts_of(((k, sort, _, _, _)) =>
             ProjectorKind.equal(k, kind) ? [sort] : []
           );
         check(list(string), ProjectorKind.show(kind), listed, found);
@@ -749,8 +753,19 @@ let random =
 let tests = (
   "HighlightProjector",
   fixed
-  @ [every_kind, everywhere, sidebar_text, inspector_label]
+  @ [every_kind, everywhere, inspector_label]
+  @ List.map(places, ~f=sidebar_text)
   @ [
+    sidebar_at(
+      "^^fold(1 + 2)",
+      shown_projector,
+      "hides an expression, which runs as usual.",
+    ),
+    sidebar_at(
+      "^^fold(1)",
+      shown_projector,
+      "Remove the fold to see and edit it.",
+    ),
     sidebar_at(
       "type ^^fold(T) = Int in ?",
       shown_projector,
