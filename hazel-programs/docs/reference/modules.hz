@@ -2,8 +2,8 @@
 
 # Separate items inside braces with semicolons. A final `;` #
 # leaves a hole for another item, as in { let x = 1; }. #
-# Use `module` for capitalized names. In ordinary patterns, #
-# including function parameters, use a lowercase name. #
+# Module names and parameters on a module may be capitalized. #
+# In a let or fun pattern, use a lowercase name. #
 # Modules are first-class values; their types are signatures. #
 
 
@@ -51,6 +51,12 @@ module M = {
   let result = 99
 } in
 
+# 6a. Give a module a type and a module that uses it. #
+# The first argument chooses the type of both values in the pair. #
+type Source(a) = { let value : a } in
+module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) } in
+module One = { let value = 1 } in
+test Twice@<Int>(One).pair == (1, 1) end;
 
 # B. QUALIFIED TYPE ACCESS #
 
@@ -89,21 +95,17 @@ module M = {
 let n = M in
 let x : n.T = 5 in
 
-# 10a. The expected type tells Hazel where to find Red. #
-# Color exports the type T. Color.Red would ask for a value member. #
-module Color = { type T = + Red + Blue } in
-let warm : Color.T = Red in
+# 10a. Shape exports Circle and Dot along with its sum T. #
+module Shape = { type T = + Circle(Int) + Dot } in
+let s = Shape.Circle(1) in
 
-# 10b. A local name for the sum lets us use Blue without an annotation. #
-type Shade = Color.T in
-let cool = Blue in
+# 10b. The expected type also tells Hazel where to find a bare Dot. #
+let point : Shape.T = Dot in
 
-# 10c. In a pattern Red still matches the constructor. #
-# In Red.code the newer module binding supplies the value. #
-module Red = { let code = 1 } in
-let code = case warm
-  | Red => Red.code
-  | Blue => 0
+# 10c. The same names work in patterns. #
+let code = case s
+  | Shape.Circle(n) => n
+  | Shape.Dot => 0
 end in
 
 # 11. Error: nonexistent type member #

@@ -17,6 +17,7 @@ type kind =
   | T
   | TP
   | MP
+  | H
   | M
   | S
   | DE
@@ -59,6 +60,7 @@ let leaves = {
   | T => ["Int", "a", "?", "??", "_", "`a-b`", "()", "{}"]
   | TP => ["t", "?", "??"]
   | MP => ["M", "?", "??", "_"]
+  | H => ["t", "?", "??"]
   | M => ["1", "let x = 1", "?", "module ? = {}"]
   | S => ["let x : Int", "type t = Int", "?", "module ? : {}"]
   | DE => ["a", "1", "true", "_", "[]", "()"]
@@ -73,6 +75,7 @@ let kinds: list((kind, Sort.t, string)) = [
   (T, Typ, "%t"),
   (TP, TPat, "%q"),
   (MP, MPat, "%n"),
+  (H, Hyp, "%h"),
   (M, Mod, "%m"),
   (S, Sig, "%s"),
   (DE, Drv(Exp), "%d"),
@@ -304,7 +307,7 @@ let print =
   );
 
 /* How many characters of the text are left of the caret. */
-let offset = (z: Zipper.t): int => {
+let offset_with = (~print, z: Zipper.t): int => {
   let left_of = ((a, (pre, _)): Ancestors.generation): Segment.t =>
     pre
     @ [
@@ -327,6 +330,8 @@ let offset = (z: Zipper.t): int => {
     };
   String.length(print(whole)) + inner;
 };
+
+let offset = offset_with(~print);
 
 /* Stand before a zero-width hole to reach the preceding character,
    or after it for forward Delete. */
@@ -1779,7 +1784,7 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
     oneof_list([
       "Int",
       "Int -> Int",
-      "1 : proof_of",
+      "1 : poly",
       "1 : Int",
       "(1 : A + B)",
       "1 : {let x : Int; type t = Int}",
@@ -2296,7 +2301,7 @@ let digit_edits =
     edit_digit_reads_whole,
   );
 
-/* Draw the caret on either side of a blank, or replace the blank.
+/* Draw the caret on either side of a blank, or select the blank.
    The word being put down needs a boundary on both sides. Brackets
    can meet and form one token. */
 let put_down_text = {
@@ -2329,7 +2334,7 @@ let put_down_text = {
       drop(at + 1, at + 1),
       drop(at, at + 1),
       (l ++ ")", String.length(l), String.length(l), l ++ "()", None),
-      ("(" ++ l, 1, 1 + String.length(l), "()", None),
+      ("(" ++ l, 1, 1 + String.length(l), "(" ++ l ++ ")", None),
     ]);
   };
   let show = ((text, from, until, expected, _)) =>
@@ -2566,6 +2571,7 @@ let members_with_in = {
     | DE
     | DT
     | MP
+    | H
     | DP => [];
   let gen = size => {
     let* tree = gen_tree(~forms, M, size) >|= text_of;
@@ -2956,9 +2962,6 @@ let left_by = (example): (string, Zipper.t) =>
     )
   };
 
-let reversed = (left, right) =>
-  Pieces(example(leaf(E, left ++ right), [left, right], [2, 1]));
-
 /* Unfinished programs that are not as typed from left to right, with a word of the
    form that kept its partners, and its offset */
 let kept_partners: list((example, (string, int))) = [
@@ -3259,11 +3262,11 @@ let edits_out_of_order = [
 let edits_around = [
   ("use module M={let x=1} in x", Cut(4, 13)),
   ("{module M:a={let x=1}}", Key(4, Right)),
-  /* And so can one before it: the `test` is the `hint`'s, `proof_of` is a
+  /* And so can one before it: the `test` is the `hint`'s, `poly` is a
      type's, and `|` is a `case`'s. */
   ("1 test 2 end", Type(0, "hint ")),
   ("hint a test true end", Cut(0, 7)),
-  ("= proof_of", Type(0, "type t ")),
+  ("= poly", Type(0, "type t ")),
   ("cas a | b => c", Type(3, "e")),
   ("{modulemodule M : a={let x=1}}", Over(Pasted, 1, 19, "x")),
   ("{type t = {let x : Int; type u}; let y = 1}", Cut(1, 10)),
@@ -3694,6 +3697,14 @@ let in_any_order = [
   entered_case(~retyped=9, ["", "f @< Int > > a"], [1, 2]),
   entered_case(["f @< a -", "> a >"], [2, 1]),
   entered_case(~speed=`Quick, ~retyped=2, ["(())"], [1]),
+  /* The name stands before the word `theorem` does. */
+  entered_case(~speed=`Quick, ["t", "heor", "em t = [] in {}"], [3, 2, 1]),
+  entered_case(
+    ~speed=`Quick,
+    ~entry=Pasted,
+    ["th", "eorem t=1 in ", "??"],
+    [3, 1, 2],
+  ),
   entered_case(~speed=`Quick, ["((", ")", ")"], [1, 3, 2]),
   entered_case(~speed=`Quick, [">= ", "="], [2, 1]),
   entered_case(~speed=`Quick, [">. ", "."], [2, 1]),
@@ -3730,8 +3741,8 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["of_ctx ", "a end"], [2, 1]),
   entered_case(~entry=Pasted, ["of_jdmt ", "a end"], [2, 1]),
   /* 2888/F42: and one that is a type's. */
-  entered_case(~entry=Pasted, ["", "1 : proof_of"], [1, 2]),
-  entered_case(~entry=Pasted, ["", "type t = proof_of in 1"], [1, 2]),
+  entered_case(~entry=Pasted, ["", "1 : poly"], [1, 2]),
+  entered_case(~entry=Pasted, ["", "type t = poly in 1"], [1, 2]),
   /* A sort that the fast parser gives an operator, and typing does not. */
   entered_case(~entry=Pasted, ["", "(1 : A + B)"], [1, 2]),
   /* 2888/F43 */
@@ -3983,7 +3994,7 @@ let touching_symbols = [
   ("let f=fun x->-x in f(-1)", "1"),
   ("case 1|a=>-a end", "-1"),
   ("type T=+A+B in (A:T)", "A"),
-  ("let x:+A+B=B in x", "B"),
+  ("let x:+A+Other=Other in x", "Other"),
   ("let f:Int->+A+B=fun x->A in f(-1)", "A"),
   ("let (x,y):(Int,+A)=(1,A) in x", "1"),
   /* No operator: one token, which is marked. */
@@ -4498,6 +4509,8 @@ let cached_copy = {
 };
 
 let retyped = [
+  "let m : {type t; type u(a) = (a,t); let x:u(t)} = c in m",
+  "1 : {type T(a); module M : {type U = T(Int)}}",
   "let m = {let a = 1; case a | b => c end; let d = 2} in m",
   "let m = {let f = if a then b else c; type t = Int} in m",
   "let m = {let f = fun x -> x; test f end; let d = 2} in m",
@@ -4521,6 +4534,9 @@ let typed_last = [
   ["", "1 : { x >", " y }"],
   ["{ ", "let ", "x = 1; x }"],
   ["1 : { ", "type ", "T = Int; type U = Int }"],
+  ["1 : { ", "type ", "T(a); let x : T(Int) }"],
+  ["1 : { type T(a)", " = a", "; let x : T(Int) }"],
+  ["1 : { type T(a)", " = ", "a; let x : T(Int) }"],
   ["case 1 ", "| ", "x => f(x) end"],
   ["", "let ", "x = f(1) in x"],
   ["(1 : a", ")", " -> (b)"],
@@ -5242,6 +5258,37 @@ let tests = [
   (
     "Typing Order: Edits",
     [
+      Alcotest.test_case(
+        "a pattern dot settles its receiver on both insertion and deletion",
+        `Quick,
+        () => {
+          List.iter(
+            [
+              ("let (x)", ""),
+              ("let (a=undefined ", ""),
+              ("let m(x)", "C(v)=A in v"),
+              ("fun ((M)", "C(y)) -> y"),
+              ("case x | make(A)", "C(i) => i end"),
+              ("case x | M.A", "C(y) => y end"),
+              ("case x | m", "N.C(y) => y end"),
+            ],
+            ~f=((left, right)) => {
+              let i = String.length(left);
+              check_no_fault(left ++ right, Type(i, "."));
+              check_no_fault(left ++ "." ++ right, Key(i, Right));
+            },
+          );
+          check_no_fault("fun (() . a)->_ @ 1", Wrap(7, 9, "("));
+          check_no_fault(
+            "let (a = undefined=)(?) . a ? (a=?in,b=??)",
+            Over(Pasted, 15, 17, "1"),
+          );
+          check_no_fault(
+            "let -1  of_alfa_typ 1 end  (true).theorems",
+            Folded(28, 37, Key_beside(Right, Right)),
+          );
+        },
+      ),
       /* Inserting the first rec leaves an unfinished one in its binder.
          Pasting the arrow can temporarily end the enclosing type at `-`. */
       Alcotest.test_case(
@@ -5560,7 +5607,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "test (_proof_object undefined end,eval {} in {}) end",
+        "test (_of_alfa_tpat undefined end,eval {} in {}) end",
         Folded(9, 25, Unfold),
       ),
       no_fault_case(
@@ -5616,7 +5663,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "module M : end [ proof_of = {??} in ?||a",
+        "module M : end [ poly = {??} in ?||a",
         Folded(11, 12, Key_beside(Left, Left)),
       ),
       no_fault_case(
@@ -5701,7 +5748,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "let 1.2::^x = proof_object () end in  ?? -> c",
+        "let 1.2::^x = of_alfa_tpat () end in  ?? -> c",
         Copied(3, 33, 9),
       ),
       no_fault_case(
@@ -5738,6 +5785,26 @@ let tests = [
     @ action_sequences
     @ rules_outlive_their_case
     @ [
+      Alcotest.test_case(
+        "a missing operator beside a line break starts an item on that edit",
+        `Quick,
+        () => {
+          let check = (root, text, actions) =>
+            ignore(action_sequence((root, text, actions)));
+          check(Mod, "type (T(?)) = ?...{}", [Insert("\n"), Insert("x")]);
+          check(Sig, "let x : Int", [Insert("\n"), Insert("x")]);
+          check(
+            Mod,
+            "type T = Int x",
+            [
+              Move(Local(Left, ByChar)),
+              Insert("\n"),
+              Destruct(Local(Left, ByChar)),
+            ],
+          );
+          check(Mod, "type T = Int", [Insert("\n"), Paste("A(x)")]);
+        },
+      ),
       Alcotest.test_case(
         "a kept `in` leaves the same operand gap across a line break or comment",
         `Quick,
@@ -6006,12 +6073,7 @@ let tests = [
     @ [combining_in_text]
     @ List.map(
         ~f=agent_wrote,
-        [
-          "(1 : A + B)",
-          {|"a\"b"|},
-          "1 : proof_of",
-          "let s = \"a\r\nb\" in s",
-        ],
+        ["(1 : A + B)", {|"a\"b"|}, "1 : poly", "let s = \"a\r\nb\" in s"],
       ),
   ),
   ("Typing Order: Agent", agent_members @ agent_expressions @ agent_previews),

@@ -16,6 +16,7 @@ let non_drv_sorts: list(Sort.t) = [
   Mod,
   Sig,
   MPat,
+  Hyp,
 ];
 
 let sort_strings = () =>
@@ -172,9 +173,7 @@ let constructor_map_pairs = () => {
     eq(repeated(2), [a(Some(4)), a(Some(2)), b(None)]),
   );
   let meet =
-    ConstructorMap.meet(~size=Fn.const(0), Int.equal, (x, y) =>
-      x == y ? Some(x) : None
-    );
+    ConstructorMap.meet(Int.equal, (x, y) => x == y ? Some(x) : None);
   check(
     option(map),
     "meet: same payload",
@@ -252,6 +251,7 @@ let info_kind: Info.t => string =
   | InfoTPat(_) => "tpat"
   | InfoMod(_) => "mod"
   | InfoSig(_) => "sig"
+  | InfoHyp(_) => "hyp"
   | InfoMPat(_) => "mpat"
   | InfoLabel(_) => "label"
   | Secondary(_) => "secondary"
@@ -376,6 +376,7 @@ let info_classes_modules = () => {
         | InfoMod(_)
         | InfoSig(_)
         | InfoMPat(_) => true
+        | InfoHyp(_)
         | InfoExp(_)
         | InfoPat(_)
         | InfoTyp(_)

@@ -450,29 +450,29 @@ in f(A(42))|},
   /* Integration tests - complex real-world scenarios (originally from user bug report) */
   probe_line_test(
     "Probe on case containing if inside multiarg function with type annotation",
-    {|type Exp = + Var(String) in
+    {|type Exp = + Ident(String) in
 let subst: (Exp, String, Exp) -> Exp =
 fun (v, name, e) ->
 ^^probe(case e
-| Var(x) =>
+| Ident(x) =>
 if x == name then v else e
 end)
-in subst(Var("foo"), "foo", Var("bar"))|},
-    /* x="bar", name="foo", so x==name is false, result is e=Var("bar") */
-    [(3, ["Var(\"bar\")"])],
+in subst(Ident("foo"), "foo", Ident("bar"))|},
+    /* x="bar", name="foo", so x==name is false, result is e=Ident("bar") */
+    [(3, ["Ident(\"bar\")"])],
   ),
   probe_line_test(
     "Probe on if inside case inside function with type annotation",
-    {|type Exp = + Var(String) in
+    {|type Exp = + Ident(String) in
 let subst: (Exp, String, Exp) -> Exp =
 fun (v, name, e) ->
 case e
-| Var(x) =>
+| Ident(x) =>
 ^^probe(if x == name then v else e)
 end
-in subst(Var("foo"), "foo", Var("bar"))|},
-    /* x="bar", name="foo", so x==name is false, result is e=Var("bar") */
-    [(5, ["Var(\"bar\")"])],
+in subst(Ident("foo"), "foo", Ident("bar"))|},
+    /* x="bar", name="foo", so x==name is false, result is e=Ident("bar") */
+    [(5, ["Ident(\"bar\")"])],
   ),
   /* Case inside function (without type annotation for contrast) */
   probe_line_test(
@@ -848,18 +848,20 @@ even(4)|},
 ];
 
 let ascription_tests = [
-  /* Basic ascriptions with unknown type (?) */
-  /* The tuple a value is lifted into has the value's id: there is one sample,
-     also when the value does not have the entry's type. */
+  /* A probe on the written expression sees its value once, before
+     the inferred label is added. A probe on the binding, its use or
+     the whole ascription sees the tuple. */
   probe_line_test(
     "Probe on a value lifted into a labeled tuple",
-    "let y = 1 in let r : (a=Int) = ^^probe(y + 1) in r",
-    [(0, ["(a=2)"])],
+    {|let y = 1 in let r : (a=Int) = ^^probe(y + 1)
+in ^^probe(r)|},
+    [(0, ["2"]), (1, ["(a=2)"])],
   ),
   probe_line_test(
     "Probe on a value of the wrong type lifted into a labeled tuple",
-    "let y = 1 in let r : (a=String) = ^^probe(y + 1) in r",
-    [(0, ["(a=2)"])],
+    {|let y = 1 in let r : (a=String) = ^^probe(y + 1)
+in ^^probe(r)|},
+    [(0, ["2"]), (1, ["(a=2)"])],
   ),
   probe_line_test(
     "Probe with unknown type ascription",
@@ -929,13 +931,32 @@ in f(1)|},
   /* Value coercions via ascription */
   probe_line_test(
     "Probe in let with labeled tuple type (value coercion)",
-    {|let x : (l=String) = ^^probe("a") in x|},
-    [(0, ["(l=\"a\")"])],
+    {|let ^^probe(x) : (l=String) =
+  ^^probe("a") in x|},
+    [(0, [{|(l="a")|}]), (1, [{|"a"|}])],
   ),
   probe_line_test(
     "Probe with outer ascription (singleton tuple coercion)",
     {|^^probe("a") : (l=String)|},
-    [(0, ["(l=\"a\")"])],
+    [(0, [{|"a"|}])],
+  ),
+  probe_line_test(
+    "Probe on the whole ascription sees the added label",
+    {|^^probe("a" : (l=String))|},
+    [(0, [{|(l="a")|}])],
+  ),
+  probe_line_test(
+    "Probe on a test under two inferred labels",
+    {|let t : (a=(b=())) = ^^probe(test true end)
+in ^^probe(t)|},
+    [(0, ["()"]), (1, ["(a=(b=()))"])],
+  ),
+  probe_line_test(
+    "Probe on a constructor argument before its field is cast",
+    {|type T = + C((a=?)) in
+let t = C(^^probe(1))
+in ^^probe(t)|},
+    [(1, ["1"]), (2, ["C(a=1)"])],
   ),
   /* Compound expressions with ascriptions */
   probe_line_test(
