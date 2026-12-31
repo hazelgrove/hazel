@@ -380,16 +380,12 @@ let symbolic = (s, part: Part.t): value => {
   };
 };
 
-let step_into = (p: path, step, typ) => {
+/* [about]: what is known of what is there. */
+let step_into = (p: path, step, ~about, typ) => {
   root: p.root,
   steps: [step, ...p.steps],
   typ,
-  about:
-    switch (step) {
-    | Field(name) => Known.member(p.about, name)
-    | Argument(_)
-    | Types(_) => Known.result_of(p.about)
-    },
+  about,
   base:
     switch (step) {
     | Field(_) => Some(Option.value(p.base, ~default=p))
@@ -523,6 +519,12 @@ let through = (step, f) => {
     };
   Exn.protect(~f, ~finally=after);
 };
+
+/* VALID for the life of the written extension. In two tuple literals
+   the labels and open slots do not depend on the arguments. Keep just
+   the parts, never the values that their parameters stand for. */
+let literal_extensions: ObjectTable.t(Part.t, option(Part.tuple(Part.t))) =
+  ObjectTable.create();
 
 /* RULE. `τ ⇓ ω`: reduce until no rule applies at the head,
 
@@ -796,17 +798,29 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
     | None => nothing_of([e])
     };
   | Extend(a, b) =>
-    let (a, b) = (operand(a), operand(b));
-    switch (a.head, b.head) {
-    | (Prod({ entries: left, _ }), Prod({ entries: right, _ })) =>
-      switch (extension(Lazy.force(left), Lazy.force(right))) {
-      | Some(entries) => give(Prod(Part.tuple(entries)))
+    let (left, right) = (operand(a), operand(b));
+    switch (left.head, right.head) {
+    | (Prod(l), Prod(r)) =>
+      let product =
+        switch (a.form, b.form) {
+        | (Prod(l), Prod(r)) =>
+          /* As for Prod, taking one field need not instantiate its siblings.
+             A(t) can ask for a different one at every A([t]). */
+          ObjectTable.find_or_add(literal_extensions, part, () =>
+            extension(l, r)
+          )
+          |> Option.map(~f=Part.map_tuple(~f=here))
+        /* The labels themselves may have come from other definitions. */
+        | _ => extension(l, r)
+        };
+      switch (product) {
+      | Some(tuple) => give(Prod(tuple))
       /* A label that is a hole could be one of the other's. */
       | None => nothing
-      }
+      };
     /* Only tuples extend each other: an error where it is written
        (Mark.TypWantProduct). */
-    | _ => nothing_of([a, b])
+    | _ => nothing_of([left, right])
     };
   | Member(p, name) => member(s, c, path(s, p, env), name)
   | Type_of(p) =>
@@ -849,10 +863,16 @@ and entry = (s, e: seen, name): option(value) =>
     };
   | _ => None
   }
-and extension = (left, right) => {
-  let entries = List.map(~f=({ value, _ }: Part.entry(value)) => value);
+and extension
+    : 'a. (Part.tuple('a), Part.tuple('a)) => option(Part.tuple('a)) =
+    (left, right) => {
+  let (left, right) = (
+    Lazy.force(left.entries),
+    Lazy.force(right.entries),
+  );
+  let entries = List.map(~f=({ value, _ }: Part.entry('a)) => value);
   let is_open_entry = entry =>
-    List.exists(left @ right, ~f=(e: Part.entry(value)) =>
+    List.exists(left @ right, ~f=(e: Part.entry('a)) =>
       phys_equal(e.value, entry) && Part.is_open(e)
     );
   let (l, r) = (entries(left), entries(right));
@@ -867,22 +887,24 @@ and extension = (left, right) => {
         }
       );
     Some(
-      switch (entries) {
-      | []
-      | [_] => entries
-      | [_, _, ..._] =>
-        List.map(entries, ~f=({ value, closed }) =>
-          TupleEntry.is_explicit_nonlabel(value)
-            ? {
-              Part.value: Unlabeled(TupleEntry.value(value)),
-              closed: true,
-            }
-            : {
-              value,
-              closed,
-            }
-        )
-      },
+      Part.tuple(
+        switch (entries) {
+        | []
+        | [_] => entries
+        | [_, _, ..._] =>
+          List.map(entries, ~f=({ value, closed }) =>
+            TupleEntry.is_explicit_nonlabel(value)
+              ? {
+                Part.value: Unlabeled(TupleEntry.value(value)),
+                closed: true,
+              }
+              : {
+                value,
+                closed,
+              }
+          )
+        },
+      ),
     );
   };
 }
@@ -982,7 +1004,13 @@ and path = (s, p: Part.path, env: env): path => {
           | None => None
           }
         );
-      step_into(f, Argument(argument(x)), typ) |> by_first_name(s, typ);
+      step_into(
+        f,
+        Argument(argument(x)),
+        ~about=Known.result_of(f.about),
+        typ,
+      )
+      |> by_first_name(s, typ);
     | Instantiate(p, args) =>
       let p = read(p);
       let args = List.map(args, ~f=part);
@@ -996,7 +1024,8 @@ and path = (s, p: Part.path, env: env): path => {
           | None => None
           }
         );
-      step_into(p, Types(args), typ) |> by_first_name(s, typ);
+      step_into(p, Types(args), ~about=Known.result_of(p.about), typ)
+      |> by_first_name(s, typ);
     };
   read(p);
 }
@@ -1071,6 +1100,7 @@ and path_of_part = (s, part, env) =>
   | { form: Name(x), _ } => Some(module_named(s, x))
   | _ => None
   }
+/* A member of a module, or an entry of a tuple by its label. */
 and field = (s, p: path, name) => {
   let typ =
     lazy(
@@ -1084,13 +1114,42 @@ and field = (s, p: path, name) => {
       | None =>
         switch (type_at(s, p)) {
         | Some(Unknown(_) as head) => Some(Made(head))
+        | Some(Prod({ named, _ })) =>
+          Some(Option.value(named(name), ~default=Made(unknown)))
         | Some(_)
         | None => None
         }
       }
     );
-  step_into(p, Field(name), typ) |> by_first_name(s, typ);
-};
+  step_into(p, Field(name), ~about=known_of_field(s, p, name), typ)
+  |> by_first_name(s, typ);
+}
+/* What is known of the entries of a tuple has them by their places, which its type says. */
+and known_of_field = (s, p: path, name) =>
+  switch (p.about.parts) {
+  | Entries(_) =>
+    let place =
+      switch (type_at(s, p)) {
+      | Some(Prod({ entries, _ })) =>
+        List.findi(
+          Lazy.force(entries), ~f=(_, { value, _ }: Part.entry(value)) =>
+          Option.exists(
+            TupleEntry.known_label_name(value),
+            ~f=String.equal(name),
+          )
+        )
+      | Some(_)
+      | None => None
+      };
+    switch (place) {
+    | Some((i, _)) => Known.entry(p.about, i)
+    | None => Known.nothing
+    };
+  | Members(_)
+  | Result(_)
+  | Elements(_)
+  | Nothing => Known.member(p.about, name)
+  };
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);
 
@@ -2001,9 +2060,8 @@ type use =
   | Compatible
   | Exact;
 
-let uses_of_parameters = (~casts, ctx, ~params, ~entry, fn: Typ.t): list(use) => {
-  let s = scope(~casts, ctx);
-  let (n, head) = at_new(s, ~params, ~then_=entry, of_typ(s, fn));
+let uses_of_parameters = (s, ~params, ~entry, fn: value): list(use) => {
+  let (n, head) = at_new(s, ~params, ~then_=entry, fn);
   let needs = needs(s, Made(head));
   List.init(n, ~f=i =>
     switch (

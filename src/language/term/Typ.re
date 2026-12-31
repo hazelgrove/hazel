@@ -2386,8 +2386,8 @@ let at_this = (this: t, path: t): t =>
   | Path(This) => this
   | _ => path
   };
-let resolved = (~this: t) =>
-  Known.map_members(~f=TypWalk.map_roots(at_this(this)));
+let resolved = (~this: t, k) =>
+  Known.map_members(~f=TypWalk.map_roots(at_this(this)), k);
 
 /* The places of a name that are other modules, itself first if it is one, each with
    that one's path. What is in a module that is at two of them is at the first. */
@@ -2477,6 +2477,9 @@ let hidden_in_scope = ctx =>
 let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
   let by = (p, alias: option(t)) =>
     switch (alias) {
+    /* A hole can stand for either of two different things. It gives neither
+       another name, even if both M and M.x have it as their path. */
+    | Some(alias) when Known.is_a_hole(alias) => p
     | Some({ term: Path(Call(_) | Instantiate(_)), _ } as alias) =>
       written_spelling(at, alias)
     | Some(alias) => alias
@@ -4498,18 +4501,20 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       : Trampoline.t(list(IdTagged.IdTag.called)) => {
     switch (c.part.form) {
     | Apply(fn, xs) =>
-      let typ_at = part => typ_of(s, Definition.value(s, part, c.env));
-      /* An argument that is not needed is not gone through. */
+      /* Ask the callee at its arguments. Writing it out and reading it back
+         loses its head, so a chain of calls through entries is followed from
+         the start again for every name on the way. */
+      let fn = Definition.value(s, fn, c.env);
       let uses =
         Definition.uses_of_parameters(
-          ~casts=false,
-          ctx,
+          s,
           ~params=List.length(xs),
           ~entry=[],
-          typ_at(fn),
+          fn,
         );
+      /* An argument that is not needed is not gone through. */
       let arg = (i, x) => {
-        let ty = typ_at(x);
+        let ty = typ_of(s, Definition.value(s, x, c.env));
         switch (forms.in_names, List.nth(uses, i)) {
         | (Some(forms), Some(Compatible | Exact)) =>
           Trampoline.Next(() => out(Lazy.force(forms), ctx, ty))
@@ -4526,8 +4531,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
           List.mapi(xs, ~f=Tuple2.create),
         );
       let args = [argument_group(xs), ...args];
-      let { calls, at, _ }: Definition.seen =
-        Definition.look(s, Definition.value(s, fn, c.env));
+      let { calls, at, _ }: Definition.seen = Definition.look(s, fn);
       let itself =
         switch (at) {
         | Closure(at) => [at]
@@ -5683,6 +5687,9 @@ let leave_scope =
       /* A simple alias ends with its name. A call can keep its spelling
          by replacing just the names that end, including in its views. */
       let ends = x => !keep(x) && has_ended(x);
+      let spelled = name =>
+        has_arguments_or_view(name) && changes(name)
+          ? spell_path(~at=inner, ~resolve=ends, inner, name) : name;
       let ty =
         map_names(
           ~paths=true,
@@ -5690,12 +5697,7 @@ let leave_scope =
             (name, _) =>
               has_arguments_or_view(name)
               || !List.exists(free_vars(name), ~f=ends),
-          ~f=
-            name =>
-              go(
-                has_arguments_or_view(name) && changes(name)
-                  ? spell_path(~at=inner, ~resolve=ends, inner, name) : name,
-              ),
+          ~f=name => go(spelled(name)),
           ty,
         );
       let written_out = (ty, definition) =>
@@ -5705,8 +5707,22 @@ let leave_scope =
         switch (ended_value(x)) {
         | Some({ id, known: { at: Some(_), _ }, _ }) =>
           go(
+            /* It can be called by a view of x, as `(x : S)`. That ends with x, and
+               would lead back here. */
             Hashtbl.find_or_add(first_names, id, ~default=() =>
-              canonical_path(inner, ty)
+              map_names(
+                ~paths=true,
+                ~keep=
+                  (name, _) =>
+                    !
+                      List.mem(
+                        free_vars(spelled(name)),
+                        x,
+                        ~equal=TyVar.equal,
+                      ),
+                ~f=Fn.id,
+                canonical_path(inner, ty),
+              )
             ),
           )
         | Some(entry) => keep(x) ? ty : by_hidden_name(entry)
@@ -5821,14 +5837,18 @@ let leave_scope =
   and in_an_entry = ty =>
     leave(~keep=_ => false, ~bound=[], ~inner, in_entries, ty)
   and in_what_is_known = known =>
-    /* Most scopes that end leave all that is known as it is. */
-    List.exists(TypWalk.mentioned_vars_in_known(known), ~f=has_ended)
-      ? Known.map(known, ~made=known_in_entries, ~f=path =>
+    Known.map(
+      known,
+      ~through=
+        parts =>
+          List.exists(TypWalk.mentioned_vars_in_parts(parts), ~f=has_ended),
+      ~made=known_in_entries,
+      ~f=
+        path =>
           Some(
             changes(path) ? in_an_entry(canonical_path(inner, path)) : path,
-          )
-        )
-      : known;
+          ),
+    );
   {
     typ: leave(~keep, ~bound=[], ~inner, once()),
     known: in_what_is_known,
@@ -6075,13 +6095,13 @@ let meet_of =
   and by_arguments = (~making, ~bound, ~through=true, ctx, a, b) =>
     switch (term_of(a), term_of(b)) {
     | (TypParamAp(f, xs), TypParamAp(g, ys)) when is(Equal, ctx, f, g) =>
+      let s = Definition.scope(~casts=labels_known, ctx);
       let uses =
         Definition.uses_of_parameters(
-          ~casts=labels_known,
-          ctx,
+          s,
           ~params=0,
           ~entry=[],
-          f,
+          Definition.of_typ(s, f),
         );
       let argument = (i, (x, y)) =>
         switch (List.nth(uses, i)) {
@@ -7114,7 +7134,11 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
   let same_name = (x: IdTagged.IdTag.called, y: IdTagged.IdTag.called) => {
     let arg = (x, y) =>
       switch (args) {
-      | None => meet(ctx, x, y)
+      | None =>
+        /* Stop at the written arguments. The meet alone takes the first
+           of two equal types, so reversing a list could change its name. */
+        let+ met = meet(ctx, x, y);
+        Option.value(written_shorter(ctx, x, y), ~default=met);
       | Some(visits) =>
         TypWalk.visit_pair(visits, x, y, () =>
           meet(ctx, x, y)

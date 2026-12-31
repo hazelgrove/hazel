@@ -754,5 +754,18 @@ and grows = (s, heads: list((Part.t, seen))): bool => {
 
 let recursive_call = s => first_staying(~is_staying=comes_back(s), s);
 
-let grows = (s, v) =>
-  List.exists(calls(s, v), ~f=c => Lazy.force(written(s, c.part).grows));
+/* The first call P(Int) need not itself be on the cycle: it can lead
+   to P([a]) in the body. Follow the same edges as [written], once per
+   part of the text, however many arguments it is called at. */
+let grows = (s, v) => {
+  let seen = Hash_set.create((module Int));
+  let rec visit = (part: Part.t) =>
+    if (Hash_set.mem(seen, part.id)) {
+      false;
+    } else {
+      Hash_set.add(seen, part.id);
+      Lazy.force(written(s, part).grows)
+      || List.exists(parts_called(s, look(s, symbolic(s, part))), ~f=visit);
+    };
+  List.exists(calls(s, v), ~f=c => visit(c.part));
+};

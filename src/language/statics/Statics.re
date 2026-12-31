@@ -3609,7 +3609,11 @@ and uexp_to_info_map_core =
           );
         switch (MatchedTyp.head(ctx, info_e1.elab_syn_ty).term) {
         | Prod(ts) =>
-          project(ts, ~projected=Fun.id, ~known=Known.entry(info_e1.known))
+          project(
+            ts,
+            ~projected=Fun.id,
+            ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
+          )
         | List(elem) =>
           switch (MatchedTyp.head(ctx, elem).term) {
           | Prod(ts) =>
@@ -8700,12 +8704,14 @@ and resolved_utyp_to_info_map_once =
         | operands => mark_own_entries(publish(m), tbody, operands)
         }
       };
+    /* The provisional kind binds the name while checking the body.
+       Let add judge the resulting type: this rec or one under it
+       may have been replaced by ?. */
     add(
       ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
       ~ty=
         List.is_empty(definition_marks)
           ? Rec(utpat, body.ty) |> rewrap : Unknown(Internal) |> Typ.temp,
-      ~typ_kind,
       ~definition_marks,
       m,
     );
