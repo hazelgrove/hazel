@@ -10,7 +10,7 @@ index e9884603e3..02b9e7f2c5 100644
 +        run: |
 +          node --test .github/scripts/plan-checks.test.js
 +          python3 -m unittest discover -s bench -p test_pr_laws.py
- 
+
        # Offline and about a second; stubs bisect-ppx-report and needs node.
        - name: Test the coverage report script
 diff --git a/.github/workflows/extended-tests.yml b/.github/workflows/extended-tests.yml
@@ -18,7 +18,7 @@ index efd2bdc27f..7fc1fb6662 100644
 --- a/.github/workflows/extended-tests.yml
 +++ b/.github/workflows/extended-tests.yml
 @@ -42,50 +42,10 @@ concurrency:
- 
+
  jobs:
    Plan:
 -    name: Choose the seeds
@@ -69,7 +69,7 @@ index efd2bdc27f..7fc1fb6662 100644
 +    with:
 +      seed: ${{ inputs.seed || '' }}
 +      factor: ${{ inputs.factor || '' }}
- 
+
    Extended:
      name: Extended property tests, seed ${{ matrix.run.seed }}
 @@ -214,6 +174,10 @@ jobs:
