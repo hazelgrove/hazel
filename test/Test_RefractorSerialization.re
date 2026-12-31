@@ -296,6 +296,13 @@ let grouping_tests = [
       check_sum(Test_Editing.perform(Zipper.init(), [Paste(code)]));
     },
   ),
+  test_load(
+    ~name=
+      "An optional leading plus inside statics keeps a later probe grouped",
+    ~code="let f : ^^statics(+ A + B) -> Int = ? in ^^probe(1+2)*3",
+    ~term="let f : ( + A + B) -> Int = ? in (1+2)*3",
+    ~printed="let f : (^^statics(+ A + B)) -> Int = ? in (^^probe(1+2))*3",
+  ),
   test_load_unchanged(
     ~name="A probe between commas is already grouped",
     ~code="(0,^^probe(1+2),4)",
