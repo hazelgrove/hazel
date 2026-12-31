@@ -44,11 +44,14 @@ To load the edited lesson, replace its source file and rebuild.
 **Export Submission** still saves a submission as JSON.
 
 Start each marker at column zero and use it only once. An indented `@`
-is always content. Write a literal `@` at column zero as `@@`, including in
-Hazel code.
-For example, `@@test` in a prompt displays as `@test`. One blank line
-before the next marker separates sections. Additional blank lines are
-content. Each flag can appear once and versions are nonnegative integers.
+is always content. For example, both `  @hint` and `  @@hint` in a prompt
+appear exactly as written. Double a literal `@` only at column zero,
+including in Hazel code. Write `@@test` to display `@test` at the start
+of a line.
+
+One blank line before the next marker separates sections. Additional blank
+lines are content. Each flag can appear once and versions are nonnegative
+integers.
 
 | marker | maps to | notes |
 |---|---|---|

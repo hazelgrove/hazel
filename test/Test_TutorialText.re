@@ -447,10 +447,15 @@ let export_tests =
           );
         let spec =
           read(
-            "@prompt\n@@test\n@@@bug\n\n\n@code\n[1]\n@@ [2]\n\n\n@test\ntest true end\n",
+            "@prompt\n@@test\n@@@bug\n  @hint\n  @@hint\n\t@reference \n\n\n@code\n[1]\n@@ [2]\n\n\n@test\ntest true end\n",
           );
         let loaded = read(TutorialText.to_text(spec));
-        check(string, "prompt", "@test\n@@bug\n", loaded.prompt);
+        check(
+          string,
+          "prompt",
+          "@test\n@@bug\n  @hint\n  @@hint\n\t@reference \n",
+          loaded.prompt,
+        );
         check(
           string,
           "code",
