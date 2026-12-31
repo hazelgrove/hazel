@@ -223,11 +223,10 @@ module OfForms = {
       words
       |> Array.filter(~f=s => !String.is_prefix(s, ~prefix="$"))
       |> oneof_array;
-    switch (sort) {
-    | Drv(TPat) => word
-    | _ =>
-      oneof_weighted([(3, word), (1, map(w => "(" ++ w ++ ")", word))])
-    };
+    /* Only group words at a sort that has a parentheses form. */
+    Sort.equal(snd(Form.parens_form(sort)), sort)
+      ? oneof_weighted([(3, word), (1, map(w => "(" ++ w ++ ")", word))])
+      : word;
   };
 
   /* A stray sign, including the notation used only in rule explanations. */
