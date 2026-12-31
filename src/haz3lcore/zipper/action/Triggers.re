@@ -148,6 +148,8 @@ let expand_projector = (z: t): option(t) => {
       | [syntax] when Tile.is_paren_shaped(arg) => Some(syntax)
       | [] when Tile.is_empty_tuple_shaped(arg) =>
         Some([Piece.mk_grout(Convex)])
+      /* Only parentheses supply a single argument or an empty slot.
+         Any other child layout must leave the invocation intact. */
       | _ => None
       };
     let trigger = Tile.token(nt, 0);
