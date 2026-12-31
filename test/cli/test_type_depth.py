@@ -25,21 +25,20 @@ def row(n, definition):
     return 'type T0 = Int in ' + ''.join(lines), f'T{n}'
 
 
-# Each: the definitions before it and the type, at n levels; and the n tested.
-# Beside it where dev ended (df8cc5af9d, 30 Dec 2026), in steps of 10; it was not
-# tried beyond 450. The depth is a little below, as versions of node differ.
+# Each: the definitions before it and the type, at n levels; and the n tested. About
+# half of what is reached: this says that ordinary depth works, on any node.
+# That a walk needs no stack for the depth is in test/Test_DeepTypes.re.
 FAMILIES = {
-    'brackets': (lambda n: ('', '[' * n + 'Int' + ']' * n), 420),  # dev 450
-    'arrows to the right': (lambda n: ('', 'Int -> ' * n + 'Int'), 300),  # dev 450, less for what goes through one that runs
-    'applications': (lambda n: ('type F(a) = [a] in ', 'F(' * n + 'Int' + ')' * n), 360),  # dev 260
-    'names in a row': (lambda n: row(n, lambda t: f'[{t}]'), 90),  # dev 80
-    'second names in a row': (lambda n: row(n, lambda t: t), 100),  # dev 110
-    'polys': (lambda n: ('', ''.join(f'poly a{i} -> ' for i in range(n)) + 'Int'), 110),  # dev 120
-    'sums': (lambda n: ('', '(+ A(' * n + 'Int' + '))' * n), 170),  # dev 200
-    # Less than dev: the walk over a written type in Statics has larger frames.
-    'arrows to the left': (lambda n: ('', '(' * n + 'Int' + ' -> Int)' * n), 200),  # dev 270
-    'tuples': (lambda n: ('', '(Int, ' * n + 'Int' + ')' * n), 165),  # dev 240
-    'labels': (lambda n: ('', '(a=Int, b=' * n + 'Int' + ')' * n), 165),  # dev 240
+    'brackets': (lambda n: ('', '[' * n + 'Int' + ']' * n), 220),
+    'arrows to the right': (lambda n: ('', 'Int -> ' * n + 'Int'), 220),
+    'applications': (lambda n: ('type F(a) = [a] in ', 'F(' * n + 'Int' + ')' * n), 200),
+    'names in a row': (lambda n: row(n, lambda t: f'[{t}]'), 50),
+    'second names in a row': (lambda n: row(n, lambda t: t), 55),
+    'polys': (lambda n: ('', ''.join(f'poly a{i} -> ' for i in range(n)) + 'Int'), 60),
+    'sums': (lambda n: ('', '(+ A(' * n + 'Int' + '))' * n), 90),
+    'arrows to the left': (lambda n: ('', '(' * n + 'Int' + ' -> Int)' * n), 110),
+    'tuples': (lambda n: ('', '(Int, ' * n + 'Int' + ')' * n), 90),
+    'labels': (lambda n: ('', '(a=Int, b=' * n + 'Int' + ')' * n), 90),
 }
 
 

@@ -5053,71 +5053,90 @@ let rec resolve_vars =
     let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
     (tp, resolve_vars(~in_hole, ~on_line, ctx, body));
   };
-  map_term(
-    /* An expression in a malformed type may bind its own names. */
-    ~f_exp=(_, e) => resolve_vars_in_exp(ctx, e),
-    ~f_typ=
-      TypWalk.once((continue, ty) => {
-        let (term, rewrap) = unwrap(ty);
-        switch (term) {
-        /* An elaborated part can be checked again in its own context.
-           A value outside that scope has only the erased type. */
-        | Unknown(Erased(path)) =>
-          Option.is_some(hidden_path(ctx, fst(head_and_args(path))))
-            ? path : ty
-        | Var(x) =>
-          switch (Ctx.lookup_in_term(ctx, x)) {
-          | Some(name) => Var(name) |> rewrap
-          | None => ty
-          }
-        | Path(Select(left, kind, label)) =>
-          Path(Select(module_prefix(left), kind, label)) |> rewrap
-        | Path(_) => continue(ty)
-        | ProdProjection(_) => continue(ty)
-        | Poly(tp, body) =>
-          let (tp, body) = under(tp, body);
-          Poly(tp, body) |> rewrap;
-        | TypAbs(tp, body) =>
-          let (tp, body) = under(tp, body);
-          TypAbs(tp, body) |> rewrap;
-        | Rec(tp, body) =>
-          let (tp, body) = under(tp, body);
-          Rec(tp, body) |> rewrap;
-        | Sig(Open(items)) =>
-          Sig(Open(resolve_vars_in_items(~in_hole, ~on_line, ctx, items)))
-          |> rewrap
-        /* No item of a closed signature is in scope in another. */
-        | Sig(Closed(items)) =>
-          Sig(
-            Closed(
-              ClosedSig.map(
-                Sig.map_typ(resolve_vars(~in_hole, ~on_line, ctx)),
-                items,
-              ),
+  /* In steps, as a written type can be deep ([normalize]). */
+  let visits = TypWalk.visits();
+  let rec go = (ty: t): Trampoline.t(t) =>
+    visit_in_steps(visits, ty, () => step(ty))
+  and step = (ty: t): Trampoline.t(t) => {
+    let return = (ty: t) => Trampoline.return(ty);
+    let (term, rewrap) = unwrap(ty);
+    switch (term) {
+    /* An elaborated part can be checked again in its own context.
+       A value outside that scope has only the erased type. */
+    | Unknown(Erased(path)) =>
+      return(
+        Option.is_some(hidden_path(ctx, fst(head_and_args(path))))
+          ? path : ty,
+      )
+    | Var(x) =>
+      return(
+        switch (Ctx.lookup_in_term(ctx, x)) {
+        | Some(name) => Var(name) |> rewrap
+        | None => ty
+        },
+      )
+    | Path(Select(left, kind, label)) =>
+      return(Path(Select(module_prefix(left), kind, label)) |> rewrap)
+    | Poly(tp, body) =>
+      let (tp, body) = under(tp, body);
+      return(Poly(tp, body) |> rewrap);
+    | TypAbs(tp, body) =>
+      let (tp, body) = under(tp, body);
+      return(TypAbs(tp, body) |> rewrap);
+    | Rec(tp, body) =>
+      let (tp, body) = under(tp, body);
+      return(Rec(tp, body) |> rewrap);
+    | Sig(Open(items)) =>
+      return(
+        Sig(Open(resolve_vars_in_items(~in_hole, ~on_line, ctx, items)))
+        |> rewrap,
+      )
+    /* No item of a closed signature is in scope in another. */
+    | Sig(Closed(items)) =>
+      return(
+        Sig(
+          Closed(
+            ClosedSig.map(
+              Sig.map_typ(resolve_vars(~in_hole, ~on_line, ctx)),
+              items,
             ),
-          )
-          |> rewrap
-        /* Leaves: no type variables in them. */
-        | Deferral
-        | Atom(_)
-        | DrvQuoteTy(_)
-        | Label(_)
-        | TypeMember(_) => ty
-        /* A multihole may hold types. */
-        | Unknown(_)
-        | List(_)
-        | Arrow(_)
-        | Sum(_)
-        | Prod(_)
-        | Parens(_)
-        | Projector(_)
-        | ProdExtension(_)
-        | TypParamAp(_)
-        | TypTuple(_) => continue(ty)
-        };
-      }),
-    ty,
-  );
+          ),
+        )
+        |> rewrap,
+      )
+    /* Leaves: no type variables in them. */
+    | Deferral
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | TypeMember(_) => return(ty)
+    /* A multihole may hold types, and expressions, which may bind names of
+       their own. */
+    | Unknown(_)
+    | Path(_) =>
+      return(
+        map_term(
+          ~f_exp=(_, e) => resolve_vars_in_exp(ctx, e),
+          ~f_typ=
+            (continue, part) =>
+              phys_equal(part, ty)
+                ? continue(part) : Trampoline.run(go(part)),
+          ty,
+        ),
+      )
+    | ProdProjection(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | Parens(_)
+    | Projector(_)
+    | ProdExtension(_)
+    | TypParamAp(_)
+    | TypTuple(_) => map_in_steps(TypWalk.map_parts(_, ty), go)
+    };
+  };
+  Trampoline.run(go(ty));
 }
 /* resolve_vars in `type tp = def`, and ctx with its name as written: a name to
    leave to what the declaration is part of. */
