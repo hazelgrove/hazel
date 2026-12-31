@@ -10,7 +10,9 @@ type snapshot =
   | EditorFocus
   | TextAreaFocus(string, int, int, string);
 
-let input_start: ref(option(snapshot)) = ref(None);
+/* Keep the native value only until input. It may be newer than the
+   rendered text when several edits share a frame. */
+let input_start: ref(option((snapshot, Js.t(Js.js_string)))) = ref(None);
 let input_focus: ref(option(snapshot)) = ref(None);
 
 let textarea_snapshot = (area: WebUtil.TextArea.t): snapshot =>
@@ -21,11 +23,13 @@ let textarea_snapshot = (area: WebUtil.TextArea.t): snapshot =>
     Js.to_string(Js.Unsafe.get(area, "selectionDirection")),
   );
 
-let before_textarea_input = (id: Id.t): unit =>
-  input_start := Some(textarea_snapshot(WebUtil.TextArea.get(Id.cls(id))));
+let before_textarea_input = (id: Id.t): unit => {
+  let area = WebUtil.TextArea.get(Id.cls(id));
+  input_start := Some((textarea_snapshot(area), area##.value));
+};
 
 let after_textarea_input = (): unit => {
-  input_focus := input_start^;
+  input_focus := Option.map(input_start^, ~f=fst);
   input_start := None;
 };
 
@@ -297,16 +301,16 @@ let remember_textarea = (id: Id.t): unit => {
 
 /* A refused input sends no editor action, hence no patch or undo step.
    Put the native value and pre-input selection back immediately. */
-let reject_textarea_input = (id, text) => {
+let reject_textarea_input = (id, rendered) => {
   let before = input_start^;
   input_start := None;
   let area = WebUtil.TextArea.get(Id.cls(id));
-  area##.value := Js.string(text);
   switch (before) {
-  | Some(TextAreaFocus(key, start, finish, direction))
+  | Some((TextAreaFocus(key, start, finish, direction), value))
       when String.equal(key, Id.cls(id)) =>
-    set_selection(area, start, finish, direction)
-  | _ => ()
+    area##.value := value;
+    set_selection(area, start, finish, direction);
+  | _ => area##.value := Js.string(rendered)
   };
   kept_textarea := Some(textarea_snapshot(area));
 };
