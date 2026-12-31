@@ -1106,6 +1106,32 @@ let tests = (
       }),
     ),
     test_case(
+      "a retry from a departed slide cannot replace a fresh request",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let a = Test_SaveLeft.busy(mk_model());
+        let id = chat_id(a);
+        let b = apply(a, Editors(Scratch(AddSlide)));
+        let fresh = Test_SaveLeft.busy(~seq=2, apply(b, undo));
+        List.iter(
+          Agent.Update.Action.[
+            RetryApiError(id, 1, 0),
+            DoRetryApiSend(id, 1, 0),
+            RetryEmptyResponse(id, 1, 0),
+          ],
+          ~f=retry => {
+            let after = apply(fresh, assistant(retry));
+            check(
+              bool,
+              Agent.Update.Action.show(retry),
+              true,
+              same_parts(fresh, after),
+            );
+          },
+        );
+      }),
+    ),
+    test_case(
       "an answer delivered on B leaves neither B nor A waiting",
       `Quick,
       TestStore.with_clean_store(() => {

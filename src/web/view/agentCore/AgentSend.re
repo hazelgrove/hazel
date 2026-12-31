@@ -184,7 +184,9 @@ let send_llm_request =
       );
     | OpenRouter.Model.Error({ message, code }) =>
       if (is_retryable_api_error(code) && retry_attempt < max_api_retries) {
-        schedule_action(Action.RetryApiError(chat_id, retry_attempt));
+        schedule_action(
+          Action.RetryApiError(chat_id, main_flight_seq, retry_attempt),
+        );
       } else {
         let api_error_content = format_api_error_content(~code, ~message);
         let api_error_message =
@@ -656,7 +658,9 @@ let retry_api_error =
     );
   let delay_ms = backoff_ms(attempt);
   JsUtil.delay(delay_ms, () =>
-    schedule_action(Action.DoRetryApiSend(chat_id, attempt))
+    schedule_action(
+      Action.DoRetryApiSend(chat_id, model.main_llm_seq, attempt),
+    )
   );
   (
     Utils.append_message(~chat_id, retry_note, model),

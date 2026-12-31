@@ -817,9 +817,9 @@ let test_answers_for_a_missing_chat_are_dropped = () => {
     ApiErrorResponse(gone, err, MainRequest(1)),
     StreamDelta(gone, 1, "late", ""),
     AppendSlashCommandOutput(gone, Notice("late")),
-    RetryApiError(gone, 0),
-    DoRetryApiSend(gone, 0),
-    RetryEmptyResponse(gone, 0),
+    RetryApiError(gone, 1, 0),
+    DoRetryApiSend(gone, 1, 0),
+    RetryEmptyResponse(gone, 1, 0),
     DispatchSend(gone),
     FlushPendingSend(gone),
   ];

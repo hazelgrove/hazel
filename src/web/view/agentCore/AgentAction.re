@@ -28,9 +28,11 @@ type t =
   | HandleCompactionLLMReply(OpenRouter.Reply.Model.t, Id.t, int)
   | HandleChatNamingResponse(string, Id.t)
   | ApiErrorResponse(Id.t, Message.Model.t, llm_error_origin)
-  | RetryApiError(Id.t, int)
-  | DoRetryApiSend(Id.t, int)
-  | RetryEmptyResponse(Id.t, int)
+  /* A retry belongs to the failed flight, even across the backoff timer.
+     Each carries the chat, flight sequence and attempt number. */
+  | RetryApiError(Id.t, int, int)
+  | DoRetryApiSend(Id.t, int, int)
+  | RetryEmptyResponse(Id.t, int, int)
   | LoadTimelineSegment(Segment.t, int)
   | RestoreOriginal
   | LoadSegmentIntoEditor(Segment.t)
