@@ -205,7 +205,8 @@ let skip_secondary_and_grout = (p: Piece.t): bool =>
   switch (p) {
   | Secondary(_)
   | Grout(_) => true
-  | _ => false
+  | Tile(_)
+  | Projector(_) => false
   };
 
 /* A leading `+` after the colon gives every `+` in this type to the sum.
