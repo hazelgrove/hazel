@@ -87,7 +87,8 @@ module Selection: {
 };
 module View: {
   /* The keys that the page handles itself, unless what has the focus stops
-     them: Shift+F7 in an editor prints something there */
+     them. Shift+F7 prints debug information in source code and stops
+     in selectable code. */
   let page_action: Util.Key.t => option(Update.t);
   let handlers:
     (~inject: Update.t => Ui_effect.t(unit), Model.t) =>
