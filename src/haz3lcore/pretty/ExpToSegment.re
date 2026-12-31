@@ -3434,55 +3434,82 @@ let drv_bin_form = (op: DrvGrammar.op_bin): Form.family =>
 /* Once evaluation has removed source parentheses, an operand needs
    a new pair if it would bind differently beside its parent. Check the
    printed form because an implication can also print as a prefix `!`. */
-let drv_group = (~settings: Settings.t, ~sort, beside, id, edges, printed) =>
+let drv_group =
+    (~settings: Settings.t, ~sort, ~last=None, beside, id, edges, printed) => {
+  /* In (1 + fun x -> x) + 2 the function still takes what follows the
+     sum. Only parentheses close the right edge of the whole operand. */
+  let right = looser(edges.open_at(Direction.Right), last);
+  let bare = (printed, right);
   switch (settings.parenthesization, beside) {
   | (Defensive, Some((outer, side))) =>
-    reads_bare(outer, side, edges.open_at(Direction.toggle(side)))
-      ? printed
-      : [
-        mk_form(
-          ~secondary=settings.secondary,
-          ~sort,
-          Parens,
-          Id.derive(~salt="drv-parens", id),
-          [printed],
-        ),
-      ]
+    let exposed =
+      switch ((side: Direction.t)) {
+      | Left => right
+      | Right => edges.open_at(Left)
+      };
+    reads_bare(outer, side, exposed)
+      ? bare
+      : (
+        [
+          mk_form(
+            ~secondary=settings.secondary,
+            ~sort,
+            Parens,
+            Id.derive(~salt="drv-parens", id),
+            [printed],
+          ),
+        ],
+        None,
+      );
   /* The other modes keep source grouping regardless of the parent. */
   | (Defensive, None)
   | (Structural, _)
-  | (Tuples, _) => printed
+  | (Tuples, _) => bare
   };
+};
 
 let drv_infix =
     (~settings: Settings.t, ~sort, beside, id, operand, form, l, r) => {
   let (@) = concat_segment(~secondary=settings.secondary);
   let prec = operator_precedence((Form.Compound(form), sort));
-  let+ l = operand((prec, Direction.Left), l)
-  and+ r = operand((prec, Direction.Right), r);
+  let+ (l, _) = operand((prec, Direction.Left), l)
+  and+ (r, last) = operand((prec, Direction.Right), r);
   let op = mk_form(~secondary=settings.secondary, ~sort, form, id, []);
-  drv_group(~settings, ~sort, beside, id, infix(prec), l @ [op] @ r);
+  drv_group(~settings, ~sort, ~last, beside, id, infix(prec), l @ [op] @ r);
 };
 
 let rec drv_exp_to_pretty = (~settings, e, ~sort) =>
-  drv_exp_operand(~settings, ~sort, e)
+  fst(drv_exp_operand(~settings, ~sort, e))
 and drv_exp_operand =
     (~settings: Settings.t, ~beside=?, syntax: Drv.Exp.t, ~sort: DrvSort.t)
-    : pretty => {
+    : (pretty, option(Precedence.t)) => {
   let (@) = concat_segment(~secondary=settings.secondary);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Drv(Exp), fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
-  let go = drv_exp_operand(~settings);
+  let operand = drv_exp_operand(~settings);
+  let go = (~sort, ~beside=?, e) => fst(operand(~sort, ~beside?, e));
   let try_newline = () =>
     settings.secondary == PreserveExact || settings.inline
       ? [] : [Secondary(mk_newline(Id.mk()))];
   let id = syntax |> Drv.Exp.rep_id;
-  let group = drv_group(~settings, ~sort=Sort.Drv(Exp), beside, id);
+  let wrap_group = ((printed, right)) => (wrap(syntax, printed), right);
+  let group = (~last=None, edges, printed) =>
+    wrap_group(
+      drv_group(
+        ~settings,
+        ~sort=Sort.Drv(Exp),
+        ~last,
+        beside,
+        id,
+        edges,
+        printed,
+      ),
+    );
   let infix_form = drv_infix(~settings, ~sort=Sort.Drv(Exp), beside, id);
   let binary = (sort, form, l, r) => {
-    let operand = (beside, e) => go(~sort, ~beside, e);
-    wrap(syntax, infix_form(operand, form, l, r));
+    let child = (beside, e) => operand(~sort, ~beside, e);
+    wrap_group(infix_form(child, form, l, r));
   };
   let prj = (name, e) => {
     let+ e = go(~sort=Exp, ~beside=(Precedence.dot, Left), e);
@@ -3506,14 +3533,14 @@ and drv_exp_operand =
     let commas = List.map(ids, ~f=id => [mk_form(Comma, id, [])]);
     List.concat(ListUtil.interleave(es, commas));
   };
-  let wrap_outer = p => wrap(syntax, p);
+  let wrap_outer = p => (wrap(syntax, p), None);
   switch (syntax |> Drv.Exp.term_of) {
-  | PrjL(e) => prj("fst", e)
-  | PrjR(e) => prj("snd", e)
-  | InjL(e) => inj("L", e)
-  | InjR(e) => inj("R", e)
-  | Roll(e) => inj("roll", e)
-  | Unroll(e) => inj("unroll", e)
+  | PrjL(e) => (prj("fst", e), None)
+  | PrjR(e) => (prj("snd", e), None)
+  | InjL(e) => (inj("L", e), None)
+  | InjR(e) => (inj("R", e), None)
+  | Roll(e) => (inj("roll", e), None)
+  | Unroll(e) => (inj("unroll", e), None)
   | Hole(h) =>
     wrap_outer(
       drv_type_hole_to_pretty(~settings, Drv(Exp), id, syntax.annotation, h),
@@ -3538,22 +3565,17 @@ and drv_exp_operand =
   | And(l, r) => binary(Prop, And, l, r)
   | Or(l, r) => binary(Prop, LogicalOrLegacy, l, r)
   | Impl(l, { term: Falsity, _ } as falsity) =>
-    let+ l = go(l, ~sort=Prop, ~beside=(Precedence.impl, Left))
+    let+ (l, last) = operand(l, ~sort=Prop, ~beside=(Precedence.impl, Left))
     and+ falsity = go(falsity, ~sort=Prop);
     /* `!l` is another way to write it, where the `!` takes all of `l`. */
     let negated = [mk_form(Not, id, [])] @ l;
-    wrap_outer(
-      switch (Segment.skel(negated)) {
-      | Pre(_) => group(prefix(Precedence.neg), negated)
-      | Op(_)
-      | Post(_)
-      | Bin(_) =>
-        group(
-          infix(Precedence.impl),
-          l @ [mk_form(Impl, id, [])] @ falsity,
-        )
-      },
-    );
+    switch (Segment.skel(negated)) {
+    | Pre(_) => group(~last, prefix(Precedence.neg), negated)
+    | Op(_)
+    | Post(_)
+    | Bin(_) =>
+      group(infix(Precedence.impl), l @ [mk_form(Impl, id, [])] @ falsity)
+    };
   | Impl(l, r) => binary(Prop, Impl, l, r)
   | Truth => wrap_outer(text_to_pretty(id, Sort.Drv(Prop), "Truth"))
   | Falsity => wrap_outer(text_to_pretty(id, Sort.Drv(Prop), "Falsity"))
@@ -3624,9 +3646,11 @@ and drv_exp_operand =
       ),
     )
   | Neg(e) =>
-    let+ e = go(~sort=Exp, ~beside=(Precedence.neg, Right), e);
-    wrap_outer(
-      group(prefix(Precedence.neg), [mk_form(UnaryMinus, id, [])] @ e),
+    let+ (e, last) = operand(~sort=Exp, ~beside=(Precedence.neg, Right), e);
+    group(
+      ~last,
+      prefix(Precedence.neg),
+      [mk_form(UnaryMinus, id, [])] @ e,
     );
   | BinOp(op, l, r) => binary(Exp, drv_bin_form(op), l, r)
   | True => wrap_outer(text_to_pretty(id, Sort.Drv(Exp), "True"))
@@ -3635,28 +3659,20 @@ and drv_exp_operand =
     let+ c = go(c, ~sort=Exp)
     and+ t = go(t, ~sort=Exp)
     and+ f = go(f, ~sort=Exp);
-    wrap_outer(
-      group(prefix(Precedence.if_), [mk_form(If, id, [c, t])] @ f),
-    );
+    group(prefix(Precedence.if_), [mk_form(If, id, [c, t])] @ f);
   | Let(p, e1, e2) =>
     let+ p = drv_pat_to_pretty(~settings, p)
     and+ e1 = go(e1, ~sort=Exp)
     and+ e2 = go(e2, ~sort=Exp);
-    wrap_outer(
-      group(prefix(Precedence.let_), [mk_form(Let, id, [p, e1])] @ e2),
-    );
+    group(prefix(Precedence.let_), [mk_form(Let, id, [p, e1])] @ e2);
   | Fix(p, e) =>
     let+ p = drv_pat_to_pretty(~settings, p)
     and+ e = go(e, ~sort=Exp);
-    wrap_outer(
-      group(prefix(Precedence.fun_), [mk_form(Fix, id, [p])] @ e),
-    );
+    group(prefix(Precedence.fun_), [mk_form(Fix, id, [p])] @ e);
   | Fun(p, e) =>
     let+ p = drv_pat_to_pretty(~settings, p)
     and+ e = go(e, ~sort=Exp);
-    wrap_outer(
-      group(prefix(Precedence.fun_), [mk_form(Fun, id, [p])] @ e),
-    );
+    group(prefix(Precedence.fun_), [mk_form(Fun, id, [p])] @ e);
   | Ap(l, r) =>
     let+ l = go(~sort=Exp, ~beside=(Precedence.ap, Left), l)
     and+ r = go(r, ~sort=Exp);
@@ -3764,35 +3780,45 @@ and drv_pat_to_pretty = (~settings: Settings.t, syntax: Drv.Pat.t): pretty => {
     };
   wrap_with_secondary(~secondary=settings.secondary, syntax, content);
 }
-and drv_typ_to_pretty = (~settings, t) => drv_typ_operand(~settings, t)
+and drv_typ_to_pretty = (~settings, t) => fst(drv_typ_operand(~settings, t))
 and drv_typ_operand =
-    (~settings: Settings.t, ~beside=?, syntax: Drv.Typ.t): pretty => {
+    (~settings: Settings.t, ~beside=?, syntax: Drv.Typ.t)
+    : (pretty, option(Precedence.t)) => {
   let (@) = concat_segment(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Drv(Typ), fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
-  let go = drv_typ_operand(~settings);
+  let go = drv_typ_to_pretty(~settings);
   let id = syntax |> Drv.Typ.rep_id;
-  let operand = (beside, t) => go(~beside, t);
+  let operand = (beside, t) => drv_typ_operand(~settings, ~beside, t);
   let binary =
     drv_infix(~settings, ~sort=Sort.Drv(Typ), beside, id, operand);
-  let content =
+  let atom = printed => (printed, None);
+  let (content, right) =
     switch (syntax |> Drv.Typ.term_of) {
     | Hole(h) =>
-      drv_type_hole_to_pretty(~settings, Drv(Typ), id, syntax.annotation, h)
-    | Quote(e) => text_to_pretty(id, Sort.Drv(Typ), e)
+      atom(
+        drv_type_hole_to_pretty(
+          ~settings,
+          Drv(Typ),
+          id,
+          syntax.annotation,
+          h,
+        ),
+      )
+    | Quote(e) => atom(text_to_pretty(id, Sort.Drv(Typ), e))
     | Parens(e) =>
       let+ e = go(e);
-      [mk_form(Parens, id, [e])];
-    | Num => text_to_pretty(id, Sort.Drv(Typ), "Num")
-    | Bool => text_to_pretty(id, Sort.Drv(Typ), "Bool")
+      atom([mk_form(Parens, id, [e])]);
+    | Num => atom(text_to_pretty(id, Sort.Drv(Typ), "Num"))
+    | Bool => atom(text_to_pretty(id, Sort.Drv(Typ), "Bool"))
     | Arrow(l, r) => binary(TypeArrow, l, r)
     | Prod(l, r) => binary(Times, l, r)
     | Unit =>
       let one =
         settings.use_literal_lexemes && syntax.annotation.lexeme == Some("1");
-      text_to_pretty(id, Sort.Drv(Typ), one ? "1" : "Unit");
+      atom(text_to_pretty(id, Sort.Drv(Typ), one ? "1" : "Unit"));
     | Sum(l, r) => binary(Plus, l, r)
-    | Var(s) => text_to_pretty(id, Sort.Drv(Typ), s)
+    | Var(s) => atom(text_to_pretty(id, Sort.Drv(Typ), s))
     | Rec(l, r) =>
       let+ l = drv_tpat_to_pretty(~settings, l)
       and+ r = go(r);
@@ -3804,9 +3830,13 @@ and drv_typ_operand =
         prefix(Precedence.fun_),
         [mk_form(Rec, id, [l])] @ r,
       );
-    | TypHole => text_to_pretty(id, Sort.Drv(Typ), Token.explicit_hole)
+    | TypHole =>
+      atom(text_to_pretty(id, Sort.Drv(Typ), Token.explicit_hole))
     };
-  wrap_with_secondary(~secondary=settings.secondary, syntax, content);
+  (
+    wrap_with_secondary(~secondary=settings.secondary, syntax, content),
+    right,
+  );
 }
 and drv_tpat_to_pretty = (~settings: Settings.t, syntax: Drv.TPat.t): pretty => {
   let id = syntax |> Drv.TPat.rep_id;
