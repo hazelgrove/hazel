@@ -331,7 +331,26 @@ let rec comparison_term = (d: t): term =>
     switch (Typ.term_of(Typ.head(Ctx.empty_post_elaboration, ty))) {
     | List(_)
     | Sig(_) => d.term
-    | _ => comparison_term(inner)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypeMember(_)
+    | Path(_) => comparison_term(inner)
     }
   | term => term
   };
