@@ -444,15 +444,15 @@ module UnseenPatternList: UnseenPatternList = {
       | DrvQuoteTy(_)
       | Deferral
       | Sig(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
       | Path(Select(_, TypeStep, _))
       | TypeMember(_)
       | Var(_)
       | Label(_) => hidden
       | Parens(_)
       | Projector(_)
-      | Path(_) =>
+      | Path(_)
+      | ProdProjection(_)
+      | ProdExtension(_) =>
         failwith(
           "value_of_ctr called with a non-normalized type: "
           ++ Typ.show(col_type),
@@ -565,15 +565,15 @@ module UnseenPatternList: UnseenPatternList = {
     | DrvQuoteTy(_)
     | Deferral
     | Sig(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
     | Path(Select(_, TypeStep, _))
     | TypeMember(_)
     | Var(_)
     | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
-    | Path(_) =>
+    | Path(_)
+    | ProdProjection(_)
+    | ProdExtension(_) =>
       failwith(
         "cons_from_type called with a non-normalized type: "
         ++ Typ.show(col_type),
@@ -629,15 +629,15 @@ module UnseenPatternList: UnseenPatternList = {
     | DrvQuoteTy(_)
     | Deferral
     | Sig(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
     | Path(Select(_, TypeStep, _))
     | TypeMember(_)
     | Var(_)
     | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
-    | Path(_) =>
+    | Path(_)
+    | ProdProjection(_)
+    | ProdExtension(_) =>
       failwith(
         "prepend_from_type called with a non-normalized type: "
         ++ Typ.show(col_type),
@@ -1186,15 +1186,13 @@ module CheckMatrix: CheckMatrix = {
             switch (col_tys_of(ctr)) {
             | [] =>
               let unseen_pattern' =
-                is_exhaustive
-                  ? extend_empty_unseen_pat(
-                      ctr,
-                      first_col_exhaustive,
-                      first_col_ty,
-                      all_ctrs,
-                      seen_data,
-                    )
-                  : unseen_pattern;
+                extend_empty_unseen_pat(
+                  ctr,
+                  first_col_exhaustive,
+                  first_col_ty,
+                  all_ctrs,
+                  seen_data,
+                );
               (is_exhaustive, unseen_pattern', redundant_rows);
             | [_, ..._] as col_tys =>
               let {

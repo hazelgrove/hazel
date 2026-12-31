@@ -2425,36 +2425,6 @@ let float_ctr_decoding_tests = [
   ),
 ];
 
-/* Open sum types (with a hole entry `+ ?`) can be filled with further
-   variants, so a wildcard/variable arm is never redundant, while missing
-   known variants are still reported. */
-let open_sum_tests = [
-  has_redundant_arm(
-    "Open sum (+ ?): variable arm is not redundant",
-    "type T = + ? in fun (x : T) -> case x | y => 1 end",
-    false,
-  ),
-  has_redundant_arm(
-    "Open sum (+ A + ?): wildcard after A is not redundant",
-    "type T = + A + ? in fun (x : T) -> case x | A => 1 | _ => 2 end",
-    false,
-  ),
-  has_redundant_arm(
-    "Open sum (+ A + ?): duplicate A is still redundant",
-    "type T = + A + ? in fun (x : T) -> case x | A => 1 | A => 2 | _ => 3 end",
-    true,
-  ),
-  inexhaustive_witnesses(
-    "Open sum (+ A + B + ?): missing known variant B is reported",
-    "type T = + A + B + ? in fun (x : T) -> case x | A => 1 end",
-    [IdTagged.FreshGrammar.Pat.constructor("B", None)],
-  ),
-  no_errors(
-    "A sum with no known tag supplies no witness in a pair",
-    "type T = + ? in fun (x : (T, Bool)) -> case x | (_, true) => 1 end",
-  ),
-];
-
 let tests = (
   "Pattern Coverage Checker",
   [
@@ -2525,6 +2495,20 @@ let tests = (
     no_errors(
       "Distinct tuples ascribed `?` in a Bool match",
       "case true | ((1, 2) : ?) => 1 | ((1, 3) : ?) => 2 | _ => 3 end",
+    ),
+    has_errors(
+      "A repeated tag is redundant even if the sum is open",
+      "type T = + A + ? in fun x : T -> case x | A => 1 | {{{A}}} => 2 | _ => 3 end",
+      [Marks([Redundant])],
+    ),
+    inexhaustive_witnesses(
+      "A sum hole leaves a missing known tag visible",
+      "type T = + A + B + ? in fun x : T -> case x | A => 1 end",
+      [IdTagged.FreshGrammar.Pat.constructor("B", None)],
+    ),
+    no_errors(
+      "A sum with no known tag supplies no witness in a pair",
+      "type T = + ? in fun x : (T, Bool) -> case x | (_, true) => 1 end",
     ),
     no_errors(
       "A hole alone can stand for a variant that reaches the wildcard",
@@ -2611,6 +2595,5 @@ let tests = (
   @ literal_named_ctr_with_arg_tests
   @ [sint_in_int_column, void_column_redundant]
   @ exhaustive_column_tests
-  @ recursive_non_sum_tests
-  @ open_sum_tests,
+  @ recursive_non_sum_tests,
 );

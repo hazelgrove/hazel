@@ -19,28 +19,27 @@ let combine_result = (r1: match_result, r2: match_result): match_result =>
  * Collected during pattern matching when patterns are targeted. */
 type sample_closures = list((CallStack.t, int, int) => Sample.t);
 
-/* Match a list literal pattern against a scrutinee. For an indeterminate
-   `Cons`, compare elements one by one via `combine_result` so a definite
-   mismatch in the known prefix overrides an indeterminate tail instead of
-   short-circuiting on tail length inside `Unboxing.unbox(ListLitn _)`. */
-let rec match_list_lit =
-        (
-          recur: (Pat.t, DHExp.t) => match_result,
-          ps: list(Pat.t),
-          d: DHExp.t,
-        )
-        : match_result =>
+/* A failed head settles the match. An uncertain one still needs the
+   tail, which may rule out the arm. Visit the head first for probes. */
+let match_cons = (recur, p, tail, d) => {
+  let* (x, xs) = Unboxing.unbox(Cons, d);
+  switch (recur(p, x)) {
+  | DoesNotMatch => DoesNotMatch
+  | (Matches(_) | IndetMatch) as head => combine_result(head, tail(xs))
+  };
+};
+
+/* A literal has a known length. On an open list, compare its known
+   prefix before asking how long the tail is. */
+let rec match_list_lit = (recur, ps, d) =>
   switch (ps, DHExp.term_of(d)) {
-  | ([], Cons(_)) => DoesNotMatch
-  | ([p, ...ps], Cons(x', xs', _)) =>
-    combine_result(
-      recur(p, x'),
-      match_list_lit(recur, ps, Ascriptions.transition_multiple(xs')),
-    )
-  /* Non-Cons scrutinees (ListLit, holes, casts, etc.) go through Unboxing. */
-  | (_, _) =>
-    let* s' = Unboxing.unbox(ListLitn(List.length(ps)), d);
-    List.map2_exn(ps, s', ~f=recur)
+  | ([p, ...ps], Cons(_)) =>
+    match_cons(recur, p, xs =>
+      match_list_lit(recur, ps, Ascriptions.transition_multiple(xs)), d)
+  /* For [] or a value without an exposed cons, unbox the length once. */
+  | _ =>
+    let* vs = Unboxing.unbox(ListLitn(List.length(ps)), d);
+    List.map2_exn(ps, vs, ~f=recur)
     |> List.fold_left(~f=combine_result, ~init=Matches([]));
   };
 
@@ -58,9 +57,7 @@ let match_pattern =
     let* d' = Unboxing.unbox(Atom(kind), d);
     Atom.equal(c, Atom.repack(kind, d')) ? Matches([]) : DoesNotMatch;
   | ListLit(xs) => match_list_lit(recur, xs, d)
-  | Cons(x, xs) =>
-    let* (x', xs') = Unboxing.unbox(Cons, d);
-    combine_result(recur(x, x'), recur(xs, xs'));
+  | Cons(x, xs) => match_cons(recur, x, recur(xs, _), d)
   | Constructor(ctr, _) =>
     let* () = Unboxing.unbox(SumNoArg(ctr), d);
     Matches([]);
