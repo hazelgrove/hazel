@@ -376,6 +376,29 @@ let complete_type_path = (info_map, id, label: Language.Info.label) => {
   });
 };
 
+/* The scope's uses are shared by the entire pattern. At a binder,
+   only offer names that a sibling has not already claimed. */
+let complete_binder = (info_map, id, pat: Language.Info.pat) => {
+  open Language;
+  let rec enclosing = (whole, ancestors) =>
+    switch (ancestors) {
+    | [] => whole
+    | [parent, ...rest] =>
+      switch (Statics.Map.lookup_pat(parent, info_map)) {
+      | Some(p) => enclosing(p.user_term, rest)
+      | None => whole
+      }
+    };
+  let siblings =
+    Pat.bindings(enclosing(pat.user_term, pat.ancestors))
+    |> List.filter_map(~f=(b: Binding.t) =>
+         Id.equal(b.id, id) ? None : Some(b.name)
+       );
+  let co_ctx =
+    VarMap.filter(((name, _)) => !List.mem(siblings, name, ~equal=String.equal), pat.co_ctx);
+  Info.InfoPat({...pat, co_ctx});
+};
+
 /* For type-directed completion (TyDi): returns the ci of the
  * left neighbor tile, which is the token being completed.
  * Falls back to ci_of when no suitable left neighbor exists. */
@@ -387,6 +410,8 @@ let ci_for_completion =
     switch (Id.Map.find(info_map, Piece.id(p))) {
     | Some(InfoLabel({ cls: Typ(ModuleMember), _ } as label)) =>
       Some(complete_type_path(info_map, Piece.id(p), label))
+    | Some(InfoPat({user_term: {term: Var(_), _}, _} as pat)) =>
+      Some(complete_binder(info_map, Piece.id(p), pat))
     | Some(_) as ci => ci
     /* completion may have consumed the neighbor token (witness
        prefix), leaving no info at its id — fall back to indication */

@@ -1,5 +1,5 @@
 let suggest_variable:
-  (~lookahead: bool=?, ~prefix: string=?, Language.Info.t) =>
+  (~lookahead: bool=?, ~prefix: string=?, ~is_ap_head: bool=?, ~allow_tuple: bool=?, Language.Info.t) =>
   list(TyDiSuggestion.t);
 
 module For_testing: {
