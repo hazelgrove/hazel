@@ -566,7 +566,6 @@ svg:has(.child-line) {
 
 /* Reset the browser popover box to a transparent viewport backdrop. */
 .context-menu-backdrop {
-  position: fixed;
   inset: 0;
   width: auto;
   height: auto;
@@ -574,7 +573,6 @@ svg:has(.child-line) {
   padding: 0;
   border: none;
   overflow: visible;
-  color: inherit;
   background: transparent;
 }
 

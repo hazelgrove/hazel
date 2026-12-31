@@ -568,19 +568,45 @@ async function editorMenu(page) {
   await scratch(page, "1", "1");
   const editor = page.locator(".code-editor.selected").first();
   await editor.evaluate(e => e.style.isolation = "isolate");
-  await editor.click({button: "right", position: {x: 50, y: 10}});
   const menu = page.locator("#editor-context-menu");
-  await menu.waitFor();
+  const caret = editor.locator("#caret");
+  const open = async () => {
+    await code(page).getByText("1", {exact: true}).first().click({
+      button: "right", position: {x: 1, y: 5}
+    });
+    await menu.waitFor();
+    await settle(page);
+  };
+  await open();
+  await menu.locator(".named-menu-item").first().dispatchEvent("wheel");
   await settle(page);
+  assert(await menu.isVisible(), "scrolling a menu row keeps the menu open");
+  const start = await caret.boundingBox();
+  const box = await menu.boundingBox();
+  near(box.x, start.x, "menu left edge");
+  near(box.y, start.y + start.height, "menu top edge");
+  assert.equal(await menu.evaluate(m => getComputedStyle(m.parentElement).backgroundColor),
+    "rgba(0, 0, 0, 0)", "the backdrop is transparent");
   assert(await menu.evaluate(m => {
     const panel = document.createElement("div");
+    panel.id = "cover";
     panel.style.cssText = "position:fixed;inset:0;z-index:999";
     document.body.append(panel);
     const r = m.getBoundingClientRect();
-    const hit = document.elementFromPoint(r.left + 12, r.top + 12);
-    panel.remove();
-    return m.contains(hit);
+    return m.contains(document.elementFromPoint(r.left + 12, r.top + 12));
   }), "the editor menu receives clicks above a neighbouring panel");
+  const dismiss = async () => {
+    await page.mouse.click(start.x + 45, start.y + start.height / 2);
+    await menu.waitFor({state: "detached"});
+    await settle(page);
+  };
+  await dismiss();
+  near((await caret.boundingBox()).x, start.x, "caret under the panel");
+  await page.locator("#cover").evaluate(e => e.remove());
+  await open();
+  await dismiss();
+  assert((await caret.boundingBox()).x > start.x + 2, "uncovered editor moves the caret");
+  await open();
   await page.keyboard.press("Escape");
   await menu.waitFor({state: "detached"});
   await editor.evaluate(e => e.style.removeProperty("isolation"));

@@ -541,13 +541,26 @@ let press_outside_editor = (evt: Js.t(Dom_html.pointerEvent)): bool =>
     switch (JsUtil.find_ancestor_with_class(layer, "code-editor")) {
     | None => true
     | Some(editor) =>
-      let r = editor##getBoundingClientRect;
-      let x = Js.to_float(evt##.clientX)
-      and y = Js.to_float(evt##.clientY);
-      x < Js.to_float(r##.left)
-      || x > Js.to_float(r##.right)
-      || y < Js.to_float(r##.top)
-      || y > Js.to_float(r##.bottom);
+      /* The editor rectangle can extend behind panels and clips. Skip
+       * the backdrop and ask which editor owns the first visible hit. */
+      let hits: Js.t(Js.js_array(Js.t(Dom_html.element))) =
+        Js.Unsafe.meth_call(
+          Dom_html.document,
+          "elementsFromPoint",
+          [|
+            Js.Unsafe.inject(evt##.clientX),
+            Js.Unsafe.inject(evt##.clientY),
+          |],
+        );
+      switch (Js.Optdef.to_option(Js.array_get(hits, 1))) {
+      | None => true
+      | Some(hit) =>
+        !
+          Option.exists(
+            Js.Opt.to_option(hit##closest(Js.string(".code-editor"))),
+            ~f=phys_equal(editor),
+          )
+      };
     }
   | _ => false
   };
@@ -586,7 +599,10 @@ let view =
         Attr.classes(["context-menu-backdrop"]),
         Attr.create("popover", "manual"),
         Attr.create_hook("context-menu-layer", Layer.create()),
-        Attr.on_wheel_js_of_ocaml(_ => inject_menu(Menu.Close)),
+        Attr.on_wheel_js_of_ocaml(evt =>
+          phys_equal(evt##.target, evt##.currentTarget)
+            ? inject_menu(Menu.Close) : Virtual_dom.Vdom.Effect.Ignore
+        ),
         /* The document listener closes on capture. Only clicks within
          * this editor should continue to its caret handler. */
         Attr.on_pointerdown_js_of_ocaml(evt =>
