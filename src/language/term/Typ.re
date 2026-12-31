@@ -1122,6 +1122,7 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
     /* What becomes of a type depends on nothing but the type, so an object in
        many places becomes one, in as many. */
     let visits = TypWalk.visits();
+    let made = Known.made();
     let rec go = (ty: t): t =>
       TypWalk.visit(visits, ty, () =>
         switch (IdTagged.called(ty)) {
@@ -1150,7 +1151,8 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
       | Poly(_)
       | TypAbs(_)
       | Sig(Closed(_))
-          when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
+      /* With all that is known of the modules in it. */
+      | Path(_) when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
       | Atom(_)
       | TypeMember(_) => ty
       | Label(name) => Grammar.Label(name) |> rewrap
@@ -1181,7 +1183,7 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
       | Parens(ty) => Parens(go(ty)) |> rewrap
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
       | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
-      | Path(_) => TypWalk.map_parts(go, ty)
+      | Path(_) => TypWalk.map_parts(~made, go, ty)
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
       | Sig(Open(_)) => raise(Sig.OpenSignature)
       /* The items bind nothing by name, but a member can be referred to in
@@ -2384,11 +2386,11 @@ let at_this = (this: t, path: t): t =>
   | Path(This) => this
   | _ => path
   };
-let resolved = (~this: t) =>
-  Known.map_members(~f=TypWalk.map_roots(at_this(this)));
+let resolved = (~this: t, k) =>
+  Known.map_members(~f=TypWalk.map_roots(at_this(this)), k);
 
 /* The places of a name that are other modules, itself first if it is one, each with
-   that one's path. */
+   that one's path. What is in a module that is at two of them is at the first. */
 let aliases_of: Ctx.var_entry => list((t, t)) = {
   let found = ObjectTable.create();
   entry =>
@@ -2398,12 +2400,28 @@ let aliases_of: Ctx.var_entry => list((t, t)) = {
       () => {
         let owner = temp(Var(entry.name));
         List.map(
-          Known.places(resolved(~this=owner, entry.known)),
+          Known.first_places(resolved(~this=owner, entry.known)),
           ~f=((first, place)) =>
           (project(~last=ModuleStep, owner, place), first)
         );
       },
     );
+};
+
+/* The other module that is at the place [path] of a name. */
+let alias_at = ({ name, known, _ }: Ctx.var_entry, path): option(t) => {
+  let rec go = (path: t): option(Known.t) =>
+    switch (path.term) {
+    | Var(x) => Option.some_if(TyVar.equal(x, name), known)
+    | Path(Select(p, ModuleStep, { term: Label(member), _ })) =>
+      Option.map(go(p), ~f=Known.member(_, member))
+    | Parens(p)
+    | Projector(_, p) => go(p)
+    /* No other path is a place of a name. */
+    | _ => None
+    };
+  Option.bind(go(path), ~f=it => it.at)
+  |> Option.map(~f=TypWalk.map_roots(at_this(temp(Var(name)))));
 };
 
 /* The name that a path was written by, where it can still be read. */
@@ -2459,6 +2477,9 @@ let hidden_in_scope = ctx =>
 let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
   let by = (p, alias: option(t)) =>
     switch (alias) {
+    /* A hole can stand for either of two different things. It gives neither
+       another name, even if both M and M.x have it as their path. */
+    | Some(alias) when Known.is_a_hole(alias) => p
     | Some({ term: Path(Call(_) | Instantiate(_)), _ } as alias) =>
       written_spelling(at, alias)
     | Some(alias) => alias
@@ -2489,9 +2510,7 @@ let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
         long_path_root(p)
         |> Option.filter(~f=resolve)
         |> Option.bind(~f=Ctx.lookup_var_named(ctx))
-        |> Option.bind(~f=entry =>
-             List.Assoc.find(aliases_of(entry), p, ~equal)
-           )
+        |> Option.bind(~f=alias_at(_, p))
         |> by(p)
       /* No other step supplies a name to replace. */
       | _ => p
@@ -3624,6 +3643,19 @@ let lookup_entry:
 
 let project_entry = (entries, label) => fst(lookup_entry(entries, label));
 
+/* One product is the head of each type that names it. VALID as above. */
+let without_repeated_labels = {
+  let kept = ObjectTable.create();
+  (entries: list(TupleEntry.t(t))) =>
+    switch (entries) {
+    | [] => []
+    | [_, ..._] =>
+      ObjectTable.find_or_add(kept, entries, () =>
+        TupleEntry.without_repeated_labels(entries)
+      )
+    };
+};
+
 let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
   switch (lookup_entry(tys, label)) {
   | (Some(entry), _) => Some(TupleEntry.value(entry))
@@ -4032,7 +4064,7 @@ let head = (ctx: Ctx.t, ty: t): t =>
           } =>
       typ_of_head(s, seen.head)
     | Prod(ts) =>
-      let kept = TupleEntry.without_repeated_labels(ts);
+      let kept = without_repeated_labels(ts);
       phys_equal(kept, ts)
         ? head
         : {
@@ -4233,6 +4265,8 @@ type normal_forms = {
      each way to it. Those that have a name of [own] are of that one alone. */
   applied: Hashtbl.Poly.t(TypHash.t, t),
   applied_to_own: Hashtbl.Poly.t(TypHash.t, t),
+  /* Recursive types that are a call. */
+  recursive: TypWalk.visits(t),
   /* For the arguments of a name that a type was called by, None in there: the
      types that these are called by keep theirs as written. Else
      `type T = F(T)` would have a name in a name without an end. */
@@ -4248,13 +4282,14 @@ let new_normal_forms = (~is_held=false, own) => {
     named: Hashtbl.create((module TyVar)),
     applied: Hashtbl.Poly.create(),
     applied_to_own: Hashtbl.Poly.create(),
+    recursive: TypWalk.visits_keeping(~after=0),
     in_names,
   };
   tables(Some(lazy(tables(None))));
 };
+let of_empty_scope = new_normal_forms([]);
 let normal_forms_in: Ctx.t => normal_forms = {
   let of_scope = ObjectTable.create();
-  let of_empty_scope = new_normal_forms([]);
   ctx =>
     switch (Ctx.normal_scope(ctx)) {
     | [] => of_empty_scope
@@ -4262,6 +4297,20 @@ let normal_forms_in: Ctx.t => normal_forms = {
       ObjectTable.find_or_add(of_scope, scope, () => new_normal_forms([]))
     };
 };
+/* A type that names nothing is the same in every scope, so it is made once for all
+   (as Definition.facts). Not one that is held, or inside a recursive type, which it
+   can have written out in it. */
+let forms_for = (forms: normal_forms, ty: t): normal_forms =>
+  !forms.is_held
+  && List.is_empty(forms.own)
+  && List.is_empty(mentioned_vars(ty))
+  && List.is_empty(TypWalk.hidden_in(ty))
+  && !needs_owner(ty)
+    ? switch (forms.in_names, of_empty_scope.in_names) {
+      | (None, Some(in_names)) => Lazy.force(in_names)
+      | (_, _) => of_empty_scope
+      }
+    : forms;
 
 /* [map(f)] where [f] takes steps (Trampoline), one type after the other. What [map] asks
    [f] of may not depend on what [f] says: all that it asks for is made first, and put in
@@ -4452,18 +4501,20 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       : Trampoline.t(list(IdTagged.IdTag.called)) => {
     switch (c.part.form) {
     | Apply(fn, xs) =>
-      let typ_at = part => typ_of(s, Definition.value(s, part, c.env));
-      /* An argument that is not needed is not gone through. */
+      /* Ask the callee at its arguments. Writing it out and reading it back
+         loses its head, so a chain of calls through entries is followed from
+         the start again for every name on the way. */
+      let fn = Definition.value(s, fn, c.env);
       let uses =
         Definition.uses_of_parameters(
-          ~casts=false,
-          ctx,
+          s,
           ~params=List.length(xs),
           ~entry=[],
-          typ_at(fn),
+          fn,
         );
+      /* An argument that is not needed is not gone through. */
       let arg = (i, x) => {
-        let ty = typ_at(x);
+        let ty = typ_of(s, Definition.value(s, x, c.env));
         switch (forms.in_names, List.nth(uses, i)) {
         | (Some(forms), Some(Compatible | Exact)) =>
           Trampoline.Next(() => out(Lazy.force(forms), ctx, ty))
@@ -4480,8 +4531,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
           List.mapi(xs, ~f=Tuple2.create),
         );
       let args = [argument_group(xs), ...args];
-      let { calls, at, _ }: Definition.seen =
-        Definition.look(s, Definition.value(s, fn, c.env));
+      let { calls, at, _ }: Definition.seen = Definition.look(s, fn);
       let itself =
         switch (at) {
         | Closure(at) => [at]
@@ -4515,7 +4565,11 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
     | Var(x) =>
       Ctx.lookup_alias(ctx, x)
       |> Option.value_map(~default=return(ty), ~f=call(forms, ctx))
-    | Rec(tp, body) => recursive(forms, ctx, ty, tp, body)
+    | Rec(tp, body) =>
+      let forms = forms_for(forms, ty);
+      visit_in_steps(forms.recursive, ty, () =>
+        recursive(forms, ctx, ty, tp, body)
+      );
     | TypParamAp(fn, arg) =>
       let.trampoline fn = Trampoline.Next(() => out(forms, ctx, fn));
       let.trampoline arg =
@@ -4557,6 +4611,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       own: names @ forms.own,
       made: TypWalk.under(names, forms.made),
       applied_to_own: Hashtbl.Poly.create(),
+      recursive: TypWalk.under(names, forms.recursive),
     };
     let forms = {
       ...inside(forms),
@@ -4588,6 +4643,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       let under = forms => {
         ...forms,
         made: TypWalk.under(names, forms.made),
+        recursive: TypWalk.under(names, forms.recursive),
       };
       let forms = {
         ...under(forms),
@@ -5505,14 +5561,11 @@ let sig_module_member_names =
   );
 };
 
-let rec spell_out = (~def: TyVar.t => option(t), ty: t): t =>
-  switch (
-    List.find_map(TypWalk.substitution_vars(ty), ~f=x =>
-      Option.map(def(x), ~f=defined => (x, defined))
-    )
-  ) {
-  | Some((x, defined)) =>
-    spell_out(~def, subst(defined, Var(x) |> TPat.fresh, ty))
+/* [written_out]: what puts the definition of a name in its place, for those that have
+   one to be put in. */
+let rec spell_out = (~written_out: TyVar.t => option(t => t), ty: t): t =>
+  switch (List.find_map(TypWalk.substitution_vars(ty), ~f=written_out)) {
+  | Some(write_out) => spell_out(~written_out, write_out(ty))
   | None => ty
   };
 
@@ -5603,12 +5656,18 @@ let leave_scope =
     | _ => ty
     };
   };
-  let in_entries = TypWalk.visits();
+  /* What was found of each type, and what puts the definition of each name in its place.
+     A type that is in many places stays one object: what is known of a module is in
+     each that holds the module. */
+  let once = () => (TypWalk.visits(), Hashtbl.Poly.create());
+  let in_entries = once();
+  let entries = ObjectTable.create();
+  let known_in_entries = Known.made();
   /* [bound]: the type variables that binders around [ty] have, which are so in
      [inner] too. Where `type Q = {type F = S(Q)..F}` ends together with S, `Q` is
      a name of the variable below `rec Q -> …`, and no longer that type. */
-  let rec leave = (~keep, ~bound, ~inner, visits, ty) => {
-    let go = leave(~keep, ~bound, ~inner, visits);
+  let rec leave = (~keep, ~bound, ~inner, (visits, substs) as found, ty) => {
+    let go = leave(~keep, ~bound, ~inner, found);
     let shadows = tp => List.exists(TPat.tyvars_of(tp), ~f=is_bound(inner));
     let below = tp => {
       let names = TPat.tyvars_of(tp);
@@ -5616,7 +5675,7 @@ let leave_scope =
         ~keep=x => keep(x) || List.mem(names, x, ~equal=TyVar.equal),
         ~bound=names @ bound,
         ~inner=bind_binders(inner, TPat.binders_of(tp)),
-        TypWalk.visits(),
+        once(),
       );
     };
     /* Whether a type variable is in it that a binder around it has. */
@@ -5714,6 +5773,21 @@ let leave_scope =
           ...ty,
           term: TypAbs(tp, below(tp, body)),
         }
+      /* It is an entry, wherever it is written. */
+      | Path(Hidden({ name, typ, known })) =>
+        ObjectTable.find_or_add(entries, ty, (): t =>
+          {
+            ...ty,
+            term:
+              Path(
+                Hidden({
+                  name,
+                  typ: in_an_entry(typ),
+                  known: in_what_is_known(known),
+                }),
+              ),
+          }
+        )
       | _ => continue(ty)
       };
     };
@@ -5724,8 +5798,14 @@ let leave_scope =
             ? ty : TypWalk.visit(visits, ty, () => one(continue, ty)),
       ty,
     )
-    |> spell_out(~def=x =>
-         keep(x) ? None : Option.map(ended_type(x), ~f=go)
+    |> spell_out(~written_out=x =>
+         keep(x)
+           ? None
+           : Option.map(ended_type(x), ~f=definition =>
+               Hashtbl.find_or_add(substs, x, ~default=() =>
+                 subst(go(definition), Var(x) |> TPat.fresh)
+               )
+             )
        );
   }
   and by_hidden_name = ({ name, id, typ, known, _ }: Ctx.var_entry) =>
@@ -5745,11 +5825,20 @@ let leave_scope =
   and in_an_entry = ty =>
     leave(~keep=_ => false, ~bound=[], ~inner, in_entries, ty)
   and in_what_is_known = known =>
-    Known.map(known, ~f=path =>
-      Some(changes(path) ? in_an_entry(canonical_path(inner, path)) : path)
+    Known.map(
+      known,
+      ~through=
+        parts =>
+          List.exists(TypWalk.mentioned_vars_in_parts(parts), ~f=has_ended),
+      ~made=known_in_entries,
+      ~f=
+        path =>
+          Some(
+            changes(path) ? in_an_entry(canonical_path(inner, path)) : path,
+          ),
     );
   {
-    typ: leave(~keep, ~bound=[], ~inner, TypWalk.visits()),
+    typ: leave(~keep, ~bound=[], ~inner, once()),
     known: in_what_is_known,
   };
 };
@@ -5991,16 +6080,16 @@ let meet_of =
     )
   /* `D(σ̄) ⊓ D(τ̄)` is `D(σ̄ ⊓ τ̄)`, unless an argument that goes into a path is
      not the same. */
-  and by_arguments = (~making, ~bound, ctx, a, b) =>
+  and by_arguments = (~making, ~bound, ~through=true, ctx, a, b) =>
     switch (term_of(a), term_of(b)) {
     | (TypParamAp(f, xs), TypParamAp(g, ys)) when is(Equal, ctx, f, g) =>
+      let s = Definition.scope(~casts=labels_known, ctx);
       let uses =
         Definition.uses_of_parameters(
-          ~casts=labels_known,
-          ctx,
+          s,
           ~params=0,
           ~entry=[],
-          f,
+          Definition.of_typ(s, f),
         );
       let argument = (i, (x, y)) =>
         switch (List.nth(uses, i)) {
@@ -6017,6 +6106,18 @@ let meet_of =
         |> Option.map(~f=args => at_args(f, [argument_group(args)]))
       | Unequal_lengths => None
       };
+    /* Compare can see one family through projections and aliases.
+       Take its arguments there too, before unfolding a growing call. */
+    | _ when through && !is_own_head(a) && !is_own_head(b) =>
+      by_arguments(
+        ~making,
+        ~bound,
+        ~through=false,
+        ctx,
+        last_call(ctx, a),
+        last_call(ctx, b),
+      )
+    /* No common application. The heads have to meet by parts. */
     | _ => None
     }
   and by_question = (~making, ~bound, ctx, a, b) => {
@@ -6893,8 +6994,9 @@ let in_message_order = ty =>
       );
 
 /* [met], the meet of [a] and [b], by the names that both were written by. [args]:
-   what the arguments of names have been found to share, as those of a name are
-   in its type again, with names of their own. */
+   what the arguments of names have been found to share. As in
+   normal_forms.in_names, names inside those arguments keep their own
+   arguments as written. An unused argument can name the type itself. */
 let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
   /* Without how a token was spelled, which `::` does not keep. */
   let written = ty => all_ids_temp(strip_wrappers(ty));
@@ -6958,7 +7060,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
       | Some((shared, y, x)) =>
         let xs = TPat.tyvars_of(shared);
         let visits = TypWalk.under(xs, visits);
-        let args = TypWalk.under(xs, args);
+        let args = Option.map(args, ~f=TypWalk.under(xs));
         let body = together(~visits, ~args, bind_apart(ctx, shared), x, y);
         let (term, rewrap) = unwrap(a);
         switch (term) {
@@ -7019,15 +7121,23 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
   };
   let same_name = (x: IdTagged.IdTag.called, y: IdTagged.IdTag.called) => {
     let arg = (x, y) =>
-      TypWalk.visit_pair(args, x, y, () =>
-        meet(ctx, x, y)
-        |> Option.map(~f=met => shared_names_with(~args, ctx, ~met, x, y))
-      );
-    switch (List.map2(x.args, y.args, ~f=arg)) {
-    | Ok(args) when fast_equal(x.name, y.name) =>
-      Option.all(args) |> Option.map(~f=called(x.name))
-    | Ok(_)
-    | Unequal_lengths => None
+      switch (args) {
+      | None => meet(ctx, x, y)
+      | Some(visits) =>
+        TypWalk.visit_pair(visits, x, y, () =>
+          meet(ctx, x, y)
+          |> Option.map(~f=met =>
+               shared_names_with(~args=None, ctx, ~met, x, y)
+             )
+        )
+      };
+    if (!fast_equal(x.name, y.name)) {
+      None;
+    } else {
+      switch (List.map2(x.args, y.args, ~f=arg)) {
+      | Ok(args) => Option.all(args) |> Option.map(~f=called(x.name))
+      | Unequal_lengths => None
+      };
     };
   };
   let last = (names: IdTagged.IdTag.names): list(t) =>
@@ -7069,7 +7179,8 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
   IdTagged.with_names(names, ty);
 };
 
-let shared_names = shared_names_with(~args=TypWalk.visits());
+let shared_names = (ctx, ~met, a, b) =>
+  shared_names_with(~args=Some(TypWalk.visits()), ctx, ~met, a, b);
 
 /* RULE (the page, §6, branches). The entry of z has the join of the two. Its name
    is made from theirs, so that the same two are the same z. */
