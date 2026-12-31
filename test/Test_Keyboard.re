@@ -893,6 +893,7 @@ let option_space = () =>
           )
         ) {
         | Action(Perform(Insert(s))) => check(string, source, expected, s)
+        /* Only Insert supplies a space to compare. */
         | _ => fail("Option+Space did not insert at " ++ source)
         };
       };
