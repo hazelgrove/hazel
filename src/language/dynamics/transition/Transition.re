@@ -652,12 +652,22 @@ module Transition = (EV: EV_MODE) => {
       let (expr, side_effects) =
         switch (scope, mode) {
         | (None, _) => (expr, side_effects)
-        | (Some(env), `Environment) =>
-          (expr, [EvaluatorState.SetEnv(env), ...side_effects])
-        | (Some(env), `Substitution) =>
-          (Substitution.in_exp(env, expr), side_effects)
+        | (Some(env), `Environment) => (
+            expr,
+            [EvaluatorState.SetEnv(env), ...side_effects],
+          )
+        | (Some(env), `Substitution) => (
+            Substitution.in_exp(env, expr),
+            side_effects,
+          )
         };
-      Step({expr, side_effects, kind, is_value: false, at: None});
+      Step({
+        expr,
+        side_effects,
+        kind,
+        is_value: false,
+        at: None,
+      });
     };
 
     /* Expressions inside a malformed label are not evaluated. Close just
@@ -1583,7 +1593,7 @@ module Transition = (EV: EV_MODE) => {
               samples,
             }),
           ],
-        );
+        )
       | None =>
         let.wrap_closure _ = (env, Match(d1', rules) |> rewrap);
         Indet;

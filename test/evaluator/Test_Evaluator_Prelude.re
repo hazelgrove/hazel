@@ -396,6 +396,20 @@ let parse_with_probes =
   };
 };
 
+let get_probes_map = (code: string): Id.Map.t(list(Sample.t)) => {
+  let (_term, elaborated, _info_map, targets) = parse_with_probes(code);
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elaborated,
+    );
+  EvaluatorState.get_probes(state);
+};
+
+let get_all_samples = (code: string): list(Sample.t) =>
+  get_probes_map(code) |> Id.Map.to_alist |> List.concat_map(~f=snd);
+
 let elaborate = u => {
   ProgramEntries.check_in_full_run(u);
   let (_, elab) =

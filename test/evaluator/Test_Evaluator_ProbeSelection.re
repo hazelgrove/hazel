@@ -6,20 +6,6 @@ open Poly;
 /* Probe sample-selection over real evaluator output (vs Test_SampleSelection's
  * hand-crafted unit data) — catches evaluator/selection mismatches. */
 
-let get_probes_map = (code: string): Id.Map.t(list(Sample.t)) => {
-  let (_term, elaborated, _info_map, targets) = parse_with_probes(code);
-  let (_, state) =
-    Evaluator.evaluate(
-      ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
-      elaborated,
-    );
-  EvaluatorState.get_probes(state);
-};
-
-let get_all_samples = (code: string): list(Sample.t) =>
-  get_probes_map(code) |> Id.Map.to_alist |> List.concat_map(~f=snd);
-
 let partition_by_depth =
     (samples: list(Sample.t)): (list(Sample.t), list(Sample.t)) =>
   List.partition_tf(

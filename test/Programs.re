@@ -2041,7 +2041,7 @@ let entries = [
   (AppliedEntry, "applied recursive entry"),
 ];
 let gen_box = QCheck.Gen.oneof_list(List.map(box_paths, ~f=fst));
-let gen_route = {
+let routes = (~finite) => {
   open QCheck.Gen;
   let all =
     List.filter_map(box_paths, ~f=((step, _)) =>
@@ -2066,7 +2066,7 @@ let gen_route = {
     });
   };
   let shifts = map(n => Shifts(n), int_range(1, 3));
-  let family = oneof_weighted([(4, wraps), (1, shifts)]);
+  let family = finite ? wraps : oneof_weighted([(4, wraps), (1, shifts)]);
   let+ steps =
     oneof_weighted([
       (1, pure([Direct])),
@@ -2078,6 +2078,9 @@ let gen_route = {
     family,
   };
 };
+
+let gen_route = routes(~finite=false);
+let gen_finite_route = routes(~finite=true);
 
 /* Shrink the derivation, preserving its declarations and owner paths. */
 let shrink_route = ({ steps, family }, yield) => {

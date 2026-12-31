@@ -283,7 +283,11 @@ let update =
               call_stack,
               Sample.empty_capture_spec,
             );
-          (call_stack, record_event(state, ObsTrace.Minted(sample)), next_env);
+          (
+            call_stack,
+            record_event(state, ObsTrace.Minted(sample)),
+            next_env,
+          );
         | RecordTheorem(id, name, env, goal) => (
             call_stack,
             add_theorem(state, id, name, env, goal),
