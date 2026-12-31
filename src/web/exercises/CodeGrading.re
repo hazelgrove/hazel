@@ -845,30 +845,9 @@ module ImplGradingReport = {
   };
 
   let mk = (~hints: list(hint), ~test_results: option(TestResults.t)): t => {
-    let hinted_results =
-      switch (test_results) {
-      | Some(test_results) =>
-        let statuses = test_results.statuses;
-        Util.ListUtil.zip_defaults(
-          statuses,
-          hints,
-          Language.TestStatus.Indet,
-          "No Hint available.",
-        );
-
-      | None =>
-        Util.ListUtil.zip_defaults(
-          [],
-          hints,
-          Language.TestStatus.Indet,
-          "Exercise configuration error: Hint without a test.",
-        )
-      };
-    {
-      hints,
-      test_results,
-      hinted_results,
-    };
+    hints,
+    test_results,
+    hinted_results: with_hints(~default="No Hint available.", hints, test_results),
   };
 
   let total = (report: t) => List.length(report.hinted_results);
@@ -877,10 +856,9 @@ module ImplGradingReport = {
       Poly.equal(status, TestStatus.Pass)
     );
 
-  let percentage = (report: t, syntax_report: SyntaxReport.t): percentage => {
+  let percentage = (report: t, syntax_report: SyntaxReport.t): percentage =>
     syntax_report.percentage
-    *. (float_of_int(num_passed(report)) /. float_of_int(total(report)));
-  };
+    *. fraction_passed(~passed=num_passed(report), ~total=total(report));
 
   let test_summary_str = (test_results: TestResults.t) => {
     TestResults.result_summary_str(

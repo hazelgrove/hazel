@@ -50,3 +50,19 @@ let percentage_view = (p: percentage) => {
     [text(sprintf("%.0f%%", 100. *. p))],
   );
 };
+
+/* Each executed test has a row. A surplus hint has no score or jump target. */
+let with_hints = (~default, hints, results: option(Language.TestResults.t)) =>
+  switch (results) {
+  | None => []
+  | Some({ statuses, total, _ }) =>
+    ListUtil.zip_defaults(
+      statuses,
+      List.take(hints, total),
+      Language.TestStatus.Indet,
+      default,
+    )
+  };
+
+let fraction_passed = (~passed, ~total) =>
+  total == 0 ? 0. : float_of_int(passed) /. float_of_int(total);
