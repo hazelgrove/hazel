@@ -1242,6 +1242,13 @@ module View = {
         Key.listener(~f=key =>
           switch (dispatch_key(model, key)) {
           | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
+          | Copy
+          | Cut
+              when
+                Haz3lcore.Selection.is_empty(
+                  model.editor.state.zipper.selection,
+                ) =>
+            Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
           | Copy =>
             Effect.Many([
               copy_selection(),

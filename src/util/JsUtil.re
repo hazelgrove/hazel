@@ -221,37 +221,50 @@ let show_copy_toast = {
 
 /* Without the async Clipboard API (insecure contexts), copy through a
    throwaway textarea and hand focus back. */
-let copy_text = (str: string): unit =>
-  Js.Unsafe.fun_call(
-    Js.Unsafe.pure_js_expr(
-      {|(function(s, copied){
-        function fallback() {
-          var prev = document.activeElement;
-          var ta = document.createElement('textarea');
-          ta.value = s;
-          ta.setAttribute('readonly', '');
-          ta.style.cssText = 'position:fixed;top:-100px;opacity:0';
-          document.body.appendChild(ta);
-          ta.focus({preventScroll: true});
-          ta.select();
-          try { if (document.execCommand('copy')) copied(); } catch (e) {}
-          document.body.removeChild(ta);
-          if (prev && prev.focus) prev.focus({preventScroll: true});
-        }
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(s).then(copied, fallback);
-            return;
+let copy_text: string => unit = {
+  /* A delayed rejection may retry only while this is still the latest
+     request, including copies from another part of the page. */
+  let latest = ref(0);
+  str => {
+    incr(latest);
+    let request = latest^;
+    let current = () => Js.bool(request == latest^);
+    Js.Unsafe.fun_call(
+      Js.Unsafe.pure_js_expr(
+        {|(function(s, copied, current){
+          function fallback() {
+            if (!current()) return;
+            var prev = document.activeElement;
+            var ta = document.createElement('textarea');
+            ta.value = s;
+            ta.setAttribute('readonly', '');
+            ta.style.cssText = 'position:fixed;top:-100px;opacity:0';
+            document.body.appendChild(ta);
+            ta.focus({preventScroll: true});
+            ta.select();
+            try { if (document.execCommand('copy')) copied(); } catch (e) {}
+            document.body.removeChild(ta);
+            if (prev && prev.focus) prev.focus({preventScroll: true});
           }
-        } catch (e) {}
-        fallback();
-      })|},
-    ),
-    [|
-      Js.Unsafe.inject(Js.string(str)),
-      Js.Unsafe.inject(Js.wrap_callback(show_copy_toast)),
-    |],
-  );
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(s).then(function() {
+                if (current()) copied();
+              }, fallback);
+              return;
+            }
+          } catch (e) {}
+          fallback();
+        })|},
+      ),
+      [|
+        Js.Unsafe.inject(Js.string(str)),
+        Js.Unsafe.inject(Js.wrap_callback(show_copy_toast)),
+        Js.Unsafe.inject(Js.wrap_callback(current)),
+      |],
+    );
+  };
+};
 
 /* Clipboard access as Effects. Both directions go through the async
    Clipboard API, because the editor's key handlers run with focus on a
