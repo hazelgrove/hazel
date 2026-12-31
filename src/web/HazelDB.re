@@ -128,6 +128,19 @@ let on_settle =
     Ezjs_min.AOpt.def(Js_of_ocaml.Js.wrap_callback(_ => aborted()));
 };
 
+/* An empty transaction can complete after a rejected request. Conversely,
+   a successful request can still roll back before the transaction commits. */
+let write = (st, ~failed, ~committed, request) => {
+  let rejected = ref(false);
+  on_settle(st, ~aborted=failed, () => rejected^ ? failed() : committed());
+  request(_ => rejected := true);
+};
+
+let clear_store = (st, ~failed, committed) =>
+  write(st, ~failed, ~committed, error =>
+    IDBStore.clear(~error, ~callback=() => (), st)
+  );
+
 /* Set by clear_all, which every caller follows with a reload: a later
    save (the autosave alarm, the page-leave flush) would undo the reset. */
 let saves_suspended = ref(false);
@@ -295,24 +308,13 @@ let kv_save = (key: string, value: string): unit =>
         );
       };
     };
-    with_store(
-      ~failed,
-      kv_store,
-      st => {
-        /* A rejected put may leave the transaction empty but successful.
-           Settle exactly once, from the transaction, in either case. */
-        let rejected = ref(false);
-        on_settle(st, ~aborted=failed, () =>
-          rejected^ ? failed() : kv_committed(key, value)
-        );
-        IDBStore.put(
-          ~key,
-          ~error=_ => rejected := true,
-          ~callback=_ => (),
-          st,
-          value,
-        );
-      },
+    with_store(~failed, kv_store, st =>
+      write(
+        st,
+        ~failed,
+        ~committed=() => kv_committed(key, value),
+        error => IDBStore.put(~key, ~error, ~callback=_ => (), st, value),
+      )
     );
   };
 
@@ -391,14 +393,16 @@ let kv_clear = (~callback=() => (), ()): unit => {
     decr(pending_clears);
     warn(WriteFailed);
   };
-  with_store(
-    ~failed,
-    kv_store,
-    st => {
-      on_settle(st, ~aborted=failed, kv_cleared);
-      IDBStore.clear(~error=_ => warn(WriteFailed), ~callback, st);
-    },
-  );
+  with_store(~failed, kv_store, st => {
+    clear_store(
+      st,
+      ~failed,
+      () => {
+        kv_cleared();
+        callback();
+      },
+    )
+  });
 };
 
 /* Load all KV entries at once via cursor fold. Populates the cache
@@ -452,7 +456,7 @@ let log_get_all = (f: list(string) => unit): unit => {
 
 let log_clear = (~callback=() => (), ()): unit => {
   with_store(log_store, st =>
-    IDBStore.clear(~error=_ => warn(WriteFailed), ~callback, st)
+    clear_store(st, ~failed=() => warn(WriteFailed), callback)
   );
 };
 

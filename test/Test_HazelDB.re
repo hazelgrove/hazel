@@ -613,13 +613,13 @@ let open_failed = () => {
 };
 
 /* A rejected put leaves the transaction free to complete with no writes. */
-let rejected_put = (hidden, ()) => {
+let with_transaction = run => {
   open Js_of_ocaml;
   let db = Js.Unsafe.eval_string("({result: {}})");
   let tx =
     Js.Unsafe.eval_string(
       {|({objectStore() {
-    return {transaction: this, put() {return this.transaction.request = {}}};
+    return {transaction: this, put() {return this.transaction.request = {}}, clear() {return this.put()}};
   }})|},
     );
   Js.Unsafe.set(
@@ -635,42 +635,73 @@ let rejected_put = (hidden, ()) => {
       Js.Unsafe.eval_string("indexedDB"),
       [("open", Js.Unsafe.inject(Js.wrap_callback(_ => db)))],
       () => {
-        HazelDB.kv_save("k", "work");
-        fire(db, "onsuccess");
-        if (hidden) {
-          HazelDB.kv_journal(() => HazelDB.kv_save("k", "latest"));
-        };
-        fire(Js.Unsafe.get(tx, "request"), "onerror");
-        fire(tx, "oncomplete");
-        check(
-          bool,
-          "warning",
-          true,
-          Poly.equal(HazelDB.status(), WriteFailed),
-        );
-        check(
-          option(string),
-          "not committed",
-          None,
-          Util.Maps.StringMap.find(HazelDB.committed^, "k"),
-        );
-        check(
-          option(string),
-          "journal kept",
-          Some(
-            HazelDB.journal_entry(~base=None, hidden ? "latest" : "work"),
-          ),
-          get_item(HazelDB.journal_prefix ++ "k"),
-        );
-      },
-    )
+      run(
+        () => fire(db, "onsuccess"),
+        event => fire(Js.Unsafe.get(tx, "request"), event),
+        event => fire(tx, event),
+      )
+    })
   );
 };
+
+let rejected_put = (hidden, ()) =>
+  with_transaction((opened, request, settle) => {
+    HazelDB.kv_save("k", "work");
+    opened();
+    if (hidden) {
+      HazelDB.kv_journal(() => HazelDB.kv_save("k", "latest"));
+    };
+    request("onerror");
+    settle("oncomplete");
+    check(bool, "warning", true, Poly.equal(HazelDB.status(), WriteFailed));
+    check(
+      option(string),
+      "not committed",
+      None,
+      Util.Maps.StringMap.find(HazelDB.committed^, "k"),
+    );
+    check(
+      option(string),
+      "journal kept",
+      Some(HazelDB.journal_entry(~base=None, hidden ? "latest" : "work")),
+      get_item(HazelDB.journal_prefix ++ "k"),
+    );
+  });
+
+let aborted_log_clear = () =>
+  with_transaction((opened, request, settle) => {
+    let imported = ref(false);
+    HazelDB.log_clear(~callback=() => imported := true, ());
+    opened();
+    request("onsuccess");
+    settle("onabort");
+    check(bool, "no import", false, imported^);
+    check(bool, "warning", true, Poly.equal(HazelDB.status(), WriteFailed));
+  });
+
+let rejected_clear = () =>
+  with_transaction((opened, request, settle) => {
+    HazelDB.kv_committed("k", "old");
+    HazelDB.kv_clear();
+    opened();
+    request("onerror");
+    settle("oncomplete");
+    check(int, "settled", 0, HazelDB.pending_clears^);
+    check(
+      option(string),
+      "base",
+      Some("old"),
+      Util.Maps.StringMap.find(HazelDB.committed^, "k"),
+    );
+    check(bool, "warning", true, Poly.equal(HazelDB.status(), WriteFailed));
+  });
 
 let tests = [
   (
     "HazelDB.open",
     [
+      test_case("aborted log clear", `Quick, aborted_log_clear),
+      test_case("rejected clear", `Quick, rejected_clear),
       test_case("rejected put", `Quick, rejected_put(false)),
       test_case("rejected after hiding", `Quick, rejected_put(true)),
       test_case("opening fails", `Quick, open_failed),
