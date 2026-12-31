@@ -191,6 +191,8 @@ type probed = {
   steps: list(step),
 };
 
+let empty_clicks =
+  QuickAndSlow.aim(~minimum=1, "clicks on unevaluated branches");
 let later = QuickAndSlow.aim(~minimum=15, "clicks beyond the first sample");
 
 /* The focus records the exact invocation clicked, even for equal values. */
@@ -274,7 +276,12 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
         fail("a click on a type probe changed the sample focus");
       };
       m;
-    | (_, []) => m
+    | (_, []) =>
+      QuickAndSlow.reach(empty_clicks);
+      if (Option.exists(focus_of(m).anchor, ~f=r => Id.equal(r.probe_id, id))) {
+        fail("an unevaluated probe selected a call");
+      };
+      m;
     | (_, samples) =>
       let sample = List.nth_exn(samples, k);
       switch (focus_of(m).anchor) {
@@ -409,6 +416,10 @@ let law_programs =
   lazy(
     [
       (calls, [1, 2, 4, 5]),
+      (
+        "let f(x) =\nif x > 0\nthen x\nelse 0 in\nf(1);\nf(1)",
+        [0, 1, 2, 3, 4, 5],
+      ),
       (clamp, [0, 1, 2, 3, 4, 5, 7, 8, 9]),
       (
         "let f(x) =\nx + 1 in\nlet g(y) =\nf(y) * 2 in\ng(1);\ng(f(3))",
@@ -475,7 +486,7 @@ let only_value_probes_select_law =
   QuickAndSlow.law(
     ~quick=24,
     ~count=400,
-    ~aims=[later],
+    ~aims=[later, empty_clicks],
     "only value probes choose the selected call",
     arb_probed,
     probed => {
