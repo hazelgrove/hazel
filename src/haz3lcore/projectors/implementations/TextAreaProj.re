@@ -25,9 +25,12 @@ let get = (info: info): string =>
 
 /* Code paste, native input and joining lines must agree on what a
    string literal can represent without changing its value. */
-let represents = (~source, ~text) =>
-  Token.is_string(Token.string_quote(source))
-  && String.equal(StringUtil.unescape_linebreaks(source), text);
+let validated_token = (~source, ~text) => {
+  let token = Token.string_quote(source);
+  Token.is_string(token)
+  && String.equal(StringUtil.unescape_linebreaks(source), text)
+    ? Some(token) : None;
+};
 
 let put = (info, source: string): Base.segment =>
   switch (
@@ -86,7 +89,7 @@ let joined_string = (text: string, start: int, finish: int, d: Direction.t) => {
       ++ Js.to_string(value##substring(right, len));
     if (String.contains(removed, '\n')
         && !String.contains(joined, '\n')
-        && represents(~source=joined, ~text=joined)) {
+        && Option.is_some(validated_token(~source=joined, ~text=joined))) {
       let caret = HazelString.grapheme_of_utf16(joined, left);
       /* Joining can form a new cluster (e.g. a + combining acute). Snap to
        * its end rather than leaving a caret inside the resulting grapheme. */
@@ -164,7 +167,7 @@ let textarea =
        * (ProjectorView.view_wrapper), which moves the editor caret to this
        * projector and makes its editor active. */
       Attr.on_keydown_js_of_ocaml(key_handler(info.id, ~parent)),
-      /* Capture the pre-edit native selection for undo, including IME,
+      /* Capture the value for rejection and selection for undo, including IME,
        * paste and cut (which need not originate from a keydown). */
       Attr.property(
         "onbeforeinput",
@@ -176,7 +179,7 @@ let textarea =
       ),
       Attr.on_input_js_of_ocaml((_, str) => {
         let source = StringUtil.escape_linebreaks(str);
-        if (represents(~source, ~text=str)) {
+        if (Option.is_some(validated_token(~source, ~text=str))) {
           FocusEffect.after_textarea_input();
           FocusEffect.remember_textarea(info.id);
           parent(SetSyntax(put(info, source)));

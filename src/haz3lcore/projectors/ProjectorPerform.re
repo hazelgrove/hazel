@@ -152,14 +152,13 @@ let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
   let suffix = snd(split(finish));
   let inserted = StringUtil.escape_linebreaks(text);
   let source = prefix ++ inserted ++ suffix;
-  let token = Token.string_quote(source);
   /* Until general escaping lands, some text (quotes and literal backslash-n)
    * cannot round-trip through this representation. Refuse a lossy paste. */
   let expected =
     StringUtil.unescape_linebreaks(prefix)
     ++ text
     ++ StringUtil.unescape_linebreaks(suffix);
-  let* () = TextAreaProj.represents(~source, ~text=expected) ? Some() : None;
+  let* token = TextAreaProj.validated_token(~source, ~text=expected);
   let offset =
     HazelString.utf16_length(
       StringUtil.unescape_linebreaks(prefix ++ inserted),
