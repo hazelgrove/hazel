@@ -698,6 +698,8 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
+            /* A column needs one value from each row, with the same label
+               in each. Otherwise there is no common tuple. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
