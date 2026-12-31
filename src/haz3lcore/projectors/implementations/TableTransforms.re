@@ -23,6 +23,7 @@ let get_column_type_from_ty = (ty: Typ.t, column: string) => {
         },
       tys,
     )
+  /* Only a list of tuples has columns. */
   | _ => None
   };
 };
@@ -38,6 +39,7 @@ let get_columns = (ty: Typ.t): option(list(string)) => {
       },
       tys,
     )
+  /* Only a list of tuples has columns. */
   | _ => None
   };
 };
@@ -60,7 +62,7 @@ let get_type_from_info = (info: info): option(Typ.t) =>
   switch (info.statics) {
   | Some(InfoExp({ ctx, _ } as info)) =>
     let ty = Typ.normalize(ctx, Statics.refined_by_ana(info));
-    Typ.contains_unknown(ty) ? None : Some(ty);
+    Typ.has_unknown(ty) ? None : Some(ty);
   | _ => None
   };
 
@@ -90,6 +92,7 @@ let can_move_column =
 let atom_cls_of_typ = (ty: Typ.t): option(Atom.cls) =>
   switch (Typ.cls_of_term(ty.term)) {
   | Typ.Atom(cls) => Some(cls)
+  /* Only an atom has a class of atoms. */
   | _ => None
   };
 
