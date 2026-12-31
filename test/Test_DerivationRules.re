@@ -870,9 +870,78 @@ let test_parentheses = () => {
   );
 };
 
+/* Add an unrelated assumption to each body separately. A subset check
+   instead of equality would let the student assume what they must prove. */
+let test_extra_hypothesis = () => {
+  let step = (rule, concl, prems, bodies, extra) => {
+    let premises = i =>
+      prems
+      @ List.mapi(bodies, ~f=(j, body) =>
+          "[" ++ (i == j ? extra ++ ", " : "") ++ body
+        );
+    correct(rule, concl, premises(-1));
+    List.iteri(bodies, ~f=(i, _) => wrong(rule, concl, premises(i)));
+  };
+  step(
+    Or_E,
+    "[D] |- C",
+    ["[D] |- A \\/ B"],
+    ["A, D] |- C", "B, D] |- C"],
+    "C",
+  );
+  let g = "[z : Num] |- ";
+  let x = "(x : Num), (z : Num)] |- ";
+  let y = "(y : Bool), (z : Num)] |- ";
+  let extra = "(w : Num)";
+  let binding = (rule, binder, def, result, prefix) =>
+    step(
+      rule,
+      g ++ "(let " ++ binder ++ " = p in q) " ++ result ++ " Num",
+      prefix @ [g ++ "p " ++ def ++ " Num"],
+      [x ++ "q " ++ result ++ " Num"],
+      extra,
+    );
+  binding(T_Let, "x", ":", ":", []);
+  binding(S_Let, "x", "=>", "=>", []);
+  binding(A_Let, "x", "=>", "<=", []);
+  binding(T_LetAnn, "x : Num", ":", ":", []);
+  binding(T_LetAnn_TV, "x : Num", ":", ":", ["[] |- valid Num end"]);
+  binding(S_LetAnn, "x : Num", "<=", "=>", []);
+  binding(A_LetAnn, "x : Num", "<=", "<=", []);
+  let branches = (pair, case_rule, input, result, gradual) => {
+    let prems = (kind, op) => {
+      let typ = "Num " ++ op ++ " Bool";
+      gradual
+        ? [g ++ "p => a", "matched_" ++ kind ++ " a with " ++ typ]
+        : [g ++ "p " ++ input ++ " (" ++ typ ++ ")"];
+    };
+    let out = " " ++ result ++ " Num";
+    step(
+      pair,
+      g ++ "(let (x, y) = p in q)" ++ out,
+      prems("prod", "*"),
+      ["(y : Bool), " ++ x ++ "q" ++ out],
+      extra,
+    );
+    step(
+      case_rule,
+      g ++ "(case p | L(x) => q | R(y) => r end)" ++ out,
+      prems("sum", "+"),
+      [x ++ "q" ++ out, y ++ "r" ++ out],
+      extra,
+    );
+  };
+  branches(T_LetPair, T_Case, ":", ":", false);
+  branches(S_LetPair, S_Case, "=>", "=>", false);
+  branches(A_LetPair, A_Case, "=>", "<=", false);
+  branches(S_LetPair_GT, S_Case_GT, "=>", "=>", true);
+  branches(A_LetPair_GT, A_Case_GT, "=>", "<=", true);
+};
+
 let tests = (
   "DerivationRules",
   [
+    test_case("reject extra body hypotheses", `Quick, test_extra_hypothesis),
     test_case("case binders", `Quick, test_case_binders),
     test_case(
       "the unused case arm must bind a variable",
