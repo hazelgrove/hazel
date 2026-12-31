@@ -1497,6 +1497,17 @@ let other_memos_among_others_test = () => {
     let (immediate, alternating) = List.unzip(hits);
     check_hits(name, immediate);
     check_hits(name ++ " alternating", alternating);
+    /* BoundedMemo moves the entry to the back of its queue after a
+       switch. That costs 31–33 calls here, independent of program size.
+       A constant miss on every switch also passes both spread checks. */
+    List.iter(hits, ~f=((immediate, alternating)) =>
+      within_budget(
+        name ++ " after switching editors",
+        ~what=Calls,
+        ~budget=immediate + 40,
+        alternating,
+      )
+    );
   };
   check_table("Measured.of_program_segment", measure);
   check_table("CanonicalCompletion.for_editor", complete);
