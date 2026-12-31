@@ -3312,7 +3312,9 @@ let virtual_segment = (source, landed) =>
         ~f=
           fun
           | Piece.Grout(g) => g.spaces > 0
-          | _ => false,
+          | Secondary(_)
+          | Tile(_)
+          | Projector(_) => false,
       )) {
     let original =
       Hash_set.of_list((module Id.Key), Segment.IDs.all(source));
