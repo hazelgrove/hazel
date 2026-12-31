@@ -1212,9 +1212,9 @@ let insertion_tests = [
 let destruct_tests = [
   /* DESTRUCTION: BASIC */
   test(
-    ~name="Delete comment",
+    ~name="Backspace just the closing hash",
     ~acts=mk({|##¦|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|¦?|},
+    ~goal={|#¦?|},
   ),
   test(
     ~name="Delete string",
@@ -1222,9 +1222,9 @@ let destruct_tests = [
     ~goal={|¦?|},
   ),
   test(
-    ~name="Deleting comment delimiter deletes comment",
+    ~name="Backspace just the opening hash",
     ~acts=mk({|#¦#|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|¦?|},
+    ~goal={|¦#?|},
   ),
   test(
     ~name="Deleting string delimiter deletes string",
@@ -4926,11 +4926,11 @@ let unwrap_quote_tests = [
     ~acts=mk({|`abc`¦|}) @ [Action.Destruct(Local(Left, ByChar))],
     ~goal={|abc¦|},
   ),
-  /* --- Comment unwrapping --- */
+  /* --- Comments have no automatic partner. --- */
   test(
-    ~name="Delete comment from left unwraps",
+    ~name="Delete just the opening hash",
     ~acts=mk({|¦#stuff#|}) @ [Action.Destruct(Local(Right, ByChar))],
-    ~goal={|stuff¦|},
+    ~goal={|¦stuff#|},
   ),
   /* --- Context preservation --- */
   test(
@@ -6688,24 +6688,24 @@ let cross_boundary_tests = [
   /* --- Comment delimiter edge cases --- */
   test_destruct_char(
     ~name="Delete selection including opening comment hash",
-    ~init={|§#he¦llo#?|},
-    ~goal={|#¦llo#?|},
+    ~init={|§#he¦llo#1|},
+    ~goal={|¦llo#1|},
   ),
   test_destruct_char(
     ~name="Delete selection including closing comment hash",
-    ~init={|#hel§lo#¦?|},
-    ~goal={|#hel¦#?|},
+    ~init={|#hel§lo#¦1|},
+    ~goal={|?#hel¦1|},
   ),
-  /* --- Selection leaving a comment/string keeps its far delimiter (#2984) --- */
+  /* --- Only quotes are restored around a partial selection (#2984). --- */
   test_destruct_char(
-    ~name="Delete selection leaving a comment keeps its closing hash",
+    ~name="Delete selection leaving a comment takes its closing hash",
     ~init={|1 #a§bc# + 2¦|},
-    ~goal={|1 #a#¦|},
+    ~goal={|1 #a¦|},
   ),
   test_destruct_char(
-    ~name="Delete selection entering a comment keeps its opening hash",
+    ~name="Delete selection entering a comment takes its opening hash",
     ~init={|§1 + #ab¦c# 2|},
-    ~goal={|¦#c# 2|},
+    ~goal={|¦c# 2|},
   ),
   test_destruct_char(
     ~name="Delete selection leaving a string keeps its closing quote",
@@ -6730,15 +6730,15 @@ let cross_boundary_tests = [
   ),
   test_destruct_char(
     ~name=
-      "Delete selection from comment into string keeps both outer delimiters",
+      "Delete selection from comment into string restores the opening quote",
     ~init={|1 #a§b# ++ "c¦d"|},
-    ~goal={|1 #a#¦~"d"|},
+    ~goal={|1 #a¦"d"|},
   ),
   test_destruct_char(
     ~name=
-      "Delete selection from string into comment keeps both outer delimiters",
+      "Delete selection from string into comment restores the closing quote",
     ~init={|"a§b" ++ #c¦d#|},
-    ~goal={|"a"¦#d#|},
+    ~goal={|"a"¦~d#|},
   ),
   test_destruct_char(
     ~name="Delete selection of only an opening quote leaves the string intact",
@@ -6757,13 +6757,13 @@ let cross_boundary_tests = [
     ~goal={|"a"~X¦|},
   ),
   test_insert_char(
-    ~name="Insert over selection leaving a comment keeps its closing hash",
+    ~name="Insert over selection leaving a comment takes its closing hash",
     ~init={|1 #a§bc# + 2¦|},
     ~insert="X",
-    ~goal={|1 #a#~X¦|},
+    ~goal={|1 #aX¦|},
   ),
   test_case(
-    "Delete selection entering a string/comment/quoted label with a leading combining mark restores only the delimiter",
+    "Leading combining marks on delimiters in partial selections",
     `Quick,
     () => {
       let ins = s => Action.Insert(s);
@@ -6819,13 +6819,15 @@ let cross_boundary_tests = [
           ins("#"),
           ins("a"),
           ins("b"),
+          ins("#"),
+          left,
           left,
           left,
           ins("\xCC\x81"),
         ],
         ~from_col=0,
         ~to_col=6,
-        ~expected={|¦#b#?|},
+        ~expected={|¦b#|},
       );
       check_case(
         ~name="multi-piece quoted label",
