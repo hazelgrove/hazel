@@ -67,18 +67,26 @@ let run_handle_llm_response =
   let scheduled = ref([]);
   let schedule_action = (a: Agent.Update.Action.t) =>
     scheduled := scheduled^ @ [a];
+  /* an agent edit asks for a forced statics pass that no frame consumes
+     here; clear it even if the update raises, or later dispatch tests wait
+     on it (StaticsDebounce.pending) */
+  let previous_force = CodeWithStatics.StaticsDebounce.force_on_next^;
   let (agent', _cell_ed) =
-    Agent.Update.update(
-      Agent.Update.Action.HandleLLMResponse(
-        reply,
-        chat_id,
-        agent.main_llm_seq,
-        0,
-      ),
-      agent,
-      cell_editor,
-      settings,
-      schedule_action,
+    Fun.protect(
+      ~finally=() => CodeWithStatics.StaticsDebounce.force_on_next := previous_force,
+      () =>
+        Agent.Update.update(
+          Agent.Update.Action.HandleLLMResponse(
+            reply,
+            chat_id,
+            agent.main_llm_seq,
+            0,
+          ),
+          agent,
+          cell_editor,
+          settings,
+          schedule_action,
+        ),
     );
   (agent', scheduled^);
 };
@@ -264,10 +272,109 @@ let test_single_tool_call_regression = () => {
   check(string, "name", "unset_active_task", List.hd_exn(names));
 };
 
+let cell_editor_of = (code: string) =>
+  CellEditor.Model.mk(
+    Editor.Model.mk(Test_AgentTools.mk_zipper(code), ~root=Exp),
+  );
+
+let test_boundary_insert_diff = () => {
+  let settings = Settings.Model.init;
+  let agent = Agent.Utils.init();
+  let chat_id = agent.chat_system.current;
+  let reply =
+    mk_reply(
+      ~content="batch",
+      [
+        tool_call(
+          "ins",
+          "insert_before",
+          yo_assoc([("code", `String("let x = 1 in"))]),
+        ),
+      ],
+    );
+  let (agent', _) =
+    run_handle_llm_response(
+      reply,
+      ~agent,
+      ~cell_editor=cell_editor_of("x"),
+      ~settings,
+    );
+  let trs = tool_results_in_order(agent', chat_id);
+  check(int, "one ToolResult row", 1, List.length(trs));
+  let ins = List.hd_exn(trs);
+  check(bool, "insert succeeded: " ++ ins.content, true, ins.success);
+  switch (ins.diff) {
+  | Some({ old_text, new_text: Some(new_text) }) =>
+    check(string, "original program", "x", old_text);
+    check(
+      bool,
+      "inserted definition",
+      true,
+      String.is_substring(new_text, ~substring="let x = 1 in"),
+    );
+    check(
+      option(string),
+      "original snapshot",
+      Some(old_text ++ "\n"),
+      ins.before_text,
+    );
+    check(
+      option(string),
+      "edited snapshot",
+      Some(new_text ++ "\n"),
+      ins.after_text,
+    );
+  | Some({ new_text: None, _ })
+  | None => fail("pathless insert has no diff")
+  };
+};
+
+/* A failed pathless insert still records the program it was tried on: the
+   chat's edit timeline starts from the first edit's before_text. */
+let test_failed_boundary_insert_has_before_text = () => {
+  let settings = Settings.Model.init;
+  let agent = Agent.Utils.init();
+  let chat_id = agent.chat_system.current;
+  let reply =
+    mk_reply(
+      ~content="one",
+      [
+        tool_call(
+          "ins",
+          "insert_before",
+          yo_assoc([("code", `String("let x : Int = true in"))]),
+        ),
+      ],
+    );
+  let (agent', _) =
+    run_handle_llm_response(
+      reply,
+      ~agent,
+      ~cell_editor=cell_editor_of("1"),
+      ~settings,
+    );
+  let trs = tool_results_in_order(agent', chat_id);
+  check(int, "one ToolResult row", 1, List.length(trs));
+  let ins = List.hd_exn(trs);
+  check(bool, "insert rejected (new static error)", false, ins.success);
+  check(option(string), "original snapshot", Some("1\n"), ins.before_text);
+  check(option(string), "no changed program", None, ins.after_text);
+};
+
 let tests = [
   (
     "AgentMultiTool",
     [
+      test_case(
+        "pathless insert: diff shown",
+        `Quick,
+        test_boundary_insert_diff,
+      ),
+      test_case(
+        "pathless insert failure: before_text recorded",
+        `Quick,
+        test_failed_boundary_insert_has_before_text,
+      ),
       test_case(
         "HandleLLMResponse: two tool_calls => two ToolResult messages in order",
         `Quick,
