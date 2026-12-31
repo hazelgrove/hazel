@@ -1840,6 +1840,7 @@ let needs = (s, v: value): list(need) => {
    end. It has no kind, and [on_endless] is told. [on_look]: is told each look. */
 let at_new =
     (
+      ~through_holes=false,
       ~on_endless=() => (),
       ~on_look=(_: seen) => (),
       s,
@@ -1859,11 +1860,14 @@ let at_new =
     | []
     | [_, ..._] =>
       switch (head) {
-      | Abs(Some(_), { id, _ }, _)
-          when List.mem(opened, id, ~equal=Int.equal) =>
+      /* An unknown arity stops argument counting. Contractivity must
+         still look under the binder, which binds no name (Part.count). */
+      | Abs(None, _, _) when !through_holes => (n, head)
+      | Abs(_, { id, _ }, _) when List.mem(opened, id, ~equal=Int.equal) =>
         on_endless();
         (n, unknown);
-      | Abs(Some(k), body, env) =>
+      | Abs(arity, body, env) =>
+        let k = Option.value(arity, ~default=0);
         let args = Array.init(k, ~f=i => Unknown_type(New(n + i)));
         go(
           ~opened=[body.id, ...opened],
@@ -1871,6 +1875,7 @@ let at_new =
           then_,
           look(s, value(s, body, [Args(args), ...env])),
         );
+      /* Only an abstraction takes another group of parameters. */
       | _ => (n, head)
       }
     };
@@ -1956,10 +1961,13 @@ let is_contractive = (ctx, ty: Typ.t): bool =>
       | None => ()
       };
     ignore(
-      at_new(~on_endless=not_, ~on_look, s, value(s, part, [])): (
-                                                                   int,
-                                                                   head,
-                                                                 ),
+      at_new(
+        ~through_holes=true,
+        ~on_endless=not_,
+        ~on_look,
+        s,
+        value(s, part, []),
+      ): (int, head),
     );
     is_contractive^;
   /* Only a definition comes back to itself. */
