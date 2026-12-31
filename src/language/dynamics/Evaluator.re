@@ -431,6 +431,7 @@ let rec evaluate =
             ~same,
             ~prev,
             ~scope=reuse_map,
+            ~eval_info,
             ~program,
             ~ascribed,
             ~id=expr_id,

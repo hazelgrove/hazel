@@ -272,15 +272,18 @@ let equal_projection =
     false
   };
 
-let equal_provenance =
+let same_origin =
     (~same_typ: (Typ.t, Typ.t) => bool, a: provenance, b: provenance): bool =>
   Id.equal(a.source, b.source)
-  && equal_flag(a.flag, b.flag)
   && List.equal(equal_projection(~same_typ), a.path, b.path);
 
 let equal_reuse_map =
     (~same_typ: (Typ.t, Typ.t) => bool, a: reuse_map, b: reuse_map): bool =>
-  Maps.StringMap.equal(equal_provenance(~same_typ), a, b);
+  Maps.StringMap.equal(
+    (x, y) => equal_flag(x.flag, y.flag) && same_origin(~same_typ, x, y),
+    a,
+    b,
+  );
 
 /* Record the scope and the names by reference. Even on an edit most
    enclosing terms fail the program check, so never collect their bindings.
@@ -294,14 +297,7 @@ let dependencies_hold = (~same_typ, before, now) => {
     ) {
     | (None, None) => true
     | (Some(old), Some(current)) =>
-      equal_provenance(
-        ~same_typ,
-        {
-          ...old,
-          flag: Clean,
-        },
-        current,
-      )
+      equal_flag(current.flag, Clean) && same_origin(~same_typ, old, current)
     | (Some(_), None)
     | (None, Some(_)) => false
     };
@@ -433,11 +429,36 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
+/* A change can propagate through a chain of definitions. Test the reads
+   of the definition first: finding a dirty one among the reads of the
+   whole remaining body at every let can take quadratic work. let_finish
+   includes these names in the let except for recursive bindings
+   (ProgramEntries checks this). An inserted cast can leave those names
+   in the definition's entry. Leave them to the full comparison. */
+let definition_is_dirty = (eval_info, scope, term: Exp.t) =>
+  switch (term.term) {
+  | Let(pat, rhs, _) =>
+    Option.exists(
+      EvalInfo.find_opt(Exp.rep_id(rhs), eval_info),
+      ~f=def => {
+        let dirty = ((name, _)) =>
+          Option.exists(Maps.StringMap.find(scope, name), ~f=p =>
+            equal_flag(p.flag, Dirty)
+          );
+        Option.exists(List.find(def.co_ctx, ~f=dirty), ~f=((name, _)) =>
+          !List.mem(Pat.bound_vars(pat), name, ~equal=String.equal)
+        );
+      },
+    )
+  | _ => false
+  };
+
 let reuse_check =
     (
       ~same: Equality.equality,
       ~prev: t('state),
       ~scope: reuse_map,
+      ~eval_info: EvalInfo.t,
       ~program: EvalInfo.entry,
       ~ascribed: option(Typ.t),
       ~id: Id.t,
@@ -447,6 +468,11 @@ let reuse_check =
 
   let* () = Option.some_if(!is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
+  let* () =
+    Option.some_if(
+      !definition_is_dirty(eval_info, scope, program.program_term),
+      (),
+    );
 
   let* () =
     Option.some_if(

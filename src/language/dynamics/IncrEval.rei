@@ -110,6 +110,7 @@ let reuse_check:
     ~same: Equality.equality,
     ~prev: t('state),
     ~scope: reuse_map,
+    ~eval_info: EvalInfo.t,
     ~program: EvalInfo.entry,
     ~ascribed: option(Typ.t),
     ~id: Util.Id.t
