@@ -90,29 +90,20 @@ let tokens = seg => List.map(tokens_with_ids(seg), ~f=snd);
 /* A missing measurement is a test failure, including for paired deletions. */
 let targets = (~closers=false, ~from: Direction.t, z: Zipper.t) => {
   let measured = CachedSyntax.init(z).measured;
-  let rec walk = (sg: Segment.t) =>
-    List.concat_map(sg, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Tile(t) =>
-        let children = List.concat_map(t.children, ~f=walk);
-        let n = Tile.arity(t);
-        if (n <= 1) {
-          children;
-        } else {
-          children
-          @ List.filter_map(
-              Measured.find_shards(~msg="scoreboard", t, measured),
-              ~f=((i, m: Measured.measurement)) =>
-              Option.some_if(
-                !closers || i == n - 1,
-                (Tile.token(t, i), from == Left ? m.origin : m.last),
-              )
-            );
-        };
-      | _ => []
-      }
-    );
-  walk(Zipper.unselect_and_zip(z));
+  EditingPrelude.find_tiles(
+    Tile.is_multidelimiter,
+    Zipper.unselect_and_zip(z),
+  )
+  |> List.concat_map(~f=t =>
+       List.filter_map(
+         Measured.find_shards(~msg="scoreboard", t, measured),
+         ~f=((i, m: Measured.measurement)) =>
+         Option.some_if(
+           !closers || i == Tile.arity(t) - 1,
+           (Tile.token(t, i), from == Left ? m.origin : m.last),
+         )
+       )
+     );
 };
 
 /* Error-tolerant perform: a failed action makes the mutation
