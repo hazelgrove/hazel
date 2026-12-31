@@ -64,6 +64,7 @@ module Update: {
     Updated.t(Model.t);
   let calculate:
     (
+      ~use_worker: bool=?,
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
       ~is_edited: bool,

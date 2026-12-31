@@ -419,6 +419,7 @@ module Update = {
 
   let calculate =
       (
+        ~use_worker=true,
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
@@ -437,31 +438,55 @@ module Update = {
       worker_request :=
         worker_request^ @ [(pos |> CodeExercise.key_for_statics, req_value)];
     };
-    let cells =
-      CodeExercise.map2_stitched(
+    let calculate_cell =
         (
+          ~extra_probes=?,
+          ~probe_source=?,
           pos,
           { term, editor }: CodeExercise.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
-          |> CellEditor.Update.calculate(
-               ~settings,
-               ~autoprobe_mode,
-               ~is_edited,
-               ~statics_mode,
-               ~queue_worker=Some(queue_worker(pos)),
-               ~stitch=_ =>
-               term
-             ),
+      {
+        editor: {
+          editor,
+          statics: cell.editor.statics,
+          dynamics: EvalResult.Model.dynamics(cell.result),
+          context_menu: cell.editor.context_menu,
+        },
+        result: cell.result,
+      }
+      |> CellEditor.Update.calculate(
+           ~settings,
+           ~extra_probes?,
+           ~probe_source?,
+           ~autoprobe_mode,
+           ~is_edited,
+           ~statics_mode,
+           ~queue_worker=use_worker ? Some(queue_worker(pos)) : None,
+           ~stitch=_ =>
+           term
+         );
+    /* Only student tests may contribute samples to the implementation.
+       The result and stepper still evaluate the implementation alone. */
+    let user_tests =
+      calculate_cell(
+        ~extra_probes=
+          CachedStatics.probe_ids_of_zipper(
+            model.editors.your_impl.state.zipper,
+          ),
+        YourTestsTesting,
+        stitched_elabs.user_tests,
+        model.cells.user_tests,
+      );
+    let cells =
+      CodeExercise.map2_stitched(
+        (pos, item, cell) =>
+          switch (pos) {
+          | YourTestsTesting => user_tests
+          | YourImpl =>
+            calculate_cell(~probe_source=user_tests.result, pos, item, cell)
+          | _ => calculate_cell(pos, item, cell)
+          },
         stitched_elabs,
         model.cells,
       );

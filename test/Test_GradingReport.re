@@ -258,9 +258,95 @@ let grading_boxes_have_distinct_ids = () => {
   );
 };
 
+/* Calls made only by the tests appear in implementation probes, but the
+   implementation ends at its own value. */
+let implementation_cells = tests => {
+  open Web;
+  let settings = Language.CoreSettings.on;
+  let base =
+    CodeExercise.blank_spec(
+      ~title="t",
+      ~module_name="t",
+      ~point_distribution={
+        test_validation: 1,
+        mutation_testing: 1,
+        impl_grading: 1,
+      },
+      ~required_tests=0,
+      ~provided_tests=0,
+      ~num_wrong_impls=0,
+    );
+  let parse = s =>
+    PersistentZipper.parse_text(~source="test", ~root=Exp, s)
+    |> Option.value_exn;
+  let spec: CodeExercise.spec = {
+    ...base,
+    prelude: parse("let a = 41 in ?"),
+    your_impl: parse("let f = fun x -> ^^probe(x + 1) in a + 1"),
+    your_tests: {
+      ...base.your_tests,
+      tests: parse(tests),
+    },
+  };
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode=false, spec)
+  |> CodeExerciseMode.Update.calculate(
+       ~use_worker=false,
+       ~settings,
+       ~autoprobe_mode=Off,
+       ~is_edited=true,
+       ~schedule_action=_ =>
+       ()
+     );
+};
+
+let implementation_result = () => {
+  let number = (result: option(Language.Exp.t)) =>
+    switch (result) {
+    | Some({ term: Atom(Int(n)), _ }) => Util.Bigint.to_int_exn(n)
+    | Some(other) => fail(Language.Exp.show(other))
+    | None => fail("no result")
+    };
+  List.iter(
+    [3, 7],
+    ~f=n => {
+      let { cells, _ }: Web.CodeExerciseMode.Model.t =
+        implementation_cells(sprintf("f(%d)", n));
+      check(
+        int,
+        "tests ran against the implementation",
+        n + 1,
+        number(Web.EvalResult.Model.get_value(cells.user_tests.result)),
+      );
+      check(
+        int,
+        "implementation value is independent of tests",
+        42,
+        number(Web.EvalResult.Model.get_value(cells.user_impl.result)),
+      );
+      let probes = cells.user_impl.editor.statics.probe_ids |> Id.Map.keys;
+      let probe = List.hd_exn(probes);
+      let samples = Id.Map.find_exn(cells.user_impl.editor.dynamics, probe);
+      check(
+        list(int),
+        "probe saw only the call made in student tests",
+        [n + 1],
+        List.map(samples, ~f=(s: Language.Sample.t) =>
+          number(Some(s.value))
+        ),
+      );
+    },
+  );
+};
+
 let tests = (
   "GradingReport",
   [
+    test_case(
+      "implementation and test results",
+      `Quick,
+      implementation_result,
+    ),
     test_case(
       "a grading box reads the number as the browser does",
       `Quick,
