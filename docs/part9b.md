@@ -24,6 +24,10 @@ marks ground level at the trunk base. Click **Trunk base** to return.
 The diagram animates position and scale as the cursor moves. It respects
 the reduced motion preference. Navigation leaves the structure unchanged.
 
+The result below the slide reads the current state with `foreign_query`.
+The record inside the source `ForeignRef` supplies only the initial values.
+Changing RPM, cursor or path visibility updates the result without editing that record.
+
 Click in the tree panel to use the arrow keys. Up and Down each move
 one step, alternating nodes and branches. Add Left or Right to take
 the outermost neighbor on that side. Either key can go down first.

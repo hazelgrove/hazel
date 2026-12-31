@@ -11,6 +11,8 @@ async function smoke(browser) {
   const canvas = panel.locator("canvas");
   await canvas.waitFor();
   await panel.getByText("137 leaves · 822 root tips", { exact: true }).waitFor();
+  const result = text => page.locator(".cell-result .result.ok").filter({hasText:text}).waitFor({timeout:10000});
+  await result(/rpm\s*=\s*2/);
   const original = await canvas.elementHandle();
   const click = async name => {
     await panel.getByRole("button", { name, exact: true }).click();
@@ -41,8 +43,10 @@ async function smoke(browser) {
   };
   // In the reset pose these targets are many hops apart. Each takes one click.
   await pick(0.495, 0.112, "N693");
+  await result(/focus\s*=\s*"N693"/);
   const traced = await frame();
   await click("Hide path");
+  await result(/trace\s*=\s*false/);
   assert.ok(!traced.equals(await frame()), "path remained visible");
   await click("Show path");
   assert.ok(traced.equals(await frame()), "path did not return");
@@ -137,6 +141,7 @@ async function smoke(browser) {
   }
   await click("Faster");
   await panel.getByText("3 rpm").waitFor();
+  await result(/rpm\s*=\s*3/);
   assert.ok(before.equals(await frame()), "speed edit moved the paused camera");
   await click("Reset camera");
   assert.ok(!before.equals(await frame()), "reset kept the displaced camera");

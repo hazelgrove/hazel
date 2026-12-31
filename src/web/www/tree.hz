@@ -143,4 +143,6 @@ let ^tree = {
     ]))));
   let expand = fun m : Model -> m
 } in
-^^livelit(^tree(ForeignRef(("part9b-tree", (moving = true, rpm = 2, home = 0, fs = 0, focus = "base", up = 2, down = 2, trace = true)))))
+let specimen =
+  ^^livelit(^tree(ForeignRef(("part9b-tree", (moving = true, rpm = 2, home = 0, fs = 0, focus = "base", up = 2, down = 2, trace = true))))) in
+foreign_query(specimen, fun m : State -> m, 0.)
