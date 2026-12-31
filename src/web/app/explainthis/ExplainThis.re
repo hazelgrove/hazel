@@ -1677,6 +1677,13 @@ let decide =
       /* Already stripped. */
       NoDoc
     };
+  | Some(
+      InfoTyp({
+        user_term: { term: Projector({ kind: Fold, _ }, _), _ },
+        _,
+      }),
+    ) =>
+    Prose("This fold hides a type. Remove the fold to see and edit it.")
   | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
     let typ = Typ.strip_wrappers(term);
     switch (typ.term) {
