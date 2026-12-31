@@ -591,6 +591,16 @@ let step_into =
 
 let step_into_tests = [
   step_into(
+    ~name="a module alias with a recorded literal",
+    ~fn="g",
+    ~program="module M = { let f = fun x -> x + 1; let g = f } in M.g(1)",
+    ~recorded=Some("fun x -> x + 1"),
+    ~body="f",
+    ~destination=Some("x"),
+    ~param="<none>",
+    (),
+  ),
+  step_into(
     ~name="a parenthesized definition",
     ~fn="f",
     ~program="module M = { let f = (fun x -> x + 1) } in M.f(1)",

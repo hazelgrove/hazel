@@ -321,7 +321,27 @@ let step_target = (~measured, ~info_map, app_id, fn_def_id) => {
   let static_id =
     Statics.Map.lookup(app_id, info_map)
     |> Option.bind(~f=static_callee_body_id(info_map));
-  let* body_id = Option.first_some(static_id, fn_def_id);
+  /* The right hand side of an alias names a function, but its samples
+     belong to the literal captured at this call. A sugared function
+     returning a name still has its own written parameters. */
+  let recorded_alias = {
+    let* id = static_id;
+    let* { user_term, _ } = Statics.Map.lookup_exp(id, info_map);
+    switch (Exp.strip_wrappers(user_term).term) {
+    | Var(_)
+    | Dot(_) when List.is_empty(function_sugar_param_anchors(info_map, id)) =>
+      Option.filter(fn_def_id, ~f=id =>
+        Option.is_some(Statics.Map.lookup_exp(id, info_map))
+      )
+    /* Only a reference in place of the definition is an alias. */
+    | _ => None
+    };
+  };
+  let* body_id =
+    Option.first_some(
+      recorded_alias,
+      Option.first_some(static_id, fn_def_id),
+    );
   let* info = Statics.Map.lookup(body_id, info_map);
   let param_anchors = function_sugar_param_anchors(info_map, body_id);
   /* A wrapper around a literal is not its parameter. For a sugared
