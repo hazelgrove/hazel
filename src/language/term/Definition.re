@@ -125,7 +125,7 @@ type facts = {
   mutable written: option(written),
   /* The parts that it comes back to itself over, itself too. None of them if it does
      not. */
-  mutable circle: option(list(int)),
+  mutable circle: option(Hash_set.t(int)),
   mutable parts_called: option(list(Part.t)),
 };
 

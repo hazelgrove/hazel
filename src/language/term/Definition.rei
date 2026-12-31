@@ -183,7 +183,7 @@ type facts = {
   mutable needs: option(list(need)),
   mutable written: option(written),
   /* Whether it is met again in what is written out below it. */
-  mutable circle: option(list(int)),
+  mutable circle: option(Hash_set.t(int)),
   /* Of the calls in the head that it is, with nothing known of the names in it. */
   mutable parts_called: option(list(Part.t)),
 };

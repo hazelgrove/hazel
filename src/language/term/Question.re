@@ -110,9 +110,9 @@ let argument = (env, what): argument =>
   | Of_nobody => Part.impossible("a parameter that is nobody's")
   };
 
-/* The circles among [all]: those that lead to each other, or one to itself. Each is
-   gone through once (Tarjan). */
-let circles = (all: list(int), ~next: int => list(int)): list(list(int)) => {
+/* [all] in groups that lead to each other, a group after those that it leads to. Each
+   is gone through once (Tarjan). */
+let groups = (all: list(int), ~next: int => list(int)): list(list(int)) => {
   let numbers = Hashtbl.create((module Int));
   let waiting = Stack.create();
   let is_waiting = Hash_set.create((module Int));
@@ -136,10 +136,7 @@ let circles = (all: list(int), ~next: int => list(int)): list(list(int)) => {
         Hash_set.remove(is_waiting, x);
         x == at ? [x] : [x, ...group()];
       };
-      switch (group()) {
-      | [_] when !List.mem(after, at, ~equal=Int.equal) => ()
-      | circle => found := [circle, ...found^]
-      };
+      found := [group(), ...found^];
     };
     lowest;
   };
@@ -148,7 +145,7 @@ let circles = (all: list(int), ~next: int => list(int)): list(list(int)) => {
       ignore(visit(at): int);
     }
   );
-  found^;
+  List.rev(found^);
 };
 
 /* What is found of the parts by [written], which goes over the calls in each. */
@@ -362,25 +359,20 @@ and written = (s, part: Part.t): written =>
    parameter stands for is an argument of a call that was met. */
 and comes_back = (s, body: Part.t): bool =>
   switch (facts(s, body).circle) {
-  | Some(circle) => !List.is_empty(circle)
+  | Some(circle) => !Hash_set.is_empty(circle)
   | None =>
     /* The parts that are written out below each. */
     let below = Hashtbl.create((module Int));
     /* Of these it is told once more is known. */
     let waiting = ref([]);
-    /* The circle of each that is on one: of those found now, and of those that are
-       known. From a known one it goes no further: what leads there comes back over it
-       only if it is on the circle of that one, though it can be new in this scope. */
+    /* The circle that each is on, of those found now and of those that are known. From
+       a known one it goes no further: what leads there comes back over it only if it
+       is on the circle of that one, though it can be new in this scope. */
     let found = Hashtbl.create((module Int));
     let known = Hashtbl.create((module Int));
-    let keep = (table, circle) =>
-      List.iter(circle, ~f=id => Hashtbl.set(table, ~key=id, ~data=circle));
     let rec visit = (part: Part.t) =>
       switch (facts(s, part).circle) {
-      | Some(circle) =>
-        if (!Hashtbl.mem(known, part.id)) {
-          keep(known, circle);
-        }
+      | Some(circle) => Hashtbl.set(known, ~key=part.id, ~data=circle)
       | None when Hashtbl.mem(below, part.id) => ()
       | None =>
         Hashtbl.set(below, ~key=part.id, ~data=(part, []));
@@ -412,19 +404,46 @@ and comes_back = (s, body: Part.t): bool =>
       );
       List.iter(parts, ~f=visit);
     };
-    let circle_of = (part: Part.t) =>
-      switch (facts(s, part).circle, Hashtbl.find(known, part.id)) {
-      | (Some(circle), _)
-      | (None, Some(circle)) => circle
-      | (None, None) =>
-        Hashtbl.find(found, part.id) |> Option.value(~default=[])
+    let circle_of = id =>
+      switch (Hashtbl.find(known, id)) {
+      | Some(_) as circle => circle
+      | None => Hashtbl.find(found, id)
       };
-    let is_staying = part => !List.is_empty(circle_of(part));
+    let is_staying = (part: Part.t) =>
+      switch (facts(s, part).circle) {
+      | Some(circle) => !Hash_set.is_empty(circle)
+      | None =>
+        circle_of(part.id)
+        |> Option.exists(~f=circle => !Hash_set.is_empty(circle))
+      };
+    let next = at =>
+      Hashtbl.find(below, at) |> Option.value_map(~default=[], ~f=snd);
+    let circle_with = (at, group) => {
+      let after = List.concat_map(group, ~f=next);
+      let of_next =
+        List.find_map(after, ~f=id =>
+          circle_of(id) |> Option.filter(~f=Hash_set.mem(_, at))
+        );
+      switch (of_next, group) {
+      | (Some(circle), _) => circle
+      | (None, [_]) when !List.mem(after, at, ~equal=Int.equal) =>
+        Hash_set.create((module Int))
+      | (None, _) => Hash_set.of_list((module Int), group)
+      };
+    };
     let rec settle = () => {
-      circles(Hashtbl.keys(below), ~next=at =>
-        Hashtbl.find(below, at) |> Option.value_map(~default=[], ~f=snd)
-      )
-      |> List.iter(~f=keep(found));
+      Hashtbl.clear(found);
+      groups(Hashtbl.keys(below), ~next)
+      |> List.iter(~f=group =>
+           switch (group) {
+           | [] => ()
+           | [at, ..._] =>
+             let circle = circle_with(at, group);
+             List.iter(group, ~f=id =>
+               Hashtbl.set(found, ~key=id, ~data=circle)
+             );
+           }
+         );
       let (ready, rest) =
         List.partition_tf(waiting^, ~f=((_, seen)) =>
           Option.is_some(first_staying(~is_staying, s, seen))
@@ -440,7 +459,7 @@ and comes_back = (s, body: Part.t): bool =>
     visit(body);
     settle();
     Hashtbl.iter(below, ~f=((part, _)) =>
-      facts(s, part).circle = Some(circle_of(part))
+      facts(s, part).circle = circle_of(part.id)
     );
     is_staying(body);
   }
