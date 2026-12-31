@@ -393,8 +393,6 @@ let fills_keep_the_answer = (~shared_holes, every) => {
   each_pair(~every, tuples, check);
 };
 
-/* Explicit `_=` is dropped only when a tuple has two or more entries;
-   singletons and every other label stay as written. */
 let entry_of_label = (label: string, value: int): TupleEntry.t(int) =>
   switch (label) {
   | "" => Unlabeled(value)
@@ -402,169 +400,120 @@ let entry_of_label = (label: string, value: int): TupleEntry.t(int) =>
   | "?" => Labeled(IdTagged.IdTag.temp(), F.Label.empty_hole(), value)
   | name => Labeled(IdTagged.IdTag.temp(), F.Label.label(name), value)
   };
+let entries_of_labels = List.mapi(~f=(i, l) => entry_of_label(l, i));
 
-let drop_explicit_nonlabel_law = () => {
-  let concrete_labels = ["", "a", "b", "_", "?"];
-  let rec concrete_tuples = n =>
-    n == 0
-      ? [[]]
-      : List.concat_map(concrete_tuples(n - 1), ~f=rest =>
-          List.map(concrete_labels, ~f=l => [l, ...rest])
-        );
-  let label_of_entry = (e: TupleEntry.t(int)): string =>
-    switch (e) {
-    | Unlabeled(_) => ""
-    | Labeled(_, { term: ExplicitNonlabel, _ }, _) => "_"
-    | Labeled(_, { term: EmptyHole, _ }, _) => "?"
-    | Labeled(_, { term: Label(name), _ }, _) => name
-    | Labeled(_, { term: Invalid(_) | MultiHole(_), _ }, _) => "?"
-    };
-  List.iter([0, 1, 2, 3], ~f=n =>
-    List.iter(
-      concrete_tuples(n),
-      ~f=ls => {
-        let es = List.mapi(ls, ~f=(i, l) => entry_of_label(l, i + 1));
-        let dropped = TupleEntry.drop_explicit_nonlabel(es);
-        let expected =
-          n < 2 ? ls : List.map(ls, ~f=l => String.equal(l, "_") ? "" : l);
-        let actual = List.map(dropped, ~f=label_of_entry);
-        if (!List.equal(String.equal, expected, actual)) {
-          failf(
-            "drop_explicit_nonlabel (%s) gave (%s), expected (%s)",
-            written(ls),
-            written(actual),
-            written(expected),
-          );
-        };
-        let vals = List.map(dropped, ~f=TupleEntry.value);
-        if (!List.equal(Int.equal, List.init(n, ~f=i => i + 1), vals)) {
-          failf(
-            "drop_explicit_nonlabel changed values on (%s)",
-            written(ls),
-          );
-        };
-      },
-    )
+/* PROPERTY. A tuple of several entries loses each `_=`. A single entry keeps it,
+   as there would be no tuple without. All else stays. */
+let loses_nonlabels = (before: list(TupleEntry.t(int)), after): bool => {
+  let several = List.length(before) > 1;
+  let shown = e =>
+    TupleEntry.(label_status(e), is_explicit_nonlabel(e), value(e));
+  Poly.equal(
+    List.map(after, ~f=shown),
+    List.map(before, ~f=e =>
+      several && TupleEntry.is_explicit_nonlabel(e)
+        ? shown(Unlabeled(TupleEntry.value(e))) : shown(e)
+    ),
   );
 };
+let drop_explicit_nonlabel_law = () =>
+  List.concat_map([0, 1, 2, 3], ~f=all_tuples)
+  |> List.filter(~f=ls => !List.mem(ls, any, ~equal=String.equal))
+  |> List.iter(~f=ls => {
+       let entries = entries_of_labels(ls);
+       if (!
+             loses_nonlabels(
+               entries,
+               TupleEntry.drop_explicit_nonlabel(entries),
+             )) {
+         failf("(%s)", written(ls));
+       };
+     });
 
-/* Label inference marks a tuple reordered iff arranging moved an entry, and
-   lists only the newly inferred labels in arranged order. */
-let derive_label_inference_info_law = every => {
-  let name_of =
-    fun
-    | "a" => Some("a")
-    | "b" => Some("b")
-    | _ => None;
-  let plain_tuples = n =>
-    List.filter(tuples(n), ~f=ls =>
-      List.for_all(ls, ~f=l =>
-        List.mem(["", "a", "b"], l, ~equal=String.equal)
-      )
+/* PROPERTY. Label inference says that a tuple is reordered exactly if arranging it
+   moved an entry, and lists the labels that its entries got, in their order. */
+let says_what_changed = (~order, ~inferred, info): bool =>
+  switch (info) {
+  | Info.MultiLabelInference({ reordered, introduced_labels, matched: _ }) =>
+    Bool.equal(reordered, !List.is_sorted(order, ~compare=Int.compare))
+    && List.equal(String.equal, introduced_labels, inferred)
+  | SingletonLabelInference(_) => false
+  };
+let label_inference_law = every => {
+  let named = n =>
+    List.filter(
+      tuples(n),
+      ~f=
+        List.for_all(~f=l =>
+          List.mem(["", "a", "b"], l, ~equal=String.equal)
+        ),
     );
+  let name = l => String.is_empty(l) ? None : Some(l);
   let check = (places, entries) => {
-    let indexed =
-      List.mapi(entries, ~f=(i, l) => (i, l, entry_of_label(l, i)));
     let arranged =
-      TupleEntry.arrange(
-        ~place,
-        ~entry=((_, l, _)) => entry(l),
-        places,
-        indexed,
+      arrange(places, List.mapi(entries, ~f=(i, l) => (l, (i, l))));
+    /* What an entry gets at a place: the place's label, if it has none */
+    let inferred =
+      List.map2_exn(places, arranged, ~f=(place, (_, l)) =>
+        String.is_empty(l) ? name(place) : None
       );
-    let original_labels = List.map(entries, ~f=name_of);
-    let (new_labels, expected_introduced) =
-      List.map2_exn(
-        places,
-        arranged,
-        ~f=(p, (_, l, e)) => {
-          let inferred =
-            Option.bind(name_of(p), ~f=TupleEntry.inferred_label(_, e));
-          let label = Option.first_some(name_of(l), inferred);
-          (label, inferred);
-        },
-      )
-      |> List.unzip;
-    let expected_introduced = List.filter_opt(expected_introduced);
-    let expected_reordered =
-      !
-        List.equal(
-          Int.equal,
-          List.map(arranged, ~f=((i, _, _)) => i),
-          List.init(List.length(entries), ~f=Fn.id),
-        );
-    switch (
+    let info =
       LabeledTupleHelpers.derive_label_inference_info(
         ~matched=[],
-        original_labels,
-        new_labels,
-      )
-    ) {
-    | Info.MultiLabelInference({ reordered, introduced_labels, matched: _ }) =>
-      if (!Bool.equal(reordered, expected_reordered)
-          || !List.equal(String.equal, introduced_labels, expected_introduced)) {
-        failf(
-          "(%s) at (%s): got reordered=%b introduced=[%s], expected reordered=%b introduced=[%s]",
-          written(entries),
-          written(places),
-          reordered,
-          written(introduced_labels),
-          expected_reordered,
-          written(expected_introduced),
-        );
-      }
-    | Info.SingletonLabelInference(_) => fail("expected MultiLabelInference")
+        List.map(entries, ~f=name),
+        List.map2_exn(arranged, inferred, ~f=((_, l), inferred) =>
+          Option.first_some(name(l), inferred)
+        ),
+      );
+    if (!
+          says_what_changed(
+            ~order=List.map(arranged, ~f=fst),
+            ~inferred=List.filter_opt(inferred),
+            info,
+          )) {
+      failf("(%s) at (%s)", written(entries), written(places));
     };
   };
-  each_pair(~every, plain_tuples, check);
+  each_pair(~every, named, check);
 };
 
-/* Tuple extension waits for unknown labels iff filling them can create a new
-   overlap between the two sides. */
-let extension_may_collide_law = every => {
-  let ext_tuples = n =>
-    List.filter(tuples(n), ~f=ls => !List.mem(ls, any, ~equal=String.equal));
-  let has_new_overlap = (left, right, left', right') => {
-    let filled_names = (orig, filled) =>
-      List.map2_exn(orig, filled, ~f=(o, f) => (String.equal(o, "?"), f))
-      |> List.filter(~f=((_, f)) =>
-           List.mem(["a", "b", "c"], f, ~equal=String.equal)
-         );
-    let ls = filled_names(left, left');
-    let rs = filled_names(right, right');
-    List.exists(ls, ~f=((was_hole_l, nl)) =>
-      List.exists(rs, ~f=((was_hole_r, nr)) =>
-        String.equal(nl, nr) && (was_hole_l || was_hole_r)
-      )
+/* PROPERTY. An extension waits exactly if its label holes can be filled so that the
+   two tuples share a label that they do not share as they are. */
+let may_come_to_share = (left: list(string), right: list(string)): bool => {
+  let shared = (left, right) =>
+    List.count(left, ~f=l =>
+      List.mem(["a", "b", "c"], l, ~equal=String.equal)
+      && List.mem(right, l, ~equal=String.equal)
     );
-  };
-  let check = (left, right) => {
-    let left_es = List.mapi(left, ~f=(i, l) => entry_of_label(l, i));
-    let right_es = List.mapi(right, ~f=(i, l) => entry_of_label(l, i + 10));
-    let actual =
-      TupleEntry.extension_may_collide(
-        ~label_unknown=TupleEntry.label_unknown,
-        left_es,
-        right_es,
-      );
-    let expected =
-      List.exists(
-        List.cartesian_product(fills(left), fills(right)),
-        ~f=((left', right')) =>
-        has_new_overlap(left, right, left', right')
-      );
-    if (!Bool.equal(actual, expected)) {
-      failf(
-        "extension_may_collide (%s) ... (%s) gave %b, expected %b",
-        written(left),
-        written(right),
-        actual,
-        expected,
-      );
-    };
-  };
-  each_pair(~every, ext_tuples, check);
+  List.cartesian_product(fills(left), fills(right))
+  |> List.exists(~f=((left', right')) =>
+       shared(left', right') > shared(left, right)
+     );
 };
+let extension_may_collide_law = every =>
+  each_pair(
+    ~every,
+    n =>
+      List.filter(tuples(n), ~f=ls =>
+        !List.mem(ls, any, ~equal=String.equal)
+      ),
+    (left, right) => {
+      let waits =
+        TupleEntry.extension_may_collide(
+          ~label_unknown=TupleEntry.label_unknown,
+          entries_of_labels(left),
+          entries_of_labels(right),
+        );
+      if (!Bool.equal(waits, may_come_to_share(left, right))) {
+        failf(
+          "(%s) ... (%s) %s",
+          written(left),
+          written(right),
+          waits ? "waits" : "does not wait",
+        );
+      };
+    },
+  );
 
 /* PROPERTY. A tuple extended has its entries in their places and then the other's
    that are new. Under a label of both it has the other's value. */
@@ -612,7 +561,7 @@ let extension_law = every => {
 let laws_of_small_tuples =
   [
     test_case(
-      "drop_explicit_nonlabel keeps singletons and drops `_=` on 2+ entries",
+      "A tuple of several entries loses each `_=`, a single one keeps it",
       `Quick,
       drop_explicit_nonlabel_law,
     ),
@@ -651,12 +600,12 @@ let laws_of_small_tuples =
           23,
         ),
         (
-          "Label inference info matches TupleEntry.arrange",
-          derive_label_inference_info_law,
+          "Label inference says what arranging a tuple changed",
+          label_inference_law,
           5,
         ),
         (
-          "extension_may_collide matches all valid fills of label holes",
+          "An extension waits if filling label holes may join two entries",
           extension_may_collide_law,
           11,
         ),

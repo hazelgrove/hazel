@@ -192,15 +192,13 @@ let builtins: list(BuiltinsUtil.fn) = [
           elems,
         );
 
-      /* Duplicate labels cannot form a well-formed tuple; leave indeterminate. */
-      if (List.exists(
-            tuple_entries,
-            ~f=TupleEntry.has_repeated_label(tuple_entries),
-          )) {
-        None;
-      } else {
-        Some(Exp.to_tuple(tuple_entries));
-      };
+      /* No tuple has a label twice. The call stays as it is, as for a label
+         that is no string: neither value is to be lost. */
+      List.exists(
+        tuple_entries,
+        ~f=TupleEntry.has_repeated_label(tuple_entries),
+      )
+        ? None : Some(Exp.to_tuple(tuple_entries));
     },
     custom_statics: None,
   },
