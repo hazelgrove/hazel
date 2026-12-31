@@ -6,6 +6,8 @@
 let is_module_dot = (m, id) =>
   switch (StaticsBase.Map.lookup_exp(id, m)) {
   | Some({ cls: Exp(ModuleProjection | TupleProjection), _ }) => true
+  /* A path needs positive evidence that the dot selects a field. Missing or
+     unrelated information cannot establish a selection. */
   | _ => false
   };
 
