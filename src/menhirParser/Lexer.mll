@@ -142,7 +142,7 @@ let float =
   ['0'-'9']+ '.' ['0'-'9']* (['e' 'E'] ['0'-'9']+)?
   | ['0'-'9']+ ['e' 'E'] ['0'-'9']+
 (* negative ints are done through unop *)
-let int = ['0'-'9'] ['0'-'9']*
+let ints = ['0'-'9'] ['0'-'9' '_']*
 
 (* As Token.is_string and Token.is_quoted_label: a backslash is a character like any other. *)
 let string = '"' [^ '"']* '"'
@@ -204,7 +204,6 @@ let var_rest = name_rest | '\''
 let identifier = (name_start | '$' (name_start | ['A'-'Z'])) var_rest*
 let constructor_ident = ['A'-'Z'] var_rest*
 let sexp_string = '`' [^'`']* '`'
-let ints = ['0'-'9']+
 let projector_invoke = "^^" ['a'-'z' 'A'-'Z' '0'-'9' '_']+
 (* Same name alphabet as `identifier`, minus `'`, matching Token.is_livelit:
    `^é` is a livelit in the editor, so it must be one token here too. *)
