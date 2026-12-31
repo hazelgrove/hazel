@@ -407,6 +407,19 @@ let resolve =
   | Structural(_) => Ordinary(a, z)
   };
 
+/* The clipboard may start inside a string. Its first quote closes
+   that string, so only what follows starts in code. */
+let normalize_paste = (z: Zipper.t, clipboard) =>
+  switch (z.caret, Zipper.caret_token(z)) {
+  | (Inner(_), Some(token)) when Token.is_string(token) =>
+    switch (String.lsplit2(clipboard, ~on='"')) {
+    | None => clipboard
+    | Some((body, code)) =>
+      body ++ {|"|} ++ Unicode.nfc_outside_strings(code)
+    }
+  | (Outer | Inner(_), _) => Unicode.nfc_outside_strings(clipboard)
+  };
+
 /* Typing a closing quote steps past the rest of its literal. If the paste
    can close it, read that rest after the clipboard, then put the caret
    back between them. */
@@ -475,7 +488,7 @@ let act =
     text_in_string(~elaborated=statics.elaborated, z, char)
     |> return(Cant_insert)
   | Paste(clipboard) =>
-    let clipboard = Unicode.nfc_outside_strings(clipboard);
+    let clipboard = normalize_paste(z, clipboard);
     switch (Parser.try_segment_paste(clipboard, z, ~root)) {
     | Some(z) => ok(z)
     | None =>
@@ -1080,12 +1093,7 @@ let go =
               z,
               clipboard,
             )
-          : paste_text(
-              Unicode.nfc_outside_strings(clipboard),
-              z,
-              Some(parts),
-              ~root,
-            )
+          : paste_text(normalize_paste(z, clipboard), z, Some(parts), ~root)
       )
       |> return(CantPaste)
     )

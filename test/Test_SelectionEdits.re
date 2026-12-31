@@ -708,6 +708,28 @@ let tests = (
     sum_probe,
     paste_before_probe,
     paste_opens_probe,
+    Alcotest.test_case(
+      "A paste starting in a string normalizes only the code",
+      `Quick,
+      () => {
+        let accent = "e\xcc\x81";
+        let paste = (source, clip, expected) => {
+          let z = Test_Editing.parse_zipper(source);
+          let after = Test_Editing.perform(z, [Paste(clip)]);
+          Alcotest.(check(string))(source, expected, text(after));
+        };
+        let expected = Token.string_quote("a" ++ accent ++ "b");
+        paste({|"a§z¦b"|}, accent, expected);
+        paste({|"a¦b"|}, accent, expected);
+        paste(
+          {|"a§z¦b"|},
+          accent ++ Token.string_quote(accent) ++ accent,
+          Token.string_quote("a" ++ accent)
+          ++ "é"
+          ++ Token.string_quote(accent ++ "b"),
+        );
+      },
+    ),
     replacement_examples,
     multiline_example,
     Alcotest.test_case(
