@@ -633,7 +633,8 @@ let wrap_balanced = (char: string, z: t, ~root): option(t) => {
   let sort = Relatives.sort(~root, z.relatives);
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
-  let+ (left_rem, content, right_rem) = Zipper.split_char_selection(z, ~root);
+  let+ (left_rem, content, right_rem) =
+    Zipper.split_char_selection(z, ~root);
   /* The offsets have been consumed by the split. The outside and
      the wrapped content are both read from a token boundary. */
   let z = Caret.set(Outer, z);
