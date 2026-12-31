@@ -335,17 +335,20 @@ let map_item_lines = (seg: t, ~f) =>
     f(false, seg);
   };
 
+/* Grout and secondary pieces do not decide how another tile is molded. */
+let is_gap = (p: Piece.t) =>
+  switch (p) {
+  | Grout(_)
+  | Secondary(_) => true
+  | Tile(_)
+  | Projector(_) => false
+  };
+
 /* A dot in a pattern changes the preceding application into an
    expression. In make(A).N.C(x) this includes A and the earlier dot,
    but not (x). Stop at the preceding dot, whose receiver is already an
    expression. The same boundary applies when an edit takes a dot away. */
 let qualifier = (pre: t) => {
-  let gap = (p: Piece.t) =>
-    switch (p) {
-    | Secondary(_)
-    | Grout(_) => true
-    | _ => false
-    };
   let rec take = (pre: t, tail: t) =>
     switch (pre) {
     | [(Secondary(_) | Grout(_)) as p, ...rest] => take(rest, [p, ...tail])
@@ -355,7 +358,7 @@ let qualifier = (pre: t) => {
       ] =>
       take(rest, [p, ...tail])
     | [Tile({ sort: Label, _ }) as p, ...rest] =>
-      switch (List.split_while(rest, ~f=gap)) {
+      switch (List.split_while(rest, ~f=is_gap)) {
       | (
           spaces,
           [
@@ -1163,6 +1166,19 @@ and has_type_definition = (seg: t) =>
    just as it is before one. */
 and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
   switch (t.form) {
+  /* Only the final separator is postfix. An explicit hole is an item. */
+  | Compound(CellJoin | CellEnd) =>
+    let form =
+      Form.Compound(List.for_all(tl, ~f=is_gap) ? CellEnd : CellJoin);
+    Some(
+      t.form == form && t.sort == sort
+        ? t
+        : {
+          ...t,
+          form,
+          sort,
+        },
+    );
   /* The word of a declaration still introduces a pattern if the
      enclosing signature is temporarily in expression position. Leave
      its delimiters to settle: an '=' can already follow the pattern. */
@@ -2358,14 +2374,6 @@ let settle_reading =
       add(was);
       table;
     });
-  /* What has no part in the molding of others */
-  let is_gap = (p: Piece.t) =>
-    switch (p) {
-    | Grout(_)
-    | Secondary(_) => true
-    | Tile(_)
-    | Projector(_) => false
-    };
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
@@ -2436,6 +2444,15 @@ let settle_reading =
     };
   let split_operand = (pre: t, before: t, seg: t) =>
     switch (List.split_while(pre, ~f=is_gap)) {
+    /* Adding or deleting the last item changes the preceding semicolon. */
+    | (
+        gaps,
+        [
+          Tile({ form: Compound(CellJoin | CellEnd), sort: Mod | Sig, _ }) as semi,
+          ...rest,
+        ],
+      ) =>
+      Some((rest, [semi, ...List.rev(gaps)]))
     /* The token at the edit may itself be the preceding dot's label.
        Splitting A into A.C changes which dot finishes M.A.C. */
     | (

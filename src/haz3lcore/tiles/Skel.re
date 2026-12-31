@@ -36,9 +36,8 @@ let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
     | (Form.Compound(Case | Rule), Form.Compound(Rule)) => true
     | (Form.Compound(Comma), Form.Compound(Comma)) => both_infix()
     /* semicolons chain within a module or signature body */
-    | (Form.Compound(CellJoin), Form.Compound(CellJoin)) =>
-      both_infix()
-      && Tile.mold(t1).out == Tile.mold(t2).out
+    | (Form.Compound(CellJoin), Form.Compound(CellJoin | CellEnd)) =>
+      Tile.mold(t1).out == Tile.mold(t2).out
       && (Tile.mold(t1).out == Sort.Mod || Tile.mold(t1).out == Sort.Sig)
     /* sum-type + chains; label-based on purpose: unmolded + tokens
        get an infix Any-fallback mold and must chain too */

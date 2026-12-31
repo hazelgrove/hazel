@@ -121,7 +121,8 @@ type family =
   | ModuleExp
   | ModuleMod
   | SigLet
-  | SigModule;
+  | SigModule
+  | CellEnd;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Compound(family)
@@ -129,6 +130,7 @@ type t =
   | TokInfix(Token.t);
 let label_of_family: family => FormLabel.t;
 let label_of: t => FormLabel.t;
+let is_semi: t => bool;
 let has_label_of: (t, family) => bool;
 let delims: list(Token.t);
 let bin_op_to_string: Operators.op_bin => Token.t;

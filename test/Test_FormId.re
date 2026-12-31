@@ -416,6 +416,8 @@ let check_same_label_order = (): unit => {
     drv(Exp),
     [UnaryMinus, Minus],
   );
+  pin("infix before final ; at Mod", [";"], Mod, [CellJoin, CellEnd]);
+  pin("infix before final ; at Sig", [";"], Sig, [CellJoin, CellEnd]);
   pin("bin + over prefix + (sum) at Typ", ["+"], Typ, [Plus, SumSingle]);
   pin(
     "entail over unary entail at Drv(Exp)",

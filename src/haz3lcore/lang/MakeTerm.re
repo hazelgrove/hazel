@@ -103,19 +103,14 @@ let is_plus_form: Form.t => bool =
   fun
   | Compound(Plus) => true
   | _ => false;
-let is_semi_form: Form.t => bool =
-  fun
-  | Compound(CellJoin) => true
-  | _ => false;
-
 let is_tuple_exp = is_nary(Any.is_exp, is_comma_form);
 let is_tuple_pat = is_nary(Any.is_pat, is_comma_form);
 let is_tuple_typ = is_nary(Any.is_typ, is_comma_form);
 let is_tuple_tpat = is_nary(Any.is_tpat, is_comma_form);
 let is_tuple_drv_exp = is_nary(Any.is_drv_exp, is_comma_form);
 let is_typ_bsum = is_nary(Any.is_typ, is_plus_form);
-let is_mod_seq = is_nary(Any.is_mod, is_semi_form);
-let is_sig_seq = is_nary(Any.is_sig, is_semi_form);
+let is_mod_seq = is_nary(Any.is_mod, Form.is_semi);
+let is_sig_seq = is_nary(Any.is_sig, Form.is_semi);
 
 /* A term the parse builds around KID, which is not of the sort expected
    there. Like every term that has no tile of its own, it gets an id derived
@@ -569,6 +564,17 @@ let return = (wrap, ~lexeme=None, ids, ~mask_ids=ids, term) =>
 let split_items = (flatten, body) => {
   let ids = ref([]);
   let items = flatten(~separator=id => ids := [id, ...ids^], body);
+  /* Flattening records the separators between items. A final one
+     belongs to the braces too, without a further item after it. */
+  switch (List.last(IdTagged.ids(body))) {
+  | Some(id)
+      when
+        Option.exists(TermData.root_tile(id, term_data^), ~f=t =>
+          t.form == Compound(CellEnd)
+        ) =>
+    ids := [id, ...ids^]
+  | _ => ()
+  };
   List.iter(ids^, ~f=id =>
     if (Id.Set.mem(gaps^, id)) {
       shard_masks :=
@@ -936,7 +942,8 @@ let hole_kids = (tm: unsorted): list(Any.t) =>
    still bind. The `;` between items is not one: splitting writes it back. */
 let item_op = (tm: unsorted): option(Token.t) =>
   switch (tm) {
-  | Bin(_, ([(_, (F(f), [])), ..._], _), _) when is_semi_form(f) => None
+  | Bin(_, ([(_, (F(f), [])), ..._], _), _)
+  | Post(_, ([(_, (F(f), [])), ..._], _)) when Form.is_semi(f) => None
   | Op(_)
   | Pre(_)
   | Post(_)
@@ -2558,17 +2565,11 @@ and mod_term: unsorted => TermBase.Mod.term = {
       }
     | _ => ret(hole(tm))
     }
-  /* ModSeq: semicolon-separated module items (like tuples with commas) */
-  | Bin(Mod(m1), tiles, Mod(m2)) =>
+  /* A postfix semicolon has the same preceding items and no right operand. */
+  | (Bin(Mod(_), tiles, Mod(_)) | Post(Mod(_), tiles)) as tm =>
     switch (is_mod_seq(tiles)) {
-    | Some(between_kids) =>
-      /* Flatten all mod items into MultiHole, like tuples flatten into Tuple */
-      let all_items =
-        [Grammar.Mod(m1)]
-        @ List.map(~f=m => Grammar.Mod(m), between_kids)
-        @ [Grammar.Mod(m2)];
-      ret(MultiHole(all_items));
-    | None => ret(hole(Bin(Mod(m1), tiles, Mod(m2))))
+    | Some(_) => ret(MultiHole(kids_of_unsorted(tm)))
+    | None => ret(hole(tm))
     }
   /* Wrap as ModExp whenever `exp` can form a real term (including
      `e:T` = Bin(Exp, Typ)); only true leftovers become a hole, which
@@ -2614,17 +2615,11 @@ and sig_term: unsorted => TermBase.Sig.term = {
       }
     | _ => ret(hole(tm))
     }
-  /* SigSeq: semicolon-separated signature items */
-  | Bin(Sig(s1), tiles, Sig(s2)) =>
+  /* A postfix semicolon has the same preceding items and no right operand. */
+  | (Bin(Sig(_), tiles, Sig(_)) | Post(Sig(_), tiles)) as tm =>
     switch (is_sig_seq(tiles)) {
-    | Some(between_kids) =>
-      let sig_to_any = (s): TermBase.Any.t => Grammar.Sig(s);
-      let all_items =
-        [sig_to_any(s1)]
-        @ List.map(~f=sig_to_any, between_kids)
-        @ [sig_to_any(s2)];
-      ret(MultiHole(all_items));
-    | None => ret(hole(Bin(Sig(s1), tiles, Sig(s2))))
+    | Some(_) => ret(MultiHole(kids_of_unsorted(tm)))
+    | None => ret(hole(tm))
     }
   /* SigLet: let p - the pattern is the body */
   | Pre(([(_id, (F(Compound(SigLet)), []))], []), Pat(p)) =>

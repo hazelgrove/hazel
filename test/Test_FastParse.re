@@ -367,7 +367,7 @@ let tests = (
       },
     ),
     test_case(
-      "at a Mod root the typing parser still splits after a member's `;`",
+      "at a Mod root only a semicolon between items is settled",
       `Quick,
       () => {
         let settled = txt =>
@@ -379,9 +379,15 @@ let tests = (
              );
         check(
           option(string),
-          "after `;`",
-          Some("let a = 1;"),
+          "a final semicolon can still change when a member follows",
+          None,
           settled("let a = 1; "),
+        );
+        check(
+          option(string),
+          "between members",
+          Some("let a = 1;"),
+          settled("let a = 1; b"),
         );
         check(
           option(string),

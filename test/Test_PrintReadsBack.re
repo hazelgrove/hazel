@@ -90,7 +90,8 @@ module OfForms = {
         /* `entries` and `run` write the labels and the items. */
         let is_written_there =
           switch (family) {
-          | TupleLabeled => true
+          | TupleLabeled
+          | CellEnd => true
           | CellJoin => !Sort.equal(sort, Exp)
           | _ => false
           };
@@ -117,7 +118,9 @@ module OfForms = {
     | Sig =>
       let undefined: Sort.t = Sort.equal(sort, Mod) ? Exp : Pat;
       let item = oneof([form(sort, depth), run(undefined, depth + 1)]);
-      map(separated(~by=";"), list_size(int_range(1, 3), item));
+      let* items = list_size(int_range(1, 3), item);
+      let+ trailing = bool;
+      separated(~by=";", items) @ (trailing ? token(";") : []);
     /* The others have words of their own. */
     | _ =>
       depth >= max_depth || Array.is_empty(forms(sort))
@@ -435,6 +438,11 @@ let place_tests = {
       ["(1", "let x = 1", "{ let a = 1 let b = 2 }", "1)"],
     ),
     test(
+      true,
+      "an item ends in a semicolon",
+      ["{ x; }", "1 : { let x : Int; }"],
+    ),
+    test(
       false,
       "an operand is missing",
       [
@@ -449,7 +457,10 @@ let place_tests = {
         "{ }",
         "1 : { }",
         "{ module = 1 }",
-        "{ x; }",
+        "{ ; }",
+        "{ x;; }",
+        "{ x;; y }",
+        "1 : { let x : Int;; }",
         "x.",
         "of_prop 1 + end",
       ],

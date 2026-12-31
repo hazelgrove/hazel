@@ -100,6 +100,10 @@ let rows_of: family => list(row) =
       mk_infix(Typ, P.type_arrow),
       mk_infix(Drv(Typ), P.type_arrow),
     ]
+  | CellEnd => [
+      mk_post_c(Non, P.mod_seq, Mod, []),
+      mk_post_c(Non, P.mod_seq, Sig, []),
+    ]
   | CellJoin => [
       mk_infix(Exp, P.semi),
       mk_infix(Mod, P.mod_seq),
@@ -369,6 +373,8 @@ let same_label_rank = (fam: family, out: Sort.t): int =>
    * separator, reached by remold shape-fitting) */
   | (Plus, _) => 0
   | (SumSingle, _) => 1
+  /* A semicolon is infix until the end of an item list is known. */
+  | (CellEnd, _) => 1
   /* ["|-"]: bin Entail over prefix UnaryEntail */
   | (Entail, _) => 0
   | (UnaryEntail, _) => 1
