@@ -54,18 +54,35 @@ let bad_pattern = src => {
   rejected("u") && rejected("");
 };
 
-/* Why a call to this builtin has no result, if it has none. */
+/* The empty branches inspect only the list. The other argument has
+   finished, but need not supply a value of its declared type. */
+let exhausted = (name, arg: Exp.t): option(InvalidOperationError.t) =>
+  switch (name, arg.term) {
+  | ("head" | "tail", ListLit(([], _))) => Some(EmptyList)
+  | (
+      "nth",
+      Tuple([Unlabeled({ term: ListLit(([], _)), _ }), Unlabeled(_)]),
+    ) =>
+    Some(ListIndexOutOfBounds)
+  | (
+      "find",
+      Tuple([Unlabeled({ term: ListLit(([], _)), _ }), Unlabeled(_)]),
+    ) =>
+    Some(NoMatchingElement)
+  | (
+      "assoc",
+      Tuple([Unlabeled({ term: ListLit(([], _)), _ }), Unlabeled(_)]),
+    ) =>
+    Some(MissingKey)
+  /* Only these list lookups fail on reaching the empty list. */
+  | _ => None
+  };
+
+/* Why a primitive has no result on data it can unbox. */
 let outside_domain = (name, arg: Exp.t): option(InvalidOperationError.t) => {
   let error = (undefined, err) =>
     Option.some_if(undefined, err: InvalidOperationError.t);
   switch (name, arg.term) {
-  | ("head" | "tail", ListLit(([], _))) => Some(EmptyList)
-  | ("nth", Tuple([Unlabeled({ term: ListLit(([], _)), _ }), _])) =>
-    Some(ListIndexOutOfBounds)
-  | ("find", Tuple([Unlabeled({ term: ListLit(([], _)), _ }), _])) =>
-    Some(NoMatchingElement)
-  | ("assoc", Tuple([Unlabeled({ term: ListLit(([], _)), _ }), _])) =>
-    Some(MissingKey)
   | ("string_unescaped", Atom(String(s))) =>
     /* The whole input must be readable as the contents of a string. */
     error(
@@ -510,7 +527,7 @@ let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
   | _ => false
   };
 
-let builtin = (name, arg) =>
+let accepts_input = (name, arg) =>
   switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
   | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
   | Some({ typ, _ }) =>
@@ -522,15 +539,20 @@ let builtin = (name, arg) =>
   | None => true
   };
 
+let builtin = (name, arg) =>
+  Option.is_some(exhausted(name, arg)) || accepts_input(name, arg);
+
 /* The operation and its operands must explain this particular error. */
 let domain_error = (op: Exp.t, err: InvalidOperationError.t) => {
   let explained =
     switch (op.term) {
     | BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }) =>
       arithmetic(op, x, y)
-    /* It needs all its arguments before it can fail on one of them. */
-    | Ap(_, { term: BuiltinFun(name), _ }, arg) when builtin(name, arg) =>
-      outside_domain(name, arg)
+    | Ap(_, { term: BuiltinFun(name), _ }, arg) =>
+      switch (exhausted(name, arg)) {
+      | Some(_) as reason => reason
+      | None => accepts_input(name, arg) ? outside_domain(name, arg) : None
+      }
     /* Nothing else is an operation on data. */
     | _ => None
     };

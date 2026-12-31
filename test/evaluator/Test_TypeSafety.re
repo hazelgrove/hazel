@@ -1480,14 +1480,12 @@ let operations = () => {
         Exp.temp(Tuple(List.map(args, ~f=x => Grammar.Unlabeled(x)))),
       ),
     );
-  let missing = key =>
-    error(
-      call(
-        "assoc",
-        [IdTagged.FreshGrammar.Exp.list_lit(~ty=Types.unknown, []), key],
-      ),
-      MissingKey,
+  let lookup = (name, arg) =>
+    call(
+      name,
+      [IdTagged.FreshGrammar.Exp.list_lit(~ty=Types.unknown, []), arg],
     );
+  let missing = key => error(lookup("assoc", key), MissingKey);
   expect_stop("computed key", true, missing(n(3)));
   expect_stop(
     "unfinished key",
@@ -1495,6 +1493,16 @@ let operations = () => {
     missing(Exp.temp(BinOp(Int(Plus), n(1), n(2)))),
   );
   expect_stop("indeterminate key", true, missing(Exp.temp(EmptyHole)));
+  let nth = lookup("nth");
+  expect_stop("unmarked empty lookup", false, nth(Exp.temp(EmptyHole)));
+  expect_stop(
+    "unfinished index",
+    false,
+    error(
+      nth(Exp.temp(BinOp(Int(Plus), n(1), n(2)))),
+      ListIndexOutOfBounds,
+    ),
+  );
   let s = s => Exp.temp(Atom(String(s)));
   let open_ = Exp.temp(EmptyHole);
   List.iter(
@@ -2810,6 +2818,8 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of("let a = (a=3) in a.a"),
     holds_of(~speed=`Quick, "(?, 1 / 0, 2 ** (-1), true + 1, nope)"),
     holds_of(~speed=`Quick, "(undefined, 1 / 0)"),
+    holds_of(~speed=`Quick, "nth([], ?)"),
+    holds_of(~speed=`Quick, "nth([], 1 / 0)"),
     holds_of(~speed=`Quick, "let x = undefined in (x, x, 1 / 0)"),
     holds_of("[1 / 0, 2]"),
     holds_of("^^fold(1 / 0)"),
