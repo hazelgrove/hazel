@@ -391,6 +391,8 @@ let recovered_items = (terms: TermMap.t, completed, seg: Segment.t) => {
         switch (Id.Map.find(terms, id)) {
         | Some(Exp({ term: Module(_), _ })) => record(Mod)
         | Some(Typ({ term: Sig(_), _ })) => record(Sig)
+        /* Only a module or signature item list can justify adding a
+           separator. Every other gap must survive the walk unchanged. */
         | _ => ()
         };
       }
