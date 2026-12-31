@@ -659,7 +659,24 @@ let preserves_grouping = (source, inspect) =>
     },
   );
 
+let error_sites = (e: Language.Exp.t) =>
+  List.length(Test_Statics_Prelude.errors(Test_Statics_Prelude.statics(e)));
+
 let projected_syntax = [
+  test_case("folded module ascription retains the colon", `Quick, () =>
+    check(
+      string,
+      "ascription",
+      "module M : S = {} in 1",
+      reprint("module ^^fold(M : S) = {} in 1"),
+    )
+  ),
+  preserves_grouping("module ^^fold(M(x)) = { let y = x } in M(2).y", e =>
+    check(int, "module function binds x", 0, error_sites(e))
+  ),
+  preserves_grouping("let t = (x=4) in t.^^fold(^^fold(x+1))", e =>
+    check(int, "one malformed field under nested folds", 2, error_sites(e))
+  ),
   preserves_grouping("let x = (a=1) in x.^^fold(a+1)", (e: Language.Exp.t) =>
     switch (e.term) {
     | Let(_, _, { term: Dot(_, { term: MultiHole(_), _ }), _ }) =>

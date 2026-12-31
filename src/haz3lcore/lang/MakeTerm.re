@@ -1345,12 +1345,14 @@ let rec go_s =
       | Projector({ syntax, _ }) =>
         /* Only a single token can be a label. Keep a compound guest
            inside its projector, which groups it when printed. */
-        switch (Piece.unparenthesize(syntax)) {
-        | [Tile({ form: Tok(_), _ })]
-        | [Projector(_)]
-        | [Grout(_)] => Sort.Label
-        | _ => Sort.Exp
-        }
+        let rec guest_sort = syntax =>
+          switch (Piece.unparenthesize(syntax)) {
+          | [Projector({ syntax, _ })] => guest_sort(syntax)
+          | [Tile({ form: Tok(_), _ })]
+          | [Grout(_)] => Sort.Label
+          | _ => Sort.Exp
+          };
+        guest_sort(syntax);
       | _ =>
         switch (sort_of(skel, level)) {
         | Any => Sort.Exp
@@ -2725,7 +2727,10 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   let ret = (term: TermBase.MPat.term) => term;
   let hole = tm => MPat.hole(guest_or_kids(~host=Sort.MPat, tm));
   fun
-  | Op(([(_, (ProjWrap, [MPat(body)]))], [])) => ret(body.term)
+  | Op(([(_, (ProjWrap, [MPat(body)]))], [])) => {
+      Option.iter(body.annotation.lexeme, ~f=set_lexeme);
+      ret(body.term);
+    }
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Tok(t)), []))], [])
@@ -2890,6 +2895,9 @@ and unsorted =
          parentheses around a compound operand in its place. */
       let seg =
         switch (sort, seg) {
+        /* A module binder needs pattern arguments and a type after
+           the colon even when its folded syntax was molded as an expression. */
+        | (MPat, _) => Segment.remold_deep(seg, MPat)
         | (Drv(Exp | Jdmt | Ctx | Prop | Typ | Pat), [_, _, ..._]) => [
             syntax,
           ]
