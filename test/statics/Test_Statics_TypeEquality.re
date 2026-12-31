@@ -1980,6 +1980,12 @@ let tests = {
       true,
     ),
     stopped(
+      "a growing argument used twice in the next call",
+      "type A(a, b) = (a, Int, A(b, b -> a)) in type B(a, b) = (a, ?, B(b, b -> a)) in",
+      "A(?, ?)",
+      "B(?, Int)",
+    ),
+    stopped(
       "definitions that grow alike, one with a hole",
       "type A(a) = + N + C(a, A([a])) in type B(a) = + N + C(?, B([a])) in",
       "A(Int)",
