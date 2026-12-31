@@ -4339,6 +4339,63 @@ module Abstract = {
       )
     );
 
+  /* Rebuild two or three levels, optionally inside an unlabeled pair. */
+  let projections = e => {
+    let pair = (x, y, a, b) =>
+      e.d.shadow ? fmt("(%s=%s,%s=%s)", x, a, y, b) : fmt("(%s,%s)", a, b);
+    let nest = pair("a", "b");
+    let call = x => e.d.int_ ? fmt("f(%s,1)", x) : fmt("f(%s)", x);
+    let (args, p, q) =
+      switch (e.d.alias) {
+      | Block => ("m:{let p:P;let q:P}", "m.p", "m.q")
+      | Lift => ("g:Int -> P", "g(1)", "g(2)")
+      | Match => ("g:poly t -> Int -> P", "g@<Int>(1)", "g@<Bool>(1)")
+      | _ => ("p:P,q:P", "p", "q")
+      };
+    let (deep, empty) = e.table;
+    let inner = "(c=Int,d=Int)";
+    let ty = deep ? fmt("(a=%s,b=Int)", inner) : inner;
+    let (other, b) =
+      e.d.other_first
+        ? ("P", p ++ ".b")
+        : empty ? ("()", "()") : ("(k=Int)", fmt("(k=%s.b.k)", p));
+    let pre =
+      fmt(
+        "type P=(a=%s,b=%s) in fun (f:%s -> {type T;let x:T},%s) -> ",
+        ty,
+        other,
+        e.d.int_ ? "(P,Int)" : "P",
+        args,
+      );
+    let at = x => x ++ (deep ? ".a.a." : ".a.");
+    let rebuild = (x, l, r) => {
+      let last = pair("c", "d", at(x) ++ l, at(p) ++ r);
+      call(nest(deep ? nest(last, p ++ ".a.b") : last, b));
+    };
+    let mixed = call(nest(p ++ ".a", p ++ ".b"));
+    (
+      pre,
+      call(p),
+      mixed,
+      rebuild(p, "c", "d"),
+      rebuild(p, "d", "c"),
+      rebuild(q, "c", "d"),
+    );
+  };
+
+  /* Replacing a tuple or its parts by all their projections preserves the type. */
+  let same_projections = ((pre, p, mixed, full, _, _)) => {
+    let uses =
+      fmt("let _:%s.T=%s.x in let _:%s.T=%s.x in 0", p, mixed, full, p);
+    ignore(clean(pre ++ uses));
+  };
+
+  /* Swapping two fields of one type or taking one from another tuple changes the type. */
+  let different_projections = ((pre, p, _, _, swapped, changed)) =>
+    List.iter([swapped, changed], ~f=other =>
+      read_mismatch(p ++ ".T", pre ++ fmt("let _:%s.T=%s.x in 0", other, p))
+    );
+
   let law = (~aims=[], ~count=72, name, holds) => {
     let goals =
       List.map(aims, ~f=((title, used)) =>
@@ -4596,6 +4653,24 @@ module Abstract = {
           different_arguments(calls);
         },
       )
+    );
+  let tuple_law =
+    law(
+      ~count=24,
+      ~aims=[
+        ("three levels", e => fst(e.table)),
+        ("recursive tuples", e => e.d.other_first),
+        ("one field", e => !e.d.other_first && !snd(e.table)),
+        ("empty tuples", e => !e.d.other_first && snd(e.table)),
+        ("unlabeled pairs", e => e.d.int_),
+        ("omitted labels", e => !e.d.shadow),
+      ],
+      "all projections in order give the same argument at every depth",
+      e => {
+        let calls = projections(e);
+        same_projections(calls);
+        different_projections(calls);
+      },
     );
   let nested_law =
     law(
@@ -5181,6 +5256,7 @@ let tests = {
       @ [
         calls,
         parameter_groups,
+        tuple_law,
         nested_law,
         constant_law,
         short_visible_law,

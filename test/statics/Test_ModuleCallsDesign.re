@@ -1094,13 +1094,13 @@ let call_paths = {
     ++ "type Arg = { let n : Int } in "
     ++ "module A = { let n = 1 } in module B = { let n = 1 } in "
     ++ "let f : poly a -> Arg -> S = typfun a -> fun m -> { type T = Int; let v = m.n; let read = fun x -> x } in ";
-  let check = (name, body, accepted) =>
+  let check = (~reader=read, name, body, accepted) =>
     Alcotest.test_case(
       name,
       `Quick,
       () => {
         let errors =
-          Test_Statics_Prelude.statics(read(setup ++ body))
+          Test_Statics_Prelude.statics(reader(setup ++ body))
           |> Haz3lcore.ErrorPrint.all;
         if (accepted) {
           Alcotest.(check(list(string)))(body, [], errors);
@@ -1110,6 +1110,22 @@ let call_paths = {
       },
     );
   [
+    check(
+      "the empty tuple has one path",
+      "fun (g:() -> S,u:()) -> let _:g(u).T=g(()).v in let _:g(()).T=g(u).v in 0",
+      true,
+    ),
+    check(
+      "a hole of empty tuple type still leaves the path open",
+      "fun (g:((),Int) -> S) -> let u:()=? in let _:g((),1).T=g(u,2).v in 0",
+      true,
+    ),
+    check(
+      ~reader=Test_Statics_Prelude.parse_exp,
+      "a folded literal names the same argument",
+      "fun (g:Int -> S) -> let _:g(^^fold(3)).T=g(3).v in 0",
+      true,
+    ),
     Alcotest.test_case("a non-path is marked at the argument", `Quick, () => {
       Language.(
         List.iter(
