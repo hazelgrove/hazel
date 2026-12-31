@@ -525,10 +525,12 @@ let rec same_value = (v1: value, v2: value): bool =>
   | _ => Poly.equal(v1, v2)
   };
 
+let truncated = QuickAndSlow.aim("partial constructor type checks");
+
 /* The type each constructor in a value keeps says at least what the value's
    type [ty] says of it. */
 let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
-  let precise = kept => is_meet(Ctx.empty, kept, ty, kept);
+  let precise = kept => is_meet(~truncated, Ctx.empty, kept, ty, kept);
   switch (e.term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
   | (Parens(e), _) => keeps_type(e, ty)
   | (Constructor(_, Some(Some(kept))), _) => precise(kept)
@@ -551,6 +553,10 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
       | None => ConstructorMap.has_bad_entry(entries)
       }
     )
+  /* A known sum requires a stored result type, including on a payload
+     constructor whose annotation must be an arrow. */
+  | (Constructor(_, None | Some(None)), Sum(_))
+  | (Ap(_, { term: Constructor(_), _ }, _), Sum(_)) => false
   | (ListLit((es, _)), List(ty)) => List.for_all(es, ~f=keeps_type(_, ty))
   | (Tuple(es), Prod(tys)) =>
     List.length(es) == List.length(tys)
@@ -590,37 +596,9 @@ let exclude = aim => {
   QCheck.assume_fail();
 };
 
-/* A compatible chain preserves the input. Any value that emerges
-   fits the last type and keeps all promises made to its constructors. */
-let holds = (p: program): bool => {
-  let src = print_program(p);
-  let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
-  let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
-  /* The oracle models well-typed programs without implicit polymorphism. */
-  if (!List.is_empty(Test_Statics_Prelude.errors(info_map))) {
-    exclude(ill_typed);
-  };
-  if (has_implicit_typfun(elab)) {
-    exclude(implicit);
-  };
-  switch (p.value) {
-  | Fun(_) => QuickAndSlow.reach(functions)
-  /* All other starting values are data. */
-  | _ => ()
-  };
-  let result = Test_Evaluator_Prelude.evaluate(elab);
-  let keeps = given => {
-    let (ctx, ty) =
-      Test_Statics_TypeLoops.annotation(
-        Printf.sprintf(
-          "%slet x : %s = ? in 0",
-          print_defs_for(p.defs, [given]),
-          print(given),
-        ),
-      );
-    keeps_type(result, Typ.normalize(ctx, ty));
-  };
-  let shown = () => Test_Evaluator_Prelude.printed_with_ascriptions(result);
+/* The input must survive if all the types fit it and agree pairwise.
+   A deliberate arity error or an unresolved label can block the chain. */
+let should_survive = (p: program) => {
   let types = [p.start, ...List.map(p.steps, ~f=type_of_step)];
   let two_types =
     List.exists(
@@ -640,31 +618,52 @@ let holds = (p: program): bool => {
         | Rebuilt(_)
         | Rebuilt_from_unknown(_) => false,
     );
-  let fits_all =
-    !two_types
-    && !List.exists(types, ~f=has_label_hole)
-    && !List.exists(p.defs, ~f=d => has_label_hole(d.body))
-    && List.for_all(types, ~f=fits(~defs=p.defs, p.value))
-    && List.for_all(
-         List.cartesian_product(types, types), ~f=((left, right)) =>
-         switch (
-           reference(
-             ~limit=300,
-             {
-               defs: p.defs,
-               left,
-               right,
-             },
-           )
-         ) {
-         | Same => true
-         | Differ => false
-         /* The bounded search cannot promise preservation here. */
-         | Not_found =>
-           QuickAndSlow.reach(unknown);
-           false;
-         }
-       );
+  !two_types
+  && !List.exists(types, ~f=has_label_hole)
+  && !List.exists(p.defs, ~f=d => has_label_hole(d.body))
+  && List.for_all(types, ~f=fits(~defs=p.defs, p.value))
+  && List.for_all(List.cartesian_product(types, types), ~f=((left, right)) =>
+       switch (
+         reference(
+           ~limit=300,
+           {
+             defs: p.defs,
+             left,
+             right,
+           },
+         )
+       ) {
+       | Same => true
+       | Differ => false
+       /* The bounded search cannot promise preservation here. */
+       | Not_found =>
+         QuickAndSlow.reach(unknown);
+         false;
+       }
+     );
+};
+
+/* A constructor keeps at least the information given at each cast. */
+let keeps_promises = (p: program, result) => {
+  let keeps = given => {
+    let (ctx, ty) =
+      Test_Statics_TypeLoops.annotation(
+        Printf.sprintf(
+          "%slet x : %s = ? in 0",
+          print_defs_for(p.defs, [given]),
+          print(given),
+        ),
+      );
+    keeps_type(result, Typ.normalize(ctx, ty));
+  };
+  List.for_all(given_types(p), ~f=keeps);
+};
+
+/* A compatible chain preserves the input. Every value that emerges
+   fits the last type and keeps the promises made to its constructors. */
+let check_result = (p: program, result) => {
+  let shown = () => Test_Evaluator_Prelude.printed_with_ascriptions(result);
+  let fits_all = should_survive(p);
   if (fits_all) {
     QuickAndSlow.reach(preserved);
   };
@@ -681,10 +680,31 @@ let holds = (p: program): bool => {
     QCheck.Test.fail_reportf("another value: %s", shown())
   | Some(Value(v)) when !fits(~defs=p.defs, v, last_type(p)) =>
     QCheck.Test.fail_reportf("not of the last type: %s", shown())
-  | Some(Value(_)) when !List.for_all(given_types(p), ~f=keeps) =>
+  | Some(Value(_)) when !keeps_promises(p, result) =>
     QCheck.Test.fail_reportf("a constructor lost the type: %s", shown())
   | Some(Value(_)) => true
   };
+};
+
+/* Check every well-typed chain in the model, including failing casts. */
+let holds = (p: program): bool => {
+  let src = print_program(p);
+  let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+  let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+  /* The oracle models well-typed programs without implicit polymorphism. */
+  if (!List.is_empty(Test_Statics_Prelude.errors(info_map))) {
+    exclude(ill_typed);
+  };
+  if (has_implicit_typfun(elab)) {
+    exclude(implicit);
+  };
+  switch (p.value) {
+  | Fun(_) => QuickAndSlow.reach(functions)
+  /* All other starting values are data. */
+  | _ => ()
+  };
+  let result = Test_Evaluator_Prelude.evaluate(elab);
+  check_result(p, result);
 };
 
 let program = (rs): option(program) => {
@@ -752,6 +772,7 @@ let tests = (
       ill_typed,
       implicit,
       unknown,
+      truncated,
       stuck,
       functions,
       preserved,

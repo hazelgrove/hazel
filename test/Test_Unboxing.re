@@ -74,8 +74,10 @@ let constructor_case = {
     oneof_list([
       `Nullary,
       `Nullary_applied,
+      `Arrow,
       `Arrow_ascribed,
       `Arrow_applied,
+      `Poly,
       `Poly_ascribed,
       `Poly_applied,
     ]);
@@ -93,14 +95,18 @@ let constructor_use = (((name, _, shape), n)) => {
     switch (shape) {
     | `Nullary
     | `Nullary_applied => sum(None)
+    | `Arrow
     | `Arrow_ascribed
     | `Arrow_applied => Typ.arrow(Typ.int(), sum(Some(Typ.int())))
+    | `Poly
     | `Poly_ascribed
     | `Poly_applied => Typ.poly(TPat.var("a"), sum(None))
     };
   let ctor = Exp.constructor(name, Some(Some(ty)));
   switch (shape) {
-  | `Nullary => ctor
+  | `Nullary
+  | `Arrow
+  | `Poly => ctor
   | `Arrow_ascribed
   | `Poly_ascribed => Exp.asc(ctor, ty)
   | `Nullary_applied
@@ -143,6 +149,8 @@ let agrees_with_arity = (((name, pat, shape), n) as case) => {
     );
   | `Nullary_applied
   | `Poly_applied => expect(IndetMatch, IndetMatch, IndetMatch, false)
+  | `Arrow
+  | `Poly
   | `Arrow_ascribed
   | `Poly_ascribed => expect(DoesNotMatch, DoesNotMatch, IndetMatch, true)
   };

@@ -189,17 +189,16 @@ let rec misfits =
             ~entry=[],
             owner,
           );
-        let check = ((i, ann), expected) =>
+        let check = (i, (ann, expected)) =>
           switch (List.nth(uses, i)) {
           | Some(Idle) => None
           /* No declared parameter to rule it out, or the family needs it. */
           | None
           | Some(Compatible | Exact) => go(ann, expected)
           };
-        let numbered =
-          List.mapi(slots(ann_args), ~f=(i, slot) => (i, slot));
-        switch (List.map2(numbered, slots(ana_args), ~f=check)) {
-        | Ok(parts) => within_parts([go(ann_fn, owner), ...parts])
+        switch (List.zip(slots(ann_args), slots(ana_args))) {
+        | Ok(pairs) =>
+          within_parts([go(ann_fn, owner), ...List.mapi(pairs, ~f=check)])
         | Unequal_lengths => None
         };
       | Some(_)

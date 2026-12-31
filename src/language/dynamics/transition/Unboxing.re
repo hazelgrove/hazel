@@ -167,6 +167,9 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     | Some(_)
     | None => IndetMatch
     }
+  | (SumNoArg(_), Constructor(_, Some(Some(_))))
+      when !Ascriptions.is_nullary(expr) =>
+    DoesNotMatch
   | (SumNoArg(name1), Constructor(name2, _))
       when String.equal(name1, name2) =>
     Matches()
