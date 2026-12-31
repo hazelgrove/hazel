@@ -730,6 +730,9 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
         ~actual,
       ),
     )
+  | TypFreeTypeVariable(name)
+      when List.mem(ctx.type_items, name, ~equal=String.equal) =>
+    parts_view(~view_type, Haz3lcore.ErrorPrint.defined_later_parts(name))
   | TypFreeTypeVariable(name) when as_root =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.free_path_root_parts(name))
   | TypFreeTypeVariable(name)

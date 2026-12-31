@@ -483,6 +483,23 @@ module Gen = {
             (inside, [d, ...ds]);
           },
         );
+      /* The kind is fixed by the head even through a growing cycle. */
+      let ds =
+        if (one_in(3, rs)) {
+          let family = (name, other) => {
+            name,
+            params: ["a"],
+            def:
+              Tuple(
+                Var("a"),
+                List(Ap(Var(other), [Some(List(Var("a")))])),
+              ),
+            kind: TypKind.arrows([Type], Type),
+          };
+          [family("Even", "Odd"), family("Odd", "Even"), ...ds];
+        } else {
+          ds;
+        };
       let entries = List.map(ds, ~f=d => (ModuleEntry(m, d.name), d.kind));
       (
         Module(m, List.rev(ds)),
@@ -813,6 +830,41 @@ module Entries = {
   ];
 
   let program = t => uses(definition(t), t);
+
+  /* The same graph, one type member per entry. A one-edge alias
+     loop needs a second name here: a literal x = x re-exports x.
+     This leaves the number of circles and all their uses unchanged. */
+  let bridge = i => label(i) ++ "Again";
+  let module_items = ({ entries, family, _ } as t) => {
+    let arg = family ? Var("t") : Int;
+    let make = (name, def): decl => {
+      name,
+      def,
+      params: family ? ["t"] : [],
+      kind: family ? TypKind.arrows([Type], Type) : Type,
+    };
+    List.concat_mapi(
+      entries,
+      ~f=(i, entry) => {
+        let here = make(label(i));
+        let get = (j, arg) => at(t, Var(label(j)), arg);
+        switch (entry) {
+        | Given => [here(arg)]
+        | Same(j) when i == j => [
+            here(at(t, Var(bridge(i)), List(arg))),
+            make(bridge(i), get(i, arg)),
+          ]
+        | Same(j) => [here(get(j, List(arg)))]
+        | Lists(js) => [
+            here(
+              List.map(js, ~f=j => List(get(j, arg)))
+              |> List.reduce_exn(~f=(a, b) => Tuple(a, b)),
+            ),
+          ]
+        };
+      },
+    );
+  };
 
   /* The entries that finding the head of entry [i] comes to after it. */
   let on_the_way = ({ entries, _ }, i): list(int) => {
@@ -1179,12 +1231,24 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
     | _ => None
     };
   };
+  let member = parent =>
+    switch (Id.Map.find(m, parent)) {
+    | Some(InfoMod({ user_term: { term: ModType(tp, _), _ }, _ })) =>
+      Option.bind(TPat.head_name_of(tp), ~f=x =>
+        List.findi(entries.entries, ~f=(i, _) =>
+          String.equal(Entries.label(i), TyVar.written(x))
+          || String.equal(Entries.bridge(i), TyVar.written(x))
+        )
+        |> Option.map(~f=fst)
+      )
+    | _ => None
+    };
   /* The dot can be under another binder or in an entry of its own. */
   let rec defining = (child, ancestors) =>
     switch (ancestors) {
     | [] => None
     | [parent, ...rest] =>
-      switch (field(child, parent)) {
+      switch (Option.first_some(field(child, parent), member(parent))) {
       | Some(_) as entry => entry
       | None => defining(parent, rest)
       }
@@ -1192,7 +1256,10 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
   let marked =
     List.filter_map(types_in(m), ~f=info =>
       switch (Typ.written_term(info.user_term), info.marks) {
-      | (ProdProjection(_), [TypEntryDependsOnItself(_)]) =>
+      | (
+          ProdProjection(_) | TypParamAp(_) | Var(_),
+          [TypEntryDependsOnItself(_)],
+        ) =>
         defining(Typ.rep_id(info.user_term), info.ancestors)
       /* Any other mark is counted below. */
       | _ => None
@@ -1204,8 +1271,8 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
   marked;
 };
 
-/* An entry has the error if and only if finding its head comes back to it: each
-   circle of entries has one mark, on a projection that is part of the circle. */
+/* Following the head of an entry can come back to it. Each such
+   circle has one mark, on a projection or type item on that circle. */
 let one_mark_per_circle = (entries: Entries.t, m) => {
   let marked = marked_entries(entries, m);
   let circles = Entries.circles(entries);
@@ -1219,7 +1286,11 @@ let entry_has_error_iff_head_needs_itself = ((entries, _) as sample) =>
   one_mark_per_circle(
     entries,
     statics(parse(Entries.circle_program(sample))),
-  );
+  )
+  && one_mark_per_circle(
+       entries,
+       statics(parse([Module("M", Entries.module_items(entries))])),
+     );
 
 let circles =
   QuickAndSlow.law(
@@ -2024,7 +2095,7 @@ let only_itself = {
       "type Second(a, b) = b in type T"
       ++ (with_hole ? "(?)" : "")
       ++ " = "
-      ++ List.fold(ways, ~init="T", ~f=around)
+      ++ List.fold(ways, ~init=with_hole ? "T" : "Second(Int, T)", ~f=around)
       ++ " in 1"
       ++ (is_used && !with_hole ? " : T" : ""),
     );

@@ -36,9 +36,9 @@ let typ = (src: string): Typ.t =>
   | _ => Alcotest.failf("could not parse the type `%s`", src)
   };
 
-/* What each value member of a signature says when it is read on its own: a
-   type member is in scope in its own definition and in the items after it, and
-   each use stands for that definition (2955/F16). */
+/* Read each value member on its own. It can name types already
+   declared, whose definitions can use the other type members anywhere
+   in this signature (2955/F16, #1128). */
 let members_read = (src: string): list((string, Typ.t)) => {
   let ty =
     switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
@@ -74,9 +74,14 @@ let signature_tests = [
     List.iter(
       [
         ("{ type T = Int; let x : T }", [("x", "Int")]),
-        /* A capitalized name that nothing binds is unknown, and not quantified. */
+        /* U is visible in a type definition above it. In a nonrec
+           definition or an earlier value, U remains unknown. */
         (
           "{ type T = U; type U = Int; let x : T; let y : U }",
+          [("x", "Int"), ("y", "Int")],
+        ),
+        (
+          "{ type nonrec T = U; type U = Int; let x : T; let y : U }",
           [("x", "?"), ("y", "Int")],
         ),
         (

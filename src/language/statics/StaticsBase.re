@@ -1449,6 +1449,15 @@ let module_depth = {
         let deepest = tys =>
           List.fold(tys, ~init=0, ~f=(n, t) => max(n, go(~argument, t)));
         switch (Typ.written_term(ty)) {
+        /* A type projected from a signature is a folded name. Its
+           receiver's values never cross this boundary and can name
+           the same type again through a recursive declaration. */
+        | ProdProjection(receiver, _)
+            when
+              switch (Typ.written_term(receiver)) {
+              | Sig(Closed(_)) => true
+              | _ => false
+              } => 0
         | Sig(s) =>
           (argument || Typ.written_any_module(ty) ? 0 : 1)
           + deepest(

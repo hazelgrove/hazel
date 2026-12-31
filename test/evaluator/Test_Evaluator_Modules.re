@@ -1993,6 +1993,7 @@ let retained_module_interfaces =
       "{module N = {type T = Int; let x : T = 1 + 1}}",
       "({type T = Int; let x = 1 + 1} : {type T = Int; let x : T})",
       "{type T = Int; let x = 1 + 1; type U = T}",
+      "{type T = [U]; type U = [T]; let x:T = if true then [] else []}",
     ],
     ~f=code =>
     test_case("Each step keeps the interface of " ++ code, `Quick, () =>

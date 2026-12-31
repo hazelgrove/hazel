@@ -1,18 +1,8 @@
-open Util;
-open OptUtil.Syntax;
 open TypSyntax;
 open TypSubstitution;
 open TypBinding;
 open TypHead;
 open TypNormal;
-
-/* The type of the module at a path, unreduced. A maker is never run to find it:
-   the result that it declares says it. None if [path] is no module's. */
-let path_value_type = (ctx: Ctx.t, path: t): option(t) => {
-  let s = Definition.scope(ctx);
-  let* p = Definition.path_of_typ(s, path);
-  Option.map(Lazy.force(p.typ), ~f=typ_of(s));
-};
 
 /* The head of the type of a module, where a path stands for one, and else of the
    type itself. */
@@ -99,7 +89,23 @@ let rec signature_reading = (ctx, s): Sig.prefix => {
     }
   | _ =>
     let read = scope =>
-      Sig.read_in_order(items, ~f=read_item(scope, `Alone));
+      Sig.read_in_order(
+        items,
+        ~f=read_item(scope, `Alone),
+        /* Fold recursive forward edges even if the later member was
+           read first. Otherwise the order in which clients ask for
+           Even and Odd determines how far a cast unrolls them. */
+        ~recursive=(~busy, name) => {
+          let project = s =>
+            temp(ProdProjection(temp(Sig(s)), Label.temp(Label(name))));
+          if (busy || Option.is_some(folded(scope, project(s)))) {
+            let receiver = Option.value(equations_of(s, name), ~default=s);
+            Some(Sig.Manifest(project(receiver)));
+          } else {
+            None;
+          };
+        },
+      );
     switch (
       ObjectTable.find_or_add(
         shared_readings,
@@ -518,7 +524,7 @@ let rec resolve_vars =
 /* resolve_vars in `type tp = def`, and ctx with its name as written: a name to
    leave to what the declaration is part of. */
 and resolve_vars_in_decl =
-    (~on_line=(_, p) => p, ctx: Ctx.t, tp: TPat.t, def: t)
+    (~on_line=(_, p) => p, ~forward=Fn.id, ctx: Ctx.t, tp: TPat.t, def: t)
     : (Ctx.t, TPat.t, t) => {
   let (head, params) = head_and_params(tp);
   let bound_as = kind =>
@@ -529,12 +535,20 @@ and resolve_vars_in_decl =
       TPat.unwrap_parens(head),
     );
   let (def_ctx, params) =
-    List.fold_map(params, ~init=bound_as(Abstract), ~f=(ctx, p) =>
+    List.fold_map(
+      params,
+      ~init=
+        TPat.in_previous_scope(tp, def) ? ctx : forward(bound_as(Abstract)),
+      ~f=(ctx, p) =>
       bind_tpat_abstract(~site=false, ctx, p)
     );
   let def = resolve_vars(~in_hole=true, ~on_line, def_ctx, def);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
+    | Nonrec(inner) => {
+        ...tp,
+        term: Nonrec(with_params(inner)),
+      }
     | Parens(inner) => {
         ...tp,
         term: Parens(with_params(inner)),
@@ -559,19 +573,29 @@ and resolve_vars_in_decl =
     };
   (below, with_params(tp), def);
 }
-/* Written items scope sequentially. A type member is in scope in its own
-   definition; a value member roots the paths after it. Each is bound by its
+/* Type equations see all the type names. A value member roots the paths
+   after it. Each is bound by its
    site, as a declaration in the program is, which is how closing the
    signature knows its mentions (to_member_refs). In a type hole the
    signature is still source. Like the other local binders, its items
    must still work when a step copies them with fresh ids. */
 and resolve_vars_in_items =
-    (~in_hole, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
-  Sig.declarations(items)
+    (~in_hole, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) => {
+  let declarations = Sig.declarations(items);
+  let forward =
+    forward_scope(~by_site=!in_hole, TermBase.signature_heads(items));
+  declarations
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
        | SigType(tp, Some(def)) when in_hole && Option.is_some(declares) =>
-         let (ctx, tp, def) = resolve_vars_in_decl(~on_line, ctx, tp, def);
+         let (ctx, tp, def) =
+           resolve_vars_in_decl(
+             ~on_line,
+             ~forward=c => forward(c, def),
+             ctx,
+             tp,
+             def,
+           );
          (
            ctx,
            {
@@ -585,7 +609,11 @@ and resolve_vars_in_items =
            | Some((_, name)) => bind_named(ctx, ~name, tp, Abstract)
            | None => ctx
            };
-         let (ctx_def, tp') = bind_member_params(outer, tp);
+         let previous = Option.exists(def, ~f=TPat.in_previous_scope(tp));
+         let inside =
+           previous
+             ? ctx : Option.value_map(def, ~default=outer, ~f=forward(outer));
+         let (ctx_def, tp') = bind_member_params(inside, tp);
          let def =
            Option.map(def, ~f=resolve_vars(~in_hole, ~on_line, ctx_def));
          let item: Sig.t = {
@@ -629,7 +657,8 @@ and resolve_vars_in_items =
            };
          (below, item');
        }
-     )
+     );
+}
 /* resolve_vars in the types of an expression that is part of a type. A name
    that the expression binds itself is left to statics, which names it when it
    checks the expression, as are the names that a signature's line in it
@@ -654,9 +683,9 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
             resolve_vars(~in_hole=true, ctx, ty);
           },
           f_binder: (ctx, tp) => keep_written(ctx, tp),
-          f_decl: (ctx, tp, def) => {
+          f_decl: (~forward, ctx, tp, def) => {
             note(def);
-            resolve_vars_in_decl(ctx, tp, def);
+            resolve_vars_in_decl(~forward, ctx, tp, def);
           },
         },
         ctx,

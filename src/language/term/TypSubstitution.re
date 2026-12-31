@@ -51,6 +51,7 @@ let rec avoid_capture
     let (tps, body) = each(~before=[], tps, body);
     ((Tuple(tps): TPat.term) |> rewrap, body);
   | Var(_)
+  | Nonrec(_)
   | Param(_)
   | Invalid(_)
   | EmptyHole
