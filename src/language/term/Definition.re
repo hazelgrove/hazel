@@ -1257,7 +1257,7 @@ let rec parts_of = (s, head: head): (string, list(child)) =>
     );
   | Abs(n, body, env) => ("abs" ++ binder_text(n), [Under(body, env)])
   | Poly(n, body, env) => ("poly" ++ binder_text(n), [Under(body, env)])
-  | Sig({ members, holes, open_items }, env) =>
+  | Sig({ members, named_members: _, holes, open_items }, env) =>
     let of_member = ((name, member: Part.member)) =>
       switch (member) {
       | Value(ty) => (quoted(name), [Under(ty, env)])
