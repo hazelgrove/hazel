@@ -4,7 +4,7 @@ open OptUtil.Syntax;
 let buffer_clear = Zipper.clear_buffer;
 
 let set_tydi_buffer = (ci: option(Language.Info.t), z: Zipper.t): Zipper.t =>
-  OptUtil.replace(TyDi.set_buffer(~ci), z);
+  OptUtil.replace(TyDi.set_buffer(~ci), Zipper.clear_unparsed_buffer(z));
 
 let set_llm_buffer = (z: Zipper.t, response: string, ~root): Zipper.t =>
   switch (
@@ -44,6 +44,8 @@ let buffer_accept =
   | Buffer(Unparsed) =>
     switch (TyDi.get_unparsed_buffer(z)) {
     | None => None
+    /* An edit elsewhere can leave the id and prefix intact. */
+    | Some(completion) when !Option.equal(String.equal, Some(completion), TyDi.offer(~ci, Zipper.clear_unparsed_buffer(z))) => None
     | Some(completion) =>
       let quoted_label = TyDi.quoted_label_completion(~ci, z, completion);
       /* Drop the unparsed buffer before handing the completion to

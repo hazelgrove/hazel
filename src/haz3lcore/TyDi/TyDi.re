@@ -247,8 +247,8 @@ let get_unparsed_buffer = (z: Zipper.t): option(Token.t) =>
   | _ => None
   };
 
-/* Populates the suggestion buffer with a type-directed suggestion */
-let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
+/* Preview and acceptance must choose exactly the same suffix. */
+let offer = (~ci: option(Info.t), z: Zipper.t): option(Token.t) => {
   let* _ =
     switch (z.selection.mode) {
     /* Make sure not to populate the completion buffer if there is a non-empty
@@ -299,7 +299,11 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     );
   let* _ = has_exact_match ? None : Some();
   let* top_suggestion = suggestions |> List.hd;
-  let* suggestion_suffix = suffix_of(top_suggestion.content, tok_to_left);
+  suffix_of(top_suggestion.content, tok_to_left);
+};
+
+let set_buffer = (~ci, z) => {
+  let* suggestion_suffix = offer(~ci, z);
   let content = mk_unparsed_buffer(suggestion_suffix);
   let z = Zipper.set_buffer(z, ~content, ~mode=Unparsed);
   Some(z);

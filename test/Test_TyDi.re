@@ -147,9 +147,26 @@ let shadowed_alias_tests = {
   ];
 };
 
+/* A visible suffix must still be the one offered in the current context. */
+let renamed_field = () => {
+  let offer = label => {
+    let (z, ci) = loaded_with_ci("let m = (" ++ label ++ "=1, x=2) in m.le¦");
+    (Buffer.set_tydi_buffer(ci, z), ci);
+  };
+  let (old, _) = offer("length");
+  let (fresh, ci) = offer("lemon");
+  let stale = {...fresh, selection: old.selection};
+  check(option(string), "before", Some("ngth"), TyDi.get_unparsed_buffer(stale));
+  check(option(string), "after", Some("mon"), TyDi.get_unparsed_buffer(fresh));
+  let accept = Buffer.buffer_accept(~ci, ~root=Exp);
+  check(bool, "current", true, Option.is_some(accept(fresh)));
+  check(bool, "stale", true, Option.is_none(accept(stale)));
+};
+
 let dot_label_tests = (
   "TyDi.DotLabel",
   [
+    test_case("Tab after a field rename", `Quick, renamed_field),
     tydi_test(
       ~name="Labeled tuple: prefix match",
       ~code="let m : (x=Int, length=Int) = (x=1, length=5) in m.le¦",
