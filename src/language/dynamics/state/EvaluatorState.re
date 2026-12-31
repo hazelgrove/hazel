@@ -36,7 +36,7 @@ type t = {
    * batch replay (ObsTrace.assemble ≡ probes, pinned by
    * Test_ObsTraceShadow) and future retention-mode queries. Transient:
    * handed on by enter and leave, cleared by clear_transient. Prepend order
-   * (newest first), like every other accumulator here. */
+   * (newest first). */
   obs_trace: list(ObsTrace.event),
   step_count: int,
   /* What a finished evaluation leaves for the next one. While it runs, the
@@ -154,6 +154,8 @@ let record_event = (state: t, ev: ObsTrace.event): t => {
 let get_tests = ({ tests, _ }) => tests;
 
 let get_probes = ({ probes, _ }) => Sample.Log.to_map(probes);
+
+let finalized_probes = ({ probes, _ }) => Sample.Log.finalize(probes);
 
 let get_theorems = ({ theorems, _ }) => JoinList.to_list_rev(theorems);
 

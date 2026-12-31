@@ -189,8 +189,7 @@ let test_add_stream_keeps_the_streams_entry = () => {
 };
 
 /* The same for append and the probes: newest sample first, and shifted onto
-   the base's timeline, whichever state holds more of them. A sample is told
-   by its first step. */
+   the base's timeline, whichever state holds more of them. */
 let test_append_keeps_the_order_of_samples = () => {
   let ids = List.init(5, ~f=_ => Id.mk());
   let state = (~step_count: int, step: int, ids): EvaluatorState.t => {
@@ -201,7 +200,7 @@ let test_append_keeps_the_order_of_samples = () => {
         Sample.Log.add(
           Sample.mk(
             ~step_start=step,
-            ~step_end=step,
+            ~step_end=step + 1,
             id,
             parse_exp("1"),
             Environment.empty,
@@ -213,30 +212,42 @@ let test_append_keeps_the_order_of_samples = () => {
       ),
   };
   let steps = (base, ext) => {
-    let probes = EvaluatorState.(get_probes(append(base, ext)));
-    List.map(ids, ~f=id =>
-      Id.Map.find(probes, id)
-      |> Option.value(~default=[])
-      |> List.map(~f=(s: Sample.t) => s.step_start)
+    let joined = EvaluatorState.append(base, ext);
+    let probes = EvaluatorState.get_probes(joined);
+    let display = EvaluatorState.finalized_probes(joined);
+    let bounds = map =>
+      List.map(ids, ~f=id =>
+        Id.Map.find_exn(map, id)
+        |> List.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
+      );
+    check(
+      list(list(pair(int, int))),
+      "display order",
+      bounds(Sample.Map.finalize(probes)),
+      bounds(display),
     );
+    bounds(probes);
   };
+  let earlier = [(1, 2)];
+  let shifted = [(12, 13)];
+  let later = [(2, 3)];
   let shared = List.take(ids, 1);
   check(
-    list(list(int)),
+    list(list(pair(int, int))),
     "to a larger state",
-    [[12, 1], [1], [1], [1], [1]],
+    [shifted @ earlier, earlier, earlier, earlier, earlier],
     steps(state(~step_count=10, 1, ids), state(~step_count=5, 2, shared)),
   );
   check(
-    list(list(int)),
+    list(list(pair(int, int))),
     "to a smaller state",
-    [[12, 1], [12], [12], [12], [12]],
+    [shifted @ earlier, shifted, shifted, shifted, shifted],
     steps(state(~step_count=10, 1, shared), state(~step_count=5, 2, ids)),
   );
   check(
-    list(list(int)),
+    list(list(pair(int, int))),
     "to a smaller state, on the same timeline",
-    [[2, 1], [2], [2], [2], [2]],
+    [later @ earlier, later, later, later, later],
     steps(state(~step_count=0, 1, shared), state(~step_count=5, 2, ids)),
   );
 };

@@ -31,6 +31,7 @@ let clear_transient: t => t;
 let record_event: (t, ObsTrace.event) => t;
 let get_tests: t => TestMap.t;
 let get_probes: t => Sample.Map.t;
+let finalized_probes: t => Sample.Map.t;
 /* The last one first */
 let get_theorems:
   t => list((Util.Id.t, string, Environment.t(Exp.t), Exp.t));

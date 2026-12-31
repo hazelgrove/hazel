@@ -90,8 +90,7 @@ let print =
     let env_init = Language.Builtins.env_init;
     let (_, state) =
       Language.Evaluator.evaluate(~env=env_init, statics.elaborated);
-    let probe_map =
-      Language.(state |> EvaluatorState.get_probes |> Sample.Map.finalize);
+    let probe_map = Language.EvaluatorState.finalized_probes(state);
     let text =
       ProbeText.of_zipper(
         ~info_map=statics.info_map,

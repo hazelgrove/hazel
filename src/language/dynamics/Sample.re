@@ -201,20 +201,17 @@ module Log = {
     switch (Id.Map.find(log, sample.syntax_id)) {
     | Some({ outside_calls: true, _ }) when !outside_calls => log
     | existing =>
-      let { samples, outside_calls: before } =
-        Option.value(
-          existing,
-          ~default={
-            samples: JoinList.empty,
-            outside_calls: false,
-          },
-        );
+      let samples =
+        switch (existing) {
+        | None => JoinList.empty
+        | Some(previous) => previous.samples
+        };
       Id.Map.set(
         log,
         ~key=sample.syntax_id,
         ~data={
           samples: JoinList.add_last(samples, sample),
-          outside_calls: outside_calls || before,
+          outside_calls,
         },
       );
     };
@@ -242,6 +239,10 @@ module Log = {
       }
     );
   };
+  /* Display order, without first building the newest-first lists. */
+  let finalize = (log: t): Map.t =>
+    Id.Map.map(log, ~f=({ samples, _ }) => JoinList.to_list(samples));
+
   /* RAW, as Map has them */
   let to_map = (log: t): Map.t =>
     Id.Map.map(log, ~f=({ samples, _ }) => JoinList.to_list_rev(samples));
