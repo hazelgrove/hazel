@@ -38,6 +38,8 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   > const submission = answers => ({format: 1, data: {...data,
   >   exercise: "((format 1)(data " + answers + "))"}});
   > write("submission.json", submission(exercise));
+  > const repeated = "(12f5e34d-d211-4332-91e2-815e9e183885 (PCode ((editors ()))))";
+  > write("duplicate.json", submission(exercise.trimEnd().slice(0, -3) + repeated + ")))"));
   > const bad = "(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ()))";
   > write("mixed.json", submission(exercise.trimEnd().slice(0, -3) + bad + ")))"))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
@@ -59,6 +61,13 @@ The first answer would warn on evaluation, so only the refusal should appear.
   [1]
   $ cat result
   unchanged
+
+A repeated exercise must not count twice.
+
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json duplicate.json >partial
+  Could not read the submission.
+  [1]
+  $ test ! -s partial
 
 Both grading commands must refuse old formats before opening the output.
 

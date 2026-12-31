@@ -210,6 +210,12 @@ let grade_submission = (submission_path: string): chapter => {
     | Ok(hw) => hw
     | Error(_) => refuse("the submission")
     };
+  if (List.contains_dup(
+        List.map(hw.exercise_data, ~f=fst),
+        ~compare=Id.compare,
+      )) {
+    refuse("the submission");
+  };
   hw.exercise_data |> List.map(~f=prepare_grade) |> List.map(~f=run => run());
 };
 
