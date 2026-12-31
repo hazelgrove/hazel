@@ -6514,6 +6514,7 @@ and match_within = (~filled, t1, t2) => {
   | (Deferral, _)
   | (Var(_), _)
   | (Rec(_), _)
+  | (TypeMember(_), _)
   | (TypAbs(_), _)
   | (Path(_), _)
   | (ProdProjection(_), _)
@@ -6595,11 +6596,29 @@ and match_within = (~filled, t1, t2) => {
       ConstructorMap.match_synswitch(match_synswitch, equal, sm1, sm2);
     Sum(sm') |> rewrap1;
   | (Sum(_), _) => t1
-  // HACK[Matt]: The only possible poly is `Poly Syn -> Syn`
-  | (Poly(_), Poly(_)) => t2
-  | (Poly(_), _) => t1
-  | (TypeMember(_), _)
-  | (Sig(_), _) => t1
+  /* A written poly can leave a tuple label open. Only a synthetic
+     body asks for the whole poly, including its binder. */
+  | (Poly(_, body), Poly(_)) => is_syn(body) ? t2 : t1
+  | (Sig(_), Poly(_))
+  | (
+      Poly(_) | Sig(_),
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Deferral | Label(_) | Var(_) |
+      Rec(_) |
+      TypAbs(_) |
+      Path(_) |
+      ProdProjection(_) |
+      ProdExtension(_) |
+      List(_) |
+      TypParamAp(_) |
+      TypTuple(_) |
+      Arrow(_) |
+      Prod(_) |
+      Sum(_) |
+      TypeMember(_) |
+      Sig(_) |
+      Parens(_) |
+      Projector(_),
+    ) => t1
   };
 };
 let match_synswitch = (t1: t, t2: t): t =>
