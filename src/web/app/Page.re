@@ -392,7 +392,10 @@ module Update = {
       /* Not the live culling range: the imported program may be shorter,
          and the range would hide its probes until the scroll position
          caught up. */
-      Store.load()
+      let imported = Store.load();
+      /* Only a successful import replaces the page. */
+      WorkerClient.cancel();
+      imported
       |> Model.keep_environment(~live_rows=false, ~from=model)
       |> return;
     | ExportForInit =>

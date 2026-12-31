@@ -272,6 +272,25 @@ module Update = {
     // Exercises
     | Exercises(ExercisesMode.Update.t);
 
+  /* The cell checks its number once we get there. After navigation or
+     deletion even the path to it (a mode, exercise or list index) can be
+     gone. Discard cancelled actions before following that path. */
+  let cancelled = (action: t) =>
+    switch (action) {
+    | Scratch(CellAction(a))
+    | Scratch(DrvAction(Editor(_, a)))
+    | Configuration(CellAction(a))
+    | Tutorial(Tutorial(Editor(_, a)))
+    | Exercises(Exercise(Editor(_, a)))
+    | Exercises(Derivation(Editor(_, a)))
+    | Exercises(TheoremExercise(Prelude(a) | Lemmas(a) | Theorem(a))) =>
+      switch (a) {
+      | ResultAction(Answer(id, _)) => WorkerClient.is_abandoned(id)
+      | _ => false
+      }
+    | _ => false
+    };
+
   let update_model =
       (
         ~globals: Globals.t,
@@ -281,6 +300,7 @@ module Update = {
         model: Model.t,
       ) => {
     switch (action, model) {
+    | _ when cancelled(action) => return_quiet(model)
     | (Scratch(action), Scratch(m)) =>
       let* scratch =
         ScratchMode.Update.update(
