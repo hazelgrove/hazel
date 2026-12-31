@@ -169,8 +169,11 @@ let governing_lb = (z: Zipper.t): option(Id.t) =>
   | Some(id) => Some(id)
   | None =>
     List.find_map(
-      z.relatives.ancestors, ~f=((_, sibs): Ancestors.generation) =>
-      last_lb_in_seg(fst(sibs))
+      z.relatives.ancestors, ~f=((anc, sibs): Ancestors.generation) =>
+      switch (List.find_map(List.rev(fst(anc.children)), ~f=last_lb_in_seg)) {
+      | Some(_) as lb => lb
+      | None => last_lb_in_seg(fst(sibs))
+      }
     )
   };
 
@@ -310,6 +313,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
     let z = {
       ...Zipper.unzip(~direction=Left, segment),
       refractors: z.refractors,
+      clamped_comments: z.clamped_comments,
     };
     let z =
       Move.to_point(~measured, ~goal=shift(anchor), z)
@@ -827,18 +831,28 @@ let reformat =
     LocalReformat.go(
       ~before=LocalReformat.snapshot(~enabled=settings.auto_reindent, z),
     );
+  /* Check leading delimiters once, after the edit has settled. This
+     also handles completion reformatting, sharing its indentation map. */
+  let delimiters = edit =>
+    LeadingDelimiter.after_edit(
+      ~governing_lb,
+      ~enabled=settings.auto_reindent,
+      ~edit,
+      ~before=z,
+    );
   switch (a) {
-  | Insert(_)
+  | Insert(_) => delimiters(Typing)
   | Cut
-  | Destruct(_)
+  | Destruct(_) => delimiters(Deletion)
+  | Buffer(Accept)
+  | ApplyCompletion(_)
+  | Put_down => delimiters(Completion)
   | Buffer(_)
-  | ApplyCompletion(Next)
-  | Put_down
   | ToggleLineComment => completed()
   /* pasted material carries its source indentation (the region trigger
      re-indents the pasted lines themselves) */
   | Paste(clipboard) =>
-    let completed = completed();
+    let completed = delimiters(Paste);
     let before_pieces = pieces_before();
     let comment_pieces =
       LocalReformat.snapshot_pieces(
@@ -868,7 +882,6 @@ let reformat =
   | Copy
   | Format(_)
   | AdjustIndent(_)
-  | ApplyCompletion(All | One(_))
   | Project(_)
   | Probe(_)
   | Move(_)
