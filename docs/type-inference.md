@@ -27,6 +27,13 @@ type error at the argument.
    the casts, labels, module views and error locations on this pass.
    The earlier provisional marks do not survive.
 
+A solution can reveal a second application. In `id(id)(1)`, the first
+instance returns a polymorphic function. The next pass can instantiate
+that function at `Int`. Discovery stops as soon as a pass finds no new
+sites. There are at most eight discovery passes for the whole program.
+If the final check still finds a new site, it uses a gradual argument
+and reports `DiscoveryLimit` there.
+
 Comparisons use the checked type view. An inferred type must be expressible
 where the checker inserts it. Expanding an alias can let it leave a local
 scope. An abstract member of a module remains abstract. Passing `X.v` of
@@ -49,6 +56,8 @@ constrain its enclosing function.
 
 An unannotated parameter with no expectation is a hole. Both
 `fun x -> x + 1` and `fun (x : ?) -> x + 1` take an integer.
+For a deliberately dynamic boundary write `fun (x : Any) -> x + 1`.
+The checker keeps `Any` on the parameter and checks its use at runtime.
 
 A bare polymorphic definition keeps its quantifiers. In
 `let n = None in ((n : Option(Int)), (n : Option(Bool)))` each use
@@ -82,7 +91,7 @@ does not enumerate combinations of independent conflicts.
 The comparison queue in `Compare` visits corresponding type parts.
 `Solver` joins references, resolves demands and checks scope.
 All calls through one unknown function share one arrow and its two parts.
-Pattern constructors likewise refer to the same argument of the scrutinee. `Inference`
-owns the collection for a single run and adds the answers to the final
+Pattern constructors likewise refer to the same argument of the scrutinee.
+`Inference` owns the collection for one run and adds answers to the final
 info map. Only complete checks may be reused across edits. A late change
 in a function can affect an early hole in the same function.

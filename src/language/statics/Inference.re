@@ -234,7 +234,18 @@ let written_hole = ty =>
   /* This asks about the syntax of a question mark, not its meaning. */
   | _ => false
   };
-let has_written_hole = TypWalk.somewhere(written_hole);
+let has_written_hole = {
+  let in_parts = TypWalk.somewhere(written_hole);
+  ty =>
+    switch (Typ.written_term(ty)) {
+    /* Neither spelling contains a question mark. A hole in a named
+       definition was registered at the declaration, with its own id. */
+    | Atom(_)
+    | Var(_) => false
+    /* Any other syntax is handled by the shared walk. */
+    | _ => in_parts(ty)
+    };
+};
 
 /* Keep ids and annotations on the user's type. Change only what the
    annotation denotes, after resolving names and erasing kind errors. */

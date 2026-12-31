@@ -1071,6 +1071,12 @@ and uexp_to_info_map_core =
               | Atom(_)
               | Tuple(_)
               | ListLit(_) => true
+              /* Both binding forms checked their body at this very
+                 expectation. Passing on its result creates no new
+                 instance. A call of the binding still goes through
+                 Direct or Deferred, and a mismatch still checks here. */
+              | Let(_)
+              | TyAlias(_) => Option.is_some(met)
               | Parens(_)
               | Projector(_) =>
                 Option.is_some(

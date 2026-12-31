@@ -546,7 +546,9 @@ let demands = {
 let holes = QuickAndSlow.aim("inference holes");
 let conflicts = QuickAndSlow.aim("conflicting holes");
 let observe = src => {
-  let exp = AtOnce.exp(Written.alias_module ++ " in " ++ src);
+  /* The demands above are expanded. None of these programs needs to
+     check the generator's sample module at each observation. */
+  let exp = AtOnce.exp(src);
   let (map, elab) = checked(exp);
   let top = Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(exp), map));
   (map, elab, top);
@@ -1029,6 +1031,27 @@ let extra = [
     "second instance",
     "let id : a -> a = fun x -> x in id(id)(1)",
     "a=Int a=a->a",
+    "",
+    "1",
+  ),
+  (
+    "apply the result of a binding",
+    "(let id : a -> a = fun x -> x in id)(1)",
+    "a=Int",
+    "",
+    "1",
+  ),
+  (
+    "constructor under bindings",
+    "type T = Int in let x : T = 1 in None",
+    "a=?",
+    "",
+    "None",
+  ),
+  (
+    "ninth instance",
+    "let id : a -> a = fun x -> x in id(id)(id)(id)(id)(id)(id)(id)(id)(1)",
+    "a!limit a=a->a a=a->a a=a->a a=a->a a=a->a a=a->a a=a->a a=a->a",
     "",
     "1",
   ),
