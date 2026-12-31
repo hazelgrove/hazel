@@ -597,8 +597,9 @@ let prebundle_harness =
   var window = { __hazelBrowserBlocked: true };
   var document = { activeElement: null };
   |}
-  ++ marker
-  ++ {|
+  ++ marker;
+
+let shortcut_scenario = {|
   var ctrlK = {
     key: "k", ctrlKey: true, target: { tagName: "BODY" },
     composedPath: function () { return []; },
@@ -622,14 +623,18 @@ let prebundle_source = (): string =>
     read_file(repo_path("src/web/www/prebundle.js")),
   );
 
-let shortcuts_wait_for_the_modal = () => {
-  let full = splice(prebundle_harness, prebundle_source());
+let run_prebundle = scenario => {
+  let full = splice(prebundle_harness, prebundle_source()) ++ scenario;
   let f =
     Js.Unsafe.new_obj(
       Js.Unsafe.eval_string("Function"),
       [|Js.Unsafe.inject(Js.string(full))|],
     );
-  let out = Js.Unsafe.fun_call(f, [||]);
+  Js.Unsafe.fun_call(f, [||]);
+};
+
+let shortcuts_wait_for_the_modal = () => {
+  let out = run_prebundle(shortcut_scenario);
   check(
     bool,
     "Ctrl+K filtered out under the modal",
@@ -653,6 +658,72 @@ let shortcuts_wait_for_the_modal = () => {
     "palette opens once dismissed",
     1,
     Js.Unsafe.get(out, "freeOpens"),
+  );
+};
+
+let rule_palette = () =>
+  run_prebundle(
+    {|
+    window.__hazelBrowserBlocked = false;
+    Object.setPrototypeOf(NinjaKeys.prototype, {
+      update() { this._selected = this.data.find(a => a.id === this.idToSelect); }
+    });
+    const palette = new NinjaKeys();
+    palette.render = function(id) {
+      this.idToSelect = id;
+      this.update(new Map());
+    };
+    return palette;
+  |},
+  );
+
+/* Each redraw should show just the active rule of the visible palette.
+   The component chooses it during render, even without a pointer event. */
+let preview_follows_selection = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let globals = Web.Globals.Model.init();
+  let labels = () =>
+    Web.HoverRuleSpec.view(~globals)
+    |> H.unsafe_convert_exn
+    |> H.select(~selector=".deduction-label")
+    |> List.map(~f=H.inner_text);
+  let palette = rule_palette();
+  let redraws = ref([]);
+  let inject = (action: Web.DerivationExerciseMode.Update.t) =>
+    switch (action) {
+    | Refresh =>
+      Ui_effect.of_sync_fun(() => redraws := [labels(), ...redraws^], ())
+    | _ => fail("previewing a rule should only redraw")
+    };
+  let open_rules = rule_set =>
+    Web.DerivationExerciseMode.NinjaKeys.open_command_palette(
+      ~rule_set,
+      ~pos=Trees(0, Value),
+      ~inject,
+    );
+  let render = (name, id, expected) => {
+    redraws := [];
+    let () =
+      Js.Unsafe.meth_call(
+        palette,
+        "render",
+        [|Js.Unsafe.inject(Js.string(id))|],
+      );
+    check(list(list(string)), name, [expected], List.rev(redraws^));
+  };
+  FakePage.with_props(
+    FakePage.document(),
+    [("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => palette)))],
+    () => {
+      open_rules(PropositionalLogic);
+      render("arrow to conjunction", "And_I", ["∧-I"]);
+      render("no matches", "", []);
+      render("first result", "Assumption", ["Asm."]);
+      open_rules(AL);
+      render("replacement palette", "V_Num", ["V-Num"]);
+      let () = Js.Unsafe.meth_call(palette, "close", [||]);
+      render("closed with a selected action", "V_Num", []);
+    },
   );
 };
 
@@ -784,6 +855,11 @@ let tests = [
         "prebundle.js: shortcuts wait for the modal",
         `Quick,
         shortcuts_wait_for_the_modal,
+      ),
+      test_case(
+        "rule preview follows the visible selection",
+        `Quick,
+        preview_follows_selection,
       ),
       test_case(
         "when_browser_ready: waiting gate",

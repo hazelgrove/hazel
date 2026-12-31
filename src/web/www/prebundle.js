@@ -88,4 +88,7 @@ NinjaKeys.prototype.update = function (changedProperties) {
     }
   }
   Object.getPrototypeOf(NinjaKeys.prototype).update.call(this, changedProperties);
+  // Rendering settles the highlighted action, including after filtering or
+  // replacing the list. The "selected" event only fires on confirmation.
+  this.onRuleRender?.();
 };
