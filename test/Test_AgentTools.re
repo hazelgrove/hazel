@@ -6027,6 +6027,7 @@ let is_expected_refusal = (~pattern: string, message: string): bool =>
     [
       "a label on a value of unknown type",
       "the module has another member",
+      "the module would gain a member",
       "a parameter would match a different label",
       ...String.mem(pattern, '{')
            ? [

@@ -221,13 +221,15 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
     |> Option.exists(~f=(i: Info.exp) =>
          Typ.is_unknown(Typ.weak_head_normalize(i.typ_ctx, i.syn_ty))
        );
-  let reads = info =>
-    List.exists(Info.ancestors_of(info), ~f=id =>
+  let reads = info => {
+    let ancestors = Info.ancestors_of(info);
+    let under = id => List.mem(ancestors, id, ~equal=Id.equal);
+    List.exists(ancestors, ~f=id =>
       switch (Statics.Map.lookup(id, m)) {
       | Some(InfoExp({ user_term: { term: Dot(e, label), _ }, _ })) =>
         Id.equal(Info.id_of(info), Label.rep_id(label)) && unknown(e)
-      | Some(InfoExp({ user_term: { term: Asc(e, _), _ }, _ })) =>
-        unknown(e)
+      | Some(InfoExp({ user_term: { term: Asc(e, ty), _ }, _ })) =>
+        under(Typ.rep_id(ty)) && unknown(e)
       | Some(InfoPat({ user_term: { term: Tuple(_), _ }, ana, ctx, _ })) =>
         Typ.is_unknown(Typ.weak_head_normalize(ctx, ana))
       | Some(
@@ -240,14 +242,26 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
         ) =>
         switch (Statics.custom_statics_of_head(ctx, fn)) {
         | Some(SelectLabels | OmitLabels | ProjectLabels | GroupByLabel) =>
-          unknown(TupleEntry.value(first))
+          !under(Exp.rep_id(fn))
+          && !under(Exp.rep_id(TupleEntry.value(first)))
+          && unknown(TupleEntry.value(first))
         | Some(ToLvs | OmitAllLabels)
         | None => false
         }
       /* Other ancestors do not read a field of a receiver. */
-      | _ => false
+      | None
+      | Some(
+          InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoTyp(_) | InfoMod(_) |
+          InfoMPat(_) |
+          InfoSig(_) |
+          InfoLabel(_) |
+          InfoDrv(_) |
+          Secondary(_),
+        ) =>
+        false
       }
     );
+  };
   let matches = x => String.equal(x, old) || String.equal(x, by);
   Id.Map.existsi(m, ~f=(~key as _, ~data as info) =>
     switch (info) {
@@ -258,11 +272,49 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
       && reads(info)
     | InfoSig({ user_term: { term: SigLet(p), _ }, _ }) =>
       List.exists(Pat.bound_vars(p), ~f=matches) && reads(info)
+    | InfoSig({ user_term: { term: SigModule(mp), _ }, _ }) =>
+      Option.exists(MPat.name(mp), ~f=matches) && reads(info)
     /* A tuple's or pattern's written label has its own InfoLabel. */
-    | _ => false
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTPat(_)
+    | InfoTyp(_)
+    | InfoMod(_)
+    | InfoMPat(_)
+    | InfoSig(_)
+    | InfoLabel(_)
+    | InfoDrv(_)
+    | Secondary(_) => false
     }
   );
 };
+
+/* The signature can hide extra items, except when a hole item
+   allows them through. Use the same namespaces as ModuleHelpers. */
+let signature_hides = (ctx, ana, type_, name) =>
+  Option.exists(
+    Typ.head_sig(ctx, ana),
+    ~f=s => {
+      let items = Sig.items(s);
+      let lookup = type_ ? Sig.find_type_def : Sig.find_value;
+      !Sig.has_hole_item(items)
+      && Option.is_none(lookup(Sig.members(items), name));
+    },
+  );
+
+/* Only the last definition of each name is exported. Check the old
+   and proposed orders with the same rule as the module checker. */
+let shadowed = (m: Statics.Map.t, id, item, type_, name) =>
+  switch (Statics.Map.lookup(id, m)) {
+  | Some(InfoExp({ user_term: { term: Module(items), _ }, _ })) =>
+    Id.Map.find(ModuleHelpers.exported_names(items), item)
+    |> Option.exists(~f=(names: ModuleHelpers.exported) =>
+         type_
+           ? !Option.exists(names.type_, ~f=String.equal(name))
+           : !List.mem(names.values, name, ~equal=String.equal)
+       )
+  | _ => false
+  };
 
 /* A module exports the last item of a name in each namespace.
    Even without a path referring to it, a rename must not reveal an
@@ -270,7 +322,7 @@ let uncertain_read = (m: Statics.Map.t, old, by) => {
    signature, a member is also declared in each body. Only count an item's own
    binders (a parameter or a local definition is not a member). */
 let member_refusal =
-    (m: Statics.Map.t, sites: Id.Set.t, old: string, by: string)
+    (~after, m: Statics.Map.t, sites: Id.Set.t, old: string, by: string)
     : option(string) => {
   open Info;
   let members = (item: Mod.t) =>
@@ -280,7 +332,9 @@ let member_refusal =
          ~default=[],
          ~f=info => {
            let named = is_type =>
-             List.map(binders_of(~params=false, info), ~f=x => (is_type, x));
+             List.map(binders_of(~params=false, info), ~f=x =>
+               (is_type, x, Mod.rep_id(item))
+             );
            switch (info) {
            | InfoTPat(_) => named(true)
            /* Value and module names share one namespace. */
@@ -316,30 +370,59 @@ let member_refusal =
   |> Id.Set.to_list
   |> List.find_map(~f=id =>
        switch (Statics.Map.lookup(id, m)) {
-       | Some(InfoExp({ user_term: { term: Module(items), _ }, _ })) =>
+       | Some(
+           InfoExp({
+             user_term: { term: Module(items), _ },
+             typ_ctx,
+             ana,
+             _,
+           }),
+         ) =>
          let (renamed, others) =
            List.concat_map(items, ~f=members)
-           |> List.partition_tf(~f=((_, x: Binding.t)) =>
+           |> List.partition_tf(~f=((_, x: Binding.t, _)) =>
                 Id.Set.mem(sites, x.id)
               );
-         let collision =
-           List.find_map(others, ~f=((kind, x)) =>
-             List.exists(renamed, ~f=((k, _)) => Bool.equal(k, kind))
-             && (String.equal(x.name, old) || String.equal(x.name, by))
-               ? Some(x.name) : None
+         let other = (kind, name) =>
+           List.exists(others, ~f=((k, x, _)) =>
+             Bool.equal(k, kind) && String.equal(x.name, name)
            );
-         switch (collision) {
-         | Some(x) => Some("the module has another member \"" ++ x ++ "\".")
-         | None =>
-           List.exists(renamed, ~f=((is_type, _)) => !is_type)
-           && uncertain_read(m, old, by)
-             ? Some(
-                 "a label on a value of unknown type may refer to this member.",
-               )
-             : None
-         };
+         let hidden = signature_hides(typ_ctx, ana);
+         let collision = x =>
+           Some("the module has another member \"" ++ x ++ "\".");
+         List.find_map(renamed, ~f=((kind, _, item)) =>
+           if (other(kind, by)) {
+             /* Renaming back before a later declaration is safe
+                only when the current name is also private. */
+             hidden(kind, old) && shadowed(after, id, item, kind, by)
+               ? None : collision(by);
+           } else if (other(kind, old)) {
+             !shadowed(m, id, item, kind, old)
+               ? collision(old)
+               : hidden(kind, by)
+                   ? None
+                   : Some("the module would gain a member \"" ++ by ++ "\".");
+           } else if (!kind
+                      && !(hidden(kind, old) && hidden(kind, by))
+                      && uncertain_read(m, old, by)) {
+             Some(
+               "a label on a value of unknown type may refer to this member.",
+             );
+           } else {
+             None;
+           }
+         );
        /* Only an enclosing module has sibling items. */
-       | _ => None
+       | None
+       | Some(
+           InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoTyp(_) | InfoMod(_) |
+           InfoMPat(_) |
+           InfoSig(_) |
+           InfoLabel(_) |
+           InfoDrv(_) |
+           Secondary(_),
+         ) =>
+         None
        }
      );
 };
@@ -425,7 +508,8 @@ let capture =
   let collision =
     Option.bind(old, ~f=(old: Binding.t) =>
       String.equal(old.name, by.name)
-        ? None : member_refusal(before, uses_before, old.name, by.name)
+        ? None
+        : member_refusal(~after, before, uses_before, old.name, by.name)
     );
   if (Option.is_some(collision)) {
     Some(refusal(renaming, Option.value_exn(collision)));

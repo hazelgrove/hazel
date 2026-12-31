@@ -23,11 +23,15 @@ let renames = (~name, init, new_name, expected) =>
     check(result, name, Ok(expected), rename(init, new_name))
   );
 
-let refuses = (~name, init, new_name) =>
+let choose_name = "Choose a name defined in this editor.";
+let unknown_carrier = {|Not renaming "x" to "z": a label on a value of unknown type may refer to this member.|};
+let member_collision = {|Not renaming "x" to "y": the module has another member "y".|};
+
+let refuses = (~name, ~reason, init, new_name) =>
   test_case(name, `Quick, () =>
     switch (rename(init, new_name)) {
     | Ok(printed) => fail("Expected a refusal, got " ++ printed)
-    | Error(CantRename(_)) => ()
+    | Error(CantRename(actual)) => check(string, name, reason, actual)
     | Error(e) => fail("Expected CantRename, got " ++ Action.Failure.show(e))
     }
   );
@@ -41,6 +45,67 @@ let invalid_name = (~name, init, new_name) =>
       Error(CantRename("\"" ++ new_name ++ "\" is not a valid name here.")),
       rename(init, new_name),
     )
+  );
+
+/* Both ends of a selection must still be valid caret positions after
+   shortening the name, whichever end was the anchor. */
+let selection_ends = () => {
+  let check_end = (label, z) =>
+    Option.iter(Test_SelectionEdits.caret_fault(z), ~f=why =>
+      failf("%s: %s", label, why)
+    );
+  let selected = (input, name, expected) => {
+    let z = Test_Editing.parse_zipper(input);
+    check(string, "partial selection", input, Test_Editing.printer(z));
+    switch (Test_Editing.perform_one(Rename(None, name), z)) {
+    | Ok(after) =>
+      check_end("focus", after);
+      check_end("anchor", Zipper.toggle_focus(after));
+      check(string, input, expected, Test_Editing.printer(after));
+    | Error(e) => fail(Action.Failure.show(e))
+    };
+  };
+  selected("fun a§b¦ -> 0", "x", "fun §x¦ -> 0");
+  selected("fun a¦b§ -> 0", "x", "fun ¦x§ -> 0");
+  selected("fun a§b¦c -> abc", "xy", "fun x§y¦ -> xy");
+  selected("fun abc -> a¦b§c", "xy", "fun xy -> x¦y§");
+};
+
+/* The first x is private. Only its local uses change, even when F2
+   starts at a use, and the inverse edit restores the whole program. */
+let private_round_trip = (((named, at_use), count)) => {
+  let program = x => {
+    let (prefix, signature) =
+      named
+        ? ("type S = { let x : Int } in ", "S") : ("", "{ let x : Int }");
+    let mark = here => here ? "¦" ++ x : x;
+    let uses = [mark(at_use), ...List.init(count, ~f=_ => x)];
+    Printf.sprintf(
+      "%smodule M : %s = { let %s = 1; let y = %s; let x = 2 } in M.x",
+      prefix,
+      signature,
+      mark(!at_use),
+      String.concat(~sep=" + ", uses),
+    );
+  };
+  let forward = rename(program("x"), "z");
+  check(result, "only the private binding", Ok(program("z")), forward);
+  check(
+    result,
+    "restore the shadowed name",
+    Ok(program("x")),
+    rename(Result.ok(forward) |> Option.value_exn, "x"),
+  );
+  true;
+};
+
+let private_renames =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=24,
+    "private member round trip",
+    QCheck.(pair(pair(bool, bool), int_bound(4))),
+    private_round_trip,
   );
 
 let tests = (
@@ -182,7 +247,12 @@ let tests = (
       "y",
       "let y = 1 in y¦ + 1 ~2",
     ),
-    refuses(~name="free variable", "let x = 1 in ¦y", "z"),
+    refuses(
+      ~name="free variable",
+      ~reason=choose_name,
+      "let x = 1 in ¦y",
+      "z",
+    ),
     invalid_name(~name="not a name", "let x = 1 in ¦x + 2", "1"),
     invalid_name(~name="keyword", "let x = 1 in ¦x", "let"),
     invalid_name(~name="delimiter", "let x = 1 in ¦x", "then"),
@@ -230,11 +300,14 @@ let tests = (
     ),
     refuses(
       ~name="new name captures an inner reference",
+      ~reason={|Not renaming "x" to "y": a use would refer to another "y".|},
       "let ¦x = 1 in let y = 2 in x + y",
       "y",
     ),
     refuses(
       ~name="new name captures an outer reference",
+      ~reason=
+        {|Not renaming "y" to "x": a use of "x" would refer to this definition instead.|},
       "let x = 1 in let ¦y = 2 in x + y",
       "x",
     ),
@@ -305,6 +378,24 @@ let tests = (
       "module M : { let ¦y : Int } = { let y = 1 } in M.y",
     ),
     renames(
+      ~name="a type shared through two paths",
+      "module M : { type T = ?; let x : T } = { type T = Int; let x = 1 } in module N = M in let y : N.¦T = M.x in y",
+      "U",
+      "module M : { type U = ?; let x : U } = { type U = Int; let x = 1 } in module N = M in let y : N.¦U = M.x in y",
+    ),
+    renames(
+      ~name="only the second name of a module",
+      "module M = { type T = Int; let x = 1 } in module ¦N = M in let y : N.T = M.x in N.x",
+      "P",
+      "module M = { type T = Int; let x = 1 } in module ¦P = M in let y : P.T = M.x in P.x",
+    ),
+    renames(
+      ~name="an unlisted member used by the implementation",
+      "module M : { let x : Int } = { let ¦z = 1; let x = z } in M.x",
+      "a",
+      "module M : { let x : Int } = { let ¦a = 1; let x = a } in M.x",
+    ),
+    renames(
       ~name="through nested module alias",
       "module M = { module N = { let x = 1 } } in module A = M in A.N.¦x",
       "y",
@@ -340,16 +431,67 @@ let tests = (
       "n",
       "type S = { let n : Int } in module M : S = { let ¦n = 1 } in module N : S = { let n = 2 } in M.n + N.n",
     ),
-    refuses(~name="structural label", "let p = (x=1, y=2) in p.¦x", "n"),
+    refuses(
+      ~name="structural label",
+      ~reason=choose_name,
+      "let p = (x=1, y=2) in p.¦x",
+      "n",
+    ),
     refuses(
       ~name="unknown carrier",
+      ~reason=unknown_carrier,
       "module M = { let ¦x = 1 } in let m : ? = M in m.x",
       "z",
     ),
     refuses(
+      ~name="pattern on unknown carrier",
+      ~reason=unknown_carrier,
+      "module M = { let ¦x = 1 } in let m : ? = M in case m | (x=a) => a | _ => 0 end",
+      "z",
+    ),
+    refuses(
+      ~name="signature on unknown carrier",
+      ~reason=unknown_carrier,
+      "module M = { let ¦x = 1 } in let m : ? = M in (m : { let x : Int }).x",
+      "z",
+    ),
+    refuses(
       ~name="unknown argument",
+      ~reason=unknown_carrier,
       "module M = { let ¦x = 1 } in let f = fun m -> m.x in f(M)",
       "z",
+    ),
+    refuses(
+      ~name="unknown carrier with module signature ascription",
+      ~reason=
+        {|Not renaming "N" to "P": a label on a value of unknown type may refer to this member.|},
+      "module M = { module ¦N = {} } in let m : ? = M in (m : { module N : {} })",
+      "P",
+    ),
+    renames(
+      ~name="unrelated unresolved projection inside ascription",
+      "module M = { let ¦x = 1 } in let p = (a=1) in (p.x : Int)",
+      "z",
+      "module M = { let ¦z = 1 } in let p = (a=1) in (p.x : Int)",
+    ),
+    renames(
+      ~name=
+        "a projection in a label operation's receiver is not a selected label",
+      "module M = { let ¦x = 1 } in let p = (a=1) in select_labels(p.x, `y`)",
+      "z",
+      "module M = { let ¦z = 1 } in let p = (a=1) in select_labels(p.x, `y`)",
+    ),
+    refuses(
+      ~name="a hole in a signature can expose a member to an unknown read",
+      ~reason=unknown_carrier,
+      "module M : { let y : Int; ? } = { let ¦x = 1; let y = x } in let m : ? = M in m.x",
+      "z",
+    ),
+    renames(
+      ~name="private member hidden by closed signature despite unknown read",
+      "module M : { let y : Int } = { let ¦x = 1; let y = x } in let m : ? = M in m.x",
+      "z",
+      "module M : { let y : Int } = { let ¦z = 1; let y = z } in let m : ? = M in m.x",
     ),
     renames(
       ~name="a different projection outside the known read",
@@ -372,19 +514,22 @@ let tests = (
         rename("let (x, ¦y) = (1, 2) in 3", "x"),
       )
     ),
-    refuses(~name="prelude", "¦string_length", "len"),
+    refuses(~name="prelude", ~reason=choose_name, "¦string_length", "len"),
     refuses(
       ~name="module member collision",
+      ~reason=member_collision,
       "module M = { let ¦x = 1; let y = 2 } in M.x",
       "y",
     ),
     refuses(
       ~name="module member collision, from the signature",
+      ~reason=member_collision,
       "module M : { let ¦x : Int } = { let y = 2; let x = 1 } in M.x",
       "y",
     ),
     refuses(
       ~name="module member collision, from a path",
+      ~reason=member_collision,
       "module M : { let x : Int } = { let y = 2; let x = 1 } in M.¦x",
       "y",
     ),
@@ -410,5 +555,66 @@ let tests = (
         );
       },
     ),
-  ],
+    test_case(
+      "shortening a selected name preserves valid endpoints",
+      `Quick,
+      selection_ends,
+    ),
+    renames(
+      ~name="the signature still hides the earlier member",
+      "module M : { let x : Int } = { let ¦x = 1; let x = 2 } in M.x",
+      "z",
+      "module M : { let x : Int } = { let ¦z = 1; let x = 2 } in M.x",
+    ),
+    refuses(
+      ~name="a shadowed member would become an export",
+      ~reason={|Not renaming "x" to "z": the module would gain a member "z".|},
+      "module M = { let ¦x = 1; let x = 2 } in M",
+      "z",
+    ),
+    refuses(
+      ~name="renaming the last x exposes its predecessor",
+      ~reason={|Not renaming "x" to "z": the module has another member "x".|},
+      "module M = { let x = 1; let x = 2 } in M.¦x",
+      "z",
+    ),
+    refuses(
+      ~name="a private rename cannot capture a use",
+      ~reason=
+        {|Not renaming "x" to "z": a use of "z" would refer to this definition instead.|},
+      "let z = 0 in module M : { let x : Int } = { let ¦x = 1; let x = z } in M.x",
+      "z",
+    ),
+    renames(
+      ~name="the signature still hides the earlier type",
+      "module M : { type T = Int } = { type ¦T = Bool; type T = Int } in M",
+      "U",
+      "module M : { type T = Int } = { type ¦U = Bool; type T = Int } in M",
+    ),
+    renames(
+      ~name="the signature still hides the earlier module",
+      "module M : { module N : {} } = { module ¦N = {}; module N = {} } in M.N",
+      "P",
+      "module M : { module N : {} } = { module ¦P = {}; module N = {} } in M.N",
+    ),
+    renames(
+      ~name="rename the private member back before the last declaration",
+      "module M : { let x : Int } = { let ¦z = 1; let x = 2 } in M.x",
+      "x",
+      "module M : { let x : Int } = { let ¦x = 1; let x = 2 } in M.x",
+    ),
+    refuses(
+      ~name="a hole in the signature can expose the extra member",
+      ~reason={|Not renaming "x" to "z": the module would gain a member "z".|},
+      "module M : { let x : Int; ? } = { let ¦x = 1; let x = 2 } in M",
+      "z",
+    ),
+    refuses(
+      ~name="a private rename must not replace the public x",
+      ~reason={|Not renaming "z" to "x": the module has another member "x".|},
+      "module M : { let x : Int } = { let x = 1; let ¦z = 2 } in M.x",
+      "x",
+    ),
+  ]
+  @ private_renames,
 );
