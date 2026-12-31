@@ -992,6 +992,23 @@ let tests = (
     replacement_examples,
     multiline_example,
     Alcotest.test_case(
+      "Multiline paste through a quote snaps a cut inside a newline escape",
+      `Quick,
+      () => {
+        let check = (source, expected) => {
+          let z = Test_Editing.parse_zipper(source);
+          let after = Test_Editing.perform(z, [Paste("x\ny")]);
+          Alcotest.(check(string))(
+            source,
+            expected,
+            Test_StringEnterProjector.content(after),
+          );
+        };
+        check({|"a\§nb"¦|}, "a\nx\ny");
+        check({|¦"a\§nb"|}, "x\nyb");
+      },
+    ),
+    Alcotest.test_case(
       "Multiline paste after an accented opening quote",
       `Quick,
       () => {

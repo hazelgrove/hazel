@@ -137,8 +137,7 @@ let can_newline_in_string = (z: Zipper.t) =>
 let insert_text_in_string = (~parts=?, z: Zipper.t, text: string, ~elaborated) => {
   let* (tile, token, start, finish) = string_range(z);
   /* Snap an endpoint inside an existing \n escape after the escape. */
-  let split = idx => {
-    let (prefix, suffix) = Token.split_nth(token, idx);
+  let snap = ((prefix, suffix)) =>
     if (String.is_suffix(prefix, ~suffix="\\")
         && String.is_prefix(suffix, ~prefix="n")) {
       (
@@ -148,13 +147,23 @@ let insert_text_in_string = (~parts=?, z: Zipper.t, text: string, ~elaborated) =
     } else {
       (prefix, suffix);
     };
-  };
   /* A mark can share the opening quote's grapheme. Split before
      removing either ASCII quote so the selection stays aligned. */
   let (left, right) =
     switch (parts) {
-    | None => (fst(split(start)), snd(split(finish)))
-    | Some(parts) => parts
+    | None =>
+      let split = idx => snap(Token.split_nth(token, idx));
+      (fst(split(start)), snd(split(finish)));
+    | Some((left, right)) =>
+      /* A cut through one quote leaves only the opposite endpoint
+         inside the original token. Recover its missing neighbor. */
+      let n = String.length(token);
+      let l = String.length(left);
+      let r = String.length(right);
+      (
+        fst(snap((left, String.drop_prefix(token, l)))),
+        snd(snap((String.prefix(token, n - r), right))),
+      );
     };
   let prefix = String.drop_prefix(left, 1);
   let suffix = String.drop_suffix(right, 1);
