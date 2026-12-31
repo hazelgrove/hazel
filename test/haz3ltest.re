@@ -11,6 +11,7 @@ let suites =
   SuiteRunner.prepare(
     [
       Test_LazyHydration.tests,
+      Test_SlideRecovery.tests,
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
