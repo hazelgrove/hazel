@@ -1359,16 +1359,10 @@ let sample_context_sections =
   (has_env, has_call, nodes);
 };
 
-/* Capturing a sticky preview makes it live and can move it immediately.
- * Measure and position against the drawer, which stays put during capture. */
-let rich_drawer_class = "rich-drawer";
-
-/* Where an open sample menu floats: below the sample chip, or at the
- * right-click point on a rich view standing in for the chips (offset from
- * the drawer’s top-left, see rich_sample_view). */
+/* Float below a sample chip or at the click in a rich drawer. */
 type menu_float =
   | BelowChip
-  | AtPointer(float, float);
+  | AtPointer;
 
 /* A FloatingElement (position: fixed, tracked to its anchor), as the boxes
  * around a sample clip vertically: the box a cell's code scrolls in
@@ -1384,17 +1378,22 @@ let sample_context_menu =
     : list(Node.t) => {
   let (has_env, has_call, nodes) =
     sample_context_sections(ctx, view_seg, sample);
-  let float_attrs = (~anchor, ~edge, ~top, ~left) =>
-    [Attr.create("data-float-anchor-class", anchor)]
-    @ (
-      switch (edge) {
-      | Some(e) => [Attr.create("data-float-anchor-edge", e)]
-      | None => []
+  let element = sample_menu(ctx.id, sample).element;
+  let float_attrs =
+    (
+      switch (float) {
+      | BelowChip => [
+          Attr.create("data-float-anchor-class", "sample"),
+          Attr.create("data-float-anchor-edge", "bottom"),
+          Attr.create("data-float-local-left", "3"),
+        ]
+      | AtPointer => [
+          Attr.create("data-float-anchor-class", "rich-sample"),
+          Attr.create("data-float-pointer", element),
+        ]
       }
     )
     @ [
-      Attr.create("data-float-local-top", Printf.sprintf("%.0f", top)),
-      Attr.create("data-float-local-left", Printf.sprintf("%.0f", left)),
       /* Up and/or left when out of room */
       Attr.create("data-float-flip", "true"),
       /* Start hidden; update_all() positions + reveals after measuring. */
@@ -1403,16 +1402,6 @@ let sample_context_menu =
         "position: fixed; visibility: hidden; top: 0; left: 0;",
       ),
     ];
-  let float_attrs =
-    switch (float) {
-    | BelowChip =>
-      float_attrs(~anchor="sample", ~edge=Some("bottom"), ~top=0., ~left=3.)
-    | AtPointer(x, y) =>
-      /* No anchor-edge: FloatingElement then treats (x, y) as a point in
-       * .rich-drawer instead of clamping the anchor's box to its visible
-       * part, keeping the menu at the pointer even when the drawer scrolls. */
-      float_attrs(~anchor=rich_drawer_class, ~edge=None, ~top=y, ~left=x)
-    };
   switch (nodes) {
   | [] => []
   | _ => [
@@ -1424,7 +1413,7 @@ let sample_context_menu =
               @ (has_env || has_call ? [] : ["no-env"])
               @ (show_env ? ["dropdown-active"] : []),
             ),
-            Attr.id(sample_menu(ctx.id, sample).element),
+            Attr.id(element),
           ]
           @ float_attrs,
         nodes,
@@ -1537,11 +1526,6 @@ let rich_sample_view =
     )
     : Node.t => {
   let (menu, show_env) = sync_sample_menu(ctx, sample);
-  let float =
-    switch (OpenMenu.anchor(menu)) {
-    | Some((x, y)) => AtPointer(x, y)
-    | None => AtPointer(0., 0.)
-    };
   div(
     ~attrs=
       [
@@ -1549,23 +1533,10 @@ let rich_sample_view =
         Attr.on_pointerdown_js_of_ocaml(evt =>
           switch (menu_gesture(evt)) {
           | SampleMenu =>
-            let drawer =
-              Js.Opt.to_option(evt##.currentTarget)
-              |> Option.bind(~f=target =>
-                   Js.Opt.to_option(
-                     target##closest(Js.string("." ++ rich_drawer_class)),
-                   )
-                 );
-            let (x, y) =
-              switch (drawer) {
-              | Some(drawer) =>
-                let rect = drawer##getBoundingClientRect;
-                (
-                  Js.to_float(evt##.clientX) -. Js.to_float(rect##.left),
-                  Js.to_float(evt##.clientY) -. Js.to_float(rect##.top),
-                );
-              | None => (0., 0.)
-              };
+            let anchor = (
+              Js.to_float(evt##.clientX),
+              Js.to_float(evt##.clientY),
+            );
             Effect.Many(
               [ctx.parent(FocusById(ctx.id))]
               @ (
@@ -1575,7 +1546,7 @@ let rich_sample_view =
                 }
               )
               @ [
-                OpenMenu.toggle(~anchor=(x, y), menu),
+                OpenMenu.toggle(~anchor, menu),
                 Effect.Stop_propagation,
                 Effect.Prevent_default,
               ],
@@ -1593,7 +1564,13 @@ let rich_sample_view =
     [content]
     @ (
       show_env
-        ? sample_context_menu(~show_env=true, ~float, ctx, view_seg, sample)
+        ? sample_context_menu(
+            ~show_env=true,
+            ~float=AtPointer,
+            ctx,
+            view_seg,
+            sample,
+          )
         : []
     ),
   );
@@ -2469,9 +2446,7 @@ let rich_drawer_view =
     : Node.t =>
   div(
     ~attrs=[
-      Attr.classes(
-        [rich_drawer_class] @ (overflowing ? ["overflowing"] : []),
-      ),
+      Attr.classes(["rich-drawer"] @ (overflowing ? ["overflowing"] : [])),
     ],
     (
       closable

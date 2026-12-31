@@ -36,38 +36,8 @@ let record = (log, a) =>
 
 let run: Ui_effect.t(unit) => unit = Ui_effect.Expert.handle(~on_exn=raise);
 
-let fake_target = (~top=50., ~drawer_top=50., ~drawer_left=100., ()) =>
-  Js_of_ocaml.Js.Unsafe.(
-    let bounds = (left, top) =>
-      inject(
-        Js_of_ocaml.Js.wrap_callback(() =>
-          obj([|("left", inject(left)), ("top", inject(top))|])
-        ),
-      );
-    let drawer =
-      obj([|("getBoundingClientRect", bounds(drawer_left, drawer_top))|]);
-    obj([|
-      ("getBoundingClientRect", bounds(100., top)),
-      (
-        "closest",
-        inject(
-          Js_of_ocaml.Js.wrap_callback(selector => {
-            check(
-              string,
-              "drawer selector",
-              ".rich-drawer",
-              Js_of_ocaml.Js.to_string(selector),
-            );
-            drawer;
-          }),
-        ),
-      ),
-    |])
-  );
-
 let pointerdown =
     (
-      ~target=fake_target(),
       ~client_y=70,
       ~stopped=ref(false),
       ~prevented=ref(false),
@@ -89,7 +59,6 @@ let pointerdown =
         ("shiftKey", inject(Js_of_ocaml.Js._false)),
         ("clientX", inject(130)),
         ("clientY", inject(client_y)),
-        ("currentTarget", inject(target)),
         (
           "stopPropagation",
           inject(Js_of_ocaml.Js.wrap_callback(() => stopped := true)),
@@ -216,8 +185,8 @@ let tests = (
         check(
           option(pair(float(0.01), float(0.01))),
           "records the pointer anchor",
-          Some((30., 20.)),
-          Util.OpenMenu.anchor(menu),
+          Some((130., 70.)),
+          Util.OpenMenu.local_anchor(~origin=(0., 0.), menu.element),
         );
         check(
           bool,
@@ -259,8 +228,8 @@ let tests = (
         check(
           option(pair(float(0.01), float(0.01))),
           "records the pointer anchor",
-          Some((30., 20.)),
-          Util.OpenMenu.anchor(menu),
+          Some((130., 70.)),
+          Util.OpenMenu.local_anchor(~origin=(0., 0.), menu.element),
         );
       })
     }),
@@ -303,9 +272,9 @@ let tests = (
         check(bool, "floats", true, has("floating-fixed"));
         check(
           bool,
-          "anchored to the drawer",
+          "anchored to the live sample",
           true,
-          has("data-float-anchor-class=\"rich-drawer\""),
+          has("data-float-anchor-class=\"rich-sample\""),
         );
         check(
           bool,
@@ -320,16 +289,10 @@ let tests = (
           has("data-float-flip=\"true\""),
         );
         check(
-          bool,
-          "at the pointer (x)",
-          true,
-          has("data-float-local-left=\"30\""),
-        );
-        check(
-          bool,
-          "at the pointer (y)",
-          true,
-          has("data-float-local-top=\"20\""),
+          option(string),
+          "positions this menu at the click",
+          Some(menu.element),
+          Test_ProbeDrawer.attribute(menu_node, "data-float-pointer"),
         );
         check(bool, "offers Hide table", true, has("Hide table"));
         right_click(table());
@@ -337,7 +300,9 @@ let tests = (
           bool,
           "anchor cleared",
           true,
-          Option.is_none(Util.OpenMenu.anchor(menu)),
+          Option.is_none(
+            Util.OpenMenu.local_anchor(~origin=(0., 0.), menu.element),
+          ),
         );
         check(
           bool,
@@ -615,20 +580,7 @@ let tests = (
               );
               /* Right-click focuses probe and preview sample and opens its menu */
               open_at_capture := None;
-              /* The sticky preview starts at 258. Once live it scrolls with
-                 the drawer, whose top is 170 pixels higher. */
-              pointerdown(
-                ~button=2,
-                ~client_y=297,
-                ~target=
-                  fake_target(
-                    ~top=258.,
-                    ~drawer_top=88.,
-                    ~drawer_left=20.,
-                    (),
-                  ),
-                preview(),
-              );
+              pointerdown(~button=2, ~client_y=297, preview());
               check(
                 option(bool),
                 "capture before opening",
@@ -641,14 +593,38 @@ let tests = (
                 true,
                 Util.OpenMenu.is_open(preview_menu),
               );
-              let (x, y) =
-                Util.OpenMenu.anchor(preview_menu) |> Option.value_exn;
-              check(
-                pair(float(0.01), float(0.01)),
-                "opening the scrolled preview menu keeps it at the pointer",
-                (130., 297.),
-                (20. +. x, 88. +. y),
-              );
+              let node =
+                H.select_first_exn(
+                  drawer(),
+                  ~selector=".sample-context-menu.dropdown-active",
+                );
+              let data =
+                List.map(
+                  ["anchor-edge", "pointer", "local-left", "local-top"],
+                  ~f=name =>
+                  (
+                    name,
+                    Test_ProbeDrawer.attribute(node, "data-float-" ++ name),
+                  )
+                );
+              /* Capturing a shorter sample clamps scrollTop from 170 to 1.
+                 Later scrolls should move the menu with the drawer. */
+              let placed = top =>
+                Test_FloatingMenus.place(~data, (20., top, 450., 600.));
+              placed(257.)
+              |> Test_FloatingMenus.check_place(
+                   "after capture",
+                   ~left=130.,
+                   ~top=297.,
+                   ~side="open-down-right",
+                 );
+              placed(207.)
+              |> Test_FloatingMenus.check_place(
+                   "after scrolling",
+                   ~left=130.,
+                   ~top=247.,
+                   ~side="open-down-right",
+                 );
               check(
                 bool,
                 "focuses probe and sample",

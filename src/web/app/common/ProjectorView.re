@@ -33,7 +33,7 @@ module ViewCache = {
     core_settings: Language.CoreSettings.t,
     secondary_icons: bool,
     settings_version: int,
-    open_menu: option((string, Menu.state, option((float, float)))),
+    open_menu: option((string, Menu.state)),
     status: View.status,
     model: string,
     actions: ref(Actions.t),

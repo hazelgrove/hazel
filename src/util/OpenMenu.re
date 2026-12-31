@@ -29,12 +29,16 @@ type owner = {
 let equal_owner = (a: owner, b: owner): bool =>
   Id.equal(a.probe, b.probe) && String.equal(a.element, b.element);
 
-/* The menu's state is a Menu's; a sample's menu makes no use of it, though
- * a rich drawer's sample menu stores the local pointer anchor it opened at. */
+/* Capture can change both the live sample and the drawer's scroll range.
+ * Only its first displayed layout tells us where the click landed. */
+type anchor =
+  | Client(float, float)
+  | Local(float, float);
+
 type entry = {
   owner,
   state: Menu.state,
-  anchor: option((float, float)),
+  anchor: option(anchor),
 };
 
 let current: ref(option(entry)) = ref(None);
@@ -50,18 +54,28 @@ let state = (owner: owner): Menu.t =>
 
 let is_open = (owner: owner): bool => Menu.is_open(state(owner));
 
-let anchor = (owner: owner): option((float, float)) =>
+let local_anchor = (~origin as (left, top), element) =>
   switch (current^) {
-  | Some(e) when equal_owner(e.owner, owner) => e.anchor
-  | Some(_)
-  | None => None
+  | Some(e) when String.equal(e.owner.element, element) =>
+    switch (e.anchor) {
+    | Some(Client(x, y)) =>
+      let (dx, dy) = (x -. left, y -. top);
+      current :=
+        Some({
+          ...e,
+          anchor: Some(Local(dx, dy)),
+        });
+      Some((dx, dy));
+    | Some(Local(x, y)) => Some((x, y))
+    | None => None
+    }
+  | _ => None
   };
 
-let of_probe =
-    (probe: Id.t): option((string, Menu.state, option((float, float)))) =>
+let of_probe = (probe: Id.t): option((string, Menu.state)) =>
   switch (current^) {
   | Some(e) when Id.equal(e.owner.probe, probe) =>
-    Some((e.owner.element, e.state, e.anchor))
+    Some((e.owner.element, e.state))
   | Some(_)
   | None => None
   };
@@ -99,7 +113,11 @@ let toggle = (~anchor=?, owner: owner): Effect.t(unit) =>
             current := None;
           };
         } else {
-          set(~anchor, owner, Menu.opened);
+          set(
+            ~anchor=Option.map(anchor, ~f=((x, y)) => Client(x, y)),
+            owner,
+            Menu.opened,
+          );
         };
       },
       (),
@@ -111,15 +129,12 @@ let update = (owner: owner, action: Menu.action): Effect.t(unit) =>
   Effect.bind(
     Effect.of_sync_fun(
       () => {
-        let mine = is_open(owner);
-        if (mine) {
-          set(
-            ~anchor=anchor(owner),
-            owner,
-            Menu.update(action, state(owner)),
-          );
-        };
-        mine;
+        switch (current^) {
+        | Some(e) when equal_owner(e.owner, owner) =>
+          set(~anchor=e.anchor, owner, Menu.update(action, Some(e.state)));
+          true;
+        | _ => false
+        }
       },
       (),
     ),

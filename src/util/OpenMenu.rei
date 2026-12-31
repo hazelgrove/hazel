@@ -14,12 +14,11 @@ type owner = {
 /* None: closed. */
 let state: owner => Menu.t;
 let is_open: owner => bool;
-/* Local (x, y) offset within the menu's anchor element, if opened at a
-   pointer position. */
-let anchor: owner => option((float, float));
-/* The element, state, and pointer anchor of the open menu, if it is this
-   probe's: what its view depends on. */
-let of_probe: Id.t => option((string, Menu.state, option((float, float))));
+/* Resolve a click in viewport coordinates against the first displayed
+   anchor origin. Later layouts reuse that offset until the menu closes. */
+let local_anchor:
+  (~origin: (float, float), string) => option((float, float));
+let of_probe: Id.t => option((string, Menu.state));
 
 /* Open this menu, in place of any other; or close it, if it is open, or was
    until the press that this is part of. */
