@@ -452,7 +452,7 @@ let fragments = [
 
 let projector_fragments =
   fragments
-  @ ["::", "^slider "]
+  @ ["::", "-.", "+.", "*.", "<.", "^slider "]
   @ ["^^probe(1)", "^^statics(1)", "^^slider(3)", "^^fold(1)"];
 
 let slide_slice = (~max_lines) => {

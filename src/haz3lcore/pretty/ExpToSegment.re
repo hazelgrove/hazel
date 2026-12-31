@@ -3197,6 +3197,28 @@ let labeled_segment =
 let (@) = (seg1: Segment.t, seg2: Segment.t): Segment.t =>
   concat_segment(~secondary=AutoFormat, seg1, seg2);
 
+/* Elaboration can change the operand. Beside `-.` a slider's integer
+   becomes a float. Check the syntax the projector will actually read. */
+let project =
+    (~id, kind: ProjectorCore.Kind.t, ~model, inner: Segment.t): Segment.t => {
+  let syntax = Segment.parenthesize(inner);
+  let drawable =
+    switch (kind) {
+    /* Tables can show an error. CSV starts on [] but then loads rows. */
+    | Table
+    | Csv => true
+    | _ =>
+      let (module P) = ProjectorInit.to_module(kind);
+      let any = Option.value(MakeTerm.for_projection(inner), ~default=Any());
+      Option.is_some(P.init(any));
+    };
+  if (drawable) {
+    [Projector(ProjectorCore.mk(~id, kind, syntax, model))];
+  } else {
+    List.length(inner) == 1 ? inner : [syntax];
+  };
+};
+
 let fold_if = (condition, pieces) =>
   if (condition) {
     let syntax =
@@ -4532,11 +4554,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       | _ => seg
       };
     let+ inner_seg = go(e);
-    let syntax = Segment.parenthesize(unprojected(inner_seg));
-    wrap(
-      exp,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
-    );
+    wrap(exp, project(~id, kind, ~model, unprojected(inner_seg)));
   | Cons(e1, e2, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -4894,11 +4912,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   | Projector({ kind, model }, p) =>
     let id = pat |> Pat.rep_id;
     let+ inner_seg = go(p);
-    let syntax = Segment.parenthesize(inner_seg);
-    wrap(
-      pat,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
-    );
+    wrap(pat, project(~id, kind, ~model, inner_seg));
   | MultiHole(pieces) =>
     let (piece_settings, pieces) =
       switch (settings.secondary, op_lexeme(pat.annotation), pieces) {
@@ -5146,11 +5160,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Projector({ kind, model }, t) =>
     let id = typ |> Typ.rep_id;
     let+ inner_seg = go(t);
-    let syntax = Segment.parenthesize(inner_seg);
-    wrap(
-      typ,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
-    );
+    wrap(typ, project(~id, kind, ~model, inner_seg));
   | Rec(tp, t) =>
     let id = typ |> Typ.rep_id;
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)

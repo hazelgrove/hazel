@@ -331,9 +331,125 @@ let reload_law =
     },
   );
 
+/* Ask for the same three parts of a projector as the editor. */
+let draw = (p: Piece.projector) => {
+  let (module P) = ProjectorInit.to_module(p.kind);
+  let info = info(p);
+  ignore((P.placeholder(p.model, info), P.error(p.model, info)));
+  ignore(
+    P.view({
+      model: p.model,
+      info,
+      local: _ => Ui_effect.Ignore,
+      parent: _ => Ui_effect.Ignore,
+      view_seg: ProjectorStubs.view_seg,
+      view_typ: ProjectorStubs.view_typ,
+      status: {
+        kind: p.kind,
+        sort: Exp,
+        editor_active: true,
+        indication: None,
+        selected: false,
+        error: false,
+        warning: false,
+      },
+      core_settings: CoreSettings.on,
+    }),
+  );
+};
+
+/* A projector that survives printing must draw on the printed term. */
+let draws_on = (kind, model, term: Exp.t) => {
+  let printed =
+    ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=ExpToSegment.Settings.editable(~inline=true),
+      Exp.fresh(
+        Projector(
+          {
+            kind,
+            model,
+          },
+          term,
+        ),
+      ),
+    );
+  switch (printed) {
+  | [Projector(p)] =>
+    check(string, "saved model", model, p.model);
+    check(
+      string,
+      "projector kind",
+      ProjectorCore.Kind.name(kind),
+      ProjectorCore.Kind.name(p.kind),
+    );
+    draw(p);
+    true;
+  | [] => fail("lost the projected term")
+  | _ => false
+  };
+};
+
+let on_any_term =
+  test_case(
+    "a projector is printed only on a term that it can draw",
+    `Quick,
+    () => {
+      let texts = [
+        "3",
+        "3.",
+        "true",
+        "\"a\"",
+        "x",
+        "(1, 2)",
+        "(Hearts, Two)",
+        "[]",
+        "[(a=1), (a=2)]",
+        "Rgb(1, 2, 3)",
+        "Unbound",
+        "^slider(3)",
+      ];
+      let terms =
+        List.map(texts, ~f=text =>
+          (text, Option.value_exn(Parser.to_term(text, ~root=Exp)))
+        );
+      let accepted = [
+        (ProjectorCore.Kind.Fold, texts),
+        (Slider, ["3"]),
+        (SliderF, ["3."]),
+        (Checkbox, ["true"]),
+        (TextArea, ["\"a\""]),
+        (Card, ["(Hearts, Two)", "[]"]),
+        (Keybinding, ["Unbound"]),
+        (Color, ["Rgb(1, 2, 3)"]),
+        (Livelit, ["^slider(3)"]),
+        (Csv, texts),
+        (Table, texts),
+      ];
+      List.iter(
+        accepted,
+        ~f=((kind, expected)) => {
+          let (module P) = ProjectorInit.to_module(kind);
+          let model =
+            List.find_map_exn(terms, ~f=((_, term)) => P.init(Exp(term)));
+          let actual =
+            List.filter_map(terms, ~f=((text, term)) =>
+              draws_on(kind, model, term) ? Some(text) : None
+            );
+          check(
+            list(string),
+            ProjectorCore.Kind.name(kind),
+            expected,
+            actual,
+          );
+        },
+      );
+    },
+  );
+
 let tests = (
   "Projector edits",
-  reload_law
+  [on_any_term, ...reload_law]
   @ [
     case_(
       "single card can be changed repeatedly",
