@@ -706,11 +706,22 @@ let apart =
     }
     and definition = (~item=?, ~member=?, scope, p, d) => {
       let (below, p) = pattern(~item?, ~member?, scope, p);
+      let at_let =
+        switch (MPat.of_pat(p)) {
+        | Some({ term: Asc(_), _ }) => false
+        | Some({
+            term:
+              Var(_) | Arguments(_) | TypeParams(_) | Invalid(_) | EmptyHole |
+              MultiHole(_),
+            _,
+          })
+        | None => true
+        };
       (
         below,
         p,
         expr(
-          ~at_let=Option.is_none(MPat.of_pat(p)),
+          ~at_let,
           {
             ...recursive(Pat.get_num_of_vars(p), d) ? below : scope,
             in_definition: true,
@@ -1012,10 +1023,7 @@ let apart =
           );
         let below = add_value(scope, bind(~member, ~site?, ~label=x, name));
         let inside = recursive(Some(1), d) ? below : scope;
-        (
-          below,
-          Mod.with_def(item, expr(~at_let=!Token.is_ctr(x), inside, d)),
-        );
+        (below, Mod.with_def(item, expr(~at_let=true, inside, d)));
       | ModLet(p, d)
       | ModRenamed(_, p, d) when Option.is_none(SugaredLet.detect(p)) =>
         let (below, p, d) = definition(~item, ~member, scope, p, d);

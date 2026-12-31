@@ -2110,6 +2110,58 @@ let tests = (
     ),
     [
       test_case(
+        "module functions hide implicit quantifiers like let when annotations are shown",
+        `Quick,
+        () => {
+          let show = src => {
+            let (_, elab) =
+              StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+            let value =
+              switch (Evaluator.evaluate(~env=Builtins.env_init, elab)) {
+              | (v, _) => v
+              };
+            let settings: Haz3lcore.ExpToSegment.Settings.t = {
+              ...
+                Haz3lcore.ExpToSegment.Settings.of_core(
+                  ~inline=true,
+                  CoreSettings.on,
+                ),
+              show_ascriptions: true,
+              show_implicit_quantifiers: false,
+            };
+            Haz3lcore.ExpToSegment.exp_to_segment(~ctx, ~settings, value)
+            |> Haz3lcore.Printer.of_segment(~holes="?");
+          };
+          let check_hidden = (label, src) => {
+            let printed = show(src);
+            check(
+              bool,
+              label ++ " hides typfun: " ++ printed,
+              false,
+              String.is_substring(printed, ~substring="typfun"),
+            );
+          };
+          check_hidden(
+            "module binding",
+            "fun () -> module M = fun (x : a) -> x in M",
+          );
+          check_hidden(
+            "let binding",
+            "fun () -> let f = fun (x : a) -> x in f",
+          );
+          check_hidden("module member", "{ module M = fun (x : a) -> x }");
+          check_hidden("let member", "{ let m = fun (x : a) -> x }");
+          let annotated =
+            show("fun () -> module M : (poly a -> a -> a) = fun x -> x in M");
+          check(
+            bool,
+            "annotated module keeps exposed typfun: " ++ annotated,
+            true,
+            String.is_substring(annotated, ~substring="typfun"),
+          );
+        },
+      ),
+      test_case(
         "a sum shows its payload variables, even when one has its tag's name",
         `Quick,
         () => {
