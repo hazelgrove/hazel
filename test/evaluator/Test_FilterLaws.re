@@ -383,8 +383,6 @@ let options = (~stuck, ~size): Programs.options => {
   ...Programs.running,
   stuck,
   shadows: true,
-  quotations: false,
-  quantifiers: false,
   size,
 };
 
@@ -534,7 +532,7 @@ let matches = (pat, e) =>
     pat,
   );
 
-/* $v never accepts a closed subterm that still has visible work. */
+/* $v never accepts a subterm that still has visible work. */
 let no_work_left = sub =>
   if (matches(value(), sub)) {
     switch (run(~limit=50, sub)) {
@@ -571,16 +569,14 @@ let accepts_values = (stuck, sub) =>
 
 let check_values = (stuck, states) =>
   List.concat_map(states, ~f=places)
-  |> List.filter(~f=sub => List.is_empty(Exp.free_vars(sub)))
-  |> List.take(_, 400)
   |> List.iter(~f=sub => {
        no_work_left(sub);
        accepts_values(stuck, sub);
      });
 
 let last_result = p =>
-  switch (run(~choose=last, p)) {
-  | TooLong => QCheck.assume_fail()
+  switch (run(~limit=500, ~choose=last, p)) {
+  | TooLong => fail("last choice exhausted the step limit", p)
   | Broken(why, at) => fail(why, at)
   | Ended({ final, _ }) => final
   };
@@ -627,8 +623,12 @@ let properties = (hid, stuck, (src, seed, limit, max_chars)) => {
   | Broken(why, at) => fail(why, at)
   | Ended({ final, shown: all, states }) =>
     let later = List.is_empty(all) ? states : all @ [p];
-    let sites = places(p);
-    QCheck.assume(!List.is_empty(sites));
+    /* A quotation is opaque to places, but a filter can still wrap it. */
+    let sites =
+      switch (places(p)) {
+      | [] => [p]
+      | [_, ..._] as sites => sites
+      };
     check_values(stuck, states);
     constructor_waits(p, all);
     let e = decorate(st, sites, p, later);
@@ -639,10 +639,13 @@ let properties = (hid, stuck, (src, seed, limit, max_chars)) => {
     inner_wins(st, p);
     single_filter(st, hid, p, states, all);
     let whole = generalise(st, p);
-    if (matches(whole, p)) {
-      holds_to_value(whole, p, all);
-      holds_within(whole, e);
-    };
+    require(
+      "a generalized pattern matches its source",
+      p,
+      matches(whole, p),
+    );
+    holds_to_value(whole, p, all);
+    holds_within(whole, e);
     true;
   };
 };
@@ -724,17 +727,7 @@ let source_binding = ((action, n)) => {
 
 let tests = (
   "FilterLaws",
-  [
-    Alcotest.test_case("$v rejects [?]", `Quick, () =>
-      Alcotest.check(
-        Alcotest.bool,
-        "[?]",
-        true,
-        rejects_incomplete_list((0, 0)),
-      )
-    ),
-  ]
-  @ QuickAndSlow.law(
+  QuickAndSlow.law(
       ~quick=2,
       ~count=20,
       "filters preserve source bindings",
