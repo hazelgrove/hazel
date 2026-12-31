@@ -1100,6 +1100,22 @@ let ux_case = (~name, ~acts, ~expected) =>
 let bsp = Action.Destruct(Local(Left, ByChar));
 
 let indent_ux_tests = [
+  ux_case(
+    ~name="Backspace rejoins after a final semicolon",
+    ~acts=mk("{1;¦}") @ [Action.Insert("\n"), bsp],
+    ~expected="{1;}",
+  ),
+  test_case("Backspace removes the indent after a final semicolon", `Quick, () =>
+    check(
+      string,
+      "linebreak only",
+      "{1;\n}",
+      mk("{1;¦}")
+      @ [Action.Insert("\n"), bsp]
+      |> perform(Zipper.init())
+      |> Printer.of_zipper,
+    )
+  ),
   /* C CAP (ported from artifact-grout 1c2bc75efb, andrew's 2026-07-22
      live repro): spaces typed BEYOND the line's auto-indent level are
      real material — backspace deletes them one per press; the 2-space
