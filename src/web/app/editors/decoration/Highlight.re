@@ -92,8 +92,6 @@ let segment_rows =
       segment: Segment.t,
     )
     : list(row) => {
-  let find_g = Measured.find_g(~msg="Highlight.of_piece", _, measured);
-  let find_w = Measured.find_w(~msg="Highlight.of_piece", _, measured);
   let rec of_piece =
           (start_shape: ShardDec.tip, p: Piece.t)
           : (
@@ -112,11 +110,12 @@ let segment_rows =
       switch (p) {
       | Tile(t) => of_tile(~start_shape, t)
       | Projector(p) => of_projector(~start_shape, p)
-      | Grout(g) => [
-          Some(shard_svg(~start_shape, find_g(g), p)) |> tag(Content),
-        ]
+      | Grout(g) =>
+        Option.value_map(Measured.find_g_opt(g, measured), ~default=[], ~f=m =>
+          [Some(shard_svg(~start_shape, m, p)) |> tag(Content)]
+        )
       | Secondary(w) when Secondary.is_linebreak(w) =>
-        switch (Id.Map.find(measured.secondary, w.id)) {
+        switch (Measured.find_w_opt(w, measured)) {
         | Some({ origin, _ }) => [
             Some((
               (
@@ -135,67 +134,75 @@ let segment_rows =
       | Secondary(w)
           when String.contains(Secondary.get_string(w.content), '\n') =>
         let token = Secondary.get_string(w.content);
-        let m = find_w(w);
-        let lines = String.split(token, ~on='\n');
-        let span = (origin, cols, item) =>
-          Some((
-            Measured.{
-              origin,
-              last: Point.add(origin, Point.mk(~row=0, ~col=cols)),
-            },
-            (None, None),
-          ))
-          |> tag(item);
-        let (_, shards) =
-          List.fold_mapi(
-            lines,
-            ~init=0,
-            ~f=(i, count, line) => {
-              let origin = Measured.point_in_token(m, token, count);
-              let cols = Token.columns(line);
-              let indent =
-                i == 0
-                  ? 0
-                  : String.length(line)
-                    - String.length(
-                        String.lstrip(~drop=Char.equal(' '), line),
-                      );
-              (
-                count + Token.length(line) + 1,
-                if (indent == String.length(line) && i > 0) {
-                  [span(origin, cols, Space)];
-                } else if (indent == 0) {
-                  [span(origin, cols, Content)];
-                } else {
-                  [
-                    span(origin, indent, Space),
-                    span(
-                      Point.add(origin, Point.mk(~row=0, ~col=indent)),
-                      cols - indent,
-                      Content,
-                    ),
-                  ];
+        Option.value_map(
+          Measured.find_w_opt(w, measured),
+          ~default=[],
+          ~f=m => {
+            let lines = String.split(token, ~on='\n');
+            let span = (origin, cols, item) =>
+              Some((
+                Measured.{
+                  origin,
+                  last: Point.add(origin, Point.mk(~row=0, ~col=cols)),
+                },
+                (None, None),
+              ))
+              |> tag(item);
+            let (_, shards) =
+              List.fold_mapi(
+                lines,
+                ~init=0,
+                ~f=(i, count, line) => {
+                  let origin = Measured.point_in_token(m, token, count);
+                  let cols = Token.columns(line);
+                  let indent =
+                    i == 0
+                      ? 0
+                      : String.length(line)
+                        - String.length(
+                            String.lstrip(~drop=Char.equal(' '), line),
+                          );
+                  (
+                    count + Token.length(line) + 1,
+                    if (indent == String.length(line) && i > 0) {
+                      [span(origin, cols, Space)];
+                    } else if (indent == 0) {
+                      [span(origin, cols, Content)];
+                    } else {
+                      [
+                        span(origin, indent, Space),
+                        span(
+                          Point.add(origin, Point.mk(~row=0, ~col=indent)),
+                          cols - indent,
+                          Content,
+                        ),
+                      ];
+                    },
+                  );
                 },
               );
-            },
-          );
-        ListUtil.interleave(
-          shards,
-          List.init(List.length(lines) - 1, ~f=_ => [None]),
+            ListUtil.interleave(
+              shards,
+              List.init(List.length(lines) - 1, ~f=_ => [None]),
+            )
+            |> List.concat;
+          },
+        );
+      | Secondary(w) =>
+        Option.value_map(Measured.find_w_opt(w, measured), ~default=[], ~f=m =>
+          [
+            Some((
+              m,
+              (start_shape |> Option.map(~f=Nib.Shape.flip), start_shape),
+            ))
+            |> tag(
+                 switch (w.content) {
+                 | Whitespace(_) => Space
+                 | Comment(_) => Content
+                 },
+               ),
+          ]
         )
-        |> List.concat;
-      | Secondary(w) => [
-          Some((
-            find_w(w),
-            (start_shape |> Option.map(~f=Nib.Shape.flip), start_shape),
-          ))
-          |> tag(
-               switch (w.content) {
-               | Whitespace(_) => Space
-               | Comment(_) => Content
-               },
-             ),
-        ]
       };
     let next_start_shape =
       switch (Piece.nibs(p)) {
@@ -205,7 +212,8 @@ let segment_rows =
     (next_start_shape, shard_data);
   }
   and of_tile = (~start_shape, t: Tile.t): list(option(_)) => {
-    let shards = Measured.find_shards(~msg="sel_of_tile", t, measured);
+    let shards =
+      Measured.find_shards_opt(t, measured) |> Option.value(~default=[]);
     let tile_shards =
       shards
       |> List.filter_map(~f=((i, m)) =>
@@ -226,24 +234,17 @@ let segment_rows =
          });
     let shape_at = index =>
       Some(snd(Mold.nibs(~index, Tile.mold(t))).shape);
-    let children_shards =
-      t.children |> List.mapi(~f=index => of_segment(shape_at(index)));
-    if (List.length(tile_shards) != List.length(children_shards) + 1) {
-      failwith(
-        "Highlight.of_tile: shard mismatch:"
-        ++ "tile: "
-        ++ Tile.show(t)
-        ++ "tile_Shards:"
-        ++ string_of_int(List.length(tile_shards))
-        ++ ", children_Shards:"
-        ++ string_of_int(List.length(children_shards)),
-      );
+    if (List.length(tile_shards) != List.length(t.children) + 1) {
+      [];
+    } else {
+      let children_shards =
+        t.children |> List.mapi(~f=index => of_segment(shape_at(index)));
+      ListUtil.interleave(tile_shards, children_shards) |> List.concat;
     };
-    ListUtil.interleave(tile_shards, children_shards) |> List.concat;
   }
   and of_projector = (~start_shape, p: Base.projector): list(option(_)) =>
     switch (Measured.find_pr_opt(p, measured)) {
-    | None => failwith("Highlight.of_projector: missing measurement")
+    | None => []
     | Some(m) =>
       let shape = ProjectorCore.Shape.Map.lookup(p.id, shape_map);
       /* Handling this internal to ProjectorsView at the moment because the
@@ -271,10 +272,22 @@ let segment_rows =
     | Space => true
     | Content
     | Linebreak => false;
+  let physical_row = (((m: Measured.measurement, _), _)) => m.origin.row;
   /* Each row with its items other than the linebreak ending it */
   let rows =
     of_segment(shape_init, segment)
     |> ListUtil.split_at_nones
+    /* An omitted tile or comment may have contained the newline.
+       Keep explicit empty rows for trimming at a leading line break. */
+    |> List.concat_map(
+         ~f=
+           fun
+           | [] => [[]]
+           | items =>
+             List.group(items, ~break=(a, b) =>
+               physical_row(a) != physical_row(b)
+             ),
+       )
     |> List.map(~f=row =>
          (
            row,
@@ -704,105 +717,114 @@ let clip_char_selection =
      * it ends on the selected side: its end for the left boundary, its
      * start for the right one */
     let boundary = (inner, piece, d) => {
-      let shards = Piece.disassemble(piece);
-      let shard =
-        Direction.equal(d, Left)
-          ? List.hd_exn(shards) : List.last_exn(shards);
-      let m = Measured.find_p(shard, measured);
-      switch (inner, Piece.token_of(shard)) {
-      | (Some(n), Some(tok)) =>
-        let p = Measured.point_in_token(m, tok, n + 1);
-        let (before, after) = Token.split_nth(tok, n + 1);
-        let lines = String.split(~on='\n');
-        (
-          p,
+      open OptUtil.Syntax;
+      /* Hit testing requires both ends of each boundary piece. Only
+         a character offset needs the individual shard's origin. */
+      let* whole = Measured.find_p_opt(piece, measured);
+      let edge = Direction.equal(d, Left) ? whole.origin : whole.last;
+      switch (inner) {
+      | None => Some((edge, edge.col))
+      | Some(n) =>
+        let shard =
           Direction.equal(d, Left)
-            ? p.col + Token.columns(List.hd_exn(lines(after)))
-            : p.col - Token.columns(List.last_exn(lines(before))),
-        );
-      | (None, _)
-      | (Some(_), None) =>
-        let p = Direction.equal(d, Left) ? m.origin : m.last;
-        (p, p.col);
+            ? Piece.l_shard_of(piece) : Piece.r_shard_of(piece);
+        switch (Piece.token_of(shard)) {
+        | None => Some((edge, edge.col))
+        | Some(tok) =>
+          let+ m = Measured.find_p_opt(shard, measured);
+          let p = Measured.point_in_token(m, tok, n + 1);
+          let (before, after) = Token.split_nth(tok, n + 1);
+          let lines = String.split(~on='\n');
+          (
+            p,
+            Direction.equal(d, Left)
+              ? p.col + Token.columns(List.hd_exn(lines(after)))
+              : p.col - Token.columns(List.last_exn(lines(before))),
+          );
+        };
       };
     };
-    let (left, left_edge) =
-      boundary(left_inner, List.hd_exn(content), Left);
-    let (right, right_edge) =
-      boundary(right_inner, List.last_exn(content), Right);
-    let on_left = row => row == left.row && Option.is_some(left_inner);
-    let on_right = row => row == right.row && Option.is_some(right_inner);
-    /* A boundary inside whitespace the backing skips (a comment line's
-     * indentation) lies at or past the row's other edge, and one on a
-     * blank row starts it at zero width; the selected part of that row is
-     * then whitespace, drawn out to the token line's edge as code rows
-     * draw selected whitespace. Blank rows between the boundaries are
-     * bridged afterwards, from the clipped rows around them. */
-    let clip = (m: Measured.measurement, (l_tip, r_tip)) => {
-      let row = m.origin.row;
-      let left_col =
-        if (on_left(row)) {
-          Some(left.col);
-        } else if (on_right(row) && right.col <= m.origin.col) {
-          Some(right_edge);
-        } else {
-          None;
-        };
-      let right_col =
-        if (on_right(row)) {
-          Some(right.col);
-        } else if (on_left(row) && left.col >= m.last.col) {
-          Some(left_edge);
-        } else {
-          None;
-        };
-      Drawn(
-        Measured.{
-          origin: {
-            row,
-            col: Option.value(left_col, ~default=m.origin.col),
+    switch (
+      boundary(left_inner, List.hd_exn(content), Left),
+      boundary(right_inner, List.last_exn(content), Right),
+    ) {
+    | (None, _)
+    | (_, None) => []
+    | (Some((left, left_edge)), Some((right, right_edge))) =>
+      let on_left = row => row == left.row && Option.is_some(left_inner);
+      let on_right = row => row == right.row && Option.is_some(right_inner);
+      /* A boundary inside whitespace the backing skips (a comment line's
+       * indentation) lies at or past the row's other edge, and one on a
+       * blank row starts it at zero width; the selected part of that row is
+       * then whitespace, drawn out to the token line's edge as code rows
+       * draw selected whitespace. Blank rows between the boundaries are
+       * bridged afterwards, from the clipped rows around them. */
+      let clip = (m: Measured.measurement, (l_tip, r_tip)) => {
+        let row = m.origin.row;
+        let left_col =
+          if (on_left(row)) {
+            Some(left.col);
+          } else if (on_right(row) && right.col <= m.origin.col) {
+            Some(right_edge);
+          } else {
+            None;
+          };
+        let right_col =
+          if (on_right(row)) {
+            Some(right.col);
+          } else if (on_left(row) && left.col >= m.last.col) {
+            Some(left_edge);
+          } else {
+            None;
+          };
+        Drawn(
+          Measured.{
+            origin: {
+              row,
+              col: Option.value(left_col, ~default=m.origin.col),
+            },
+            last: {
+              row,
+              col: Option.value(right_col, ~default=m.last.col),
+            },
           },
-          last: {
-            row,
-            col: Option.value(right_col, ~default=m.last.col),
-          },
-        },
-        (
-          Option.is_some(left_col) ? None : l_tip,
-          Option.is_some(right_col) ? None : r_tip,
-        ),
-      );
+          (
+            Option.is_some(left_col) ? None : l_tip,
+            Option.is_some(right_col) ? None : r_tip,
+          ),
+        );
+      };
+      rows
+      |> List.filter(~f=row => {
+           let n =
+             switch (row) {
+             | Drawn(m, _) => m.origin.row
+             | Blank(n) => n
+             };
+           n >= left.row && n <= right.row;
+         })
+      |> List.map(
+           ~f=
+             fun
+             | Drawn(m, tips) => clip(m, tips)
+             | Blank(n) when on_left(n) || on_right(n) => {
+                 let col = on_left(n) ? left.col : right.col;
+                 let p =
+                   Point.{
+                     row: n,
+                     col,
+                   };
+                 clip(
+                   {
+                     origin: p,
+                     last: p,
+                   },
+                   (None, None),
+                 );
+               }
+             | Blank(_) as blank => blank,
+         );
     };
-    rows
-    |> List.filter(~f=row => {
-         let n =
-           switch (row) {
-           | Drawn(m, _) => m.origin.row
-           | Blank(n) => n
-           };
-         n >= left.row && n <= right.row;
-       })
-    |> List.map(
-         ~f=
-           fun
-           | Drawn(m, tips) => clip(m, tips)
-           | Blank(n) when on_left(n) || on_right(n) => {
-               let col = on_left(n) ? left.col : right.col;
-               let p =
-                 Point.{
-                   row: n,
-                   col,
-                 };
-               clip(
-                 {
-                   origin: p,
-                   last: p,
-                 },
-                 (None, None),
-               );
-             }
-           | Blank(_) as blank => blank,
-       );
   };
 };
 
@@ -936,7 +958,12 @@ let color =
       id: Id.t,
     ) =>
   switch (TermData.segment(id, syntax.term_data)) {
-  | Some(segment) =>
+  /* A term inside a projector is not on screen, but the explainer may still
+     ask to color it: with the caret on a fold it colors the parts of the
+     folded term. A segment is laid out whole or not at all, so its first
+     piece answers for it. */
+  | Some([first, ..._] as segment)
+      when Measured.is_laid_out(first, syntax.measured) =>
     of_segment(
       ~measured=syntax.measured,
       ~shape_map=syntax.shape_map,
@@ -946,6 +973,7 @@ let color =
       ~sweep,
       segment,
     )
+  | Some(_)
   | None => []
   };
 
@@ -968,32 +996,65 @@ let colors =
     ),
   );
 
-/* `predicted_reuse` is the ReusePass plan (not the accumulating cache). */
+let range_eq = ((o1, l1), (o2, l2)) =>
+  Point.equals(o1, o2) && Point.equals(l1, l2);
+
+/* The ids that have a place in the text, with it */
+let ranged_ids = (~syntax: CachedSyntax.t, ids: list(Id.t)) =>
+  List.filter_map(ids, ~f=id =>
+    TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+    |> Option.map(~f=range => (id, range))
+  );
+
+type pending = {
+  inactive: list(Id.t),
+  active: option(Id.t),
+};
+
+let pending =
+    (
+      ~syntax: CachedSyntax.t,
+      ~visible: option(Globals.VisibleRows.t),
+      ~show_active: bool,
+      waiting: Language.EvalWorklist.t,
+    )
+    : pending => {
+  let compare = ((_, (o1, l1)), (_, (o2, l2))) =>
+    switch (Point.compare(o1, o2)) {
+    | 0 => Point.compare(l1, l2)
+    | c => c
+    };
+  let places =
+    Id.Map.keys(waiting)
+    |> ranged_ids(~syntax)
+    |> List.stable_sort(~compare);
+  let first = show_active ? List.hd(places) : None;
+  let (active, inactive) =
+    Globals.VisibleRows.filter(
+      visible, places, ((_, (origin, last): (Point.t, Point.t))) =>
+      (origin.row, last.row)
+    )
+    |> List.partition_tf(~f=((_, range)) =>
+         Option.exists(first, ~f=((_, first)) => range_eq(first, range))
+       );
+  {
+    inactive: List.map(~f=fst, inactive),
+    active: List.hd(active) |> Option.map(~f=fst),
+  };
+};
+
 let incr_eval =
     (
       ~font_metrics: FontMetrics.t,
       ~syntax: CachedSyntax.t,
-      ~pending_eval_ids: list(Id.t)=[],
+      ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
+      ~visible: option(Globals.VisibleRows.t)=?,
       ~show_active_eval: bool=false,
       ~show_frozen: bool=true,
-      predicted_reuse: Language.EvaluatorState.incr_eval,
+      incr_eval: Language.EvaluatorState.incr_eval,
     ) => {
-  let range_eq = ((o1, l1), (o2, l2)) =>
-    Point.equals(o1, o2) && Point.equals(l1, l2);
   let range_contains = ((o1, l1), (o2, l2)) =>
     Point.compare(o1, o2) <= 0 && Point.compare(l2, l1) <= 0;
-  let ranged_ids_of = ids =>
-    ids
-    |> List.dedup_and_sort(~compare=Id.compare)
-    |> List.filter_map(~f=id =>
-         TermData.extreme_measures(id, syntax.term_data, syntax.measured)
-         |> Option.map(~f=range => (id, range))
-       );
-  let range_compare = ((_, (o1, l1)), (_, (o2, l2))) =>
-    switch (Point.compare(o1, o2)) {
-    | 0 => Point.compare(l1, l2)
-    | cmp => cmp
-    };
   let outermost = ranged_ids =>
     List.fold_left(
       ~f=
@@ -1010,26 +1071,19 @@ let incr_eval =
       ~init=[],
       ranged_ids,
     );
-  let frozen_ids =
-    show_frozen ? Language.IncrEval.frozen_ids(~incr=predicted_reuse) : [];
-  let pending_eval_ranges =
-    pending_eval_ids |> ranged_ids_of |> List.sort(~compare=range_compare);
-  let active_ids =
-    if (show_active_eval) {
-      List.hd(pending_eval_ranges) |> Option.to_list;
-    } else {
-      [];
-    };
-  let pending_inactive_ranges =
-    pending_eval_ranges
-    |> List.filter(~f=((_, range)) =>
-         !
-           List.exists(
-             ~f=((_, active_range)) => range_eq(active_range, range),
-             active_ids,
-           )
-       );
-  let frozen_outermost = frozen_ids |> ranged_ids_of |> outermost;
+  let frozen_ids = show_frozen ? Language.IncrEval.frozen_ids(incr_eval) : [];
+  let frozen_outermost =
+    frozen_ids
+    |> List.dedup_and_sort(~compare=Id.compare)
+    |> ranged_ids(~syntax)
+    |> outermost;
+  let pending =
+    pending(
+      ~syntax,
+      ~visible,
+      ~show_active=show_active_eval,
+      pending_eval_ids,
+    );
   div_c(
     "incremental-highlights",
     List.concat_map(
@@ -1039,22 +1093,18 @@ let incr_eval =
       frozen_outermost,
     )
     @ List.concat_map(
-        ~f=
-          ((id, _)) =>
-            color(~syntax, ~font_metrics, ["incremental-pending"], id),
-        pending_inactive_ranges,
+        ~f=color(~syntax, ~font_metrics, ["incremental-pending"]),
+        pending.inactive,
       )
     @ List.concat_map(
         ~f=
-          ((id, _)) =>
-            color(
-              ~syntax,
-              ~font_metrics,
-              ~sweep=true,
-              ["incremental-pending", "incremental-active"],
-              id,
-            ),
-        active_ids,
+          color(
+            ~syntax,
+            ~font_metrics,
+            ~sweep=true,
+            ["incremental-pending", "incremental-active"],
+          ),
+        Option.to_list(pending.active),
       ),
   );
 };

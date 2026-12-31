@@ -45,7 +45,7 @@ let restore_keeps_registered_spec = () => {
     DerivationExerciseMode.Model.unpersist(
       ~settings,
       ~instructor_mode=false,
-      DerivationExerciseMode.Model.persist(~instructor_mode=false, older),
+      DerivationExerciseMode.Model.persist(older),
       registered,
     );
   let (_, max) =

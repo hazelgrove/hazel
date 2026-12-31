@@ -5,13 +5,9 @@ module TermData = Haz3lcore.TermData;
 module Measured = Haz3lcore.Measured;
 module Id = Haz3lcore.Id;
 
-let syntax_from_string = (s: string): Haz3lcore.CachedSyntax.t =>
-  switch (Haz3lcore.Parser.to_zipper(~root=Exp, s)) {
-  | None => fail("Failed to parse: " ++ s)
-  | Some(z) =>
-    let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
-    editor.syntax;
-  };
+let editor_of_src = Test_ProblemCollection.editor_of_src;
+
+let syntax_from_string = s => editor_of_src(s).syntax;
 
 let root_piece_finds_grout = () => {
   let syntax = syntax_from_string("1 +");
@@ -69,12 +65,6 @@ let root_piece_finds_tile = () => {
     tile_ids,
   );
 };
-
-let editor_of_src = (src: string): Haz3lcore.Editor.t =>
-  switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
-  | Some(z) => Haz3lcore.Editor.Model.mk(z, ~root=Exp)
-  | None => fail("Failed to parse: " ++ src)
-  };
 
 /* The id of the term rooted at the tile labelled [label]. */
 let term_id_of_label =
@@ -209,14 +199,17 @@ let extreme_measures_missing_and_inconsistent = () => {
           Id.Map.remove(measured.tiles, missing)
           |> Id.Map.set(~key=broken, ~data=[]),
       };
-      check_raises(
-        "a missing endpoint cannot mask an inconsistent shard",
-        Failure(
-          "find_t: inconsistent shard info between tile and map, id: "
-          ++ Id.to_string(broken),
-        ),
-        () =>
-        TermData.extreme_measures(id, syntax.term_data, partial) |> ignore
+      check(
+        bool,
+        "no partial span",
+        true,
+        TermData.extreme_measures(id, syntax.term_data, partial) == None,
+      );
+      check(
+        bool,
+        "empty shard list gives no span",
+        true,
+        Measured.find_opt_by_id(broken, partial) == None,
       );
     },
   );
@@ -226,11 +219,18 @@ let multi_shard_span = () => {
   let syntax = syntax_from_string("let x = 1 in x");
   let id = term_id_of_label(["let", "=", "in"], syntax);
   let tile = TermData.root_tile(id, syntax.term_data) |> Option.value_exn;
-  let shards = Measured.find_shards(tile, syntax.measured);
-  let measured =
-    List.fold_left(List.rev(shards), ~init=Measured.empty, ~f=(map, (i, m)) =>
-      Measured.add_s(id, i, m, map)
+  let reversed =
+    List.rev_map(tile.shards, ~f=i =>
+      Haz3lcore.Piece.Tile(Haz3lcore.Tile.shard_of(tile, i))
     );
+  let reordered = Measured.of_segment(reversed, Id.Map.empty, Id.Map.empty);
+  check(
+    list(int),
+    "stored in shard order",
+    tile.shards,
+    List.map(Measured.find_shards(tile, reordered), ~f=fst),
+  );
+  let measured = syntax.measured;
   let coords = (m: Measured.measurement) => (
     (m.origin.row, m.origin.col),
     (m.last.row, m.last.col),
@@ -243,7 +243,7 @@ let multi_shard_span = () => {
     );
   check_span(
     "tile span",
-    Option.map(Measured.find_t_opt(tile, measured), ~f=coords),
+    Option.map(Measured.find_p_opt(Tile(tile), measured), ~f=coords),
   );
   check_span(
     "id span",
@@ -254,7 +254,9 @@ let multi_shard_span = () => {
 let duplicate_shard_raises = () => {
   let syntax = syntax_from_string("let x = 1 in x");
   let id = term_id_of_label(["let", "=", "in"], syntax);
-  let (i, m) = Id.Map.find_exn(syntax.measured.tiles, id) |> List.last_exn;
+  let tile = TermData.root_tile(id, syntax.term_data) |> Option.value_exn;
+  let i = Haz3lcore.Tile.r_shard(tile);
+  let shard = Haz3lcore.Piece.Tile(Haz3lcore.Tile.shard_of(tile, i));
   check_raises(
     "reject a repeated final shard",
     Failure(
@@ -264,134 +266,179 @@ let duplicate_shard_raises = () => {
       ++ Id.to_string(id),
     ),
     () =>
-    Measured.add_s(id, i, m, syntax.measured) |> ignore
+    Measured.of_segment([shard, shard], Id.Map.empty, Id.Map.empty) |> ignore
   );
 };
 
-/* A tile whose measured shards lack one of its end shards is a bug, not a
-   missing measurement: it raises rather than giving None. */
-let extreme_measures_inconsistent_shards_raises = () => {
+/* A present tile missing its last shard cannot supply a drawing span. */
+let incomplete_span = () => {
   let syntax = syntax_from_string("let x = 1 in x");
-  let let_id = term_id_of_label(["let", "=", "in"], syntax);
+  let id = term_id_of_label(["let", "=", "in"], syntax);
+  let tile = TermData.root_tile(id, syntax.term_data) |> Option.value_exn;
+  let shards = Measured.find_shards(tile, syntax.measured);
+  let missing_first = {
+    ...syntax.measured,
+    tiles:
+      Id.Map.set(syntax.measured.tiles, ~key=id, ~data=List.tl_exn(shards)),
+  };
+  check(
+    bool,
+    "no span without first shard",
+    true,
+    Measured.find_p_opt(Tile(tile), missing_first) == None,
+  );
   let measured = {
     ...syntax.measured,
     tiles:
-      Haz3lcore.Id.Map.change(syntax.measured.tiles, let_id, ~f=shards =>
-        Option.map(shards, ~f=shards => [List.hd_exn(shards)])
+      Id.Map.set(
+        syntax.measured.tiles,
+        ~key=id,
+        ~data=[List.hd_exn(shards)],
       ),
   };
-  switch (TermData.extreme_measures(let_id, syntax.term_data, measured)) {
-  | exception (Failure(msg)) =>
-    check(
-      bool,
-      "fails on the inconsistent tile: " ++ msg,
-      true,
-      String.is_prefix(msg, ~prefix="find_t: inconsistent shard info"),
+  check(
+    bool,
+    "complete tile draws",
+    true,
+    TermData.extreme_measures(id, syntax.term_data, syntax.measured) != None,
+  );
+  check(
+    bool,
+    "drawing skips the incomplete tile",
+    true,
+    TermData.extreme_measures(id, syntax.term_data, measured) == None,
+  );
+  check(
+    int,
+    "no partial tile highlight",
+    0,
+    Web.Highlight.rows_of_segment(
+      ~measured,
+      ~shape_map=syntax.shape_map,
+      ~shape_init=Some(Convex),
+      [Tile(tile)],
     )
-  | Some(_)
-  | None => fail("expected extreme_measures to raise")
-  };
+    |> List.length,
+  );
+  check_raises(
+    "required lookup identifies inconsistent shards",
+    Failure(
+      "find_t: inconsistent shard info between tile and map, id: "
+      ++ Id.to_string(id),
+    ),
+    () =>
+    Measured.find_p(Tile(tile), measured) |> ignore
+  );
+};
+
+let damaged_let = () => {
+  let editor = editor_of_src("let x = 1 in x");
+  let z = Test_Editing.perform(editor.state.zipper, [Select(All)]);
+  let id = term_id_of_label(["let", "=", "in"], editor.syntax);
+  let measured = editor.syntax.measured;
+  let first = Id.Map.find_exn(measured.tiles, id) |> List.hd_exn;
+  (
+    z,
+    measured,
+    {
+      ...measured,
+      tiles: Id.Map.set(measured.tiles, ~key=id, ~data=[first]),
+    },
+  );
+};
+
+let selection_bounds = () => {
+  let (z, measured, partial) = damaged_let();
+  let draw = measured =>
+    Web.Highlight.selection_rows(~measured, ~shape_map=Id.Map.empty, z)
+    |> List.length;
+  check(int, "complete selection", 1, draw(measured));
+  check(int, "no partial backing", 0, draw(partial));
+  check(
+    bool,
+    "no partial hit",
+    false,
+    Web.CodeEditable.View.click_in_selection(
+      ~selection=z.selection.content,
+      ~measured=partial,
+      {
+        row: 0,
+        col: 13,
+      },
+    ),
+  );
+};
+
+let overlay_bounds = () => {
+  let (z, measured, partial) = damaged_let();
+  let bounds = measured =>
+    Web.MissingStep.View.get_segment_bounds(~measured, z.selection.content);
+  check(
+    bool,
+    "complete overlay",
+    true,
+    bounds(measured) == Some((0, 14, 0, 1)),
+  );
+  check(bool, "incomplete overlay", true, bounds(partial) == None);
+  check(
+    bool,
+    "missing overlay",
+    true,
+    Web.MissingStep.View.get_segment_bounds(
+      ~measured=Measured.empty,
+      syntax_from_string("1").segment,
+    )
+    == None,
+  );
 };
 
 let click_in_selection_measurements = () => {
-  let syntax = syntax_from_string("1 + 2");
+  let (syntax, _, first, last) = sum_endpoints();
   let selection = syntax.segment;
   let measured = syntax.measured;
-  let first_id = Haz3lcore.Piece.id(List.hd_exn(selection));
-  check(
-    bool,
-    "empty selection is false",
-    false,
-    Web.CodeEditable.View.click_in_selection(
-      ~selection=[],
-      ~measured,
-      {
-        row: 0,
-        col: 0,
-      },
-    ),
-  );
-  check(
-    bool,
-    "click inside selection is true",
-    true,
+  let hit = (~selection=selection, measured, col) =>
     Web.CodeEditable.View.click_in_selection(
       ~selection,
       ~measured,
       {
         row: 0,
-        col: 2,
+        col,
       },
-    ),
-  );
-  check(
-    bool,
-    "click outside selection is false",
-    false,
-    Web.CodeEditable.View.click_in_selection(
-      ~selection,
-      ~measured,
-      {
-        row: 0,
-        col: 20,
-      },
-    ),
-  );
-  let missing_first = {
-    ...measured,
-    tiles: Id.Map.remove(measured.tiles, first_id),
-  };
-  let last_id = Haz3lcore.Piece.id(List.last_exn(selection));
-  let missing_last = {
-    ...measured,
-    tiles: Id.Map.remove(measured.tiles, last_id),
-  };
-  let missing_both = {
-    ...measured,
-    tiles:
-      Id.Map.remove(measured.tiles, first_id) |> Id.Map.remove(_, last_id),
-  };
+    );
+  check(bool, "empty", false, hit(~selection=[], measured, 0));
+  check(bool, "inside", true, hit(measured, 2));
+  check(bool, "last column", true, hit(measured, 5));
+  check(bool, "outside", false, hit(measured, 20));
   List.iter(
-    [
-      ("first", missing_first),
-      ("last", missing_last),
-      ("both", missing_both),
-    ],
-    ~f=((label, partial)) =>
-    check(
-      bool,
-      "unmeasured " ++ label ++ " selection piece returns false",
-      false,
-      Web.CodeEditable.View.click_in_selection(
-        ~selection,
-        ~measured=partial,
-        {
-          row: 0,
-          col: 2,
-        },
-      ),
-    )
+    [[first], [last], [first, last]],
+    ~f=missing => {
+      let tiles = List.fold(missing, ~init=measured.tiles, ~f=Id.Map.remove);
+      check(
+        bool,
+        "unmeasured selection",
+        false,
+        hit(
+          {
+            ...measured,
+            tiles,
+          },
+          2,
+        ),
+      );
+    },
   );
-  let broken_first = {
-    ...measured,
-    tiles: Id.Map.set(measured.tiles, ~key=first_id, ~data=[]),
-  };
-  check_raises(
-    "inconsistent shard raises instead of returning false",
-    Failure(
-      "find_t: inconsistent shard info between tile and map, id: "
-      ++ Id.to_string(first_id),
-    ),
-    () =>
-    Web.CodeEditable.View.click_in_selection(
-      ~selection,
-      ~measured=broken_first,
+  let tiles = Id.Map.set(measured.tiles, ~key=first, ~data=[]);
+  check(
+    bool,
+    "inconsistent selection",
+    false,
+    hit(
       {
-        row: 0,
-        col: 2,
+        ...measured,
+        tiles,
       },
-    )
-    |> ignore
+      2,
+    ),
   );
 };
 
@@ -424,96 +471,68 @@ let find_p_opt_all_piece_kinds = () => {
   let syntax = syntax_from_string("1 + + ^^fold(2)");
   let measured = syntax.measured;
   let pieces = syntax.segment;
-  let secondary =
-    List.find_map(pieces, ~f=p =>
-      switch (p) {
-      | Haz3lcore.Piece.Secondary(w) => Some(w)
-      | Tile(_)
-      | Grout(_)
-      | Projector(_) => None
-      }
-    )
-    |> Option.value_exn;
-  let grout =
-    List.find_map(pieces, ~f=p =>
-      switch (p) {
-      | Haz3lcore.Piece.Grout(g) => Some(g)
-      | Tile(_)
-      | Secondary(_)
-      | Projector(_) => None
-      }
-    )
-    |> Option.value_exn;
-  let tile =
-    List.find_map(pieces, ~f=p =>
-      switch (p) {
-      | Haz3lcore.Piece.Tile(t) => Some(t)
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => None
-      }
-    )
-    |> Option.value_exn;
-  let projector =
-    List.find_map(pieces, ~f=p =>
-      switch (p) {
-      | Haz3lcore.Piece.Projector(pr) => Some(pr)
-      | Tile(_)
-      | Grout(_)
-      | Secondary(_) => None
-      }
-    )
-    |> Option.value_exn;
-  let check_piece = (label, piece) => {
-    check(
-      bool,
-      label ++ " is found in measured map",
-      true,
-      Measured.find_p_opt(piece, measured)
-      == Some(Measured.find_p(piece, measured)),
+  let kinds =
+    List.mapi(
+      pieces,
+      ~f=(col, piece) => {
+        let actual = Measured.find_p_opt(piece, measured) |> Option.value_exn;
+        check(
+          pair(pair(int, int), pair(int, int)),
+          "each token, space, grout and fold occupies one column",
+          ((0, col), (0, col + 1)),
+          (
+            (actual.origin.row, actual.origin.col),
+            (actual.last.row, actual.last.col),
+          ),
+        );
+        check(
+          bool,
+          "missing span",
+          true,
+          Measured.find_p_opt(piece, Measured.empty) == None,
+        );
+        switch (piece) {
+        | Secondary(w) =>
+          check(
+            bool,
+            "secondary",
+            true,
+            actual == Measured.find_w(w, measured),
+          );
+          check_raises(
+            "missing secondary",
+            Failure("find_w: id: " ++ Id.to_string(w.id)),
+            () =>
+            Measured.find_w(w, Measured.empty) |> ignore
+          );
+          "secondary";
+        | Grout(g) =>
+          check(bool, "grout", true, actual == Measured.find_g(g, measured));
+          check_raises(
+            "missing grout",
+            Failure("find_g: id: " ++ Id.to_string(g.id)),
+            () =>
+            Measured.find_g(g, Measured.empty) |> ignore
+          );
+          "grout";
+        | Tile(_) => "tile"
+        | Projector(_) => "projector"
+        };
+      },
     );
-    check(
-      bool,
-      label ++ " is absent from empty map",
-      true,
-      Measured.find_p_opt(piece, Measured.empty) == None,
-    );
-  };
-  check_piece("secondary", Secondary(secondary));
-  check_piece("grout", Grout(grout));
-  check_piece("tile", Tile(tile));
-  check_piece("projector", Projector(projector));
   check(
-    bool,
-    "find_w agrees with find_p_opt",
-    true,
-    Some(Measured.find_w(secondary, measured))
-    == Measured.find_p_opt(Secondary(secondary), measured),
-  );
-  check(
-    bool,
-    "find_g agrees with find_p_opt",
-    true,
-    Some(Measured.find_g(grout, measured))
-    == Measured.find_p_opt(Grout(grout), measured),
-  );
-  check_raises(
-    "find_w raises on missing secondary",
-    Failure("find_w: id: " ++ Id.to_string(secondary.id)),
-    () =>
-    Measured.find_w(secondary, Measured.empty) |> ignore
-  );
-  check_raises(
-    "find_g raises on missing grout",
-    Failure("find_g: id: " ++ Id.to_string(grout.id)),
-    () =>
-    Measured.find_g(grout, Measured.empty) |> ignore
+    list(string),
+    "fixture covers every kind",
+    ["grout", "projector", "secondary", "tile"],
+    List.dedup_and_sort(kinds, ~compare=String.compare),
   );
 };
 
 let tests = (
   "TermData",
   [
+    test_case("selection needs whole endpoints", `Quick, selection_bounds),
+    test_case("overlay needs whole endpoints", `Quick, overlay_bounds),
     test_case("root_piece finds grout", `Quick, root_piece_finds_grout),
     test_case("root_piece finds tile", `Quick, root_piece_finds_tile),
     test_case(
@@ -539,12 +558,12 @@ let tests = (
     test_case("multi-shard span coordinates", `Quick, multi_shard_span),
     test_case("duplicate shard index raises", `Quick, duplicate_shard_raises),
     test_case(
-      "extreme_measures raises on inconsistent shards",
+      "drawing skips inconsistent shards and required lookup reports them",
       `Quick,
-      extreme_measures_inconsistent_shards_raises,
+      incomplete_span,
     ),
     test_case(
-      "click_in_selection handles missing pieces and raises on inconsistent shards",
+      "click_in_selection handles missing pieces and inconsistent shards",
       `Quick,
       click_in_selection_measurements,
     ),

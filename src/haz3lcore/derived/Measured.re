@@ -51,11 +51,6 @@ module Rows = {
     rs
     |> List.map(~f=r => find(r, map).content_start)
     |> List.fold_left(~f=min, ~init=Int.max_value);
-
-  let max_content_end = (rs: list(row), map: t) =>
-    rs
-    |> List.map(~f=r => find(r, map).content_end)
-    |> List.fold_left(~f=max, ~init=0);
 };
 
 module Shards = {
@@ -161,9 +156,14 @@ let rec add_n_empty_piece_rows = (n: int, map) =>
 
 let total_rows = (map: t): int => List.length(map.piece_rows);
 
-/* Option-returning lookups: [None] means only that the piece is absent from
-   the map (e.g. it is inside a fold, or belongs to another editor in
-   exercise mode). Inconsistencies between a tile and its shards still raise. */
+let line_numbers = (map: t): list(option(int)) =>
+  List.folding_map(List.rev(map.piece_rows), ~init=1, ~f=(line, pieces) =>
+    switch (pieces) {
+    | [] => (line, None)
+    | [_, ..._] => (line + 1, Some(line))
+    }
+  );
+
 let find_shards_opt = (t: Tile.t, map): option(Shards.t) =>
   Id.Map.find(map.tiles, t.id);
 let find_w_opt = (w: Secondary.t, map): option(measurement) =>
@@ -173,37 +173,36 @@ let find_g_opt = (g: Grout.t, map): option(measurement) =>
 let find_pr_opt = (p: Base.projector, map): option(measurement) =>
   Id.Map.find(map.projectors, p.id);
 
-/* The measurement spanning shards [first] through [last] */
-let span = (first: measurement, last: measurement): measurement => {
-  origin: first.origin,
-  last: last.last,
-};
-/* The measurement spanning tile [t], given the measurements of its shards
-   from the tiles map. Raises if those shards don't include [t]'s end shards:
-   the tile and the map disagree, which is a bug, not a missing measurement. */
-let span_of_shards = (t: Tile.t, shards: Shards.t): measurement => {
+/* Views can skip a missing endpoint. Required lookups still distinguish
+   a broken shard list from an absent tile. */
+let find_t_opt = (~inconsistent, t: Tile.t, map) => {
+  open OptUtil.Syntax;
+  let* shards = find_shards_opt(t, map);
   let find = shard => List.Assoc.find(~equal=Int.equal, shards, shard);
   switch (find(Tile.l_shard(t)), find(Tile.r_shard(t))) {
-  | (Some(first), Some(last)) => span(first, last)
+  | (Some(first), Some(last)) =>
+    Some(mk_measurement(first.origin, last.last))
   | (None, Some(_))
   | (Some(_), None)
-  | (None, None) =>
-    failwith(
-      "find_t: inconsistent shard info between tile and map, id: "
-      ++ Id.to_string(t.id),
-    )
+  | (None, None) => inconsistent(t.id)
   };
 };
-let find_t_opt = (t: Tile.t, map): option(measurement) =>
-  Option.map(find_shards_opt(t, map), ~f=span_of_shards(t));
-let find_p_opt = (p: Piece.t, map): option(measurement) =>
-  p
-  |> Piece.get(
-       w => find_w_opt(w, map),
-       g => find_g_opt(g, map),
-       t => find_t_opt(t, map),
-       p => find_pr_opt(p, map),
-     );
+let lookup = (~inconsistent, p: Piece.t, map) =>
+  Piece.get(
+    w => find_w_opt(w, map),
+    g => find_g_opt(g, map),
+    t => find_t_opt(~inconsistent, t, map),
+    pr => find_pr_opt(pr, map),
+    p,
+  );
+let find_p_opt = (p, map) => lookup(~inconsistent=_ => None, p, map);
+
+let extent = (first, last, map) => {
+  open OptUtil.Syntax;
+  let* first = find_p_opt(first, map);
+  let+ last = find_p_opt(last, map);
+  mk_measurement(first.origin, last.last);
+};
 
 /* Raising lookups, for callers that know the piece is measured */
 let found = (name: string, ~msg: string, id: Id.t, m: option('a)): 'a =>
@@ -219,8 +218,25 @@ let find_w = (~msg="", w: Secondary.t, map): measurement =>
   find_w_opt(w, map) |> found("find_w", ~msg, w.id);
 let find_g = (~msg="", g: Grout.t, map): measurement =>
   find_g_opt(g, map) |> found("find_g", ~msg, g.id);
-let find_p = (~msg="", p: Piece.t, map): measurement =>
-  find_p_opt(p, map) |> found("find_p", ~msg, Piece.id(p));
+let find_p = (~msg="", p: Piece.t, map): measurement => {
+  let inconsistent = id =>
+    failwith(
+      "find_t: inconsistent shard info between tile and map, id: "
+      ++ Id.to_string(id),
+    );
+  lookup(~inconsistent, p, map) |> found("find_p", ~msg, Piece.id(p));
+};
+
+/* By the piece's own kind, as a projector and the syntax inside it can share
+   an id */
+let is_laid_out = (p: Piece.t, map: t): bool =>
+  Piece.get(
+    w => Id.Map.mem(map.secondary, w.id),
+    g => Id.Map.mem(map.grout, g.id),
+    t => Id.Map.mem(map.tiles, t.id),
+    p => Id.Map.mem(map.projectors, p.id),
+    p,
+  );
 
 let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
   switch (Id.Map.find(map.secondary, id)) {
@@ -230,11 +246,12 @@ let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
     | Some(m) => Some(m)
     | None =>
       switch (Id.Map.find(map.tiles, id)) {
-      /* Shards are sorted by index, so the first and last span the tile */
-      | Some(shards) =>
+      /* add_s keeps the shards in index order. */
+      | Some([(_, first), ..._] as shards) =>
         Some(
-          span(List.hd_exn(shards) |> snd, List.last_exn(shards) |> snd),
+          mk_measurement(first.origin, (List.last_exn(shards) |> snd).last),
         )
+      | Some([]) => None
       | None => Id.Map.find(map.projectors, id)
       }
     }
@@ -356,14 +373,66 @@ let of_segment_inner =
     (mk_measurement(origin, last), map);
   };
 
+  /* A token with embedded line breaks contributes content to each
+     row it spans. Its measurement and the row index used to place a
+     probe must cover the same rows. */
+  let add_text = (acc: measure_acc, piece: Piece.t, token) => {
+    let rec add_lines = (acc: measure_acc, lines) =>
+      switch (lines) {
+      | [] => acc
+      | [line, ...rest] =>
+        let size = Point.mk(~row=0, ~col=Token.columns(line));
+        let pos = Point.add(acc.pos, size);
+        let row_content = update_row_content_(acc.row_content, acc.pos, size);
+        let seg = [piece, ...acc.seg];
+        switch (rest) {
+        | [] => {
+            ...acc,
+            pos,
+            row_content,
+            seg,
+          }
+        | _ =>
+          let num_rows = DeferredLinebreaks.of_secondary();
+          let shape = shape_of_row_content_(row_content, pos.col);
+          let map =
+            acc.map
+            |> add_n_rows(pos, shape, num_rows)
+            |> add_piece_row(pos.row, seg)
+            |> add_n_empty_piece_rows(num_rows - 1);
+          add_lines(
+            {
+              seg: [],
+              pos: Point.mk(~row=pos.row + num_rows, ~col=0),
+              map,
+              row_content: empty_row_content_,
+            },
+            rest,
+          );
+        };
+      };
+    add_lines(acc, String.split(token, ~on='\n'));
+  };
+
   let add_shard = (acc: measure_acc, t: Tile.t, idx: int): measure_acc => {
-    let size = Token.bounding_box(Tile.token(t, idx));
-    let (measure, map) = calc_inline(acc.pos, acc.map, size);
-    {
-      seg: [Piece.Tile(shardify(t, idx)), ...acc.seg],
-      pos: measure.last,
-      map: add_s(t.id, idx, measure, map),
-      row_content: update_row_content_(acc.row_content, acc.pos, size),
+    let token = Tile.token(t, idx);
+    let size = Token.bounding_box(token);
+    let piece = Piece.Tile(shardify(t, idx));
+    if (size.row == 0) {
+      let (measure, map) = calc_inline(acc.pos, acc.map, size);
+      {
+        seg: [piece, ...acc.seg],
+        pos: measure.last,
+        map: add_s(t.id, idx, measure, map),
+        row_content: update_row_content_(acc.row_content, acc.pos, size),
+      };
+    } else {
+      let result = add_text(acc, piece, token);
+      {
+        ...result,
+        map:
+          add_s(t.id, idx, mk_measurement(acc.pos, result.pos), result.map),
+      };
     };
   };
 
@@ -439,45 +508,8 @@ let of_segment_inner =
         row_content: acc.row_content,
       };
     } else {
-      /* A comment contributes real content on every line it spans. Keep
-         the same piece in each row so row consumers can see the comment. */
-      let lines = String.split(Secondary.get_string(w.content), ~on='\n');
-      let rec add_lines = (acc: measure_acc, lines) =>
-        switch (lines) {
-        | [] => acc
-        | [line, ...rest] =>
-          let size = Point.mk(~row=0, ~col=Token.columns(line));
-          let pos = Point.add(acc.pos, size);
-          let row_content =
-            update_row_content_(acc.row_content, acc.pos, size);
-          let seg = [Piece.Secondary(w), ...acc.seg];
-          switch (rest) {
-          | [] => {
-              ...acc,
-              pos,
-              row_content,
-              seg,
-            }
-          | _ =>
-            let num_rows = DeferredLinebreaks.of_secondary();
-            let shape = shape_of_row_content_(row_content, pos.col);
-            let map =
-              acc.map
-              |> add_n_rows(pos, shape, num_rows)
-              |> add_piece_row(pos.row, seg)
-              |> add_n_empty_piece_rows(num_rows - 1);
-            add_lines(
-              {
-                seg: [],
-                pos: Point.mk(~row=pos.row + num_rows, ~col=0),
-                map,
-                row_content: empty_row_content_,
-              },
-              rest,
-            );
-          };
-        };
-      let result = add_lines(acc, lines);
+      let result =
+        add_text(acc, Piece.Secondary(w), Secondary.get_string(w.content));
       {
         ...result,
         map: add_w(w, mk_measurement(acc.pos, result.pos), result.map),
@@ -570,12 +602,18 @@ let of_segment_memo =
    small-caller churn above. */
 let program_cache_bound = 16;
 
+/* Give each component its own hash budget so shape or refractor changes on
+   the same segment still separate. */
 let of_program_memo =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=program_cache_bound,
+  BoundedMemo.general(
+    ~hash=
+      ((seg, shape_map, refractor_rows)) =>
+        Stdlib.Hashtbl.(
+          hash((hash(seg), hash(shape_map), hash(refractor_rows)))
+        ),
+    ~bound=program_cache_bound,
     ((seg, shape_map, refractor_rows)) =>
-    of_segment_inner(seg, shape_map, refractor_rows)
+      of_segment_inner(seg, shape_map, refractor_rows),
   );
 
 let of_segment =

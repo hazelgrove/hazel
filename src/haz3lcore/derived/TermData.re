@@ -64,17 +64,7 @@ let extreme_ids = (id: Id.t, data: t): option((Id.t, Id.t)) =>
 let extreme_measures = (id: Id.t, data: t, measured: Measured.t) =>
   switch (extremes_opt(id, data)) {
   | Some((l, r)) =>
-    /* None only when an end piece isn't measured (e.g. inside a fold, or a
-       term from another editor in exercise mode); an inconsistent map raises */
-    switch (
-      Measured.find_p_opt(l, measured),
-      Measured.find_p_opt(r, measured),
-    ) {
-    | (Some(l), Some(r)) => Some((l.origin, r.last))
-    | (None, Some(_))
-    | (Some(_), None)
-    | (None, None) => None
-    }
+    Option.map(Measured.extent(l, r, measured), ~f=m => (m.origin, m.last))
   | None => None
   };
 
