@@ -3243,7 +3243,7 @@ let to_string = Base.segment_to_string;
    Collects (before, after) secondary runs for each term based on skeleton structure. */
 module SecondaryCollection = {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
-  type secondary_map = Id.Map.t(secondary_runs);
+  type secondary_map = ReadIndex.t(secondary_runs);
 
   /* A segment as an array, since a skeleton names its pieces by index:
      List.nth for each of them would be quadratic. */
@@ -3383,7 +3383,7 @@ module SecondaryCollection = {
 
     /* Add secondary for the root pieces of this skeleton node */
     let acc =
-      Id.Map.set(
+      ReadIndex.set(
         acc,
         ~key=Piece.id(seg[Aba.first_a(root)]),
         ~data=(before, after),
@@ -3455,5 +3455,5 @@ module SecondaryCollection = {
 
   /* Main entry point: collect outer secondary for all terms in segment */
   let collect = (~levels: levels, seg: t): secondary_map =>
-    collect_from_seg(levels, seg, Id.Map.empty);
+    collect_from_seg(levels, seg, ReadIndex.empty);
 };

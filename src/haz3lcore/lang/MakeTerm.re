@@ -436,7 +436,7 @@ let kids_of_unsorted =
 // Need this map to collect all structural terms,
 // not just the ones recognized in Statics.
 // TODO unhack
-let map: ref(TermMap.t) = ref(Id.Map.empty);
+let map: ref(ReadIndex.t(Any.t)) = ref(ReadIndex.empty);
 
 /* A read also populates the indexes below. Remember those writes in order.
    A nested read contributes one replay to its parent, so no parent copies
@@ -466,7 +466,9 @@ module Writes = {
 };
 
 let register = (ids, term) =>
-  Writes.put(() => map := TermMap.set_all(ids, term, map^));
+  Writes.put(() =>
+    List.iter(ids, ~f=key => map := ReadIndex.set(map^, ~key, ~data=term))
+  );
 
 /* The segment a skeleton was made from. The skeleton names its pieces by
  * index, and List.nth for each of them would be quadratic, so they are in an
@@ -522,7 +524,7 @@ let skel_of = (~sort: Sort.t, level: level): Skel.t => {
 let sort_of = (skel: Skel.t, level: level): Sort.t =>
   fst(Piece.sort(level.pieces[Aba.first_a(Skel.root(skel))]));
 
-let term_data: ref(TermData.t) = ref(Id.Map.empty);
+let term_data: ref(ReadIndex.t(TermData.data)) = ref(ReadIndex.empty);
 let record_term_data = (sort: Sort.t, level: level, skel: Skel.t): unit =>
   List.iter(
     Aba.get_as(Skel.root(skel)),
@@ -530,7 +532,7 @@ let record_term_data = (sort: Sort.t, level: level, skel: Skel.t): unit =>
       let p = level.pieces[i];
       let key = Piece.id(p);
       let data = TermData.mk(p, sort, skel, level.seg);
-      Writes.put(() => term_data := Id.Map.set(term_data^, ~key, ~data));
+      Writes.put(() => term_data := ReadIndex.set(term_data^, ~key, ~data));
     },
   );
 
@@ -540,13 +542,13 @@ let projector_list: ref(list(Id.t)) = ref([]);
 
 /* Map from tile IDs to their outer secondary (before, after) */
 let secondary_map: ref(Segment.SecondaryCollection.secondary_map) =
-  ref(Id.Map.empty);
+  ref(ReadIndex.empty);
 
 /* Look up outer secondary for a term by its representative ID */
 let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
   switch (ids) {
   | [id, ..._] =>
-    Id.Map.find(secondary_map^, id)
+    ReadIndex.find(secondary_map^, id)
     |> Option.value(~default=IdTagged.IdTag.empty_secondary)
   | [] => IdTagged.IdTag.empty_secondary
   };
@@ -844,8 +846,8 @@ let rec is_comma_piece = (p: Piece.t): bool =>
   };
 
 let is_comma_tpat_list = (tp: TPat.t): bool =>
-  switch (TermData.root_piece(IdTagged.rep_id(tp), term_data^)) {
-  | Some(p) => is_comma_piece(p)
+  switch (ReadIndex.find(term_data^, IdTagged.rep_id(tp))) {
+  | Some(data) => is_comma_piece(data.root_piece)
   | None => false
   };
 
@@ -893,7 +895,7 @@ let adopt_literal = (~minus_id: Id.t, literal: Pat.t): list(Id.t) => {
   let (before, _) = get_secondary([minus_id]);
   let data = (before, inside @ after);
   Writes.put(() =>
-    secondary_map := Id.Map.set(secondary_map^, ~key=minus_id, ~data)
+    secondary_map := ReadIndex.set(secondary_map^, ~key=minus_id, ~data)
   );
   Option.iter(lexeme, ~f=digits =>
     set_lexeme(
@@ -3127,18 +3129,21 @@ let unsorted = (sort, skel, seg) => unsorted_at(sort, skel, level_of(seg));
 let consolidate_adopted = (): unit => {
   adopted_ids^
   |> List.iter(~f=id => {
-       switch (Id.Map.find(map^, id)) {
+       switch (ReadIndex.find(map^, id)) {
        | None => ()
        | Some(term) =>
          let rep = Language.Any.rep_id(term);
-         switch (Id.Map.find(term_data^, rep), Id.Map.find(term_data^, id)) {
+         switch (
+           ReadIndex.find(term_data^, rep),
+           ReadIndex.find(term_data^, id),
+         ) {
          | (Some(rep_data), Some(old_data)) =>
            /* Preserve the original root_piece and sort while updating skel/base_seg.
               root_piece: identifies the actual tile for shard decoration.
               sort: the adopted tile's own sort context (e.g. Mod for semicolons
               inside a Module body), not the outer expression's sort. */
            term_data :=
-             Id.Map.set(
+             ReadIndex.set(
                term_data^,
                ~key=id,
                ~data={
@@ -3149,7 +3154,7 @@ let consolidate_adopted = (): unit => {
              )
          | (Some(rep_data), None) =>
            /* Fallback: if no old entry, use rep_data as-is (shouldn't happen normally) */
-           term_data := Id.Map.set(term_data^, ~key=id, ~data=rep_data)
+           term_data := ReadIndex.set(term_data^, ~key=id, ~data=rep_data)
          | (None, _) => ()
          };
        }
@@ -3159,13 +3164,13 @@ let consolidate_adopted = (): unit => {
 /* Every parse leaves these empty, even if it raises: the next must not see
  * them, and they would keep the parsed syntax alive. */
 let reset = (~masks=Id.Map.empty, ()) => {
-  map := TermMap.empty;
-  term_data := Id.Map.empty;
+  map := ReadIndex.empty;
+  term_data := ReadIndex.empty;
   projectors := Id.Map.empty;
   projector_list := [];
   adopted_ids := [];
   levels := Stdlib.Hashtbl.create(1);
-  secondary_map := Id.Map.empty;
+  secondary_map := ReadIndex.empty;
   shard_masks := masks;
   gaps := Id.Set.empty;
   pending_lexeme := None;
@@ -3189,20 +3194,25 @@ let parse =
   Fun.protect(
     ~finally=() => reset(),
     () => {
-      if (!reuse) {
+      if (reuse) {
+        map := ReadIndex.start();
+        term_data := ReadIndex.start();
+        secondary_map := ReadIndex.start();
+      } else {
         secondary_map :=
           Segment.SecondaryCollection.collect(~levels=levels^, seg);
       };
       let level = enter(seg);
       let term = exp(unsorted_at(Exp, skel_of(~sort=Exp, level), level));
       consolidate_adopted();
+      let term_data = ReadIndex.finish(term_data^);
       if (reuse) {
-        previous := (term_data^, levels^);
+        previous := (term_data, levels^);
       };
       {
         term,
-        term_data: term_data^,
-        terms: map^,
+        term_data,
+        terms: ReadIndex.finish(map^),
         projectors: projectors^,
         projector_list: projector_list^,
       };
