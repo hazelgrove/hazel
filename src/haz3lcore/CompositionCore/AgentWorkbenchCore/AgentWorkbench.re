@@ -566,6 +566,42 @@ module Update = {
     };
   };
 
+  let finish_subtask = (~model, ~summary, ~status): Action.result =>
+    switch (MainUtils.active_task(model)) {
+    | None => Failure("No active task to finish a subtask")
+    | Some(active_task) =>
+      switch (TaskUtils.active_subtask(active_task)) {
+      | None => Failure("No active subtask to finish")
+      | Some(active_subtask) =>
+        let clock_it = JsUtil.timestamp();
+        let updated_subtask = {
+          ...active_subtask,
+          completion_info:
+            Some({
+              summary,
+              elapsed_time: clock_it -. active_subtask.metadata.began_at,
+              status,
+            }),
+          metadata: {
+            ...active_subtask.metadata,
+            completed_at: Some(clock_it),
+            last_updated_at: clock_it,
+          },
+        };
+        let task =
+          TaskUtils.write_subtask(
+            ~task=active_task,
+            ~subtask=updated_subtask,
+          );
+        /* Choose from the remaining steps after recording this result. */
+        let task = {
+          ...task,
+          active_subtask: TaskUtils.get_next_incomplete_subtask_title(task),
+        };
+        UpdateUtils.write_task(~model, ~task);
+      }
+    };
+
   let update = (~model: Model.t, ~action: Action.action): Action.result => {
     switch (action) {
     | UIAction(a) =>
@@ -793,41 +829,9 @@ module Update = {
           UpdateUtils.write_task(~model, ~task);
         }
       | MarkActiveSubtaskComplete(summary) =>
-        switch (MainUtils.active_task(model)) {
-        | None => Failure("No active task to mark subtask complete")
-        | Some(active_task) =>
-          switch (TaskUtils.active_subtask(active_task)) {
-          | None => Failure("No active subtask to mark complete")
-          | Some(active_subtask) =>
-            let clock_it = JsUtil.timestamp();
-            let updated_subtask = {
-              ...active_subtask,
-              completion_info:
-                Some({
-                  summary,
-                  elapsed_time: clock_it -. active_subtask.metadata.began_at,
-                  status: Completed,
-                }),
-              metadata: {
-                ...active_subtask.metadata,
-                completed_at: Some(clock_it),
-                last_updated_at: clock_it,
-              },
-            };
-            let updated_task =
-              TaskUtils.write_subtask(
-                ~task={
-                  ...active_task,
-                  active_subtask:
-                    Utils.TaskUtils.get_next_incomplete_subtask_title(
-                      active_task,
-                    ),
-                },
-                ~subtask=updated_subtask,
-              );
-            UpdateUtils.write_task(~model, ~task=updated_task);
-          }
-        }
+        finish_subtask(~model, ~summary, ~status=Completed)
+      | MarkActiveSubtaskFailed(reason) =>
+        finish_subtask(~model, ~summary=reason, ~status=Failed)
       | MarkActiveSubtaskIncomplete =>
         /*
          - Clears the completion info of the active subtask in the active task
@@ -851,42 +855,6 @@ module Update = {
             let updated_task =
               TaskUtils.write_subtask(
                 ~task=active_task,
-                ~subtask=updated_subtask,
-              );
-            UpdateUtils.write_task(~model, ~task=updated_task);
-          }
-        }
-      | MarkActiveSubtaskFailed(reason) =>
-        switch (MainUtils.active_task(model)) {
-        | None => Failure("No active task to mark subtask failed")
-        | Some(active_task) =>
-          switch (TaskUtils.active_subtask(active_task)) {
-          | None => Failure("No active subtask to mark failed")
-          | Some(active_subtask) =>
-            let clock_it = JsUtil.timestamp();
-            let updated_subtask = {
-              ...active_subtask,
-              completion_info:
-                Some({
-                  summary: reason,
-                  elapsed_time: clock_it -. active_subtask.metadata.began_at,
-                  status: Failed,
-                }),
-              metadata: {
-                ...active_subtask.metadata,
-                completed_at: Some(clock_it),
-                last_updated_at: clock_it,
-              },
-            };
-            let updated_task =
-              TaskUtils.write_subtask(
-                ~task={
-                  ...active_task,
-                  active_subtask:
-                    Utils.TaskUtils.get_next_incomplete_subtask_title(
-                      active_task,
-                    ),
-                },
                 ~subtask=updated_subtask,
               );
             UpdateUtils.write_task(~model, ~task=updated_task);
