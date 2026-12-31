@@ -60,7 +60,9 @@ let of_members:
    one, below an arrow too, a shorter way first and then by the names; as an
    argument, of the first that the function takes. What no member shows is an error,
    if the type needs it (Definition.needs) and what is [expected] of it has no `?`, and
-   else it is `?`. An `@` of what has no place is forgotten. */
+   else it is `?`. An `@` of what has no place is forgotten. What has a gap, or a member
+   before its own that can be it by a hole, is `[·]` ([Thing]). [only_type]: whether
+   errors are not kept. Then what is lost is not `?`, but stays hidden. */
 type lost = {
   path: Typ.t,
   /* The first name in it that has ended and that the type needs. */
@@ -72,4 +74,12 @@ type ending = {
   known: Known.t,
 };
 let result:
-  (~ctx: Ctx.t, ~ana: Typ.t, ~expected: Typ.t, ~typ: Typ.t, Known.t) => ending;
+  (
+    ~ctx: Ctx.t,
+    ~only_type: bool,
+    ~ana: Typ.t,
+    ~expected: Typ.t,
+    ~typ: Typ.t,
+    Known.t
+  ) =>
+  ending;

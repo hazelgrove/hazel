@@ -1286,6 +1286,7 @@ and uexp_to_info_map_core =
     let ending =
       Path.result(
         ~ctx,
+        ~only_type,
         ~ana,
         ~expected=leave.typ(e.ana),
         ~typ=elab,
@@ -1322,7 +1323,15 @@ and uexp_to_info_map_core =
   /* The type of a pattern outside of it. What it asks of its own names nothing
      there can say. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
-    Path.result(~ctx, ~ana=syn, ~expected=syn, ~typ=ty, Known.nothing).typ(
+    Path.result(
+      ~ctx,
+      ~only_type,
+      ~ana=syn,
+      ~expected=syn,
+      ~typ=ty,
+      Known.nothing,
+    ).
+      typ(
       Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
     );
   /* Both a function and a fixpoint bind a pattern. Check what
@@ -1889,8 +1898,8 @@ and uexp_to_info_map_core =
         | None =>
           let (def_base2, _, _) =
             go_def(~ctx=def_ctx, ~ana=def_ana, ~only_type=true, def, m);
-          /* What the probe found to go out of scope is `?` in its type, and has an
-             error that only the last pass keeps. Asked for that `?`, it would find
+          /* What the probe found to go out of scope is not known in its type, and has
+             an error that only the last pass keeps. Asked for that type, it would find
              nothing wrong. */
           let loses_a_type =
             lazy(
@@ -1900,7 +1909,7 @@ and uexp_to_info_map_core =
                   ~f=
                     fun
                     | Mark.HiddenType(Escapes(_) | Dependent(_)) => true
-                    /* No other error puts `?` for a type that is known. */
+                    /* No other error leaves out a type that is known. */
                     | _ => false,
                 )
               )

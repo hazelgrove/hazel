@@ -244,24 +244,20 @@ let sole_field = (s, inputs, parent: path, child: path) =>
    `•` was asked for before this ([run]). Arguments are asked as paths are, so that
    one which is in many places is asked once.
 
-   RULE (the page, §6, branches). Two things that branches hid agree as in [Thing.union],
-   if their types do, with what is known of them forgotten. [by_a_gap]: whether they may
-   do so by a gap, where that is noted. What stands in a place instead of a hidden thing
-   has no type to ask for. */
-let same_path = (s, ~by_a_gap, p: path, q: path): option(list(question)) => {
+   RULE (the page, §6, branches). Where the things that the branches of one [branching]
+   hide are put together, two agree as in [Thing.union], if their types do, with what is
+   known of them forgotten. */
+let same_steps = (s, ~branching, p: path, q: path): option(list(question)) => {
+  let is_own = (it: Grammar.hidden(_)) =>
+    Option.exists(branching, ~f=Thing.is_of(_, it.thing));
   let same_root =
     switch (p.root, q.root) {
     | (Ended(h), Ended(k)) when TyVar.equal(h.name, k.name) => Some([])
     | (Ended(h), Ended(k)) =>
-      switch (Thing.union(h.thing, k.thing)) {
-      | Some(_) when by_a_gap(h.thing) =>
-        Some(
-          Thing.hides(h.thing) && Thing.hides(k.thing)
-            ? [Types(Consistent, of_typ(s, h.typ), of_typ(s, k.typ))] : [],
-        )
-      | Some(_)
-      | None => None
-      }
+      when_(
+        is_own(h) && Option.is_some(Thing.union(h.thing, k.thing)),
+        [Types(Consistent, of_typ(s, h.typ), of_typ(s, k.typ))],
+      )
     | (Module(x), Module(y)) => when_(TyVar.equal(x, y), [])
     | (The(x), The(y)) => when_(equal_unknown(x, y), [])
     | (Literal(a), Literal(b)) => when_(Atom.equal(a, b), [])
@@ -294,6 +290,45 @@ let same_path = (s, ~by_a_gap, p: path, q: path): option(list(question)) => {
   };
 };
 
+/* RULE (the page, §6, branches). Where there is a gap in one of the two, they are one
+   at most by a hole, if [by_a_gap] takes that, and notes it. No is only what is so
+   whatever the hole is filled with: two things that branches hid are different if they
+   have no [Thing.union], and one that a branch hid is no thing from outside.
+
+   At the end of [branching] itself what is of one branch only has no gap by that: it is
+   known that the others do not have it. */
+let same_path =
+    (s, ~branching, ~by_a_gap, p: path, q: path): option(list(question)) => {
+  let has_a_gap =
+    path_speaks_of(s, ~f=Thing.has_a_gap(~of_other=?branching));
+  let is_from_outside = (hidden: path, other: path) =>
+    switch (hidden, other.root) {
+    | (
+        { root: Ended({ thing: Vector(_), _ }), steps: [], _ },
+        Module(_) | Ended(_) | Literal(_) | Nobody,
+      ) =>
+      !path_speaks_of(s, ~f=Thing.is_vector, other)
+    /* One that is only read in its signature, as `ζ.K`, can be any. */
+    | _ => false
+    };
+  let are_different =
+    switch (p, q) {
+    | ({ root: Ended(h), steps: [], _ }, { root: Ended(k), steps: [], _ }) =>
+      Option.is_none(Thing.union(h.thing, k.thing))
+    | _ => is_from_outside(p, q) || is_from_outside(q, p)
+    };
+  if (!has_a_gap(p) && !has_a_gap(q)) {
+    same_steps(s, ~branching, p, q);
+  } else if (are_different) {
+    None;
+  } else {
+    switch (same_steps(s, ~branching, p, q)) {
+    | Some(_) as questions => questions
+    | None => when_(by_a_gap(), [])
+    };
+  };
+};
+
 /* What a claim says of the label, None if it is open. `_` is no label. */
 let says = (c: TupleEntry.claim) =>
   switch (c) {
@@ -305,7 +340,7 @@ let says = (c: TupleEntry.claim) =>
 /* What two heads ask of their parts, None if they differ. [next]: how many
    variables were made for binders. */
 let rec parts =
-        (s, ~next: ref(int), ~by_a_gap, judgment, a: head, b: head)
+        (s, ~next: ref(int), ~same_path, judgment, a: head, b: head)
         : option(list(question)) => {
   let ask = (x, y) => Types(judgment, x, y);
   let consistent = Poly.equal(judgment, Consistent);
@@ -371,17 +406,27 @@ let rec parts =
     Some([ask(two, one)]);
   | (Sig(x, env1), Sig(y, env2)) =>
     members(s, ~self=new_(1, 0), judgment, (x, env1), (y, env2))
+  /* Which type it is of a hidden thing is not known either. */
   | (Hidden(p, x), Hidden(q, y)) =>
-    String.equal(x, y) ? same_path(s, ~by_a_gap, p, q) : None
+    String.equal(x, y) || is_of_a_gap(a) || is_of_a_gap(b)
+      ? same_path(p, q) : None
   | (Applied(f, xs), Applied(g, ys)) =>
     switch (
-      parts(s, ~next, ~by_a_gap, judgment, f, g),
+      parts(s, ~next, ~same_path, judgment, f, g),
       List.map2(xs, ys, ~f=ask),
     ) {
     | (Some(fns), Ok(args)) => Some(fns @ args)
+    | (Some(_) as fns, Unequal_lengths)
+        when is_of_a_gap(f) || is_of_a_gap(g) => fns
     | (None, _)
     | (_, Unequal_lengths) => None
     }
+  | (Hidden(_), Applied(Hidden(_) as g, _))
+      when is_of_a_gap(a) || is_of_a_gap(g) =>
+    parts(s, ~next, ~same_path, judgment, a, g)
+  | (Applied(Hidden(_) as f, _), Hidden(_))
+      when is_of_a_gap(f) || is_of_a_gap(b) =>
+    parts(s, ~next, ~same_path, judgment, f, b)
   /* Heads of two forms: no rule has them. */
   | (
       Atom(_) | DrvQuoteTy(_) | Label(_) | Variable(_) | List(_) | Arrow(_) |
@@ -651,21 +696,25 @@ let run = (~branching=?, s, question): answer => {
   let asked = Hash_set.Poly.create();
   let next = ref(0);
   let used = ref(false);
-  /* Only where the whole question is whether two can be one. What the branches of one
-     [branching] hide is just being put together, and that is no use of a hole. */
-  let by_a_gap = thing =>
-    switch (question) {
-    | Types(Equal | More_precise, _, _) => false
-    | Types(Consistent, _, _)
-    | Paths(_) =>
-      if (!Option.exists(branching, ~f=Thing.is_of(_, thing))) {
+  let same_path = {
+    /* Only where the whole question is whether two can be one. */
+    let can_be_one =
+      switch (question) {
+      | Types(Equal | More_precise, _, _) => false
+      | Types(Consistent, _, _)
+      | Paths(_) => true
+      };
+    let by_a_gap = () => {
+      if (can_be_one) {
         used := true;
       };
-      true;
+      can_be_one;
     };
+    same_path(s, ~branching=can_be_one ? branching : None, ~by_a_gap);
+  };
   let not_gone_into = ref([]);
   let same = v =>
-    not_gone_into := [lazy(has_a_hole(s, v)), ...not_gone_into^];
+    not_gone_into := [lazy(has_a_hole_or_gap(s, v)), ...not_gone_into^];
   let heads = ref(0);
   /* Which definitions these heads were of, until they are too many. Only then
      it matters which of them grow. */
@@ -752,7 +801,7 @@ let run = (~branching=?, s, question): answer => {
                   sole_field(s, inputs, p, q) || sole_field(s, inputs, q, p) =>
               used := true;
               Some([]);
-            | None => same_path(s, ~by_a_gap, p, q)
+            | None => same_path(p, q)
             }
           };
         switch (questions) {
@@ -810,7 +859,7 @@ let run = (~branching=?, s, question): answer => {
       if (is_a_hole(head1) || is_a_hole(head2)) {
         used := true;
       };
-      switch (parts(s, ~next, ~by_a_gap, judgment, head1, head2)) {
+      switch (parts(s, ~next, ~same_path, judgment, head1, head2)) {
       | Some(questions) => ask(questions)
       | None when s.casts => by_place(judgment, a, b)
       | None => No
@@ -826,7 +875,14 @@ let run = (~branching=?, s, question): answer => {
    written another way, as by a name, can still have the same head, so no other
    answer is given here. A word is told without its part. */
 let types =
-    (~casts=false, judgment, ctx, a: TermBase.Typ.t, b: TermBase.Typ.t)
+    (
+      ~casts=false,
+      ~branching=?,
+      judgment,
+      ctx,
+      a: TermBase.Typ.t,
+      b: TermBase.Typ.t,
+    )
     : answer => {
   let written = (ty: TermBase.Typ.t) =>
     switch (ty.term) {
@@ -858,7 +914,11 @@ let types =
       | `Hole
       | `Atom(_) => of_typ(s, ty)
       };
-    run(s, Types(judgment, of_written(a, x), of_written(b, y)));
+    run(
+      ~branching?,
+      s,
+      Types(judgment, of_written(a, x), of_written(b, y)),
+    );
   };
 };
 
@@ -976,8 +1036,7 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
     };
     let is_hidden_at_p =
       fun
-      | Hidden(q, its_name) =>
-        String.equal(name, its_name) && is_yes(Paths(p, q, []))
+      | Hidden(_) as its => is_consistent(Made(Hidden(p, name)), Made(its))
       | _ => false;
     switch (head_of(s, definition)) {
     | Abs(Some(m), body, env) when n == m =>

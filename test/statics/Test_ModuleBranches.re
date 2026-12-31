@@ -168,6 +168,28 @@ let outside_of = ({ branches, _ }) =>
   )
   |> List.dedup_and_sort(~compare=String.compare);
 
+/* The entries of all branches, as they are written after them. */
+let entries_of = (~run, { form, kinds, _ }) =>
+  List.mapi(
+    kinds,
+    ~f=(i, kind) => {
+      let name =
+        switch (kind) {
+        | Module => module_entry(i)
+        | Value
+        | Reader
+        | Listed => entry(i)
+        };
+      let e =
+        switch (form) {
+        | Tuple => name
+        | Members => "r." ++ name
+        | Function => fmt("f(%d).%s", run, name)
+        };
+      (kind, e);
+    },
+  );
+
 /* [run]: which branch runs. [moved_out]: what the first branch does not hide. */
 let before_uses = (~moved_out=[], ~run=0, program, grouping) => {
   let branches =
@@ -187,7 +209,7 @@ let before_uses = (~moved_out=[], ~run=0, program, grouping) => {
   ++ (
     switch (program.form) {
     | Tuple =>
-      let names = List.mapi(program.kinds, ~f=(i, _) => entry(i));
+      let names = List.map(entries_of(~run, program), ~f=snd);
       fmt(
         "let i = %d in let (%s) = %s in ",
         run,
@@ -199,28 +221,19 @@ let before_uses = (~moved_out=[], ~run=0, program, grouping) => {
     }
   );
 };
-let uses = (~run=0, { form, kinds, _ }) => {
-  let at = (i, kind) => {
-    let of_whole = whole =>
-      whole
-      ++ "."
-      ++ (
-        switch (kind) {
-        | Module => module_entry(i)
-        | Value
-        | Reader
-        | Listed => entry(i)
-        }
-      );
-    switch (form) {
-    | Tuple => entry(i)
-    | Members => of_whole("r")
-    | Function => of_whole(fmt("f(%d)", run))
-    };
+/* What [use] makes of the value of an entry. A reader has none. */
+let of_value = ((kind, e), ~use) =>
+  switch (kind) {
+  | Module => Some(use(e ++ ".x"))
+  | Value => Some(use(e))
+  | Listed => Some(fmt("case %s | [v] => %s | _ => 0 end", e, use("v")))
+  | Reader => None
   };
-  let all = List.mapi(kinds, ~f=(i, kind) => (kind, at(i, kind)));
+let as_number = v => v ++ " + 1";
+let uses = (~run=0, program) => {
+  let entries = entries_of(~run, program);
   let readers =
-    List.filter_map(all, ~f=((kind, e)) =>
+    List.filter_map(entries, ~f=((kind, e)) =>
       switch (kind) {
       | Module => Some(v => e ++ ".read(" ++ v ++ ")")
       | Reader => Some(v => e ++ "(" ++ v ++ ")")
@@ -228,16 +241,8 @@ let uses = (~run=0, { form, kinds, _ }) => {
       | Listed => None
       }
     );
-  let as_number = v => v ++ " + 1";
-  List.concat_map(all, ~f=((kind, e)) =>
-    List.filter_map([as_number, ...readers], ~f=use =>
-      switch (kind) {
-      | Module => Some(use(e ++ ".x"))
-      | Value => Some(use(e))
-      | Listed => Some(fmt("case %s | [v] => %s | _ => 0 end", e, use("v")))
-      | Reader => None
-      }
-    )
+  List.concat_map(entries, ~f=entry =>
+    List.filter_map([as_number, ...readers], ~f=use => of_value(entry, ~use))
   );
 };
 /* The uses stand in one tuple, so that one look at the program says which of them have
@@ -338,7 +343,34 @@ let holes = (program, with_holes) =>
     accepted(with_holes, all_in_a_case(with_holes)),
   );
 
-/* What is accepted runs to a number, whichever branch runs. */
+/* A hidden type is never shown: what no branch leaves open is not taken as a number,
+   whatever they have beside it. */
+let abstraction = program => {
+  let is_open = i =>
+    List.exists(
+      program.branches,
+      ~f=
+        fun
+        | Again => false
+        | Parts(parts) =>
+          switch (List.nth_exn(parts, i)) {
+          | Hole
+          | Empty => true
+          | Of(_) => false
+          },
+    );
+  let numbers =
+    List.filteri(entries_of(~run=0, program), ~f=(i, _) => !is_open(i))
+    |> List.filter_map(~f=of_value(~use=as_number));
+  !
+    List.exists(
+      accepted(program, all_in_a_case(program)),
+      ~f=List.mem(numbers, _, ~equal=String.equal),
+    );
+};
+
+/* What is accepted runs to a number, whichever branch runs, if nothing is open. A call
+   of the function that is being defined is: it is not known which module it has. */
 let runs = program => {
   let grouping = all_in_a_case(program);
   let is_a_number = value => Option.is_some(Stdlib.int_of_string_opt(value));
@@ -381,7 +413,7 @@ let gen_kinds =
 /* [with_holes]: whether a branch can have holes. Most entries of a branch are of one
    thing, or few programs would have a use that is accepted. */
 let gen_program =
-    (~forms=[Tuple, Members, Function], ~count, ~with_holes, ()) => {
+    (~forms=[Tuple, Members, Function], ~count, ~with_holes, ~again=true, ()) => {
   open Gen;
   let* form = oneof_list(forms);
   let* kinds = gen_kinds;
@@ -414,7 +446,7 @@ let gen_program =
   };
   /* A function can end with a call of itself. */
   let+ branches = flatten_list(List.init(n, ~f=_ => gen_branch))
-  and+ ends_again = bool;
+  and+ ends_again = again ? bool : return(false);
   let branches =
     switch (form) {
     | Function when ends_again => List.tl_exn(branches) @ [Again]
@@ -584,6 +616,17 @@ let tests = (
       ),
     )
   @ law(
+      ~quick=8,
+      ~count=400,
+      "a hidden type is not shown",
+      abstraction,
+      ~print,
+      Gen.map(
+        program => (program, program),
+        gen_program(~count=two_or_three, ~with_holes=true, ()),
+      ),
+    )
+  @ law(
       ~quick=4,
       ~count=200,
       "what is accepted runs, whichever branch runs",
@@ -591,7 +634,7 @@ let tests = (
       ~print,
       Gen.map(
         program => (program, program),
-        gen_program(~count=two_or_three, ~with_holes=false, ()),
+        gen_program(~count=two_or_three, ~with_holes=false, ~again=false, ()),
       ),
     ),
 );

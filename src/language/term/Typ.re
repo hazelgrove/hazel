@@ -2808,7 +2808,7 @@ let occurrences_among =
     | ProdProjection(ty, _) => occurrences(ctx, ty)
     | Path(Literal(_) | This) => []
     /* Shown as a shadowed name is: no one can write it. */
-    | Path(Hidden({ name, _ })) =>
+    | Path(Hidden({ name, thing, _ })) =>
       let bound_at =
         switch (TyVar.site(name)) {
         | Some(Binder(id)) => Some(id)
@@ -2822,7 +2822,8 @@ let occurrences_among =
           bound_at,
           written_at: Option.bind(bound_at, ~f=IdTagged.place_of_id),
           from_outside: false,
-          shadowed: true,
+          /* `[·]` is no name. */
+          shadowed: !Thing.equal(thing, Some_hidden),
         },
       ];
     | Path(Call(p, x)) =>
@@ -3598,7 +3599,7 @@ let reproject = (ty: t, operand, label): t => {
 let fast_equal = Equality.semantic.typ;
 /* Binder identity and literal value for the value parts of a path.
    Only explicit type arguments admit type equality, including aliases. */
-let same_path = (~same_type, ~same_thing=Thing.equal, a, b) => {
+let same_path = (~same_type, a, b) => {
   let comparisons = lazy(TypWalk.visits());
   let rec same = (a, b) =>
     phys_equal(a, b)
@@ -3620,7 +3621,7 @@ let same_path = (~same_type, ~same_thing=Thing.equal, a, b) => {
         )
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
-      | (Path(Hidden(h)), Path(Hidden(k))) => same_thing(h.thing, k.thing)
+      | (Path(Hidden(h)), Path(Hidden(k))) => Thing.equal(h.thing, k.thing)
       | _ => fast_equal(a, b)
       }
     );
@@ -6021,12 +6022,49 @@ let has_synswitch =
 
 /* What two things that agree are joined to ([Thing.union]), and None for others. */
 type hidden = Grammar.hidden(IdTagged.IdTag.t);
-type joining = (hidden, hidden) => option(hidden);
+type joining = {
+  /* Where they come from, if they are of the branches of one. */
+  branching: option(Id.t),
+  union: (hidden, hidden) => option(hidden),
+};
+
+let has_a_gap = (~of_other=?, path) =>
+  List.exists(TypWalk.hidden_in(path), ~f=(it: hidden) =>
+    Thing.has_a_gap(~of_other?, it.thing)
+  );
+let is_some_hidden = path =>
+  switch (term_of(path)) {
+  | Path(Hidden({ thing, _ })) => Thing.equal(thing, Some_hidden)
+  | _ => false
+  };
+/* `[·]` for the thing at [path], with the type that it has there, of which [ended] is
+   what is left. */
+let some_hidden = (~ended=Fn.id, ctx, path): t => {
+  let typ =
+    path_value_type(ctx, path)
+    |> Option.value_map(~default=temp(Unknown(Internal)), ~f=ended);
+  temp(
+    Path(
+      Hidden({
+        name: Thing.name(Some_hidden),
+        thing: Some_hidden,
+        typ,
+        known: Known.nothing,
+      }),
+    ),
+  );
+};
 
 /* RULE (the page, §6, branches). Two paths that are joined, step by step from
    their first names: `h, k` to z, `P, Q to R ⟹ P.m, Q.m to R.m`, and calls
-   likewise. What is the same in both stays. */
+   likewise. What is the same in both stays. `[·]` is joined to any other. Two that
+   are one by a gap only, but for two vectors, as `F([h|·])` and `[h|·]`, are joined
+   to `[·]`: so with these it can matter which two of three are joined first. */
 let join_paths = (~part, ~joining, ctx, p, q) => {
+  exception No_union;
+  let has_a_gap = has_a_gap(~of_other=?joining.branching);
+  let by_a_gap = has_a_gap(p) || has_a_gap(q);
+  let the_same = p => by_a_gap ? raise(No_union) : p;
   let visits = TypWalk.visits();
   let rec go = (p: t, q: t): t =>
     TypWalk.visit_pair(
@@ -6038,10 +6076,12 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
         switch (p.term, q.term) {
         | _ when phys_equal(p, q) => p
         | (Path(Hidden(h)), Path(Hidden(k))) =>
-          Option.value_map(joining(h, k), ~default=p, ~f=z =>
-            phys_equal(z, h) ? p : made(Hidden(z))
-          )
-        | (Path(Select(p, kind, name)), Path(Select(q, _, _))) =>
+          switch (joining.union(h, k)) {
+          | Some(z) => phys_equal(z, h) ? p : made(Hidden(z))
+          | None => the_same(p)
+          }
+        | (Path(Select(p, kind, name)), Path(Select(q, _, other)))
+            when !by_a_gap || Label.equal(name, other) =>
           made(Select(go(p, q), kind, name))
         | (Prod(xs), Prod(ys)) =>
           switch (
@@ -6051,7 +6091,7 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
           ) {
           | Ok(entries) => temp(Prod(entries))
           /* Of types with one value, whatever they are made of. */
-          | Unequal_lengths => p
+          | Unequal_lengths => the_same(p)
           }
         | (Path(Call(f, x)), Path(Call(g, y))) =>
           let f = go(f, g);
@@ -6060,7 +6100,7 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
           let p = go(p, q);
           made(Instantiate(p, part(a, b)));
         /* The same root, as they are joined. */
-        | _ => p
+        | _ => fast_equal(p, q) ? p : the_same(p)
         };
       },
     );
@@ -6073,8 +6113,31 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
     | _ => canonical_path(ctx, path)
     };
   let speaks_of_a_thing = path => !List.is_empty(TypWalk.hidden_in(path));
-  speaks_of_a_thing(p) && speaks_of_a_thing(q)
-    ? go(first(p), first(q)) : p;
+  let is_any = path =>
+    is_some_hidden(path)
+    || (
+      switch (term_of(path)) {
+      | Path(Select(owner, TypeStep, _)) => is_some_hidden(owner)
+      | _ => false
+      }
+    );
+  if (is_any(p)) {
+    q;
+  } else if (is_any(q)) {
+    p;
+  } else if (by_a_gap || speaks_of_a_thing(p) && speaks_of_a_thing(q)) {
+    let (p, q) = (first(p), first(q));
+    try(go(p, q)) {
+    | No_union =>
+      switch (term_of(p)) {
+      | Path(Select(owner, TypeStep, name)) =>
+        temp(Path(Select(some_hidden(ctx, owner), TypeStep, name)))
+      | _ => some_hidden(ctx, p)
+      }
+    };
+  } else {
+    p;
+  };
 };
 
 /* RULE. `σ ⊓ τ`, for types that are consistent, stands for the trees that both
@@ -6114,7 +6177,16 @@ let meet_of =
      same one wherever they are. */
   let made_before = Hashtbl.create((module String));
   let is = (judgment, ctx, a, b) =>
-    switch (Compare.types(~casts=labels_known, judgment, ctx, a, b)) {
+    switch (
+      Compare.types(
+        ~casts=labels_known,
+        ~branching=?joining.branching,
+        judgment,
+        ctx,
+        a,
+        b,
+      )
+    ) {
     | Yes(_) => true
     | No
     | Stopped => false
@@ -6482,10 +6554,23 @@ let rec compare_and_meet =
           ctx: Ctx.t,
           a: t,
           b: t,
-        ) =>
-  switch (Compare.types(~casts=labels_known, Consistent, ctx, a, b)) {
+        ) => {
+  let joining =
+    switch (joining) {
+    | Some(joining) => joining
+    | None => joining_of(ctx)
+    };
+  switch (
+    Compare.types(
+      ~casts=labels_known,
+      ~branching=?joining.branching,
+      Consistent,
+      ctx,
+      a,
+      b,
+    )
+  ) {
   | Yes(_) as yes =>
-    let joining = Option.value(joining, ~default=joining_of(ctx));
     switch (
       meet_of(
         ~labels_known,
@@ -6499,14 +6584,20 @@ let rec compare_and_meet =
     ) {
     | Some(_) as met => (yes, met)
     | None => (Compare.Stopped, None)
-    };
+    }
   | (No | Stopped) as answer => (answer, None)
-  }
+  };
+}
 /* RULE (the page, §6, branches). The entry of a vector has the join of the two.
    The same two give one object. */
-and joining_of = (~known=(~joining as _, _, _, _, _) => Known.nothing, ctx) => {
+and joining_of =
+    (~branching=?, ~known=(~joining as _, _, _, _, _) => Known.nothing, ctx) => {
   let made = Hashtbl.Poly.create();
-  let rec joining = (h: hidden, k: hidden) =>
+  let rec joining = {
+    branching,
+    union: (h, k) => union(h, k),
+  }
+  and union = (h: hidden, k: hidden) =>
     switch (Thing.union(h.thing, k.thing)) {
     | None => None
     | Some(z) when Thing.equal(z, h.thing) => Some(h)

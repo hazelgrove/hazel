@@ -346,9 +346,7 @@ let says =
     row(
       "a module of a recursive function without a type, used as a number",
       s0 ++ by_a_call("g", of_one, "g(n - 1)") ++ "g(1).v + 1",
-      Errors([
-        "g(1).v: Expecting type Int but got inconsistent type g(1).M.T",
-      ]),
+      Errors(["g(1).v: Expecting type Int but got inconsistent type ? .T"]),
     ),
     row(
       "modules of two recursive functions without a type",
@@ -356,9 +354,11 @@ let says =
       ++ by_a_call("g", of_one, "g(n - 1)")
       ++ by_a_call("h", of_one, "h(n - 1)")
       ++ "g(1).M.read(h(1).v)",
-      Errors([
-        "h(1).v: Expecting type g(1).M.T but got inconsistent type h(1).M.T",
-      ]),
+      /* Which modules these are is not known, but that they are hidden. */
+      Gives({
+        ty: "Int",
+        value: "1",
+      }),
     ),
     row(
       "a module of a recursive function without a type",
@@ -368,18 +368,38 @@ let says =
         value: "1",
       }),
     ),
-    /* The first look at f has `?` for the type of v, which nobody wrote. */
+    /* What the call has for v is not known, so v can be of any hidden module. */
     row(
       "a value of a hidden module beside another, of a recursive function",
       s0
       ++ m0
       ++ by_a_call("f", "{ module N = M; let v = X.x }", "f(n - 1)")
       ++ "f(1).N.read(f(1).v)",
-      Errors([
-        "if n == 0 then "
-        ++ "(module X:S = { type T = Int; let x = 1; let read(n) = n } in { module N = M; let v = X.x })"
-        ++ " else f(n - 1): Type X.T is hidden and X goes out of scope here. Return it in a module together with X",
-      ]),
+      Gives({
+        ty: "Int",
+        value: "1",
+      }),
+    ),
+    row(
+      "such a value as a number",
+      s0
+      ++ m0
+      ++ by_a_call("f", "{ module N = M; let v = X.x }", "f(n - 1)")
+      ++ "f(1).v + 1",
+      Errors(["f(1).v: Expecting type Int but got inconsistent type ? .T"]),
+    ),
+    /* The first look at f has no error that is kept. */
+    row(
+      "a value of a module that goes out of scope, of a recursive function",
+      s0
+      ++ m0
+      ++ by_a_call(
+           "f",
+           "{ module N = M; let v = X.x }",
+           hides("Y", "{ module N = f(n - 1).N; let v = Y.x }"),
+         )
+      ++ "f(1).v + 1",
+      Errors(["f(1).v: Expecting type Int but got inconsistent type ? .T"]),
     ),
     /* The hole can be Y. */
     row(
@@ -404,18 +424,16 @@ let says =
            "g(n - 1)",
          )
       ++ "g(1).v + 1",
-      Errors([
-        "g(1).v: Expecting type Int but got inconsistent type g(1).M.T",
-      ]),
+      Errors(["g(1).v: Expecting type Int but got inconsistent type ? .T"]),
     ),
-    /* With other modules for M and N, which one shows v depends on the hole. */
+    /* Which module v is of depends on the hole. */
     row(
       "a module by two names in one branch, and a hole",
       s0
       ++ by_a_call("f", "{ module M = X; module N = X; let v = X.x }", "?")
       ++ "f(0).v",
       Gives({
-        ty: "?",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -435,7 +453,7 @@ let says =
       "a module in one branch, and a hole",
       s0 ++ by_a_call("f", of_one, "?") ++ "f(0).v",
       Gives({
-        ty: "f(0).M.T",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -444,7 +462,7 @@ let says =
       "a member that is a hole could be the parameter",
       a0 ++ "let f = fun (m : S) -> { module M = ?; let v = m.x } in f(A).v",
       Gives({
-        ty: "?",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -455,7 +473,7 @@ let says =
       ++ m0
       ++ "{ module P = ?; module Q = M; let v = M.x }))(1).v",
       Gives({
-        ty: "?",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -497,7 +515,7 @@ let says =
       ++ m0
       ++ "{ module P = M; module K = { module L = ?; let v = M.x } }))(1).K.v",
       Gives({
-        ty: "?",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -564,9 +582,9 @@ let says =
         "type T; let n : Int; ?",
       ),
       /* With `let j : Bool` in the hole, G is given a number that has no name, and what
-         it gives is joined to M. */
+         it gives is joined to M. So it is not known which module this is of. */
       Gives({
-        ty: "M.T",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -574,7 +592,7 @@ let says =
       "two modules that are joined only by two holes, and one beside them",
       one_thing_or_two("type T; let n : Int; ?", "type T; let n : Int; ?"),
       Gives({
-        ty: "M.T",
+        ty: "?.T",
         value: "1",
       }),
     ),
@@ -584,10 +602,8 @@ let says =
       ++ "let r = (fun (n : Int) -> ("
       ++ m0
       ++ "{ let x = ?; let read = M.read }))(1) in (r.x, r.read(1))",
-      Gives({
-        ty: "((?), Int)",
-        value: "(?, 1)",
-      }),
+      /* With M.x in the hole, 1 is no x.T, and with a number M goes out of scope. */
+      Errors(["1: Expecting type ? .T but got inconsistent type Int"]),
     ),
     row(
       "a constructor of a module, whose type is no signature",

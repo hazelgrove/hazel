@@ -1811,6 +1811,60 @@ let has_a_hole =
 let path_has_a_hole = (s, p) =>
   List.exists(types_in_path(p), ~f=has_a_hole(s));
 
+/* Whether [f] holds of a hidden thing in a path, or in its arguments, but for those
+   that the types in it speak of. */
+let rec is_made_of = (~f, p: path) =>
+  (
+    switch (p.root) {
+    | Ended({ thing, _ }) => f(thing)
+    | Tuple(es) =>
+      List.exists(es, ~f=e => is_made_of(~f, TupleEntry.value(e)))
+    | Unfinished(_)
+    | Module(_)
+    | The(_)
+    | Literal(_)
+    | Nobody => false
+    }
+  )
+  || List.exists(
+       p.steps,
+       ~f=
+         fun
+         | Argument(p, _) => is_made_of(~f, p)
+         | Field(_)
+         | Types(_) => false,
+     );
+let is_of_a_gap =
+  fun
+  | Hidden(p, _) => is_made_of(~f=Thing.has_a_gap(~of_other=?None), p)
+  | _ => false;
+let path_speaks_of = (s, ~f, p) => {
+  let is_here =
+    fun
+    | Hidden(p, _) => is_made_of(~f, p)
+    /* What is below another head is gone into. */
+    | _ => false;
+  is_made_of(~f, p)
+  || List.exists(
+       types_in_path(p),
+       ~f=
+         is_in_tree(
+           ~look,
+           ~is_open=(_, _) => false,
+           ~in_paths=true,
+           ~is_here,
+           s,
+         ),
+     );
+};
+let has_a_hole_or_gap =
+  is_in_tree(
+    ~look,
+    ~is_open=(_, _) => false,
+    ~in_paths=true,
+    ~is_here=head => is_a_hole(head) || is_of_a_gap(head),
+  );
+
 /* RULE (the page on holes, §1). `σ@•`: which thing it is depends on a hole. A path is
    `•` if it starts at a hole, or a `?` is in the tree of a type that it is made with,
    in an argument, too: `•.m = •`, `P(•) = •`, `P@<?> = •`. No abstract type of it is

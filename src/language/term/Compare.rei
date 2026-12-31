@@ -22,12 +22,20 @@ type answer =
   | Stopped;
 
 /* [casts]: while a program runs, for which every answer has to hold however its
-   holes are filled. Two things that branches hid agree by a gap ([Thing.union]) only
-   where two types are to be consistent, and that is a yes by a hole. */
+   holes are filled. [branching]: where what its branches hide is put together, two of
+   these agree as in [Thing.union]. Elsewhere two things agree by a gap, and that is a
+   yes by a hole, if the question is whether they are consistent. */
 let types:
-  (~casts: bool=?, judgment, Ctx.t, TermBase.Typ.t, TermBase.Typ.t) => answer;
-/* The same for two paths: whether they are one thing, or by a hole can be. [branching]:
-   where what its branches hide is put together, a gap in that is no hole. */
+  (
+    ~casts: bool=?,
+    ~branching: Id.t=?,
+    judgment,
+    Ctx.t,
+    TermBase.Typ.t,
+    TermBase.Typ.t
+  ) =>
+  answer;
+/* The same for two paths: whether they are one thing, or by a hole can be. */
 let paths:
   (~branching: Id.t=?, Ctx.t, TermBase.Typ.t, TermBase.Typ.t) => answer;
 

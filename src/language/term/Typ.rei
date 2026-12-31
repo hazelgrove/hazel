@@ -475,16 +475,8 @@ let spelled_path: (~at: Ctx.t, Ctx.t, t) => t;
    first, then by the names, as `A.I` for the `I` that ended in
    `module A = {module I : S = E}`. One that has none stays. */
 let hidden_in_scope: (Ctx.t, t) => t;
-/* Whether two paths are one, by what they are made of. [same_thing]: for who asks only
-   whether two things that branches hid agree. */
-let same_path:
-  (
-    ~same_type: (t, t) => bool,
-    ~same_thing: (Thing.t, Thing.t) => bool=?,
-    t,
-    t
-  ) =>
-  bool;
+/* Whether two paths are one, by what they are made of. */
+let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
 /* Change a prefix. A caller closing a path over local bindings
    can close the types inside its remaining steps at the same time. */
@@ -842,14 +834,21 @@ let compare: (~labels_known: bool=?, Ctx.t, t, t) => Compare.answer;
 /* What two things that branches hid are joined to if they agree (the page, §6, and
    [Thing.union]). The same two give one object. [known]: how what is known of them is
    joined, where their types are joined to the one given. Without it nothing is known of
-   the parts of a vector that a meet makes. */
+   the parts of a vector that a meet makes. [branching]: whose branches they are of. */
 type joining;
 let joining:
   (
+    ~branching: Id.t=?,
     ~known: (~joining: joining, Ctx.t, t, Known.t, Known.t) => Known.t=?,
     Ctx.t
   ) =>
   joining;
+/* Whether a path is made of a thing with a gap ([Thing]). */
+let has_a_gap: (~of_other: Id.t=?, t) => bool;
+let is_some_hidden: t => bool;
+/* `[·]` for the thing at a path: a hidden thing, not known which, with the type that
+   this one has there, of which [ended] is what is left. */
+let some_hidden: (~ended: t => t=?, Ctx.t, t) => t;
 /* The path that two are joined to, where they are ([Compare.paths]). */
 let join_paths: (~part: (t, t) => t, ~joining: joining, Ctx.t, t, t) => t;
 

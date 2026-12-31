@@ -5,32 +5,28 @@
    that is in scope outside is no vector: it is one, whichever branch ran. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
-  /* What a scope hid, by its name. In a place also what is there instead of a thing that
-     another branch hides, and of which no type says anything, by its path: a name
-     without a site. */
+  /* What a scope hid, by its name. */
   | One(TyVar.t)
   /* Of this branching. None is a gap. */
-  | Vector(Id.t, list(option(t)));
+  | Vector(Id.t, list(option(t)))
+  /* `[·]`, nothing but gaps: a hidden thing, not known which. What has a gap is this
+     where its name ends. */
+  | Some_hidden;
 
 /* The vector of a thing that one of the branches hides. */
 let at_place: (~branching: Id.t, ~of_: int, int, t) => t;
 let is_of: (Id.t, t) => bool;
-let has_a_gap: t => bool;
-/* Whether a scope hid what is at one of its places. */
-let hides: t => bool;
+/* [of_other]: a gap that a place of this branching has only because it is another
+   branch's is none. */
+let has_a_gap: (~of_other: Id.t=?, t) => bool;
+let is_vector: t => bool;
 
 /* RULE. Two agree if they have the same at each place, or one has a gap there. Then they
-   can be one, and are joined to what has all that both have. None: they are different.
+   can be one, and are joined to what has all that both have. None: they are different,
+   and stay so whatever a hole is filled with, as that only puts things into gaps.
 
    This is no equality: `[h|·]` agrees with `[h|k]` and with `[h|k']`. */
 let union: (t, t) => option(t);
-/* They agree, and the second has nothing where the first has a gap. */
-let has_all_of: (t, t) => bool;
-
-/* RULE. Whether something with a gap, that is the first now, is not the second instead
-   when it is filled, the second having no gap itself. What is there instead of a hidden
-   thing is nothing that a gap is filled with. */
-let no_other: (t, t) => bool;
 
 /* What it is called by: a vector as the last thing in it that a branch hides. Two have
    one name only if they are the same. */
