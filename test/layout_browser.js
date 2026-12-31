@@ -595,11 +595,11 @@ async function rulePreview(page) {
   await page.locator(".mode-name select").selectOption("Scratch");
   await page.getByTitle("Add New Derivation Scratchpad").dispatchEvent("mousedown");
   const preview = page.locator(".hover-rule-spec");
+  const search = page.locator("#ninja-keys-rules #search");
   for (const [set, rule] of [["PropositionalLogic", "Or-E"], ["RecursiveALFA", "T-LetAnn"]]) {
     await page.selectOption(".rule-set-select", {label: set});
     await settle(page);
     await page.getByText("Switch Rule", {exact: true}).first().evaluate(e => e.click());
-    const search = page.locator("#ninja-keys-rules #search");
     await search.fill(rule);
     await preview.locator(".deduction-prems > .drv-explainthis").nth(2).waitFor();
     await settle(page);
@@ -611,6 +611,15 @@ async function rulePreview(page) {
     await page.keyboard.press("Escape");
     await preview.waitFor({state: "detached"});
   }
+
+  // An incomplete search pattern used to break both filtering and Escape.
+  await page.getByText("Switch Rule", {exact: true}).first().evaluate(e => e.click());
+  await preview.waitFor();
+  await search.fill("?");
+  await preview.waitFor({state: "detached"});
+  assert.equal(await search.inputValue(), "?");
+  await page.keyboard.press("Escape");
+  await search.waitFor({state: "hidden"});
 }
 
 async function run(url, check) {
