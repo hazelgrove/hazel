@@ -588,14 +588,17 @@ module Update = {
   /* Undo restores the program. Keep the current panels and assistant, even
      when an entry has been slimmed or recalculated. Imports and recovery
      replace preferences too, so only share Model.keep_environment with them. */
-  let restore = (~schedule_action, ~from: Model.t, state: Model.t) => {
+  let restore = (~schedule_action, ~from: Model.t, ~removed, state: Model.t) => {
+    let editors = Editors.Model.restore(~from=from.editors, ~removed, state.editors);
     let settings = Settings.Model.keep_non_undoable(~from=from.globals.settings, state.globals.settings);
     let state =
-      phys_equal(settings, state.globals.settings)
+      phys_equal(editors, state.editors)
+      && phys_equal(settings, state.globals.settings)
       && phys_equal(from.explain_this, state.explain_this)
       ? state
       : {
         ...state,
+        editors,
         explain_this: from.explain_this,
         globals: {...state.globals, settings},
       };

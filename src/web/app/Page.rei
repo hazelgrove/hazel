@@ -61,7 +61,7 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
-  let restore: (~schedule_action: t => unit, ~from: Model.t, Model.t) => Model.t;
+  let restore: (~schedule_action: t => unit, ~from: Model.t, ~removed: option((string, Agent.Persistent.t)), Model.t) => Model.t;
   let update:
     (
       ~import_log: string => unit,

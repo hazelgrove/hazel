@@ -111,6 +111,12 @@ let assistant = (a: Agent.Update.Action.t): Page.Update.t =>
   Editors(Scratch(AgentAction(a)));
 let chat_id = (m: History.Model.t) =>
   scratchpad_of(m).agent.chat_system.current;
+let transcript = (m: History.Model.t, id): list(string) =>
+  ChatSystem.Utils.find_chat(id, scratchpad_of(m).agent.chat_system)
+  |> Chat.Utils.linearize
+  |> List.map(~f=(msg: Message.Model.t) => msg.content);
+let says = (m: History.Model.t, id, content): bool =>
+  List.mem(transcript(m, id), content, ~equal=String.equal);
 let llm_reply = (~tool_calls=[], content, id): Agent.Update.Action.t =>
   HandleLLMResponse(
     {
@@ -124,6 +130,15 @@ let llm_reply = (~tool_calls=[], content, id): Agent.Update.Action.t =>
     0,
   );
 
+/* Whether two pages show the same editor, chats and settings, physically. A
+   restored page is rebuilt around the present chats, so is not itself the old
+   one. */
+let same_parts = (a: History.Model.t, b: History.Model.t): bool => {
+  let (x, y) = (scratchpad_of(a), scratchpad_of(b));
+  phys_equal(x.editor, y.editor)
+  && phys_equal(x.agent, y.agent)
+  && phys_equal(a.current.globals.settings, b.current.globals.settings);
+};
 
 /* What undo leaves alone, and the rest. An action on the first kind of setting
    takes no undo step and keeps redo, and the setting stays as it is through
@@ -419,7 +434,7 @@ let tests = (
           bool,
           "undo restores the exact pre-edit model",
           true,
-          phys_equal(m2.current, m0.current),
+          same_parts(m2, m0),
         );
         check(int, "undo stack is empty again", 0, undo_len(m2));
         check(int, "undone edit moved to redo stack", 1, redo_len(m2));
@@ -480,7 +495,7 @@ let tests = (
           bool,
           "redo restores the exact post-edit model",
           true,
-          phys_equal(m3.current, m1.current),
+          same_parts(m3, m1),
         );
         check(int, "redo moved the entry back to undo", 1, undo_len(m3));
         check(int, "redo stack is empty again", 0, redo_len(m3));
@@ -570,6 +585,29 @@ let tests = (
         check(string, "redo edit", text_of(edited), text_of(redone));
         same("redo keeps agent settings", redone);
         same("undo keeps agent settings", apply(redone, undo));
+      },
+    ),
+    test_case(
+      "undo and redo keep a chat title generated in between",
+      `Quick,
+      () => {
+        let title = (m, id) =>
+          ChatSystem.Utils.find_chat(id, scratchpad_of(m).agent.chat_system).
+            title;
+        let m = apply(mk_model(), insert("1"));
+        let id = scratchpad_of(m).agent.chat_system.current;
+        let name = (m, title) =>
+          apply(
+            m,
+            Editors(
+              Scratch(AgentAction(HandleChatNamingResponse(title, id))),
+            ),
+          );
+        let redone = apply(name(apply(m, undo), "Sum"), redo);
+        check(string, "redo edit", text_of(m), text_of(redone));
+        check(string, "redo keeps the title", "Sum", title(redone, id));
+        let undone = apply(name(m, "Late"), undo);
+        check(string, "undo keeps the title", "Late", title(undone, id));
       },
     ),
     settings_law,
@@ -822,11 +860,46 @@ let tests = (
       },
     ),
     test_case(
+      "an edit by the assistant is undoable",
+      `Quick,
+      () => {
+        let m = apply(mk_model(), insert("1"));
+        let id = chat_id(m);
+        /* at the program's end, so that no statics are needed for a path */
+        let edit: Util.OpenRouter.Reply.Model.tool_call = {
+          id: "call-1",
+          name: "insert_after",
+          args: `Assoc([("code", `String("+ 2"))]),
+        };
+        let edited =
+          apply(
+            m,
+            assistant(llm_reply(~tool_calls=[edit], "Changing it", id)),
+          );
+        check(
+          bool,
+          "edited",
+          true,
+          !String.equal(text_of(edited), text_of(m)),
+        );
+        check(int, "one undo entry", undo_len(m) + 1, undo_len(edited));
+        let undone = apply(edited, undo);
+        check(string, "undone", text_of(m), text_of(undone));
+        check(bool, "reply kept", true, says(undone, id, "Changing it"));
+        check(
+          string,
+          "redone",
+          text_of(edited),
+          text_of(apply(undone, redo)),
+        );
+      },
+    ),
+    test_case(
       "the assistant's other actions take no undo step and keep redo",
       `Quick,
       () => {
         let m = apply(apply(mk_model(), insert("1")), undo);
-        let id = chat_id(m);
+        let id = scratchpad_of(m).agent.chat_system.current;
         List.iter(
           ~f=
             ((label, a)) => {

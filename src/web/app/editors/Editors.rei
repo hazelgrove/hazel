@@ -10,6 +10,8 @@ module Model: {
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
+  let snapshot: (~next: t, t) => (t, option((string, Agent.Persistent.t)));
+  let restore: (~from: t, ~removed: option((string, Agent.Persistent.t)), t) => t;
   let mode_string: t => string;
   let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;

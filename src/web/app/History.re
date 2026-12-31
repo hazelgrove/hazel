@@ -10,6 +10,8 @@ module Model = {
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
+    /* Only a removed slide has no live conversation to come back to. */
+    removed: option((string, Agent.Persistent.t)),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -40,6 +42,44 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
+  let snapshot = (~focus, ~next: Model.state, state: Model.state): Model.entry => {
+    let (editors, removed) = Editors.Model.snapshot(~next=next.editors, state.editors);
+    {state: {...state, editors}, focus, removed};
+  };
+
+  let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
+    let (source, destination) =
+      undo
+        ? (model.undo_stack, model.redo_stack)
+        : (model.redo_stack, model.undo_stack);
+    switch (source) {
+    | [] =>
+      print_endline(undo ? "Cannot undo" : "Cannot redo");
+      model |> Updated.raise_invalid_action;
+    | [{ model: entry, _ } as x, ...rest] =>
+      Haz3lcore.FocusEffect.restore(entry.focus);
+      SampleAnchor.restore_focus();
+      let current = Page.Update.restore(~schedule_action, ~from=model.current, ~removed=entry.removed, entry.state);
+      let left = snapshot(~focus, ~next=current, model.current);
+      let destination = [
+        {
+          ...x,
+          model: left,
+        },
+        ...destination,
+      ];
+      {
+        ...x,
+        model:
+          Model.{
+            current,
+            undo_stack: undo ? rest : destination,
+            redo_stack: undo ? destination : rest,
+          },
+      };
+    };
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
@@ -51,63 +91,9 @@ module Update = {
       )
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
-    let restore = entry => {
-      SampleAnchor.restore_focus();
-      Page.Update.restore(~schedule_action, ~from=model.current, entry);
-    };
     switch (action) {
-    | Globals(Undo) =>
-      switch (model.undo_stack) {
-      | [] =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: restore(x.model.state),
-            undo_stack: rest,
-            redo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.redo_stack,
-            ],
-          },
-        };
-      }
-    | Globals(Redo) =>
-      switch (model.redo_stack) {
-      | [] =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: restore(x.model.state),
-            undo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.undo_stack,
-            ],
-            redo_stack: rest,
-          },
-        };
-      }
+    | Globals(Undo) => navigate(~schedule_action, ~focus, ~undo=true, model)
+    | Globals(Redo) => navigate(~schedule_action, ~focus, ~undo=false, model)
     /* An undo entry holds the page, not what the store has for the other
        modes and the slides not opened, all of which an import replaces. So
        what came before it cannot be brought back. */
@@ -142,11 +128,7 @@ module Update = {
         let new_stack = [
           {
             ...current,
-            model:
-              Model.{
-                state: model.current,
-                focus,
-              },
+            model: snapshot(~focus, ~next=current.model, model.current),
           },
           ...model.undo_stack,
         ];

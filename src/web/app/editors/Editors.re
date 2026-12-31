@@ -21,6 +21,35 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
+  let slides_of = (~mode, model: t) =>
+    switch(model) {
+    | Scratch(m) | Documentation(m) =>
+      Option.some_if(Poly.equal(mode_of(model), mode), m)
+    | Exercises(_) | Tutorial(_) | Config(_) => None
+    };
+
+  let snapshot = (~next, model: t) => {
+    let slides = (wrap, m) => {
+      let removed = Option.bind(slides_of(~mode=mode_of(model), next),
+        ~f=next => ScratchMode.Model.removed_chat(~next, m));
+      (wrap(ScratchMode.Model.without_chats(m)), removed);
+    };
+    switch(model) {
+    | Scratch(m) => slides(s => Scratch(s), m)
+    | Documentation(m) => slides(s => Documentation(s), m)
+    | Exercises(_) | Tutorial(_) | Config(_) => (model, None)
+    };
+  };
+
+  let restore = (~from, ~removed, model: t): t => {
+    let slides = ScratchMode.Persist.restore_chats(~live=slides_of(~mode=mode_of(model), from), ~removed);
+    switch(model) {
+    | Scratch(m) => Scratch(slides("scratch", m))
+    | Documentation(m) => Documentation(slides("doc", m))
+    | Exercises(_) | Tutorial(_) | Config(_) => model
+    };
+  };
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"
