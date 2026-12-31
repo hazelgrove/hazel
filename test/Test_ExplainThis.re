@@ -2249,19 +2249,23 @@ let tests = (
         let folded =
           statics(AtOnce.exp("0 : ^^fold(Int)"))
           |> Id.Map.data
-          |> List.filter_map(~f=info =>
+          |> List.filter(~f=info =>
                switch (info) {
                | Info.InfoTyp({ user_term: { term: Projector(_), _ }, _ }) =>
-                 Option.map(doc_of(~docs, info), ~f=d =>
-                   Web.ExplainThisForm.show_form_id(d.form.id)
-                 )
-               | _ => None
+                 true
+               | _ => false
                }
              );
-        Alcotest.(check(list(string)))(
-          "the folded type",
-          ["IntTyp"],
-          folded,
+        Alcotest.(check(int))("one folded type", 1, List.length(folded));
+        let decision = ET.decide(~docs, ~indicated=None, List.hd(folded));
+        Alcotest.(check(bool))(
+          "the explanation describes the fold",
+          true,
+          switch (decision) {
+          | Prose(msg) =>
+            String.is_substring(msg, ~substring="fold hides a type")
+          | _ => false
+          },
         );
       },
     ),
