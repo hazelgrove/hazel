@@ -1059,9 +1059,13 @@ let export_work = (~signed, n) => {
 
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
-  | ["--typing", shape, n] =>
+  | [("--typing" | "--actions") as mode, shape, n] =>
     let (target, program) =
-      EditorWork.drawing_program(~brackets=false, shape, int_of_string(n));
+      EditorWork.drawing_program(
+        ~brackets=String.equal(mode, "--actions"),
+        shape,
+        int_of_string(n),
+      );
     print_endline(target);
     print_string(program);
   | ["--completion", shape, n] => completion_counts(shape, int_of_string(n))
@@ -1102,7 +1106,7 @@ let () =
   | []
   | [_, _, ..._] =>
     prerr_endline(
-      "usage: scaling.bc.js --list | --completion SHAPE LINES | --typing SHAPE LINES | [--verbose] FAMILY",
+      "usage: scaling.bc.js --list | --completion SHAPE LINES | (--typing | --actions) SHAPE LINES | [--verbose] FAMILY",
     );
     exit(2);
   };
