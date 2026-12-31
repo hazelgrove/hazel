@@ -8,7 +8,7 @@
 
    [types] says how long a changed type is remembered, so that a type object
    shared by many places stays one: TypWalk.once, TypWalk.once_in_term, or
-   Fn.id to change each occurrence by itself. */
+   Fn.id for each written occurrence. Hidden runtime types stay shared. */
 type type_callback =
   (TermBase.Typ.t => TermBase.Typ.t, TermBase.Typ.t) => TermBase.Typ.t;
 
@@ -28,10 +28,12 @@ let typ:
   ) =>
   TermBase.Typ.t;
 
-/* Observe the same tags starting at a term of any sort. */
+/* Observe the same tags starting at a term of any sort. For printing,
+   [syntax_only] skips captured environments and cached constructor types. */
 let iter:
   (
     ~types: type_callback => type_callback,
+    ~syntax_only: bool=?,
     ~on_any: TermBase.Any.t => unit=?,
     IdTagged.IdTag.t => unit,
     TermBase.Any.t

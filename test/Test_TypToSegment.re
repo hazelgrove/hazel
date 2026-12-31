@@ -929,70 +929,117 @@ let shown_text = ty => {
   Printer.of_segment(~holes="?", seg);
 };
 
-/* Omit the closer inside a list, so the unfinished type has the same
-   precedence alone and as a tuple entry. */
+/* The payload is complete. Omit one or two closers, including a list
+   whose only closing bracket belongs to the inner list. */
 let unfinished_types = {
   open QCheck.Gen;
   let gen = {
-    let* opener = oneof_list(["+ A(", "+ A + B(", "(", "(x=", "["]);
+    let* opener = oneof_list(["+ A(", "+ A((", "+ A + B(", "(", "(x=", "["]);
     let+ ty = quick_types.gen;
     "[" ++ opener ++ QCheck_Util.show_core_typ(ty) ++ "]";
   };
   QCheck.make(~print=Fn.id, gen);
 };
 
+let unfinished = text =>
+  switch (AtOnce.exp("1 : " ++ text).term) {
+  | Asc(_, t) => t
+  | _ => QCheck.Test.fail_report("expected an ascription")
+  };
+
+let pair_text = (a, b) =>
+  shown_text(Typ.fresh(Prod([Unlabeled(a), Unlabeled(b)])));
+
+/* A shared type must print just as two independent parses do. */
+let same_as_independent = (text, ty, actual) => {
+  let expected = pair_text(ty, unfinished(text));
+  String.equal(expected, actual)
+  || QCheck.Test.fail_reportf(
+       "Independent copies printed %s, shared copies %s",
+       expected,
+       actual,
+     );
+};
+
+/* Each missing closer in the input must still be missing twice in the pair.
+   Balanced grouping added or removed by the printer cancels out. */
+let missing_twice = (text, actual) =>
+  List.for_all(
+    [('(', ')'), ('[', ']')],
+    ~f=((left, right)) => {
+      let unclosed = s =>
+        String.count(s, ~f=Char.equal(left))
+        - String.count(s, ~f=Char.equal(right));
+      unclosed(actual) == 2
+      * unclosed(text)
+      || QCheck.Test.fail_reportf(
+           "Missing %c twice: %s became %s",
+           right,
+           text,
+           actual,
+         );
+    },
+  );
+
 let shown_twice =
   QuickAndSlow.law(
     ~quick=3,
     ~count=500,
-    "an unfinished type prints the same in both copies",
+    "Shared copies print independently with both sets of missing delimiters",
     unfinished_types,
     text => {
-      let e = AtOnce.exp("1 : " ++ text);
-      let ty =
-        switch (e.term) {
-        | Asc(_, t) => t
-        | _ => QCheck.Test.fail_report("expected an ascription")
-        };
-      let unfinished = ref(false);
-      TermTags.iter(
-        ~types=Fn.id,
-        (tag: IdTagged.IdTag.t) =>
-          if (!List.is_empty(tag.incomplete)) {
-            unfinished := true;
-          },
-        Typ(ty),
-      );
-      if (! unfinished^) {
-        QCheck.Test.fail_report("no missing delimiter");
-      };
-      let pair = second =>
-        shown_text(Typ.fresh(Prod([Unlabeled(ty), Unlabeled(second)])));
-      let expected =
-        switch (AtOnce.exp("1 : " ++ text).term) {
-        | Asc(_, other) => pair(other)
-        | _ => QCheck.Test.fail_report("expected a second ascription")
-        };
-      let actual = pair(ty);
-      String.equal(expected, actual)
-      || QCheck.Test.fail_reportf("Expected %s, got %s", expected, actual);
+      let ty = unfinished(text);
+      let actual = pair_text(ty, ty);
+      missing_twice(text, actual) && same_as_independent(text, ty, actual);
     },
   );
 
-let shown_var_tests = [
-  test_case("Two occurrences keep the unfinished application", `Quick, () => {
-    List.iter(
-      ["[(Int]", "[+ A(Int]"],
-      ~f=text => {
-        let e = AtOnce.exp("let p : " ++ text ++ " = ? in (p, p)");
-        let single = AtOnce.exp("let p : " ++ text ++ " = ? in p");
-        let show = e =>
-          shown_text(Option.value_exn(Test_Statics_Prelude.type_of(e)));
-        let one = show(single);
-        check(string, text, "(" ++ one ++ ", " ++ one ++ ")", show(e));
+let unfinished_examples =
+  List.map(
+    [
+      ("let p : [(Int] = ? in (p, p)", "([(Int], [(Int])"),
+      ("let p : [+ A(Int] = ? in (p, p)", "([+ A(Int], [+ A(Int])"),
+      ("let p : [+ A(Int] = ? in (p, p) + 1", "([+ A(Int], [+ A(Int])"),
+      ("let p : [+ A((Int] = ? in (p, p)", "([+ A((Int], [+ A((Int])"),
+    ],
+    ~f=((src, expected)) =>
+    test_case(
+      src,
+      `Quick,
+      () => {
+        let e = AtOnce.exp(src);
+        let ty =
+          switch (e.term) {
+          | Let(_, _, { term: BinOp(_, pair, _), _ }) =>
+            let info =
+              Statics.Map.lookup_exp(
+                Exp.rep_id(pair),
+                Test_Statics_Prelude.statics(e),
+              )
+              |> Option.value_exn;
+            info.syn_ty;
+          /* Other examples display the entire result. */
+          | _ => Test_Statics_Prelude.type_of(e) |> Option.value_exn
+          };
+        check(string, src, expected, shown_text(ty));
       },
     )
-  }),
+  );
+
+let shown_var_tests = [
+  test_case(
+    "An open outer list keeps its line break in a pair",
+    `Quick,
+    () => {
+      let ty = unfinished("[[Int]");
+      check(
+        string,
+        "two open lists",
+        "[[Int]\n\n, [[Int]",
+        pair_text(ty, ty),
+      );
+    },
+  ),
   test_case(
     "a signature's member is tagged at each of its uses",
     `Quick,
@@ -1411,7 +1458,10 @@ let tests = [
   ("TypToSegment.Regions", region_tests),
   ("TypToSegment.Applied", applied_tests),
   ("TypToSegment.Parens", parens_tests),
-  ("TypToSegment.ShownVars", shown_var_tests @ shown_twice),
+  (
+    "TypToSegment.ShownVars",
+    shown_var_tests @ unfinished_examples @ shown_twice,
+  ),
   (
     "TypToSegment.Ids",
     count_tests

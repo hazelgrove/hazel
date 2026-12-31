@@ -633,26 +633,58 @@ let library_frame_tests = [
     "Library ids do not depend on the process that built the library",
     `Quick,
     () => {
-      /* Each process builds the library once with its own random ids;
-         rebuilding map's term with fresh ids stands in for another one. */
-      let map = library_term("map");
-      let elsewhere = with_fresh_ids(map);
-      check(
-        bool,
-        "the stand-in has other ids",
-        false,
-        ids_of_term(elsewhere) == ids_of_term(map),
-      );
-      check(
-        bool,
-        "its stable ids are the same",
-        true,
-        ids_of_term(BuiltinsUtil.with_stable_ids("map", elsewhere))
-        == ids_of_term(map),
-      );
+    /* Rebuild each bare definition from independent input IDs, before
+       attaching dependencies with names of their own. */
+    List.iter(
+      Builtins.builtins,
+      ~f=builtin => {
+        let (name, own) = BuiltinsUtil.imp_of_builtin(builtin);
+        let elsewhere = with_fresh_ids(own);
+        let ids = ids_of_term(own);
+        check(
+          bool,
+          name ++ " fresh input",
+          false,
+          ids_of_term(elsewhere) == ids,
+        );
+        check(
+          bool,
+          name ++ " rebuilt independently",
+          true,
+          ids == ids_of_term(BuiltinsUtil.with_stable_ids(name, elsewhere)),
+        );
+      },
+    )
+  }),
+  test_case(
+    "The two equals tiles receive stable ids",
+    `Quick,
+    () => {
       let record = parse_exp("(a=1, b=2).a");
-      let stable = e =>
-        ids_of_term(BuiltinsUtil.with_stable_ids("record", e));
+      let stable = e => {
+        let numbered = BuiltinsUtil.with_stable_ids("record", e);
+        let equals = ref([]);
+        ignore(
+          Exp.map_term(
+            ~f_eq=
+              tag => {
+                equals := tag.ids @ equals^;
+                tag;
+              },
+            numbered,
+          ),
+        );
+        check(int, "both equals tiles", 2, List.length(equals^));
+        check(
+          bool,
+          "both numbered",
+          true,
+          List.for_all(equals^, ~f=id =>
+            Char.equal(Id.to_string(id).[14], '5')
+          ),
+        );
+        (ids_of_term(numbered), equals^);
+      };
       check(
         bool,
         "nor do those of labels and their `=`",
@@ -666,6 +698,7 @@ let library_frame_tests = [
     `Quick,
     () => {
       let captures = ref(0);
+      let seen = Hash_set.create((module Id));
       List.iter(
         Environment.to_list(Builtins.env_init),
         ~f=((name, e)) => {
@@ -692,12 +725,20 @@ let library_frame_tests = [
             | _ => e
             };
           let ids = ids_of_term(own);
+          List.iter(
+            ids,
+            ~f=id => {
+              if (Hash_set.mem(seen, id)) {
+                failf("%s reused builtin id %s", name, Id.to_string(id));
+              };
+              Hash_set.add(seen, id);
+            },
+          );
           check(
             bool,
             name,
             true,
             ids != []
-            && !List.contains_dup(ids, ~compare=Id.compare)
             && List.for_all(ids, ~f=id =>
                  Char.equal(Id.to_string(id).[14], '5')
                ),

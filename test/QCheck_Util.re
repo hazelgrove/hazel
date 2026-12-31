@@ -767,3 +767,30 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
     exp([], Gen.int_range(4, 12, rs));
   };
 };
+
+/* Surface generators finish every tile. Add an unfinished annotation
+   with several tiles, each missing a different part. */
+let incomplete_terms = {
+  let gen = {
+    open Gen;
+    let+ n = int_range(2, 5);
+    let ids = List.init(n, ~f=_ => Id.mk());
+    let incomplete =
+      List.mapi(ids, ~f=(i, id) =>
+        (
+          id,
+          {
+            IdTagged.IdTag.present: [i],
+            prefixes: [],
+          },
+        )
+      );
+    let space = Haz3lcore.Secondary.mk_space(Id.mk());
+    let ann = IdTagged.IdTag.mk(~incomplete, ids, ([space], []));
+    IdTagged.FreshGrammar.Exp.multi_hole(
+      ~ann,
+      [Exp(Exp.fresh(EmptyHole))],
+    );
+  };
+  make(~print=Exp.show, gen);
+};

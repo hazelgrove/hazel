@@ -29,7 +29,14 @@ let copy_tag = (tag: IdTagged.IdTag.t, ids): IdTagged.IdTag.t => {
 let fresh = tag => copy_tag(tag, [new_id(tag)]);
 
 let traversal =
-    (~types, ~keep_singletons=false, ~value=false, ~on_any=_ => (), change) => {
+    (
+      ~types,
+      ~keep_singletons=false,
+      ~value=false,
+      ~syntax_only=false,
+      ~on_any=_ => (),
+      change,
+    ) => {
   /* A singleton tuple may be drawn by its only `=`. In that case the
      tuple and the `=` have the same ids. Keep that association only
      within this occurrence, even if another tuple is nested inside. */
@@ -117,7 +124,7 @@ let traversal =
     };
   let owns = (node, eq: IdTagged.IdTag.t) =>
     keep_singletons && List.equal(Id.equal, IdTagged.ids(node), eq.ids);
-  let f_typ =
+  let visit_type =
     types((continue, ty: Typ.t) =>
       switch (ty.term) {
       | Prod([Labeled(eq, _, _)]) => visit(continue, ty, owns(ty, eq))
@@ -145,6 +152,25 @@ let traversal =
       | _ => f(continue, ty)
       }
     );
+  /* Printed syntax may require a new id for each occurrence. Types in
+     cached constructors and captures are never printed and can stand
+     for exponentially many occurrences. Share those by object even
+     during a per-occurrence walk. */
+  let hidden = ref(false);
+  let cached = lazy(TypWalk.once_in_term(visit_type));
+  let f_typ = (go, t) =>
+    hidden^ ? Lazy.force(cached, go, t) : visit_type(go, t);
+  let runtime = (map, item) =>
+    if (syntax_only) {
+      item;
+    } else if (hidden^) {
+      map(item);
+    } else {
+      hidden := true;
+      let result = map(item);
+      hidden := false;
+      result;
+    };
   let drv = DrvGrammar.map_any_annotation(change);
   let f_any = (continue, any: TermBase.Any.t) => {
     on_any(any);
@@ -185,20 +211,10 @@ let traversal =
      environments in this walk, including those of captured functions. */
   /* A serialized copy can carry the same environment id. Only a
      physically shared prefix has a single set of occurrences to copy. */
-  let envs = ref(Id.Map.empty);
-  let once = (id, original, rebuild) => {
-    let copies = Id.Map.find_multi(envs^, id);
-    switch (List.Assoc.find(copies, original, ~equal=phys_equal)) {
-    | Some(env) => env
-    | None =>
-      let env = rebuild();
-      envs := Id.Map.add_multi(envs^, ~key=id, ~data=(original, env));
-      env;
-    };
-  };
+  let memo = Environment.memo(~same=phys_equal);
   let rec exp = e => apply(Exp.map_term, f_exp, f_pat, e)
   and typ = t => apply(Typ.map_term, f_exp, f_pat, t)
-  and environment = env => Environment.map(~once, exp, env)
+  and environment = env => Environment.map(~memo, exp, env)
   and f_exp = (continue, e: Exp.t): Exp.t => {
     let e =
       switch (e.term) {
@@ -209,7 +225,7 @@ let traversal =
     switch (e.term) {
     | Constructor(c, Some(Some(t))) => {
         ...e,
-        term: Constructor(c, Some(Some(typ(t)))),
+        term: Constructor(c, Some(Some(runtime(typ, t)))),
       }
     | DrvQuote(d, sort) => {
         ...e,
@@ -217,11 +233,11 @@ let traversal =
       }
     | Closure(env, body) => {
         ...e,
-        term: Closure(environment(env), body),
+        term: Closure(runtime(environment, env), body),
       }
     | FixF(p, body, Some(env)) => {
         ...e,
-        term: FixF(p, body, Some(environment(env))),
+        term: FixF(p, body, Some(runtime(environment, env))),
       }
     /* All fields of these were handled by continue. They are listed so that
        a new form is asked whether map_term leaves something of it out. */
@@ -282,7 +298,7 @@ let traversal =
     switch (p.term) {
     | Constructor(c, Some(Some(t))) => {
         ...p,
-        term: Constructor(c, Some(Some(typ(t)))),
+        term: Constructor(c, Some(Some(runtime(typ, t)))),
       }
     /* As in f_exp. */
     | Constructor(_, None | Some(None))
@@ -316,12 +332,14 @@ let exp = (~types, change, e) => traversal(~types, change).exp(e);
 let typ = (~types, ~keep_singletons=false, change, ty) =>
   traversal(~types, ~keep_singletons, change).typ(ty);
 
-let iter = (~types, ~on_any=?, note, any) => {
+let iter = (~types, ~syntax_only=?, ~on_any=?, note, any) => {
   let keep = tag => {
     note(tag);
     tag;
   };
-  ignore(traversal(~types, ~on_any?, keep).any(any): TermBase.Any.t);
+  ignore(
+    traversal(~types, ~syntax_only?, ~on_any?, keep).any(any): TermBase.Any.t,
+  );
 };
 
 let copy_exp = e =>

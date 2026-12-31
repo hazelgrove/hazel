@@ -59,9 +59,9 @@ let expected = (~wrapped, sexp) => {
     /* A sum's constructor name is presented as a type variable so its tile
        can be renamed along with the types. */
     | List([Atom("Variant"), _, ann, payload]) => {
-        let { ConstructorMap.ids, _ } =
+        let { ConstructorMap.ids, secondary } =
           ConstructorMap.variant_ann_of_sexp(ann);
-        add(Node(annotation(IdTagged.IdTag.mk_internal(ids))));
+        add(Node(annotation(IdTagged.IdTag.mk(ids, secondary))));
         walk(payload);
       }
     /* Derivations have their own walk. The environment of a closure or
@@ -743,6 +743,163 @@ module Coverage = {
   };
 };
 
+let captured = (n, value) => {
+  let env =
+    List.fold(List.init(n, ~f=Fn.id), ~init=Environment.empty, ~f=(env, _) =>
+      Environment.extend(env, ("x", value))
+    );
+  Exp.fresh(FixF(Pat.fresh(Wild), Exp.fresh(Var("x")), Some(env)));
+};
+
+let environment = (e: Exp.t) =>
+  switch (e.term) {
+  | FixF(_, _, Some(env)) => env
+  | _ => Alcotest.fail("lost fixpoint environment")
+  };
+
+/* A flat chain of shadowing bindings needs no stack per binding. */
+let long_environment = () => {
+  let n = 5000;
+  let original = Exp.fresh(EmptyHole);
+  let copy = Exp.replace_all_ids(captured(n, original));
+  let count =
+    Environment.fold(
+      ((_, e), count) => {
+        if (Id.equal(Exp.rep_id(e), Exp.rep_id(original))) {
+          Alcotest.fail("original binding survived");
+        };
+        count + 1;
+      },
+      0,
+      environment(copy),
+    );
+  Alcotest.check(Alcotest.int, "all bindings", n, count);
+};
+
+/* Sharing in a worker message must not conflate a copy with its source. */
+let serialized_copy = () => {
+  let source = captured(1, AtOnce.exp("(1"));
+  let copy = Exp.replace_all_ids(source);
+  let (send, receive) =
+    Util.StructureShareSexp.structure_share_in(Exp.sexp_of_t, Exp.t_of_sexp);
+  let read = e =>
+    Environment.lookup(environment(e), "x") |> Option.value_exn;
+  let original = read(source);
+  let fresh = read(copy);
+  let different =
+    !Id.equal(Exp.rep_id(original), Exp.rep_id(fresh))
+    && !List.is_empty(original.annotation.incomplete)
+    && List.is_empty(fresh.annotation.incomplete);
+  Alcotest.check(
+    Alcotest.bool,
+    "fresh before serialization",
+    true,
+    different,
+  );
+  let pair = IdTagged.FreshGrammar.Exp.tuple([source, copy]);
+  switch (receive(send(pair)).term) {
+  | Tuple([Unlabeled(a), Unlabeled(b)]) =>
+    let same = (x, y) =>
+      Sexp.equal(Exp.sexp_of_t(x), Exp.sexp_of_t(read(y)));
+    Alcotest.check(
+      Alcotest.bool,
+      "original and copy survive together",
+      true,
+      same(original, a) && same(fresh, b),
+    );
+  | _ => Alcotest.fail("lost pair")
+  };
+};
+
+/* Mask collection and printing see only the syntax of a fixpoint. */
+let visible_work = () => {
+  open Haz3lcore;
+  let work = n => {
+    let e = captured(n, AtOnce.exp("(1"));
+    let before = IdTagged.built^;
+    let masks = ExpToSegment.collect_shard_masks(Exp(e));
+    let after = IdTagged.built^;
+    ignore(ExpToSegment.read_exp_to_segment(e));
+    (Id.Map.length(masks), after - before, IdTagged.built^ - after);
+  };
+  Alcotest.check(
+    Alcotest.triple(Alcotest.int, Alcotest.int, Alcotest.int),
+    "same masks and work regardless of captures",
+    work(0),
+    work(200),
+  );
+};
+
+/* A type hidden on a constructor costs at most linear work in its objects. */
+let hidden_type =
+  Test_TypWalk.at_once(
+    ~count=IdTagged.built,
+    ~n=6,
+    "Constructor caches stay shared during display",
+    depth => {
+      let cached = Test_TypWalk.functions(depth, Typ.fresh_atom(Int));
+      let c = Exp.fresh(Constructor("A", Some(Some(cached))));
+      let hole = Typ.fresh(Unknown(Hole(MultiHole([Exp(c)]))));
+      ignore(Typ.uniquify_ids(hole));
+      ignore(Typ.show_vars_in([hole], hole));
+    },
+  );
+
+/* A stable renaming carries every mask to the same position among the tiles. */
+let mask_positions = (tag: IdTagged.IdTag.t) =>
+  List.map(tag.incomplete, ~f=((id, mask)) =>
+    switch (List.findi(tag.ids, ~f=(_, key) => Id.equal(id, key))) {
+    | None => QCheck.Test.fail_report("mask names a discarded tile")
+    | Some((i, _)) => (i, mask)
+    }
+  );
+
+/* Stable copies preserve layout and value copies have none. */
+let copies_layout = (e: Exp.t) => {
+  let stable = BuiltinsUtil.with_stable_ids("test", e);
+  let value = Exp.replace_all_ids(e);
+  let source = e.annotation;
+  Poly.equal(mask_positions(source), mask_positions(stable.annotation))
+  && Poly.equal(source.secondary, stable.annotation.secondary)
+  && List.for_all(stable.annotation.ids, ~f=id =>
+       !List.mem(source.ids, id, ~equal=Id.equal)
+     )
+  && List.is_empty(value.annotation.incomplete)
+  && Poly.equal(value.annotation.secondary, IdTagged.IdTag.empty_secondary)
+  || QCheck.Test.fail_report(
+       "stable copies rename masks and value copies drop layout",
+     );
+};
+
+let sum_layout = () => {
+  let e = AtOnce.exp("type T = + A #hi# + B in 1");
+  let layout = (e: Exp.t) =>
+    switch (e.term) {
+    | TyAlias(_, { term: Sum([Variant("A", ann, _), ..._]), _ }, _) =>
+      ann.secondary
+    | _ => Alcotest.fail("expected a sum with a comment")
+    };
+  let original = layout(e);
+  Alcotest.check(
+    Alcotest.bool,
+    "comment on A",
+    false,
+    Poly.equal(original, ([], [])),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "stable layout",
+    true,
+    Poly.equal(original, layout(BuiltinsUtil.with_stable_ids("sum", e))),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "value drops layout",
+    true,
+    Poly.equal(([], []), layout(Exp.replace_all_ids(e))),
+  );
+};
+
 let tests = (
   "Map term",
   QuickAndSlow.law(
@@ -767,7 +924,35 @@ let tests = (
       cases(2),
       copies,
     )
+  @ QuickAndSlow.law(
+      ~quick=12,
+      ~count=200,
+      "Copies rename or discard incomplete tiles",
+      QCheck_Util.incomplete_terms,
+      copies_layout,
+    )
   @ [
+    Alcotest.test_case(
+      "Variant comments belong to source copies only",
+      `Quick,
+      sum_layout,
+    ),
+    Alcotest.test_case(
+      "Printing skips captured environments",
+      `Quick,
+      visible_work,
+    ),
+    hidden_type,
+    Alcotest.test_case(
+      "Serialized captures stay distinct",
+      `Quick,
+      serialized_copy,
+    ),
+    Alcotest.test_case(
+      "A long flat environment copies on a bounded stack",
+      `Slow,
+      long_environment,
+    ),
     Alcotest.test_case(
       "f_any preserves sharing in types",
       `Quick,

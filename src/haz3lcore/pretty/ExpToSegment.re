@@ -3840,7 +3840,7 @@ let postfix_parens = (t: Tile.t): Tile.t =>
   |> Option.value(~default=t);
 
 /* A hole's pieces with grout between them, except before the parens
-   MakeTerm keeps for a postfix `(…)` (MakeTerm.hole_parens_annotation):
+   MakeTerm keeps for a postfix `(…)` (IdTagged.IdTag.hole_parens):
    those follow their head with nothing between, as typed (`1(?`), and
    print as the paren tile they came from, under its id. */
 let join_hole_pieces =
@@ -5710,7 +5710,8 @@ and label_to_pretty =
    or measure the result, re-deriving grout). Applies in all print
    modes: the completion is a semantic device, not user-typed syntax.
    Quoted derivations keep their masks too. Projectors retain their own syntax. */
-let iter_annotations = TermTags.iter(~types=TypWalk.once_in_term);
+let iter_annotations =
+  TermTags.iter(~types=TypWalk.once_in_term, ~syntax_only=true);
 
 /* Collect masks and look for pieces of holes in the same walk. The root
    accounts for one Any. A nested Any can also be the type inside
