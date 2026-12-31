@@ -993,25 +993,20 @@ and tuple_argument = (entries: list(TupleEntry.t(path))) =>
   }
 /* Only a tuple with known entries supplies their paths here. Compare
    asks about projections when it meets a written tuple and a name. */
-and as_argument = (s, p: path) =>
-  switch (p.about.parts) {
-  | Entries(parts) =>
-    switch (type_at(s, p)) {
-    | Some(Prod({ entries, _ })) =>
-      let leaf = x =>
-        Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
-      let project = name => field(s, p, name);
-      switch (
-        arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, parts)
-      ) {
-      | Some(tuple) => {
-          ...tuple,
-          called: p.called,
-        }
-      | None => p
-      };
-    | _ => p
-    }
+and as_argument = (s, ~expand, p: path, parts) =>
+  switch (type_at(s, p)) {
+  | Some(Prod({ entries, _ })) =>
+    let leaf = x => Option.map(path_of_known(s, ~this=p, x), ~f=expand);
+    let project = name => field(s, p, name);
+    switch (
+      arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, parts)
+    ) {
+    | Some(tuple) => {
+        ...tuple,
+        called: p.called,
+      }
+    | None => p
+    };
   | _ => p
   }
 and arguments
@@ -1057,14 +1052,22 @@ and arguments
   };
 }
 /* A path by its first name. One object of it is read once. */
-and path = (s, p: Part.path, env: env): path => {
+and path = (~argument_position=false, s, p: Part.path, env: env): path => {
   let known = typ => lazy(Some(typ));
   let part = part => value(s, part, env);
   let seen = lazy(ObjectTable.create());
-  let rec argument = p =>
-    ObjectTable.find_or_add(Lazy.force(seen), p, () =>
-      as_argument(s, read(p))
-    )
+  let named = lazy(ObjectTable.create());
+  /* Distinct written arguments can lead to the same named tuple. */
+  let rec expand = (p: path) =>
+    switch (p.about.parts) {
+    | Entries(parts) =>
+      ObjectTable.find_or_add(Lazy.force(named), p, () =>
+        as_argument(s, ~expand, p, parts)
+      )
+    | _ => p
+    }
+  and argument = p =>
+    ObjectTable.find_or_add(Lazy.force(seen), p, () => expand(read(p)))
   and read = (p: Part.path) =>
     switch (p) {
     | Root(x) => module_named(s, x)
@@ -1112,7 +1115,7 @@ and path = (s, p: Part.path, env: env): path => {
       step_into(p, Types(args), ~about=Known.result_of(p.about), typ)
       |> by_first_name(s, typ);
     };
-  read(p);
+  argument_position ? argument(p) : read(p);
 }
 and apply_path = (s, f, arg) => {
   let typ =
@@ -1291,7 +1294,9 @@ let argument = (ctx, ty, k: Known.t) =>
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);
 let argument_path = (s, ty) =>
-  Option.map(Part.argument(ty), ~f=p => as_argument(s, path(s, p, [])));
+  Option.map(Part.argument(ty), ~f=p =>
+    path(~argument_position=true, s, p, [])
+  );
 
 let at_known = (s, root, known, typ) => {
   let typ = lazy(Some(typ));
