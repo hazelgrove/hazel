@@ -130,6 +130,37 @@ let left_typ t =
   | InvalidToken -> give_up ()
   | OtherTyp -> t
 
+(* Literal paths are recognized by MakeTerm only inside call arguments,
+   including nested tuples and parentheses there, not in ordinary types. *)
+let rec check_path_literals ~in_argument = function
+  | PathLiteral _ -> if not in_argument then give_up ()
+  | TypParamAp (f, arg) ->
+      check_path_literals ~in_argument:false f;
+      check_path_literals ~in_argument:true arg
+  | ParenTyp t | IndicationTyp t -> check_path_literals ~in_argument t
+  | TupleType ts | TypTuple ts ->
+      List.iter ts ~f:(check_path_literals ~in_argument)
+  | TupLabelType (_, t) -> check_path_literals ~in_argument t
+  | ArrayType t | PolyType (_, t) | TypAbsType (_, t) | RecType (_, t) ->
+      check_path_literals ~in_argument:false t
+  | ArrowType (a, b) | BinHoleTyp (a, b) | PathInst (a, b) | PathAsc (a, b)
+  | ProdExtension (a, b) | ProdProjection (a, b) | ModuleProjection (a, b) ->
+      check_path_literals ~in_argument:false a;
+      check_path_literals ~in_argument:false b
+  | SumTyp entries ->
+      List.iter entries ~f:(function
+        | Variant (_, Some t) | BadEntry t ->
+            check_path_literals ~in_argument:false t
+        | Variant (_, None) -> ())
+  (* Signature items check their own member types when reduced. *)
+  | Sig _ | IntType | SIntType | StringType | FloatType | BoolType | NatType
+  | VoidType | UnknownType _ | TypVar _ | InvalidTyp _ | LabelType _
+  | ExplicitNonlabelType -> ()
+
+let root_typ t =
+  check_path_literals ~in_argument:false t;
+  t
+
 (* Types around a `⧖`, likewise. *)
 let hole_typ t1 t2 = BinHoleTyp (left_typ t1, left_typ t2)
 
@@ -750,7 +781,7 @@ nonAscriptingPat:
     | l = QUOTED_LABEL { LabelPat(l) }
     | OPEN_SQUARE_BRACKET; l = separated_list(COMMA, pat); CLOSE_SQUARE_BRACKET; { ListPat(l) }
     | c = CONSTRUCTOR_IDENT { ConstructorPat(c, None)}
-    | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { AscPat(ConstructorPat(c, None), t) }
+    | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { AscPat(ConstructorPat(c, None), root_typ t) }
     (* Base-type keywords are ordinary constructors in pat position too
        (JSON's Int/Float/Bool/String cases; `let (x : Int) ⧖ Bool` is a
        pattern-level hole beside a constructor pattern) — MakeTerm
@@ -805,7 +836,7 @@ funHoleChain:
 
 funAscAtom:
     | p = funConsPat; { p }
-    | p = funConsElem; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(left_pat p, t), q) }
+    | p = funConsElem; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(left_pat p, root_typ t), q) }
 
 (* Ascription binds tighter than cons, so it attaches to the cons element:
    `fun p : T :: q ->` is ConsPat(AscPat(p,T), q), as MakeTerm reads it.
@@ -813,7 +844,7 @@ funAscAtom:
 funConsElem:
     | p = appliedPat; { p }
     | p = negativePat; { p }
-    | p = funConsElem; COLON; t = ascTyp; { AscPat(left_pat p, t) } %prec PAT_ASC
+    | p = funConsElem; COLON; t = ascTyp; { AscPat(left_pat p, root_typ t) } %prec PAT_ASC
 
 funConsPat:
     | p = funConsElem; { p }
@@ -828,8 +859,8 @@ funPat:
       { TuplePat(p :: ps) }
 
 pat:
-    | p1 = pat; COLON; t1 = typ;  { AscPat(left_pat p1, t1) } %prec PAT_ASC
-    | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(left_pat p1, t1), q) }
+    | p1 = pat; COLON; t1 = typ;  { AscPat(left_pat p1, root_typ t1) } %prec PAT_ASC
+    | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(left_pat p1, root_typ t1), q) }
     (* | p1 = pat; AS; p2 = pat; { AsPat(p1, p2) } *)
     | p1 = pat; CONS; p2 = pat { ConsPat(left_pat p1, p2) }
     | p1 = pat; CONCAVE_HOLE; p2 = pat { hole_pat p1 p2 }
@@ -931,8 +962,8 @@ exp:
     | c = CONSTRUCTOR_IDENT { Constructor(c, None)}
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
-    | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { Constructor(c, Some(Some(t))) }
-    | e = exp; COLON; t = exp_asc_typ { Asc(left_exp e, t) }
+    | c = CONSTRUCTOR_IDENT; TILDE; t = typ_no_hole;  { Constructor(c, Some(Some(root_typ t))) }
+    | e = exp; COLON; t = exp_asc_typ { Asc(left_exp e, root_typ t) }
     | s = STRING { Atom (String s)}
     | OPEN_TRIPLE_CURLY; e = exp; CLOSE_TRIPLE_CURLY { IndicationExp(e) }
     | OPEN_PAREN; e = exp; CLOSE_PAREN { ParenExp(e) }
@@ -948,7 +979,7 @@ exp:
     | f = exp; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(after_asc f, TupleExp([TupLabel(exp_label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
     | THEOREM; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Theorem(i, e1, e2) } %prec LET_EXP
-    | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP
+    | USE; t = typ; IN; e = exp { Use(root_typ t, e) } %prec LET_EXP
     (* Bare tuples at a let: `let a, b = e in` / `let x = e1, e2 in` *)
     | LET; p = bareTuplePat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (p, e1, e2) } %prec LET_EXP
     | LET; i = pat; SINGLE_EQUAL; e1 = bareTupleExp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
@@ -971,10 +1002,10 @@ exp:
     |  E_EXP; s = STRING; { InvalidExp(s) }
     | s = INVALID { InvalidExp(s) }
     |  WILD {Deferral}
-    | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN; { TypAp(after_asc e, ty) }
+    | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN; { TypAp(after_asc e, root_typ ty) }
     | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN_FLOAT; label = exp
-        { Dot(TypAp(after_asc e, ty), label) } %prec DOT
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
+        { Dot(TypAp(after_asc e, root_typ ty), label) } %prec DOT
+    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ; IN; e = exp {TyAlias(tp, root_typ ty, e)} %prec LET_EXP
     | ERROR_HOLE; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {
         (* Conversion runs after the parser's fallback handler. Only pass it
            names that decode to an error. *)
@@ -1018,7 +1049,7 @@ mpat:
         match mp with
         | AscMPat (_, t1) when open_for_colon t1 -> give_up ()
         | ArgumentsMPat _ | TypeParamsMPat _
-        | AscMPat _ | VarMPat _ | InvalidMPat _ | EmptyHoleMPat -> AscMPat(mp, t)
+        | AscMPat _ | VarMPat _ | InvalidMPat _ | EmptyHoleMPat -> AscMPat(mp, root_typ t)
       }
 
 modItem:
@@ -1028,13 +1059,13 @@ modItem:
     | LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(i, e) }
     | LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(p, e) }
     | MODULE; mp = mpat; SINGLE_EQUAL; e = exp { ModItemModule(mp, e) }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
+    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, root_typ ty) }
     | e = exp { mod_exp e }
 
 sigItem:
     | QUESTION { SigItemHole }
     | LET; p = pat { SigItemLet p }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
+    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, root_typ ty) }
     | TYP; tp = tpat { SigItemTypeAbstract(tp) }
     | MODULE; mp = mpat {
         (* Here a gap can separate signature items, as in {module M:A ⧖ ()}.

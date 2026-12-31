@@ -394,6 +394,9 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
   };
   let places = [
     (path_arguments, "x : A (", ")"),
+    (path_arguments, "x : (", ")"),
+    (path_arguments, "x : [", "]"),
+    (path_arguments, "x : A @<", ">"),
     (typ, "type t =", "in 1"),
     (typ, "let x :", "= 1 in 2"),
     (typ, "fun x :", "-> 1"),
