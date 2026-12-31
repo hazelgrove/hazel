@@ -924,8 +924,8 @@ let check_incremental_runs =
       ~require_comparison: bool,
       /* The programs are random. If the first takes more steps than the limit,
          there is nothing to compare, and the law draws another. An edit may
-         make a program that does not end: then neither way may come to a
-         result, and the programs after it are not run. */
+         make a program that does not end: then the programs after it are not
+         run. */
       ~may_diverge=false,
       ~on_limit=() => (),
       /* Adjacent programs, the elaboration and state actually compared. */
@@ -986,7 +986,10 @@ let check_incremental_runs =
           on_limit()
         | (StepLimitExceeded, StepLimitExceeded) =>
           no_comparison("neither evaluation finished after the edit")
-        | (StepLimitExceeded, LimitedCompleted(_))
+        /* A reused result costs one step, so this run can end first. */
+        | (StepLimitExceeded, LimitedCompleted(_)) =>
+          on_limit();
+          no_comparison("only the run that reuses results finished");
         | (LimitedCompleted(_), StepLimitExceeded) =>
           failf("%s: only one evaluation finished after the edit", msg)
         }
@@ -1085,6 +1088,31 @@ let incremental_recursive_lets_tests =
       )
     )
   );
+
+/* The limit is one step less than the edited program takes from scratch. */
+let reuse_ends_within_the_limit = () => {
+  let exp =
+    parse_exp(
+      "let f = fun n -> if n == 0 then 0 else f(n - 1) in f(8) + f(3)",
+    );
+  let edited = replace_int_lit(~from=3, ~to_=7, exp);
+  let work =
+    Evaluator.evaluate_counting_work_limited(
+      ~step_limit=10_000,
+      ~env=Builtins.env_init,
+      elaborate(edited),
+    )
+    |> Option.value_map(~default=0, ~f=snd);
+  let limited = ref(0);
+  check_incremental_runs(
+    ~step_limit=work - 1,
+    ~msg="a run that reuses results",
+    ~require_comparison=false,
+    ~on_limit=() => incr(limited),
+    [(no_probes, exp), (no_probes, edited)],
+  );
+  check(int, "stopped at the limit once", 1, limited^);
+};
 
 let literal_edit_test = (name, src, ~from) =>
   test_case(
@@ -1499,6 +1527,11 @@ let tests = (
   @ cast_to_alias_law
   @ stepper_laws
   @ known_faults
+    test_case(
+      "Reuse may end within a limit that a run from scratch does not",
+      `Quick,
+      reuse_ends_within_the_limit,
+    ),
   @ recheck_steps
   @ literal_edit_tests
   @ incremental_recursive_lets_tests,
