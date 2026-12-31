@@ -6,6 +6,14 @@ type t = {
   agent: Agent.Model.t,
 };
 
+type calculate =
+  (
+    ~settings: Language.CoreSettings.t,
+    ~autoprobe_mode: Haz3lcore.AutoProbe.t,
+    ~is_edited: bool,
+    CellEditor.Model.t
+  ) =>
+  CellEditor.Model.t;
 let create = editor => {
   editor,
   agent: Agent.Utils.init(),
@@ -17,7 +25,7 @@ let finish =
     (
       ~settings: Settings.t,
       ~background,
-      ~calculate,
+      ~calculate: calculate,
       agent,
       slide: t,
       updated: Updated.t(CellEditor.Model.t),
@@ -58,7 +66,7 @@ let update =
       ~settings: Settings.t,
       ~schedule_action,
       ~background,
-      ~calculate,
+      ~calculate: calculate,
       action,
       slide: t,
     ) => {
