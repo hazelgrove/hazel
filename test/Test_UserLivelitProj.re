@@ -2156,6 +2156,51 @@ let error_count = (code: string): int =>
 /* Actions and livelit commands (BuiltinsAct, BuiltinsADT.LivelitCmd). */
 let action_tests = [
   test_case(
+    "a local refresh keeps the zipper and a later write sees the current model",
+    `Quick,
+    () => {
+      let z =
+        PersistentZipper.parse_text(
+          ~source="refresh",
+          ~root=Exp,
+          counter("^^livelit(^ctr(4))"),
+        )
+        |> Option.value_exn;
+      let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+      let id = List.hd_exn(parsed.projector_list);
+      let current = z =>
+        switch (Segment.find_ctx(Zipper.unselect_and_zip(z), id)) {
+        | Some((_, _, Projector(pr))) => pr.model
+        | _ => fail("expected counter")
+        };
+      let set = (z, value) =>
+        switch (
+          ProjectorPerform.go(
+            parsed.term_data,
+            SetModel(0, Livelit, value),
+            z,
+            parsed.projector_list,
+            [],
+            ~elaborated=parsed.term,
+            ~root=Exp,
+          )
+        ) {
+        | Ok(z) => z
+        | Error(_) => fail("local update rejected")
+        };
+      let initial = current(z);
+      check(bool, "same zipper", true, phys_equal(z, set(z, initial)));
+      let changed = set(z, "changed");
+      check(string, "changed", "changed", current(changed));
+      check(
+        string,
+        "restored before recalculation",
+        initial,
+        current(set(changed, initial)),
+      );
+    },
+  ),
+  test_case(
     "either side of a mixed conditional runs before the next read",
     `Quick,
     () => {

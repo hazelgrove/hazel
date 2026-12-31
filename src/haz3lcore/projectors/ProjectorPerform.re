@@ -591,6 +591,21 @@ let rec go =
   | SetModel(idx, kind, new_model) =>
     switch (idx_to_id(kind, idx)) {
     | None => Error(Cant_project)
+    /* A foreign write refreshes a livelit by sending the same local
+       model. Check the actual zipper, since two actions can precede the
+       next syntax calculation. Nested or missing targets fall through. */
+    | Some(id)
+        when
+          switch (kind) {
+          | Livelit =>
+            switch (Segment.find_ctx(Zipper.unselect_and_zip(z), id)) {
+            | Some((_, _, Projector(pr))) =>
+              String.equal(pr.model, new_model)
+            | _ => false
+            }
+          | _ => false
+          } =>
+      Ok(z)
     | Some(id) =>
       Ok(
         if (ProjectorCore.Kind.is_refractor(kind)) {
