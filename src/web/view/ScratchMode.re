@@ -863,7 +863,6 @@ module Update = {
           "Are you SURE you want to delete this slide? You will lose any existing code that you have written, and course staff have no way to restore it!",
         );
       if (confirmed) {
-        WorkerClient.cancel();
         let new_sp =
           ListUtil.remove_nth(model.current, model.scratchpads)
           |> Option.value(~default=model.scratchpads);
@@ -889,8 +888,12 @@ module Update = {
               );
         /* Cancelling the replacement of the last documentation slide
            leaves the original slide selected. */
-        List.is_empty(m.scratchpads)
-          ? return_quiet(model) : Updated.return(m);
+        if (List.is_empty(m.scratchpads)) {
+          model |> return_quiet;
+        } else {
+          WorkerClient.cancel();
+          Updated.return(m);
+        };
       } else {
         model |> return_quiet;
       };
@@ -958,11 +961,11 @@ module Update = {
           let parse = sexp =>
             CellEditor.Model.persistent_of_sexp(sexp)
             |> CellEditor.Model.unpersist(~settings=settings.core);
-          switch (
-            Store.sexp("the scratchpad file", parse, data) |> Store.accept
-          ) {
-          | None => model |> return_quiet
-          | Some(new_data) =>
+          switch (Store.sexp("the slide file", parse, data)) {
+          | Error(_) =>
+            Store.report("This file is not a Hazel slide. Nothing imported.");
+            model |> return_quiet;
+          | Ok(new_data) =>
             let scratchpads =
               ListUtil.put_nth(
                 model.current,

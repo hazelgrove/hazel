@@ -25,7 +25,7 @@ let import = (~import_log=_ => (), file) =>
     ~tutorial_lessons=TutorialSettings.lessons,
   );
 
-let reported = (substring, f) => {
+let with_alerts = f => {
   open Js_of_ocaml;
   let messages = ref([]);
   let alert = msg => messages := [Js.to_string(msg), ...messages^];
@@ -35,11 +35,15 @@ let reported = (substring, f) => {
       [("alert", Js.Unsafe.inject(Js.wrap_callback(alert)))],
       f,
     );
+  (value, messages^);
+};
+let reported = (substring, f) => {
+  let (value, messages) = with_alerts(f);
   check(
     bool,
     "named " ++ substring,
     true,
-    List.exists(messages^, ~f=String.is_substring(~substring)),
+    List.exists(messages, ~f=String.is_substring(~substring)),
   );
   value;
 };
@@ -170,23 +174,99 @@ let invalid_file = () => {
     );
   check(bool, "same history and page", true, phys_equal(edited, after));
   check(bool, "same store", true, phys_equal(before, HazelDB.cache^));
-  let after =
-    reported("scratchpad file", () =>
-      Test_SaveLeft.run(
-        edited,
-        Editors(Scratch(FinishImportScratchpad(Some("(")))),
-      )
+};
+
+/* Neither text of another kind nor a value of another type is a slide. */
+let import_of_another_file_changes_nothing = () => {
+  open Test_SaveLeft;
+  save("scratch", 0, [("A", "1")]);
+  let m = run_all(open_in(Scratch), [paste, undo]);
+  check(int, "redo before import", 1, Test_Undo.redo_len(m));
+  let import = file =>
+    with_alerts(() =>
+      run(m, Editors(Scratch(FinishImportScratchpad(Some(file)))))
     );
-  check(int, "no undo entry", 1, Test_Undo.undo_len(after));
-  check(
-    bool,
-    "editor untouched",
-    true,
-    phys_equal(
-      Test_SaveLeft.scratchpads(after),
-      Test_SaveLeft.scratchpads(edited),
-    ),
+  List.iter(
+    ["", "(", "let x = (1 in x", "((editor 1))"],
+    ~f=file => {
+      let (after, said) = import(file);
+      check(
+        bool,
+        "same slide",
+        true,
+        phys_equal(scratchpads(after), scratchpads(m)),
+      );
+      check(int, "undo", 0, Test_Undo.undo_len(after));
+      check(int, "redo", 1, Test_Undo.redo_len(after));
+      check(int, "told once", 1, List.length(said));
+      check(
+        bool,
+        "names a slide",
+        true,
+        String.is_substring(List.hd_exn(said), ~substring="slide"),
+      );
+    },
   );
+  let slide_file =
+    CellEditor.Model.from_persistent_zipper(
+      ~root=Exp,
+      Haz3lcore.PersistentZipper.of_slide_text("2"),
+    )
+    |> CellEditor.Model.sexp_of_persistent
+    |> Sexplib.Sexp.to_string;
+  let (after, said) = import(slide_file);
+  check(int, "a slide is imported", 1, Test_Undo.undo_len(after));
+  check(
+    string,
+    "imported text",
+    "2",
+    Seen.slide_text(List.hd_exn(scratchpads(after).scratchpads)),
+  );
+  check(list(string), "without a word", [], said);
+};
+
+/* Say yes to deletion but give no name for the new slide. */
+let last_slide_stays_without_a_new_name = () => {
+  open Js_of_ocaml;
+  let name = List.hd_exn(snd(Editors.Store.doc_defaults()));
+  save("doc", 0, [(name, "1")]);
+  let m = Test_SaveLeft.open_in(Documentation);
+  let asked = ref(false);
+  let prompt = (_, _) => {
+    asked := true;
+    Js.null;
+  };
+  let after =
+    FakePage.with_props(
+      FakePage.window,
+      [
+        ("confirm", Js.Unsafe.inject(Js.wrap_callback(_ => Js._true))),
+        ("prompt", Js.Unsafe.inject(Js.wrap_callback(prompt))),
+      ],
+      () =>
+      Test_SaveLeft.run(m, Editors(Scratch(DeleteSlide)))
+    );
+  check(bool, "asked for a name", true, asked^);
+  switch (after.current.editors) {
+  | Documentation(deck) =>
+    check(
+      list(string),
+      "the slide stays",
+      [name],
+      ScratchMode.Model.scratchpad_names(deck),
+    );
+    check(
+      string,
+      "still selected",
+      "1",
+      Seen.slide_text(List.nth_exn(deck.scratchpads, deck.current)),
+    );
+  | Scratch(_)
+  | Exercises(_)
+  | Config(_)
+  | Tutorial(_) => fail("left Documentation")
+  };
+  check(int, "nothing to undo", 0, Test_Undo.undo_len(after));
 };
 
 let rejected_log = () => {
@@ -636,6 +716,14 @@ let tests = (
     row("autosave preserves each damaged original", kept_originals),
     row("the assistant opens an available chat", chat_selection),
     row("invalid logs leave the log and page intact", rejected_log),
+    row(
+      "#3879 importing another file changes nothing",
+      import_of_another_file_changes_nothing,
+    ),
+    row(
+      "#3880 cancelling keeps the last Documentation slide",
+      last_slide_stays_without_a_new_name,
+    ),
   ]
   @ Law.tests,
 );

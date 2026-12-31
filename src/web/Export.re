@@ -56,6 +56,18 @@ let export_all = (~settings, ~instructor_mode, ~log) => {
 
 let parse_all = data => data |> Yojson.Safe.from_string |> all_of_yojson;
 
+/* Some files omit Documentation or Configuration. Announce omissions
+   only once we know the rest of the file can be applied. */
+let optional = (name, data, prepare): Store.prepared =>
+  String.is_empty(data)
+    ? Ok(
+        () =>
+          Store.report(
+            "No " ++ name ++ " in the file. Kept the existing " ++ name ++ ".",
+          ),
+      )
+    : prepare(data);
+
 let prepare_import =
     (~import_log, data, ~exercise_specs, ~tutorial_lessons): Store.prepared => {
   open Result.Syntax;
@@ -69,18 +81,23 @@ let prepare_import =
       all.explainThisModel,
     );
   let* scratch = ScratchMode.Persist.prepare_import("scratch", all.scratch);
-  let* doc = ScratchMode.Persist.prepare_import("doc", all.documentation);
+  let* doc =
+    optional(
+      "documentation",
+      all.documentation,
+      ScratchMode.Persist.prepare_import("doc"),
+    );
   let* config =
-    if (String.is_empty(all.configuration)) {
-      Ok(None);
-    } else {
+    optional("configuration", all.configuration, data =>
       Store.sexp(
         "configuration",
         ConfigurationMode.StoreConfig.t_of_sexp,
-        all.configuration,
+        data,
       )
-      |> Result.map(~f=Option.some);
-    };
+      |> Result.map(~f=(value, ()) =>
+           ConfigurationMode.StoreConfig.save(value)
+         )
+    );
   let* exercises =
     ExercisesMode.Store.prepare_import(all.exercise, ~exercise_specs);
   let+ lessons =
@@ -90,13 +107,7 @@ let prepare_import =
     ExplainThisModel.Store.save(explain);
     scratch();
     doc();
-    switch (config) {
-    | None =>
-      Store.report(
-        "The file has no configuration. Kept the existing configuration.",
-      )
-    | Some(value) => ConfigurationMode.StoreConfig.save(value)
-    };
+    config();
     exercises();
     lessons();
     import_log(all.log);
