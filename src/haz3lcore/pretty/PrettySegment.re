@@ -689,7 +689,9 @@ let takes_comma = (p: Piece.t) =>
       Precedence.right_takes_operand(~left, ~right=Precedence.comma)
     | Convex => false
     }
-  | _ => false
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => false
   };
 
 let split_at_comma =
