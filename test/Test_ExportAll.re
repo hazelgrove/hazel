@@ -411,9 +411,7 @@ let with_query = (query, f) => {
 let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
   let query =
     ScratchMode.Update.share_params(pad)
-    |> List.filter_map(~f=((k, v)) =>
-         Option.map(v, ~f=value => (k, value))
-       )
+    |> List.map(~f=((k, v)) => (k, Option.value_exn(v)))
     |> Js_of_ocaml.Url.encode_arguments;
   with_query(query, () => ScratchMode.integrate_share(~settings, model));
 };
@@ -482,9 +480,78 @@ let truncated_share = () => {
   });
 };
 
+/* Opening the link saves its pad once, leaving the other URL fields intact. */
+let consumes_share = (query, address, name, text) => {
+  let opened = load_pad();
+  check_current(name, text, opened);
+  check(string, "pending link", "https://hazel.org/?" ++ query, address());
+  Editors.Store.link_followed(Scratch(opened));
+  check(
+    string,
+    "consumes_share",
+    "https://hazel.org/?x&y=%20+#frag",
+    address(),
+  );
+  let saved = load_pad();
+  check_current(name, text, saved);
+  saved;
+};
+
+/* A reload after editing restores both the edit and the original pad. */
+let reload_keeps_both = (saved, name, edit) => {
+  save_text(saved, edit);
+  let m = load_pad();
+  check_current(name, edit, m);
+  let mine = "Scratchpad 1";
+  let names = ScratchMode.Model.scratchpad_names(m);
+  check(list(string), "reload_keeps_both", [mine, name], names);
+  let original =
+    ScratchMode.Persist.load_scratchpad(~settings, "scratch", mine);
+  check(string, "original", "42", pad_text(original));
+  true;
+};
+
+let shared_programs = {
+  open QCheck.Gen;
+  let gen = {
+    let* (text, choices) = Test_MenhirFuzz.arb_fuzzed.gen;
+    let* lines = int_bound(3);
+    let+ collide = bool;
+    let program = QCheck_Util.fuzz_whitespace(choices, text);
+    ("#shared# " ++ program ++ String.make(lines, '\n'), collide);
+  };
+  QCheck.make(~print=QCheck.Print.(pair(string, bool)), gen);
+};
+
+let share_reload =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    "a share opens once and reloading preserves both pads",
+    shared_programs,
+    ((text, collide)) => {
+      let name = collide ? "Scratchpad 1" : "New + %";
+      let params =
+        Js_of_ocaml.Url.encode_arguments([
+          ("name", name),
+          ("share", Util.StringUtil.compress(text)),
+        ]);
+      let query = "x&" ++ params ++ "&y=%20+#frag";
+      let expected = collide ? name ++ " (shared)" : name;
+      with_link(
+        query,
+        address => {
+          let saved = consumes_share(query, address, expected, text);
+          reload_keeps_both(saved, expected, "0; " ++ text);
+        },
+      );
+    },
+  );
+
 let tests = (
   "ExportAll",
   share_roundtrip
+  @ share_reload
   @ [
     test_case(
       "a share link with invalid URL encoding is ignored",
