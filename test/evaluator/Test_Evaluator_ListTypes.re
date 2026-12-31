@@ -617,7 +617,9 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
       );
       Exp.fast_equal_ignoring_list_types(compared(shortcut), compared(each))
       || QCheck.Test.fail_reportf(
-           "%s\nat %s is: %s\nand each part cast: %s",
+           "SHORT %s\nEACH %s\nEND %s\nat %s is: %s\nand each part cast: %s",
+           Exp.show_term(compared(shortcut).term),
+           Exp.show_term(compared(each).term),
            QCheck_Util.show_core_exp(v),
            name,
            QCheck_Util.show_core_exp(shortcut),
@@ -939,6 +941,16 @@ let law = QuickAndSlow.law;
 let tests = (
   "Evaluator.List: random lists keep their types",
   [
+    Alcotest.test_case("tmp each part 0", `Quick, () =>
+      try(Alcotest.(check(bool))("same", true, casts_as_each_part(("type S0 = + N + B(([?]), S0) in type S1 = + N + B(([?]), S1) in type S2 = + N + B(([Int]), S2) in ", "(B((if ? then [1] else []), N) : S1)")))) {
+      | QCheck.Test.Test_fail(_, l) => Alcotest.fail(String.concat(~sep="\n", l))
+      }
+    ),
+    Alcotest.test_case("tmp each part 1", `Quick, () =>
+      try(Alcotest.(check(bool))("same", true, casts_as_each_part(("type S0 = + N + B((a=[?]), S0) + L([S0]) in type S1 = + N + B((a=[?]), S1) + L([S1]) in type S2 = + N + B((a=?), S2) + L([S2]) in ", "(fun (x : S1) -> x)((B(rev_append([[1]], (1 : ?)), ((N : S0) : ?)) : S1) : ?)")))) {
+      | QCheck.Test.Test_fail(_, l) => Alcotest.fail(String.concat(~sep="\n", l))
+      }
+    ),
     one({|let x : ? = "a" in x :: ([] : [Int])|}),
     one({|(["a"] : [?]) @ ([] : [Int])|}),
     one({|reverse(["a"]) @ ([] : [Int])|}),
