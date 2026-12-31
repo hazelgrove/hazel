@@ -310,17 +310,10 @@ let examples = {
         );
       },
     ),
-    test_case(
-      "Known fault #3948: select enclosing term skips a partly selected word",
-      `Quick,
-      () => {
-        let z = perform(mk_zipper("¦ab"), sel_r(1));
-        check(string, "before", "a", copied_text(z));
-        switch (perform_one(Select(Term(Current)), z)) {
-        | Error(Cant_select) => ()
-        | _ => fail("check that the whole word ab is now selected")
-        };
-      },
+    test(
+      ~name="The enclosing term of the first letter is the word",
+      ~acts=mk("¦ab+1") @ sel_r(1) @ [Action.Select(Term(Current))],
+      ~goal="§ab¦+1",
     ),
   ];
 };
