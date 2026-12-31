@@ -152,33 +152,66 @@ let possible = (arity, def) =>
   };
 
 /* Match by the same label claims as tuple checking, at every depth. */
-let rec function_names = (p, def) =>
+let rec functions = (p, def) =>
   switch (Pat.unannotated(p).term, definition_head(def).term) {
   | (Tuple(ps), Tuple(es)) when List.length(ps) == List.length(es) =>
-    let es = TupleEntry.arrange(~place=TupleEntry.term_claim, ~entry=TupleEntry.term_claim, ps, es);
-    List.concat(List.map2_exn(ps, es, ~f=(p,e) =>
-      function_names(TupleEntry.value(p), TupleEntry.value(e))));
-  | (Var(x), _) when is_fun(def) => [x]
+    let es =
+      TupleEntry.arrange(
+        ~place=TupleEntry.term_claim,
+        ~entry=TupleEntry.term_claim,
+        ps,
+        es,
+      );
+    List.concat(
+      List.map2_exn(ps, es, ~f=(p, e) =>
+        functions(TupleEntry.value(p), TupleEntry.value(e))
+      ),
+    );
+  | (Var(x), _) when is_fun(def) => [(x, definition_head(def))]
   /* Wildcards and unmatched or non-function entries bind no recursive name. */
   | _ => []
   };
 
-type group = {names: list(string), plain: list(TermBase.Exp.t)};
+type group = {
+  functions: list((string, TermBase.Exp.t)),
+  plain: list(TermBase.Exp.t),
+};
 
 let group = (p, def) => {
   let plain = ref([]);
-  ignore(map_eager(~changed=Fn.id, ~leaf=e => {plain := [e, ...plain^]; e}, def));
-  {names: function_names(p,def), plain: plain^};
+  ignore(
+    map_eager(
+      ~changed=Fn.id,
+      ~leaf=
+        e => {
+          plain := [e, ...plain^];
+          e;
+        },
+      def,
+    ),
+  );
+  {
+    functions: functions(p, def),
+    plain: plain^,
+  };
 };
 
-let outside = (group, e) => List.mem(group.plain,e,~equal=phys_equal);
-let binds = (group,x) => List.mem(group.names,x,~equal=String.equal);
+let outside = (group, e) => List.mem(group.plain, e, ~equal=phys_equal);
+let binds = (group, x) =>
+  List.exists(group.functions, ~f=((name, _)) => String.equal(name, x));
 
 /* Preserve annotations and binder ids in both source and elaborated patterns. */
 let pattern = (group, p) =>
-  Pat.map_term(~f_pat=(go,p: Pat.t) =>
-    switch (p.term) {
-    | Var(x) when !binds(group,x) => {...p, term: Wild}
-    /* Only a variable introduces a name. */
-    | _ => go(p)
-    }, p);
+  Pat.map_term(
+    ~f_pat=
+      (go, p: Pat.t) =>
+        switch (p.term) {
+        | Var(x) when !binds(group, x) => {
+            ...p,
+            term: Wild,
+          }
+        /* Only a variable introduces a name. */
+        | _ => go(p)
+        },
+    p,
+  );

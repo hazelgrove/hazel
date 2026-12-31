@@ -1845,7 +1845,12 @@ let with_quantified_aliases = (options, program) => {
 /* An integer expression with its local type declarations. */
 let gen_int = st => {
   let (scope, types) = gen_types(running, st);
-  "(" ++ with_quantified_aliases(running, written_out(types) ++ gen_exp(scope, Int, 2, st)) ++ ")";
+  "("
+  ++ with_quantified_aliases(
+       running,
+       written_out(types) ++ gen_exp(scope, Int, 2, st),
+     )
+  ++ ")";
 };
 
 /* Exercise a member read as the result of the program. A suspended

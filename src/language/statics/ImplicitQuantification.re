@@ -1407,11 +1407,7 @@ let strip_exp = (e: Exp.t): Exp.t =>
    outside the let that would quantify its header. */
 let as_written = (~ctx, ~show_ascriptions, ~show_implicit_quantifiers, any) =>
   if (show_implicit_quantifiers) {
-    WrittenNames.apart(
-      ~ctx,
-      ~same_type=Typ.equal_up_to_aliases(ctx),
-      any,
-    );
+    WrittenNames.apart(~ctx, ~same_type=Typ.equal_up_to_aliases(ctx), any);
   } else {
     let needed = ObjectTable.create();
     let keep = (~exposed, p) =>

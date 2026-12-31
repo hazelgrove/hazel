@@ -742,24 +742,35 @@ let tests = (
       {|let f = fun x -> x + 1 in f(2)|},
       Some(int()),
     ),
-    Alcotest.test_case("Only the eager call is unbound", `Quick, () => {
-      let code = "let (len, two) = (fun n -> if n < 1 then 0 else len(n - 1), len(2)) in len(two)";
-      let exp = AtOnce.exp(code);
-      let marks = errors(statics(exp));
-      Alcotest.check(Alcotest.int, "one error", 1, List.length(marks));
-      switch (exp.term) {
-      | Let(_, rhs, _) =>
-        let entry = switch (Language.Exp.strip_wrappers(rhs).term) {
-        | Tuple([_,entry]) => TupleEntry.value(entry)
-        | _ => Alcotest.fail("expected a pair")
+    Alcotest.test_case(
+      "Only the eager call is unbound",
+      `Quick,
+      () => {
+        let code = "let (len, two) = (fun n -> if n < 1 then 0 else len(n - 1), len(2)) in len(two)";
+        let exp = AtOnce.exp(code);
+        let marks = errors(statics(exp));
+        Alcotest.check(Alcotest.int, "one error", 1, List.length(marks));
+        switch (exp.term) {
+        | Let(_, rhs, _) =>
+          let entry =
+            switch (Language.Exp.strip_wrappers(rhs).term) {
+            | Tuple([_, entry]) => TupleEntry.value(entry)
+            | _ => Alcotest.fail("expected a pair")
+            };
+          switch (Language.Exp.strip_wrappers(entry).term) {
+          | Ap(_, fn, _) =>
+            Alcotest.check(
+              Alcotest.bool,
+              "on the eager len",
+              true,
+              Id.equal(Language.Exp.rep_id(fn), fst(List.hd_exn(marks))),
+            )
+          | _ => Alcotest.fail("expected an application")
+          };
+        | _ => Alcotest.fail("expected a tuple")
         };
-        switch (Language.Exp.strip_wrappers(entry).term) {
-        | Ap(_,fn,_) => Alcotest.check(Alcotest.bool,"on the eager len",true,Id.equal(Language.Exp.rep_id(fn),fst(List.hd_exn(marks))))
-        | _ => Alcotest.fail("expected an application")
-        }
-      | _ => Alcotest.fail("expected a tuple")
-      }
-    }),
+      },
+    ),
     Alcotest.test_case(
       "a strict entry cannot force its own group, even under a projection",
       `Quick,

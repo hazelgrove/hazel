@@ -1353,10 +1353,15 @@ and uexp_to_info_map_core =
   let ancestors = ();
   let ignored = only_type ? parts_type_ignores(ctx, uexp) : [];
   /* A tuple's scopes end at the entry, before entering its body. */
-  let plain_scope = switch (term) {
-  | Tuple(_) | Dot(_) | Projector(_) | Parens(_) | Asc(_) => plain_scope
-  | _ => None
-  };
+  let plain_scope =
+    switch (term) {
+    | Tuple(_)
+    | Dot(_)
+    | Projector(_)
+    | Parens(_)
+    | Asc(_) => plain_scope
+    | _ => None
+    };
   let go =
       (
         ~plain_scope=plain_scope,
@@ -1384,10 +1389,14 @@ and uexp_to_info_map_core =
     && !Typ.may_have_module(ctx, gives)
       ? (ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m)
       : {
-        let (ctx,plain_scope) = switch (plain_scope) {
-        | Some((outer,g)) when RecursiveBinding.outside(g,uexp) => (outer,None)
-        | _ => (ctx,plain_scope)
-        };
+        let (ctx, plain_scope) =
+          switch (plain_scope) {
+          | Some((outer, g)) when RecursiveBinding.outside(g, uexp) => (
+              outer,
+              None,
+            )
+          | _ => (ctx, plain_scope)
+          };
         uexp_to_info_map(
           ~plain_scope,
           ~result,
@@ -1406,7 +1415,8 @@ and uexp_to_info_map_core =
           ~chain,
           uexp,
           m,
-        );};
+        );
+      };
   let map_m_go = (~guide=None, m, anas, es) => {
     let (pairs, m) =
       map_m2(
@@ -1580,17 +1590,31 @@ and uexp_to_info_map_core =
         let group =
           if (fn_shaped) {
             let g = RecursiveBinding.group(pattern.elab_term, def);
-            Option.some_if(!List.is_empty(g.plain) || List.length(g.names) != List.length(Lazy.force(bound)), g);
-          } else {None};
+            Option.some_if(
+              !List.is_empty(g.plain)
+              || List.length(Lazy.force(bound)) != 1
+              || List.is_empty(g.functions),
+              g,
+            );
+          } else {
+            None;
+          };
         switch (group) {
         | None => (ty, pattern.ctx, None, p)
+        | Some(g)
+            when List.length(g.functions) == List.length(Lazy.force(bound)) => (
+            ty,
+            pattern.ctx,
+            group,
+            p,
+          )
         | Some(g) =>
-          let rec_pat = RecursiveBinding.pattern(g,p);
+          let rec_pat = RecursiveBinding.pattern(g, p);
           let probe = binder_info(~is_synswitch=true, ~ana=syn, rec_pat);
           (ty, probe.ctx, group, rec_pat);
         };
       };
-    let go_def = go_def(~plain_scope=Option.map(group, ~f=g => (ctx,g)));
+    let go_def = go_def(~plain_scope=Option.map(group, ~f=g => (ctx, g)));
     /* The type the Asc rule gives a definition, before checking its body. */
     let ascription = (~ctx, def) =>
       switch (Exp.strip_wrappers(def).term) {
@@ -1922,6 +1946,22 @@ and uexp_to_info_map_core =
         m,
       )
       : (let_finished, Map.t) => {
+    /* A sibling can use a function even when the body never names it.
+       A self-call alone still leaves a function unused. */
+    let scope_uses =
+      switch (b.group) {
+      | Some(group) when b.is_rec =>
+        let calls =
+          List.filter_map(group.functions, ~f=((name, e)) =>
+            Option.map(Map.lookup_exp(Exp.rep_id(e), m), ~f=(i: Info.exp) =>
+              List.filter(i.co_ctx, ~f=((x, _)) =>
+                !String.equal(name, x) && RecursiveBinding.binds(group, x)
+              )
+            )
+          );
+        CoCtx.union([scope_co_ctx, ...calls]);
+      | _ => scope_co_ctx
+      };
     let (p_ana, p_elab, m) =
       upat_to_info_map(
         ~only_type,
@@ -1931,7 +1971,7 @@ and uexp_to_info_map_core =
         ~is_synswitch=false,
         ~is_of_value=true,
         ~modules=b.modules,
-        ~co_ctx=scope_co_ctx,
+        ~co_ctx=scope_uses,
         /* A signature can give a member more than its definition says.
            The value must have that type already where later items use
            the binding. As in a list pattern, cast the variables there.
@@ -1959,7 +1999,10 @@ and uexp_to_info_map_core =
         };
       };
     let scope_co_ctx = CoCtx.mk(ctx, p_ana.ctx, scope_co_ctx);
-    let recursive_pat = Option.value_map(b.group, ~default=p_elab, ~f=g => RecursiveBinding.pattern(g,p_elab));
+    let recursive_pat =
+      Option.value_map(b.group, ~default=p_elab, ~f=g =>
+        RecursiveBinding.pattern(g, p_elab)
+      );
     let recursive_names = Pat.bound_vars(recursive_pat);
     let requires_fixf =
       b.is_rec
@@ -1969,14 +2012,28 @@ and uexp_to_info_map_core =
          );
     /* The same spelling may be recursive in a function and free in a
        plain entry. Restore precisely the latter uses from their infos. */
-    let without_bound = switch (b.group) {
-    | None => CoCtx.mk(ctx, p_ana.ctx)
-    | Some(group) =>
-      let reads = List.filter_map(group.plain, ~f=e =>
-        Option.map(Map.lookup_exp(Exp.rep_id(e),m), ~f=(i:Info.exp) =>
-          List.filter(i.co_ctx, ~f=((x,_)) => RecursiveBinding.binds(group,x))));
-      uses => CoCtx.union([List.filter(uses, ~f=((x,_)) => !RecursiveBinding.binds(group,x)), ...reads])
-    };
+    let without_bound =
+      switch (b.group) {
+      | None => CoCtx.mk(ctx, p_ana.ctx)
+      | Some(group) =>
+        let reads =
+          List.filter_map(group.plain, ~f=e =>
+            Option.map(Map.lookup_exp(Exp.rep_id(e), m), ~f=(i: Info.exp) =>
+              List.filter(i.co_ctx, ~f=((x, _)) =>
+                RecursiveBinding.binds(group, x)
+              )
+            )
+          );
+        (
+          uses =>
+            CoCtx.union([
+              List.filter(uses, ~f=((x, _)) =>
+                !RecursiveBinding.binds(group, x)
+              ),
+              ...reads,
+            ])
+        );
+      };
     let co_ctx =
       CoCtx.union([
         requires_fixf ? without_bound(b.def.co_ctx) : b.def.co_ctx,
@@ -1993,8 +2050,9 @@ and uexp_to_info_map_core =
         let avoid =
           lazy(Pat.bound_vars(b.p) @ List.map(b.def.co_ctx, ~f=fst));
         let (body, wrap, m) =
-          Option.is_none(b.group) ? (b.def_elab,Fn.id,m)
-          : RecursiveDefinition.share(~avoid, b.def_elab, m);
+          !Option.exists(b.group, ~f=g => !List.is_empty(g.plain))
+            ? (b.def_elab, Fn.id, m)
+            : RecursiveDefinition.share(~avoid, b.def_elab, m);
         let to_fixpoint = def_elab => {
           let def_elab =
             def_elab
@@ -2010,7 +2068,14 @@ and uexp_to_info_map_core =
           let fun_id = Exp.rep_id(def_elab);
           let def_elab = IdTagged.fresh_deterministic(fun_id, def_elab.term);
           let fixf =
-            fixpoint(ctx, ~whole, recursive_pat, def_elab, b.def.elab_syn_ty, None);
+            fixpoint(
+              ctx,
+              ~whole,
+              recursive_pat,
+              def_elab,
+              b.def.elab_syn_ty,
+              None,
+            );
           IdTagged.mk_internal([fun_id], wrap(fixf));
         };
         /* The fixpoint binds the names that the function uses recursively. A

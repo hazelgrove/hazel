@@ -44,7 +44,10 @@ The specialized generators keep inputs or relationships that these laws need.
 - `Test_Statics_Binders` checks that each independent recursive function
   beside a closed value or hole gives what it gives alone. The call alone must
   produce an integer and both programs must have no errors. This comparison
-  leaves out conflicting labels and casts. The other laws also draw binders
+  leaves out conflicting labels and casts. Two laws draw mutually recursive
+  functions beside an integer. Changing that entry preserves the functions’
+  results and marks. Binding the functions separately preserves all results.
+  The other laws also draw binders
   with several types and compare the plain `let`, the recursive one and the
   `fix` that it makes.
 

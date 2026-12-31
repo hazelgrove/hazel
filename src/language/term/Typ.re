@@ -2261,16 +2261,22 @@ let map_types_in_exp =
     | None =>
       let (below, p) = pat(ctx, p);
       let def =
-        if (RecursiveBinding.possible(Pat.get_num_of_vars(p),def)) {
-          let group = RecursiveBinding.group(p,def);
-          let inside = keep_values_written(ctx, group.names);
+        if (RecursiveBinding.possible(Pat.get_num_of_vars(p), def)) {
+          let group = RecursiveBinding.group(p, def);
+          let inside =
+            keep_values_written(ctx, List.map(group.functions, ~f=fst));
           TermBase.Exp.map_term(
-            ~f_typ=(_,ty) => f_typ(inside,ty),
-            ~f_exp=(continue,e) => RecursiveBinding.outside(group,e)
-              ? go(ctx,e) : node(inside,continue,e),
-            def);
-        } else {go(ctx,def)};
-      (below,p,def);
+            ~f_typ=(_, ty) => f_typ(inside, ty),
+            ~f_exp=
+              (continue, e) =>
+                RecursiveBinding.outside(group, e)
+                  ? go(ctx, e) : node(inside, continue, e),
+            def,
+          );
+        } else {
+          go(ctx, def);
+        };
+      (below, p, def);
     }
   and module_binding =
       (ctx, mp: TermBase.MPat.t, def)
