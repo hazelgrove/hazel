@@ -219,11 +219,18 @@ let multi_shard_span = () => {
   let syntax = syntax_from_string("let x = 1 in x");
   let id = term_id_of_label(["let", "=", "in"], syntax);
   let tile = TermData.root_tile(id, syntax.term_data) |> Option.value_exn;
-  let shards = Measured.find_shards(tile, syntax.measured);
-  let measured =
-    List.fold_left(List.rev(shards), ~init=Measured.empty, ~f=(map, (i, m)) =>
-      Measured.add_s(id, i, m, map)
+  let reversed =
+    List.rev_map(tile.shards, ~f=i =>
+      Haz3lcore.Piece.Tile(Haz3lcore.Tile.shard_of(tile, i))
     );
+  let reordered = Measured.of_segment(reversed, Id.Map.empty, Id.Map.empty);
+  check(
+    list(int),
+    "stored in shard order",
+    tile.shards,
+    List.map(Measured.find_shards(tile, reordered), ~f=fst),
+  );
+  let measured = syntax.measured;
   let coords = (m: Measured.measurement) => (
     (m.origin.row, m.origin.col),
     (m.last.row, m.last.col),
@@ -247,7 +254,9 @@ let multi_shard_span = () => {
 let duplicate_shard_raises = () => {
   let syntax = syntax_from_string("let x = 1 in x");
   let id = term_id_of_label(["let", "=", "in"], syntax);
-  let (i, m) = Id.Map.find_exn(syntax.measured.tiles, id) |> List.last_exn;
+  let tile = TermData.root_tile(id, syntax.term_data) |> Option.value_exn;
+  let i = Haz3lcore.Tile.r_shard(tile);
+  let shard = Haz3lcore.Piece.Tile(Haz3lcore.Tile.shard_of(tile, i));
   check_raises(
     "reject a repeated final shard",
     Failure(
@@ -257,7 +266,7 @@ let duplicate_shard_raises = () => {
       ++ Id.to_string(id),
     ),
     () =>
-    Measured.add_s(id, i, m, syntax.measured) |> ignore
+    Measured.of_segment([shard, shard], Id.Map.empty, Id.Map.empty) |> ignore
   );
 };
 
@@ -267,6 +276,17 @@ let incomplete_span = () => {
   let id = term_id_of_label(["let", "=", "in"], syntax);
   let tile = TermData.root_tile(id, syntax.term_data) |> Option.value_exn;
   let shards = Measured.find_shards(tile, syntax.measured);
+  let missing_first = {
+    ...syntax.measured,
+    tiles:
+      Id.Map.set(syntax.measured.tiles, ~key=id, ~data=List.tl_exn(shards)),
+  };
+  check(
+    bool,
+    "no span without first shard",
+    true,
+    Measured.find_p_opt(Tile(tile), missing_first) == None,
+  );
   let measured = {
     ...syntax.measured,
     tiles:
@@ -311,6 +331,67 @@ let incomplete_span = () => {
   );
 };
 
+let damaged_let = () => {
+  let editor = editor_of_src("let x = 1 in x");
+  let z = Test_Editing.perform(editor.state.zipper, [Select(All)]);
+  let id = term_id_of_label(["let", "=", "in"], editor.syntax);
+  let measured = editor.syntax.measured;
+  let first = Id.Map.find_exn(measured.tiles, id) |> List.hd_exn;
+  (
+    z,
+    measured,
+    {
+      ...measured,
+      tiles: Id.Map.set(measured.tiles, ~key=id, ~data=[first]),
+    },
+  );
+};
+
+let selection_bounds = () => {
+  let (z, measured, partial) = damaged_let();
+  let draw = measured =>
+    Web.Highlight.selection_rows(~measured, ~shape_map=Id.Map.empty, z)
+    |> List.length;
+  check(int, "complete selection", 1, draw(measured));
+  check(int, "no partial backing", 0, draw(partial));
+  check(
+    bool,
+    "no partial hit",
+    false,
+    Web.CodeEditable.View.click_in_selection(
+      ~selection=z.selection.content,
+      ~measured=partial,
+      {
+        row: 0,
+        col: 13,
+      },
+    ),
+  );
+};
+
+let overlay_bounds = () => {
+  let (z, measured, partial) = damaged_let();
+  let bounds = measured =>
+    Web.MissingStep.View.get_segment_bounds(~measured, z.selection.content);
+  check(
+    bool,
+    "complete overlay",
+    true,
+    bounds(measured) == Some((0, 14, 0, 1)),
+  );
+  check(bool, "incomplete overlay", true, bounds(partial) == None);
+  check(
+    bool,
+    "missing overlay",
+    true,
+    Web.MissingStep.View.get_segment_bounds(
+      ~measured=Measured.empty,
+      syntax_from_string("1").segment,
+    )
+    == None,
+  );
+};
+
 let click_in_selection_measurements = () => {
   let (syntax, _, first, last) = sum_endpoints();
   let selection = syntax.segment;
@@ -326,6 +407,7 @@ let click_in_selection_measurements = () => {
     );
   check(bool, "empty", false, hit(~selection=[], measured, 0));
   check(bool, "inside", true, hit(measured, 2));
+  check(bool, "last column", true, hit(measured, 5));
   check(bool, "outside", false, hit(measured, 20));
   List.iter(
     [[first], [last], [first, last]],
@@ -390,15 +472,18 @@ let find_p_opt_all_piece_kinds = () => {
   let measured = syntax.measured;
   let pieces = syntax.segment;
   let kinds =
-    List.map(
+    List.mapi(
       pieces,
-      ~f=piece => {
+      ~f=(col, piece) => {
         let actual = Measured.find_p_opt(piece, measured) |> Option.value_exn;
         check(
-          bool,
-          "required span",
-          true,
-          actual == Measured.find_p(piece, measured),
+          pair(pair(int, int), pair(int, int)),
+          "each token, space, grout and fold occupies one column",
+          ((0, col), (0, col + 1)),
+          (
+            (actual.origin.row, actual.origin.col),
+            (actual.last.row, actual.last.col),
+          ),
         );
         check(
           bool,
@@ -446,6 +531,8 @@ let find_p_opt_all_piece_kinds = () => {
 let tests = (
   "TermData",
   [
+    test_case("selection needs whole endpoints", `Quick, selection_bounds),
+    test_case("overlay needs whole endpoints", `Quick, overlay_bounds),
     test_case("root_piece finds grout", `Quick, root_piece_finds_grout),
     test_case("root_piece finds tile", `Quick, root_piece_finds_tile),
     test_case(

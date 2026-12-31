@@ -32,7 +32,6 @@ type t = {
   piece_rows: list(list(Piece.t)),
 };
 let empty: t;
-let add_s: (Util.Id.t, int, measurement, t) => t;
 let total_rows: t => int;
 /* Each row's line number, from the top. None for a row that a projector
    above it runs on into: it takes no number. */

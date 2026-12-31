@@ -272,10 +272,22 @@ let segment_rows =
     | Space => true
     | Content
     | Linebreak => false;
+  let physical_row = (((m: Measured.measurement, _), _)) => m.origin.row;
   /* Each row with its items other than the linebreak ending it */
   let rows =
     of_segment(shape_init, segment)
     |> ListUtil.split_at_nones
+    /* An omitted tile or comment may have contained the newline.
+       Keep explicit empty rows for trimming at a leading line break. */
+    |> List.concat_map(
+         ~f=
+           fun
+           | [] => [[]]
+           | items =>
+             List.group(items, ~break=(a, b) =>
+               physical_row(a) != physical_row(b)
+             ),
+       )
     |> List.map(~f=row =>
          (
            row,
@@ -705,13 +717,21 @@ let clip_char_selection =
      * it ends on the selected side: its end for the left boundary, its
      * start for the right one */
     let boundary = (inner, piece, d) => {
-      let shards = Piece.disassemble(piece);
-      let shard =
-        Direction.equal(d, Left)
-          ? List.hd_exn(shards) : List.last_exn(shards);
-      Option.map(Measured.find_p_opt(shard, measured), ~f=m => {
-        switch (inner, Piece.token_of(shard)) {
-        | (Some(n), Some(tok)) =>
+      open OptUtil.Syntax;
+      /* Hit testing requires both ends of each boundary piece. Only
+         a character offset needs the individual shard's origin. */
+      let* whole = Measured.find_p_opt(piece, measured);
+      let edge = Direction.equal(d, Left) ? whole.origin : whole.last;
+      switch (inner) {
+      | None => Some((edge, edge.col))
+      | Some(n) =>
+        let shard =
+          Direction.equal(d, Left)
+            ? Piece.l_shard_of(piece) : Piece.r_shard_of(piece);
+        switch (Piece.token_of(shard)) {
+        | None => Some((edge, edge.col))
+        | Some(tok) =>
+          let+ m = Measured.find_p_opt(shard, measured);
           let p = Measured.point_in_token(m, tok, n + 1);
           let (before, after) = Token.split_nth(tok, n + 1);
           let lines = String.split(~on='\n');
@@ -721,12 +741,8 @@ let clip_char_selection =
               ? p.col + Token.columns(List.hd_exn(lines(after)))
               : p.col - Token.columns(List.last_exn(lines(before))),
           );
-        | (None, _)
-        | (Some(_), None) =>
-          let p = Direction.equal(d, Left) ? m.origin : m.last;
-          (p, p.col);
-        }
-      });
+        };
+      };
     };
     switch (
       boundary(left_inner, List.hd_exn(content), Left),

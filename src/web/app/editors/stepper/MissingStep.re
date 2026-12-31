@@ -284,13 +284,10 @@ module View = {
 
   let get_segment_bounds = (~measured: Measured.t, segment: Segment.t) => {
     let* first_piece = List.hd(segment);
-    let Point.{ row: start_y, col: start_x } =
-      Measured.find_p(~msg="get_segment_bounds", first_piece, measured)
-      |> (m => m.origin);
     let* last_piece = List.last(segment);
-    let Point.{ row: end_y, col: end_x } =
-      Measured.find_p(~msg="get_segment_bounds", last_piece, measured)
-      |> (m => m.last);
+    let* span = Measured.extent(first_piece, last_piece, measured);
+    let Point.{ row: start_y, col: start_x } = span.origin;
+    let Point.{ row: end_y, col: end_x } = span.last;
     let rec get_left = (current_left: int, row: int, final_row: int) =>
       if (row > final_row) {
         current_left;
