@@ -1262,6 +1262,19 @@ let cold_editor_tests = {
         () => ignore(perform(z, paste));
       },
     ),
+    /* Recursive constructors ask for many children at the same fuel.
+       Count the calls on a first draw, independent of heap collections. */
+    budget(
+      "First draw of a recursive expression",
+      ~budget=14000,
+      () => {
+        let rand = Stdlib.Random.State.make([|42|]);
+        () => {
+          let gen = MenhirParser.AST.gen_exp_full(~size=5, ~fuel=4, ());
+          ignore(QCheck.Gen.generate1(~rand, gen): MenhirParser.AST.exp);
+        };
+      },
+    ),
   ];
 };
 
