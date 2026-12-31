@@ -36,12 +36,14 @@ HAZEL_FRESH=1 QCHECK_SEED=42 bash test/run_node.sh test '^Editor keys$|^Round-Tr
 ```
 
 The full `Editor keys` run shuffles the commands among spellings from
-`Test_TypingOrder`. Each row must occur at least once. A spelling counts
+`Test_TypingOrder`. Each spelling and dealt action must occur at least once. A spelling counts
 after the last key and the text check. This covers each form family and
 atomic form, including spellings whose delimiters stay separate. Recognition
 of the form is a different question for the typing tests. Keys and actions
 count attempts, including declined edits. Shortcuts with the same effect
-share a row. The separate cases on an unfinished tile, a text area and a
+share a row. Other characters and pastes from follow-up gestures have
+separate totals. A "New model" row counts attempts that returned a different
+page model. This can happen without changing the text. The separate cases on an unfinished tile, a text area and a
 probe require the commands to be accepted. The quick case types a module
 with a comment, then tries a random gesture.
 
