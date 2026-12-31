@@ -1524,9 +1524,7 @@ let sample_view =
    instead of falling through to the editor menu (#2520). */
 let rich_sample_view =
     (
-      ~live: bool=true,
-      ~extra_classes: list(string)=[],
-      ~extra_attrs: list(Attr.t)=[],
+      ~attrs=[Attr.classes(["rich-sample", "live"])],
       ~on_click: option(unit => Ui_effect.t(unit))=?,
       ctx: probe_ctx,
       view_seg,
@@ -1543,9 +1541,6 @@ let rich_sample_view =
   div(
     ~attrs=
       [
-        Attr.classes(
-          ["rich-sample"] @ (live ? ["live"] : []) @ extra_classes,
-        ),
         suppress_native_menu,
         Attr.on_pointerdown_js_of_ocaml(evt =>
           switch (menu_gesture(evt)) {
@@ -1583,7 +1578,7 @@ let rich_sample_view =
           }
         ),
       ]
-      @ extra_attrs,
+      @ attrs,
     [content]
     @ (
       show_env
@@ -2805,16 +2800,28 @@ module M: Projector = {
               Capture(Sample.capture_of_sample(sample), data.ctx.ap_id),
             ),
           );
-        let live = is_live(sample);
+        let (attrs, on_click): (_, option(_)) =
+          is_live(sample)
+            ? (
+              [
+                Attr.classes(["rich-sample", "live", "indicated-sample"]),
+                sample_id,
+              ],
+              None,
+            )
+            : (
+              [
+                Attr.classes(["rich-sample"]),
+                sample_id,
+                Attr.title("Focus this sample"),
+              ],
+              Some(focus_sample),
+            );
         switch (view) {
         | Some(node) =>
           rich_sample_view(
-            ~live,
-            ~extra_classes=live ? ["indicated-sample"] : [],
-            ~extra_attrs=
-              live
-                ? [sample_id] : [sample_id, Attr.title("Focus this sample")],
-            ~on_click=?live ? None : Some(focus_sample),
+            ~attrs,
+            ~on_click?,
             data.ctx,
             view_seg_line,
             sample,
@@ -2822,17 +2829,11 @@ module M: Projector = {
           )
         | None =>
           let attrs =
-            live
-              ? [
-                Attr.classes(["rich-sample", "live", "indicated-sample"]),
-                sample_id,
-              ]
-              : [
-                Attr.classes(["rich-sample"]),
-                sample_id,
-                Attr.title("Focus this sample"),
-                Attr.on_pointerdown_js_of_ocaml(_ => focus_sample()),
-              ];
+            switch (on_click) {
+            | None => attrs
+            | Some(focus) =>
+              attrs @ [Attr.on_pointerdown_js_of_ocaml(_ => focus())]
+            };
           div(~attrs, [chip(sample)]);
         };
       };

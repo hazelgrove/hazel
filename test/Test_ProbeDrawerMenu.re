@@ -526,6 +526,7 @@ let tests = (
               switch (a) {
               | ProjectorBase.SampleFocus(Capture(_, _)) =>
                 open_at_capture := Some(Util.OpenMenu.is_open(preview_menu))
+              /* Only capture tells us whether the menu was open when focus moved. */
               | _ => ()
               };
             },
