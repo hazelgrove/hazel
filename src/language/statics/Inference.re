@@ -10,6 +10,7 @@ type unit_ = {
   mutable facts: list(Solver.comparison),
 };
 type book = {
+  mutable neighbors: Id.Map.t(Typ.t),
   mutable labels: Id.Map.t(TupleEntry.slot),
   mutable answers: Id.Map.t(Solver.answer),
   mutable replay: bool,
@@ -39,6 +40,7 @@ let empty = () => {
 let create = () => {
   book: {
     answers: Id.Map.empty,
+    neighbors: Id.Map.empty,
     labels: Id.Map.empty,
     replay: false,
     last: false,
@@ -75,6 +77,7 @@ let checkpoint = t => {
   let named_holes = t.book.named_holes;
   let binders = t.book.binders;
   let uses = t.book.uses;
+  let neighbors = t.book.neighbors;
   let labels = t.book.labels;
   () => {
     t.unit_.roots = roots;
@@ -86,6 +89,7 @@ let checkpoint = t => {
     t.book.named_holes = named_holes;
     t.book.binders = binders;
     t.book.uses = uses;
+    t.book.neighbors = neighbors;
     t.book.labels = labels;
   };
 };
@@ -342,6 +346,91 @@ let join = (t, ctx, ids, tys) =>
     };
   };
 
+/* A variable can supply labels but cannot acquire them. Ask the
+   same question of a literal at a join and at an inferred argument. */
+let may_label = e =>
+  switch (LabeledTupleStaticsHelpers.literal_entries(Exp.strip_wrappers(e))) {
+  | Some(es) =>
+    TupleEntry.may_add_labels(
+      Literal(TupleEntry.without_repeated_labels(es)),
+    )
+  | None => false
+  };
+
+/* A join can tell a written tuple its labels. Only these go back to
+   the tuple rule. Payloads still come from checking the entries. */
+let at_tuple = (t, ctx, e, ana) =>
+  !t.book.replay
+    ? ana
+    : (
+      switch (Id.Map.find(t.book.neighbors, Exp.rep_id(e))) {
+      | Some(labels) when Typ.is_unknown(ctx, ana) => labels
+      | Some(_)
+      | None => ana
+      }
+    );
+
+let by_neighbors = (~joining=?, ~empty, t, ctx, sites) => {
+  open OptUtil.Syntax;
+  let literal = (e: Info.exp) =>
+    may_label(e.user_term)
+    && Typ.is_unknown(e.typ_ctx, e.ana)
+    && !
+         Id.Map.mem(
+           t.book.neighbors,
+           Exp.rep_id(Exp.strip_wrappers(e.user_term)),
+         );
+  let typ = (e: Info.exp) => e.elab_syn_ty;
+  let* aligned = Solver.align_literals(~joining?, ctx, ~literal, ~typ, sites);
+  let+ met = Typ.meet_all(~joining?, ~empty, ctx, aligned);
+  List.iter2_exn(sites, aligned, ~f=(e, ty) =>
+    if (!phys_equal(typ(e), ty)) {
+      let key = Exp.rep_id(Exp.strip_wrappers(e.user_term));
+      if (!Id.Map.mem(t.book.neighbors, key)) {
+        let data = TypWalk.map_parts(_ => Typ.temp(Unknown(SynSwitch)), ty);
+        t.book.neighbors = Id.Map.set(t.book.neighbors, ~key, ~data);
+      };
+    }
+  );
+  (met, aligned);
+};
+
+/* As in #3804, ask neighbors only when the ordinary join failed.
+   Collect demands from the same arrangement the tuple rule will see. */
+let meet = (~joining=?, ~empty, t, ctx, sites, ids, tys) =>
+  switch (Typ.meet_all(~joining?, ~empty, ctx, tys)) {
+  | Some(_) as met =>
+    join(t, ctx, ids, tys);
+    met;
+  | None when t.book.detached || t.book.last => None
+  | None =>
+    switch (by_neighbors(~joining?, ~empty, t, ctx, sites)) {
+    | None => None
+    | Some((met, aligned)) =>
+      join(t, ctx, ids, aligned);
+      Some(met);
+    }
+  };
+
+let branches = (~joining, t, ctx, sites, ids, tys) =>
+  switch (
+    meet(
+      ~joining,
+      ~empty=Typ.fresh(Unknown(Internal)),
+      t,
+      ctx,
+      sites,
+      ids,
+      tys,
+    )
+  ) {
+  | None => (
+      SynTy.meet_of(Id, SynTy.unknown_internal()),
+      [Mark.NoMeet(Id, Typ.add_source(ids, tys))],
+    )
+  | Some(ty) => (ty, [])
+  };
+
 /* The TypFun rule pairs binders by position. A solution at a hole
    in its expectation needs that correspondence in reverse. */
 let under = (t, expected, actual) =>
@@ -513,6 +602,8 @@ let instance = (t, ctx, e: Exp.t, ty) =>
   | _ => None
   };
 let instantiate = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) => {
+  /* Even an already labeled literal can be arranged in the order
+     of a known expectation. Solver.at_literal checks its claims. */
   if (t.book.active
       && Option.is_some(
            LabeledTupleStaticsHelpers.literal_entries(Exp.strip_wrappers(e)),
@@ -653,6 +744,7 @@ let run = (parent, walk) =>
     let rec pass = remaining => {
       book.last = remaining == 0;
       book.active = false;
+      let neighbors = book.neighbors;
       let before = book.answers;
       let current = {
         ...t,
@@ -660,7 +752,9 @@ let run = (parent, walk) =>
       };
       let result = walk(current);
       close(t, current);
-      if (book.last || phys_equal(before, book.answers)) {
+      if (book.last
+          || phys_equal(before, book.answers)
+          && phys_equal(neighbors, book.neighbors)) {
         result;
       } else {
         book.replay = true;

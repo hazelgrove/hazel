@@ -345,12 +345,7 @@ let with_own_labels =
   let entries =
     TupleEntry.take_repeated_labels(entries)
     |> List.map(~f=TupleEntry.map(snd));
-  Option.some_if(
-    List.exists(entries, ~f=entry =>
-      Option.is_some(TupleEntry.known_label_name(entry))
-    ),
-    entries,
-  );
+  Option.some_if(TupleEntry.has_labels(entries), entries);
 };
 let labeled_literal = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   literal_entries(Exp.strip_wrappers(e)) |> Option.bind(~f=with_own_labels);

@@ -17,6 +17,28 @@ let has_written_hole: Typ.t => bool;
 let annotation: (~map: StaticsBase.Map.t=?, t, Ctx.t, Typ.t) => Typ.t;
 let fits: (~met: option(Typ.t)=?, t, Ctx.t, Id.t, Typ.t, Typ.t) => unit;
 let join: (t, Ctx.t, list(Id.t), list(Typ.t)) => unit;
+let at_tuple: (t, Ctx.t, Exp.t, Typ.t) => Typ.t;
+let meet:
+  (
+    ~joining: Typ.joining=?,
+    ~empty: Typ.t,
+    t,
+    Ctx.t,
+    list(Info.exp),
+    list(Id.t),
+    list(Typ.t)
+  ) =>
+  option(Typ.t);
+let branches:
+  (
+    ~joining: Typ.joining,
+    t,
+    Ctx.t,
+    list(Info.exp),
+    list(Id.t),
+    list(Typ.t)
+  ) =>
+  (Typ.t, list(Mark.t));
 let under: (t, list(TPat.t), list(TPat.t)) => unit;
 let close: (t, t) => unit;
 let export_type: (t, t, Ctx.t, Typ.t) => Typ.t;

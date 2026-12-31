@@ -46,6 +46,15 @@ type comparison = {
 
 let variable: Id.t => Typ.t;
 let runtime: Typ.t => Typ.t;
+let align_literals:
+  (
+    ~joining: Typ.joining=?,
+    Ctx.t,
+    ~literal: 'a => bool,
+    ~typ: 'a => Typ.t,
+    list('a)
+  ) =>
+  option(list(Typ.t));
 let solve:
   (
     ~at_binder: (Ctx.t, Typ.t) => Typ.t=?,

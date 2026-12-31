@@ -153,17 +153,25 @@ let shape = (id, path, part: Grammar.type_part) => {
   };
 };
 
-/* OPEN L. A literal can take a neighbor's labels before its field
+let has_labels = (ctx, ty) =>
+  switch (Typ.view(ctx, ty)) {
+  | Prod(es) => TupleEntry.has_labels(es)
+  /* Only a product supplies labels. */
+  | _ => false
+  };
+
+/* An unlabeled literal can take a neighbor's labels before its field
    types are settled. Reuse the matcher's order and the same judgment
    on labels as Compare.entries. Never overwrite a conflicting label. */
 let at_literal = (ctx, expected, ty) =>
   switch (Typ.view(ctx, ty)) {
   | Prod(es) =>
-    switch (MatchedTyp.prod_strict(ctx, es, TupleEntry.term_claim, expected)) {
+    let claim = TupleEntry.claim_at(Literal(es));
+    switch (MatchedTyp.prod_strict(ctx, es, claim, expected)) {
     | (items, Some(fields)) =>
       switch (
         TupleEntry.line_up_all(
-          List.map(items, ~f=TupleEntry.term_claim),
+          List.map(items, ~f=claim),
           List.map(fields, ~f=Typ.label_claim),
         )
       ) {
@@ -177,7 +185,7 @@ let at_literal = (ctx, expected, ty) =>
       | Misfit => ty
       }
     | (_, None) => ty
-    }
+    };
   /* No other form is a tuple. */
   | _ => ty
   };
@@ -199,7 +207,12 @@ let in_context = (ctx, d: demand) =>
 let compare_demands = (literals, queue, a: demand, b: demand) => {
   let a = in_context(b.ctx, a);
   let match_literal = (d: demand, other: demand) =>
-    Id.Set.mem(literals, d.at) && !Id.Set.mem(literals, other.at)
+    Id.Set.mem(literals, d.at)
+    && (
+      !Id.Set.mem(literals, other.at)
+      || !has_labels(b.ctx, d.ty)
+      && has_labels(b.ctx, other.ty)
+    )
       ? {
         ...d,
         ty: at_literal(b.ctx, other.ty, d.ty),
@@ -626,27 +639,45 @@ let common = (site, ctx, types) => {
 
 /* The final meet uses the same arrangement as the comparisons of
    the open parts. Another field being open cannot hide a known label. */
-let from_neighbors = (ctx, literals, ds: list(demand)) => {
-  let is_literal = (d: demand) => Id.Set.mem(literals, d.at);
-  if (List.exists(ds, ~f=is_literal)) {
+let align_literals = (~joining=?, ctx, ~literal, ~typ, entries) =>
+  if (List.exists(entries, ~f=literal)) {
     let others =
-      List.filter_map(ds, ~f=d => Option.some_if(!is_literal(d), d.ty));
-    switch (Typ.meet_all(~empty=gradual, ctx, others)) {
-    | Some(expected) =>
-      List.map(ds, ~f=d =>
-        is_literal(d)
-          ? {
-            ...d,
-            ty: at_literal(ctx, expected, d.ty),
-          }
-          : d
+      List.filter_map(entries, ~f=e => Option.some_if(!literal(e), typ(e)));
+    switch (Typ.meet_all(~joining?, ~empty=gradual, ctx, others)) {
+    | Some(expected) when has_labels(ctx, expected) =>
+      Some(
+        List.map(entries, ~f=e =>
+          literal(e) ? at_literal(ctx, expected, typ(e)) : typ(e)
+        ),
       )
-    | None => ds
+    | Some(_)
+    | None => None
     };
   } else {
-    ds;
+    None;
   };
-};
+
+/* A typed value sets the order. Otherwise the written labels must
+   agree and only an entirely unlabeled literal can take them. */
+let from_neighbors = (ctx, literals, ds: list(demand)) =>
+  if (Id.Set.is_empty(literals)) {
+    ds;
+  } else {
+    let written = (d: demand) => Id.Set.mem(literals, d.at);
+    let fixed =
+      List.exists(ds, ~f=d => !written(d) && has_labels(ctx, d.ty));
+    let literal = d => written(d) && (fixed || !has_labels(ctx, d.ty));
+    switch (align_literals(ctx, ~literal, ~typ=(d: demand) => d.ty, ds)) {
+    | None => ds
+    | Some(types) =>
+      List.map2_exn(ds, types, ~f=(d, ty) =>
+        {
+          ...d,
+          ty,
+        }
+      )
+    };
+  };
 
 /* A call of a polymorphic result needs an instance of its own. Once
    the head is known, replay checks that call. Only its synthetic arrow

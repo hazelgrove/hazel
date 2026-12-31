@@ -95,8 +95,27 @@ let claim = (~unwritten: 'e => claim, entry: t('e)): claim =>
 let term_claim = (entry: t('e)): claim =>
   claim(~unwritten=_ => Open, entry);
 
-let value_claim = (entry: t('e)): claim =>
-  claim(~unwritten=_ => Closed, entry);
+/* A literal's entries after setting aside repeated labels. An atom or
+   other single expression written as the field has no entries of its own. */
+type source('e) =
+  | Literal(list(t('e)))
+  | Typed;
+
+let has_labels = entries =>
+  List.exists(entries, ~f=entry => Option.is_some(known_label_name(entry)));
+
+let may_add_labels =
+  fun
+  /* The written slot may turn out to be the requested singleton
+     itself. It is too early to wrap it in another one. */
+  | Literal([entry]) when label_unknown(entry) => false
+  | Literal(entries) => !has_labels(entries)
+  | Typed => false;
+
+let claim_at = source =>
+  may_add_labels(source) ? term_claim : claim(~unwritten=_ => Closed);
+
+let value_claim = entry => claim_at(Typed, entry);
 
 /* The provenance of an unlabeled product entry's type if it is unknown,
    seen through projectors. Parentheses are not seen through: a

@@ -2732,11 +2732,7 @@ and uexp_to_info_map_core =
               inner_ana_ty,
             );
           };
-          let joined = Typ.meet_all(~empty, ctx, syn_tys);
-          if (Option.is_some(joined)) {
-            Inference.join(inference, ctx, ids, syn_tys);
-          };
-          joined;
+          Inference.meet(~empty, inference, ctx, es, ids, syn_tys);
         };
       /* Checked against `[t]`, a literal is a list of `t` where it is
          written: its elements are cast to `t` and it carries `t`. Elements
@@ -3346,6 +3342,7 @@ and uexp_to_info_map_core =
       };
 
     | Tuple(es) =>
+      let ana = Inference.at_tuple(inference, ctx, uexp, ana);
       /* TupleEntry.take_repeated_labels has the rule. */
       let taken = TupleEntry.take_repeated_labels(es);
       let expected_labels =
@@ -4753,20 +4750,14 @@ and uexp_to_info_map_core =
         );
 
       let (syn_if, cms_if) =
-        ConstructorStaticsHelpers.syn_marks_match(
+        Inference.branches(
           ~joining,
-          ctx,
-          [cons.elab_syn_ty, alt.elab_syn_ty],
-          branch_ids,
-        );
-      if (List.is_empty(cms_if)) {
-        Inference.join(
           inference,
           ctx,
+          [cons, alt],
           branch_ids,
           [cons.elab_syn_ty, alt.elab_syn_ty],
         );
-      };
       let ascribe_branch = ascribe_branch(ctx, ~marks=cms_if, ~met=syn_if);
       add(
         ~elab_term=
@@ -4850,15 +4841,14 @@ and uexp_to_info_map_core =
         );
 
       let (syn_ty_match, marks_match) =
-        ConstructorStaticsHelpers.syn_marks_match(
+        Inference.branches(
           ~joining,
+          inference,
           ctx,
-          e_syn_tys,
+          es,
           branch_ids,
+          e_syn_tys,
         );
-      if (List.is_empty(marks_match)) {
-        Inference.join(inference, ctx, branch_ids, e_syn_tys);
-      };
       let (m, infos_and_elabs) =
         List.fold_map(
           List.zip_exn(List.zip_exn(ps, modules), e_co_ctxs),

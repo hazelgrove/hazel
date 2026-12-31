@@ -68,6 +68,21 @@ common shape of its uses, sharing repeated differences. For the two uses
 above that shape is `Option(a)`. If the uses demand `Int` and `String`
 the common shape would be a bare variable. Report the conflict there.
 
+## Tuple labels at a join
+
+A tuple written without labels can get them from another element of
+the list or another branch of an `if` or `case`. For example, after
+`let p = (a=1,b=2)`, both `[p,(10,3)]` and `[(10,3),p]` give the
+written tuple the labels `a` and `b`. With `let q = (10,3)`, the list
+`[p,q]` still has an error. A tuple with some labels of its own also
+keeps the labels it has.
+
+The checker first tries the ordinary join. If it fails, the other
+elements must agree and the proposed labels must make the whole join
+work. The checker compares corresponding entries, then checks each
+written tuple again with the labels in place. Only the labels are
+carried to the next pass. A late edit can change the join.
+
 ## Reading an answer
 
 Use `Inference.answers(map, id)` on the statics map of the program being

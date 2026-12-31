@@ -1385,30 +1385,35 @@ let example = ((src, value)) =>
     },
   );
 
-/* The generator from #3653. A parameter occurs in one entry of
-   two tuples with matching labels, sometimes under another tuple. */
-let joined = rs => {
+/* Vary the position, labels and join as in #3653. In the neighbor
+   case the parameter occurs in a written tuple with no labels and the
+   Boolean occurs in a named or written tuple with all its labels. */
+let joined = (~neighbor, rs) => {
   module Gen = QCheck.Gen;
+  let n = neighbor ? 2 + Gen.int_bound(2, rs) : 1 + Gen.int_bound(3, rs);
   let labels =
-    Gen.shuffle_list(["a", "b", "c", "d"], rs)
-    |> List.take(_, 1 + Gen.int_bound(3, rs));
+    Gen.shuffle_list(["a", "b", "c", "d"], rs) |> List.take(_, n);
   let fields =
     List.map(labels, ~f=l =>
-      List.length(labels) == 1 || Gen.bool(rs) ? l ++ "=" : ""
+      neighbor || n == 1 || Gen.bool(rs) ? l ++ "=" : ""
     );
-  let i = Gen.int_bound(List.length(fields) - 1, rs);
-  let tuple = value =>
+  let i = Gen.int_bound(n - 1, rs);
+  let tuple = (value, fields) =>
     "("
     ++ String.concat(
          List.mapi(fields, ~f=(j, l) => l ++ (i == j ? value : "0")),
          ~sep=", ",
        )
     ++ ")";
+  let x = tuple("x", neighbor ? List.map(fields, ~f=_ => "") : fields);
+  let other = tuple("true", fields);
+  let (pre, other) =
+    neighbor && Gen.bool(rs)
+      ? ("let p = " ++ other ++ " in ", "p") : ("", other);
+  let (a, b) = Gen.bool(rs) ? (x, other) : (other, x);
   let (a, b) =
-    Gen.bool(rs)
-      ? (tuple("x"), tuple("true")) : (tuple("true"), tuple("x"));
-  let (a, b) =
-    Gen.bool(rs) ? ("(" ++ a ++ ",1)", "(" ++ b ++ ",2)") : (a, b);
+    !neighbor && Gen.bool(rs)
+      ? ("(" ++ a ++ ",1)", "(" ++ b ++ ",2)") : (a, b);
   let body =
     Gen.oneof_list(
       [
@@ -1418,7 +1423,7 @@ let joined = rs => {
       ],
       rs,
     );
-  "let f = fun x -> " ++ body ++ " in f(1)";
+  pre ++ "let f = fun x -> " ++ body ++ " in f(1)";
 };
 /* The paired Boolean constrains the parameter before its caller runs. */
 let joined_entries = src => {
@@ -1565,6 +1570,44 @@ let tests = (
       replace_definition,
     )
   @ List.map(examples @ through_unknown, ~f=example)
+  @ List.map(
+      [
+        ("let p = (a=1,b=2) in [p,(10,3)]", "[(a=1,b=2),(a=10,b=3)]"),
+        ("let p = (a=1,b=2) in [(10,3),p]", "[(a=10,b=3),(a=1,b=2)]"),
+        ("let p = (a=1,b=2) in if true then (10,3) else p", "(a=10,b=3)"),
+        ("let p = (a=1,b=2) in if false then p else (10,3)", "(a=10,b=3)"),
+        (
+          "let sub : (a=Int,b=Int) -> Int = fun (a=x,b=y) -> x-y in let g = fun f -> f(if true then (10,3) else (a=1,b=2)) in g(sub)",
+          "7",
+        ),
+      ],
+      ~f=example,
+    )
+  @ List.map(
+      [
+        "[p,q]",
+        "[q,p]",
+        "[p,(a=10,3)]",
+        "[(10,b=3),p]",
+        "if true then q else p",
+      ],
+      ~f=body => {
+        let src = "let p=(a=1,b=2) in let q=(10,3) in " ++ body;
+        test_case(
+          src,
+          `Quick,
+          () => {
+            let (m, _, _) = observe(src);
+            check(
+              string,
+              "the join stays marked",
+              compact(body),
+              ordinary(m),
+            );
+          },
+        );
+      },
+    )
   @ List.map(joined_examples, ~f=src =>
       test_case(src, `Quick, () =>
         check(bool, src, true, joined_entries(src))
@@ -1574,7 +1617,14 @@ let tests = (
       ~quick=4,
       ~count=100,
       "equal tuple labels join entries",
-      QCheck.make(joined, ~print=Fn.id),
+      QCheck.make(joined(~neighbor=false), ~print=Fn.id),
+      joined_entries,
+    )
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=100,
+      "a neighbor labels the written tuple at a join",
+      QCheck.make(joined(~neighbor=true), ~print=Fn.id),
       joined_entries,
     ),
 );
