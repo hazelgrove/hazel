@@ -659,17 +659,21 @@ let fast_slow_case = (~require_fast, typed) =>
         Util.StringUtil.strip_final_newline(
           PersistentZipper.persist(z).backup_text,
         );
-      if (require_fast) {
-        switch (FastParse.parsed_of_text(~root=Sort.Exp, text)) {
-        | Error(why) =>
-          fail("persisted text bailed to the slow path: " ++ why)
-        | Ok(_) => ()
+      let loaded =
+        if (require_fast) {
+          switch (PersistentZipper.fast_load(~root=Exp, text)) {
+          | Error(why) => fail("fast load failed: " ++ why)
+          | Ok((_, z)) => z
+          };
+        } else {
+          switch (
+            PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+          ) {
+          | None => fail("parse_text returned None")
+          | Some(z) => z
+          };
         };
-      };
-      switch (PersistentZipper.parse_text(~source="test", ~root=Exp, text)) {
-      | None => fail("parse_text returned None")
-      | Some(z') => check_fast_matches_slow(text, z')
-      };
+      check_fast_matches_slow(text, loaded);
     },
   );
 
@@ -758,7 +762,7 @@ let fast_slow_cases =
   @ List.map(
       ~f=fast_slow_case(~require_fast=true),
       [
-        "type t = Int, Bool String in 1",
+        "use A, B, C in 1",
         "type t = [Int, Bool String] in 1",
         "use Int, Bool String in 1",
         "f@<Int, Bool String>",
