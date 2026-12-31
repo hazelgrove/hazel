@@ -46,6 +46,8 @@ let seg = (~root=Sort.Exp, s) =>
 let text = seg => Printer.of_segment(~holes="?", ~refractors=[], seg);
 
 /* Read through folds directly, leaving their storage parentheses
+   /* A jump may uncover folds only. Keep every other piece intact so the
+       test cannot reach a destination by opening unrelated storage. */
    in place. The syntax id and the target beneath it must survive. */
 let unfold =
   ZipperBase.MapPiece.of_segment(
