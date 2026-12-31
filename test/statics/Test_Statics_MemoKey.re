@@ -83,15 +83,7 @@ let ctx_after_shared_type =
           Typ.unknown(Hole(MultiHole([Exp(Exp.float(-0.0))])))
         );
       let ctx =
-        Ctx.extend(
-          Ctx.empty,
-          VarEntry({
-            name: "y",
-            id: Id.mk(),
-            typ: ty,
-            custom_statics: None,
-          }),
-        );
+        Ctx.extend_alias(Ctx.empty, TyVar.of_written("T"), Id.mk(), ty);
       let e = IdTagged.FreshGrammar.Exp.empty_hole();
       let walk = ana => FloatLitBits.of_key(~ana, ~ctx, e).bits;
       let expected = [Util.FloatUtil.bits(-0.0)];
