@@ -53,7 +53,7 @@ let index = manuals =>
 let has_manual = (z: t, id) =>
   switch (z.refractors.manuals) {
   | [] => false
-  | manuals =>
+  | [_, ..._] as manuals =>
     TypingWork.add(1);
     Id.Set.mem(index(manuals), id);
   };
