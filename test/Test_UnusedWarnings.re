@@ -403,9 +403,22 @@ let gen_binding_case: QCheck.Gen.t(binding_case) =
         expected_unused: warn_var,
       },
       {
-        /* Singleton-lifted labeled tuple pattern */
+        /* A variable for a tuple of one label */
 
         src: Printf.sprintf("let %s : (a=Int) = (a=1) in %s", var, body),
+        expected_unused: warn_var,
+      },
+      {
+        /* A parameter that is called as the label of its type is lifted into
+           the tuple */
+
+        src:
+          Printf.sprintf(
+            "let _ : (%s=Int) -> ? = fun %s -> %s in 0",
+            var,
+            var,
+            body,
+          ),
         expected_unused: warn_var,
       },
       {
