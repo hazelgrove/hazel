@@ -1713,7 +1713,7 @@ let deleted_opener = (keyword, rest) => {
 
 let definition_openers =
   List.concat_map(
-    ["let", "type", "module"],
+    ["let", "type", "module", "theorem"],
     ~f=keyword => {
       let empty = [
         "=in",
