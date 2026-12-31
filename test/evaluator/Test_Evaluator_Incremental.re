@@ -3756,7 +3756,7 @@ let test_expose_receiver = () => {
         receiver,
         selection,
       )
-    | _ => fail("expected a selection")
+    | _ => fail("expected a selection") // Only this shape exposes the receiver.
     };
   let (value, _, prev) = eval_incr(~prev, edited);
   check(dhexp_typ, "x", parse_exp("2"), value);
