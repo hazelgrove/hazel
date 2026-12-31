@@ -228,10 +228,6 @@ module Store = {
       data,
     );
 
-  let import =
-      (data, ~tutorial_lessons, ~settings as _, ~instructor_mode as _) =>
-    prepare_import(data, ~tutorial_lessons) |> Store.commit;
-
   let reset = (~settings, ~instructor_mode) => {
     List.iter(
       ~f=

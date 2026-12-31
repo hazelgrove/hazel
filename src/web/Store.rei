@@ -71,5 +71,4 @@ module F:
     let load_named: string => t;
     let load: unit => t;
     let export: unit => string;
-    let import: string => unit;
   };

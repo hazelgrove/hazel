@@ -206,9 +206,4 @@ module F =
 
   let load = () => load_named(key_string);
   let export = () => serialize(load());
-
-  let import = data =>
-    sexp(key_string, t_of_sexp, data)
-    |> Result.map(~f=(value, ()) => save(value))
-    |> commit;
 };

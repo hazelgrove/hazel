@@ -65,7 +65,6 @@ module Store: {
   let reset: unit => t;
   let load: unit => t;
   let export: unit => string;
-  let import: string => unit;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

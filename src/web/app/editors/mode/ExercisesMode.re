@@ -326,9 +326,6 @@ module Store = {
       data,
     );
 
-  let import = (data, ~exercise_specs, ~settings as _, ~instructor_mode as _) =>
-    prepare_import(data, ~exercise_specs) |> Store.commit;
-
   let reset = (~settings, ~instructor_mode) => {
     let _ = StoreExerciseKey.reset();
     List.iter(

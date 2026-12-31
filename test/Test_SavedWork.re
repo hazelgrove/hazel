@@ -158,12 +158,11 @@ let retired_lesson = () => {
     |> TutorialsMode.Store.sexp_of_exercise_export
     |> Sexplib.Sexp.to_string;
   reported(Util.Id.to_string(id), () =>
-    TutorialsMode.Store.import(
-      ~settings,
+    TutorialsMode.Store.prepare_import(
       data,
       ~tutorial_lessons=TutorialSettings.lessons,
-      ~instructor_mode=false,
     )
+    |> Store.commit
   );
   check(
     bool,

@@ -60,7 +60,6 @@ module StoreExerciseKey: {
   let reset: unit => t;
   let load: unit => t;
   let export: unit => string;
-  let import: string => unit;
 };
 module Store: {
   let save_exercise: Model.exercise => unit;
@@ -85,14 +84,6 @@ module Store: {
   let export: (~settings: 'a, ~instructor_mode: bool) => string;
   let prepare_import:
     (string, ~exercise_specs: list(Model.exercise_spec)) => Store.prepared;
-  let import:
-    (
-      string,
-      ~exercise_specs: list(Model.exercise_spec),
-      ~settings: 'a,
-      ~instructor_mode: bool
-    ) =>
-    unit;
   let reset: (~settings: 'a, ~instructor_mode: bool) => unit;
 };
 module Update: {
