@@ -65,13 +65,12 @@ let test_matches = (name, type_testable, request, term, unboxed) =>
     },
   );
 
-/* The declared arity and the use are drawn together, so both invalid
-   applications and unapplied functions reach the unboxer. */
-let constructor_case = {
-  open QCheck.Gen;
-  let name = oneof_list(["A", "B"]);
-  let shape =
-    oneof_list([
+/* Each way to use a constructor of each arity, read by a pattern of the same
+   name and of another. */
+let constructor_cases =
+  List.cartesian_product(
+    ["A", "B"],
+    [
       `Nullary,
       `Nullary_applied,
       `Arrow,
@@ -80,11 +79,12 @@ let constructor_case = {
       `Poly,
       `Poly_ascribed,
       `Poly_applied,
-    ]);
-  pair(triple(name, name, shape), int_bound(100));
-};
+    ],
+  );
+let name = "A";
+let arg = F.Exp.int(7);
 
-let constructor_use = (((name, _, shape), n)) => {
+let constructor_use = shape => {
   open F;
   let sum = payload =>
     Typ.sum([
@@ -111,14 +111,14 @@ let constructor_use = (((name, _, shape), n)) => {
   | `Poly_ascribed => Exp.asc(ctor, ty)
   | `Nullary_applied
   | `Poly_applied
-  | `Arrow_applied => Exp.ap(Forward, ctor, Exp.int(n))
+  | `Arrow_applied => Exp.ap(Forward, ctor, arg)
   };
 };
 
 /* A constructor exposes exactly its declared data to patterns and to Variant. */
-let agrees_with_arity = (((name, pat, shape), n) as case) => {
+let agrees_with_arity = ((pat, shape)) => {
   open Unboxing;
-  let expr = constructor_use(case);
+  let expr = constructor_use(shape);
   let same = String.equal(name, pat);
   let expect = (bare, applied, variant, finished) =>
     Poly.equal(unbox(SumNoArg(pat), expr), bare)
@@ -140,13 +140,12 @@ let agrees_with_arity = (((name, pat, shape), n) as case) => {
       true,
     )
   | `Arrow_applied =>
-    let arg = F.Exp.int(n);
     expect(
       DoesNotMatch,
       same ? Matches(arg) : DoesNotMatch,
       Matches((name, Some(arg))),
       true,
-    );
+    )
   | `Nullary_applied
   | `Poly_applied => expect(IndetMatch, IndetMatch, IndetMatch, false)
   | `Arrow
@@ -157,21 +156,15 @@ let agrees_with_arity = (((name, pat, shape), n) as case) => {
 };
 
 let arity_law =
-  QuickAndSlow.law(
-    ~quick=40,
-    ~count=200,
-    "unboxing a constructor agrees with its arity and cast",
-    QCheck.make(
-      ~print=
-        (((name, pat, _), _) as case) =>
-          name
-          ++ " against "
-          ++ pat
-          ++ ": "
-          ++ Exp.show(constructor_use(case)),
-      constructor_case,
-    ),
-    agrees_with_arity,
+  test_case(
+    "unboxing a constructor agrees with its arity and cast", `Quick, () =>
+    List.iter(
+      constructor_cases,
+      ~f=((pat, shape) as case) => {
+        let shown = pat ++ " reads " ++ Exp.show(constructor_use(shape));
+        check(bool, shown, true, agrees_with_arity(case));
+      },
+    )
   );
 
 open IdTagged.FreshGrammar;
@@ -416,4 +409,4 @@ let examples =
       ),
     ]
   );
-let tests = ("Unboxing", arity_law @ examples);
+let tests = ("Unboxing", [arity_law, ...examples]);
