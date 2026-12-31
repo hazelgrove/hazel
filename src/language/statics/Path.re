@@ -698,6 +698,8 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
+            /* Transposition requires a product with exactly the first row's
+               labels and arity. Any other shape rules it out. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
