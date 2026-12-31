@@ -260,6 +260,8 @@ let same_beside_hole = (with_hole: Exp.t, other: Exp.t) => {
       p =>
         switch (p.term) {
         | MultiHole(_) => true
+        /* Only a multihole can absorb the ascription. Every other pattern
+           must still agree structurally, including any new form. */
         | _ => false
         },
     ~excused_exp=
