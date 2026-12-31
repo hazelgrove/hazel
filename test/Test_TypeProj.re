@@ -1213,19 +1213,24 @@ let tests = (
           ...globals_model.settings.core,
           dynamics: false,
         };
+        /* Exercise the first frame without relying on a refresh left
+           by a previous test. */
         let ex =
-          CodeExerciseMode.Model.of_spec(
-            ~settings=core,
-            ~instructor_mode=false,
-            spec,
-          )
-          |> CodeExerciseMode.Update.calculate(
-               ~settings=core,
-               ~autoprobe_mode=globals_model.settings.autoprobe_mode,
-               ~is_edited=true,
-               ~schedule_action=_ =>
-               ()
-             );
+          Test_ItemDrawing.with_debounce(() => {
+            CodeWithStatics.StaticsDebounce.force_on_next := false;
+            CodeExerciseMode.Model.of_spec(
+              ~settings=core,
+              ~instructor_mode=false,
+              spec,
+            )
+            |> CodeExerciseMode.Update.calculate(
+                 ~settings=core,
+                 ~autoprobe_mode=globals_model.settings.autoprobe_mode,
+                 ~is_edited=true,
+                 ~schedule_action=_ =>
+                 ()
+               );
+          });
         let editors: Editors.Model.t =
           Exercises({
             current: 0,

@@ -107,6 +107,14 @@ module Update = {
         { editor, result }: Model.t,
       )
       : Model.t => {
+    /* Opening a cell can itself count as an edit, for example when
+       stitching an exercise. Its first frame needs a checked editor
+       and a result display. Only subsequent edits can keep a display
+       while the next check waits. */
+    let statics_mode =
+      statics_mode == StaticsMode.Defer
+      && Option.is_none(EvalResult.Model.get_elaboration(result))
+        ? StaticsMode.Force : statics_mode;
     /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =
       CodeEditable.Update.calculate(
