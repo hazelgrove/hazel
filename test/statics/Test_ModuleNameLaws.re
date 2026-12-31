@@ -2339,8 +2339,127 @@ let aliases_used = [
   ),
 ];
 
+/* Inspect the binding in the body, never the declaration in the signature. */
+let member_type = c =>
+  Id.Map.to_alist(c.infos)
+  |> List.find_map(~f=((_, info: Info.t)) =>
+       switch (info) {
+       | InfoMod({ user_term: { term: ModLet(p, _), _ }, _ }) =>
+         let p = Pat.unannotated(p);
+         switch (p.term, Id.Map.find(c.infos, Pat.rep_id(p))) {
+         | (Var("x"), Some(InfoPat({ ctx, ty, _ }))) =>
+           Some(inspect(ctx, ty))
+         | _ => None
+         };
+       | _ => None
+       }
+     )
+  |> Option.value_or_thunk(~default=() =>
+       fail(c.source, "missing body binder x")
+     );
+
+/* Writing the signature's type at x changes neither its displayed type
+   nor the result of a good definition or the diagnostic for a bad one. */
+let same_annotation = (~ty, ~good, ~bad, program) => {
+  let written = program(":" ++ ty);
+  let implicit = program("");
+  let a = clean(written(good));
+  let b = clean(implicit(good));
+  expect(b.source, "type at x", member_type(a), member_type(b));
+  expect(b.source, "result", value(a), value(b));
+  let error = source =>
+    switch (check(source).errors) {
+    | [one] => one
+    | errors =>
+      fail(
+        source,
+        "expected one error\n" ++ String.concat(~sep="\n", errors),
+      )
+    };
+  expect(
+    implicit(bad),
+    "diagnostic",
+    error(written(bad)),
+    error(implicit(bad)),
+  );
+};
+
+let annotation_program = (d: draw) => {
+  let (def, ty) = leaf(d);
+  let declaration =
+    switch (d.head) {
+    | Simple when d.other_first => "type T"
+    | Apply when d.other_first => "type T(b)"
+    | _ => def
+    };
+  let sig_ = wrap(d, ~declared=true, fmt("{%s; let x:%s}", declaration, ty));
+  let local = d.shadow ? "type T=" ++ opposite(d) ++ "; " : "";
+  let program = (annotation, e) => {
+    let body = fmt("{%s%s; let x%s=%s}", local, def, annotation, e);
+    fmt(
+      "module A:%s=%s in %s.x",
+      sig_,
+      wrap(d, ~declared=false, body),
+      path(d, "A"),
+    );
+  };
+  same_annotation(~ty, ~good=witness(d), ~bad="\"bad\"", program);
+};
+
+let member_annotations =
+  Alcotest.test_case("the signature names the type at x", `Quick, () =>
+    List.iter(["type T", "type T=[Int]"], ~f=decl =>
+      same_annotation(
+        ~ty="T",
+        ~good="[]",
+        ~bad="1",
+        fmt("module A:{%s; let x:T}={type T=[Int]; let x%s=%s} in A.x", decl),
+      )
+    )
+  );
+
+/* A local T before the export, or a hole, cannot supply the name. */
+let local_types =
+  Alcotest.test_case(
+    "which type names are available at x",
+    `Quick,
+    () => {
+      let shows = (ty, source) => {
+        let c = clean(source);
+        expect(source, "type at x", ty, member_type(c));
+        expect(source, "result", "[]", value(c));
+      };
+      shows(
+        "T(Int)",
+        "module A:{type T(b); let x:T(Int)}={type T(a)=[a]; let x=[]} in A.x",
+      );
+      shows(
+        "I.T",
+        "module A:{module I:{type T=[Int]}; let x:I.T}={module I={type T=[Int]}; let x=[]} in A.x",
+      );
+      shows(
+        "T",
+        "module F(n:Int):{type T; let x:T}={type T=[Int]; let x=[]} in F(0).x",
+      );
+      shows(
+        "[Int]",
+        "module A:{type T=[Int]; let x:T}={type T=Bool; let x=[]; type T=[Int]} in A.x",
+      );
+      shows(
+        "[Int]",
+        "module A:{type T=[Int]; let x:T}={type T=?; let x=[]} in A.x",
+      );
+    },
+  );
+
 let visible =
   [
+    [member_annotations, local_types],
+    law(
+      ~more=[shadow],
+      "a signature checks x like a local annotation",
+      annotation_program,
+    ),
     law(
       ~paths=false,
       ~more=[shadow, ...aliases_used],
@@ -4168,6 +4287,58 @@ module Abstract = {
     ignore(reject(bad));
   };
 
+  /* Supply the same list of arguments either together or one at a time. */
+  let applications = (~curried, e) => {
+    let n = 1 + List.length(e.d.inside);
+    let entries = List.init(n, ~f=i => i);
+    let group = xs =>
+      "(" ++ String.concat(~sep=curried ? ")(" : ",", xs) ++ ")";
+    let labeled = (i, x) => e.d.shadow ? fmt("a%d=%s", i, x) : x;
+    let (binding, name) =
+      e.d.int_ ? ("module Make", "Make") : ("let make", "make");
+    let params = List.map(entries, ~f=i => labeled(i, fmt("x%d:Id", i)));
+    let pre =
+      scope(e, e.repr, false)
+      ++ fmt(
+           "module B:Id=%s in %s@<t>%s:Id=%s in ",
+           implementation(e, e.repr, true),
+           binding,
+           group(params),
+           implementation(e, e.repr, false),
+         );
+    let arg = i => i % 2 == 0 ? "A" : "B";
+    let args = List.map(entries, ~f=i => labeled(i, arg(i)));
+    let call = xs => name ++ "@<Int>" ++ group(xs);
+    let direct = call(List.map(entries, ~f=arg));
+    let spelled = call(!curried && e.d.shadow ? List.rev(args) : args);
+    let changed =
+      List.map(entries, ~f=j =>
+        call(List.map(entries, ~f=i => arg(i == j ? i + 1 : i)))
+      );
+    let via = curried ? spelled : name ++ "@<Int>(p)";
+    let pre = curried ? pre : pre ++ fmt("let p=%s in ", group(args));
+    (pre, direct, spelled, via, changed);
+  };
+
+  /* Naming the arguments and supplying labels gives the same readable hidden type. */
+  let same_arguments = ((pre, direct, spelled, via, _)) => {
+    let source =
+      pre ++ fmt("let it=%s.x in %s.read((it:%s.T))", via, direct, spelled);
+    let c = closed(source);
+    let (ctx, ty) = at_it(c);
+    reads(source, ctx, ty, inspect(ctx, ty));
+    public_observation(c, "0");
+  };
+
+  /* Changing any one argument gives a different hidden type. */
+  let different_arguments = ((pre, direct, _, _, changed)) =>
+    List.iter(changed, ~f=other =>
+      read_mismatch(
+        other ++ ".T",
+        pre ++ fmt("%s.read(%s.x)", direct, other),
+      )
+    );
+
   let law = (~aims=[], ~count=72, name, holds) => {
     let goals =
       List.map(aims, ~f=((title, used)) =>
@@ -4407,6 +4578,24 @@ module Abstract = {
       ],
       "the same function on the same path denotes one type",
       applicative(~short=false),
+    );
+  let parameter_groups =
+    law(
+      ~aims=[
+        ("three parameters", e => List.length(e.d.inside) == 2),
+        ("two parameters", e => List.length(e.d.inside) == 1),
+        ("labels", e => e.d.shadow),
+      ],
+      "curried and uncurried calls agree exactly on the same arguments",
+      e =>
+      List.iter(
+        [false, true],
+        ~f=curried => {
+          let calls = applications(~curried, e);
+          same_arguments(calls);
+          different_arguments(calls);
+        },
+      )
     );
   let nested_law =
     law(
@@ -4991,6 +5180,7 @@ let tests = {
       @ hidden_laws
       @ [
         calls,
+        parameter_groups,
         nested_law,
         constant_law,
         short_visible_law,

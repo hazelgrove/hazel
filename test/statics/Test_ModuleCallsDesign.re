@@ -525,6 +525,13 @@ f@<{ type T; ? }>(1).v + 1|},
         int("7"),
       ),
       row(
+        "an annotated name for the argument in a type path",
+        make_ids
+        ++ "type Key = { let n : Int } in module A = { let n = 1 } in module B : Key = A in "
+        ++ "let m = make_id@<Key>(A) in let t : make_id@<Key>(B).T = m.of_int(7) in make_id@<Key>(A).show(t)",
+        int("7"),
+      ),
+      row(
         "two types",
         make_ids
         ++ "let a = make_id@<Bool>(true) in\nlet b = make_id@<Int>(1) in\na.show(b.of_int(7))",
@@ -1110,8 +1117,7 @@ let call_paths = {
             "if true then A else B",
             "{let n=1}",
             "1+1",
-            "(A,B)",
-            "r.key",
+            "(A,1+1)",
             "(A:{type T})",
           ],
           ~f=arg => {
@@ -1198,6 +1204,26 @@ let call_paths = {
       "a function member beside a type function",
       "module M = { type Box(a) = [a]; let make = f } in let x : M.Box(Int) = [] in let y : M.make@<Int>(A).T = f@<Int>(A).v in x",
       true,
+    ),
+    check(
+      "the labeled entries of a tuple parameter are that argument",
+      "module G(a=x:Arg,b=y:Arg):S=f@<Int>(x) in fun (p:(a=Arg,b=Arg)) -> let t:G(p.a,p.b).T=G(p).v in G(b=p.b,a=p.a).read(t)",
+      true,
+    ),
+    check(
+      "a call on a pair inside a pair, including a module function",
+      "module G(p:(Arg,Int),g:Arg -> S):S=g(A) in let h=f@<Int> in let p=(A,1) in let t:G((A,1),h).T=G(p,f@<Int>).v in G(p,h).read(t)",
+      true,
+    ),
+    check(
+      "a hole in either position leaves the result open",
+      "module G(x:Arg,y:Arg):S=f@<Int>(x) in let u:G(A,?).T=1 in let v:Int=G(?,B).v in 0",
+      true,
+    ),
+    check(
+      "an entry sealed at each call gives two results",
+      "module G(x:S,y:Arg):S=x in G((f@<Int>(A):S),B).read(G((f@<Int>(A):S),B).v)",
+      false,
     ),
     check(
       "a lowercase value in a path",
