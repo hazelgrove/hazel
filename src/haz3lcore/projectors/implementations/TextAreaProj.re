@@ -23,7 +23,13 @@ let get = (info: info): string =>
   | None => failwith("TextArea: get: Not string literal")
   };
 
-let put = (info, s: string): Base.segment =>
+/* Code paste, native input and joining lines must agree on what a
+   string literal can represent without changing its value. */
+let represents = (~source, ~text) =>
+  Token.is_string(Token.string_quote(source))
+  && String.equal(StringUtil.unescape_linebreaks(source), text);
+
+let put = (info, source: string): Base.segment =>
   switch (
     info.utility.lift_syntax(
       ~inline=true,
@@ -31,7 +37,7 @@ let put = (info, s: string): Base.segment =>
       | Exp(any) =>
         Exp({
           ...any,
-          term: Atom(String(StringUtil.escape_linebreaks(s))),
+          term: Atom(String(source)),
         })
       | _any => failwith("TextArea: put: not string literal"),
       info.syntax,
@@ -80,8 +86,7 @@ let joined_string = (text: string, start: int, finish: int, d: Direction.t) => {
       ++ Js.to_string(value##substring(right, len));
     if (String.contains(removed, '\n')
         && !String.contains(joined, '\n')
-        && Token.is_string(Token.string_quote(joined))
-        && String.equal(StringUtil.unescape_linebreaks(joined), joined)) {
+        && represents(~source=joined, ~text=joined)) {
       let caret = HazelString.grapheme_of_utf16(joined, left);
       /* Joining can form a new cluster (e.g. a + combining acute). Snap to
        * its end rather than leaving a caret inside the resulting grapheme. */
@@ -170,9 +175,15 @@ let textarea =
         ),
       ),
       Attr.on_input_js_of_ocaml((_, str) => {
-        FocusEffect.after_textarea_input();
-        FocusEffect.remember_textarea(info.id);
-        Effect.(Many([parent(SetSyntax(str |> put(info)))]));
+        let source = StringUtil.escape_linebreaks(str);
+        if (represents(~source, ~text=str)) {
+          FocusEffect.after_textarea_input();
+          FocusEffect.remember_textarea(info.id);
+          parent(SetSyntax(put(info, source)));
+        } else {
+          FocusEffect.reject_textarea_input(info.id, text);
+          Ui_effect.Ignore;
+        };
       }),
       /* Note: adding these handlers below because
        * currently these are handled on page level.

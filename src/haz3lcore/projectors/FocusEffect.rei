@@ -37,6 +37,7 @@ let remember_textarea: Uuidm.t => unit;
 let keep_focus: unit => unit;
 
 let before_textarea_input: Uuidm.t => unit;
+let reject_textarea_input: (Util.Id.t, string) => unit;
 let after_textarea_input: unit => unit;
 
 let input_focus: ref(option(snapshot));

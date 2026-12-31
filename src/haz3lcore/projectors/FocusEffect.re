@@ -29,6 +29,12 @@ let after_textarea_input = (): unit => {
   input_start := None;
 };
 
+let set_selection = (area: WebUtil.TextArea.t, start, finish, direction) => {
+  area##.selectionStart := min(start, area##.value##.length);
+  area##.selectionEnd := min(finish, area##.value##.length);
+  Js.Unsafe.set(area, "selectionDirection", Js.string(direction));
+};
+
 let capture_dom = (): option(snapshot) =>
   /* Core/history tests run without a browser document. */
   try(
@@ -170,9 +176,7 @@ let execute = (): bool =>
       switch (Js.Opt.to_option(Dom_html.CoerceTo.textarea(elem))) {
       | Some(textarea) =>
         textarea##focus;
-        textarea##.selectionStart := min(start, textarea##.value##.length);
-        textarea##.selectionEnd := min(finish, textarea##.value##.length);
-        Js.Unsafe.set(textarea, "selectionDirection", Js.string(direction));
+        set_selection(textarea, start, finish, direction);
         true;
       | None => false
       }
@@ -291,6 +295,22 @@ let remember_textarea = (id: Id.t): unit => {
   kept_textarea := Some(textarea_snapshot(area));
 };
 
+/* A refused input sends no editor action, hence no patch or undo step.
+   Put the native value and pre-input selection back immediately. */
+let reject_textarea_input = (id, text) => {
+  let before = input_start^;
+  input_start := None;
+  let area = WebUtil.TextArea.get(Id.cls(id));
+  area##.value := Js.string(text);
+  switch (before) {
+  | Some(TextAreaFocus(key, start, finish, direction))
+      when String.equal(key, Id.cls(id)) =>
+    set_selection(area, start, finish, direction)
+  | _ => ()
+  };
+  kept_textarea := Some(textarea_snapshot(area));
+};
+
 let keep_textarea_focus = (): unit => {
   let active = Js.Opt.to_option(Dom_html.document##.activeElement);
   switch (active) {
@@ -327,9 +347,7 @@ let keep_textarea_focus = (): unit => {
       ) {
       | Some(area) =>
         area##focus;
-        area##.selectionStart := start;
-        area##.selectionEnd := finish;
-        Js.Unsafe.set(area, "selectionDirection", Js.string(direction));
+        set_selection(area, start, finish, direction);
       | None => kept_textarea := None
       }
     | Some(TextAreaFocus(_))

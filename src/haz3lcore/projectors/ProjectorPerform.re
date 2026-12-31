@@ -159,10 +159,7 @@ let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
     StringUtil.unescape_linebreaks(prefix)
     ++ text
     ++ StringUtil.unescape_linebreaks(suffix);
-  let* () =
-    Token.is_string(token)
-    && String.equal(StringUtil.unescape_linebreaks(source), expected)
-      ? Some() : None;
+  let* () = TextAreaProj.represents(~source, ~text=expected) ? Some() : None;
   let offset =
     HazelString.utf16_length(
       StringUtil.unescape_linebreaks(prefix ++ inserted),
