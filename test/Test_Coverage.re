@@ -2425,6 +2425,34 @@ let float_ctr_decoding_tests = [
   ),
 ];
 
+/* No value is an A, so the rule after the first for A is redundant, and so is
+   a wildcard after A and B, wherever the rules stand. */
+let empty_argument_redundant = {
+  open Coverage;
+  let variant = (ctr, arg) =>
+    ConstructorMap.Variant(ctr, ConstructorMap.empty_variant_ann, arg);
+  let void = Typ.temp(Sum([]));
+  let typ = Typ.temp(Sum([variant("A", Some(void)), variant("B", None)]));
+  let a = Constraint.Ap("A", Some(Truth));
+  let b = Constraint.Ap("B", None);
+  let redundant = (name, pats, expected) =>
+    Alcotest.check(
+      list(int),
+      name,
+      expected,
+      Coverage.check(pats, typ).redundant_rows,
+    );
+  test_case(
+    "Redundant rules for a constructor of an empty type",
+    `Quick,
+    () => {
+      redundant("A, A, B", [a, a, b], [1]);
+      redundant("B, A, A", [b, a, a], [2]);
+      redundant("A, B, _", [a, b, Truth], [2]);
+    },
+  );
+};
+
 let tests = (
   "Pattern Coverage Checker",
   [
@@ -2490,6 +2518,14 @@ let tests = (
         | (Graded(?), true) => 1
         | (Graded(true), false) => 2
         | (Graded(true), true) => 3 end|},
+      false,
+    ),
+    has_redundant_arm(
+      "A hole in an earlier column does not complete a later column for redundancy",
+      {|case (true, true)
+        | (?, true) => 1
+        | (true, false) => 2
+        | (true, _) => 3 end|},
       false,
     ),
     no_errors(
@@ -2569,6 +2605,7 @@ let tests = (
     parameterized_recursive_self_ref_exhaustive,
     missing_case_of_recursive_types,
     regression_2074_tuplabel_emptyhole_label,
+    empty_argument_redundant,
   ]
   @ unknown_scrutinee_tests
   @ float_ctr_decoding_tests
