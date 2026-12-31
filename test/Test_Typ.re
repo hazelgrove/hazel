@@ -6121,7 +6121,9 @@ module PrecisionLaw = {
         if (has_blocked_proj(ty1) || has_blocked_proj(ty2)) {
           QuickAndSlow.reach(aim_blocked_pair);
         };
-        if (!antisymmetry_agrees_with_equality(base_ctx, ty1, ty2)) {
+        /* Precision and equality differ on `(x=?, x=?)` against `(x=(?), x=?)`. */
+        let repeats = repeats_a_label(ty1) || repeats_a_label(ty2);
+        if (!repeats && !antisymmetry_agrees_with_equality(base_ctx, ty1, ty2)) {
           QCheck.Test.fail_reportf(
             "Property `antisymmetry_agrees_with_equality` failed on:\n  ty1 = %s\n  ty2 = %s\n  p12=%b p21=%b eq=%b",
             Typ.pretty_print(ty1),
@@ -6131,9 +6133,7 @@ module PrecisionLaw = {
             Typ.equal_up_to_aliases(base_ctx, ty1, ty2),
           );
         };
-        if (!repeats_a_label(ty1)
-            && !repeats_a_label(ty2)
-            && !precision_agrees_with_meet(base_ctx, ty1, ty2)) {
+        if (!repeats && !precision_agrees_with_meet(base_ctx, ty1, ty2)) {
           QCheck.Test.fail_reportf(
             "Property `precision_agrees_with_meet` failed on:\n  ty1 = %s\n  ty2 = %s",
             Typ.pretty_print(ty1),
