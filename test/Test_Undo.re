@@ -31,28 +31,30 @@ let mk_model = (): History.Model.t => {
   };
 };
 
-let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
+let apply_scheduling =
+    (~schedule_action, model: History.Model.t, action: Page.Update.t)
+    : History.Model.t =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
-    ~schedule_action=_ => (),
+    ~schedule_action,
     action,
     model,
   ).
     model;
 
+let apply = apply_scheduling(~schedule_action=_ => ());
+
 let rec apply_with_scheduled =
         (model: History.Model.t, action: Page.Update.t): History.Model.t => {
   let queued = ref([]);
   let updated =
-    History.Update.update(
-      ~import_log=_ => (),
-      ~get_log_and=_ => (),
+    apply_scheduling(
       ~schedule_action=a => queued := queued^ @ [a],
-      action,
       model,
+      action,
     );
-  List.fold(~init=updated.model, ~f=apply_with_scheduled, queued^);
+  List.fold(~init=updated, ~f=apply_with_scheduled, queued^);
 };
 
 let insert = (s: string): Page.Update.t =>
@@ -1135,6 +1137,78 @@ let tests = (
       }),
     ),
     test_case(
+      "a retry from before departure cannot replace the next request",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        module Js = Js_of_ocaml.Js;
+        let first = Test_SaveLeft.busy(mk_model());
+        let id = chat_id(first);
+        let timer = ref(None);
+        let delay =
+          Js.wrap_callback((callback, _) => {
+            timer := Some(callback);
+            1;
+          });
+        let retry = ref(None);
+        let error = assistant(RetryApiError(id, 0, 1));
+        let waiting =
+          FakePage.with_props(
+            FakePage.window, [("setTimeout", Js.Unsafe.inject(delay))], () =>
+            apply_scheduling(
+              ~schedule_action=a => retry := Some(a),
+              first,
+              error,
+            )
+          );
+        let back = apply(apply(waiting, Editors(Scratch(AddSlide))), undo);
+        check(
+          bool,
+          "same chat after undo",
+          true,
+          Haz3lcore.Id.equal(id, chat_id(back)),
+        );
+        let second = Test_SaveLeft.busy(~seq=2, back);
+        let () = Js.Unsafe.fun_call(Option.value_exn(timer^), [||]);
+        let stale = Option.value_exn(retry^);
+        let current = apply(waiting, stale);
+        check(
+          bool,
+          "current retry handled",
+          true,
+          Option.is_none(scratchpad_of(current).agent.awaiting_response),
+        );
+        List.iter(
+          [stale, error, assistant(RetryEmptyResponse(id, 0, 1))],
+          ~f=a => {
+            let after = apply(second, a);
+            check(bool, "request 2 intact", true, same_parts(second, after));
+          },
+        );
+      }),
+    ),
+    test_case(
+      "a message queued before departure goes first after undo",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let a = Test_SaveLeft.busy(mk_model());
+        let id = chat_id(a);
+        let send = text =>
+          assistant(SendMessage(Message.Utils.mk_user_message(text), id));
+        let queued = apply(a, send("first"));
+        let back = apply(apply(queued, Editors(Scratch(AddSlide))), undo);
+        let sent = apply(back, send("second"));
+        let queue = m =>
+          ChatSystem.Utils.find_chat(id, scratchpad_of(m).agent.chat_system).
+            pending_send_queue;
+        check(bool, "first sent", true, says(sent, id, "first"));
+        check(bool, "second waits", false, says(sent, id, "second"));
+        check(list(string), "queue order", ["second"], queue(sent));
+        let drained = apply_with_scheduled(sent, assistant(StopAgenticLoop));
+        check(bool, "second sent", true, says(drained, id, "second"));
+        check(list(string), "queue drained", [], queue(drained));
+      }),
+    ),
+    test_case(
       "an edit by the assistant is undoable",
       `Quick,
       () => {
@@ -1173,31 +1247,36 @@ let tests = (
       "the assistant's other actions take no undo step and keep redo",
       `Quick,
       () => {
-        let m = apply(apply(mk_model(), insert("1")), undo);
-        let id = chat_id(m);
+        let idle = apply(apply(mk_model(), insert("1")), undo);
+        let id = chat_id(idle);
+        let waiting = Test_SaveLeft.busy(idle);
         List.iter(
           ~f=
-            ((label, a)) => {
-              let before =
-                switch ((a: Agent.Update.Action.t)) {
-                | HandleLLMResponse(_)
-                | ApiErrorResponse(_) => Test_SaveLeft.busy(m)
-                | _ => m
-                };
-              let after = apply(before, assistant(a));
+            ((label, before, a)) => {
+              let after = apply_with_scheduled(before, assistant(a));
+              check(
+                bool,
+                label ++ ": delivered",
+                false,
+                phys_equal(
+                  scratchpad_of(before).agent.chat_system,
+                  scratchpad_of(after).agent.chat_system,
+                ),
+              );
               check(int, label ++ ": no undo entry", 0, undo_len(after));
               check(int, label ++ ": redo kept", 1, redo_len(after));
             },
           [
-            ("help", Agent.Update.Action.RunSlashCommandHelp(id)),
-            ("cost", RunSlashCommandCost(id)),
-            ("key", RunSlashCommandShowKey(id)),
-            ("credits", RunSlashCommandFetchCredits(id)),
-            ("usage", RunSlashCommandFetchUsage(id)),
-            ("reply", llm_reply("Hello", id)),
-            ("title", HandleChatNamingResponse("Sum", id)),
+            ("help", idle, Agent.Update.Action.RunSlashCommandHelp(id)),
+            ("cost", idle, RunSlashCommandCost(id)),
+            ("key", idle, RunSlashCommandShowKey(id)),
+            ("credits", idle, RunSlashCommandFetchCredits(id)),
+            ("usage", idle, RunSlashCommandFetchUsage(id)),
+            ("reply", waiting, llm_reply("Hello", id)),
+            ("title", idle, HandleChatNamingResponse("Sum", id)),
             (
               "error",
+              waiting,
               ApiErrorResponse(
                 id,
                 Message.Utils.mk_api_failure_message("down"),
@@ -1206,11 +1285,20 @@ let tests = (
             ),
             (
               "command output",
+              idle,
               AppendSlashCommandOutput(id, Notice("done")),
             ),
-            ("send", SendMessage(Message.Utils.mk_user_message("hi"), id)),
-            ("new chat", ChatSystemAction(NewChat("system", "notes"))),
-            ("delete chat", ChatSystemAction(DeleteChat(id))),
+            (
+              "send",
+              idle,
+              SendMessage(Message.Utils.mk_user_message("hi"), id),
+            ),
+            (
+              "new chat",
+              idle,
+              ChatSystemAction(NewChat("system", "notes")),
+            ),
+            ("delete chat", idle, ChatSystemAction(DeleteChat(id))),
           ],
         );
       },

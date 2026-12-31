@@ -46,10 +46,10 @@ let accepts = (model: Model.t, action: Action.t) => {
       model.compaction_in_progress,
       model.pending_ignore_compaction_reply_seq,
     )
-  | RetryApiError(id, _)
-  | DoRetryApiSend(id, _)
-  | RetryEmptyResponse(id, _) =>
-    present(id) && owns(id, model.awaiting_response)
+  | RetryApiError(id, _, seq)
+  | DoRetryApiSend(id, _, seq)
+  | RetryEmptyResponse(id, _, seq) =>
+    accepts_reply(id, seq, model.main_llm_seq, model.awaiting_response, None)
   | ChatSystemAction(ChatAction(_, id) | SwitchChat(id) | DeleteChat(id))
   | SendMessage(_, id)
   | DispatchSend(id)
@@ -292,7 +292,7 @@ let update_present =
       editor,
       schedule_action,
     )
-  | RetryApiError(chat_id, attempt) =>
+  | RetryApiError(chat_id, attempt, _) =>
     AgentSend.retry_api_error(
       chat_id,
       attempt,
@@ -300,7 +300,7 @@ let update_present =
       editor,
       schedule_action,
     )
-  | DoRetryApiSend(chat_id, attempt) =>
+  | DoRetryApiSend(chat_id, attempt, _) =>
     AgentSend.do_retry_api_send(
       chat_id,
       attempt,
@@ -309,7 +309,7 @@ let update_present =
       settings,
       schedule_action,
     )
-  | RetryEmptyResponse(chat_id, attempt) =>
+  | RetryEmptyResponse(chat_id, attempt, _) =>
     AgentSend.retry_empty_response(
       chat_id,
       attempt,
