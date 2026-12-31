@@ -1211,6 +1211,11 @@ let call_paths = {
       true,
     ),
     check(
+      "a tuple parameter and its nested labeled entries give the same type",
+      "module G(outer=x:(a=Arg,b=Arg),c=y:Arg):S=f@<Int>(y) in fun (p:(outer=(a=Arg,b=Arg),c=Arg)) -> let t:G(outer=p.outer,c=p.c).T=G(p).v in G(p).read(t)",
+      true,
+    ),
+    check(
       "a call on a pair inside a pair, including a module function",
       "module G(p:(Arg,Int),g:Arg -> S):S=g(A) in let h=f@<Int> in let p=(A,1) in let t:G((A,1),h).T=G(p,f@<Int>).v in G(p,h).read(t)",
       true,

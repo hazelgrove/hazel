@@ -235,6 +235,8 @@ let head_of: (scope, value) => head;
    the types in the body, stay the same objects. So this belongs to the entries of
    these names. */
 let first_names: (scope, Typ.t) => ObjectTable.t(Typ.t, unit);
+/* Read one level of projections when comparing a named tuple with its entries. */
+let as_argument: (scope, path) => path;
 /* The argument known at an application, with each tuple's labels. */
 let argument: (Ctx.t, Typ.t, Known.t) => option(Typ.t);
 /* The module that a type names as a path, None if it is no path to one. */

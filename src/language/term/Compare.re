@@ -57,6 +57,17 @@ let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
    branch of its own, are joined to one if their types are, with what is known of
    them forgotten. No other question takes one for the other. */
 let same_path = (s, ~of_branches, p: path, q: path): option(list(question)) => {
+  /* A projected field can itself be a tuple. Unfold a projection only
+     opposite a tuple already present in the other argument, so even
+     recursive tuple types require only finitely many projections. */
+  let (p, q) =
+    switch (p.root, q.root) {
+    | (Tuple(_), Tuple(_)) => (p, q)
+    | (Tuple(_), _) => (p, as_argument(s, q))
+    | (_, Tuple(_)) => (as_argument(s, p), q)
+    /* Neither side requests any projections. */
+    | _ => (p, q)
+    };
   let same_root =
     switch (p.root, q.root) {
     | (Ended(h), Ended(k)) when TyVar.equal(h.name, k.name) => Some([])
