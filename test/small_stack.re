@@ -124,6 +124,7 @@ let members = () => {
   check(int, "all members check", 0, List.length(st.error_ids));
   switch (st.elaborated.term) {
   | Module(items) => check(int, "member count", lines, List.length(items))
+  /* Only a module can expose the member list being checked. */
   | _ => fail("expected a module")
   };
 };
