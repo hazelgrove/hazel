@@ -5373,6 +5373,9 @@ and uexp_to_info_map_core =
               ty_p: ty,
               own_ty: ty,
             }
+          /* Only a single unannotated variable can take the entire
+             expectation as its own spelling. Every other pattern retains
+             its inferred bindings. */
           | _ => b
           };
         let (f, m) =
