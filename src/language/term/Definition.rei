@@ -120,6 +120,7 @@ and root =
   | Ended(Grammar.hidden(IdTagged.IdTag.t))
   | The(unknown)
   | Literal(Atom.t)
+  | Tuple(list(TupleEntry.t(path)))
   | Unfinished(TermBase.type_provenance)
   /* The self of a signature that is no module's, as in `S..T`. */
   | Nobody
@@ -234,6 +235,10 @@ let head_of: (scope, value) => head;
    the types in the body, stay the same objects. So this belongs to the entries of
    these names. */
 let first_names: (scope, Typ.t) => ObjectTable.t(Typ.t, unit);
+/* The argument known at an application, with each tuple's labels. */
+let argument:
+  (~tuple: list(TupleEntry.t(Typ.t)) => Typ.t, Ctx.t, Typ.t, Known.t) =>
+  option(Typ.t);
 /* The module that a type names as a path, None if it is no path to one. */
 let path_of_typ: (scope, Typ.t) => option(path);
 /* How many types it takes, by its kind; None if that is not known. */

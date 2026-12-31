@@ -150,6 +150,14 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
             ? p : made(Hidden(joining.of_two(h, k)))
         | (Path(Select(p, kind, name)), Path(Select(q, _, _))) =>
           made(Select(go(p, q), kind, name))
+        | (Prod(xs), Prod(ys)) =>
+          temp(
+            Prod(
+              List.map2_exn(xs, ys, ~f=(x, y) =>
+                TupleEntry.map(a => go(a, TupleEntry.value(y)), x)
+              ),
+            ),
+          )
         | (Path(Call(f, x)), Path(Call(g, y))) =>
           let f = go(f, g);
           made(Call(f, go(x, y)));
@@ -951,12 +959,4 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | ProdExtension(_)
   | Sig(_)
   | TypeMember(_) => None
-  };
-
-let entry_of_arg = (ty: t): TupleEntry.t(t) =>
-  switch (Grammar.written(ty)) {
-  | { term: Prod([Labeled(_, l, value)]), annotation } =>
-    Labeled(annotation, l, value)
-  /* Only a single labeled entry encodes a labeled argument. */
-  | _ => Unlabeled(ty)
   };

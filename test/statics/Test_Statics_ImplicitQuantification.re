@@ -1395,20 +1395,50 @@ y@<Int>|},
       },
     ),
     test_case(
-      "a `module` quantifies nothing, and the lines of its signature do",
+      "a module function quantifies its header like a let",
+      `Quick,
+      () => {
+        let order = "type Order(a) = { let le : (a, a) -> Bool } in module IntO : Order(Int) = { let le = fun (x, y) -> x <= y } in ";
+        let make = order ++ "module F(O : Order(a)) = { let le = O.le } in ";
+        check(
+          bool,
+          "suggest the type argument",
+          true,
+          List.exists(
+            messages(make ++ "F(IntO)"),
+            ~f=
+              String.is_substring(
+                _,
+                ~substring="it needs a type argument, e.g. F@<Int>",
+              ),
+          ),
+        );
+        List.iter(
+          ~f=no_errors,
+          [
+            order
+            ++ "module F(A : Int)(O : Order(a)) = { let le = O.le } in F@<Int>(1)(IntO).le(1,2)",
+            "type Empty(a) = { let xs : [a] } in module F() : Empty(a) = { let xs = [] } in F@<Int>().xs",
+            "type a = Int in module F(x : a)(y : b) = { let n = x + 1 } in F@<Bool>(1)(true).n",
+            "module F(x : b)@<a>(y : a) = { let pair = (x,y) } in F@<Int>(1)@<Bool>(true).pair",
+            "module M = fun (x : a) -> x in M@<Int>(1)",
+            "module N = { module M = fun (x : a) -> x } in N.M@<Int>(1)",
+          ],
+        );
+      },
+    ),
+    test_case(
+      "a module annotation quantifies nothing, and the let lines of its signature do",
       `Quick,
       () => {
         let stack = "type Stack(a) = { let empty : [a]; let push : a -> [a] -> [a] } in ";
         let def = " = { let empty = []; let push = fun x -> fun s -> x::s } in ";
-        /* Nothing binds the `a`, neither of an annotation nor of a definition,
-           at a module and at one in a module. */
+        /* Nothing binds the `a` of the annotation, even on a member. */
         List.iter(
           ~f=has_error,
           [
             stack ++ "module M : Stack(a)" ++ def ++ "M",
-            "module M = fun (x : a) -> x in M",
             "module N = { module M : [a] = [] } in N",
-            "module N = { module M = fun (x : a) -> x } in N",
           ],
         );
         /* Nor of a signature's line for a module. */

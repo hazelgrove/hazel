@@ -203,11 +203,12 @@ let has_module_path =
    view is a type in the enclosing context. Before resolution the
    parser still writes each value application as TypParamAp. */
 let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
-  /* Only a call forks. A repeated argument can be a shared path,
+  /* A repeated argument can be a shared path,
      for example after let b = f(a)(a). */
   let shared = lazy(ObjectTable.create());
   let rec go = (p: t) =>
     switch (Typ.written_term(p)) {
+    | Prod(_)
     | Path(Call(_)) =>
       ObjectTable.find_or_add(Lazy.force(shared), p, () => f(below, p))
     | _ => f(below, p)
@@ -229,6 +230,8 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Projector(_)
     | Path(Select(_) | Call(_))
     | ProdProjection(_)
+    | Prod(_)
+    | TypTuple(_)
     | TypParamAp(_) => map_parts(go, p)
     | _ => p
     };
@@ -266,6 +269,10 @@ let as_expression =
     | Path(Select(m, ModuleStep, l)) =>
       let at = dot(p);
       Result.map(go(m), ~f=e => wrap(~at, Dot(e, l)));
+    | Prod(es) =>
+      List.map(es, ~f=e => go(TupleEntry.value(e)))
+      |> Result.all
+      |> Result.map(~f=xs => wrap(Tuple(TupleEntry.with_values(es, xs))))
     | Path(Call(f, x)) =>
       Result.bind(go(f), ~f=f => map(x, x => Ap(Forward, f, x)))
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))

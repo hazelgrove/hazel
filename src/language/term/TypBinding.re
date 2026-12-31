@@ -1059,6 +1059,7 @@ let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
       /* A view is required at an argument. Adding it at the root
          of an ordinary selection changes the preferred spelling
          and can keep inserting another view under the last one. */
+      | Prod(_) => TypWalk.map_parts(written_spelling(at), p)
       | Path(Call(f, x)) =>
         let arg = written_spelling(at, x);
         phys_equal(x, arg) ? p : with_term(p, Path(Call(f, arg)));

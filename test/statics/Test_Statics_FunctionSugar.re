@@ -202,27 +202,23 @@ let gen_definition = {
   open QCheck.Gen;
   let+ keyword = oneof_list(["let f", "module F"])
   and+ item = bool
-  and+ before = bool
+  and+ (before, first) =
+    oneof_list([("", ""), ("(x : Int)", "(2)"), ("(x : c)", "@<Int>(2)")])
   and+ binders = oneof_list(["a", "a, b", "b, a", "a, a"])
   and+ after = bool
   and+ result = oneof_list(["", "a", "Int"])
   and+ body = oneof_list(["x", "1", "true"]);
   let name = String.suffix(keyword, 1);
-  let params =
-    (before ? "(x : Int)" : "")
-    ++ "@<"
-    ++ binders
-    ++ ">"
-    ++ (after ? "(x : a)" : "");
+  let params = before ++ "@<" ++ binders ++ ">" ++ (after ? "(x : a)" : "");
   let funs =
-    (before ? "fun (x : Int) -> " : "")
+    (String.is_empty(before) ? "" : "fun " ++ before ++ " -> ")
     ++ "typfun "
     ++ binders
     ++ " -> "
     ++ (after ? "fun (x : a) -> " : "");
   let call =
     name
-    ++ (before ? "(2)" : "")
+    ++ first
     ++ (
       switch (binders) {
       | "a" => "@<Int>"
@@ -472,9 +468,10 @@ let tests = (
       "module A = { module Make@<a>(x : a) = { let v = x } } in A.Make@<Int>(4).v",
       Some(int()),
     ),
-    inconsistent_typecheck(
-      "a module parameter type is not implicitly quantified",
-      "module M(x : a) = x in M",
+    fully_consistent_typecheck(
+      "a module function quantifies its parameter types in order",
+      "module M(x : b, y : a) = {let pair=(y,x)} in M@<Bool,Int>(true,1).pair",
+      Some(prod([int(), bool()])),
     ),
     fully_consistent_typecheck(
       "explicit type arguments keep their order",

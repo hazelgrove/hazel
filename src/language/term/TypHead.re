@@ -68,6 +68,14 @@ let same_path = (~same_type, a, b) => {
       switch (written_term(a), written_term(b)) {
       | (Path(Select(p, k, l)), Path(Select(q, j, r))) =>
         Grammar.equal_selection(k, j) && Label.equal(l, r) && same(p, q)
+      | (Prod(xs), Prod(ys)) =>
+        List.equal(
+          (x, y) =>
+            Option.value(TupleEntry.labels_agree(x, y), ~default=false)
+            && same(TupleEntry.value(x), TupleEntry.value(y)),
+          xs,
+          ys,
+        )
       | (Path(Call(f, x)), Path(Call(g, y))) =>
         TypWalk.visit_pair(Lazy.force(comparisons), a, b, () =>
           same(f, g) && same(x, y)
@@ -360,6 +368,16 @@ and typ_of_path = (s, called: Definition.called): t =>
   switch (called) {
   | Itself(Module(x)) => temp(Var(x))
   | Itself(Literal(a)) => temp(Path(Literal(a)))
+  | Itself(Tuple(es)) =>
+    temp(
+      Prod(
+        List.map(
+          es,
+          ~f=
+            TupleEntry.map((p: Definition.path) => typ_of_path(s, p.called)),
+        ),
+      ),
+    )
   | Itself(Ended(it)) => temp(Path(Hidden(it)))
   | Itself(Unfinished(p)) => temp(Unknown(p))
   | Field_of(Itself(The(Self_outside(up))), name) =>
@@ -468,8 +486,13 @@ let canonical_path = {
         switch (Option.filter(known_as, ~f=is_first(s))) {
         | Some(path) => path
         | None =>
-          List.fold_right(
-            steps, ~init=typ_of_path(s, Itself(root)), ~f=(step, p) =>
+          let start =
+            switch (root) {
+            | Tuple(es) =>
+              temp(Prod(List.map(es, ~f=TupleEntry.map(written))))
+            | _ => typ_of_path(s, Itself(root))
+            };
+          List.fold_right(steps, ~init=start, ~f=(step, p) =>
             switch (step) {
             | Field(name) => project(~last=ModuleStep, p, [name])
             | Argument(x) => temp(Path(Call(p, written(x))))
@@ -478,7 +501,7 @@ let canonical_path = {
               temp(Path(Instantiate(p, ty)));
             }
           )
-          |> first(s)
+          |> first(s);
         }
       );
     written;

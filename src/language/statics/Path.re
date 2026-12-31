@@ -59,12 +59,18 @@ let given = (ctx, fn, path): Known.t => {
           ? Known.hole.at : path,
     };
 };
-let call = (ctx, fn: Known.t, arg: Known.t) =>
+/* The argument has already been checked. Its entries and their types
+   are in parameter order, with the labels inferred there. */
+let call = (ctx, fn: Known.t, ty, arg: Known.t) => {
+  let tuple = es => Typ.temp(Prod(es));
   given(
     ctx,
     fn,
-    Option.map2(fn.at, arg.at, ~f=(p, q) => Typ.temp(Path(Call(p, q)))),
+    Option.map2(fn.at, Definition.argument(~tuple, ctx, ty, arg), ~f=(p, q) =>
+      Typ.temp(Path(Call(p, q)))
+    ),
   );
+};
 let instantiate = (ctx, fn: Known.t, ty) =>
   given(
     ctx,
@@ -675,7 +681,38 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
     switch (calls, members, ps) {
     | (Some(calls), _, _) =>
       let (fs, xs) = List.unzip(calls);
-      Option.map2(path(fs), path(xs), ~f=(f, x) =>
+      /* A tuple cannot itself be a member path. Join its corresponding
+         entries, each of which can have a place of its own. */
+      let rec argument = (xs: list(Typ.t)) =>
+        switch (Option.map(List.hd(xs), ~f=Typ.written_term)) {
+        | Some(Prod(es)) =>
+          let entries = (x: Typ.t) =>
+            switch (Typ.written_term(x)) {
+            | Prod(ys)
+                when
+                  List.equal(
+                    (a, b) =>
+                      Option.value(
+                        TupleEntry.labels_agree(a, b),
+                        ~default=false,
+                      ),
+                    es,
+                    ys,
+                  ) =>
+              Some(List.map(ys, ~f=TupleEntry.value))
+            | _ => None
+            };
+          Option.all(List.map(xs, ~f=entries))
+          |> Option.bind(~f=rows =>
+               Option.all(List.map(List.transpose_exn(rows), ~f=argument))
+             )
+          |> Option.map(~f=values =>
+               List.exists(values, ~f=Known.is_a_hole)
+                 ? hole : Typ.temp(Prod(TupleEntry.with_values(es, values)))
+             );
+        | _ => path(xs)
+        };
+      Option.map2(path(fs), argument(xs), ~f=(f, x) =>
         made([f, x], Call(f, x))
       );
     | (_, Some([(_, (kind, name, l)), ..._] as members), _)
@@ -949,14 +986,23 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       };
     Sequence.append(itself, below);
   };
-  let takes_argument = (fn, { scope, _ } as part, place) =>
-    switch (
-      Option.map(Typ.path_value_type(scope, fn), ~f=ty =>
-        Typ.view(scope, ty)
-      ),
-      typ_in(part, place),
-    ) {
-    | (Some(Arrow(expected, _)), Some(given)) =>
+  let takes_argument = (fn, indices, { scope, _ } as part, place) => {
+    let expected =
+      Typ.path_value_type(scope, fn)
+      |> Option.bind(~f=ty =>
+           switch (Typ.view(scope, ty)) {
+           | Arrow(expected, _) => Some(expected)
+           | _ => None
+           }
+         );
+    let expected =
+      List.fold_right(indices, ~init=expected, ~f=(i, ty) =>
+        Option.bind(ty, ~f=ty =>
+          Option.bind(entries_of(scope, ty), ~f=List.nth(_, i))
+        )
+      );
+    switch (expected, typ_in(part, place)) {
+    | (Some(expected), Some(given)) =>
       let (fit, by_a_hole) =
         Compare.fits(
           ~seal=false,
@@ -970,6 +1016,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
     /* What is no function, or no thing, is an error of its own. */
     | _ => Is
     };
+  };
   /* `σ′@ζ.K` shows T if T is abstract in `σ′`. One that comes back to itself
      through its module is a definition, and is shown by the same one. A `?` can be T. */
   let shows = (path, name, { scope, _ } as part, place) => {
@@ -1147,7 +1194,22 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
           rebuilt(near, ~is_open=Known.is_a_hole(p), Select(p, kind, name));
         | Path(Call(f, x)) =>
           let (near_f, new_f) = go(f);
-          let (near_x, x) = go(~takes=Some(takes_argument(f)), x);
+          let rec argument = (indices, x: Typ.t) =>
+            switch (Typ.written_term(x)) {
+            | Prod(es) =>
+              let (near, xs) =
+                List.mapi(es, ~f=(i, e) =>
+                  argument([i, ...indices], TupleEntry.value(e))
+                )
+                |> List.unzip;
+              (
+                List.fold(near, ~init=not_named, ~f=Int.max),
+                List.exists(xs, ~f=Known.is_a_hole)
+                  ? hole : Typ.temp(Prod(TupleEntry.with_values(es, xs))),
+              );
+            | _ => go(~takes=Some(takes_argument(f, indices)), x)
+            };
+          let (near_x, x) = argument([], x);
           rebuilt(
             Int.max(near_f, near_x),
             ~is_open=Known.is_a_hole(new_f) || Known.is_a_hole(x),

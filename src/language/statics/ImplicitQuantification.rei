@@ -11,6 +11,7 @@
         means `let swap = typfun a, b -> fun (p : (a, b)) -> …`. An annotation
         deeper in the body does not count, as it would change how many types
         `x` takes, and a function literal anywhere else quantifies nothing.
+      A module function quantifies its header just as a `let` does.
       `module x : t = e` quantifies nothing, and neither does the line
       `module x : t` of a signature: a polymorphic module is written with its
       `poly`. The lines of its signature quantify as any other's.

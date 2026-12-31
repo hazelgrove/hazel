@@ -170,6 +170,10 @@ let map_dependencies_at = (~f) => {
       | Some(_) as found => found
       | None => owner(~call=true, up, arg, labels)
       }
+    | Prod(entries) =>
+      List.find_map(entries, ~f=e =>
+        owner(~call, up, TupleEntry.value(e), labels)
+      )
     | Path(Instantiate(p, _)) => owner(~call=true, up, p, labels)
     | Parens(p)
     | Projector(_, p)

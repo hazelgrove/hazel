@@ -79,6 +79,7 @@ and root =
   | Ended(Grammar.hidden(IdTagged.IdTag.t))
   | The(unknown)
   | Literal(Atom.t)
+  | Tuple(list(TupleEntry.t(path)))
   | Unfinished(TermBase.type_provenance)
   | Nobody
 and step =
@@ -957,13 +958,90 @@ and member = (s, { env, _ } as c: closure, p: path, name): outcome => {
     }
   };
 }
+/* In argument position a product is a tree of paths. It has no selections
+   or steps of its own. A label still to be filled makes the call open. */
+and tuple_argument = (entries: list(TupleEntry.t(path))) =>
+  if (List.exists(entries, ~f=TupleEntry.label_unknown)) {
+    at_root(Unfinished(Internal), lazy(None));
+  } else {
+    let in_scope =
+      List.for_all(entries, ~f=e => TupleEntry.value(e).in_scope);
+    at_root(~in_scope, Tuple(entries), lazy(None));
+  }
+/* Only a tuple with known entries supplies their paths here. Compare
+   asks about projections when it meets a written tuple and a name. */
+and as_argument = (s, p: path) =>
+  switch (p.about.parts) {
+  | Entries(parts) =>
+    switch (type_at(s, p)) {
+    | Some(Prod({ entries, _ })) =>
+      let leaf = x =>
+        Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
+      let project = name => field(s, p, name);
+      switch (
+        arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, parts)
+      ) {
+      | Some(tuple) => {
+          ...tuple,
+          called: p.called,
+        }
+      | None => p
+      };
+    | _ => p
+    }
+  | _ => p
+  }
+and arguments
+    :
+        'a.
+        (
+          scope,
+          ~leaf: Typ.t => option('a),
+          ~tuple: list(TupleEntry.t('a)) => 'a,
+          ~project: string => 'a=?,
+          Lazy.t(list(Part.entry(value))),
+          list(Known.t)
+        ) =>
+        option('a)
+       =
+    (s, ~leaf, ~tuple, ~project=?, entries, parts) => {
+  let entries =
+    List.map(Lazy.force(entries), ~f=({ value, _ }: Part.entry(value)) =>
+      value
+    );
+  let entry = (e, part: Known.t) => {
+    let found =
+      switch (part.at, part.parts) {
+      | (Some(x), _) => leaf(x)
+      | (None, Entries(parts)) =>
+        switch (head_of(s, TupleEntry.value(e))) {
+        | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, parts)
+        | _ => None
+        }
+      | _ => None
+      };
+    switch (found, project) {
+    | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
+    | _ => found
+    };
+  };
+  switch (List.map2(entries, parts, ~f=entry)) {
+  | Ok(xs) =>
+    Option.map(Option.all(xs), ~f=xs =>
+      tuple(TupleEntry.with_values(entries, xs))
+    )
+  | Unequal_lengths => None
+  };
+}
 /* A path by its first name. One object of it is read once. */
 and path = (s, p: Part.path, env: env): path => {
   let known = typ => lazy(Some(typ));
   let part = part => value(s, part, env);
   let seen = lazy(ObjectTable.create());
   let rec argument = p =>
-    ObjectTable.find_or_add(Lazy.force(seen), p, () => read(p))
+    ObjectTable.find_or_add(Lazy.force(seen), p, () =>
+      as_argument(s, read(p))
+    )
   and read = (p: Part.path) =>
     switch (p) {
     | Root(x) => module_named(s, x)
@@ -993,6 +1071,7 @@ and path = (s, p: Part.path, env: env): path => {
         typ: known(signature),
         called: View_of(p.called, signature),
       };
+    | Tuple(es) => tuple_argument(List.map(es, ~f=TupleEntry.map(argument)))
     | Call(f, x) =>
       let f = read(f);
       let typ =
@@ -1151,6 +1230,18 @@ and known_of_field = (s, p: path, name) =>
   | Nothing => Known.member(p.about, name)
   };
 
+let argument = (~tuple, ctx, ty, k: Known.t) =>
+  switch (k.at, k.parts) {
+  | (None, Entries(parts)) =>
+    let s = scope(ctx);
+    switch (head_of(s, of_typ(s, ty))) {
+    | Prod({ entries, _ }) =>
+      arguments(s, ~leaf=Option.some, ~tuple, entries, parts)
+    | _ => None
+    };
+  | _ => k.at
+  };
+
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);
 
 let at_known = (s, root, known, typ) => {
@@ -1224,6 +1315,17 @@ let parts_of_path = ({ root, steps, _ }: path): (string, list(child)) => {
     | Ended({ name: x, _ }) => rooted(A_name(x))
     | The(x) => rooted(An_unknown(x))
     | Literal(a) => ("l" ++ quoted(Atom.show(a)), [])
+    | Tuple(es) =>
+      let label = e =>
+        Option.value_map(
+          TupleEntry.known_label_name(e),
+          ~default="-",
+          ~f=quoted,
+        );
+      (
+        "(" ++ String.concat(List.map(es, ~f=label)) ++ ")",
+        List.map(es, ~f=e => An_argument(TupleEntry.value(e))),
+      );
     | Unfinished(_) => ("?", [])
     | Nobody => ("n", [])
     };
@@ -1399,7 +1501,13 @@ let nearest_that_says =
         | Self({ root: Nobody, _ }) => `Nobody
         | Self({ root: The(_), _ }) => `Of_the_type
         | Self({ root: Unfinished(_), _ }) => `A_hole
-        | Self({ root: Module(_) | Ended(_) | Literal(_), in_scope, _ } as p) =>
+        | Self(
+            {
+              root: Module(_) | Ended(_) | Literal(_) | Tuple(_),
+              in_scope,
+              _,
+            } as p,
+          ) =>
           `Module((in_scope, is_open(p))),
     );
   let min = Option.merge(~f=Int.min);
@@ -1592,6 +1700,7 @@ let types_in_path = (p: path): list(value) => {
       let root =
         switch (p.root) {
         | Unfinished(provenance) => [Made(Unknown(provenance))]
+        | Tuple(es) => List.concat_map(es, ~f=e => go(TupleEntry.value(e)))
         | Module(_)
         | Ended(_)
         | The(_)
@@ -1874,6 +1983,7 @@ let needs = (s, v: value): list(need) => {
         | Ended(_)
         | The(_)
         | Literal(_)
+        | Tuple(_)
         | Unfinished(_) => []
         };
       let needs = root @ of_parts(snd(parts_of_path(p)));

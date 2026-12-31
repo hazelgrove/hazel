@@ -304,7 +304,7 @@ let occurrences_among =
     | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
     | Prod(tys) =>
       List.concat_map(tys, ~f=entry =>
-        occurrences(ctx, TupleEntry.value(entry))
+        occurrences(~as_root, ctx, TupleEntry.value(entry))
       )
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(s) =>
