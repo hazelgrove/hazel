@@ -224,6 +224,37 @@ let round_trip = events => {
   true;
 };
 
+/* Every word starts with the next letter in the field. Its second
+   letter distinguishes a genuine insertion before it from one after it. */
+let words =
+  QCheck.(
+    make(
+      ~print=Print.string,
+      Gen.(
+        map(
+          s => "ac" ++ s,
+          string_size(~gen=char_range('a', 'c'), int_range(0, 8)),
+        )
+      ),
+    )
+  );
+
+/* Typing a word before an identical letter and backspacing over it takes two steps. */
+let two_steps = (word, m) =>
+  Poly.equal(steps(m), [UndoStep.Erased(Left), Typed(word)]);
+
+let field_round_trip = word => {
+  let at = i => commit(String.prefix(word, i) ++ "ab\n");
+  let n = String.length(word);
+  let typing = List.init(n, ~f=i => at(i + 1));
+  let erasing = List.init(n, ~f=i => at(n - 1 - i));
+  let m = run(~start=with_text_area(), typing @ erasing);
+  if (!two_steps(word, m)) {
+    QCheck.Test.fail_report("two_steps");
+  };
+  true;
+};
+
 let tests = (
   "UndoStep",
   Test_Undo.with_stores(
@@ -501,28 +532,6 @@ let tests = (
           );
         },
       ),
-      test_case(
-        "typing and erasing in a text area before the same letters is one step",
-        `Quick,
-        () => {
-          let m =
-            run(
-              ~start=with_text_area(),
-              List.map(
-                ["aab\n", "acab\n", "acaab\n", "acab\n", "aab\n", "ab\n"],
-                ~f=commit,
-              ),
-            );
-          check(
-            list(string),
-            "steps, newest first",
-            ["(Erased Left)", "(Typed aca)"],
-            List.map(steps(m), ~f=s =>
-              Sexp.to_string(UndoStep.sexp_of_t(s))
-            ),
-          );
-        },
-      ),
       test_case("one drag of a slider is one step", `Quick, () =>
         check(
           list(string),
@@ -656,6 +665,13 @@ let tests = (
         },
       ),
     ]
+    @ QuickAndSlow.law(
+        ~quick=2,
+        ~count=40,
+        "a word before an equal letter and its erasure take two steps",
+        words,
+        field_round_trip,
+      )
     @ QuickAndSlow.law(
         ~quick=1,
         ~count=60,

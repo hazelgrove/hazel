@@ -516,6 +516,7 @@ let incompatible_import =
     | `Assoc(fields) =>
       let payload = List.Assoc.find_exn(fields, "data", ~equal=String.equal);
       refuse(payload);
+      refuse(`Assoc([("format", `Int(2)), ("data", payload)]));
       refuse(`Assoc([("format", `Int(999)), ("data", payload)]));
     | _ => fail("expected a versioned export")
     };

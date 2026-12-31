@@ -1759,6 +1759,22 @@ let tests = (
         let m0 = calculate(mk_model());
         let m1 = calculate(apply(m0, insert("1")));
         let m2 = calculate(apply(m1, insert("2")));
+        let recent = List.hd_exn(m2.undo_stack).model.state;
+        check(
+          bool,
+          "the pre-edit type map is populated",
+          false,
+          Language.Id.Map.is_empty(statics(m1).info_map),
+        );
+        check(
+          bool,
+          "the snapshot retained that map",
+          true,
+          phys_equal(
+            Page.Update.get_editor(recent).statics.info_map,
+            statics(m1).info_map,
+          ),
+        );
         let undone = calculate(apply(m2, undo));
         check(
           bool,

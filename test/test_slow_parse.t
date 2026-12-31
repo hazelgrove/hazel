@@ -16,7 +16,7 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
 
   $ cat > submission.json <<'EOF'
   > {
-  >   "format": 2,
+  >   "format": 3,
   >   "data": {
   >     "settings": "",
   >     "explainThisModel": "",
