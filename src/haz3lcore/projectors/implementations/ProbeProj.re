@@ -1248,9 +1248,7 @@ let sample_context_sections =
   let has_env = !List.is_empty(env);
   /* Emit no nodes when empty so the caller suppresses the whole menu. */
   let nodes =
-    List.is_empty(primary)
-    && List.is_empty(call_display)
-    && List.is_empty(env)
+    List.is_empty(primary) && List.is_empty(call_display) && !has_env
       ? []
       : [div(~attrs=[Attr.classes(["context-actions"])], primary)]
         @ call_display

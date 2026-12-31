@@ -334,75 +334,53 @@ let single_sample = (label, code): Sample.t => {
   };
 };
 
-let step_into_frame_tests = [
+/* Each sampled call has a definition ID that resolves to a function literal. */
+let deferred_call = (label, expected, code) =>
   test_case(
-    "Deferred call (incl. through a type-annotated HOF / cast) resolves fn_def_id to a Fun",
+    "Step into " ++ label,
     `Quick,
     () => {
-      let term_kind = (info_map, id): string =>
-        switch (Statics.Map.lookup(id, info_map)) {
-        | None => "NOT_IN_MAP"
-        | Some(Info.InfoExp({ user_term: { term, _ }, _ })) =>
-          switch (term) {
-          | Fun(_) => "Fun"
-          | TypFun(_) => "TypFun"
-          | Parens(_) => "Parens"
-          | Var(_) => "Var"
-          | Ap(_) => "Ap"
-          | DeferredAp(_) => "DeferredAp"
-          | _ => "OtherExp"
+      let (info_map, samples) = samples_with_statics(code);
+      check(int, "calls sampled", expected, List.length(samples));
+      List.iteri(samples, ~f=(i, sample) =>
+        switch (frame_fn_def_id(sample)) {
+        | None => failf("sample %d has no function definition", i)
+        | Some(id) =>
+          switch (Statics.Map.lookup(id, info_map)) {
+          | Some(Info.InfoExp({ user_term: { term: Fun(_), _ }, _ })) => ()
+          | _ => failf("sample %d does not resolve to a function literal", i)
           }
-        | Some(_) => "NonExpInfo"
-        };
-      let check_resolves = (label, code) => {
-        let (info_map, samples) = samples_with_statics(code);
-        let dump =
-          List.map(
-            ~f=
-              (s: Sample.t) =>
-                switch (frame_fn_def_id(s)) {
-                | None => "noFnDef"
-                | Some(id) => term_kind(info_map, id)
-                },
-            samples,
-          )
-          |> String.concat(~sep=",");
-        let resolves = (s: Sample.t) =>
-          switch (frame_fn_def_id(s)) {
-          | None => false
-          | Some(id) =>
-            switch (Statics.Map.lookup(id, info_map)) {
-            | Some(Info.InfoExp({ user_term: { term: Fun(_), _ }, _ })) =>
-              true
-            | _ => false
-            }
-          };
-        let total = List.length(samples);
-        let ok = List.count(samples, ~f=resolves);
-        check(int, label ++ ": resolved [" ++ dump ++ "]", total, ok);
-      };
-      /* annotated let-bound fn (like crop-plotter's setCell) via deferred */
-      check_resolves(
-        "annotated-deferred",
-        {|let setCell: (Int, Int) -> Int = fun (g, x) -> g + x in
+        }
+      );
+    },
+  );
+
+let step_into_frame_tests = [
+  /* annotated let-bound fn (like crop-plotter's setCell) via deferred */
+  deferred_call(
+    "annotated partial application",
+    1,
+    {|let setCell: (Int, Int) -> Int = fun (g, x) -> g + x in
 let updateGrove = fun (m, f) -> ^^probe(f(m)) in
 updateGrove(10, setCell(_, 5))|},
-      );
-      /* cast from a RETURN-type annotation (a function factory) rather than a
-         parameter annotation: mk(1) is a deferred cast to Int -> Int, then
-         applied through a HOF. Exercises the same cast path from another site. */
-      check_resolves(
-        "returned-cast-deferred",
-        {|let add = fun (a, b) -> a + b in
+  ),
+  /* cast from a RETURN-type annotation (a function factory) rather than a
+     parameter annotation: mk(1) is a deferred cast to Int -> Int, then
+     applied through a HOF. Exercises the same cast path from another site. */
+  deferred_call(
+    "partial application returned from a function",
+    1,
+    {|let add = fun (a, b) -> a + b in
 let mk: Int -> (Int -> Int) = fun a -> add(a, _) in
 let apply = fun (f, x) -> ^^probe(f(x)) in
 apply(mk(1), 5)|},
-      );
-      /* the user's shape: a deferred branch in a case, alongside a lambda
-         branch, both reaching the same updateGrove probe */
-      check_resolves(
-        "case-mixed-deferred",
-        {|type Action = +Lit + Def in
+  ),
+  /* the user's shape: a deferred branch in a case, alongside a lambda
+     branch, both reaching the same updateGrove probe */
+  deferred_call(
+    "both branches of a case",
+    2,
+    {|type Action = +Lit + Def in
 let setCell: (Int, Int) -> Int = fun (g, x) -> g + x in
 let setAll: Int -> Int = fun g -> g * 2 in
 let updateGrove: (Int, Int -> Int) -> Int =
@@ -414,8 +392,6 @@ let update: (Int, Action) -> Int =
     | Def => updateGrove(m, setCell(_, 5))
     end in
 (update(10, Lit), update(10, Def))|},
-      );
-    },
   ),
   test_case(
     "HOF call with a function literal records a navigable fn_def_id",
