@@ -558,6 +558,14 @@ and with_form = (t: Tile.t, form: Form.t, sort: Sort.t): Tile.t => {
       ),
   };
 }
+/* Both forms have the same left nib. The next item alone decides
+   which right nib to use. Grout is implicit, a written hole is an item. */
+and semi_form = tail =>
+  Form.Compound(List.for_all(tail, ~f=is_gap) ? CellEnd : CellJoin)
+and remold_semi = (sort, t: Tile.t, form) => {
+  incr(tiles_remolded);
+  t.form == form && t.sort == sort ? t : with_form(t, form, sort);
+}
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
   incr(tiles_remolded);
@@ -1166,19 +1174,8 @@ and has_type_definition = (seg: t) =>
    just as it is before one. */
 and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
   switch (t.form) {
-  /* Only the final separator is postfix. An explicit hole is an item. */
   | Compound(CellJoin | CellEnd) =>
-    let form =
-      Form.Compound(List.for_all(tl, ~f=is_gap) ? CellEnd : CellJoin);
-    Some(
-      t.form == form && t.sort == sort
-        ? t
-        : {
-          ...t,
-          form,
-          sort,
-        },
-    );
+    Some(remold_semi(sort, t, semi_form(tl)))
   /* The word of a declaration still introduces a pattern if the
      enclosing signature is temporarily in expression position. Leave
      its delimiters to settle: an '=' can already follow the pattern. */
@@ -1480,7 +1477,12 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
     | [Grout(_) | Secondary(_) | Projector(_), ...ps] =>
       restart(i + 1, found, ps)
     | [Tile(t), ...ps] =>
-      let found = Sort.equal(t.sort, s) ? i : found;
+      /* A settled item separator already has the enclosing sort on
+         its right. Resume after it, as at a cut in the typing parser. */
+      let found =
+        !Sort.equal(t.sort, s)
+          ? found
+          : (s == Mod || s == Sig) && t.form == Compound(CellJoin) ? i + 1 : i;
       let after = snd(Tile.nibs(t)).sort;
       switch (after) {
       | Rul => found
@@ -2444,15 +2446,6 @@ let settle_reading =
     };
   let split_operand = (pre: t, before: t, seg: t) =>
     switch (List.split_while(pre, ~f=is_gap)) {
-    /* Adding or deleting the last item changes the preceding semicolon. */
-    | (
-        gaps,
-        [
-          Tile({ form: Compound(CellJoin | CellEnd), sort: Mod | Sig, _ }) as semi,
-          ...rest,
-        ],
-      ) =>
-      Some((rest, [semi, ...List.rev(gaps)]))
     /* The token at the edit may itself be the preceding dot's label.
        Splitting A into A.C changes which dot finishes M.A.C. */
     | (
@@ -2562,6 +2555,16 @@ let settle_reading =
     | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
       let p =
         switch (p, q) {
+        /* A new or deleted last item can change the semicolon at the
+           end of the reused prefix. Its left operand stays settled. */
+        | (
+            Tile(
+              { form: Compound(CellJoin | CellEnd), sort: Mod | Sig, _ } as t,
+            ),
+            _,
+          ) =>
+          let form = semi_form(tl);
+          form == t.form ? p : Piece.Tile(remold_semi(t.sort, t, form));
         | (Tile(t), Tile(u)) when !phys_equal(t, u) =>
           let was = List.map(children(u), ~f=snd);
           let level = lazy(List.rev(pre));
