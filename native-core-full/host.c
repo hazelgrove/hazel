@@ -134,3 +134,21 @@ EMPTY(caml_js_to_byte_string, caml_copy_string(""))
 EMPTY(caml_js_to_string, caml_copy_string(""))
 EMPTY(caml_js_to_array, Atom(0))
 EMPTY(caml_js_to_float, caml_copy_double(0.0))
+
+/* Single-domain OCaml 5.4 diagnostic. Only use these numbers to select
+   buckets. A live object is checked by physical equality on every hit.
+   Reject the run if anything relocates the major heap. */
+#include <caml/minor_gc.h>
+CAMLextern atomic_uintnat caml_compactions_count;
+CAMLprim value hazel_minor_epoch(value unit) {
+  if (atomic_load(&caml_compactions_count)) {
+    fprintf(stderr, "UNSUPPORTED major heap compaction\n");
+    exit(87);
+  }
+  return Val_long(atomic_load(&caml_minor_collections_count));
+}
+
+CAMLprim value hazel_bucket(value key) {
+  intnat index = ((uintnat)key) >> 3;
+  return Val_long(Is_block_and_young(key) ? -index : index);
+}

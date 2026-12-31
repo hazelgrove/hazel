@@ -1,19 +1,75 @@
-(* Each instantiation of the public table type pins one key type. Store
-   opaque keys, never cast them back. All keys are immutable OCaml blocks. *)
+(* Study only, for a single OCaml 5.4 domain. Structural hashing makes
+   thousands of copies of one type fight over a single bucket. Separate
+   young keys (negative bucket) until their next minor collection, then
+   move the survivors to the major heap's weak table. Never recover a
+   pointer from an integer. The public interfaces keep each table typed. *)
+module O = Stdlib.Obj
+module W = O.Ephemeron
+module H = Stdlib.Hashtbl
+external epoch : unit -> int = "hazel_minor_epoch" [@@noalloc]
+external bucket : O.t -> int = "hazel_bucket" [@@noalloc]
 module E = Stdlib.Ephemeron.K1.Make(struct
-  type t = Stdlib.Obj.t
+  type t = O.t
   let equal = phys_equal
-  let hash = Stdlib.Hashtbl.hash_param 12 48
+  let hash = bucket
 end)
 
-type ('key, 'v) t = 'v E.t Lazy.t
-let create () = lazy (E.create 64)
-let clear t = if Lazy.is_val t then E.clear (Lazy.force t)
-let find t k = E.find_opt (Lazy.force t) (Stdlib.Obj.repr k)
-let set t k v = E.replace (Lazy.force t) (Stdlib.Obj.repr k) v
+type storage = {
+  mutable last : int;
+  young : (int, W.t) H.t;
+  old : O.t E.t;
+}
+type ('key,'v) t = storage Lazy.t
+
+let create () = lazy {last=epoch (); young=H.create 8; old=E.create 8}
+let clear t =
+  if Lazy.is_val t then (
+    let s = Lazy.force t in H.clear s.young; E.clear s.old)
+
+let entry e =
+  match W.get_key e 0 with
+  | None -> None
+  | Some k -> Option.map (W.get_data e) ~f:(fun v -> k,v)
+
+let prepare t =
+  let s = Lazy.force t in
+  if s.last <> epoch () then (
+    H.iter (fun _ e ->
+      match entry e with
+      | Some (k,v) -> E.replace s.old k v
+      | None -> ()) s.young;
+    H.clear s.young;
+    s.last <- epoch ());
+  s
+
+let rec find t key =
+  let k = O.repr key in
+  let s = prepare t in
+  let i = bucket k in
+  let hit =
+    if i >= 0 then E.find_opt s.old k
+    else match H.find_opt s.young i with
+    | Some e when Option.exists (W.get_key e 0) ~f:(phys_equal k) -> W.get_data e
+    | _ -> None
+  in
+  match hit with
+  | Some v -> Some (O.obj v)
+  | None when s.last <> epoch () -> find t key
+  | None -> None
+
+let set t key value =
+  let k = O.repr key and v = O.repr value in
+  let s = prepare t in
+  let i = bucket k in
+  if i >= 0 then E.replace s.old k v
+  else (
+    let e = W.create 1 in
+    W.set_key e 0 k;
+    W.set_data e v;
+    H.replace s.young i e)
 
 let lookup t k compute =
-  if Stdlib.Obj.is_int (Stdlib.Obj.repr k) then compute ()
+  if O.is_int (O.repr k) then compute ()
   else
     match find t k with
     | Some v -> v

@@ -11,6 +11,8 @@ def read(d):
     for path in sorted(d.glob('*.times.work')):
         # Same handling of XML 1.0 control characters as test/merge_junit.js.
         raw = (d/(path.name.split('.')[0]+'.xml')).read_bytes()
+        # SuiteRunner maps CRLF to two spaces, XML would fold it to one.
+        raw = raw.replace(b'\r\n', b'  ')
         xml = ET.fromstring(re.sub(rb'&#(?:[0-8]|1[124-9]|2[0-9]|3[01]);',b'?',raw))
         rows = list(csv.reader(path.open(),delimiter='\t',quoting=csv.QUOTE_NONE))
         cases = list(xml.iter('testcase'))
