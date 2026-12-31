@@ -1232,13 +1232,28 @@ let line_has_content = (rest: Segment.t): bool => {
   scan(rest);
 };
 
-/* The next nonempty line, with the intervening breaks and spaces.
-   Skip a run of empty lines in one step even when Enter suggested
-   indentation on them. */
-let after_break = rest => {
-  let (whitespace, next) = List.split_while(rest, ~f=Piece.is_whitespace);
-  let (spaces, _) = Segment.split_space_run(List.rev(whitespace));
-  (whitespace, List.length(spaces), next);
+/* Indentation belongs to the line where the next piece begins, even
+   when completion steps over several lines at once. */
+type line =
+  | Spaces(int)
+  | Content(int);
+let level =
+  fun
+  | Spaces(n)
+  | Content(n) => n;
+let next_line = (line, p) =>
+  Piece.is_linebreak(p)
+    ? Spaces(0)
+    : (
+      switch (line) {
+      | Spaces(n) => Piece.is_space(p) ? Spaces(n + 1) : Content(n)
+      | Content(_) => line
+      }
+    );
+
+let after_break = (~skip=Piece.is_secondary, rest) => {
+  let (gap, next) = List.split_while(rest, ~f=skip);
+  (gap, level(List.fold(gap, ~init=Spaces(0), ~f=next_line)), next);
 };
 
 let starts_rule = seg =>
@@ -1254,16 +1269,22 @@ let open_body = t =>
     }
   );
 
-/* A rule can still belong to an open case. In an open module or
-   signature the next member can still belong to the body, until the
-   indentation returns to the outer line. */
-let across_blank = (~indent, incomplete, rest) => {
-  let (whitespace, level, next) = after_break(rest);
-  let rule = starts_rule(next);
-  let continues = t =>
-    rule && Segment.is_open_case(Tile(t)) || level > indent && open_body(t);
-  List.exists(incomplete, ~f=continues)
-    ? Some((whitespace, level, next)) : None;
+/* A bar can belong to an open case through blank lines and comments.
+   Only whitespace is empty when finding the next indented member. */
+let across_gap = (~blank, ~indent, incomplete, rest) => {
+  let rule =
+    if (List.exists(incomplete, ~f=t => Segment.is_open_case(Tile(t)))) {
+      let (_, _, next) as gap = after_break(rest);
+      starts_rule(next) ? Some(gap) : None;
+    } else {
+      None;
+    };
+  switch (rule) {
+  | None when blank && List.exists(incomplete, ~f=open_body) =>
+    let (_, level, _) as gap = after_break(~skip=Piece.is_whitespace, rest);
+    level > indent ? Some(gap) : None;
+  | _ => rule
+  };
 };
 
 /* A nested body starting beside its parent's brace inherits the
@@ -1302,29 +1323,32 @@ let partition_segment =
 
     | [Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
       let (spaces, after_spaces) = Segment.split_space_run(rest);
-      switch (incomplete_indent) {
       /* A blank line can end a partition. While indenting an open body,
          let the next line with content decide where the body ends. */
+      let blank =
+        Option.exists(List.hd(after_spaces), ~f=Piece.is_linebreak)
+        && !(absorb_empty_lines && List.exists(incomplete_acc, ~f=open_body));
+      switch (incomplete_indent) {
       | Some(indent)
           when
-            Option.exists(List.hd(after_spaces), ~f=Piece.is_linebreak)
-            && !(
-                 absorb_empty_lines
-                 && List.exists(incomplete_acc, ~f=open_body)
-               ) =>
-        switch (across_blank(~indent, incomplete_acc, rest)) {
-        | Some((whitespace, level, next)) =>
+            blank
+            || use_indent_heuristic
+            && List.length(spaces) <= indent
+            && (!absorb_empty_lines || line_has_content(after_spaces))
+            && !continuation_line(incomplete_acc, after_spaces) =>
+        switch (across_gap(~blank, ~indent, incomplete_acc, rest)) {
+        | Some((gap, level, next)) =>
           go(
             parts,
             next,
-            List.rev_append(whitespace, [p, ...acc]),
+            List.rev_append(gap, [p, ...acc]),
             incomplete_acc,
             None,
             level,
             false,
             incomplete_indent,
           )
-        | None =>
+        | None when blank =>
           /* Multiline closers anchor at the end of the blank line's
              indentation. Keep it with the form that owns the closer. */
           let current = List.rev_append([p, ...acc], spaces);
@@ -1338,24 +1362,19 @@ let partition_segment =
             false,
             None,
           );
+        | None =>
+          let current = List.rev(acc);
+          go(
+            [(current, List.rev(incomplete_acc)), ...parts],
+            rest,
+            [p],
+            [],
+            None,
+            0,
+            false,
+            None,
+          );
         }
-      | Some(indent)
-          when
-            use_indent_heuristic
-            && List.length(spaces) <= indent
-            && (!absorb_empty_lines || line_has_content(after_spaces))
-            && !continuation_line(incomplete_acc, after_spaces) =>
-        let current = List.rev(acc);
-        go(
-          [(current, List.rev(incomplete_acc)), ...parts],
-          rest,
-          [p],
-          [],
-          None,
-          0,
-          false,
-          None,
-        );
       | Some(_)
       | None =>
         go(
@@ -1694,8 +1713,8 @@ let place_trailing_shards =
       switch (seg) {
       | [] => None
       | [p, ...rest] when Piece.is_linebreak(p) =>
-        let (whitespace, level, next) = after_break(rest);
-        let j = i + 1 + List.length(whitespace);
+        let (gap, level, next) = after_break(rest);
+        let j = i + 1 + List.length(gap);
         let rule = j > pos && starts_rule(next);
         rule && level < own
           ? Some(j) : scan(j, j <= pos || rule ? level : own, next);
@@ -2300,22 +2319,6 @@ let member_lines = (~sort, seg) =>
    one on the next line. Carry the line across items while visiting
    their pieces. Only breaks at this level end the line. */
 let member_level = base => base + 2;
-type line =
-  | Spaces(int)
-  | Content(int);
-let level =
-  fun
-  | Spaces(n)
-  | Content(n) => n;
-let next_line = (line, p) =>
-  Piece.is_linebreak(p)
-    ? Spaces(0)
-    : (
-      switch (line) {
-      | Spaces(n) => Piece.is_space(p) ? Spaces(n + 1) : Content(n)
-      | Content(_) => line
-      }
-    );
 
 /* At either scale, finish the children at the sorts of their slots, in
    order. A parent with the same children is still the input piece. */

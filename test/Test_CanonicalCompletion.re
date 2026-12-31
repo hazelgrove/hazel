@@ -797,8 +797,22 @@ let blank_cases =
       ~typed=true,
       ("case 1\n\n| 1 => 7\n| _ => 3", "7"),
     ),
+    Test_TypingOrder.has_value(
+      ~typed=true,
+      ("case 1\n\n# note #\n| 1 => 7\n| _ => 3", "7"),
+    ),
   ]
   @ run_completion_tests([
+      test(
+        ~name="a comment on its own line before the only rule",
+        ~input="case 1\n#c#\n|1=>7",
+        ~expected="case 1\n#c#\n|1=>7end",
+      ),
+      test(
+        ~name="a comment just before the bar",
+        ~input="case 1\n#c# |1=>7",
+        ~expected="case 1\n#c# |1=>7end",
+      ),
       test(
         ~name="an empty line before the only rule",
         ~input="case 1\n\n|1=>7",
@@ -825,9 +839,19 @@ let blank_cases =
         ~expected="case 1\n| 1 => case 2\n  | 3 => 4end\n| _ => 5end",
       ),
       test(
+        ~name="the outer rule starts on a line with a comment",
+        ~input="case 1\n| 1 => case 2\n  | 3 => 4\n#c# | _ => 5",
+        ~expected="case 1\n| 1 => case 2\n  | 3 => 4end\n#c# | _ => 5end",
+      ),
+      test(
         ~name="no outer case to take a less indented rule",
         ~input="case 1\n  | 1 => 7\n\n| _ => 3",
         ~expected="case 1\n  | 1 => 7\n\n| _ => 3end",
+      ),
+      test(
+        ~name="a comment before an expression does not extend the case",
+        ~input="case 1\n| _ => 1\n\n#c#\nx",
+        ~expected="case 1\n| _ => 1\nend~\n#c#\nx",
       ),
       test(
         ~name="ordinary content after the blank stays outside",
