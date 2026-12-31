@@ -1,17 +1,20 @@
 import {
-  DirectionalLight, DoubleSide, HemisphereLight,
+  CatmullRomCurve3, TubeGeometry, SphereGeometry, MeshBasicMaterial, DirectionalLight, DoubleSide, HemisphereLight,
   LineBasicMaterial, LineLoop, Mesh, MeshStandardMaterial, PerspectiveCamera,
   Scene, Vector3, BufferGeometry, WebGLRenderer
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { draw as geometry } from "./plant.mjs";
 
+import { pick, onPick } from "./pick.mjs";
+import { diagram } from "./diagram.mjs";
+
 export function mount(root) {
   const renderer = new WebGLRenderer({ alpha: true, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   const canvas = renderer.domElement;
-  canvas.style.cssText = "width:100%;height:100%;display:block;cursor:grab";
-  canvas.setAttribute("aria-label", "Tree with exposed roots. Drag to orbit, scroll to zoom, right-drag to pan.");
+  canvas.style.cssText = "width:50%;height:100%;display:block;cursor:grab";
+  canvas.setAttribute("aria-label", "Tree with exposed roots. Click to select. Drag to orbit, scroll to zoom, right-drag to pan.");
   root.append(canvas);
   const scene = new Scene();
   const camera = new PerspectiveCamera(34, 1, 0.1, 90);
@@ -27,7 +30,40 @@ export function mount(root) {
     canvas.addEventListener(event, e => e.stopPropagation());
   }
 
-  let drawing;
+  function select(id) {
+    if (!id || selected?.id === id) return;
+    const field = root.host.parentElement.querySelector(".tree-focus");
+    field.value = id;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  const showDiagram = diagram(root, select);
+  onPick(canvas, (...coords) => {
+    if (drawing) select(pick(camera, drawing.meshes, drawing.graph, ...coords));
+  });
+  const ink = new MeshBasicMaterial({ color: 0xff711f, depthTest: false, depthWrite: false });
+  let highlight, selected, levels, drawing;
+  function focusOn(id, up, down) {
+    if (!drawing) return;
+    const focus = drawing.graph.get(id) ?? drawing.graph.get("base");
+    const level = n => Number.isInteger(n) ? Math.max(1, Math.min(4, n)) : 2;
+    const extent = [level(up), level(down)];
+    if (selected === focus && levels === extent.join()) return;
+    showDiagram(focus, ...extent);
+    levels = extent.join();
+    if (focus === selected) return;
+    selected = focus;
+    if (highlight) {
+      scene.remove(highlight);
+      highlight.geometry.dispose();
+    }
+    const shape = focus.points
+      ? new TubeGeometry(new CatmullRomCurve3(focus.points), 32, 0.063, 8, false)
+      : new SphereGeometry(0.125, 16, 12);
+    highlight = new Mesh(shape, ink);
+    if (focus.point) highlight.position.copy(focus.point);
+    highlight.renderOrder = 10;
+    scene.add(highlight);
+  }
   const material = new MeshStandardMaterial({ vertexColors: true, side: DoubleSide, roughness: 0.9 });
 
   const sun = new DirectionalLight(0xfff1cb, 2.25);
@@ -55,7 +91,7 @@ export function mount(root) {
   function redraw(source) {
     if (!source || source === drawing?.source) return;
     try {
-      const { wood, foliage, leaves, tips, camera: pose, ring: radius } = geometry(source);
+      const { graph, wood, foliage, leaves, tips, camera: pose, ring: radius } = geometry(source);
       if (!drawing || pose.some((v, i) => v !== drawing.pose[i])) {
         camera.position.set(...pose.slice(0, 3));
         controls.target.set(0, pose[3], 0);
@@ -63,7 +99,7 @@ export function mount(root) {
         controls.saveState();
       }
       clearDrawing();
-      drawing = { source, pose, meshes: [new Mesh(wood, material), new Mesh(foliage, material)] };
+      drawing = { graph, source, pose, meshes: [new Mesh(wood, material), new Mesh(foliage, material)] };
       scene.add(...drawing.meshes);
       ring.scale.setScalar(radius);
       label.textContent = leaves + " leaves · " + tips + " root tips";
@@ -73,8 +109,8 @@ export function mount(root) {
     }
   }
   const hint = document.createElement("span");
-  hint.style.cssText = label.style.cssText + ";left:auto;right:16px";
-  hint.textContent = "Drag to orbit · Scroll to zoom";
+  hint.style.cssText = label.style.cssText + ";left:auto;right:calc(50% + 16px)";
+  hint.textContent = "Click to pick · Drag to orbit";
   root.append(hint);
   root.append(label);
 
@@ -109,8 +145,9 @@ export function mount(root) {
   });
   observer.observe(root.host);
   return {
-    update(rpm, reset, source) {
+    update(rpm, reset, source, focus, up, down) {
       redraw(source);
+      focusOn(focus, up, down);
       if (home !== undefined && reset !== home) controls.reset();
       home = reset;
       controls.autoRotate = rpm > 0;
@@ -125,6 +162,8 @@ export function mount(root) {
       observer.disconnect();
       controls.dispose();
       clearDrawing();
+      highlight?.geometry.dispose();
+      ink.dispose();
       material.dispose();
       ring.geometry.dispose();
       ring.material.dispose();

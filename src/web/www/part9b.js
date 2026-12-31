@@ -2,7 +2,7 @@ let revealTree = new URLSearchParams(location.search).get("scene") === "tree";
 
 // The module and its Three.js dependencies load only for a mounted tree.
 class HazelTree extends HTMLElement {
-  static observedAttributes = ["data-rpm", "data-home", "data-scene", "data-fullscreen"];
+  static observedAttributes = ["data-rpm", "data-home", "data-scene", "data-fullscreen", "data-focus", "data-up", "data-down"];
   #scene;
   #generation = 0;
   #panel;
@@ -59,7 +59,7 @@ class HazelTree extends HTMLElement {
     }
     if (!this.#scene) return;
     const rpm = Number(this.dataset.rpm);
-    this.#scene.update(Number.isFinite(rpm) ? Math.max(0, Math.min(8, rpm)) : 0, this.dataset.home, this.dataset.scene);
+    this.#scene.update(Number.isFinite(rpm) ? Math.max(0, Math.min(8, rpm)) : 0, this.dataset.home, this.dataset.scene, this.dataset.focus, Number(this.dataset.up), Number(this.dataset.down));
   }
 
   disconnectedCallback() {

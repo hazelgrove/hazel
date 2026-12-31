@@ -13,7 +13,7 @@ async function smoke(browser) {
   await panel.getByText("137 leaves · 822 root tips", { exact: true }).waitFor();
   const original = await canvas.elementHandle();
   const click = async name => {
-    await panel.getByText(name, { exact: true }).click();
+    await panel.getByRole("button", { name, exact: true }).click();
     assert.ok(await original.evaluate(node => node.isConnected), "camera remounted");
   };
   const frame = async () => {
@@ -27,8 +27,37 @@ async function smoke(browser) {
   await page.waitForFunction(() => !document.fullscreenElement, null, {timeout: 8000});
   await click("Pause orbit");
   await panel.getByText("Start orbit").waitFor();
+  await click("Reset camera");
+  const { width, height } = await canvas.boundingBox();
+  const pick = async (x, y, id) => {
+    await canvas.click({ position: { x: width * x, y: height * y } });
+    await panel.locator('[data-id="' + id + '"][aria-pressed="true"]').waitFor({timeout: 6000});
+  };
+  // In the reset pose these targets are many hops apart. Each takes one click.
+  await pick(0.495, 0.112, "N693");
+  await pick(0.50, 0.54, "B1");
+  await pick(0.55, 0.74, "N3210");
+  await pick(0.02, 0.03, "N3210");
+  await click("Trunk base");
   let before = await frame();
   assert.ok(before.equals(await frame()), "camera still moving while paused");
+  const focus = async id => {
+    await panel.locator('[data-id="' + id + '"]').click();
+    await panel.locator('[data-id="' + id + '"][aria-pressed="true"]').waitFor({timeout: 6000});
+  };
+  await focus("B1");
+  assert.ok(!before.equals(await frame()), "branch highlight missing");
+  await focus("N1");
+  await panel.getByTitle("More levels up").click();
+  await panel.getByText("Up 3", {exact: true}).waitFor();
+  await panel.getByTitle("Fewer levels down").click();
+  await panel.getByText("Down 1", {exact: true}).waitFor();
+  assert.equal(await panel.locator('[aria-pressed="true"]').getAttribute("data-id"), "N1");
+  await click("Trunk base");
+  await focus("B48");
+  await focus("N48");
+  await click("Trunk base");
+  assert.ok(before.equals(await frame()), "diagram navigation changed the camera");
   for (const gesture of ["left", "right", "wheel"]) {
     await canvas.hover();
     if (gesture === "wheel") {
@@ -41,6 +70,7 @@ async function smoke(browser) {
     }
     const after = await frame();
     assert.ok(!before.equals(after), gesture + " did not move the camera");
+    assert.equal(await panel.locator('[aria-pressed="true"]').getAttribute("data-id"), "base");
     before = after;
   }
   await click("Faster");

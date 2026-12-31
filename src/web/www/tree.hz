@@ -19,31 +19,46 @@ test speed(0) == 1 end;
 test speed(9) == 8 end;
 test speed(3) == 3 end;
 
-type OrbitAction = + StartOrbit + PauseOrbit + Slower + Faster + ResetCamera + ToggleFullscreen in
-type Camera = (moving = Bool, rpm = Int, home = Int, fs = Int) in
-let initial : Camera = (moving = true, rpm = 2, home = 0, fs = 0) in
-let step = fun (m : Camera, a : OrbitAction) ->
+type TreeAction = + StartOrbit + PauseOrbit + Slower + Faster + ResetCamera + ToggleFullscreen
+  + Focus(String) + MoreUp + LessUp + MoreDown + LessDown in
+type State = (moving = Bool, rpm = Int, home = Int, fs = Int, focus = String, up = Int, down = Int) in
+let initial : State = (moving = true, rpm = 2, home = 0, fs = 0, focus = "base", up = 2, down = 2) in
+let extent = fun n : Int -> if n < 1 then 1 else if n > 4 then 4 else n in
+let step = fun (m : State, a : TreeAction) ->
+  let camera = fun (moving, rpm, home, fs) ->
+    (moving = moving, rpm = rpm, home = home, fs = fs, focus = m.focus, up = m.up, down = m.down) in
+  let diagram = fun (id, up, down) ->
+    (moving = m.moving, rpm = m.rpm, home = m.home, fs = m.fs, focus = id, up = extent(up), down = extent(down)) in
   case a
-  | StartOrbit => (moving = true, rpm = m.rpm, home = m.home, fs = m.fs)
-  | PauseOrbit => (moving = false, rpm = m.rpm, home = m.home, fs = m.fs)
-  | Slower => (moving = m.moving, rpm = speed(m.rpm - 1), home = m.home, fs = m.fs)
-  | Faster => (moving = m.moving, rpm = speed(m.rpm + 1), home = m.home, fs = m.fs)
-  | ResetCamera => (moving = m.moving, rpm = m.rpm, home = m.home + 1, fs = m.fs)
-  | ToggleFullscreen => (moving = m.moving, rpm = m.rpm, home = m.home, fs = m.fs + 1)
+  | StartOrbit => camera(true, m.rpm, m.home, m.fs)
+  | PauseOrbit => camera(false, m.rpm, m.home, m.fs)
+  | Slower => camera(m.moving, speed(m.rpm - 1), m.home, m.fs)
+  | Faster => camera(m.moving, speed(m.rpm + 1), m.home, m.fs)
+  | ResetCamera => camera(m.moving, m.rpm, m.home + 1, m.fs)
+  | ToggleFullscreen => camera(m.moving, m.rpm, m.home, m.fs + 1)
+  | Focus(id) => diagram(id, m.up, m.down)
+  | MoreUp => diagram(m.focus, m.up + 1, m.down)
+  | LessUp => diagram(m.focus, m.up - 1, m.down)
+  | MoreDown => diagram(m.focus, m.up, m.down + 1)
+  | LessDown => diagram(m.focus, m.up, m.down - 1)
   end in
+test step(initial, MoreUp).down == 2 end;
+test step(step(initial, LessDown), LessDown).down == 1 end;
+test step(step(initial, Focus("branch")), Faster).focus == "branch" end;
+test step(step(initial, MoreDown), MoreUp).up == 3 end;
 let paused = step(initial, PauseOrbit) in
 test paused.moving == false end;
 test step(paused, StartOrbit) == initial end;
-test step(paused, Faster) == (moving = false, rpm = 3, home = 0, fs = 0) end;
+test step(paused, Faster) == (moving = false, rpm = 3, home = 0, fs = 0, focus = "base", up = 2, down = 2) end;
 test step(step(initial, Slower), Slower).rpm == 1 end;
-test step(paused, ResetCamera) == (moving = false, rpm = 2, home = 1, fs = 0) end;
+test step(paused, ResetCamera) == (moving = false, rpm = 2, home = 1, fs = 0, focus = "base", up = 2, down = 2) end;
 
 # fs counts requests. The browser also allows Escape to exit. #
-test step(paused, ToggleFullscreen) == (moving = false, rpm = 2, home = 0, fs = 1) end;
+test step(paused, ToggleFullscreen) == (moving = false, rpm = 2, home = 0, fs = 1, focus = "base", up = 2, down = 2) end;
 
 let ^tree = {
   type Model = ForeignRef;
-  type Action = OrbitAction;
+  type Action = TreeAction;
   type Expansion = Model;
   # The scene is a sequence of drawing commands. Lengths are in millimetres, angles in milliradians. #
   let seed = 137;
@@ -53,6 +68,8 @@ let ^tree = {
   let number = fun n : Int -> " " ++ string_of_int(n);
   let noise = fun (i : Int, limit : Int) ->
     int_mod(int_mod((i * 16807 + seed) * 48271, 2147483647), limit);
+  let object_ids = fun key : Int ->
+    " B" ++ string_of_int(key) ++ " N" ++ string_of_int(key);
   let fork : (Int, Int, Int, Int, Int, Bool) -> String =
     fun (id, count, angle, slope, length, root) ->
     if count < 1 then "" else
@@ -61,7 +78,7 @@ let ^tree = {
     let taper = if count == 1 then 2 else radius * 73 / 100 in
     let bend = if root then 115 else 0 - 90 in
     let color = if root then "966039" else "795031" in
-    let tube = ";tube " ++ color ++ number(angle) ++ number(slope) ++ number(length)
+    let tube = ";tube" ++ object_ids(id) ++ " " ++ color ++ number(angle) ++ number(slope) ++ number(length)
       ++ number(radius) ++ number(taper) ++ number(bend) ++ number(if count > 10 then 9 else 5) in
     if count == 1 then tube ++
       (if root then ";tip" else ";blade" ++ number(leaf_length + noise(id, 280)) ++ number(72 + noise(id, 38)))
@@ -77,7 +94,7 @@ let ^tree = {
     let angle = i * 2400 in
     let height = 7 + (i * 17 + 5) / 11 in
     let pitch = if int_mod(i, 3) == 0 then 0 - 2300 else 0 - 320 - noise(i, 580) in
-    ";move" ++ number(height)
+    ";move" ++ number(height) ++ object_ids(i + 1)
       ++ fork(i + 32, quota(leaf_count, i), angle, 480 + i * 100, 1120 - i * 54, false)
       ++ ";move 0" ++ fork(i + 48, quota(root_count, i), angle, pitch, 760 + noise(i, 280), true)
       ++ whorl(i + 1);
@@ -86,16 +103,20 @@ let ^tree = {
       ++ " 36 24 160 120 70" ++ whorl(0);
   let init = foreign_new(initial);
   let update = fun ref : Model -> fun a : Action ->
-    foreign_modify(ref, fun m : Camera -> (step(m, a) : Camera));
+    foreign_modify(ref, fun m : State -> (step(m, a) : State));
   let view = fun ref : Model ->
-    Bind((foreign_get(ref), fun m : Camera ->
-    Pure(Div([Class("tree-study"), Width("50ch"), Height("24lh")], [
+    Bind((foreign_get(ref), fun m : State ->
+    Pure(Div([Class("tree-study"), Width("102ch"), Height("24lh")], [
       Node("hazel-tree", [
+        Data("focus", m.focus),
+        Data("up", string_of_int(m.up)),
+        Data("down", string_of_int(m.down)),
         Data("scene", scene(())),
         Data("rpm", if m.moving then string_of_int(m.rpm) else "0"),
         Data("fullscreen", string_of_int(m.fs)),
         Data("home", string_of_int(m.home))
       ], []),
+      Input([Class("tree-focus"), OnInput(fun id : String -> Focus(id))]),
       Button([Class("tree-fs"), Title("Toggle full screen"), OnClick(ToggleFullscreen)], [Text("FS")]),
       Div([Class("tree-controls")], [
         Button([OnClick(if m.moving then PauseOrbit else StartOrbit)], [Text(if m.moving then "Pause orbit" else "Start orbit")]),
@@ -103,8 +124,17 @@ let ^tree = {
         Span([], [Text(string_of_int(m.rpm) ++ " rpm")]),
         Button([OnClick(Faster), Disabled(m.rpm == 8)], [Text("Faster")]),
         Button([OnClick(ResetCamera)], [Text("Reset camera")])
+      ]),
+      Div([Class("tree-controls tree-levels")], [
+        Button([OnClick(Focus("base"))], [Text("Trunk base")]),
+        Button([Title("Fewer levels up"), OnClick(LessUp), Disabled(m.up == 1)], [Text("−")]),
+        Span([], [Text("Up " ++ string_of_int(m.up))]),
+        Button([Title("More levels up"), OnClick(MoreUp), Disabled(m.up == 4)], [Text("+")]),
+        Button([Title("Fewer levels down"), OnClick(LessDown), Disabled(m.down == 1)], [Text("−")]),
+        Span([], [Text("Down " ++ string_of_int(m.down))]),
+        Button([Title("More levels down"), OnClick(MoreDown), Disabled(m.down == 4)], [Text("+")])
       ])
     ]))));
   let expand = fun m : Model -> m
 } in
-^^livelit(^tree(ForeignRef(("part9b-camera", (moving = true, rpm = 2, home = 0, fs = 0)))))
+^^livelit(^tree(ForeignRef(("part9b-tree", (moving = true, rpm = 2, home = 0, fs = 0, focus = "base", up = 2, down = 2)))))

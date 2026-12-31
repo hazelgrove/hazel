@@ -5,6 +5,31 @@ in a WebGL 2 browser. Click **FS** to enter or exit full screen. Escape also exi
 Pause orbit keeps manual controls active. Slower and Faster select 1–8 rpm,
 including while paused. Reset camera restores the starting view.
 
+## Navigating the tree
+
+Click a leaf, branch, joint or root tip in 3D to jump straight to it in
+the diagram. A drag moves the camera and keeps the selection. A click on
+empty space keeps the cursor where it is. The picker uses the nearest
+surface and a small tolerance around thin tips.
+
+The right panel is a local diagram. Click a circle (node), diamond or line
+(branch) to center it and highlight the same object in orange in 3D.
+Green ovals are leaves, solid brown dots are root tips. The dashed line
+marks ground level at the trunk base. Click **Trunk base** to return.
+Navigation does not change the structure.
+
+Up and Down independently show one to four branch levels, initially two.
+With a branch selected, count from its two endpoints. Moving toward the
+edge compresses distances and glyph sizes. The layout divides available
+width among visible subtrees independently above and below the cursor.
+
+Hazel emits explicit branch and node IDs, such as `B32` and `N32`, with
+each tube. Stem joints have keys 1–12. The initial generator uses disjoint
+seed ranges and splits each seed into two child seeds. The renderer never
+infers identity from the parent, coordinates, or traversal order. Within
+a specimen the cursor follows an ID. If a source edit removes that ID the
+diagram displays the base. These IDs are local to the generated specimen.
+
 ## Switching experiments
 
 Part 9-B and the games are sibling branches based on Part 8
@@ -32,7 +57,7 @@ the renderer. Run `node --test src/web/three/plant.test.mjs` to check geometry.
 
 The launcher passes the source to Scratch via its share URL. The Hazel
 model is a single `ForeignRef`. Its store entry holds the orbit switch,
-speed, reset counter and fullscreen request counter. A control changes
+speed, reset and fullscreen counters, cursor ID and two depth limits. A control changes
 the entry and returns the same ref. The projector refreshes locally,
 leaving the source and its undo history alone. The view emits a `hazel-tree` element.
 Only mounting this element imports the bundled Three.js renderer. Camera
@@ -59,7 +84,7 @@ rendered terminals. Editing a command stream replaces the meshes but keeps
 the camera unless the initial camera parameters themselves change.
 
 New instances allocate with `foreign_new`. The sample explicitly names
-its ref `part9b-camera`. Copies using that same ID share the controls in
+its ref `part9b-tree`. Copies using that same ID share the controls in
 the same store. `foreign_modify` applies the pure `step` function. The
 view binds `foreign_get` before drawing. These are the foreign-data
 commands of the livelit API. JS computations remain confined to init

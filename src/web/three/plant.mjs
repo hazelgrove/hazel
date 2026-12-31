@@ -6,20 +6,24 @@ const radial = (a, y) => new Vector3(Math.cos(a), y, Math.sin(a));
 // Batch the stem, woody forks and rootlets together; a mesh per twig would
 // require thousands of draw calls even when the camera is far away.
 function surface() {
-  const positions = [], colors = [], indices = [];
+  const positions = [], colors = [], indices = [], targets = [];
   return {
     vertex(p, color) {
       positions.push(p.x, p.y, p.z);
       colors.push(color.r, color.g, color.b);
       return positions.length / 3 - 1;
     },
-    quad(a, b, c, d) {
+    quad(a, b, c, d, id) {
+      targets.push(id, id);
       indices.push(a, b, c, a, c, d);
     },
-    finish() {
+    finish(stem = []) {
       const mesh = new BufferGeometry();
       mesh.setAttribute("position", new Float32BufferAttribute(positions, 3));
       mesh.setAttribute("color", new Float32BufferAttribute(colors, 3));
+      // Raycaster reports triangle indices even for indexed geometry.
+      // Stem segments acquire their branch IDs after all joints are known.
+      mesh.userData.targets = targets.map(t => typeof t === "number" ? stem[t] : t);
       mesh.setIndex(indices);
       mesh.computeVertexNormals();
       return mesh;
@@ -36,7 +40,7 @@ export function draw(source) {
   let leaves = 0, tips = 0;
 
   // Carry a ring frame along the branch so ridges run lengthwise.
-  function limb(points, r0, r1, rgb) {
+  function limb(points, r0, r1, rgb, id) {
     const sides = r0 > 0.09 ? 18 : r0 > 0.024 ? 9 : 5;
     const bark = new Color(rgb).multiplyScalar(0.76 + random() * 0.42);
     const ridges = Array.from({length: sides}, () => random());
@@ -57,13 +61,13 @@ export function draw(source) {
         const k = wood.vertex(p, bark.clone().multiplyScalar(0.57 + 0.8 * ridges[j] + 0.12 * random()));
         if (i) {
           const next = j === sides - 1 ? k + 1 - sides : k + 1;
-          wood.quad(k - sides, next - sides, next, k);
+          wood.quad(k - sides, next - sides, next, k, id ?? i);
         }
       }
     }
   }
 
-  function leaf(base, heading, length, hue) {
+  function leaf(base, heading, length, hue, id) {
     leaves++;
     const blade = heading.clone().addScaledVector(Y, random() - 0.65).normalize();
     const side = blade.clone().cross(Y).normalize().applyAxisAngle(blade, (random() - 0.5) * 2.6);
@@ -79,7 +83,7 @@ export function draw(source) {
         const p = mid.clone().addScaledVector(side, width * offset)
           .addScaledVector(normal, edge ? width * 0.32 : 0);
         const k = foliage.vertex(p, green.clone().multiplyScalar(edge ? 0.62 + t * 0.55 : 1.65));
-        if (i && offset !== -1) foliage.quad(k - 5, k - 4, k, k - 1);
+        if (i && offset !== -1) foliage.quad(k - 5, k - 4, k, k - 1, id);
       }
     }
   }
@@ -87,11 +91,36 @@ export function draw(source) {
   // Only draw the primitives supplied by Hazel. Push and pop preserve the
   // current point, just like a turtle graphics stack.
   let anchors = [], cursor, heading, camera, ring;
+  // Vector identity joins the exact endpoints used by the mesh. Only
+  // attachment points on the stem are nodes, not its tessellation rings.
+  const graph = new Map();
+  const joints = new Map();
+  const stemEdges = new Map();
+  function node(point, id, kind = "Node") {
+    if (graph.has(id)) bad();
+    const joint = { id, point, kind, up: [], down: [] };
+    graph.set(id, joint);
+    joints.set(point, joint);
+    return joint;
+  }
+  function connect(id, a, b, points) {
+    if (graph.has(id)) bad();
+    const [low, high] = a.point.y < b.point.y ? [a, b] : [b, a];
+    const edge = { id, kind: "Branch", points, up: [high], down: [low] };
+    graph.set(edge.id, edge);
+    low.up.push(edge);
+    high.down.push(edge);
+  }
   const stack = [];
   const bad = () => { throw new Error("Invalid scene command"); };
   let budget = 24000;
   for (const command of source.split(";")) {
     const [op, ...args] = command.trim().split(/\s+/);
+    const identity = () => {
+      const branch = args.shift(), node = args.shift();
+      if (!/^B[0-9]+$/.test(branch) || !/^N[0-9]+$/.test(node)) bad();
+      return [branch, node];
+    };
     const color = () => {
       const hex = args.shift();
       if (!/^[0-9a-f]{6}$/i.test(hex)) bad();
@@ -115,16 +144,31 @@ export function draw(source) {
         limb(anchors, r0 / 1000, r1 / 1000, rgb);
         break;
       }
-      case "move": cursor = anchors[values(1)[0]]; break;
+      case "move": {
+        const index = Number(args.shift());
+        cursor = anchors[index];
+        if (!cursor || !Number.isInteger(index)) bad();
+        if (index === 0) {
+          if (!joints.has(cursor)) node(cursor, "base", "Trunk base");
+        } else if (args.length) {
+          const [branchId, nodeId] = identity();
+          if (joints.has(cursor)) bad();
+          node(cursor, nodeId);
+          stemEdges.set(index, branchId);
+        } else if (!joints.has(cursor)) bad();
+        break;
+      }
       case "push": stack.push([cursor, heading]); break;
       case "pop": [cursor, heading] = stack.pop() ?? bad(); break;
-      case "tip": tips++; break;
+      case "tip": joints.get(cursor).kind = "Root tip"; tips++; break;
       case "blade": {
         const [length, hue] = values(2);
-        leaf(cursor, heading, length / 1000, hue / 360);
+        joints.get(cursor).kind = "Leaf";
+        leaf(cursor, heading, length / 1000, hue / 360, joints.get(cursor).id);
         break;
       }
       case "tube": {
+        const [branchId, nodeId] = identity();
         const rgb = color();
         const [azimuth, pitch, size, r0, r1, bend, n] = values(7);
         if (!Number.isInteger(n) || n < 1 || (budget -= n) < 0) bad();
@@ -141,13 +185,25 @@ export function draw(source) {
           if (pitch < 0) p.y = Math.min(p.y, cursor.y - length * t * 0.16);
           points.push(p);
         }
-        limb(points, r0 / 1000, r1 / 1000, rgb);
+        limb(points, r0 / 1000, r1 / 1000, rgb, branchId);
+        const parent = joints.get(cursor);
         cursor = points.at(-1);
+        const child = node(cursor, nodeId);
+        connect(branchId, parent, child, points);
         break;
       }
       default: bad();
     }
   }
   if (stack.length || !camera || !ring) bad();
-  return { wood: wood.finish(), foliage: foliage.finish(), leaves, tips, camera, ring };
+  if (!joints.has(anchors[0])) node(anchors[0], "base", "Trunk base");
+  const stem = [];
+  let last = 0;
+  for (let i = 1; i < anchors.length; i++) {
+    if (!joints.has(anchors[i])) continue;
+    connect(stemEdges.get(i), joints.get(anchors[last]), joints.get(anchors[i]), anchors.slice(last, i + 1));
+    for (let j = last + 1; j <= i; j++) stem[j] = stemEdges.get(i);
+    last = i;
+  }
+  return { graph, wood: wood.finish(stem), foliage: foliage.finish(), leaves, tips, camera, ring };
 }
