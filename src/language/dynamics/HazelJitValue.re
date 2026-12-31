@@ -773,7 +773,7 @@ let run_commands = (~writes, original) => {
     | "%Pure" when Option.is_some(writes) =>
       switch (waiting) {
       | [] => cmd
-      | _ => unsupported("a JS computation inside Bind")
+      | [_, ..._] => unsupported("a JS computation inside Bind")
       }
     | "Pure" =>
       switch (waiting) {
