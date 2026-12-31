@@ -83,7 +83,8 @@ let sole_probed_id = (d, z: t) =>
         Zipper.has_manual(z, old.id)
         && List.count(Segment.ids(Zipper.zip(z)), ~f=Id.equal(old.id)) == 1 =>
     Some(old.id)
-  | _ => None
+  | None
+  | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) => None
   };
 
 /* Replace `d`-neighbor shard with a new one based on token `t`.
