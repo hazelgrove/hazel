@@ -271,6 +271,10 @@ let as_expression =
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))
     /* `F(?).T`: a hole can be a thing, too. */
     | Unknown(Hole(EmptyHole)) => Ok(wrap(EmptyHole))
+    /* An invalid token still has a place in the expression. Preserve
+       its id so statics marks it and checks the rest of the path. */
+    | Unknown(Hole(Invalid(token))) => Ok(wrap(Invalid(token)))
+    /* Other types cannot stand for a path expression. */
     | _ => Error(p)
     };
   };

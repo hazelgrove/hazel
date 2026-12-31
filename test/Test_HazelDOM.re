@@ -2693,7 +2693,15 @@ let attribute_laws = {
       ~count=300,
       "every Attr draws or logs a refusal on arbitrary arguments",
       QCheck_Util.arb_exp_full(~size=6, ~fuel=2, ()),
-      try_each,
+      /* Runtime arguments have closed signatures. Keep even the
+         ill-typed expressions so that attributes must handle them. */
+      arg =>
+      try_each(
+        Language.Exp.map_term(
+          ~f_typ=(_, ty) => TypeDecl.close(Ctx.empty, ty),
+          arg,
+        ),
+      )
     );
 };
 
