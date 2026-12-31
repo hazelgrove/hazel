@@ -7218,7 +7218,11 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
       TypWalk.map_parts(part, a);
     };
   let named = () => with_shared(~args, ctx, a, b, find());
-  phys_equal(a, b) ? a : TypWalk.visit_pair(visits, a, b, named);
+  /* An unfolded sum can be opposite an application. Its second payload
+     can line up with the list of arguments in T(Int, ?). That list is
+     not a type and must never fill a hole in the payload. */
+  phys_equal(a, b) || !Bool.equal(is_arg_bundle(a), is_arg_bundle(b))
+    ? a : TypWalk.visit_pair(visits, a, b, named);
 }
 /* [ty] by the names in the lists of both, or in the only list; if none is in
    both, by two that disagree: of the last of each list, which stay however many

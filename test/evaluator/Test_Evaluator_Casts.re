@@ -712,6 +712,34 @@ let beside_same_value =
     },
   );
 
+/* Sharing names across a branch must leave D's payload a type, even
+   when a recursive call and its unfolding meet. */
+let arguments_beside_a_hole =
+  Alcotest.test_case(
+    "the two arguments of T1 cannot fill the payload of D",
+    `Quick,
+    () => {
+      let t = i => Use(i, [Int, Hole]);
+      let d = ("D", Some(Hole));
+      let p = {
+        defs: [
+          {
+            arity: 2,
+            body: Sum([("N", None), ("C", Some(Hole)), d]),
+          },
+          {
+            arity: 2,
+            body: Open([("C", Some(Use(1, [Hole, Hole]))), d]),
+          },
+        ],
+        start: t(1),
+        value: Constructor("D", Some(Int(1))),
+        steps: [Beside_in_branch(t(0))],
+      };
+      Alcotest.(check(bool))(print_program(p), true, holds(p));
+    },
+  );
+
 let tests = (
   "Evaluator.Casts",
   QuickAndSlow.law(
@@ -729,5 +757,5 @@ let tests = (
     | None => QCheck.assume_fail()
     | Some(p) => holds(p),
   )
-  @ [beside_same_value],
+  @ [beside_same_value, arguments_beside_a_hole],
 );
