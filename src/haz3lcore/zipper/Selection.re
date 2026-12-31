@@ -1,20 +1,20 @@
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type buffer =
   | Parsed
   | Unparsed;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type mode =
   | Normal
   | Buffer(buffer);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type anchor_caret = CaretBase.t;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   focus: Direction.t,
   content: Segment.t,
@@ -53,19 +53,19 @@ let mk_buffer = buffer =>
 
 let is_buffer: t => bool =
   fun
-  | {mode: Buffer(_), _} => true
-  | _ => false;
+  | { mode: Buffer(_), _ } => true
+  | { mode: Normal, _ } => false;
 
 let non_empty_parsed_buffer: t => bool =
   fun
-  | {mode: Buffer(Parsed), content: [_, ..._], _} => true
+  | { mode: Buffer(Parsed), content: [_, ..._], _ } => true
   | _ => false;
 
 let buffer_cls: t => string =
   fun
-  | {mode: Buffer(Unparsed), _} => "buffer-unparsed"
-  | {mode: Buffer(Parsed), _} => "buffer-parsed"
-  | _ => "not-buffer";
+  | { mode: Buffer(Unparsed), _ } => "buffer-unparsed"
+  | { mode: Buffer(Parsed), _ } => "buffer-parsed"
+  | { mode: Normal, _ } => "not-buffer";
 
 let selection_ids = (sel: t): list(Id.t) => Segment.ids(sel.content);
 
@@ -82,20 +82,20 @@ let is_empty = (selection: t) => selection.content == Segment.empty;
 let focus_piece = (sel: t): option(Piece.t) =>
   switch (sel.focus, sel.content) {
   | (_, []) => None
-  | (Right, content) => ListUtil.last_opt(content)
-  | (Left, content) => ListUtil.hd_opt(content)
+  | (Right, content) => List.last(content)
+  | (Left, content) => List.hd(content)
   };
 
 /* The anchor-side boundary piece of the selection content */
 let anchor_piece = (sel: t): option(Piece.t) =>
   switch (sel.focus, sel.content) {
   | (_, []) => None
-  | (Right, content) => ListUtil.hd_opt(content)
-  | (Left, content) => ListUtil.last_opt(content)
+  | (Right, content) => List.hd(content)
+  | (Left, content) => List.last(content)
   };
 
 let push =
-    (p: Piece.t, {focus, content, mode, anchor_caret, smart_rounded}: t): t => {
+    (p: Piece.t, { focus, content, mode, anchor_caret, smart_rounded }: t): t => {
   let content =
     Segment.reassemble(
       switch (focus) {
@@ -116,7 +116,7 @@ let push =
  * to prevent matching shards from merging into multi-shard tiles,
  * which would break Inner(n) position tracking. */
 let push_raw =
-    (p: Piece.t, {focus, content, mode, anchor_caret, smart_rounded}: t): t => {
+    (p: Piece.t, { focus, content, mode, anchor_caret, smart_rounded }: t): t => {
   let content =
     switch (focus) {
     | Left => Segment.cons(p, content)
@@ -133,7 +133,7 @@ let push_raw =
 
 let pop = (sel: t): option((Piece.t, t)) => {
   let reset_anchor = (content: Segment.t, sel: t): t =>
-    content == []
+    List.is_empty(content)
       ? {
         ...sel,
         content,

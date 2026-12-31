@@ -9,12 +9,12 @@ let report_tool_exn = (tool: string, exn: exn): unit =>
   Js_of_ocaml.(
     switch (Js_error.of_exn(exn)) {
     | Some(e) =>
-      Firebug.console##error_2(
+      Console.console##error_2(
         Js.string("[tool " ++ tool ++ "] " ++ Exn.to_string(exn)),
         Js.string(Option.value(~default="", Js_error.stack(e))),
       )
     | None =>
-      Firebug.console##error(
+      Console.console##error(
         Js.string("[tool " ++ tool ++ "] " ++ Exn.to_string(exn)),
       )
     }
@@ -70,24 +70,17 @@ module ActionKind = {
         in_subtask: false,
       }
     };
-
-  let changes_program = (action: CompositionActions.action): bool =>
-    switch (classify(action).program) {
-    | StructuralEdit(_)
-    | WholeProgram => true
-    | Untouched => false
-    };
 };
 
 let add_tool_result_to_active_subtask =
     (
       ~tool_result: AgentToolResult.tool_result,
-      ~action: CompositionActions.action,
+      ~kind: ActionKind.t,
       ~model: Model.t,
       ~chat_id: Id.t,
     )
     : Model.t =>
-  if (ActionKind.classify(action).in_subtask) {
+  if (kind.in_subtask) {
     let chat_system =
       ChatSystem.Update.update(
         ChatSystem.Update.Action.ChatAction(
@@ -117,10 +110,10 @@ let mk_diff =
       ~old_editor: Editor.t,
       ~old_statics: CachedStatics.t,
       ~new_editor: Editor.t,
-      action: CompositionActions.action,
+      kind: ActionKind.t,
     )
     : option(AgentToolResult.diff) => {
-  switch (ActionKind.classify(action).program) {
+  switch (kind.program) {
   | StructuralEdit(edit_action) =>
     /* the diff of an Update/Delete resolves its path in both programs'
        node maps, which want statics: the editor already has the old
@@ -132,10 +125,8 @@ let mk_diff =
       | None =>
         switch (CachedStatics.for_zipper(~settings, z, old_statics)) {
         | Some(st) when !Id.Map.is_empty(st.info_map) => st.info_map
-        | _ =>
-          Util.PerfTimer.time("diff-statics", () =>
-            CompositionGo.Public.mk_statics(z)
-          )
+        | Some(_)
+        | None => CompositionGo.Public.mk_statics(z)
         }
       };
     switch (
@@ -177,19 +168,11 @@ let mk_diff =
   };
 };
 
-let mk_segment_snapshots =
-    (
-      ~old_editor: Editor.t,
-      ~new_editor: Editor.t,
-      action: CompositionActions.action,
-    )
-    : (option(string), option(string)) =>
-  if (ActionKind.changes_program(action)) {
-    let text = (ed: Editor.t) =>
-      PersistentZipper.to_string(ed.state.zipper) ++ "\n";
-    (Some(text(old_editor)), Some(text(new_editor)));
-  } else {
-    (None, None);
+let snapshot = (kind: ActionKind.t, ed: Editor.t) =>
+  switch (kind.program) {
+  | StructuralEdit(_)
+  | WholeProgram => Some(PersistentZipper.to_string(ed.state.zipper) ++ "\n")
+  | Untouched => None
   };
 
 /** Run one tool; returns chat message to append (caller batches append + one LLM request). */
@@ -209,16 +192,16 @@ let execute_one_tool_call =
     )
   ) {
   | Action(action) =>
+    let kind = ActionKind.classify(action);
+    let before_text = snapshot(kind, cell_editor.editor.editor);
     switch (
       try(
-        Util.PerfTimer.time("tool/handler", () =>
-          ToolCallHandler.update(
-            ~settings,
-            action,
-            model,
-            cell_editor.editor,
-            chat_id,
-          )
+        ToolCallHandler.update(
+          ~settings,
+          action,
+          model,
+          cell_editor.editor,
+          chat_id,
         )
       ) {
       | Failure(msg) as exn =>
@@ -239,25 +222,16 @@ let execute_one_tool_call =
         "The "
         ++ tool_call.name
         ++ " tool call was successful and has been applied to the model.";
-      let (before_text, after_text) =
-        Util.PerfTimer.time("tool/snapshots", () =>
-          mk_segment_snapshots(
-            ~old_editor=cell_editor.editor.editor,
-            ~new_editor=editor.editor,
-            action,
-          )
-        );
+      let after_text = snapshot(kind, editor.editor);
       let diff_result =
         try(
           Ok(
-            Util.PerfTimer.time("tool/diff", () =>
-              mk_diff(
-                ~settings=settings.core,
-                ~old_editor=cell_editor.editor.editor,
-                ~old_statics=cell_editor.editor.statics,
-                ~new_editor=editor.editor,
-                action,
-              )
+            mk_diff(
+              ~settings=settings.core,
+              ~old_editor=cell_editor.editor.editor,
+              ~old_statics=cell_editor.editor.statics,
+              ~new_editor=editor.editor,
+              kind,
             ),
           )
         ) {
@@ -273,13 +247,7 @@ let execute_one_tool_call =
           skipped: false,
           expanded: false,
           diff: None,
-          before_text:
-            Some(
-              PersistentZipper.to_string(
-                cell_editor.editor.editor.state.zipper,
-              )
-              ++ "\n",
-            ),
+          before_text,
           after_text: None,
           content: msg,
           content_is_payload: false,
@@ -287,7 +255,7 @@ let execute_one_tool_call =
         let model =
           add_tool_result_to_active_subtask(
             ~tool_result,
-            ~action,
+            ~kind,
             ~model,
             ~chat_id,
           );
@@ -311,7 +279,7 @@ let execute_one_tool_call =
         let model =
           add_tool_result_to_active_subtask(
             ~tool_result,
-            ~action,
+            ~kind,
             ~model,
             ~chat_id,
           );
@@ -328,17 +296,6 @@ let execute_one_tool_call =
     | Error(error) =>
       switch (error) {
       | Failure.Info(msg) =>
-        /* the program the failed tool was tried on: the chat's edit
-           timeline starts from its first edit's before_text */
-        let before_text =
-          ActionKind.changes_program(action)
-            ? Some(
-                PersistentZipper.to_string(
-                  cell_editor.editor.editor.state.zipper,
-                )
-                ++ "\n",
-              )
-            : None;
         let tool_result: AgentToolResult.tool_result = {
           tool_call,
           success: false,
@@ -353,7 +310,7 @@ let execute_one_tool_call =
         let model =
           add_tool_result_to_active_subtask(
             ~tool_result,
-            ~action,
+            ~kind,
             ~model,
             ~chat_id,
           );
@@ -363,7 +320,7 @@ let execute_one_tool_call =
           Message.Utils.mk_tool_result_message(tool_result),
         );
       }
-    }
+    };
   | DocsRequest(topic) =>
     /* Answered from the DocPacks registry; no editor change */
     let (success, content) =

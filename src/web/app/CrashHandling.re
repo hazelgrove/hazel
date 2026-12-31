@@ -34,12 +34,41 @@ module Model = {
 
   let equal = phys_equal;
 
-  let load = () => {model: Logged.Model.load()};
+  let load = () => { model: Logged.Model.load() };
 };
 
 module Update = {
   [@deriving (sexp, yojson)]
   type t = Logged.Update.t;
+
+  let map_page =
+      (f: Page.Model.t => Page.Model.t, state: Model.state): Model.state => {
+    ...state,
+    current: {
+      ...state.current,
+      current: f(state.current.current),
+    },
+  };
+
+  let keep_environment =
+      (~live_rows=?, ~from: Model.state, state: Model.state): Model.state =>
+    map_page(
+      Page.Model.keep_environment(~live_rows?, ~from=from.current.current),
+      state,
+    );
+
+  /* The crash screen hears no key releases, and drops the SetMetaDown that a
+     window blur sends, so nothing counts as held on leaving it. */
+  let release_modifier: Model.state => Model.state =
+    map_page(page =>
+      Page.Model.with_live(
+        {
+          ...page.globals.live,
+          meta_down: false,
+        },
+        page,
+      )
+    );
 
   let update =
       (
@@ -54,7 +83,7 @@ module Update = {
     | Globals(ClearException) =>
       clear_last_exception();
       clear_current_exception();
-      model |> Updated.return_quiet;
+      Model.{ model: release_modifier(model.model) } |> Updated.return_quiet;
     | Globals(RethrowException) =>
       switch (last_exception^) {
       | None => model |> Updated.return_quiet
@@ -65,7 +94,15 @@ module Update = {
       | Some(good_model) =>
         clear_last_exception();
         clear_current_exception();
-        Model.{model: good_model} |> Updated.return_quiet;
+        /* Not the live culling range: scrolling to a probe whose view
+           crashes would bring it straight back. The snapshot's range is the
+           one that drew. */
+        Model.{
+          model:
+            keep_environment(~live_rows=false, ~from=model.model, good_model)
+            |> release_modifier,
+        }
+        |> Updated.return_quiet;
       | None =>
         /* No known-good state (e.g. first render crashed).
            Redirect to #debug so the user can reset. */
@@ -75,66 +112,40 @@ module Update = {
         Js_of_ocaml.Dom_html.window##.location##reload;
         model |> Updated.return_quiet;
       }
-    /* Everything else runs only while no crash is on screen: until it is
-       cleared, just the crash screen's own actions above do, so nothing
-       builds on the state that crashed. */
-    | Globals(
-        SetFontMetrics(_) | Set(_) | SetAgentGlobals(_) | JumpToTile(_) |
-        JumpToTileInActiveEditor(_) |
-        InitImportAll(_) |
-        FinishImportAll(_) |
-        ExportForInit |
-        ActiveEditor(_) |
-        Undo |
-        Redo |
-        Log(_) |
-        SetMetaDown(_) |
-        SetSettingsFilter(_) |
-        UpdateVisibleRows(_),
-      )
-    | Editors(_)
-    | ExplainThis(_)
-    | MakeActive(_)
-    | Benchmark(_)
-    | Refresh
-    | Start
-    | Save =>
-      if (Option.is_some(current_exception^)) {
-        model |> Updated.return_quiet;
-      } else {
-        try({
-          let updated =
-            Logged.Update.update(
-              ~import_log,
-              ~get_log_and,
-              ~schedule_action,
-              action,
-              model.model,
-            );
-          {
-            ...updated,
-            model: {
-              model: updated.model,
-            },
-          };
-        }) {
-        | Haz3lcore.Action.Failure.Exception(t) =>
-          printf(
-            "ERROR: Action.Failure: %s\n",
-            t |> Haz3lcore.Action.Failure.show,
+    | _ when Option.is_none(current_exception^) =>
+      try({
+        let updated =
+          Logged.Update.update(
+            ~import_log,
+            ~get_log_and,
+            ~schedule_action,
+            action,
+            model.model,
           );
-          model |> Updated.return_quiet;
-        | Updated.InvalidAction =>
-          print_endline("cannot perform action");
-          model |> Updated.return_quiet;
-        | exn =>
-          set_last_exception(exn);
-          let msg = Exn.to_string(exn);
-          print_endline("CrashHandling: Caught exception in update: " ++ msg);
-          set_current_exception(Update(msg));
-          model |> Updated.return_quiet;
+        {
+          ...updated,
+          model: {
+            model: updated.model,
+          },
         };
+      }) {
+      | Haz3lcore.Action.Failure.Exception(t) =>
+        printf(
+          "ERROR: Action.Failure: %s\n",
+          t |> Haz3lcore.Action.Failure.message,
+        );
+        model |> Updated.return_quiet;
+      | Updated.InvalidAction =>
+        print_endline("cannot perform action");
+        model |> Updated.return_quiet;
+      | exn =>
+        set_last_exception(exn);
+        let msg = Exn.to_string(exn);
+        print_endline("CrashHandling: Caught exception in update: " ++ msg);
+        set_current_exception(Update(msg));
+        model |> Updated.return_quiet;
       }
+    | _ => model |> Updated.return_quiet
     };
 
   let calculate =
@@ -156,7 +167,7 @@ module Update = {
       let msg = Exn.to_string(exn);
       print_endline("CrashHandling: Caught exception in calculate: " ++ msg);
       set_current_exception(Calculate(msg));
-      previous_model;
+      { model: keep_environment(~from=model.model, previous_model.model) };
     };
 };
 
@@ -218,7 +229,7 @@ module View = {
                               "hsod-button",
                               "hsod-button-primary",
                             ]),
-                            Attr.on_click(_ => inject_backtrack),
+                            Attr.on_click_js_of_ocaml(_ => inject_backtrack),
                           ],
                           [Node.text("Revert to previous state")],
                         ),
@@ -226,7 +237,7 @@ module View = {
                           ~attrs=[
                             Attr.create("type", "button"),
                             Attr.class_("hsod-button"),
-                            Attr.on_click(_ => inject_rethrow),
+                            Attr.on_click_js_of_ocaml(_ => inject_rethrow),
                           ],
                           [Node.text("Rethrow exception")],
                         ),
@@ -240,6 +251,14 @@ module View = {
         ),
       ],
     );
+
+  /* Not on the crash screen: it shows no code, so the page would ask to forget
+     its rows, and as Update.update drops that, ask again at each frame. */
+  let follow_rows = (model: Model.t): option(Update.t) =>
+    switch (current_exception^) {
+    | Some(_) => None
+    | None => Page.View.follow_rows(model.model.current.current)
+    };
 
   let view =
       (~get_log_and, ~inject: Update.t => Ui_effect.t(unit), model: Model.t) =>

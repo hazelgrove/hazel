@@ -10,7 +10,7 @@ open Haz3lcore;
    cause, since neither shows up in a type-level test. */
 
 let pieces_of = (config_type): Base.segment => {
-  let (_, source) = Web.ConfigurationMode.Model.default_source(config_type);
+  let source = Web.ConfigurationMode.Model.default_source(config_type);
   Zipper.zip(PersistentZipper.unpersist(source, ~root=Exp));
 };
 
@@ -24,7 +24,7 @@ let rec bad_tiles = (seg: Base.segment): list(string) =>
           let here =
             List.length(t.shards) != List.length(t.children) + 1
               ? [
-                String.concat(~sep="", Tile.label(t))
+                String.concat(Tile.label(t))
                 ++ " shards="
                 ++ string_of_int(List.length(t.shards))
                 ++ " children="
@@ -155,6 +155,18 @@ let edited_key_differs = () =>
       ),
   );
 
+/* A theme cached by another build must not pass for this one's: the key
+   starts with the committed table's stamp, where the head script looks. */
+let key_starts_with_the_table_stamp = () =>
+  check(
+    string,
+    "the key's first part is the table's stamp",
+    Lazy.force(Web.ColorConfiguration.table_stamp),
+    CM.theme_key(CM.StoreConfig.default())
+    |> String.split(~on=':')
+    |> List.hd_exn,
+  );
+
 /* The inline <head> script in index.html parses this format too, so the
    values that actually occur — parens, commas, spaces, percent, hash — have
    to survive it. Newline is the delimiter precisely because no CSS color
@@ -180,7 +192,7 @@ let startup_theme_is_complete = () => {
   let produced =
     List.map(
       ~f=fst,
-      Web.ColorConfiguration.vars_of_source(
+      Web.ColorConfiguration.theme_of_slide(
         CM.colors_source(CM.StoreConfig.default()),
       ),
     );
@@ -193,6 +205,35 @@ let startup_theme_is_complete = () => {
       ~f=n => !List.mem(produced, n, ~equal=String.equal),
       declared,
     ),
+  );
+};
+
+/* Which slides the committed table answers for. An older build may have
+   stored an unchanged slide as text of its own, which must still count as
+   the committed one; any other slide must get its own colors, or none. */
+let the_table_is_only_for_the_committed_slide = () => {
+  module CC = Web.ColorConfiguration;
+  check(
+    bool,
+    "a stored copy that was not changed counts as committed",
+    true,
+    CC.is_committed(
+      PersistentZipper.persist(
+        PersistentZipper.unpersist(CC.source, ~root=Exp),
+      ),
+    ),
+  );
+  check(
+    bool,
+    "an edited slide does not",
+    false,
+    CC.is_committed(edited_source()),
+  );
+  check(
+    list(pair(string, string)),
+    "a slide that is no theme gets no colors from the table",
+    [],
+    CC.theme_of_slide(PersistentZipper.of_slide_text("1 + 1")),
   );
 };
 
@@ -231,10 +272,129 @@ let value_read_back_matches_the_event = () => {
     bool,
     "get_value returns the very value UpdateResult carried",
     true,
-    switch (Web.EvalResult.Model.get_value(evaluated(result))) {
-    | Some(v) => phys_equal(v, result)
-    | None => false
-    },
+    Web.EvalResult.Model.get_value(evaluated(result))
+    |> Option.exists(~f=v => phys_equal(v, result)),
+  );
+};
+
+/* Every evaluation of the slide arrives here, those of a half-finished edit
+   included, and such a slide may be no theme at all. The cached theme has to
+   survive it, or a reload before the slide is repaired loses the colors. */
+let a_non_theme_keeps_the_cached_theme = () => {
+  Test_HazelDB.fake_storage();
+  let cached =
+    CM.encode_theme(~key="k", [("ui-bkg", "oklch(18% 0.02 250)")]);
+  Util.JsUtil.set_local_storage("HAZEL_THEME", cached);
+  let _ =
+    CM.Update.update(
+      ~schedule_action=_ => (),
+      ~schedule_global=_ => (),
+      ~settings=Web.Settings.Model.init,
+      CellAction(
+        ResultAction(
+          UpdateResult(
+            ResultOk({
+              result: Language.Exp.fresh(EmptyHole),
+              state: Language.EvaluatorState.empty,
+            }),
+          ),
+        ),
+      ),
+      CM.Model.unpersist(
+        ~settings=Language.CoreSettings.on,
+        CM.StoreConfig.default(),
+      ),
+    );
+  check(
+    option(string),
+    "the cache still holds the last theme",
+    Some(cached),
+    Util.JsUtil.get_local_storage("HAZEL_THEME"),
+  );
+};
+
+let slide_models = () => {
+  let load = CM.Model.unpersist(~settings=Language.CoreSettings.on);
+  let defaults = CM.StoreConfig.default();
+  let original = load(defaults);
+  let zipper = (cell: Web.CellEditor.Model.t) =>
+    cell.editor.editor.state.zipper;
+  let colors = CM.Model.get_current_config(original) |> snd |> zipper;
+  /* The slide starts with comments. Put the caret on the first let. */
+  let seg = Zipper.zip(colors);
+  let multi =
+    Move.jump_to_id_indicated(
+      colors,
+      Segment.root_id(Segment.skel(seg), seg),
+    )
+    |> Option.value_exn
+    |> Test_Editing.perform_one(Probe(ToggleManual))
+    |> Result.ok
+    |> Option.value_exn;
+  check(
+    bool,
+    "multi on Colors",
+    false,
+    Id.Map.is_empty(multi.refractors.multis.ids),
+  );
+  let cell = Web.CellEditor.Model.mk(Editor.Model.mk(multi, ~root=Exp));
+  let (_, stored) =
+    CM.Model.persist({
+      ...original,
+      configs: [(ColorScheme, cell)],
+    });
+  check(
+    bool,
+    "save the multi alone",
+    true,
+    Option.is_some(snd(List.hd_exn(stored))),
+  );
+  let edit = ((ct, cell)) => {
+    let z = zipper(cell);
+    let edited =
+      ZipperBase.MapPiece.go(
+        fun
+        | Projector(p) => [
+            Projector({
+              ...p,
+              model: p.model ++ " ",
+            }),
+          ]
+        | piece => [piece],
+        z,
+      );
+    check(bool, "edited projectors", false, phys_equal(z, edited));
+    check(
+      string,
+      "same text",
+      PersistentZipper.to_string(z),
+      PersistentZipper.to_string(edited),
+    );
+    (ct, Web.CellEditor.Model.mk(Editor.Model.mk(edited, ~root=Exp)));
+  };
+  let edited = {
+    ...original,
+    configs: List.map(original.configs, ~f=edit),
+  };
+  let saved = CM.Model.persist(edited);
+  List.iter(snd(saved), ~f=((name, cell)) =>
+    check(bool, name, true, Option.is_some(cell))
+  );
+  check(
+    bool,
+    "unchanged defaults",
+    true,
+    Poly.equal(defaults, CM.Model.persist(original)),
+  );
+  let programs = (m: CM.Model.t) =>
+    List.map(m.configs, ~f=((_, cell)) =>
+      PersistentZipper.persist(zipper(cell)).zipper
+    );
+  check(
+    bool,
+    "saved models survive reload",
+    true,
+    Poly.equal(programs(edited), programs(load(saved))),
   );
 };
 
@@ -275,80 +435,127 @@ let reload_selects_config_editor = () => {
   );
 };
 
-let scratch_page = (): Web.Page.Model.t => {
-  let globals = Web.Globals.Model.init();
-  let (default_current, slides) = Lazy.force(Web.Init.startup).scratch;
-  let editors: Web.Editors.Model.t =
-    Scratch(
-      Web.ScratchMode.Persist.load_all(
-        "scratch",
-        ~settings=globals.settings.core,
-        ~default_names=List.map(~f=fst, slides),
-        ~default_current,
-      ),
-    );
-  {
-    globals,
-    editors,
-    explain_this: Web.ExplainThisModel.init,
-    selection: Web.Editors.Selection.default_selection(editors),
-  };
+module D = Test_DerivationSelection;
+
+module Focus = Haz3lcore.FocusEffect;
+
+let with_page = f => {
+  let prior = Focus.scheduled^;
+  Fun.protect(
+    ~finally=() => Focus.scheduled := prior,
+    () => D.with_clean_store(f),
+  );
 };
 
-let apply = (action: Web.Editors.Update.t, page: Web.Page.Model.t) =>
-  Web.Page.Update.update(
-    ~import_log=_ => (),
-    ~get_log_and=_ => (),
-    ~schedule_action=_ => (),
-    Editors(action),
-    page,
-  ).
-    model;
+let check_focus = () =>
+  check(
+    bool,
+    "cell focus scheduled",
+    true,
+    Poly.equal(Focus.scheduled^, Some(Focus.Cell)),
+  );
+
+let scratch_page = () =>
+  OneLessonPage.first()
+  |> D.page_update(Editors(SwitchMode(Scratch)))
+  |> D.page_update(MakeActive(Scratch(Cell(MainEditor))));
+
+let apply = (action, page) => D.page_update(Editors(action), page);
 
 /* Switching into Configuration mode replaces the old mode's selection. */
-let switch_selects_config_editor = (action: Web.Editors.Update.t, ()) => {
-  let page = apply(action, scratch_page());
-  check(
-    bool,
-    "in Configuration mode",
-    true,
-    switch (page.editors) {
-    | Config(_) => true
-    | Scratch(_)
-    | Documentation(_)
-    | Exercises(_)
-    | Tutorial(_) => false
-    },
-  );
-  check(
-    bool,
-    "the selection reaches the config editor",
-    true,
-    selects_an_editor(page.selection, page.editors),
-  );
-};
+let switch_selects_config_editor = (action: Web.Editors.Update.t, ()) =>
+  with_page(() => {
+    let page = D.page_update(MakeActive(Assistant), scratch_page());
+    Focus.scheduled := None;
+    let page = apply(action, page);
+    check(
+      bool,
+      "in Configuration mode",
+      true,
+      switch (page.editors) {
+      | Config(_) => true
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Tutorial(_) => false
+      },
+    );
+    check(
+      bool,
+      "the selection reaches the config editor",
+      true,
+      selects_an_editor(page.selection, page.editors),
+    );
+    check_focus();
+  });
 
 /* ── The selection follows mode, scratchpad and exercise switches ───── */
 
 /* A selection that still fits is kept: Scratch and Documentation share
    their selection type, so a switch between them keeps what was clicked. */
 let fitting_selection_is_kept = () => {
-  let page = {
-    ...scratch_page(),
-    selection: Scratch(TextBox),
-  };
-  let page = apply(SwitchMode(Documentation), page);
+  let page = scratch_page();
+  Focus.scheduled := None;
+  let next = apply(SwitchMode(Documentation), page);
+  check_focus();
+  check(
+    bool,
+    "scratch cell fits documentation",
+    true,
+    Web.Editors.Selection.fits(page.selection, next.editors),
+  );
   check(
     string,
-    "the clicked text box is still selected",
-    Web.Editors.Selection.show(Scratch(TextBox)),
+    "same cell",
     Web.Editors.Selection.show(page.selection),
+    Web.Editors.Selection.show(next.selection),
+  );
+  check(
+    bool,
+    "documentation editor",
+    true,
+    selects_an_editor(next.selection, next.editors),
+  );
+};
+
+/* A code selection must give way to Setup on the first derivation exercise. */
+let exercise_kind_switch = () => {
+  let code =
+    apply(SwitchMode(Exercises), scratch_page())
+    |> D.page_update(
+         MakeActive(
+           Exercises(Code(Cell(YourTestsValidation, MainEditor))),
+         ),
+       );
+  check(
+    bool,
+    "starts in code",
+    true,
+    selects_an_editor(code.selection, code.editors),
+  );
+  let page = D.exercises.enter(code);
+  check(
+    string,
+    "derivation setup",
+    Web.Editors.Selection.show(D.exercises.select(Setup)),
+    Web.Editors.Selection.show(page.selection),
+  );
+  check(
+    bool,
+    "exercise editor",
+    true,
+    selects_an_editor(page.selection, page.editors),
   );
 };
 
 /* Leaving Exercises for Scratch replaces the Exercises selection. */
 let exercises_to_scratch_selects_editor = () => {
   let page = apply(SwitchMode(Exercises), scratch_page());
+  let page =
+    D.page_update(
+      MakeActive(Exercises(Code(Cell(YourTestsValidation, MainEditor)))),
+      page,
+    );
   let page = apply(SwitchMode(Scratch), page);
   check(
     bool,
@@ -417,47 +624,49 @@ let tests = [
   (
     "Editors.selection",
     [
-      test_case(
-        "a fitting selection is kept (Scratch -> Documentation)",
-        `Quick,
-        fitting_selection_is_kept,
+      test_case("Exercises code to derivation", `Quick, () =>
+        with_page(exercise_kind_switch)
       ),
       test_case(
-        "Exercises -> Scratch selects the scratch editor",
-        `Quick,
-        exercises_to_scratch_selects_editor,
+        "a fitting selection is kept (Scratch -> Documentation)", `Quick, () =>
+        with_page(fitting_selection_is_kept)
+      ),
+      test_case("Exercises -> Scratch selects the scratch editor", `Quick, () =>
+        with_page(exercises_to_scratch_selects_editor)
+      ),
+      test_case("Exercises starts on a cell students can edit", `Quick, () =>
+        with_page(exercises_selects_editable_cell)
       ),
       test_case(
-        "Exercises starts on a cell students can edit",
-        `Quick,
-        exercises_selects_editable_cell,
-      ),
-      test_case(
-        "a new derivation scratchpad selects a derivation cell",
-        `Quick,
-        derivation_pad_selects_editor,
+        "a new derivation scratchpad selects a derivation cell", `Quick, () =>
+        with_page(derivation_pad_selects_editor)
       ),
     ],
   ),
   (
+    /* Each visit loads the complete configuration, including Colors. */
     "ConfigurationMode.selection",
     [
       test_case(
         "reload in Configuration mode selects the config editor",
-        `Quick,
+        `Slow,
         reload_selects_config_editor,
       ),
       test_case(
         "SwitchMode(Config) selects the config editor",
-        `Quick,
+        `Slow,
         switch_selects_config_editor(SwitchMode(Config)),
       ),
       test_case(
         "ShowConfig selects the config editor",
-        `Quick,
+        `Slow,
         switch_selects_config_editor(ShowConfig(ColorScheme)),
       ),
     ],
+  ),
+  (
+    "ConfigurationMode.models",
+    [test_case("save model-only changes", `Slow, slide_models)],
   ),
   (
     "ConfigurationMode.default_source",
@@ -485,12 +694,20 @@ let tests = [
       test_case("edited slide round-trips", `Slow, edited_key_round_trips),
       test_case("edited slide keys differently", `Slow, edited_key_differs),
       test_case("cache format round-trips", `Quick, theme_cache_round_trips),
-      /* Slow: it analyzes the whole Colors slide (see
-         Test_ColorConfiguration) */
+      test_case(
+        "the key starts with the table's stamp",
+        `Quick,
+        key_starts_with_the_table_stamp,
+      ),
       test_case(
         "startup theme is complete",
-        `Slow,
+        `Quick,
         startup_theme_is_complete,
+      ),
+      test_case(
+        "the table is only for the committed slide",
+        `Quick,
+        the_table_is_only_for_the_committed_slide,
       ),
     ],
   ),
@@ -501,6 +718,11 @@ let tests = [
         "value read back matches the event",
         `Quick,
         value_read_back_matches_the_event,
+      ),
+      test_case(
+        "a slide that is no theme keeps the cached one",
+        `Quick,
+        a_non_theme_keeps_the_cached_theme,
       ),
     ],
   ),
