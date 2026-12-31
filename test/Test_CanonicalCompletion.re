@@ -1892,7 +1892,7 @@ let tab_dispatch_tests = [
     ~name="witness: tab completes the arrow like typing",
     ~acts=
       Test_Editing.mk("case x | 1 =¦") @ [move_l, move_l, move_r, move_r],
-    ~expected="case x | 1 =>¦?",
+    ~expected="case x | 1 => ¦?",
     (),
   ),
   tab_case(

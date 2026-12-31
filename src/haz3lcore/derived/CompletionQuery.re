@@ -340,15 +340,17 @@ let accepts_right_hole = (z: Zipper.t): bool =>
   | _ => false
   };
 
+let spaced_delimiter = text =>
+  SpaceNormalize.spaced(text)
+  || List.mem(["=", "->"], text, ~equal=String.equal);
+
 /* Padding is shared by Tab and the caret's preview. Existing whitespace
    belongs to the buffer; only missing padding belongs to the chip. The
    implicit-hole marker is converted to Grout by ApplyCompletion(Next). */
 let padding =
     (z: Zipper.t, d: CanonicalCompletion.delimiter_info): (string, string) => {
   let relatives = insertion_caret(z).relatives;
-  let word =
-    SpaceNormalize.spaced(d.text)
-    || List.mem(["=", "->"], d.text, ~equal=String.equal);
+  let word = spaced_delimiter(d.text);
   /* no space between the hole and a closer or separator: `(1, ?)`, not
      `(1, ? )` (the marker is not a token SpaceNormalize.needs_space can
      judge, so the tight-before list is consulted directly) */

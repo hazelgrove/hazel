@@ -3,6 +3,7 @@ let chips_at_caret:
 let chip_at_caret:
   (~seg: Segment.t=?, Zipper.t) => option(CanonicalCompletion.insertion);
 let accepts_right_hole: Zipper.t => bool;
+let spaced_delimiter: string => bool;
 let padding:
   (Zipper.t, CanonicalCompletion.delimiter_info) => (string, string);
 let next_input:

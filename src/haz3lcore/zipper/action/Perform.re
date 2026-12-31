@@ -1087,6 +1087,41 @@ let settle =
   };
 };
 
+/* A missing operand can precede all of its whitespace, as in
+   'if?  then'. Keep the gap's id and the user's spaces, and put the
+   caret between them. Relatives.pop sees the enclosing delimiters. */
+let room_for_operand = (z: Zipper.t) => {
+  let needs_blank = (d, rs) =>
+    switch (Relatives.pop(d, rs)) {
+    | Some((Tile(t), _)) =>
+      let text = Tile.token(t, Tile.l_shard(t));
+      Token.is_wordish(text) || CompletionQuery.spaced_delimiter(text);
+    | _ => false
+    };
+  let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
+  let (l, r) = z.relatives.siblings;
+  switch (r) {
+  | [Grout({ shape: Convex, _ }) as gap, ...rest] when z.caret == Outer =>
+    let beside = (l, r) => {
+      ...z.relatives,
+      siblings: (l, r),
+    };
+    let (l, rest) =
+      if (needs_blank(Left, z.relatives)) {
+        switch (rest) {
+        | [s, ...r] when Piece.is_space(s) => (l @ [s], r)
+        | _ => (l @ [space()], rest)
+        };
+      } else {
+        (l, rest);
+      };
+    let rest =
+      needs_blank(Right, beside(l, rest)) ? [space(), ...rest] : rest;
+    Zipper.update_siblings(_ => (l, [gap, ...rest]), z);
+  | _ => z
+  };
+};
+
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
@@ -1110,7 +1145,9 @@ let go =
          switch (a) {
          /* Put_down is also used to place consecutive missing shards
             without a displayed offer. Keep its insertion point. */
-         | ApplyCompletion(Next) => Move.after_completion
+         | ApplyCompletion(Next) => (
+             after => Move.after_completion(~was=z, after) |> room_for_operand
+           )
          | _ => Fun.id
          }
        )

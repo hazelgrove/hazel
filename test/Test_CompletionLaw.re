@@ -62,28 +62,55 @@ let keeps = (plan: CanonicalCompletion.completion_result, before, after) => {
   go(before, after);
 };
 
+/* The only extra edit permitted away from the original insertion is
+   one separator on each side of the operand where Tab landed. */
+let with_operand_padding = (after, matches) => {
+  let f = read(after);
+  matches(f.text)
+  || (
+    switch (Zipper.generalized_neighbor(Right, after)) {
+    | Some(Grout({ shape: Convex, _ })) =>
+      let l = String.prefix(f.text, f.focus);
+      let r = String.drop_prefix(f.text, f.focus);
+      let left = String.is_suffix(l, ~suffix=" ");
+      let right = String.is_prefix(r, ~prefix=" ");
+      left
+      && matches(String.drop_suffix(l, 1) ++ r)
+      || right
+      && matches(l ++ String.drop_prefix(r, 1))
+      || left
+      && right
+      && matches(String.drop_suffix(l, 1) ++ String.drop_prefix(r, 1));
+    | _ => false
+    }
+  );
+};
+
 /* Completing a form can reindent its body, even on an earlier line.
    Compare the two sides at the same source offset after removing
    indentation. Keep the separate token check for spaces in literals. */
 let insert_at = (key, before: Field.t, offered, after) => {
   let i = String.length(unindent(String.prefix(before.text, before.focus)));
   let old = unindent(before.text);
-  let actual = unindent(after);
-  let n = String.length(actual) - String.length(old);
   let unpad = String.strip(~drop=Char.equal(' '));
-  if (n < 0
-      || !String.is_prefix(actual, ~prefix=String.prefix(old, i))
-      || !String.is_suffix(actual, ~suffix=String.drop_prefix(old, i))
-      || unpad(String.sub(actual, ~pos=i, ~len=n))
-      != unpad(unindent(offered))) {
+  let matches = text => {
+    let actual = unindent(text);
+    let n = String.length(actual) - String.length(old);
+    n >= 0
+    && String.is_prefix(actual, ~prefix=String.prefix(old, i))
+    && String.is_suffix(actual, ~suffix=String.drop_prefix(old, i))
+    && unpad(String.sub(actual, ~pos=i, ~len=n))
+    == unpad(unindent(offered));
+  };
+  if (!with_operand_padding(after, matches)) {
     wrong(
       "offer",
       key,
       Printf.sprintf(
-        "%s, insert %S\n     got %S",
+        "%s, insert %S\n     got %s",
         display(before),
         offered,
-        after,
+        display(read(after)),
       ),
     );
   };
@@ -348,7 +375,7 @@ let check_accept = (model, key, after) => {
         if (z.selection.mode == Normal) {
           preserve();
         };
-        insert_at(name, before, offered ++ after_space, code(actual));
+        insert_at(name, before, offered ++ after_space, after);
         if (offered != "") {
           tab_agrees_with_typing(
             ~typed,
@@ -897,7 +924,7 @@ let caret_cases = {
   );
 };
 
-/* Tab lands in the first empty place of the completed form, or after
+/* Tab lands in the first empty place at or after the focus of the completed form, or after
    the accepted text when every place is filled. */
 let first_empty_place = ((keys, prefix)) => {
   close_call(
@@ -924,12 +951,85 @@ let caret_law =
   QuickAndSlow.law(
     ~quick=3,
     ~count=80,
-    "Tab lands in the first empty place or after the accepted text",
+    "Tab lands in the first empty place at or after the focus or after the accepted text",
     QCheck.make(
       ~print=((keys, _)) => Test_EditSequence.show(keys),
       caret_cases,
     ),
     first_empty_place,
+  );
+
+/* The index is in the token stream. Empty pairs count as two brackets. */
+let letter_cases = {
+  open QCheck.Gen;
+  let* spaces = int_range(1, 4);
+  let gap = String.make(spaces, ' ');
+  let* word = oneof_list(["a", "1", "true", "?"]);
+  let* (input, index) =
+    oneof_list([
+      ("if" ++ gap ++ "then " ++ word ++ " ", 4),
+      ("let" ++ gap ++ "= " ++ word ++ " ", 4),
+      ("if" ++ gap, 1),
+      ("if " ++ word ++ " then" ++ gap, 3),
+      ("let x =" ++ gap, 3),
+      ("case" ++ gap, 1),
+      ("fun" ++ gap, 1),
+      ("(", 1),
+      ("[", 1),
+      ("{", 1),
+    ]);
+  let+ letter = oneof_list(["z", "q", "b"]);
+  (input, index, letter);
+};
+
+/* A letter after Tab fills that operand as a separate variable,
+   leaving every other token in place. */
+let letter_fills_operand = ((input, index, letter)) => {
+  run(
+    ~attempt=_ => (),
+    ~observe=
+      (before, key, _, after) =>
+        if (key == Tab) {
+          let offered = zipper(after);
+          Alcotest.(check(bool))(
+            "accepted an offer",
+            true,
+            Option.is_some(CompletionQuery.tab_action(zipper(before))),
+          );
+          let (l, r) = List.split_n(words(segment(offered)), index);
+          let expected = l @ [letter, ...r];
+          let filled = zipper(step(ref(""), after, Edit(Insert(letter))));
+          Alcotest.(check(list(string)))(
+            "tokens after Tab and a letter",
+            expected,
+            words(segment(filled)),
+          );
+          let reference =
+            Test_TypingOrder.read_whole(String.concat(~sep=" ", expected));
+          Alcotest.(check(bool))(
+            "letter in the expected operand",
+            true,
+            Test_MenhirCorpus.equal_terms(
+              Test_TypingJudge.term_of(reference),
+              Test_TypingJudge.term_of(segment(filled)),
+            ),
+          );
+        },
+    type_keys(input) @ [Tab],
+  );
+  true;
+};
+
+let letter_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=100,
+    "A letter after Tab fills the empty place without changing delimiters",
+    QCheck.make(
+      ~print=((input, _, letter)) => input ++ " Tab " ++ letter,
+      letter_cases,
+    ),
+    letter_fills_operand,
   );
 
 let caret_examples =
@@ -947,6 +1047,19 @@ let caret_examples =
         type_keys("if ") @ [Tab] @ type_keys("a") @ [Tab] @ type_keys("b"),
       );
       Alcotest.(check(string))("two Tabs", "if a then b¦", result^);
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (_, _, _, after) =>
+            result :=
+              Test_Editing.printer(Zipper.clear_buffer(zipper(after))),
+        type_keys("if  then a ") @ [Tab, Edit(Insert("Z"))],
+      );
+      Alcotest.(check(string))(
+        "keep the earlier condition empty",
+        "if?  then a else Z¦",
+        result^,
+      );
     },
   );
 
@@ -962,7 +1075,8 @@ let tests = (
     opener_at_caret,
     opener_with_holes,
     caret_examples,
-    ...caret_law
+    ...letter_law
+       @ caret_law
        @ law(
            ~cases,
            ~start,

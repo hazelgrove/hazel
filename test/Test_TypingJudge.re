@@ -2175,11 +2175,10 @@ let tab_after_arrow =
     `Slow,
     () => {
       let z = Order.enter(Typed, Zipper.init(), "@<rec-");
-      /* Completing the arrow returns to the missing operand.
-         Move back to the end to accept the closing bracket. */
+      /* The typed prefix puts the earlier operand behind the caret. */
       let arrow = accept_by_tab(~tries=1, z);
-      Alcotest.(check(string))("arrow", "@<rec->", text_in(arrow));
-      let closed = accept_by_tab(Order.perform(arrow, Move(End)));
+      Alcotest.(check(string))("arrow", "@<rec-> ", text_in(arrow));
+      let closed = accept_by_tab(arrow);
       switch (compare_acceptance(~partial=false, z, closed)) {
       | Same => ()
       | Not_finished => Alcotest.fail("unfinished: " ++ text_in(closed))
