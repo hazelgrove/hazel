@@ -388,12 +388,36 @@ let flush_stream_update = (model, request_id, key, evaluation) => {
 let post_ack = (request: Request.t) =>
   post_message(ServerMessage.Ack({ request_id: request.request_id }));
 
-/* Dom_html.window is unavailable in a worker, so go through the global
- * object for setTimeout. */
-let schedule_async = callback =>
-  ignore(
-    Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
-  );
+/* Yield to the worker event loop so a newer request can cancel this
+   evaluation. Chaining zero-delay timers adds the browser's nested timer
+   delay to every slice. A port message is a task too, without that delay.
+   commit keeps at most one slice outstanding. */
+let schedule_async = {
+  let schedule =
+    lazy(
+      Js.Unsafe.pure_js_expr(
+        {|(function () {
+      if (typeof MessageChannel !== "function")
+        return function (resume) { setTimeout(resume, 0); };
+      var channel = new MessageChannel();
+      return function (resume) {
+        channel.port1.onmessage = function () {
+          channel.port1.onmessage = null;
+          resume();
+        };
+        channel.port2.postMessage(null);
+      };
+    })()|},
+      )
+    );
+  callback =>
+    ignore(
+      Js.Unsafe.fun_call(
+        Lazy.force(schedule),
+        [|Js.Unsafe.inject(Js.wrap_callback(callback))|],
+      ): Js.Unsafe.any,
+    );
+};
 
 let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
   switch (remaining) {
