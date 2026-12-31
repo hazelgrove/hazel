@@ -1567,14 +1567,26 @@ and uexp_to_info_map_core =
       | None => false
       | Some(num_vars) =>
         let norm = MatchedTyp.head(ctx, syn);
-        let arrow_like = t => Typ.is_arrow_like(MatchedTyp.head(ctx, t));
+        /* Below a `poly` too, by what the body is: it can be a name. */
+        let rec arrow_like = (ctx, t) =>
+          switch (Typ.term_of(MatchedTyp.head(ctx, t))) {
+          | Unknown(_)
+          | Arrow(_) => true
+          | Poly(tp, body) =>
+            let (ctx, _, body) = Typ.under_binder(ctx, tp, body);
+            arrow_like(ctx, body);
+          /* No other type is one of functions. */
+          | _ => false
+          };
         switch (norm |> Typ.term_of) {
         | Prod(syns) when List.length(syns) == num_vars =>
           syns
-          |> List.for_all(~f=entry => arrow_like(TupleEntry.value(entry)))
+          |> List.for_all(~f=entry =>
+               arrow_like(ctx, TupleEntry.value(entry))
+             )
         /* As a tuple of as many: `(f, g) : ?` is `(f, g) : (?, ?)`. */
         | Unknown(_) => true
-        | _ when arrow_like(norm) => num_vars == 1
+        | _ when arrow_like(ctx, norm) => num_vars == 1
         /* Only functions are recursive, whatever other types there are. */
         | _ => false
         };
@@ -4772,8 +4784,7 @@ and uexp_to_info_map_core =
           ~probe_targets=body.probe_targets,
           m,
         )
-      | None
-          when Typ.fast_equal(Unknown(Internal) |> Typ.temp, typ.user_term) =>
+      | None when Typ.is_unknown(Typ.head(ctx, typ.ty)) =>
         add(
           ~elab_term=body_elab,
           ~elab_syn_ty=body.elab_syn_ty,

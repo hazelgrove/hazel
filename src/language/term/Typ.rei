@@ -916,8 +916,6 @@ let somewhere: (~in_names: bool=?, t => bool, t) => bool;
    takes types (of a type application). */
 let is_syn_plus: t => bool;
 
-let is_arrow_like: t => bool;
-
 let pretty_print_tvar: TPat.t => string;
 
 /* A type statics worked out, ready to be shown to a reader. It tells an
