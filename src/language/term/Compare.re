@@ -68,8 +68,24 @@ let same_path = (s, ~of_branches, p: path, q: path): option(list(question)) => {
     | (Module(x), Module(y)) => when_(TyVar.equal(x, y), [])
     | (The(x), The(y)) => when_(equal_unknown(x, y), [])
     | (Literal(a), Literal(b)) => when_(Atom.equal(a, b), [])
+    | (Tuple(xs), Tuple(ys)) =>
+      List.map2(xs, ys, ~f=(x, y) =>
+        when_(
+          Option.value(TupleEntry.labels_agree(x, y), ~default=false),
+          [Paths(TupleEntry.value(x), TupleEntry.value(y))],
+        )
+      )
+      |> (
+        fun
+        | Ok(parts) => all(parts)
+        | Unequal_lengths => None
+      )
     | (Nobody, Nobody) => Some([])
-    | (Module(_) | Ended(_) | The(_) | Literal(_) | Unfinished(_) | Nobody, _) =>
+    | (
+        Module(_) | Ended(_) | The(_) | Literal(_) | Tuple(_) | Unfinished(_) |
+        Nobody,
+        _,
+      ) =>
       None
     };
   let same_step = (a, b) =>
@@ -709,6 +725,7 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
     | Module(_)
     | Ended(_)
     | Literal(_)
+    | Tuple(_)
     | Unfinished(_)
     | Nobody => true
     };

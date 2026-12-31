@@ -2,10 +2,10 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* Whether the dot [id] takes a member of a module. */
+/* A labeled tuple projection can also name an argument. */
 let is_module_dot = (m, id) =>
   switch (StaticsBase.Map.lookup_exp(id, m)) {
-  | Some({ cls: Exp(ModuleProjection), _ }) => true
+  | Some({ cls: Exp(ModuleProjection | TupleProjection), _ }) => true
   | _ => false
   };
 
