@@ -1260,7 +1260,10 @@ type tally = {
 let tally = () => {
   finished: QuickAndSlow.aim("finished, each the program of its text"),
   alike: QuickAndSlow.aim("unfinished and as typed from left to right"),
-  hysteresis: QuickAndSlow.aim("unfinished, where a form kept its partners"),
+  hysteresis:
+    QuickAndSlow.aim(
+      "a form kept its partners or a shortened number kept its point",
+    ),
 };
 let aims = ({ finished, alike, hysteresis }) => [
   finished,
@@ -1380,9 +1383,44 @@ let with_fold_as_operand = (~root: Sort.t=Exp, text, z) =>
     (text, Zipper.MapPiece.of_segment(mask, read), z);
   };
 
+/* Deleting the 1 from x!=1.2 can leave != and .2 where a fresh parse
+   sees !=. and 2. In that case require the entire original segment
+   with just that one digit removed, including all surviving ids. */
+let only_digit_changed = (~start, edit, z) =>
+  switch (edit) {
+  | Key(at, side) =>
+    let i = Util.Direction.equal(side, Left) ? at - 1 : at;
+    let before = Zipper.unselect_and_zip(start);
+    let tokens = reading(before).tokens;
+    List.exists(tokens, ~f=t =>
+      t.at == i
+      && Token.is_float(t.word)
+      && String.is_prefix(String.drop_prefix(t.word, 1), ~prefix=".")
+      && List.exists(tokens, ~f=left =>
+           Reading.stop(left) == i && Token.is_potential_operator(left.word)
+         )
+      && {
+        let expected =
+          Zipper.MapPiece.of_segment(
+            fun
+            | Tile(old) when Id.equal(old.id, t.tile) => [
+                Tile({
+                  ...old,
+                  form: Tok(String.drop_prefix(t.word, 1)),
+                }),
+              ]
+            | p => [p],
+            before,
+          );
+        Poly.equal(expected, Zipper.unselect_and_zip(z));
+      }
+    );
+  | _ => false
+  };
+
 /* Even an edit that restores the same text may have changed the forms
    in between. A fold, for example, hid its delimiters until unfolded. */
-let edit_obeys_its_text = (edit, text, z): Reading.verdict => {
+let edit_obeys_its_text = (~start, edit, text, z): Reading.verdict => {
   let (text, read, z) =
     switch (edit) {
     | Folded(_) => with_fold_as_operand(text, z)
@@ -1396,7 +1434,10 @@ let edit_obeys_its_text = (edit, text, z): Reading.verdict => {
     | Complete_all(_)
     | Suggested(_) => (text, read_whole(text), z)
     };
-  against_whole(text, read, z);
+  switch (against_whole(text, read, z)) {
+  | Otherwise(_) when only_digit_changed(~start, edit, z) => Hysteresis
+  | verdict => verdict
+  };
 };
 
 /* Whatever edit finishes an unfinished text gives its program: here the one that
@@ -1588,7 +1629,7 @@ let fault_after = (~observe=(_, _) => (), text, edit): option(fault) =>
           switch (fault_of(now, z)) {
           | Some(fault) => Some(fault)
           | None =>
-            let verdict = edit_obeys_its_text(edit, now, z);
+            let verdict = edit_obeys_its_text(~start, edit, now, z);
             if (i == observe_at) {
               observe(now, verdict);
             };
@@ -4731,6 +4772,89 @@ let compare_probe_edit = ((prefix, target, i, actions)) => {
   && probe_is_on_operand(prefix, target, final);
 };
 
+/* Put a digit between an operator and the point of a float. */
+let decimal_edit = {
+  open QCheck.Gen;
+  let* op = oneof_list(Operators.all_of_op_bin_float);
+  let* comparison = oneof_list(Operators.all_of_op_bin_poly);
+  let* (left, symbol, suffix) =
+    oneof_list([
+      ("let a ", "=", " in a"),
+      ("1.", Form.bin_op_to_string(Float(op)), ""),
+      ("x", Form.bin_op_to_string(Poly(comparison)), ""),
+    ]);
+  let* digit = int_bound(9);
+  let* tail = int_bound(999);
+  let+ side = oneof_list(Util.Direction.[Left, Right]);
+  (
+    left ++ symbol,
+    symbol,
+    Int.to_string(digit),
+    "." ++ Int.to_string(tail) ++ suffix,
+    side,
+  );
+};
+
+/* The symbol before the cut retains its form, shards, id and probe. */
+let same_neighbor = (before: Reading.token, z) =>
+  edited_probe_is_live(z)
+  && Zipper.has_manual(z, before.tile)
+  && List.exists(reading(Zipper.zip(z)).tokens, ~f=t =>
+       Id.equal(t.tile, before.tile)
+       && String.equal(t.word, before.word)
+       && Poly.equal(t.form, before.form)
+       && Poly.equal(t.shards, before.shards)
+     )
+  || QCheck.Test.fail_reportf("same_neighbor: %s", MarkerParse.to_text(z));
+
+/* Putting the deleted character back at the resulting caret restores the program.
+   Shortening -. can add holes beside the standalone dot, so only a
+   decimal must keep every other piece through the intermediate step. */
+let decimal_roundtrip = ((prefix, symbol, digit, rest, side)) => {
+  let text = prefix ++ digit ++ rest;
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, text));
+  let tokens = reading(Zipper.zip(z)).tokens;
+  let neighbor = List.find_exn(tokens, ~f=t => String.equal(t.word, symbol));
+  let old = List.find_exn(tokens, ~f=t => t.at == String.length(prefix));
+  let at = old.at + (Poly.equal(side, Util.Direction.Left) ? 1 : 0);
+  let z = move_to(~side, at, z);
+  let delete = Action.Destruct(Local(side, ByChar));
+  let bare = perform(z, delete);
+  let cut = perform(Zipper.add_manual(neighbor.tile, Probe, z), delete);
+  let back = perform(cut, Insert(digit));
+  same_neighbor(neighbor, cut)
+  && same_neighbor(neighbor, back)
+  && (
+    String.equal(digit, "-")
+    || only_digit_changed(~start=z, Key(at, side), cut)
+    && only_digit_changed(~start=z, Key(at, side), bare)
+    || QCheck.Test.fail_reportf(
+         "only_digit_changed: %s",
+         Test_Editing.printer(cut),
+       )
+  )
+  && (
+    EditingPrelude.equal_segment(Zipper.zip(bare), Zipper.zip(cut))
+    && String.equal(print(Zipper.zip(cut)), prefix ++ rest)
+    && Option.is_none(difference(text, read_whole(text), back))
+    || QCheck.Test.fail_reportf(
+         "decimal_roundtrip: %s",
+         Test_Editing.printer(back),
+       )
+  );
+};
+
+let decimal_edits =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "deleting a leading digit leaves the adjacent symbol and probe in place",
+    QCheck.make(decimal_edit, ~print=((prefix, _, digit, rest, side)) =>
+      prefix ++ digit ++ rest ++ " " ++ key_name(side)
+    ),
+    decimal_roundtrip,
+  );
+
 let with_probed_hole = z =>
   Zipper.add_manual(
     List.last_exn(Segment.holes(Zipper.zip(z))).id,
@@ -5234,6 +5358,12 @@ let tests = [
             Zipper.zip(z),
           );
         },
+      ),
+    ]
+    @ decimal_edits
+    @ [
+      Alcotest.test_case("shorten a minus beside a definition", `Quick, () =>
+        ignore(decimal_roundtrip(("let a =", "=", "-", ". in a", Left)))
       ),
     ],
   ),

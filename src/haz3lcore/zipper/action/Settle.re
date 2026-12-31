@@ -316,6 +316,24 @@ let close_empty_pairs = (z: Zipper.t): Zipper.t =>
     z,
   );
 
+/* Deleting the start of a token can expose a point to an operator
+   on the left. Keep the remainder on its own side of the caret: in
+   `x=1.2` the point belongs to the shortened number, not the `=`. */
+let exposes_point = (~was: Zipper.t, z: Zipper.t) =>
+  Selection.is_empty(was.selection)
+  && Poly.equal(z.caret, Outer)
+  && Option.exists(Zipper.caret_token(z), ~f=rest =>
+       String.is_prefix(rest, ~prefix=".")
+       && (String.equal(rest, ".") || Token.is_float(rest))
+       && Option.exists(Zipper.caret_token(was), ~f=old =>
+            String.equal(Token.rm_edge(Right, old), rest)
+          )
+       && Option.exists(
+            List.hd(touching(Left, z)),
+            ~f=Token.is_potential_operator,
+          )
+     );
+
 let settle =
     (
       ~is_step: bool,
@@ -347,6 +365,7 @@ let settle =
        supplies the missing operator when one is needed. */
     let merge_tokens =
       merge_tokens
+      && !(deleted && exposes_point(~was, z))
       && (
         phys_equal(was.refractors.manuals, z.refractors.manuals)
         || List.is_empty(z.refractors.manuals)
