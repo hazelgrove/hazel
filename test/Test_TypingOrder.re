@@ -3857,6 +3857,46 @@ let reads_as_typed = text => {
   && check("pasted", enter(Pasted, Zipper.init(), text));
 };
 
+/* A run of n+1 sum signs leaves one variant missing in each of its n gaps. */
+let one_hole_per_gap = ((expected, text)) => {
+  /* Paste can indent a line, and grout can sit on either side of a comment. */
+  let compact = s =>
+    String.substr_replace_all(s, ~pattern="#comment#", ~with_="")
+    |> String.filter(~f=c => !Char.is_whitespace(c));
+  let check = (via, seg) => {
+    let got = EditingPrelude.print_seg(seg);
+    String.equal(compact(expected), compact(got))
+    || QCheck.Test.fail_reportf(
+         "one_hole_per_gap: %s expected %S, got %S",
+         via,
+         expected,
+         got,
+       );
+  };
+  check("typed", read_whole(text))
+  && check(
+       "loaded",
+       PersistentZipper.parse_text(~source="sum", ~root=Exp, text)
+       |> Option.value_exn
+       |> Zipper.zip,
+     )
+  && check("pasted", enter(Pasted, Zipper.init(), text) |> Zipper.zip);
+};
+
+let missing_variants = {
+  open QCheck.Gen;
+  let* n = int_range(1, 4);
+  let* first = oneof_list(["", "A ", "+ A "]);
+  let* gaps = array_size(return(n), int_bound(5));
+  let signs = sep => String.concat(~sep, List.init(n + 1, ~f=_ => "+"));
+  let+ (left, right) = oneof_list([("type T = ", " in 0"), ("1:(", ")")]);
+  let wrap = s => left ++ first ++ s ++ "A" ++ right;
+  (
+    wrap(signs("?")),
+    wrap(QCheck_Util.fuzz_whitespace(gaps, signs(" "))),
+  );
+};
+
 let annotated_child = {
   open QCheck.Gen;
   let* term = oneof_list(["1", "a", "f()", string_over_lines]);
@@ -3879,8 +3919,7 @@ let annotated_child = {
       ("f(", ")"),
       ("let x = ", " in x"),
     ]);
-  let atom = !String.equal(term, "f()");
-  (atom && must_be_fast, l ++ child ++ r);
+  (must_be_fast, l ++ child ++ r);
 };
 
 /* FastParse.weave names the operators that Menhir gives to the type where typing
@@ -6009,6 +6048,13 @@ let tests = [
       QCheck.make(~print=snd, annotated_child),
       annotated_child_reads_as_typed,
     )
+    @ QuickAndSlow.law(
+        ~quick=3,
+        ~count=100,
+        "One hole per missing sum variant on typing, load and paste",
+        QCheck.make(~print=snd, missing_variants),
+        one_hole_per_gap,
+      )
     @ List.map(
         [
           /* An expression's ascription ends before a `+`, in the editor and in
@@ -6039,8 +6085,7 @@ let tests = [
           },
         )
       )
-    @ List.map(
-        ["1.2.3", "(1.2.3, 4)", "1:(+ +A)", "type T = + +A in 0"], ~f=text =>
+    @ List.map(["1.2.3", "(1.2.3, 4)"], ~f=text =>
         Alcotest.test_case("load and paste " ++ text, `Quick, () =>
           Alcotest.(check(bool))(
             "reads as typed",
