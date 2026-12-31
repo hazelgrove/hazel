@@ -268,11 +268,11 @@ let dot_requires_module_or_tuple_parts: list(part) = [
 /* Prefer a change of case to a single edit. Never break a tie by
    context order, or run a quadratic comparison on unbounded input. */
 let closest = (~accept, name, candidates) => {
-  let lower = String.lowercase(name);
+  let lower = Util.HazelString.lowercase(name);
   let length = Token.length(name);
   let letters = lazy(Token.to_list(name));
   let score = candidate =>
-    if (String.equal(String.lowercase(candidate), lower)) {
+    if (String.equal(Util.HazelString.lowercase(candidate), lower)) {
       Some(0);
     } else if (length >= 2
                && length <= 64

@@ -417,8 +417,7 @@ let repeated_error_tests = (
 /* Dropping one letter from a fresh binding suggests precisely that binding. */
 let a_missing_letter_finds_the_binding = ((stem, pos)) => {
   let name = "student_" ++ stem;
-  let misspelled =
-    String.prefix(name, pos) ++ String.drop_prefix(name, pos + 1);
+  let misspelled = Token.rm_nth(name, pos);
   let messages = errors_of("let " ++ name ++ " = 1 in " ++ misspelled);
   switch (messages) {
   | [message] => contains("Did you mean " ++ name ++ "?", message)
@@ -426,13 +425,13 @@ let a_missing_letter_finds_the_binding = ((stem, pos)) => {
   };
 };
 
-/* Remove an ASCII letter from the common prefix, never part of a grapheme. */
+/* The prefix and the generated grapheme give nine possible deletions. */
 let omitted_letter =
   QCheck.make(
     ~print=((x, i)) => x ++ " at " ++ Int.to_string(i),
     QCheck.Gen.pair(
       MenhirParser.AST.gen_ident(~minimal_idents=false),
-      QCheck.Gen.int_range(0, 6),
+      QCheck.Gen.int_range(0, 8),
     ),
   );
 
@@ -508,6 +507,50 @@ let tests = [
             "Did you mean fog?",
           );
           check_has("type A = + Trus in true && True", "Did you mean true?");
+        },
+      ),
+      test_case(
+        "only bare constructors compete at a bare use",
+        `Quick,
+        () => {
+          says(
+            "type T = + Read(Int) in let f:Int -> T = Reed in f",
+            "Constructor is not defined. Did you mean Read?",
+          );
+          says(
+            "type T = + Read(Int) in let x:T = Reed in x",
+            "Constructor is not defined",
+          );
+          says(
+            "type T = + Read(Int) in case Read(1) | Reed => 1 end",
+            "Constructor is not defined",
+          );
+          check_has(
+            "type T = + Red + Redo(Int) in case Red | Redx => 1 end",
+            "Did you mean Red?",
+          );
+        },
+      ),
+      test_case("patterns use the scrutinee type", `Quick, () =>
+        says(
+          "type T = + Red in case 1 | Reed => 1 end",
+          "Constructor is not defined",
+        )
+      ),
+      test_case(
+        "Unicode case and edit limits",
+        `Quick,
+        () => {
+          let near = String.make(64, 'a');
+          check_has(
+            "let " ++ near ++ "b = 1 in " ++ near,
+            "Did you mean " ++ near ++ "b?",
+          );
+          says(
+            "let " ++ near ++ "bb = 1 in " ++ near ++ "b",
+            "Variable " ++ near ++ "b is not bound",
+          );
+          check_has("let λλ = 1 in ΛΛ", "Did you mean λλ?");
         },
       ),
       test_case(

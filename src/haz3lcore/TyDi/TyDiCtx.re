@@ -225,17 +225,14 @@ let applied_result = (position: ctr_position, name, ty) => {
   };
 };
 
-/* Both the completion filter's law and spelling advice ask whether a
-   constructor is usable here, on its own or applied. */
-let accepts_constructor = (~pattern, scope, name, ty) => {
-  let position = pattern ? pat_position(scope) : exp_position(scope);
-  ctr_fits(position, name, ty)
-  || Option.is_some(applied_result(position, name, ty));
-};
-
+/* Completion can also offer an application, unlike spelling advice. */
 module For_testing = {
   let possible_constructor = possible_constructor;
-  let accepts = accepts_constructor;
+  let accepts = (~pattern, scope, name, ty) => {
+    let position = pattern ? pat_position(scope) : exp_position(scope);
+    ctr_fits(position, name, ty)
+    || Option.is_some(applied_result(position, name, ty));
+  };
 };
 
 /* Check only the names that already match the spelling. As in direct,
@@ -244,13 +241,13 @@ let accepts_name = (~pattern, scope, name, ty) =>
   if (Token.is_bool(name)) {
     Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)));
   } else if (pattern) {
-    accepts_constructor(~pattern, scope, name, ty);
+    ctr_fits(pat_position(scope), name, ty);
   } else {
     switch (Ctx.lookup_value(scope, name)) {
     | Some(Variable({ typ, _ })) => Typ.is_consistent(scope, ty, typ)
     | Some(Constructor(_)) =>
       let (scope, ty) = ImplicitQuantification.under_typfuns(scope, ty);
-      accepts_constructor(~pattern, scope, name, ty);
+      ctr_fits(exp_position(scope), name, ty);
     | None => false
     };
   };
