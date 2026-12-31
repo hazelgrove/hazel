@@ -191,7 +191,7 @@ module Persist = {
      deleted slides can still have keys for undo. */
   let recover_names = (prefix, defaults) => {
     let names =
-      Maps.StringMap.keys(HazelDB.cache^)
+      HazelDB.kv_keys()
       |> List.filter_map(~f=key =>
            String.chop_prefix(key, ~prefix=slide_key(prefix, ""))
            |> Option.map(~f=name =>

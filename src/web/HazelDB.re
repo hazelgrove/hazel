@@ -280,6 +280,8 @@ let recover_journal = (): unit =>
        });
   };
 
+let kv_keys = () => Util.Maps.StringMap.keys(cache^);
+
 let kv_get = (key: string): option(string) =>
   Util.Maps.StringMap.find(cache^, key);
 

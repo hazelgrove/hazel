@@ -320,6 +320,7 @@ module IDBStore: {
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
 let db_name_for_branch: string => string;
 let kv_save: (string, string) => unit;
+let kv_keys: unit => list(string);
 let kv_get: string => option(string);
 let kv_clear:
   (~callback: unit => unit=?, ~keep: string => bool=?, unit) => unit;
