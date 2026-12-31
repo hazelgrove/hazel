@@ -635,7 +635,25 @@ let reference = (m, a: Action.t) =>
     | _ when !Selection.is_empty(z.selection) => `Program
     | Destruct(Local(d, _)) when edge(d) => `Stop
     | Cut when edge(Left) => `Stop
-    | _ => `Program
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Cut
+    | Project(_)
+    | Move(_)
+    | Select(_)
+    | Unselect
+    | Destruct(_)
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Introduce
+    | Probe(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => `Program
     };
   };
 
