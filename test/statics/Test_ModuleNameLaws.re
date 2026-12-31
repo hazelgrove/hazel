@@ -4579,6 +4579,33 @@ module Abstract = {
       "the same function on the same path denotes one type",
       applicative(~short=false),
     );
+  /* Unlike a tuple literal, a parameter has no known entries. Its labels
+     alone must identify the arguments at every depth. */
+  let projected_arguments = e => {
+    let pair = (x, y) => fmt("(a=%s,b=%s)", x, y);
+    let nest = (ty, arg) => (
+      pair(ty, "Id"),
+      pair(arg ++ ".a", arg ++ ".b"),
+    );
+    let rec nested = (levels, path) =>
+      switch (levels) {
+      | [] => nest("Id", path)
+      | [_, ...rest] =>
+        let (ty, x) = nested(rest, path ++ ".a");
+        (pair(ty, "Id"), pair(x, path ++ ".b"));
+      };
+    let (ty, arg) = nested(e.d.inside, "p.outer");
+    let source =
+      scope(e, e.repr, false)
+      ++ fmt(
+           "module F(outer=x:%s,c=y:Id):Id=y in fun (p:(outer=%s,c=Id)) -> let t:F(outer=%s,c=p.c).T=F(p).x in F(p).read(t)",
+           ty,
+           ty,
+           arg,
+         );
+    ignore(clean(source): checked);
+  };
+
   let parameter_groups =
     law(
       ~aims=[
@@ -4587,15 +4614,17 @@ module Abstract = {
         ("labels", e => e.d.shadow),
       ],
       "curried and uncurried calls agree exactly on the same arguments",
-      e =>
-      List.iter(
-        [false, true],
-        ~f=curried => {
-          let calls = applications(~curried, e);
-          same_arguments(calls);
-          different_arguments(calls);
-        },
-      )
+      e => {
+        projected_arguments(e);
+        List.iter(
+          [false, true],
+          ~f=curried => {
+            let calls = applications(~curried, e);
+            same_arguments(calls);
+            different_arguments(calls);
+          },
+        );
+      },
     );
   let nested_law =
     law(
