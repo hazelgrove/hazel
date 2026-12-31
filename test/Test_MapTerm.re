@@ -554,6 +554,50 @@ module Coverage = {
   };
 };
 
+/* Even an unchecked node carries the checking field in both formats.
+   Removing just that field from a valid encoding must be rejected. */
+let required_field = () => {
+  module Tag = IdTagged.IdTag;
+  let node = Tag.fresh();
+  let json = Tag.yojson_of_t(node);
+  let sexp = Tag.sexp_of_t(node);
+  Alcotest.check(
+    Alcotest.bool,
+    "JSON round trip",
+    true,
+    Tag.equal(node, Tag.t_of_yojson(json)),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "sexp round trip",
+    true,
+    Tag.equal(node, Tag.t_of_sexp(sexp)),
+  );
+  let fields = Yojson.Safe.Util.to_assoc(json);
+  let drop = List.Assoc.remove(fields, "checked", ~equal=String.equal);
+  switch (Tag.t_of_yojson(`Assoc(drop))) {
+  | exception (Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error(_)) => ()
+  | _accepted => Alcotest.fail("JSON accepted an absent checked field")
+  };
+  let rest =
+    switch (sexp) {
+    | Sexp.Atom(_) => Alcotest.fail("tag is not a record")
+    | List(items) =>
+      List.filter(
+        items,
+        ~f=
+          fun
+          | Sexp.List([Atom("checked"), _]) => false
+          /* Keep every other field intact. */
+          | _ => true,
+      )
+    };
+  switch (Tag.t_of_sexp(List(rest))) {
+  | exception (Sexplib0.Sexp_conv.Of_sexp_error(_)) => ()
+  | _accepted => Alcotest.fail("sexp accepted an absent checked field")
+  };
+};
+
 let tests = (
   "Map term",
   QuickAndSlow.law(
@@ -572,6 +616,11 @@ let tests = (
       keeps_results,
     )
   @ [
+    Alcotest.test_case(
+      "checking evidence is required",
+      `Quick,
+      required_field,
+    ),
     Alcotest.test_case(
       "f_any preserves sharing in types",
       `Quick,

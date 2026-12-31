@@ -66,7 +66,6 @@ module IdTag = {
     lexeme: option(string),
     /* Evidence from checking module paths. No runtime test or
        representation is attached to the value itself. */
-    [@default Unchecked]
     checked,
     /* The names a type was written by, before they were written out, for
        showing it. Comparison and hashing do not see them. */
