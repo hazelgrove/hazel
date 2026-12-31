@@ -475,7 +475,16 @@ let spelled_path: (~at: Ctx.t, Ctx.t, t) => t;
    first, then by the names, as `A.I` for the `I` that ended in
    `module A = {module I : S = E}`. One that has none stays. */
 let hidden_in_scope: (Ctx.t, t) => t;
-let same_path: (~same_type: (t, t) => bool, t, t) => bool;
+/* Whether two paths are one, by what they are made of. [same_thing]: for who asks only
+   whether two things that branches hid agree. */
+let same_path:
+  (
+    ~same_type: (t, t) => bool,
+    ~same_thing: (Thing.t, Thing.t) => bool=?,
+    t,
+    t
+  ) =>
+  bool;
 
 /* Change a prefix. A caller closing a path over local bindings
    can close the types inside its remaining steps at the same time. */
@@ -830,24 +839,35 @@ let recursive_def: (TPat.t, t) => alias_def;
    `shared_holes`), and a hole of a signature fits only a copy of that one. */
 let compare: (~labels_known: bool=?, Ctx.t, t, t) => Compare.answer;
 
-/* Which things the branches of an `if` or a `case` hide, what two are joined to
-   among them, and what one of the first and one of the second are joined to (the
-   page, §6). With it a meet is such a join. */
-type joining = {
-  of_branches: TyVar.t => bool,
-  with_a_hole: t => t,
-  of_two:
-    (Grammar.hidden(IdTagged.IdTag.t), Grammar.hidden(IdTagged.IdTag.t)) =>
-    Grammar.hidden(IdTagged.IdTag.t),
-};
+/* What two things that branches hid are joined to if they agree (the page, §6, and
+   [Thing.union]). The same two give one object. [known]: how what is known of them is
+   joined, where their types are joined to the one given. Without it nothing is known of
+   the parts of a vector that a meet makes. */
+type joining;
+let joining:
+  (
+    ~known: (~joining: joining, Ctx.t, t, Known.t, Known.t) => Known.t=?,
+    Ctx.t
+  ) =>
+  joining;
 /* The path that two are joined to, where they are ([Compare.paths]). */
 let join_paths: (~part: (t, t) => t, ~joining: joining, Ctx.t, t, t) => t;
 
 /* The most precise type that both stand for, if they are consistent, and None
    too where the comparison was stopped. A message that they are not says which
-   ([compare]). A signature has the members of the first in their order. */
+   ([compare]). A signature has the members of the first in their order.
+   [beside_a_hole]: what is left of a type where the other has a `?`, all of it if this
+   is not given. */
 let meet:
-  (~labels_known: bool=?, ~joining: joining=?, Ctx.t, t, t) => option(t);
+  (
+    ~labels_known: bool=?,
+    ~joining: joining=?,
+    ~beside_a_hole: t => t=?,
+    Ctx.t,
+    t,
+    t
+  ) =>
+  option(t);
 
 /* Fill unknowns in a public definition from the checked private
    instance. The definition keeps its own abstract sibling references. */
@@ -872,16 +892,6 @@ let shared_names: (Ctx.t, ~met: t, t, t) => t;
 let in_message_order: t => t;
 /* The first type, by the names it shares with the second, unless it says less. */
 let called_as: (Ctx.t, t, t) => t;
-/* The things [of_branches], and how what is [known] of two of them is joined where
-   their types are joined to the one given. */
-let joining:
-  (
-    Ctx.t,
-    ~of_branches: TyVar.t => bool,
-    ~without: (TyVar.t => bool, t) => t,
-    ~known: (~joining: joining, Ctx.t, t, Known.t, Known.t) => Known.t
-  ) =>
-  joining;
 /* The meet of all, by the names they share. */
 let meet_all: (~joining: joining=?, ~empty: t, Ctx.t, list(t)) => option(t);
 

@@ -261,8 +261,157 @@ let one_thing_or_two = (first, second) =>
   ++ ").x else ("
   ++ m0
   ++ "M.x)";
+/* A module that a branch or a function hides. */
+let hides = (x, items) =>
+  fmt(
+    "(%s%s)",
+    String.substr_replace_first(
+      m0,
+      ~pattern="module M",
+      ~with_="module " ++ x,
+    ),
+    items,
+  );
+/* What a function gives that a branch hides, or that is unfinished, or a hole. */
+let by_a_call = (g, items, other) =>
+  fmt(
+    "let %s = fun (n : Int) -> if n == 0 then %s else %s in ",
+    g,
+    hides("X", items),
+    other,
+  );
+let of_one = "{ module M = X; let v = X.x }";
 let says =
   Test_HiddenTypesDesign.[
+    row(
+      "a list beside an empty one",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", "[X.x]")
+      ++ " else []) | [v] => v + 1 | _ => 0 end",
+      Errors(["v: Expecting type Int but got inconsistent type X~.T"]),
+    ),
+    row(
+      "a list of one module beside an empty one, with another module",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", hides("Y", "(X, [Y.x])"))
+      ++ " else "
+      ++ hides("X", "(X, [])")
+      ++ ") | (m, [v]) => m.read(v) | _ => 0 end",
+      Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
+    ),
+    row(
+      "a list of the module that is beside it, and an empty one",
+      s0
+      ++ "case (if true then "
+      ++ hides("X", "(X, [X.x])")
+      ++ " else "
+      ++ hides("Y", "(Y, [])")
+      ++ ") | (m, [v]) => m.read(v) | _ => 0 end",
+      Gives({
+        ty: "Int",
+        value: "1",
+      }),
+    ),
+    row(
+      "a constructor beside one without an argument",
+      s0
+      ++ "type O(a) = + None + Some(a) in case (if true then "
+      ++ hides("X", "Some@<X.T>(X.x)")
+      ++ " else None) | Some(v) => v + 1 | None => 0 end",
+      Errors(["v: Expecting type Int but got inconsistent type X~.T"]),
+    ),
+    row(
+      "a function beside one whose parameter has no type",
+      s0
+      ++ "(if true then "
+      ++ hides("X", "fun (u : X.T) -> X.read(u)")
+      ++ " else (fun u -> 1))(3)",
+      Errors(["3: Expecting type X~.T but got inconsistent type Int"]),
+    ),
+    row(
+      "entries of two branches, each of one of them",
+      s0
+      ++ "let (x, read) = if true then "
+      ++ hides("X", "(X.x, ?)")
+      ++ " else "
+      ++ hides("Y", "(?, Y.read)")
+      ++ " in read(x)",
+      Gives({
+        ty: "Int",
+        value: "?(1):Int",
+      }),
+    ),
+    row(
+      "a module of a recursive function without a type, used as a number",
+      s0 ++ by_a_call("g", of_one, "g(n - 1)") ++ "g(1).v + 1",
+      Errors([
+        "g(1).v: Expecting type Int but got inconsistent type g(1).M.T",
+      ]),
+    ),
+    row(
+      "modules of two recursive functions without a type",
+      s0
+      ++ by_a_call("g", of_one, "g(n - 1)")
+      ++ by_a_call("h", of_one, "h(n - 1)")
+      ++ "g(1).M.read(h(1).v)",
+      Errors([
+        "h(1).v: Expecting type g(1).M.T but got inconsistent type h(1).M.T",
+      ]),
+    ),
+    row(
+      "a module of a recursive function without a type",
+      s0 ++ by_a_call("g", of_one, "g(n - 1)") ++ "g(1).M.read(g(1).v)",
+      Gives({
+        ty: "Int",
+        value: "1",
+      }),
+    ),
+    row(
+      "a module by two names, of a recursive function without a type",
+      s0
+      ++ by_a_call(
+           "g",
+           "{ module M = X; module N = X; let v = X.x }",
+           "g(n - 1)",
+         )
+      ++ "g(1).v + 1",
+      Errors([
+        "g(1).v: Expecting type Int but got inconsistent type g(1).M.T",
+      ]),
+    ),
+    /* With other modules for M and N, which one shows v depends on the hole. */
+    row(
+      "a module by two names in one branch, and a hole",
+      s0
+      ++ by_a_call("f", "{ module M = X; module N = X; let v = X.x }", "?")
+      ++ "f(0).v",
+      Gives({
+        ty: "?",
+        value: "1",
+      }),
+    ),
+    /* With a v of a third module, none shows it. */
+    row(
+      "a module in one branch, and a hole, where `?` is expected",
+      a0
+      ++ "let f : Int -> { module M : S; let v : ? } = if true then (fun (n : Int) -> if n == 0 then "
+      ++ hides("X", of_one)
+      ++ " else ?) else (fun (n : Int) -> { module M = A; let v = 3 }) in f(0).v",
+      Gives({
+        ty: "?",
+        value: "1",
+      }),
+    ),
+    row(
+      "a module in one branch, and a hole",
+      s0 ++ by_a_call("f", of_one, "?") ++ "f(0).v",
+      Gives({
+        ty: "f(0).M.T",
+        value: "1",
+      }),
+    ),
     /* A choice among members (the page on holes, §4). */
     row(
       "a member that is a hole could be the parameter",
@@ -345,7 +494,8 @@ let says =
         value: "(1, 1, 1, 1)",
       }),
     ),
-    /* Branches (§2). */
+    /* Branches (the page, §6). What one of them hides is not `?` beside a `?` of
+       another. */
     row(
       "a number that one branch does not know",
       s0
@@ -364,8 +514,9 @@ let says =
       ++ "(M.x, M.read)) else ("
       ++ n0
       ++ "(?, N.read))) else (module K : S = { type T = Int; let x = 1; let read(n) = n } in (K.x, K.read)))",
+      /* As it is with N.x in the hole. */
       Gives({
-        ty: "((?), (K.T) -> Int)",
+        ty: "(K.T, (K.T) -> Int)",
         value: "(1, fun n:T:Int -> n:Int)",
       }),
     ),
@@ -385,8 +536,10 @@ let says =
         "type T; let n : Int; let i : Int",
         "type T; let n : Int; ?",
       ),
+      /* With `let j : Bool` in the hole, G is given a number that has no name, and what
+         it gives is joined to M. */
       Gives({
-        ty: "?",
+        ty: "M.T",
         value: "1",
       }),
     ),
@@ -394,7 +547,7 @@ let says =
       "two modules that are joined only by two holes, and one beside them",
       one_thing_or_two("type T; let n : Int; ?", "type T; let n : Int; ?"),
       Gives({
-        ty: "?",
+        ty: "M.T",
         value: "1",
       }),
     ),

@@ -22,23 +22,14 @@ type answer =
   | Stopped;
 
 /* [casts]: while a program runs, for which every answer has to hold however its
-   holes are filled. [of_branches]: the things that the branches of an `if` or a
-   `case` hide, where their types are joined. One of the first type is taken for
-   one of the second then, if their own types are joined. */
+   holes are filled. Two things that branches hid agree by a gap ([Thing.union]) only
+   where two types are to be consistent, and that is a yes by a hole. */
 let types:
-  (
-    ~casts: bool=?,
-    ~of_branches: TyVar.t => bool=?,
-    judgment,
-    Ctx.t,
-    TermBase.Typ.t,
-    TermBase.Typ.t
-  ) =>
-  answer;
-/* The same for two paths: whether they are one thing. */
+  (~casts: bool=?, judgment, Ctx.t, TermBase.Typ.t, TermBase.Typ.t) => answer;
+/* The same for two paths: whether they are one thing, or by a hole can be. [branching]:
+   where what its branches hide is put together, a gap in that is no hole. */
 let paths:
-  (~of_branches: TyVar.t => bool=?, Ctx.t, TermBase.Typ.t, TermBase.Typ.t) =>
-  answer;
+  (~branching: Id.t=?, Ctx.t, TermBase.Typ.t, TermBase.Typ.t) => answer;
 
 /* The one form of the question whether two types are consistent: two have the
    same if they are the same but for how their variables are called. Those of

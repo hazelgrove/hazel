@@ -244,18 +244,24 @@ let sole_field = (s, inputs, parent: path, child: path) =>
    `•` was asked for before this ([run]). Arguments are asked as paths are, so that
    one which is in many places is asked once.
 
-   RULE (the page, §6, branches). Two things [of_branches], each hidden by a
-   branch of its own, are joined to one if their types are, with what is known of
-   them forgotten. No other question takes one for the other. */
-let same_path = (s, ~of_branches, p: path, q: path): option(list(question)) => {
+   RULE (the page, §6, branches). Two things that branches hid agree as in [Thing.union],
+   if their types do, with what is known of them forgotten. [by_a_gap]: whether they may
+   do so by a gap, where that is noted. What stands in a place instead of a hidden thing
+   has no type to ask for. */
+let same_path = (s, ~by_a_gap, p: path, q: path): option(list(question)) => {
   let same_root =
     switch (p.root, q.root) {
     | (Ended(h), Ended(k)) when TyVar.equal(h.name, k.name) => Some([])
     | (Ended(h), Ended(k)) =>
-      when_(
-        of_branches(h.name) && of_branches(k.name),
-        [Types(Consistent, of_typ(s, h.typ), of_typ(s, k.typ))],
-      )
+      switch (Thing.union(h.thing, k.thing)) {
+      | Some(_) when by_a_gap(h.thing) =>
+        Some(
+          Thing.hides(h.thing) && Thing.hides(k.thing)
+            ? [Types(Consistent, of_typ(s, h.typ), of_typ(s, k.typ))] : [],
+        )
+      | Some(_)
+      | None => None
+      }
     | (Module(x), Module(y)) => when_(TyVar.equal(x, y), [])
     | (The(x), The(y)) => when_(equal_unknown(x, y), [])
     | (Literal(a), Literal(b)) => when_(Atom.equal(a, b), [])
@@ -299,7 +305,7 @@ let says = (c: TupleEntry.claim) =>
 /* What two heads ask of their parts, None if they differ. [next]: how many
    variables were made for binders. */
 let rec parts =
-        (s, ~next: ref(int), ~of_branches, judgment, a: head, b: head)
+        (s, ~next: ref(int), ~by_a_gap, judgment, a: head, b: head)
         : option(list(question)) => {
   let ask = (x, y) => Types(judgment, x, y);
   let consistent = Poly.equal(judgment, Consistent);
@@ -366,10 +372,10 @@ let rec parts =
   | (Sig(x, env1), Sig(y, env2)) =>
     members(s, ~self=new_(1, 0), judgment, (x, env1), (y, env2))
   | (Hidden(p, x), Hidden(q, y)) =>
-    String.equal(x, y) ? same_path(s, ~of_branches, p, q) : None
+    String.equal(x, y) ? same_path(s, ~by_a_gap, p, q) : None
   | (Applied(f, xs), Applied(g, ys)) =>
     switch (
-      parts(s, ~next, ~of_branches, judgment, f, g),
+      parts(s, ~next, ~by_a_gap, judgment, f, g),
       List.map2(xs, ys, ~f=ask),
     ) {
     | (Some(fns), Ok(args)) => Some(fns @ args)
@@ -640,11 +646,23 @@ let form = (judgment, a: key, b: key) => {
    too many: a definition that calls itself with seven parameters in two other
    orders comes up in 5,040 orders, and two such ones in millions of pairs. So it
    stops after [max_uses_again] too. A meet makes more of them (Typ.meet_of). */
-let run = (~of_branches=_ => false, s, question): answer => {
+let run = (~branching=?, s, question): answer => {
   let queue = Queue.singleton(question);
   let asked = Hash_set.Poly.create();
   let next = ref(0);
   let used = ref(false);
+  /* Only where the whole question is whether two can be one. What the branches of one
+     [branching] hide is just being put together, and that is no use of a hole. */
+  let by_a_gap = thing =>
+    switch (question) {
+    | Types(Equal | More_precise, _, _) => false
+    | Types(Consistent, _, _)
+    | Paths(_) =>
+      if (!Option.exists(branching, ~f=Thing.is_of(_, thing))) {
+        used := true;
+      };
+      true;
+    };
   let not_gone_into = ref([]);
   let same = v =>
     not_gone_into := [lazy(has_a_hole(s, v)), ...not_gone_into^];
@@ -734,7 +752,7 @@ let run = (~of_branches=_ => false, s, question): answer => {
                   sole_field(s, inputs, p, q) || sole_field(s, inputs, q, p) =>
               used := true;
               Some([]);
-            | None => same_path(s, ~of_branches, p, q)
+            | None => same_path(s, ~by_a_gap, p, q)
             }
           };
         switch (questions) {
@@ -792,7 +810,7 @@ let run = (~of_branches=_ => false, s, question): answer => {
       if (is_a_hole(head1) || is_a_hole(head2)) {
         used := true;
       };
-      switch (parts(s, ~next, ~of_branches, judgment, head1, head2)) {
+      switch (parts(s, ~next, ~by_a_gap, judgment, head1, head2)) {
       | Some(questions) => ask(questions)
       | None when s.casts => by_place(judgment, a, b)
       | None => No
@@ -808,14 +826,7 @@ let run = (~of_branches=_ => false, s, question): answer => {
    written another way, as by a name, can still have the same head, so no other
    answer is given here. A word is told without its part. */
 let types =
-    (
-      ~casts=false,
-      ~of_branches=?,
-      judgment,
-      ctx,
-      a: TermBase.Typ.t,
-      b: TermBase.Typ.t,
-    )
+    (~casts=false, judgment, ctx, a: TermBase.Typ.t, b: TermBase.Typ.t)
     : answer => {
   let written = (ty: TermBase.Typ.t) =>
     switch (ty.term) {
@@ -847,18 +858,14 @@ let types =
       | `Hole
       | `Atom(_) => of_typ(s, ty)
       };
-    run(
-      ~of_branches?,
-      s,
-      Types(judgment, of_written(a, x), of_written(b, y)),
-    );
+    run(s, Types(judgment, of_written(a, x), of_written(b, y)));
   };
 };
 
-let paths = (~of_branches=?, ctx, p: TermBase.Typ.t, q: TermBase.Typ.t) => {
+let paths = (~branching=?, ctx, p: TermBase.Typ.t, q: TermBase.Typ.t) => {
   let s = scope(ctx);
   switch (path_of_typ(s, p), path_of_typ(s, q)) {
-  | (Some(p), Some(q)) => run(~of_branches?, s, Paths(p, q, []))
+  | (Some(p), Some(q)) => run(~branching?, s, Paths(p, q, []))
   | (Some(_) | None, _) => No
   };
 };
