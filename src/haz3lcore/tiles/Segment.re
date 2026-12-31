@@ -240,8 +240,16 @@ let is_label_list_syntax = (t: Tile.t) =>
   || Tile.is_empty_tuple_shaped(t)
   || Tile.is_comma(t);
 let can_be_label = (t: Tile.t): bool =>
-  !is_label_list_syntax(t)
-  && !List.is_empty(Form.remold_candidates(Tile.label(t), Label));
+  /* Only an atomic label can precede an equals sign or stand as an
+     argument. Test for its mold without building the remolded tiles. */
+  List.exists(
+    Form.base_candidates(Tile.label(t)), ~f=((form, m): (Form.t, Mold.t)) =>
+    switch (form) {
+    | Tok(s) => Sort.equal(m.out, Label) && !Token.is_empty_tuple(s)
+    | Compound(_)
+    | TokInfix(_) => false
+    }
+  );
 
 /* How many times a tile was remolded, for the performance budgets. */
 let tiles_remolded = ref(0);
@@ -1463,46 +1471,44 @@ let rec label_head = (p: Piece.t) =>
   | _ => false
   };
 let mold_label_arguments = (~head, ~reset, p: Piece.t) => {
-  let labels =
-    switch (p) {
-    | Tile({ form: Compound(Ap), sort: Exp, _ }) =>
-      Option.exists(head, ~f=label_head)
-    | _ => false
-    };
   switch (p) {
-  | Tile({ form: Compound(Ap), sort: Exp, children: [args], _ } as t)
-      when labels || Lazy.force(reset) =>
-    let rec at_end = (ps: t) =>
-      switch (ps) {
-      | [p, ...tl] when is_gap(p) => at_end(tl)
-      | []
-      | [Tile({ form: Compound(Comma), _ }), ..._] => true
-      | _ => false
-      };
-    let rec mark = (acc, after_comma, ps: t) =>
-      switch (ps) {
-      | [] => List.rev(acc)
-      | [p, ...tl] when is_gap(p) => mark([p, ...acc], after_comma, tl)
-      | [Tile({ form: Tok(_), _ } as name), ...tl]
-          when
-            after_comma
-            && labels != Sort.equal(name.sort, Label)
-            && at_end(tl)
-            && can_be_label(name) =>
-        let name =
-          Option.value(
-            remold_tile(labels ? Label : Exp, Nib.Shape.concave(), name),
-            ~default=name,
-          );
-        mark([Piece.Tile(name), ...acc], false, tl);
-      | [Tile(next) as p, ...tl] =>
-        mark([p, ...acc], Tile.is_comma(next), tl)
-      | [p, ...tl] => mark([p, ...acc], false, tl)
-      };
-    Piece.Tile({
-      ...t,
-      children: [mark([], false, args)],
-    });
+  | Tile({ form: Compound(Ap), sort: Exp, children: [args], _ } as t) =>
+    let labels = Option.exists(head, ~f=label_head);
+    if (!labels && !Lazy.force(reset)) {
+      p;
+    } else {
+      let rec at_end = (ps: t) =>
+        switch (ps) {
+        | [p, ...tl] when is_gap(p) => at_end(tl)
+        | []
+        | [Tile({ form: Compound(Comma), _ }), ..._] => true
+        | _ => false
+        };
+      let rec mark = (acc, after_comma, ps: t) =>
+        switch (ps) {
+        | [] => List.rev(acc)
+        | [p, ...tl] when is_gap(p) => mark([p, ...acc], after_comma, tl)
+        | [Tile({ form: Tok(_), _ } as name), ...tl]
+            when
+              after_comma
+              && labels != Sort.equal(name.sort, Label)
+              && at_end(tl)
+              && can_be_label(name) =>
+          let name =
+            Option.value(
+              remold_tile(labels ? Label : Exp, Nib.Shape.concave(), name),
+              ~default=name,
+            );
+          mark([Piece.Tile(name), ...acc], false, tl);
+        | [Tile(next) as p, ...tl] =>
+          mark([p, ...acc], Tile.is_comma(next), tl)
+        | [p, ...tl] => mark([p, ...acc], false, tl)
+        };
+      Piece.Tile({
+        ...t,
+        children: [mark([], false, args)],
+      });
+    };
   | _ => p
   };
 };
@@ -1511,11 +1517,18 @@ let mold_label_arguments = (~head, ~reset, p: Piece.t) => {
 let after_call_head = (~reset, head) => {
   let previous = ref(head);
   (p: Piece.t) => {
-    let mapped = mold_label_arguments(~head=previous^, ~reset, p);
-    if (!is_gap(p)) {
+    switch (p) {
+    | Grout(_)
+    | Secondary(_) => p
+    | Tile({ form: Compound(Ap), _ }) =>
+      let mapped = mold_label_arguments(~head=previous^, ~reset, p);
+      previous := None;
+      mapped;
+    | Tile(_)
+    | Projector(_) =>
       previous := Some(p);
+      p;
     };
-    mapped;
   };
 };
 
@@ -2496,7 +2509,12 @@ let settle_reading =
       && Sort.equal(t.sort, u.sort)
       /* Editing the name inside parentheses can change the sort of
          the arguments outside even if the enclosing tile is unchanged. */
-      && (t.form != Compound(Parens) || label_head(p) == label_head(q))
+      && (
+        switch (t.form) {
+        | Compound(Parens) => label_head(p) == label_head(q)
+        | _ => true
+        }
+      )
     | (Projector(_), Projector(_)) =>
       phys_equal(p, q) || label_head(p) == label_head(q)
     | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
