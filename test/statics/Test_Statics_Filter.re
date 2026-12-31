@@ -324,6 +324,8 @@ let tests = (
         let cond_id =
           switch (e.term) {
           | Filter(Unresolved(cond), _) => Exp.rep_id(cond)
+          /* Only an unresolved filter provides the original condition ID for
+             the diagnostic. */
           | _ => Alcotest.fail("expected Unresolved filter")
           };
         let errs = errors(info_map);
