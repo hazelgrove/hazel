@@ -3057,7 +3057,9 @@ let derive_insertions =
           let data =
             switch (p) {
             | Piece.Tile(t) => t.shards
-            | _ => []
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => []
             };
           Hashtbl.set(orig_ids, ~key=Piece.id(p), ~data);
           switch (p) {
