@@ -674,31 +674,30 @@ let closed_later =
   },
 };
 
-/* Constructor names and applications become variant annotations. Keep
-   the visible ids and spacing, and inspect only the projected syntax.
-   Parentheses remain significant, unlike Typ.strip_wrappers. */
-let rec projected_type = (t: Typ.t): Typ.t =>
-  switch (t.term) {
-  | Projector(_, inner) => {
-      ...t,
-      term: projected_type(inner).term,
-    }
-  | _ => t
-  };
-
-let rec parse_sum_term = (entry: Typ.t): ConstructorMap.variant(Typ.t) => {
-  let t: Typ.t =
-    switch (entry.term) {
-    | TypParamAp(head, arg) => {
+let rec parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
+  fun
+  /* A projected head keeps its visible id and spacing. Parentheses
+     remain significant, unlike Typ.strip_wrappers. */
+  | { term: TypParamAp({ term: Projector(_, inner), _ } as head, arg), _ } as entry =>
+    switch (
+      parse_sum_term({
         ...entry,
-        term: TypParamAp(projected_type(head), arg),
-      }
-    | _ => entry
-    };
-  switch (t) {
+        term:
+          TypParamAp(
+            {
+              ...head,
+              term: inner.term,
+            },
+            arg,
+          ),
+      })
+    ) {
+    | Variant(_) as variant => variant
+    | BadEntry(_) => BadEntry(entry)
+    }
   /* Keep the visible id first and the application ids for incomplete
      delimiter masks. A malformed entry retains its projector. */
-  | { term: Projector(_, inner), annotation: { ids, secondary, _ } } =>
+  | { term: Projector(_, inner), annotation: { ids, secondary, _ } } as entry =>
     switch (parse_sum_term(inner)) {
     | Variant(name, ann, payload) =>
       Variant(
@@ -731,56 +730,57 @@ let rec parse_sum_term = (entry: Typ.t): ConstructorMap.variant(Typ.t) => {
         ),
       annotation:
         { ids: ids_ap, secondary: (_, outer_after), incomplete, _ },
-    } =>
-    /* `Cons(a, b)` in a sum-type position is a *constructor variant* with
-       a tuple payload, not a type-level multi-argument application. The
-       outer parser produces `TypParamAp(Cons, TypTuple([a, b]))` because the
-       comma-list looked like a multi-arg apply syntactically; here we
-       unwrap the TypTuple back to a `Prod` so the payload is a regular
-       tuple type, with its labeled entries. A payload defers nothing, so
-       a `_` in it is an invalid type again. */
-    let rec undefer_slot = (slot: Typ.t): Typ.t =>
-      switch (slot.term) {
-      | Deferral =>
-        let slot: Typ.t = {
-          ...slot,
-          term: Unknown(Hole(Invalid(Token.wild))),
+    } => {
+      /* `Cons(a, b)` in a sum-type position is a *constructor variant* with
+         a tuple payload, not a type-level multi-argument application. The
+         outer parser produces `TypParamAp(Cons, TypTuple([a, b]))` because the
+         comma-list looked like a multi-arg apply syntactically; here we
+         unwrap the TypTuple back to a `Prod` so the payload is a regular
+         tuple type, with its labeled entries. A payload defers nothing, so
+         a `_` in it is an invalid type again. */
+      let rec undefer_slot = (slot: Typ.t): Typ.t =>
+        switch (slot.term) {
+        | Deferral =>
+          let slot: Typ.t = {
+            ...slot,
+            term: Unknown(Hole(Invalid(Token.wild))),
+          };
+          map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+          slot;
+        | Projector(pr, inner) =>
+          let inner = undefer_slot(inner);
+          let slot: Typ.t = {
+            ...slot,
+            term: Projector(pr, inner),
+          };
+          map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+          slot;
+        /* Only a deferral (possibly folded) is reverted in a constructor payload. */
+        | _ => slot
         };
-        map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
-        slot;
-      | Projector(pr, inner) =>
-        let inner = undefer_slot(inner);
-        let slot: Typ.t = {
-          ...slot,
-          term: Projector(pr, inner),
+      let u = TypDeferral.map_slots(u, ~f=undefer_slot);
+      let payload: Typ.t =
+        switch (TypDeferral.group(u)) {
+        | Some(ts) =>
+          let entries = List.map(~f=Typ.entry_of_arg, ts);
+          let payload: Typ.t = {
+            term: Prod(entries),
+            annotation: u.annotation,
+          };
+          map := TermMap.set_all(IdTagged.ids(payload), Typ(payload), map^);
+          own_eq_tiles(entries, Typ(payload));
+          payload;
+        | None => u
         };
-        map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
-        slot;
-      /* Only a deferral (possibly folded) is reverted in a constructor payload. */
-      | _ => slot
-      };
-    let u = TypDeferral.map_slots(u, ~f=undefer_slot);
-    let payload: Typ.t =
-      switch (TypDeferral.group(u)) {
-      | Some(ts) =>
-        let entries = List.map(~f=Typ.entry_of_arg, ts);
-        let payload: Typ.t = {
-          term: Prod(entries),
-          annotation: u.annotation,
-        };
-        map := TermMap.set_all(IdTagged.ids(payload), Typ(payload), map^);
-        own_eq_tiles(entries, Typ(payload));
-        payload;
-      | None => u
-      };
-    Variant(
-      TyVar.written(ctr),
-      {
-        ids: ids_ctr @ ids_ap,
-        secondary: (inner_before, outer_after),
-      },
-      Some(closed_later(payload, incomplete)),
-    );
+      Variant(
+        TyVar.written(ctr),
+        {
+          ids: ids_ctr @ ids_ap,
+          secondary: (inner_before, outer_after),
+        },
+        Some(closed_later(payload, incomplete)),
+      );
+    }
   /* Constructor applications in sum type definitions are implemented as having type sort;
      until they are reimplemented as their own sort, we must prevent these from being parsed
      into types, where they can go on to mess with statics. So typ_term reads one as a hole
@@ -820,9 +820,7 @@ let rec parse_sum_term = (entry: Typ.t): ConstructorMap.variant(Typ.t) => {
     )
   /* Only a name or its application declares a constructor. Keep any
      other entry intact for the diagnostic and for printing. */
-  | _ => BadEntry(entry)
-  };
-};
+  | entry => BadEntry(entry);
 
 /* Normalize the tpat kid of a `poly` / `abs` / `typfun` binder: a
    comma-separated binder list `a, b, …` arrives as a
