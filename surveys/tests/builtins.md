@@ -43,3 +43,7 @@ BuiltinsUtil makes context entries from declared types. Builtins.forms_init supp
 ### Planned probes
 
 Following the later ten-mistake limit I chose before running to lose abs_int, take the magnitude of the dividend before int_mod, reverse monus, reject zero for nat_of_int, substitute log for log10, round ties toward zero, use UTF-16 search starts, interpolate replacement dollars, lose the negative drop case and swap fold_right arguments.
+
+### First round
+
+Tried one environment switch at a time in a single build. I used `-e` and the Builtins groups, Atom, Operators, Evaluator.ListBuiltins, Evaluator.Builtins, Evaluator.Operators and Evaluator.DynamicErrors, 220 cases. This runner printed several failures for round even with `-e`. Seed 42 caught ties in Builtins.Float 2, UTF-16 starts in Builtins.String 3, dollar interpolation in Builtins.String 11 and the swap in Evaluator.ListBuiltins 22 (subtraction). The other six passed all 220 at each of 42, 161 and 847. I reserved the one whole quick run for the final head as directed. These are survivors in the selected groups.
