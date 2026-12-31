@@ -79,6 +79,7 @@ let exp_infos_of_map = (info_map: Statics.Map.t): list(Info.exp) =>
     | InfoMod(_)
     | InfoSig(_)
     | InfoLabel(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoDrv(_)
     | Secondary(_) => acc
@@ -153,17 +154,12 @@ let render_with_utility = (u: ProjectorBase.utility, value: Exp.t): string =>
   |> u.seg_to_string;
 
 let cached_statics_of = (code: string): CachedStatics.t => {
-  let z =
-    switch (Parser.to_zipper(~root=Exp, code)) {
-    | Some(z) => z
-    | None => failf("did not parse: %s", code)
-    };
   CachedStatics.init(
     ~settings=CoreSettings.on,
     ~stitch=Fun.id,
     ~is_dynamic_term=false,
     ~root=Exp,
-    z,
+    AtOnce.zipper(code),
   );
 };
 
@@ -838,6 +834,7 @@ let g : b -> a -> ? = f in g|},
                  | VarEntry({ name, _ }) => String.equal(name, "id")
                  | TVarEntry(_) => true
                  | ConstructorEntry(_)
+                 | TheoremEntry(_)
                  | LivelitEntry(_) => false
                  }
                );

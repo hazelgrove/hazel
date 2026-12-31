@@ -13,17 +13,6 @@ let get_elem_by_id_opt = id =>
   | e => Some(e)
   };
 
-let get_elem_by_selector = selector => {
-  let doc = Dom_html.document;
-  Js.Opt.get(
-    doc##querySelector(Js.string(selector)),
-    () => {
-      print_endline("Selector could not be found: " ++ selector);
-      assert(false);
-    },
-  );
-};
-
 /* Projectors take their DOM ids from the syntax, and Exercises draw the same
  * syntax in two cells. So the id of one is looked up in the selected cell,
  * which is the one the user works in. Not for use before the render that
@@ -745,8 +734,9 @@ let setup_focus_bar_scroll_compensation = {
   let current = ref(None);
   let height = ref(None);
   let measure = (bar: Js.t(Dom_html.element)) => {
-    bar_width := Some(bar##.clientWidth);
-    let h = Js.to_float(bar##getBoundingClientRect##.height);
+    let rect = AfterLayout.bounds(bar);
+    bar_width := Some(int_of_float(Js.to_float(rect##.width)));
+    let h = Js.to_float(rect##.height);
     let delta = h -. Option.value(height^, ~default=h);
     height := Some(h);
     if (!Float.equal(delta, 0.) && Float.(main_scroll_top() > 0.)) {

@@ -556,11 +556,8 @@ let law =
     )
   );
 
-/* Only a new width needs a redraw. After that the same layout
-   must be quiet, even if the focus bar is still opening. */
-let breadcrumbs = () => {
-  let page = Test_Undo.mk_model().current;
-  let show = (~index=(-1), call_stack) => {
+module Breadcrumbs = {
+  let show = (page: Web.Page.Model.t, ~index=(-1), call_stack) => {
     let r = Haz3lcore.Refractors.init;
     Web.SampleFocusBar.view(
       ~globals={
@@ -579,99 +576,122 @@ let breadcrumbs = () => {
       ~indicated_id=None,
     );
   };
-  let bar =
-    Js.Unsafe.eval_string(
-      {|({clientWidth:900,getBoundingClientRect(){return {height:32}}})|},
-    );
-  let calls = List.concat(List.init(4, ~f=_ => Test_Undo.call_stack));
-  let run = () => {
-    JsUtil.setup_focus_bar_scroll_compensation();
-    FakePage.layout(~resized=[bar], ());
-    show(calls) |> ignore;
-    Js.Unsafe.set(bar, "clientWidth", 540);
-    FakePage.layout(~resized=[bar], ());
-    /* This page has no change of visible rows. Only the narrower
-       call bar needs a render. Any other action would either change
-       unrelated state or leave the old path on screen. */
-    switch (Web.Page.View.follow_rows(page)) {
-    | Some(Globals(Redraw)) => ()
-    | _ => fail("a changed width must redraw the call path")
+
+  let with_bar = (test, ()) => {
+    let page = Test_Undo.mk_model().current;
+    let bar =
+      Js.Unsafe.eval_string(
+        {|({getBoundingClientRect(){return {width:this.width,height:32}}})|},
+      );
+    let resize = width => {
+      Js.Unsafe.set(bar, "width", width);
+      FakePage.layout(~resized=[bar], ());
     };
-    show(calls) |> ignore;
-    FakePage.layout(~resized=[bar], ());
-    check(
-      bool,
-      "a fitted stack requests no further action",
-      true,
-      Option.is_none(Web.Page.View.follow_rows(page)),
-    );
-    /* Folding the path at any depth preserves the chosen frame.
-       Only Chromium can tell whether its letters are really visible. */
-    let frame = List.hd_exn(Test_Undo.call_stack);
-    let name = i => "function" ++ Int.to_string(i);
-    List.iter(
-      [85, 200, 400, 540, 900],
-      ~f=width => {
-        Js.Unsafe.set(bar, "clientWidth", width);
-        FakePage.layout(~resized=[bar], ());
-        for (n in 1 to 5) {
-          let stack =
-            List.init(n, ~f=i =>
-              {
-                ...frame,
-                name: Some(name(i)),
-              }
-            );
-          for (i in 0 to n - 1) {
-            let node =
-              Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn(
-                show(~index=i, List.rev(stack)),
-              );
-            let entries = selector =>
-              Virtual_dom_test_helpers.Node_helpers.(
-                node |> select(~selector) |> List.map(~f=inner_text)
-              );
-            check(
-              list(string),
-              "focused call at " ++ Int.to_string(width),
-              [name(i)],
-              entries(".breadcrumb-entry.focused"),
-            );
-            if (width <= 200) {
-              check(
-                list(string),
-                "sole call in a narrow bar",
-                [name(i)],
-                entries(".breadcrumb-entry"),
-              );
-            };
-          };
-        };
-      },
+    Exn.protect(
+      ~f=
+        () =>
+          FakePage.with_props(
+            FakePage.document(),
+            [
+              (
+                "getElementById",
+                Js.Unsafe.inject(Js.wrap_callback(_ => bar)),
+              ),
+            ],
+            () => {
+              JsUtil.setup_focus_bar_scroll_compensation();
+              test(page, resize);
+            },
+          ),
+      ~finally=
+        () => {
+          show(page, []) |> ignore;
+          JsUtil.setup_focus_bar_scroll_compensation();
+        },
     );
   };
-  Exn.protect(
-    ~f=
-      () =>
-        FakePage.with_props(
-          FakePage.document(),
-          [
-            ("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => bar))),
-          ],
-          run,
-        ),
-    ~finally=
-      () => {
-        show([]) |> ignore;
-        JsUtil.setup_focus_bar_scroll_compensation();
-      },
-  );
+
+  /* A changed width alone requests one redraw, even with unchanged rows. */
+  let resize_once =
+    with_bar((page, resize) => {
+      resize(900);
+      show(page, Test_Undo.call_stack) |> ignore;
+      resize(540);
+      switch (Web.Page.View.follow_rows(page)) {
+      | Some(Globals(Redraw)) => ()
+      | _ => fail("a changed width must redraw the call path")
+      };
+      show(page, Test_Undo.call_stack) |> ignore;
+      resize(540);
+      check(
+        bool,
+        "no further action",
+        true,
+        Option.is_none(Web.Page.View.follow_rows(page)),
+      );
+    });
+
+  /* Narrowing a stack preserves exactly the selected call. */
+  let keeps_focus = (page, width, n, index) => {
+    let frame = List.hd_exn(Test_Undo.call_stack);
+    let name = i => "function" ++ Int.to_string(i);
+    let stack =
+      List.init(n, ~f=i =>
+        {
+          ...frame,
+          name: Some(name(n - i - 1)),
+        }
+      );
+    open Virtual_dom_test_helpers.Node_helpers;
+    let node = unsafe_convert_exn(show(page, ~index, stack));
+    let entries = selector =>
+      node |> select(~selector) |> List.map(~f=inner_text);
+    check(
+      list(string),
+      "focused call at " ++ Int.to_string(width),
+      [name(index)],
+      entries(".breadcrumb-entry.focused"),
+    );
+    if (width <= 200) {
+      check(
+        list(string),
+        "sole call in a narrow bar",
+        [name(index)],
+        entries(".breadcrumb-entry"),
+      );
+    };
+  };
+
+  let windows =
+    with_bar((page, resize) =>
+      List.iter(
+        [85, 200, 400, 540, 900],
+        ~f=width => {
+          resize(width);
+          for (n in 1 to 5) {
+            for (index in 0 to n - 1) {
+              keeps_focus(page, width, n, index);
+            };
+          };
+          keeps_focus(page, width, 1000, 501);
+        },
+      )
+    );
 };
 
 let tests = (
   "CaretReveal",
   [
-    test_case("refit the call path when the bar narrows", `Quick, breadcrumbs),
+    test_case(
+      "refit the call path when the bar narrows",
+      `Quick,
+      Breadcrumbs.resize_once,
+    ),
+    test_case(
+      "keep the chosen call in each window",
+      `Quick,
+      Breadcrumbs.windows,
+    ),
     test_case("the margin band", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("one reading of the visible pane", `Quick, viewport),

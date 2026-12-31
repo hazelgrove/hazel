@@ -202,6 +202,50 @@ let tests = (
       },
     ),
     test_case(
+      "Semantic: the holes that name a fact are all equal",
+      `Quick,
+      () => {
+        let hole: Language.Hyp.term = MultiHole([Pat(Pat.var("x"))]);
+        let holes: list(Language.Hyp.term) = [
+          EmptyHole,
+          Invalid("1x"),
+          Invalid("2y"),
+          hole,
+          MultiHole([Pat(Pat.var("x")), Pat(Pat.var("y"))]),
+        ];
+        let theorem = h =>
+          Language.Exp.fresh(
+            Theorem(Language.Hyp.fresh(h), Exp.bool(true), Exp.int(0)),
+          );
+        List.iteri(holes, ~f=(i, h1) =>
+          List.iteri(
+            holes,
+            ~f=(j, h2) => {
+              let equal = (eq, h1, h2) => eq(theorem(h1), theorem(h2));
+              check(
+                bool,
+                "semantic",
+                true,
+                equal(Equality.semantic.exp, h1, h2),
+              );
+              check(
+                bool,
+                "syntactic",
+                i == j,
+                equal(Equality.syntactic.exp, h1, h2),
+              );
+            },
+          )
+        );
+        check(
+          bool,
+          "a hole and a name",
+          false,
+          Equality.semantic.exp(theorem(EmptyHole), theorem(Var("x"))),
+        );
+      },
+    ),
+    test_case(
       "A module let binder's projectors",
       `Quick,
       () => {
@@ -941,52 +985,17 @@ let tests = (
       },
     ),
     test_case(
-      "TPat.map_term forwards ~f_mod, ~f_sig, ~f_mpat through Param, Tuple, and Parens",
+      "Changing a theorem name hole changes its spelling",
       `Quick,
       () => {
-        let mod_node = Mod.empty_hole();
-        let sig_node = Sig.empty_hole();
-        let mpat_node = MPat.empty_hole();
-        let hole_with_all =
-          TPat.multi_hole([Mod(mod_node), Sig(sig_node), MPat(mpat_node)]);
-        let check_callbacks = (label: string, tp: Language.TPat.t) => {
-          let saw_mod = ref(0);
-          let saw_sig = ref(0);
-          let saw_mpat = ref(0);
-          let _ =
-            Language.TPat.map_term(
-              ~f_mod=
-                (cont, m) => {
-                  incr(saw_mod);
-                  cont(m);
-                },
-              ~f_sig=
-                (cont, s) => {
-                  incr(saw_sig);
-                  cont(s);
-                },
-              ~f_mpat=
-                (cont, mp) => {
-                  incr(saw_mpat);
-                  cont(mp);
-                },
-              tp,
-            );
-          check(int, label ++ ": f_mod called", 1, saw_mod^);
-          check(int, label ++ ": f_sig called", 1, saw_sig^);
-          check(int, label ++ ": f_mpat called", 1, saw_mpat^);
-        };
-        check_callbacks(
-          "Param",
-          Language.TPat.fresh(Param(TPat.var("T"), [hole_with_all])),
-        );
-        check_callbacks(
-          "Tuple",
-          Language.TPat.fresh(Tuple([TPat.var("a"), hole_with_all])),
-        );
-        check_callbacks(
-          "Parens",
-          Language.TPat.fresh(Parens(hole_with_all)),
+        let a = parse("theorem ? = true in 1");
+        let b = parse("theorem ?? = true in 1");
+        check(bool, "same terms", true, Equality.syntactic.exp(a, b));
+        check(
+          bool,
+          "different annotations",
+          false,
+          Equality.syntactic_with_annotations_remembering().exp(a, b),
         );
       },
     ),

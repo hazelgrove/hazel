@@ -262,3 +262,9 @@ and normalize_piece = (~canonicalize, p: Piece.t): Piece.t =>
     });
   | p => p
   };
+
+/* For a program that is formatted: a space in front of a comment's `#`
+   moves its first row, and the other rows follow. */
+let go_with_comments = (~canonicalize=?, seg: Segment.t): Segment.t =>
+  go(~canonicalize?, seg)
+  |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));

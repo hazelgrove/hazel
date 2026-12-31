@@ -2,8 +2,7 @@ open Language;
 
 /* What Programs.rei promises of a program without stuck parts, and the laws
    take for granted: one that is ill typed or does not end would only make them
-   compare less. Without the types of modules for the fault below, and without
-   members that have the name of a label (see Test_Evaluator_Properties). */
+   compare less. Without the types of modules for the fault below. */
 let promise_law = {
   let long = QuickAndSlow.aim(~minimum=250, "took more than 20 steps");
   let left_out = QuickAndSlow.aim(~minimum=10, "with a quantifier left out");
@@ -15,7 +14,6 @@ let promise_law = {
     Programs.arb({
       ...Programs.running,
       shadows: true,
-      own_label: false,
       module_types: false,
     }),
     exp => {
@@ -141,8 +139,9 @@ let test_spell_out = () => {
     ++ ty
     ++ " } in module N = { type U = String } in (1 : M.T)";
   edits_reach(modules("N.U"), spell, [modules("Int")]);
-  let proof = "module M = { let x = 1; type T = proof_of x == 1 end } in (? : M.T)";
-  edits_reach(proof, spell, [proof]);
+  let first = "module M = { type T = Int } in theorem t = (1 : ";
+  let theorem = ty => first ++ ty ++ ") == 1 in ()";
+  edits_reach(theorem("M.T"), spell, [theorem("Int")]);
   let parens = "module M = { type (T) = Int } in ";
   edits_reach(parens ++ "(1 : M.T)", spell, [parens ++ "(1 : Int)"]);
 };

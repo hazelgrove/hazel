@@ -413,6 +413,7 @@ let core_mark_err_view =
     | ExpectedSignatureName => [
         text("Expected a variable name in a signature"),
       ]
+    | ExpectedTheoremName => [text("Not a valid theorem name")]
     | Free(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
@@ -426,7 +427,6 @@ let core_mark_err_view =
     | LabelNotFound(_)
     | BadOperator(_)
     | BadLivelitModel(_)
-    | BadTheorem(_)
     | Redundant
     | ExpectedConstructor
     | ExpectedStringLiteral
@@ -717,6 +717,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
           | TVarEntry({ kind: Singleton(_) | Abstract, _ })
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           };
         let meant =
@@ -730,6 +731,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
                | TVarEntry(_)
                | VarEntry(_)
                | ConstructorEntry(_)
+               | TheoremEntry(_)
                | LivelitEntry(_) => None
                }
              );
@@ -817,7 +819,6 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
   | TPatShadowsType(_)
@@ -831,6 +832,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateVar(_) => [text("Type error")]
@@ -872,7 +874,23 @@ let exp_mark_err_view =
     ])
   | Free(name) => div_err([code(name), text("not found")])
   | InexhaustiveMatch(_, inner_marks, example) =>
-    let cls_str = Cls.show(cls);
+    let message =
+      switch (example) {
+      | Exp(_) => "No pattern matches the value "
+      | Pat(_)
+      | Typ(_)
+      | TPat(_)
+      | Rul(_)
+      | Drv(_)
+      | Mod(_)
+      | Sig(_)
+      | Hyp(_)
+      | MPat(_)
+      | Label(_)
+      | Any(_) =>
+        Cls.show(cls)
+        ++ " is inexhaustive. An example of a missing pattern is "
+      };
     let additional =
       switch (Mark.highest(inner_marks)) {
       | Some(NoMeet(PolyEq, tys)) => Some(Typ.of_source(tys))
@@ -887,7 +905,6 @@ let exp_mark_err_view =
           LabelNotFound(_) |
           BadOperator(_) |
           BadLivelitModel(_) |
-          BadTheorem(_) |
           IsLivelitName(_) |
           ExpectationMismatch(_) |
           BadToken(_) |
@@ -917,6 +934,7 @@ let exp_mark_err_view =
           Redundant |
           ExpectedConstructor |
           ExpectedSignatureName |
+          ExpectedTheoremName |
           ExpectedStringLiteral |
           IsMulti |
           DuplicateLabel(_) |
@@ -925,15 +943,8 @@ let exp_mark_err_view =
       | None => None
       };
     switch (additional) {
-    | None =>
-      div_err([
-        text(
-          cls_str ++ " is inexhaustive. An example of a missing pattern is ",
-        ),
-        view_any(example),
-      ])
+    | None => div_err([text(message), view_any(example)])
     | Some(tys) =>
-      let cls_str = String.uncapitalize(cls_str);
       div_err([
         div_err([
           text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
@@ -944,13 +955,9 @@ let exp_mark_err_view =
              @ hidden_label_view(~globals, ~ctx, tys),
         ])
         |> code_box_container,
-        text(
-          "; "
-          ++ cls_str
-          ++ " is inexhaustive. An example of a missing pattern is ",
-        ),
+        text(". " ++ message),
         view_any(example),
-      ]);
+      ])
     };
   | IsDeferral(InAp | InApNth(_)) =>
     div_err([
@@ -1040,11 +1047,6 @@ let exp_mark_err_view =
   | LabelNotFound(holder, name, labels) =>
     label_not_found_view(holder, name, labels)
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
-  | BadTheorem(typ) =>
-    div_err([
-      text("Theorem pattern is not of the form p : t, got "),
-      view_type(typ),
-    ])
   | TypFreeTypeVariable(_)
   | TypVariableCalled(_)
   | TypKindMismatch(_)
@@ -1071,6 +1073,7 @@ let exp_mark_err_view =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
@@ -1298,7 +1301,6 @@ let tpat_view =
       | LabelNotFound(_)
       | BadOperator(_)
       | BadLivelitModel(_)
-      | BadTheorem(_)
       | IsLivelitName(_)
       | ExpectationMismatch(_)
       | BadToken(_)
@@ -1326,6 +1328,7 @@ let tpat_view =
       | Redundant
       | ExpectedConstructor
       | ExpectedSignatureName
+      | ExpectedTheoremName
       | ExpectedStringLiteral
       | IsMulti
       | DuplicateLabel(_) => div_err([text("Type pattern error")])
@@ -1373,7 +1376,6 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       TupleExtensionRequiresTuples |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       UnexpectedLabelSort(_) |
@@ -1401,6 +1403,7 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       Redundant |
       ExpectedConstructor |
       ExpectedSignatureName |
+      ExpectedTheoremName |
       ExpectedStringLiteral |
       DuplicateVar(_),
     ) =>
@@ -1437,6 +1440,7 @@ let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) =>
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => None
@@ -1466,6 +1470,7 @@ let view_of_info =
   | Secondary(_) => wrapper(div([]))
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_) => wrapper(item_view(ci))
   | InfoLabel(info) =>
     wrapper(

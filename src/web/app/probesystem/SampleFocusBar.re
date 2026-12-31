@@ -256,7 +256,9 @@ let fit_calls = (~names, ~focus, ~budget) => {
       fit(cap - 1);
     };
   };
-  fit(n);
+  /* Every item costs at least its separator. Bound the search by the
+     pane even for a recursive call stack thousands of frames deep. */
+  fit(min(n, max(1, budget / separator_chars)));
 };
 
 /* Keyboard handler for navigation */

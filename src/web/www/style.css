@@ -361,10 +361,10 @@ textarea {
   z-index: calc(var(--top-bar-z) - 1);
   display: flex;
   align-items: center;
-  gap: 0.5em;
+  gap: min(0.5em, 3%);
   background-color: var(--ui-bkg);
   border-bottom: 0.6px solid var(--border-default);
-  padding: 0 0.75em 0 0.3em;
+  padding: 0 min(0.75em, 4%) 0 min(0.3em, 2%);
   font-family: var(--code-font);
   height: 2.2em;
   container: call-bar / inline-size;
@@ -568,8 +568,32 @@ textarea {
     display: none;
   }
 
-  #sample-focus-bar .breadcrumbs:has(.breadcrumb-entry) {
-    min-width: 7ch;
+  #sample-focus-bar .breadcrumb-body {
+    flex: none;
+  }
+}
+
+/* At phone and sidebar widths reserve room for both actions. The
+   clear button keeps its label in the DOM and its existing tooltip. */
+@container call-bar (width < 14ch) {
+  #sample-focus-bar .breadcrumbs {
+    gap: 0;
+  }
+
+  #sample-focus-bar .breadcrumb-entry,
+  #sample-focus-bar .breadcrumb-body {
+    padding-inline: 0.05em;
+  }
+
+  #sample-focus-bar .clear-all {
+    font-size: 0;
+    padding: 0;
+  }
+
+  #sample-focus-bar .clear-all::before {
+    content: "×";
+    font-size: 0.875rem;
+    padding: 0 0.15em;
   }
 }
 

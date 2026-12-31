@@ -160,6 +160,7 @@ let see = (src: string): seen => {
           | InfoLabel(_)
           | InfoMod(_)
           | InfoSig(_)
+          | InfoHyp(_)
           | InfoMPat(_)
           | InfoDrv(_)
           | Secondary(_) => term_string_of(info)
@@ -330,6 +331,26 @@ let law = (name, holds) =>
     holds,
   );
 
+/* An annotation with one label fixes that field's position. A fully
+   named pattern further in can take fields by name only after this check. */
+let order_at_each_annotation = () => {
+  let check = (binder, value, result) => {
+    let src = let_(binder, value, "(f,g)");
+    Alcotest.(check(bool))(src, true, Test_Statics_ElabTypes.holds(src));
+    Alcotest.(check(string))(src, result, see(src).result);
+  };
+  let x_second = check("((x=f,z=g):?):(?,x=?)");
+  x_second("(x=1,z=2)", "(1, 2)");
+  x_second("(z=2,x=1)", "(1, 2)");
+  x_second("(2,x=1)", "waits");
+  let z_first = check("((x=f,z=g):(z=Int,?)):(?,?)");
+  z_first("(x=1,z=2)", "waits");
+  z_first("(z=2,x=1)", "(1, 2)");
+  let x_first = check("(((x=f,z=g):(z=Int,x=Int)):(x=Int,?)):?");
+  x_first("(x=1,z=2)", "(1, 2)");
+  x_first("(z=2,x=1)", "waits");
+};
+
 let tests = (
   "Statics.Binders",
   List.concat([
@@ -350,5 +371,12 @@ let tests = (
       idle_recursion_is_a_let(see),
     ),
     law("a binder's types: a recursive let unrolls", unrolls(see)),
+    [
+      Alcotest.test_case(
+        "each annotation reads labels in its own order",
+        `Quick,
+        order_at_each_annotation,
+      ),
+    ],
   ]),
 );

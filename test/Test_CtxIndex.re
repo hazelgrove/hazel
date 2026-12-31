@@ -88,7 +88,8 @@ let entry_name: Ctx.entry => string =
   fun
   | VarEntry({ name, _ })
   | ConstructorEntry({ name, _ })
-  | LivelitEntry({ name, _ }) => name
+  | LivelitEntry({ name, _ })
+  | TheoremEntry({ name, _ }) => name
   | TVarEntry({ name, _ }) => TyVar.written(name);
 
 /* Every ctx statics records for a program. */
@@ -166,6 +167,7 @@ let disagreements = (ctx: Ctx.t): list(string) => {
         | TVarEntry({ name, in_term, _ }) => [name, in_term]
         | VarEntry(_)
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => []
         }
       )
@@ -175,7 +177,8 @@ let disagreements = (ctx: Ctx.t): list(string) => {
     | []
     | [TVarEntry(_) | ConstructorEntry(_), ..._] => entries
     | [VarEntry({ name, _ }), ..._] when Token.is_ctr(name) => entries
-    | [VarEntry(_) | LivelitEntry(_), ...rest] => type_scope(rest)
+    | [VarEntry(_) | TheoremEntry(_) | LivelitEntry(_), ...rest] =>
+      type_scope(rest)
     };
   (
     phys_equal(Ctx.type_scope(ctx), type_scope(ctx.entries))
@@ -222,6 +225,19 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
     };
     oneof_weighted([
       (3, map2((x, ty) => Ctx.VarEntry(var(x, ty)), gen_name, typ)),
+      (
+        2,
+        map2(
+          (name, truth) =>
+            Ctx.TheoremEntry({
+              name,
+              id: Id.mk(),
+              prop: IdTagged.FreshGrammar.Exp.bool(truth),
+            }),
+          gen_name,
+          bool,
+        ),
+      ),
       (
         3,
         map2((c, ty) => Ctx.ConstructorEntry(var(c, ty)), gen_name, typ),
@@ -388,6 +404,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
                     | VarEntry(_)
                     | ConstructorEntry(_)
                     | TVarEntry(_)
+                    | TheoremEntry(_)
                     | LivelitEntry(_) => phys_equal(e, given)
                     };
                   if (!right) {
@@ -419,6 +436,104 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
       ),
     ])
   );
+
+/* Compare the temporary index in CoCtx.union with reading off all uses
+   of each name, including repeated names within a single input. */
+let union_keeps_uses = {
+  let cases =
+    QCheck.Gen.(
+      let use =
+        map(
+          cls =>
+            CoCtx.{
+              id: Id.mk(),
+              expected_ty: Typ.fresh_atom(cls),
+            },
+          oneof_list([(Int: Atom.cls), Bool]),
+        );
+      let binding = pair(gen_name, list_size(0 -- 3, use));
+      list_size(0 -- 6, list_size(0 -- 5, binding))
+    );
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=500,
+    "a co-context union keeps names and all their uses in order",
+    QCheck.make(~print=QCheck.Print.list(CoCtx.show), cases),
+    ctxs => {
+      let bindings = List.concat(ctxs);
+      let names =
+        List.map(bindings, ~f=fst)
+        |> List.stable_dedup(~compare=String.compare)
+        |> List.rev;
+      let uses = name =>
+        List.concat_map(bindings, ~f=((n, entries)) =>
+          String.equal(name, n) ? entries : []
+        );
+      let merged = CoCtx.union(ctxs);
+      List.equal(String.equal, names, List.map(merged, ~f=fst))
+      && List.for_all(merged, ~f=((n, entries)) =>
+           List.equal(phys_equal, uses(n), entries)
+         );
+    },
+  );
+};
+
+/* Every name of [extra] and [local] appears once, with an empty use list. */
+let has_exact_program_names =
+    (extra: CoCtx.t, local: CoCtx.t, result: CoCtx.t) => {
+  let keys = List.map(result, ~f=fst);
+  let expected = List.map(extra @ local, ~f=fst) |> String.Set.of_list;
+  List.length(keys) == Set.length(expected)
+  && String.Set.equal(String.Set.of_list(keys), expected)
+  && List.for_all(result, ~f=((_, uses)) => List.is_empty(uses));
+};
+
+/* [prev] is physically a tail of [next]. */
+let rec shares_tail = (prev: CoCtx.t, next: CoCtx.t): bool =>
+  phys_equal(prev, next)
+  || (
+    switch (next) {
+    | [] => false
+    | [_, ...rest] => shares_tail(prev, rest)
+    }
+  );
+
+let program_names_law = {
+  let gen_names =
+    QCheck.Gen.(list_size(0 -- 5, map(name => (name, []), gen_name)));
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=500,
+    "program_names keeps distinct keys and shares the tail while growing",
+    QCheck.make(
+      ~print=
+        ((extra, steps)) =>
+          String.concat(
+            ~sep=" | ",
+            List.map([extra, ...steps], ~f=CoCtx.show),
+          ),
+      QCheck.Gen.(pair(gen_names, list_size(1 -- 6, gen_names))),
+    ),
+    ((extra, steps)) => {
+      let collect = CoCtx.program_names(extra);
+      let rec check = (prev: option(CoCtx.t), steps) =>
+        switch (steps) {
+        | [] => true
+        | [local, ...rest] =>
+          let result = collect(local);
+          let key_set = String.Set.of_list(List.map(result, ~f=fst));
+          let grew =
+            Option.for_all(prev, ~f=p =>
+              List.for_all(p, ~f=((k, _)) => Set.mem(key_set, k))
+            );
+          has_exact_program_names(extra, local, result)
+          && (!grew || Option.for_all(prev, ~f=p => shares_tail(p, result)))
+          && check(Some(result), rest);
+        };
+      check(None, steps);
+    },
+  );
+};
 
 let random_ctxs =
   QuickAndSlow.law(
@@ -560,7 +675,54 @@ let sample = ctxs => {
 let tests = (
   "Ctx.Index",
   random_ctxs
+  @ union_keeps_uses
+  @ program_names_law
   @ [
+    test_case(
+      "local and builtin types keep distinct sites through shadowing",
+      `Quick,
+      () => {
+        let written = TyVar.of_written("Option");
+        let bind = ctx => {
+          let id = Id.mk();
+          let name = TyVar.named_at(written, id);
+          (
+            name,
+            Ctx.extend_tvar(
+              ctx,
+              {
+                name,
+                in_term: written,
+                id,
+                written_at: None,
+                kind: Abstract,
+                typ_kind: Type,
+              },
+            ),
+          );
+        };
+        let (outer, ctx) = bind(Builtins.ctx_init(None));
+        let (inner, ctx) = bind(ctx);
+        let ctx =
+          Ctx.extend(
+            ctx,
+            VarEntry({
+              name: "x",
+              id: Id.mk(),
+              typ: Typ.fresh_atom(Int),
+              custom_statics: None,
+            }),
+          );
+        List.iter([written, outer, inner, TyVar.at("Option", Builtin)], ~f=x =>
+          check(
+            bool,
+            "matches a scan of the context",
+            true,
+            agree_on_tvar(ctx, x),
+          )
+        );
+      },
+    ),
     test_case("Probes slide: index is the scan", `Quick, () =>
       check_ctxs(
         "probes",

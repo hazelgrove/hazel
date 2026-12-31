@@ -240,6 +240,21 @@ let hint_tests = (
   "ErrorPrint.HintedTest",
   [
     hint_case(
+      "a filter around a literal",
+      {|hint pause true in "ok" test true end|},
+      [not_a_literal({|pause true in "ok"|})],
+    ),
+    hint_case(
+      "an explicit fixpoint",
+      "hint let f = fix f -> f in f test true end",
+      [not_a_literal("let f = fix f -> f in\nf")],
+    ),
+    hint_case(
+      "a function without parentheses",
+      "hint fun x -> x test true end",
+      [not_a_literal("fun x -> x")],
+    ),
+    hint_case(
       "an expression of type String",
       {|hint "a" ++ "b" test false end|},
       [not_a_literal({|"a" ++ "b"|})],
@@ -361,6 +376,21 @@ let tests = [
   (
     "ErrorPrint.TypeNames",
     [
+      test_case(
+        "the reported term keeps its type annotation",
+        `Quick,
+        () => {
+          module Fresh = IdTagged.FreshGrammar;
+          check(
+            string,
+            "expression",
+            "1:Bool",
+            ErrorPrint.Print.term(
+              Exp(Fresh.Exp.asc(Fresh.Exp.int(1), Fresh.Typ.bool())),
+            ),
+          );
+        },
+      ),
       test_case("a renamed binder's own info shows it as written", `Quick, () =>
         List.iter(shadowing, ~f=code =>
           check(
@@ -442,15 +472,15 @@ let tests = [
           let f = "let f : poly A -> poly X -> (A, X) = ? in typfun X -> ";
           reports(
             f ++ "((f@<X>, f@<Int>) : Bool)",
-            "inconsistent type ((poly X -> (X"
+            "inconsistent type (poly X -> (X"
             ++ tag
-            ++ ", X)), (poly X -> (Int, X)))$",
+            ++ ", X), poly X -> (Int, X))$",
           );
           reports(
             f ++ "((f@<Int>, f@<X>) : Bool)",
-            "inconsistent type ((poly X -> (Int, X)), (poly X -> (X"
+            "inconsistent type (poly X -> (Int, X), poly X -> (X"
             ++ tag
-            ++ ", X)))$",
+            ++ ", X))$",
           );
         },
       ),
@@ -458,9 +488,9 @@ let tests = [
         "a binding shadowed in several instances has one tag", `Quick, () =>
         reports(
           "let f : poly A -> poly X -> (A, X) = ? in typfun X -> typfun Y -> ((f@<X>, f@<Y>, f@<(X, Y)>) : Int)",
-          "inconsistent type ((poly X -> (X\\("
+          "inconsistent type (poly X -> (X\\("
           ++ tag
-          ++ "\\), X)), (poly X -> (Y, X)), (poly X -> ((X\\1, Y), X)))$",
+          ++ "\\), X), poly X -> (Y, X), poly X -> ((X\\1, Y), X))$",
         )
       ),
       test_case(
@@ -469,7 +499,7 @@ let tests = [
         () =>
         reports(
           "let f : poly A -> (A, poly X -> (A, X)) = ? in typfun X -> (f@<X> : Int)",
-          "inconsistent type (X, (poly X -> (X" ++ tag ++ ", X)))$",
+          "inconsistent type (X, poly X -> (X" ++ tag ++ ", X))$",
         )
       ),
       /* https://github.com/hazelgrove/hazel/issues/2478 */
@@ -921,18 +951,8 @@ let tests = [
             "Function argument type \"T~",
           );
           check_has(
-            "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
-            "id @< T~",
-          );
-          /* The two propositions differ in the type of `z` alone. */
-          check_has(
-            "type n = Int in let p : proof_of (fun (z : n) -> true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) -> true)(?) end)",
-            "z:(n~",
-          );
-          /* A module's name is not the type that has the same name. */
-          check_has(
-            "let id = typfun a -> fun (x : a) -> x in type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in id@<M.T>(M.x) end = 1 in p",
-            "id @< M.T >",
+            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in theorem t = f == f in ()",
+            "values of type T~",
           );
         },
       ),

@@ -2073,6 +2073,26 @@ let test_toplevel_cast_edit = () => {
   );
 };
 
+/* Reuse the tuple as a whole. Its child still owns the written id. */
+let test_reuse_lifted_value = () =>
+  List.iter(
+    [
+      "let a : (l=Int) = 1 in 2",
+      "let a : (l=(l=Int)) = 1 in 2",
+      "let a : (l=()) = test true end in 2",
+    ],
+    ~f=src => {
+      let exp = parse_exp(src);
+      let (_, _, prev) = eval_incr(exp);
+      let edited = replace_int_lit(~from=2, ~to_=3, exp);
+      let tuple = nth_top_level_rhs(0, snd(statics_and_elab(edited)));
+      let (actual, _, incr) = eval_incr(~prev, edited);
+      let (expected, _, _) = eval_incr(edited);
+      check(dhexp_typ, src, expected, actual);
+      check(bool, src, true, directly_reused(Exp.rep_id(tuple), incr));
+    },
+  );
+
 /* A partial application that takes a label is cast to its type, and what is
  * bound is the cast. It has an entry of its own, or everything that uses the
  * function would run again. */
@@ -2424,6 +2444,82 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
+/* Filter the whole scope independently, so even a mistake shared by
+   fresh and extended projections has to agree with the definition. */
+let matches_scope = (names, scope, projected) => {
+  open IncrEval;
+  module M = Util.Maps.StringMap;
+  let used =
+    M.filter_keys(scope, ~f=name =>
+      List.Assoc.mem(names, name, ~equal=String.equal)
+    );
+  let dirty =
+    M.exists(used, ~f=(p: provenance) => Poly.equal(p.flag, Dirty));
+  let expected =
+    M.map(used, ~f=(p: provenance) =>
+      {
+        ...p,
+        flag: Clean,
+      }
+    );
+  Bool.equal(dirty, is_dirty(projected))
+  && M.equal(Poly.equal, expected, bindings(projected));
+};
+
+let qcheck_dependencies = {
+  open IncrEval;
+  let vars =
+    QCheck.(list_size(Gen.int_bound(6), pair(int_bound(3), bool)));
+  let apply = (init, vars) =>
+    List.fold(vars, ~init, ~f=(map, (n, dirty)) =>
+      Util.Maps.StringMap.set(
+        map,
+        ~key=Int.to_string(n),
+        ~data={
+          source: Id.mk(),
+          path: [],
+          flag: dirty ? Dirty : Clean,
+        },
+      )
+    );
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=1000,
+    "A parent projection does not change the dependencies",
+    QCheck.(triple(vars, vars, list_size(Gen.int_bound(6), int_bound(3)))),
+    ((a, b, keys)) => {
+      let before = apply(empty_reuse_map, a);
+      let next_scopes = [
+        apply(empty_reuse_map, b),
+        apply(before, b),
+        Util.Maps.StringMap.remove(before, "0"),
+      ];
+      let names = List.map(keys, ~f=n => (Int.to_string(n), []));
+      let check = matches_scope(names);
+      /* A name missing through one extension may be bound at the next. */
+      List.for_all(
+        [0, 1, 2],
+        ~f=n => {
+          let tail = project(~parent=None, before, List.drop(names, n));
+          let extended = project(~parent=Some(tail), before, names);
+          check(before, extended)
+          && List.for_all(
+               next_scopes,
+               ~f=now => {
+                 let fresh = project(~parent=None, now, names);
+                 let after = parent =>
+                   project(~parent=Some(parent), now, names);
+                 check(now, fresh)
+                 && check(now, after(tail))
+                 && check(now, after(extended));
+               },
+             );
+        },
+      );
+    },
+  );
+};
+
 /* A comparison that remembers answers what `with_annotations(syntactic)` does,
    which lists all annotations instead of comparing each at its term, whatever it
    was asked before. The programs are versions of one, so that expressions in
@@ -2494,6 +2590,7 @@ let qcheck_remembering_equality_agrees = {
         ~f_mod=of_kind(`Mod),
         ~f_sig=of_kind(`Sig),
         ~f_mpat=of_kind(`MPat),
+        ~f_hyp=of_kind(`Hyp),
         ~f_label=of_kind(`Label),
         e,
       );
@@ -2501,65 +2598,93 @@ let qcheck_remembering_equality_agrees = {
     ignore(visit(None));
     count^ > 0 ? Some(visit(Some(n mod count^))) : None;
   };
-  QuickAndSlow.law(
-    ~quick=200,
-    ~count=2000,
-    "Remembering comparisons does not change an answer",
-    /* Small, so that there can be many: the rarer sorts of term need that, and
-       the time grows with the square of the size. */
+  let agrees = ((e, t, n)) => {
+    let e = Exp.fresh(Asc(e, t));
+    let versions =
+      [Exp.map_term(e)]
+      @ List.filter_map(
+          [
+            `Hole,
+            `Paren,
+            `Plus,
+            `Exp,
+            `Pat,
+            `Typ,
+            `TPat,
+            `Rul,
+            `Mod,
+            `Sig,
+            `MPat,
+            `Hyp,
+            `Label,
+          ],
+          ~f=kind =>
+          change_nth(n, kind, e)
+        );
+    let same = Equality.syntactic_with_annotations_remembering();
+    let listing = Equality.(with_annotations(syntactic));
+    let agree = (same, listing, xs, ys) =>
+      List.for_all(xs, ~f=x =>
+        List.for_all(ys, ~f=y =>
+          !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
+          || Bool.equal(same(x, y), listing(x, y))
+        )
+      );
+    let (exps, typs) = terms(e);
+    List.for_all(
+      versions,
+      ~f=version => {
+        let (exps', typs') = terms(version);
+        agree(same.exp, listing.exp, exps, exps')
+        && agree(same.exp, listing.exp, exps', exps)
+        && agree(same.typ, listing.typ, typs, typs')
+        && agree(same.typ, listing.typ, typs', typs);
+      },
+    );
+  };
+  let cases = size =>
     QCheck.(
       triple(
-        QCheck_Util.arb_exp_full(~size=8, ~fuel=2, ~loose_rules=true, ()),
+        QCheck_Util.arb_exp_full(~size, ~fuel=2, ~loose_rules=true, ()),
         /* So few of the expressions have a type that some of its forms would
            hardly be drawn. */
-        QCheck_Util.arb_typ_full(~size=8, ~fuel=2, ()),
+        QCheck_Util.arb_typ_full(~size, ~fuel=2, ()),
         nat_small,
       )
-    ),
-    ((e, t, n)) => {
-      let e = Exp.fresh(Asc(e, t));
-      let versions =
-        [Exp.map_term(e)]
-        @ List.filter_map(
-            [
-              `Hole,
-              `Paren,
-              `Plus,
-              `Exp,
-              `Pat,
-              `Typ,
-              `TPat,
-              `Rul,
-              `Mod,
-              `Sig,
-              `MPat,
-              `Label,
-            ],
-            ~f=kind =>
-            change_nth(n, kind, e)
-          );
-      let same = Equality.syntactic_with_annotations_remembering();
-      let listing = Equality.(with_annotations(syntactic));
-      let agree = (same, listing, xs, ys) =>
-        List.for_all(xs, ~f=x =>
-          List.for_all(ys, ~f=y =>
-            !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
-            || Bool.equal(same(x, y), listing(x, y))
-          )
-        );
-      let (exps, typs) = terms(e);
-      List.for_all(
-        versions,
-        ~f=version => {
-          let (exps', typs') = terms(version);
-          agree(same.exp, listing.exp, exps, exps')
-          && agree(same.exp, listing.exp, exps', exps)
-          && agree(same.typ, listing.typ, typs, typs')
-          && agree(same.typ, listing.typ, typs', typs);
-        },
-      );
-    },
-  );
+    );
+  let members = {
+    MenhirParser.AST.(
+      QCheck.(
+        triple(
+          QCheck_Util.core_exps(
+            make(gen_module_member(~size=2, ~fuel=1, ())),
+          ),
+          QCheck_Util.core_typs(
+            make(gen_signature_member(~size=2, ~fuel=1, ())),
+          ),
+          nat_small,
+        )
+      )
+    );
+  };
+  let name = "Remembering comparisons does not change an answer";
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=2000,
+    ~slow_cases=cases(8),
+    name,
+    /* Comparing all descendants is quadratic. */
+    cases(2),
+    agrees,
+  )
+  /* The generated programs rarely have a member of either sort. */
+  @ QuickAndSlow.law(
+      ~quick=50,
+      ~count=200,
+      name ++ " for module and signature items",
+      members,
+      agrees,
+    );
 };
 
 let parse_completed = (src: string): Exp.t =>
@@ -3837,10 +3962,9 @@ let test_rename_invalidates_reuse = () =>
     ~f=check_renamed,
   );
 
-/* A proof object records its theorem with the values of the variables that it
- * reads. */
+/* A theorem records the values of the variables its statement reads. */
 let test_theorem_after_edit = () => {
-  let exp = parse_exp("let y = 1 in proof_object y == 3 end");
+  let exp = parse_exp("let y = 1 in theorem t = y == 3 in ()");
   let edited = replace_int_lit(~from=1, ~to_=2, exp);
   let goals = state =>
     EvaluatorState.get_theorems(state)
@@ -3985,6 +4109,21 @@ let test_list_annotation_edit = () => {
 let tests = (
   "Evaluator.Incremental",
   [
+    test_case(
+      "only the same environment shares its clean bindings",
+      `Quick,
+      () => {
+        let clean = IncrEval.clean_reuse_map_of_env;
+        let base = Builtins.env_init;
+        let original = clean(base);
+        let more = Environment.extend(base, ("local", parse_exp("1")));
+        let has_local = env => Util.Maps.StringMap.mem(clean(env), "local");
+        check(bool, "extended", true, has_local(more));
+        check(bool, "original", false, has_local(base));
+        check(bool, "empty", false, has_local(Environment.empty));
+        check(bool, "shared", true, phys_equal(original, clean(base)));
+      },
+    ),
     test_case(
       "Editing a type application preserves specialization",
       `Quick,
@@ -4380,6 +4519,11 @@ let tests = (
       test_cast_has_the_entry_of_its_term,
     ),
     test_case(
+      "An edit beside a lifted value reuses the whole tuple",
+      `Quick,
+      test_reuse_lifted_value,
+    ),
+    test_case(
       "What uses a partial application that is cast is reused",
       `Quick,
       test_cast_partial_application_reuse,
@@ -4504,5 +4648,6 @@ let tests = (
       )
     )
   @ qcheck_append_keeps_the_order_of_tests
-  @ qcheck_remembering_equality_agrees,
+  @ qcheck_remembering_equality_agrees
+  @ qcheck_dependencies,
 );

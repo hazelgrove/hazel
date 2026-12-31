@@ -57,6 +57,7 @@ let alias_entry = (code: string, name: string): Ctx.tvar_entry =>
         | TVarEntry(_)
         | VarEntry(_)
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => None
         }
       )
@@ -162,7 +163,7 @@ let tests = (
         check(
           string,
           "rendered entry",
-          "type Other = rec Tree -> (abs a, b -> (+ Leaf(a) + Node(b, Tree(a, b))))",
+          "type Other = rec Tree -> abs a, b -> (+ Leaf(a) + Node(b, Tree(a, b)))",
           render(TVarEntry(other)),
         );
       },
@@ -179,7 +180,7 @@ let tests = (
         check(
           string,
           "rendered entry",
-          "type Tree = rec Tree -> (abs a, b -> (+ Leaf(a) + Node(b, Tree(a, b))))",
+          "type Tree = rec Tree -> abs a, b -> (+ Leaf(a) + Node(b, Tree(a, b)))",
           render(TVarEntry(other)),
         );
       },
@@ -197,7 +198,7 @@ let tests = (
           );
         shows(
           "M",
-          "type M = (F=(abs a -> (+ N + C(a))), I=(+ N + C(Int)), P=(abs a, b -> (a, b)), D=(abs d -> (Int, d)), L=(rec L -> (abs a -> (+ Nil + Cons(a, L(a))))), LI=(rec L -> (abs a -> (+ Nil + Cons(a, L(a)))))(Int))",
+          "type M = (F=abs a -> (+ N + C(a)), I=(+ N + C(Int)), P=abs a, b -> (a, b), D=abs d -> (Int, d), L=rec L -> abs a -> (+ Nil + Cons(a, L(a))), LI=(rec L -> abs a -> (+ Nil + Cons(a, L(a))))(Int))",
         );
         /* Applying them expands no name. */
         shows("T", "type T = M.I");
@@ -260,6 +261,7 @@ let tests = (
                 | TVarEntry(_)
                 | VarEntry(_)
                 | ConstructorEntry(_)
+                | TheoremEntry(_)
                 | LivelitEntry(_) => None
                 }
               )

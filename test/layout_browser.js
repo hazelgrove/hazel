@@ -25,7 +25,8 @@ function audit() {
   const seen = new WeakMap();
   function tick() { ++frame; requestAnimationFrame(tick); }
   requestAnimationFrame(tick);
-  window.layout = {owner: 0, calls: [], outside: 0, displays: 0, duplicate: 0};
+  window.layout = {owner: 0, calls: [], outside: 0, displays: 0, bar: 0,
+    duplicate: 0};
   // The old and new program can have the same value. Use the first reply
   // to distinguish a new evaluation from the idle cell before typing.
   layout.acknowledged = 0;
@@ -45,20 +46,38 @@ function audit() {
       });
     }
   };
+  function read(el, property) {
+    const inPass = measuring !== 0 && measuring === layout.owner;
+    if (layout.viewport && property === "bounds" &&
+        (el.id === "main" || el.classList.contains("cull-scope"))) {
+      layout.viewport.push([frame, inPass, el.id || "code"]);
+    }
+    if (el.id === "sample-focus-bar") {
+      ++layout.bar;
+    } else if (el.classList.contains("offside-wrapper")) {
+      ++layout.displays;
+    } else return;
+    if (!inPass) ++layout.outside;
+    if (seen.get(el) === frame) ++layout.duplicate;
+    seen.set(el, frame);
+  }
   const bounds = Element.prototype.getBoundingClientRect;
   Element.prototype.getBoundingClientRect = function() {
-    const inPass = measuring !== 0 && measuring === layout.owner;
-    if (layout.viewport && (this.id === "main" || this.classList.contains("cull-scope"))) {
-      layout.viewport.push([frame, inPass, this.id || "code"]);
-    }
-    if (this.classList.contains("offside-wrapper")) {
-      ++layout.displays;
-      if (!inPass) ++layout.outside;
-      if (seen.get(this) === frame) ++layout.duplicate;
-      seen.set(this, frame);
-    }
+    read(this, "bounds");
     return bounds.call(this);
   };
+  // Keep the measured properties in sync with Test_AfterLayout.counted.
+  for (const key of ["clientHeight", "clientWidth", "clientLeft", "clientTop",
+    "scrollHeight", "scrollWidth", "scrollLeft", "scrollTop",
+    "offsetHeight", "offsetWidth", "offsetLeft", "offsetTop", "offsetParent"]) {
+    const proto = key.startsWith("offset") ? HTMLElement.prototype : Element.prototype;
+    const d = Object.getOwnPropertyDescriptor(proto, key);
+    function size() {
+      read(this, key);
+      return d.get.call(this);
+    }
+    Object.defineProperty(proto, key, {...d, get: size});
+  }
 }
 
 // A line number or a sample can have the same text as a source token.
@@ -226,7 +245,7 @@ async function firstFit({page, scrolls}, numbered = false) {
     await gear.dispatchEvent("mousedown", {button: 0});
     await page.locator(".settings-filter").fill("Line numbers");
     await page.getByText("Line numbers", {exact: true}).first().evaluate(e => e.click());
-    await page.locator(".code-editor.has-line-numbers").first().waitFor();
+    await page.locator(".code-editor:not(.with-gutter) > .line-numbers").first().waitFor();
     await gear.dispatchEvent("mousedown", {button: 0});
     await settle(page);
   }
@@ -254,7 +273,7 @@ async function firstFit({page, scrolls}, numbered = false) {
   const edges = await page.evaluate(() => drawerEdges());
   assert(edges.length, "editor resized on opening the drawer");
   for (const edge of edges) near(edge, 0, "drawer fits from its first layout");
-  if (numbered) assert(await page.locator(".code-editor.selected.has-line-numbers").count());
+  if (numbered) assert(await page.locator(".code-editor.selected:not(.with-gutter) > .line-numbers").count());
   scrolls[numbered ? "numbered" : "firstFit"] = edges;
 }
 
@@ -440,8 +459,15 @@ async function breadcrumbs(page) {
       first.setEnd(name.firstChild, 1);
       const letter = first.getBoundingClientRect();
       const box = name.getBoundingClientRect();
+      const reachable = el => {
+        const r = el.getBoundingClientRect();
+        const hit = x => el.contains(document.elementFromPoint(x, r.top + r.height / 2));
+        return r.width > 0 && hit(r.left + 1) && hit(r.right - 1);
+      };
       const hitsName = x => name.contains(document.elementFromPoint(x, letter.top + letter.height / 2));
       return {
+        clear: reachable(bar.parentElement.querySelector(".clear-all")),
+        jump: reachable(bar.querySelector(".breadcrumb-body")),
         letter: letter.width > 0 && letter.right <= box.right + 0.5 &&
           hitsName(letter.left + 1) && hitsName(letter.right - 1),
         fits: bar.scrollWidth <= bar.clientWidth,
@@ -452,6 +478,8 @@ async function breadcrumbs(page) {
         tooltip: focus.title
       };
     });
+    assert(result.clear, "Clear all must be reachable at " + width);
+    assert(result.jump, "jump to body must be reachable at " + width);
     assert.equal(result.focused, expected, "the chosen call stays on the path");
     assert(result.letter, "the first letter of " + expected + " must be visible at " + width);
     return result;
@@ -627,9 +655,10 @@ async function run(url, check) {
       await tinyPane(h);
     }
     const stats = await h.page.evaluate(() => {
-      const {calls, owner, displays, outside, duplicate} = layout;
+      const {calls, owner, displays, bar, outside, duplicate} = layout;
       const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
-      return {passes: passes.length, frames: new Set(passes).size, displays, outside, duplicate};
+      return {passes: passes.length, frames: new Set(passes).size,
+        displays, bar, outside, duplicate};
     });
     console.log(check ? "branch" : "dev", browser.version(),
       JSON.stringify({counts: h.counts, scroll: h.scrolls, stats, errors: h.errors}));
@@ -637,8 +666,9 @@ async function run(url, check) {
     if (check) {
       assert(stats.passes && stats.displays, "exercise the page observer and display reads");
       assert.equal(stats.frames, stats.passes, "one page pass per frame");
-      assert.equal(stats.outside, 0, "display bounds only after layout");
-      assert.equal(stats.duplicate, 0, "one display read per frame");
+      assert(stats.bar > 0, "exercise the bar measurement");
+      assert.equal(stats.outside, 0, "measure displays and bar only after layout");
+      assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
     }
     return {counts: h.counts, scroll: h.scrolls};
   } finally {

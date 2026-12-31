@@ -232,13 +232,14 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   | BuiltinFun(_)
   | LabelLit(_)
   | DrvQuote(_)
-  | ProofObject(_)
   | DeferredAp(_) => Some([])
   /* A meta constructor stands for any term (Equality) */
   | Constructor(name, _) =>
     String.is_prefix(name, ~prefix="$") ? None : Some([])
-  | Ap(_, { term: Constructor(name, _), _ }, d) =>
-    String.is_prefix(name, ~prefix="$") ? None : Some([d])
+  /* As in Transition, one that takes no argument cannot be applied. */
+  | Ap(_, { term: Constructor(name, _), _ } as ctor, d) =>
+    String.is_prefix(name, ~prefix="$") || is_nullary(ctor)
+      ? None : Some([d])
   | Closure(_, d) => parts_of_value(d)
   /* A function may have its own type with it, as a constructor and a partial
      application have. Any other cast has failed. */
@@ -304,7 +305,6 @@ and is_function = (d: DHExp.t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -367,8 +367,12 @@ let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
    failed. What a function does when it is called is not looked at. */
 let rec is_finished = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => false
-  /* any other form */
+  /* A label that is a hole is still to be filled in. */
+  | Tuple(es)
+  | DeferredAp(_, es) when List.exists(es, ~f=TupleEntry.label_unknown) =>
+    false
+  /* parts_of_value names every form, and gives None for each that is no
+     value yet. */
   | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
   };
 
@@ -505,7 +509,9 @@ let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
 /* Whether a cast to `ty` leaves every value as it is that a cast to `from` has
    left as it is: the elements of a list that carries `from`, for which nobody
    then has to go through them. `from` says all that `ty` does, whatever fills
-   the label holes, and no list in an element would carry less from there on. */
+   the label holes, and no list in an element would carry less from there on.
+   A cast to a type with a label hole sticks on a tuple element, so it does not
+   leave the element as it is. */
 let leaves_as_is = {
   let compare =
     by_hashes((from, ty) =>
@@ -514,7 +520,9 @@ let leaves_as_is = {
       && !overrides(~first=from, ~last=ty)
     );
   (~from: Typ.t, ty: Typ.t) => (
-    Typ.is_unknown(ty) || Typ.fast_equal(from, ty) || compare(from, ty): bool
+    Typ.is_unknown(ty)
+    || !has_label_hole(ty)
+    && (Typ.fast_equal(from, ty) || compare(from, ty)): bool
   );
 };
 
@@ -677,7 +685,8 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
-  | (ListLit((_, ty0)), List(ty)) => Typ.fast_equal(ty0, ty)
+  | (ListLit((_, ty0)), List(ty)) =>
+    Typ.fast_equal(ty0, ty) && !has_label_hole(ty)
   | (
       Ap(
         _,
@@ -945,11 +954,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           Constructor(c, Some(Some(ty))) |> rewrap;
         };
       }
-    | (ProofObject(e1), ProofOf(e2))
-        when Exp.fast_equal_ignoring_list_types(e1, e2) =>
-      Some(
-        IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),
-      )
     | (Test(_), Prod([])) => Some(e)
     // These are non-value cases we're handling to process ascriptions as early as possible
     | (BinOp(bin_op, _, _), _) =>
@@ -1056,7 +1060,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Test(_), _)
     | (HintedTest(_), _)
     | (Cons(_), _)
-    | (ProofObject(_), _)
     | (Constructor(_), _)
     | (Module(_), _)
     | (ModuleExp(_), _) => None

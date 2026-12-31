@@ -75,7 +75,6 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => None
@@ -148,7 +147,6 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
     | Parens(_)
     | Projector(_)
     | Deferral
-    | ProofOf(_)
     | ProdExtension(_)
     | Sig(_) => false
     };
@@ -171,8 +169,7 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
   | TypTuple(_)
   | Deferral
   | Label(_)
-  | Poly(_)
-  | ProofOf(_) => true
+  | Poly(_) => true
   /* An application that is still one is of a type variable, or of a recursive
      type with no unrolling. */
   | TypParamAp(_) => Option.is_none(Typ.recursive_head(head))
@@ -211,7 +208,6 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
@@ -301,7 +297,6 @@ let value_positions = (e: Exp.t): list(Exp.t) =>
   | Dot(_)
   | LivelitName(_)
   | Var(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | Ap(_)
@@ -342,7 +337,6 @@ let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -451,7 +445,6 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -504,15 +497,17 @@ let is_constructed_pat = (p: Pat.t): bool =>
   | Asc(_) => false
   };
 
-let type_of_unlabeled = (e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) => {
-  let is_hole =
-    switch (Exp.strip_wrappers(e).term) {
-    | EmptyHole => true
-    /* anything else is written */
-    | _ => false
-    };
-  Typ.closed_if(!is_hole, Unlabeled(ty));
-};
+/* The entry in an edited program can be filled with a label.
+   After elaboration the value is in a slot that already has none.
+   In particular, dropping the explicit _ of (_=?, 1) preserves this
+   information even though the result is displayed as (?, 1). */
+let type_of_unlabeled =
+    (ctx: Ctx.t, e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) =>
+  switch (ctx.use_mode, Exp.strip_wrappers(e).term) {
+  | (Some(_), EmptyHole) => Unlabeled(ty)
+  /* Only an editable empty hole before elaboration can acquire a label. */
+  | _ => Typ.closed_if(true, Unlabeled(ty))
+  };
 
 /* A module that is written out has labels of its own too, or no member at all:
    its members are what the signature is compared with. */
@@ -538,7 +533,6 @@ let is_module_literal = (e: Exp.t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -670,7 +664,6 @@ let shape_mismatch_message =
     | Projector(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypAbs(_)
@@ -839,7 +832,6 @@ let repeats_explain_misfit =
     | Projector(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => false

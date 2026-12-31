@@ -349,7 +349,7 @@ test('dune reruns the suite when a setting that changes its result does', () => 
   for (const rule of rules) {
     const suite = rule.includes('(alias test-perf)')
       ? [] : ['HAZEL_TEST_SHARD', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',
-        'QCHECK_LONG_FACTOR'];
+        'QCHECK_LONG_FACTOR', 'HAZEL_FRESH'];
     const names = [...suite, 'NODE_OPTIONS', 'ALCOTEST_QUICK_TESTS',
       'ALCOTEST_TAGS', 'ALCOTEST_BAIL', 'HAZEL_TEST_RERUN'];
     for (const name of names) {
@@ -556,6 +556,7 @@ function runLaw(shards, mode = '0', args = [], env = {}) {
     QCHECK_SEED: '2468',
     QCHECK_LONG: '0',
     QCHECK_LONG_FACTOR: '1',
+    HAZEL_FRESH: '',
     ...env,
   }, args);
 }
@@ -721,6 +722,15 @@ test('a missed minimum fails the whole law and names its range', runner, () => {
   assert.equal(runLaw(1, '5', ['test', '^Laws$', '3']).status, 0);
 });
 
+test('a maximum that is exceeded fails the whole law', runner, () => {
+  for (const shards of [1, 2]) {
+    const { status, stdout, stderr } = runLaw(shards, 'at most 4');
+    assert.equal(status, 1);
+    assert.match(stdout + stderr, /7 of 15 even, expected at most 4 in 10/);
+    assert.equal(runLaw(shards, 'at most 5').status, 0);
+  }
+});
+
 test('a failed part runs again alone at the original suite index', runner, () => {
   const failed = runLaw(1, 'break', [], { HAZEL_TEST_SHARD: '3/4' });
   assert.equal(failed.status, 1);
@@ -733,6 +743,25 @@ test('a failed part runs again alone at the original suite index', runner, () =>
   assert.notEqual(counterexample(failed), counterexample(anotherPart));
   const anotherSeed = runLaw(1, 'break', ['test', '^Laws$', '3'], { QCHECK_SEED: '2469' });
   assert.notEqual(counterexample(failed), counterexample(anotherSeed));
+});
+
+test('a fixed law draws the same at every seed, unless it is asked to draw anew', runner, () => {
+  const drawn = (env = {}, shards = 1) => {
+    const { status, stdout } = runLaw(shards, 'fixed', [], env);
+    assert.equal(status, 0, stdout);
+    // How many it tried and their sum
+    return stdout.match(/^Law: .+$/m)[0];
+  };
+  const fixed = drawn();
+  assert.match(fixed, /: 10 tried, /);
+  // Also where the quick case runs in another process than the first slow part
+  assert.equal(drawn({}, 2), fixed);
+  const elsewhere = { QCHECK_SEED: '2469' };
+  assert.equal(drawn(elsewhere), fixed);
+  assert.equal(drawn({ QCHECK_LONG: '1', QCHECK_LONG_FACTOR: '3' }), fixed);
+  const fresh = drawn({ HAZEL_FRESH: '1' });
+  assert.notEqual(fresh, fixed);
+  assert.notEqual(drawn({ ...elsewhere, HAZEL_FRESH: '1' }), fresh);
 });
 
 function runProgram(js, args, env = {}) {
@@ -840,11 +869,21 @@ test('an empty HAZEL_LAW_REPORT counts as unset', runner, () => {
   assert.match(stdout, /^Law: a law: /m);
 });
 
-test('a case\'s time is written beside the report, one line per case', runner, () => {
-  const { times } = expectStatus(0, ['test', '^Passes$']);
+test('the report and the timings list each case in execution order', runner, () => {
+  const { times, xml } = expectStatus(0, ['test', '^Passes$']);
+  const names = Array.from(xml.matchAll(/<testcase name="([^"]+)"/g), (m) => m[1]);
+  assert.deepEqual(names, ['quick', 'slow']);
   assert.match(times, /^Passes\tquick\t\d+\.\d{4}\nPasses\tslow\t\d+\.\d{4}\n$/);
   const failed = expectStatus(1, ['test', '^Fails$']);
   assert.match(failed.times, /^Fails\talways\t\d+\.\d{4}\n$/);
+});
+
+test('the Actions group includes the cases and their summary', runner, () => {
+  const env = { CI: 'true', GITHUB_ACTIONS: 'true' };
+  for (const [group, status] of [['Passes', 0], ['Fails', 1]]) {
+    const { stdout } = expectStatus(status, ['test', '^' + group + '$'], env);
+    assert.match(stdout, /^::group::.*\[(OK|FAIL)\].*tests? run\.\n::endgroup::$/ms);
+  }
 });
 
 // merge_junit.js passes reports that count failures, so CI depends on this.

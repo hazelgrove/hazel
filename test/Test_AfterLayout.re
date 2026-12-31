@@ -377,12 +377,32 @@ let box_size = () => {
   );
 };
 
+/* Reading a size, offset or scroll position can force layout just
+   like a rectangle. Count the same getters as layout_browser.js. */
+let counted: Js.Unsafe.any =
+  Js.Unsafe.eval_string(
+    {|el => {
+      for (const key of ["clientHeight", "clientWidth", "clientLeft", "clientTop",
+        "scrollHeight", "scrollWidth", "scrollLeft", "scrollTop",
+        "offsetHeight", "offsetWidth", "offsetLeft", "offsetTop", "offsetParent"]) {
+        Object.defineProperty(el, key, {get() {
+          const rect = this.getBoundingClientRect();
+          if (key === "offsetParent") return null;
+          if (key.endsWith("Width")) return rect.width ?? 0;
+          if (key.endsWith("Height")) return rect.height ?? 0;
+          return 0;
+        }});
+      }
+      return el;
+    }|},
+  );
+
 let make_container: Js.Unsafe.any =
   Js.Unsafe.eval_string(
-    {|(() => {
-      const display = {isConnected:true, reads:0, style:{}, height:20,
+    {|(count => {
+      const display = count({isConnected:true, reads:0, style:{}, height:20,
         getAttribute: key => ({"data-row":"0","data-ocol":"2"})[key] ?? null,
-        getBoundingClientRect() {++this.reads;return {width:this.height?40:0,height:this.height}}};
+        getBoundingClientRect() {++this.reads;return {width:this.height?40:0,height:this.height}}});
       return {display, ends:'5,16', isConnected:true, getAttribute() {return this.ends},
         getElementsByClassName: () => ({length:display.isConnected?1:0, item:()=>display})};
     })|},
@@ -405,7 +425,7 @@ let release_probes = () => {
 };
 
 let probes = () => {
-  let container = Js.Unsafe.fun_call(make_container, [||]);
+  let container = Js.Unsafe.fun_call(make_container, [|counted|]);
   let current = ref(container);
   let el = Js.Unsafe.get(container, "display");
   let resized = [el];
@@ -429,7 +449,7 @@ let probes = () => {
       check(int, "no layout yet", 0, reads());
       /* A hidden tab may render and remove a display without laying it out. */
       Js.Unsafe.set(el, "isConnected", Js._false);
-      current := Js.Unsafe.fun_call(make_container, [||]);
+      current := Js.Unsafe.fun_call(make_container, [|counted|]);
       let replacement = Js.Unsafe.get(current^, "display");
       layout();
       check(int, "detached before first pass", 0, count(el));
@@ -603,13 +623,13 @@ let sample_step = (~remount=false, ()) => {
       make_menu_page,
       Array.map([|0, 0, 40, 20, 800|], ~f=Js.Unsafe.inject),
     );
-  let c = Js.Unsafe.fun_call(make_container, [||]);
+  let c = Js.Unsafe.fun_call(make_container, [|counted|]);
   let setup =
     Js.Unsafe.eval_string(
-      {|((p,c) => {
+      {|((p,c,count) => {
         const {main,menu,data} = p, sample=menu.parentNode, box=sample.parentNode;
-        const bar = {height:0, clientWidth:830, reads:0,
-          getBoundingClientRect(){this.reads++;return {height:this.height}}};
+        const bar = count({height:0, reads:0,
+          getBoundingClientRect(){this.reads++;return {width:830,height:this.height}}});
         const code = {isConnected:true, shift:0, reads:0,
           getBoundingClientRect(){this.reads++;return {top:200+bar.height+this.shift-main.scrollTop}}};
         const caret = {closest:()=>code};
@@ -662,7 +682,7 @@ let sample_step = (~remount=false, ()) => {
               parseFloat(menu.style.left)===r.left+3 && parseFloat(menu.style.top)===r.bottom}}
       })|},
     );
-  let fixture = Js.Unsafe.fun_call(setup, [|page, c|]);
+  let fixture = Js.Unsafe.fun_call(setup, [|page, c, counted|]);
   let prop = name => Js.Unsafe.get(fixture, name);
   let display = Js.Unsafe.get(c, "display");
   let main = Js.Unsafe.get(page, "main");
@@ -736,12 +756,6 @@ let sample_step = (~remount=false, ()) => {
     );
     check(
       int,
-      "breadcrumb budget follows the bar",
-      830,
-      JsUtil.focus_bar_width(),
-    );
-    check(
-      int,
       "drawer and bar both compensated",
       100 + shift + bar,
       Js.Unsafe.get(main, "scrollTop"),
@@ -787,7 +801,14 @@ let sample_step = (~remount=false, ()) => {
         | _ => [],
         () => {
           after([]);
+          check(
+            int,
+            "no initial bar read before layout",
+            0,
+            Js.Unsafe.get(prop("bar"), "reads"),
+          );
           layout(~resized=[display, prop("bar")], ());
+          check(int, "breadcrumb width", 830, JsUtil.focus_bar_width());
           /* The first render removes the last display and queues a
              release of its width. Another render brings the display
              back, now spanning the long line, before either paints. */
@@ -868,12 +889,21 @@ module Display = {
           ),
         ),
       )
-    );
+    )
+    /* list_size alone shrinks down to []. Keep a choice of displays,
+       a later frame and all eight line ends in a counterexample. */
+    |> QCheck.add_shrink_invariant(((displays, frames)) =>
+         List.length(displays) >= 2
+         && List.length(frames) >= 2
+         && List.for_all(frames, ~f=((_, _, _, ends)) =>
+              List.length(ends) == 8
+            )
+       );
 
   let grid: Js.Unsafe.any =
     Js.Unsafe.eval_string(
-      {|(n => {
-        const els = Array.from({length:n}, () => ({
+      {|((n,count) => {
+        const els = Array.from({length:n}, () => count({
           isConnected:true, style:{}, reads:0,
           getAttribute(k) {return String(k==='data-row'?this.row:this.origin)},
           getBoundingClientRect() {++this.reads;return {width:this.w,height:this.h}}
@@ -1005,7 +1035,7 @@ module Display = {
     let create = () =>
       Js.Unsafe.fun_call(
         grid,
-        [|Js.Unsafe.inject(List.length(displays))|],
+        [|Js.Unsafe.inject(List.length(displays)), counted|],
       );
     let mounted = create();
     let containers = ref([]);

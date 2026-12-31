@@ -137,6 +137,7 @@ module Map = {
     | InfoDrv(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => own_binding_site_of(m, info)
@@ -277,13 +278,22 @@ let put_exp = (id: Id.t, info: Info.exp, m: Map.t): Map.t => {
 
 /* Records the expressions in `path`, outermost first, as what the elaborated
    program has at their ids. For in_program, and for a rule that cannot use it. */
-let record_program =
-    (~co_ctx=?, ~probe_targets=?, path: list(Exp.t), m: Map.t): Map.t => {
+let rec record_paths =
+        (
+          ~cast_parts,
+          ~around,
+          ~co_ctx=?,
+          ~probe_targets=?,
+          path: list(Exp.t),
+          m: Map.t,
+        )
+        : Map.t => {
+  let union_names = Option.map(co_ctx, ~f=CoCtx.program_names);
   let with_more = (program: Info.program): Info.program => {
     ...program,
     co_ctx:
-      Option.value_map(co_ctx, ~default=program.co_ctx, ~f=co_ctx =>
-        CoCtx.union([program.co_ctx, co_ctx])
+      Option.value_map(union_names, ~default=program.co_ctx, ~f=union =>
+        union(program.co_ctx)
       ),
     probe_targets:
       Option.value_map(probe_targets, ~default=program.probe_targets, ~f=more =>
@@ -291,9 +301,18 @@ let record_program =
       ),
   };
   let adds_nothing = Option.is_none(co_ctx) && Option.is_none(probe_targets);
+  let field = (around, m, entry) =>
+    record_paths(
+      ~cast_parts,
+      ~around,
+      ~co_ctx?,
+      ~probe_targets?,
+      Exp.value_path(TupleEntry.value(entry)),
+      m,
+    );
   List.fold(
     path,
-    ~init=([], m),
+    ~init=(around, m),
     ~f=((around, m), e) => {
       let id = Exp.rep_id(e);
       switch (e.term, Map.lookup_exp(id, m)) {
@@ -317,8 +336,21 @@ let record_program =
             },
             m,
           );
-        ([], is_recorded ? m : recorded());
+        let m = is_recorded ? m : recorded();
+        switch (e.term) {
+        /* A cast can change several fields of a written tuple. Each
+           field starts a new path of its own. */
+        | Tuple(es) when cast_parts && !is_recorded => (
+            [],
+            List.fold(es, ~init=m, ~f=field([])),
+          )
+        /* Only a written tuple has multiple field paths for ascribe_parts. */
+        | _ => ([], m)
+        };
       | (Asc(_) | FixF(_), None) => ([e, ...around], m)
+      /* An inserted tuple belongs to its sole field. A cast inside it,
+         or a fixpoint around it, changes the entry at that same site. */
+      | (Tuple([entry]), None) => ([], field([e, ...around], m, entry))
       /* Statics made this one, and evaluation finds no entry for it. */
       | (_, None) => ([], m)
       };
@@ -326,6 +358,8 @@ let record_program =
   )
   |> snd;
 };
+
+let record_program = record_paths(~cast_parts=false, ~around=[]);
 
 /* Changes `d`, the elaboration of an expression that has its Info, and records
    the result in one step.
@@ -400,6 +434,7 @@ let set_marks_label = (m: Map.t, l: Label.t, marks: list(Mark.t)): Map.t =>
       InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
       InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       Secondary(_),
     )
@@ -426,6 +461,7 @@ let append_mark_typ =
   | Some(
       InfoExp(_) | InfoPat(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       InfoLabel(_) |
       Secondary(_),
@@ -453,6 +489,7 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
         InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoTyp(_) | InfoTPat(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         Secondary(_),
       )
@@ -474,6 +511,7 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
         InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         Secondary(_),
       )
@@ -495,6 +533,7 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
         InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         Secondary(_),
       )
@@ -515,6 +554,7 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
         InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
         InfoTPat(_) |
         InfoMod(_) |
+        InfoHyp(_) |
         InfoSig(_) |
         Secondary(_),
       )
@@ -524,6 +564,7 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
   | Drv(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | Any(_) => m
   };
 
@@ -595,14 +636,20 @@ let refine_entries = (~entry, tys, entries, ~f) => {
    `seen` holds the pairs being refined through an unrolling on the way here.
    At a pair in it, the types only repeat, and `syn` is kept as it is. A type
    function that calls itself at an argument that grows, `P((a, a))` in `P(a)`,
-   never repeats: `unrollings` is how many are left, in all. */
-let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
+   never repeats: `unrollings` is how many are left, in all.
+
+   With [only_conflicts] nothing is refined: `syn`, with `?` for each part that
+   conflicts with `ana` as a whole. */
+let refined_where_consistent =
+    (~only_conflicts=false, ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
   let unrollings = ref(max_refining_unrollings);
+  let conflicting = syn =>
+    only_conflicts ? Unknown(Internal) |> Typ.temp : syn;
   let rec go =
           (~seen: list((Typ.t, Typ.t)), ctx: Ctx.t, ana: Typ.t, syn: Typ.t)
           : Typ.t =>
     switch (Typ.meet(ctx, ana, syn)) {
-    | Some(ty) => ty
+    | Some(ty) => only_conflicts ? syn : ty
     | None =>
       let refine = go(~seen, ctx);
       let under_binders = (form, (ana_tp, ana_body), (syn_tp, syn_body)) =>
@@ -611,7 +658,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
           form(tp, go(~seen, Typ.bind_apart(ctx, tp), ana_body, syn_body))
           |> Typ.temp
         /* They bind different numbers of variables. */
-        | None => syn
+        | None => conflicting(syn)
         };
       let refine_entry = (syn, ana) => {
         let refined = TupleEntry.map(refine(TupleEntry.value(ana)), syn);
@@ -683,6 +730,38 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
         let refined =
           switch (ana_head.term, syn_head.term) {
           | (Prod(anas), Prod(syns))
+              when
+                only_conflicts
+                && List.length(anas) == List.length(syns)
+                && refine_entries(
+                     ~entry=Typ.label_claim, syns, anas, ~f=(syn, ana) =>
+                     switch (
+                       TupleEntry.line_up(
+                         Typ.label_claim(ana),
+                         Typ.label_claim(syn),
+                       )
+                     ) {
+                     | Differ => true
+                     | Agree(_)
+                     | NotKnownYet(_) => false
+                     }
+                   )
+                |> List.exists(~f=Fn.id) =>
+            conflicting(syn)
+          | (Sum(anas), Sum(syns))
+              when
+                only_conflicts
+                && Option.is_none(
+                     ConstructorMap.meet(
+                       ~size=_ => 0,
+                       Typ.equal,
+                       (ana, _) => Some(ana),
+                       anas,
+                       syns,
+                     ),
+                   ) =>
+            conflicting(syn)
+          | (Prod(anas), Prod(syns))
               when List.length(anas) == List.length(syns) =>
             Prod(
               refine_entries(
@@ -745,15 +824,14 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               Typ.fast_equal(refined, syn_unrolled) ? syn : refined;
             /* A type with no unrolling has no parts. */
             | (None, _)
-            | (_, None) => syn
+            | (_, None) => conflicting(syn)
             };
           /* Nothing of ana is lost by keeping syn here:
              - Two forms that differ conflict as a whole: no part of one answers
                to a part of the other. Nor do the entries of products of
                different sizes line up, or the arguments of two type functions.
              - Atom, DrvQuoteTy, Label, Deferral, and a Var that is still
-               one once normalized have no parts. ProofOf holds an expression,
-               which either is the one expected or is not.
+               one once normalized have no parts.
              - Unknown meets every type, so it does not get here.
              - Parens, Projector and ProdExtension are normalized away, and so is
                a ProdProjection, unless the entry is a recursive type.
@@ -774,12 +852,12 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               TypAbs(_) |
               TypParamAp(_) |
               TypTuple(_) |
-              ProofOf(_) |
               ProdProjection(_) |
               ProdExtension(_) |
               Sig(_),
               _,
-            ) => syn
+            ) =>
+            conflicting(syn)
           };
         /* By its names where nothing refines it. */
         Typ.fast_equal(refined, syn_head) ? syn : refined;
@@ -877,6 +955,7 @@ let rec refined_by_binder =
           InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
           InfoMod(_) |
           InfoSig(_) |
+          InfoHyp(_) |
           InfoMPat(_) |
           Secondary(_),
         )
@@ -1018,7 +1097,6 @@ let rec refined_by_binder =
       TypAbs(_) |
       TypParamAp(_) |
       TypTuple(_) |
-      ProofOf(_) |
       ProdProjection(_) |
       ProdExtension(_) |
       Sig(_),
@@ -1174,8 +1252,6 @@ let prepend_pat_mark =
 let embedded_typ = (ctx, ty) =>
   Typ.normal_form(~forms=Typ.normal_forms_in(ctx), ctx, ty);
 
-let elab_ascription_salt = "elab-ascription";
-
 /* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
    aliases. The cast's id derives from `d`'s, so that results are reused after an
    edit.
@@ -1189,11 +1265,7 @@ let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
     if (Typ.equal_up_to_aliases(ctx, ty, t)) {
       d;
     } else {
-      IdTagged.derived(
-        ~salt=elab_ascription_salt,
-        Exp.rep_id(d),
-        Asc(d, Lazy.force(expanded)): Exp.term,
-      );
+      IdTagged.elab_ascription(d, Asc(d, Lazy.force(expanded)): Exp.term);
     };
 };
 
@@ -1280,6 +1352,49 @@ let rec ascribe_parts =
 let ascribe_argument = (ctx: Ctx.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
   ascribe_parts(~fits=Typ.is_more_precise(ctx), ctx);
 
+/* `cast` applied to `d`, of type `t`: the argument of a function, or an element
+   of a list. `cast` can put its casts inside a tuple or parentheses, so in
+   several places. in_program follows one, so this records them itself. */
+let cast_in_program =
+    (cast: (Exp.t, Typ.t) => Exp.t, d: Exp.t, t: Typ.t, m: Map.t)
+    : (Exp.t, Map.t) => {
+  let casted = cast(d, t);
+  let m =
+    switch (casted.term) {
+    /* ascribe_parts can change these from within. A cast around the
+       whole leaves the program at every existing id alone. */
+    | Parens(_)
+    | Projector(_)
+    | Tuple(_) when !phys_equal(casted, d) =>
+      record_paths(~cast_parts=true, ~around=[], Exp.value_path(casted), m)
+    | _ => m
+    };
+  (casted, m);
+};
+
+/* A deferred application passes the supplied arguments on just as
+   an ordinary application does. Cast them now, leaving its slots open. */
+let cast_arguments = (ctx, ty_ins, infos, elabs, m) => {
+  let (m, elabs) =
+    List.fold_map(
+      List.zip_exn(elabs, List.zip_exn(infos, ty_ins)),
+      ~init=m,
+      ~f=(m, (elab, (arg: Info.exp, ty_in))) => {
+        let (elab, m) =
+          Exp.is_deferral(arg.user_term)
+            ? (elab, m)
+            : cast_in_program(
+                ascribe_argument(ctx, ty_in),
+                elab,
+                arg.elab_syn_ty,
+                m,
+              );
+        (m, elab);
+      },
+    );
+  (elabs, m);
+};
+
 /* For what goes into a list of `ty`, or into a constructor that takes a `ty`:
    only what is of that very type fits, as a list says of its elements what they
    are, and a constructor of its argument. */
@@ -1314,9 +1429,8 @@ let ascribe_constructor = (d: Exp.t): Exp.t =>
 
 /* A pattern `p` whose value is first cast to [ty]. */
 let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
-  IdTagged.derived(
-    ~salt=elab_ascription_salt,
-    Pat.rep_id(p),
+  IdTagged.elab_ascription(
+    p,
     Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
   );
 
@@ -1362,9 +1476,16 @@ let rec without_idle_types = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): Pat.t => {
   | (Projector(data, p), _) => Projector(data, go(ty, p)) |> rewrap
   | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
     Tuple(
-      List.map2_exn(ps, tys, ~f=(p, ty) =>
-        TupleEntry.map(go(TupleEntry.value(ty)), p)
-      ),
+      List.map2_exn(ps, tys, ~f=(p, ty)
+        /* The entry in this position supplies no type to a name whose
+           label it cannot have. Keep the name's own annotation then. */
+        =>
+          TupleEntry.may_line_up(
+            TupleEntry.term_claim(p),
+            Typ.label_claim(ty),
+          )
+            ? TupleEntry.map(go(TupleEntry.value(ty)), p) : p
+        ),
     )
     |> rewrap
   /* A type on a part of anything else stays there. It is always right to leave
@@ -1430,30 +1551,23 @@ let fixpoint =
   FixF(p, ascribe(ctx, Some(whole), def, def_ty), env);
 };
 
-/* Whether an ascription with id `id`, of a term with id `inner`, was inserted
-   by elaboration. */
-let is_inserted = (id: Id.t, ~inner: Id.t): bool =>
-  Id.equal(id, Id.derive(~salt=elab_ascription_salt, inner));
-
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   switch (d.term) {
-  | Asc(inner, _) when is_inserted(Exp.rep_id(d), ~inner=Exp.rep_id(inner)) =>
-    Some(inner)
+  | Asc(inner, _) when IdTagged.is_elab_ascription(d, inner) => Some(inner)
   | _ => None
   };
 
 /* An elaborated pattern with only the ascriptions the program writes. */
-let without_inserted_casts: Pat.t => Pat.t =
-  Pat.map_term(~f_pat=(continue, p) =>
+let without_inserted_casts = (pat: Pat.t): Pat.t => {
+  let rec strip = (continue, p: Pat.t) =>
     switch (p.term) {
-    | Asc(inner, _)
-        when is_inserted(Pat.rep_id(p), ~inner=Pat.rep_id(inner)) =>
-      continue(inner)
-    /* Any other pattern is not such an ascription. */
+    | Asc(inner, _) when IdTagged.is_elab_ascription(p, inner) =>
+      strip(continue, inner)
     | _ => continue(p)
-    }
-  );
+    };
+  Pat.map_term(~f_pat=strip, pat);
+};
 
 /* `d` without the ascription `ascribe` inserted on it, looking through
    parentheses and projectors for it. */
@@ -1485,7 +1599,6 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)

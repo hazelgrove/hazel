@@ -48,7 +48,6 @@ let is_implicit_typap = (e: Exp.t): bool =>
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -94,7 +93,6 @@ let is_implicit_typap = (e: Exp.t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -249,7 +247,6 @@ let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -305,7 +302,6 @@ and returned = (body: Exp.t): list(Typ.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -592,7 +588,6 @@ and compute_names_in = (part: Any.t): Names.t => {
     | LivelitName(_)
     | Var(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | Use(_)
@@ -652,7 +647,6 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Label(_)
     | Parens(_)
     | Projector(_)
-    | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_) => ignore(continue(t): Typ.t)
     };
@@ -688,7 +682,6 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | TupleExtension(_)
   | Module(_)
   | DrvQuote(_)
-  | ProofObject(_)
   | Forall(_) => Around
   /* stands for any of them: `let x : a = ?` elaborates as `typfun a -> ?` */
   | EmptyHole => Around
@@ -716,7 +709,7 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   /* pass the `poly` on to a part, which is asked in turn */
   | Let(p, def, _) =>
     Inside([Exp(Exp.fresh(Let(p, def, Exp.fresh(EmptyHole))))])
-  | Theorem(p, def, _) => Inside([Pat(p), Exp(def)])
+  | Theorem(h, def, _) => Inside([Hyp(h), Exp(def)])
   | TyAlias(tp, def, _) =>
     Inside([Exp(Exp.fresh(TyAlias(tp, def, Exp.fresh(EmptyHole))))])
   | Use(t, _) => Inside([Typ(t)])
@@ -921,7 +914,6 @@ let example_instantiation =
     | LivelitName(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -1062,6 +1054,7 @@ let is_left_out = (ctx: Ctx.t, name: string): bool =>
         && String.equal(TyVar.written(in_term), name)
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => false,
   );
 
@@ -1223,7 +1216,6 @@ let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   | Deferral
   | Label(_)
   | Rec(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => None
@@ -1314,7 +1306,6 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -1342,14 +1333,14 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   | ModuleExp(_) => None
   };
 
-let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
+let strip_layer = (recurse, continue, e: Exp.t): Exp.t =>
   switch (e.term) {
   /* What is bound to `f` is called `f` on the outermost abstraction only. */
   | TypFun(tp, body, name) when is_implicit_tpat(tp) =>
-    let body = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body);
+    let body = recurse(body);
     Exp.map_fn_name(written => Option.first_some(written, name), body);
   | TypAp(fn, _) when is_implicit_typap(e) =>
-    let fn = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, fn);
+    let fn = recurse(fn);
     {
       ...fn,
       annotation: e.annotation,
@@ -1373,7 +1364,6 @@ let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -1399,7 +1389,16 @@ let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   | Projector(_)
   | Module(_)
   | ModuleExp(_) => continue(e)
-  }
+  };
+
+let rec strip_exp_head = e => strip_layer(strip_exp_head, Fun.id, e);
+
+let rec strip_exp_f = (continue, e) =>
+  strip_layer(
+    Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f),
+    continue,
+    e,
+  )
 /* At the root of a type in a term: its insides are left alone. */
 and strip_typ_f = (_continue, ty: Typ.t): Typ.t => strip_typ(ty);
 

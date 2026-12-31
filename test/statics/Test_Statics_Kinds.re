@@ -21,8 +21,8 @@ open Test_Statics_Prelude;
    Generated: declarations with several parameters, recursive ones too, modules
    of such definitions, `rec`, `abs` and `poly`, applications in full, with
    deferred slots, and curried, sums, records, and entries of modules and of
-   records, extensions of tuple types and signatures. Not generated: the types
-   of proofs. */
+   records, extensions of tuple types and signatures. In wild programs a
+   label can repeat. Not generated: the types of proofs. */
 
 type member =
   | ValueMember
@@ -354,11 +354,14 @@ module Gen = {
       Rec(x, typ(bind_own(x, k, env), k, fuel, rs));
     };
     /* And so can an entry. */
+    let fields = (part, rs) => {
+      let first = env.wild && one_in(3, rs) ? "y" : "x";
+      Record([(first, part(rs)), ("y", part(rs))]);
+    };
     let entry = rs => {
       let part = rs => typ(env, Type, fuel / 2, rs);
       bool(rs)
-        ? recursive_entry(part(rs), rs)
-        : Entry(Record([("x", part(rs)), ("y", part(rs))]), "y");
+        ? recursive_entry(part(rs), rs) : Entry(fields(part, rs), "y");
     };
     let forms =
       switch (k) {
@@ -368,7 +371,7 @@ module Gen = {
           (rs => List(part(env, rs))),
           (rs => Arrow(part(env, rs), part(env, rs))),
           (rs => Tuple(part(env, rs), part(env, rs))),
-          (rs => Record([("x", part(env, rs)), ("y", part(env, rs))])),
+          fields(part(env)),
           (
             rs => Sum(List.init(1 + int_bound(1, rs), ~f=_ => part(env, rs)))
           ),
@@ -1518,6 +1521,65 @@ let qcheck_recorded =
     },
   );
 
+let repeated_fields =
+  Alcotest.test_case(
+    "a repeated field keeps its duplicate marks and drops its label",
+    `Quick,
+    () => {
+      let check_field = (~extra_marks=[], defs, ty, rhs) => {
+        let src = defs ++ "let v : " ++ ty ++ " = " ++ rhs ++ " in v.y";
+        let exp = AtOnce.exp(src);
+        let (m, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let sorted =
+          List.sort(~compare=(a, b) =>
+            String.compare(show_issue(a), show_issue(b))
+          );
+        Alcotest.(check(list(testable_issue)))(
+          src,
+          sorted([
+            Marks([DuplicateLabel("y", FTemp.Typ.label("y"))]),
+            Marks([DuplicateLabel("y", FTemp.Typ.label("y"))]),
+            ...extra_marks,
+          ]),
+          sorted(List.map(errors(m), ~f=((_, ms)) => Marks(ms))),
+        );
+        Alcotest.(check(option(testable_typ)))(
+          src,
+          Some(
+            List.is_empty(extra_marks)
+              ? Typ.temp(Atom(Int)) : Typ.temp(Unknown(Internal)),
+          ),
+          synthesized_type(m, exp),
+        );
+      };
+      let pair = "(y=Int, y=Bool)";
+      let not_found = [Marks([LabelNotFound(Tuple, "y", [])])];
+      check_field(~extra_marks=not_found, "", pair, "(1, true)");
+      check_field(
+        ~extra_marks=not_found,
+        "",
+        "(box=" ++ pair ++ ").box",
+        "(1, true)",
+      );
+      /* Extending `(y=Int)` with `(y=Int, y=Bool)` drops the repeated labels
+         on the right, leaving `(y=Int, Int, Bool)`. */
+      check_field("", "((y=Int) ... " ++ pair ++ ")", "(y=1, 2, true)");
+      check_field(
+        ~extra_marks=not_found,
+        "type Id(a) = a in ",
+        "Id(" ++ pair ++ ")",
+        "(1, true)",
+      );
+      check_field(
+        ~extra_marks=not_found,
+        "type F(a,b) = (y=a, y=b) in ",
+        "F(Int,Bool)",
+        "(1, true)",
+      );
+    },
+  );
+
 /* Types that take something from a parameter `p`. Each way to write a type
    around another leaves it what it is, so `p` is a parameter still, and a `?` is
    one still. */
@@ -1688,7 +1750,7 @@ let from_an_unknown_type =
         ],
       ),
       (
-        "(type y = ? in ?) : proof_of ? : y.x end",
+        "theorem t = ((type y = ? in ?) : y.x) in ()",
         ["Type variable: TypFreeTypeVariable"],
       ),
       ("1 : Nope.b", ["Type variable: TypFreeTypeVariable"]),
@@ -2279,5 +2341,6 @@ let tests = (
         );
       },
     ),
+    repeated_fields,
   ],
 );

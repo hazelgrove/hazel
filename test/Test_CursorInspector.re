@@ -216,6 +216,7 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
             String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           }
         ),
@@ -299,17 +300,7 @@ let named = (name: string, label: Info.label): bool =>
   | _ => false
   };
 
-/* The inspector's text with the caret at ¦ in [code] */
-let at_caret = (code: string): string => {
-  let z = Test_Editing.parse_zipper(code);
-  let { info_map, _ }: Haz3lcore.CachedStatics.t =
-    Haz3lcore.CachedStatics.init(
-      ~settings=CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      ~root=Exp,
-      z,
-    );
+let inspector_text = (z, info_map) => {
   Web.CursorInspector.view(
     ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
     {
@@ -323,6 +314,90 @@ let at_caret = (code: string): string => {
   |> String.split_on_chars(~on=[' ', '\n'])
   |> List.filter(~f=word => !String.is_empty(word))
   |> String.concat(~sep=" ");
+};
+
+let editor_statics =
+    (~settings=CoreSettings.on, ~is_dynamic_term=false, ~stitch=Fn.id, z) =>
+  Haz3lcore.CachedStatics.init(
+    ~settings,
+    ~is_dynamic_term,
+    ~stitch,
+    ~root=Exp,
+    z,
+  );
+
+/* The inspector's text with the caret at ¦ in [code] */
+let at_caret = (code: string): string => {
+  let z = Test_Editing.parse_zipper(code);
+  inspector_text(z, editor_statics(z).info_map);
+};
+
+/* Inspect the ids actually printed in the name slot, including its children. */
+let check_name = (~wrong, code, z, cs: Haz3lcore.CachedStatics.t, cls, count) => {
+  open Haz3lcore;
+  let map = cs.info_map;
+  let theorem =
+    find(infos_in(map), ~f=info =>
+      switch (Info.cls_of(info)) {
+      | Exp(Theorem) => true
+      | _ => false
+      }
+    );
+  let name =
+    switch (Segment.find_ctx(Zipper.zip(z), Info.id_of(theorem))) {
+    | Some((_, _, Tile({ children: [name, _], _ }))) => name
+    | _ => failf("missing theorem in %s", code)
+    };
+  let ids = Segment.IDs.all(name) |> List.filter(~f=Id.Map.mem(map));
+  check(int, code ++ " name pieces", count, List.length(ids));
+  check(bool, code ++ " theorem marked", false, Info.is_error(theorem));
+  let root = Segment.root_id(Segment.skel(~sort=Hyp, name), name);
+  let sort = Info.sort_of(Id.Map.find_exn(map, root));
+  check(string, code ++ " name sort", "Hyp", Sort.to_string(sort));
+  let marked = List.mem(cs.error_ids, root, ~equal=Id.equal);
+  check(bool, code ++ " name marked", wrong, marked);
+  let message = wrong ? "Not a valid theorem name" : cls;
+  let expected = "Hyp / " ++ cls ++ " " ++ message;
+  List.iter(
+    ids,
+    ~f=id => {
+      let at = Move.jump_to_id_indicated(z, id) |> Option.value_exn;
+      check(string, code, expected, inspector_text(at, map));
+    },
+  );
+};
+
+let theorem_name = (~prefix="", ~wrong=false, name, cls, count) => {
+  let code = prefix ++ "theorem " ++ name ++ " = true in 1";
+  test_case(
+    "code and result of " ++ code,
+    `Quick,
+    () => {
+      let z = Test_Editing.parse_text(code);
+      let settings = {
+        ...CoreSettings.on,
+        evaluation: {
+          ...CoreSettings.on.evaluation,
+          show_fn_bodies: true,
+        },
+      };
+      let cs = editor_statics(~settings, z);
+      let (result, _) =
+        Evaluator.evaluate(~env=Builtins.env_init, cs.elaborated);
+      let display =
+        Web.CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp, result);
+      let out = display.editor.state.zipper;
+      let dynamic =
+        editor_statics(
+          ~settings,
+          ~is_dynamic_term=true,
+          ~stitch=_ => result,
+          out,
+        );
+      check_name(~wrong, "result " ++ code, out, dynamic, cls, count);
+      check_name(~wrong, code, z, cs, cls, count);
+    },
+  );
 };
 
 /* The inspector's text for the one expression or pattern of [code] that
@@ -390,6 +465,7 @@ let without_warnings = (info: Info.t): Info.t =>
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => fail("unexpected warning")
@@ -509,6 +585,14 @@ let tests = (
   "CursorInspector",
   warning_law
   @ [
+    theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
+    theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
+    theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),
+    theorem_name(~wrong=true, "_", "Invalid theorem name", 1),
+    theorem_name(~wrong=true, "t : Int", "Invalid theorem name", 3),
+    theorem_name("?", "Theorem name hole", 1),
+    /* A valid theorem survives evaluation in a function body. */
+    theorem_name(~prefix="fun _ -> ", "t", "Theorem name", 1),
     test_case(
       "an error hides the warning",
       `Quick,
@@ -1806,9 +1890,19 @@ let tests = (
             "let x : (a=Int, b=Bool) = (b=1,¦ a=2) in x",
             "( a = Int , b = Int ) inconsistent with expected type ( a = Int , b = Bool ) after reordering by labels",
           ),
+          /* At the function the label has yet to be added, also inside
+             an implicit type function. */
+          (
+            "let g : (l=Int -> ?) = fun¦ x -> x in g",
+            "Int -> Int consistent with expected type Int -> ? lifted to ( l = Int -> Int ) by automatically adding label l",
+          ),
           (
             "let g : (l=a -> ?) = fun¦ x -> x in g",
-            "( l = a -> a ) consistent with expected type ( l = a -> ? ) lifted to ( l = a -> a ) by automatically adding label l",
+            "a -> a consistent with expected type a -> ? lifted to ( l = a -> a ) by automatically adding label l",
+          ),
+          (
+            "let v : (poly p -> (x=Int)) = 1¦ in v",
+            "Int equals expected type lifted to ( x = Int ) by automatically adding label x",
           ),
           /* An expression says it. */
           ("let x : Int = 5¦ in x", "Int equals expected type"),
@@ -2407,7 +2501,7 @@ let tests = (
             ),
             (
               "module M : { let x : (l = poly a -> a -> a) } = { let x = fun y : a -> y } in M.x",
-              words("a -> a ( l = ( poly a -> a -> a ) ) l"),
+              words("a -> a ( l = poly a -> a -> a ) l"),
             ),
             /* the pair's own labels are not lifted into */
             (
@@ -2520,6 +2614,94 @@ let tests = (
               Haz3lcore.ErrorPrint.all(statics(parse_exp(code))),
             ),
           )
+        );
+      },
+    ),
+    test_case(
+      "Dynamic unmatched-value mark renders rejected value message",
+      `Quick,
+      () => {
+        let render_unmatched = code => {
+          let (_, elab) =
+            StandaloneProgram.statics_and_elab(parse_exp(code));
+          let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+          let cs =
+            Haz3lcore.CachedStatics.init_from_term(
+              ~settings=CoreSettings.on,
+              ~is_dynamic_term=true,
+              result,
+            );
+          let marked =
+            List.filter_map(cs.error_ids, ~f=id =>
+              switch (Id.Map.find(cs.info_map, id)) {
+              | Some(InfoExp({ marks, _ }) as info)
+                  when
+                    List.exists(
+                      marks,
+                      ~f=
+                        fun
+                        | InexhaustiveMatch(_, _, Exp(_)) => true
+                        | _ => false,
+                    ) =>
+                Some(info)
+              | _ => None
+              }
+            );
+          switch (marked) {
+          | [info] =>
+            view_of(~inject_global=_ => Ui_effect.Ignore, info)
+            |> H.inner_text
+          | found =>
+            failf(
+              "expected one dynamic unmatched mark in %s, got %d",
+              code,
+              List.length(found),
+            )
+          };
+        };
+        let types = "type T = + C(?) in type U = + K in type V = + L(Int) in ";
+        let plain_msg = render_unmatched(types ++ "(fun K : ? -> 3)(L(2))");
+        check(
+          bool,
+          "plain dynamic unmatched message: " ++ plain_msg,
+          true,
+          String.is_substring(
+            plain_msg,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(plain_msg, ~substring="2"),
+        );
+        let ctr_msg =
+          render_unmatched(types ++ "case C(L(2)) | C(K) => 0 end");
+        check(
+          bool,
+          "constructor dynamic unmatched message: " ++ ctr_msg,
+          true,
+          String.is_substring(
+            ctr_msg,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(ctr_msg, ~substring="C"),
+        );
+        let static_nomeet =
+          find(
+            infos("case 1 | 2 => 0 | 3 => true end"),
+            ~f=
+              fun
+              | InfoExp({ cls: Exp(Match), _ }) => true
+              | _ => false,
+          )
+          |> view_of(~inject_global=_ => Ui_effect.Ignore)
+          |> H.inner_text;
+        check(
+          bool,
+          "static inexhaustive with NoMeet: " ++ static_nomeet,
+          true,
+          String.is_substring(
+            static_nomeet,
+            ~substring=
+              ". Case expression is inexhaustive. An example of a missing pattern is",
+          ),
         );
       },
     ),

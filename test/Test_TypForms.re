@@ -4,6 +4,7 @@
 
 open Alcotest;
 open Language;
+module Abbreviate = Haz3lcore.Abbreviate;
 
 let t = (term: Typ.term): Typ.t => Typ.fresh(term);
 let tp = (term: TPat.term): TPat.t => TPat.fresh(term);
@@ -94,7 +95,6 @@ let forms = (): list((string, Typ.t)) => [
       ),
     ),
   ),
-  ("proof", t(ProofOf(exp(Var("p"))))),
   (
     "projection",
     t(ProdProjection(record("x", int_()), label_of(Label("x")))),
@@ -222,7 +222,6 @@ let one_part_changed = (): list((string, Typ.t)) => [
       ),
     ),
   ),
-  ("proof", t(ProofOf(exp(Var("q"))))),
   (
     "projection",
     t(ProdProjection(record("x", bool_()), label_of(Label("x")))),
@@ -876,10 +875,6 @@ let shape_tests = [
   ),
 ];
 
-/* The columns by which a shortened type can be over its limit: widths are
-   estimated, as parentheses and spaces are the printer's to place. */
-let slack = 2;
-
 let show_typ = (ty: Typ.t): string =>
   Haz3lcore.ExpToSegment.any_to_segment(
     ~settings=Test_Abbreviate.abbrev_settings,
@@ -887,22 +882,18 @@ let show_typ = (ty: Typ.t): string =>
   )
   |> Test_Abbreviate.seg_to_str;
 
-/* At every limit, [ty] is hardly wider, and what it lacks is marked. */
+/* At every limit, [ty] fits, and what it lacks is marked. */
 let abbreviated_typ = (~every=1, ty: Typ.t) => {
   let full = show_typ(ty);
   for (i in 0 to (String.length(full) + 9) / every) {
     let limit = 1 + i * every;
     let shown =
-      show_typ(fst(Abbreviate.abbreviate_typ(~available=limit, ty)));
-    if (Test_Abbreviate.display_width(shown) > limit + slack) {
+      show_typ(fst(Test_Abbreviate.abbreviate_typ(~available=limit, ty)));
+    if (Test_Abbreviate.display_width(shown) > limit) {
       failf("%s within %d columns is %s", full, limit, shown);
     };
-    if (!(
-          String.equal(shown, full)
-          || String.is_substring(shown, ~substring=Abbreviate.flat_ellipses)
-          || String.mem(shown, '?')
-        )) {
-      failf("%s is cut to %s, with no mark", full, shown);
+    if (!Test_AbbreviateCuts.is_a_cut_of(~shown, full)) {
+      failf("%s is cut to %s, which is not it with marks", full, shown);
     };
   };
 };
@@ -967,9 +958,10 @@ let endings = (): list((string, Any.t)) => {
   ];
 };
 
-/* Of all budgets in the full tests, and one in three in the quick ones. */
+/* Measure the complete sweep in the full run. Keep representative cuts
+   in the quick run, which now prints several candidates at each width. */
 let at_budgets = (name, holds: (~every: int) => unit) => [
-  test_case(name, `Quick, () => holds(~every=3)),
+  test_case(name, `Quick, () => holds(~every=16)),
   test_case(name ++ ", every one", `Slow, () => holds(~every=1)),
 ];
 
@@ -977,30 +969,37 @@ let abbreviate_tests =
   at_budgets(
     "each type form fits its budget, alone and as an operand", (~every) => {
     let abbreviated_typ = abbreviated_typ(~every);
-    /* A projector is left out: the editor can fold a type, but
-       abbreviation keeps the projector without charging for its
-       `^^fold(…)`, so it can exceed the budget. */
-    let shown =
-      List.filter(forms(), ~f=((n, _)) => !String.equal(n, "projector"));
     List.iter(
-      shown,
+      forms(),
       ~f=((_, ty)) => {
         abbreviated_typ(ty);
-        abbreviated_typ(arrow(ty, int_()));
-        abbreviated_typ(arrow(int_(), ty));
-        abbreviated_typ(t(List(ty)));
-        abbreviated_typ(t(Sig([sig_item(SigType(tvar("T"), ty))])));
+        if (every == 1) {
+          abbreviated_typ(arrow(ty, int_()));
+          abbreviated_typ(arrow(int_(), ty));
+          abbreviated_typ(t(List(ty)));
+          abbreviated_typ(t(Sig([sig_item(SigType(tvar("T"), ty))])));
+        };
       },
     );
   })
   @ [
+    test_case(
+      "a list type applied to unit needs a space",
+      `Quick,
+      () => {
+        let unit = () => tuple([]);
+        let ty = t(TypParamAp(t(List(unit())), unit()));
+        check(string, "full", "[()] (())", show_typ(ty));
+        abbreviated_typ(ty);
+      },
+    ),
     test_case(
       "an ample budget keeps a signature ending in any term whole", `Quick, () =>
       List.iter(
         endings(),
         ~f=((n, thing)) => {
           let ty = t(Sig([sig_item(MultiHole([thing]))]));
-          let (kept, _) = Abbreviate.abbreviate_typ(~available=200, ty);
+          let (kept, _) = Test_Abbreviate.abbreviate_typ(~available=200, ty);
           check(string, n, show_typ(ty), show_typ(kept));
         },
       )
@@ -1009,14 +1008,14 @@ let abbreviate_tests =
 
 let qcheck_room_enough =
   QuickAndSlow.law(
-    ~quick=250,
+    ~quick=80,
     ~count=1000,
     "With room enough, a type is kept as it is",
     QCheck_Util.arb_typ(~minimal_idents=true, 12),
     ty =>
     String.equal(
       show_typ(ty),
-      show_typ(fst(Abbreviate.abbreviate_typ(~available=10_000, ty))),
+      show_typ(fst(Test_Abbreviate.abbreviate_typ(~available=10_000, ty))),
     )
   );
 
@@ -1037,7 +1036,7 @@ let menhir_tests = [
       programs,
       ~f=source => {
         open MenhirParser;
-        let ast = Interface.parse_program(source);
+        let ast = Haz3lcore.FastParse.parse_program(source);
         let again =
           Conversion.Exp.of_core(Conversion.Exp.of_menhir_ast(ast));
         check(string, source, AST.show_exp(ast), AST.show_exp(again));
@@ -1350,37 +1349,38 @@ let member_patterns = (): list(TPat.t) => [
 
 /* Sources for expressions of each shape a projection or an abbreviated
    module item can hold. */
-let shapes = [
-  "?",
-  "undefined",
-  "fun x -> x",
-  "typfun a -> 1",
-  "fix f -> f",
-  "let x = 1 in x",
-  "if true then 1 else 2",
-  "1; 2",
-  "1 :: []",
-  "[1] @ [2]",
-  "-1",
-  "1 + 2",
-  "(1 : Int)",
-  "x.a",
-  "case 1 | _ => 2 end",
-  "test true end",
-  "type T = Int in 1",
-  "f@<Int>",
-  "f(_, 1)",
-  "f(a)",
-  "x |> f",
-  "(1, 2)",
-  "()",
-  "[1, 2]",
-  "true",
-  "1.5",
-  "\"text\"",
-  "Abc",
-  "_",
-];
+/* Quick covers folding, ascription, projection, a tuple and an operator.
+   The full sweep puts every shape under both parents at every width. */
+let quick_shapes = ["fun x -> x", "(1 : Int)", "x.a", "(1, 2)", "[1] @ [2]"];
+
+let shapes =
+  quick_shapes
+  @ [
+    "?",
+    "undefined",
+    "typfun a -> 1",
+    "fix f -> f",
+    "let x = 1 in x",
+    "if true then 1 else 2",
+    "1; 2",
+    "1 :: []",
+    "-1",
+    "1 + 2",
+    "case 1 | _ => 2 end",
+    "test true end",
+    "type T = Int in 1",
+    "f@<Int>",
+    "f(_, 1)",
+    "f(a)",
+    "x |> f",
+    "()",
+    "[1, 2]",
+    "true",
+    "1.5",
+    "\"text\"",
+    "Abc",
+    "_",
+  ];
 
 let show_any = (any: Any.t): string =>
   Haz3lcore.(
@@ -1391,14 +1391,11 @@ let show_any = (any: Any.t): string =>
     |> Test_Abbreviate.seg_to_str
   );
 
-/* Every budget yields a rendering, and an ample one the whole term, except
-   that a function the printer folds is shown as `<function>`. */
-let sweep_exp = (e: Exp.t) => {
+/* Every budget yields the term with marks for parts, no wider than it, and an
+   ample one the whole term, except that a function the printer folds is shown as
+   `<function>`. */
+let sweep_exp = (~every, e: Exp.t) => {
   let full = show_any(Exp(e));
-  for (budget in 0 to String.length(full) + 3) {
-    let (kept, _) = Abbreviate.abbreviate_exp(~available=budget, e);
-    check(bool, full, true, !String.is_empty(show_any(Exp(kept))));
-  };
   /* `<function>` is invalid text, so a space sets it off from a `.`. */
   let whole =
     List.fold(
@@ -1410,7 +1407,19 @@ let sweep_exp = (e: Exp.t) => {
       ~f=(shown, (folded, abbreviated)) =>
       String.substr_replace_all(shown, ~pattern=folded, ~with_=abbreviated)
     );
-  let (kept, _) = Abbreviate.abbreviate_exp(~available=200, e);
+  for (i in 0 to (String.length(full) + 3) / every) {
+    let budget = i * every;
+    let (kept, _) = Test_Abbreviate.abbreviate_exp(~available=budget, e);
+    let shown = show_any(Exp(kept));
+    check(
+      bool,
+      Printf.sprintf("%s within %d columns: %s", whole, budget, shown),
+      true,
+      Test_Abbreviate.display_width(shown) <= max(1, budget)
+      && Test_AbbreviateCuts.is_a_cut_of(~shown, whole),
+    );
+  };
+  let (kept, _) = Test_Abbreviate.abbreviate_exp(~available=200, e);
   check(string, "ample budget", whole, show_any(Exp(kept)));
 };
 
@@ -1557,20 +1566,20 @@ let coverage_tests =
         t(ProdProjection(var("t"), label_of(Label("abc")))),
       )
     ),
-    test_case(
-      "projections and module items of each shape abbreviate", `Quick, () =>
+  ]
+  @ at_budgets("projections and module items abbreviate", (~every) => {
+      let sweep_exp = sweep_exp(~every);
       List.iter(
-        shapes,
+        every == 1 ? shapes : quick_shapes,
         ~f=source => {
-          let e = Test_Abbreviate.parse(source);
+          let e = AtOnce.exp(source);
           sweep_exp(exp(Dot(e, label_of(Label("abc")))));
           sweep_exp(
             exp(Module([mod_item(ModExp(e)), mod_item(EmptyHole)])),
           );
         },
-      )
-    ),
-  ]
+      );
+    })
   @ at_budgets("signatures of each item abbreviate at every budget", (~every) =>
       List.iter(
         endings()
@@ -1587,6 +1596,7 @@ let coverage_tests =
             | Typ(ty) => sig_item(SigType(tvar("T"), ty))
             | Exp(_)
             | Mod(_)
+            | Hyp(_)
             | MPat(_)
             | Rul(_)
             | Drv(_)
@@ -1596,14 +1606,15 @@ let coverage_tests =
           let ty = t(Sig([item, sig_item(SigLet(pat(Var("z"))))]));
           for (i in 0 to 60 / every) {
             let budget = i * every;
-            let (kept, _) = Abbreviate.abbreviate_typ(~available=budget, ty);
+            let (kept, _) =
+              Test_Abbreviate.abbreviate_typ(~available=budget, ty);
             let shown = show_any(Typ(kept));
             check(bool, n, true, !String.is_empty(shown));
             check(
               bool,
               Printf.sprintf("%s within %d columns: %s", n, budget, shown),
               true,
-              Test_Abbreviate.display_width(shown) <= max(1, budget) + slack,
+              Test_Abbreviate.display_width(shown) <= max(1, budget),
             );
           };
         },
