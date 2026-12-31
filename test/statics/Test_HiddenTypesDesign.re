@@ -600,6 +600,15 @@ f(B)|},
         "module M : { let x : Int } = { let x = 1; let y = 2 } in\nM.y",
         Errors(["y: Module has no member y; its members are x"]),
       ),
+      /* x is called by the view of p, and p, which is x, ends with it. */
+      row(
+        "a thing whose type is not bound, seen by a signature where its names end",
+        "module M = { type y = free; let p : { type E = Int; let q : E } = (let x : y = free in x) } in 1",
+        Errors([
+          "free: Type variable free is not bound",
+          "free: Variable free is not bound",
+        ]),
+      ),
       row(
         "a hole hides nothing",
         "module M : { type T = ?; let x : T } = { type T = Int; let x = 1 } in\nM.x + 1",
@@ -1867,6 +1876,28 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
         two
         ++ "let mk = fun (m : Counter) -> fun (k : Counter) -> { module X = m; module Z = k; let y = m.start } in let r = mk(A)(O) in r.Z.read(r.y)",
         Errors(["r.y: Expecting type r.Z.T but got inconsistent type r.X.T"]),
+      ),
+      row(
+        "a module that shows none of what it is",
+        two
+        ++ "let mk = fun (n : Int) -> (module L : Counter = { type T = Int; let start = n; let next(k) = k; let read(k) = k } in module M = { module I = L } in { module B = (M : {}); let v = M.I.start }) in mk(1).v + 1",
+        Errors([
+          "{ module B = (M:{}); let v = M.I.start }: Type L.T is hidden and L goes out of scope here. Return it in a module together with L",
+        ]),
+      ),
+      row(
+        "the same at the end of a module",
+        two
+        ++ "module W = { module Q = (module L : Counter = { type T = Int; let start = 1; let next(k) = k; let read(k) = k } in module M = { module I = L } in { module B = (M : {}); let v = M.I.start }) } in W.Q.v + 1",
+        Errors(["W.Q.v: Expecting type Int but got inconsistent type L~.T"]),
+      ),
+      row(
+        "in a tuple that is a member, at the end of the module",
+        two
+        ++ "module W = { let p = ((module L : Counter = { type T = Int; let start = 1; let next(k) = k; let read(k) = k } in { module I = L; let v = L.start }), 1) } in (W.p : Bool)",
+        Errors([
+          "W.p: Expecting type Bool but got inconsistent type ({ module I:Counter; let v:I.T }, Int)",
+        ]),
       ),
       row(
         "no member is the first",
