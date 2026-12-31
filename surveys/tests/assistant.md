@@ -69,3 +69,20 @@ These are reads of the named functions and their consumers. The test names ident
 ## Planned switches
 
 Chosen before the baseline run. Reverse numbered matches, omit reference rewriting, omit fusion padding, reuse old diff text, prepend at the end, skip probe removal, skip collapse, ignore an insert_before path, leave the old name in subtask ordering and leave the deleted task active. I use the detailed ten-switch limit and rerun survivors at two further seeds.
+
+## What the planted mistakes showed
+
+I built all ten switches together, enabled one per process and reversed the patch. I used group filters and -e. In this runner -e still printed multiple failures. These are the first failing examples at seed 42. Only survivors ran again, at 137 and 941. These groups are fixed examples, so the extra seeds give no new draws.
+
+| Change | Witness before |
+|---|---|
+| reverse the sorted matches | ModuleMembers 27, also HighLevelNodeMap 3 |
+| leave references unchanged | UpdatePattern 1 |
+| skip pad_fusing_edges in splice | survived, including Insert 9 on the bare hole |
+| use old segment on both sides of AgentToolExec diff | survived |
+| move to end for boundary Before | survived |
+| return original zipper for remove_probe | survived |
+| ignore Collapse | AgentContext 4 |
+| discard a supplied insert_before path | CompositionUtils.action_of 5 |
+| keep stale ordering on subtask rename | Agent UX 22 |
+| keep active pointer when deleting task | survived |
