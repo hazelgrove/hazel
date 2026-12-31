@@ -179,7 +179,8 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
         @ (
           force_error || Info.is_error(ci)
             ? [errc]
-            : Info.is_warning(ci) && globals.settings.core.display_warnings
+            : Info.is_warning(ci)
+              && Language.CoreSettings.showing_warnings(globals.settings.core)
                 ? [warnc] : [okc]
         ),
       ),
@@ -1947,7 +1948,7 @@ let view_of_info =
     @ (
       switch (Info.warnings_of(ci)) {
       | [_, ..._] as warnings
-          when globals.settings.core.display_warnings && !Info.is_error(ci) => [
+          when Language.CoreSettings.showing_warnings(globals.settings.core) && !Info.is_error(ci) => [
           warning_view(~in_sidebar=false, warnings),
         ]
       | []
@@ -1991,7 +1992,8 @@ let inspector_view =
       clss([
         Info.is_error(ci)
           ? errc
-          : Info.is_warning(ci) && globals.settings.core.display_warnings
+          : Info.is_warning(ci)
+            && Language.CoreSettings.showing_warnings(globals.settings.core)
               ? warnc : okc,
       ]),
     ],
