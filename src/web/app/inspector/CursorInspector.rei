@@ -62,9 +62,3 @@ let mpat_view:
 let view:
   (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>
   Virtual_dom.Vdom.Node.t;
-
-/** The hole the caret implies, which the bar describes instead of the
-    indicated piece when quiver is on and the editor is editable. Exported
-    for Test_ImpliedHole. */
-let implied_hole:
-  (~quiver: bool, Cursor.cursor('action)) => option(Language.Info.t);

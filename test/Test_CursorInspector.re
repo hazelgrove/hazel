@@ -313,10 +313,24 @@ let named = (name: string, label: Info.label): bool =>
   | _ => false
   };
 
-let inspector_text =
-    (~read_only=false, ~implied_hole=lazy(None), ~indicate=false, z, info_map) => {
+let inspector_node =
+    (
+      ~quiver=true,
+      ~read_only=false,
+      ~implied_hole=lazy(None),
+      ~indicate=false,
+      z,
+      info_map,
+    ) => {
   Web.CursorInspector.view(
-    ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+    ~globals=
+      Web.Globals.Model.init(
+        ~settings={
+          ...Web.Settings.Model.init,
+          quiver,
+        },
+        (),
+      ),
     {
       ...Web.Cursor.empty,
       editor_read_only: read_only,
@@ -332,7 +346,11 @@ let inspector_text =
       entry_value: Haz3lcore.Indicated.entry_value(z, info_map),
     },
   )
-  |> H.unsafe_convert_exn
+  |> H.unsafe_convert_exn;
+};
+
+let inspector_text = node => {
+  node
   |> H.inner_text
   |> String.split_on_chars(~on=[' ', '\n'])
   |> List.filter(~f=word => !String.is_empty(word))
@@ -352,28 +370,30 @@ let editor_statics =
 /* The inspector's text with the caret at ¦ in [code] */
 let at_caret = (code: string): string => {
   let z = Test_Editing.parse_zipper(code);
-  inspector_text(z, editor_statics(z).info_map);
+  inspector_node(z, editor_statics(z).info_map) |> inspector_text;
 };
 
-let bar_text = (~read_only, input) => {
+let bar_text = (~quiver=true, ~read_only=false, input) => {
   let z = Test_TabDispatch.padding_zipper(input);
   let statics = Test_ImpliedHole.checked(z);
-  inspector_text(
+  inspector_node(
+    ~quiver,
     ~read_only,
     ~indicate=true,
     ~implied_hole=
       Lazy.from_fun(() => Haz3lcore.ImpliedHole.at_caret(~statics, z)),
     z,
     statics.info_map,
-  );
+  )
+  |> inspector_text;
 };
 
 /* The missing closing parenthesis adds a message and leaves the whole static report intact. */
 let missing_delimiter_keeps_statics = term => {
   let z = Test_TabDispatch.padding_zipper("¦(" ++ Programs.show(term));
   let map = editor_statics(z).info_map;
-  let ordinary = inspector_text(z, map);
-  let missing = inspector_text(~indicate=true, z, map);
+  let ordinary = inspector_node(z, map) |> inspector_text;
+  let missing = inspector_node(~indicate=true, z, map) |> inspector_text;
   !String.equal(ordinary, "Whitespace or Comment")
   && String.is_substring(missing, ~substring="Missing ) ")
   && String.equal(
@@ -451,7 +471,12 @@ let check_name = (~wrong, code, z, cs: Haz3lcore.CachedStatics.t, cls, count) =>
     ids,
     ~f=id => {
       let at = Move.jump_to_id_indicated(z, id) |> Option.value_exn;
-      check(string, code, expected, inspector_text(at, map));
+      check(
+        string,
+        code,
+        expected,
+        inspector_node(at, map) |> inspector_text,
+      );
     },
   );
 };
@@ -1204,6 +1229,51 @@ let tests = (
   warning_law
   @ delimiter_law
   @ [
+    test_case(
+      "an unmatched opener marks the header and keeps the type",
+      `Quick,
+      () => {
+        let z = Test_TabDispatch.padding_zipper("¦(1");
+        let node =
+          inspector_node(~indicate=true, z, editor_statics(z).info_map);
+        check(
+          int,
+          "error header",
+          1,
+          List.length(H.select(node, ~selector=".ci-header.error")),
+        );
+        check(
+          bool,
+          "type",
+          true,
+          String.is_substring(H.inner_text(node), ~substring="Int"),
+        );
+      },
+    ),
+    test_case(
+      "quiver selects the implied hole in the rendered bar",
+      `Quick,
+      () => {
+        let input = "let x : Int =¦ \nlet y = 2 in y";
+        let hole = bar_text(input);
+        let ordinary = bar_text(~quiver=false, input);
+        check(
+          bool,
+          hole,
+          true,
+          String.is_substring(
+            hole,
+            ~substring="Fillable by any expression of type Int",
+          ),
+        );
+        check(
+          bool,
+          ordinary,
+          true,
+          String.is_substring(ordinary, ~substring="Missing in"),
+        );
+      },
+    ),
     syntax_error_case("l¦et x = 1", Some("Missing in")),
     syntax_error_case("1 + 2)¦", Some("Missing (")),
     syntax_error_case("case¦ x | 1 => 2", Some("Missing end")),
