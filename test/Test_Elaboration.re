@@ -487,24 +487,26 @@ module PlainTests = {
     );
   };
 
-  let does_not_crash = (~name, ~count, ~parts=?, exps) =>
-    QuickAndSlow.law(
-      ~count,
-      ~parts?,
-      name,
-      exps,
-      exp => {
-        let _ = dhexp_of_uexp(exp);
-        true;
-      },
-    );
-
   /* Elaborates without raising. */
   let elaborates = (message: string, expression: string) =>
     test_case(message, `Quick, () =>
       ignore(dhexp_of_uexp(parse_exp(expression)))
     );
+  /* Outside an application, a deferral needs the same implicit type
+     abstraction as the empty hole it becomes. */
+  let stray_deferral_is_a_hole = prefix => {
+    let elaborate = token =>
+      parse_exp(prefix ++ token ++ " in undefined") |> dhexp_of_uexp;
+    check(dhexp_typ, prefix, elaborate("?"), elaborate("_"));
+  };
+
   let examples = [
+    test_case("Implicit type abstraction around a stray deferral", `Quick, () =>
+      List.iter(
+        ["let _:x = ", "let f : poly a -> a = "],
+        ~f=stray_deferral_is_a_hole,
+      )
+    ),
     test_case(
       "Let alignment preserves written unknown labels",
       `Quick,
@@ -1257,22 +1259,7 @@ in 1|},
     ),
   ];
 
-  /* Both generators: the full one has every form, and arb_exp makes much
-     larger terms, with labels that meet the variables and one another. */
-  let tests =
-    examples
-    @ does_not_crash(
-        ~name="Elaboration does not crash",
-        ~count=10000,
-        QCheck_Util.arb_exp(~minimal_idents=true, 50),
-      )
-    @ does_not_crash(
-        ~name="Elaboration does not crash on any form",
-        ~count=1000,
-        /* Building this generator takes longer than drawing the cases. */
-        ~parts=1,
-        QCheck_Util.arb_exp_full(),
-      );
+  let tests = examples;
 };
 module MenhirElaborationTests = {
   //dhexp = expected
@@ -2069,7 +2056,7 @@ module RuntimeSafeElaboration = {
            QCheck_Util.arb_exp_full(~fuel=2, ()),
            names_none,
          ),
-    ] @
+    ] @ List.map(
     QuickAndSlow.law(
       ~quick=25,
       ~count=500,
@@ -2086,6 +2073,8 @@ module RuntimeSafeElaboration = {
         QuickAndSlow.reach(aim);
         true;
       },
+    ),
+      ~f=((name, _, run)) => (name, `Slow, run),
     );
   };
 

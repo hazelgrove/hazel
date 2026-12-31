@@ -418,10 +418,14 @@ let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
   with_query(query, () => ScratchMode.integrate_share(~settings, model));
 };
 
-let share_roundtrip =
+let share_roundtrip = {
+  let skipped = QuickAndSlow.aim("texts with no fast parse to share");
   QuickAndSlow.law(
-    ~quick=10,
+    ~aims=[skipped],
+    ~quick=5,
     ~count=200,
+    ~slow_cases=
+      QCheck.pair(Test_MenhirFuzz.arb_fuzzed_full(), QCheck.int_bound(3)),
     "a share link keeps all the text and reopens its scratchpad",
     QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3)),
     (((text, choices), lines)) => {
@@ -431,7 +435,7 @@ let share_roundtrip =
         ++ String.make(lines, '\n');
       let seg =
         FastParse.of_text(~root=Exp, text)
-        |> Option.value_or_thunk(~default=() => QCheck.assume_fail());
+        |> Option.value_or_thunk(~default=() => QuickAndSlow.discard(skipped));
       let editor =
         CellEditor.Model.mk(Editor.Model.mk(Zipper.unzip(seg), ~root=Exp));
       let pad = ScratchMode.Scratchpad.mk_code(~name="Mine", ~editor, ());
@@ -468,6 +472,7 @@ let share_roundtrip =
       true;
     },
   );
+};
 
 let truncated_share = () => {
   let scratch = Editors.Store.load_scratch(~settings);
