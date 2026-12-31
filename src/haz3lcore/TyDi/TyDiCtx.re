@@ -196,6 +196,9 @@ let bound_aps =
             content: TyVar.written(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
           })
+        /* Only an arrow head supplies a result type for application,
+           and applying it helps only when the result fits but the name alone
+           does not. */
         | _ => None
         }
       | ConstructorEntry(_)
