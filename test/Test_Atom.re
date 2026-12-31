@@ -19,13 +19,41 @@ let decimal = (k, e) => float_of_string(Printf.sprintf("%de%d", k, e));
 
 /* Any 64 bits, and beside them short decimals: random bits nearly always need
    16 or 17 digits. */
-let any_float =
+let decimal_float =
   QCheck.make(
     ~print=Printf.sprintf("%.17g"),
     QCheck.Gen.(
       oneof([
         float,
         map2(decimal, QCheck.gen(short_digits), QCheck.gen(exponent)),
+      ])
+    ),
+  );
+
+/* Random bits rarely hit either zero or either infinity. */
+let any_float =
+  QCheck.make(
+    ~print=Printf.sprintf("%.17g"),
+    QCheck.Gen.(
+      oneof_weighted([
+        (4, QCheck.gen(decimal_float)),
+        (
+          1,
+          oneof_list([
+            0.,
+            (-0.),
+            Float.nan,
+            Float.infinity,
+            Float.neg_infinity,
+            5e-324,
+            1.7976931348623157e308,
+            (-0.5),
+            0.5,
+            2147483648.,
+            (-2147483648.),
+            (-2147483649.),
+          ]),
+        ),
       ])
     ),
   );
@@ -47,20 +75,20 @@ let needs_every_digit = (f: float): bool => {
 };
 
 /* Print the common operand once, and format a message only on failure. */
-let check_float = (x, ys) =>
-  if (!Float.is_inf(x)) {
-    let a = Atom.Float(x);
-    let printed = Atom.to_literal(a);
-    List.iter(ys, ~f=y =>
-      if (!Float.is_inf(y)) {
-        let b = Atom.Float(y);
-        let same = String.equal(printed, Atom.to_literal(b));
-        if (!Bool.equal(same, Atom.equal(a, b))) {
-          failf("%.17g and %.17g: same spelling = %b", x, y, same);
-        };
-      }
-    );
-  };
+let check_float = (x, ys) => {
+  let a = Atom.Float(x);
+  let printed = Atom.to_literal(a);
+  List.iter(
+    ys,
+    ~f=y => {
+      let b = Atom.Float(y);
+      let same = String.equal(printed, Atom.to_literal(b));
+      if (!Bool.equal(same, Atom.equal(a, b))) {
+        failf("%.17g and %.17g: same spelling = %b", x, y, same);
+      };
+    },
+  );
+};
 
 let tests = (
   "Atom",
@@ -109,9 +137,9 @@ let tests = (
       QCheck.Test.make(
         ~name="Any finite float prints as a decimal that reads back as it",
         ~count=1000,
-        any_float,
+        decimal_float,
         f => {
-          /* `any_float` draws any 64 bits, NaN and infinity included,
+          /* `decimal_float` draws any 64 bits, NaN and infinity included,
              and those have no decimal. */
           QCheck.assume(Float.is_finite(f));
           let text = Atom.to_literal(Float(f));
@@ -125,7 +153,7 @@ let tests = (
       QCheck.Test.make(
         ~name="No finite float prints more digits than it needs",
         ~count=1000,
-        any_float,
+        decimal_float,
         f => {
           QCheck.assume(Float.is_finite(f));
           needs_every_digit(f);
