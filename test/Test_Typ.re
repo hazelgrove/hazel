@@ -4148,6 +4148,56 @@ let normalize_tests = (
       },
     ),
     test_case(
+      "for X = Int and Y = X, the tail of Y’s names is X’s list",
+      `Quick,
+      () => {
+        let x = var("X");
+        let ctx =
+          Ctx.extend_alias(Ctx.empty, TyVar.of_written("X"), Id.mk(), int())
+          |> Ctx.extend_alias(_, TyVar.of_written("Y"), Id.mk(), x);
+        let names = ty => Typ.names_of(Typ.normalize(ctx, ty));
+        /* Copying the tail at each link costs quadratic space. */
+        switch (names(var("Y")), names(x)) {
+        | ([{ name, args: [] }, ...tail], [_] as original) =>
+          check(typ, "first name", var("Y"), name);
+          check(
+            Alcotest.bool,
+            "Y shares X's names",
+            true,
+            phys_equal(tail, original),
+          );
+        | _ => fail("expected Y = X and X = Int to have names")
+        };
+      },
+    ),
+    test_case(
+      "an alias inside a recursive type omits the binder's own name",
+      `Quick,
+      () => {
+        /* Bind the cycle directly so Y leads back to the binder of X. */
+        let binder = IdTagged.FreshGrammar.TPat.var("X");
+        let x = var("X");
+        let y = var("Y");
+        let ctx =
+          Ctx.extend_alias(
+            Ctx.empty,
+            TyVar.of_written("X"),
+            TPat.rep_id(binder),
+            rec_(binder, prod([x, y])),
+          )
+          |> Ctx.extend_alias(_, TyVar.of_written("Y"), Id.mk(), x);
+        switch (Typ.normalize(ctx, x).term) {
+        | Rec(_, { term: Prod([_, Unlabeled(via_y)]), _ }) =>
+          check(typ, "Y refers to X", x, via_y);
+          switch (Typ.names_of(via_y)) {
+          | [{ name, args: [] }] => check(typ, "the alias", y, name)
+          | _ => fail("only Y should name this occurrence")
+          };
+        | _ => fail("expected a recursive pair")
+        };
+      },
+    ),
+    test_case(
       "Type-level beta reduction",
       `Quick,
       () => {

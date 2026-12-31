@@ -684,9 +684,7 @@ let mentioned_vars = TypWalk.mentioned_vars;
 let also_called = (names: list(IdTagged.IdTag.called), ty: t): t =>
   switch (names) {
   | [] => ty
-  | [_, ..._] =>
-    let rest = IdTagged.called(ty);
-    IdTagged.with_called(List.is_empty(rest) ? names : names @ rest, ty);
+  | [_, ..._] => IdTagged.with_called(names @ IdTagged.called(ty), ty)
   };
 
 let rec names_of = (ty: t): list(IdTagged.IdTag.called) =>
