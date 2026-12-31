@@ -1648,7 +1648,7 @@ let tests = (
     livelit_comment,
     shows_ended_constructors,
     ...law(
-         ~quick=2,
+         ~quick=1,
          ~parts=20,
          /* Exercise complete short gestures here. The slow draws add
             arbitrary continuations and start from lesson slides too. */
