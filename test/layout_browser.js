@@ -563,6 +563,29 @@ async function tinyPane({page, scrolls}) {
   }
 }
 
+// Reproduce a result cell's isolation with a panel overlapping the menu.
+async function editorMenu(page) {
+  await scratch(page, "1", "1");
+  const editor = page.locator(".code-editor.selected").first();
+  await editor.evaluate(e => e.style.isolation = "isolate");
+  await editor.click({button: "right", position: {x: 50, y: 10}});
+  const menu = page.locator("#editor-context-menu");
+  await menu.waitFor();
+  await settle(page);
+  assert(await menu.evaluate(m => {
+    const panel = document.createElement("div");
+    panel.style.cssText = "position:fixed;inset:0;z-index:999";
+    document.body.append(panel);
+    const r = m.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + 12, r.top + 12);
+    panel.remove();
+    return m.contains(hit);
+  }), "the editor menu receives clicks above a neighbouring panel");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({state: "detached"});
+  await editor.evaluate(e => e.style.removeProperty("isolation"));
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
@@ -579,6 +602,7 @@ async function run(url, check) {
     await slides(h);
     if (check) {
       await sampleMenu(h.page);
+      await editorMenu(h.page);
       await firstFit(h, true);
       await tinyPane(h);
     }
