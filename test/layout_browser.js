@@ -572,6 +572,34 @@ async function valueSwitch(page) {
   }
 }
 
+// A pin survives the switch. Its display and Escape must follow its new role.
+async function pinnedValue(page) {
+  await scratch(page, "let f = fun x -> x + 1 in f(8)", "8");
+  const sample = await programSample(page, "9");
+  await sample.locator(".value").click();
+  await page.keyboard.press("p");
+  await settle(page);
+  const toggle = page.locator("#dynamics .dyn-glyph");
+  const after = page.locator(".refractors .after-code");
+  const inline = page.locator(".offside-wrapper .sample .value");
+  const drawer = page.locator(".below-wrapper:not(.program-value) .sample .value");
+  await toggle.click();
+  await drawer.click();
+  await page.keyboard.press("Escape");
+  await settle(page);
+  assert(await inline.isVisible(), "Escape folds the manual pin back onto its line");
+  await toggle.click();
+  await after.waitFor({state: "attached"});
+  await settle(page);
+  assert(await sample.isVisible(), "the inline pin becomes the final value without a caret move");
+  assert.equal((await sample.locator(".value").innerText()).replaceAll("\u200b", ""), "9");
+  await toggle.click();
+  await after.waitFor({state: "detached"});
+  assert(await inline.isVisible(), "switching off restores the inline pin");
+  await toggle.click();
+  await programSample(page, "9");
+}
+
 // innerText sees the browser's handling of spaces as well as the printed text.
 async function literalTitle(page) {
   const source = '"a  b"';
@@ -1069,6 +1097,7 @@ async function run(url, check) {
       await h.page.setViewportSize({width: 900, height: 700});
       await switchCalls(h.page);
       await valueSwitch(h.page);
+      await pinnedValue(h.page);
       await literalTitle(h.page);
       await escapeSteps(h.page);
       await stepSettings(h.page);

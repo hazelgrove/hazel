@@ -428,6 +428,16 @@ let drag =
     Drag.resize,
   );
 
+let inline_pin = () => {
+  let pin = probe([G.int(1)]);
+  let inline =
+    ProbeProj.tail_model
+    |> Sexplib.Sexp.of_string
+    |> ProbeProj.M.model_of_sexp
+    |> update(pin, ToggleDrawerMode);
+  (pin, inline);
+};
+
 let tests = (
   "ProbeDrawer",
   drag
@@ -1312,12 +1322,7 @@ let tests = (
       "an inline pin restored as the program value of 1",
       `Quick,
       () => {
-        let pin = probe([G.int(1)]);
-        let inline =
-          ProbeProj.tail_model
-          |> Sexplib.Sexp.of_string
-          |> ProbeProj.M.model_of_sexp
-          |> update(pin, ToggleDrawerMode);
+        let (pin, inline) = inline_pin();
         check(
           bool,
           "inline while pinned",

@@ -36,6 +36,9 @@ module ViewCache = {
     open_menu: option((string, Menu.state)),
     status: View.status,
     model: string,
+    /* A pin keeps its model when ⇓ changes where its sample goes and
+       what Escape does. Only reuse a view drawn for the same role. */
+    program_value: bool,
     actions: ref(Actions.t),
     view: View.t,
   };
@@ -78,6 +81,7 @@ module ViewCache = {
         ~settings: Settings.Model.t,
         ~status,
         ~model,
+        ~program_value,
         ~actions: Actions.t,
       )
       : option(View.t) => {
@@ -91,7 +95,8 @@ module ViewCache = {
       && e.settings_version == ProbeProj.Settings.version^
       && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
       && Poly.equal(e.status, status)
-      && String.equal(e.model, model);
+      && String.equal(e.model, model)
+      && e.program_value == program_value;
     switch (
       List.split_while(Hashtbl.find_multi(last^, id), ~f=e => !same(e))
     ) {
@@ -569,6 +574,7 @@ let mk_view =
   };
   /* A cached view keeps the same properties, which the vdom differ skips,
    * hooks included. A checkbox needs its hook run at every patch. */
+  let program_value = data.info.program_value;
   let cached: option(View.t) =
     switch (p.kind) {
     | Checkbox => None
@@ -582,6 +588,7 @@ let mk_view =
         ~settings,
         ~status,
         ~model=p.model,
+        ~program_value,
         ~actions,
       )
     };
@@ -614,6 +621,7 @@ let mk_view =
         open_menu: OpenMenu.of_probe(p.id),
         status,
         model: p.model,
+        program_value,
         actions,
         view,
       },

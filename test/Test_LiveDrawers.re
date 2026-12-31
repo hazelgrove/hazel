@@ -447,6 +447,38 @@ module Drawn = {
     );
   };
 
+  /* Switching ⇓ moves the same sample even if the model, call and
+     source caret do not change between frames. */
+  let switch_pin = () => {
+    module Cache = Web.ProjectorView.ViewCache;
+    let (z, id) = Test_TailProbe.tail_on("1");
+    let (_, inline) = Test_ProbeDrawer.inline_pin();
+    let model = inline |> ProbeProj.M.sexp_of_model |> Sexplib.Sexp.to_string;
+    let off = Zipper.add_manual(~model, id, Probe, z) |> start;
+    let frame = ce => {
+      Cache.new_frame();
+      view(ce);
+    };
+    let check_inline = ce =>
+      Alcotest.(
+        check(
+          int,
+          "one inline sample while off",
+          1,
+          Test_ProbeDrawer.count(frame(ce), ".offside-wrapper .sample"),
+        )
+      );
+    Exn.protect(
+      ~finally=Cache.clear,
+      ~f=() => {
+        check_inline(off);
+        let on = calc(~tail_probe=true, off);
+        check_value(~node=frame(on), "1", on);
+        check_inline(calc(on));
+      },
+    );
+  };
+
   let displayed_value = src => {
     let ce =
       C.Model.mk(Editor.Model.mk(Test_TailProbe.zipper(src), ~root=Exp))
@@ -2402,6 +2434,11 @@ let tests = (
       "Ctrl+Up from 1 keeps the value of 12",
       `Quick,
       Replay.leave_value("ArrowUp", true),
+    ),
+    Alcotest.test_case(
+      "the same pin switches between inline and final",
+      `Quick,
+      Drawn.switch_pin,
     ),
   ],
 );
