@@ -1030,27 +1030,47 @@ let rec list_element_type = (ds, from, ty) => {
           && (
             List.length(fields) > 1 || Typ.may_line_up_all(entries, fields)
           ) =>
-      let* ordered = field_order(Typ.label_claim, fields, entries);
+      let* () =
+        Option.some_if(
+          !List.exists(entries, ~f=TupleEntry.label_unknown),
+          (),
+        );
       let* rows =
         Util.OptUtil.traverse(
           d =>
             switch (DHExp.term_of(d)) {
-            | Tuple(es) => field_order(TupleEntry.value_claim, fields, es)
+            | Tuple(es) when List.length(es) == List.length(entries) =>
+              List.map2_exn(es, entries, ~f=(e, own) =>
+                TupleEntry.map(v => (v, own), e)
+              )
+              |> field_order(TupleEntry.value_claim, fields)
             | _ => None
             },
           ds,
         );
-      let refine = (own, written, column) => {
+      let refine = (written, column) => {
+        let owns = List.map(column, ~f=e => snd(TupleEntry.value(e)));
+        let first = List.hd_exn(owns);
+        let* () =
+          Option.some_if(
+            List.for_all(owns, ~f=o => phys_equal(o, first))
+            || List.for_all(owns, ~f=o =>
+                 Poly.equal(Typ.label_claim(o), Open)
+               ),
+            (),
+          );
         let+ stored =
           list_element_type(
-            List.map(column, ~f=TupleEntry.value),
-            TupleEntry.value(own),
+            List.map(column, ~f=e => fst(TupleEntry.value(e))),
+            TupleEntry.value(first),
             TupleEntry.value(written),
           );
-        TupleEntry.map(_ => stored, own);
+        let template =
+          Poly.equal(Typ.label_claim(first), Open) ? written : first;
+        TupleEntry.map(_ => stored, template);
       };
       let* refined =
-        List.map3_exn(ordered, fields, List.transpose_exn(rows), ~f=refine)
+        List.map2_exn(fields, List.transpose_exn(rows), ~f=refine)
         |> Option.all;
       at(Typ.temp(Prod(refined)));
     | _ =>
