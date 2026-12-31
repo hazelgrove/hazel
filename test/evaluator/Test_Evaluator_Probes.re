@@ -585,89 +585,107 @@ in ^^probe(b + 1)|},
   ),
 ];
 
-/* Keep the generated base case outside the recursive scope, so even an
-   open expression cannot call f or g and change the countdown. */
-let countdown = (depth, base) => {
-  open IdTagged.FreshGrammar;
-  let f = Pat.var("f");
-  let g = Pat.var("g");
-  let binder = Pat.tuple([f, g]);
-  let kf = Pat.var("k");
-  let kg = Pat.var("k");
-  let call = (name, arg) => Exp.ap(Forward, Exp.var(name), arg);
-  let body = (param, other) =>
-    Exp.fn(
-      param,
-      Exp.if_(
-        Exp.bin_op(Poly(Equals), Exp.var("k"), Exp.int(0)),
-        call("finish", Exp.int(0)),
-        call(other, Exp.bin_op(Int(Minus), Exp.var("k"), Exp.int(1))),
-      ),
-      None,
-      None,
-    );
-  let pair = Exp.tuple([body(kf, "g"), body(kg, "f")]);
-  let run = Exp.let_(binder, pair, call("f", Exp.int(depth)));
-  let finish = Exp.fn(Pat.wild(), base, None, None);
-  (Exp.let_(Pat.var("finish"), finish, run), [binder, f, g], kf, kg);
+/* Two functions that call each other down to zero, and the ways to write their
+   binder. Only a tuple of functions is recursive (Statics, `fn_vars`), so no
+   list or deeper tuple. */
+let gen_countdown = {
+  open QCheck.Gen;
+  let written = name =>
+    oneof_list([name, "(" ++ name ++ ")", "(" ++ name ++ " : Int -> Bool)"]);
+  let* e = written("e");
+  let* o = written("o");
+  let pair = "(" ++ e ++ ", " ++ o ++ ")";
+  let* binder =
+    oneof_list([
+      pair,
+      "(" ++ pair ++ ")",
+      "^^fold(" ++ pair ++ ")",
+      pair ++ " : ?",
+      pair ++ " : (Int -> Bool, Int -> Bool)",
+      "(a=" ++ e ++ ", b=" ++ o ++ ") : (a=?, b=?)",
+    ]);
+  let+ depth = int_range(0, 5);
+  (depth, Programs.mutual_recursion(~binder, depth));
 };
 
-/* Each written binding is sampled once, however many calls take the pair apart. */
-let binder_samples_once = (count, binders) => {
-  let samples = List.map(binders, ~f=count);
-  List.equal(Int.equal, samples, [1, 1, 1])
+/* Every pattern written in the binder is sampled once, however many calls take
+   the functions out of it. */
+let binder_sampled_once = (samples, binder: list(Pat.t)) => {
+  let counts = List.map(binder, ~f=p => List.length(samples(p)));
+  List.for_all(counts, ~f=Int.equal(1))
   || QCheck.Test.fail_reportf(
-       "binder_samples_once: samples for (f,g), f, g were [%s], expected [1, 1, 1]",
-       List.map(samples, ~f=Int.to_string) |> String.concat(~sep=", "),
+       "binder_sampled_once: the patterns of the binder have [%s] samples, expected 1 each",
+       List.map(counts, ~f=Int.to_string) |> String.concat(~sep=", "),
      );
 };
 
-/* Starting at f, every call down to zero samples its own parameter. */
-let parameter_sample_counts = (count, depth, kf, kg) => {
-  let expected_f = depth / 2 + 1;
-  let expected_g = (depth + 1) / 2;
-  count(kf) == expected_f
-  && count(kg) == expected_g
+/* Every call samples its parameter with its argument: together the two
+   functions see each number from the first argument down to zero once. */
+let calls_sample_arguments = (samples, depth, parameters: list(Pat.t)) => {
+  let seen =
+    List.concat_map(parameters, ~f=samples)
+    |> List.map(~f=(s: Sample.t) => format_sample_value(s.value))
+    |> List.sort(~compare=String.compare);
+  let expected = List.init(depth + 1, ~f=Int.to_string);
+  List.equal(String.equal, seen, expected)
   || QCheck.Test.fail_reportf(
-       "parameter_sample_counts: f(%d) sampled f and g %d and %d times, expected %d and %d",
-       depth,
-       count(kf),
-       count(kg),
-       expected_f,
-       expected_g,
+       "calls_sample_arguments: the parameters were sampled with [%s], expected [%s]",
+       String.concat(~sep=", ", seen),
+       String.concat(~sep=", ", expected),
      );
 };
 
-let check_countdown = (~completed, ~step_limit, (depth, base)) => {
+/* The patterns written in the binder of the program's `let`, and the parameters
+   of the functions it defines */
+let countdown_patterns = (prog: Exp.t): (list(Pat.t), list(Pat.t)) =>
+  switch (prog.term) {
+  | Let(binder, definition, _) =>
+    let patterns = ref([]);
+    let parameters = ref([]);
+    let _ =
+      Pat.map_term(
+        ~f_pat=
+          (continue, p) => {
+            patterns := [p, ...patterns^];
+            continue(p);
+          },
+        binder,
+      );
+    let _ =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) => {
+            switch (e.term) {
+            | Fun(p, _, _, _) => parameters := [p, ...parameters^]
+            /* Only a function has a parameter. */
+            | _ => ()
+            };
+            continue(e);
+          },
+        definition,
+      );
+    (patterns^, parameters^);
+  /* gen_countdown writes a `let` at the top. */
+  | _ => failwith("a countdown without its let")
+  };
+
+let check_countdown = ((depth, source)) => {
   open Test_Evaluator_Prelude;
-  let (prog, binders, kf, kg) = countdown(depth, base);
+  let prog = Programs.parse(source);
+  let (binder, parameters) = countdown_patterns(prog);
   let probes = {
     all: false,
-    own: List.map([kf, kg, ...binders], ~f=Pat.rep_id),
+    own: List.map(binder @ parameters, ~f=Pat.rep_id),
   };
   let (info, elab) = statics_with_probes(probes, prog);
   let eval_info = eval_info_with_probes(probes, prog, info);
-  switch (
-    Evaluator.evaluate_and_limit(
-      ~step_limit=2000,
-      ~eval_info,
-      ~env=Builtins.env_init,
-      elab,
-    )
-  ) {
-  /* An arbitrary base expression can diverge. No samples are returned at the limit. */
-  | StepLimitExceeded =>
-    QuickAndSlow.reach(step_limit);
-    true;
-  | LimitedCompleted((_, state)) =>
-    QuickAndSlow.reach(completed);
-    let map = EvaluatorState.get_probes(state);
-    let count = p =>
-      Id.Map.find(map, Pat.rep_id(p))
-      |> Option.value_map(~default=0, ~f=List.length);
-    parameter_sample_counts(count, depth, kf, kg)
-    && binder_samples_once(count, binders);
-  };
+  let (_, state) =
+    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  let map = EvaluatorState.get_probes(state);
+  let samples = p =>
+    Id.Map.find(map, Pat.rep_id(p)) |> Option.value(~default=[]);
+  calls_sample_arguments(samples, depth, parameters)
+  && binder_sampled_once(samples, binder);
 };
 
 let recursion_tests = [
@@ -831,21 +849,13 @@ f(5)|},
     Programs.mutual_recursion(~binder="(^^probe(e), o)", 4),
     [(0, 1)],
   ),
-  ...{
-       let completed = QuickAndSlow.aim(~minimum=190, "completed");
-       let step_limit = QuickAndSlow.aim("step limit");
-       QuickAndSlow.law(
-         ~quick=5,
-         ~count=200,
-         ~aims=[completed, step_limit],
-         "A probed mutually recursive tuple binder samples once",
-         QCheck.pair(
-           QCheck.int_range(1, 5),
-           QCheck_Util.arb_exp_full(~fuel=2, ~size=4, ()),
-         ),
-         check_countdown(~completed, ~step_limit),
-       );
-     },
+  ...QuickAndSlow.law(
+       ~quick=5,
+       ~count=200,
+       "The binder of two recursive functions samples once, their parameters once a call",
+       QCheck.make(~print=snd, gen_countdown),
+       check_countdown,
+     ),
 ];
 
 let ascription_tests = [
