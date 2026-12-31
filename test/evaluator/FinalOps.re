@@ -170,8 +170,7 @@ let outside_domain = (name, arg: Exp.t): option(InvalidOperationError.t) => {
    including lists inside a tuple. A function is never comparable. */
 module Types = Test_Statics_ElabTypes;
 
-let merge = Typ.meet(~labels_known=true, Ctx.empty_post_elaboration);
-let rec data = (v: Exp.t): option(Typ.t) => {
+let rec data = (~labels_known, v: Exp.t): option(Typ.t) => {
   open Util.OptUtil.Syntax;
   let ty = term => Some(Typ.temp(term));
   switch (v.term) {
@@ -182,7 +181,7 @@ let rec data = (v: Exp.t): option(Typ.t) => {
     let+ fields =
       Util.OptUtil.traverse(
         entry => {
-          let+ t = data(TupleEntry.value(entry));
+          let+ t = data(~labels_known, TupleEntry.value(entry));
           TupleEntry.map(_ => t, entry);
         },
         es,
@@ -193,7 +192,7 @@ let rec data = (v: Exp.t): option(Typ.t) => {
     let+ fields =
       Util.OptUtil.traverse(
         ((name, v)) => {
-          let+ t = data(v);
+          let+ t = data(~labels_known, v);
           Sig.val_item(name, t);
         },
         values,
@@ -206,7 +205,7 @@ let rec data = (v: Exp.t): option(Typ.t) => {
          );
     Typ.temp(Sig(Closed(ClosedSig.of_items(types @ fields))));
   | ListLit((vs, _)) =>
-    let+ t = common(vs);
+    let+ t = common(~labels_known, vs);
     Typ.temp(List(t));
   | Constructor(_, Some(Some(t)))
   | Ap(
@@ -219,18 +218,20 @@ let rec data = (v: Exp.t): option(Typ.t) => {
   | _ => None
   };
 }
-and common = values =>
+and common = (~labels_known, values) => {
+  let merge = Typ.meet(~labels_known, Ctx.empty_post_elaboration);
   Util.OptUtil.fold_left_opt(
-    (t, v) => Option.bind(data(v), ~f=merge(t)),
+    (t, v) => Option.bind(data(~labels_known, v), ~f=merge(t)),
     values,
     Types.unknown,
   );
+};
 
 /* A signature inside a constructor is evidence even at ?. Check the
    arguments at the same position together. In a list the position is
    shared by every element, including occurrences of a tag at different
    indices. Only the data of that tag are compared here. */
-let signatures_agree = (a, b) => {
+let signatures_agree = (~labels_known, a, b) => {
   let payloads = Hashtbl.Poly.create();
   let rec collect = (path, v: Exp.t) =>
     switch (v.term) {
@@ -262,7 +263,7 @@ let signatures_agree = (a, b) => {
   Hashtbl.for_all(payloads, ~f=args =>
     !List.exists(args, ~f=fst)
     || List.length(args) == 1
-    || Option.is_some(common(List.map(args, ~f=snd)))
+    || Option.is_some(common(~labels_known, List.map(args, ~f=snd)))
   );
 };
 
@@ -327,9 +328,9 @@ let rec observable = (a: Exp.t, b: Exp.t) => {
   };
 };
 
-let comparable = (a, b) =>
-  Option.is_some(common([a, b]))
-  && signatures_agree(a, b)
+let comparable = (~labels_known=true, a, b) =>
+  Option.is_some(common(~labels_known, [a, b]))
+  && signatures_agree(~labels_known, a, b)
   && observable(a, b);
 
 /* Whether data has a constructor whose type has a hole for a label. What is in
@@ -354,22 +355,9 @@ let rec open_label = (v: Exp.t) => {
   };
 };
 
-/* Filling a label never changes the outer form of a type. */
+/* A completion must make all positions comparable at once. */
 let labels_matter = (a, b) =>
-  (open_label(a) || open_label(b))
-  && (
-    switch (data(a), data(b)) {
-    | (Some(x), Some(y)) =>
-      switch (Types.head(x), Types.head(y)) {
-      | (Sum(_), Sum(_))
-      | (List(_), List(_))
-      | (Prod(_), Prod(_))
-      | (Sig(_), Sig(_)) => true
-      | _ => false
-      }
-    | _ => false
-    }
-  );
+  (open_label(a) || open_label(b)) && comparable(~labels_known=false, a, b);
 
 type demand =
   | Ready
