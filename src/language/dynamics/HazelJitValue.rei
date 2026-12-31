@@ -18,7 +18,10 @@ type call_failure =
   | Call(string);
 let call_view_why: (view, Exp.t) => result(Js.Unsafe.any, call_failure);
 let answer_of: (view, Js.Unsafe.any) => result(Exp.t, string);
-/* The compiled update on a model and an action, when it answers Pure(new model) or JS pure(new model) */
+/* A compiled update through Pure, Bind, GetForeign and SetForeign.
+   Only a successful answer commits the pending foreign writes. */
+let prepare_update:
+  (view, Exp.t, Exp.t) => result((Exp.t, unit => unit), string);
 let call_update: (view, Exp.t, Exp.t) => result(Exp.t, string);
 
 /* f () under the main thread's budget on the compiled code's runtime */

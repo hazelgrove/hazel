@@ -31,8 +31,10 @@ edits to `src/web/www/tree.hz`. Rebuild `dune build src` after changing
 the renderer. Run `node --test src/web/three/plant.test.mjs` to check geometry.
 
 The launcher passes the source to Scratch via its share URL. The Hazel
-model stores the orbit switch, speed and reset counter. Its update uses
-the JS monad to change the model. The view emits a `hazel-tree` element.
+model is a single `ForeignRef`. Its store entry holds the orbit switch,
+speed, reset counter and fullscreen request counter. A control changes
+the entry and returns the same ref. The projector refreshes locally,
+leaving the source and its undo history alone. The view emits a `hazel-tree` element.
 Only mounting this element imports the bundled Three.js renderer. Camera
 position belongs to the mounted view and is local to that browser session.
 The dimensions on the outer Div use the same block sizing as the games.
@@ -56,7 +58,10 @@ the resulting tubes and blades into indexed meshes. The labels count
 rendered terminals. Editing a command stream replaces the meshes but keeps
 the camera unless the initial camera parameters themselves change.
 
-The JS monad's `pure` returns the initial model and the result of each
-action. Hazel's view uses `Pure` because JS effects are restricted to init
+New instances allocate with `foreign_new`. The sample explicitly names
+its ref `part9b-camera`. Copies using that same ID share the controls in
+the same store. `foreign_modify` applies the pure `step` function. The
+view binds `foreign_get` before drawing. These are the foreign-data
+commands of the livelit API. JS computations remain confined to init
 and update. To check which code compiled, inspect `globalThis.hazelJit` in
 the browser console. The smoke test checks both compiled views and updates.

@@ -42,7 +42,7 @@ test step(paused, ResetCamera) == (moving = false, rpm = 2, home = 1, fs = 0) en
 test step(paused, ToggleFullscreen) == (moving = false, rpm = 2, home = 0, fs = 1) end;
 
 let ^tree = {
-  type Model = Camera;
+  type Model = ForeignRef;
   type Action = OrbitAction;
   type Expansion = Model;
   # The scene is a sequence of drawing commands. Lengths are in millimetres, angles in milliradians. #
@@ -84,9 +84,11 @@ let ^tree = {
   let scene = fun _ ->
     "camera 6000 2700 16200 1050;ring 2900;stem 795031" ++ number(trunk_radius)
       ++ " 36 24 160 120 70" ++ whorl(0);
-  let init = pure(initial);
-  let update = fun m : Model -> fun a : Action -> pure(step(m, a));
-  let view = fun m : Model ->
+  let init = foreign_new(initial);
+  let update = fun ref : Model -> fun a : Action ->
+    foreign_modify(ref, fun m : Camera -> (step(m, a) : Camera));
+  let view = fun ref : Model ->
+    Bind((foreign_get(ref), fun m : Camera ->
     Pure(Div([Class("tree-study"), Width("50ch"), Height("24lh")], [
       Node("hazel-tree", [
         Data("scene", scene(())),
@@ -102,7 +104,7 @@ let ^tree = {
         Button([OnClick(Faster), Disabled(m.rpm == 8)], [Text("Faster")]),
         Button([OnClick(ResetCamera)], [Text("Reset camera")])
       ])
-    ]));
+    ]))));
   let expand = fun m : Model -> m
 } in
-^^livelit(^tree(moving = true, rpm = 2, home = 0, fs = 0))
+^^livelit(^tree(ForeignRef(("part9b-camera", (moving = true, rpm = 2, home = 0, fs = 0)))))

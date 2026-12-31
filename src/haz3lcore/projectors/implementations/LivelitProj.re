@@ -398,16 +398,17 @@ module M: Projector = {
       UserLivelitEval.remember(compiled_viewed, use, (closed, model, html));
       html;
     };
-  /* The compiled update on a model and an action, when it answers
-     Pure(new model): the new model, with no effects */
+  /* A compiled update stages foreign writes until the editor accepts the model.
+     Unsupported commands fall back before anything is committed. */
   let compiled_update =
-      (closed: Exp.t, model: Exp.t, action: Exp.t): option(Exp.t) =>
+      (closed: Exp.t, model: Exp.t, action: Exp.t)
+      : option((Exp.t, unit => unit)) =>
     switch (HazelJitValue.view_of_def(~env=Builtins.env_init, closed)) {
     | Error(_) => None
     | Ok(v) =>
       switch (
         HazelJitValue.with_budget(() =>
-          HazelJitValue.call_update(v, model, action)
+          HazelJitValue.prepare_update(v, model, action)
         )
       ) {
       | Ok(m) =>
@@ -745,6 +746,16 @@ module M: Projector = {
                       update, so publish only after the transaction commits. */
                    let finish = result =>
                      switch (result) {
+                     /* Returning the unchanged ref publishes only the foreign
+                        write. Refresh the box without rewriting its syntax. */
+                     | (new_model, [])
+                         when
+                           List.is_empty(existing)
+                           && Option.is_some(
+                                UserLivelitEval.of_foreign_ref(base),
+                              )
+                           && Exp.fast_equal(base, new_model) =>
+                       Ok(() => local(None))
                      | (new_model, []) when List.is_empty(existing) =>
                        Result.map(writable(new_model), ~f=(model, ()) =>
                          write(model)
@@ -765,7 +776,14 @@ module M: Projector = {
                      };
                    switch (
                      switch (compiled) {
-                     | Some(new_model) => finish((new_model, []))
+                     | Some((new_model, commit)) =>
+                       Result.map(
+                         finish((new_model, [])),
+                         ~f=publish => {
+                           commit();
+                           publish;
+                         },
+                       )
                      | None =>
                        UserLivelitEval.update_with(
                          ~finish,
