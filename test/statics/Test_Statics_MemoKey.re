@@ -425,42 +425,34 @@ let path_argument =
     },
   );
 
-/* Every edit of a large program makes a new one, and what is kept of each is
-   large, so those of long ago are let go. Asked by whether the result is the
-   very same object. */
-let few_large_ones_kept =
-  test_case(
-    "A few large programs are remembered, beside many small ones",
-    `Quick,
-    () => {
-      /* Just over the 500 that Statics.by_key takes for large. */
-      let large = 510;
-      let program = size =>
-        IdTagged.FreshGrammar.Exp.(tuple(List.init(size, ~f=n => int(n))));
-      let run = e => fst(Statics.mk(CoreSettings.on, ctx_init(), e));
-      let small =
-        Test_Memo.check_large_entries(
-          ~bound=8,
-          ~small_count=130,
-          ~small=() => program(2),
-          ~large=() => program(large),
-          run,
-        );
-      for (_ in 1 to 127) {
-        ignore(run(program(2)));
-      };
-      check(bool, "after 127 small ones", true, small());
-      for (_ in 1 to 128) {
-        ignore(run(program(2)));
-      };
-      check(bool, "after 128 small ones", false, small());
-    },
-  );
+let run_statics = () => {
+  let ctx = ctx_init();
+  e => fst(Statics.mk(CoreSettings.on, ctx, e));
+};
+
+let atom = () => IdTagged.FreshGrammar.Exp.int(1);
 
 let tests = (
   "Statics.MemoKey",
   [
-    few_large_ones_kept,
+    test_case(
+      "Eight large programs are remembered separately",
+      `Quick,
+      () => {
+        /* Just over the 500 infos that Statics.by_key takes for large. */
+        let fresh = () =>
+          IdTagged.FreshGrammar.Exp.(tuple(List.init(501, ~f=n => int(n))));
+        Test_Memo.check_capacity(
+          ~bound=8,
+          ~other=atom(),
+          ~fresh,
+          run_statics(),
+        );
+      },
+    ),
+    test_case("128 small programs are remembered", `Quick, () =>
+      Test_Memo.check_capacity(~bound=128, ~fresh=atom, run_statics())
+    ),
     path_argument,
     closure_chain_linear(20),
     closure_chain_linear(2000),

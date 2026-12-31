@@ -47,6 +47,13 @@ let of_delim' = (~token="let", ~plurality=3, ~is_complete=true, ()) =>
     FontMetrics.init,
   ));
 
+/* A read or write makes this the newest entry, with room for bound - 1 others. */
+let remember = (bound, recent, key, value) =>
+  List.take(
+    [(key, value), ...List.Assoc.remove(recent, ~equal=Int.equal, key)],
+    bound,
+  );
+
 /* A BoundedMemo matches an uncached run and follows exact LRU eviction,
    including when every key collides in one bucket and when keys are
    structurally equal without physical sharing. */
@@ -72,19 +79,14 @@ let bounded_memo_matches_lru = (~hash=?, ~bound: int, keys: list(int)): bool => 
         let key_ok = List.equal(Int.equal, returned_key, key);
         switch (List.Assoc.find(lru, ~equal=Int.equal, k)) {
         | Some(expected_tag) =>
-          let lru = [
-            (k, expected_tag),
-            ...List.Assoc.remove(lru, ~equal=Int.equal, k),
-          ];
+          let lru = remember(bound, lru, k, expected_tag);
           key_ok
           && tag == expected_tag
           && calls^ == expected_calls
           && check_seq(lru, expected_calls, rest);
         | None =>
           let expected_calls = expected_calls + 1;
-          let lru =
-            bound <= 0
-              ? [] : List.take([(k, expected_calls), ...lru], bound);
+          let lru = remember(bound, lru, k, expected_calls);
           key_ok
           && tag == expected_calls
           && calls^ == expected_calls
@@ -108,13 +110,6 @@ let fuzz_bounded_memo =
     ((bound, keys)) =>
     bounded_memo_matches_lru(~bound, keys)
     && bounded_memo_matches_lru(~hash=_ => 0, ~bound, keys)
-  );
-
-/* A read or write makes this the newest entry, with room for bound - 1 others. */
-let remember = (bound, recent, key, value) =>
-  List.take(
-    [(key, value), ...List.Assoc.remove(recent, ~equal=Int.equal, key)],
-    bound,
   );
 
 /* Reads return the last written value still in the bounded list. */
@@ -184,52 +179,50 @@ let fuzz_bounded_lru =
     lru_matches_list,
   );
 
-/* Large entries survive small inputs. Touching the oldest at capacity
-   makes the second oldest the next to go. */
-let check_large_entries = (~bound, ~small_count, ~small, ~large, run) => {
+/* At capacity a hit saves the oldest entry from eviction. An input
+   in the other size class should neither take a slot nor be evicted. */
+let check_capacity = (~bound, ~fresh, ~other=?, run) => {
   let kept = key => {
     let saved = run(key);
     () => phys_equal(saved, run(key));
   };
-  let first = kept(large());
+  let first = kept(fresh());
   check(bool, "cached on repeat", true, first());
-  for (_ in 1 to small_count) {
-    ignore(run(small()));
-  };
-  let tiny = kept(small());
-  let second = kept(large());
+  let other = Option.map(other, ~f=kept);
+  let second = kept(fresh());
   for (_ in 1 to bound - 2) {
-    ignore(run(large()));
+    ignore(run(fresh()));
   };
   check(bool, "survives until the limit", true, first());
-  ignore(run(large()));
+  ignore(run(fresh()));
   check(bool, "evicted at the limit", false, second());
-  check(bool, "small entry survives", true, tiny());
-  tiny;
+  Option.iter(other, ~f=still_cached =>
+    check(bool, "other size survives", true, still_cached())
+  );
 };
 
-let large_entries = (name, ~terms, ~bound, run) =>
+let large_entries = (name, ~cutoff, ~bound, run) =>
   test_case(
     name ++ " keeps large entries separately",
     `Quick,
     () => {
-      let fresh = text => {
-        let seg = AtOnce.zipper(text) |> Zipper.unselect_and_zip;
-        () => fst(Segment.IDs.replace(seg));
+      /* Each extra " + n" adds four pieces. One space separates the
+         largest small input from the smallest large one. */
+      let prefix =
+        String.concat(~sep=" + ", List.init(cutoff / 4, ~f=string_of_int));
+      let input = (suffix, pieces) => {
+        let seg = AtOnce.zipper(prefix ++ suffix) |> Zipper.unselect_and_zip;
+        check(int, "pieces in the flat sum", pieces, List.length(seg));
+        seg;
       };
-      let large =
-        fresh(
-          String.concat(~sep=" + ", List.init(terms, ~f=string_of_int)),
-        );
-      let _tiny =
-        check_large_entries(
-          ~bound,
-          ~small_count=bound + 1,
-          ~small=fresh("1"),
-          ~large,
-          run,
-        );
-      ();
+      let small = input("+ 1", cutoff);
+      let large = input(" + 1", cutoff + 1);
+      check_capacity(
+        ~bound,
+        ~other=small,
+        ~fresh=() => fst(Segment.IDs.replace(large)),
+        run,
+      );
     },
   );
 
@@ -656,14 +649,14 @@ let tests = (
     ),
     large_entries(
       "CanonicalCompletion.for_editor",
-      ~terms=252,
+      ~cutoff=1000,
       ~bound=8,
       CanonicalCompletion.for_editor,
     ),
-    large_entries("Measured.of_segment", ~terms=127, ~bound=8, seg =>
+    large_entries("Measured.of_segment", ~cutoff=500, ~bound=8, seg =>
       Measured.of_segment(seg, Id.Map.empty, Id.Map.empty)
     ),
-    large_entries("MakeTerm.for_projection", ~terms=52, ~bound=16, seg =>
+    large_entries("MakeTerm.for_projection", ~cutoff=200, ~bound=16, seg =>
       Option.value_exn(MakeTerm.for_projection(seg))
     ),
   ]

@@ -296,6 +296,9 @@ module SampleLength = {
   let get = (window: Sample.Window.mode, sample: Sample.t): int =>
     find_opt(sample.id) |> Option.value(~default=window == Single ? 150 : 12);
 
+  let drawer_width = (settings: settings, sample: Sample.t): int =>
+    find_opt(sample.id) |> Option.value(~default=settings.drawer.width);
+
   let set = (id: int, length: int): unit =>
     BoundedMemo.Lru.set(lengths, ~key=id, ~data=length);
 };
@@ -371,9 +374,7 @@ module DrawerHeight = {
     |> Measured.total_rows;
 
   let sample_rows = (utility: utility, sample: Sample.t): int => {
-    let width =
-      SampleLength.find_opt(sample.id)
-      |> Option.value(~default=Settings.s^.drawer.width);
+    let width = SampleLength.drawer_width(Settings.s^, sample);
     row_count(pretty_seg_of_value(utility, ~width, sample.value));
   };
 
@@ -761,9 +762,7 @@ let value_view =
       let (seg, length) = abbreviated_seg_of(utility, length, sample.value);
       (seg, [length_cls(length)]);
     | Block =>
-      let width =
-        SampleLength.find_opt(sample.id)
-        |> Option.value(~default=settings.drawer.width);
+      let width = SampleLength.drawer_width(settings, sample);
       (pretty_seg_of_value(utility, ~width, sample.value), []);
     };
 

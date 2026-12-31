@@ -28,6 +28,17 @@ let arg_names = (code: string): list(option(string)) => {
   };
 };
 
+let sample = (id, i) =>
+  Sample.mk(
+    ~step_start=0,
+    ~step_end=1,
+    id,
+    IdTagged.FreshGrammar.Exp.int(i),
+    Environment.empty,
+    [],
+    Sample.empty_capture_spec,
+  );
+
 let tests = (
   "ProbeProj",
   [
@@ -104,12 +115,13 @@ let tests = (
         check(int, "custom offset", 3, get_offset(id));
         set_offset(id, 0);
         check(int, "reset releases the entry", 0, size());
-        set_offset(id, 3);
-        for (i in 1 to 512) {
-          set_offset(Id.mk(), i);
+        let visit = (id, index) => fst(reform(~window=Many, id, 31, index));
+        check(int, "last sample shifts the window", 1, visit(id, 30));
+        for (_ in 1 to 512) {
+          ignore(visit(Id.mk(), 30));
         };
         check(int, "non-zero offsets", 512, size());
-        check(int, "evicted offset", 0, get_offset(id));
+        check(int, "evicted window starts at zero", 0, visit(id, 29));
         Haz3lcore.ProbeProj.Settings.reset_mode();
       },
     ),
@@ -117,29 +129,25 @@ let tests = (
       "SampleLength stays bounded across many distinct sample ids",
       `Quick,
       () => {
-        Haz3lcore.ProbeProj.SampleLength.reset();
-        for (i in 1 to 1500) {
-          Haz3lcore.ProbeProj.SampleLength.set(i, 40);
+        open Haz3lcore.ProbeProj.SampleLength;
+        reset();
+        let first = sample(Id.mk(), 1);
+        set(first.id, 42);
+        check(int, "custom width", 42, get(Many, first));
+        for (i in 1 to 1024) {
+          set(first.id + i, 40);
         };
-        check(
-          int,
-          "lengths bounded to 1024",
-          1024,
-          Haz3lcore.ProbeProj.SampleLength.size(),
-        );
+        check(int, "lengths bounded to 1024", 1024, size());
         check(
           option(int),
           "most recent entry retained",
           Some(40),
-          Haz3lcore.ProbeProj.SampleLength.find_opt(1500),
+          find_opt(first.id + 1024),
         );
-        check(
-          option(int),
-          "oldest entry evicted",
-          None,
-          Haz3lcore.ProbeProj.SampleLength.find_opt(1),
-        );
-        Haz3lcore.ProbeProj.SampleLength.reset();
+        check(bool, "oldest entry evicted", false, is_explicit(first));
+        check(int, "Many default after eviction", 12, get(Many, first));
+        check(int, "Single default after eviction", 150, get(Single, first));
+        reset();
       },
     ),
     test_case(
@@ -148,16 +156,7 @@ let tests = (
       () => {
         for (i in 1 to 700) {
           let id = Id.mk();
-          let sample =
-            Sample.mk(
-              ~step_start=0,
-              ~step_end=1,
-              id,
-              IdTagged.FreshGrammar.Exp.int(i),
-              Environment.empty,
-              [],
-              Sample.empty_capture_spec,
-            );
+          let sample = sample(id, i);
           ignore(Haz3lcore.ProbeProj.SteadyValues.of_samples(id, [sample]));
         };
         check(
