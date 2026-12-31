@@ -132,8 +132,8 @@ not free of JS dependencies.
 ## `web`: the browser app
 
 The app follows the component pattern in
-[ui-architecture.md](ui-architecture.md): each component has a `Model`, an
-`Update` (with `update` and `calculate`) and a `View`.
+[ui-architecture.md](ui-architecture.md): see `Page.Model`, `Page.Update`
+(with `update` and `calculate`) and `Page.View` for an example.
 
 - **`Main.re`**: starts Bonsai and runs the app's top-level component.
 - **`Keyboard.re`**: `Keyboard.handle_key_event` maps a key press to the
@@ -224,7 +224,7 @@ elaborates it with `Statics`, and calls `Evaluator.evaluate` directly.
 
 - [tylr.md](tylr.md) follows a keystroke from the zipper to the term.
 - [segments.md](segments.md): the segment data structure.
-- [ui-architecture.md](ui-architecture.md): the `Model`/`Update`/`View`
+- [ui-architecture.md](ui-architecture.md): the model–update–view
   component pattern in `src/web`.
 - [stepper-and-filter.md](stepper-and-filter.md): the small-step stepper and
   evaluation filters.
