@@ -22,7 +22,7 @@
 (executable
  (name check_docs)
  (modules check_docs)
- (libraries sexplib))
+ (libraries sexplib uri))
 
 (executable
  (name check_test_linkage)

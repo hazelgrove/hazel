@@ -283,49 +283,6 @@ let scan_inline_code line =
   loop 0;
   (Bytes.to_string out, List.rev !spans)
 
-let has_scheme target =
-  let n = String.length target in
-  let is_scheme_char c =
-    is_upper c || is_lower c || is_digit c || c = '+' || c = '-' || c = '.'
-  in
-  n > 1
-  && (is_upper target.[0] || is_lower target.[0])
-  &&
-  let rec loop i =
-    if i >= n then false
-    else if target.[i] = ':' then true
-    else if is_scheme_char target.[i] then loop (i + 1)
-    else false
-  in
-  loop 1
-
-let url_decode s =
-  let n = String.length s in
-  let hex c =
-    match c with
-    | '0' .. '9' -> Some (Char.code c - Char.code '0')
-    | 'a' .. 'f' -> Some (Char.code c - Char.code 'a' + 10)
-    | 'A' .. 'F' -> Some (Char.code c - Char.code 'A' + 10)
-    | _ (* non-hex *) -> None
-  in
-  let buf = Buffer.create n in
-  let rec loop i =
-    if i < n then
-      if s.[i] = '%' && i + 2 < n then (
-        match (hex s.[i + 1], hex s.[i + 2]) with
-        | Some hi, Some lo ->
-            Buffer.add_char buf (Char.chr ((hi * 16) + lo));
-            loop (i + 3)
-        | _ (* malformed escape *) ->
-            Buffer.add_char buf '%';
-            loop (i + 1))
-      else (
-        Buffer.add_char buf s.[i];
-        loop (i + 1))
-  in
-  loop 0;
-  Buffer.contents buf
-
 let normalize_path base_dir rel =
   let raw_parts =
     if starts_with ~prefix:"/" rel then String.split_on_char '/' rel
@@ -1044,23 +1001,13 @@ let check_repo root =
       let links = extract_links lines in
       List.iter
         (fun (lineno, raw) ->
-          if not (has_scheme raw) then
-            let target_opt, anchor_opt =
-              if starts_with ~prefix:"#" raw then
-                (Some file, Some (String.sub raw 1 (String.length raw - 1)))
-              else
-                let path_part, anchor =
-                  match String.index_opt raw '#' with
-                  | Some h ->
-                      ( String.sub raw 0 h,
-                        Some
-                          (String.sub raw (h + 1) (String.length raw - h - 1))
-                      )
-                  | None -> (raw, None)
-                in
-                let decoded = url_decode path_part in
-                (normalize_path base_dir decoded, anchor)
+          let uri = Uri.of_string raw in
+          if Uri.scheme uri = None && Uri.host uri = None then
+            let path = Uri.pct_decode (Uri.path uri) in
+            let target_opt =
+              if path = "" then Some file else normalize_path base_dir path
             in
+            let anchor_opt = Uri.fragment uri in
             match target_opt with
             | None ->
                 err file lineno "broken link `%s` (escapes repository root)" raw
@@ -1083,8 +1030,8 @@ let check_repo root =
                          && StringSet.mem resolved all_files
                          && ends_with ~suffix:".md" resolved ->
                       let anchors = anchors_of resolved in
-                      if not (StringSet.mem (url_decode anchor) anchors) then
-                        if raw = "#" ^ anchor then
+                      if not (StringSet.mem anchor anchors) then
+                        if starts_with ~prefix:"#" raw then
                           err file lineno
                             "broken anchor `#%s` (heading not found in `%s`)"
                             anchor resolved

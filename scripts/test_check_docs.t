@@ -103,6 +103,22 @@ A valid repository passes silently.
 
   $ ./check_docs.exe .
 
+A query is not part of a filename. A network-path reference is external.
+
+  $ cp README.md README.bak
+  $ cat >> README.md <<'EOF'
+  > [raw](docs/topic.md?raw=1#details-foo)
+  > [self](?plain=1#repo)
+  > [site](//hazel.org/)
+  > EOF
+  $ ./check_docs.exe .
+  $ echo '[bad](docs/topic.md?plain=1#gone)' >> README.md
+  $ ./check_docs.exe .
+  README.md:6: broken anchor `docs/topic.md?plain=1#gone` (`#gone` not found in `docs/topic.md`)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
 A broken relative link and a broken heading anchor are reported with file and line.
 
   $ cat > README.md <<'EOF'
