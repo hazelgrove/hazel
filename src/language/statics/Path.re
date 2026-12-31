@@ -712,6 +712,8 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                Option.all(List.map(List.transpose_exn(rows), ~f=argument))
              )
           |> Option.map(~f=tuple_argument(es));
+        /* Only a product splits an argument into fields. All other arguments
+           must agree as whole paths. */
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>
