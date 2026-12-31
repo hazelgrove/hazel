@@ -629,42 +629,47 @@ module Saved = {
     prompt: option(string),
     [@sexp.option]
     prelude: option(PersistentZipper.t),
-    setup: PersistentZipper.t,
+    [@sexp.option]
+    setup: option(PersistentZipper.t),
+    [@sexp.option]
+    rule_set: option(Language.RuleImage.rule_set),
     trees: abbr_trees(deduction),
   };
 };
 
-/* The exercise's own cell at `pos`. Its goal is in its last tree, whatever
-   trees a student has added before that. */
-let own_cell = (spec: spec, pos: pos): Zipper.t =>
-  main_editor_of_state(
-    ~selection=
-      switch (pos) {
-      | Trees(_, path) => Trees(List.length(spec.trees) - 1, path)
-      | Prelude
-      | Setup => pos
-      },
-    spec,
-  );
+/* The goal is always last. Added trees and premises have no starter.
+   Keep the student's proof structure and match its cells by position. */
+let own_cell = (spec: spec, ~trees, pos: pos) =>
+  switch (pos) {
+  | Prelude => Some(spec.prelude)
+  | Setup => Some(spec.setup)
+  | Trees(i, path) =>
+    let last = List.length(spec.trees) - 1;
+    let index = i == List.length(trees) - 1 ? last : i < last ? i : -1;
+    index < 0 ? None :
+      List.nth(spec.trees, index)
+      |> Option.bind(~f=tree => Tree.nth_opt(tree, path))
+      |> Option.bind(~f=Abbr.get_just_opt)
+      |> Option.map(~f=d => d.jdmt);
+  };
 
 let persist = (eds: eds, ~spec: spec): Saved.t => {
   let changed = (part: p('a) => string, original) =>
     PersistentZipper.if_changed(~equal=String.equal, ~original, part(eds));
   let cell = (pos, editor: Editor.t) => {
     let zipper = editor.state.zipper;
-    is_editable(~instructor_mode=false, ~trees=eds.trees, pos)
-      ? Some(PersistentZipper.persist(zipper))
-      : PersistentZipper.persist_changed(
-          ~original=own_cell(spec, pos),
-          zipper,
-        );
+    switch (own_cell(spec, ~trees=eds.trees, pos)) {
+    | None => Some(PersistentZipper.persist(zipper))
+    | Some(original) => PersistentZipper.persist_changed(~original, zipper)
+    };
   };
   {
     title: changed(eds => eds.title, spec.title),
     module_name: changed(eds => eds.module_name, spec.module_name),
     prompt: changed(eds => eds.prompt, spec.prompt),
     prelude: cell(Prelude, eds.prelude),
-    setup: PersistentZipper.persist(eds.setup.state.zipper),
+    setup: cell(Setup, eds.setup),
+    rule_set: PersistentZipper.if_changed(~equal=Poly.equal, ~original=spec.rule_set, eds.rule_set),
     trees:
       map_deductions(eds.trees, (pos, { jdmt, rule }: deduction(Editor.t)) =>
         Saved.{
@@ -683,6 +688,7 @@ let students_part = (saved: Saved.t): Saved.t => {
   prompt: None,
   prelude: None,
   setup: saved.setup,
+  rule_set: None,
   trees:
     map_deductions(saved.trees, (pos, deduction: Saved.deduction) =>
       is_editable(~instructor_mode=false, ~trees=saved.trees, pos)
@@ -696,11 +702,15 @@ let students_part = (saved: Saved.t): Saved.t => {
 
 let unpersist = (saved: Saved.t, ~spec: spec): spec => {
   let or_own = (saved, own) => Option.value(saved, ~default=own);
-  let cell = (pos, saved) =>
-    switch (saved) {
+  let cell = (pos, override) =>
+    switch (override) {
     | Some(saved) =>
       PersistentZipper.unpersist(saved, ~root=root_of_pos(pos))
-    | None => own_cell(spec, pos)
+    | None =>
+      switch (own_cell(spec, ~trees=saved.trees, pos)) {
+      | Some(original) => original
+      | None => zipper_of_code("", ~root=root_of_pos(pos))
+      }
     };
   {
     ...spec,
@@ -708,7 +718,8 @@ let unpersist = (saved: Saved.t, ~spec: spec): spec => {
     module_name: or_own(saved.module_name, spec.module_name),
     prompt: or_own(saved.prompt, spec.prompt),
     prelude: cell(Prelude, saved.prelude),
-    setup: cell(Setup, Some(saved.setup)),
+    setup: cell(Setup, saved.setup),
+    rule_set: or_own(saved.rule_set, spec.rule_set),
     trees:
       map_deductions(saved.trees, (pos, { jdmt, rule }: Saved.deduction) =>
         {

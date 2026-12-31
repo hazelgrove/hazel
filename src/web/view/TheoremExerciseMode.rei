@@ -19,12 +19,15 @@ module Model: {
     module_name: string,
     prompt: string,
     max_points: int,
+    original_lemmas: Haz3lcore.Zipper.t,
     cells,
     editing_flags,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
-    lemmas: CellEditor.Model.persistent,
+    [@sexp.option]
+    lemmas: option(Haz3lcore.PersistentZipper.t),
+    lemmas_result: EvalResult.Model.persistent,
     theorem: EvalResult.Model.persistent,
   };
   let persist: t => persistent;

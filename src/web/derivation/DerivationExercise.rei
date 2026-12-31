@@ -135,7 +135,10 @@ module Saved: {
     prompt: option(string),
     [@sexp.option]
     prelude: option(Haz3lcore.PersistentZipper.t),
-    setup: Haz3lcore.PersistentZipper.t,
+    [@sexp.option]
+    setup: option(Haz3lcore.PersistentZipper.t),
+    [@sexp.option]
+    rule_set: option(Language.RuleImage.rule_set),
     trees: abbr_trees(deduction),
   };
 };
