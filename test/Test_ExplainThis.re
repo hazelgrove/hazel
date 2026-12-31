@@ -1646,6 +1646,8 @@ let mixed_header =
       let pat =
         switch (e.term) {
         | Let(pat, _, _) => pat
+        /* Any other parse would leave us without the written let header
+           whose arguments both views must show. */
         | _ => Alcotest.fail("expected let")
         };
       let (_, params, _) = Option.value_exn(SugaredLet.detect(pat));
