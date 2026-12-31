@@ -87,11 +87,6 @@ let show_cls: cls => string =
   | ModuleMod => "Module definition"
   | ModVal => "Module binding";
 
-let temp: term => t = term => {
-  term,
-  annotation: IdTagged.IdTag.temp(),
-};
-
 /* The value pattern a binding item binds: a `let` item's binder, a
    `module` item's name. */
 let binder = (item: t): option(TermBase.Pat.t) =>
