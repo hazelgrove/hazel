@@ -388,7 +388,8 @@ module Selection = {
   };
 
   let handle_key_event =
-      (~overrides=[], ~selection as (), model: Model.t): (Key.t => option(Update.t)) =>
+      (~overrides=[], ~selection as (), model: Model.t)
+      : (Key.t => option(Update.t)) =>
     fun
     | { key: D("Escape"), _ } when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
@@ -444,14 +445,19 @@ module Selection = {
         when Keyboard.is_f_key(key) =>
       Some(Update.DebugConsole(key))
     | k =>
-      Keyboard.handle_key_event(~overrides, k) |> Option.map(~f=(action: Haz3lcore.Action.t) =>
-        switch (k, action) {
-        | ({sys: Mac, alt: Down, _}, Insert("\xc2\xa0"))
-          when !ProjectorPerform.can_newline_in_string(model.editor.state.zipper) =>
-          Update.Perform(Insert(" "))
-        | _ => Update.Perform(action)
-        }
-      );
+      Keyboard.handle_key_event(~overrides, k)
+      |> Option.map(~f=(action: Haz3lcore.Action.t) =>
+           switch (k, action) {
+           | ({ sys: Mac, alt: Down, _ }, Insert(" "))
+               when
+                 !
+                   ProjectorPerform.can_newline_in_string(
+                     model.editor.state.zipper,
+                   ) =>
+             Update.Perform(Insert(" "))
+           | _ => Update.Perform(action)
+           }
+         );
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
     TermData.root_piece(id, model.editor.syntax.term_data)
@@ -785,7 +791,9 @@ module View = {
       | _ =>
         /* 3. Normal editor key handling:
          *    context menu (capture listener) → Selection → Keyboard */
-        switch (Selection.handle_key_event(~overrides, ~selection=(), model, key)) {
+        switch (
+          Selection.handle_key_event(~overrides, ~selection=(), model, key)
+        ) {
         | Some(action) => Action(action)
         | None => Ignore
         }
@@ -945,7 +953,11 @@ module View = {
                   ],
                   [],
                 ),
-                ContextMenu.view(~key_label=ShortcutAction.key_label(~overrides=globals.settings.shortcut_overrides),
+                ContextMenu.view(
+                  ~key_label=
+                    ShortcutAction.key_label(
+                      ~overrides=globals.settings.shortcut_overrides,
+                    ),
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,
@@ -1247,39 +1259,50 @@ module View = {
       } else {
         /* This div already has a tabindex. A second one makes vdom warn
            on every render. */
-        Key.listener_except(~ignore=evt => JsUtil.from_probe(evt) || JsUtil.from_text_projector(evt),~f=key =>
-          switch (dispatch_key(~overrides=globals.settings.shortcut_overrides, model, key)) {
-          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
-          | Copy =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          | Cut =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
-            ])
-          | Paste =>
-            Effect.Many([
-              paste_from_clipboard(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          /* CodeSelectable drops TAB. Let it reach the next control,
-           * including an abbreviated step label. */
-          | Action(TAB) when read_only => Effect.Ignore
-          | Action(action) =>
-            Effect.Many([
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(action),
-            ])
-          | Ignore => Effect.Ignore
-          }
+        Key.listener_except(
+          ~ignore=
+            evt => JsUtil.from_probe(evt) || JsUtil.from_text_projector(evt),
+          ~f=
+            key =>
+              switch (
+                dispatch_key(
+                  ~overrides=globals.settings.shortcut_overrides,
+                  model,
+                  key,
+                )
+              ) {
+              | Escape(dir) =>
+                Effect.Many([Effect.Prevent_default, escape(dir)])
+              | Copy =>
+                Effect.Many([
+                  copy_selection(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                ])
+              | Cut =>
+                Effect.Many([
+                  copy_selection(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                  inject(Perform(Destruct(Local(Right, ByChar)))),
+                ])
+              | Paste =>
+                Effect.Many([
+                  paste_from_clipboard(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                ])
+              /* CodeSelectable drops TAB. Let it reach the next control,
+               * including an abbreviated step label. */
+              | Action(TAB) when read_only => Effect.Ignore
+              | Action(action) =>
+                Effect.Many([
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                  inject(action),
+                ])
+              | Ignore => Effect.Ignore
+              },
         );
       };
     Node.div(

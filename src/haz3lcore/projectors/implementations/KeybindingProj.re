@@ -113,7 +113,7 @@ module M: Projector = {
   let ordered_mods = (mods: list(S.key_mod)): list(S.key_mod) =>
     List.filter(
       ~f=m => List.mem(mods, m, ~equal=S.equal_key_mod),
-      [S.Meta, S.Meta2, S.Ctrl, S.Alt, S.Shift],
+      S.all_key_mods,
     );
 
   /* One description of the caps, so the rendered widget and the width the

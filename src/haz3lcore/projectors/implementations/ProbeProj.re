@@ -1719,7 +1719,11 @@ let key_handler =
   switch (key.key) {
   | D("Escape") when key.shift == Down =>
     blur_to_editor();
-    Many([local(ResetSettings), parent(SampleFocus(Reset)), Prevent_default]);
+    Many([
+      local(ResetSettings),
+      parent(SampleFocus(Reset)),
+      Prevent_default,
+    ]);
   | D("Escape") when drawer_mode_active =>
     Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
   | D("Escape") =>

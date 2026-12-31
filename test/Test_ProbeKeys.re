@@ -67,7 +67,8 @@ let probe = (): H.t => {
   let syntax =
     List.hd_exn(ProjectorInfo.utility_shown.exp_to_seg(~inline=true, term));
   let p_info =
-    ProjectorInfo.mk_info(~show_implicit_quantifiers=true,
+    ProjectorInfo.mk_info(
+      ~show_implicit_quantifiers=true,
       ProjectorCore.mk(~id, Probe, syntax, ""),
       ~sample_focus=Language.Sample.Focus.init,
       ~statics=Test_ExplainThis.statics(term),
@@ -106,7 +107,14 @@ let probe_leaves_keys = () => {
   is("Ctrl+S", left, press(~ctrl=true, probe, "s"));
   is("Ctrl+Shift+S", left, press(~ctrl=true, ~shift=true, probe, "S"));
   is("any key the user may bind", left, press(~ctrl=true, probe, "j"));
-  is("Shift+Escape", { ...left, prevented: true }, press(~shift=true, probe, "Escape"));
+  is(
+    "Shift+Escape",
+    {
+      ...left,
+      prevented: true,
+    },
+    press(~shift=true, probe, "Escape"),
+  );
   is("F7", left, press(probe, "F7"));
   is("P pins", taken, press(probe, "p"));
   is("Alt+P does not", left, press(~alt=true, probe, "p"));
@@ -127,7 +135,8 @@ let editor_ignores_keys = () => {
     );
   let editor =
     Web.CodeEditable.View.view(
-      ~lines=false, ~shown=false,
+      ~lines=false,
+      ~shown=false,
       ~globals=Web.Globals.Model.init(),
       ~signal=_ => Ui_effect.Ignore,
       ~edit_mode=
@@ -138,7 +147,9 @@ let editor_ignores_keys = () => {
           focus: Some(),
         }),
       ~dynamics=Language.Dynamics.Map.empty,
-      Web.CodeEditable.Model.mk(Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp)),
+      Web.CodeEditable.Model.mk(
+        Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
+      ),
     )
     |> H.unsafe_convert_exn;
   let does = (~in_probe, key) => {
@@ -201,7 +212,10 @@ let toggling_a_probe_focuses_the_editor = () => {
       true,
       switch (FocusEffect.scheduled^) {
       | Some(Editor) => true
-      | Some(Cell | Probe(_) | TextArea(_) | TextAreaEdge(_) | EditorIfMissing(_) | Stay(_))
+      | Some(
+          Cell | Probe(_) | TextArea(_) | TextAreaEdge(_) | EditorIfMissing(_) |
+          Stay(_),
+        )
       | None => false
       },
     );
