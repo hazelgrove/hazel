@@ -781,47 +781,67 @@ let probe_work = () => {
   |> Result.iter_error(~f=Alcotest.fail);
 };
 
-/* Each zipper, including an older snapshot, finds exactly its own manuals. */
-let manual_membership = () => {
-  let a = Id.mk();
-  let b = Id.mk();
-  let one = Zipper.add_manual(a, Probe, Zipper.init());
-  let both = Zipper.add_manual(b, Probe, one);
-  Alcotest.check(
-    Alcotest.bool,
-    "insertion shares the old list",
-    true,
-    phys_equal(List.tl_exn(both.refractors.manuals), one.refractors.manuals),
-  );
-  let replaced = Zipper.add_manual(~model="new", a, Statics, both);
-  let removed = Zipper.update_manuals(List.tl_exn, replaced);
-  List.iter([removed, replaced, both, one], ~f=(z: Zipper.t) =>
-    List.iter([a, b], ~f=id =>
-      Alcotest.check(
-        Alcotest.bool,
-        "manual membership",
-        List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal),
-        Zipper.has_manual(z, id),
-      )
-    )
-  );
-  module Manuals = Refractors.RefractorList;
-  Alcotest.check(
-    Alcotest.testable(Manuals.pp, Manuals.equal),
-    "replacement keeps only the new entry and the other manuals",
-    [
-      (
-        a,
-        {
-          kind: Statics,
-          model: "new",
-        },
-      ),
-      List.hd_exn(both.refractors.manuals),
-    ],
-    replaced.refractors.manuals,
-  );
+/* Every snapshot agrees with a list of the latest manual for each id,
+   even after replacements, removals and a return to an older snapshot. */
+let manual_membership = edits => {
+  let ids = Array.init(4, ~f=_ => Id.mk());
+  let snapshot = ((z: Zipper.t, expected)) =>
+    Refractors.RefractorList.equal(expected, z.refractors.manuals)
+    && Array.for_all(ids, ~f=id =>
+         Bool.equal(
+           List.Assoc.mem(expected, id, ~equal=Id.equal),
+           Zipper.has_manual(z, id),
+         )
+       );
+  let edit = (history, (i, action, model)) => {
+    let (z, entries) = List.hd_exn(history);
+    let id = ids[i];
+    let without = List.Assoc.remove(_, id, ~equal=Id.equal);
+    let next =
+      switch (action) {
+      | None => (Zipper.update_manuals(without, z), without(entries))
+      | Some(probe) =>
+        let kind: ProjectorCore.Kind.t = probe ? Probe : Statics;
+        let added = Zipper.add_manual(~model, id, kind, z);
+        if (!List.Assoc.mem(entries, id, ~equal=Id.equal)) {
+          Alcotest.(check(bool))(
+            "insertion shares the old list",
+            true,
+            phys_equal(
+              List.tl_exn(added.refractors.manuals),
+              z.refractors.manuals,
+            ),
+          );
+        };
+        let entry: Refractors.entry = {
+          kind,
+          model,
+        };
+        (added, [(id, entry), ...without(entries)]);
+      };
+    [next, ...history];
+  };
+  List.fold(edits, ~init=[(Zipper.init(), [])], ~f=edit)
+  |> List.for_all(~f=snapshot);
 };
+
+let manual_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    "manual membership and replacement follow each snapshot",
+    QCheck.(
+      list_size(
+        Gen.int_bound(16),
+        triple(
+          int_bound(3),
+          option(bool),
+          make(~print=x => x, gen_expression),
+        ),
+      )
+    ),
+    manual_membership,
+  );
 
 /* KNOWN: [each_line_costs_the_same] fails for these. There is no place for a cut
    without a blank, or before the end of the innermost of forms that are opened
@@ -1441,12 +1461,8 @@ let tests = (
   @ place_law
   @ lines_law
   @ growth_law
+  @ manual_law
   @ [
-    Alcotest.test_case(
-      "manual membership follows each snapshot",
-      `Quick,
-      manual_membership,
-    ),
     Alcotest.test_case("extra work per manual probe", `Slow, probe_work),
     Alcotest.test_case("inner bindings in a module member", `Slow, () =>
       each_line_costs_the_same(~n=64, n =>
