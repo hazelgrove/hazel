@@ -297,7 +297,8 @@ let select = (d, label) =>
           )
         ) {
         | [entry] => Selected(TupleEntry.value(entry))
-        | _ => Unresolved
+        | []
+        | [_, _, ..._] => Unresolved
         }
       | Matches(Elements(ds, row)) => Rows(name, ds, row)
       | IndetMatch
