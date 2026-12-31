@@ -128,6 +128,12 @@ let in_order_of_names:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) =>
   option(list('e));
 
+/* Casts and their guards keep entries that fit in place, wait on
+   uncertain labels and otherwise move entries only by known names. */
+let arrange_for_cast:
+  (~entry: 'e => claim, list(t(TermBase.Typ.t)), list('e)) =>
+  option(list('e));
+
 /* Whether two finished values' labels agree, by line_up; None if it is not
    known yet */
 let labels_agree: (t('e1), t('e2)) => option(bool);

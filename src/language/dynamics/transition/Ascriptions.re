@@ -985,25 +985,6 @@ let same_cast = (a, b) =>
   || Typ.fast_equal(a, b)
   && (!Typ.has_hole_item(a) || Option.is_some(meet_for_good(a, b)));
 
-/* Stored fields and value fields must undergo the same permutation. */
-let arrange_fields = (~entry, fields, entries) =>
-  switch (
-    TupleEntry.line_up_all(
-      List.map(entries, ~f=entry),
-      List.map(fields, ~f=Typ.label_claim),
-    )
-  ) {
-  | Fit(_) => Some(entries)
-  | MayFit(_) => None
-  | Misfit =>
-    TupleEntry.in_order_of_names(
-      ~place=Typ.label_claim,
-      ~entry,
-      fields,
-      entries,
-    )
-  };
-
 /* A record cast can move fields or wrap an element in a field.
    Refine the old constraints at their new positions. With no values
    to transform, a conflict in the stored type stops the cast. */
@@ -1040,7 +1021,11 @@ let rec list_element_type = (ds, from, ty) => {
         Typ.temp(List(inner));
       | (Prod(entries), Prod(fields)) =>
         let* ordered =
-          arrange_fields(~entry=Typ.label_claim, fields, entries);
+          TupleEntry.arrange_for_cast(
+            ~entry=Typ.label_claim,
+            fields,
+            entries,
+          );
         switch (at(Typ.temp(Prod(ordered)))) {
         | Some(_) as stored => stored
         | None =>
@@ -1049,7 +1034,11 @@ let rec list_element_type = (ds, from, ty) => {
               d =>
                 switch (DHExp.term_of(d)) {
                 | Tuple(es) =>
-                  arrange_fields(~entry=TupleEntry.value_claim, fields, es)
+                  TupleEntry.arrange_for_cast(
+                    ~entry=TupleEntry.value_claim,
+                    fields,
+                    es,
+                  )
                 /* Only a tuple supplies the fields to transform. */
                 | _ => None
                 },
@@ -1416,7 +1405,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          gives its labels only to a tuple that is written out, in statics.
          Entries whose names are those of the type in another order are put
          in its order. */
-      let* arranged = arrange_fields(~entry=TupleEntry.value_claim, tys, es);
+      let* arranged =
+        TupleEntry.arrange_for_cast(~entry=TupleEntry.value_claim, tys, es);
       let es' =
         List.map2_exn(arranged, tys, ~f=(entry, ty) =>
           TupleEntry.map(cast_part(_, TupleEntry.value(ty)), entry)
