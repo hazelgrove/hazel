@@ -2620,6 +2620,13 @@ let qcheck_dependencies = {
         [
           scope,
           clean,
+          /* A pattern edit can change the projection of a reused source. */
+          Util.Maps.StringMap.map(clean, ~f=(p: provenance) =>
+            {
+              ...p,
+              path: [ConsHead, ...p.path],
+            }
+          ),
           apply(clean, b),
           Util.Maps.StringMap.remove(clean, "0"),
         ],
