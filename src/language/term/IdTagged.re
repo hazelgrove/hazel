@@ -443,6 +443,20 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   annotation: IdTag.replace_temp(annotation),
 };
 
+let without_nullary_ap = (x: t('a)): t('a) =>
+  if (IdTag.is_nullary_ap(x.annotation)) {
+    incr(built);
+    {
+      ...x,
+      annotation: {
+        ...x.annotation,
+        lexeme: None,
+      },
+    };
+  } else {
+    x;
+  };
+
 let checked_selection = (x: t('a)): t('a) =>
   if (IdTag.selected(x.annotation)) {
     x;

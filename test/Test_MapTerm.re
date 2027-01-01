@@ -957,6 +957,33 @@ let nullary_ap_copy = () => {
   );
 };
 
+let bound_unit = () => {
+  let run = src =>
+    Test_Evaluator_Prelude.(evaluate(elaborate(parse_exp(src))));
+  let result = run("let id = fun x -> x in id()");
+  Alcotest.check(
+    Alcotest.bool,
+    "the returned unit equals its print read back",
+    true,
+    Printed.equal.exp(
+      result,
+      AtOnce.exp(QCheck_Util.show_core_exp(result)),
+    ),
+  );
+  List.iter(
+    ["f()", "f(())"],
+    ~f=call => {
+      let src = "let f = fun x -> fun g -> g(x) in " ++ call;
+      Alcotest.check(
+        Alcotest.string,
+        src,
+        "fun g:? -> g(())",
+        QCheck_Util.show_core_exp(run(src)),
+      );
+    },
+  );
+};
+
 let rename_masks_semantics = () => {
   let id_testable = Alcotest.testable(Id.pp, Id.equal);
   let (a, a1, a2, b, b1, other) = (
@@ -1169,6 +1196,11 @@ let tests = (
       "Empty calls keep their spelling across value copies",
       `Quick,
       nullary_ap_copy,
+    ),
+    Alcotest.test_case(
+      "The spelling of an empty call stays with the call",
+      `Quick,
+      bound_unit,
     ),
     Alcotest.test_case(
       "rename_masks retains first mappings and unrelated masks",

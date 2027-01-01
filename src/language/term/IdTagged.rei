@@ -132,6 +132,8 @@ let replace_temp: t('a) => t('a);
 
 /* Whether a term still needs an occurrence id. */
 let is_temp: t('a) => bool;
+/* Once bound, the unit argument no longer spells a particular call. */
+let without_nullary_ap: t('a) => t('a);
 /* Keep the selection's origin through substitution or opening a signature. */
 let checked_selection: t('a) => t('a);
 let names: t('a) => IdTag.names;

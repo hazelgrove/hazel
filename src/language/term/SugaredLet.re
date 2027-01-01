@@ -57,16 +57,7 @@ let match_inner_binder =
   let rec go = (pat, args) =>
     switch (IdTagged.term_of(pat)) {
     | Ap(fn, arg) =>
-      let arg =
-        IdTagged.IdTag.is_nullary_ap(arg.annotation)
-          ? {
-            ...arg,
-            annotation: {
-              ...arg.annotation,
-              lexeme: None,
-            },
-          }
-          : arg;
+      let arg = IdTagged.without_nullary_ap(arg);
       go(fn, [Values(arg), ...args]);
     | TypeParams(fn, tp) => go(fn, [Types(tp), ...args])
     /* The name may carry an ascription. */
