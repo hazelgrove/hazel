@@ -167,7 +167,7 @@ module Update = {
     open Result.Syntax;
 
     /* 1. Clear the autocomplete buffer when relevant */
-    let (state, syntax) =
+    let (cleared_state, cleared_syntax) =
       clear_buffer(
         ~settings,
         ~old_zipper=state.zipper,
@@ -179,19 +179,40 @@ module Update = {
       );
 
     /* 2. Record target column if moving up/down */
-    let state = update_col_target(~measured=syntax.measured, a, state);
+    let cleared_state =
+      update_col_target(~measured=cleared_syntax.measured, a, cleared_state);
 
-    /* 3. Update the zipper */
+    /* 3. Update the zipper. When clear_buffer only marked syntax old
+       (no buffer, or a TyDi unparsed comment buffer), pass the un-invalidated
+       syntax to Perform.go so LocalReformat can reuse cached missing_shards
+       while still returning cleared_syntax for calculate. */
+    let perform_syntax =
+      phys_equal(cleared_state.zipper, state.zipper)
+      || (
+        switch (state.zipper.selection.mode) {
+        | Buffer(Unparsed) => true
+        | Buffer(Parsed)
+        | Normal => false
+        }
+      )
+        ? syntax : cleared_syntax;
     let+ zipper =
-      Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
+      Perform.go(
+        ~settings,
+        ~statics=old_statics,
+        ~syntax=perform_syntax,
+        a,
+        cleared_state,
+        ~root,
+      );
 
     Model.{
       root,
       state: {
-        ...state,
+        ...cleared_state,
         zipper,
       },
-      syntax,
+      syntax: cleared_syntax,
       pending_edit: Action.is_edit(a),
     };
   };

@@ -173,12 +173,23 @@ let init = (z: Zipper.t) =>
   );
 
 /* A shape refresh reuses the segment. Only its original zipper inputs
-   certify the cached shards, including any selection an action may replace. */
+   certify the cached shards, including any selection an action may replace
+   (clearing a TyDi unparsed comment buffer leaves every tile and missing
+   shard unchanged). */
 let missing_shards_for = (z: Zipper.t, syntax: t) => {
   let (relatives, selection) = syntax.zipped;
-  !syntax.old
-  && phys_equal(z.relatives, relatives)
-  && phys_equal(z.selection, selection)
+  let same_selection =
+    phys_equal(z.selection, selection)
+    || (
+      switch (selection.mode) {
+      | Buffer(Unparsed) =>
+        Selection.is_empty(z.selection)
+        && List.for_all(selection.content, ~f=Piece.is_secondary)
+      | Buffer(Parsed)
+      | Normal => false
+      }
+    );
+  !syntax.old && phys_equal(z.relatives, relatives) && same_selection
     ? Some(syntax.missing_shards) : None;
 };
 

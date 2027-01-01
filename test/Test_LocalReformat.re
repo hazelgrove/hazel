@@ -42,8 +42,67 @@ let stale_syntax = () => {
   check(string, "shape refresh", expected, close(refreshed));
 };
 
+/* Editor.Update.update runs clear_buffer before Perform.go; under default
+   settings (assist + statics), auto-reindent must still reuse cached
+   missing_shards instead of walking the whole program on every keystroke. */
+let editor_update_reuses_missing_shards = () => {
+  let z = EditorWork.zipper_of(EditorWork.let_chain(999));
+  let statics = CachedStatics.empty;
+  let measure = (~auto_reindent, ed) => {
+    let settings = {
+      ...Language.CoreSettings.on,
+      auto_reindent,
+    };
+    EditorWork.function_calls(() =>
+      check(
+        bool,
+        "edit succeeded",
+        true,
+        Result.is_ok(
+          Editor.Update.update(
+            ~settings,
+            Insert("1"),
+            statics,
+            Id.Map.empty,
+            ed,
+          ),
+        ),
+      )
+    );
+  };
+  let check_overhead = (label, ed) => {
+    ignore(measure(~auto_reindent=false, ed));
+    let with_reindent = measure(~auto_reindent=true, ed);
+    let without_reindent = measure(~auto_reindent=false, ed);
+    let overhead = with_reindent - without_reindent;
+    Printf.printf("LocalReformat %s overhead: %d calls\n%!", label, overhead);
+    check(
+      bool,
+      label ++ " reuses cached missing_shards (< 200 calls)",
+      true,
+      overhead < 200,
+    );
+  };
+  check_overhead("Normal", Editor.Model.mk(z, ~root=Language.Sort.Exp));
+  let z_tydi =
+    Zipper.set_buffer(
+      z,
+      ~mode=Selection.Unparsed,
+      ~content=[Piece.Secondary(Secondary.mk(Id.mk(), "#x#"))],
+    );
+  check_overhead(
+    "Buffer(Unparsed)",
+    Editor.Model.mk(z_tydi, ~root=Language.Sort.Exp),
+  );
+};
+
 let reformat_tests = [
   test_case("indent a new form with stale syntax", `Quick, stale_syntax),
+  test_case(
+    "editor update reuses cached missing_shards under default settings",
+    `Quick,
+    editor_update_reuses_missing_shards,
+  ),
   test_case(
     "Automatic indentation keeps trailing spaces inside a completed form",
     `Quick,
