@@ -40,15 +40,15 @@ type chain = {
   right: string,
 };
 
+let binder = i => alias(i) ++ "(t, u)";
+let declaration = (i, rhs) =>
+  Printf.sprintf("type %s = %s in ", binder(i), rhs);
+
 let chain: QCheck.Gen.t(chain) = rs => {
   let count = QCheck.Gen.int_range(1, 4, rs);
   let aliases =
     List.init(count, ~f=i =>
-      Printf.sprintf(
-        "type %s(t, u) = %s in ",
-        alias(i),
-        typ(~vars=["t", "u"], ~count=i + 1, 2, rs),
-      )
+      declaration(i, typ(~vars=["t", "u"], ~count=i + 1, 2, rs))
     );
   let closed = typ(~vars=["Bool"], ~count, 2);
   {
@@ -90,29 +90,39 @@ let alias_uses = ({ aliases, _ }) => {
 let loops = QuickAndSlow.aim(~minimum=1, "self-only aliases");
 let inherited =
   QuickAndSlow.aim(
-    "unknown aliases after a loop without a mark of their own",
+    "aliases inheriting an unknown without a mark of their own",
   );
 
-let check_alias = (~marked, ~after_loop, i, unknown) =>
-  if (marked) {
+/* Each generated name is fresh. A literal re-export must therefore
+   name a missing outer alias, never a cycle. */
+let check_alias = (~marks, ~declaration_text, ~after_unknown, i, unknown) => {
+  let has = mark => List.mem(marks, mark, ~equal=equal_mark);
+  let loop = has(Mark.TypOnlyItself(alias(i)));
+  let free = has(Mark.TypFreeTypeVariable(alias(i)));
+  if (String.equal(declaration_text, declaration(i, binder(i)))) {
+    free
+    && !loop
+    && unknown
+    || QCheck.Test.fail_reportf("%s must be an unbound re-export", alias(i));
+  } else if (free) {
+    QCheck.Test.fail_reportf("%s unexpectedly unbound", alias(i));
+  } else if (loop) {
     QuickAndSlow.reach(loops);
     unknown || QCheck.Test.fail_reportf("%s is marked but known", alias(i));
-  } else if (unknown && after_loop) {
+  } else if (unknown && after_unknown) {
     QuickAndSlow.reach(inherited);
     true;
   } else {
     !unknown
     || QCheck.Test.fail_reportf("%s is unknown without a mark", alias(i));
   };
+};
 
-/* Each alias marked as only itself is unknown. The first unknown must itself
-   be marked, since only a subsequent alias could inherit that unknown. */
-let only_itself_is_unknown = ({ aliases, _ } as chain) => {
+/* The first unknown is marked at a cycle or an unbound re-export. */
+let first_unknown_is_marked = ({ aliases, _ } as chain) => {
   let infos = statics_unchecked(parse_menhir_exp(alias_uses(chain)));
   let (ctx, ana) = at_hole(infos);
   let marks = marked(infos) |> List.concat_map(~f=Info.marks_of);
-  let marked = i =>
-    List.mem(marks, Mark.TypOnlyItself(alias(i)), ~equal=equal_mark);
   switch (Typ.view(ctx, ana)) {
   | Prod(entries) when List.length(entries) == List.length(aliases) + 1 =>
     let unknown =
@@ -123,8 +133,9 @@ let only_itself_is_unknown = ({ aliases, _ } as chain) => {
     List.take(unknown, List.length(aliases))
     |> List.for_alli(~f=(i, u) =>
          check_alias(
-           ~marked=marked(i),
-           ~after_loop=Option.exists(first, ~f=((j, _)) => j < i),
+           ~marks,
+           ~declaration_text=List.nth_exn(aliases, i),
+           ~after_unknown=Option.exists(first, ~f=((j, _)) => j < i),
            i,
            u,
          )
@@ -774,7 +785,7 @@ let x : mk(1).T = mk(1).cur in x|},
         ~aims=[loops, inherited],
         "a loop is unknown and the first unknown alias is marked",
         QCheck.make(chain, ~print=alias_uses),
-        only_itself_is_unknown,
+        first_unknown_is_marked,
       ),
       make("consistency is symmetric", (ctx, left, right, _) =>
         Bool.equal(
