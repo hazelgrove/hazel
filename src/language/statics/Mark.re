@@ -216,6 +216,9 @@ let beside_members = (marks: list(t)): list(t) =>
   switch (highest(marks)) {
   | Some(m) when is_modulemissingmembers(m) =>
     List.filter(marks, ~f=is_expectationmismatch)
+  | Some(HiddenType(MemberKind(_))) =>
+    List.filter(marks, ~f=is_typentrydependsonitself)
+  /* Only these member checks report two independent errors at one site. */
   | Some(_)
   | None => []
   };

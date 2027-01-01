@@ -176,8 +176,7 @@ type t =
   | DuplicateVar(string, Typ.t);
 let compare: (t, t) => int;
 let highest: list(t) => option(t);
-/* A module's missing members are its first error, and the Module arm in
-   Statics can mark the module with them and with a member that doesn't fit
-   its signature both. The mismatch is reported after the first. */
+/* Report a member mismatch alongside missing members, and a cycle in a
+   definition alongside a mismatch with the kind its signature requires. */
 let beside_members: list(t) => list(t);
 let is_syntax_error: (Sort.t, list(t)) => bool;

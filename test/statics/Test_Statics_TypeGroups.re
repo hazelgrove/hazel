@@ -702,6 +702,8 @@ let examples = {
         |> List.map(~f=Mark.Variants.to_name)
         |> List.sort(~compare=String.compare),
       );
+      error_says(source, "Type member B has kind");
+      error_says(source, "entry B depends on itself");
     }),
     test("Two independent circles each get a mark", () => {
       let source = "{ type A = B; type C = D; type B = A; type D = C }";

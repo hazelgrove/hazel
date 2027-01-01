@@ -1072,12 +1072,14 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | ms =>
       switch (Mark.highest(ms)) {
       | Some(m) =>
-        typ_mark_string(
-          ~as_root=Cls.equal(cls, Typ(ModuleRef)),
-          ~projection=TypExpectation.equal(expects, EntryExpected),
-          ctx,
-          m,
-        )
+        let show =
+          typ_mark_string(
+            ~as_root=Cls.equal(cls, Typ(ModuleRef)),
+            ~projection=TypExpectation.equal(expects, EntryExpected),
+            ctx,
+          );
+        List.map([m, ...Mark.beside_members(ms)], ~f=show)
+        |> String.concat(~sep="; ");
       | None => ""
       }
     }

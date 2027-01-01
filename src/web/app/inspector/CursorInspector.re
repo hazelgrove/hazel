@@ -1361,7 +1361,14 @@ let typ_view = (~globals: Globals.t, info: Info.typ): Node.t => {
     }
   | ms =>
     switch (Mark.highest(ms)) {
-    | Some(m) => div_err(typ_mark_err_view(~globals, info, m))
+    | Some(m) =>
+      List.map(
+        [m, ...Mark.beside_members(ms)],
+        ~f=typ_mark_err_view(~globals, info),
+      )
+      |> List.intersperse(~sep=[text("; ")])
+      |> List.concat
+      |> div_err
     | None => div_err([text("(internal) missing type mark")])
     }
   };
