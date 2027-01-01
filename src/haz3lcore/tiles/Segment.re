@@ -437,13 +437,7 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
        sorts of any dots of its own. */
     let rec names = (acc, shape, pieces: t) => {
       let (entry, rest) =
-        List.split_while(
-          pieces,
-          ~f=
-            fun
-            | Tile(t) => !Tile.is_comma(t)
-            | _ => true,
-        );
+        List.split_while(pieces, ~f=p => !Piece.is_comma(p));
       let (name, _, tail) = remold_one(Label, acc, shape, entry);
       let acc =
         List.for_all(tail, ~f=p =>
