@@ -234,6 +234,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
           switch (term) {
           | Prod(es) => Some(es)
           | Path(Literal(_)) => Some([])
+          /* Only a literal or a product gives its tuple shape directly.
+             For every other input the path checker must establish it. */
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
