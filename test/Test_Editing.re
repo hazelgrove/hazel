@@ -3503,6 +3503,8 @@ let sig_kinds_test = (~name, ~acts, ~kinds) =>
         | Let({ term: Asc(_, { term: Sig(s), _ }), _ }, _, _)
         | ModuleExp({ term: Asc(_, { term: Sig(s), _ }), _ }, _, _) =>
           Language.Sig.items(s)
+        /* The inputs all write a signature on a let or module binding.
+           Any other form means the edit lost that annotation or binding. */
         | _ => fail("Expected a signature annotation")
         };
       let kind = testable(Language.Sig.pp_cls, Language.Sig.equal_cls);
