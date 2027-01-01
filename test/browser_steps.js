@@ -1,7 +1,8 @@
 "use strict";
 const {execFileSync} = require("node:child_process");
 const {launchBrowser, shortcut} = require("./run_browser");
-const {laws, noError, caret, afterKey, nearestClick, pointerLaws} = require("./browser_laws");
+const {laws, noError, caret, afterKey, nearestClick, pointerLaws,
+  shown, undoRedo, cutPaste, emptySelection} = require("./browser_laws");
 const shrink = require("./browser_shrink");
 const url = process.argv[2];
 const seed = Number(process.env.BROWSER_SEED ?? 4197);
@@ -28,6 +29,11 @@ function sequence([source, name, item], index) {
         steps: [{place: below(12)}, {hover: kind, name: kind === "unbound" ? name.toLowerCase() : name,
           side: pick([0.25, 0.75])}]};
     }
+    case 4: return {viewport, source: String(100 + below(900)),
+      steps: [{key: "ArrowLeft"}, {empty: pick(["copy", "cut"])}]};
+    case 5: return {viewport, source, steps: below(2)
+      ? [{history: times(() => pick(["x", "1", "2", "Space", "Enter"]))}]
+      : [{cutPaste: true}]};
     case 0: return {viewport, exercise: 1 + below(4), steps: times(view)};
     case 2: return {viewport, source: "\n".repeat(1 + below(3)) + below(10) + "\n".repeat(32),
       steps: [{click: 0, pause: true}, {fromTop: below(6)}, {key: String(below(10))}]};
@@ -175,7 +181,46 @@ async function hover(page, {hover, name, side}) {
   } finally { await page.keyboard.up(modifier); }
 }
 
+const program = async page => (await page.evaluate(shown)).editors[0].text;
+
+async function history(page, edits) {
+  const first = await program(page);
+  for (const key of edits) await page.keyboard.press(key);
+  await settle(page);
+  const last = await program(page);
+  const repeat = async key => {
+    for (const _ of edits) await page.keyboard.press(shortcut(key));
+    await settle(page);
+    return program(page);
+  };
+  undoRedo(first, last, await repeat("z"), await repeat("Shift+z"));
+}
+
+async function clipboard(page, empty) {
+  const first = await program(page);
+  if (!empty) {
+    await page.keyboard.press(shortcut("a"));
+    await frames(page);
+  }
+  const selected = await page.locator("#main .selects .selected").count() > 0;
+  if (selected === !!empty) throw Error("Wrong selection before clipboard test");
+  const read = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.evaluate(() => navigator.clipboard.writeText("clipboard before"));
+  const before = await read();
+  await page.keyboard.press(shortcut(empty === "copy" ? "c" : "x"));
+  await settle(page);
+  const cut = await program(page);
+  if (empty) emptySelection(empty, first, cut, before, await read());
+  else {
+    await page.keyboard.press(shortcut("v"));
+    await settle(page);
+    cutPaste(first, cut, await program(page));
+  }
+}
+
 async function perform(page, step) {
+  if (step.history) await history(page, step.history);
+  if (step.cutPaste || step.empty) await clipboard(page, step.empty);
   if (step.place !== undefined) await place(page, step.place);
   if (step.hover) await hover(page, step);
   if (step.key) await page.keyboard.press(step.key);

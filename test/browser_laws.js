@@ -146,4 +146,31 @@ function pointerLaws(observation) {
   if (target) definition(jumped, target);
 }
 
-module.exports = {laws, noError, caret, afterKey, nearestClick, pointerLaws};
+// Undoing each edit restores the starting program, redoing each restores the end.
+function undoRedo(first, last, undone, redone) {
+  requireThat("editsChangedCode", last !== first, true);
+  requireThat("undo", undone, first);
+  requireThat("redo", redone, last);
+}
+
+// Cutting a selection and pasting it back restores exactly the same code.
+function cutPaste(first, cut, pasted) {
+  requireThat("cutRemovedSelection", cut !== first, true);
+  requireThat("cutPaste", pasted, first);
+}
+
+// Copy and cut at a bare caret preserve both source and clipboard.
+function emptySelection(key, first, last, before, after) {
+  if (!deletedDigit4187(key, first, last, after)) requireThat(key + "EmptyCode", last, first);
+  if (!cleared4187(after)) requireThat(key + "EmptyClipboard", after, before);
+}
+
+// #4187 clears the clipboard. Inside the number, Cut also deletes the digit to the right.
+const cleared4187 = after => known && after === "";
+const deletedDigit4187 = (key, first, last, after) =>
+  key === "cut" && cleared4187(after) && /^\d{3}\u200b$/.test(first) &&
+  last === first.slice(0, 2) + "\u200b";
+
+
+module.exports = {laws, noError, caret, afterKey, nearestClick, pointerLaws,
+  shown, undoRedo, cutPaste, emptySelection};

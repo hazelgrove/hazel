@@ -18,12 +18,19 @@ module.exports = async function shrink(original, failure, replay) {
   if (!await repeats(original)) return {example: original, failure, unstable: true};
   const steps = await shorten(original.steps, steps => repeats({...original, steps}));
   const example = {...original, steps};
+  for (const step of steps) {
+    if (step.history) {
+      const trial = history => steps.map(s => s === step ? {history} : s);
+      step.history = await shorten(step.history, history =>
+        history.length && repeats({...example, steps: trial(history)}));
+    }
+  }
   if (steps.some(s => s.hover)) {
     // Deleting a declaration changes which token ought to be underlined.
     const source = example.source.replaceAll(/ *([={}]) */g, "$1");
     if (source !== example.source && await repeats({...example, source})) example.source = source;
   } else if (example.source) {
-    const tokens = example.source.match(/[^\S\n]+|\w+|./gsu);
+    const tokens = example.source.match(/[^\S\n]+|[a-zA-Z_]+|./gsu);
     const smaller = await shorten(tokens, parts =>
       parts.length && repeats({...example, source: parts.join("")}));
     example.source = smaller.join("");
