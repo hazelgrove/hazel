@@ -7,8 +7,117 @@ open G.Exp;
 
 let exp_to_segment =
   ExpToSegment.(
-    exp_to_segment(~settings=Settings.of_core(~inline=true, CoreSettings.on))
+    exp_to_segment(
+      ~ctx=in_scope_everywhere,
+      ~settings=Settings.of_core(~inline=true, CoreSettings.on),
+    )
   );
+/* Hazel currently supplies livelits through Ctx. Give ^slider an expansion
+   that reads its model as an expression, then change the definition alone.
+   The variable slider matters here because the model actually reads it. */
+let changed_expansion = () => {
+  let ctx = Builtins.ctx_init(Some(Int));
+  let slider = Ctx.lookup_livelit(ctx, "slider") |> Option.value_exn;
+  let definition = expand =>
+    Ctx.extend(
+      ctx,
+      LivelitEntry({
+        ...slider,
+        id: Id.mk(),
+        expand,
+      }),
+    );
+  let run = (~prev=IncrEval.empty, ctx, exp) => {
+    let (map, elab) = Statics.mk(CoreSettings.on, ctx, exp);
+    Evaluator.evaluate(
+      ~prev,
+      ~eval_info=StandaloneProgram.eval_info(map),
+      ~env=Builtins.env_init,
+      elab,
+    );
+  };
+  let exp = parse_exp("let slider = 2 in let l = ^slider(slider) in l + 1");
+  let model =
+    definition((e: Language.Exp.t) => Some(Language.Exp.fresh(e.term)));
+  let (_, before) = run(model, exp);
+  let edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=5, exp);
+  let (result, after) = run(~prev=before.incr_eval, model, edited);
+  check(
+    dhexp_typ,
+    "the model reads the new binding",
+    parse_exp("6"),
+    result,
+  );
+  let constant = definition(_ => Some(parse_exp("9")));
+  let (result, _) = run(~prev=after.incr_eval, constant, edited);
+  check(
+    dhexp_typ,
+    "the new expansion takes effect",
+    parse_exp("10"),
+    result,
+  );
+};
+
+/* A probe is on the livelit's id, so the expansion must be evaluated there. */
+let probed = () => {
+  let exp = parse_exp("let l = ^slider(12) in l + 1");
+  let own = ref([]);
+  let f_exp = (continue, e: Language.Exp.t) => {
+    if (Poly.equal(Language.Exp.cls_of_term(e.term), LivelitAp)) {
+      own := [Language.Exp.rep_id(e), ...own^];
+    };
+    continue(e);
+  };
+  ignore(Language.Exp.map_term(~f_exp, exp));
+  let probes: probes = {
+    all: false,
+    own: own^,
+  };
+  let (map, elab) = statics_with_probes(probes, exp);
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=eval_info_with_probes(probes, exp, map),
+      ~env=Builtins.env_init,
+      elab,
+    );
+  let values =
+    List.concat_map(own^, ~f=id =>
+      Sample.Map.lookup(id, state.probes) |> Option.value(~default=[])
+    )
+    |> List.map(~f=(sample: Sample.t) => sample.value);
+  check(list(dhexp_typ), "the probe's values", [parse_exp("12")], values);
+};
+
+/* Moving a livelit's model invalidates its cached result and matches fresh
+   evaluation; editing elsewhere reuses what depends on it. */
+let edited_slider_model = () => {
+  let exp = parse_exp("let l = ^slider(12) in let r = l + 1 in (r, 777)");
+  let (_, _, prev) = Test_Evaluator_Incremental.eval_incr(exp);
+  let moved =
+    Test_Evaluator_Incremental.replace_int_lit(~from=12, ~to_=13, exp);
+  Test_Evaluator_Properties.check_incremental_against_fresh(
+    ~msg="moving a slider updates the result",
+    ~require_comparison=true,
+    exp,
+    moved,
+  );
+  let elsewhere =
+    Test_Evaluator_Incremental.replace_int_lit(~from=777, ~to_=778, exp);
+  let (result, _, incr) =
+    Test_Evaluator_Incremental.eval_incr(~prev, elsewhere);
+  check(dhexp_typ, "edit elsewhere", parse_exp("(13, 778)"), result);
+  let r_rhs = Test_Evaluator_Incremental.nth_top_level_rhs(1, elsewhere);
+  check(
+    Alcotest.bool,
+    "binding depending on the slider is reused",
+    true,
+    Test_Evaluator_Incremental.directly_reused(
+      Language.Exp.rep_id(r_rhs),
+      incr,
+    ),
+  );
+};
 
 /* ===== Built-in livelit model-closedness law ===== */
 
@@ -22,7 +131,8 @@ let builtin_livelits: list(LivelitCtx.raw_livelit) =
          | Ctx.LivelitEntry(ll) => Some(ll)
          | VarEntry(_)
          | ConstructorEntry(_)
-         | TVarEntry(_) => None,
+         | TVarEntry(_)
+         | TheoremEntry(_) => None,
      );
 
 /* Whether [exp] or any node inside it carries a static error in [info_map]. */
@@ -86,7 +196,7 @@ let fresh_entry = (v: Language.Exp.t, entry: TupleEntry.t(Typ.t)) =>
 let rec gen_closed_value =
         (~fuel=4, ty: Typ.t): QCheck.Gen.t(option(Language.Exp.t)) => {
   open QCheck.Gen;
-  let ty = Typ.weak_head_normalize(builtin_ctx, ty);
+  let ty = Typ.head(builtin_ctx, ty);
   let some = g => map(Option.some, g);
   switch (ty.term) {
   | Atom(Int) =>
@@ -214,10 +324,11 @@ let rec gen_closed_value =
   | TypParamAp(_)
   | TypTuple(_)
   | Deferral
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => return(None)
+  | Sig(_)
+  | TypeMember(_)
+  | Path(_) => return(None)
   };
 };
 
@@ -229,7 +340,7 @@ let typed_var_pat = (name: string, ty: Typ.t): Language.Pat.t =>
 let operation_on =
     (ty: Typ.t, operand: Language.Exp.t, fallback: Language.Exp.t)
     : Language.Exp.t => {
-  let ty_norm = Typ.weak_head_normalize(builtin_ctx, ty);
+  let ty_norm = Typ.head(builtin_ctx, ty);
   switch (ty_norm.term) {
   | Atom(Int) => bin_op(Int(Plus), operand, int(1))
   | Atom(SInt) => bin_op(SInt(Plus), operand, sint(1))
@@ -258,10 +369,11 @@ let operation_on =
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) =>
+  | Sig(_)
+  | TypeMember(_)
+  | Path(_) =>
     if_(bool(true), operand, Language.Exp.replace_all_ids(fallback))
   };
 };
@@ -328,7 +440,7 @@ let rec replace_some_part =
   open QCheck.Gen;
   let replace_at_index = (xs, i, f) =>
     List.mapi(xs, ~f=(j, x) => j == i ? f(x) : x);
-  let ty_norm = Typ.weak_head_normalize(builtin_ctx, ty);
+  let ty_norm = Typ.head(builtin_ctx, ty);
   switch (exp.term, ty_norm.term) {
   | (Tuple(entries), Prod(ty_entries))
       when
@@ -560,6 +672,17 @@ let has_bad_livelit_model = (info_map: Statics.Map.t, exp: Language.Exp.t) => {
 let tests = (
   "Evaluator.Livelit",
   [
+    test_case(
+      "Edits to a model dependency and definition",
+      `Quick,
+      changed_expansion,
+    ),
+    test_case(
+      "Moving a slider vs editing elsewhere",
+      `Quick,
+      edited_slider_model,
+    ),
+    test_case("A probe on a livelit shows its value", `Quick, probed),
     test_case("Ensure evaluation of livelit is as expected", `Quick, () => {
       List.iter(
         ~f=

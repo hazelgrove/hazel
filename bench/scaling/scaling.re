@@ -129,32 +129,38 @@ let known: list(exception_) = {
     "nested labeled result",
     "nested labeled parameter",
     "nested annotated functions",
-    "nested signatures",
     "nested derivations",
   ];
   List.concat([
+    /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
+       all of them are gone through (Definition.look). */
+    hold(2., Statics, ["module type chain"]),
+    /* M_i uses M_(i/2) for i > 0, so a changing range of modules is free
+       in each remaining body. IncrEval.project reads all those names at
+       each let to record exactly which bindings its cached result needs. */
+    hold(2., Eval, ["modules beside each other"]),
     hold(2., Edit, nested),
-    hold(2., Statics, nested),
+    /* n scopes end, one in the other, and what is known of each module in them is
+       written anew where a name that it has ends. */
+    hold(2., Statics, ["modules in modules"]),
+    hold(2., Edit, ["modules in modules"]),
+    /* What is known of a module is one object for each that is in it, and all of
+       them are gone through where it gets a name (Path.bind). */
+    hold(2., Statics, ["module held twice", "hidden module held twice"]),
+    /* Even before the call, each binding has the nested type of the
+       preceding pairs. The call must not visit both copies recursively. */
+    hold(2., Statics, ["shared tuple argument"]),
+    /* The same where the function ends (Path.result), and an edit runs statics again. */
+    hold(2., Statics, ["functor of two parameters holds twice"]),
+    hold(2., Edit, ["functor of two parameters holds twice"]),
+    /* The edit of nested signatures no longer doubles back through the
+       signatures. Statics still repairs every inner context. */
+    hold(2., Statics, ["nested signatures", ...nested]),
     /* The fast parser (menhirParser) has no derivations, so these are typed in a
        character at a time. */
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* CoCtx.union looks up each name in the growing association list
-       of a module's members (VarMap.contains). */
-    hold(2., Statics, ["typed module"]),
-    /* Two proof types are compared by the whole expressions in them, at each
-       level again: Equality remembers no type that holds an expression. */
-    hold(1.5, Statics, ["nested proof types"]),
-    /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
-       resolve the inner expressions in each enclosing scope. */
-    hold(2., Statics, ["nested proof types with types"]),
-    /* The largest cost is TupleEntry.without_repeated_labels scanning
-       the export labels. Statics also combines growing co-contexts
-       (CoCtx.union) and checks their keys along the module path
-       (CoCtx.program_names). The editor repeats statics. */
-    hold(2., Statics, ["module members", "module shadowing"]),
-    hold(2., Edit, ["module members", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -173,27 +179,31 @@ let known: list(exception_) = {
       ["circle of entries", "circle with growing arguments"],
     ),
     /* Statics judges the type at each level (Kinding.recursive_body), and there
-       the head of `T.x` goes through every level around it. */
+       the head of `T..x` goes through every level around it. */
     hold(3., Statics, ["nested mistakes"]),
   ]);
 };
 
-/* Families of which only the statics is measured. The fast parser reads no
-   type hole with an expression in it, so each program is typed in a character at a time,
-   which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. And those that are one type, and a use of it. */
+/* Families of which only the statics is measured: poly placement; programs
+   whose type hole holds an expression (the fast parser reads no type hole with
+   an expression in it, so each program is typed in a character at a time, which
+   takes far longer than what is measured; and it is statics alone that goes
+   into a type hole); and those that are one type, and a use of it. */
 let statics_only = [
+  "poly placement",
   "nested type holes",
-  "nested proof types with types",
+  "shared tuple argument",
   "doubled entries",
   "doubled entries, of a hole",
   "doubled entries, of a variable",
+  "endless entries",
   "mutual entries",
   "mutual entries at arguments",
   "nested entries",
   "circle of entries",
   "circle with growing arguments",
   "nested mistakes",
+  "nested mismatched members",
 ];
 
 /* Families of which only the evaluation is measured: their text is as long at
@@ -208,11 +218,36 @@ let eval_only = ["growing list", "growing tree"];
    Work that does not grow over the last doubling fits as 0. */
 let exponent = (works: list(float)): option(float) =>
   switch (List.rev(works)) {
-  | [w4, w2, w1, ..._] =>
-    let (late, early) = (w4 -. w2, w2 -. w1);
-    Some(
-      late <= 0.01 *. w2 ? 0. : Float.log2(late /. Float.max(early, 1.)),
-    );
+  | [w4, w2, w1, ...smaller] =>
+    let flat = (a, b) => b -. a <= 0.01 *. a;
+    let fit = (a, b, c) =>
+      Float.log2(Float.max(c -. b, 1.) /. Float.max(b -. a, 1.));
+    if (flat(w2, w4)) {
+      Some(0.);
+    } else {
+      switch (smaller) {
+      /* A flat preceding doubling makes the denominator unreliable.
+         Fit the same curve at 4x spacing, keeping the last doubling
+         as a lower bound in case growth only just started. Work does not
+         fall as the program grows, so where a count does, it says how
+         unsteady the counts are. An earlier rise within that says nothing
+         either, and the last doubling is all there is to go by. */
+      | [_, quarter, ..._] when flat(w1, w2) =>
+        let last = Float.log2(w4 /. w2);
+        let (_, unsteady) =
+          List.fold_left(
+            ((before, most), w) => (w, Float.max(most, before -. w)),
+            (0., 0.),
+            works,
+          );
+        Some(
+          unsteady > 0. && w1 -. quarter <= unsteady
+            ? last : Float.max(last, fit(quarter, w1, w4) /. 2.),
+        );
+      /* With a clear increase or fewer than five points use 2x spacing. */
+      | _ => Some(fit(w1, w2, w4))
+      };
+    };
   | [_, _]
   | [_]
   | [] => None
@@ -329,7 +364,7 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
         : PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
     );
   let zipper = Option.get(zipper);
-  let (_, make_term) =
+  let (parsed, make_term) =
     count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
   /* EditorWork.statics makes the term again, which the memo table answers. */
   let ((cached, info), statics) =
@@ -338,6 +373,9 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
       (cached, eval_info(cached));
     });
   if (List.mem(family.name, statics_only)) {
+    if (family.name == "poly placement") {
+      EditorWork.check_poly_placement(~leaves=32 * n, n, parsed.term);
+    };
     [(Statics, statics)];
   } else {
     let (state, eval) = count(() => evaluate(info, cached));
@@ -610,6 +648,38 @@ let caret_work = n => {
   snd(count(() => make(moved, seg)));
 };
 
+/* A proof step saves the place of x and uses it to find x again. Neither
+   search should visit the tuple that follows it. */
+let proof_work = n => {
+  let (x, term) = {
+    open IdTagged.FreshGrammar;
+    let x = Exp.var("x");
+    let rest = Exp.tuple(List.init(n, _ => Exp.var("x")));
+    (x, Exp.tuple([x, rest]));
+  };
+  skip_uncounted();
+  let (found, work) =
+    count(() => ProofHacks.nth_exp(x, ProofHacks.exp_idx(x, term), term));
+  if (!Id.equal(Exp.rep_id(x), Exp.rep_id(Option.get(found)))) {
+    failwith("Proof step found a different occurrence");
+  };
+  work;
+};
+
+let check_constant = (name, work) => {
+  let small = work(50);
+  let large = work(500);
+  if (large > 2. *. small) {
+    Printf.eprintf(
+      "%s grew from %.0f blocks (50 items) to %.0f (500)\n",
+      name,
+      small,
+      large,
+    );
+    exit(1);
+  };
+};
+
 let tile = (sort, label, children) =>
   Piece.mk_tile(Form.classify_label(sort, label), children);
 let token = (sort, token) => tile(sort, [token], []);
@@ -674,17 +744,50 @@ let nested_members = n => {
   [nest(n, token(Exp, "1")), space(), token(Exp, "+"), space(), bracket];
 };
 
-let check_read = (name, make, sizes) => {
-  let read = exponent(List.map(n => read_work(make(n)), sizes));
-  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, read)) {
-    Printf.eprintf(
-      "Reading %s: work grows like %s\n",
-      name,
-      show_exponent(read),
-    );
+/* Moving between a list and the next row must cost at most a linear
+   pass in either direction. Keep the semantic and drawing work outside. */
+let list_clicks = (~parse, ~sep, n) => {
+  let text = EditorWork.items(~sep, "let xs = [", "] in\n1", n);
+  let z = parse(text);
+  let measured =
+    Measured.of_segment(Zipper.zip(z), Id.Map.empty, Id.Map.empty);
+  let click = (z, goal) => {
+    skip_uncounted();
+    let (result, work) = count(() => Move.to_point(~measured, ~goal, z));
+    let z = Option.get(result);
+    if (!Util.Point.equals(Zipper.Caret.point(measured, z), goal)) {
+      failwith("List click missed its goal");
+    };
+    (z, work);
+  };
+  let outside = point_after(~sub="in\n1", text);
+  if (!Util.Point.equals(Zipper.Caret.point(measured, z), outside)) {
+    failwith("Expected the caret after the final 1");
+  };
+  let (inside, into) = click(z, point_after(~sub="[0", text));
+  let (_, out) = click(inside, outside);
+  (into, out);
+};
+
+let check_linear = (name, counts) => {
+  let growth = exponent(counts);
+  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, growth)) {
+    Printf.eprintf("%s: work grows like %s\n", name, show_exponent(growth));
     exit(1);
   };
 };
+
+let check_clicks = (~parse=EditorWork.zipper_of, ~sep, name) => {
+  let clicks = List.map(list_clicks(~parse, ~sep), [32, 64, 128]);
+  check_linear("Click into " ++ name, List.map(fst, clicks));
+  check_linear("Click out of " ++ name, List.map(snd, clicks));
+};
+
+let check_read = (name, make, sizes) =>
+  check_linear(
+    "Reading " ++ name,
+    List.map(n => read_work(make(n)), sizes),
+  );
 
 /* Checks the check: if V8 stopped counting loops, say, every stage would
    look cheap and nothing would ever fail; and a stale entry would go unseen if
@@ -725,6 +828,24 @@ let self_test = () => {
   if (List.length(jump.points) != 2 || Option.is_none(problem(jump))) {
     prerr_endline("scaling: probe row missed a runaway doubling");
     exit(2);
+  };
+  /* A map lookup can vary by a few comparisons. A flat doubling
+     between two small increases is no evidence of superlinear work. */
+  List.iter(
+    smallest => {
+      let steady = exponent([smallest, 3840., 3950., 3948., 4024.]);
+      if (!near(0., steady)) {
+        failwith(
+          "scaling: nearly constant work fitted as " ++ show_exponent(steady),
+        );
+      };
+    },
+    [3876., 3950., 3940.],
+  );
+  /* A fixed setup cost can also hide the first few doublings of n².
+     The last doubling is above the noise band, the preceding one below. */
+  if (!near(2., exponent([10001., 10004., 10016., 10064., 10256.]))) {
+    failwith("scaling: lost quadratic growth under fixed work");
   };
   /* The last difference exceeds a signed JS integer in js_of_ocaml. */
   if (!near(2., exponent([250000000., 1000000000., 4000000000.]))) {
@@ -876,20 +997,103 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
+/* Isolate export collection and assigning each pattern its expected
+   type. A module now has a signature and no intermediate tuple of lets. */
+let export_work = (~signed, n) => {
+  module F = IdTagged.FreshGrammar;
+  let name = i => "x" ++ string_of_int(i);
+  let items =
+    List.init(n, i => F.Mod.mod_let(F.Pat.var(name(i)), F.Exp.int(i)));
+  let members = List.init(n, i => Sig.Val(name(i), F.Typ.int()));
+  let ctx = Builtins.ctx_init(Some(Int));
+  let collect = () => {
+    let by_item = ModuleHelpers.exported_names(items);
+    let lookup = Sig.find_value(signed ? members : []);
+    List.concat_map(
+      ((item, exports: ModuleHelpers.exported)) =>
+        if (signed) {
+          let expected =
+            List.map(
+              ((x, label)) => Sig.Val(x, Option.get(lookup(label))),
+              exports.values,
+            );
+          let exp =
+            ModuleHelpers.expected_pat_type(
+              ~ctx,
+              expected,
+              Option.get(Mod.binder(item)),
+            );
+          Option.get(exp).names;
+        } else {
+          List.map(fst, exports.values);
+        },
+      by_item,
+    );
+  };
+  skip_uncounted();
+  let (exports, work) = count(collect);
+  if (List.length(exports) != n) {
+    Printf.eprintf(
+      "exported_names (n=%d): expected %d exports, got %d\n",
+      n,
+      n,
+      List.length(exports),
+    );
+    exit(1);
+  };
+  work;
+};
+
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
     self_test();
-    let small = caret_work(50);
-    let large = caret_work(500);
-    if (large > 2. *. small) {
+    /* The graph module must take the batch path. Typing its characters
+       one at a time can still reproduce the text verbatim (Test_FastParse). */
+    skip_uncounted();
+    let (segment, blocks) =
+      count(() => FastParse.of_text(~root=Exp, EditorWork.graph_module));
+    if (Option.is_none(segment)) {
+      failwith("FastParse rejected the graph module");
+    };
+    let budget = 380000.;
+    if (blocks > budget || blocks < 0.75 *. budget) {
       Printf.eprintf(
-        "Caret move: MakeTerm grew from %.0f blocks (50 items) to %.0f (500)\n",
-        small,
-        large,
+        "FastParse: graph module took %.0f blocks (budget %.0f). Check for a regression or lower a stale budget.\n",
+        blocks,
+        budget,
       );
       exit(1);
     };
+    check_constant("Caret move: MakeTerm", caret_work);
+    check_clicks(~sep=", ", "single-line list");
+    check_clicks(~sep=",\n", "list with one number per line");
+    /* The typing parser puts implicit holes between adjacent commas. */
+    check_clicks(
+      ~parse=text => Option.get(Parser.to_zipper(~root=Exp, text)),
+      ~sep=", , ",
+      "list with missing entries",
+    );
+    /* For four times the input allow 4^1.5 for the set of exports.
+       With a signature most work is linear, so even a quadratic scan
+       of remaining labels can hide under that limit. */
+    List.iter(
+      ((label, signed, limit)) => {
+        let small = export_work(~signed, 32);
+        let large = export_work(~signed, 128);
+        if (large > limit *. small) {
+          Printf.eprintf(
+            "%s: grew from %.0f blocks (32 items) to %.0f (128)\n",
+            label,
+            small,
+            large,
+          );
+          exit(1);
+        };
+      },
+      [("exported_names", false, 8.), ("pattern expectations", true, 5.)],
+    );
+    check_constant("Finding the first occurrence in a proof", proof_work);
     check_read(
       "unfinished definitions",
       open_definitions,

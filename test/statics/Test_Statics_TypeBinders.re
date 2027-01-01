@@ -68,6 +68,7 @@ let changed_below = (name: string, exp: Exp.t): list(string) => {
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | InfoDrv(_)
@@ -116,13 +117,25 @@ let holds = (faults: list(string)): bool =>
   List.is_empty(faults)
   || QCheck.Test.fail_report(String.concat(~sep="\n", faults));
 
-/* The name each type variable in [exp] has, by its id. */
-let names_in = (exp: Exp.t): list((Id.t, TyVar.t)) => {
+/* The name each type variable in [exp] has, by its id, and that each path of
+   types starts at, which may be a module's. */
+type names_found = {
+  variables: list((Id.t, TyVar.t)),
+  roots: list((Id.t, TyVar.t)),
+};
+let names_in = (exp: Exp.t): names_found => {
   let found = ref([]);
+  let roots = ref([]);
   /* Typ.map_term goes to a constructor of a sum as to a type of its name. */
   let constructors = ref([]);
   let f_typ = (continue, ty: Typ.t) => {
     switch (ty.term) {
+    | Path(Select(base, _, _)) =>
+      let root = Typ.strip_wrappers(base);
+      switch (root.term) {
+      | Var(_) => roots := [Typ.rep_id(root), ...roots^]
+      | _ => ()
+      };
     | Var(x) => found := [(Typ.rep_id(ty), x), ...found^]
     | Sum(ctrs) =>
       constructors :=
@@ -140,23 +153,17 @@ let names_in = (exp: Exp.t): list((Id.t, TyVar.t)) => {
     continue(ty);
   };
   ignore(Exp.map_term(~f_typ, exp): Exp.t);
-  List.filter(found^, ~f=((id, _)) =>
-    !List.mem(constructors^, id, ~equal=Id.equal)
-  );
+  let is_in = (ids, (id, _)) => List.mem(ids, id, ~equal=Id.equal);
+  let (roots, variables) = List.partition_tf(found^, ~f=is_in(roots^));
+  {
+    variables: List.filter(variables, ~f=one => !is_in(constructors^, one)),
+    roots,
+  };
 };
 
-/* [ty] without the parentheses a parsed proposition has around it. */
-let rec unparenthesized = (ty: Typ.t): Typ.t =>
-  switch (ty.term) {
-  | Parens(ty) => unparenthesized(ty)
-  /* Any other type is as it is. */
-  | _ => ty
-  };
-
-/* A proposition in a type is resolved without statics, which goes through it
-   too and finds what each name in it means. A name must stand for the binding
-   that it has there, or be left as written if the proposition binds it. */
-let misread_in_propositions = (map: Statics.Map.t): list(string) =>
+/* An expression left in a type hole can have its own binders. Compare
+   resolution in the type with statics on the expression itself. */
+let misread_in_holes = (map: Statics.Map.t): list(string) =>
   Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
     switch (info) {
     | InfoPat({
@@ -165,34 +172,53 @@ let misread_in_propositions = (map: Statics.Map.t): list(string) =>
         ctx: outside,
         _,
       }) =>
-      switch (unparenthesized(annotation).term, unparenthesized(ty).term) {
-      | (ProofOf(written), ProofOf(resolved)) =>
+      switch (annotation.term, ty.term) {
+      | (
+          Unknown(Hole(MultiHole([Exp(written)]))),
+          Unknown(Hole(MultiHole([Exp(resolved)]))),
+        ) =>
         let resolved = names_in(resolved);
-        List.filter_map(
-          names_in(written),
-          ~f=((id, x)) => {
-            let x = TyVar.of_written(TyVar.written(x));
-            let expected =
-              switch (Id.Map.find(map, id)) {
-              | Some(InfoTyp({ ctx, _ })) =>
-                Ctx.lookup_in_term(ctx, x)
-                |> Option.filter(~f=y =>
-                     Option.is_some(Ctx.lookup_tvar(outside, y))
-                   )
-                |> Option.value(~default=x)
-              /* Statics has an info for every type. */
-              | _ => Alcotest.fail("no info for " ++ TyVar.show(x))
-              };
-            let is = List.Assoc.find_exn(resolved, id, ~equal=Id.equal);
-            TyVar.equal(is, expected)
-              ? None
-              : Some(TyVar.show(is) ++ " for " ++ TyVar.show(expected));
-          },
+        let misread = (~meant, written, resolved) =>
+          List.filter_map(
+            written,
+            ~f=((id, x)) => {
+              let x = TyVar.of_written(TyVar.written(x));
+              let expected =
+                switch (Id.Map.find(map, id)) {
+                | Some(InfoTyp({ ctx, _ })) =>
+                  meant(ctx, x)
+                  |> Option.filter(~f=y =>
+                       Option.is_some(Ctx.lookup_tvar(outside, y))
+                       || Option.is_some(Ctx.lookup_var_named(outside, y))
+                     )
+                  |> Option.value(~default=x)
+                /* Statics has an info for every type. */
+                | _ => Alcotest.fail("no info for " ++ TyVar.show(x))
+                };
+              let is = List.Assoc.find_exn(resolved, id, ~equal=Id.equal);
+              TyVar.equal(is, expected)
+                ? None
+                : Some(TyVar.show(is) ++ " for " ++ TyVar.show(expected));
+            },
+          );
+        let written = names_in(written);
+        misread(
+          ~meant=Ctx.lookup_in_term,
+          written.variables,
+          resolved.variables,
         )
+        @ misread(
+            ~meant=
+              (ctx, x) =>
+                Ctx.lookup_module_root(ctx, TyVar.written(x))
+                |> Option.map(~f=(v: Ctx.var_entry) => v.name),
+            written.roots,
+            resolved.roots,
+          )
         @ acc;
       | _ => acc
       }
-    /* Every proposition that is drawn is in the annotation of a `let`. */
+    /* Every type hole that is drawn is in the annotation of a `let`. */
     | _ => acc
     }
   );
@@ -235,12 +261,12 @@ let laws =
       holds(unresolved_types(mk(exp)))
     ),
     QuickAndSlow.law(
-      ~quick=150,
+      ~quick=75,
       ~count=2000,
-      "A name in a proposition means there what statics finds it to mean",
+      "A name in a type hole means there what statics finds it to mean",
       TypeScopes.arb_program(),
       exp =>
-      holds(misread_in_propositions(mk(exp)))
+      holds(misread_in_holes(mk(exp)))
     ),
     QuickAndSlow.law(
       ~quick=50,
@@ -270,38 +296,42 @@ let laws =
     ),
   ]);
 
-/* Propositions whose definitions give no type, or do, by what the proposition
-   itself declares. */
-let declared_in_propositions = {
-  let annotated = (declarations, annotation) =>
-    "type M = Bool in let p : (proof_of "
-    ++ declarations
-    ++ " in module M : "
-    ++ annotation
-    ++ " = { type T = Int; let x = fun y -> y } in ?:M end) = ? in ?";
-  [
-    annotated("type a = poly q -> q -> q", "a"),
-    annotated("type a = poly q -> q -> q in type b = a", "b"),
-    "type N = Bool in module M = { type T = Int } in "
-    ++ "let p : (proof_of type M = Int in module N = M in ?:N end) = ? in ?",
-  ];
-};
-
 let tests = (
   "Statics.TypeBinders",
   [
     test_case(
-      "a proposition's own `type` says what an annotation and a module's name give",
+      "a module in a discarded definition cannot bind a type in the body",
       `Quick,
-      () =>
-      List.iter(declared_in_propositions, ~f=code =>
+      () => {
+        let exp = parse_exp("let _ = (let y = { type T = Int } in 1) in 2");
+        let m = mk(exp);
+        check(list(string), "before", [], unresolved_types(m));
+        let id =
+          switch (exp.term) {
+          | Let(_, _, body) => Exp.rep_id(body)
+          /* Plant the error on 2, outside the module's scope. */
+          | _ => fail("expected a let")
+          };
+        let info = Option.value_exn(Statics.Map.lookup_exp(id, m));
+        let y = TyVar.of_written("y");
         check(
-          list(string),
-          code,
-          [],
-          misread_in_propositions(statics(parse_exp(code))),
-        )
-      )
+          bool,
+          "outside y",
+          true,
+          Option.is_none(Ctx.lookup_tvar(info.ctx, y)),
+        );
+        let ana = Typ.fresh(Var(y));
+        let wrong =
+          Statics.Map.replace_exp(
+            id,
+            {
+              ...info,
+              ana,
+            },
+            m,
+          );
+        check(int, "unresolved y", 1, List.length(unresolved_types(wrong)));
+      },
     ),
     test_case(
       "an alias is in scope in its definition where its recursion is not seen",
@@ -413,9 +443,9 @@ let tests = (
       )
     ),
     /* Checked again, as a step does, an elaborated term has the names statics
-       gave its binders, and a proof type in it what was written. */
+       gave its binders, including in theorem statements. */
     test_case(
-      "a proof type in an elaborated term still means the variable it names",
+      "a type in an elaborated theorem still means the variable it names",
       `Quick,
       () => {
         let errors_of = exp =>
@@ -423,9 +453,7 @@ let tests = (
           |> List.concat_map(~f=snd)
           |> List.map(~f=Mark.show);
         let exp =
-          parse_exp(
-            "typfun a -> fun (p : proof_of (fun (x : a) -> true)(?) end) -> p",
-          );
+          parse_exp("typfun a -> theorem p = (fun (x : a) -> true)(?) in 1");
         let (_, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
         check(list(string), "as written", [], errors_of(exp));
@@ -433,14 +461,11 @@ let tests = (
       },
     ),
     /* [statics] fails on a type that is not resolved. */
-    test_case(
-      "the type of a theorem and of a proof names the types above it",
-      `Quick,
-      () =>
+    test_case("a theorem statement names the types above it", `Quick, () =>
       List.iter(
         [
-          "type T = Int in theorem p = (1 : T) == 1 in p",
-          "type T = Int in proof_object (1 : T) == 1 end",
+          "type T = Int in theorem p = (1 : T) == 1 in ()",
+          "type T = Int in theorem p = (1 : T) == 1 in theorem q = (2 : T) == 2 in ()",
         ],
         ~f=src =>
         check(
@@ -454,7 +479,7 @@ let tests = (
       )
     ),
     test_case(
-      "a module in a proof_of shadows an outer type of its name",
+      "a module in a theorem shadows an outer type of its name",
       `Quick,
       () => {
         let errors_of = src =>
@@ -463,120 +488,21 @@ let tests = (
           |> List.map(~f=Mark.show);
         List.iter(
           [
-            "type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in (M.x : M.T) == true end = ? in p",
-            "type M = Int in let p : proof_of { module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true end = ? in p",
-            "type m = Int in let p : proof_of let m = { type T = Bool; let x = true } in (m.x : m.T) == true end = ? in p",
-            "type m = Int in let p : proof_of let (x=m) = { type T = Bool; let x = true } in (true : m.T) == true end = ? in p",
-            "type m = Int in let p : proof_of let f(m) = { type T = Bool; let x = (m : Int) } in f(1).x == 1 end = ? in p",
-            "type m = Int in let p : proof_of let m(x) = { type T = Bool; let y = x } in (1 : m) == 1 end = ? in p",
-            "type M = Int in let p : proof_of module M = { let x = 1 } in (M.x : M) == 1 end = ? in p",
-            "type M = Int in let p : proof_of module M = { type T = Bool } in module N = M in module M = N in (true : M.T) == true end = ? in p",
-            "type M = Int in let p : proof_of module M = { module I = { type T = Bool } } in (true : M.I.T) == true end = ? in p",
-            "module M = { type T = Bool } in type N = Int in let p : proof_of module N = M in (true : N.T) == true end = ? in p",
+            "type M = Int in theorem p = (module M = { type T = Bool; let x = true } in (M.x : M.T) == true) in ()",
+            "type M = Int in theorem p = ({ module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true) in ()",
+            "type m = Int in theorem p = (let m = { type T = Bool; let x = true } in (m.x : m.T) == true) in ()",
+            "type m = Int in theorem p = (let (x=m) = { type T = Bool; let x = true } in (true : m.T) == true) in ()",
+            "type m = Int in theorem p = (let f(m) = { type T = Bool; let x = (m : Int) } in f(1).x == 1) in ()",
+            "type m = Int in theorem p = (let m(x) = { type T = Bool; let y = x } in (1 : m) == 1) in ()",
+            "type M = Int in theorem p = (module M = { let x = 1 } in (M.x : M) == 1) in ()",
+            "type M = Int in theorem p = (module M = { type T = Bool } in module N = M in module M = N in (true : M.T) == true) in ()",
+            "type M = Int in theorem p = (module M = { module I = { type T = Bool } } in (true : M.I.T) == true) in ()",
+            "module M = { type T = Bool } in type N = Int in theorem p = (module N = M in (true : N.T) == true) in ()",
           ],
           ~f=src =>
           check(list(string), src, [], errors_of(src))
         );
       },
-    ),
-    /* The definition of `n` gives it no type in each of these, so `z` has the
-       type `n` that is declared above, and the two propositions differ. */
-    test_case(
-      "a name in a proof_of is a module's type only where statics gives it one",
-      `Quick,
-      () => {
-        let mismatches = (~above="", binding) => {
-          let p = "proof_of " ++ binding ++ " in (fun (z : n) -> true)(?) end";
-          above
-          ++ "type n = Int in let p : "
-          ++ p
-          ++ " = ? in type n = Bool in (p : "
-          ++ p
-          ++ ")"
-          |> parse_exp
-          |> statics
-          |> Test_Statics_Prelude.errors
-          |> List.length;
-        };
-        let check_each = (what, expected) =>
-          List.iter(~f=((above, binding)) =>
-            check(
-              int,
-              what ++ ": " ++ above ++ binding,
-              expected,
-              mismatches(~above, binding),
-            )
-          );
-        check_each(
-          "a value alone",
-          1,
-          [
-            ("", "let n = 1"),
-            /* M is a constructor there. */
-            (
-              "module M = { type T = Int } in type S = + M + B in ",
-              "let n = M",
-            ),
-            (
-              "",
-              "module M = { type T = Int } in type S = + M + B in let n = M",
-            ),
-            (
-              "type S = + M + B in ",
-              "module M = { type T = Int } in type U = S in let n = M",
-            ),
-            /* The module is under a `typfun`. */
-            (
-              "",
-              "let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
-            ),
-            /* A proposition in the proposition */
-            (
-              "",
-              "let q : proof_of let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
-            ),
-            (
-              "",
-              "let n : poly a -> (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
-            ),
-          ],
-        );
-        check_each(
-          "a type too",
-          0,
-          [
-            ("", "let n = { type T = Bool; let x = 1 }"),
-            (
-              "type S = + M + B in ",
-              "module M = { type T = Bool } in let n = M",
-            ),
-            (
-              "",
-              "let n : { let x : a -> a } = { type T = Bool; let x = fun y -> y }",
-            ),
-          ],
-        );
-      },
-    ),
-    /* The signature's T is Int, but it is not put into the proposition: this
-       comes with the new prover (2950). */
-    test_case(
-      "KNOWN: a proof_of below a signature's type does not have the type's definition",
-      `Quick,
-      () =>
-      check(
-        list(string),
-        "a false error",
-        ["ExpectationMismatch"],
-        parse_exp(
-          "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem q = id@<T>(1) == 1 in let m : { type T = Int; let p : proof_of id@<T>(1) == 1 end } = { type T = Int; let p = q } in 1",
-        )
-        /* [statics] fails on the T that is left. */
-        |> statics_unchecked
-        |> Test_Statics_Prelude.errors
-        |> List.concat_map(~f=snd)
-        |> List.map(~f=Mark.Variants.to_name),
-      )
     ),
     /* The outer `x` is of the outer `a`, and the inner `a` is another. */
     test_case(

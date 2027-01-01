@@ -18,13 +18,26 @@ let abbrev_settings: ExpToSegment.Settings.t = {
   cut_types: false,
 };
 
-let exp_to_seg = ExpToSegment.exp_to_segment(~settings=abbrev_settings);
+let exp_to_seg =
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=abbrev_settings,
+  );
 let pat_to_seg = (pat: Pat.t): Segment.t =>
-  ExpToSegment.any_to_segment(~settings=abbrev_settings, Pat(pat));
+  ExpToSegment.any_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=abbrev_settings,
+    Pat(pat),
+  );
 let seg_to_str = Printer.of_segment(~holes="?");
 
 let measure = any => {
-  let seg = ExpToSegment.any_to_segment(~settings=abbrev_settings, any);
+  let seg =
+    ExpToSegment.any_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=abbrev_settings,
+      any,
+    );
   (seg, display_width(seg_to_str(seg)));
 };
 let abbreviate_exp = (~available, e) => {
@@ -44,6 +57,7 @@ let render_exp = (exp: Exp.t): string => {
 let render_exp_unfolded = (exp: Exp.t): string =>
   exp
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings={
          ...abbrev_settings,
          fold_fn_bodies: `NoFold,
@@ -428,7 +442,11 @@ let type_argument_tests = {
       ),
     );
   let render = (t: Typ.t): string =>
-    ExpToSegment.any_to_segment(~settings=abbrev_settings, Typ(t))
+    ExpToSegment.any_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=abbrev_settings,
+      Typ(t),
+    )
     |> seg_to_str;
   let abbreviated = (~available: int): string =>
     render(fst(abbreviate_typ(~available, typ())));
@@ -676,10 +694,77 @@ let module_abbreviation_tests = [
       };
     },
   ),
-  /* ===== MODULE ABBREVIATION TESTS =====
-     NOTE: In practice, modules are expanded to labeled tuples before
-     abbreviation runs on probe values. These tests verify the Module
-     term case handles gracefully anyway. */
+  /* ===== MODULE ABBREVIATION TESTS ===== */
+  test_case(
+    "a module is abbreviated as a signature is, with one … for all that is left",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let member = (x, e) => Language.Mod.fresh(ModVal(x, e));
+      let shown = (~budget, items) =>
+        render_exp(run_abbreviation(~available=budget, Exp.module_(items)));
+      let digits =
+        List.init(10, ~f=i => member("x" ++ Int.to_string(i), Exp.int(i)));
+      List.iter(
+        [
+          (3, "…"),
+          (4, "…"),
+          (5, "{ … }"),
+          (6, "{ … }"),
+          (14, "{ … }"),
+          (17, "{ let x0 = 0; … }"),
+          (20, "{ let x0 = 0; … }"),
+          (30, "{ let x0 = 0; let x1 = 1; … }"),
+          (
+            122,
+            "{ let x0 = 0; let x1 = 1; let x2 = 2; let x3 = 3; let x4 = 4; let x5 = 5; let x6 = 6; let x7 = 7; let x8 = 8; let x9 = 9 }",
+          ),
+        ],
+        ~f=((budget, expected)) =>
+        check(
+          Alcotest.string,
+          Printf.sprintf("ten members within %d", budget),
+          expected,
+          shown(~budget, digits),
+        )
+      );
+      let modules = [
+        digits,
+        [
+          member("alpha", Exp.int(1)),
+          member("beta", Exp.int(2)),
+          member("gamma", Exp.int(3)),
+        ],
+        [
+          Mod.mod_let(
+            Pat.asc(Pat.var("name"), Typ.string()),
+            Exp.string("some text"),
+          ),
+          Language.Mod.fresh(EmptyHole),
+          Language.Mod.fresh(
+            ModType(TPat.var("Table"), Typ.list(Typ.int())),
+          ),
+          member("Inner", Exp.module_(digits)),
+        ],
+      ];
+      List.iter(modules, ~f=items =>
+        List.iter(
+          QuickAndSlow.is_quick_run
+            ? [1, 4, 12, 16, 35, 60, 99] : List.range(1, 100),
+          ~f=budget => {
+            let printed = shown(~budget, items);
+            check(
+              Alcotest.bool,
+              Printf.sprintf("%S within %d", printed, budget),
+              true,
+              Util.Unicode.length(printed) <= budget
+              && !String.is_substring(printed, ~substring="; …; …"),
+            );
+          },
+        )
+      );
+    },
+  ),
   test_case(
     "module single binding abbreviates under tight budget",
     `Quick,
@@ -708,6 +793,53 @@ let module_abbreviation_tests = [
         ]);
       let abbreviated: Exp.t = run_abbreviation(~available=2, original);
       check(string, "only the mark", ellipsis, render_exp(abbreviated));
+    },
+  ),
+  test_case(
+    "module value abbreviation counts member names against the budget",
+    `Quick,
+    (): unit => {
+      open IdTagged.FreshGrammar;
+      let member = x => Language.Mod.fresh(ModVal(x, Exp.int(1)));
+      let original: Exp.t =
+        Exp.module_([
+          member("a_rather_long_member_name"),
+          member("another_long_member_name"),
+        ]);
+      let budget = 30;
+      check(
+        Alcotest.bool,
+        "within budget",
+        true,
+        Util.Unicode.length(
+          render_exp(run_abbreviation(~available=budget, original)),
+        )
+        <= budget,
+      );
+    },
+  ),
+  /* An evaluated member with a capitalized name prints as the `module`
+     item it came from, and is abbreviated as that item is (2493/F19). */
+  test_case(
+    "module value abbreviation counts a module member's keyword against the budget",
+    `Quick,
+    (): unit => {
+      open IdTagged.FreshGrammar;
+      let rendered = (item, budget) =>
+        render_exp(
+          run_abbreviation(~available=budget, Exp.module_([item])),
+        );
+      /* A long name is cut, and is still a module's. */
+      List.iter(["N", "LongModuleName"], ~f=name =>
+        List.iter(List.range(6, 30), ~f=budget => {
+          check(
+            Alcotest.string,
+            Printf.sprintf("%s within %d", name, budget),
+            rendered(Mod.module_mod(MPat.var(name), Exp.int(1)), budget),
+            rendered(Language.Mod.fresh(ModVal(name, Exp.int(1))), budget),
+          )
+        })
+      );
     },
   ),
   /* ===== MODULE EXPRESSION (ModuleExp) ABBREVIATION TESTS ===== */
@@ -793,6 +925,7 @@ let shown_at = (budget: int, f: float): string => {
 let result_text = (f: float): string =>
   IdTagged.FreshGrammar.Exp.float(f)
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=
          ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
      )
@@ -1052,6 +1185,38 @@ let wider_tests = [
       "(name=42, f1=…)",
       abbreviate_and_render(~available=15, "(name=42, f1=100000)"),
     )
+  ),
+  test_case(
+    "a cut tuple spends unused room like a cut list",
+    `Quick,
+    () => {
+      let list_shown =
+        abbreviate_and_render(
+          ~available=30,
+          "(a=[1, 2, 3, 4, 5, 6, 7, 8], b=1)",
+        );
+      let tuple_shown =
+        abbreviate_and_render(
+          ~available=30,
+          "(a=(1, 2, 3, 4, 5, 6, 7, 8), b=1)",
+        );
+      check(
+        int,
+        "same width as cut list: " ++ tuple_shown ++ " vs " ++ list_shown,
+        display_width(list_shown),
+        display_width(tuple_shown),
+      );
+      check(
+        string,
+        "tuple fills 29 of 30 columns",
+        "(a=(1, 2, 3, 4, 5, …+3), b=1)",
+        tuple_shown,
+      );
+      check_monotonicity(
+        "cut tuple retry",
+        "(a=(1, 2, 3, 4, 5, 6, 7, 8), b=1)",
+      );
+    },
   ),
   test_case("each type parameter left out has a mark", `Quick, () =>
     check(
@@ -2264,6 +2429,7 @@ let shorten = (available, any: Any.t): (Any.t, int) =>
     let (x, w) = abbreviate_typ(~available, t);
     (Typ(x), w);
   | Mod(_)
+  | Hyp(_)
   | MPat(_)
   | Rul(_)
   | Drv(_)
@@ -2365,6 +2531,7 @@ let read_as = (kept: Any.t, text: string): Any.t =>
     | _ => fail(text)
     }
   | Mod(_)
+  | Hyp(_)
   | MPat(_)
   | Rul(_)
   | Drv(_)
@@ -2399,12 +2566,40 @@ let item_tests = [
           ~available=20,
           "f@<{let x : Int; let y : String}>(1)",
         );
-      check(string, "signature", "f @< { …; … } > (1)", shown);
+      check(string, "signature", "f @< { … } > (1)", shown);
     },
   ),
 ];
 
 let annotation_tests = [
+  test_case(
+    "a short type trial does not name the entire signature",
+    `Quick,
+    () => {
+      let load = (size, closed) => {
+        let members =
+          List.init(size, ~f=i =>
+            Sig.val_item("v" ++ string_of_int(i), Typ.fresh(Atom(Int)))
+          );
+        let s: TermBase.signature =
+          closed ? Closed(ClosedSig.of_items(members)) : Open(members);
+        let t = Typ.fresh(Sig(s));
+        let before = IdTagged.built^;
+        let (_, width) = abbreviate_typ(~available=12, t);
+        let cost = IdTagged.built^ - before;
+        check(bool, "fits", true, width <= 12);
+        cost;
+      };
+      List.iter([false, true], ~f=closed =>
+        check(
+          int,
+          "no rebuilding past the trial budget",
+          load(64, closed),
+          load(1024, closed),
+        )
+      );
+    },
+  ),
   test_case(
     "the type guard counts places without copying a shared arrow",
     `Quick,

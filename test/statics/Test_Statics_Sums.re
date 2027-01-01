@@ -115,23 +115,23 @@ end
     in ?
     |},
     ),
-    inconsistent_typecheck(
-      "base type instead of constructor",
-      // #err: expected cons found type#
+    fully_consistent_typecheck(
+      "base type name as constructor",
       {|
-    type BadCons =
+    type Ctrs =
       + Bool
     in ?
     |},
+      Some(unknown(Internal)),
     ),
-    inconsistent_typecheck(
-      "base type instead of constructor in ap",
-      // #err: expected cons found type#
+    fully_consistent_typecheck(
+      "base type name as constructor in ap",
       {|
-    type BadCons =
+    type Ctrs =
       + Int(Int)
     in ?
     |},
+      Some(unknown(Internal)),
     ),
     inconsistent_typecheck(
       "parenthesis instead of constructor",
@@ -571,11 +571,11 @@ end
       {|let x : (a=(+A+B)) = A in 1|},
       Some(int()),
     ),
-    /* A module's name is written as a constructor is, and a module may be the
-       tuple itself */
+    /* A module's name is written as a constructor is, and a module is an entry
+       like any other value */
     fully_consistent_typecheck(
-      "module that is the singleton labeled tuple is not lifted",
-      {|module M = { let a = 1 } in let y : (a=Int) = M in y.a|},
+      "module that is the entry of a singleton labeled tuple is lifted",
+      {|module M = { let a = 1 } in let y : (m={ let a : Int }) = M in y.m.a|},
       Some(int()),
     ),
     /* Lifting nested constructor applications or patterns under singleton

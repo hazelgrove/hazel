@@ -3,6 +3,149 @@
    run (Test_Statics_Prelude, Test_Evaluator_Prelude). If one of them fails there,
    its form belongs in `forms`. */
 
+let source_programs =
+  Programs.arb({
+    ...Programs.running,
+    shadows: true,
+    stuck: true,
+    size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
+  });
+
+/* Bypass Statics.mk's memo table so both runs elaborate the source. */
+let prepare = exp => {
+  open Language;
+  let (_, _, map) =
+    Statics.uexp_to_info_map(
+      ~ctx=Builtins.ctx_init(Some(Int)),
+      ~ana=Typ.temp(Unknown(SynSwitch)),
+      ~ancestors=[],
+      exp,
+      Id.Map.empty,
+    );
+  StandaloneProgram.eval_info(map);
+};
+
+/* At each recorded site the evaluator sees the same valid program id.
+   A livelit application must itself have an entry at its written id. */
+let stable_ids = exp => {
+  open Language;
+  let first = prepare(exp);
+  let second = prepare(exp);
+  let f_exp = (continue, e: Exp.t) => {
+    let id = info =>
+      EvalInfo.find_opt(Exp.rep_id(e), info)
+      |> Option.map(~f=(entry: EvalInfo.entry) => {
+           let term = entry.program_term;
+           let id = Exp.rep_id(term);
+           /* A use directive or type alias disappears. Its body's inserted cast can
+              disappear too under a written annotation. Check the remaining
+              body in that case, and still compare the original ids. */
+           let recorded = term =>
+             Option.is_some(EvalInfo.find_opt(Exp.rep_id(term), info));
+           let valid =
+             recorded(term)
+             || (
+               switch (e.term) {
+               | Use(_)
+               | TyAlias(_) =>
+                 recorded(StaticsBase.without_inserted_ascription(term))
+               /* Only these directives elaborate to the body alone. */
+               | _ => false
+               }
+             );
+           if (Id.equal(id, Id.invalid) || !valid) {
+             QCheck.Test.fail_reportf(
+               "Missing program entry for %s",
+               QCheck_Util.show_core_exp(e),
+             );
+           };
+           id;
+         });
+    let first_id = id(first);
+    let livelit = Poly.equal(Exp.cls_of_term(e.term), LivelitAp);
+    if (livelit
+        && !Option.equal(Id.equal, first_id, Some(Exp.rep_id(e)))
+        || !Option.equal(Id.equal, first_id, id(second))) {
+      QCheck.Test.fail_reportf(
+        "Unstable or missing id for %s",
+        QCheck_Util.show_core_exp(e),
+      );
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  true;
+};
+
+/* A co-context has only names the expression reads. ProgramEntries.check
+   checks the other direction, that no name is missing. */
+let tight_co_ctx = exp => {
+  open Language;
+  let (map, _) = StandaloneProgram.statics_and_elab(exp);
+  /* $hole marks a hole. Source free_vars omits modules written as
+     constructors and reads in types, recorded at the type id. */
+  let in_type = (use: CoCtx.entry) =>
+    Option.is_some(Statics.Map.lookup_typ(use.id, map));
+  let f_exp = (continue, e) => {
+    let read = Exp.free_vars(e);
+    let names =
+      Statics.Map.lookup_exp(Exp.rep_id(e), map)
+      |> Option.value_map(~default=[], ~f=Info.exp_co_ctx);
+    List.iter(names, ~f=((x, uses)) =>
+      if (!String.equal(x, "$hole")
+          && !Token.is_ctr(x)
+          && !List.mem(read, x, ~equal=String.equal)
+          && (List.is_empty(uses) || !List.for_all(uses, ~f=in_type))) {
+        QCheck.Test.fail_reportf(
+          "%s is not read in %s",
+          x,
+          QCheck_Util.show_core_exp(e),
+        );
+      }
+    );
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  true;
+};
+
+let source_laws = {
+  let law = (count, name, check) => {
+    let with_livelit =
+      QuickAndSlow.aim(~minimum=10, "with a livelit application");
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count,
+      ~aims=[with_livelit],
+      name,
+      source_programs,
+      exp => {
+        if (Programs.has(
+              term =>
+                Poly.equal(
+                  Language.Exp.cls_of_term(term),
+                  Language.Exp.LivelitAp,
+                ),
+              exp,
+            )) {
+          QuickAndSlow.reach(with_livelit);
+        };
+        check(exp);
+      },
+    );
+  };
+  law(
+    150,
+    "Preparing twice keeps program ids and records livelits at their source ids",
+    stable_ids,
+  )
+  @ law(
+      300,
+      "A co-context has only names that the expression reads",
+      tight_co_ctx,
+    );
+};
+
 let random_law = (~quick, ~count, ~slow_cases=?, name, programs) => {
   let changed =
     QuickAndSlow.aim(~minimum=5, "elaborated to another expression");
@@ -60,20 +203,32 @@ let random_laws =
 let forms = () =>
   List.iter(
     [
+      "theorem t = fun _ -> undefined in undefined",
+      "module M={} in type S=+M in theorem t = M==M in 1",
       /* The tuple type crosses the module boundary inside an ascription. */
       "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       "(x=()):: (module x = () in _)",
       "1 2 3",
       "hint \"a\" ++ \"b\" test true end",
-      "let y = 1 in proof_object y == 3 end",
+      /* A cast around a bad hint disappears with it. A cast around
+         a module binding keeps its own id. */
+      "hint `x` (_=_) test true end",
+      "(module M = () in _) : (x=())",
+      "let y = 1 in theorem t = y == 3 in ()",
+      "theorem (x, y) = true in fun z -> z",
+      /* Outside definitions the elaboration still has the whole pattern. */
+      "case undefined | _ @< ? > => () end",
+      "fun (x::xs) @< t > -> ()",
+      "{ let x = 1; let f = fun (p:{ ? }) -> p; type S = { ? } }",
       "let f = ((fun x -> x) : Int -> Int) in f",
       "let f : ? = (fun n -> f(n)) in f",
       "((1 : ?)) : Int",
       /* A cast that the ascription makes needless */
       "(\"s\", ?=1) : (a=String, ?=Int)",
       "let y : ? = 1 in module M = { let a = (let x : Int = y in x) } in M.a",
-      /* The second a must be a dependency again at c. */
+      /* The later a hides the earlier one, but b still names the first. */
       "module M = { let a = 1; let _ = a; let a = 2; let c = 3 } in M.a",
+      "{ module a = { type T = Int; let x = 1 }; module b = a; module a = {}; let c : b.T = b.x }",
       /* Labels that are inferred, or lifted around a value */
       "let p : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in p",
       "let p : (a=(y=Int)) = { let y = 1 } in p",
@@ -88,11 +243,16 @@ let forms = () =>
       "let v : ? = 1 in let f = fun (x : Int, y : Int) -> x in f((v), _)(2)",
       /* A typfun that is put in around a value or a function */
       "let p : (l=a -> a) = fun x -> x in p.l",
+      /* The tuple and its field both introduce a type function. */
+      "let f : poly a -> (x=poly b -> [b]) = [] in f",
+      "module m : poly a -> (x=poly b -> Int) = 1 in m",
       "let y = 1 in let f : a -> Int = fun x -> y in f(2)",
       "let f : a -> a = fun x -> f(x) in f(1)",
       "let g : (a -> a) -> Int = fun h -> 1 in g(fun x -> x)",
       "let f : a -> a = ((fun x -> x) : ?) in f(1)",
       "let f = fun (x : a) -> x in f(1)",
+      /* A tuple's type out of a module, inside an ascribed tuple (3538/F11) */
+      "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       /* A module binding that a cast is put around */
       "module B = { type T = Bool } in let y : B.T = (module B = { type T = Int } in true) in y",
       "type T = Int in module B = { type T = Bool; let x = true } in B.x",
@@ -138,7 +298,7 @@ let quick_programs =
     [
       "docs/reference/cards.hz",
       "docs/reference/livelits-builtins.hz",
-      "docs/reference/modules.hz",
+      "docs/reference/module-signatures.hz",
       "docs/reference/probes.hz",
       "docs/reference/projectors.hz",
       "docs/reference/tables.hz",
@@ -171,9 +331,21 @@ let tests = (
       `Quick,
       check_hint,
     ),
+    Alcotest.test_case(
+      "A written type replaces a cast under an erased directive", `Quick, () =>
+      List.iter(
+        [
+          "(use Int in ?) : (_=Int, b=Bool)",
+          "(type U = Int in ?) : (a=Int, b=Bool)",
+        ],
+        ~f=src =>
+        ignore(stable_ids(AtOnce.exp(src)))
+      )
+    ),
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
   ]
   @ random_laws
+  @ source_laws
   @ quick_programs,
 );

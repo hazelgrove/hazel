@@ -46,6 +46,24 @@ let bad_pattern = src => {
 
 let outside_domain = (name, arg: Exp.t) =>
   switch (name, arg.term) {
+  | ("from_lvs", ListLit((pairs, _))) =>
+    /* The declared input type checks each pair. It cannot say that the
+       strings in different pairs must be distinct. */
+    let field = (pair: Exp.t) =>
+      switch (pair.term) {
+      | Tuple(fields) => TupleEntry.find("label", fields)
+      /* A non-pair fails the input type check. */
+      | _ => None
+      };
+    let labels =
+      List.filter_map(pairs, ~f=pair =>
+        switch (field(pair)) {
+        | Some({ term: Atom(String(s)), _ }) => Some(s)
+        /* Only a known string witnesses a repeated name. */
+        | _ => None
+        }
+      );
+    List.contains_dup(labels, ~compare=String.compare);
   | ("string_unescaped", Atom(String(s))) =>
     /* The whole input must be readable as the contents of a string. */
     Option.is_none(Scanf.sscanf_opt("\"" ++ s ++ "\"", "%S%!", _ => ()))
@@ -153,8 +171,8 @@ let domain_error = (op: Exp.t, err: InvalidOperationError.t) =>
   | _ => false
   };
 
-/* The type of the observable data used by equality. An empty list says
-   nothing about its elements. Collect the evidence across *both* lists,
+/* The type of the observable data used by equality. An empty list still
+   supplies its stored type. Collect the evidence across *both* lists,
    including lists inside a tuple. A function is never comparable. */
 module Types = Test_Statics_ElabTypes;
 
@@ -176,16 +194,27 @@ let rec data = (v: Exp.t): option(Typ.t) => {
         es,
       );
     Typ.temp(Prod(fields));
-  | ListLit((vs, _)) =>
-    let+ t =
-      Util.OptUtil.fold_left_opt(
-        (t, v) => {
-          let* next = data(v);
-          merge(t, next);
+  | Module(items) =>
+    let* values = Mod.value_bindings(items);
+    let+ fields =
+      Util.OptUtil.traverse(
+        ((name, v)) => {
+          let+ t = data(v);
+          Sig.val_item(name, t);
         },
-        vs,
-        Types.unknown,
+        values,
       );
+    let types =
+      Mod.type_bindings(items)
+      |> Map.to_alist
+      |> List.map(~f=((name, (_, ty))) =>
+           Sig.item_of_member(TypeManifest(name, ty))
+         );
+    Typ.temp(Sig(Closed(ClosedSig.of_items(types @ fields))));
+  | ListLit((vs, stored)) =>
+    let* _ = Option.some_if(!Typ.has_fun(stored), ());
+    let* elements = common(vs);
+    let+ t = merge(stored, elements);
     Typ.temp(List(t));
   | Constructor(_, Some(Some(t)))
   | Ap(
@@ -197,6 +226,93 @@ let rec data = (v: Exp.t): option(Typ.t) => {
   /* Nothing else is data for equality. */
   | _ => None
   };
+}
+and common = values =>
+  Util.OptUtil.fold_left_opt(
+    (t, v) => Option.bind(data(v), ~f=merge(t)),
+    values,
+    Types.unknown,
+  );
+
+/* A constructor argument can carry evidence even at ?. Check the
+   arguments at the same position together. In a list the position is
+   shared by every element, including occurrences of a tag at different
+   indices. Only the data of that tag are compared here. */
+let rec evidence_agrees = (~payload=false, values) => {
+  let payloads = Hashtbl.Poly.create();
+  let rec collect = (path, v: Exp.t) =>
+    switch (v.term) {
+    | Module(items) =>
+      Option.iter(
+        Mod.value_bindings(items),
+        ~f=
+          List.iter(~f=((x, v)) =>
+            ignore(collect([`Member(x), ...path], v))
+          ),
+      );
+      true;
+    | Tuple(es) =>
+      List.mapi(es, ~f=(i, e) =>
+        collect([`Field(i), ...path], TupleEntry.value(e))
+      )
+      |> List.exists(~f=Fn.id)
+    | ListLit((xs, _)) =>
+      List.iter(xs, ~f=x => ignore(collect([`Element, ...path], x)));
+      true;
+    | Ap(_, { term: Constructor(c, _), _ }, arg) =>
+      let key = [`Tag(c), ...path];
+      /* Wait until we know whether this tag has a peer. */
+      Hashtbl.add_multi(payloads, ~key, ~data=arg);
+      true;
+    | Constructor(_) => true
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | Fun(_)
+    | TypFun(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | ModuleExp(_) => false
+    };
+  let evidence = List.map(values, ~f=collect([]));
+  payload
+  && !List.exists(evidence, ~f=Fn.id)
+  || Option.is_some(common(values))
+  && Hashtbl.for_all(payloads, ~f=args =>
+       List.length(args) == 1 || evidence_agrees(~payload=true, args)
+     );
 };
 
 /* A constructor's declared payload can be ?. Only the data actually
@@ -226,6 +342,17 @@ let rec observable = (a: Exp.t, b: Exp.t) => {
   | (DrvQuote(_), DrvQuote(_)) => true
   | (ListLit((xs, _)), ListLit((ys, _))) =>
     List.length(xs) != List.length(ys) || prefix(xs, ys)
+  | (Module(xs), Module(ys)) =>
+    switch (Mod.value_bindings(xs), Mod.value_bindings(ys)) {
+    | (Some(xs), Some(ys)) =>
+      List.for_all(xs, ~f=((name, x)) =>
+        Option.exists(
+          List.Assoc.find(ys, name, ~equal=String.equal),
+          ~f=observable(x),
+        )
+      )
+    | _ => false
+    }
   | (Tuple(xs), Tuple(ys)) =>
     List.equal(
       (x, y) =>
@@ -249,11 +376,7 @@ let rec observable = (a: Exp.t, b: Exp.t) => {
   };
 };
 
-let comparable = (a, b) =>
-  switch (data(a), data(b)) {
-  | (Some(t), Some(u)) => Option.is_some(merge(t, u)) && observable(a, b)
-  | _ => false
-  };
+let comparable = (a, b) => evidence_agrees([a, b]) && observable(a, b);
 
 type demand =
   | Ready
@@ -376,18 +499,17 @@ let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
     )
   | (
       SelectLabels | ProjectLabels | OmitLabels,
-      Tuple([Unlabeled(receiver), lab, ...labs]),
+      Tuple([Unlabeled({ term: Tuple(es), _ }), lab, ...labs]),
     ) =>
     List.for_all(
       [lab, ...labs],
       ~f=
         fun
         | Unlabeled({ term: LabelLit(name), _ }) =>
-          switch (kind, receiver.term) {
-          | (OmitLabels, Tuple(es)) => !may_hide(es, name)
-          | (OmitLabels, _) => false
-          /* Projection and selection return field accesses. Only
-             omission needs the actual set of remaining entries. */
+          /* All three operations need a tuple, even if a module would
+             support the same dots. Only omission needs the other names. */
+          switch (kind) {
+          | OmitLabels => !may_hide(es, name)
           | _ => true
           }
         /* Every requested label must be a bare label literal. */
