@@ -436,14 +436,14 @@ let tests = (
   "Statics.MemoKey",
   [
     test_case(
-      "Eight large programs are remembered separately",
+      "Sixteen large programs are remembered separately",
       `Slow,
       () => {
         /* Just over the 500 infos that Statics.by_key takes for large. */
         let fresh = () =>
           IdTagged.FreshGrammar.Exp.(tuple(List.init(501, ~f=n => int(n))));
         Test_Memo.check_capacity(
-          ~bound=8,
+          ~bound=16,
           ~other=atom(),
           ~fresh,
           run_statics(),
