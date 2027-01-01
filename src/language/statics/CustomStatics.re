@@ -398,30 +398,31 @@ let read_call = (kind, call: Exp.t): Exp.term => {
   } else {
     switch (call.term) {
     | Ap(dir, fn, { term: Tuple([first, ...rest]), _ } as arg) =>
+      let term: Exp.term = Tuple(read(first, rest));
       Ap(
         dir,
         fn,
         {
           ...arg,
-          term: Tuple(read(first, rest)),
+          term,
         },
-      )
+      );
     | DeferredAp(fn, [first, ...rest]) =>
       let args = read(first, rest);
       /* The parser defers any call containing a bare underscore. Only
          the receiver can defer this builtin. With just a bad label,
          check a full call, including the receiver and remaining names. */
-      Exp.is_deferral(TupleEntry.value(first))
-        ? DeferredAp(fn, args)
-        : Ap(
-            Forward,
-            fn,
-            IdTagged.derived(
-              ~salt="label-arguments",
-              Exp.rep_id(call),
-              Tuple(args): Exp.term,
-            ),
+      if (Exp.is_deferral(TupleEntry.value(first))) {
+        DeferredAp(fn, args);
+      } else {
+        let arg =
+          IdTagged.derived(
+            ~salt="label-arguments",
+            Exp.rep_id(call),
+            Tuple(args): Exp.term,
           );
+        Ap(Forward, fn, arg);
+      };
     | _ => call.term
     };
   };

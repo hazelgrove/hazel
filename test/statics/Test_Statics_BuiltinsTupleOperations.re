@@ -160,6 +160,40 @@ module ToLvsOperation = {
   ];
 };
 
+/* The parser defers this call. The builtin checks the whole tuple and
+   rejects only the underscore in label position. */
+let bad_label_deferral = (name, ty) =>
+  test_case(
+    name ++ " with an underscore between labels",
+    `Quick,
+    () => {
+      let source = name ++ "((a=1, b=true, c=3), a, _, c)";
+      let mark = Language.Mark.BadLabel(Label(Label.explicit_non_label()));
+      annotated_tree_test(
+        ~source,
+        "only the underscore has an error",
+        ty,
+        FIError.Exp.(
+          deferred_ap(
+            var(name),
+            [
+              parens(
+                tuple_entries([
+                  labeled("a", int(1)),
+                  labeled("b", bool(true)),
+                  labeled("c", int(3)),
+                ]),
+              ),
+              var("a"),
+              deferral(~ann=Some(Marks([mark])), InAp),
+              var("c"),
+            ],
+          )
+        ),
+      );
+    },
+  );
+
 module ProjectLabels = {
   let tests = [
     test_case("project_labels with appropriate labels", `Quick, () =>
@@ -368,36 +402,10 @@ module ProjectLabels = {
         ),
       )
     }),
-    test_case("project_labels with deferral in subsequent args", `Quick, () => {
-      annotated_tree_test(
-        ~source={|project_labels((a=1, b=true, c=3), a, _, c)|},
-        "only the underscore has an error",
-        prod([int(), no_label(unknown(Internal)), int()]),
-        FIError.Exp.(
-          deferred_ap(
-            var("project_labels"),
-            [
-              parens(
-                tuple_entries([
-                  labeled("a", int(1)),
-                  labeled("b", bool(true)),
-                  labeled("c", int(3)),
-                ]),
-              ),
-              var("a"),
-              deferral(
-                ~ann=
-                  Some(
-                    Marks([BadLabel(Label(Label.explicit_non_label()))]),
-                  ),
-                InAp,
-              ),
-              var("c"),
-            ],
-          )
-        ),
-      )
-    }),
+    bad_label_deferral(
+      "project_labels",
+      prod([int(), no_label(unknown(Internal)), int()]),
+    ),
     test_case("project_labels with single deferral - arity error", `Quick, () => {
       annotated_tree_test(
         {|project_labels(_)|},
@@ -940,36 +948,7 @@ module OmitLabels = {
         ),
       )
     }),
-    test_case("omit_labels with deferral in subsequent args", `Quick, () => {
-      annotated_tree_test(
-        ~source={|omit_labels((a=1, b=true, c=3), a, _, c)|},
-        "only the underscore has an error",
-        prod_entries([labeled("b", bool())]),
-        FIError.Exp.(
-          deferred_ap(
-            var("omit_labels"),
-            [
-              parens(
-                tuple_entries([
-                  labeled("a", int(1)),
-                  labeled("b", bool(true)),
-                  labeled("c", int(3)),
-                ]),
-              ),
-              var("a"),
-              deferral(
-                ~ann=
-                  Some(
-                    Marks([BadLabel(Label(Label.explicit_non_label()))]),
-                  ),
-                InAp,
-              ),
-              var("c"),
-            ],
-          )
-        ),
-      )
-    }),
+    bad_label_deferral("omit_labels", prod_entries([labeled("b", bool())])),
     test_case("omit_labels with single deferral - arity error", `Quick, () => {
       annotated_tree_test(
         {|omit_labels(_)|},

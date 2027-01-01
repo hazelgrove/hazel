@@ -182,22 +182,11 @@ let dot_label_tests = (
       () => {
         let check_sort = (text, expected) => {
           let ci = Option.value_exn(snd(loaded_with_ci(text)));
-          let id = Info.id_of(ci);
-          let info_map = Id.Map.singleton(id, ci);
           check(
-            bool,
+            string,
             "inspector",
-            true,
-            Sort.equal(expected, Info.sort_of(ci)),
-          );
-          check(
-            bool,
-            "color",
-            true,
-            Sort.equal(
-              expected,
-              Info.refine_sort_from_mold(~id, ~info_map, Exp),
-            ),
+            Sort.show(expected),
+            Sort.show(Info.sort_of(ci)),
           );
           check(bool, "no errors", false, Info.is_error(ci));
         };
@@ -207,6 +196,28 @@ let dot_label_tests = (
           Exp,
         );
         check_sort("omit_labels((a=1,b=2), ?¦)", Label);
+      },
+    ),
+    test_case(
+      "Only a builtin colors the argument as a label",
+      `Quick,
+      () => {
+        let labels = text =>
+          Test_LineNumbers.(
+            let node =
+              cell_view(~line_numbers=false, ~lines=false, cell(text));
+            select(".code-scroll .code-text .token.Label", html([node]))
+            |> List.map(~f=H.inner_text)
+          );
+        check(list(string), "builtin", ["a"], labels("omit_labels(_,a)"));
+        check(
+          list(string),
+          "bound",
+          [],
+          labels(
+            "let omit_labels=fun (x,y) -> x+y in let a=1 in omit_labels(_,a)",
+          ),
+        );
       },
     ),
     tydi_test(

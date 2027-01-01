@@ -5,8 +5,8 @@
    Each carries a `Ctx.custom_statics` tag on its context entry, and that tag
    selects the rule applied here.
 
-   Both functions take the enclosing statics as a module rather than calling
-   Statics directly, because Statics is what calls them. */
+   The checking rules take the enclosing statics as a module. They cannot call
+   Statics directly because Statics calls them. */
 
 /* Once the head is resolved, read label positions in full and partial calls. */
 let read_call: (Ctx.custom_statics, Exp.t) => Exp.term;

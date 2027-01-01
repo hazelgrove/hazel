@@ -304,14 +304,17 @@ let same_sort = (a: sort, b: sort): bool =>
    may be capitalized, as a type may. */
 let types = ["x", "y", "T"];
 let label_builtins = ["omit_labels", "project_labels", "group_by_label"];
-let values = ["x", "y", ...label_builtins];
+let values = ["x", "y"];
 let ctrs = ["A", "B", "T"];
-let pool =
-  fun
+/* A builtin may be shadowed but can never stand for an unbound name. */
+let pool = (~binding, sort) =>
+  switch (sort) {
   | Type(_) => types
+  | Value(_) when binding => values @ label_builtins
   | Fact
   | Value(_) => values
-  | Ctor => ctrs;
+  | Ctor => ctrs
+  };
 /* A module's value and module labels: see the top. */
 let value_labels = ["p", "q"];
 let module_labels = ["P", "Q"];
@@ -389,7 +392,7 @@ let binder_avoiding =
     (~pool as p=?, counter, sort, ~avoid_left, ~avoid_right, rs): bound => {
   let pick = avoid => {
     let avail =
-      List.filter(Option.value(p, ~default=pool(sort)), ~f=n =>
+      List.filter(Option.value(p, ~default=pool(~binding=true, sort)), ~f=n =>
         !List.mem(avoid, n, ~equal=String.equal)
       );
     if (!List.is_empty(avail) && Gen.int_bound(2, rs) < 2) {
@@ -498,7 +501,10 @@ let unbound = (sort, scope): choice(names) =>
     | Ctor =>
       let pick = side =>
         Gen.oneof_list(
-          ["free", ...List.filter(pool(sort), ~f=available(side))],
+          [
+            "free",
+            ...List.filter(pool(~binding=false, sort), ~f=available(side)),
+          ],
           rs,
         );
       let left = pick(Left);

@@ -94,6 +94,31 @@ let tests = (
         )
       )
     ),
+    test_case(
+      "An earlier cell can shadow a label builtin",
+      `Quick,
+      () => {
+        let cell = AtOnce.zipper("let a=1 in omit_labels(2,a)");
+        let before = parse_exp("let omit_labels=fun (x,y) -> x+y in ()");
+        let run = stitch =>
+          Haz3lcore.CachedStatics.init(
+            ~settings=CoreSettings.on,
+            ~is_dynamic_term=false,
+            ~stitch,
+            ~root=Exp,
+            cell,
+          );
+        let bound = run(Web.EditorUtil.append_exp(before, _));
+        check(int, "no errors", 0, List.length(bound.error_ids));
+        check(dhexp_typ, "sum", parse_exp("3"), evaluate(bound.elaborated));
+        check(
+          bool,
+          "the builtin rejects the same receiver",
+          true,
+          !List.is_empty(run(Fn.id).error_ids),
+        );
+      },
+    ),
     test_case("A module member shadows the builtin in later items", `Quick, () =>
       parse_and_evaluate_test(
         "3",
