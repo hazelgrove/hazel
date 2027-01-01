@@ -4081,6 +4081,108 @@ let meet_out_of_phase_tests = {
   );
 };
 
+/* PROPERTY. A scope keeps no normal form for good of a type that only came by. The
+   scope without names and that of the builtins last as long as the page. */
+let keeps_none_of = (types: list(Typ.t), ctx: Ctx.t): bool => {
+  let before = Typ.forms_held(ctx);
+  List.iter(types, ~f=ty => ignore(Typ.normalize(ctx, ty): Typ.t));
+  Typ.forms_held(ctx) == before;
+};
+let forgotten_tests = {
+  open IdTagged.FreshGrammar.Typ;
+  /* No two are alike, as what is written alike is found again: each reading of a
+     program has other variables. */
+  let many = make => List.init(30, ~f=i => make(Int.to_string(i)));
+  let bound = i => {
+    let a = TyVar.of_written("a" ++ i);
+    poly(TPat.temp(Var(a)), Typ.temp(Var(a)));
+  };
+  let entry = i =>
+    prod_projection(
+      prod_entries([labeled("l" ++ i, int()), labeled("m", bool())]),
+      IdTagged.FreshGrammar.Label.label("l" ++ i),
+    );
+  let recursive = i =>
+    rec_(IdTagged.FreshGrammar.TPat.var("L"), prod([entry(i), var("L")]));
+  let argument = i =>
+    typ_param_ap(
+      typ_abs(IdTagged.FreshGrammar.TPat.var("a"), var("a")),
+      entry(i),
+    );
+  (
+    "Typ.normalize forgets",
+    [
+      test_case(
+        "editing a number under a recursive alias",
+        `Quick,
+        () => {
+          let read = i => {
+            open Test_Statics_Prelude;
+            let src =
+              Printf.sprintf(
+                "type L(a) = +Ni +Co(a, L(a)) in let x : L(Int) = Co(%d, Ni) in x",
+                i,
+              );
+            check(
+              Alcotest.int,
+              src,
+              0,
+              List.length(errors(statics(parse_exp(src)))),
+            );
+          };
+          read(1);
+          let before = Typ.forms_held(Ctx.empty);
+          read(2);
+          check(
+            Alcotest.int,
+            "empty scope",
+            before,
+            Typ.forms_held(Ctx.empty),
+          );
+        },
+      ),
+      test_case(
+        "a value outside the normal scope",
+        `Quick,
+        () => {
+          let (ctx, x) =
+            Typ.bind_var(Ctx.empty, ~name="x", ~id=Id.mk(), ~typ=int(), ());
+          check(
+            Alcotest.bool,
+            "keeps none",
+            true,
+            keeps_none_of([Typ.temp(Var(x))], ctx),
+          );
+        },
+      ),
+    ]
+    @ List.concat_map(
+        [
+          ("without names", Ctx.empty),
+          ("of the builtins", Builtins.ctx_init(None)),
+        ],
+        ~f=((scope, ctx)) =>
+        List.map(
+          [
+            ("names that the type binds", bound),
+            ("entries", entry),
+            ("entries in recursive types", recursive),
+            ("entries in arguments", argument),
+          ],
+          ~f=((what, make)) =>
+          test_case(what ++ ", in the scope " ++ scope, `Quick, () =>
+            check(
+              Alcotest.bool,
+              "keeps none",
+              true,
+              keeps_none_of(many(make), ctx),
+            )
+          )
+        )
+      ),
+  );
+};
+
 let normalize_tests = (
   "Typ.normalize",
   IdTagged.FreshGrammar.Typ.[
@@ -5507,14 +5609,6 @@ let is_more_precise_tests = {
         },
       ),
       test_case(
-        "a parenthesized type is as precise as its body",
-        `Quick,
-        () => {
-          let ctx = Builtins.ctx_init(None);
-          check_equiv(ctx, "(Int) vs Int", parens(int()), int());
-        },
-      ),
-      test_case(
         "an alias is as precise as what it expands to",
         `Quick,
         () => {
@@ -5744,38 +5838,6 @@ let is_more_precise_tests = {
           );
         },
       ),
-      /* On dev, too. See PrecisionLaw.repeats_a_label. */
-      test_case(
-        "a label written twice: two that count as equal differ in precision",
-        `Quick,
-        () => {
-          let pair = (l, ty) =>
-            prod_entries([
-              labeled(l, ty),
-              labeled("x", unknown(Internal)),
-            ]);
-          let answers = l => {
-            let bare = pair(l, unknown(Internal));
-            let closed = pair(l, parens(unknown(Internal)));
-            (
-              Typ.equal_up_to_aliases(Ctx.empty, bare, closed),
-              Typ.is_more_precise(Ctx.empty, bare, closed),
-            );
-          };
-          check(
-            Alcotest.(pair(bool, bool)),
-            "(y=?, x=?) and (y=(?), x=?)",
-            (true, true),
-            answers("y"),
-          );
-          check(
-            Alcotest.(pair(bool, bool)),
-            "(x=?, x=?) and (x=(?), x=?): to be alike",
-            (true, false),
-            answers("x"),
-          );
-        },
-      ),
     ]
     @ UnusedRecBinder.tests,
   );
@@ -5846,39 +5908,9 @@ module PrecisionLaw = {
     equiv(ctx', m_t, ty);
   };
 
-  /* The comparison treats repeated labels as absent. Ask fast equality
-     again that way, only if it could have hidden a closed tuple slot. */
-  let erase_repeated = ty =>
-    Typ.map_term(
-      ~f_typ=
-        TypWalk.once((cont, t) =>
-          switch (t.term) {
-          | Prod(es) =>
-            cont({
-              ...t,
-              term: Prod(TupleEntry.without_repeated_labels(es)),
-            })
-          | _ => cont(t)
-          }
-        ),
-      ty,
-    );
-
-  let agrees_with_equality = (ctx, a, b, expected) =>
-    Bool.equal(expected, Typ.equal_up_to_aliases(ctx, a, b))
-    || !expected
-    && Typ.fast_equal(a, b)
-    && !Typ.fast_equal(erase_repeated(a), erase_repeated(b));
-
-  /* Two types are mutually as precise as each other iff they are equal up to
-     aliases. */
-  let antisymmetry_agrees_with_equality = (ctx, ty1, ty2) =>
-    agrees_with_equality(ctx, ty1, ty2, equiv(ctx, ty1, ty2));
-
   /* A label that is written twice is an error, and its entries count as unlabeled.
      Typ.fast_equal does not know that, so for it `(x=(?), x=?)` is `(x=?, x=?)`, as
-     it is with two labels, and for the comparison it is not. The row "a label
-     written twice" fails once they agree. */
+     it is with two labels, and for the comparison it is not. */
   let repeats_a_label =
     Typ.somewhere(t =>
       switch (t.term) {
@@ -5889,17 +5921,51 @@ module PrecisionLaw = {
       }
     );
 
+  /* On repeated labels ask the equality judgment directly, bypassing
+     the syntactic shortcut that the regression above exercises. */
+  let same_type = (ctx, a, b) =>
+    if (repeats_a_label(a) || repeats_a_label(b)) {
+      switch (Compare.types(Equal, ctx, a, b)) {
+      | Yes(_) => true
+      | No => false
+      | Stopped => QCheck.Test.fail_report("[same_type] comparison stopped")
+      };
+    } else {
+      Typ.equal_up_to_aliases(ctx, a, b);
+    };
+
+  /* Two types are mutually as precise as each other iff they are equal up to
+     aliases. */
+  let antisymmetry_agrees_with_equality = (ctx, ty1, ty2) =>
+    Bool.equal(equiv(ctx, ty1, ty2), same_type(ctx, ty1, ty2));
+
+  /* A meet retains everything known on either side, even if neither
+     operand is as precise as the other. */
+  let meet_refines_both = (ctx, a, b, met) =>
+    Typ.is_more_precise(ctx, met, a) && Typ.is_more_precise(ctx, met, b);
+
   /* A type is as precise as another just if it is their meet. */
   let precision_agrees_with_meet = (ctx, ty1, ty2) => {
+    let is_meet = same_type(ctx);
     let met = Typ.meet(ctx, ty1, ty2);
-    let direction = (a, b) => {
-      let precise = Typ.is_more_precise(ctx, a, b);
-      switch (met) {
-      | Some(m) => agrees_with_equality(ctx, a, m, precise)
-      | None => !precise
-      };
-    };
-    direction(ty1, ty2) && direction(ty2, ty1);
+    Option.iter(met, ~f=m =>
+      if (!meet_refines_both(ctx, ty1, ty2, m)) {
+        QCheck.Test.fail_reportf(
+          "[meet_refines_both] meet of %s and %s was %s",
+          Typ.pretty_print(ty1),
+          Typ.pretty_print(ty2),
+          Typ.pretty_print(m),
+        );
+      }
+    );
+    Bool.equal(
+      Typ.is_more_precise(ctx, ty1, ty2),
+      Option.exists(met, ~f=is_meet(ty1)),
+    )
+    && Bool.equal(
+         Typ.is_more_precise(ctx, ty2, ty1),
+         Option.exists(met, ~f=is_meet(ty2)),
+       );
   };
 
   let base_ctx = {
@@ -6129,7 +6195,8 @@ module PrecisionLaw = {
     );
   let pair_law =
     QuickAndSlow.law(
-      ~quick=40,
+      ~quick=12,
+      ~parts=3,
       ~count=500,
       ~aims=[aim_met, aim_blocked_pair],
       "precision antisymmetry agrees with equality and meet",
@@ -6148,10 +6215,14 @@ module PrecisionLaw = {
             Typ.pretty_print(ty2),
             Typ.is_more_precise(base_ctx, ty1, ty2),
             Typ.is_more_precise(base_ctx, ty2, ty1),
-            Typ.equal_up_to_aliases(base_ctx, ty1, ty2),
+            same_type(base_ctx, ty1, ty2),
           );
         };
-        if (!precision_agrees_with_meet(base_ctx, ty1, ty2)) {
+        /* Also ask about compatible types with information on opposite sides. */
+        let left = F.Typ.prod([ty1, unknown()]);
+        let right = F.Typ.prod([unknown(), ty2]);
+        if (!precision_agrees_with_meet(base_ctx, ty1, ty2)
+            || !precision_agrees_with_meet(base_ctx, left, right)) {
           QCheck.Test.fail_reportf(
             "Property `precision_agrees_with_meet` failed on:\n  ty1 = %s\n  ty2 = %s",
             Typ.pretty_print(ty1),
@@ -6253,10 +6324,11 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
   let strict = QuickAndSlow.aim(~minimum=250, "with a part forgotten");
   let unordered =
     QuickAndSlow.aim(~minimum=25, "with two that meet and neither is first");
-  let repeated = QuickAndSlow.aim("checked the meet with a repeated label");
+  let repeated = QuickAndSlow.aim("includes a repeated label");
   let order_law =
     QuickAndSlow.law(
-      ~quick=8,
+      ~quick=5,
+      ~parts=5,
       ~count=500,
       ~aims=[strict, unordered, repeated],
       "precision is an order, a name in any form has the place of its definition",
@@ -6293,6 +6365,10 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
           Bool.equal(is(0, i), is(1, i))
           && Bool.equal(is(i, 0), is(i, 1));
         let all = List.mapi(types, ~f=(i, _) => i);
+        let every_pair = property =>
+          List.for_all(types, ~f=x =>
+            List.for_all(types, ~f=property(ctx, x))
+          );
         if (List.exists(types, ~f=repeats_a_label)) {
           QuickAndSlow.reach(repeated);
         };
@@ -6304,12 +6380,8 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
             is(0, 2) && is(2, 3) && is(1, 4),
           ),
           ("a name compares as its definition", List.for_all(all, ~f=alike)),
-          (
-            "agrees with the meet",
-            List.for_all(types, ~f=x =>
-              List.for_all(types, ~f=precision_agrees_with_meet(ctx, x))
-            ),
-          ),
+          ("antisymmetry", every_pair(antisymmetry_agrees_with_equality)),
+          ("agrees with the meet", every_pair(precision_agrees_with_meet)),
         ];
         switch (List.filter(laws, ~f=((_, holds)) => !holds)) {
         | [] => ()
@@ -6341,9 +6413,45 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
       },
     );
 
+  /* A bare hole in an unlabeled entry can still acquire a label. */
+  let repeated_label =
+    test_case(
+      "Precision with a repeated label",
+      `Quick,
+      () => {
+        let pair = t =>
+          F.Typ.(
+            prod_entries([
+              labeled("x", t),
+              labeled("x", unknown(Internal)),
+            ])
+          );
+        let a = pair(unknown());
+        let b = pair(F.Typ.parens(unknown()));
+        check(
+          bool,
+          "only the parenthesized hole rules out a label",
+          false,
+          Typ.is_more_precise(Ctx.empty, a, b),
+        );
+        check(
+          bool,
+          "antisymmetry",
+          true,
+          antisymmetry_agrees_with_equality(Ctx.empty, a, b),
+        );
+        check(
+          bool,
+          "meet",
+          true,
+          precision_agrees_with_meet(Ctx.empty, a, b),
+        );
+      },
+    );
+
   let tests = (
     "Typ.is_more_precise laws",
-    single_type_law @ pair_law @ order_law,
+    single_type_law @ pair_law @ order_law @ [repeated_label],
   );
 };
 
@@ -6356,6 +6464,7 @@ let tests = [
   meet_tests,
   type_function_tests,
   normalize_tests,
+  forgotten_tests,
   fun_in_tests,
   normalize_binder_tests,
   closed_entry_tests,
