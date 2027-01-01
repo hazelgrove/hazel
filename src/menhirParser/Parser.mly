@@ -43,7 +43,16 @@ let rec qualifier = function
   | IndicationPat p -> IndicationExp (qualifier p)
   | _ -> give_up ()
 
-(* Match MakeTerm.parse_sum_term: a single name, alone or applied once. *)
+(* A single label still makes a tuple. Several arguments of the
+   call itself make a TypTuple, as in typArgs below. *)
+let with_literal many = function
+  | [TupLabelType _] as ts -> TupleType ts
+  | [t] -> t
+  | ts -> many ts
+
+(* Match MakeTerm.parse_sum_term: a name in sum position is a Variant, applied
+   or not, every other typ a BadEntry. The arguments are then the entries of a
+   tuple. (Header must be OCaml.) *)
 let sumterm_of_typ (t : typ) : sumterm =
   let entry head arg =
     match name_of_typ head with
@@ -651,10 +660,27 @@ typ_proj:
    Only a value path can include constants and explicit signature views. *)
 %inline pathOrType:
     | a = typArgs { a }
+    | ts = literalEntries { with_literal (fun ts -> TypTuple ts) ts }
+
+(* The first literal distinguishes these entries from ordinary tuple types.
+   Only a call can contain one, including inside a nested pair. *)
+literalEntries:
+    | t = literalEntry { [t] }
+    | t = literalEntry; COMMA; ts = separated_nonempty_list(COMMA, pathEntry) { t :: ts }
+    | t = tupTypeEntry; COMMA; ts = literalEntries { t :: ts }
+
+pathEntry:
+    | t = tupTypeEntry { t }
+    | t = literalEntry { t }
+
+literalEntry:
     | l = pathLiteral { l }
+    | l = label; SINGLE_EQUAL; t = pathLiteral { TupLabelType(typ_label(l), t) }
 
 pathLiteral:
-    | OPEN_PAREN; l = pathLiteral; CLOSE_PAREN { ParenTyp(l) }
+    | OPEN_PAREN; ts = literalEntries; CLOSE_PAREN {
+        ParenTyp (with_literal (fun ts -> TupleType ts) ts)
+      }
     | i = INT { PathLiteral (Int i) }
     | f = FLOAT { PathLiteral (Float f) }
     | s = STRING { PathLiteral (String s) }
