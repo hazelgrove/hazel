@@ -574,6 +574,26 @@ let window_blur_releases_cmd = () => {
   check(bool, "Cmd is held after the window's blur", false, held());
 };
 
+let exercise_with_editor = saved => {
+  let id = ExercisesMode.StoreExerciseKey.load();
+  let entry =
+    ExercisesMode.Model.PCode({
+      editors: [(YourImpl, saved)],
+      title: None,
+      hidden_bugs: None,
+      prompt: None,
+      point_distribution: None,
+      required: None,
+      module_name: None,
+      syntax_tests: None,
+      hidden_test_hints: None,
+    });
+  ExercisesMode.Store.write_export({
+    cur_exercise: id,
+    exercise_data: [(id, entry)],
+  });
+};
+
 /* A rejected file must leave the editor and its history available. */
 let rejected_imports = () => {
   let m = Lazy.force(waiting_start);
@@ -607,19 +627,18 @@ let rejected_imports = () => {
       phys_equal(m, after),
     );
   };
+  let current = small_export(Off);
   let saved = {
-    ...small_export(Off),
+    ...current,
     format: 1,
   };
   let file = saved |> Export.to_json |> Yojson.Safe.to_string;
+  let unsupported = {
+    ...Haz3lcore.PersistentZipper.of_text("1"),
+    format: 1,
+  };
   let scratch =
-    CellEditor.Model.from_persistent_zipper(
-      ~root=Exp,
-      {
-        ...Haz3lcore.PersistentZipper.of_text("1"),
-        format: 1,
-      },
-    )
+    CellEditor.Model.from_persistent_zipper(~root=Exp, unsupported)
     |> CellEditor.Model.sexp_of_persistent
     |> Sexplib.Sexp.to_string;
   rejected("submission", Globals(FinishImportAll(Some(file))));
@@ -627,6 +646,44 @@ let rejected_imports = () => {
   rejected(
     "scratchpad",
     Editors(Scratch(FinishImportScratchpad(Some(scratch)))),
+  );
+  /* The outer format can be current even when one editor is not. A late
+     rejection would already have overwritten the stored scratchpads. */
+  Page.Store.save(page_of(m));
+  let slides = () => HazelDB.kv_get(ScratchMode.Persist.meta_key("scratch"));
+  let before = slides();
+  let nested = (label, submission) => {
+    let data = submission |> Export.to_json |> Yojson.Safe.to_string;
+    rejected(label, Globals(FinishImportAll(Some(data))));
+    check(
+      option(string),
+      label ++ " kept the saved slides",
+      before,
+      slides(),
+    );
+  };
+  let exercise = exercise_with_editor(unsupported);
+  nested(
+    "exercise editor",
+    {
+      ...current,
+      exercise,
+    },
+  );
+  let lesson = List.hd_exn(TutorialSettings.lessons);
+  let tutorial =
+    {
+      TutorialsMode.Model.cur_exercise: lesson.id,
+      exercise_data: [(lesson.id, [(Tutorial.YourImpl, unsupported)])],
+    }
+    |> TutorialsMode.Store.sexp_of_exercise_export
+    |> Sexplib.Sexp.to_string;
+  nested(
+    "tutorial editor",
+    {
+      ...current,
+      tutorial,
+    },
   );
 };
 

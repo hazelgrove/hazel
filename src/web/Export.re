@@ -66,12 +66,15 @@ let import_all =
       ~exercise_specs,
       ~tutorial_lessons,
     ) => {
-  let (all, settings, exercises) =
+  let (all, settings, exercises, tutorial) =
     read(file, all =>
       (
         all,
         all.settings |> Sexplib.Sexp.of_string |> Settings.Store.t_of_sexp,
         ExercisesMode.Store.import(all.exercise, ~exercise_specs),
+        all.tutorial
+        |> Sexplib.Sexp.of_string
+        |> TutorialsMode.Store.exercise_export_of_sexp,
       )
     );
   before();
@@ -88,7 +91,7 @@ let import_all =
   exercises(~settings, ~instructor_mode);
   TutorialsMode.Store.import(
     ~settings=settings.core,
-    all.tutorial,
+    tutorial,
     ~tutorial_lessons,
     ~instructor_mode,
   );

@@ -329,31 +329,9 @@ let incompatible_import =
     /* Both envelopes are current, but a student's editor is not. */
     let incompatible_editor = {
       module P = Haz3lcore.PersistentZipper;
-      let saved = P.of_text("1");
-      let id = ExercisesMode.StoreExerciseKey.load();
-      let entry =
-        ExercisesMode.Model.PCode({
-          editors: [
-            (
-              YourImpl,
-              {
-                ...saved,
-                format: P.current_format - 1,
-              },
-            ),
-          ],
-          title: None,
-          hidden_bugs: None,
-          prompt: None,
-          point_distribution: None,
-          required: None,
-          module_name: None,
-          syntax_tests: None,
-          hidden_test_hints: None,
-        });
-      ExercisesMode.Store.write_export({
-        cur_exercise: id,
-        exercise_data: [(id, entry)],
+      Test_LivePage.exercise_with_editor({
+        ...P.of_text("1"),
+        format: P.current_format - 1,
       });
     };
     let files = [
