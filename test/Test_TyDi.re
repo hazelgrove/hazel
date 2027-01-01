@@ -1875,6 +1875,26 @@ let applied_member_tests = (
       ~expect=Some("xed"),
     ),
     tydi_loaded_test(
+      ~name="A qualified constructor expression already has its payload",
+      ~code=
+        "module M = { type T = + Box + Boxed(Int) } in let x : M.T = M.Bo¦(1) in x",
+      ~expect=Some("xed"),
+    ),
+    tydi_loaded_test(
+      ~name=
+        "A parenthesized qualified constructor expression already has its payload",
+      ~code=
+        "module M = { type T = + Box + Boxed(Int) } in let x : M.T = (M.Bo¦)(1) in x",
+      ~expect=Some("xed"),
+    ),
+    tydi_loaded_test(
+      ~name=
+        "An applied module member retains callable values alongside constructors",
+      ~code=
+        "module M = { type T = + Box; let bold = fun n -> n } in let x : Int = M.bo¦(1) in x",
+      ~expect=Some("ld"),
+    ),
+    tydi_loaded_test(
       ~name="A sum type function with arguments cannot splice into a tuple",
       ~code="type T = (a=Int, ...Op¦(Int)) in 1",
       ~expect=None,

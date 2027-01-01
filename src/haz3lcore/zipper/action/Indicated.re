@@ -394,6 +394,29 @@ let complete_member = (~is_ap_head, info_map, id, label: Language.Info.label) =>
     switch (Statics.Map.parent_ci_of(info_map, id)) {
     /* In a pattern only a constructor with a payload can take the argument. */
     | Some(InfoPat(_)) when is_ap_head => Lazy.force(label.labels_to_apply)
+    /* In an expression before existing arguments, exclude nullary constructors
+       while retaining callable values and constructors with payloads. */
+    | Some(InfoExp({ user_term: { term: Dot(e1, _), _ }, ctx, _ }))
+        when is_ap_head =>
+      switch (
+        Statics.Map.lookup_exp(Exp.rep_id(e1), info_map)
+        |> Option.bind(~f=(info: Info.exp) =>
+             Typ.head_sig(ctx, info.elab_syn_ty)
+           )
+      ) {
+      | Some(s) =>
+        let exported = ConstructorStaticsHelpers.exports(ctx, s);
+        let with_payload = String.Set.of_list(exported.with_payload);
+        let nullary =
+          List.fold(
+            exported.constructors, ~init=String.Set.empty, ~f=(acc, name) =>
+            Set.mem(with_payload, name) ? acc : Set.add(acc, name)
+          );
+        List.filter(Lazy.force(label.dot_labels), ~f=name =>
+          !Set.mem(nullary, name)
+        );
+      | None => Lazy.force(label.dot_labels)
+      }
     | Some(
         InfoTyp(
           { ty: { term: Path(Select(carrier, _, _)), _ } as ty, _ } as parent_info,
@@ -441,14 +464,11 @@ let complete_binder = (info_map, id, pat: Language.Info.pat) => {
     };
   let siblings =
     Pat.bindings(enclosing(pat.user_term, pat.ancestors))
-    |> List.filter_map(~f=(b: Binding.t) =>
-         Id.equal(b.id, id) ? None : Some(b.name)
+    |> List.fold(~init=String.Set.empty, ~f=(acc, b: Binding.t) =>
+         Id.equal(b.id, id) ? acc : Set.add(acc, b.name)
        );
   let co_ctx =
-    VarMap.filter(
-      ((name, _)) => !List.mem(siblings, name, ~equal=String.equal),
-      pat.co_ctx,
-    );
+    VarMap.filter(((name, _)) => !Set.mem(siblings, name), pat.co_ctx);
   Info.InfoPat({
     ...pat,
     co_ctx,
