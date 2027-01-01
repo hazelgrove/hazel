@@ -51,8 +51,48 @@ let bring_along = (ctx: Ctx.t, x: Var.t): Ctx.t =>
   | None => ctx
   };
 
-let bind_constructors = (ctx, decl: t) =>
-  Typ.bind_constructors(ctx, decl.name, decl.typ);
+/* The binders in decl.typ are already resolved apart. Close recursive
+   payloads only after finding a written sum. */
+let bind_constructors = (ctx, decl: t) => {
+  let rec declared_sum = ty => {
+    let ty = Typ.strip_wrappers(ty);
+    switch (Typ.term_of(ty)) {
+    | Sum(ctrs) => Some(([], ctrs))
+    | TypAbs(tp, body) =>
+      Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
+        ([TPat.binders_of(tp), ...groups], ctrs)
+      )
+    | Rec(tp, body) =>
+      Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
+        (groups, ConstructorMap.map_preserving(Typ.subst(ty, tp), ctrs))
+      )
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | Deferral
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Poly(_)
+    | Path(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Sig(_)
+    | TypeMember(_) => None
+    };
+  };
+  switch (declared_sum(decl.typ)) {
+  | Some((groups, ctrs)) =>
+    Ctx.add_ctrs_with_params(ctx, decl.name, groups, ctrs)
+  | None => ctx
+  };
+};
 
 let bind_params = (ctx, params) =>
   Typ.bind_binders(~skip_base=true, ctx, params);

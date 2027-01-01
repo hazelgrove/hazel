@@ -307,6 +307,8 @@ let without_alias = exp => {
               when String.equal(TyVar.written(x), "Unused") =>
             incr(removed);
             body;
+          /* Only the unique inserted declaration is removed. Every other
+             node keeps its shape and may contain that declaration. */
           | _ => continue(e)
           },
       exp,
@@ -389,6 +391,8 @@ let examples = [
                fun
                | Info.InfoSig({ user_term: { term: SigLet(_), _ }, ctx, _ }) =>
                  Some(ctx)
+               /* Only the fixture's single signature let records the
+                  incoming scope we are sampling. */
                | _ => None,
            )
         |> Option.value_exn;

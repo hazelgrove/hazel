@@ -522,17 +522,19 @@ let path = (scope, ~root, ~want): choice((names, list(string))) =>
   );
 
 /* Only a written sum introduces constructors. */
-let rec head: typ => typ =
+let rec ctrs_of: typ => list(string) =
   fun
   | TypAbs(_, t)
-  | Rec(_, t) => head(t)
-  | t => t;
-
-let ctrs_of = t =>
-  switch (head(t)) {
+  | Rec(_, t) => ctrs_of(t)
   | Sum(vs) => List.map(vs, ~f=fst)
-  | _ => []
-  };
+  | Int
+  | Bool
+  | Var(_)
+  | Path(_)
+  | Signature(_)
+  | Arrow(_)
+  | Poly(_)
+  | TypParamAp(_) => [];
 
 /* The constructor binders for [cs], as a sum's alias binds them. */
 let ctr_binders = (cs: list(string)): list(bound) =>
@@ -898,13 +900,10 @@ module Shrink = {
     );
 
   /* Preserve just the constructors introduced by this definition. */
-  let rec definition: QCheck.Shrink.t(typ) = t =>
-    switch (head(t), t) {
-    | (Sum(_), Rec(a, t)) => definition(t) >|= (t => Rec(a, t))
-    | (Sum(_), TypAbs(bs, t)) => definition(t) >|= (t => TypAbs(bs, t))
-    | (Sum(_), Sum(vs)) => arguments(vs) >|= (vs => Sum(vs))
-    | _ => filter(t => List.is_empty(ctrs_of(t)), typ(t))
-    };
+  let definition: QCheck.Shrink.t(typ) = t => {
+    let names = ctrs_of(t);
+    filter(t => List.equal(String.equal, names, ctrs_of(t)), typ(t));
+  };
 
   let not_fun = (shrink, d) => filter(d => !is_fun(d), shrink(d));
 

@@ -61,7 +61,7 @@ let types = (info: Info.t): list(Typ.t) =>
   | InfoMod({ ty, _ }) => Option.to_list(ty)
   | InfoSig({ member: Some(Val(_, ty) | TypeManifest(_, ty)), _ }) => [ty]
   | InfoTPat(_)
-  | InfoSig(_)
+  | InfoSig({ member: None | Some(TypeAbstract(_)), _ })
   | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
@@ -96,15 +96,9 @@ let changed_below = (name: string, exp: Exp.t): list(string) => {
   let mk = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
   let (before, elab) = mk(exp);
   let (after, elab') = mk(below_alias(name, exp));
-  let body =
-    switch (elab'.term) {
-    | TyAlias(_, _, body) => body
-    /* Elaboration drops an alias. */
-    | _ => elab'
-    };
   changed_types(name, before, after)
   @ (
-    Equality.syntactic.exp(elab, body)
+    Equality.syntactic.exp(elab, elab')
       ? [] : ["below type " ++ name ++ ": the elaborated term"]
   );
 };
