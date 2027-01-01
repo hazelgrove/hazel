@@ -6,20 +6,25 @@ open Util;
  * so nothing around it is left to settle. */
 
 let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
-  let anchor = Zipper.representative_piece(z);
-  let z0: Zipper.t = {
-    selection: Selection.mk([]),
-    relatives: {
-      siblings: ([], seg),
-      ancestors: [],
-    },
-    caret: Outer,
+  let z0 = {
+    ...Zipper.unzip(~direction=Left, seg),
     refractors: z.refractors,
   };
-  switch (anchor) {
+  switch (Zipper.representative_piece(z)) {
   | Some((p, d)) =>
     Move.jump_to_side_of_id(Direction.toggle(d), z0, Piece.id(p))
-    |> Option.value(~default=z0)
+    |> Option.value_or_thunk(~default=() => {
+         /* A witness or junction can disappear. Use the same surviving
+            neighbors and enclosing child as formatting, with the selection
+            already committed and no inner offset into the lost token. */
+         let before = Zipper.unselect(Zipper.clear_unparsed_buffer(z));
+         CaretPreserving.transform(
+           {
+             ...before,
+             caret: Outer,
+           },
+           _ => seg);
+       })
   | None => z0
   };
 };

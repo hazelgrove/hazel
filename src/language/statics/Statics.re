@@ -8227,13 +8227,11 @@ and resolved_utyp_to_info_map_once =
     | ([_, ..._], _) => status
     | ([], message) =>
       let found = shape(m, ty);
-      switch (Typ.tuple_type(found)) {
-      | NoTuple
-          when
-            TypExpectation.equal(expects, EntryExpected) && Typ.is_sig(found) => status
-      | NoTuple => ([TypWantProduct(found)], None)
-      | Entries(_)
-      | MayBeTuple =>
+      if (!TypExpectation.accepts_entries(expects, found)) {
+        ([TypWantProduct(found)], None);
+      } else if (Typ.is_sig(found)) {
+        status;
+      } else {
         switch (ty.term) {
         /* Keep the alias name or say which entry it is. */
         | Var(_) when TypExpectation.equal(expects, EntryExpected) => (
@@ -8245,7 +8243,7 @@ and resolved_utyp_to_info_map_once =
         | ProdExtension(_) => ([], message)
         /* Whatever else it is, what it is shown as is the type with entries. */
         | _ => ([], Some(Message.Type(found)))
-        }
+        };
       };
     };
   };
@@ -8911,14 +8909,7 @@ and resolved_utyp_to_info_map_once =
           )
         : m;
     let (arg_info, m) = go(t2, m);
-    /* A deferred slot (`_`) is None: it has no kind of its own to
-       check, and makes the application a type function. */
-    let slot_kinds =
-      List.map(TypDeferral.slots(t2), ~f=slot =>
-        TypDeferral.is_deferral(slot)
-          ? None
-          : Some(Option.value(known(m, slot), ~default=TypKind.Unknown))
-      );
+    let slot_kinds = Kinding.slot_kinds(~known=known(m), t2);
     /* Even when ill-kinded, the application has the kind its callee and
        arity give it, or an unknown kind: it or its argument carries the
        mark, so `Result(Option, _)(Int)` is not marked again. */
