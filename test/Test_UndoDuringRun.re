@@ -31,6 +31,17 @@ module SlicedWorker = {
       })
     );
 
+  let open_configs = (page, ~current=?, programs) => {
+    let model = with_configs(~current?, history(page), programs);
+    page.model = {
+      model: {
+        ...page.model.model,
+        current: model,
+      },
+    };
+    act(page, MakeActive(Configuration(Cell(MainEditor))));
+  };
+
   /* What a user and the worker do, in any order. The page applies an answer only
    * at an `Apply`, so that one can wait while the user undoes. */
   type step =
@@ -43,7 +54,7 @@ module SlicedWorker = {
     | Redo
     | Pin
     | Evaluation /* turned on or off */
-    | Slide(int)
+    | Slide(int) /* or configuration */
     | New_slide
     | Mode(EditorMode.t)
     | Finish;
@@ -64,14 +75,43 @@ module SlicedWorker = {
     | Mode(mode) => Printf.sprintf("Mode(%s)", EditorMode.show(mode))
     | Finish => "Finish";
 
-  /* The digits typed go to a number at the end, which is the program's value. */
-  let programs = [
-    "",
-    "let f(n) = n * 2 in f(3); ",
+  type start =
+    | Program(string)
+    | Configs;
+
+  /* The digits typed go to a number at the end, which is the program's value, or
+     into the key of a shortcut. */
+  let starts = [
+    Program(""),
+    Program("let f(n) = n * 2 in f(3); "),
     /* The worker takes several slices for it. */
-    "let fib(n) = if n < 2 then n else fib(n - 1) + fib(n - 2) in fib(9); ",
-    "test 1 == 1 end; ",
+    Program(
+      "let fib(n) = if n < 2 then n else fib(n - 1) + fib(n - 2) in fib(9); ",
+    ),
+    Program("test 1 == 1 end; "),
+    Configs,
   ];
+  /* The real Shortcuts slide, as a table of any other type has no value; but
+     without its projectors, which the caret would pass. It is at the end of the
+     key of Undo. */
+  let open_shortcuts = page => {
+    let program =
+      String.substr_replace_all(
+        ConfigurationMode.Model.default_source(Shortcuts).backup_text,
+        ~pattern="^^keybinding(",
+        ~with_="(",
+      );
+    open_configs(page, ~current=1, ["1", program]);
+    let key = {|"z|};
+    let undo = String.substr_index_exn(program, ~pattern="Undo = ");
+    let upto = String.substr_index_exn(program, ~pos=undo, ~pattern=key);
+    let before = String.prefix(program, upto + String.length(key));
+    let point: Util.Point.t = {
+      row: String.count(before, ~f=Char.equal('\n')),
+      col: String.length(List.last_exn(String.split(before, ~on='\n'))),
+    };
+    act(page, Globals(ActiveEditor(Move(Point(point, None)))));
+  };
 
   let sessions = {
     open QCheck.Gen;
@@ -95,18 +135,40 @@ module SlicedWorker = {
         ),
         (6, return(Finish)),
       ]);
+    /* An edit comes between a result and its turn: rare among single steps. */
+    let overtaken_run =
+      map(
+        n =>
+          [Digit(n), Refresh, Slice, Slice, Slice, Receive]
+          @ [Digit(n), Apply, Apply],
+        int_range(1, 9),
+      );
+    let steps =
+      map(
+        List.concat,
+        list_size(
+          int_range(3, 15),
+          oneof_weighted([
+            (12, map(step => [step], step)),
+            (1, overtaken_run),
+          ]),
+        ),
+      );
     QCheck.make(
       ~print=
-        ((program, steps)) =>
+        ((start, steps)) =>
           Printf.sprintf(
-            "%S, then %s",
-            program,
+            "%s, then %s",
+            switch (start) {
+            | Program(program) => Printf.sprintf("%S", program)
+            | Configs => "the configuration slides"
+            },
             String.concat(~sep=", ", List.map(steps, ~f=show_step)),
           ),
       ~shrink=
-        ((program, steps), yield) =>
-          QCheck.Shrink.list(steps, steps => yield((program, steps))),
-      pair(oneof_list(programs), list_size(int_range(4, 20), step)),
+        ((start, steps), yield) =>
+          QCheck.Shrink.list(steps, steps => yield((start, steps))),
+      pair(oneof_list(starts), steps),
     );
   };
 
@@ -118,11 +180,9 @@ module SlicedWorker = {
     List.iter(
       cells(page),
       ~f=((key, { editor, result, _ }: CellEditor.Model.t)) => {
-        let { elaborated, info_map, targets, catch_up, _ }: Haz3lcore.CachedStatics.t =
+        let { elaborated, info_map, targets, _ }: Haz3lcore.CachedStatics.t =
           editor.statics;
         switch (EvalResult.Model.get_value(result)) {
-        /* the statics' debounce holds back the run as well */
-        | Some(_) when Option.is_some(catch_up) => ()
         | Some(_) when !evaluates =>
           fail(key ++ " has a value, but evaluation is off")
         | Some(value)
@@ -159,11 +219,77 @@ module SlicedWorker = {
     );
   };
 
-  let ends_with_its_own_result = ((program, steps)) => {
+  let overrides = page =>
+    history(page).current.globals.settings.shortcut_overrides;
+
+  /* The table of shortcuts is that of the open slide's value. Without a value,
+   * what the worker and the page do by themselves leaves it alone. */
+  let check_shortcuts = (page, ~before, ~by_user) => {
+    let expected =
+      switch (
+        Editors.Model.shortcut_overrides(history(page).current.editors)
+      ) {
+      | Some(_) as own => own
+      | None => by_user ? None : Some(before)
+      };
+    Option.iter(
+      expected,
+      ~f=
+        check(
+          list(pair(string, option(string))),
+          "the table of shortcuts",
+          _,
+          overrides(page),
+        ),
+    );
+  };
+
+  /* While an edit waits for its check, what comes is of the program before it,
+   * and no cell takes it. */
+  let check_waiting = (page, ~before: list((string, CellEditor.Model.t))) =>
+    List.iter(
+      cells(page), ~f=((key, { editor, result }: CellEditor.Model.t)) =>
+      if (Option.is_some(editor.statics.catch_up)) {
+        let old = List.Assoc.find(before, key, ~equal=String.equal);
+        let value = EvalResult.Model.get_value;
+        if (!
+              Option.equal(
+                phys_equal,
+                value(result),
+                Option.bind(old, ~f=old => value(old.result)),
+              )) {
+          fail(key ++ " has a value that an edit overtook");
+        };
+      }
+    );
+
+  let overtaken =
+    QuickAndSlow.aim(~minimum=20, "results came while an edit waited");
+
+  let ends_with_its_own_result = ((start, steps)) => {
     with_page((page, ~run as _, ~finish, ~receive) => {
       let seen = ref([]);
-      let apply_next = () =>
+      let apply_next = () => {
+        switch (Queue.peek(page.scheduled)) {
+        | Some(
+            Editors(
+              Scratch(
+                CellAction(ResultAction(Answer(_, UpdateResult(_)))),
+              ) |
+              Configuration(
+                CellAction(ResultAction(Answer(_, UpdateResult(_)))),
+              ),
+            ),
+          )
+            when
+              List.exists(cells(page), ~f=((_, cell: CellEditor.Model.t)) =>
+                Option.is_some(cell.editor.statics.catch_up)
+              ) =>
+          QuickAndSlow.reach(overtaken)
+        | _ => ()
+        };
         Option.iter(Queue.dequeue(page.scheduled), ~f=apply_one(page));
+      };
       /* An answer can have a cell ask again: see that all is said. */
       let rec finish_all = () => {
         finish();
@@ -194,22 +320,56 @@ module SlicedWorker = {
           switch (history(page).current.editors) {
           | Scratch({ scratchpads, _ }) when n < List.length(scratchpads) =>
             apply_one(page, Editors(Scratch(SwitchSlide(n))))
+          | Config({ configs, _ }) when n < List.length(configs) =>
+            apply_one(page, Editors(Configuration(SwitchConfig(n))))
           | Scratch(_)
           | Documentation(_)
           | Tutorial(_)
           | Exercises(_)
           | Config(_) => ()
           }
-        | New_slide => apply_one(page, Editors(Scratch(AddSlide)))
+        | New_slide =>
+          switch (history(page).current.editors) {
+          | Config(_) => ()
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_) => apply_one(page, Editors(Scratch(AddSlide)))
+          }
         | Mode(mode) => apply_one(page, Editors(SwitchMode(mode)))
         | Finish => settle_all();
-      act(page, Globals(ActiveEditor(Paste(program))));
+      let by_user =
+        fun
+        | Slice
+        | Receive
+        | Apply
+        | Refresh => false
+        | Finish
+        | Digit(_)
+        | Undo
+        | Redo
+        | Pin
+        | Evaluation
+        | Slide(_)
+        | New_slide
+        | Mode(_) => true;
+      switch (start) {
+      | Program(program) =>
+        act(page, Globals(ActiveEditor(Paste(program))))
+      | Configs => open_shortcuts(page)
+      };
       type_(page, "1");
       List.iter(
         steps,
         ~f=step => {
+          let before = overrides(page);
+          let cells_before = cells(page);
           take(step);
+          if (!by_user(step)) {
+            check_waiting(page, ~before=cells_before);
+          };
           check_cells(page, ~seen, ~settled=false);
+          check_shortcuts(page, ~before, ~by_user=by_user(step));
         },
       );
       settle_all();
@@ -224,6 +384,32 @@ module SlicedWorker = {
 
   let tests =
     [
+      /* The cell waits for the edit's check, so it drops the answer: the table
+         has to stay with it. */
+      test_case(
+        "A result that an edit overtakes does not change the shortcuts",
+        `Quick,
+        () =>
+        with_page((page, ~run as _, ~finish, ~receive) => {
+          let undo_key = () =>
+            List.Assoc.find(overrides(page), "Undo", ~equal=String.equal);
+          let check_key = (msg, expected) =>
+            check(option(option(string)), msg, expected, undo_key());
+          open_shortcuts(page);
+          refresh(page);
+          check_key("while it runs", None);
+          type_(page, "1");
+          ignore(Test_WorkerServer.Loop.drain());
+          receive();
+          settle(page);
+          check_key("before the check of the edit", None);
+          finish();
+          check_key(
+            "after it",
+            Some(Some(Util.Os.is_mac^ ? "cmd+z1" : "ctrl+z1")),
+          );
+        })
+      ),
       test_case("A fold during a run, undone and redone", `Quick, () =>
         with_page((page, ~run, ~finish, ~receive as _) => {
           let local = a => act(page, probe_local(history(page), a));
@@ -281,7 +467,8 @@ module SlicedWorker = {
       ),
     ]
     @ QuickAndSlow.law(
-        ~quick=10,
+        ~quick=2,
+        ~aims=[overtaken],
         ~count=500,
         "However runs are overtaken and undone, a cell gets its own result",
         sessions,
@@ -393,27 +580,26 @@ let cells_that_go = {
 let tests = (
   "Undo during a run",
   [
-    test_case(
-      "Revert after an unreadable import can finish the run", `Quick, () =>
+    test_case("An unreadable import leaves the run alone", `Quick, () =>
       with_page((page, ~run as _, ~finish) => {
         type_(page, "1 + 1");
         refresh(page);
         let in_flight = () => Option.is_some(WorkerClient.latest_request^);
         check(bool, "in flight before", true, in_flight());
-        let on_error_screen = action =>
-          switch (apply_one(page, action)) {
-          | () => fail("expected the import error screen")
-          | exception (Crashed(_)) => ()
-          };
-        on_error_screen(Globals(FinishImportAll(Some("("))));
+        let steps = () => undo_len(history(page));
+        let before = steps();
+        module Js = Js_of_ocaml.Js;
+        let alert = Js.wrap_callback((_: Js.t(Js.js_string)) => ());
+        FakePage.with_props(
+          FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
+          act(page, Globals(FinishImportAll(Some("("))))
+        );
+
         check(bool, "in flight after", true, in_flight());
-        complete(page);
-        on_error_screen(Queue.dequeue_exn(page.scheduled));
-        check(bool, "worker finished", false, in_flight());
-        check_shown("answer dropped", ("1 + 1", "pending"), page);
-        act(page, Globals(ClearException));
+        check(bool, "there is something to undo", true, before > 0);
+        check(int, "and still is", before, steps());
         finish();
-        check_shown("after revert", ("1 + 1", "2"), page);
+        check_shown("finished", ("1 + 1", "2"), page);
       })
     ),
     test_case(

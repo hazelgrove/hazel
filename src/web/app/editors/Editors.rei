@@ -23,6 +23,8 @@ module Model: {
   let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
   let with_chats: (list((string, Agent.Persistent.t)), t) => t;
   let mode_string: t => string;
+  /* What the open Shortcuts slide says, if it has a value. */
+  let shortcut_overrides: t => option(list((string, option(string))));
   let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;
   let extra_main_classes: t => list(string);
@@ -63,13 +65,7 @@ module Update: {
     | Tutorial(TutorialsMode.Update.t)
     | Exercises(ExercisesMode.Update.t);
   let update:
-    (
-      ~globals: Globals.t,
-      ~schedule_action: t => unit,
-      ~apply_settings: Settings.Update.t => unit,
-      t,
-      Model.t
-    ) =>
+    (~globals: Globals.t, ~schedule_action: t => unit, t, Model.t) =>
     Updated.t(Model.t);
   let calculate:
     (

@@ -33,6 +33,18 @@ module Model = {
     get_current_config(model) |> fst;
   };
 
+  /* What the open Shortcuts slide says, if it has a value. Read from the cell
+     and not from the worker's answer: only the cell knows which answers are
+     for the program it has now. */
+  let shortcut_overrides =
+      (model: t): option(list((string, option(string)))) =>
+    switch (get_current_config(model)) {
+    | (ColorScheme, _) => None
+    | (Shortcuts, { result, _ }) =>
+      EvalResult.Model.get_value(result)
+      |> Option.map(~f=ShortcutConfiguration.overrides_of_value)
+    };
+
   /* `configs` is built by mapping over `all_of_config_type`, so a config's
      position in that enumeration is its index into `configs`. */
   let switch_config = (config_type: config_type, model: t): t =>
@@ -333,13 +345,6 @@ let apply_theme_at_startup = (): unit => {
   };
 };
 
-/* Applied on every successful evaluation of a config slide.
-
-   Colors is a direct DOM effect: CSS variables live on the document, so they
-   outlive any re-render on their own. Shortcuts cannot do that — the command
-   palette is rebuilt from scratch on every cursor change — so it records the
-   override table in settings instead, where the palette build reads it and
-   persistence carries it across reloads. */
 /* What is currently painted on the document, so `reconcile_colors` can tell
    whether anything needs doing. Physical equality is the right test: the
    evaluated value is shared, so an unchanged result is the same object, and
@@ -368,7 +373,6 @@ module Update = {
   let update =
       (
         ~schedule_action as _,
-        ~apply_settings: Settings.Update.t => unit,
         ~settings: Settings.t,
         action: t,
         model: Model.t,
@@ -379,23 +383,6 @@ module Update = {
       let (config_type, ed) = Model.get_current_config(model);
       let* new_ed =
         CellEditor.Update.update(~settings, ~mode=Editable, a, ed);
-      /* Only an accepted final answer changes the configuration. */
-      switch (a) {
-      | ResultAction(
-          Answer(request_id, UpdateResult(ResultOk({ result, _ }))),
-        )
-          when EvalResult.Model.takes_answer(request_id, ed.result) =>
-        switch (config_type) {
-        | ColorScheme => apply_color_theme(model, result)
-        | Shortcuts =>
-          apply_settings(
-            SetShortcutOverrides(
-              ShortcutConfiguration.overrides_of_value(result),
-            ),
-          )
-        }
-      | _ => ()
-      };
       {
         ...model,
         configs:
@@ -406,13 +393,15 @@ module Update = {
           ),
       };
     | SwitchConfig(i) =>
-      if (i != model.current) {
+      if (i == model.current) {
+        Updated.return_quiet(model);
+      } else {
         WorkerClient.cancel();
-      };
-      Updated.return({
-        ...model,
-        current: i,
-      });
+        Updated.return({
+          ...model,
+          current: i,
+        });
+      }
     | ResetCurrent =>
       WorkerClient.cancel();
       let (config_type, _) = Model.get_current_config(model);
@@ -493,7 +482,7 @@ module Update = {
     };
     /* The painted theme is DOM state, so unlike a rendered view it does not
        follow the model on its own -- something has to put it back. Applying it
-       when an evaluation ARRIVES is not enough: undo installs a whole snapshot
+       when an evaluation arrives would not be enough: undo installs a whole snapshot
        and never replays the actions that built it, so the buffer and the
        printed result go back while the document keeps the colors of a future
        that was undone. Reconciling here, against whatever model is current,

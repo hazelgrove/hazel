@@ -123,6 +123,32 @@ let with_editors = (m: History.Model.t, editors): History.Model.t => {
   },
 };
 
+/* The model with these programs open as the configuration slides. The real
+   ones take seconds to check and evaluate. */
+let with_configs =
+    (~current=0, m: History.Model.t, programs: list(string)): History.Model.t => {
+  let configs =
+    List.map2_exn(
+      ConfigurationMode.Model.all_of_config_type,
+      programs,
+      ~f=(config_type, program) =>
+      (
+        config_type,
+        program
+        |> Haz3lcore.PersistentZipper.of_slide_text
+        |> CellEditor.Model.from_persistent_zipper(~root=Exp)
+        |> CellEditor.Model.unpersist(~settings=settings_of(m).core),
+      )
+    );
+  with_editors(
+    m,
+    Config({
+      current,
+      configs,
+    }),
+  );
+};
+
 let shortcuts_value = (binding: Language.BuiltinsADT.Shortcut.binding) =>
   Language.IdTagged.FreshGrammar.Exp.(
     tuple_entries([
@@ -313,13 +339,9 @@ let settings_law = {
     SampleStickyInPlace,
     Evaluation(ShowSettings),
   ];
-  /* These take no undo step either, but undo takes them back: the first with
-     the Shortcuts config slide it comes from, and the second with the proof
-     step it is sent along with. */
-  let taken_back: list(Settings.Update.t) = [
-    SetShortcutOverrides([("Undo", None)]),
-    Evaluation(ForceShowRecord),
-  ];
+  /* This takes no undo step either, but undo takes it back with the proof step
+     it is sent along with. */
+  let taken_back: list(Settings.Update.t) = [Evaluation(ForceShowRecord)];
   let undo_steps: list(Settings.Update.t) = [
     Captions,
     SecondaryIcons,
@@ -1624,38 +1646,73 @@ let tests = (
         check(bool, "sticky not an edit", false, k.is_edit);
       },
     ),
+    test_case("only a new table of shortcuts is saved", `Quick, () =>
+      with_stub_worker((~step, ~reply) => {
+        let m = step(mk_model(), Editors(ShowConfig(Shortcuts)));
+        let id = in_flight().request_id;
+        let answer = (value): Page.Update.t =>
+          Editors(
+            Configuration(
+              CellAction(
+                ResultAction(
+                  Answer(
+                    id,
+                    UpdateResult(
+                      ResultOk({
+                        result: value,
+                        state: Language.EvaluatorState.empty,
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        let is_saved = (m: History.Model.t, value) =>
+          History.Update.update(
+            ~import_log=_ => (),
+            ~get_log_and=_ => (),
+            ~schedule_action=_ => (),
+            answer(value),
+            m,
+          ).
+            is_edit;
+        let value = shortcuts_value(Unbound);
+        check(bool, "a new one", true, is_saved(m, value));
+        let m =
+          step(reply(m, id, value), Editors(ShowConfig(ColorScheme)));
+        let m = step(m, Editors(ShowConfig(Shortcuts)));
+        check(
+          list(pair(string, option(string))),
+          "it stays while another slide is open",
+          [("Undo", None)],
+          settings_of(m).shortcut_overrides,
+        );
+        check(bool, "the same again", false, is_saved(m, value));
+      })
+    ),
     test_case(
-      "re-sending the current shortcut overrides is quiet",
+      "opening the configuration that is open is no undo step",
       `Quick,
       () => {
-        let overrides = [("Undo", None), ("Redo", Some("meta+y"))];
-        let first =
-          settings_update(
-            ~action=SetShortcutOverrides(overrides),
-            ~settings=Settings.Model.init,
-          );
-        check(bool, "first send is an edit", true, first.is_edit);
-        check(bool, "first send is not historic", false, first.historic);
-        let again =
-          settings_update(
-            ~action=SetShortcutOverrides(overrides),
-            ~settings=first.model,
-          );
-        check(bool, "re-send is not an edit", false, again.is_edit);
-        check(bool, "re-send is not logged", false, again.logged);
-        check(bool, "re-send is not historic", false, again.historic);
-        check(
-          bool,
-          "re-send returns the same settings record",
-          true,
-          phys_equal(again.model, first.model),
-        );
-        let changed =
-          settings_update(
-            ~action=SetShortcutOverrides([("Undo", Some("meta+z"))]),
-            ~settings=first.model,
-          );
-        check(bool, "a change is an edit", true, changed.is_edit);
+        let show = (m, config): History.Model.t =>
+          apply(m, Editors(ShowConfig(config)));
+        let m = show(with_configs(mk_model(), ["1", "2"]), Shortcuts);
+        check(int, "opening it is one", 1, undo_len(m));
+        check(int, "again", 1, undo_len(show(m, Shortcuts)));
+        let undone = apply(show(m, ColorScheme), undo);
+        check(int, "redo stays", 1, redo_len(show(undone, Shortcuts)));
+        let current =
+          switch (undone.current.editors) {
+          | Config({ current, _ }) => current
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_) => fail("expected configuration mode")
+          };
+        let m =
+          apply(undone, Editors(Configuration(SwitchConfig(current))));
+        check(int, "also from the slide's own selector", 1, redo_len(m));
       },
     ),
     test_case(

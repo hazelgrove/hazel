@@ -173,6 +173,20 @@ module Model = {
     | All => settings
     };
 
+  /* `settings` itself if that is its table already. */
+  let with_shortcut_overrides = (shortcut_overrides, settings: t): t =>
+    List.equal(
+      ((a, x), (b, y)) =>
+        String.equal(a, b) && Option.equal(String.equal, x, y),
+      shortcut_overrides,
+      settings.shortcut_overrides,
+    )
+      ? settings
+      : {
+        ...settings,
+        shortcut_overrides,
+      };
+
   /* `settings`, from the undo history, with the live value of each field that
      undo leaves alone: panel, navigation and view state, and all agent
      settings. This is also what makes an action an undo step or not
@@ -306,14 +320,8 @@ module Update = {
     | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
-    | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication
     | TailProbe;
-
-  let equal_shortcut_overrides =
-    List.equal(((a, x), (b, y)) =>
-      String.equal(a, b) && Option.equal(String.equal, x, y)
-    );
 
   let return_for =
       (~before: Model.t, action: t, after: Model.t): Updated.t(Model.t) =>
@@ -321,12 +329,6 @@ module Update = {
     /* The mouse passes over an ExplainThis span: nothing to save or log. */
     | ExplainThis(SetHighlight(Hover(_) | UnsetHover)) =>
       Updated.return_quiet(after)
-    /* Sent after every evaluation of the Shortcuts config slide, so the edit
-       to the slide is the undo step, and there may be nothing new. */
-    | SetShortcutOverrides(_) =>
-      phys_equal(before, after)
-        ? Updated.return_quiet(after)
-        : Updated.return(~scroll=Never, ~historic=false, after)
     /* The sample menu lives entirely in the view. Opening it changes neither
        the program nor the owner of a measurement. */
     | SampleStickyInPlace =>
@@ -754,13 +756,6 @@ module Update = {
           ...settings,
           show_incremental_deco: !settings.show_incremental_deco,
         }
-      | SetShortcutOverrides(overrides) =>
-        equal_shortcut_overrides(overrides, settings.shortcut_overrides)
-          ? settings
-          : {
-            ...settings,
-            shortcut_overrides: overrides,
-          }
       | SimpleIndication => {
           ...settings,
           simple_indication: !settings.simple_indication,

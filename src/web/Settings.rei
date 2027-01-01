@@ -34,6 +34,8 @@ module Model: {
   };
   let init: t;
   let completion_display: t => CompletionDisplay.t;
+  /* `settings` itself if that is its table already. */
+  let with_shortcut_overrides: (list((string, option(string))), t) => t;
   /* `settings`, from the undo history, with `from`'s value for each field that
      undo leaves alone; `settings` itself when none differs. An action that
      changes only such fields takes no undo step. */
@@ -123,7 +125,6 @@ module Update: {
     | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
-    | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication
     | TailProbe;
   /* `mode` is the current editor mode, whose sidebar ToggleShow and

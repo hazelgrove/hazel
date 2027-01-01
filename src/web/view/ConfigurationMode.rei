@@ -15,6 +15,7 @@ module Model: {
   );
   let get_current_config: t => (config_type, CellEditor.Model.t);
   let get_current_config_type: t => config_type;
+  let shortcut_overrides: t => option(list((string, option(string))));
   let switch_config: (config_type, t) => t;
   let config_name_of_type: config_type => string;
   let persistence_key: config_type => string;
@@ -55,13 +56,7 @@ module Update: {
     | ResetCurrent
     | RefreshStatics;
   let update:
-    (
-      ~schedule_action: 'a,
-      ~apply_settings: Settings.Update.t => unit,
-      ~settings: Settings.t,
-      t,
-      Model.t
-    ) =>
+    (~schedule_action: 'a, ~settings: Settings.t, t, Model.t) =>
     Updated.t(Model.t);
   let reconcile_colors:
     (Model.config_type, Model.t, CellEditor.Model.t) => unit;

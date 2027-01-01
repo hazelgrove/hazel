@@ -108,6 +108,16 @@ module Model = {
     | Tutorial(_) => "Tutorial"
     | Exercises(_) => "Exercises";
 
+  let shortcut_overrides =
+      (model: t): option(list((string, option(string)))) =>
+    switch (model) {
+    | Config(m) => ConfigurationMode.Model.shortcut_overrides(m)
+    | Scratch(_)
+    | Documentation(_)
+    | Exercises(_)
+    | Tutorial(_) => None
+    };
+
   /* Whether the page keeps the range of visible rows (globals.live.visible_rows):
      while automatic probes are on or code waits for evaluation, both of which
      draw much for each row. The range is measured on ONE code container (the
@@ -438,7 +448,6 @@ module Update = {
       (
         ~globals: Globals.t,
         ~schedule_action: t => unit,
-        ~apply_settings: Settings.Update.t => unit,
         action: t,
         model: Model.t,
       ) => {
@@ -464,7 +473,6 @@ module Update = {
       let* config =
         ConfigurationMode.Update.update(
           ~schedule_action=a => schedule_action(Configuration(a)),
-          ~apply_settings,
           ~settings=globals.settings,
           action,
           m,
@@ -553,10 +561,12 @@ module Update = {
       |> return;
     | (ShowConfig(config_type), Config(m)) =>
       let next = ConfigurationMode.Model.switch_config(config_type, m);
-      if (next.current != m.current) {
+      if (next.current == m.current) {
+        return_quiet(model);
+      } else {
         WorkerClient.cancel();
+        Model.Config(next) |> return;
       };
-      Model.Config(next) |> return;
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);
@@ -567,16 +577,8 @@ module Update = {
     };
   };
 
-  let update =
-      (~globals: Globals.t, ~schedule_action, ~apply_settings, action, model) => {
-    let updated =
-      update_model(
-        ~globals,
-        ~schedule_action,
-        ~apply_settings,
-        action,
-        model,
-      );
+  let update = (~globals: Globals.t, ~schedule_action, action, model) => {
+    let updated = update_model(~globals, ~schedule_action, action, model);
     Store.save_left(~from=model, updated.model);
     updated;
   };

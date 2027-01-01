@@ -242,24 +242,33 @@ module Update = {
      Queuing a settings action would let undo run in between. Preserve
      autosave without making the answer a separate undo step. */
   let update_editors = (~globals, ~schedule_action, action, model: Model.t) => {
-    let page = ref(return_quiet(model));
-    let apply_settings = action =>
-      page := update_settings(action, page^.model);
     let updated =
       Editors.Update.update(
         ~globals,
         ~schedule_action=a => schedule_action(Editors(a)),
-        ~apply_settings,
         action,
         model.editors,
       );
+    let settings =
+      switch (Editors.Model.shortcut_overrides(updated.model)) {
+      | Some(overrides) =>
+        Settings.Model.with_shortcut_overrides(
+          overrides,
+          model.globals.settings,
+        )
+      | None => model.globals.settings
+      };
     {
       ...updated,
-      is_edit: updated.is_edit || page^.is_edit,
-      recalculate: updated.recalculate || page^.recalculate,
+      is_edit:
+        updated.is_edit || !phys_equal(settings, model.globals.settings),
       model: {
-        ...page^.model,
+        ...model,
         editors: updated.model,
+        globals: {
+          ...model.globals,
+          settings,
+        },
       },
     };
   };
