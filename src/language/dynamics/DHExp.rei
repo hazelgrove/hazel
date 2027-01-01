@@ -19,6 +19,6 @@ let ty_subst_many: (~into_closures: bool, list(Typ.t), list(TPat.t), t) => t;
    binder; on an arity mismatch the binders are taken at unknown. */
 let type_args: (TPat.t, Typ.t) => (list(TPat.t), list(Typ.t));
 let constructor_type: t => option(Typ.t);
-/* on_payload counts constructor argument groups checked for equality. */
-let ty_comparable: (~on_payload: unit => unit=?, t, t) => bool;
+/* on_group counts groups whose common type is computed. */
+let ty_comparable: (~on_group: unit => unit=?, t, t) => bool;
 let poly_equal: (t, t) => option(bool);

@@ -376,20 +376,31 @@ let carries_evidence = {
   has;
 };
 
-/* The same constructor arguments may occur in several tuple columns.
+/* Several columns may refer to the same values, even without constructors.
    Bound hashing independently of tree size and check every identity. */
-module PayloadGroups =
+module ValueGroups =
   Stdlib.Hashtbl.Make({
     type nonrec t = list(t);
     let equal = List.equal(phys_equal);
     let hash = Stdlib.Hashtbl.hash_param(10, 20);
   });
 
-let ty_comparable = (~on_payload=() => (), d1: t, d2: t): bool => {
-  let completed = lazy(PayloadGroups.create(16));
+let ty_comparable = (~on_group=() => (), d1: t, d2: t): bool => {
+  let completed = lazy(ValueGroups.create(16));
   /* Return the common type to the enclosing list. Even a single
      observed element can contradict a different list's stored type. */
-  let rec common = (values: list(t)): option(Typ.t) =>
+  let rec common = values => {
+    let completed = Lazy.force(completed);
+    switch (ValueGroups.find_opt(completed, values)) {
+    | Some(ty) => ty
+    | None =>
+      let ty = compute(values);
+      ValueGroups.add(completed, values, ty);
+      ty;
+    };
+  }
+  and compute = (values: list(t)): option(Typ.t) => {
+    on_group();
     switch (values) {
     | [] => Some(Typ.temp(Unknown(Internal)))
     | [value, ...rest] =>
@@ -524,24 +535,17 @@ let ty_comparable = (~on_payload=() => (), d1: t, d2: t): bool => {
       /* No other form is a comparable value. */
       | _ => None
       };
-    }
+    };
+  }
   and payloads_agree = ds =>
     switch (ds) {
     | []
     | [_] => true
-    | _ when !List.exists(ds, ~f=carries_evidence) => true
-    | _ =>
-      let table = Lazy.force(completed);
-      switch (PayloadGroups.find_opt(table, ds)) {
-      | Some(result) => result
-      | None =>
-        on_payload();
-        let result = Option.is_some(common(ds));
-        PayloadGroups.add(table, ds, result);
-        result;
-      };
+    | [_, _, ..._] =>
+      !List.exists(ds, ~f=carries_evidence) || Option.is_some(common(ds))
     };
-  Option.is_some(common([d1, d2]));
+  /* Only descendants can recur. A scalar comparison needs no table. */
+  Option.is_some(compute([d1, d2]));
 };
 
 /* Returns Some(true) if they are definitely equal, Some(false) if they are definitely not equal, and None if either d1 or d2 is indet or incomparable.*/

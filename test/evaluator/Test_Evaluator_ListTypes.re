@@ -1155,7 +1155,7 @@ let tests = (
       },
     ),
     Alcotest.test_case(
-      "Shared subtrees need one payload check per level",
+      "Shared subtrees need one check per group",
       `Quick,
       () => {
         let depth = 6;
@@ -1185,10 +1185,35 @@ let tests = (
             bool,
             "comparable",
             true,
-            DHExp.ty_comparable(~on_payload=() => incr(calls), tree, tree),
+            DHExp.ty_comparable(~on_group=() => incr(calls), tree, tree),
           )
         );
-        Alcotest.(check(int, "payload groups", depth, calls^));
+        /* Each level contributes a constructor and its argument pair.
+           All leaves are the same group. */
+        Alcotest.(check(int, "constructor tree", 2 * depth + 1, calls^));
+        let rec pairs = (n, x) =>
+          n == 0 ? x : pairs(n - 1, IdTagged.FreshGrammar.Exp.tuple([x, x]));
+        let tuple_list = xs =>
+          IdTagged.FreshGrammar.Exp.list_lit(
+            ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+            xs,
+          );
+        let x = pairs(depth, IdTagged.FreshGrammar.Exp.int(0));
+        calls := 0;
+        Alcotest.(
+          check(
+            bool,
+            "tuple list",
+            true,
+            DHExp.ty_comparable(
+              ~on_group=() => incr(calls),
+              tuple_list([x]),
+              tuple_list([]),
+            ),
+          )
+        );
+        /* The lists themselves, one pair per level and the integer. */
+        Alcotest.(check(int, "tuple tree", depth + 2, calls^));
         let src =
           prefix
           ++ String.concat(List.init(16, ~f=_ => "let x = Node(x,x) in "))
