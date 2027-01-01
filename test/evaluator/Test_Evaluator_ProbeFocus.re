@@ -522,7 +522,7 @@ let edit_model =
         ...m.state,
         zipper,
       },
-      pending_edit: true,
+      pending_edit: `Edited,
     },
   );
 };

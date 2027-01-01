@@ -379,7 +379,7 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
           zipper: with_caret_at(caret, syntax_cache.measured, zipper),
           col_target: None,
         },
-        pending_edit: false,
+        pending_edit: `Idle,
         sample_source: None,
         syntax: syntax_cache,
       };

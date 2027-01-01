@@ -19,7 +19,13 @@ module Model = {
   type t = {
     root: Sort.t,
     state,
-    pending_edit: bool,
+    /* A successful action replaces the previous request. Only a new edit
+       triggers probe effects. A deferred edit still awaits its completion. */
+    pending_edit: [
+      | `Idle
+      | `Edited
+      | `Awaiting_statics
+    ],
     /* Share the term index from before the first edit with retained
        samples. Like syntax, this is editor-local and never persisted. */
     [@opaque]
@@ -34,7 +40,7 @@ module Model = {
       zipper,
       col_target: None,
     },
-    pending_edit: false,
+    pending_edit: `Idle,
     sample_source: None,
     syntax: CachedSyntax.init(zipper),
   };
@@ -166,7 +172,7 @@ module Update = {
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        { state, syntax, root, sample_source, _ }: Model.t,
+        { state, syntax, root, sample_source, pending_edit }: Model.t,
       )
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
@@ -200,11 +206,13 @@ module Update = {
           ~root,
         )
       ) {
-      /* At the edge the caret stays put, but the move still dismissed
-         the inline suggestion. Returning the error would undo that too. */
+      /* A move at the edge still dismisses the inline suggestion,
+         including one waiting for statics. Otherwise the next refresh
+         could restore it after the user moved away. */
       | Error(Cant_move)
           when
-            before.selection.mode == Buffer(Unparsed)
+            pending_edit == `Awaiting_statics
+            || before.selection.mode == Buffer(Unparsed)
             && !Selection.is_buffer(state.zipper.selection) =>
         Ok(state.zipper)
       | result => result
@@ -232,7 +240,10 @@ module Update = {
       },
       syntax,
       sample_source,
-      pending_edit: Action.is_edit(a),
+      /* Clear is an edit for recalculation, but dismisses even an offer
+         that is still waiting for statics. */
+      pending_edit:
+        Action.is_edit(a) && a != Buffer(Clear) ? `Edited : `Idle,
     };
   };
 
@@ -250,13 +261,28 @@ module Update = {
     /* Recalculating the page on undo or redo also sets is_edited.
        Only a fresh edit in this editor should request a suggestion or
        move the probe cursor to the indicated term. */
-    let edited_here = pending_edit && is_edited;
+    let edited_here = pending_edit == `Edited && is_edited;
+    let due =
+      CoreSettings.completing(settings)
+      && (edited_here || pending_edit == `Awaiting_statics);
+    let deferred = Option.is_some(statics.catch_up);
+    let pending_edit = due && deferred ? `Awaiting_statics : `Idle;
     let zipper =
-      if (edited_here && CoreSettings.completing(settings)) {
-        Buffer.set_tydi_buffer(
-          Indicated.ci_for_completion(state.zipper, statics.info_map),
-          state.zipper,
-        );
+      if (due && (edited_here || !deferred)) {
+        /* A stale offer can disappear. Keep its piece and cached measurements
+           if the same suffix is still offered. */
+        let base = Zipper.clear_unparsed_buffer(state.zipper);
+        let next =
+          Buffer.set_tydi_buffer(
+            Indicated.ci_for_completion(base, statics.info_map),
+            base,
+          );
+        Option.equal(
+          String.equal,
+          TyDi.get_unparsed_buffer(state.zipper),
+          TyDi.get_unparsed_buffer(next),
+        )
+          ? state.zipper : next;
       } else {
         state.zipper;
       };
@@ -266,7 +292,9 @@ module Update = {
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
     let before = syntax.semantic_terms;
-    let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
+    let syntax =
+      is_edited || !phys_equal(zipper, state.zipper)
+        ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
         ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
@@ -392,7 +420,7 @@ module Update = {
       },
       syntax,
       sample_source,
-      pending_edit: false,
+      pending_edit,
     };
   };
 };
