@@ -900,6 +900,48 @@ let sum_layout = () => {
   );
 };
 
+let nullary_ap_copy = () => {
+  let check_form = src => {
+    let e = AtOnce.exp(src);
+    let copy = Exp.replace_all_ids(e);
+    Alcotest.check(
+      Alcotest.bool,
+      src ++ " preserves Printed.equal through replace_all_ids",
+      true,
+      Printed.equal.exp(e, copy),
+    );
+    Alcotest.check(
+      Alcotest.string,
+      src ++ " prints identically after replace_all_ids",
+      QCheck_Util.show_core_exp(e),
+      QCheck_Util.show_core_exp(copy),
+    );
+  };
+  List.iter(
+    [
+      "f()",
+      "f(())",
+      "fun C() -> 1",
+      "fun C(()) -> 1",
+      "module M() = {} in 1",
+      "module M(()) = {} in 1",
+    ],
+    ~f=check_form,
+  );
+  let evaluated =
+    Test_Evaluator_Prelude.(
+      evaluate(
+        elaborate(parse_exp("let f = fun x -> (x(), x(())) in (f, f)")),
+      )
+    );
+  Alcotest.check(
+    Alcotest.string,
+    "copied function keeps x() distinct from x(())",
+    "(fun x:? -> (x(), x(())), fun x:? -> (x(), x(())))",
+    QCheck_Util.show_core_exp(evaluated),
+  );
+};
+
 let tests = (
   "Map term",
   QuickAndSlow.law(
@@ -936,6 +978,11 @@ let tests = (
       "Variant comments belong to source copies only",
       `Quick,
       sum_layout,
+    ),
+    Alcotest.test_case(
+      "Empty calls keep their spelling across value copies",
+      `Quick,
+      nullary_ap_copy,
     ),
     Alcotest.test_case(
       "Printing skips captured environments",

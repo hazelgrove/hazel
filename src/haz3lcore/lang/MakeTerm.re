@@ -1862,7 +1862,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
     }
   | Post(Exp(l), tiles) as tm =>
     switch (tiles) {
-    | ([(_id, t)], []) =>
+    | ([(id, t)], []) =>
       switch (t) {
       | (F(f), []) when is_empty_tuple_form(f) =>
         ret(
@@ -1870,9 +1870,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             Forward,
             l,
             {
-              /* Flag id is a shared sentinel, not a tile id — looking it
-                 up in the secondary map would fetch unrelated runs */
-              annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
+              annotation: IdTagged.IdTag.nullary_ap(id),
               term: Tuple([]),
             },
           ),
@@ -2065,14 +2063,14 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     }
   | Post(Pat(l), tiles) as tm =>
     switch (tiles) {
-    | ([(_id, t)], []) =>
+    | ([(id, t)], []) =>
       ret(
         switch (t) {
         | (F(f), []) when is_empty_tuple_form(f) =>
           Ap(
             l,
             {
-              annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
+              annotation: IdTagged.IdTag.nullary_ap(id),
               term: Tuple([]),
             },
           )
@@ -2637,11 +2635,14 @@ and mpat_term: unsorted => TermBase.MPat.term = {
     ret(TypeParams(mp, binder_of_tpat(tp)))
   | Post(MPat(mp), ([(_, (F(Compound(Ap)), [Pat(p)]))], [])) =>
     ret(Arguments(mp, p))
-  | Post(MPat(mp), ([(_, (F(f), []))], [])) when is_empty_tuple_form(f) =>
+  | Post(MPat(mp), ([(id, (F(f), []))], [])) when is_empty_tuple_form(f) =>
     ret(
       Arguments(
         mp,
-        IdTagged.mk_internal([Id.nullary_ap_flag], Tuple([]): Pat.term),
+        {
+          annotation: IdTagged.IdTag.nullary_ap(id),
+          term: (Tuple([]): Pat.term),
+        },
       ),
     )
   | Bin(MPat(mp), tiles, Typ(ty)) as tm =>

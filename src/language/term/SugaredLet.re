@@ -48,8 +48,8 @@ let value_params =
 /* Match a parameter spine headed by `Var(f)`.
 
    For the nullary form `f()`, the parser tags the empty tuple with
-   `Id.nullary_ap_flag` so it can be distinguished from a 0-tuple
-   literal. We replace that placeholder with a real deterministic id
+   `IdTagged.IdTag.nullary_ap` so it can be distinguished from a 0-tuple
+   literal. We replace that annotation with a plain deterministic id
    so each argument pattern is well-formed once it becomes a `Fun`
    parameter. */
 let match_inner_binder =
@@ -58,7 +58,7 @@ let match_inner_binder =
     switch (IdTagged.term_of(pat)) {
     | Ap(fn, arg) =>
       let arg =
-        Id.is_nullary_ap_flag(IdTagged.ids(arg))
+        IdTagged.IdTag.is_nullary_ap(arg.annotation)
           ? (Tuple([]): TermBase.Pat.term)
             |> IdTagged.fresh_deterministic(IdTagged.rep_id(fn))
           : arg;

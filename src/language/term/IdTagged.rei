@@ -75,6 +75,9 @@ module IdTag: {
   /* A postfix in a hole keeps its opening token when ids are replaced. */
   let hole_parens: Util.Id.t => t;
   let is_hole_parens: t => bool;
+  /* An empty call `f()` keeps its `()` spelling separately from its fresh id. */
+  let nullary_ap: Util.Id.t => t;
+  let is_nullary_ap: t => bool;
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),

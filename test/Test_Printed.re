@@ -258,7 +258,7 @@ module Law = {
     let postfix = (~parens, ann: IdTagged.IdTag.t) =>
       if (IdTagged.IdTag.is_hole_parens(ann)) {
         tokens := [Some(parens ? "(" : "()"), ...tokens^];
-      } else if (Util.Id.is_nullary_ap_flag(ann.ids)) {
+      } else if (IdTagged.IdTag.is_nullary_ap(ann)) {
         tokens := [Some("()"), ...tokens^];
       };
     let _: Language.Exp.t =

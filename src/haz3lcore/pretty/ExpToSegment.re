@@ -4407,9 +4407,9 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Use, id, [t])] @ e);
   | Ap(Forward, e1, { term: Tuple([]), _ } as arg)
-      when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
-    /* f() — the flag id marks the empty argument tuple as coming from
-       the single-token nullary-ap form (see MakeTerm.exp_term), not
+      when IdTagged.IdTag.is_nullary_ap(arg.annotation) =>
+    /* f() — the nullary_ap lexeme marks the empty argument tuple as coming
+       from the single-token nullary-ap form (see MakeTerm.exp_term), not
        from a literal () argument */
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1);
@@ -4711,7 +4711,7 @@ and mpat_to_seg =
   switch (mp.term) {
   | TypeParams(inner, tp) =>
     post(inner, ApExpTyp, [tpat_to_pretty(~settings, tp)])
-  | Arguments(inner, p) when Id.is_nullary_ap_flag(IdTagged.ids(p)) =>
+  | Arguments(inner, p) when IdTagged.IdTag.is_nullary_ap(p.annotation) =>
     post(inner, ApEmpty, [])
   | Arguments(inner, p) => post(inner, Ap, [pat_to_pretty(~settings, p)])
   | Var(name) =>
@@ -4954,7 +4954,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     and+ tp = tpat_to_pretty(~settings, tp);
     wrap(pat, fn @ [mk_form(ApExpTyp, Pat.rep_id(pat), [tp])]);
   | Ap(p1, { term: Tuple([]), _ } as arg)
-      when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
+      when IdTagged.IdTag.is_nullary_ap(arg.annotation) =>
     /* C() in patterns — see the exp Ap case */
     let id = pat |> Pat.rep_id;
     let+ p1 = go(p1);

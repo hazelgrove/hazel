@@ -205,6 +205,17 @@ module IdTag = {
   let is_hole_parens = (ann: t) =>
     Option.equal(String.equal, ann.lexeme, Some("("));
 
+  /* An empty call `f()` has no argument tile of its own: derive its
+     occurrence id from the `()` tile and keep `()` as its lexeme so
+     copies and repeated displays keep it distinct from `f(())`. */
+  let nullary_ap = (id: Id.t): t => {
+    ...mk_internal([Id.derive(~salt="nullary-ap", id)]),
+    lexeme: Some("()"),
+  };
+
+  let is_nullary_ap = (ann: t) =>
+    Option.equal(String.equal, ann.lexeme, Some("()"));
+
   let selected = tag =>
     switch (tag.checked) {
     | Selected

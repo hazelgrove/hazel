@@ -2951,7 +2951,7 @@ else 2|}),
     /* Application */
     roundtrip_test({|Application: standard|}, {|f(x)|}),
     /* Nullary ap is a distinct single-token postfix form, flagged by
-       Id.nullary_ap_flag on the Tuple([]) arg — must not print as f(()) */
+       IdTagged.IdTag.nullary_ap on the Tuple([]) arg — must not print as f(()) */
     roundtrip_test({|Application: nullary|}, {|f()|}),
     roundtrip_test({|Application: nullary in pattern|}, {|fun C() -> 1|}),
     roundtrip_test({|Application: literal unit arg|}, {|f(())|}),

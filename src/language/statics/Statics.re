@@ -3944,7 +3944,7 @@ and uexp_to_info_map_core =
               fn.probe_targets,
               arg.probe_targets,
             ]);
-          Id.is_nullary_ap_flag(IdTagged.ids(arg.user_term))
+          IdTagged.IdTag.is_nullary_ap(arg.user_term.annotation)
           && !Typ.is_consistent(ctx, ty_in, Prod([]) |> Typ.temp)
             ? add(
                 ~elab_term,

@@ -1028,6 +1028,37 @@ let unfinished_examples =
 
 let shown_var_tests = [
   test_case(
+    "A shared type hole keeps empty calls distinct from unit arguments",
+    `Quick,
+    () => {
+      let empty =
+        Typ.fresh(Unknown(Hole(MultiHole([Exp(AtOnce.exp("f()"))]))));
+      let unit_ =
+        Typ.fresh(Unknown(Hole(MultiHole([Exp(AtOnce.exp("f(())"))]))));
+      check(
+        string,
+        "shared empty call prints identically on both sides",
+        pair_text(
+          empty,
+          Typ.fresh(Unknown(Hole(MultiHole([Exp(AtOnce.exp("f()"))])))),
+        ),
+        pair_text(empty, empty),
+      );
+      check(
+        string,
+        "shared empty call survives all_ids_temp",
+        pair_text(empty, empty),
+        pair_text(Typ.all_ids_temp(empty), Typ.all_ids_temp(empty)),
+      );
+      check(
+        bool,
+        "empty call and unit argument stay distinct when displayed twice",
+        false,
+        String.equal(pair_text(empty, empty), pair_text(unit_, unit_)),
+      );
+    },
+  ),
+  test_case(
     "An open parenthesis around a hole is not a closed tuple entry",
     `Quick,
     () => {
