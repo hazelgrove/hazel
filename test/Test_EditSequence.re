@@ -76,13 +76,14 @@ let check_caret = (z: Zipper.t) => {
    in projectors, blanks and comments. One id may stand on several pieces only
    if they are shards of one tile that is not whole, and each shard once:
    `let x = 1` and an `in` further on are two pieces of the one form that
-   they will be. In a result, the fold of a function has the function's id, so
-   that a mark on the function is drawn on the fold. */
-let check_ids = (~result=false, z: Zipper.t) => {
+   they will be. In a ~result, a fold can have the id of what it hides, so that
+   a mark on a function is drawn on its fold. */
+let iter_duplicate_ids = (~result=false, seg, ~f) => {
   let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
     Hashtbl.create((module Util.Id.Key));
   /* ExpToSegment.fold_fun_if can put parentheses around the function.
-     Only its head may carry the fold's marks, never a nested function. */
+     Only the head of what is hidden may have the fold's id, never a piece
+     nested in it. */
   let rec represents = (p, pieces: Segment.t) =>
     switch (List.filter(pieces, ~f=q => !Piece.is_secondary(q))) {
     | [Tile({ form: Form.Compound(Parens), children: [inside], _ })] =>
@@ -98,30 +99,15 @@ let check_ids = (~result=false, z: Zipper.t) => {
            List.exists(t.shards, ~f=i =>
              List.mem(u.shards, i, ~equal=Int.equal)
            )
-    | (
-        Tile({ form: Form.Compound(Fun | Fix | TypFun), _ }),
-        Projector({ kind: Fold, syntax, _ }),
-      )
-        when result =>
+    | (Tile(_), Projector({ kind: Fold, syntax, _ })) when result =>
       represents(p, [syntax])
-    | _ => false
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
     };
   let rec visit = (p: Piece.t) => {
     let id = Piece.id(p);
     let others = Hashtbl.find_multi(seen, id);
     if (!List.for_all(others, ~f=may_share(p))) {
-      let show = p =>
-        Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
-      wrong(
-        "ids",
-        "one id twice",
-        Printf.sprintf(
-          "%s on %s in %s",
-          Util.Id.to_string(id),
-          String.concat(~sep=" and ", List.map([p, ...others], ~f=show)),
-          Printer.of_zipper(~holes="?", z),
-        ),
-      );
+      f(id, [p, ...others]);
     };
     Hashtbl.add_multi(seen, ~key=id, ~data=p);
     switch (p) {
@@ -131,8 +117,28 @@ let check_ids = (~result=false, z: Zipper.t) => {
     | Secondary(_) => ()
     };
   };
-  List.iter(Zipper.unselect_and_zip(z), ~f=visit);
+  List.iter(seg, ~f=visit);
 };
+
+let check_ids = (~result=false, z: Zipper.t) =>
+  iter_duplicate_ids(
+    ~result,
+    Zipper.unselect_and_zip(z),
+    ~f=(id, pieces) => {
+      let show = p =>
+        Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
+      wrong(
+        "ids",
+        "one id twice",
+        Printf.sprintf(
+          "%s on %s in %s",
+          Util.Id.to_string(id),
+          String.concat(~sep=" and ", List.map(pieces, ~f=show)),
+          Printer.of_zipper(~holes="?", z),
+        ),
+      );
+    },
+  );
 
 let empty_log_model: LogSidebar.Model.t = {
   messages: [],
@@ -657,24 +663,23 @@ let pastes = (~selection) => {
   ]);
 };
 
+let moves: list(Action.move) = [
+  Start,
+  End,
+  Local(Left, ByChar),
+  Local(Right, ByChar),
+  Local(Left, ByToken),
+  Local(Right, ByToken),
+  Vertical(Up, ByChar),
+  Vertical(Down, ByChar),
+  Line(Left),
+  Line(Right),
+];
+
 let block = (~slides, s) => {
   let fragments = slides ? projector_fragments : fragments;
   open QCheck.Gen;
-  let move =
-    oneof_list(
-      Action.[
-        Start,
-        End,
-        Local(Left, ByChar),
-        Local(Right, ByChar),
-        Local(Left, ByToken),
-        Local(Right, ByToken),
-        Vertical(Up, ByChar),
-        Vertical(Down, ByChar),
-        Line(Left),
-        Line(Right),
-      ],
-    );
+  let move = oneof_list(moves);
   let selection =
     oneof_weighted([
       (3, move >|= (m => [shift(m)])),
@@ -1619,6 +1624,8 @@ let shows_ended_constructors =
   pasted_results(
     "a result with constructors whose declarations have ended",
     [
+      /* Both the fold and B are printed from the ended declaration. */
+      "(type T=B+^^fold(1) in B)",
       ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
       "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
     ],
