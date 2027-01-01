@@ -94,8 +94,8 @@ let enter: (scope, Exp.t) => scope;
 let written_type: Pat.t => Typ.t;
 
 /* The outermost quantifiers of an annotation or its tuple entries, in
-   source order, each with the place where its name is written. */
-let annotation_variables: Typ.t => list(variable);
+   source order. An unnamed parameter still takes a type argument. */
+let annotation_slots: Typ.t => list(option(variable));
 
 /* The ctx for the body of a written `typfun` that is checked against a `poly`
    with the binders [expected]: a variable of the annotation that the `typfun`

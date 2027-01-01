@@ -4566,6 +4566,27 @@ let rename_and_path_safety_tests = (
         },
       )
     ),
+    test_case(
+      "an annotation hole keeps its type argument position",
+      `Quick,
+      () => {
+        let code = "let f : poly a, b, ? -> b -> b = typfun s, t, u -> fun x -> x in f@<String, Bool, Int>";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f : poly ?, a, b -> b -> b"),
+          ["type parameter holes"],
+          "moving the annotation hole",
+        );
+        check_rendered(
+          "keeping the annotation hole",
+          "let f : poly c, d, ? -> d -> d = typfun s, t, u -> fun x -> x in f@<String, Bool, Int>",
+          apply_and_render(
+            code,
+            Update(Pattern, "f", "f : poly c, d, ? -> d -> d"),
+          ),
+        );
+      },
+    ),
     test_case("a function type parameter shadows an alias", `Quick, () =>
       check_rendered(
         "type parameter in the body",

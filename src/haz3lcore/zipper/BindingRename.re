@@ -26,19 +26,20 @@ let type_names = (~params, tp) =>
 /* A poly in an annotation and each implicit typfun it introduces have
    different ids. Pair them by where the parameter was written, including
    the first use of a parameter quantified implicitly. */
-let variable_bindings = variables =>
-  List.map(variables, ~f=((x, place)) =>
-    Option.map(place, ~f=id =>
-      Binding.{
-        name: TyVar.written(x),
-        id,
-      }
-    )
+let variable_binding = ((x, place)) =>
+  Option.map(place, ~f=id =>
+    Binding.{
+      name: TyVar.written(x),
+      id,
+    }
   );
 
 let binding_slots = (info: Info.t) => {
   let annotation = t =>
-    variable_bindings(ImplicitQuantification.annotation_variables(t));
+    List.map(
+      ImplicitQuantification.annotation_slots(t),
+      ~f=Option.bind(~f=variable_binding),
+    );
   let annotations = p => annotation(ImplicitQuantification.written_type(p));
   let values = p =>
     switch (SugaredLet.detect(p)) {
@@ -55,7 +56,7 @@ let binding_slots = (info: Info.t) => {
           | Types(tp) => type_bindings(TPat.binders_of(tp))
           }
         )
-      @ variable_bindings(own)
+      @ List.map(own, ~f=variable_binding)
       @ annotations(head)
       @ Option.value_map(ret, ~default=[], ~f=annotation);
     | None => Pat.binding_slots(p) @ annotations(p)

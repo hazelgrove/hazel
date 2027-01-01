@@ -431,14 +431,15 @@ let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {
   List.is_empty(marks) && Typ.is_consistent(ctx, ana, typ);
 };
 
-/* The variables of the outermost `poly` of an annotation, each by its name and
-   its binder. `poly a -> poly b -> t` counts as one. No name in the definition
+/* The slots of the outermost `poly` of an annotation. Only named slots
+   enter scope, but a pattern edit must also account for unnamed arguments.
+   `poly a -> poly b -> t` counts as one. No name in the definition
    means one that statics has renamed, as in the terms that the stepper shows,
    or one with the name of a base type, which is marked in the annotation. */
 let rec outermost = (~site, ty: Typ.t) =>
   switch (Typ.strip_wrappers(ty).term) {
   | Poly(tp, body) =>
-    List.filter_map(TPat.binders_of(tp), ~f=b =>
+    List.map(TPat.binders_of(tp), ~f=b =>
       TPat.tyvar_of_utpat(b)
       |> Option.filter(~f=x =>
            Option.is_some(TyVar.as_written(x)) && !Ctx.is_base_typ(x)
@@ -452,11 +453,11 @@ let rec outermost = (~site, ty: Typ.t) =>
 
 /* A pattern edit pairs the written parameters before seeing which
    parts of the definition need an implicit type function. */
-let rec annotation_variables = (ty: Typ.t): list(variable) =>
+let rec annotation_slots = (ty: Typ.t): list(option(variable)) =>
   switch (Typ.strip_wrappers(ty).term) {
   | Prod(entries) =>
     List.concat_map(entries, ~f=entry =>
-      annotation_variables(TupleEntry.value(entry))
+      annotation_slots(TupleEntry.value(entry))
     )
   /* Each entry has its own outermost quantifiers. */
   | _ => outermost(~site=TPat.place_of_name, ty)
@@ -502,7 +503,7 @@ let rec annotated_parts =
        )
     |> List.concat;
   /* one definition */
-  | _ => [(def, outermost(~site=TPat.rep_id, ty))]
+  | _ => [(def, List.filter_opt(outermost(~site=TPat.rep_id, ty)))]
   };
 
 /* A module root never uses an implicit type variable. */
