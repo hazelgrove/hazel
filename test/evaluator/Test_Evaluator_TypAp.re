@@ -1363,30 +1363,47 @@ let g = fun (y : T) -> y in
       },
     ),
     /* A typfun's environment can't mention its binder, so type application
-       must not walk it: when it did, each len@<A> rewrote both 200-element
+       must not walk it: when it did, each len@<A> rewrote both captured
        lists, and this took tens of seconds (2493/F26). */
     test_case(
       "type application doesn't rewrite the typfun's environment",
       `Quick,
       () => {
-        let program = {|
+        let n = QuickAndSlow.is_quick_run ? 40 : 200;
+        let program =
+          Printf.sprintf(
+            {|
 let mk : Int -> [Int] = fun k -> if k == 0 then [] else k :: mk(k - 1) in
-let xs = mk(200) in
-let ys = mk(200) in
+let xs = mk(%d) in
+let ys = mk(%d) in
 let len : poly A -> [A] -> Int =
   typfun A -> fun l -> case l | [] => 0 | hd :: t => 1 + len@<A>(t) end in
 let f = fun (u : Int) -> len@<Int>(xs) + len@<Int>(ys) + u in
-f(1) + f(2) + f(3) + f(4)|};
+f(1) + f(2) + f(3) + f(4)|},
+            n,
+            n,
+          );
         let elaborated = elaborate(parse_exp(program));
-        let t0 = Stdlib.Sys.time();
-        let result = evaluate(elaborated);
-        let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
-        check(dhexp_typ, "result", parse_exp("1610"), result);
+        let (result, nodes) =
+          WorkCount.nodes_built(() => evaluate(elaborated));
+        check(
+          dhexp_typ,
+          "result",
+          parse_exp(Int.to_string(8 * n + 10)),
+          result,
+        );
+        /* About 300 nodes per element for the two lists and eight calls
+           to len. Rewriting the environment builds over 850,000 at n=40. */
+        let budget = 375 * n;
         check(
           bool,
-          Printf.sprintf("under 3s (took %.0fms)", ms),
+          Printf.sprintf(
+            "type application built %d nodes (budget %d)",
+            nodes,
+            budget,
+          ),
           true,
-          Float.(ms < 3000.),
+          nodes > 0 && nodes <= budget,
         );
       },
     ),
