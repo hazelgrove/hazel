@@ -1158,7 +1158,9 @@ let poly_equal_tests = [
     () => {
       let mod_of = bindings =>
         Exp.module_(
-          List.map(bindings, ~f=((x, v)) => Language.Mod.fresh(ModVal(x, v))),
+          List.map(bindings, ~f=((x, v)) =>
+            Language.Mod.fresh(ModVal(x, v))
+          ),
         );
       let ap = (c, d) => Exp.ap(Forward, Exp.constructor(c, None), d);
       poly(

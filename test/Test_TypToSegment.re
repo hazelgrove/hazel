@@ -1410,27 +1410,27 @@ let tests = [
               }
             );
           let closed_ty =
-            TypeDecl.close(
-              Ctx.empty,
-              typ("(abs a -> { let x : a })(Int)"),
-            );
+            TypeDecl.close(Ctx.empty, typ("(abs a -> { let x : a })(Int)"));
           check(bool, "seed is closed", false, has_open_sig(closed_ty));
           let shrink = Option.value_exn(quick_types.shrink);
           let count = ref(0);
-          shrink(closed_ty, cand => {
-            incr(count);
-            check(
-              bool,
-              "shrink candidate has no open signature: "
-              ++ Typ.pretty_print(cand),
-              false,
-              has_open_sig(cand),
-            );
-            ignore(
-              dynamic_ids_and_printed(~static_typ=cand, ~dynamic_typ=cand),
-            );
-            ignore(says_nothing(cand));
-          });
+          shrink(
+            closed_ty,
+            cand => {
+              incr(count);
+              check(
+                bool,
+                "shrink candidate has no open signature: "
+                ++ Typ.pretty_print(cand),
+                false,
+                has_open_sig(cand),
+              );
+              ignore(
+                dynamic_ids_and_printed(~static_typ=cand, ~dynamic_typ=cand),
+              );
+              ignore(says_nothing(cand));
+            },
+          );
           check(bool, "produced shrink candidates", true, count^ > 0);
         },
       ),

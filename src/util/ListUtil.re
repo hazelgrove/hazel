@@ -369,7 +369,8 @@ let forall_opt = (f: 'a => option(bool), xs: list('a)): option(bool) => {
 };
 
 let forall2_opt =
-    (f: ('a, 'b) => option(bool), l1: list('a), l2: list('b)): option(bool) => {
+    (f: ('a, 'b) => option(bool), l1: list('a), l2: list('b))
+    : option(bool) => {
   let rec go = (acc, l1, l2) =>
     switch (l1, l2) {
     | ([], []) => acc

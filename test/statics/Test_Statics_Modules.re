@@ -6593,7 +6593,8 @@ let tests = (
               )
             ) {
             | Some(ty) => ty
-            | None => Alcotest.fail("no member x in sealed signature: " ++ src)
+            | None =>
+              Alcotest.fail("no member x in sealed signature: " ++ src)
             }
           | None => Alcotest.fail("expected signature type: " ++ src)
           };
@@ -6605,11 +6606,7 @@ let tests = (
               _,
             }) =>
             List.exists(items, ~f=item =>
-              List.mem(
-                Language.Mod.labels(item),
-                "x",
-                ~equal=String.equal,
-              )
+              List.mem(Language.Mod.labels(item), "x", ~equal=String.equal)
             )
           | _ => false;
         let is_sealed_a0 =
@@ -6617,7 +6614,8 @@ let tests = (
           | Language.Info.InfoExp({
               user_term: { term: Constructor("A0", _), _ },
               _,
-            }) => true
+            }) =>
+            true
           | _ => false;
         let int_arrow_int = arrow(int(), int());
         let check_resolved = (label, ~pred, src) => {

@@ -180,14 +180,8 @@ let tests = (
           false,
           "type S = +A(?) in { let b = A(true); let a = 1 } == { let a = 0; let b = A(1) }",
         );
-        evaluates_to(
-          false,
-          "type S = +A(?) in (0, A(1)) == (1, A(true))",
-        );
-        evaluates_to(
-          false,
-          "type S = +A(?) in (A(1), 0) == (A(true), 1)",
-        );
+        evaluates_to(false, "type S = +A(?) in (0, A(1)) == (1, A(true))");
+        evaluates_to(false, "type S = +A(?) in (A(1), 0) == (A(true), 1)");
         evaluates_to(
           false,
           "type S = +A(?)+B(Int) in [B(0), A(1)] == [B(1), A(true)]",
