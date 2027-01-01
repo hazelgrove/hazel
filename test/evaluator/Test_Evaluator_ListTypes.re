@@ -1602,7 +1602,9 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
       "A weaker list cast preserves a stuck operation's element type",
       `Quick,
       () =>
-        List.iter(["append((1 : ?), [1])", "1 :: ?"], ~f=body => {
+      List.iter(
+        ["append((1 : ?), [1])", "1 :: ?"],
+        ~f=body => {
           let bound = "let xs : [Int] = " ++ body ++ " in xs";
           Alcotest.check(
             Alcotest.bool,
@@ -1610,7 +1612,8 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
             true,
             gives_the_same((bound, bound ++ " : [?]")),
           );
-        }),
+        },
+      )
     ),
   ],
 );
