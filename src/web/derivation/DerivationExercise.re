@@ -505,15 +505,23 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
          ),
   };
 };
-/* Hits come from calculate re-stitching editors stitched a call or two
-   earlier (by of_spec or MapEditor's update, or by calculate itself as
-   worker results land), so 8 entries keep them. Keys hold whole exercises. */
-let stitch_term =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=8,
-    stitch_term,
-  );
+/* A stitched term retains its editors. Reuse it for that exact exercise
+   while worker results arrive. Rebuilt editors can contain different lazy
+   syntax indexes, so compare an identity key before reaching the editors.
+   The weak table gives each exercise one key. Only the last eight results
+   are kept, even if older exercises are still live. */
+let stitch_term = {
+  let keys = PhysMemo.create();
+  let fresh = Id.minter();
+  let recent =
+    BoundedMemo.general(
+      ~hash=((id, _)) => Id.hash(id),
+      ~bound=8,
+      ((_, editors)) => stitch_term(editors),
+    );
+  editors =>
+    recent((PhysMemo.find_or_add(keys, editors, ~compute=fresh), editors));
+};
 
 let prelude_key = "prelude";
 let setup_key = "setup";

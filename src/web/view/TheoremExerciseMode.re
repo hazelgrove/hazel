@@ -119,6 +119,21 @@ module Model = {
     );
   };
 
+  let map_editors =
+      (~cell: CellEditor.Model.t => CellEditor.Model.t, model: t): t => {
+    id: model.id,
+    title: model.title,
+    module_name: model.module_name,
+    prompt: model.prompt,
+    max_points: model.max_points,
+    cells: {
+      prelude: cell(model.cells.prelude),
+      lemmas: cell(model.cells.lemmas),
+      theorem: cell(model.cells.theorem),
+    },
+    editing_flags: model.editing_flags,
+  };
+
   /* Editors whose problems should appear in the Problems sidebar. All three
      cells are always rendered (Prelude read-only, Theorem prove-only) and
      all are jumpable, so all are listed. */

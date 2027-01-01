@@ -315,19 +315,14 @@ let rec pin_frames = (n, page, past) => {
   );
 };
 
-/* With the cap on, undo visits the last 250 pre-edit states in reverse. */
+/* Undo visits the last 250 pre-edit states in reverse. */
 let capped_history =
   Alcotest.test_case(
     "Only the oldest edit falls off a full undo stack",
     `Quick,
     TestStore.with_clean_store(() => {
       open Test_Undo;
-      let page = apply(mk_model(), Globals(Set(CapUndoStack)));
-      Alcotest.(check(bool))(
-        "cap enabled",
-        true,
-        page.current.globals.settings.cap_undo_stack,
-      );
+      let page = mk_model();
       let (full, past) = pin_frames(251, page, []);
       Alcotest.(check(int))("undo depth", 250, undo_len(full));
       let oldest =

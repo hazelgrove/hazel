@@ -61,6 +61,12 @@ if (typeof IDBKeyRange === "undefined") {
 if (typeof indexedDB === "undefined") {
   globalThis.indexedDB = {open: () => ({result: null})};
 }
+// A web worker that never answers: a test answers for it (Test_UndoLaw).
+// js_of_ocaml looks the class up when the test bundle loads.
+globalThis.Worker ??= class Worker {
+  postMessage() {}
+  terminate() {}
+};
 
 // js_of_ocaml prints with fs.writeSync, which fails with EAGAIN when a pipe is
 // full, rather than waiting, once console.log has made the pipe non-blocking.
