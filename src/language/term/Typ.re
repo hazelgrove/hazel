@@ -848,7 +848,8 @@ let hash_for_cast = {
                         Id.to_string(IdTagged.hole_site(l)),
                       ),
                     )
-                  | _ => None
+                  | Labeled(_)
+                  | Unlabeled(_) => None
                   }
                 )
               | Sig(s) =>
