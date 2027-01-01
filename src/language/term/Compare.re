@@ -118,7 +118,10 @@ let projection = (s, q, (_, types), x: TupleEntry.t(path)) =>
         | _ => true
         }
       )
-      |> Option.first_some(_, List.hd(types));
+      |> Option.first_some(_, List.hd(types))
+      /* With no product constraint the receiver is unknown. Its
+         positional fields are unknown too, even at the next depth. */
+      |> Option.first_some(_, Lazy.force(q.typ));
     Grammar.Unlabeled(at_root(Nobody, lazy(typ)));
   };
 

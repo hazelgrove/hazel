@@ -71,6 +71,18 @@ let by_a_name = [
 ];
 let rows = [
   row(
+    "the type of a pair of units",
+    "",
+    "fun (f:? -> {type T;let x:T},p:□) -> let _:f(p).T=f((),()).x in 0",
+    "((),())",
+  ),
+  row(
+    "the type of a pair of units on the right",
+    "",
+    "fun (f:? -> {type T;let x:T},p:□) -> let _:f((),()).T=f(p).x in 0",
+    "((),())",
+  ),
+  row(
     "the label and type of a projected field",
     "",
     "type P=(□,b=Int) in fun (p:P,f:P -> {type T;let x:T}) -> let _:f(p).T=f(a=p.a,b=p.b).x in 0",
