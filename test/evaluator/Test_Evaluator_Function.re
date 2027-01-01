@@ -86,6 +86,11 @@ let cast_call_tests = [
     {|let p : String -> () = print in p("x")|},
     "()",
   ),
+  cast_call_test(
+    "Call through casts: a failed result cast stays on the unit from print",
+    {|let p : String -> Int = print in p("x")|},
+    "():Int",
+  ),
 ];
 
 let tests = (
