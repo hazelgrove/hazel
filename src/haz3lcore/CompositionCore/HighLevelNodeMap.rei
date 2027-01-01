@@ -9,6 +9,7 @@ module Utils: {
     Language.TermBase.exp_t => list(Language.TermBase.exp_t);
 };
 module Namer: {
+  let bound_name: Language.Pat.t => option(string);
   let mk_name_from_pat:
     Language.Grammar.pat_t(Language.IdTagged.IdTag.t) => Language.Var.t;
   let mk_name_from_tpat: Language.TermBase.tpat_t => string;

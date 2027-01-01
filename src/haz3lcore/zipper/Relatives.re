@@ -246,28 +246,34 @@ let reassemble_parent = (rs: t): t =>
     }
   };
 
-/* Removing the selection, inserting and reading the result can ask
-   several times about the same side. A different parent can absorb
-   even a whole tile, so the owner is part of the question. */
+/* A pane and the enclosing program can share one side with different
+   parents. Record the complete tiles once. A matching parent can absorb
+   even a complete tile, so it still has to take the reassembly path. */
 let whole = {
   let checked = PhysMemo.create();
-  (parent, side: Segment.t) => {
-    let check = () =>
-      List.for_all(
-        side,
-        ~f=p => {
-          TypingWork.add(1);
-          switch (p, parent) {
-          | (Tile(t), Some(id)) =>
-            Tile.is_complete(t) && !Id.equal(t.id, id)
-          | _ => Piece.is_complete(p)
-          };
-        },
-      );
-    let (owner, result) =
-      PhysMemo.find_or_add(checked, side, ~compute=() => (parent, check()));
-    Option.equal(Id.equal, parent, owner) ? result : check();
-  };
+  let rec scan = (tiles, side: Segment.t) =>
+    switch (side) {
+    | [] => Some(tiles)
+    | [p, ...tail] =>
+      TypingWork.add(1);
+      if (!Piece.is_complete(p)) {
+        None;
+      } else {
+        switch (p) {
+        | Tile(t) => scan(Id.Set.add(tiles, t.id), tail)
+        | _ => scan(tiles, tail)
+        };
+      };
+    };
+  (parent, side) =>
+    switch (
+      PhysMemo.find_or_add(checked, side, ~compute=() =>
+        scan(Id.Set.empty, side)
+      )
+    ) {
+    | None => false
+    | Some(tiles) => !Option.exists(parent, ~f=Id.Set.mem(tiles))
+    };
 };
 
 /* Put together what belongs together around the caret. No molds or holes change:

@@ -1,9 +1,6 @@
 open Haz3lcore;
 open Language;
 
-let segment = (~root=Sort.Exp, s) =>
-  Parser.to_segment(~root, s) |> Option.value_exn;
-
 /* The grammar draws expressions and declarations. Put them where edits
    have neighbours on both sides, with and without the closing delimiters. */
 let surround = (~root: Sort.t, n, exp) => {
@@ -17,20 +14,20 @@ let surround = (~root: Sort.t, n, exp) => {
      even when the intervening expression is untouched. */
   let forward = "type A=B; " ++ members ++ "; type B=Int; let y:A=1";
   switch (root, n mod 5) {
-  | (Mod, 4) => segment(~root, forward)
-  | (_, 4) => segment("module M={" ++ forward ++ "} in M.y")
+  | (Mod, 4) => OutlineHarness.seg(~root, forward)
+  | (_, 4) => OutlineHarness.seg("module M={" ++ forward ++ "} in M.y")
   | (Mod, 0) =>
     switch (QCheck_Util.editable_segment(e)) {
     | [Tile({ form: Compound(ModBody), children: [body], _ })] => body
-    | _ => segment(~root, QCheck_Util.show_core_exp(e))
+    | _ => OutlineHarness.seg(~root, QCheck_Util.show_core_exp(e))
     }
-  | (Mod, 1) => segment(~root, m)
-  | (Mod, _) => segment(~root, members)
+  | (Mod, 1) => OutlineHarness.seg(~root, m)
+  | (Mod, _) => OutlineHarness.seg(~root, members)
   | (_, 0) => QCheck_Util.editable_segment(e)
-  | (_, 1) => segment(m)
-  | (_, 2) => segment(m ++ "} in M.N.y")
+  | (_, 1) => OutlineHarness.seg(m)
+  | (_, 2) => OutlineHarness.seg(m ++ "} in M.N.y")
   | _ =>
-    segment(
+    OutlineHarness.seg(
       "let a = 0 in\nlet b = (" ++ QCheck_Util.show_core_exp(e) ++ ") in\nb",
     )
   };
@@ -66,7 +63,7 @@ let histories = (~root, shape, speed) => {
   let print = ((s, left, actions)) =>
     Printf.sprintf(
       "%s\n%d tokens left, %s",
-      Test_TypingOrder.print(s),
+      OutlineHarness.text(s),
       left,
       String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
     );
@@ -82,9 +79,22 @@ let histories = (~root, shape, speed) => {
   |> set_print(print);
 };
 let edits = (~root, speed) => histories(~root, Fn.id, speed);
+let in_module = speed => histories(~root=Exp, _ => 2, speed);
 let start = (seg, left) =>
   Fn.apply_n_times(
     ~n=left,
     z => Option.value(Move.by_token(Left, z), ~default=z),
     Move.to_end(Zipper.unzip(seg)),
   );
+
+/* Both endpoints are offsets into 1234. At either end delete inward
+   so the edit always changes the value. */
+let number_selection =
+  QCheck.(triple(int_bound(4), int_bound(4), int_bound(3)));
+let number_edit = (focus, op): Action.t =>
+  switch (op) {
+  | 0 => Insert("8")
+  | 1 => Paste("56")
+  | 2 => Destruct(Local(focus == 0 ? Right : Left, ByChar))
+  | _ => Destruct(Local(focus == 4 ? Left : Right, ByChar))
+  };

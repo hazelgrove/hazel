@@ -34,6 +34,7 @@ type t = {
 let shards: (Util.Id.t, t) => option(Shards.t);
 let secondary: (Util.Id.t, t) => option(measurement);
 let projector: (Util.Id.t, t) => option(measurement);
+let projector_positions: t => list((Util.Id.t, measurement));
 let tile_positions: t => list((Util.Id.t, Shards.t));
 let tile_count: t => int;
 /* An unchanged line retains its identity when another row moves it.

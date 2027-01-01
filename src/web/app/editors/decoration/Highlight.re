@@ -1074,8 +1074,7 @@ let incr_eval =
       ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
       ~visible: option(Globals.VisibleRows.t)=?,
       ~show_active_eval: bool=false,
-      ~show_frozen: bool=true,
-      incr_eval: Language.EvaluatorState.incr_eval,
+      frozen_ids: list(Id.t),
     ) => {
   let color = color_term(~overlay_blocks=false);
   let range_contains = ((o1, l1), (o2, l2)) =>
@@ -1096,7 +1095,6 @@ let incr_eval =
       ~init=[],
       ranged_ids,
     );
-  let frozen_ids = show_frozen ? Language.IncrEval.frozen_ids(incr_eval) : [];
   let frozen_outermost =
     frozen_ids
     |> List.dedup_and_sort(~compare=Id.compare)

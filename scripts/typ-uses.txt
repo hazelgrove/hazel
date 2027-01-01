@@ -13,6 +13,7 @@ src/haz3lcore/pretty/TypToSegment.re match,read Render type syntax
 src/haz3lcore/pretty/TypeReadings.re build,match,read Explain the spelling shown
 src/haz3lcore/projectors/DynamicTypInfer.re build Build inferred projector types
 src/haz3lcore/projectors/implementations/TableTransforms.re match,read Recognize table annotations
+src/haz3lcore/tiles/Outline.re match,read Find a heading through a single misplaced item in a written type hole
 src/haz3lcore/zipper/action/Indicated.re match,read Locate the indicated syntax
 src/language/Livelit.re build Build livelit types
 src/language/builtins/BuiltinsADT.re build,match,read Declare algebraic builtins

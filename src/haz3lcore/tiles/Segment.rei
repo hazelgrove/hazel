@@ -27,6 +27,8 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
 let label_fits_after: Nib.Shape.t => bool;
+/* A complete definition ending in in, or a written semicolon. */
+let ends_item: Piece.t => bool;
 /* A declaration already at signature sort starts an item, even after
    a missing separator on the same line. */
 let starts_declaration: Piece.t => bool;
@@ -140,7 +142,6 @@ let deep_tile_complete: Piece.segment => bool;
 let complete_through_children: Tile.t => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 let unparenthesize: t => t;
-let ends_item: Piece.t => bool;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;

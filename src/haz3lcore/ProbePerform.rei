@@ -13,6 +13,8 @@ let rm_multi:
   ) =>
   Zipper.t;
 let rm_manual: (list(Language.Id.t), Zipper.t) => Zipper.t;
+let remove_in:
+  (~syntax: CachedSyntax.t, Language.Id.t, Segment.t, Zipper.t) => Zipper.t;
 let move_probes_to_values:
   (~info_map: Language.Statics.Map.t, Zipper.t) => Zipper.t;
 let live_target: (~syntax: CachedSyntax.t, Language.Id.t) => bool;

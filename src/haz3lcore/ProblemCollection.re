@@ -418,6 +418,5 @@ let prepare = (~display_warnings, inputs) => {
   (counts, collection);
 };
 
-[@for_tests]
 let make = (~display_warnings, inputs) =>
   Lazy.force(snd(prepare(~display_warnings, inputs)));

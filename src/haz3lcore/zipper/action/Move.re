@@ -182,20 +182,23 @@ let jump_to_side_of_id_by_walking = (d: Direction.t, z, id): option(t) => {
  * side). That zipper is built here directly. A piece inside a projector's
  * syntax, or no such piece, is left to the walk. Test_Move checks the two
  * agree. */
-let rec has_id_deep = (id: Id.t, seg: Segment.t): bool =>
-  List.exists(
-    ~f=
-      (p: Piece.t) =>
-        Id.equal(Piece.id(p), id)
-        || (
-          switch (p) {
-          | Tile(t) => List.exists(t.children, ~f=has_id_deep(id))
-          | Projector(pr) => has_id_deep(id, [pr.syntax])
-          | Grout(_)
-          | Secondary(_) => false
-          }
-        ),
-    seg,
+/* The ordinary caret stops on the projector. An explicit jump into
+   folded code also needs to know which folds stand in the way. */
+let rec projector_path = (id: Id.t, seg: Segment.t) =>
+  List.find_map(seg, ~f=p =>
+    if (Id.equal(Piece.id(p), id)) {
+      Some([]);
+    } else {
+      switch (p) {
+      | Tile(t) => List.find_map(t.children, ~f=projector_path(id))
+      | Projector(pr) =>
+        Option.map(projector_path(id, [pr.syntax]), ~f=rest =>
+          [pr, ...rest]
+        )
+      | Grout(_)
+      | Secondary(_) => None
+      };
+    }
   );
 
 exception Not_through_tiles;
@@ -250,7 +253,8 @@ let relatives_beside_id =
         | Some(_) as found => found
         | None => go([p, ...pre_rev], rest)
         };
-      | [Projector(_) as p, ..._] when has_id_deep(id, [p]) =>
+      | [Projector(_) as p, ..._]
+          when Option.is_some(projector_path(id, [p])) =>
         raise(Not_through_tiles)
       | [p, ...rest] => go([p, ...pre_rev], rest)
       };

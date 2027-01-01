@@ -44,6 +44,7 @@ module Update: {
     (Model.state, CachedSyntax.t);
   let update:
     (
+      ~scope: Perform.scope=?,
       ~settings: Language.CoreSettings.t,
       Action.t,
       CachedStatics.t,

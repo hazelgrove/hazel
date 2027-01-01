@@ -241,15 +241,17 @@ let shards = (id, map) => {
   Option.map(Id.Map.find(local.tiles, id), ~f=shards_at(start));
 };
 let shards = TypingWork.by_id(shards);
-let tile_positions = ({ index, _ }) =>
+let positions = (select, place, { index, _ }) =>
   Places.fold(
     (_, (start, line), acc) =>
-      Id.Map.fold(line.local.tiles, ~init=acc, ~f=(~key, ~data, acc) =>
-        [(key, shards_at(start, data)), ...acc]
+      Id.Map.fold(select(line.local), ~init=acc, ~f=(~key, ~data, acc) =>
+        [(key, place(start, data)), ...acc]
       ),
     index.places,
-    Id.Map.to_alist(index.outside.tiles),
+    Id.Map.to_alist(select(index.outside)),
   );
+let tile_positions = positions((m: local) => m.tiles, shards_at);
+let projector_positions = positions((m: local) => m.projectors, at);
 let tile_count = ({ index, _ }) =>
   Places.fold(
     (_, (_, line), acc) => acc + Id.Map.length(line.local.tiles),

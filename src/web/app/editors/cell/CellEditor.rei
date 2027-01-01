@@ -56,6 +56,8 @@ module View: {
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
       ~caption: Virtual_dom.Vdom.Node.t=?,
+      ~pending: (Language.EvalWorklist.t, bool)=?,
+      ~test_reports: list(Language.TestMap.report)=?,
       ~result_kind:
         [
           | `Custom(Virtual_dom.Vdom.Node.t)
@@ -70,6 +72,8 @@ module View: {
       ~locked: bool=?,
       ~lines: bool,
       ~cull: bool=?,
+      ~decorations: CodeEditable.View.decorations=?,
+      ~stack_key: CodeEditable.Update.t => Ui_effect.t(unit)=?,
       ~scroll_code: bool=?,
       Model.t
     ) =>

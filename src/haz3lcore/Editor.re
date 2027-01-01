@@ -162,6 +162,7 @@ module Update = {
 
   let update =
       (
+        ~scope=?,
         ~settings: Language.CoreSettings.t,
         a: Action.t,
         old_statics: CachedStatics.t,
@@ -190,7 +191,15 @@ module Update = {
     /* 3. Update the zipper */
     let+ zipper =
       switch (
-        Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root)
+        Perform.go(
+          ~scope?,
+          ~settings,
+          ~statics=old_statics,
+          ~syntax,
+          a,
+          state,
+          ~root,
+        )
       ) {
       /* At the edge the caret stays put, but the move still dismissed
          the inline suggestion. Returning the error would undo that too. */
