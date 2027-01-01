@@ -365,11 +365,11 @@ let sidebar = (e: editor, z: Zipper.t): string => {
     ~signal=_ => Ui_effect.Ignore,
     ~tutorial_reference=None,
   )
-  |> Test_CursorInspector.words_of;
+  |> Test_ExplainThis.words_of;
 };
 
 let inspector = (~globals=globals, cursor): string =>
-  Web.CursorInspector.view(~globals, cursor) |> Test_CursorInspector.words_of;
+  Web.CursorInspector.view(~globals, cursor) |> Test_ExplainThis.words_of;
 
 let check_shows = (what: string, shown: string, part: string) =>
   check(

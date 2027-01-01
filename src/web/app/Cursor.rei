@@ -25,3 +25,4 @@ let indicated_id: cursor(_) => option(Util.Id.t);
 let indicated_projector: cursor(_) => option(Haz3lcore.Base.projector);
 let with_actions: (list(ContextualAction.t), cursor('a)) => cursor('a);
 let (let+): (cursor('a), 'a => 'b) => cursor('b);
+let syntax_label: option(Haz3lcore.Piece.t) => string;

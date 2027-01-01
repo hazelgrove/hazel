@@ -23,7 +23,6 @@ type doc = {
   options: list((ExplainThisForm.form_id, Haz3lcore.Segment.t)),
   explanation: string,
   colorings: list((Language.Id.t, Language.Id.t)),
-  color_map: option(ColorSteps.t),
 };
 type decision =
   | NoDoc
@@ -82,7 +81,7 @@ let get_color_map:
 type info = {
   cursor: option(Language.Statics.Info.t),
   /* The indicated tile, which picks a labeled entry out of its tuple */
-  indicated: option(Util.Id.t),
+  indicated: option(Haz3lcore.Piece.t),
   /* The projector that the caret is on */
   projector: option(Haz3lcore.Base.projector),
   deduction: info_deduction,

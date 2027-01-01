@@ -543,14 +543,6 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
        )
      );
 
-let rec bypass_parens_typ = (typ: Typ.t) => {
-  switch (typ.term) {
-  | Parens(t) => bypass_parens_typ(t)
-  /* Any form but parentheses is what they would be around. */
-  | _ => typ
-  };
-};
-
 /* The doc decision for one term: which group the cursor dispatched to, which of
    its forms is selected, that form's filled explanation, and the
    syntactic-form-piece -> user-term-id pairs used to highlight.
@@ -567,10 +559,6 @@ type doc = {
   options: list((ExplainThisForm.form_id, Segment.t)),
   explanation: string,
   colorings: list((Id.t, Id.t)),
-  /* DeferredAp alone hand-builds its color map instead of deriving it from the
-     explanation's links; every other branch leaves this None. The view ignores
-     it — only the code highlighter reads it. */
-  color_map: option(ColorSteps.t),
 };
 
 type decision =
@@ -869,7 +857,6 @@ let decide_code =
         options,
         explanation: explanation_msg,
         colorings,
-        color_map: None,
       });
     };
   };
@@ -1459,45 +1446,15 @@ let decide_code =
             ),
           )
         | None =>
-          let args = List.map(~f=TupleEntry.value, args);
-          let x_id = IdTagged.rep_id(x);
-          let supplied_id = Id.mk();
-          let deferred_id = {
-            let deferral = List.find_exn(args, ~f=Exp.is_deferral);
-            IdTagged.rep_id(deferral);
-          };
-          /* Unlike every other branch, this one hand-builds its color map rather
-             than deriving it from the explanation's links, so it rides along on
-             the decision. Only the code highlighter reads it; the sidebar renders
-             this doc exactly like any other. */
-          let color_map = {
-            let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
-            let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
-            let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
-            let add = (mapping, arg: Exp.t) => {
-              let arg_id = IdTagged.rep_id(arg);
-              Haz3lcore.Id.Map.set(
-                mapping,
-                ~key=arg_id,
-                ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
-              );
-            };
-            let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
-            let mapping = List.fold_left(~f=add, ~init=mapping, args);
-            (mapping, List.length(args) + 1);
-          };
-          switch (
-            get_message(
-              AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id),
-            )
-          ) {
-          | Doc(doc) =>
-            Doc({
-              ...doc,
-              color_map: Some(color_map),
-            })
-          | other => other
-          };
+          let slots =
+            List.map(
+              args,
+              ~f=entry => {
+                let arg = TupleEntry.value(entry);
+                (Exp.rep_id(arg), Exp.is_deferral(arg));
+              },
+            );
+          get_message(AppExp.deferredaps(~x_id=Exp.rep_id(x), ~slots));
         }
       | If(cond, then_, else_) =>
         let cond_id = IdTagged.rep_id(cond);
@@ -1744,8 +1701,16 @@ let decide_code =
       NoDoc
     };
   | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
-    let typ = bypass_parens_typ(term);
+    let rec visible_type = (t: Typ.t) =>
+      switch (t.term) {
+      | Parens(inner) => visible_type(inner)
+      | Projector({ kind, _ }, inner) when ProjectorKind.is_refractor(kind) =>
+        visible_type(inner)
+      | _ => t
+      };
+    let typ = visible_type(term);
     switch (typ.term) {
+    | Projector({ kind, _ }, t) => projected(kind, Some(Typ(t)))
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
     | Unknown(Erased(_) | Internal)
@@ -1895,7 +1860,6 @@ let decide_code =
     /* bypassed above */
     | Parens(_) => NoDoc
     | Sig(_) => message_single(SigTyp.single)
-    | Projector({ kind, _ }, t) => projected(kind, Some(Typ(t)))
     | DrvQuoteTy(Jdmt) =>
       Prose(
         "`DrvJdmt` is the type of derivation-mode judgements. Quote a judgement with `of_jdmt` to embed it as an expression.",
@@ -2099,7 +2063,6 @@ let color_map_of = (~globals: Globals.t, decision: decision): ColorSteps.t =>
   | DrvSyntax(_)
   | Projected(_) => ColorSteps.empty
   | Markdown(msg) => snd(mk_translation(~globals, ~inject=_ => (), msg))
-  | Doc({ color_map: Some(color_map), _ }) => color_map
   | Doc({ explanation, _ }) =>
     snd(mk_translation(~globals, ~inject=_ => (), explanation))
   };
@@ -2132,7 +2095,7 @@ let get_color_map =
 type info = {
   cursor: option(Statics.Info.t),
   /* The indicated tile, which picks a labeled entry out of its tuple */
-  indicated: option(Id.t),
+  indicated: option(Piece.t),
   /* The projector that the caret is on */
   projector: option(Base.projector),
   deduction: info_deduction,
@@ -2148,12 +2111,20 @@ let view =
   // This gets the info from the infomap before singleton autolabelling
   let info_cursor = Option.map(~f=Info.pre_labeled_info, info.cursor);
   let decision =
-    decide(
-      ~docs=explainThisModel,
-      ~indicated=info.indicated,
-      ~projector=info.projector,
+    switch (
+      decide(
+        ~docs=explainThisModel,
+        ~indicated=Option.map(info.indicated, ~f=Piece.id),
+        ~projector=info.projector,
+        info_cursor,
+      ),
       info_cursor,
-    );
+      info.indicated,
+    ) {
+    | (NoDoc, None, Some(Grout(_) | Projector(_) | Tile(_))) =>
+      Prose("No type information is available for this piece.")
+    | (answer, _, _) => answer
+    };
   let (syn_form, (explanation, _), example) =
     view_doc(
       ~globals,
@@ -2214,7 +2185,8 @@ let view =
               Some(info),
             ) =>
             Info.cls_label(info)
-          | (NoDoc | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_), None) => "Whitespace or Comment"
+          | (NoDoc | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_), None) =>
+            Cursor.syntax_label(info.indicated)
           },
         syn_form @ explanation,
       ),

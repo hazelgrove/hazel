@@ -313,15 +313,6 @@ let named = (name: string, label: Info.label): bool =>
   | _ => false
   };
 
-/* The words that a view shows */
-let words_of = (view: Virtual_dom.Vdom.Node.t): string =>
-  view
-  |> H.unsafe_convert_exn
-  |> H.inner_text
-  |> String.split_on_chars(~on=[' ', '\n'])
-  |> List.filter(~f=word => !String.is_empty(word))
-  |> String.concat(~sep=" ");
-
 let inspector_text = (z, info_map) => {
   Web.CursorInspector.view(
     ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
@@ -331,7 +322,7 @@ let inspector_text = (z, info_map) => {
       entry_value: Haz3lcore.Indicated.entry_value(z, info_map),
     },
   )
-  |> words_of;
+  |> Test_ExplainThis.words_of;
 };
 
 let editor_statics =
@@ -1183,6 +1174,18 @@ let an_error_hides_the_warning = () => {
 
 let warnings_switched_off = () => {
   let info = find(infos("let x = 1 in 2"), ~f=Info.is_warning);
+  let enabled = bar(~inject_global=_ => Ui_effect.Ignore, info);
+  check(
+    int,
+    "before switching warnings off, the header indicates a warning",
+    1,
+    List.length(
+      H.select(
+        enabled,
+        ~selector="#cursor-inspector.warning > .ci-header.warning",
+      ),
+    ),
+  );
   let shown =
     bar(~inject_global=_ => Ui_effect.Ignore, ~display_warnings=false, info);
   check(

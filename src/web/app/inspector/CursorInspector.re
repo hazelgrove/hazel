@@ -2046,7 +2046,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     div_empty;
   } else {
     switch (info) {
-    | None => err_view("Whitespace or Comment")
+    | None => err_view(Cursor.syntax_label(cursor.indicated_piece))
     | Some(ci) =>
       bar_view([
         inspector_view(
