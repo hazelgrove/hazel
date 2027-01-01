@@ -95,6 +95,33 @@ module Update = {
     };
   };
 
+  /* With no consumer the elaboration can be a placeholder. Even when
+     Elaboration stayed on, a deferred edit can leave the old program. */
+  let resuming = (~settings, ~is_edited, { editor, result }: Model.t): bool =>
+    switch (Util.Calc.get_saved_opt(result.cached_settings)) {
+    | None => false
+    | Some(previous) =>
+      Language.CoreSettings.(
+        needs_elaboration(settings)
+        && !needs_elaboration(previous)
+        || evaluating(settings)
+        && !evaluating(previous)
+        && (is_edited || Option.is_some(editor.statics.catch_up))
+      )
+    };
+
+  /* Consume the shared debounce timer before calculating cells, so an
+     immediate refresh on resume cancels any pending timer instead of
+     scheduling a second pass. */
+  let consume_debounce =
+      (~settings, ~is_edited, ~schedule_refresh, cells: list(Model.t))
+      : StaticsMode.t => {
+    if (List.exists(cells, ~f=resuming(~settings, ~is_edited))) {
+      CodeWithStatics.StaticsDebounce.force_on_next := true;
+    };
+    CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh);
+  };
+
   let calculate =
       (
         ~settings,
@@ -107,6 +134,16 @@ module Update = {
         { editor, result }: Model.t,
       )
       : Model.t => {
+    let statics_mode =
+      resuming(
+        ~settings,
+        ~is_edited,
+        {
+          editor,
+          result,
+        },
+      )
+        ? StaticsMode.Force : statics_mode;
     /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =
       CodeEditable.Update.calculate(

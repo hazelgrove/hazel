@@ -106,8 +106,7 @@ module Update = {
       | Select(Resize(Local(_))) => true
       | _ => false
       };
-    settings.assist
-    && settings.statics
+    CoreSettings.completing(settings)
     && a != Buffer(Accept)
     && !(
          Selection.non_empty_parsed_buffer(state.zipper.selection)
@@ -211,7 +210,7 @@ module Update = {
        move the probe cursor to the indicated term. */
     let edited_here = pending_edit && is_edited;
     let zipper =
-      if (edited_here && settings.assist && settings.statics) {
+      if (edited_here && CoreSettings.completing(settings)) {
         Buffer.set_tydi_buffer(
           Indicated.ci_for_completion(state.zipper, statics.info_map),
           state.zipper,

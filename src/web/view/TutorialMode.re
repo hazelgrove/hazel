@@ -238,8 +238,11 @@ module Update = {
       )
       : Model.t => {
     let statics_mode =
-      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
-        schedule_action(RefreshStatics)
+      CellEditor.Update.consume_debounce(
+        ~settings,
+        ~is_edited,
+        ~schedule_refresh=() => schedule_action(RefreshStatics),
+        [model.cells.user_impl, model.cells.hidden_tests],
       );
 
     let stitched_elabs = Tutorial.stitch_term(model.editors);

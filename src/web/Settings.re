@@ -217,6 +217,11 @@ module Update = {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
+  /* Checking a choice enables its prerequisites. Unchecking it leaves
+     them alone, even when the choice was waiting for them. */
+  let prerequisite_after_toggle = (~chosen, prerequisite) =>
+    !chosen || prerequisite;
+
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
   let update =
@@ -234,15 +239,17 @@ module Update = {
           core: {
             ...settings.core,
             statics: !settings.core.statics,
-            assist: !settings.core.statics,
-            dynamics: !settings.core.statics && settings.core.dynamics,
           },
         }
       | Elaborate => {
           ...settings,
           core: {
             ...settings.core,
-            statics: !settings.core.elaborate || settings.core.statics,
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.elaborate,
+                settings.core.statics,
+              ),
             elaborate: !settings.core.elaborate,
           },
         }
@@ -250,7 +257,11 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
-            statics: !settings.core.dynamics || settings.core.statics,
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.dynamics,
+                settings.core.statics,
+              ),
             dynamics: !settings.core.dynamics,
           },
         }
@@ -258,9 +269,16 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
-            /* Turning on probe_all requires dynamics to be on */
-            dynamics: !settings.core.probe_all || settings.core.dynamics,
-            statics: !settings.core.probe_all || settings.core.statics,
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.probe_all,
+                settings.core.statics,
+              ),
+            dynamics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.probe_all,
+                settings.core.dynamics,
+              ),
             probe_all: !settings.core.probe_all,
           },
         }
@@ -289,7 +307,11 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
-            statics: !settings.core.assist || settings.core.statics,
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.assist,
+                settings.core.statics,
+              ),
             assist: !settings.core.assist,
           },
         }
@@ -304,6 +326,11 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.display_warnings,
+                settings.core.statics,
+              ),
             display_warnings: !settings.core.display_warnings,
           },
         }

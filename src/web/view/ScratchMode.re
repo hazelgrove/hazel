@@ -1043,9 +1043,11 @@ module Update = {
          debounce itself; consuming it here too would swallow force_on_next
          before RefreshStatics reaches the derivation. */
       let statics_mode =
-        CodeWithStatics.StaticsDebounce.consume(
-          ~is_edited, ~schedule_refresh=() =>
-          schedule_action(RefreshStatics)
+        CellEditor.Update.consume_debounce(
+          ~settings,
+          ~is_edited,
+          ~schedule_refresh=() => schedule_action(RefreshStatics),
+          [editor],
         );
       let worker_request = ref([]);
       let queue_worker =

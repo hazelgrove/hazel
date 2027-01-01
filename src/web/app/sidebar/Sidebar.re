@@ -432,7 +432,8 @@ let view =
     ) => {
   let problem_collection =
     Haz3lcore.ProblemCollection.make(
-      ~display_warnings=globals.settings.core.display_warnings,
+      ~display_warnings=
+        Language.CoreSettings.showing_warnings(globals.settings.core),
       List.map(
         ~f=
           ((label, editors: list(CodeWithStatics.Model.t))) =>

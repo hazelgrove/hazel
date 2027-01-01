@@ -73,16 +73,32 @@ let desc = (text: string): Node.t =>
 
 let row_view = (~globals: Globals.t, row: NutMenu.row): Node.t =>
   switch (row) {
-  | Toggle({ name, active, setting, tooltip }) =>
+  | Toggle({ name, active, setting, tooltip, waiting_for }) =>
+    let note = NutMenu.waiting_note(waiting_for);
     Node.button(
-      ~attrs=[
-        Attr.create("type", "button"),
-        clss(["settings-row", "settings-toggle"]),
-        Attr.create("role", "switch"),
-        Attr.create("aria-checked", string_of_bool(active)),
-        keep_focus,
-        Attr.on_click_js_of_ocaml(_ => globals.inject_global(Set(setting))),
-      ],
+      ~attrs=
+        [
+          Attr.create("type", "button"),
+          clss(
+            ["settings-row", "settings-toggle"]
+            @ (Option.is_some(note) ? ["waiting"] : []),
+          ),
+          Attr.create("role", "switch"),
+          Attr.create("aria-checked", string_of_bool(active)),
+          keep_focus,
+          Attr.on_click_js_of_ocaml(_ =>
+            globals.inject_global(Set(setting))
+          ),
+        ]
+        @ (
+          switch (note) {
+          | None => []
+          | Some(text) => [
+              Attr.title(text),
+              Attr.create("aria-description", text),
+            ]
+          }
+        ),
       [
         span_c("settings-name", [Node.text(name)]),
         div(
@@ -91,7 +107,7 @@ let row_view = (~globals: Globals.t, row: NutMenu.row): Node.t =>
         ),
       ]
       @ Option.to_list(Option.map(~f=desc, tooltip)),
-    )
+    );
   | Choice(name, description, choices) =>
     div(
       ~attrs=[clss(["settings-row", "settings-choice"])],
