@@ -126,6 +126,8 @@ let selections =
     commands,
     ~f=
       fun
+      /* These range builders can start from the caret alone. Keep any
+         other command out until it can supply that same precondition. */
       | Select(Resize(_) | All | Smart(_) | Term(_) | Tile(_)) => true
       | _ => false,
   );
