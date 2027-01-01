@@ -1027,6 +1027,38 @@ async function cardValue(page) {
   }
 }
 
+// The controls of a proof step hang below it. At the end of the code they
+// must still be inside the box that clips the code.
+async function proofControls(page) {
+  for (const source of ["theorem a = true in 1", "theorem a = true in\n1"]) {
+    await scratch(page, source, "theorem");
+    const step = page.locator(".proof-drawer .step-output .code-editor").last();
+    await step.waitFor();
+    await settle(page);
+    await focusToken(page, step.locator(".token").first());
+    await page.keyboard.press("Control+a");
+    await settle(page);
+    const controls = page.locator(".proof-context-box");
+    await controls.waitFor();
+    for (const name of ["Assumptions", "Algebra"]) {
+      const before = await controls.boundingBox();
+      await controls.getByText(name).click();
+      await settle(page);
+      const open = await controls.boundingBox();
+      assert(open.height > before.height, name + " opens");
+      const end = await controls.evaluate(el => {
+        el.scrollIntoView({block: "end"});
+        const r = el.getBoundingClientRect();
+        return {shown: el.contains(document.elementFromPoint(r.left + 3, r.bottom - 3)),
+          below: r.bottom - el.closest(".code-scroll").getBoundingClientRect().bottom};
+      });
+      assert(end.below <= 0 && end.shown, name + " is cut off " + end.below + "px under " + source);
+      await controls.getByText(name).click();
+      await settle(page);
+    }
+  }
+}
+
 // A proof two lines high keeps exactly two lines reserved, even on the first new font.
 async function drawerFont(page) {
   await scratch(page, "theorem a = true in\n1", "theorem");
@@ -1197,6 +1229,7 @@ async function run(url, check) {
       await cardValue(h.page);
       await resizeDrawers(h);
       await afterCode(h.page);
+      await proofControls(h.page);
       await drawerFont(h.page);
       await panValue(h);
       await firstFit(h, true);

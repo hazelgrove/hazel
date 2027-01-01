@@ -79,8 +79,11 @@ let displays_size = (~shift, box: Js.t(Dom_html.element)) =>
       let (width, height) = width_and_height(~shift, ".offside-wrapper");
       /* The program value follows the text. Measuring it back into
          min-height would force a second layout on every Enter. */
+      /* The controls of an open proof step hang below their drawer. */
       let (_, stripe_height) =
-        width_and_height(".below-wrapper:not(.program-value)");
+        width_and_height(
+          ".below-wrapper:not(.program-value), .below-wrapper .proof-context-box",
+        );
       let (stripe_width, _) =
         width_and_height(
           ".below-wrapper > .rich-drawer, .below-wrapper:not(.program-value) > .live-offside > *",
