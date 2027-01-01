@@ -349,6 +349,35 @@ let integer_spelling = {
   String.concat(~sep="_", groups);
 };
 
+/* The AST has already discarded the spelling. Draw the source directly,
+   with indications and triggers in either order. */
+let wrapped_projection = {
+  open QCheck.Gen;
+  let* number =
+    oneof([integer_spelling, oneof_list(["007", "0_", "1.00", "1e3"])]);
+  let* base = oneof_list(["x.", "x@<Int>."]);
+  let+ wrappers =
+    list_size(
+      int_range(1, 3),
+      oneof_list([
+        ("{{{", "}}}"),
+        ("^^probe(", ")"),
+        ("^^probe_table(", ")"),
+      ]),
+    );
+  base
+  ++ List.fold(wrappers, ~init=number, ~f=(text, (l, r)) => l ++ text ++ r);
+};
+
+/* A projection parsed through wrappers must agree with the editor even
+   when the weave gives up or repeated probes print as one. */
+let parses_wrapped_projection = text => {
+  let editor = editor_zipper(text) |> Option.value_exn;
+  Option.for_all(menhir_term(text), ~f=term =>
+    parses_the_program(~term, ~editor)
+  );
+};
+
 /* Every decimal integer must load fast with the spelling and value typed. */
 let loads_integer = text =>
   switch (outcome(text)) {
@@ -851,6 +880,8 @@ let found = [
       "(1_000 = 1)",
       "x . 1_000",
       "x.^^probe_table(0_)",
+      "x.{{{0_}}}",
+      "x.^^probe_table({{{0_}}})",
       "x@<Int>.^^probe_table(007)",
       "(007 = 1)",
       "(1, 007 = 1)",
@@ -1142,24 +1173,21 @@ let tests = (
       QCheck.make(~print=Fn.id, integer_spelling),
       loads_integer,
     )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=80,
+      "parses_wrapped_projection",
+      QCheck.make(~print=Fn.id, wrapped_projection),
+      parses_wrapped_projection,
+    )
   @ [
     /* Two probes on one label print as one. Compare the grammar's
        term directly, even where folded_entry_or_label would excuse it. */
     Alcotest.test_case(
       "probes keep the spelling of projection labels", `Quick, () =>
-      List.iter(
-        ["x.^^probe(0_)", "x.^^probe(^^probe_table(0_))"],
-        ~f=text => {
-          let editor = editor_zipper(text) |> Option.value_exn;
-          Alcotest.(check(bool))(
-            text,
-            true,
-            Option.for_all(menhir_term(text), ~f=term =>
-              parses_the_program(~term, ~editor)
-            ),
-          );
-        },
-      )
+      List.iter(["x.^^probe(0_)", "x.^^probe(^^probe_table(0_))"], ~f=text => {
+        Alcotest.(check(bool))(text, true, parses_wrapped_projection(text))
+      })
     ),
     Alcotest.test_case(
       "A module keeps its type before a stray unit", `Quick, () =>
