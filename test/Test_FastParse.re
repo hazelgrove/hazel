@@ -291,14 +291,20 @@ let fold_spans_are_written = (text, spans, term) => {
   );
 };
 
-let both_parsers = (property, text) => {
+/* Recovery must always find the written spans. The fast parser must
+   find them too on its grammar, which may exclude padded arguments. */
+let written_by_parsers = (~padded=false, property, text) => {
   let spans = ref(SourceSpans.empty);
   let check = z =>
     property(text, spans^, MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
-  let (_, fast) =
-    PersistentZipper.fast_load(~spans, ~root=Exp, text)
-    |> Result.ok_or_failwith;
-  let first = check(fast);
+  let first =
+    switch (PersistentZipper.fast_load(~spans, ~root=Exp, text)) {
+    | Ok((_, fast)) => check(fast)
+    | Error(why) when padded && String.is_prefix(why, ~prefix="menhir:") =>
+      true
+    | Error(why) =>
+      QCheck.Test.fail_reportf("fast parse of %S: %s", text, why)
+    };
   let slow = MarkerParse.of_text(~spans, ~root=Exp, text) |> Option.value_exn;
   let second = check(slow);
   if (!first || !second) {
@@ -318,14 +324,21 @@ let written_spans =
     ~count=100,
     "a test spans exactly its written text through nested probes",
     wrapped_tests(~gap=" ", "^^probe"),
-    both_parsers(test_span_is_written),
+    written_by_parsers(~padded=true, test_span_is_written),
   )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "both parsers keep the written test span through nested probes",
+      wrapped_tests(~gap="", "^^probe"),
+      written_by_parsers(test_span_is_written),
+    )
   @ QuickAndSlow.law(
       ~quick=4,
       ~count=100,
       "each fold spans its own invocation around a test",
       wrapped_tests(~gap="", "^^fold"),
-      both_parsers(fold_spans_are_written),
+      written_by_parsers(fold_spans_are_written),
     );
 
 let tests = (
