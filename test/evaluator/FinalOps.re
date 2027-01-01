@@ -271,8 +271,8 @@ let outside_domain = (name, arg: Exp.t): option(InvalidOperationError.t) => {
   };
 };
 
-/* The type of the observable data used by equality. An empty list says
-   nothing about its elements. Collect the evidence across *both* lists,
+/* The type of the observable data used by equality. An empty list still
+   supplies its stored type. Collect the evidence across *both* lists,
    including lists inside a tuple. A function is never comparable. */
 module Types = Test_Statics_ElabTypes;
 
@@ -310,8 +310,10 @@ let rec data = (~labels_known, v: Exp.t): option(Typ.t) => {
            Sig.item_of_member(TypeManifest(name, ty))
          );
     Typ.temp(Sig(Closed(ClosedSig.of_items(types @ fields))));
-  | ListLit((vs, _)) =>
-    let+ t = common(~labels_known, vs);
+  | ListLit((vs, stored)) =>
+    let* _ = Option.some_if(!Typ.has_fun(stored), ());
+    let* elements = common(~labels_known, vs);
+    let+ t = Typ.meet(~labels_known, Ctx.empty_post_elaboration, stored, elements);
     Typ.temp(List(t));
   | Constructor(_, Some(Some(t)))
   | Ap(
@@ -333,11 +335,11 @@ and common = (~labels_known, values) => {
   );
 };
 
-/* A signature inside a constructor is evidence even at ?. Check the
+/* A constructor argument can carry evidence even at ?. Check the
    arguments at the same position together. In a list the position is
    shared by every element, including occurrences of a tag at different
    indices. Only the data of that tag are compared here. */
-let signatures_agree = (~labels_known, a, b) => {
+let rec evidence_agrees = (~labels_known, ~payload=false, values) => {
   let payloads = Hashtbl.Poly.create();
   let rec collect = (path, v: Exp.t) =>
     switch (v.term) {
@@ -356,21 +358,62 @@ let signatures_agree = (~labels_known, a, b) => {
       )
       |> List.exists(~f=Fn.id)
     | ListLit((xs, _)) =>
-      List.map(xs, ~f=collect([`Element, ...path])) |> List.exists(~f=Fn.id)
+      List.iter(xs, ~f=x => ignore(collect([`Element, ...path], x)));
+      true;
     | Ap(_, { term: Constructor(c, _), _ }, arg) =>
       let key = [`Tag(c), ...path];
-      let has_module = collect(key, arg);
-      Hashtbl.add_multi(payloads, ~key, ~data=(has_module, arg));
-      has_module;
-    | _ => false
+      /* Wait until we know whether this tag has a peer. */
+      Hashtbl.add_multi(payloads, ~key, ~data=arg);
+      true;
+    | Constructor(_) => true
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | Fun(_)
+    | TypFun(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | ModuleExp(_) => false
     };
-  ignore(collect([], a));
-  ignore(collect([], b));
-  Hashtbl.for_all(payloads, ~f=args =>
-    !List.exists(args, ~f=fst)
-    || List.length(args) == 1
-    || Option.is_some(common(~labels_known, List.map(args, ~f=snd)))
-  );
+  let evidence = List.map(values, ~f=collect([]));
+  payload
+  && !List.exists(evidence, ~f=Fn.id)
+  || Option.is_some(common(~labels_known, values))
+  && Hashtbl.for_all(payloads, ~f=args =>
+       List.length(args) == 1 || evidence_agrees(~labels_known, ~payload=true, args)
+     );
 };
 
 /* A constructor's declared payload can be ?. Only the data actually
@@ -434,12 +477,9 @@ let rec observable = (a: Exp.t, b: Exp.t) => {
   };
 };
 
-let comparable = (~labels_known=true, a, b) =>
-  Option.is_some(common(~labels_known, [a, b]))
-  && signatures_agree(~labels_known, a, b)
-  && observable(a, b);
+let comparable = (~labels_known=true, a, b) => evidence_agrees(~labels_known, [a, b]) && observable(a, b);
 
-/* Labels in the types of constructors and module members count for
+/* Labels in the types of lists, constructors and module members count for
    equality, including when the module has no value members. */
 let rec open_label = (v: Exp.t) => {
   let hole =
@@ -455,7 +495,7 @@ let rec open_label = (v: Exp.t) => {
   | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, payload) =>
     hole(t) || open_label(payload)
   | Tuple(es) => List.exists(es, ~f=e => open_label(TupleEntry.value(e)))
-  | ListLit((vs, _)) => List.exists(vs, ~f=open_label)
+  | ListLit((vs, stored)) => hole(stored) || List.exists(vs, ~f=open_label)
   | Module(items) =>
     Map.exists(Mod.type_bindings(items), ~f=((_, t)) => hole(t))
     || Option.exists(

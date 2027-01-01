@@ -848,6 +848,7 @@ let highest_decides = (sort: Language.Sort.t, ()) => {
   check_syntax_error(sort, [IsMulti, TypParseFailure], false);
   check_syntax_error(sort, [Redundant], false);
   check_syntax_error(sort, [CtrPatMissingArg("B")], false);
+  check_syntax_error(sort, [CtrExtraArg("B")], false);
   /* A higher-ranked static error hides the bad token. */
   check_syntax_error(sort, [BadToken("?"), Free("x")], false);
 };

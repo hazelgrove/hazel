@@ -45,9 +45,8 @@ let tests = (
       `Quick,
       () =>
       parse_and_evaluate_test(
-        ~ignore_dynamic_errors=true,
         ~ignore_constructor_types=true,
-        "Some(a=1, b=2) == Some(a=3, c=2)",
+        "<<(Some(a=1, b=2) == Some(a=3, c=2)) ? `Incomparable`>>",
         "type T = + Some(?) in Some((a=1, b=2)) == Some((a=3, c=2))",
       )
     ),
@@ -156,6 +155,61 @@ let tests = (
       },
     ),
     test_case(
+      "A decided unequal element decides == even alongside an indeterminate one",
+      `Quick,
+      () => {
+        let evaluates_to = (expected, src) =>
+          evaluation_test(src, bool(expected), elaborate(parse_exp(src)));
+        evaluates_to(
+          false,
+          "type S = +A(?) in { let a = 0; let b = A(1) } == { let a = 1; let b = A(true) }",
+        );
+        evaluates_to(
+          true,
+          "type S = +A(?) in { let a = 0; let b = A(1) } != { let a = 1; let b = A(true) }",
+        );
+        evaluates_to(
+          false,
+          "type S = +A(?) in { let b = A(1); let a = 0 } == { let b = A(true); let a = 1 }",
+        );
+        evaluates_to(
+          false,
+          "type S = +A(?) in { let a = 0; let b = A(1) } == { let b = A(true); let a = 1 }",
+        );
+        evaluates_to(
+          false,
+          "type S = +A(?) in { let b = A(true); let a = 1 } == { let a = 0; let b = A(1) }",
+        );
+        evaluates_to(false, "type S = +A(?) in (0, A(1)) == (1, A(true))");
+        evaluates_to(false, "type S = +A(?) in (A(1), 0) == (A(true), 1)");
+        evaluates_to(
+          false,
+          "type S = +A(?)+B(Int) in [B(0), A(1)] == [B(1), A(true)]",
+        );
+        evaluates_to(
+          false,
+          "type S = +A(?)+B(Int) in [A(1), B(0)] == [A(true), B(1)]",
+        );
+        /* When the decided member is equal, an indeterminate sibling still leaves == stuck. */
+        check(
+          Alcotest.bool,
+          "equal member + indeterminate member stays stuck",
+          true,
+          switch (
+            DHExp.term_of(
+              parse_and_evaluate(
+                "type S = +A(?) in { let a = 0; let b = A(1) } == { let a = 0; let b = A(true) }",
+              ),
+            )
+          ) {
+          | BinOp(Poly(Equals), _, _) => true
+          /* Any other root means the comparison itself did not stay stuck. */
+          | _ => false
+          },
+        );
+      },
+    ),
+    test_case(
       "== and float patterns compare bits, ==. is IEEE",
       `Quick,
       () => {
@@ -207,13 +261,11 @@ let tests = (
       `Quick,
       () => {
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Hidden inconsistency caught in dynamics",
           dynamic_error_hole(elaborate(parse_exp("1 == 1.")), Incomparable),
           elaborate(parse_exp("let x: ? = 1 in let y: ? = 1. in x == y")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Hidden containing arrow caught in dynamics",
           dynamic_error_hole(
             elaborate(parse_exp("(fun x -> x) == (fun x -> x)")),
@@ -222,7 +274,6 @@ let tests = (
           elaborate(parse_exp("let f = fun x -> x in f == f")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Labeled tuple with different labels",
           dynamic_error_hole(
             elaborate(parse_exp("(a=1, b=2) == (a=1, c=2)")),
@@ -231,7 +282,6 @@ let tests = (
           elaborate(parse_exp("(a=1, b=2) == (a=1, c=2)")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Labeled tuple with rearragned labels",
           dynamic_error_hole(
             elaborate(parse_exp("(a=1, b=2) == (b=2, a=1)")),
@@ -240,7 +290,6 @@ let tests = (
           elaborate(parse_exp("(a=1, b=2) == (b=2, a=1)")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Typfun is not comparable",
           ~ignore_constructor_types=true,
           dynamic_error_hole(
@@ -250,7 +299,6 @@ let tests = (
           elaborate(parse_exp("let f = typfun X -> 1 in f == f")),
         );
         evaluation_test(
-          ~ignore_dynamic_errors=true,
           "Hidden containing arrow in tuple caught in dynamics",
           ~ignore_constructor_types=true,
           dynamic_error_hole(
