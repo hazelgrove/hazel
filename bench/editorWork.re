@@ -161,18 +161,34 @@ let zipper_of = (text: string): Zipper.t =>
 let fresh_copy =
     (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
     : Zipper.t => {
-  /* A selection or the caret can separate a released delimiter from
-     its owner. Let replace see the entire unfinished program in its
-     usual right-to-left order, then replay that renaming on the zipper. */
-  let seg = Zipper.zip(z);
-  if (!Segment.deep_tile_complete(seg)) {
-    ignore(Segment.IDs.replace(~make, ~renaming, seg));
+  /* The whole program includes open ancestors and visits owners before
+     their released delimiters. Only its visited ids carry probes across
+     versions that share the renaming. */
+  let replace = seg => Segment.IDs.replace(~make, ~renaming, seg);
+  let (copy, visited) =
+    switch (z.relatives.ancestors, z.selection.content, z.relatives.siblings) {
+    | ([], [], ([], right)) =>
+      let (right, visited) = replace(right);
+      (Zipper.update_siblings(_ => ([], right), z), visited);
+    | ([], [], (left, [])) =>
+      let (left, visited) = replace(left);
+      (Zipper.update_siblings(_ => (left, []), z), visited);
+    /* Every other zipper has an ancestor, a selection or a split between
+       siblings. Replay in place to preserve the caret and selection. */
+    | _ =>
+      let (_, visited) = replace(Zipper.zip(z));
+      let copy =
+        ZipperBase.map_segments(
+          ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
+          seg => fst(replace(seg)),
+          z,
+        );
+      (copy, visited);
+    };
+  {
+    ...copy,
+    refractors: Refractors.for_copy(visited, z.refractors),
   };
-  ZipperBase.map_segments(
-    ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
-    seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
-    z,
-  );
 };
 
 /* --- The pipeline --- */

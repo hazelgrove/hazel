@@ -3,7 +3,7 @@ open Haz3lcore;
 /* No id stands twice in a program: ids are what statics, results, decorations
    and reassembly go by. The pieces are those of the whole program, with what is
    in projectors, blanks and comments. One id may stand on several pieces only
-   if they are shards of one tile that is not whole, and each shard once:
+   if they are shards of one tile that is not whole, each shard once and in order:
    `let x = 1` and an `in` further on are two pieces of the one form that
    they will be. In a result, the fold of a function has the function's id, so
    that a mark on the function is drawn on the fold. */
@@ -24,12 +24,9 @@ let pieces_by_id = (~result=false, ~on_duplicate, segment) => {
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
       Form.equal(t.form, u.form)
-      && !
-           List.exists(t.shards, ~f=i =>
-             List.mem(u.shards, i, ~equal=Int.equal)
-           )
-    | (Tile(_), Projector({ kind: Fold, syntax, _ })) when result =>
-      represents(p, [syntax])
+      && List.for_all(t.shards, ~f=i => List.for_all(u.shards, ~f=j => j < i))
+    | (Tile(t), Projector({ kind: Fold, syntax, _ })) when result =>
+      Tile.is_function(t) && represents(p, [syntax])
     | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
     };
   let rec visit = (p: Piece.t) => {
