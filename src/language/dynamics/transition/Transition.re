@@ -111,7 +111,6 @@ type step_kind =
   | TypFunAp(list(string))
   | FunAp(list(string))
   | DeferredAp
-  | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(string)
   | UnOp(Operators.op_un)
@@ -134,61 +133,6 @@ type step_kind =
   | ModuleBind(list(string))
   | ModuleDiscardExp;
 
-/* Whether a step interprets the user's program (Proper) or performs
-   implementation bookkeeping that the surface semantics treats as
-   invisible (Administrative). Administrative steps with `may_delegate`
-   can rebuild a redex under its own id (rewrap here; fast_copy in
-   Ascriptions), re-evaluating user syntax as a CONTINUATION of its
-   enclosing observation span rather than a fresh event (at most one
-   open span per (id, call-stack) key — see
-   Evaluator.eval_3_record_probe_sample).
-
-   Distinct from should_hide_step_kind below: that is a display
-   preference (e.g. Conditional is hideable but Proper); provenance is
-   semantics. Kind granularity: a kind can cover several rules, so
-   may_delegate marks kinds ANY of whose rules can produce same-id
-   re-evaluation. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type provenance =
-  | Proper
-  | Administrative({may_delegate: bool});
-
-let provenance_of_kind: step_kind => provenance =
-  fun
-  | InvalidStep
-  | VarLookup
-  | Seq
-  | LetBind(_)
-  | TheoremBind(_)
-  | ModuleBind(_)
-  | ModuleDiscardExp
-  | UpdateTest
-  | TypFunAp(_)
-  | FunAp(_)
-  | DeferredAp
-  | BuiltinAp(_)
-  | UnOp(_)
-  | BinOp(_)
-  | Dot
-  | Conditional(_)
-  | Projection
-  | TupleExtension
-  | ListCons
-  | ListConcat
-  | CaseApply(_)
-  | FixUnwrap(_)
-  | RemoveTypeAlias
-  | RemoveUse => Proper
-  | WrapClosure
-  | CompleteClosure
-  | CompleteFilter
-  | BuiltinWrap
-  | MarkIncomparable
-  | RemoveParens
-  | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
-  | Ascription
-  | AscriptionAp => Administrative({ may_delegate: true });
-
 /* Whether what a step goes on with is evaluated in its place: as it stands
    in the program, in the environment that the binders above it make. The
    incremental cache works only there (see IncrEval.reuse_check): an entry
@@ -210,7 +154,6 @@ let stays_in_place: step_kind => bool =
   | DeferredAp
   | BuiltinAp(_)
   | TypFunAp(_)
-  | AscriptionAp
   | Dot
   | VarLookup => false
   | InvalidStep
@@ -1883,7 +1826,6 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | RemoveUse
   | InvalidStep
   | VarLookup => false
-  | AscriptionAp
   | Ascription => !settings.show_ascription_steps
   | FixUnwrap(_) => !settings.show_fixpoints
   | CompleteClosure
@@ -1962,7 +1904,6 @@ let stepper_justification: step_kind => justification =
   | Projection => plain("projection") // TODO(Matt): We don't want to show projection to the user
   | InvalidStep => plain("error")
   | VarLookup => plain("variable lookup")
-  | AscriptionAp
   | Ascription => plain("ascription transition")
   | CompleteFilter => plain("complete filter")
   | CompleteClosure => plain("complete closure")

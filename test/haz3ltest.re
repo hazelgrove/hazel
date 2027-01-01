@@ -166,7 +166,6 @@ let suites =
       Test_VarHighlight.tests,
       Test_Highlight.tests,
       Test_Evaluator_ProbeNav.tests,
-      Test_StepProvenance.tests,
       Test_ObsTraceShadow.tests,
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
