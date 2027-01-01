@@ -6777,6 +6777,32 @@ module RenameLaw = {
        );
   };
 
+  /* The caller supplies the selected entry first. Its label must keep
+     finding it wherever the parameter occurs in the tuple. */
+  let mixed_header = ((left, right)) => {
+    let args = parameter_list(left + right + 2);
+    let header = (group, label, name) =>
+      "f"
+      ++ group
+      ++ "("
+      ++ args(i => i == left ? label ++ "=" ++ name : "_")
+      ++ ")";
+    let definition = "let " ++ header("@<a>", "selected", "x") ++ " = x in f";
+    let code =
+      definition ++ "@<Int>(" ++ args(i => i == 0 ? "selected=1" : "0") ++ ")";
+    /* Return f itself so a bad call cannot mask an unsafe edit. */
+    let refuses = (group, label) =>
+      expect_failure_mentioning(
+        definition,
+        Update(Pattern, "f", header(group, label, "p")),
+        ["same positions"],
+        "changing a parameter's kind or label",
+      );
+    refuses("(z)", "selected");
+    refuses("@<b>", "other");
+    parameter_preserved(code, "f", header("@<b>", "selected", "p"));
+  };
+
   /* Either rename merges the two spellings. Only a use of the outer x
      under the inner y would change its binding. */
   let capture_iff_outer_used = ((uses, outer, read)) => {
@@ -6866,6 +6892,13 @@ module RenameLaw = {
           QCheck.bool,
         ),
         parameter_slots,
+      )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "a mixed header keeps argument kinds and tuple labels",
+        QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+        mixed_header,
       )
     @ QuickAndSlow.law(
         ~quick=8,
