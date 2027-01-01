@@ -16,4 +16,5 @@ let contains = (ctx, x) => List.Assoc.mem(~equal=String.equal, ctx, x);
 
 let filter = (f, xs) => List.filter(~f, xs);
 
+[@for_tests]
 let to_list = ctx => ctx;

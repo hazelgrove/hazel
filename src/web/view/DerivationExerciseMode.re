@@ -197,24 +197,30 @@ module Model = {
      are in display order. */
   let get_problem_editors =
       (~scratch_mode: bool, model: t)
-      : list((option(string), list(CodeEditable.Model.t))) => {
+      : list((option(string), list(CellEditor.Model.t))) => {
     let rec postorder = (Tree.Node(v, c)) =>
       List.concat_map(~f=postorder, c) @ [v];
     let tree_editors =
       model.cells.trees
-      |> List.concat_map(~f=tree =>
-           tree
-           |> postorder
-           |> List.filter_map(~f=cell_opt =>
-                Option.map(
-                  ~f=(cell: CellEditor.Model.t) => cell.editor,
-                  cell_opt,
-                )
-              )
-         );
-    (scratch_mode ? [] : [(Some("Prelude"), [model.cells.prelude.editor])])
-    @ [(Some("Setup"), [model.cells.setup.editor])]
+      |> List.concat_map(~f=tree => tree |> postorder |> List.filter_opt);
+    (scratch_mode ? [] : [(Some("Prelude"), [model.cells.prelude])])
+    @ [(Some("Setup"), [model.cells.setup])]
     @ [(Some("Derivation"), tree_editors)];
+  };
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    spec: model.spec,
+    editors: DerivationExercise.map(model.editors, editor),
+    cells: DerivationExercise.map_stitched((_, c) => cell(c), model.cells),
+    verified_tree: [],
+    pos: model.pos,
+    editing_flags: model.editing_flags,
   };
 };
 
@@ -234,7 +240,6 @@ module Update = {
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
     | Instructor(instructor)
-    | Refresh
     | RefreshStatics;
 
   let instructor_update =
@@ -337,10 +342,7 @@ module Update = {
              go-to-definition and the context menu read and write them. */
           let* new_code_editor =
             // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-            {
-              ...cell.editor,
-              editor,
-            }
+            CellEditor.Model.with_editor(editor, cell).editor
             |> CodeEditable.Update.update(~settings, action);
           {
             ...model,
@@ -388,6 +390,13 @@ module Update = {
             };
           | None => Updated.return_quiet(model)
           }
+        | DrawerRows(_) as action =>
+          let* new_cell = CellEditor.Update.update(~settings, action, cell);
+          {
+            ...model,
+            cells:
+              DerivationExercise.put_stitched(pos, model.cells, new_cell),
+          };
         | ResultAction(result_action) as action =>
           /* `EvalResult.Update.applies_to_read_only` classifies every
              constructor exhaustively, so any future result action must be
@@ -426,7 +435,6 @@ module Update = {
       }
       |> Updated.return;
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Refresh => Updated.return(~historic=false, model)
     };
   };
 
@@ -450,15 +458,7 @@ module Update = {
         (pos, { term, editor }: DerivationExercise.TermItem.t) => {
           (
             switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
-            | Some(cell) => {
-                editor: {
-                  editor,
-                  statics: cell.editor.statics,
-                  dynamics: cell.editor.dynamics,
-                  context_menu: cell.editor.context_menu,
-                },
-                result: cell.result,
-              }
+            | Some(cell) => CellEditor.Model.with_editor(editor, cell)
             | None =>
               let root = DerivationExercise.root_of_pos(pos);
               ""
@@ -653,184 +653,69 @@ module NinjaKeys = {
   open Js_of_ocaml;
   open Util;
 
-  let current_hover_rule = ref(Rule.Assumption);
+  let palette_id = "ninja-keys-rules";
 
-  let ( let* ) = Js.Opt.case(_, () => Js._false);
-
-  // Wrap a function (to be called by Js setInterval) in a loop call.
-  // Clear the interval if the function returns true, or after max_tries calls.
-  let loop = (~max_tries=50, f: unit => bool, interval: float) => {
-    let id_ref = ref(None: option(_));
-    let tries = ref(0);
-    id_ref :=
-      Some(
-        Dom_html.window##setInterval(
-          Js.wrap_callback(_ => {
-            incr(tries);
-            if (tries^ > max_tries || f()) {
-              switch (id_ref^) {
-              | Some(id) => Dom_html.window##clearInterval(id)
-              | None => ()
-              };
-            };
-          }),
-          Js.float(interval),
-        ),
-      );
+  /* ninja-keys retains its selection on close. Only the visible palette
+     has an active rule, and a search may leave it with no matches. */
+  let active_rule = (): option(Rule.t) => {
+    open OptUtil.Syntax;
+    let* palette = JsUtil.get_elem_by_id_opt(palette_id);
+    if (Js.to_bool(Js.Unsafe.get(palette, "visible"))) {
+      let* action = Js.Optdef.to_option(Js.Unsafe.get(palette, "_selected"));
+      Js.Optdef.to_option(Js.Unsafe.get(action, "previewRule"));
+    } else {
+      None;
+    };
   };
 
-  let selector = "div.hover-rule-spec";
-  let selector_origin = "#page > " ++ selector;
-  let selector_copied = "body > " ++ selector;
-  let opt_get_origin = () =>
-    Dom_html.document##querySelector(Js.string(selector_origin));
-  let opt_get_copied = () =>
-    Dom_html.document##querySelector(Js.string(selector_copied));
-
-  let try_remove_copied = _ev => {
-    let* copied = opt_get_copied();
-    let _ =
-      Dom_html.document##.body##removeChild((copied :> Js.t(Dom.node)));
-    Js._true;
+  let focus_search = (): unit => {
+    let palette = JsUtil.get_elem_by_id(palette_id);
+    let header =
+      Js.Unsafe.get(Js.Unsafe.get(palette, "_headerRef"), "value");
+    Js.Unsafe.meth_call(header, "focusSearch", [||]);
   };
 
-  /* Lazy: module init must not touch the DOM (the test binary links
-     this module under node). */
-  let elem = Lazy.from_fun(() => JsUtil.get_elem_by_id("ninja-keys-rules"));
-  let shadow_root =
-      (e: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) =>
-    Js.Opt.to_option(Js.Unsafe.get(e, "shadowRoot"));
-
-  module Open =
-         (
-           M: {
-             let rule_set: RuleImage.rule_set;
-             let pos: DerivationExercise.pos;
-             let schedule_action: Update.t => Ui_effect.t(unit);
-           },
-         ) => {
-    let copy_hover_rule_spec = (target_elem: Js.t(Dom_html.element), ev) => {
-      let action = Js.Unsafe.get(target_elem, "action");
-      let id = Js.to_string(action##.id);
-      let rule_image = RuleImage.t_of_sexp(Sexplib.Sexp.of_string(id));
-      let rule = Option.value_exn(RuleImage.to_rule(M.rule_set, rule_image));
-      if (current_hover_rule^ != rule) {
-        current_hover_rule := rule;
-        Ui_effect.Expert.handle(~on_exn=raise, M.schedule_action(Refresh));
-      };
-      let* origin = opt_get_origin();
-      let _ = try_remove_copied(ev);
-      let _ =
-        Dom_html.document##.body##appendChild(origin##cloneNode(Js._true));
-      let* copied = opt_get_copied();
-      let left = int_of_float(Js.to_float(ev##.clientX));
-      let bottom =
-        Dom_html.window##.innerHeight
-        - int_of_float(Js.to_float(ev##.clientY));
-      copied##.style##.left := Js.string(sprintf("%dpx", left));
-      copied##.style##.bottom := Js.string(sprintf("%dpx", bottom));
-      Js._true;
-    };
-
-    let bind_event_handler = (action: Js.t(Dom_html.element)) => {
-      action##.onmousemove := Dom.handler(copy_hover_rule_spec(action));
-      action##.onmouseout := Dom.handler(try_remove_copied);
-      /* FIXME: removing this trailing unit breaks the JS interop — investigate
-         why the function's return type drifts without it. */
-      ();
-    };
-
-    /* Returns true once the actions are bound; false means retry. */
-    let bind_event_handler_all = () =>
-      switch (shadow_root(Lazy.force(elem))) {
-      | Some(elem_root) =>
-        let actions = elem_root##querySelectorAll(Js.string("ninja-action"));
-        actions |> Dom.list_of_nodeList |> List.iter(~f=bind_event_handler);
-        actions##.length != 0;
-      | None => false
-      };
-
-    let bind_event_handler_search = () =>
-      switch (shadow_root(Lazy.force(elem))) {
-      | Some(elem_root) =>
-        Js.Opt.iter(
-          elem_root##querySelector(Js.string("ninja-header")), header =>
-          switch (shadow_root(header)) {
-          | Some(header_root) =>
-            Js.Opt.iter(
-              Js.Opt.bind(
-                header_root##querySelector(Js.string("#search")),
-                Dom_html.CoerceTo.input,
-              ),
-              search =>
-              search##.oninput :=
-                Dom.handler(_ev => Js.bool(bind_event_handler_all()))
-            )
-          | None => ()
-          }
-        )
-      | None => ()
-      };
-
-    let from_rule =
-        (rule: RuleImage.t)
-        : {
-            .
-            "handler": Js.readonly_prop(unit => unit),
-            "id": Js.readonly_prop(string),
-            "title": Js.readonly_prop(string),
-            "section": Js.readonly_prop(Js.optdef(string)),
-            "keywords": Js.readonly_prop(string),
-          } => {
-      open RuleImage;
-      [%js
-       {
-         val id = sexp_of_t(rule) |> Sexplib.Sexp.to_string;
-         val title = show(rule);
-         val section = Js.Optdef.option(Some(show_kind(of_kind(rule))));
-         val handler =
-           () =>
-             Ui_effect.Expert.handle(
-               ~on_exn=raise,
-               M.schedule_action(
-                 MapEditor(
-                   DerivationExercise.switch_rule(
-                     ~pos=M.pos,
-                     ~rule=Some(rule),
-                   ),
-                 ),
+  let from_rule = (~pos, ~inject, (rule, preview)) => {
+    open RuleImage;
+    [%js
+     {
+       val id = sexp_of_t(rule) |> Sexplib.Sexp.to_string;
+       val title = show(rule);
+       val section = Js.Optdef.option(Some(show_kind(of_kind(rule))));
+       val previewRule = preview;
+       val handler =
+         () =>
+           Ui_effect.Expert.handle(
+             ~on_exn=raise,
+             inject(
+               Update.MapEditor(
+                 DerivationExercise.switch_rule(~pos, ~rule=Some(rule)),
                ),
-             );
-         val keywords = keywords(rule) |> String.concat(~sep=" ")
-       }
-      ];
-    };
-
-    let set_data = () => {
-      Js.Unsafe.set(
-        Lazy.force(elem),
-        "data",
-        M.rule_set
-        |> RuleImage.all_rules_of_rule_set
-        |> List.map(~f=from_rule)
-        |> Array.of_list
-        |> Js.array,
-      );
-    };
+             ),
+           );
+       val keywords = keywords(rule) |> String.concat(~sep=" ")
+     }
+    ];
   };
 
-  let open_command_palette = (~rule_set, ~pos, ~inject): unit => {
-    module Open =
-      Open({
-        let rule_set = rule_set;
-        let pos = pos;
-        let schedule_action = (a: Update.t) => inject(a);
-      });
-    open Open;
-    set_data();
-    loop(bind_event_handler_all, 100.);
-    bind_event_handler_search();
-    Js.Unsafe.meth_call(Lazy.force(elem), "open", [||]);
+  let open_command_palette = (~rule_set, ~pos, ~inject, ~inject_global): unit => {
+    let palette = JsUtil.get_elem_by_id(palette_id);
+    let actions =
+      RuleImage.all_rules_of_rule_set(rule_set)
+      |> List.map(~f=from_rule(~pos, ~inject))
+      |> Array.of_list;
+    Js.Unsafe.set(
+      palette,
+      "onRuleRender",
+      Js.wrap_callback(() =>
+        Ui_effect.Expert.handle(
+          ~on_exn=raise,
+          inject_global(Globals.Action.Redraw),
+        )
+      ),
+    );
+    Js.Unsafe.set(palette, "data", Js.array(actions));
+    Js.Unsafe.meth_call(palette, "open", [||]);
   };
 };
 
@@ -870,12 +755,26 @@ module View = {
       ) => {
     let eds = model.editors;
 
+    /* Each edit button uses WebUtil.keep_focus because history snapshots
+       focus at click time. Undo can then return to the previous editor. */
+    let edit_and_select = (~edit, ~select) =>
+      Ui_effect.Many([
+        inject(MapEditor(edit)),
+        signal(MakeActive(InCell(select, MainEditor))),
+        /* The selected editor may only exist after the edit renders. */
+        Ui_effect.of_sync_fun(FocusEffect.schedule_cell, ()),
+      ]);
+
     let add_premise_btn_view = (~pos: DerivationExercise.pos, ~index: int) =>
       div(
         ~attrs=[
           Attr.class_("add-premise-btn"),
+          WebUtil.keep_focus,
           Attr.on_click_js_of_ocaml(_ =>
-            inject(MapEditor(DerivationExercise.add_premise(~pos, ~index)))
+            edit_and_select(
+              ~edit=DerivationExercise.add_premise(~pos, ~index),
+              ~select=DerivationExercise.pos_after_add_premise(~pos, ~index),
+            )
           ),
         ],
         [],
@@ -883,8 +782,13 @@ module View = {
 
     let del_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
+        ~attrs=[WebUtil.keep_focus],
         Icons.trash,
-        _ => inject(MapEditor(DerivationExercise.del_premise(~pos))),
+        _ =>
+          edit_and_select(
+            ~edit=DerivationExercise.del_premise(~pos),
+            ~select=DerivationExercise.pos_after_del_premise(eds, ~pos),
+          ),
         ~tooltip=
           switch (pos) {
           | Trees(_, Value) => "Delete Abbr"
@@ -894,15 +798,25 @@ module View = {
 
     let pop_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
+        ~attrs=[WebUtil.keep_focus],
         Icons.export,
-        _ => inject(MapEditor(DerivationExercise.pop_premise(~pos))),
+        _ =>
+          edit_and_select(
+            ~edit=DerivationExercise.pop_premise(~pos),
+            ~select=DerivationExercise.pos_after_pop_premise(~pos),
+          ),
         ~tooltip="Pop out to Abbr",
       );
 
     let push_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
+        ~attrs=[WebUtil.keep_focus],
         Icons.import,
-        _ => inject(MapEditor(DerivationExercise.push_premise(~pos))),
+        _ =>
+          edit_and_select(
+            ~edit=DerivationExercise.push_premise(~pos),
+            ~select=pos,
+          ),
         ~tooltip="Push back Abbr",
       );
 
@@ -944,6 +858,7 @@ module View = {
             ~rule_set=eds.rule_set,
             ~pos,
             ~inject,
+            ~inject_global=globals.inject_global,
           );
           Effect.Ignore;
         },
@@ -973,7 +888,8 @@ module View = {
       | DerivationExercise.Trees(_, Value) => true
       | _ => false;
 
-    let dropdown_view = (~pos, ~res, ~index): t =>
+    let dropdown_view = (~pos, ~res, ~abbr): t => {
+      let index = Option.join(abbr);
       div(
         ~attrs=[
           Attr.class_("dropdown"),
@@ -992,8 +908,10 @@ module View = {
           }
         )
         @ (
-          switch (index) {
-          | Some(_) when !pos_is_value(pos) => [push_premise_btn_view(~pos)]
+          switch (abbr) {
+          | Some(Some(_)) when !pos_is_value(pos) => [
+              push_premise_btn_view(~pos),
+            ]
           | Some(_) => []
           | None when !pos_is_value(pos) => [pop_premise_btn_view(~pos)]
           | None => []
@@ -1006,6 +924,7 @@ module View = {
         )
         @ [dropdown_switch_rule_view(~pos)],
       );
+    };
 
     let label_view = (~res, ~label) =>
       div(
@@ -1027,10 +946,10 @@ module View = {
       div(~attrs=[Attr.classes(["test-result", status])], []);
     };
 
-    let label_view = (~pos, ~res, ~label, ~index) =>
+    let label_view = (~pos, ~res, ~label, ~abbr) =>
       div(
         ~attrs=[Attr.class_("deduction-label-wrapper")],
-        [label_view(~res, ~label), dropdown_view(~pos, ~res, ~index)],
+        [label_view(~res, ~label), dropdown_view(~pos, ~res, ~abbr)],
       );
 
     let premises_view = (~children_node, ~pos, ~res, ~rule) => {
@@ -1066,7 +985,7 @@ module View = {
           ),
         ]
         @ [
-          label_view(~pos, ~res, ~label, ~index=None),
+          label_view(~pos, ~res, ~label, ~abbr=None),
           if (globals.settings.core.dynamics) {
             result_btn_view(~res);
           } else {
@@ -1135,7 +1054,7 @@ module View = {
               Attr.class_("deduction-prems"),
               Attr.class_(class_of_result(res)),
             ],
-            [label_view(~pos, ~res, ~label="•", ~index)],
+            [label_view(~pos, ~res, ~label="•", ~abbr=Some(index))],
           ),
           div(
             ~attrs=[Attr.class_("deduction-concl")],
@@ -1177,8 +1096,12 @@ module View = {
       div(
         ~attrs=[
           Attr.class_("add-abbr-btn"),
+          WebUtil.keep_focus,
           Attr.on_click_js_of_ocaml(_ =>
-            inject(MapEditor(DerivationExercise.add_abbr(~index)))
+            edit_and_select(
+              ~edit=DerivationExercise.add_abbr(~index),
+              ~select=Trees(index, Value),
+            )
           ),
         ],
         [

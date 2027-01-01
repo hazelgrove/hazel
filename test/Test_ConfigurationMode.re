@@ -37,25 +37,6 @@ let rec bad_tiles = (seg: Base.segment): list(string) =>
     seg,
   );
 
-let rec ids_of = (seg: Base.segment): list(Id.t) =>
-  List.concat_map(
-    ~f=
-      (p: Base.piece) =>
-        switch (p) {
-        | Tile(t) => [t.id, ...List.concat_map(~f=ids_of, t.children)]
-        | Grout(g) => [g.id]
-        | Secondary(s) => [s.id]
-        | Projector(pr) => [pr.id]
-        },
-    seg,
-  );
-
-let duplicate_ids = (seg: Base.segment): int => {
-  let ids = ids_of(seg);
-  List.length(ids)
-  - List.length(List.dedup_and_sort(~compare=Id.compare, ids));
-};
-
 let well_formed = (config_type, ()) => {
   let seg = pieces_of(config_type);
   let name = Web.ConfigurationMode.Model.config_name_of_type(config_type);
@@ -65,7 +46,12 @@ let well_formed = (config_type, ()) => {
     [],
     bad_tiles(seg),
   );
-  check(int, name ++ ": no duplicated piece ids", 0, duplicate_ids(seg));
+  check(
+    int,
+    name ++ ": no duplicated piece ids",
+    0,
+    PieceIds.duplicate_ids(seg),
+  );
 };
 
 /* ── Color theme cache ────────────────────────────────────────────────
@@ -484,6 +470,28 @@ let an_old_answer_is_not_applied = () => {
 };
 
 let tests = [
+  (
+    "ConfigurationMode.ids",
+    [
+      test_case(
+        "a hole cannot reuse a tile's id",
+        `Quick,
+        () => {
+          let tile =
+            Parser.to_segment(~root=Exp, "1")
+            |> Option.value_exn
+            |> List.hd_exn;
+          let hole = Piece.mk_grout(~id=Piece.id(tile), Convex);
+          check(
+            int,
+            "one conflict",
+            1,
+            PieceIds.duplicate_ids([tile, hole]),
+          );
+        },
+      ),
+    ],
+  ),
   (
     "ConfigurationMode.models",
     [test_case("save model-only changes", `Slow, slide_models)],

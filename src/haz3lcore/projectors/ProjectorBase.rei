@@ -35,6 +35,7 @@ module Focusable: {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type info = {
+  program_value: bool,
   id: Language.Id.t,
   syntax: Base.segment,
   statics: option(Language.Statics.Info.t),

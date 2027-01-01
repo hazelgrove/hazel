@@ -104,29 +104,47 @@ let incomplete_tiles =
     };
   });
 
-/* Stack-safe accumulator traversal (preserves traversal order): segments can
- * be tens of thousands of pieces and stdlib concat/concat_map recursion
- * overflows the JS stack under js_of_ocaml; recursion here only descends
- * into children, so depth is bounded by term nesting. */
-let rec incomplete_tiles_deep = (seg: t) =>
-  List.rev(incomplete_tiles_deep_acc([], seg))
-and incomplete_tiles_deep_acc = (acc, seg: t) =>
-  List.fold_left(
-    ~f=
-      (acc, p) =>
-        switch (p) {
-        | Piece.Tile(t) =>
-          let acc = !Tile.is_complete(t) ? [t, ...acc] : acc;
-          List.fold_left(
-            ~f=(acc, child) => incomplete_tiles_deep_acc(acc, child),
-            ~init=acc,
-            t.children,
-          );
-        | _ => acc
-        },
-    ~init=acc,
+/* Completeness belongs to a tile and its children. It does not
+   depend on where the tile stands or on which side asked. */
+let completeness = PhysMemo.create();
+let rec deep_tile_complete = seg =>
+  List.for_all(
     seg,
-  );
+    ~f=
+      fun
+      | Piece.Tile(t) => complete_through_children(t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => true,
+  )
+and complete_through_children = (t: Tile.t) =>
+  switch (t.children) {
+  | [] => Tile.is_complete(t)
+  | [_, ..._] =>
+    let check = () =>
+      Tile.is_complete(t) && List.for_all(t.children, ~f=deep_tile_complete);
+    TypingWork.incremental()
+      ? PhysMemo.find_or_add(completeness, t, ~compute=check) : check();
+  };
+
+/* Always visit a tile before its children. A request to the left of
+   the caret visits siblings and children from right to left. Only
+   descending into a tile takes another frame. */
+let incomplete_tiles_deep = (~side: Direction.t=Right, seg: t) => {
+  let order = xs => side == Left ? List.rev(xs) : xs;
+  let rec below = (acc, seg: t) =>
+    List.fold_left(order(seg), ~init=acc, ~f=(acc, p) =>
+      switch (p) {
+      | Piece.Tile(t)
+          when TypingWork.incremental() && complete_through_children(t) => acc
+      | Piece.Tile(t) =>
+        let acc = Tile.is_complete(t) ? acc : [t, ...acc];
+        List.fold_left(order(t.children), ~init=acc, ~f=below);
+      | _ => acc
+      }
+    );
+  List.rev(below([], seg));
+};
 
 let incomplete_tiles_to_missing_shards = seg =>
   seg |> List.concat_map(~f=Tile.missing_shards);
@@ -379,6 +397,14 @@ let qualifier = (pre: t) => {
     };
   take(pre, []);
 };
+
+let skip_secondary_and_grout = (p: Piece.t): bool =>
+  switch (p) {
+  | Secondary(_)
+  | Grout(_) => true
+  | Tile(_)
+  | Projector(_) => false
+  };
 
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
@@ -766,6 +792,20 @@ and remold_template_uni =
     }
   };
 }
+/* Only the first + of a sum can be a prefix. After either kind of
+   +, read another as infix so regrouting supplies the missing entry. */
+and remold_type_operand = (acc, shape, t, tl) => {
+  let shape =
+    if (Tile.has_label_of(t, Plus)) {
+      switch (List.drop_while(acc, ~f=skip_secondary_and_grout)) {
+      | [Tile({ sort: Typ, form: Compound(Plus | SumSingle), _ }), ..._] => Nib.Shape.Convex
+      | _ => shape
+      };
+    } else {
+      shape;
+    };
+  remold_operand(Typ, shape, t, tl);
+}
 and remold_typ = (acc: t, shape, seg: t): t =>
   switch (seg) {
   | [] => acc
@@ -776,7 +816,7 @@ and remold_typ = (acc: t, shape, seg: t): t =>
     | Projector(p) =>
       remold_typ([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
-      switch (remold_operand(Typ, shape, t, tl)) {
+      switch (remold_type_operand(acc, shape, t, tl)) {
       | None => remold_after_tile(Typ, acc, remold_stray(shape, t), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(Typ, acc, t, tl)
@@ -803,7 +843,7 @@ and remold_typ_uni =
         parent_sorts,
       )
     | Tile(t) =>
-      switch (remold_operand(Typ, shape, t, tl)) {
+      switch (remold_type_operand(acc, shape, t, tl)) {
       | None when is_unmolded(t) =>
         remold_typ_uni(
           [Tile(t), ...acc],
@@ -837,14 +877,16 @@ and remold_typ_uni =
           seg,
         )
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
-      /* An infix operator, so what comes before it is convex: a type, or
-         the hole a missing one gets. */
+      /* Only an annotation gives a comma back to the surrounding
+         expression or pattern. */
       | Some(t)
           when
-            ends_a_type(
-              ~in_exp=List.mem(parent_sorts, Sort.Exp, ~equal=Sort.equal),
-              t,
-            ) => (
+            parent_sorts != [Sort.Mod]
+            && parent_sorts != [Sort.Sig]
+            && ends_a_type(
+                 ~in_exp=List.mem(parent_sorts, Sort.Exp, ~equal=Sort.equal),
+                 t,
+               ) => (
           acc,
           Nib.Shape.Convex,
           seg,
@@ -1502,13 +1544,17 @@ let skel = (~sort=Sort.Exp, seg) => {
 
 module Trim = {
   type seg = t;
-  type t = Aba.t(list(Secondary.t), Grout.t);
+  /* Carry a space or newline as the piece we were given. Rewrapping a
+     whole affix would make the next item look edited on every key. */
+  type t = Aba.t(seg, Grout.t);
+
+  let grouts = snd;
 
   let empty = Aba.mk([[]], []);
 
   let rev = Aba.rev(List.rev, Fn.id);
 
-  let cons_w = (w: Secondary.t, (wss, gs)) => {
+  let cons_w = (w: Piece.t, (wss, gs)) => {
     // safe bc Aba always has at least one A element
     let (ws, wss) = ListUtil.split_first(wss);
     Aba.mk([[w, ...ws], ...wss], gs);
@@ -1517,17 +1563,18 @@ module Trim = {
     Aba.mk([[], ...wss], [g, ...gs]);
 
   /* The trim without its grout, which gives back the spaces it owes. */
-  let secondaries = (trim: t): list(Secondary.t) =>
-    trim |> Aba.join(Fn.id, Grout.owed_spaces) |> List.concat;
-
   let ws = (trim: t): seg =>
-    List.map(secondaries(trim), ~f=Piece.secondary);
+    trim
+    |> Aba.join(Fn.id, g =>
+         List.map(Grout.owed_spaces(g), ~f=Piece.secondary)
+       )
+    |> List.concat;
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
   let strip_grout = (trim: t): t =>
     switch (trim) {
     | (_, []) => trim
-    | _ => Aba.mk([secondaries(trim)], [])
+    | _ => Aba.mk([ws(trim)], [])
     };
 
   // postcond: result is either <ws> or <ws,g,ws'>
@@ -1540,9 +1587,6 @@ module Trim = {
     };
   };
 
-  let add_grout = (~id=?, shape: Nib.Shape.t, (wss, gs): t): t =>
-    cons_g(Grout.mk_fits_shape(~id?, shape), (wss, gs));
-
   // grout in trim usually fits r but may not fit l; when one edit turned the
   // shapes on both its sides it fits neither (see below)
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
@@ -1551,7 +1595,8 @@ module Trim = {
     } else {
       let (wss, gs) as merged = merge(trim);
       switch (gs) {
-      | [] => add_grout(l, merged)
+      | [] => cons_g(Grout.mk_fits_shape(l), merged)
+      | [g] when Grout.fits_shape(g, l) => merged
       /* Two shapes that don't fit are alike, and one shape of grout fits
          between them. One edit can turn both, as when two operands beside
          each other become delimiters: the operator hole between them must
@@ -1574,70 +1619,85 @@ module Trim = {
      one run of secondary, with no spaces to redeem or runs to join. */
   let to_seg = (trim: t) =>
     switch (trim) {
-    | ([ws], []) => List.map(ws, ~f=Piece.secondary)
-    | _ =>
-      trim
-      |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
-      |> List.concat
+    | ([ws], []) => ws
+    | _ => trim |> Aba.join(Fn.id, g => [Piece.Grout(g)]) |> List.concat
     };
 };
+
+/* Grout and restored spaces can have fresh wrappers. */
+let shared_piece = (p: Piece.t, q: Piece.t) =>
+  phys_equal(p, q)
+  || (
+    switch (p, q) {
+    | (Secondary(a), Secondary(b)) => phys_equal(a, b)
+    | (Grout(a), Grout(b)) => phys_equal(a, b)
+    | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
+    }
+  );
 
 /* `seg` itself if `made` has the same pieces: what no edit changed stays the same
    in memory, so that who looks for a change (`differences`, the caches) need not
    look into it. */
 let shared = (seg: t, made: t): t =>
-  List.equal(
-    (p: Piece.t, q: Piece.t) =>
-      phys_equal(p, q)
-      || (
-        switch (p, q) {
-        | (Secondary(a), Secondary(b)) => phys_equal(a, b)
-        | (Grout(a), Grout(b)) => phys_equal(a, b)
-        | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
-        }
-      ),
-    seg,
-    made,
-  )
-    ? seg : made;
+  List.equal(shared_piece, seg, made) ? seg : made;
 
-let rec regrout = (~deep=true, (l, r), seg) => {
-  let (trim, r, tl) = regrout_affix(~deep, Direction.Right, seg, r);
+/* A tile child always has two concave boundaries. Only a deep pass can
+   certify its result. Remember the result by weak identity, never the
+   input, since the same blank input needs a fresh hole at each use. */
+let grouted: Language.ObjectTable.t(t, unit) = Language.ObjectTable.create();
+
+let rec regrout = (~deep=true, ~protect=?, (l, r), seg) => {
+  let (trim, r, tl) =
+    regrout_affix(~deep, ~protect, Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
   shared(seg, Trim.to_seg(trim) @ tl);
 }
 and regrout_affix =
-    (~deep=true, d: Direction.t, affix: t, r: Nib.Shape.t)
+    (~deep=true, ~protect, d: Direction.t, affix: t, r: Nib.Shape.t)
     : (Trim.t, Nib.Shape.t, t) => {
+  let pinned = Option.value(protect, ~default=_ => false);
+  let place = (p, shapes, trim, r, tl) => {
+    let (l', r') = d == Left ? Tuple2.swap(shapes) : shapes;
+    let trim = Trim.regrout((r', r), trim);
+    (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
+  };
   let (trim, s, affix) =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
         switch (p) {
-        | Secondary(w) => (Trim.cons_w(w, trim), r, tl)
+        | Secondary(_) => (Trim.cons_w(p, trim), r, tl)
+        | Grout(g) when Grout.is_protected_operand(~protect=pinned, g) =>
+          place(p, Grout.shapes(g), trim, r, tl)
         | Grout(g) => (Trim.(merge(cons_g(g, trim))), r, tl)
-        | Projector(pr) =>
-          let (l', r') =
-            ProjectorCore.shapes(pr) |> (d == Left ? Tuple2.swap : Fn.id);
-          let trim = Trim.regrout((r', r), trim);
-          (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
+        | Projector(pr) => place(p, ProjectorCore.shapes(pr), trim, r, tl)
         | Tile(t) =>
           let made =
-            deep
-              ? Tile.map_children(
-                  regrout(Nib.Shape.(concave(), concave())),
-                  t,
-                )
-              : t;
+            deep ? Tile.map_children(regrout_child(~protect), t) : t;
           let p = phys_equal(t, made) ? p : Piece.Tile(made);
-          let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
-          let trim = Trim.regrout((r', r), trim);
-          (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
+          place(p, Tile.shapes(t), trim, r, tl);
         }
       },
       (d == Left ? List.rev : Fn.id)(affix),
       (Aba.mk([[]], []), r, empty),
     );
   d == Left ? (Trim.rev(trim), s, rev(affix)) : (trim, s, affix);
+}
+and regrout_child = (~protect, seg) => {
+  /* The same child may lose an operand when its probe is removed.
+     Only certify and reuse results independent of manual probes. */
+  let walk = () => regrout(~protect?, Nib.Shape.(concave(), concave()), seg);
+  switch (protect) {
+  | Some(_) => walk()
+  | None =>
+    switch (Language.ObjectTable.find(grouted, seg)) {
+    | Some () => seg
+    | None =>
+      let child = walk();
+      /* Even an empty input now holds a hole. */
+      Language.ObjectTable.set(grouted, child, ());
+      child;
+    }
+  };
 };
 
 let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
@@ -1647,8 +1707,33 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
     | p => Either.First(p),
   );
 
-let inner_regrout = (children: list(t)): list(t) =>
-  List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
+let inner_regrout = (~protect=?, children: list(t)): list(t) =>
+  List.map(~f=regrout_child(~protect), children);
+
+/* Repeated bindings give both the last position and all the
+   positions of an id. Rescan can ask about any following tile.
+   Reassembly needs only unfinished forms, and takes a new index
+   because rescan may have moved a shard to a different owner. */
+let shard_positions = (~rescan, ~offset=0, seg: t) => {
+  let table = Stdlib.Hashtbl.create(16);
+  List.iteri(
+    seg,
+    ~f=(i, p) => {
+      if (rescan) {
+        incr(pieces_searched);
+      };
+      switch (p) {
+      | Tile(t) when rescan || !Tile.is_complete(t) =>
+        Stdlib.Hashtbl.add(table, t.id, (offset + i, t))
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => ()
+      };
+    },
+  );
+  table;
+};
 
 /* Put the parts of each form together. What is newly inside one keeps the molds
    and holes that it had outside, until `settle` and `regrout`. */
@@ -1656,22 +1741,12 @@ let rec reassemble = (seg: t): t => {
   /* Bound each split by the last shard of its tile. Searching the entire
      remaining suffix for every sibling is quadratic, even for unmatched
      openers. A child has its own segment and its own shard positions. */
-  let last_shard =
-    List.foldi(seg, ~init=Id.Map.empty, ~f=(i, acc, p) =>
-      switch (p) {
-      | Piece.Tile(t) when !Tile.is_complete(t) =>
-        Id.Map.set(acc, ~key=t.id, ~data=i)
-      | Tile(_)
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => acc
-      }
-    );
+  let last_shard = shard_positions(~rescan=false, seg);
   let rec go = (acc, i, seg: t) =>
     switch (seg) {
     | [] => List.rev(acc)
     | [Tile(t), ..._] when !Tile.is_complete(t) =>
-      let next = Id.Map.find_exn(last_shard, t.id) + 1;
+      let next = fst(Stdlib.Hashtbl.find(last_shard, t.id)) + 1;
       let (group, rest) = List.split_n(seg, next - i);
       let (_, match, _) =
         Option.value_exn(Aba.trim(split_by_matching(t.id, group)));
@@ -1685,7 +1760,7 @@ let rec reassemble = (seg: t): t => {
       go([p, ...acc], next, rest);
     | [p, ...rest] => go([p, ...acc], i + 1, rest)
     };
-  Id.Map.is_empty(last_shard) ? seg : go([], 0, seg);
+  Stdlib.Hashtbl.length(last_shard) == 0 ? seg : go([], 0, seg);
 };
 
 /* The sort of what comes after the tile, accounting for
@@ -1902,33 +1977,52 @@ let rescan_recording = (~joined, seg: t): t => {
      * as in `if a let x else = 1 in then`. And a form that waits for nothing
      * must not hide the one around it: `end` is the `test`'s in
      * `test let x in y end`. */
-    let precedes_own = (shard: Tile.t, tl: t) =>
-      List.for_all(
-        tl,
-        ~f=p => {
-          incr(pieces_searched);
-          switch (p) {
-          | Piece.Tile(t) =>
-            !Id.equal(t.id, shard.id)
-            || Tile.l_shard(shard) < Tile.l_shard(t)
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => true
-          };
-        },
-      );
+    /* Only the suffix of the first contested shard can matter.
+       Every further query is about a shorter suffix of that one. */
+    let positions = ref(None);
+    let from = (offset, seg) =>
+      switch (positions^) {
+      | Some(table) => table
+      | None =>
+        let table = shard_positions(~rescan=true, ~offset, seg);
+        positions := Some(table);
+        table;
+      };
+    let precedes_own = (shard: Tile.t, i, tl: t) => {
+      let later = t => Tile.l_shard(shard) < Tile.l_shard(t);
+      if (TypingWork.incremental()) {
+        Stdlib.Hashtbl.find_all(from(i + 1, tl), shard.id)
+        |> List.for_all(~f=((at, t)) => {
+             incr(pieces_searched);
+             at <= i || later(t);
+           });
+      } else {
+        List.for_all(
+          tl,
+          ~f=p => {
+            incr(pieces_searched);
+            switch (p) {
+            | Piece.Tile(t) => !Id.equal(t.id, shard.id) || later(t)
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => true
+            };
+          },
+        );
+      };
+    };
     /* The shard of the first form that the token can be, if any. This handles
      * both fresh standalone tokens (label length 1) and orphaned shards from
      * deleted forms (label length > 1), as when `fix` reuses the `->` of a
      * `fun`. */
-    let match_ = (waiting, t: Tile.t, tl): option(Tile.t) =>
+    let match_ = (waiting, t: Tile.t, i, tl): option(Tile.t) =>
       switch (waiting, t.shards) {
       | ([(_, missing), ..._], [_]) =>
         List.find(missing, ~f=shard =>
           Poly.equal(Tile.effective_label(shard), Tile.effective_label(t))
         )
         |> Option.filter(~f=(shard: Tile.t) =>
-             Id.equal(shard.id, t.id) || precedes_own(shard, tl)
+             Id.equal(shard.id, t.id) || precedes_own(shard, i, tl)
            )
       | ([], _)
       | (_, [] | [_, _, ..._]) => None
@@ -1956,14 +2050,14 @@ let rescan_recording = (~joined, seg: t): t => {
     let has_first = id => Hash_set.mem(Lazy.force(firsts), id);
     /* Only a match can change a piece. Comparing the two whole segments
        here would visit even the children of every complete tile. */
-    let rec go = (waiting, acc: t, rest: t, changed) =>
+    let rec go = (i, waiting, acc: t, rest: t, changed) =>
       switch (rest) {
       | [] => changed ? List.rev(acc) : seg
       | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
-        go(waiting, [p, ...acc], tl, changed)
+        go(i + 1, waiting, [p, ...acc], tl, changed)
       | [Tile(t) as p, ...tl] =>
         let matched =
-          switch (match_(waiting, t, tl)) {
+          switch (match_(waiting, t, i, tl)) {
           | Some(u) when !Poly.equal(t, u) => Some((u, acc))
           /* Retyping the opener of a definition in a module can
              leave its 'in' loose. As when typing 'in' last, change
@@ -1981,11 +2075,18 @@ let rescan_recording = (~joined, seg: t): t => {
         switch (matched) {
         | Some((u, acc)) =>
           joined(t, u);
-          go(waiting_after(u, waiting), [Tile(u), ...acc], tl, true);
-        | None => go(waiting_after(t, waiting), [p, ...acc], tl, changed)
+          go(
+            i + 1,
+            waiting_after(u, waiting),
+            [Tile(u), ...acc],
+            tl,
+            true,
+          );
+        | None =>
+          go(i + 1, waiting_after(t, waiting), [p, ...acc], tl, changed)
         };
       };
-    go([], [], seg, false);
+    go(0, [], [], seg, false);
   };
 };
 
@@ -2155,6 +2256,10 @@ let reopen_forms =
     )
     : option((int, t)) => {
   let first = ref(None);
+  /* A definition can lose its unwritten 'in' and become a member
+     again. Its body is then back in the module, even though a later
+     semicolon may still carry the old expression sort. */
+  let member = ref(None);
   let is_waited_for = (waiting, t: Tile.t) =>
     can_continue_or_open(Tile.token(t, 0))
     && (
@@ -2172,75 +2277,88 @@ let reopen_forms =
   };
   let has_opener = (waiting, t: Tile.t) =>
     List.exists(Lazy.force(waiting), ~f=((id, _)) => Id.equal(id, t.id));
-  /* `seen` is what `acc` is made of. */
+  /* The first reopened token is at or beyond `from`. Everything
+     after it is too, even if one tile becomes several loose shards.
+     The full pass counts the original prefix at each candidate. */
+  let reached = (~definition, acc) =>
+    if (TypingWork.incremental() && Option.is_some(first^)) {
+      true;
+    } else {
+      let offset = count_tokens(acc);
+      pieces_searched := pieces_searched^ + offset;
+      if (!definition && offset < Lazy.force(from)) {
+        false;
+      } else {
+        if (Option.is_none(first^)) {
+          first := Some(offset + 1);
+        };
+        true;
+      };
+    };
   let rec go =
-          (
-            ~is_open,
-            seen: t,
-            waiting,
-            place: Form.Expansion.place,
-            acc: t,
-            seg: t,
-          )
-          : t =>
+          (~is_open, waiting, place: Form.Expansion.place, acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
     | [p, ..._] when !is_open && stops(p) => List.rev_append(acc, seg)
     | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
-      go(~is_open, [p, ...seen], waiting, place, [p, ...acc], tl)
+      go(~is_open, waiting, place, [p, ...acc], tl)
     | [Tile(t) as p, ...tl] =>
       incr(pieces_searched);
       let place =
-        after_item_gap(place, acc)
-          ? {
+        switch (member^) {
+        | Some(body) when after_item_gap(body, acc) =>
+          member := None;
+          body;
+        | _ when after_item_gap(place, acc) => {
             ...place,
             local: place.parent,
           }
-          : place;
+        | _ => place
+        };
       let is_open = is_open || !Tile.has_end(Right, t);
       /* The rest is inside an open form even before its last delimiter
          arrives. A stray operator can change the local sort without
          ending that context, as in `of_jdmt 1 / val 1 end end`. */
       let place_after =
-        Tile.has_end(Right, t)
-          ? {
+        switch (member^) {
+        | Some(body) when Tile.is_semi(t) =>
+          member := None;
+          body;
+        | _ when Tile.has_end(Right, t) => {
             ...place,
             local: next_sort(place.local, t),
           }
-          : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
+        | _ =>
+          member := None;
+          place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
+        };
       let definition =
         t.form == Compound(SigTypeAbstract)
         && place.local == Sig
         && has_type_definition(tl);
       let stays =
-        (
-          Tile.has_end(Left, t)
-            ? !is_waited_for(waiting, t)
-              && (
-                opens_as_typed(place, t)
-                || keep_forms(t)
-                && Tile.is_multidelimiter(t)
-                && !opens_one(place, t)
-                /* In a signature a declaration opens on its own.
-                   The equals sign of the former definition is still
-                   written and must be read in its pattern. */
-                && !(
-                     Sort.equal(place.local, Sig)
-                     && Form.is_compound([Tile.token(t, 0)], Sig)
-                   )
-              )
-            : !opens_one(place, t) || has_opener(waiting, t)
-        )
-        || count_tokens(seen) < Lazy.force(from);
-      if (stays && !definition) {
+        Tile.has_end(Left, t)
+          ? !is_waited_for(waiting, t)
+            && (
+              opens_as_typed(place, t)
+              || keep_forms(t)
+              && Tile.is_multidelimiter(t)
+              && !opens_one(place, t)
+              /* In a signature a declaration opens on its own.
+                 The equals sign of the former definition is still
+                 written and must be read in its pattern. */
+              && !(
+                   Sort.equal(place.local, Sig)
+                   && Form.is_compound([Tile.token(t, 0)], Sig)
+                 )
+            )
+          : !opens_one(place, t) || has_opener(waiting, t);
+      if (stays && !definition || !reached(~definition, acc)) {
         let waiting =
           Tile.is_complete(t)
             ? waiting : (lazy(waiting_after(t, Lazy.force(waiting))));
-        go(~is_open, [p, ...seen], waiting, place_after, [p, ...acc], tl);
+        go(~is_open, waiting, place_after, [p, ...acc], tl);
       } else {
-        if (Option.is_none(first^)) {
-          first := Some(count_tokens(seen) + 1);
-        };
         let (sort, label, d) =
           definition
             ? (Sort.Sig, Form.label_of(Compound(ModType)), Direction.Left)
@@ -2258,6 +2376,18 @@ let reopen_forms =
           ],
           children: [],
         };
+        /* Only cross the member if all its delimiters were written
+           and there is no unclosed form in the binder to take one.
+           Rescan still assigns the actual shards in their old order. */
+        let shorter =
+          TypingWork.incremental()
+          && !Tile.has_end(Right, t)
+          && can_take_in(opener)
+          && Sort.equal(place.parent, sort)
+          && Sort.equal(place.local, sort)
+          && List.equal(String.equal, Tile.effective_label(t), label)
+          && List.for_all(t.children, ~f=deep_tile_complete);
+        member := shorter ? Some(place) : None;
         let rest =
           List.map2_exn(
             List.tl_exn(t.shards),
@@ -2279,7 +2409,6 @@ let reopen_forms =
           );
         go(
           ~is_open=true,
-          [p, ...seen],
           waiting,
           place_after,
           List.rev_append([Piece.Tile(opener), ...List.concat(rest)], acc),
@@ -2287,8 +2416,25 @@ let reopen_forms =
         );
       };
     };
-  let seg = go(~is_open=false, [], waiting, place, [], seg);
+  let seg = go(~is_open=false, waiting, place, [], seg);
   Option.map(first^, ~f=n => (n, seg));
+};
+
+/* Only the new segment still has its spaces and holes. Count them in
+   the suffix without consuming a tile of the old segment. */
+let split_unchanged_suffix = (~before, seg) => {
+  let rec same_end = (n, seg: t, was: t) =>
+    switch (seg, was) {
+    | ([p, ...seg], _) when skip_secondary_and_grout(p) =>
+      same_end(n + 1, seg, was)
+    | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
+      same_end(n + 1, seg, was)
+    /* Stopping early for any other piece only sends more of the
+       segment through the ordinary traversal, which handles every kind. */
+    | _ => n
+    };
+  let n_same = same_end(0, List.rev(seg), List.rev(before));
+  List.split_n(seg, List.length(seg) - n_same);
 };
 
 /* `seg` with the molds of its place, where `was` is the code before it was
@@ -2358,14 +2504,6 @@ let settle_reading =
       add(was);
       table;
     });
-  /* What has no part in the molding of others */
-  let is_gap = (p: Piece.t) =>
-    switch (p) {
-    | Grout(_)
-    | Secondary(_) => true
-    | Tile(_)
-    | Projector(_) => false
-    };
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
@@ -2391,7 +2529,7 @@ let settle_reading =
       | Grout(_)
       | Secondary(_) => false
       };
-    let next = List.drop_while(~f=is_gap);
+    let next = List.drop_while(~f=skip_secondary_and_grout);
     let alike = (seg, was) =>
       switch (next(seg), next(was)) {
       | ([], []) => true
@@ -2410,11 +2548,36 @@ let settle_reading =
   /* `pre`, reversed, without the token at its end that can be a label, and
      that token with what follows it, if there is one. */
   let split_label = (pre: t): option((t, t)) =>
-    switch (List.split_while(pre, ~f=is_gap)) {
+    switch (List.split_while(pre, ~f=skip_secondary_and_grout)) {
     | (gaps, [Tile(t) as p, ...pre]) when can_be_label(t) =>
       Some((pre, [p, ...List.rev(gaps)]))
     | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
       None
+    };
+  /* The only change on this level is the spelling of one name
+     or number. Keep the sort the reader chose here, including a
+     label before '='. Even the gaps before and after must agree. */
+  let rec respelled = (rev, before: t, after: t): option(t) =>
+    switch (before, after) {
+    | ([p, ...ps], [q, ...qs]) when phys_equal(p, q) =>
+      respelled([q, ...rev], ps, qs)
+    | (
+        [Tile({ form: Tok(a), id, sort, shards: [0], children: [] }), ...ps],
+        [
+          Tile(
+            { form: Tok(b) as form, shards: [0], children: [], _ } as now,
+          ),
+          ...qs,
+        ],
+      )
+        when
+          Id.equal(id, now.id)
+          && Form.same_word_molds(a, b)
+          && (phys_equal(ps, qs) || List.equal(phys_equal, ps, qs)) =>
+      Some(
+        List.rev_append(rev, [Tile(with_form(now, form, sort)), ...qs]),
+      )
+    | _ => None
     };
   /* A pattern dot changes the sort of an operand to its left. Revisit
      the same receiver when the dot is introduced, removed, or separated
@@ -2435,7 +2598,7 @@ let settle_reading =
     | _ => false
     };
   let split_operand = (pre: t, before: t, seg: t) =>
-    switch (List.split_while(pre, ~f=is_gap)) {
+    switch (List.split_while(pre, ~f=skip_secondary_and_grout)) {
     /* The token at the edit may itself be the preceding dot's label.
        Splitting A into A.C changes which dot finishes M.A.C. */
     | (
@@ -2452,6 +2615,7 @@ let settle_reading =
           (
             ~was: option((t, Sort.t)),
             ~keep: bool,
+            ~keep_forms=_ => true,
             ~in_case: Lazy.t(bool),
             seg: t,
             s: Sort.t,
@@ -2461,15 +2625,23 @@ let settle_reading =
     | Some((before, sort))
         when phys_equal(before, seg) && Sort.equal(sort, s) => seg
     | Some((before, sort)) when Sort.equal(sort, s) =>
-      settle_from(
-        ~keep,
-        ~keep_forms=_ => true,
-        ~in_case,
-        [],
-        List.filter(before, ~f=p => !is_gap(p)),
-        seg,
-        s,
-      )
+      /* At Any, remold_onto makes no choice to remember. */
+      switch (
+        TypingWork.incremental() && !Sort.equal(s, Any)
+          ? respelled([], before, seg) : None
+      ) {
+      | Some(seg) => seg
+      | None =>
+        settle_from(
+          ~keep,
+          ~keep_forms,
+          ~in_case,
+          [],
+          List.filter(before, ~f=p => !skip_secondary_and_grout(p)),
+          seg,
+          s,
+        )
+      }
     /* A change of sort, as from module to signature, changes what
        the same words open. A new parent can be temporary: pasting
        `rec a->` before `rec->->` first puts the old rec in the new
@@ -2540,7 +2712,7 @@ let settle_reading =
         let pre = List.rev(pre);
         pre @ remold_after(pre, label, s);
       }
-    | ([p, ...tl], _) when is_gap(p) =>
+    | ([p, ...tl], _) when skip_secondary_and_grout(p) =>
       settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s)
     | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
       let p =
@@ -2598,18 +2770,7 @@ let settle_reading =
         split_operand(pre, before, seg) |> Option.value(~default=(pre, []));
       let pre = List.rev(pre_rev);
       let old = seg;
-      /* What the code ends with as it did has nothing new inside. */
-      let rec same_end = (n, seg: t, was: t) =>
-        switch (seg, was) {
-        | ([p, ...seg], _) when is_gap(p) => same_end(n + 1, seg, was)
-        | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
-          same_end(n + 1, seg, was)
-        /* Stopping early for any other piece only sends more of the
-           segment through the ordinary traversal, which handles every kind. */
-        | _ => n
-        };
-      let n_same = same_end(0, List.rev(seg), List.rev(before));
-      let (changed, same) = List.split_n(seg, List.length(seg) - n_same);
+      let (changed, same) = split_unchanged_suffix(~before, seg);
       /* An enclosing delimiter can change what its children open.
          Settle the children at the sort of the remolded parent, so
          that a temporary sort cannot take their delimiters first. */
@@ -2624,7 +2785,10 @@ let settle_reading =
         @ List.map2_exn(same, tail, ~f=(p, q) =>
             switch (p, q) {
             | (Tile(t), Tile(u))
-                when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
+                when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) =>
+              /* A remolded suffix with the same form, sort and children
+                 can keep the input pieces for the next preview. */
+              List.equal(phys_equal, t.children, u.children) ? p : q
             | _ => inside(q)
             }
           );
@@ -2714,12 +2878,11 @@ let settle_reading =
     };
   };
   let seg =
-    settle_from(
+    go(
+      ~was=Some((was, s)),
       ~keep=completing,
       ~keep_forms,
       ~in_case=lazy(false),
-      [],
-      List.filter(was, ~f=p => !is_gap(p)),
       seg,
       s,
     );
@@ -2951,11 +3114,6 @@ let exists_deep = (~f: Piece.t => bool) => {
   search;
 };
 
-let deep_tile_complete = {
-  let has_incomplete = exists_deep(~f=p => !Piece.is_complete(p));
-  seg => !has_incomplete(seg);
-};
-
 let mk_duo = (sort: Sort.t, seg: t): Piece.t =>
   Piece.mk_tile(Form.parens_form(sort), [seg]);
 
@@ -3008,10 +3166,11 @@ let rec map_deep = (f: t => t, seg: t): t => {
   ptr_eq(out, seg) ? seg : out;
 };
 
-/* The segment, its holes owing no spaces (see Grout.t) */
-let without_owed_spaces: t => t =
-  map_deep(
-    List.map(~f=(p: Piece.t) =>
+/* A preview can forget the spaces at one level after it has dealt with
+   the children. A committed edit can still redeem them. */
+let without_owed_spaces_here = (seg: t): t =>
+  ListUtil.map_keep(
+    (p: Piece.t) =>
       switch (p) {
       | Grout({ spaces, _ } as g) when spaces > 0 =>
         Piece.Grout({
@@ -3022,9 +3181,11 @@ let without_owed_spaces: t => t =
       | Tile(_)
       | Projector(_)
       | Secondary(_) => p
-      }
-    ),
+      },
+    seg,
   );
+
+let without_owed_spaces = map_deep(without_owed_spaces_here);
 
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
    Stack-safe along the segment, like [fold_right]. */
@@ -3091,12 +3252,6 @@ let skip_secondary = (p: Piece.t): bool =>
   | Secondary(_) => true
   | _ => false
   };
-let skip_secondary_and_grout = (p: Piece.t): bool =>
-  switch (p) {
-  | Secondary(_)
-  | Grout(_) => true
-  | _ => false
-  };
 
 /* First non-skipped piece at index >= i */
 let next_content =
@@ -3146,68 +3301,101 @@ module IDs = {
       new_id;
     };
 
+  /* A projector and its syntax can share an ID. Transform them together.
+     Traverse right to left for replace, which sees a released shard's
+     owner first. Keep unchanged pieces shared for a partial renaming. */
+  let map_ids = (~on_tile, f, seg) => {
+    let rec segment = (seg: t): t =>
+      fold_right((p, rest) => [piece(p), ...rest], seg, []) |> shared(seg)
+    and piece = (p: Piece.t): Piece.t => {
+      let old = Piece.id(p);
+      let id = f(old);
+      let same = Id.equal(id, old);
+      switch (p) {
+      | Tile(t) =>
+        on_tile(t, id);
+        let next = Tile.map_children(segment, t);
+        same && phys_equal(t, next)
+          ? p
+          : Tile({
+              ...next,
+              id,
+            });
+      | Grout(g) =>
+        same
+          ? p
+          : Grout({
+              ...g,
+              id,
+            })
+      | Secondary(w) =>
+        same
+          ? p
+          : Secondary({
+              ...w,
+              id,
+            })
+      | Projector(pr) =>
+        let syntax = piece(pr.syntax);
+        same && phys_equal(pr.syntax, syntax)
+          ? p
+          : Projector({
+              ...pr,
+              syntax,
+              id,
+            });
+      };
+    };
+    segment(seg);
+  };
+
+  let map = (f, seg) => map_ids(~on_tile=(_, _) => (), f, seg);
+
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
-     and its syntax) still do. Also returns the renaming. */
-  let replace =
-      (~make=Id.mk, ~renaming=ref(Id.Map.empty), seg: t)
-      : (t, Id.Map.t(Id.t)) => {
+     and its syntax) still do. Also returns the mappings visited in seg. */
+  let replace = (~make=Id.mk, ~renaming=?, seg: t): (t, Id.Map.t(Id.t)) => {
     /* Visit the owner before the delimiters it can take back. Only
        enter a derived id in renaming if that delimiter really exists. */
     let released = ref(Id.Map.empty);
-    let fresh = id =>
-      fresh(
-        ~make=
-          () =>
-            Id.Map.find(released^, id)
-            |> Option.value_or_thunk(~default=make),
-        ~renaming,
-        id,
-      );
-    let rec segment = (seg: t): t =>
-      fold_right((p, rest) => [piece(p), ...rest], seg, [])
-    and piece = (p: Piece.t): Piece.t =>
-      switch (p) {
-      | Tile(t) =>
-        let id = fresh(t.id);
-        if (Tile.l_shard(t) > 1) {
-          List.iter(Tile.left_missing_shards(t), ~f=shard =>
-            released :=
-              Id.Map.set(
-                released^,
-                ~key=freed_id(shard),
-                ~data=
-                  freed_id({
-                    ...shard,
-                    id,
-                  }),
-              )
-          );
-        };
-        Tile({
-          ...t,
-          children: List.map(~f=segment, t.children),
-          id,
-        });
-      | Grout(grout) =>
-        Grout({
-          ...grout,
-          id: fresh(grout.id),
-        })
-      | Secondary(w) =>
-        Secondary({
-          ...w,
-          id: fresh(w.id),
-        })
-      | Projector(p) =>
-        Projector({
-          ...p,
-          syntax: piece(p.syntax),
-          id: fresh(p.id),
-        })
+    let shared =
+      switch (renaming) {
+      | Some(r) => r
+      | None => ref(Id.Map.empty)
       };
-    let seg = segment(seg);
-    (seg, renaming^);
+    let visited = ref(Id.Map.empty);
+    let fresh = id => {
+      let new_id =
+        fresh(
+          ~make=
+            () =>
+              Id.Map.find(released^, id)
+              |> Option.value_or_thunk(~default=make),
+          ~renaming=shared,
+          id,
+        );
+      if (Option.is_some(renaming)) {
+        visited := Id.Map.set(visited^, ~key=id, ~data=new_id);
+      };
+      new_id;
+    };
+    let on_tile = (t: Tile.t, id) =>
+      if (Tile.l_shard(t) > 1) {
+        List.iter(Tile.left_missing_shards(t), ~f=shard =>
+          released :=
+            Id.Map.set(
+              released^,
+              ~key=freed_id(shard),
+              ~data=
+                freed_id({
+                  ...shard,
+                  id,
+                }),
+            )
+        );
+      };
+    let seg = map_ids(~on_tile, fresh, seg);
+    (seg, Option.is_some(renaming) ? visited^ : shared^);
   };
 
   /* Get all piece ids in the segment */
@@ -3229,7 +3417,9 @@ let to_string = Base.segment_to_string;
    Collects (before, after) secondary runs for each term based on skeleton structure. */
 module SecondaryCollection = {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
-  type secondary_map = Id.Map.t(secondary_runs);
+  /* Private to one read, including any secondary adopted by a minus.
+     No intermediate version is observed or kept with the result. */
+  type secondary_map = Stdlib.Hashtbl.t(Id.t, secondary_runs);
 
   /* A segment as an array, since a skeleton names its pieces by index:
      List.nth for each of them would be quadratic. */
@@ -3244,15 +3434,29 @@ module SecondaryCollection = {
   };
   type levels = Stdlib.Hashtbl.t(Id.t, level);
 
-  let read = (levels: levels, seg: t): level => {
-    let level = {
-      seg,
-      pieces: Array.of_list(seg),
-      skel:
+  let read = (~previous=?, levels: levels, seg: t): level => {
+    let pieces = Array.of_list(seg);
+    let last =
+      switch (previous, seg) {
+      | (Some(previous), [p, ..._]) =>
+        Stdlib.Hashtbl.find_opt(previous, Piece.id(p))
+      | _ => None
+      };
+    let skel =
+      switch (last) {
+      | Some(earlier)
+          when Array.equal(Skel.same_input, pieces, earlier.pieces) =>
+        earlier.skel
+      | _ =>
         switch (skel(seg)) {
         | skel => Some(skel)
         | exception Skel.Nonconvex_segment => None
-        },
+        }
+      };
+    let level = {
+      seg,
+      pieces,
+      skel,
     };
     switch (seg) {
     | [p, ..._] => Stdlib.Hashtbl.replace(levels, Piece.id(p), level)
@@ -3297,11 +3501,11 @@ module SecondaryCollection = {
 
   /* Recursively collect secondary from a segment (for compound tile children). */
   let rec collect_from_seg =
-          (levels: levels, child_seg: t, acc: secondary_map): secondary_map => {
+          (levels: levels, child_seg: t, acc: secondary_map): unit => {
     let level = read(levels, child_seg);
     switch (level.skel) {
-    | Some(skel) => collect_from_skel(levels, level.pieces, skel, acc)
-    | None => acc
+    | Some(skel) => collect_from_skel(Some(levels), level.pieces, skel, acc)
+    | None => ()
     };
   }
   /* Recursively collect secondary for all terms in the skeleton.
@@ -3322,8 +3526,8 @@ module SecondaryCollection = {
      An owned boundary is at the node's own root, so there is no need to walk
      down the skeleton for its range. */
   and collect_from_skel =
-      (levels: levels, seg: pieces, skel: Skel.t, acc: secondary_map)
-      : secondary_map => {
+      (levels: option(levels), seg: pieces, skel: Skel.t, acc: secondary_map)
+      : unit => {
     let root = Skel.root(skel);
 
     /* Determine which boundaries this node "owns" based on skeleton type */
@@ -3341,63 +3545,55 @@ module SecondaryCollection = {
       collect_after_boundary ? collect_after(seg, Aba.last_a(root)) : [];
 
     /* Add secondary for the root pieces of this skeleton node */
-    let acc =
-      Id.Map.set(
-        acc,
-        ~key=Piece.id(seg[Aba.first_a(root)]),
-        ~data=(before, after),
-      );
+    Stdlib.Hashtbl.replace(
+      acc,
+      Piece.id(seg[Aba.first_a(root)]),
+      (before, after),
+    );
 
     /* Process children segments of compound tiles.
        For tiles like Let, Fun, etc., the children are in separate segments
        inside the tile's `children` field. We need to collect secondary from
        those segments too. */
-    let acc =
-      List.fold_left(
-        ~f=
-          (acc, idx) =>
-            switch (seg[idx]) {
-            | Tile({ children, _ }) =>
-              List.fold_left(
-                ~f=
-                  (acc, child_seg) =>
-                    collect_from_seg(levels, child_seg, acc),
-                ~init=acc,
-                children,
-              )
-            | Projector({ syntax, _ }) =>
-              /* Projectors wrap their content in parentheses. Extract the inner
-                 segment and recursively collect secondary from it. */
-              let inner_seg = Piece.unparenthesize(syntax);
-              collect_from_seg(levels, inner_seg, acc);
-            | Grout(_)
-            | Secondary(_) => acc
-            },
-        ~init=acc,
-        Aba.get_as(root),
-      );
+    Option.iter(levels, ~f=levels =>
+      List.iter(Aba.get_as(root), ~f=idx =>
+        switch (seg[idx]) {
+        | Tile({ children, _ }) =>
+          List.iter(children, ~f=child =>
+            collect_from_seg(levels, child, acc)
+          )
+        | Projector({ syntax, _ }) =>
+          collect_from_seg(levels, Piece.unparenthesize(syntax), acc)
+        | Grout(_)
+        | Secondary(_) => ()
+        }
+      )
+    );
 
-    /* Process children of this skeleton node (operands between operators) */
-    let children = Aba.get_bs(root);
-    let acc =
-      List.fold_left(
-        ~f=(acc, child) => collect_from_skel(levels, seg, child, acc),
-        ~init=acc,
-        children,
-      );
-
-    /* Process left/right sub-skeletons for Pre/Post/Bin */
+    let visit = child => collect_from_skel(levels, seg, child, acc);
+    List.iter(Aba.get_bs(root), ~f=visit);
     switch (skel) {
-    | Skel.Op(_) => acc
-    | Skel.Pre(_, right) => collect_from_skel(levels, seg, right, acc)
-    | Skel.Post(left, _) => collect_from_skel(levels, seg, left, acc)
+    | Skel.Op(_) => ()
+    | Skel.Pre(_, child)
+    | Skel.Post(child, _) => collect_from_skel(levels, seg, child, acc)
     | Skel.Bin(left, _, right) =>
-      let acc = collect_from_skel(levels, seg, left, acc);
+      visit(left);
       collect_from_skel(levels, seg, right, acc);
     };
   };
 
-  /* Main entry point: collect outer secondary for all terms in segment */
-  let collect = (~levels: levels, seg: t): secondary_map =>
-    collect_from_seg(levels, seg, Id.Map.empty);
+  /* The incremental reader enters children itself on a miss. */
+  let one_level = (~previous, ~levels, seg, acc) => {
+    let level = read(~previous, levels, seg);
+    Option.iter(level.skel, ~f=skel =>
+      collect_from_skel(None, level.pieces, skel, acc)
+    );
+    level;
+  };
+
+  let collect = (~levels: levels, seg: t): secondary_map => {
+    let acc = Stdlib.Hashtbl.create(16);
+    collect_from_seg(levels, seg, acc);
+    acc;
+  };
 };

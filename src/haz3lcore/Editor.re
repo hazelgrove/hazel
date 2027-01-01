@@ -20,6 +20,10 @@ module Model = {
     root: Sort.t,
     state,
     pending_edit: bool,
+    /* Share the term index from before the first edit with retained
+       samples. Like syntax, this is editor-local and never persisted. */
+    [@opaque]
+    sample_source: option((Dynamics.Map.t, Id.Map.t(Any.t))),
     [@opaque]
     syntax: CachedSyntax.t /* Calculated */
   };
@@ -31,6 +35,7 @@ module Model = {
       col_target: None,
     },
     pending_edit: false,
+    sample_source: None,
     syntax: CachedSyntax.init(zipper),
   };
 
@@ -157,16 +162,18 @@ module Update = {
 
   let update =
       (
+        ~scope=?,
         ~settings: Language.CoreSettings.t,
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        { state, syntax, root, _ }: Model.t,
+        { state, syntax, root, sample_source, _ }: Model.t,
       )
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
 
     /* 1. Clear the autocomplete buffer when relevant */
+    let before = state.zipper;
     let (state, syntax) =
       clear_buffer(
         ~settings,
@@ -183,8 +190,41 @@ module Update = {
 
     /* 3. Update the zipper */
     let+ zipper =
-      Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
+      switch (
+        Perform.go(
+          ~scope?,
+          ~settings,
+          ~statics=old_statics,
+          ~syntax,
+          a,
+          state,
+          ~root,
+        )
+      ) {
+      /* At the edge the caret stays put, but the move still dismissed
+         the inline suggestion. Returning the error would undo that too. */
+      | Error(Cant_move)
+          when
+            before.selection.mode == Buffer(Unparsed)
+            && !Selection.is_buffer(state.zipper.selection) =>
+        Ok(state.zipper)
+      | result => result
+      };
 
+    let zipper =
+      switch (a) {
+      | Probe(_) => zipper
+      | _
+          when
+            Action.is_edit(a) && Option.is_some(zipper.refractors.stepping) =>
+        Zipper.update_refractors(zipper, r =>
+          {
+            ...r,
+            stepping: None,
+          }
+        )
+      | _ => zipper
+      };
     Model.{
       root,
       state: {
@@ -192,6 +232,7 @@ module Update = {
         zipper,
       },
       syntax,
+      sample_source,
       pending_edit: Action.is_edit(a),
     };
   };
@@ -200,10 +241,11 @@ module Update = {
       (
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
+        ~tail_probe=false,
         ~is_edited,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        { syntax, state, root, pending_edit }: Model.t,
+        { syntax, state, root, pending_edit, sample_source }: Model.t,
       )
       : Model.t => {
     /* Recalculating the page on undo or redo also sets is_edited.
@@ -224,6 +266,7 @@ module Update = {
      * input changes (info_map/dyn_map/elaborated refs) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
+    let before = syntax.semantic_terms;
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
@@ -275,6 +318,73 @@ module Update = {
         );
       };
 
+    /* Pending evaluation reuses the same map. Even a second alignment
+       pass can select a sample from a call deleted by an earlier edit. */
+    let sample_source =
+      switch (sample_source) {
+      | Some((samples, _)) when phys_equal(samples, new_dynamics) => sample_source
+      | None
+      | Some(_) =>
+        edited_here && !Id.Map.is_empty(new_dynamics)
+          ? Some((new_dynamics, Lazy.force(before))) : None
+      };
+    let focus = zipper.refractors.sample_focus;
+    let zipper =
+      (edited_here || Option.is_some(sample_source))
+      && (
+        !List.is_empty(focus.call_stack)
+        || Option.is_some(focus.pinned_stack)
+      )
+        ? ProbeFocus.after_edit(
+            ~sample_terms=?Option.map(sample_source, ~f=snd),
+            ~before=Lazy.force(before),
+            ~after=Lazy.force(syntax.semantic_terms),
+            zipper,
+          )
+        : zipper;
+    /* Follow the last expression of the checked program. Moving its
+       probe to an unchecked id would force a check and a worker request
+       on each key. Turning the drawer off still removes it at once. */
+    let on = tail_probe && settings.dynamics;
+    let zipper =
+      on
+      && Option.is_some(statics.catch_up)
+      /* Changing probes forces an immediate check in CodeWithStatics.
+         Move the tail with them before the check takes its targets. */
+      && !CachedStatics.probes_differ(zipper, statics)
+        ? zipper
+        : AutoProbePerform.update_tail(
+            ~on,
+            ~syntax,
+            ~info_map=statics.info_map,
+            zipper,
+          );
+
+    /* A stepper closes with its probe, which auto-probe and the program's
+       drawer remove here, and any other action before. */
+    let zipper =
+      switch (zipper.refractors.stepping) {
+      | Some({ probe_id, _ }) when !ProbePerform.has_probe(probe_id, zipper) =>
+        Zipper.update_refractors(zipper, r =>
+          {
+            ...r,
+            stepping: None,
+          }
+        )
+      | Some(_)
+      | None => zipper
+      };
+
+    /* Measure the probes that survived the focus and automatic probe updates. */
+    let syntax =
+      CachedSyntax.calculate(
+        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
+        zipper,
+        statics.info_map,
+        new_dynamics,
+        ~elaborated=Some(statics.elaborated),
+        syntax,
+      );
     Model.{
       root,
       state: {
@@ -282,6 +392,7 @@ module Update = {
         zipper,
       },
       syntax,
+      sample_source,
       pending_edit: false,
     };
   };
