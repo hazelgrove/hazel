@@ -335,6 +335,7 @@ let core_mark_err_view =
         code(name),
         text("needs an argument in a pattern"),
       ]
+    | CtrExtraArg(name) => [code(name), text("takes no argument")]
 
     | InvalidLabel(name, expected_labels) =>
       invalid_label_view(name, expected_labels)
@@ -919,6 +920,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
@@ -1030,6 +1032,7 @@ let exp_mark_err_view =
           IsDeferral(_) |
           FreeConstructor(_) |
           CtrPatMissingArg(_) |
+          CtrExtraArg(_) |
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
@@ -1222,6 +1225,7 @@ let exp_mark_err_view =
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
+  | CtrExtraArg(_)
   | BadToken(_)
   | BadLabel(_)
   | UnexpectedLabelSort(_)
@@ -1456,6 +1460,7 @@ let mod_view =
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -1609,6 +1614,7 @@ let tpat_view =
       | IsDeferral(_)
       | FreeConstructor(_)
       | CtrPatMissingArg(_)
+      | CtrExtraArg(_)
       | CompareFun(_)
       | NoMeet(_)
       | Redundant
@@ -1757,6 +1763,7 @@ let label_info_view =
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -1851,6 +1858,7 @@ let sig_view =
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -1922,6 +1930,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -2005,14 +2014,32 @@ let view_of_info =
   };
 };
 
-let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
-  switch (
-    quiver && !cursor.editor_read_only
-      ? Lazy.force(cursor.implied_hole) : None
-  ) {
-  | Some(_) as info => info
-  | None => cursor.inspected
+/* Tokens joined as prose: `a` or `a and b`. No form in FormId has more than
+   three tokens, so an incomplete tile lacks at most two delimiters. */
+let join_and = (tokens: list(string)): list(Node.t) =>
+  List.intersperse(List.map(~f=code, tokens), ~sep=text("and"));
+
+/* The syntax error of the indicated piece: the delimiters a tile lacks,
+   as in `let x = 1` (no `in`), `case x` (no `end`), or an unmatched `(`
+   or `)`. Other malformed syntax is marked by statics: grout between
+   operands is a MultiHole, and other grout is an empty hole. Only a tile
+   can lack delimiters, so this never coincides with a projector error. */
+let syntax_error = (piece: Haz3lcore.Piece.t): option(Node.t) =>
+  switch (piece) {
+  | Tile(t) =>
+    switch (Haz3lcore.Tile.missing_tokens(t)) {
+    | [] => None
+    | missing => Some(div_err([text("Missing"), ...join_and(missing)]))
+    }
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
   };
+
+/* The hole the caret implies, which the inspector describes instead of the
+   indicated piece when quiver is on. */
+let implied_hole = (~quiver: bool, cursor: Cursor.cursor('action)) =>
+  quiver && !cursor.editor_read_only ? Lazy.force(cursor.implied_hole) : None;
 
 let hidden_errors_message = n =>
   Printf.sprintf("%d hidden error%s", n, n == 1 ? "" : "s");
@@ -2036,10 +2063,14 @@ let inspector_view =
       ~entry_value,
       ~projector_error: option(Haz3lcore.ProjectorBase.error),
       ~folded_error_ids,
+      ~syntax_err,
       ci,
     ) => {
   let statics_error = Info.is_error(ci);
-  let own_error = statics_error || Option.is_some(projector_error);
+  let own_error =
+    statics_error
+    || Option.is_some(projector_error)
+    || Option.is_some(syntax_err);
   /* A statics error takes precedence over the projector's own message. */
   let contents =
     switch (statics_error, projector_error, folded_error_ids) {
@@ -2055,15 +2086,19 @@ let inspector_view =
           ? warnc : okc;
   div(
     ~attrs=[Attr.id("cursor-inspector"), clss([status])],
-    [term_view(~globals, ~status, ci), ...contents]
+    [term_view(~globals, ~status, ci)]
+    @ Option.to_list(syntax_err)
+    @ contents
     @ hidden_errors_view(~own_error, folded_error_ids),
   );
 };
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
+  let no_info_bar = children =>
+    Cursor.has_caret(cursor) ? bar_view(children) : div_empty;
   let err_view = err =>
-    bar_view([
+    no_info_bar([
       div(
         ~attrs=[Attr.id("cursor-inspector"), clss(["no-info"])],
         [div_c("icon", [Icons.magnify]), text(err)],
@@ -2080,7 +2115,15 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   if (!globals.settings.core.statics) {
     div_empty;
   } else {
-    switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+    let (info, syntax_err): (_, option(Node.t)) =
+      switch (implied_hole(~quiver=globals.settings.quiver, cursor)) {
+      | Some(_) as hole => (hole, None)
+      | None => (
+          cursor.inspected,
+          Option.bind(cursor.indicated_piece, ~f=syntax_error),
+        )
+      };
+    switch (info) {
     | None => err_view("Whitespace or Comment")
     | Some(ci) =>
       bar_view([
@@ -2089,6 +2132,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
           ~entry_value=cursor.entry_value,
           ~projector_error=projector_err,
           ~folded_error_ids=cursor.folded_error_ids,
+          ~syntax_err,
           ci,
         ),
       ])
