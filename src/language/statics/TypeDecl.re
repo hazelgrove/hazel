@@ -307,7 +307,32 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         /* The expression judgement reports an unrepresentable integer. */
         | Error(_) => x
         };
-      | _ => x
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | TypeMember(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Deferral
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Rec(_)
+      | Poly(_)
+      | TypAbs(_)
+      | Sig(_)
+      | Path(
+          Literal(Int(_) | SInt(_) | Nat(_) | Float(_) | Bool(_) | String(_)),
+        )
+      | Path(
+          Select(_) | Instantiate(_) | Narrow(_) | Hidden(_) | This | Call(_),
+        ) => x
       }
     };
   };
