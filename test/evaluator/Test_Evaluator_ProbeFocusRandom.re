@@ -120,11 +120,24 @@ let has_sample = (dynamics: Dynamics.Map.t, call: list(Id.t)): bool =>
       }),
   );
 
+/* The samples that say whether the focus is on something: without a pin, not
+   those of a type in the margin, which chooses no call. */
+let evidence = ({ z, dynamics, _ }: editor): Dynamics.Map.t =>
+  Option.is_some(z.refractors.sample_focus.pinned)
+    ? dynamics
+    : List.fold(
+        z.refractors.manuals,
+        ~init=dynamics,
+        ~f=(samples, (id, entry: Haz3lcore.Refractors.entry)) =>
+        Haz3lcore.ProjectorCore.Kind.equal(entry.kind, Statics)
+          ? Id.Map.remove(samples, id) : samples
+      );
+
 /* The top level always did, also when a run stopped before its first sample.
    Of the pinned call, and those that lead to it, the run itself says so. */
 let ran = (ed: editor, call: list(Id.t)): bool =>
   List.is_empty(call)
-  || has_sample(ed.dynamics, call)
+  || has_sample(evidence(ed), call)
   || Option.exists(ed.z.refractors.sample_focus.pinned, ~f=pinned =>
        List.is_suffix(pinned, ~suffix=call, ~equal=Id.equal)
        && Id.Map.exists(
@@ -200,9 +213,11 @@ let is_on_something = (ed: editor, focus: Sample.Focus.t): bool =>
     !List.is_empty(focus.calls)
     && ran(ed, outer_part(1, focus.calls))
     || Option.exists(focus.probe, ~f=id =>
-         List.exists(samples_of(ed, id), ~f=(s: Sample.t) =>
-           List.is_empty(s.call_stack)
-         )
+         Id.Map.find(evidence(ed), id)
+         |> Option.exists(
+              ~f=
+                List.exists(~f=(s: Sample.t) => List.is_empty(s.call_stack)),
+            )
        )
   };
 
@@ -2305,7 +2320,7 @@ let programs = [
   ("several tests", tests_of_sum, [1, 6]),
   ("a helper called in a recursion", helper_in_recursion, [4, 19]),
   ("a function that another calls", one_calls_another, [0, 28]),
-  ("printing", printing, [12, 21]),
+  ("printing", printing, [12, 21, 8109001]),
   ("a typed partial application", typed_partial, [12, 26]),
   ("a constructor for a call", constructor, [4, 13]),
   ("conditions", conditions, [19, 30]),
@@ -2314,7 +2329,7 @@ let programs = [
   ("calls in arguments", arguments, [4, 13, 31]),
   ("a call in one branch", one_branch, [3, 37]),
   ("applications that are no calls", no_calls, [12, 39]),
-  ("calls of a type function", type_function, [2, 12]),
+  ("calls of a type function", type_function, [2, 12, 8110002]),
 ];
 
 /* More such seeds, for the full suite; Test_Evaluator_ProbeFocus has a small test

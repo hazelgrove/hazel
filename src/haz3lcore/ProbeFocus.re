@@ -67,7 +67,8 @@
  *   - the probes are cleared, or none are left; but not while Auto Probe follows
  *     the caret, which can be at a definition without lines, as a type's
  * A call is in a run if a sample was taken in it or beneath it, or is its
- * result, or if it is or leads to the pinned call and the run made that; an
+ * result, or if it is or leads to the pinned call and the run made that. Without
+ * a pin, the samples of a type in the margin do not count: it chooses no call. An
  * application that comes to no call, as a constructor's or one whose
  * argument does not match, is none. One that an edit makes a call of another
  * function stays the focused one; one that it makes no call at all is gone.
