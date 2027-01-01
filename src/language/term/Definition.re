@@ -1025,7 +1025,9 @@ and as_argument = (s, ~expand, p: path, parts) =>
       }
     | None => p
     };
-  | _ => p
+  /* Only a product head supplies entry order and labels to expand a path. */
+  | Some(_)
+  | None => p
   }
 and arguments
     :
@@ -1047,18 +1049,27 @@ and arguments
     );
   let entry = (e, part: Known.t) => {
     let found =
-      switch (part.at, part.parts) {
-      | (Some(x), _) => leaf(x)
-      | (None, Entries(parts)) =>
-        switch (head_of(s, TupleEntry.value(e))) {
-        | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, parts)
-        | _ => None
+      switch (part.at) {
+      | Some(x) => leaf(x)
+      | None =>
+        switch (part.parts) {
+        | Entries(parts) =>
+          switch (head_of(s, TupleEntry.value(e))) {
+          | Prod({ entries, _ }) =>
+            arguments(s, ~leaf, ~tuple, entries, parts)
+          /* Only a product head supplies entry types in order for nested parts. */
+          | _ => None
+          }
+        | Nothing
+        | Members(_)
+        | Result(_)
+        | Elements(_) => None
         }
-      | _ => None
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
-    | _ => found
+    | (Some(_), Some(_) | None)
+    | (None, None) => found
     };
   };
   switch (List.map2(entries, parts, ~f=entry)) {
@@ -1284,26 +1295,34 @@ and known_of_field = (s, p: path, name) =>
   };
 
 let argument = (ctx, ty, k: Known.t) =>
-  switch (k.at, k.parts) {
-  | (None, Entries(parts)) =>
-    let s = scope(ctx);
-    switch (head_of(s, of_typ(s, ty))) {
-    | Prod({ entries, _ }) =>
-      arguments(
-        s,
-        ~leaf=Option.some,
-        ~tuple=
-          es =>
-            {
-              term: Grammar.Prod(es),
-              annotation: IdTagged.IdTag.temp(),
-            },
-        entries,
-        parts,
-      )
-    | _ => None
-    };
-  | _ => k.at
+  switch (k.at) {
+  | Some(_) => k.at
+  | None =>
+    switch (k.parts) {
+    | Entries(parts) =>
+      let s = scope(ctx);
+      switch (head_of(s, of_typ(s, ty))) {
+      | Prod({ entries, _ }) =>
+        arguments(
+          s,
+          ~leaf=Option.some,
+          ~tuple=
+            es =>
+              {
+                term: Grammar.Prod(es),
+                annotation: IdTagged.IdTag.temp(),
+              },
+          entries,
+          parts,
+        )
+      /* Only a product head supplies entry labels to rebuild a tuple argument. */
+      | _ => None
+      };
+    | Nothing
+    | Members(_)
+    | Result(_)
+    | Elements(_) => None
+    }
   };
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);
