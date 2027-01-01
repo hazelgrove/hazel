@@ -113,6 +113,10 @@ let parse_table_tests = {
               |> Option.map(~f=fst),
             ),
         [
+          (
+            "[(((a=[1], b=2) : (a=[Int], b=Int)) : (a=[?], b=Int))]",
+            Some([Some("a"), Some("b")]),
+          ),
           ("[{ let a = 1 } : { let a : Int }]", None),
           ("[({ let a = 1 } : { let a : Int }) : ?]", None),
           (
