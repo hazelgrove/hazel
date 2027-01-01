@@ -6,8 +6,19 @@ open IdTagged.FreshGrammar.Exp;
 let call = (name, arg) => ap(Forward, builtin_fun(name), arg);
 let expect = (name, arg, value) =>
   evaluation_test(name, value, call(name, arg));
+/* A failed builtin keeps the direction and the operands of its call. */
 let stopped = (name, arg, err) =>
-  expect(name, arg, dynamic_error_hole(call(name, arg), err));
+  List.iter(
+    [Operators.Forward, Reverse],
+    ~f=dir => {
+      let op = ap(dir, builtin_fun(name), arg);
+      evaluation_test(
+        name ++ " keeps the failed call",
+        dynamic_error_hole(op, err),
+        op,
+      );
+    },
+  );
 
 let integers = {
   let signed = QCheck.gen(Test_Atom.short_digits);
@@ -40,14 +51,16 @@ let zero_divisors = QuickAndSlow.aim(~minimum=10, "zero divisors");
 /* Euclidean residue is truncating remainder adjusted into [0, |divisor|). */
 let euclidean = (x, y) => {
   let args = tuple([big_int(x), big_int(y)]);
-  let result =
-    if (Bigint.equal(y, Bigint.zero)) {
-      dynamic_error_hole(call("int_mod", args), DivideByZero);
-    } else {
-      let r = Bigint.rem(x, y);
-      big_int(Bigint.(r < zero) ? Bigint.(r + abs(y)) : r);
-    };
-  expect("int_mod", args, result);
+  if (Bigint.equal(y, Bigint.zero)) {
+    stopped("int_mod", args, DivideByZero);
+  } else {
+    let r = Bigint.rem(x, y);
+    expect(
+      "int_mod",
+      args,
+      big_int(Bigint.(r < zero) ? Bigint.(r + abs(y)) : r),
+    );
+  };
 };
 
 /* Magnitude removes only the sign and natural subtraction stops at zero. */
@@ -257,12 +270,7 @@ let arithmetic = (kind, make, x, y) => {
   };
   if (y == 0) {
     stopped(name("divide"), args, DivideByZero);
-    let op = name("mod");
-    expect(
-      op,
-      args,
-      Test_Evaluator_DynamicErrors.mod_by_zero(op, make(x), make(y)),
-    );
+    stopped(name("mod"), args, DivideByZero);
   } else {
     let q = int_of_float(Float.of_int(x) /. Float.of_int(y));
     gives("divide", q);
@@ -310,9 +318,59 @@ let small_operations =
     },
   );
 
+/* Completing a partial application or casting the function preserves the
+   direction, and the failed call contains the results of both operands. */
+let failed_application = n => {
+  let input = Int.to_string(n) ++ " + 1";
+  let zero = "1 - 1";
+  let check_call = (dir, fn, arg, expected) => {
+    let source =
+      switch (dir) {
+      | Operators.Forward => fn ++ "(" ++ arg ++ ")"
+      | Reverse => "(" ++ arg ++ ") |> " ++ fn
+      };
+    Alcotest.check(
+      dhexp_typ,
+      source,
+      expected,
+      DHExp.strip_ascriptions(parse_and_evaluate(source)),
+    );
+  };
+  List.iter(
+    [Operators.Forward, Reverse],
+    ~f=dir => {
+      let args = tuple([int(n + 1), int(0)]);
+      let error =
+        dynamic_error_hole(
+          ap(dir, builtin_fun("int_mod"), args),
+          DivideByZero,
+        );
+      check_call(dir, "int_mod", input ++ ", " ++ zero, error);
+      check_call(dir, "int_mod(_, " ++ zero ++ ")", input, error);
+      check_call(
+        dir,
+        "(int_mod : (Int, Int) -> Int)",
+        input ++ ", " ++ zero,
+        error,
+      );
+    },
+  );
+  true;
+};
+
+let applications =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=30,
+    "Failed primitive calls keep direction and evaluated operands through casts and deferrals",
+    QCheck.int_range(0, 100),
+    failed_application,
+  );
+
 let tests = (
   "Builtins.Numbers",
   signed_arithmetic
+  @ applications
   @ limits
   @ small_operations
   @ conversions

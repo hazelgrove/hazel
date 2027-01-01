@@ -41,7 +41,7 @@ let failures: forms =
       ("assoc", MissingKey),
     ],
     ~f=((name, reason)) =>
-    (name, arg => undefined_call(name, arg, reason))
+    (name, _ => Some(Error(reason)))
   );
 
 let builtins =
