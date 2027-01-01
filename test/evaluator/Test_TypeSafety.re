@@ -1459,6 +1459,16 @@ let operations = () => {
   expect_stop("the right error", true, error(div(0), DivideByZero));
   expect_stop("the wrong error", false, error(div(0), NegativeExponent));
   expect_stop("no error", false, error(div(2), DivideByZero));
+  /* Check the two powers on either side of Node's bit limit without
+     asking the evaluator to allocate either of them. */
+  let overflow = (base, exponent) =>
+    error(
+      Exp.temp(BinOp(Int(Power), n(base), n(exponent))),
+      IntegerTooBig,
+    );
+  expect_stop("large power that fits", false, overflow(3, 677455664));
+  expect_stop("first power too large", true, overflow(3, 677455665));
+  expect_stop("negative base", true, overflow(-3, 1000000000));
   /* The mark has to say what went wrong, at the operation itself. */
   let marked = (msg, expected, ~marks, e, op) => {
     let (info, _) = StandaloneProgram.statics_and_elab(e);

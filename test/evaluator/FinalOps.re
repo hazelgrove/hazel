@@ -2,12 +2,48 @@
    Calling the primitive again would make a broken primitive its own excuse. */
 open Language;
 
-/* On Node, enough bits even in the lower bound |base| >= 2^(bits-1)
-   witness that the result cannot fit. Zero and units never overflow. */
+/* Node permits up to 2^30 bits. The bit count of the base settles most
+   cases. Between those bounds, keep leading bits of the power, rounding
+   down and up. Refine only when the two answers straddle the limit. */
 let oversized_power = (base, exponent) => {
-  let bits = Z.numbits(Bigint.to_zarith_bigint(base));
-  let lower = Bigint.of_int(bits - 1);
-  Bigint.(lower * exponent >= of_int(1073741824));
+  let limit = 1073741824;
+  let x = Z.abs(Bigint.to_zarith_bigint(base));
+  let bits = Z.numbits(x);
+  if (bits <= 1 || Bigint.(of_int(bits) * exponent <= of_int(limit))) {
+    false;
+  } else if (Bigint.(of_int(Int.pred(bits)) * exponent >= of_int(limit))) {
+    true;
+  } else {
+    let n = Option.value_exn(Bigint.to_int(exponent));
+    let exceeds = (precision, ~up) => {
+      /* (a, e) represents a * 2^e. The exponent is positive here. */
+      let rec power = k =>
+        if (k == 1) {
+          (x, 0);
+        } else {
+          let (a, e) = power(k / 2);
+          let a = Z.mul(a, a);
+          let a = k mod 2 == 0 ? a : Z.mul(a, x);
+          let drop = Z.numbits(a) - precision;
+          if (drop <= 0) {
+            (a, 2 * e);
+          } else {
+            let top =
+              up
+                ? Z.succ(Z.shift_right(Z.pred(a), drop))
+                : Z.shift_right(a, drop);
+            (top, 2 * e + drop);
+          };
+        };
+      let (a, e) = power(n);
+      Z.numbits(a) + e > limit;
+    };
+    let rec decide = precision =>
+      exceeds(precision, ~up=false)
+      || exceeds(precision, ~up=true)
+      && decide(precision * 2);
+    decide(32);
+  };
 };
 
 /* Division and power have two spellings, an operator and a function. */
