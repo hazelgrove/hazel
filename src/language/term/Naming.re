@@ -457,6 +457,8 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
      and no type to be written out. */
   let rec argument = (x: Typ.t): Typ.t =>
     switch (x.term) {
+    | Prod(_) =>
+      TypWalk.map_parts(t => argument(Typ.written_spelling(ctx, t)), x)
     | Path(Select(owner, ModuleStep, label))
         when !List.is_empty(TypWalk.hidden_in(Typ.hidden_in_scope(ctx, x))) => {
         ...x,

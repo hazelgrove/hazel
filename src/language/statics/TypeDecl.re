@@ -226,33 +226,91 @@ let close_recursive =
   };
 };
 
-/* An integer in a path is read at the parameter type, just as in
+/* Tuple labels and integers in a path use the parameter type, as in
    an expression. Wait for closing so the maker can be an earlier
    member of this signature. Name resolution only binds its site. */
 let needs_closing =
   TypWalk.somewhere(t =>
     switch (t.term) {
     | Sig(Open(_))
+    | Path(Call(_))
     | Path(Literal(Int(_))) => true
     | _ => false
     }
   );
-let rec argument = (ctx: Ctx.t, f, x) => {
+let rec argument = (ctx: Ctx.t, input, x) => {
   let (term, wrap) = Typ.unwrap(x);
   switch (term) {
-  | Parens(a) => wrap(Parens(argument(ctx, f, a)))
-  | Projector(d, a) => wrap(Projector(d, argument(ctx, f, a)))
-  | Path(Literal(Int(_) as a)) when Option.is_some(ctx.use_mode) =>
-    let ana =
-      Typ.path_value_type(ctx, f)
-      |> Option.bind(~f=MatchedTyp.arrow(ctx))
-      |> Option.bind(~f=((input, _)) => MatchedTyp.atom(ctx, input));
-    switch (Operators.replace_literal(a, ana, ctx.use_mode)) {
-    | Ok(value) => wrap(Path(Literal(value)))
-    /* The expression judgement reports an unrepresentable integer. */
-    | Error(_) => x
+  | Parens(a) => wrap(Parens(argument(ctx, input, a)))
+  | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  | _ =>
+    let lift =
+      switch (
+        LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input),
+        term,
+      ) {
+      | (Some((field, name, ty)), _) =>
+        let supplied =
+          switch (term) {
+          | Prod(es) => Some(es)
+          | Path(Literal(_)) => Some([])
+          | _ =>
+            Typ.path_value_type(ctx, x)
+            |> Option.bind(~f=t =>
+                 switch (Typ.tuple_type(MatchedTyp.head(ctx, t))) {
+                 | Entries(es) => Some(es)
+                 | NoTuple => Some([])
+                 | MayBeTuple => None
+                 }
+               )
+          };
+        switch (supplied) {
+        | Some([entry])
+            when
+              TupleEntry.may_line_up(
+                Typ.label_claim(field),
+                TupleEntry.term_claim(entry),
+              ) =>
+          None
+        | Some(_) => Some((name, ty))
+        | None => None
+        };
+      | _ => None
+      };
+    switch (lift) {
+    | Some((name, ty)) =>
+      Typ.temp(Prod([TupleEntry.labeled(name, argument(ctx, ty, x))]))
+    | None =>
+      switch (term) {
+      | Prod(es) =>
+        let (es, tys) =
+          MatchedTyp.prod(ctx, es, TupleEntry.term_claim, input);
+        wrap(
+          Prod(
+            List.map2_exn(
+              es,
+              tys,
+              ~f=(e, ty) => {
+                let e =
+                  TupleEntry.map(argument(ctx, TupleEntry.value(ty)), e);
+                Option.value_map(
+                  TupleEntry.known_label_name(ty), ~default=e, ~f=l =>
+                  TupleEntry.with_inferred_label(l, e)
+                );
+              },
+            ),
+          ),
+        );
+      | Path(Literal(Int(_) as a)) when Option.is_some(ctx.use_mode) =>
+        let ana = MatchedTyp.atom(ctx, input);
+        switch (Operators.replace_literal(a, ana, ctx.use_mode)) {
+        | Ok(value) => wrap(Path(Literal(value)))
+        /* The expression judgement reports an unrepresentable integer. */
+        | Error(_) => x
+        };
+      | _ => x
+      }
     };
-  | _ => x
   };
 };
 
@@ -694,7 +752,14 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             let call = continue(ty);
             switch (Typ.term_of(call)) {
             | Path(Call(f, x)) =>
-              rewrap(Path(Call(f, argument(ctx, f, x))))
+              let input =
+                Typ.path_value_type(ctx, f)
+                |> Option.bind(~f=MatchedTyp.arrow(ctx))
+                |> Option.value_map(
+                     ~default=Typ.temp(Unknown(Internal)),
+                     ~f=fst,
+                   );
+              rewrap(Path(Call(f, argument(ctx, input, x))));
             | _ => call
             };
           | Rec(tp, body) =>
