@@ -1552,6 +1552,7 @@ module Trim = {
       let (wss, gs) as merged = merge(trim);
       switch (gs) {
       | [] => add_grout(l, merged)
+      | [g] when Grout.fits_shape(g, l) => merged
       /* Two shapes that don't fit are alike, and one shape of grout fits
          between them. One edit can turn both, as when two operands beside
          each other become delimiters: the operator hole between them must

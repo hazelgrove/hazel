@@ -56,6 +56,7 @@ let owed_spaces = (g: t): list(Secondary.t) =>
 let merge = (gs: list(t)): option(t) =>
   switch (gs) {
   | [] => None
+  | [g] => Some(g)
   | [hd, ...tl] =>
     let ft = List.last(tl) |> Option.value(~default=hd);
     hd.shape == ft.shape

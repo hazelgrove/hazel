@@ -5080,23 +5080,31 @@ let tests = [
         () => {
           /* A marked hole counts as an operand, including its owed spaces.
              Rebuilding either parent would invalidate identity-based caches. */
-          let wrap = p => Piece.mk_tile(Form.parens_form(Exp), [[p]]);
+          let wrap = seg => Piece.mk_tile(Form.parens_form(Exp), [seg]);
           let hole = Grout.mk(~spaces=2, Convex);
-          let outer = wrap(wrap(Piece.Grout(hole)));
-          List.iter(
-            [Util.Direction.Left, Right],
-            ~f=direction => {
-              let z =
-                Zipper.unzip(~direction, [outer])
-                |> Zipper.add_manual(hole.id, Probe);
-              let after = Zipper.regrout(direction, z);
-              Alcotest.(check(bool))(
-                "unchanged through both pairs of parentheses",
-                true,
-                phys_equal(outer, List.hd_exn(Zipper.zip(after))),
-              );
-            },
-          );
+          let check = seg => {
+            let outer = wrap([wrap(seg)]);
+            List.iter(
+              [Util.Direction.Left, Right],
+              ~f=direction => {
+                let z =
+                  Zipper.unzip(~direction, [outer])
+                  |> Zipper.add_manual(hole.id, Probe);
+                let after = Zipper.regrout(direction, z);
+                Alcotest.(check(bool))(
+                  "unchanged through both pairs of parentheses",
+                  true,
+                  phys_equal(outer, List.hd_exn(Zipper.zip(after))),
+                );
+              },
+            );
+          };
+          check([Piece.Grout(hole)]);
+          check([
+            Piece.Grout(hole),
+            Piece.mk_tile(Form.classify_label(Exp, ["+"]), []),
+            Piece.mk_grout(Convex),
+          ]);
         },
       ),
       Alcotest.test_case(
