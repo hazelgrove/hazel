@@ -1005,10 +1005,29 @@ let stream_owners = (~compact, ()) => {
   );
 };
 
+let pending_stop = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let agent = with_pending_dispatch(Agent.Utils.init());
+  let current = agent.chat_system.current;
+  let chat = ChatSystem.Utils.find_chat(current, agent.chat_system);
+  let bar =
+    ChatBottomBar.view(
+      ~globals=Globals.Model.init(),
+      ~agent_model=agent,
+      ~agent_inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~signal=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~chunked_chat=ChunkedUIChat.Utils.mk(chat),
+      ~current_chat_id=current,
+    )
+    |> H.unsafe_convert_exn;
+  ignore(H.select_first_exn(bar, ~selector=".chat-message-stop-button"));
+};
+
 let tests = [
   (
     "AgentControlFlow",
     [
+      test_case("Stop during the evaluation wait", `Quick, pending_stop),
       test_case("separate evaluation waits", `Quick, independent_waits),
       test_case("restore a timer after Stop", `Quick, restore_timer),
       test_case("stop after a tool edit", `Quick, stop_after_tool),
