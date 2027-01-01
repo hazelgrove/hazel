@@ -596,6 +596,41 @@ let malformed_share = () =>
     );
   });
 
+let replay_after_import =
+  TestStore.with_clean_store(() => {
+    let all = Test_LivePage.small_export(Off);
+    let file =
+      Export.to_json({
+        ...all,
+        log:
+          Log.Entry.sexp_of_s([(1., Page.Update.Start)])
+          |> Sexplib.Sexp.to_string,
+      });
+    let of_data = file =>
+      Export.import_just_log(file)
+      |> Sexplib.Sexp.of_string
+      |> Log.Entry.s_of_sexp;
+    let check_history = (embedded, expected) => {
+      let history: Log.Entry.s = [
+        (0., Page.Update.Save),
+        (
+          2.,
+          Globals(FinishImportAll(Some(Yojson.Safe.to_string(embedded)))),
+        ),
+        (3., Refresh),
+      ];
+      let actions = Log.flatten_imports(~of_data, history);
+      check(
+        list(int),
+        "replayed timestamps",
+        expected,
+        List.map(actions, ~f=entry => Int.of_float(fst(entry))),
+      );
+    };
+    check_history(file, [1, 3]);
+    check_history(Yojson.Safe.Util.member("data", file), [3]);
+  });
+
 /* Only the current Explain This schema can replace saved feedback. */
 let feedback_format = () => {
   open ExplainThisModel;
@@ -640,6 +675,11 @@ let tests = (
   "ExportAll",
   share_roundtrip
   @ [
+    test_case(
+      "replay keeps actions after an unreadable import",
+      `Quick,
+      replay_after_import,
+    ),
     test_case("feedback format", `Quick, feedback_format),
     test_case(
       "reload keeps edits after opening a link",

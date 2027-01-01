@@ -117,7 +117,12 @@ let flatten_imports =
     switch (log) {
     | [] => acc
     | [(_t, Globals(FinishImportAll(Some(data)))), ..._rest] =>
-      inner(List.rev(of_data(data)), acc)
+      /* An embedded import replaces everything before it. If its format
+         is unreadable, only the actions since that import survive. */
+      switch (of_data(data)) {
+      | entries => inner(List.rev(entries), acc)
+      | exception ExportFormat.Refused => acc
+      }
     | [x, ...rest] => inner(rest, [x, ...acc])
     };
   };
