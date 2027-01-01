@@ -212,9 +212,9 @@ let with_elements = (elements, f) =>
 let make_box: Js.Unsafe.any =
   Js.Unsafe.eval_string(
     {|((right, bottom) => {
-      const box = {present:true, log:'', props:{}};
-      const element = (name,rect) => ({getBoundingClientRect() {
-        box.log += name; return rect
+      const box = {present:true, clientWidth:640, log:'', props:{}};
+      const element = (name,rect) => ({reads:0,getBoundingClientRect() {
+        ++this.reads; box.log += name; return rect
       }});
       const editor=element("E",{left:20,top:10,right:500});
       const offside=element('O',{right,bottom});
@@ -225,10 +225,18 @@ let make_box: Js.Unsafe.any =
         setProperty(k,v) {box.log+='W'; box.props[k]=v}
       };
       box.getElementsByClassName = () => ({length:box.present?1:0});
-      box.querySelector = s => s.includes('code-editor')? editor : (box.present?stripe:null);
+      box.code = element('L',{left:75});
+      const layer = element('L',{left:75});
+      const value = element('V',{width:640, right:1020});
+      box.querySelector = s => {
+        if(s===":scope > .code-editor") return editor;
+        if(s.endsWith(".refractors")) return layer;
+        if(s.endsWith(".code-container")) return box.code;
+        return box.value && s.includes(".program-value") ? value : null;
+      };
       box.querySelectorAll = s => {
-        const el = s==='.offside-wrapper'?offside:s==='.below-wrapper'?stripe:null;
-        if (box.live && s.includes(".below-wrapper > .live-offside > *"))
+        const el = s==='.offside-wrapper'?offside:s.split(', ').includes('.below-wrapper:not(.program-value)')?stripe:null;
+        if (box.live && s.includes("> .live-offside > *"))
           return {length:1,item:()=>content};
         return {length:box.present && el?1:0, item:()=>el};
       };
@@ -270,6 +278,17 @@ let box_size = () => {
       layout();
       check(
         string,
+        "values wrap at the visible pane",
+        "640.00px",
+        Js.to_string(
+          Js.Unsafe.get(
+            Js.Unsafe.get(b, "props"),
+            Js.string("--drawer-width"),
+          ),
+        ),
+      );
+      check(
+        string,
         "width in first box",
         "380.00px",
         prop(a, "displays-width"),
@@ -292,8 +311,8 @@ let box_size = () => {
         "70.00px",
         prop(b, "displays-height"),
       );
-      /* E is the editor, O the display, S its stripe. Chromium checks
-         the stripe's width, which now follows the editor through CSS. */
+      /* E is the editor, L the left edge of the code, O the display
+         and S its stripe. Chromium checks the stripe against its editor. */
       let once = box => {
         let reads =
           List.take_while(String.to_list(trace(box)), ~f=c =>
@@ -302,7 +321,7 @@ let box_size = () => {
         check(
           string,
           "one read per element before writing",
-          "EOS",
+          "ELOS",
           String.of_char_list(List.sort(reads, ~compare=Char.compare)),
         );
         check(
@@ -327,6 +346,38 @@ let box_size = () => {
         prop(a, "displays-width"),
       );
       Js.Unsafe.set(a, "live", Js._false);
+      /* A sticky value moves across the code as the box scrolls. Reserve
+         its width from the first column, independent of its current x. */
+      Js.Unsafe.set(a, "value", Js._true);
+      /* The viewport needs the position after placement and scrolling.
+         Sizing the drawer must not read that same container a second time. */
+      let code = Js.Unsafe.get(a, "code");
+      let reads = Js.Unsafe.get(code, "reads");
+      Web.ProbeStagger.update(~font_metrics=Web.FontMetrics.init);
+      AfterLayout.schedule(() => {
+        ignore(AfterLayout.bounds(code));
+        () => ();
+      });
+      layout();
+      check(
+        int,
+        "one code rectangle including the viewport",
+        reads + 1,
+        Js.Unsafe.get(code, "reads"),
+      );
+      check(
+        string,
+        "first column beside the gutter",
+        "55.00px",
+        prop(a, "origin"),
+      );
+      check(
+        string,
+        "640 pixels from the first column",
+        "695.00px",
+        prop(a, "displays-width"),
+      );
+      Js.Unsafe.set(a, "value", Js._false);
       Js.Unsafe.set(a, "present", Js._false);
       Js.Unsafe.set(b, "log", Js.string(""));
       Web.ProbeStagger.update(~font_metrics=Web.FontMetrics.init);
@@ -702,7 +753,7 @@ let sample_step = (~remount=false, ()) => {
       ~editor_key,
       ~editor,
       ~cells,
-      ~reveal=false,
+      ~reveal=None,
       ~restore=None,
       ~animate=false,
       ~follow_rows=((), ()) =>
@@ -1078,6 +1129,148 @@ let display_law =
     Display.history,
   );
 
+/* The browser lays out the font specimen independently of the last render. */
+let drawer_layout = (el, pitch) => {
+  let specimen =
+    Js.Unsafe.eval_string(
+      {|({getBoundingClientRect(){return {left:0,top:0,right:10,bottom:this.pitch}}})|},
+    );
+  Js.Unsafe.set(specimen, "pitch", pitch);
+  let lookup = id =>
+    String.equal(Js.to_string(id), "font-specimen")
+      ? Js.Unsafe.inject(specimen) : Js.Unsafe.inject(Js.null);
+  with_props(
+    document(),
+    [("getElementById", Js.Unsafe.inject(Js.wrap_callback(lookup)))],
+    () =>
+    layout(~resized=[Js.Unsafe.inject(el)], ())
+  );
+};
+
+let drawer = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({isConnected:true,height:50,reads:0,getBoundingClientRect(){++this.reads;return {height:this.height}}})|},
+    );
+  let writes = ref([]);
+  Web.Drawer.watch(
+    ~height=25.,
+    ~owner=ProofDrawer(Id.mk(), Id.mk()),
+    ~report=
+      (_, n) => {
+        writes := [n, ...writes^];
+        Ui_effect.Ignore;
+      },
+    el,
+  );
+  let resize = n => {
+    Js.Unsafe.set(el, "height", n);
+    AfterLayout.prepare(
+      Place,
+      () => {
+        let prior = writes^;
+        /* Reserving room for this drawer uses the same rectangle. */
+        let box = AfterLayout.bounds(el);
+        check(float(0.), "box height", n, Js.Unsafe.get(box, "height"));
+        () =>
+          check(
+            int,
+            "read before write",
+            1,
+            List.length(writes^) - List.length(prior),
+          );
+      },
+      (),
+    );
+    drawer_layout(el, 25.);
+  };
+  resize(50.);
+  resize(51.);
+  /* Two exact rows can measure a little above two at fractional zoom. */
+  resize(50.000001);
+  resize(93.);
+  resize(25.);
+  Web.Drawer.unwatch(el);
+  drawer_layout(el, 25.);
+  check(list(int), "grow, shrink and detach", [1, 4, 2, 3, 2], writes^);
+  check(int, "one read per live drawer size", 5, Js.Unsafe.get(el, "reads"));
+};
+
+/* Switching samples in one box must measure the new owner even at the same size. */
+let change_owner = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({isConnected:true,constantSize:true,getBoundingClientRect(){return {height:75}}})|},
+    );
+  let instances = [|Id.mk(), Id.mk()|];
+  let writes = ref([]);
+  let show = opened => {
+    let owner = Haz3lcore.CachedSyntax.StepDrawer(instances[opened - 1]);
+    Web.Drawer.watch(
+      ~owner,
+      ~height=25.,
+      ~report=
+        (key, n) => {
+          check(
+            bool,
+            "correct sample",
+            true,
+            Haz3lcore.CachedSyntax.equal_owner(key, owner),
+          );
+          writes := [(opened, n), ...writes^];
+          Ui_effect.Ignore;
+        },
+      el,
+    );
+    drawer_layout(el, 25.);
+  };
+  show(1);
+  show(1);
+  show(2);
+  Web.Drawer.unwatch(el);
+  check(
+    list(pair(int, int)),
+    "one height per call",
+    [(2, 3), (1, 3)],
+    writes^,
+  );
+};
+
+/* Two font changes, a resize and a detach before paint leave only live measurements. */
+let change_height = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({isConnected:true,height:75,getBoundingClientRect(){return {height:this.height}}})|},
+    );
+  let owner = Haz3lcore.CachedSyntax.ProofDrawer(Id.mk(), Id.mk());
+  let writes = ref([]);
+  let watch = height =>
+    Web.Drawer.watch(
+      ~owner,
+      ~height,
+      ~report=
+        (_, n) => {
+          writes := [n, ...writes^];
+          Ui_effect.Ignore;
+        },
+      el,
+    );
+  watch(25.);
+  drawer_layout(el, 25.);
+  /* The specimen can change while this drawer still has the previous
+     render's pitch. Both heights must come from the same layout. */
+  Js.Unsafe.set(el, "height", 100);
+  drawer_layout(el, 50.);
+  Js.Unsafe.set(el, "height", 75);
+  watch(20.);
+  watch(15.);
+  drawer_layout(el, 15.);
+  watch(30.);
+  Web.Drawer.unwatch(el);
+  drawer_layout(el, 15.);
+  check(list(int), "one height per frame", [5, 2, 3], writes^);
+};
+
 /* When zoom returns to a previous resolution its old query matches
    again. Only the query for the resolution we are leaving is needed. */
 let zoom = () => {
@@ -1147,6 +1340,9 @@ let tests = (
     ),
     test_case("first reports are per element", `Quick, initial_reports),
     test_case("an exception stays with its client", `Quick, failures),
+    test_case("drawer height follows resize", `Quick, drawer),
+    test_case("a new call needs its own measurement", `Quick, change_owner),
+    test_case("font changes and resize measure once", `Quick, change_height),
     test_case("code boxes own their measurements", `Quick, box_size),
     test_case("follow the placed sample before painting its menu", `Quick, () =>
       sample_step()

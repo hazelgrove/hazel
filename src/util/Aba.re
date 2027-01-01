@@ -23,6 +23,7 @@ let rev = (rev_a, rev_b, (as_, bs): t('a, 'b)): t('a, 'b) => (
   List.rev_map(~f=rev_b, bs),
 );
 
+[@keep "prepend is part of the alternating sequence API"]
 let cons = (a: 'a, b: 'b, (as_, bs): t('a, 'b)): t('a, 'b) => (
   [a, ...as_],
   [b, ...bs],

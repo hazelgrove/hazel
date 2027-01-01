@@ -425,9 +425,46 @@ let check_same_label_order = (): unit => {
   );
 };
 
+/* The ends of a tile and of each of its shards come from its row,
+   even if another row or shard was just read with that id. */
+let check_nibs = () => {
+  let id = Util.Id.mk();
+  let ends = testable(Fmt.using(Nibs.show, Fmt.string), Nibs.equal);
+  List.iter(
+    Form.forms,
+    ~f=((family, def: Form.def)) => {
+      let name = Form.show_family(family);
+      let tile: Tile.t = {
+        id,
+        form: Compound(family),
+        sort: def.mold.out,
+        shards: List.mapi(def.label, ~f=(i, _) => i),
+        children: List.map(def.mold.in_, ~f=_ => []),
+      };
+      let pair = Tile.nibs(tile);
+      check(ends, name, def.mold.nibs, pair);
+      List.iter(tile.shards, ~f=index =>
+        check(
+          ends,
+          name ++ " shard " ++ Int.to_string(index),
+          Mold.nibs(~index, def.mold),
+          Tile.nibs(Tile.shard_of(tile, index)),
+        )
+      );
+      check(
+        bool,
+        name ++ " reused",
+        true,
+        phys_equal(pair, Tile.nibs(tile)),
+      );
+    },
+  );
+};
+
 let tests = (
   "FormId",
   [
+    test_case("shards keep the ends of the current mold", `Quick, check_nibs),
     test_case(
       "family is the (label, shape-role) quotient of the definition rows",
       `Quick,

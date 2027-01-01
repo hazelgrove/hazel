@@ -15,6 +15,67 @@ let document = (): Js.Unsafe.any =>
   Js.Unsafe.inject(Js_of_ocaml.Dom_html.document);
 let window: Js.Unsafe.any = Js.Unsafe.inject(Js.Unsafe.global);
 
+/* Node_helpers' keydown sets key and code to empty strings. Hazel
+   reads KeyboardEvent.key, including a literal space for the space bar. */
+let key_fields = (~ctrl=false, ~shift=false, ~prevent=() => (), key) => {
+  let js = Js.Unsafe.inject;
+  [
+    ("key", js(Js.string(key))),
+    ("code", js(Js.string(key))),
+    ("shiftKey", js(Js.bool(shift))),
+    ("ctrlKey", js(Js.bool(ctrl))),
+    ("altKey", js(Js._false)),
+    ("metaKey", js(Js._false)),
+    ("preventDefault", js(Js.wrap_callback(prevent))),
+    ("stopPropagation", js(Js.wrap_callback(() => ()))),
+  ];
+};
+let keydown = (~ctrl=false, ~shift=false, node, key) =>
+  Virtual_dom_test_helpers.Node_helpers.trigger(
+    node,
+    ~event_name="onkeydown",
+    ~extra_fields=key_fields(~ctrl, ~shift, key),
+  );
+
+/* Node_helpers proxies object fields on each read. Dispatch on the
+   mounted element when target and currentTarget must retain identity. */
+let dispatch = (element, name, fields): unit => {
+  let event =
+    Js.Unsafe.obj(
+      Array.of_list([
+        ("type", Js.Unsafe.inject(Js.string(name))),
+        ("bubbles", Js.Unsafe.inject(Js._true)),
+        ...fields,
+      ]),
+    );
+  Js.Unsafe.meth_call(
+    element,
+    "dispatchEvent",
+    [|Js.Unsafe.inject(event)|],
+  );
+};
+
+/* The browser moves focus on mousedown unless the control cancels it. */
+let check_mousedown_keeps_focus = button => {
+  let prevented = ref(false);
+  Virtual_dom_test_helpers.Node_helpers.trigger(
+    button,
+    ~event_name="onmousedown",
+    ~extra_fields=[
+      (
+        "preventDefault",
+        Js.Unsafe.inject(Js.wrap_callback(() => prevented := true)),
+      ),
+    ],
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "mousedown preserves focus",
+    true,
+    prevented^,
+  );
+};
+
 /* A client may fail without aborting the rest of the browser's pass.
    In a test, account for every failure, including those during cleanup. */
 let layout = (~resized=[], ~errors=[], ()): unit => {

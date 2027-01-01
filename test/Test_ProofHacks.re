@@ -36,10 +36,12 @@ let every_subterm_is_found_again = (exp: Language.Exp.t): bool => {
 };
 
 let qcheck_nth_exp_inverts_exp_idx =
-  QCheck.Test.make(
-    ~name="nth_exp finds the term exp_idx counted to",
+  QuickAndSlow.law(
+    ~quick=30,
     ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 30),
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    "nth_exp finds the term exp_idx counted to",
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     every_subterm_is_found_again,
   );
 
@@ -189,7 +191,9 @@ let tests = (
         ],
       )
     ),
-    QCheck_alcotest.to_alcotest(qcheck_nth_exp_inverts_exp_idx),
+  ]
+  @ qcheck_nth_exp_inverts_exp_idx
+  @ [
     test_case("Parenthesized forall body is an equality rule", `Quick, () =>
       List.iter(
         ~f=
@@ -214,7 +218,7 @@ let tests = (
     test_case("exp_to_pat keeps every pattern-like form", `Quick, () =>
       List.iter(
         ~f=
-          src => {
+          ((src, lossless)) => {
             /* The same text read as a pattern: the parameter of a lambda */
             let pat =
               switch (parse_exp("fun " ++ src ++ " -> ?").term) {
@@ -232,8 +236,31 @@ let tests = (
               true,
               Language.Pat.fast_equal(converted, pat),
             );
+            let roundtripped =
+              pat
+              |> Language.ProofHacks.pat_to_exp
+              |> Language.ProofHacks.exp_to_pat;
+            /* Wild becomes true in pat_to_exp. Only those fixtures
+               lose information on the way back to an expression. */
+            if (lossless) {
+              check(
+                Alcotest.bool,
+                src ++ " round-trips through pat_to_exp |> exp_to_pat",
+                true,
+                Language.Pat.fast_equal(roundtripped, pat),
+              );
+            };
           },
-        ["_", "(a=x, _)", "^^fold(x)", "Some((x, _))"],
+        [
+          ("_", false),
+          ("(a=x, _)", false),
+          ("^^fold(x)", true),
+          ("Some((x, _))", false),
+          ("Nat.Z", true),
+          ("Nat.S(n)", true),
+          ("A.B.S(n)", true),
+          ("Nat.S(next_value)", true),
+        ],
       )
     ),
     test_case(
