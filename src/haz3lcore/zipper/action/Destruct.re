@@ -41,33 +41,15 @@ let delete_selection = (z: t, ~root) =>
     Some(remove_selection(z));
   };
 
-/* Caret sits in a line's leading whitespace: only spaces between it
-   and an actual linebreak (segment start doesn't count). Returns the
-   space count and the linebreak's id. */
-let leading_whitespace_context = (z: t): option((int, Id.t)) =>
-  if (!List.is_empty(z.selection.content) || z.caret != Outer) {
-    None;
-  } else {
-    let (left_sibs, _) = z.relatives.siblings;
-    let rec count_spaces = (sibs, n) =>
-      switch (sibs) {
-      | [] => None /* Start of segment is not a line start */
-      | [p, ...rest] when Piece.is_space(p) => count_spaces(rest, n + 1)
-      | [Piece.Secondary(w), ..._] when Piece.is_linebreak(Secondary(w)) =>
-        Some((n, w.id))
-      | _ => None
-      };
-    count_spaces(List.rev(left_sibs), 0);
-  };
-
 /* Count only the visible run. Its automatic width comes from the
    program, including braces outside the editor. */
 let indentation = (~new_member, ~program as (root, program), z) => {
-  let* (n, lb_id) = leading_whitespace_context(z);
+  let* (n, lb_id) = Zipper.leading_whitespace_context(z);
   let automatic =
     n == 0
     || n
     <= Indentation.level_of(
+         ~local=true,
          ~root,
          ~new_member,
          ~target_id=lb_id,

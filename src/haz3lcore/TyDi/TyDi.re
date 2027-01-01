@@ -182,6 +182,7 @@ let suggest = (~prefix=?, ci, z) =>
 /* The selection buffer used by TyDi is currently unstructured; it simply
  * holds an unparsed string, which is parsed via the same mechanism as
  * Paste only when a suggestion is accepted. */
+[@for_tests]
 let mk_unparsed_buffer = (t: Token.t): Segment.t => {
   [
     Secondary({

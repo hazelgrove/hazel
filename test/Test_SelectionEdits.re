@@ -113,7 +113,7 @@ let without_selection = (z: Zipper.t) => {
       shared && Option.is_some(left) ? s : start ++ s
     );
   let sel = [Piece.mk_tile((Tok(head ++ tail), Exp), [])];
-  print(Relatives.zip(~sel, z.relatives));
+  Relatives.zip(~sel, z.relatives);
 };
 
 let deletions = [
@@ -139,7 +139,52 @@ let complete_cases = z =>
   )
   |> List.length;
 
-/* The one exception: a deletion that completes a `case` (the last `d` of
+/* In this corpus, removing a leading delimiter can restore
+   the block indent. Compare just that row with Format and every other
+   character with the splice, independently of the delimiter lookup. */
+let restores_block_indent = (before, splice, after) => {
+  let row = Zipper.Caret.point(CachedSyntax.init(after).measured, after).row;
+  let lines = String.split(~on='\n');
+  let at = s => List.nth(lines(s), row);
+  let formatted = Perform.reindent_zipper(after);
+  switch (at(text(before)), at(splice), at(text(formatted))) {
+  | (Some(old), Some(raw), Some(goal)) =>
+    let left = String.lstrip;
+    let first = line => List.hd(Form.tokens_of_run(left(line)));
+    let was = first(old);
+    row > 0
+    && !Option.equal(String.equal, was, first(raw))
+    && Option.exists(was, ~f=token =>
+         List.mem(
+           [
+             "|",
+             "=>",
+             ",",
+             "in",
+             "end",
+             "then",
+             "else",
+             "=",
+             "->",
+             ")",
+             "]",
+             "}",
+           ],
+           token,
+           ~equal=String.equal,
+         )
+       )
+    && String.equal(left(raw), left(goal))
+    && String.equal(
+         List.mapi(lines(splice), ~f=(i, line) => i == row ? goal : line)
+         |> String.concat(~sep="\n"),
+         text(after),
+       );
+  | _ => false
+  };
+};
+
+/* A deletion that completes a `case` (the last `d` of
    `endd`) indents the lines in it, as typing its `end` does. */
 let indents_the_completed_case = (before, expected, after) => {
   let flush = EditingPrelude.unindent;
@@ -180,7 +225,7 @@ let keeps_neighbors = (z: Zipper.t, a, after) => {
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
   let apply = Test_RoundtripFuzz.apply_from(z);
-  let expected = selected ? Some(without_selection(z)) : None;
+  let expected = selected ? Some(print(without_selection(z))) : None;
   let keys = selected ? selection_deletions : deletions;
   let check = a => {
     let after = apply(a);
@@ -194,6 +239,7 @@ let faults = (z: Zipper.t) => {
     } else {
       switch (expected) {
       | Some(t) when deletes_the_selection(t, after) => None
+      | Some(splice) when restores_block_indent(z, splice, after) => None
       | Some(t) when indents_the_completed_case(z, t, after) =>
         QuickAndSlow.reach(completed_case);
         None;
@@ -406,6 +452,21 @@ let tests = (
       probe_follows_projector,
     ),
     delete_suffix,
+    Alcotest.test_case(
+      "Deleting part of a name cannot justify a change in indentation",
+      `Quick,
+      () => {
+        let before = Test_Editing.parse_zipper("f(\n§i¦nabc, \"st\")");
+        let splice = print(without_selection(before));
+        let after = Test_Editing.parse_with_caret("f(\n  ¦nabc, \"st\")");
+        Alcotest.check(
+          Alcotest.bool,
+          "inabc is a name",
+          false,
+          restores_block_indent(before, splice, after),
+        );
+      },
+    ),
     ...law,
   ]
   @ select_all_law
