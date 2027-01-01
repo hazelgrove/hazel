@@ -381,7 +381,12 @@ let layouts = {
       ),
       map2(
         (a, b) => (Sort.Sig, a, b),
-        oneof_list(["let a:Int", "type T=Int", "module N:{}"]),
+        oneof_list([
+          "let a:Int",
+          "type T=Int",
+          "type T=\n  Int",
+          "module N:{}",
+        ]),
         specification,
       ),
     ]);
@@ -397,11 +402,28 @@ let layouts = {
     : (root, first, next);
 };
 
+/* The next member starts in the body's column, even if the previous
+   definition or specification extends over several lines. */
+let at_member_level = (~root, right, text) => {
+  let indent = Sort.equal(root, Exp) ? "  " : "";
+  let expected = "\n" ++ indent ++ String.lstrip(right);
+  String.is_suffix(text, ~suffix=expected)
+  || QCheck.Test.fail_reportf(
+       "at_member_level expected suffix %S in %S",
+       expected,
+       text,
+     );
+};
+
+/* Indenting an already indented body leaves even an unfinished member alone. */
+let stable_indent = (~root, text) => {
+  let again = indented(~root, text);
+  String.equal(text, again)
+  || QCheck.Test.fail_reportf("stable_indent changed %S to %S", text, again);
+};
+
 /* Removing a member separator at a line break leaves the indentation unchanged. */
-let same_indentation = ((root, left, right)) => {
-  let format = sep => indented(~root, left ++ sep ++ "\n" ++ right);
-  let missing = format("");
-  let written = format(";");
+let same_indentation = (~root, missing, written) =>
   String.equal(
     missing,
     String.substr_replace_first(written, ~pattern=";\n", ~with_="\n"),
@@ -412,6 +434,15 @@ let same_indentation = ((root, left, right)) => {
        missing,
        written,
      );
+
+let member_indentation = ((root, left, right)) => {
+  let format = sep => indented(~root, left ++ sep ++ "\n" ++ right);
+  let missing = format("");
+  let written = format(";");
+  at_member_level(~root, right, written)
+  && same_indentation(~root, missing, written)
+  && stable_indent(~root, written)
+  && stable_indent(~root, missing);
 };
 
 /* With a written separator or without one, each member starts in
@@ -867,9 +898,9 @@ let tests = (
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=100,
-      "line-end separators leave member indentation unchanged",
+      "members return to their column and stay there with either separator",
       QCheck.make(layouts),
-      same_indentation,
+      member_indentation,
     )
   @ module_select_tests,
 );

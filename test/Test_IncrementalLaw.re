@@ -234,9 +234,29 @@ let argument = () => {
   after_key(~root=Exp, back);
 };
 
+/* Reusing the first member must replay all of its term data. */
+let adopted = () =>
+  List.iter(
+    Order.inline_collections,
+    ~f=((root, text, edits)) => {
+      let z = loaded(~root, text);
+      same_parse(~root, z);
+      let next = List.fold(edits, ~init=z, ~f=perform(~root));
+      require(
+        "edited the final use in " ++ text,
+        String.equal(
+          Order.print(MakeTerm.semantic_source(next)),
+          text ++ "2",
+        ),
+      );
+      same_parse(~root, next);
+    },
+  );
+
 let tests = (
   "IncrementalLaw",
   [
+    Alcotest.test_case("adopted ids in a reused member", `Quick, adopted),
     Alcotest.test_case(
       "a moved tuple keeps its term and takes its new position",
       `Quick,
