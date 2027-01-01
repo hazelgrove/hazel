@@ -149,7 +149,7 @@ test D.read(D.next(D.start)) == 2 end;
 # Order(a) is the signature of modules that can compare two values #
 # of type a. #
 type Order(a) = { let less : (a, a) -> Bool } in
-module Up : Order(Int) = { type T = Int; let less(x, y) = x < y } in
+module Up : Order(Int) = { let less(x, y) = x < y } in
 
 # max works for every type that has an ordering. A lowercase type name #
 # that is not defined, like a here, becomes a type parameter. #
