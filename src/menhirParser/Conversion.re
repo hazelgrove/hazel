@@ -300,7 +300,9 @@ module BinHoleChain = {
           rest,
         ),
       )
-    | _ => None
+    | None
+    | Some([])
+    | Some([_]) => None
     };
 
   let unsupported = () => raise(Failure("MultiHole not supported"));
