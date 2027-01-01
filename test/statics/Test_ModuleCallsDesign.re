@@ -1334,6 +1334,8 @@ let call_mismatch = source => {
       }),
     ] =>
     true
+  /* Any extra mark, including a new kind of error, would make the
+     example fail for a reason other than the intended mismatch. */
   | _ =>
     Alcotest.fail(
       String.concat(
