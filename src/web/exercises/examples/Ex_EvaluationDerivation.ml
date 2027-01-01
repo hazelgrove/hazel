@@ -11,26 +11,26 @@ let exercise : Exercise.t =
          max_points = 10;
          prelude =
            {
-             format = 5;
+             format = 6;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
                 false)))(relatives((siblings(()((Grout((id \
                 4142fcba-10d7-46a5-aa4f-39e5e83fea37)(shape Convex)(spaces \
-                0))))))(ancestors())))(caret \
+                0)(written false))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                 -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text = "\194\191\n";
            };
          setup =
            {
-             format = 5;
+             format = 6;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
                 false)))(relatives((siblings(()((Grout((id \
                 54bc9a91-0c32-4fce-a146-23a705a914c1)(shape Convex)(spaces \
-                0))))))(ancestors())))(caret \
+                0)(written false))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                 -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text = "\194\191\n";
@@ -43,7 +43,7 @@ let exercise : Exercise.t =
                    {
                      jdmt =
                        {
-                         format = 5;
+                         format = 6;
                          zipper =
                            "((selection((focus Left)(content())(mode \
                             Normal)(anchor_caret Outer)(smart_rounded \

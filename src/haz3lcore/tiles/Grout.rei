@@ -7,8 +7,11 @@ type t = {
   id: Util.Id.t,
   shape,
   spaces: int,
+  /* A written operand marker supplies a type in `1:¿+2`. An editor gap
+     left by deleting the first plus in `x:++A` does not. */
+  written: bool,
 };
-let mk: (~id: Util.Id.t=?, ~spaces: int=?, shape) => t;
+let mk: (~id: Util.Id.t=?, ~spaces: int=?, ~written: bool=?, shape) => t;
 let equal: (t, t) => bool;
 let id: t => Util.Id.t;
 let shapes: t => (Nib.Shape.t, Nib.Shape.t);

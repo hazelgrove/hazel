@@ -131,9 +131,9 @@ module Update = {
           );
         {
           ...updated,
-          model: {
-            model: updated.model,
-          },
+          model:
+            phys_equal(updated.model, model.model)
+              ? model : { model: updated.model },
         };
       }) {
       | Haz3lcore.Action.Failure.Exception(t) =>

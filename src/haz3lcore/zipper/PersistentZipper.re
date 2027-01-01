@@ -1,11 +1,11 @@
 open Util;
 
-/* Saved editors and exports contain drawer folds and probe focus in the zipper.
-   Check their format before any attempt at text recovery. */
+/* A saved editor records written holes, probe focus and drawer folds.
+   Check its format before any attempt at text recovery. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type format = int;
 exception Unsupported_format(string);
-let current_format = 5;
+let current_format = 6;
 let check_format = n =>
   n == current_format
     ? n
@@ -213,7 +213,9 @@ let from_backup_text = (backup_text: string, ~root): Zipper.t =>
     Zipper.init();
   };
 
-let unpersist = (persisted: t, ~root) =>
+let unpersist = (persisted: t, ~root) => {
+  /* Bundled exercises construct records directly, bypassing both decoders. */
+  ignore(check_format(persisted.format));
   if (String.equal(persisted.zipper, "")) {
     from_backup_text(persisted.backup_text, ~root);
   } else {
@@ -227,6 +229,7 @@ let unpersist = (persisted: t, ~root) =>
       from_backup_text(persisted.backup_text, ~root);
     };
   };
+};
 
 /* For a built-in slide, read the original models only once, and only if
    the text matches. Keep no parsed editor or generated ids. */

@@ -8,19 +8,19 @@ let exercise : DerivationExercise.spec =
       max_points = 10;
       prelude =
         {
-          format = 5;
+          format = 6;
           zipper =
             "((selection((focus Left)(content())(mode Normal)(anchor_caret \
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
              efc74579-6572-44f2-aee4-ded4e05dfd42)(shape Convex)(spaces \
-             0))))))(ancestors())))(caret \
+             0)(written false))))))(ancestors())))(caret \
              Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
              -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
           backup_text = "\194\191\n";
         };
       setup =
         {
-          format = 5;
+          format = 6;
           zipper =
             "((selection((focus Left)(content())(mode Normal)(anchor_caret \
              Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -84,7 +84,7 @@ let exercise : DerivationExercise.spec =
              44416a57-b035-4143-878e-d9e4ebd3069c)(content(Whitespace\" \
              \"))))))))))((Grout((id \
              32e53e29-00db-400c-ac2d-f50181ae32e4)(shape Convex)(spaces \
-             0))))))(ancestors())))(caret \
+             0)(written false))))))(ancestors())))(caret \
              Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
              -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
           backup_text =
@@ -99,7 +99,7 @@ let exercise : DerivationExercise.spec =
                 {
                   jdmt =
                     {
-                      format = 5;
+                      format = 6;
                       zipper =
                         "((selection((focus Left)(content())(mode \
                          Normal)(anchor_caret Outer)(smart_rounded \
@@ -164,7 +164,7 @@ let exercise : DerivationExercise.spec =
                       {
                         jdmt =
                           {
-                            format = 5;
+                            format = 6;
                             zipper =
                               "((selection((focus Left)(content())(mode \
                                Normal)(anchor_caret Outer)(smart_rounded \
@@ -198,7 +198,7 @@ let exercise : DerivationExercise.spec =
                       {
                         jdmt =
                           {
-                            format = 5;
+                            format = 6;
                             zipper =
                               "((selection((focus Left)(content())(mode \
                                Normal)(anchor_caret Outer)(smart_rounded \

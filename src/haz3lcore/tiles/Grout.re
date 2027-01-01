@@ -15,11 +15,15 @@ type t = {
   id: Id.t,
   shape,
   spaces: int,
+  /* A written operand marker supplies a type in `1:¿+2`. An editor gap
+     left by deleting the first plus in `x:++A` does not. */
+  written: bool,
 };
-let mk = (~id=?, ~spaces=0, shape: shape): t => {
+let mk = (~id=?, ~spaces=0, ~written=false, shape: shape): t => {
   id: Option.value_or_thunk(id, ~default=Id.mk),
   shape,
   spaces,
+  written,
 };
 let equal = (a: t, b: t) => a.shape == b.shape;
 let id = g => g.id;

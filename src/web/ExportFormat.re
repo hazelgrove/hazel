@@ -21,10 +21,14 @@ let unwrap = envelope => {
   envelope.data;
 };
 
-let read = (decode, file) =>
-  try(file |> Yojson.Safe.from_string |> decode) {
+/* Scratchpad S-expressions and JSON imports must both unwind before
+   the page or the undo stack is changed. */
+let decode_import = (decode, file) =>
+  try(decode(file)) {
   | _ => raise(Refused)
   };
+let read = (decode, file) =>
+  decode_import(file => file |> Yojson.Safe.from_string |> decode, file);
 
 /* Browser entries and the Exercises payload use S-expressions. Check
    the version before decoding any field, just as for the outer file. */

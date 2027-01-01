@@ -1118,8 +1118,11 @@ module Update = {
         | Code({ agent, _ }) =>
           let new_data =
             data
-            |> Sexplib.Sexp.of_string
-            |> CellEditor.Model.persistent_of_sexp
+            |> ExportFormat.decode_import(data =>
+                 data
+                 |> Sexplib.Sexp.of_string
+                 |> CellEditor.Model.persistent_of_sexp
+               )
             |> CellEditor.Model.unpersist(~settings=settings.core);
           WorkerClient.cancel();
 

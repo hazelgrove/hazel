@@ -9072,12 +9072,7 @@ let fold_tests = [
     "Inner caret after a grout matches printed hole width",
     `Quick,
     () => {
-      let g = spaces =>
-        Piece.Grout({
-          id: Id.mk(),
-          shape: Convex,
-          spaces,
-        });
+      let g = spaces => Piece.Grout(Grout.mk(~spaces, Convex));
       let z_of = spaces =>
         Zipper.unzip(
           ~direction=Left,

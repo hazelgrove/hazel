@@ -151,8 +151,8 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
     autoprobe_mode: mode,
   });
   let all: Export.all = {
-    settings: Settings.Store.export(),
     format: Haz3lcore.PersistentZipper.current_format,
+    settings: Settings.Store.export(),
     explainThisModel: ExplainThisModel.Store.export(),
     scratch: Lazy.force(empty_slide),
     documentation: Lazy.force(empty_slide),
@@ -574,9 +574,70 @@ let window_blur_releases_cmd = () => {
   check(bool, "Cmd is held after the window's blur", false, held());
 };
 
+/* A rejected file must leave the editor and its history available. */
+let rejected_imports = () => {
+  let m = Lazy.force(waiting_start);
+  let rejected = (label, action) => {
+    module Js = Js_of_ocaml.Js;
+    let messages = ref([]);
+    let alert =
+      Js.wrap_callback(message =>
+        messages := [Js.to_string(message), ...messages^]
+      );
+    let after =
+      FakePage.with_props(
+        FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
+        update(action, m)
+      );
+    let crashed = Option.is_some(CrashHandling.current_exception^);
+    if (crashed) {
+      ignore(update(Globals(ClearException), m));
+    };
+    check(bool, label ++ " did not crash", false, crashed);
+    check(
+      list(string),
+      label ++ " explained the refusal",
+      [ExportFormat.message],
+      messages^,
+    );
+    check(
+      bool,
+      label ++ " kept the page and history",
+      true,
+      phys_equal(m, after),
+    );
+  };
+  let saved = {
+    ...small_export(Off),
+    format: 1,
+  };
+  let file = saved |> Export.to_json |> Yojson.Safe.to_string;
+  let scratch =
+    CellEditor.Model.from_persistent_zipper(
+      ~root=Exp,
+      {
+        ...Haz3lcore.PersistentZipper.of_text("1"),
+        format: 1,
+      },
+    )
+    |> CellEditor.Model.sexp_of_persistent
+    |> Sexplib.Sexp.to_string;
+  rejected("submission", Globals(FinishImportAll(Some(file))));
+  rejected("log", Globals(Log(FinishImport(Some(file)))));
+  rejected(
+    "scratchpad",
+    Editors(Scratch(FinishImportScratchpad(Some(scratch)))),
+  );
+};
+
 let tests = (
   "LivePage",
   [
+    test_case(
+      "unsupported imports keep the editor usable",
+      `Quick,
+      rejected_imports,
+    ),
     test_case(
       "a crash in calculate keeps the live page's state",
       `Quick,

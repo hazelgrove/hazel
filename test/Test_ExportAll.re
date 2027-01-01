@@ -454,6 +454,7 @@ let reject_old_editors = () => {
     | exception (P.Unsupported_format(msg)) =>
       check(bool, "diagnostic", true, String.length(msg) > 0)
     };
+  rejected(editor => P.unpersist(editor, ~root=Exp));
   rejected(roundtrip);
   rejected(editor => P.t_of_yojson(P.yojson_of_t(editor)));
 };

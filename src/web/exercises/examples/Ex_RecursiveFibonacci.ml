@@ -14,20 +14,20 @@ let exercise : Exercise.t =
            { test_validation = 1; mutation_testing = 1; impl_grading = 2 };
          prelude =
            {
-             format = 5;
+             format = 6;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
                 false)))(relatives((siblings(()((Grout((id \
                 2af57678-102b-4438-ac42-17e459994d2e)(shape Convex)(spaces \
-                0))))))(ancestors())))(caret \
+                0)(written false))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                 -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text = "\194\191\n";
            };
          correct_impl =
            {
-             format = 5;
+             format = 6;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -132,7 +132,7 @@ let exercise : Exercise.t =
                 7e6bbab7-e654-46dc-a455-4e445eae6462)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 594e2462-c189-41c8-99a1-28f20098b356)(content(Whitespace\" \
                 \")))))((Grout((id acbb5393-7a49-429b-8ad3-0d5172b56c63)(shape \
-                Convex)(spaces 0))))))(ancestors())))(caret \
+                Convex)(spaces 0)(written false))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                 -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text =
@@ -146,13 +146,13 @@ let exercise : Exercise.t =
            {
              tests =
                {
-                 format = 5;
+                 format = 6;
                  zipper =
                    "((selection((focus Left)(content())(mode \
                     Normal)(anchor_caret Outer)(smart_rounded \
                     false)))(relatives((siblings(()((Grout((id \
                     4b1de491-bcca-45eb-ac42-363ef5e29e4d)(shape Convex)(spaces \
-                    0))))))(ancestors())))(caret \
+                    0)(written false))))))(ancestors())))(caret \
                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                     -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                  backup_text = "\194\191\n";
@@ -162,7 +162,7 @@ let exercise : Exercise.t =
            };
          your_impl =
            {
-             format = 5;
+             format = 6;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -200,11 +200,11 @@ let exercise : Exercise.t =
                 019622f8-94e1-4bc6-a432-d7c3743b59e3)(content(Whitespace\" \
                 \")))))))))(Grout((id \
                 2a36e02f-5b47-4f87-98f6-c27c3910b2c3)(shape Convex)(spaces \
-                0)))(Secondary((id \
+                0)(written false)))(Secondary((id \
                 a7fd3784-835a-4867-b49b-855b1b184256)(content(Whitespace\"\\n\")))))))))(Secondary((id \
                 ad6ddecf-06bb-446d-bf59-35d9450629aa)(content(Whitespace\" \
                 \")))))((Grout((id 6612b274-1a79-4800-bca5-3d33604bcf33)(shape \
-                Convex)(spaces 0))))))(ancestors())))(caret \
+                Convex)(spaces 0)(written false))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                 -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text =
@@ -215,7 +215,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
-                   format = 5;
+                   format = 6;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -364,7 +364,7 @@ let exercise : Exercise.t =
                       3bc8a310-aa4c-4145-909e-7e708c760a97)(content(Whitespace\" \
                       \")))))((Grout((id \
                       df31a9f5-448f-4464-98aa-d575516b0216)(shape \
-                      Convex)(spaces 0))))))(ancestors())))(caret \
+                      Convex)(spaces 0)(written false))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                       -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                    backup_text =
@@ -380,7 +380,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
-                   format = 5;
+                   format = 6;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -498,7 +498,7 @@ let exercise : Exercise.t =
                       35777fa2-52a2-46dd-b39e-4ab07077875e)(content(Whitespace\" \
                       \")))))((Grout((id \
                       4a85c9d5-d254-400f-bf23-0d2c85cdc9ee)(shape \
-                      Convex)(spaces 0))))))(ancestors())))(caret \
+                      Convex)(spaces 0)(written false))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                       -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                    backup_text =
@@ -515,7 +515,7 @@ let exercise : Exercise.t =
            {
              tests =
                {
-                 format = 5;
+                 format = 6;
                  zipper =
                    "((selection((focus Left)(content())(mode \
                     Normal)(anchor_caret Outer)(smart_rounded \
@@ -728,7 +728,7 @@ let exercise : Exercise.t =
                     CellJoin))))(Secondary((id \
                     205536c5-f7ec-47d5-bcac-e11c1bd21d6e)(content(Whitespace\"\\n\")))))((Grout((id \
                     54990759-6182-441d-8acf-d41a18993b8e)(shape Convex)(spaces \
-                    0))))))(ancestors())))(caret \
+                    0)(written false))))))(ancestors())))(caret \
                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                     -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                  backup_text =
