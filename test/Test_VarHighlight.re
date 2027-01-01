@@ -1392,7 +1392,7 @@ let tests = (
     test_ctr_use_from_outside_module,
     test_ctr_at_result_type(
       "Constructor: a sum given a local name keeps its constructors' definitions",
-      "module M = { type T = + A + Other(Int) } in type T = M.T in case Other(0) | Other(_) => 1 | A => 2 end",
+      "module M = { type T = + A + Other(Int) } in type T = M.T in case (Other(0) : T) | Other(_) => 1 | A => 2 end",
     ),
     test_ctr_at_result_type(
       "Constructor: explicit and implicit uses select the same module declaration",

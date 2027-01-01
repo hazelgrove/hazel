@@ -361,9 +361,9 @@ let constructor_tests = (
       ~expect=Some("ne"),
     ),
     tydi_test(
-      ~name="Constructor of a module's sum given a local name",
+      ~name="Qualified constructor at a local name for the sum",
       ~code=
-        "module M = { type T = +Apple +Pear(Int) } in type T = M.T in let x : T = App¦",
+        "module M = { type T = +Apple +Pear(Int) } in type T = M.T in let x : T = M.App¦",
       ~expect=Some("le"),
     ),
   ],
