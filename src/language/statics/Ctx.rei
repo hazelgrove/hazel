@@ -90,10 +90,17 @@ type t =
     use_mode: option(Operators.mode), // None if elaboration has already occurred
     entries: list(entry),
     size: int,
+    /* Names declared by surrounding modules and signatures, for the hint
+       at an unbound type name. These introduce no bindings. */
+    type_items: list(string),
   };
 
+/* The very same scope, including the numeric mode. */
+let shared: (t, t) => bool;
 /* Entries are newest first. The use mode is absent after elaboration. */
 let of_entries: (~use_mode: option(Operators.mode)=?, list(entry)) => t;
+let with_type_items: (t, list(string)) => t;
+let at_type_item: (t, string) => t;
 let empty: t;
 let empty_pre_elaboration: t;
 let empty_post_elaboration: t;
@@ -130,12 +137,10 @@ let normal_scope: t => list(entry);
    a binding says names only what was bound before it. So a type with these names
    means the same in two ctxs for which this is one object. */
 let scope_of: (t, list(TyVar.t)) => list(entry);
-/* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
-   analysis consed onto its entries) to [onto] extended by the same entries, and
-   anything else to None. It is for repairing every ctx of an analyzed subtree
-   at once, so the rebuilt ctxs are memoized and shared: mapping them all
-   costs the number of distinct prefix cells, not the sum of their lengths. */
-let retail: (~from: t, ~onto: t, t) => option(t);
+/* Replace the physical tail [from] with [onto]. If we reach [preserve]
+   first, leave that tail alone. Other contexts give None. Memoizing
+   rebuilt prefixes shares work across the entire analyzed subtree. */
+let retail: (~from: t, ~onto: t, ~preserve: t=?, unit, t) => option(t);
 
 let lookup_tvar_entry: (t, TyVar.t) => option(tvar_entry);
 let lookup_tvar: (t, TyVar.t) => option(kind);
@@ -191,6 +196,10 @@ let is_base_typ: TyVar.t => bool;
 
 /* ctx_after must extend ctx_before. */
 let added_bindings: (t, t) => t;
+
+/* Can a probe reuse these bindings? Ignore use mode and stop at the
+   shared tail of the two extensions. */
+let same_entries: (t, t) => bool;
 let filter_shadowed: t => t;
 let filter_stepper_filter_variables: t => t;
 

@@ -61,7 +61,7 @@ let in_store = (part): bool => {
       | Lessons =>
         List.map(TutorialSettings.lessons, ~f=l => Store.Tutorial(l.id)) |> at
       | Exercises =>
-        List.map(ExerciseSettings.exercises, ~f=spec =>
+        List.map(ExerciseSettings.exercises(), ~f=spec =>
           Store.Exercise(ExercisesMode.Model.id_of_spec(spec))
         )
         |> at
@@ -102,30 +102,29 @@ let kind_of = (e: ExercisesMode.Model.exercise) =>
   };
 
 let index_of_kind = kind =>
-  List.findi_exn(ExerciseSettings.exercises, ~f=(_, spec) =>
-    Poly.equal(
-      kind,
-      kind_of(
-        ExercisesMode.Model.exercise_of_spec(
-          ~settings=Language.CoreSettings.on,
-          ~instructor_mode=true,
-          spec,
-        ),
-      ),
-    )
+  List.findi_exn(ExerciseSettings.exercises(), ~f=(_, spec) =>
+    switch (spec, kind) {
+    | (Exercise.Code(_), `Code)
+    | (Derivation(_), `Derivation)
+    | (Theorem(_), `Theorem) => true
+    | _ => false
+    }
   )
   |> fst;
 
-let answer = (kind): Page.Update.t =>
-  MakeActive(
-    Exercises(
-      switch (kind) {
-      | `Code => Code(Cell(YourImpl, MainEditor))
-      | `Derivation => Derivation(InCell(Setup, MainEditor))
-      | `Theorem => TheoremExercise(Lemmas(MainEditor))
-      },
-    ),
+let first_spec = kind =>
+  List.nth_exn(ExerciseSettings.exercises(), index_of_kind(kind));
+
+/* The editor of the answer to an exercise. */
+let answer_editor = (kind): Editors.Selection.t =>
+  Exercises(
+    switch (kind) {
+    | `Code => Code(Cell(YourImpl, MainEditor))
+    | `Derivation => Derivation(InCell(Setup, MainEditor))
+    | `Theorem => TheoremExercise(Lemmas(MainEditor))
+    },
   );
+let answer = (kind): Page.Update.t => MakeActive(answer_editor(kind));
 
 let config_cell: Page.Update.t =
   MakeActive(Configuration(Cell(MainEditor)));
@@ -143,7 +142,7 @@ let leaving_saves =
   });
 
 let exercise_after = i =>
-  exercise((i + 1) % List.length(ExerciseSettings.exercises));
+  exercise((i + 1) % List.length(ExerciseSettings.exercises()));
 
 let leaving_an_exercise = kind => {
   let i = index_of_kind(kind);
@@ -335,10 +334,8 @@ let undo_of_instructor_toggle =
     check(bool, "saved after undoing the toggle", true, stored());
   });
 
-let spec_of = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind));
 let stored_exercise = kind =>
-  spec_of(kind)
+  first_spec(kind)
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
@@ -355,7 +352,7 @@ let instructor_edits = () => {
     paste,
   ];
   let goal =
-    switch (spec_of(`Derivation)) {
+    switch (first_spec(`Derivation)) {
     | Derivation(spec) =>
       DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
     | Code(_)
@@ -423,8 +420,8 @@ let entry_after = (~edit=[], kind): ExercisesMode.Model.persistent_exercise => {
     );
   ExercisesMode.Store.load_exercise(
     ~settings=Language.CoreSettings.on,
-    ExercisesMode.Model.id_of_spec(spec_of(kind)),
-    spec_of(kind),
+    ExercisesMode.Model.id_of_spec(first_spec(kind)),
+    first_spec(kind),
     ~instructor_mode=true,
   );
 };
@@ -496,8 +493,8 @@ let corrections_are_seen =
          );
     let text = (e: Haz3lcore.Editor.t) =>
       Haz3lcore.PersistentZipper.to_string(e.state.zipper);
-    let code: CodeExercise.transitionary_spec = {
-      id: Exercise.id_of(spec_of(`Code)),
+    let code: CodeExercise.p(string) = {
+      id: Exercise.id_of(first_spec(`Code)),
       title: "New title",
       module_name: "NewModule",
       prompt: "New prompt",
@@ -538,7 +535,7 @@ let corrections_are_seen =
     ) {
     | Code(e) =>
       check(
-        testable(CodeExercise.pp_transitionary_spec, Poly.equal),
+        testable(CodeExercise.pp_p(Fmt.Dump.string), Poly.equal),
         "corrected code exercise with the student's tests and implementation",
         {
           ...code,
@@ -554,7 +551,7 @@ let corrections_are_seen =
     | Theorem(_) => fail("not a code exercise")
     };
     let derivation: DerivationExercise.transitionary_spec = {
-      id: Exercise.id_of(spec_of(`Derivation)),
+      id: Exercise.id_of(first_spec(`Derivation)),
       title: "New derivation",
       module_name: "NewDerivation",
       prompt: "New derivation prompt",
@@ -650,18 +647,55 @@ let import_all_keeps_what_the_file_lacks =
     check(bool, "the edit is stored", true, in_store(Documentation));
   });
 
+let with_undo_and_redo = () => {
+  let m = run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
+  check(bool, "something to undo", false, List.is_empty(m.undo_stack));
+  check(bool, "something to redo", false, List.is_empty(m.redo_stack));
+  m;
+};
+
 /* An undo entry does not hold what the store had, so an import cannot be
    undone in part: there is nothing left to undo or redo. */
 let import_all_ends_the_undo_history =
   with_clean_store(() => {
     let file = file_without_documentation();
-    let m =
-      run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
-    check(bool, "something to undo", false, List.is_empty(m.undo_stack));
-    check(bool, "something to redo", false, List.is_empty(m.redo_stack));
+    let m = with_undo_and_redo();
     let m = run(m, Globals(FinishImportAll(Some(file))));
     check(int, "undo", 0, List.length(m.undo_stack));
     check(int, "redo", 0, List.length(m.redo_stack));
+  });
+
+let rejected_import_keeps_history =
+  with_clean_store(() => {
+    module Js = Js_of_ocaml.Js;
+    let file =
+      {
+        ...Test_LivePage.small_export(Off),
+        settings: "(",
+      }
+      |> Export.to_json
+      |> Yojson.Safe.to_string;
+    let before = with_undo_and_redo();
+    let alerted = ref(false);
+    let alert = Js.wrap_callback(_ => alerted := true);
+    let after =
+      FakePage.with_props(
+        FakePage.window, [("alert", Js.Unsafe.inject(alert))], () =>
+        run(before, Globals(FinishImportAll(Some(file))))
+      );
+    check(bool, "rejection alert", true, alerted^);
+    check(
+      bool,
+      "undo preserved",
+      true,
+      phys_equal(before.undo_stack, after.undo_stack),
+    );
+    check(
+      bool,
+      "redo preserved",
+      true,
+      phys_equal(before.redo_stack, after.redo_stack),
+    );
   });
 
 /* A share link named like a scratchpad leaves that one alone. */
@@ -897,11 +931,11 @@ let busy = (m: History.Model.t): History.Model.t => {
   let on_screen = List.nth_exn(scratchpads, current);
   let on_screen =
     switch (on_screen.kind) {
-    | Code({ editor, _ }) => {
+    | Code(code) => {
         ...on_screen,
         kind:
           Code({
-            editor,
+            ...code,
             agent: {
               ...agent,
               awaiting_response: Some(agent.chat_system.current),
@@ -939,6 +973,119 @@ let leaving_a_busy_conversation =
     check(bool, "left to a later autosave", false, stored());
     let _: History.Model.t = run(m, Editors(Scratch(AddSlide)));
     check(bool, "stored on leaving", true, stored());
+  });
+
+/* Save through the page, then get both the ids and folds from the
+   newly loaded slide. No ids from the first session are passed to it. */
+let reload_folds =
+  with_clean_store(() => {
+    let module_row = m => {
+      let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
+      Haz3lcore.(
+        switch (List.nth_exn(scratchpads, current).kind) {
+        | Drv(_) => fail("expected a code slide")
+        | Code({ editor, outline, _ }) =>
+          let source =
+            MakeTerm.semantic_source(editor.editor.editor.state.zipper);
+          let rows = Outline.build(Outline.create(), source);
+          switch (rows) {
+          | [
+              { kind: Module, children: [{ kind: Module, id, _ }, ..._], _ },
+              ..._,
+            ] => (
+              id,
+              Lazy.force(outline),
+            )
+          | _ => fail("missing nested module: " ++ OutlineHarness.show(rows))
+          };
+        }
+      );
+    };
+    let reload = (m, folded) => {
+      let (id, previous) = module_row(m);
+      let m = run(m, Editors(Scratch(FoldOutline(id))));
+      Page.Store.save(m.current);
+      let restored = History.Model.load();
+      let (id, outline) = module_row(restored);
+      check(bool, "a new outline", false, phys_equal(previous, outline));
+      check(
+        bool,
+        "the restored member's fold",
+        true,
+        List.equal(
+          Util.Id.equal,
+          folded ? [id] : [],
+          OutlineControl.folded(outline),
+        ),
+      );
+      restored;
+    };
+    let text = "module M = {module N = {let x = 1}} in M.N.x";
+    let m = run(open_in(Scratch), Globals(ActiveEditor(Paste(text))));
+    let m = reload(m, true);
+    ignore(reload(m, false));
+  });
+
+let focus_command =
+  with_clean_store(() => {
+    let offered = (m: History.Model.t) => {
+      let cursor =
+        Page.Selection.get_cursor_info(
+          ~inject=_ => Ui_effect.Ignore,
+          ~selection=m.current.selection,
+          m.current,
+        );
+      List.count(cursor.contextual_actions, ~f=(a: ContextualAction.t) =>
+        Poly.equal(a.id, FocusOutline) && Option.is_some(a.update_action)
+      );
+    };
+    let m = open_in(Scratch);
+    check(int, "code slide", 1, offered(m));
+    check(
+      int,
+      "derivation slide",
+      0,
+      offered(run(m, Editors(Scratch(AddDrvSlide)))),
+    );
+    check(int, "documentation", 1, offered(open_in(Documentation)));
+    check(int, "tutorial", 0, offered(open_in(Tutorial)));
+  });
+
+/* The folds are stored under the slide's name, and the outline may not have
+   been shown since the slide was loaded. */
+let folds_follow_a_rename =
+  with_clean_store(() => {
+    let folds =
+      Sexplib.Sexp.to_string(
+        Sexplib.Std.sexp_of_list(Util.Id.sexp_of_t, [Util.Id.mk()]),
+      );
+    Page.Store.save(open_in(Scratch).current);
+    HazelDB.kv_save("outline:scratch:Scratchpad 1", folds);
+    let loaded =
+      ScratchMode.Persist.load_scratchpad(
+        ~settings=Language.CoreSettings.on,
+        "scratch",
+        "Scratchpad 1",
+      );
+    ScratchMode.Persist.save_current(
+      ~autosave=false,
+      "scratch",
+      {
+        current: 0,
+        scratchpads: [
+          {
+            ...loaded,
+            name: "Renamed",
+          },
+        ],
+      },
+    );
+    check(
+      option(string),
+      "stored under the new name",
+      Some(folds),
+      HazelDB.kv_get("outline:scratch:Renamed"),
+    );
   });
 
 let mode_menu_value = (m: History.Model.t): option(string) => {
@@ -1067,7 +1214,7 @@ module Law = {
       Store.key_to_string(
         Exercise(
           ExercisesMode.Model.id_of_spec(
-            List.nth_exn(ExerciseSettings.exercises, i),
+            List.nth_exn(ExerciseSettings.exercises(), i),
           ),
         ),
       )
@@ -1103,7 +1250,7 @@ module Law = {
          )
       |> lesson_text;
     | Exercise(i) =>
-      let spec = List.nth_exn(ExerciseSettings.exercises, i);
+      let spec = List.nth_exn(ExerciseSettings.exercises(), i);
       ExercisesMode.Store.load_exercise(
         ~settings,
         ExercisesMode.Model.id_of_spec(spec),
@@ -1633,7 +1780,7 @@ module Corrections = {
     );
 
   let code_spec = () => {
-    switch (spec_of(`Code)) {
+    switch (first_spec(`Code)) {
     | Code(s) => s
     | Derivation(_)
     | Theorem(_) => fail("expected code")
@@ -1697,7 +1844,7 @@ module Corrections = {
     | Code(m) =>
       let expected = put_main_editor(~selection=edited, corrected, answer);
       check(
-        testable(pp_transitionary_spec, Poly.equal),
+        testable(pp_p(Fmt.Dump.string), Poly.equal),
         "student edit and current starter, tests and points",
         map(expected, text, text),
         map(
@@ -1820,7 +1967,7 @@ module Corrections = {
 /* A readable code prompt from another format must not become an override. */
 let incompatible_entry =
   with_clean_store(() => {
-    let spec = spec_of(`Code);
+    let spec = first_spec(`Code);
     let id = Exercise.id_of(spec);
     let key = Store.key_to_string(Exercise(id));
     let answer = "(PCode ((editors ())(prompt " ++ mark ++ ")))";
@@ -1850,14 +1997,14 @@ let incompatible_entry =
 let import_unmatched_exercises =
   with_clean_store(() => {
     let settings = Language.CoreSettings.on;
-    let proof = Exercise.id_of(spec_of(`Derivation));
-    let code = Exercise.id_of(spec_of(`Code));
+    let proof = Exercise.id_of(first_spec(`Derivation));
+    let code = Exercise.id_of(first_spec(`Code));
     let unknown = Haz3lcore.Id.mk();
     let answer =
       ExercisesMode.Store.load_exercise(
         ~settings,
         code,
-        spec_of(`Code),
+        first_spec(`Code),
         ~instructor_mode=false,
       );
     let stored = id => HazelDB.kv_get(Store.key_to_string(Exercise(id)));
@@ -1874,7 +2021,7 @@ let import_unmatched_exercises =
     ExercisesMode.Store.import(
       ~report=message => warnings := [message, ...warnings^],
       data,
-      ~exercise_specs=ExerciseSettings.exercises,
+      ~exercise_specs=ExerciseSettings.exercises(),
       ~settings,
       ~instructor_mode=false,
     );
@@ -1898,12 +2045,13 @@ let import_unmatched_exercises =
 let import_independent_exercises =
   with_clean_store(() => {
     let settings = Language.CoreSettings.on;
-    let spec = spec_of(`Code);
+    let spec = first_spec(`Code);
     let key = Exercise.id_of(spec);
     let code = Haz3lcore.Id.to_string(key);
     let proof =
-      Haz3lcore.Id.to_string(Exercise.id_of(spec_of(`Derivation)));
-    let theorem = Haz3lcore.Id.to_string(Exercise.id_of(spec_of(`Theorem)));
+      Haz3lcore.Id.to_string(Exercise.id_of(first_spec(`Derivation)));
+    let theorem =
+      Haz3lcore.Id.to_string(Exercise.id_of(first_spec(`Theorem)));
     /* A bad theorem id fails in Id.t_of_sexp, outside Sexplib's own
        conversion errors. The exercise key itself is valid. */
     let result = "((stepper ())(theorems ((thm_map ((bad ((stepper_view ((root ((step_kind (MissingStep ())) (next_step ()))))))))))))";
@@ -1925,7 +2073,7 @@ let import_independent_exercises =
     ExercisesMode.Store.import(
       ~report=message => warnings := [message, ...warnings^],
       data,
-      ~exercise_specs=ExerciseSettings.exercises,
+      ~exercise_specs=ExerciseSettings.exercises(),
       ~settings,
       ~instructor_mode=true,
     );
@@ -1953,6 +2101,9 @@ let import_independent_exercises =
   });
 
 let quick = (name, f) => test_case(name, `Quick, f);
+/* These cases load the documentation, configuration or an entire
+   import. Keep their full save and export checks in the slow run. */
+let slow = (name, f) => test_case(name, `Slow, f);
 
 let tests = (
   "SaveLeft",
@@ -1976,7 +2127,7 @@ let tests = (
         Lessons,
       ),
     ),
-    quick(
+    slow(
       "leaving a documentation slide",
       leaving_saves(~mode=Documentation, ~leave=slide(1), Documentation),
     ),
@@ -1996,7 +2147,7 @@ let tests = (
         Scratchpads,
       ),
     ),
-    quick(
+    slow(
       "leaving Documentation for a config slide",
       leaving_saves(
         ~mode=Documentation,
@@ -2017,7 +2168,7 @@ let tests = (
         Exercises,
       ),
     ),
-    quick(
+    slow(
       "leaving Configuration",
       leaving_saves(
         ~mode=Config,
@@ -2047,11 +2198,11 @@ let tests = (
       hidden_tab_then_export,
     ),
     quick("undo of the instructor toggle", undo_of_instructor_toggle),
-    quick(
+    slow(
       "Import All saves the page first",
       import_all_keeps_what_the_file_lacks,
     ),
-    quick(
+    slow(
       "instructor edits survive student mode",
       instructor_edits_survive_student_mode,
     ),
@@ -2059,6 +2210,10 @@ let tests = (
     quick(
       "Import All ends the undo history",
       import_all_ends_the_undo_history,
+    ),
+    quick(
+      "a rejected import keeps undo and redo",
+      rejected_import_keeps_history,
     ),
     quick(
       "a share link keeps the scratchpad",
@@ -2073,6 +2228,9 @@ let tests = (
       slide_names_keep_the_keys_apart,
     ),
     quick("leaving a busy conversation", leaving_a_busy_conversation),
+    quick("reloading a folded then unfolded member", reload_folds),
+    quick("offer Focus Outline only on code slides", focus_command),
+    quick("folds follow a renamed slide", folds_follow_a_rename),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ]
   @ [quick("copied premise", ProofCorrections.copied_premise)]

@@ -34,9 +34,9 @@ module Model: {
   let unpersist: (TheoremExercise.spec, persistent) => t;
   let of_spec: TheoremExercise.spec => t;
   let spec_of_t: t => TheoremExercise.spec;
-  let export_module: t => string;
   let get_problem_editors:
-    t => list((option(string), list(CodeEditable.Model.t)));
+    t => list((option(string), list(CellEditor.Model.t)));
+  let map_editors: (~cell: CellEditor.Model.t => CellEditor.Model.t, t) => t;
   /* That the lemmas change what the goal means (Redefinitions.message) */
   let redefinitions: t => option(list(Redefinitions.part));
 };

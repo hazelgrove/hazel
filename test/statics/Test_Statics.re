@@ -9,6 +9,7 @@ let tests =
     Test_Statics_Sums.tests,
     Test_Statics_ParameterizedTypes.tests,
     Test_Statics_TypeFunctions.tests,
+    Test_Statics_TypeGroups.tests,
     Test_Statics_ImplicitQuantification.tests,
     Test_Statics_DeferredTypAp.tests,
     Test_Statics_Void.tests,
@@ -39,6 +40,7 @@ let tests =
   @ [
     Test_Statics_Fixpoint.tests,
     Test_Statics_Properties.tests,
+    Test_Statics_Messages.tests,
     Test_Statics_AlphaRenaming.tests,
     Test_Statics_Kinds.tests,
     Test_Statics_EntrySpellings.tests,
@@ -56,4 +58,5 @@ let tests =
     Test_Statics_Parens.tests,
     Test_Statics_Settling.tests,
     Test_Statics_Proof.tests,
+    Test_Statics_DynamicError.tests,
   ];

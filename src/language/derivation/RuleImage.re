@@ -402,8 +402,10 @@ let rec to_rule: (rule_set, t) => option(Rule.t) =
       | _ as rule => to_rule(RecursiveALFA, rule)
     );
 
-let all_rules_of_rule_set: rule_set => list(t) = rule_set =>
-  all |> List.filter(~f=rule => to_rule(rule_set, rule) |> Option.is_some);
+let all_rules_of_rule_set = rule_set =>
+  List.filter_map(all, ~f=image =>
+    Option.map(to_rule(rule_set, image), ~f=rule => (image, rule))
+  );
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =

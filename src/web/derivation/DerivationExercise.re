@@ -278,10 +278,30 @@ type spec = p(Zipper.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type transitionary_spec = p(string);
 
+let pos_after_add_premise = (~pos, ~index): pos => {
+  let (i, tree_pos) = get_trees_pos(pos);
+  Trees(i, Tree.pos_child(tree_pos, index));
+};
+
+/* A deleted child yields its parent. For a root, the next tree shifts into
+   its slot, or the previous tree becomes last. Setup survives even when
+   the instructor deletes the only tree. */
+let pos_after_del_premise = (m: p('a), ~pos): pos =>
+  switch (get_trees_pos(pos)) {
+  | (index, Value) =>
+    let last = List.length(m.trees) - 2;
+    last < 0 ? Setup : Trees(min(index, last), Value);
+  | (i, pos) => Trees(i, snd(Tree.pos_split_last(pos)))
+  };
+
+let pos_after_pop_premise = (~pos): pos =>
+  Trees(fst(get_trees_pos(pos)), Value);
+
 let farthest_pos = (pos: pos, editors: p('a)): pos =>
   switch (pos) {
   | Prelude => Prelude
   | Setup => Setup
+  | Trees(_) when List.is_empty(editors.trees) => Setup
   | Trees(i, pos) =>
     let i = min(i, List.length(editors.trees) - 1);
     let tree = List.nth_exn(editors.trees, i);
@@ -519,15 +539,23 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
          ),
   };
 };
-/* Hits come from calculate re-stitching editors stitched a call or two
-   earlier (by of_spec or MapEditor's update, or by calculate itself as
-   worker results land), so 8 entries keep them. Keys hold whole exercises. */
-let stitch_term =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=8,
-    stitch_term,
-  );
+/* A stitched term retains its editors. Reuse it for that exact exercise
+   while worker results arrive. Rebuilt editors can contain different lazy
+   syntax indexes, so compare an identity key before reaching the editors.
+   The weak table gives each exercise one key. Only the last eight results
+   are kept, even if older exercises are still live. */
+let stitch_term = {
+  let keys = PhysMemo.create();
+  let fresh = Id.minter();
+  let recent =
+    BoundedMemo.general(
+      ~hash=((id, _)) => Id.hash(id),
+      ~bound=8,
+      ((_, editors)) => stitch_term(editors),
+    );
+  editors =>
+    recent((PhysMemo.find_or_add(keys, editors, ~compute=fresh), editors));
+};
 
 let prelude_key = "prelude";
 let setup_key = "setup";
@@ -628,7 +656,7 @@ let blank_spec = (~title, ~module_name): spec => {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = p(PersistentZipper.t);
 
-/* Persistent counterpart of [spec] (see CodeExercise.persistent_spec):
+/* Persistent counterpart of [spec]:
  * serialized zippers with plaintext fallback; the shipped format for
  * example modules. Same shape as the save-state above, so reuse it. */
 let of_persistent: persistent_state => spec =

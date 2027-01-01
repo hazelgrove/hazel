@@ -68,8 +68,7 @@ let import_all =
     read(file, all =>
       (all, ExercisesMode.Store.import(all.exercise, ~exercise_specs))
     );
-  before();
-  Settings.Store.import(all.settings);
+  Settings.Store.import(~before, all.settings);
   let settings = Settings.Store.load();
   ExplainThisModel.Store.import(all.explainThisModel);
   let instructor_mode = settings.instructor_mode;

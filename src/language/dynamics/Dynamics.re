@@ -29,14 +29,18 @@ module Info = {
     );
   };
 
-  /* Find the sample most aligned with the cursor's call path.
-   * Uses the same suffix-first principle as Selection.most_aligned_index
-   * but returns the sample directly. */
+  /* Browsing another invocation of the pinned call must not change the
+     body shown by its rich renderer or targeted by its menu. */
   let most_aligned_sample = (ap_id: option(Id.t), di: t): option(Sample.t) =>
     Sample.Selection.most_aligned_sample(
       ~ap_id,
       ~cursor=di.sample_focus,
-      di.samples,
+      Sample.Selection.filter_by_pin(
+        ~ap_id,
+        ~pinned=di.sample_focus.pinned_stack,
+        ~pinned_interval=di.pinned_interval,
+        di.samples,
+      ),
     );
 };
 
@@ -45,7 +49,6 @@ module Map = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Sample.Map.t;
   let empty: t = Sample.Map.empty;
-  let mk: t => t = Fn.id;
   let lookup = (id, map: t) => Id.Map.find(map, id);
 };
 

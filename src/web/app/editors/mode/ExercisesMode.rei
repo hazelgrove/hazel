@@ -38,13 +38,21 @@ module Model: {
   let exercise_of_spec:
     (~settings: 'a, ~instructor_mode: bool, exercise_spec) => exercise;
   let get_current: t => exercise;
-  let get_exercise_module_name: exercise => string;
-  let export_exercise_module: exercise => string;
-  let export_transitionary_module: exercise => string;
+  let export_exercise_file:
+    (~confirm: string => bool, exercise) => option((string, string));
+  let export_transitionary_file: exercise => option((string, string));
+  let has_transitionary_export: exercise => bool;
   let get_editor: t => CodeEditable.Model.t;
   let get_problem_editors:
     (~instructor_mode: bool, t) =>
-    list((option(string), list(CodeEditable.Model.t)));
+    list((option(string), list(CellEditor.Model.t)));
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t,
+      t
+    ) =>
+    t;
 };
 module StoreExerciseKey: {
   type t = Haz3lcore.Id.t;
@@ -133,6 +141,8 @@ module Selection: {
     | Code(CodeExerciseMode.Selection.t)
     | Derivation(DerivationExerciseMode.Selection.t)
     | TheoremExercise(TheoremExerciseMode.Selection.t);
+  let default_selection: Model.t => t;
+  let fits: (t, Model.t) => bool;
   let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
