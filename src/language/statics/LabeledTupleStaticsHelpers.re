@@ -812,6 +812,8 @@ let partial_application =
   let with_labels =
     switch (left) {
     | [(_, Labeled(_, _, { term: Deferral(InApBare), _ }))] => false
+    /* Only the sole named slot can carry a saved bare convention.
+       In every other shape the expectation decides as usual. */
     | _ => !unlabeled
     };
   {
