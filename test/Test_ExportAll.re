@@ -323,6 +323,7 @@ let incompatible_import =
       switch (Export.to_json(all)) {
       | `Assoc(fields) =>
         `Assoc(List.Assoc.remove(fields, "format", ~equal=String.equal))
+      /* Only a JSON object can carry a format field. */
       | _ => fail("expected an object")
       };
     /* Both envelopes are current, but a student's editor is not. */

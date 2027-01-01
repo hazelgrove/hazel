@@ -39,7 +39,9 @@ id is that of the Recursive Fibonacci exercise.
   >   exercise: "((format 6)(data " + answers + "))"});
   > write("submission.json", submission(exercise));
   > const bad = "(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ()))";
-  > write("mixed.json", submission(exercise.trimEnd().slice(0, -3) + bad + ")))"))'
+  > write("mixed.json", submission(exercise.trimEnd().slice(0, -3) + bad + ")))"));
+  > const dup = "(12f5e34d-d211-4332-91e2-815e9e183885 (PCode ((editors ()))))";
+  > write("dup.json", submission(exercise.trimEnd().slice(0, -3) + dup + ")))"))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
   $ node -p 'require("./grades.json")[0].report.overall.join("/")'
   0/4
@@ -80,6 +82,18 @@ A readable backup cannot substitute for an editor saved in a different format.
   $ sed 's/YourImpl ((format 6)/YourImpl ((format 5)/' submission.json > other.json
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report other.json --output report
   Unsupported Hazel editor format 5 (expected 6)
+  [1]
+  $ cat report
+  untouched
+
+A repeated exercise must be refused before grading any section.
+
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json dup.json >partial
+  Duplicate exercise Recursive Fibonacci.
+  [1]
+  $ test ! -s partial
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report dup.json --output report
+  Duplicate exercise Recursive Fibonacci.
   [1]
   $ cat report
   untouched

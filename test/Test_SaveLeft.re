@@ -1993,7 +1993,8 @@ let old_theorem =
     let exercise =
       switch (spec) {
       | Theorem(s) => TheoremExerciseMode.Model.of_spec(s)
-      | _ => fail("expected theorem")
+      | Code(_)
+      | Derivation(_) => fail("expected theorem")
       };
     let untouched = ExercisesMode.Model.persist_exercise(Theorem(exercise));
     let data =
@@ -2046,7 +2047,8 @@ let old_theorem =
         )
       ) {
       | PTheorem(t) => t.title
-      | _ => fail("expected theorem")
+      | PCode(_)
+      | PDerivation(_) => fail("expected theorem")
       };
     check(option(string), "versioned local entry", Some(mark), title());
     let raw =
@@ -2078,13 +2080,15 @@ let import_independent_exercises =
     let proof =
       Haz3lcore.Id.to_string(Exercise.id_of(spec_of(`Derivation)));
     let theorem = Haz3lcore.Id.to_string(Exercise.id_of(spec_of(`Theorem)));
+    let missing = Haz3lcore.Id.to_string(Haz3lcore.Id.mk());
     /* A bad theorem id fails in Id.t_of_sexp, outside Sexplib's own
        conversion errors. The exercise key itself is valid. */
     let result = "((stepper ())(theorems ((thm_map ((bad ((stepper_view ((root ((step_kind (MissingStep ())) (next_step ()))))))))))))";
     let data =
       Printf.sprintf(
-        "((cur_exercise %s)(exercise_data ((%s (PDerivation ())) (%s (PTheorem ((lemmas_result %s)(theorem %s)))) (%s (PCode ((editors ())(prompt %s)))))))",
+        "((cur_exercise %s)(exercise_data ((%s (PCode ((editors ())))) (%s (PDerivation ())) (%s (PTheorem ((lemmas_result %s)(theorem %s)))) (%s (PCode ((editors ())(prompt %s)))))))",
         code,
+        missing,
         proof,
         theorem,
         result,
@@ -2108,7 +2112,7 @@ let import_independent_exercises =
     check(
       list(string),
       "one warning for each unreadable exercise",
-      sorted([warning(proof), warning(theorem)]),
+      sorted([warning(missing), warning(proof), warning(theorem)]),
       sorted(warnings^),
     );
     switch (
@@ -2126,12 +2130,74 @@ let import_independent_exercises =
     };
   });
 
+let import_wrong_kind_keeps_work =
+  with_clean_store(() => {
+    let settings = Language.CoreSettings.on;
+    let spec = spec_of(`Theorem);
+    let key = Exercise.id_of(spec);
+    let theorem = Haz3lcore.Id.to_string(key);
+    let exercise =
+      switch (spec) {
+      | Theorem(s) => TheoremExerciseMode.Model.of_spec(s)
+      | Code(_)
+      | Derivation(_) => fail("expected theorem")
+      };
+    ExercisesMode.Store.save_exercise(
+      Theorem({
+        ...exercise,
+        title: mark,
+      }),
+    );
+    let data =
+      Printf.sprintf(
+        "((cur_exercise %s)(exercise_data ((%s (PCode ((editors ())))))))",
+        theorem,
+        theorem,
+      )
+      |> Sexplib.Sexp.of_string
+      |> ExportFormat.write_sexp(Fn.id)
+      |> Sexplib.Sexp.to_string;
+    let warnings = ref([]);
+    ExercisesMode.Store.import(
+      ~report=message => warnings := [message, ...warnings^],
+      data,
+      ~exercise_specs=ExerciseSettings.exercises,
+      ~settings,
+      ~instructor_mode=true,
+    );
+    check(
+      list(string),
+      "warning for mismatched kind",
+      ["Could not import exercise " ++ theorem ++ "."],
+      warnings^,
+    );
+    switch (
+      ExercisesMode.Store.load_exercise(
+        ~settings,
+        key,
+        spec,
+        ~instructor_mode=true,
+      )
+    ) {
+    | PTheorem(t) =>
+      check(
+        option(string),
+        "existing theorem work survives",
+        Some(mark),
+        t.title,
+      )
+    | PCode(_)
+    | PDerivation(_) => fail("expected theorem")
+    };
+  });
+
 let quick = (name, f) => test_case(name, `Quick, f);
 
 let tests = (
   "SaveLeft",
   [
     quick("import exercises independently", import_independent_exercises),
+    quick("import wrong kind keeps work", import_wrong_kind_keeps_work),
     quick("corrections reach existing answers", corrections_are_seen),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),

@@ -572,7 +572,7 @@ module Session = {
   };
 
   /* Student export carries the proof but omits the instructor's edits. */
-  let exported_proof =
+  let exported_proof = (~fold=false) =>
     TestStore.with_clean_store(() => {
       open Web;
       let id = Exercise.id_of(Test_SaveLeft.spec_of(`Theorem));
@@ -581,6 +581,51 @@ module Session = {
         id,
       };
       let model = proof(~exercise, "sam");
+      let model =
+        if (fold) {
+          let instructor = {
+            ...settings,
+            instructor_mode: true,
+          };
+          let edit_theorem = (model, action) => {
+            let updated =
+              Mode.Update.update(
+                ~settings=instructor,
+                Theorem(MainEditor(Perform(action))),
+                model,
+              );
+            updated.model |> calculate(~is_edited=updated.is_edit) |> answered;
+          };
+          let model =
+            Fn.apply_n_times(
+              ~n=String.length(" in ()"),
+              edit_theorem(_, Move(Local(Left, ByChar))),
+              model,
+            )
+            |> edit_theorem(_, Project(SetIndicated(Specific(Fold))));
+          let stmt = model.cells.theorem.editor.editor.state.zipper;
+          check(
+            bool,
+            "goal has fold",
+            true,
+            String.is_substring(
+              Haz3lcore.PersistentZipper.to_string(stmt),
+              ~substring="^^fold(n)",
+            ),
+          );
+          check(
+            bool,
+            "same goal id",
+            true,
+            Id.equal(
+              Exp.rep_id(term(stmt)),
+              Exp.rep_id(term(spec.theorem)),
+            ),
+          );
+          model;
+        } else {
+          model;
+        };
       proved("before export", model);
       ExercisesMode.Store.save_exercise(
         Theorem({
@@ -599,7 +644,8 @@ module Session = {
       | Some(PTheorem(saved)) =>
         check(option(string), "no local title", None, saved.title);
         proved("student export", reopen(exercise, saved));
-      | _ => fail("expected theorem")
+      | None
+      | Some(PCode(_) | PDerivation(_)) => fail("expected theorem")
       };
     });
 
@@ -1063,7 +1109,12 @@ k(false); h(true)|},
     test_case(
       "student export replays the proof",
       `Slow,
-      Session.exported_proof,
+      Session.exported_proof(~fold=false),
+    ),
+    test_case(
+      "student export replays the proof of a folded goal",
+      `Slow,
+      Session.exported_proof(~fold=true),
     ),
     test_case("a proof stays while a name is refused", `Quick, () =>
       Session.keeps_the_proof(~name="sam", ~typed="es", ~refuses=0, ())

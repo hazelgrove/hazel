@@ -51,8 +51,9 @@ let print =
     Segment.map_deep(Segment.holes_before_comments, segment),
   );
 
-let seg_to_text = (~implicit_hole=?, ~refractors=?, segment) =>
-  print(~implicit_hole?, ~refractors?, segment);
+let seg_to_text =
+    (~implicit_hole=?, ~refractors=?, ~projector_to_segment=?, segment) =>
+  print(~implicit_hole?, ~refractors?, ~projector_to_segment?, segment);
 
 let to_text =
     (
