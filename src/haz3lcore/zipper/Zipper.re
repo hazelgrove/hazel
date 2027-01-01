@@ -1006,12 +1006,6 @@ let put_down_no_reassemble = (seg: Segment.t, z: t): t =>
 let put_down_seg = (d: Direction.t, seg: Segment.t, z: t): t =>
   insert_segment(z, seg) |> adj_pos(d);
 
-let can_put_down = z =>
-  switch (local_missing_shards(z)) {
-  | [] => false
-  | _ => z.caret == Outer
-  };
-
 let delete = (d: Direction.t, z: t): option(t) =>
   z |> select(d) |> Option.map(~f=destroy_selection);
 

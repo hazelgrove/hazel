@@ -430,14 +430,33 @@ let curated = [
     "Tab waits for an earlier delimiter that would change the split",
     `Quick,
     () => {
-      let at = (text, keys) => {
+      let check_head = (text, keys) => {
         let z = type_string(Zipper.init(), text);
         check(option(string), text, keys, tab_head(z));
       };
-      at("test a test b en c", None);
-      at("test a test b en", Some("d"));
-      at("module:a{let==}", None);
-      at("let x y}", None);
+      check_head("test a test b en", Some("d"));
+      Test_EditSequence.(
+        List.iter(
+          ["test a test b en c", "module:a{let==}", "let x y}"],
+          ~f=text => {
+            check_head(text, None);
+            run(
+              ~attempt=_ => (),
+              ~observe=
+                (before, key, _, after) =>
+                  if (key == Tab) {
+                    Alcotest.check(
+                      Alcotest.string,
+                      text,
+                      Test_TextField.read(zipper(before)).text,
+                      Test_TextField.read(zipper(after)).text,
+                    );
+                  },
+              type_keys(text) @ [Tab],
+            );
+          },
+        )
+      );
     },
   ),
 ];

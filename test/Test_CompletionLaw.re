@@ -409,7 +409,8 @@ let check_accept = (model, key, after) => {
       insert("suggestion", Option.value_exn(TyDi.get_unparsed_buffer(z)))
     | Buffer(Parsed) => insert("suggestion", code(z.selection.content))
     | Normal =>
-      switch (CompletionQuery.chip_at_caret(z)) {
+      let (chips, fallback) = CompletionQuery.at_caret(z);
+      switch (List.hd(chips)) {
       | Some({ delimiters: [d, ..._], _ }) =>
         let partner =
           switch (d.of_shard, d.typed_len) {
@@ -432,18 +433,14 @@ let check_accept = (model, key, after) => {
         };
       | None
       | Some({ delimiters: [], _ }) =>
-        if (Zipper.can_put_down(z)) {
-          let t = Option.value_exn(Zipper.missing_shards_hd(z));
-          insert(
-            ~put_down=true,
-            "put down",
-            Tile.token(t, Tile.l_shard(t)),
-          );
-        } else {
+        switch (fallback) {
+        | Some(t) =>
+          insert(~put_down=true, "put down", Tile.token(t, Tile.l_shard(t)))
+        | None =>
           /* Moving to the next problem is not an edit. */
-          insert("move", "");
+          insert("move", "")
         }
-      }
+      };
     };
   | _ => ()
   };

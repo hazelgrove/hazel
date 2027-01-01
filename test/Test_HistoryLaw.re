@@ -53,11 +53,7 @@ let historic = (before, key) =>
   | Edit(Copy | Move(_) | Select(_) | Unselect)
   | Undo
   | Redo => false
-  | Tab =>
-    let z = zipper(before);
-    Selection.is_buffer(z.selection)
-    || Option.is_some(CompletionQuery.tab_action(z))
-    || Zipper.can_put_down(z);
+  | Tab => Option.is_some(CompletionQuery.tab_edit(zipper(before)))
   | Edit(_)
   | PasteClipboard => true
   };

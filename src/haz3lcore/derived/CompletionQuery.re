@@ -44,11 +44,11 @@ let insertion_caret = z =>
    after `4`, `end in` after the next line's indentation), so the
    nearest anchor is NOT the answer — it flips with the caret's
    column inside the indentation and disagrees with the bubble. */
-let chips_at_caret =
+let at_caret =
     (~seg: option(Segment.t)=?, z: Zipper.t)
-    : list(CanonicalCompletion.insertion) =>
+    : (list(CanonicalCompletion.insertion), option(Tile.t)) =>
   switch (z.caret) {
-  | Inner(_) => []
+  | Inner(_) => ([], None)
   | Outer =>
     /* ~seg: the caller's already-zipped engine segment (the view
        zips once per frame); the memoized completion is shared */
@@ -209,12 +209,17 @@ let chips_at_caret =
       /* Readiness restricts only non-initial shards of an existing form; other offers have no preceding shard. */
       | _ => owned
       };
-    probe(List.rev(l), ~facing=Direction.Right, ~adjacent=true)
-    @ probe(r, ~facing=Direction.Left, ~adjacent=false)
-    |> List.filter(~f=((_, ins)) => same_reading(ins))
-    |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
-    |> List.map(~f=snd)
-    |> ready
+    let owned =
+      probe(List.rev(l), ~facing=Direction.Right, ~adjacent=true)
+      @ probe(r, ~facing=Direction.Left, ~adjacent=false)
+      |> List.filter(~f=((_, ins)) => same_reading(ins))
+      |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
+      |> List.map(~f=snd);
+
+    /* Put_down is available away from an offer. When the first offer
+       must wait, the missing shard would bypass that same check. */
+    let fallback = List.is_empty(owned) ? Zipper.missing_shards_hd(z) : None;
+    ready(owned)
     |> List.mapi(~f=(k, ins: CanonicalCompletion.insertion) =>
          k != 0
            ? ins
@@ -296,8 +301,11 @@ let chips_at_caret =
           owned,
         );
       }
-    );
+    )
+    |> (chips => (chips, fallback));
   };
+
+let chips_at_caret = (~seg=?, z) => fst(at_caret(~seg?, z));
 
 /* The record Tab dispatches: the first of the caret's chips. The
    quiver draws the same list as the bubble at the caret (QuiverDec
@@ -396,8 +404,8 @@ let padding =
   (before ++ hole, after);
 };
 
-let next_delimiter = (~seg=?, z) =>
-  switch (chip_at_caret(~seg?, z)) {
+let next_delimiter = chips =>
+  switch ((List.hd(chips): option(CanonicalCompletion.insertion))) {
   | None
   | Some({ delimiters: [], _ }) => None
   | Some({ delimiters: [{ typed_len: Some(n), text, _ }, ..._], _ })
@@ -412,7 +420,7 @@ let next_delimiter = (~seg=?, z) =>
 let next_input = z => {
   open OptUtil.Syntax;
   let z = insertion_caret(z);
-  let+ d = next_delimiter(z);
+  let+ d = next_delimiter(chips_at_caret(z));
   let partner =
     switch (d.of_shard, d.typed_len) {
     | (Some((tid, 0)), None) => Some(tid)
@@ -429,5 +437,19 @@ let next_input = z => {
   (z, partner, input);
 };
 
-let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) =>
-  Option.map(next_delimiter(~seg?, z), ~f=_ => Action.ApplyCompletion(Next));
+let chip_action = chips =>
+  Option.map(next_delimiter(chips), ~f=_ => Action.ApplyCompletion(Next));
+
+let tab_action = (~seg=?, z) => chip_action(chips_at_caret(~seg?, z));
+
+/* A Tab that edits is recorded in history. Otherwise Tab navigates. */
+let tab_edit = (z: Zipper.t): option(Action.t) =>
+  if (Selection.is_buffer(z.selection)) {
+    Some(Buffer(Accept));
+  } else {
+    let (chips, fallback) = at_caret(z);
+    switch (fallback) {
+    | Some(_) => Some(Put_down)
+    | None => chip_action(chips)
+    };
+  };
