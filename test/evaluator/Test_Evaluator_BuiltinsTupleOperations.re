@@ -72,6 +72,20 @@ module DeclaredTypes = {
 let tests = (
   "Evaluator.BuiltinsTupleOperations",
   [
+    test_case(
+      "Selected functions keep their recursive scope",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "2",
+          "let (a=f,b=g)=(a=fun x -> g(x), b=fun y -> y).(a,b) in f(2)",
+        );
+        parse_and_evaluate_test(
+          "1",
+          "let f=(a=fun x -> if x==0 then 1 else f(x-1)).(a).a in f(1)",
+        );
+      },
+    ),
     test_case("A local function can shadow a label builtin", `Quick, () =>
       List.iter(Test_Statics_AlphaRenaming.label_builtins, ~f=name =>
         parse_and_evaluate_test(
