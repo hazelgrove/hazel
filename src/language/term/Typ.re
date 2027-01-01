@@ -5172,6 +5172,8 @@ let rec resolve_vars =
         | Path(_)
         | Parens(_)
         | Projector(_) => go(p)
+        /* After the path steps, check for a value root. Anything that
+           cannot name a value is resolved as a type. */
         | _ =>
           switch (module_root_name(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)
