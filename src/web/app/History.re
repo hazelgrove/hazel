@@ -111,8 +111,10 @@ module Update = {
           },
         };
       }
+    /* Undo and redo restore snapshots. All other actions go through Page,
+       which tells us whether to record the previous state. */
     | action =>
-      let current =
+      let updated =
         Page.Update.update(
           ~import_log,
           ~get_log_and,
@@ -122,50 +124,52 @@ module Update = {
         );
       switch (action) {
       | Globals(FinishImportAll(_)) => return_quiet(model)
-      /* An undo entry cannot restore other modes or unopened slides. */
-      | ImportFinished(true) when current.historic => {
-          ...current,
-          model: {
-            current: current.model,
-            undo_stack: [],
-            redo_stack: [],
-          },
-        }
-      /* Ordinary edits push the previous page. */
-      | _ when current.historic =>
-        let new_stack = [
-          {
-            ...current,
-            model:
-              Model.{
-                state: model.current,
-                focus,
-              },
-          },
-          ...model.undo_stack,
-        ];
-        let undo_stack =
-          if (model.current.globals.settings.cap_undo_stack) {
-            List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);
-          } else {
-            new_stack;
-          };
-        {
-          ...current,
-          model: {
-            current: current.model,
+      /* Only a successful import replaces stored pages outside the snapshot,
+         so the earlier history cannot be restored. */
+      | ImportFinished(true) when updated.historic =>
+        print_endline("Import All cannot be undone: undo history cleared");
+        let* current = updated;
+        Model.{
+          current,
+          undo_stack: [],
+          redo_stack: [],
+        };
+      /* Page owns the history decision for every other update, including
+         a failed import, which returns a quiet update. */
+      | _ =>
+        let* current = updated;
+        if (updated.historic) {
+          let new_stack = [
+            {
+              ...updated,
+              model:
+                Model.{
+                  state: model.current,
+                  focus,
+                },
+            },
+            ...model.undo_stack,
+          ];
+          let undo_stack =
+            if (model.current.globals.settings.cap_undo_stack) {
+              List.filteri(
+                ~f=(i, _) => i < capped_undo_stack_size,
+                new_stack,
+              );
+            } else {
+              new_stack;
+            };
+          Model.{
+            current,
             undo_stack,
             redo_stack: [],
-          },
-        };
-      /* Non-historic actions preserve both stacks. */
-      | _ => {
-          ...current,
-          model: {
+          };
+        } else {
+          {
             ...model,
-            current: current.model,
-          },
-        }
+            current,
+          };
+        };
       };
     };
   };

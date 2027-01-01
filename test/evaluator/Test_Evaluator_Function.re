@@ -96,8 +96,25 @@ let tests = (
         );
         parse_and_evaluate_test(
           {|[1.0 : Int, 2.0 : Int]|},
-          {|let f : [Int] -> ? = map(_, fun i -> i) in f([1.0, 2.0] : ?)|},
+          {|let f : [Int] -> ? = map(_, fun i -> i) in f([1.0 : ?, 2.0 : ?] : ?)|},
         );
+        /* A known conflict stops before map can take the list apart. */
+        switch (
+          parse_and_evaluate(
+            {|let f : [Int] -> ? = map(_, fun i -> i) in f([1.0, 2.0] : ?)|},
+          ).
+            term
+        ) {
+        | Match(v, _) =>
+          check(
+            testable_core_exp,
+            "the input cast",
+            parse_exp("[1.0, 2.0] : [Int]"),
+            v,
+          )
+        /* Only a suspended match exposes the input map is waiting on. */
+        | _ => fail("map must wait for its input")
+        };
         parse_and_evaluate_test(
           {|[1.0 : Int, 2.0 : Int]|},
           {|let f : ? ->  [Int]  = map(_, fun i -> i) in f([1.0, 2.0] : ?)|},

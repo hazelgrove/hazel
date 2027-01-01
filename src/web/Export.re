@@ -70,8 +70,7 @@ let prepare_import =
     (~import_log, data, ~exercise_specs, ~tutorial_lessons): Store.prepared => {
   open Result.Syntax;
   let* all = Store.decode("the export file", parse_all, data);
-  let* settings =
-    Store.sexp("settings", Settings.Store.t_of_sexp, all.settings);
+  let* settings = Settings.Store.decode_import(all.settings);
   let* explain =
     Store.sexp(
       "Explain This",
