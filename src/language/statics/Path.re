@@ -1400,6 +1400,8 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 names := [(inputs, result), ...names^];
                 result;
               };
+            /* Only Prod encodes a group of arguments. Every leaf is
+               itself a path, so go owns the cases for all path forms. */
             | _ => go(~takes=Some(takes_argument(inputs)), x)
             };
           /* No candidate will be tried for a path that needs no new name. */
