@@ -482,10 +482,64 @@ let truncated_share = () => {
   });
 };
 
+let persistent_zipper_version = () => {
+  open Haz3lcore;
+  let saved = PersistentZipper.of_text("1 + 2\n");
+  let sexp = PersistentZipper.sexp_of_t(saved);
+  check(
+    string,
+    "sexp round-trip",
+    saved.backup_text,
+    PersistentZipper.t_of_sexp(sexp).backup_text,
+  );
+  let json = PersistentZipper.yojson_of_t(saved);
+  check(
+    string,
+    "yojson round-trip",
+    saved.backup_text,
+    PersistentZipper.t_of_yojson(json).backup_text,
+  );
+  let payload_sexp =
+    switch (sexp) {
+    | Sexplib.Sexp.List([_, body]) => body
+    | _ => fail("expected versioned sexp pair")
+    };
+  let payload_json =
+    switch (json) {
+    | `List([_, body]) => body
+    | _ => fail("expected versioned json pair")
+    };
+  let expect_version_error = (label, f) =>
+    switch (f()) {
+    | exception (Failure(msg)) =>
+      check(
+        bool,
+        label,
+        true,
+        String.is_substring(msg, ~substring="version"),
+      )
+    | _ => fail(label ++ ": accepted incompatible PersistentZipper")
+    };
+  expect_version_error("wrong sexp version", () =>
+    PersistentZipper.t_of_sexp(Sexplib.Sexp.List([Atom("1"), payload_sexp]))
+  );
+  expect_version_error("unversioned sexp", () =>
+    PersistentZipper.t_of_sexp(payload_sexp)
+  );
+  expect_version_error("wrong json version", () =>
+    PersistentZipper.t_of_yojson(`List([`Int(1), payload_json]))
+  );
+};
+
 let tests = (
   "ExportAll",
   share_roundtrip
   @ [
+    test_case(
+      "PersistentZipper checks its wire version in sexp and yojson",
+      `Quick,
+      persistent_zipper_version,
+    ),
     test_case(
       "a share link with invalid URL encoding is ignored",
       `Quick,

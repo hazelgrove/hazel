@@ -335,10 +335,90 @@ let reload_law =
     },
   );
 
+let unfold_nested_and_invalid =
+  test_case(
+    "Unfold removes a nested fold, settles it, migrates its probe, and rejects bad paths",
+    `Quick,
+    () => {
+      let z0 = parse("let y = ^^fold(1 + ^^fold(2 * 3)) in y");
+      let parsed0 = MakeTerm.from_zip_for_sem(z0, ~root=Exp);
+      let top_ids = Segment.ids(Zipper.zip(z0));
+      let (outer, inner) =
+        switch (
+          List.partition_tf(parsed0.projector_list, ~f=id =>
+            List.mem(top_ids, id, ~equal=Id.equal)
+          )
+        ) {
+        | ([outer], [inner]) => (outer, inner)
+        | _ =>
+          failf(
+            "expected one outer and one inner fold, got %d",
+            List.length(parsed0.projector_list),
+          )
+        };
+      /* Attach a manual probe on the nested fold to check refractor migration. */
+      let z0 = ZipperBase.add_manual(inner, Probe, z0);
+      let perform = (z, action) => {
+        let syntax = CachedSyntax.init(z);
+        Perform.go(
+          ~settings=CoreSettings.off,
+          ~statics=CachedStatics.empty,
+          ~syntax,
+          ~root=Exp,
+          action,
+          {
+            zipper: z,
+            col_target: None,
+          },
+        );
+      };
+      let z1 =
+        switch (perform(z0, Project(Unfold([outer, inner])))) {
+        | Ok(z) => z
+        | Error(e) =>
+          fail("nested unfold failed: " ++ Action.Failure.show(e))
+        };
+      check(
+        string,
+        "inner fold removed, outer kept, probe migrated",
+        "let y = ^^fold(1 + ^^probe(2 * 3)) in y",
+        PersistentZipper.to_string(z1),
+      );
+      check(
+        bool,
+        "manual probe migrated off the removed inner fold",
+        true,
+        !List.is_empty(z1.refractors.manuals)
+        && !List.Assoc.mem(z1.refractors.manuals, inner, ~equal=Id.equal),
+      );
+      let z2 =
+        switch (perform(z1, Project(Unfold([outer])))) {
+        | Ok(z) => z
+        | Error(e) => fail("outer unfold failed: " ++ Action.Failure.show(e))
+        };
+      check(
+        string,
+        "outer fold removed",
+        "let y = 1 + ^^probe(2 * 3) in y",
+        PersistentZipper.to_string(z2),
+      );
+      /* Invalid paths return Cant_project. */
+      let non_fold = List.hd_exn(Segment.ids(Zipper.zip(z2)));
+      List.iter([[], [Id.mk()], [non_fold]], ~f=path =>
+        switch (perform(z2, Project(Unfold(path)))) {
+        | Error(Cant_project) => ()
+        | Error(e) => fail("unexpected error: " ++ Action.Failure.show(e))
+        | Ok(_) => fail("expected Cant_project for invalid unfold path")
+        }
+      );
+    },
+  );
+
 let tests = (
   "Projector edits",
   reload_law
   @ [
+    unfold_nested_and_invalid,
     case_(
       "single card can be changed repeatedly",
       "^^card((Spades, Jack))",
