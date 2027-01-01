@@ -160,8 +160,8 @@ let pastes = code @ ["a\r\nb", "# unfinished", "# a #\nx", commented_module];
 
 /* Keep short walks mostly typing, with extra chances to make a hole,
    cross a delimiter or break a line. */
-let inserts =
-  List.filter(
+let (inserts, tools) =
+  List.partition_tf(
     commands,
     ~f=
       fun
@@ -195,14 +195,6 @@ let plain =
     (2, motion),
     (1, QCheck.Gen.oneof_list(deletes)),
   ]);
-let tools =
-  List.filter(
-    commands,
-    ~f=
-      fun
-      | Insert(_) => false
-      | _ => true,
-  );
 let action = (~projected_pastes=true, ()) => {
   open QCheck.Gen;
   let paste = oneof_list(projected_pastes ? pastes @ projected : pastes);
