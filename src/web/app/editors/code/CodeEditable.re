@@ -530,8 +530,13 @@ module View = {
             pixel(mouse^.row),
           ),
         );
+      /* The container already has :hover on keydown. A result token
+         only becomes a pointer target with the key down, so the browser
+         may not give it :hover until the mouse moves again. */
       let* token =
-        Js.Opt.to_option(hit##closest(Js.string(".token:hover")));
+        Js.Opt.to_option(
+          hit##closest(Js.string(".code-container:hover .token")),
+        );
       /* A projector can contain another editor or a display-only snippet. */
       let* code = Js.Opt.to_option(token##closest(Js.string(".code")));
       let container = container_target(Js.some(editor));
@@ -1458,6 +1463,10 @@ module View = {
               "definition-hover",
               DefinitionHover.Hook.create(p),
             ),
+            Attr.on_mouseleave_js_of_ocaml(_ => {
+              p.clear();
+              Effect.Ignore;
+            }),
             Attr.on_mouseover_js_of_ocaml(evt => {
               DefinitionHover.track(preview, Pointer.Event.mk(evt));
               Effect.Ignore;

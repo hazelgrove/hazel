@@ -177,7 +177,7 @@
   cursor: default;
 }
 
-.code-container.meta-down .token.ref:hover {
+.code-container.meta-down .token.ref {
   cursor: pointer;
   text-decoration: underline;
   text-decoration-style: solid;
