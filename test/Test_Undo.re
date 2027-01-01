@@ -868,149 +868,134 @@ let sets_only = (size, m, m'): bool => {
 };
 
 let undo_is_a_list_of_states =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="undo and redo go through what each action left",
-      ~count=300,
-      QCheck.make(
-        ~print=
-          steps => String.concat(~sep="\n", List.map(steps, ~f=show_step)),
-        ~shrink=QCheck.Shrink.list,
-        QCheck.Gen.(list_size(1 -- 12, gen_step)),
-      ),
-      steps => {
-        let m0 = with_probe();
-        let base = undo_len(m0);
-        let agree = ((m, t)) => {
-          let ok =
-            Poly.equal(state(m), t.now)
-            && undo_len(m) == base
-            + List.length(t.past)
-            && redo_len(m) == List.length(t.future);
-          let seen =
-            switch (t.past) {
-            | [before, ..._] =>
-              !
-                Poly.equal(
-                  (before.seen, before.pin),
-                  (t.now.seen, t.now.pin),
-                )
-            | [] => true
-            };
-          !seen
-            ? QCheck.Test.fail_report("an undo step that shows nothing")
-            : ok
-                ? (m, t)
-                : QCheck.Test.fail_reportf(
-                    "%d undo steps for %d, %d redo steps for %d",
-                    undo_len(m) - base,
-                    List.length(t.past),
-                    redo_len(m),
-                    List.length(t.future),
-                  );
-        };
-        let resized = (size, n, m, m') =>
-          !sets_only(size, m, m')
-            ? QCheck.Test.fail_report("it set another size as well")
-            : size_of(m', size) == n
-                ? m' : QCheck.Test.fail_report("it is not the size asked for");
-        let change = ((m, t), c) => {
-          let m' =
-            switch (c) {
-            | Resize(size, n) =>
-              resized(
-                size,
-                n,
-                m,
-                apply(m, probe_local(m, resize(size, n))),
-              )
-            | Do(a) => apply(m, probe_local(m, a))
-            | Pin => apply(m, pin)
-            | ShiftEscape => shift_escape(m)
-            };
-          let t' = after(~move=false, t, state(m'));
-          agree((m', t'));
-        };
-        let rec take = ((m, t) as at, step) =>
-          switch (step, t) {
-          | (Undo, { past: [now, ...past], _ }) =>
-            agree((
-              apply(m, undo),
-              {
-                past,
-                now,
-                future: [t.now, ...t.future],
-                of_drag: false,
-              },
-            ))
-          | (Redo, { future: [now, ...future], _ }) =>
-            agree((
-              apply(m, redo),
-              {
-                past: [t.now, ...t.past],
-                now,
-                future,
-                of_drag: false,
-              },
-            ))
-          | (Undo | Redo, _) => at
-          | (Change(c), _) => change(at, c)
-          | (Drag(size, moves), _) =>
-            let drag = Haz3lcore.Id.mk();
-            let (at, _) =
-              List.fold(
-                moves, ~init=(at, m), ~f=(((m, t) as at, rendered), held) =>
-                switch (held) {
-                | Meanwhile(c) =>
-                  let (m, _) as at = change(at, c);
-                  (at, m);
-                | UndoMeanwhile =>
-                  let (m, _) as at = take(at, Undo);
-                  (at, m);
-                | RedoMeanwhile =>
-                  let (m, _) as at = take(at, Redo);
-                  (at, m);
-                | Move(early, n) =>
-                  let rendered = early ? rendered : m;
-                  let m' =
-                    apply(
-                      m,
-                      probe_local(
-                        ~drag,
-                        rendered,
-                        drag_to(rendered, size, n),
-                      ),
-                    );
-                  /* one from an older render has what that had */
-                  let m' = early ? m' : resized(size, n, m, m');
-                  (agree((m', after(~move=true, t, state(m')))), rendered);
-                }
-              );
-            let (m, t) = at;
-            (
-              m,
-              {
-                ...t,
-                of_drag: false,
-              },
-            );
-          };
-        let start = (
-          m0,
-          {
-            past: [],
-            now: state(m0),
-            future: [],
-            of_drag: false,
-          },
-        );
-        /* and all the way back */
-        let rec back = ((_, t) as at) =>
-          List.is_empty(t.past) || back(take(at, Undo));
-        back(List.fold(steps, ~init=start, ~f=take));
-      },
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=300,
+    "undo and redo go through what each action left",
+    QCheck.make(
+      ~print=
+        steps => String.concat(~sep="\n", List.map(steps, ~f=show_step)),
+      ~shrink=QCheck.Shrink.list,
+      QCheck.Gen.(list_size(1 -- 12, gen_step)),
     ),
+    steps => {
+      let m0 = with_probe();
+      let base = undo_len(m0);
+      let agree = ((m, t)) => {
+        let ok =
+          Poly.equal(state(m), t.now)
+          && undo_len(m) == base
+          + List.length(t.past)
+          && redo_len(m) == List.length(t.future);
+        let seen =
+          switch (t.past) {
+          | [before, ..._] =>
+            !Poly.equal((before.seen, before.pin), (t.now.seen, t.now.pin))
+          | [] => true
+          };
+        !seen
+          ? QCheck.Test.fail_report("an undo step that shows nothing")
+          : ok
+              ? (m, t)
+              : QCheck.Test.fail_reportf(
+                  "%d undo steps for %d, %d redo steps for %d",
+                  undo_len(m) - base,
+                  List.length(t.past),
+                  redo_len(m),
+                  List.length(t.future),
+                );
+      };
+      let resized = (size, n, m, m') =>
+        !sets_only(size, m, m')
+          ? QCheck.Test.fail_report("it set another size as well")
+          : size_of(m', size) == n
+              ? m' : QCheck.Test.fail_report("it is not the size asked for");
+      let change = ((m, t), c) => {
+        let m' =
+          switch (c) {
+          | Resize(size, n) =>
+            resized(size, n, m, apply(m, probe_local(m, resize(size, n))))
+          | Do(a) => apply(m, probe_local(m, a))
+          | Pin => apply(m, pin)
+          | ShiftEscape => shift_escape(m)
+          };
+        let t' = after(~move=false, t, state(m'));
+        agree((m', t'));
+      };
+      let rec take = ((m, t) as at, step) =>
+        switch (step, t) {
+        | (Undo, { past: [now, ...past], _ }) =>
+          agree((
+            apply(m, undo),
+            {
+              past,
+              now,
+              future: [t.now, ...t.future],
+              of_drag: false,
+            },
+          ))
+        | (Redo, { future: [now, ...future], _ }) =>
+          agree((
+            apply(m, redo),
+            {
+              past: [t.now, ...t.past],
+              now,
+              future,
+              of_drag: false,
+            },
+          ))
+        | (Undo | Redo, _) => at
+        | (Change(c), _) => change(at, c)
+        | (Drag(size, moves), _) =>
+          let drag = Haz3lcore.Id.mk();
+          let (at, _) =
+            List.fold(
+              moves, ~init=(at, m), ~f=(((m, t) as at, rendered), held) =>
+              switch (held) {
+              | Meanwhile(c) =>
+                let (m, _) as at = change(at, c);
+                (at, m);
+              | UndoMeanwhile =>
+                let (m, _) as at = take(at, Undo);
+                (at, m);
+              | RedoMeanwhile =>
+                let (m, _) as at = take(at, Redo);
+                (at, m);
+              | Move(early, n) =>
+                let rendered = early ? rendered : m;
+                let m' =
+                  apply(
+                    m,
+                    probe_local(~drag, rendered, drag_to(rendered, size, n)),
+                  );
+                /* one from an older render has what that had */
+                let m' = early ? m' : resized(size, n, m, m');
+                (agree((m', after(~move=true, t, state(m')))), rendered);
+              }
+            );
+          let (m, t) = at;
+          (
+            m,
+            {
+              ...t,
+              of_drag: false,
+            },
+          );
+        };
+      let start = (
+        m0,
+        {
+          past: [],
+          now: state(m0),
+          future: [],
+          of_drag: false,
+        },
+      );
+      /* and all the way back */
+      let rec back = ((_, t) as at) =>
+        List.is_empty(t.past) || back(take(at, Undo));
+      back(List.fold(steps, ~init=start, ~f=take));
+    },
   );
 
 let edit = (a: Haz3lcore.Action.t): Page.Update.t =>
@@ -2673,7 +2658,6 @@ let tests = (
         check_sizes("undone", sizes(m3), sizes(apply(reset, undo)));
       },
     ),
-    undo_is_a_list_of_states,
     test_case(
       "from the pointer to undo: a drag of the drawer's edge is one step",
       `Quick,
@@ -2742,5 +2726,6 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  @ undo_is_a_list_of_states,
 );

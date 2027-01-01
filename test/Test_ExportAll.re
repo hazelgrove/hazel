@@ -355,18 +355,26 @@ let reject_old_editors = () => {
   let saved = P.of_text("1");
   let roundtrip = editor => P.t_of_sexp(P.sexp_of_t(editor));
   check(string, "current editor", "1", roundtrip(saved).backup_text);
-  let other = {
-    ...saved,
-    format: saved.format + 1,
-  };
-  let rejected = decode =>
-    switch (decode(other)) {
-    | _ => fail("accepted incompatible editor")
+  let rejected = (format, decode) =>
+    switch (
+      decode({
+        ...saved,
+        format,
+      })
+    ) {
+    | _ => failf("accepted an editor in format %d", format)
     | exception (Failure(msg)) =>
       check(bool, "diagnostic", true, String.length(msg) > 0)
     };
-  rejected(roundtrip);
-  rejected(editor => P.t_of_yojson(P.yojson_of_t(editor)));
+  /* Format 2 had probes without folds and sizes. Read as the present ones,
+     they would lose their drawer and their view. */
+  List.iter(
+    [2, P.current_format + 1],
+    ~f=format => {
+      rejected(format, roundtrip);
+      rejected(format, editor => P.t_of_yojson(P.yojson_of_t(editor)));
+    },
+  );
 };
 
 /* Share sets `name` only together with `share`. A derivation slide has no

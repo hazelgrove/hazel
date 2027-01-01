@@ -4,7 +4,7 @@ open Util;
    Check their format before any attempt at text recovery. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type format = int;
-let current_format = 2;
+let current_format = 3;
 let check_format = n =>
   n == current_format
     ? n

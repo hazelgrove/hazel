@@ -531,26 +531,24 @@ let a_drag_keeps_what_it_drags = {
       },
     );
   };
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="a drag keeps what it drags, whatever is shown meanwhile",
-      ~count=100,
-      QCheck.make(
-        ~print=
-          ((many, steps)) =>
-            String.concat(
-              ~sep=", ",
-              [many ? "Many" : "One", ...List.map(steps, ~f=show)],
-            ),
-        QCheck.Gen.(pair(bool, list_size(1 -- 8, gen))),
-      ),
-      input => {
-        let ok = ref(false);
-        with_keyboard(_ => ok := run(input));
-        ok^;
-      },
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=100,
+    "a drag keeps what it drags, whatever is shown meanwhile",
+    QCheck.make(
+      ~print=
+        ((many, steps)) =>
+          String.concat(
+            ~sep=", ",
+            [many ? "Many" : "One", ...List.map(steps, ~f=show)],
+          ),
+      QCheck.Gen.(pair(bool, list_size(1 -- 8, gen))),
     ),
+    input => {
+      let ok = ref(false);
+      with_keyboard(_ => ok := run(input));
+      ok^;
+    },
   );
 };
 
@@ -1092,7 +1090,7 @@ let tests = (
     ),
     test_case(
       "in Many mode the live table is whole, and a preview as tall as the drawer",
-      `Quick,
+      `Slow,
       () => {
         let drawn = (~focus=0, samples, rows) => {
           let info = probe(~focus, List.init(samples, ~f=_ => table(rows)));
@@ -1447,7 +1445,7 @@ let tests = (
     ),
     test_case(
       "in Many mode text is whole in the focused sample alone",
-      `Quick,
+      `Slow,
       () => {
         let rows_of = values => {
           let info = probe(values);
@@ -2772,7 +2770,6 @@ let tests = (
         );
       },
     ),
-    a_drag_keeps_what_it_drags,
     test_case(
       "an inline pin restored as the program value of 1",
       `Quick,
@@ -2796,5 +2793,6 @@ let tests = (
         );
       },
     ),
-  ],
+  ]
+  @ a_drag_keeps_what_it_drags,
 );

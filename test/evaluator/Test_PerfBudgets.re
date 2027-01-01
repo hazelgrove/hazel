@@ -818,7 +818,8 @@ let key_nodes_test = () => {
 
 /* A probe's drawer after each of 200 runs of a program, with a closure in the
    value: the first is laid out, and the others are known by it, which builds
-   no node. */
+   no node. This is for runs in one scope: an edit gives the drawer's printer a
+   new one, and a value that reads it, such as this closure, is laid out again. */
 let drawer_test = () => {
   let value = () =>
     switch (

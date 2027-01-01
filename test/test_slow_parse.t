@@ -20,7 +20,7 @@ id is that of the Recursive Fibonacci exercise.
   >   ((12f5e34d-d211-4332-91e2-815e9e183885
   >     (PCode
   >      ((editors
-  >        ((YourImpl ((format 2) (zipper damaged) (backup_text "let x = 1 in x")))))
+  >        ((YourImpl ((format 3) (zipper damaged) (backup_text "let x = 1 in x")))))
   >       (title t) (hidden_bugs ()) (prompt p)
   >       (point_distribution
   >        ((test_validation 1) (mutation_testing 1) (impl_grading 1)))
@@ -29,7 +29,7 @@ id is that of the Recursive Fibonacci exercise.
   > EOF
   $ node -e 'const fs = require("fs");
   > fs.writeFileSync("submission.json", JSON.stringify({
-  >   format: 2, settings: "", explainThisModel: "", scratch: "", tutorial: "",
+  >   format: 3, settings: "", explainThisModel: "", scratch: "", tutorial: "",
   >   documentation: "", configuration: "", log: "",
   >   exercise: fs.readFileSync("exercise.sexp", "utf8") }))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
@@ -39,15 +39,15 @@ id is that of the Recursive Fibonacci exercise.
 
 The same backup cannot make a submission in a different format readable.
 
-  $ sed 's/"format":2/"format":1/' submission.json > other.json
+  $ sed 's/"format":3/"format":2/' submission.json > other.json
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json other.json >grades.json 2>notes
   [1]
   $ cat notes
-  Cannot read this file. Expected Hazel export format 2.
+  Cannot read this file. Expected Hazel export format 3.
   $ test ! -s grades.json
-  $ sed 's/(format 2)/(format 1)/' submission.json > other.json
+  $ sed 's/(format 3)/(format 2)/' submission.json > other.json
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report other.json >report 2>notes
   [1]
   $ cat notes
-  Unsupported Hazel editor format 1 (expected 2)
+  Unsupported Hazel editor format 2 (expected 3)
   $ test ! -s report
