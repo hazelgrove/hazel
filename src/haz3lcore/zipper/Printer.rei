@@ -1,3 +1,6 @@
+/* A projector written out as the invocation that makes it; every other piece
+   as it is. */
+let remove_projector: Piece.t => Segment.t;
 let invocations:
   (~refractors: list((Id.t, Refractors.entry))=?, Segment.t) => Segment.t;
 let measured_no_projectors: Segment.t => Measured.t;

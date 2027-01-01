@@ -444,12 +444,7 @@ let same_characters = (a, b) => {
 
 /* Segment.map_deep stops at a projector. Expose its contents as the
    printer does so the gaps inside a fold count too. */
-let unfold =
-  ZipperBase.MapPiece.of_segment(
-    fun
-    | Projector(pr) => Triggers.projector_to_invoke(pr)
-    | p => [p],
-  );
+let unfold = ZipperBase.MapPiece.of_segment(Printer.remove_projector);
 
 /* An added separator must stand between recovered items of the source. */
 let only_recovered = (typed, words, printed) =>
