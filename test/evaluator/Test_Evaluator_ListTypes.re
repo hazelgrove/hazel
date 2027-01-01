@@ -960,7 +960,11 @@ let compare_pair = (~prefix="", wrap, (left, right)) => {
 let independent_labels = ty => {
   let operand = l => empty("(" ++ l ++ "=" ++ ty ++ ")");
   let answer = (a, b) => compares(operand(a) ++ " == " ++ operand(b));
-  !answer("?", "?") && !answer("a", "?") && answer("a", "a");
+  let applied = empty("T(?=" ++ ty ++ ")");
+  !answer("?", "?")
+  && !answer("a", "?")
+  && answer("a", "a")
+  && !compares("type T(a)=a in " ++ applied ++ " == " ++ applied);
 };
 
 /* Empty lists compare exactly when None at the same two types compares. */

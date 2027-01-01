@@ -4547,7 +4547,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
     | TypParamAp(_)
     | Path(_)
     | ProdProjection(_) =>
-      switch (TypHash.hash(ty)) {
+      switch (hash_for_cast(ty)) {
       | Some(hash) =>
         let has_own =
           !List.is_empty(forms.own)
