@@ -1119,7 +1119,8 @@ let naming_law =
   );
 
 /* A join must not choose a path whose agreement depends on p being a tuple. */
-let unknown_tuples = ["a=p.a,b=p.b", "()"];
+let unknown_tuples = ["a=p.a,b=p.b", "()", "u", "w"];
+let named_tuples = "let u=() in let w=(a=p.a,b=p.b) in ";
 
 let tuple_joins =
   List.map(unknown_tuples, ~f=x =>
@@ -1131,7 +1132,8 @@ let tuple_joins =
           let source =
             s0
             ++ fmt(
-                 "fun (f:? -> S,p:?) -> let _:f(%s).T=f(%s).x in let r=if true then f(%s) else f(%s) in let _:r.T=f(1).x in 0",
+                 "fun (f:? -> S,p:?) -> %slet _:f(%s).T=f(%s).x in let r=if true then f(%s) else f(%s) in let _:r.T=f(1).x in 0",
+                 named_tuples,
                  a,
                  b,
                  a,
@@ -1159,7 +1161,9 @@ let known_inputs =
         Test_ModuleNameLaws.(
           at_it(
             clean(
-              "fun (f:? -> {type T},g:Int -> {type T},p:?,q:?,i:Int,j:Int,t:(Int,Int)) -> let a=(x=1,y=2) in let b=(y=2,x=1) in let it=0 in it",
+              "fun (f:? -> {type T},g:Int -> {type T},p:?,q:?,i:Int,j:Int,t:(Int,Int),h:() -> {type T},k:((?),(?))) -> let z=((),()) in "
+              ++ named_tuples
+              ++ "let a=(x=1,y=2) in let b=(y=2,x=1) in let it=0 in it",
             ),
           )
         );
@@ -1192,6 +1196,15 @@ let known_inputs =
           );
         },
       );
+      List.iter(
+        ["f((),()).T", "f(z).T"],
+        ~f=tuple => {
+          check("f(k).T", tuple, Some(true));
+          check(~casts=true, "f(k).T", tuple, None);
+        },
+      );
+      check("h(p).T", "h(u).T", Some(false));
+      check(~casts=true, "h(p).T", "h(u).T", Some(false));
       check("f(p).T", "f(q).T", Some(true));
       check("f(a=1,b=2).T", "f(1,2).T", None);
       check("f(a=1,1,2).T", "f(1,2,1).T", None);

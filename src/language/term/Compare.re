@@ -26,9 +26,20 @@ let max_uses_again = 40_000;
    no ([run]). */
 let heads_before_remembering = 50;
 
+/* A named tuple's type constrains its own entries. Only the parameter
+   type constrains the shape of both arguments, at every depth. */
+type constraints = {
+  inputs: list(value),
+  views: list(value),
+};
+let parameters = inputs => {
+  inputs,
+  views: [],
+};
+
 type question =
   | Types(judgment, value, value)
-  | Paths(path, path, list(value));
+  | Paths(path, path, constraints);
 
 /* What each of two lists has by a name. The first of a name counts. */
 let by_name = (xs, ys) => {
@@ -82,10 +93,13 @@ let unique = (s, inputs, p: path, q: path) => {
   };
 };
 
+let entry_values =
+  List.map(~f=(e: Part.entry(value)) => TupleEntry.value(e.value));
+
 /* TypeDecl.argument and Path.call have already put tuples in parameter
    order with the inferred labels. A missing input adds no constraints. */
-let argument_slots = (s, ~used, types, n) => {
-  let products =
+let argument_slots = (s, ~used, { inputs, views }, n) => {
+  let products = types =>
     List.filter_map(types, ~f=v =>
       switch (head_of(s, v)) {
       | Prod({ entries, _ }) => Some(Lazy.force(entries))
@@ -104,38 +118,48 @@ let argument_slots = (s, ~used, types, n) => {
       | Applied(_) => None
       }
     );
+  let inputs = products(inputs);
+  let views = products(views);
+  let products = views @ inputs;
   if (List.exists(products, ~f=List.exists(~f=Part.is_open))) {
     used := true;
   };
-  let slot = es => (
-    List.map(es, ~f=claim),
-    List.map(es, ~f=(e: Part.entry(value)) => TupleEntry.value(e.value)),
+  let columns = rows =>
+    switch (rows) {
+    | [] => List.init(n, ~f=_ => [])
+    | [_, ..._] => List.transpose_exn(rows)
+    };
+  let slot = (inputs, views) => (
+    List.map(views @ inputs, ~f=claim),
+    {
+      inputs: entry_values(inputs),
+      views: entry_values(views),
+    },
   );
-  switch (products) {
-  | [] => Some((false, List.init(n, ~f=_ => ([], []))))
-  | [_, ..._] =>
-    List.exists(products, ~f=es => List.length(es) != n)
-      ? None : Some((true, List.map(List.transpose_exn(products), ~f=slot)))
-  };
+  List.exists(products, ~f=es => List.length(es) != n)
+    ? None
+    : Some((
+        !List.is_empty(inputs),
+        List.map2_exn(columns(inputs), columns(views), ~f=slot),
+      ));
 };
 
 /* A positional field cannot be named. Its type must force its value. */
-let projection = (s, q, (_, types), x: TupleEntry.t(path)) =>
+let projection = (s, q, (_, types), x: TupleEntry.t(path), own) =>
   switch (TupleEntry.known_label_name(x)) {
   | Some(l) => TupleEntry.labeled(l, field(s, q, l))
   | None =>
+    /* A field of the opposite tuple cannot determine this projection. */
     let typ =
-      List.find(types, ~f=t =>
+      List.find([own, ...types.inputs], ~f=t =>
         switch (head_of(s, t)) {
         | Unknown(_) => false
+        /* Every other head gives more information than an unknown. */
         | _ => true
         }
       )
-      |> Option.first_some(_, List.hd(types))
-      /* With no product constraint the receiver is unknown. Its
-         positional fields are unknown too, even at the next depth. */
-      |> Option.first_some(_, Lazy.force(q.typ));
-    Grammar.Unlabeled(at_root(Nobody, lazy(typ)));
+      |> Option.value(~default=own);
+    Grammar.Unlabeled(at_root(Nobody, lazy(Some(typ))));
   };
 
 /* Each comparison consumes one written layer, even for a recursive type. */
@@ -143,7 +167,7 @@ let tuple_argument = (s, ~used, types, xs, q: path) => {
   let n = List.length(xs);
   Option.bind(
     argument_slots(s, ~used, types, n),
-    ~f=((has_product, slots)) => {
+    ~f=((input_is_product, slots)) => {
       let entry = ((claims, types), (x, y)) => {
         let (a, b) = (
           TupleEntry.value_claim(x),
@@ -165,19 +189,22 @@ let tuple_argument = (s, ~used, types, xs, q: path) => {
       | Literal(_)
       | Unfinished(_)
       | Nobody =>
-        let project = () =>
-          compare(List.map2_exn(slots, xs, ~f=projection(s, q)));
+        let project = fields =>
+          compare(List.map3_exn(slots, xs, fields, ~f=projection(s, q)));
         switch (Option.map(Lazy.force(q.typ), ~f=head_of(s))) {
-        /* Without a product constraint even the arity depends on the
+        /* Without a product parameter even the arity depends on the
            hole. A cast needs an answer that holds for every filling. */
-        | Some(Unknown(_)) when !has_product =>
-          if (s.casts) {
+        | Some(Unknown(_) as head) =>
+          if (!input_is_product && s.casts) {
             None;
           } else {
-            used := true;
-            project();
+            if (!input_is_product) {
+              used := true;
+            };
+            project(List.init(n, ~f=_ => Made(head)));
           }
-        | Some(Prod(_) | Unknown(_)) => project()
+        | Some(Prod({ entries, _ })) =>
+          project(entry_values(Lazy.force(entries)))
         | Some(
             Atom(_) | DrvQuoteTy(_) | Label(_) | Variable(_) | List(_) |
             Arrow(_) |
@@ -228,7 +255,13 @@ let same_steps = (s, ~branching, p: path, q: path): option(list(question)) => {
     switch (a, b) {
     | (Field(l), Field(r)) => when_(String.equal(l, r), [])
     | (Argument(p, a), Argument(q, b)) =>
-      Some([Paths(p, q, List.filter_opt([Lazy.force(a), Lazy.force(b)]))])
+      Some([
+        Paths(
+          p,
+          q,
+          parameters(List.filter_opt([Lazy.force(a), Lazy.force(b)])),
+        ),
+      ])
     | (Types(xs), Types(ys)) =>
       List.map2(xs, ys, ~f=(x, y) => Types(Equal, x, y))
       |> (
@@ -584,7 +617,8 @@ let one = (~by_place=false, s, judgment, a, b): option(list(question)) =>
         | (Type(v), Type(w)) when !x.exact => Some([Types(judgment, v, w)])
         /* Normally a different key falls through to the heads. At a
            label hole this is the last question, so ask it in full. */
-        | (Module(p), Module(q)) when by_place => Some([Paths(p, q, [])])
+        | (Module(p), Module(q)) when by_place =>
+          Some([Paths(p, q, parameters([]))])
         | (Type(v), Type(w)) when by_place => Some([Types(Equal, v, w)])
         | (Type(_) | Module(_), _) =>
           when_(
@@ -743,17 +777,21 @@ let run = (~branching=?, s, question): answer => {
       go();
     /* The same two cases for paths: the root and the steps, and nothing is put
        in for a parameter. */
-    | Some(Paths(p, q, inputs)) =>
+    | Some(Paths(p, q, inherited)) =>
       let (key1, key2) = (
         Question.key_of_argument(s, Module(p)),
         Question.key_of_argument(s, Module(q)),
       );
-      let types =
-        List.filter_opt([Lazy.force(p.typ), Lazy.force(q.typ)]) @ inputs;
+      let types = {
+        ...inherited,
+        views:
+          List.filter_opt([Lazy.force(p.typ), Lazy.force(q.typ)])
+          @ inherited.views,
+      };
       if (equal_key(key1, key2)
           || !
                is_new(
-                 ~inputs=types,
+                 ~constraints=types,
                  ~told_by=x => Itself(x),
                  Equal,
                  key1,
@@ -769,7 +807,7 @@ let run = (~branching=?, s, question): answer => {
              For any two other roots, either the types force a unique
              value or same_path must decide by their roots and steps. */
           | _ =>
-            switch (unique(s, inputs, p, q)) {
+            switch (unique(s, inherited.views @ inherited.inputs, p, q)) {
             | Some(_) as yes => yes
             | None => same_path(p, q)
             }
@@ -810,10 +848,11 @@ let run = (~branching=?, s, question): answer => {
     /* Told by itself, whatever it is, it is taken for no other. */
     | x => Itself(x);
   }
-  and is_new = (~inputs=[], ~told_by, judgment, key1, key2) => {
+  and is_new = (~constraints=parameters([]), ~told_by, judgment, key1, key2) => {
     let (shape, vars) = form(judgment, key1, key2);
     let form = (
-      List.map(inputs, ~f=Question.key(s)),
+      List.map(constraints.inputs, ~f=Question.key(s)),
+      List.map(constraints.views, ~f=Question.key(s)),
       shape,
       List.map(vars, ~f=told_by),
     );
@@ -921,7 +960,7 @@ let types =
 let paths = (~branching=?, ctx, p: TermBase.Typ.t, q: TermBase.Typ.t) => {
   let s = scope(ctx);
   switch (path_of_typ(s, p), path_of_typ(s, q)) {
-  | (Some(p), Some(q)) => run(~branching?, s, Paths(p, q, []))
+  | (Some(p), Some(q)) => run(~branching?, s, Paths(p, q, parameters([])))
   | (Some(_) | None, _) => No
   };
 };
