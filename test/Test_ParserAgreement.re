@@ -595,6 +595,8 @@ let found = [
       "x.(^^fold(x))",
       "x.(a, ^^fold(x))",
       "x.(a, ^^probe(x))",
+      "x.(a, ^^probe(007))",
+      "x.(^^probe(1.))",
       "^^probe(1)^^probe(2)",
       "\"a\"\"b\"",
       "`a``b`",

@@ -41,6 +41,9 @@ let projects ~label = function
   | OPEN_PAREN when label ->
       pop_delim (); push_delim '.'; true
   | COMMA -> in_selection ()
+  (* The grammar drops a refractor and its parentheses. Its argument
+     still occupies the same label slot. *)
+  | PROJECTOR_INVOKE _ when label && in_selection () -> true
   | TYP_AP_SYMBOL -> push_delim '<'; false
   | GREATER_THAN -> ignore (close_args ()); false
   | GREATER_THAN_FLOAT -> close_args ()
