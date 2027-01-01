@@ -112,16 +112,17 @@ let same_type = (~on_closed_hole, ctx, before, after) =>
 
 /* Only a loss of precision at or around an actual label builtin call
    can be the known fault. Naming the function alone is insufficient. */
-let loses_label_information = (exp, before, after) => {
+let has_label_call = (info_map, exp) => {
   let found = ref(false);
-  let reads_labels = fn =>
-    Option.is_some(
-      Statics.custom_statics_of_head(Builtins.ctx_init(None), fn),
+  let reads_labels = (call, fn) =>
+    Option.exists(
+      Statics.Map.lookup_exp(Exp.rep_id(call), info_map), ~f=info =>
+      Option.is_some(Statics.custom_statics_of_head(info.ctx, fn))
     );
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
     | Ap(_, fn, _)
-    | DeferredAp(fn, _) => found := found^ || reads_labels(fn)
+    | DeferredAp(fn, _) => found := found^ || reads_labels(e, fn)
     /* The exception covers just these two call forms. For every other
        expression, continue visits any such calls in its children. */
     | _ => ()
@@ -129,12 +130,16 @@ let loses_label_information = (exp, before, after) => {
     continue(e);
   };
   ignore(Exp.map_term(~f_exp, exp));
-  found^ && Typ.is_more_precise(Ctx.empty, before, after);
+  found^;
 };
 
+let loses_label_information = (info_map, exp, before, after) =>
+  Typ.is_more_precise(Ctx.empty, before, after)
+  && has_label_call(info_map, exp);
+
 /* A disagreement about such a program's own type is excused, and counted. */
-let for_a_label_builtin = (aim, exp, before, after) => {
-  let excused = loses_label_information(exp, before, after);
+let for_a_label_builtin = (aim, info_map, exp, before, after) => {
+  let excused = loses_label_information(info_map, exp, before, after);
   if (excused) {
     QuickAndSlow.reach(aim);
   };
@@ -148,7 +153,7 @@ let check_elaboration_preserves_type =
       ~exactly=false,
       ~on_closed_hole=() => (),
       ~on_elab=_ => (),
-      ~excused=(_, _, _) => false,
+      ~excused=(_, _, _, _) => false,
       exp,
     )
     : bool => {
@@ -163,7 +168,7 @@ let check_elaboration_preserves_type =
       ? Typ.equal_up_to_aliases(Ctx.empty, before, after)
       : same_type(~on_closed_hole, Ctx.empty, before, after);
   holds
-  || excused(exp, before, after)
+  || excused(m_user, exp, before, after)
   || Alcotest.failf(
        "Elaboration preserves type: the program has type %s, its elaboration %s",
        QCheck_Util.show_core_typ(before),
@@ -242,11 +247,11 @@ let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
 /* The disagreements that no label builtin accounts for: a part that does not
    hold the call is excused nothing. */
 let beside_label_builtins =
-    (~on_excused=() => (), found: list(syn_disagreement))
+    (~on_excused=() => (), info_map, found: list(syn_disagreement))
     : list(syn_disagreement) => {
   let (excused, reported) =
     List.partition_tf(found, ~f=({ sub, parent_ty, fresh_ty }) =>
-      loses_label_information(sub, parent_ty, fresh_ty)
+      loses_label_information(info_map, sub, parent_ty, fresh_ty)
     );
   if (!List.is_empty(excused)) {
     on_excused();
@@ -332,7 +337,7 @@ let check_subexp_synthesis_agrees =
       ~only=?,
       ~on_closed_hole=?,
       ~on_implicit_poly=?,
-      ~excuse=Fn.id,
+      ~excuse=(_, found) => found,
       exp: Language.Exp.t,
     )
     : unit => {
@@ -350,7 +355,7 @@ let check_subexp_synthesis_agrees =
       list(string),
       "Sub-expression synthesis agrees with a fresh run",
       [],
-      List.map(excuse(found), ~f=show_syn_disagreement),
+      List.map(excuse(info_map, found), ~f=show_syn_disagreement),
     )
   );
 };
@@ -993,6 +998,21 @@ f|},
     ),
     label_builtins_lose_their_type,
     Alcotest.test_case(
+      "A local function with a builtin name gets no exception",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp(
+            "let select_labels = fun (x : Int) -> x in select_labels(1)",
+          );
+        Alcotest.(check(bool))(
+          "shadowed name",
+          false,
+          has_label_call(statics_unchecked(exp), exp),
+        );
+      },
+    ),
+    Alcotest.test_case(
       "A wrong type beside or around a label builtin call is reported",
       `Quick,
       () => {
@@ -1023,7 +1043,7 @@ f|},
         let planted = plant(plant(statics_unchecked(exp), second), exp);
         let (root, rest) =
           differing_subs(planted, exp)
-          |> beside_label_builtins
+          |> beside_label_builtins(planted)
           |> List.partition_tf(~f=({ sub, _ }) =>
                Id.equal(Exp.rep_id(sub), Exp.rep_id(exp))
              );
