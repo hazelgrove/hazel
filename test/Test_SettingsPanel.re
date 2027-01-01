@@ -109,63 +109,77 @@ let incremental_switch = () => {
 };
 
 /* A rejected settings import must not overwrite the current switch. */
-let settings_format = () => {
-  let initial = Settings.Model.init;
-  let off = {
-    ...initial,
-    core: {
-      ...initial.core,
-      incremental_eval: false,
-    },
-  };
-  HazelDB.kv_clear();
-  Exn.protect(
-    ~finally=HazelDB.kv_clear,
-    ~f=() => {
-      Settings.Store.import(Settings.Store.serialize(off));
-      check(
-        bool,
-        "switch round trip",
-        false,
-        Settings.Store.load().core.incremental_eval,
+let settings_format =
+  TestStore.with_clean_store(() => {
+    let initial = Settings.Model.init;
+    let off = {
+      ...initial,
+      core: {
+        ...initial.core,
+        incremental_eval: false,
+      },
+    };
+    Settings.Store.import(Settings.Store.serialize(off));
+    check(
+      bool,
+      "switch round trip",
+      false,
+      Settings.Store.load().core.incremental_eval,
+    );
+    /* The fields must decode successfully if the version check is removed. */
+    let format = Haz3lcore.PersistentZipper.current_format;
+    let field = n => Printf.sprintf("(format %d)", n);
+    let with_header = (settings, header) =>
+      String.substr_replace_first(
+        Settings.Store.serialize(settings),
+        ~pattern=field(format),
+        ~with_=header,
       );
-      List.iter(
-        [
-          "()",
-          "(",
-          Printf.sprintf(
-            "((format %d))",
-            Haz3lcore.PersistentZipper.current_format,
-          ),
-          "((format 1))",
-          Printf.sprintf(
-            "((format %d))",
-            Haz3lcore.PersistentZipper.current_format + 1,
-          ),
-        ],
-        ~f=data => {
-          check_raises(
-            "reject unsupported format",
-            Settings.Store.Unsupported_format(
-              Printf.sprintf(
-                "Unsupported settings format. Expected format %d.",
-                Haz3lcore.PersistentZipper.current_format,
-              ),
+    List.iter(
+      [
+        with_header(initial, ""),
+        with_header(initial, field(format - 1)),
+        with_header(initial, field(format + 1)),
+        "(",
+        "(" ++ field(format) ++ ")",
+      ],
+      ~f=data => {
+        check_raises(
+          "reject unsupported format",
+          Settings.Store.Unsupported_format(
+            Printf.sprintf(
+              "Unsupported settings format. Expected format %d.",
+              format,
             ),
-            () =>
-            Settings.Store.import(data)
-          );
-          check(
-            bool,
-            "switch unchanged",
-            false,
-            Settings.Store.load().core.incremental_eval,
-          );
-        },
-      );
-    },
-  );
-};
+          ),
+          () =>
+          Settings.Store.import(data)
+        );
+        check(
+          bool,
+          "switch unchanged",
+          false,
+          Settings.Store.load().core.incremental_eval,
+        );
+      },
+    );
+    HazelDB.kv_save(
+      Settings.Store.key_string,
+      with_header(off, field(format - 1)),
+    );
+    check(
+      bool,
+      "incompatible local preferences use defaults",
+      true,
+      Settings.Store.load().core.incremental_eval,
+    );
+    check(
+      string,
+      "export writes the current format after fallback",
+      Settings.Store.serialize(initial),
+      Settings.Store.export(),
+    );
+  });
 
 let tests = (
   "SettingsPanel",

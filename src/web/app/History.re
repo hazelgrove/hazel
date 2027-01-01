@@ -175,6 +175,7 @@ module Update = {
         };
       } else {
         {
+          /* A rejected import leaves the stored pages intact. */
           ...current,
           model: {
             ...model,

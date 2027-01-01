@@ -233,6 +233,7 @@ module Store = {
         Haz3lcore.PersistentZipper.current_format,
       ),
     );
+  let reject = () => raise(unsupported());
   include Store.F({
     [@deriving (show({ with_path: false }), yojson)]
     type t = Model.persistent;
@@ -255,24 +256,15 @@ module Store = {
       | List([header, ...fields]) when Sexplib.Sexp.equal(header, format) =>
         Model.persistent_of_sexp(List(fields))
       | List(_)
-      | Atom(_) => raise(unsupported())
+      | Atom(_) => reject()
       };
 
     let key = Store.Settings;
     let default = () => Model.init;
   });
 
-  /* The generic import saves defaults on decode failure. Reject malformed
-     or incompatible imports before they can replace the user's settings. */
-  let import = data => {
-    let settings =
-      try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
-      | Unsupported_format(_) as exn => raise(exn)
-      /* Sexp parse and record decode errors are open exception types. */
-      | _ => raise(unsupported())
-      };
-    save(settings);
-  };
+  /* An unreadable import must leave the user's current preferences intact. */
+  let import = data => save(deserialize(data, reject));
   let export = () => serialize(load());
 };
 
