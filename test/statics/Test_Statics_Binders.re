@@ -483,24 +483,24 @@ let groups = rs => {
   let plain = pick(["x + 1", "f(0)", "x + f(1)"], rs);
   let other = Programs.gen_int(rs);
   let pair = (a, b) => "(" ++ a ++ ", " ++ b ++ ")";
+  let shape = below(3, rs);
+  let wrap =
+    pick(
+      [Fn.id, x => "(outer=" ++ x ++ ")", x => "(outer=(inner=" ++ x ++ "))"],
+      rs,
+    );
+  /* Only an unlabeled tuple can acquire an outer label implicitly.
+     The reordered literal already has labels, so write its wrapper. */
   let (pattern, rhs) =
-    switch (below(3, rs)) {
+    switch (shape) {
     | 0 => (
         "(a=f, b=x, c=g)",
-        (v => "(b=" ++ v ++ ", c=" ++ g ++ ", a=" ++ f ++ ")"),
+        (v => wrap("(b=" ++ v ++ ", c=" ++ g ++ ", a=" ++ f ++ ")")),
       )
     | 1 => ("((x, f), g)", (v => pair(pair(v, f), g)))
     | _ => ("(f, x, g)", (v => "( " ++ f ++ ", " ++ v ++ ", " ++ g ++ ")"))
     };
-  let pattern =
-    pick(
-      [
-        pattern,
-        "(outer=" ++ pattern ++ ")",
-        "(outer=(inner=" ++ pattern ++ "))",
-      ],
-      rs,
-    );
+  let pattern = wrap(pattern);
   let calls = pair("f(2)", "g(1)");
   let all = pair(calls, "x");
   let mixed = (v, body) => outer ++ let_(pattern, rhs(v), body);

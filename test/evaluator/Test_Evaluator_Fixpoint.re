@@ -376,9 +376,7 @@ let tests = (
       )
     ),
     test_case(
-      "A projected function and delayed list item see the recursive name",
-      `Quick,
-      () =>
+      "A projected function recurses beside a discarded list", `Quick, () =>
       parse_and_evaluate_test(
         "2",
         "let f = (a=(fun n -> if n == 0 then 0 else 1 + f(n - 1)), b=[fun x -> f(x)]).a in f(2)",
