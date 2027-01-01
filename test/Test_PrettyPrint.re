@@ -555,6 +555,19 @@ let delimiter_tests = [
 /* === Case expressions === */
 
 let case_tests = [
+  test_format_seg(
+    ~name="A standalone comment between rules",
+    ~width=16,
+    ~input={|case s | 0 => 0 # z #
+# fallback #
+| _ => 1 end|},
+    ~expected={|case s
+| 0 => 0 # z #
+  # fallback #
+| _ => 1
+end|},
+    (),
+  ),
   test_format(
     ~name="Case always breaks rules",
     ~input={|case x | 0 => "zero" | 1 => "one" end|},

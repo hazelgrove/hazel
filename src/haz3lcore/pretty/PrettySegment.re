@@ -658,13 +658,15 @@ let is_right_convex = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Split pieces at the next case rule tile */
-let split_at_next_rule =
-    (pieces: list(Piece.t)): (list(Piece.t), list(Piece.t)) => {
+/* Only same-line comments have to fit with the preceding rule. */
+let split_at_next_rule = (trailing, pieces: list(Piece.t)) => {
   let rec go = (body_rev, pieces) =>
     switch (pieces) {
-    | [] => (List.rev(body_rev), [])
-    | [p, ..._] when Piece.is_case_rule(p) => (List.rev(body_rev), pieces)
+    | [] => (List.rev(body_rev), [], [])
+    | [p, ..._] when Piece.is_case_rule(p) =>
+      let (comments, body) = List.split_while(body_rev, ~f=is_comment);
+      let (beside, own) = absorb_comments(trailing, List.rev(comments));
+      (List.rev_append(body, beside), own, pieces);
     | [p, ...rest] => go([p, ...body_rev], rest)
     };
   go([], pieces);
@@ -1421,7 +1423,7 @@ and seg_loop =
   /* Case rule (|...=>): group rule with its body, HardBreak between rules
      so case rules always appear on separate lines */
   | [p, ...rest] when Piece.is_case_rule(p) =>
-    let (body, remaining) = split_at_next_rule(rest);
+    let (body, comments, remaining) = split_at_next_rule(s.trailing, rest);
     let body_doc =
       switch (body) {
       | [] => Empty
@@ -1431,7 +1433,12 @@ and seg_loop =
     let rule_doc = Group(cats([piece_doc(p), body_doc]));
     switch (remaining) {
     | [] => seg_finish(acc_rev, rule_doc)
-    | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
+    | _ =>
+      let gap =
+        List.fold(comments, ~init=HardBreak, ~f=(gap, c) =>
+          cats([gap, piece_doc(c), HardBreak])
+        );
+      seg_loop(s, [Cat(rule_doc, gap), ...acc_rev], remaining);
     };
 
   /* Keep a projection on one line, while formatting compound left operands
