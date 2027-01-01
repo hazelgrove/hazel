@@ -223,11 +223,41 @@ let export_saves_the_page =
   with_clean_store(() => {
     let m = open_in(Exercises);
     let before = m.current.globals.settings.core.statics;
-    let _: History.Model.t =
-      run_all(
-        m,
-        [Globals(Set(Statics)), Editors(Exercises(ExportSubmission))],
+    Test_ExportAll.leave_out_lessons();
+    /* Return a checked empty log and let the real export click a fake link. */
+    module Js = Js_of_ocaml.Js;
+    let exported = ref(false);
+    let link =
+      Js.Unsafe.fun_call(
+        Js.Unsafe.eval_string(
+          {|(done => () => ({
+        setAttribute() {},
+        click() { URL.revokeObjectURL(this.href); done(); }
+      }))|},
+        ),
+        [|Js.Unsafe.inject(Js.wrap_callback(() => exported := true))|],
       );
+    FakePage.with_props(FakePage.document(), [("createElement", link)], () =>
+      ignore(
+        History.Update.update(
+          ~import_log=_ => (),
+          ~get_log_and=
+            reply => {
+              check(
+                bool,
+                "before checking the log",
+                before,
+                Settings.Store.load().core.statics,
+              );
+              reply("()");
+            },
+          ~schedule_action=_ => (),
+          Editors(Exercises(ExportSubmission)),
+          run(m, Globals(Set(Statics))),
+        ),
+      )
+    );
+    check(bool, "export completed", true, exported^);
     check(bool, "statics", !before, Settings.Store.load().core.statics);
   });
 
