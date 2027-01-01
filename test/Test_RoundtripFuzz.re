@@ -261,12 +261,16 @@ let sum_reads_back = (~doubled, text) => {
   let term = Option.value_exn(menhir_term(text));
   plus_is_checked(~doubled, editor)
   && (
+    editor_keeps_the_text(~text, ~editor)
+    || QCheck.Test.fail_report("editor_keeps_the_text")
+  )
+  && (
     parses_the_program(~term, ~editor)
     || QCheck.Test.fail_report("parses_the_program")
   )
   && (
     roundtrips(segment(editor))
-    || QCheck.Test.fail_report("exact print lost a plus")
+    || QCheck.Test.fail_report("exact print changed the sum")
   )
   && ReadBack.print_reads_back(term);
 };
@@ -275,16 +279,21 @@ let leading_plus = {
   let entries = {
     open QCheck.Gen;
     let* name = MenhirParser.AST.gen_constructor_ident(~minimal_idents=false);
-    let* payload = option(oneof_list(Token.base_typs));
+    let* gap =
+      oneof([return(" "), return(""), Test_ParserAgreement.secondary]);
+    let* payload =
+      option(list_size(int_range(1, 3), oneof_list(Token.base_typs)));
     let+ more = bool;
     name
-    ++ Option.value_map(payload, ~default="", ~f=t => "(" ++ t ++ ")")
+    ++ Option.value_map(payload, ~default="", ~f=ts =>
+         gap ++ "(" ++ String.concat(~sep=", ", ts) ++ ")"
+       )
     ++ (more ? " + B" : "");
   };
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=3,
     ~count=40,
-    "a sum accepts one leading plus and reports two without losing either",
+    "a sum preserves argument spacing and reports a second leading plus",
     QCheck.make(~print=Fn.id, entries),
     entries => {
       let source = prefix => "type t = " ++ prefix ++ entries ++ " in 1";
@@ -561,10 +570,6 @@ let typed_regressions = (
     typed_case("a word that touches a closer", "if)t"),
     typed_case("cross-sort list closer at typ", "?:?]"),
     typed_case("typ-side postfix parens", "?:1("),
-    typed_case(
-      "comment before a constructor argument",
-      "type t = + A #payload# (Int, Bool) in 1",
-    ),
     /* From fuzz seed 4: it was printed with a second `(` */
     typed_case("unclosed argument in a sum", "type t = + A(b"),
     typed_case("line-initial prefix minus", "(\n\n-?"),

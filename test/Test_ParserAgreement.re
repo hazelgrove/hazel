@@ -471,6 +471,18 @@ let rec close_brackets = (tokens: list((string, string))) =>
   | [] => []
   };
 
+let secondary =
+  QCheck.Gen.oneof_list([
+    "\n",
+    "\r",
+    "\r\n",
+    "  ",
+    "\t",
+    "\n\t",
+    " # c # ",
+    "#c#",
+  ]);
+
 let arb_text = (~fuel=?, ()) => {
   open QCheck;
   open Gen;
@@ -482,23 +494,7 @@ let arb_text = (~fuel=?, ()) => {
         (1, gen_marked_chain),
       ]);
     let gap =
-      oneof_weighted([
-        (12, pure(" ")),
-        (1, pure("")),
-        (
-          1,
-          oneof_list([
-            "\n",
-            "\r",
-            "\r\n",
-            "  ",
-            "\t",
-            "\n\t",
-            " # c # ",
-            "#c#",
-          ]),
-        ),
-      ]);
+      oneof_weighted([(12, pure(" ")), (1, pure("")), (1, secondary)]);
     let+ gaps = list_size(pure(List.length(tokens)), gap);
     close_brackets(List.zip_exn(tokens, gaps));
   };
