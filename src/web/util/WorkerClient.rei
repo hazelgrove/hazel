@@ -1,7 +1,7 @@
 type callbacks = {
   on_result: WorkerServer.Response.t => unit,
   on_timeout: WorkerServer.Request.batch => unit,
-  on_ack: WorkerServer.ServerMessage.reuse_predictions => unit,
+  on_ack: WorkerServer.Request.batch => unit,
   on_stream:
     (WorkerServer.key, WorkerServer.ServerMessage.stream_update) => unit,
 };
@@ -19,6 +19,10 @@ type deadline_check =
   | Expire
   | Postpone;
 let check_deadline: (~late_ms: float, ~postponed: int) => deadline_check;
+/* Scratch and Documentation have a single request per visible cell.
+   A queued answer still belongs to it until consumed or cancelled. */
+let abandoned: int => bool;
+let consumed: int => unit;
 let cancel: unit => unit;
 let get_worker:
   unit =>
@@ -36,7 +40,7 @@ let request:
     WorkerServer.Request.batch,
     ~on_result: WorkerServer.Response.t => unit,
     ~on_timeout: WorkerServer.Request.batch => unit,
-    ~on_ack: WorkerServer.ServerMessage.reuse_predictions => unit,
+    ~on_ack: WorkerServer.Request.batch => unit,
     ~on_stream:
       (WorkerServer.key, WorkerServer.ServerMessage.stream_update) => unit
   ) =>

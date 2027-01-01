@@ -313,7 +313,8 @@ let many_samples_tests = {
          );
     },
     elaborated: None,
-    utility: Haz3lcore.ProjectorInfo.utility,
+    program_value: false,
+    utility: Haz3lcore.ProjectorInfo.utility_shown,
   };
   let many = {
     ...Haz3lcore.ProbeProj.Settings.init,

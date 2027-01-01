@@ -17,6 +17,7 @@ open RichProbeRegistry;
 type probe_model = {
   active_renderer: option(packed_model),
   drawer_mode: bool,
+  bare: bool,
   /* When no renderer is explicitly active, render the first applicable
    * one automatically (canvas value wells). Off for editor probes. */
   auto_rich: bool,
@@ -38,6 +39,7 @@ type probe_model = {
 let init_probe_model: probe_model = {
   active_renderer: None,
   drawer_mode: false,
+  bare: false,
   auto_rich: false,
   rich_off: false,
   folds: [],
@@ -46,6 +48,16 @@ let init_probe_model: probe_model = {
   drawer_width: None,
   sample_widths: [],
 };
+
+/* the ⇓ probe: an open drawer, marked bare */
+let tail_model: string =
+  {
+    ...init_probe_model,
+    drawer_mode: true,
+    bare: true,
+  }
+  |> sexp_of_probe_model
+  |> Sexplib.Sexp.to_string;
 
 /* Any deserialization failure resets to defaults (transient UI state). */
 let probe_model_of_sexp = sexp =>
@@ -58,6 +70,12 @@ let probe_model_of_sexp = sexp =>
     print_endline("probe_model_of_sexp: malformed payload: " ++ msg);
     init_probe_model;
   | exception _ => init_probe_model
+  };
+
+let is_bare = (model: string): bool =>
+  switch (Sexplib.Sexp.of_string(model)) {
+  | sexp => probe_model_of_sexp(sexp).bare
+  | exception _ => false
   };
 
 /* `^^probe_<rid>` trigger-option mapping: a pin whose model selects
@@ -577,32 +595,6 @@ let chip_in_drawer =
     Outline(outline, ValueOutline.drawn_rows(outline));
   };
 
-let pos_rel_to_target = (e: Js.t(Dom_html.mouseEvent)): option(Point.t) => {
-  open Float;
-  let (col_width, row_height) = JsUtil.font_metrics_from_specimen();
-  let text_box =
-    e##.currentTarget
-    |> Js.Opt.to_option
-    |> Option.map(~f=JsUtil.get_child_with_class(_, "code"))
-    |> Option.join;
-  switch (text_box) {
-  | None => None
-  | Some(text_box) =>
-    let x_rel =
-      Js.to_float(e##.clientX)
-      -. Js.to_float(text_box##getBoundingClientRect##.left);
-    let y_rel =
-      Js.to_float(e##.clientY)
-      -. Js.to_float(text_box##getBoundingClientRect##.top);
-    let row = to_int(y_rel /. row_height);
-    let col = to_int(round(x_rel /. col_width));
-    Some({
-      row,
-      col,
-    });
-  };
-};
-
 let length_cls = (length: int): string =>
   if (length > 10) {
     "extra";
@@ -729,12 +721,7 @@ let pin = (sample: Sample.t): option(external_action) =>
 let pin_sample = (ctx: probe_ctx, sample: Sample.t): Effect.t(unit) =>
   Option.value_map(pin(sample), ~default=Effect.Ignore, ~f=ctx.parent);
 
-module ValueState = {
-  /* the shift-drag in progress: its undo step, and whose width it sets */
-  let drag = ref(None: option((Id.t, DrawerWidth.owner)));
-};
-
-/* Shift-drag resizes a sample. While Shift is held, `shift-held` on the
+/* Shift-drag resizes a value, step or proof. While Shift is held, `shift-held` on the
    body gives samples a horizontal resize cursor (proj-probe.css limits it
    to the pointer being over a sample); during the drag, `sample-resizing`
    keeps it wherever the pointer goes. Shift is "held" only for a bare
@@ -746,7 +733,65 @@ module ResizeCursor = {
     let list = Dom_html.document##.body##.classList;
     on ? list##add(Js.string(cls)) : list##remove(Js.string(cls));
   };
-  let dragging = (on: bool) => set_class("sample-resizing", on);
+  /* Bind the gesture at press time. A render can put a different
+     sample on this same node before the pointer moves. */
+  type gesture =
+    | Set(int => Ui_effect.t(unit))
+    /* The undo step, and whose width: the rest of the probe may change before
+       the pointer moves, so the width is set in the probe as it is drawn then. */
+    | SetDrawer(Id.t, DrawerWidth.owner);
+  let active = ref(None: option((Js.t(Dom_html.element), gesture)));
+  let end_drag = () => {
+    active := None;
+    set_class("sample-resizing", false);
+  };
+  let start = (~drawer=false, e: Js.t(Dom_html.pointerEvent), gesture) =>
+    if (Js.to_bool(e##.shiftKey)) {
+      let target =
+        e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
+      if (!drawer
+          || Option.is_some(
+               JsUtil.find_ancestor_with_class(target, "below-wrapper"),
+             )) {
+        JsUtil.setPointerCapture(target, e##.pointerId);
+        active := Some((target, gesture));
+        set_class("sample-resizing", true);
+      };
+    };
+  let release = (e: Js.t(Dom_html.pointerEvent)) => {
+    let target =
+      e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
+    if (JsUtil.hasPointerCapture(target, e##.pointerId)) {
+      JsUtil.releasePointerCapture(target, e##.pointerId);
+    };
+    end_drag();
+    Effect.Ignore;
+  };
+  let move =
+      (~set_drawer=(_, _, _) => Effect.Ignore, e: Js.t(Dom_html.mouseEvent)) => {
+    let buttons: int = Js.Unsafe.get(e, "buttons");
+    switch (active^, Js.Opt.to_option(e##.currentTarget)) {
+    | (Some((owner, gesture)), Some(target))
+        when
+          phys_equal(owner, target)
+          && buttons > 0
+          && Js.to_bool(e##.shiftKey) =>
+      switch (Js.Opt.to_option(target##querySelector(Js.string(".code")))) {
+      | None => Effect.Ignore
+      | Some(code) =>
+        let (column, _) = JsUtil.font_metrics_from_specimen();
+        let x =
+          Js.to_float(e##.clientX)
+          -. Js.to_float(code##getBoundingClientRect##.left);
+        let width = max(1, Float.iround_nearest_exn(x /. column));
+        switch (gesture) {
+        | Set(set) => set(width)
+        | SetDrawer(step, owner) => set_drawer(step, owner, width)
+        };
+      }
+    | _ => Effect.Ignore
+    };
+  };
   /* The editor itself is a focusable div, so any of these has focus
      instead of it */
   let typing_elsewhere = (): bool =>
@@ -784,10 +829,6 @@ module ResizeCursor = {
           Js.bool(capture),
         )
         |> ignore;
-      let end_drag = () => {
-        ValueState.drag := None;
-        dragging(false);
-      };
       listen(Dom_html.document, "keydown", on_key(true));
       listen(Dom_html.document, "keyup", on_key(false));
       /* The chip's own pointerup misses a drag that ends after the chip is
@@ -845,57 +886,32 @@ let value_view =
   let select = () =>
     ctx.parent(SampleFocus(Capture(Sample.capture_of_sample(sample))));
   let val_pointerdown = (e: Js.t(Dom_html.pointerEvent)) => {
-    if (Js.to_bool(e##.shiftKey)) {
-      let target =
-        e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
-      JsUtil.setPointerCapture(target, e##.pointerId);
-      let owner =
-        DrawerWidth.dragged(ctx.model, ~first=ctx.first_sample, sample);
-      ValueState.drag := Some((Id.mk(), owner));
-      ResizeCursor.dragging(true);
-    };
+    ResizeCursor.start(
+      e,
+      switch (display) {
+      | Inline =>
+        Set(
+          width => {
+            let budget =
+              ProbeUtil.budget_for_width(utility, ~width, sample.value);
+            local(ChangeLength(sample.id, budget));
+          },
+        )
+      | Block =>
+        SetDrawer(
+          Id.mk(),
+          DrawerWidth.dragged(ctx.model, ~first=ctx.first_sample, sample),
+        )
+      },
+    );
     select();
   };
 
-  let val_pointerup = (e: Js.t(Dom_html.pointerEvent)) => {
-    let target =
-      e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
-    if (JsUtil.hasPointerCapture(target, e##.pointerId)) {
-      JsUtil.releasePointerCapture(target, e##.pointerId);
-    };
-    ValueState.drag := None;
-    ResizeCursor.dragging(false);
-    Effect.Ignore;
-  };
-
-  let val_mousemove = (e: Js.t(Dom_html.mouseEvent)) => {
-    /* buttons > 0 guards a stale drag flag: capture can be lost without a
-       pointerup, which would otherwise resize on shift-hover with no button. */
-    let buttons: int = Js.Unsafe.get(e, "buttons");
-    switch (
-      ValueState.drag^,
-      Js.to_bool(e##.shiftKey) && buttons > 0 ? pos_rel_to_target(e) : None,
-    ) {
-    | (Some((step, owner)), Some(goal)) =>
-      let target_width = max(1, goal.col);
-      switch (display) {
-      | Inline =>
-        let budget =
-          ProbeUtil.budget_for_width(
-            utility,
-            ~width=target_width,
-            sample.value,
-          );
-        local(ChangeLength(sample.id, budget));
-      /* the wrap width is target_width itself */
-      | Block =>
-        DragStep.within(step, () =>
-          local(DrawerWidth.drag(ctx.model, owner, target_width))
-        )
-      };
-    | _ => Effect.Ignore
-    };
-  };
+  /* the wrap width is the one dragged to */
+  let set_drawer = (step, owner, width) =>
+    DragStep.within(step, () =>
+      local(DrawerWidth.drag(ctx.model, owner, width))
+    );
 
   let siblings = ctx.dynamics.samples;
   let drawn =
@@ -980,8 +996,8 @@ let value_view =
                     ])
                   : val_pointerdown(evt);
       }),
-      Attr.on_pointerup_js_of_ocaml(val_pointerup),
-      Attr.on_mousemove_js_of_ocaml(val_mousemove),
+      Attr.on_pointerup_js_of_ocaml(ResizeCursor.release),
+      Attr.on_mousemove_js_of_ocaml(ResizeCursor.move(~set_drawer)),
     ],
     {
       /* rich content renders INSIDE the sample chip, inert
@@ -1198,6 +1214,21 @@ let rich_probe_items = (ctx: probe_ctx, _sample: Sample.t): list(Node.t) =>
        )
   };
 
+let show_steps_action = (ctx: probe_ctx, sample: Sample.t) =>
+  div(
+    ~attrs=[
+      Attr.classes(["action-item", "show-steps-action"]),
+      Attr.on_pointerdown_js_of_ocaml(_ =>
+        Effect.Many([
+          Effect.Stop_propagation,
+          OpenMenu.close(sample_menu(ctx.id, sample)),
+          ctx.parent(Probe(ShowSteps(Sample.ref_of_sample(sample)))),
+        ])
+      ),
+    ],
+    [text("Show steps")],
+  );
+
 let sample_primary_actions =
     (
       ctx: probe_ctx,
@@ -1206,7 +1237,25 @@ let sample_primary_actions =
       sample: Sample.t,
     )
     : list(Node.t) => {
-  let rich_items = include_rich ? rich_probe_items(ctx, sample) : [];
+  let rich_items =
+    (
+      switch (ctx.p_info.statics) {
+      | Some(InfoExp(_)) when ctx.editor_active => [
+          show_steps_action(ctx, sample),
+        ]
+      | Some(
+          InfoExp(_) | InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+          InfoMod(_) |
+          InfoSig(_) |
+          InfoHyp(_) |
+          InfoMPat(_) |
+          InfoLabel(_) |
+          Secondary(_),
+        )
+      | None => []
+      }
+    )
+    @ (include_rich ? rich_probe_items(ctx, sample) : []);
   switch (sample.frame) {
   | Some(_) =>
     [pin_action(ctx, sample)]
@@ -1809,6 +1858,15 @@ let key_handler =
     Js.Opt.iter(Dom_html.document##.activeElement, el => el##blur);
     FocusEffect.schedule_editor();
   };
+  /* A regular drawer folds back into the probe on its line. The program
+     value has no inline slot, so leave it open and return to the code. */
+  let exit_drawer = () =>
+    if (ctx.p_info.program_value) {
+      blur_to_editor();
+      Ignore;
+    } else {
+      local(SetDrawerMode(false));
+    };
   switch (key.key) {
   | D("E" | "e") when key.meta == Down || key.ctrl == Down =>
     /* the focused sample goes with the probe */
@@ -1819,7 +1877,7 @@ let key_handler =
     let model = sexp_of_probe_model(reset(ctx.model));
     parent(ResetModel(Sexplib.Sexp.to_string(model)));
   | D("Escape") when drawer_mode_active =>
-    Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
+    Many([exit_drawer(), Stop_propagation, Prevent_default])
   | D("Escape") =>
     blur_to_editor();
     Many([Stop_propagation, Prevent_default]);
@@ -1896,8 +1954,7 @@ let key_handler =
     /* Enter drawer mode (Cmd/Ctrl+ArrowUp exits). */
     Many([local(SetDrawerMode(true)), Stop_propagation, Prevent_default])
   | D("ArrowUp") when key.meta == Down || key.ctrl == Down =>
-    /* Exit drawer mode. */
-    Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
+    Many([exit_drawer(), Stop_propagation, Prevent_default])
   | D("ArrowDown") =>
     let skip = Settings.skip_unaligned_nav;
     let effect =
@@ -1944,7 +2001,8 @@ let key_handler =
   | D("c" | "C") when Key.meta_held(evt) || Key.ctrl_held(evt) =>
     switch (ctx.focused_sample) {
     | Some(sample) =>
-      let seg = ctx.utility.exp_to_seg(~inline=true, sample.value);
+      let seg =
+        ctx.utility.exp_to_seg(~inline=true, sample.value) |> CutTypes.to_copy;
       let str = ctx.utility.seg_to_string(seg);
       let _ =
         Js.Unsafe.global##.navigator##.clipboard##writeText(Js.string(str));
@@ -2359,6 +2417,9 @@ type sources('models) = {
   statics: Statics.Map.t,
   dynamics: Dynamics.Map.t,
   elaborated: option(Exp.t),
+  show_implicit_quantifiers: bool,
+  /* the program value's, which has no rows in the code */
+  tail: option(Id.t),
   /* with the pin */
   focus: Sample.Focus.t,
   settings,
@@ -2368,11 +2429,22 @@ type sources('models) = {
 };
 
 let sources =
-    (~models, ~statics, ~dynamics, ~elaborated, ~focus): sources('models) => {
+    (
+      ~models,
+      ~tail,
+      ~statics,
+      ~dynamics,
+      ~elaborated,
+      ~show_implicit_quantifiers,
+      ~focus,
+    )
+    : sources('models) => {
   models,
   statics,
   dynamics,
   elaborated,
+  show_implicit_quantifiers,
+  tail,
   focus,
   settings: Settings.s^,
   settings_version: Settings.version^,
@@ -2388,6 +2460,8 @@ let same_sources =
   && phys_equal(a.statics, b.statics)
   && phys_equal(a.dynamics, b.dynamics)
   && Option.equal(phys_equal, a.elaborated, b.elaborated)
+  && Bool.equal(a.show_implicit_quantifiers, b.show_implicit_quantifiers)
+  && Option.equal(Id.equal, a.tail, b.tail)
   && (
     !any_open
     || (
@@ -2614,12 +2688,12 @@ module M: Projector = {
       keyboard: None,
     };
 
-  /* Without samples or statics (an unevaluated `^^probe_drawer`) the view draws
-     no drawer: see prepare_offside. */
-  let has_drawer = (model: model, info: info): bool =>
-    model.drawer_mode
-    && Option.is_some(info.dynamics)
-    && Option.is_some(info.statics);
+  /* Restoring an inline probe as the program value gives it the program's
+     only slot, below the code. Even an empty selection can show a status. */
+  let has_drawer = (model: model, info: info) =>
+    (info.program_value || model.drawer_mode)
+    && Option.is_some(info.statics)
+    && Option.is_some(info.dynamics);
 
   let placeholder = (model: model, info) =>
     if (has_drawer(model, info)) {
@@ -2755,7 +2829,7 @@ module M: Projector = {
         ~editor_active=status.editor_active,
         ~indicated=status.indication != None,
       );
-    let drawer = model.drawer_mode;
+    let drawer = has_drawer(model, info);
     let offside_main =
       switch (data_opt, drawer) {
       | (None, _) => empty_view(~id=info.id, ~settings)

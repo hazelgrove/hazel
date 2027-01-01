@@ -51,11 +51,6 @@ module Rows = {
     rs
     |> List.map(~f=r => find(r, map).content_start)
     |> List.fold_left(~f=min, ~init=Int.max_value);
-
-  let max_content_end = (rs: list(row), map: t) =>
-    rs
-    |> List.map(~f=r => find(r, map).content_end)
-    |> List.fold_left(~f=max, ~init=0);
 };
 
 module Shards = {
@@ -83,6 +78,7 @@ type t = {
   secondary: Id.Map.t(measurement),
   projectors: Id.Map.t(measurement),
   rows: Rows.t,
+  drawer_shifts: IntMap.t(int),
   piece_rows: list(list(Piece.t)) /* NOTE: sublists are reversed */
 };
 
@@ -92,8 +88,12 @@ let empty = {
   secondary: Id.Map.empty,
   projectors: Id.Map.empty,
   rows: Rows.empty,
+  drawer_shifts: IntMap.empty,
   piece_rows: [],
 };
+
+let drawer_shift = (row, m) =>
+  IntMap.find_opt(row, m.drawer_shifts) |> Option.value(~default=0);
 
 let add_s = (id: Id.t, i: int, m, map) => {
   ...map,
@@ -210,6 +210,17 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
   };
 
+/* By the piece's own kind, as a projector and the syntax inside it can share
+   an id */
+let is_laid_out = (p: Piece.t, map: t): bool =>
+  Piece.get(
+    w => Id.Map.mem(map.secondary, w.id),
+    g => Id.Map.mem(map.grout, g.id),
+    t => Id.Map.mem(map.tiles, t.id),
+    p => Id.Map.mem(map.projectors, p.id),
+    p,
+  );
+
 let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
   switch (Id.Map.find(map.secondary, id)) {
   | Some(m) => Some(m)
@@ -290,19 +301,27 @@ let shape_of_row_content_ = (rc: row_content_, max_col: int): Rows.shape => {
 };
 
 module MkDeferredLinebreaks = () => {
-  /* Tab projectors add linebreaks after the end of the line
-     the begin on. This keeps track of these deffered linebreaks
-     until the next (real) linebreak is reached */
-
-  let lbs: ref(int) = ref(0);
+  /* A tall projector belongs to the source. A drawer goes below it.
+     Keep the tallest of each on a row. A block continues the text on
+     its last row, so earlier rows' drawers must wait for the newline. */
+  let tabs = ref(0);
+  let drawers = ref(0);
+  let before_blocks = ref(0);
 
   let consume = (): int => {
-    let ret = lbs^;
-    lbs := 0;
+    let ret = tabs^ + before_blocks^ + drawers^;
+    tabs := 0;
+    before_blocks := 0;
+    drawers := 0;
     ret;
   };
 
-  let update = (num_lb: int): unit => lbs := max(num_lb, lbs^);
+  /* Defer until after a whole piece, including its children. A probed
+     expression can end on a hole or a projector as well as a tile. */
+  let after_piece = (rows, piece) =>
+    Option.iter(Id.Map.find(rows, Piece.id(piece)), ~f=n =>
+      drawers := max(n, drawers^)
+    );
 
   let of_projector =
       (p: Base.projector, shape_map: Id.Map.t(ProjectorShape.t)): Point.t => {
@@ -312,9 +331,14 @@ module MkDeferredLinebreaks = () => {
       | Inline
       | Block(0) => 0
       | Tab(num_lb) =>
-        update(num_lb);
+        tabs := max(num_lb, tabs^);
         0;
-      | Block(num_lb) => max(num_lb, consume())
+      | Block(num_lb) =>
+        let span = max(num_lb, tabs^);
+        tabs := 0;
+        before_blocks := before_blocks^ + drawers^;
+        drawers := 0;
+        span;
       };
     {
       col: shape.horizontal,
@@ -333,6 +357,25 @@ let of_segment_inner =
     )
     : t => {
   module DeferredLinebreaks = MkDeferredLinebreaks();
+  let has_drawers = !Id.Map.is_empty(refractor_rows);
+
+  /* Only a projector can push a drawer away from the next row. Record
+     the displacement here, where we know the whole line's height. */
+  let shifts = ref(IntMap.empty);
+  let pending = ref([]);
+  let finish_line = row => {
+    open DeferredLinebreaks;
+    if (tabs^ > 0 || before_blocks^ > 0) {
+      let shift = (origin, earlier) =>
+        shifts := IntMap.add(origin, row - origin + tabs^ + earlier, shifts^);
+      if (drawers^ > 0) {
+        shift(row, before_blocks^);
+      };
+      List.iter(pending^, ~f=((origin, earlier)) => shift(origin, earlier));
+      pending := [];
+    };
+    of_secondary();
+  };
 
   let shardify = (t: Tile.t, idx: int): Tile.t => {
     {
@@ -356,14 +399,66 @@ let of_segment_inner =
     (mk_measurement(origin, last), map);
   };
 
+  /* A token with embedded line breaks contributes content to each
+     row it spans. Its measurement and the row index used to place a
+     probe must cover the same rows. */
+  let add_text = (acc: measure_acc, piece: Piece.t, token) => {
+    let rec add_lines = (acc: measure_acc, lines) =>
+      switch (lines) {
+      | [] => acc
+      | [line, ...rest] =>
+        let size = Point.mk(~row=0, ~col=Token.columns(line));
+        let pos = Point.add(acc.pos, size);
+        let row_content = update_row_content_(acc.row_content, acc.pos, size);
+        let seg = [piece, ...acc.seg];
+        switch (rest) {
+        | [] => {
+            ...acc,
+            pos,
+            row_content,
+            seg,
+          }
+        | _ =>
+          let num_rows = finish_line(pos.row);
+          let shape = shape_of_row_content_(row_content, pos.col);
+          let map =
+            acc.map
+            |> add_n_rows(pos, shape, num_rows)
+            |> add_piece_row(pos.row, seg)
+            |> add_n_empty_piece_rows(num_rows - 1);
+          add_lines(
+            {
+              seg: [],
+              pos: Point.mk(~row=pos.row + num_rows, ~col=0),
+              map,
+              row_content: empty_row_content_,
+            },
+            rest,
+          );
+        };
+      };
+    add_lines(acc, String.split(token, ~on='\n'));
+  };
+
   let add_shard = (acc: measure_acc, t: Tile.t, idx: int): measure_acc => {
-    let size = Token.bounding_box(Tile.token(t, idx));
-    let (measure, map) = calc_inline(acc.pos, acc.map, size);
-    {
-      seg: [Piece.Tile(shardify(t, idx)), ...acc.seg],
-      pos: measure.last,
-      map: add_s(t.id, idx, measure, map),
-      row_content: update_row_content_(acc.row_content, acc.pos, size),
+    let token = Tile.token(t, idx);
+    let size = Token.bounding_box(token);
+    let piece = Piece.Tile(shardify(t, idx));
+    if (size.row == 0) {
+      let (measure, map) = calc_inline(acc.pos, acc.map, size);
+      {
+        seg: [piece, ...acc.seg],
+        pos: measure.last,
+        map: add_s(t.id, idx, measure, map),
+        row_content: update_row_content_(acc.row_content, acc.pos, size),
+      };
+    } else {
+      let result = add_text(acc, piece, token);
+      {
+        ...result,
+        map:
+          add_s(t.id, idx, mk_measurement(acc.pos, result.pos), result.map),
+      };
     };
   };
 
@@ -379,7 +474,11 @@ let of_segment_inner =
   };
 
   let add_projector = (acc: measure_acc, pr: Base.projector): measure_acc => {
+    let earlier = DeferredLinebreaks.before_blocks^;
     let size = DeferredLinebreaks.of_projector(pr, shape_map);
+    if (earlier < DeferredLinebreaks.before_blocks^) {
+      pending := [(acc.pos.row, earlier), ...pending^];
+    };
     if (size.row == 0) {
       /* Inline projector - stays on current row */
       let (measure, map) = calc_inline(acc.pos, acc.map, size);
@@ -409,7 +508,7 @@ let of_segment_inner =
   let add_secondary = (acc: measure_acc, w: Secondary.t): measure_acc =>
     if (Secondary.is_linebreak(w)) {
       /* Linebreak: finish current row with its shape, start new row */
-      let num_rows = DeferredLinebreaks.of_secondary();
+      let num_rows = finish_line(acc.pos.row);
       let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
       let size = Point.mk(~row=num_rows, ~col=0 - acc.pos.col);
       let (measure, map) =
@@ -439,45 +538,8 @@ let of_segment_inner =
         row_content: acc.row_content,
       };
     } else {
-      /* A comment contributes real content on every line it spans. Keep
-         the same piece in each row so row consumers can see the comment. */
-      let lines = String.split(Secondary.get_string(w.content), ~on='\n');
-      let rec add_lines = (acc: measure_acc, lines) =>
-        switch (lines) {
-        | [] => acc
-        | [line, ...rest] =>
-          let size = Point.mk(~row=0, ~col=Token.columns(line));
-          let pos = Point.add(acc.pos, size);
-          let row_content =
-            update_row_content_(acc.row_content, acc.pos, size);
-          let seg = [Piece.Secondary(w), ...acc.seg];
-          switch (rest) {
-          | [] => {
-              ...acc,
-              pos,
-              row_content,
-              seg,
-            }
-          | _ =>
-            let num_rows = DeferredLinebreaks.of_secondary();
-            let shape = shape_of_row_content_(row_content, pos.col);
-            let map =
-              acc.map
-              |> add_n_rows(pos, shape, num_rows)
-              |> add_piece_row(pos.row, seg)
-              |> add_n_empty_piece_rows(num_rows - 1);
-            add_lines(
-              {
-                seg: [],
-                pos: Point.mk(~row=pos.row + num_rows, ~col=0),
-                map,
-                row_content: empty_row_content_,
-              },
-              rest,
-            );
-          };
-        };
-      let result = add_lines(acc, lines);
+      let result =
+        add_text(acc, Piece.Secondary(w), Secondary.get_string(w.content));
       {
         ...result,
         map: add_w(w, mk_measurement(acc.pos, result.pos), result.map),
@@ -488,7 +550,7 @@ let of_segment_inner =
     let map =
       top_level
         ? {
-          let g = DeferredLinebreaks.of_secondary();
+          let g = finish_line(acc.pos.row);
           let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
           add_n_rows(acc.pos, row_shape, g, acc.map)
           |> add_piece_row(
@@ -509,7 +571,12 @@ let of_segment_inner =
           (~top_level: bool, acc: measure_acc, seg: Segment.t): measure_acc =>
     switch (seg) {
     | [] => add_top_level(~top_level, acc)
-    | [hd, ...tl] => go(~top_level, of_piece(acc, hd), tl)
+    | [hd, ...tl] =>
+      let acc = of_piece(acc, hd);
+      if (has_drawers) {
+        DeferredLinebreaks.after_piece(refractor_rows, hd);
+      };
+      go(~top_level, acc, tl);
     }
   and of_piece = (acc: measure_acc, p: Piece.t): measure_acc =>
     switch (p) {
@@ -517,22 +584,11 @@ let of_segment_inner =
     | Grout(g) => add_grout(acc, g)
     | Projector(p) => add_projector(acc, p)
     | Tile(t) =>
-      /* Fold before updating the counter: a refractor's deferred rows
-       * belong at the linebreak after the tile's last shard, not at any
-       * linebreak inside the tile. */
-      let acc =
-        Aba.fold_left(
-          add_shard(acc, t),
-          (acc, seg) => add_shard(go(~top_level=false, acc, seg), t),
-          Aba.mk(t.shards, t.children),
-        );
-      switch (Id.Map.find(refractor_rows, t.id)) {
-      | Some(n) =>
-        DeferredLinebreaks.update(n) |> ignore;
-        ();
-      | None => ()
-      };
-      acc;
+      Aba.fold_left(
+        add_shard(acc, t),
+        (acc, seg) => add_shard(go(~top_level=false, acc, seg), t),
+        Aba.mk(t.shards, t.children),
+      )
     };
   let initial_acc = {
     seg: [],
@@ -540,7 +596,13 @@ let of_segment_inner =
     map: empty,
     row_content: empty_row_content_,
   };
-  go(~top_level=true, initial_acc, seg).map;
+  let map = go(~top_level=true, initial_acc, seg).map;
+  IntMap.is_empty(shifts^)
+    ? map
+    : {
+      ...map,
+      drawer_shifts: shifts^,
+    };
 };
 
 /* Separate LRU caches so small, high-churn callers (ProbeProj sample
@@ -570,12 +632,18 @@ let of_segment_memo =
    small-caller churn above. */
 let program_cache_bound = 16;
 
+/* Give each component its own hash budget so shape or refractor changes on
+   the same segment still separate. */
 let of_program_memo =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=program_cache_bound,
+  BoundedMemo.general(
+    ~hash=
+      ((seg, shape_map, refractor_rows)) =>
+        Stdlib.Hashtbl.(
+          hash((hash(seg), hash(shape_map), hash(refractor_rows)))
+        ),
+    ~bound=program_cache_bound,
     ((seg, shape_map, refractor_rows)) =>
-    of_segment_inner(seg, shape_map, refractor_rows)
+      of_segment_inner(seg, shape_map, refractor_rows),
   );
 
 let of_segment =

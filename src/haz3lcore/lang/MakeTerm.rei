@@ -16,18 +16,23 @@ type unsorted =
   | Bin(Language.Any.t, tiles, Language.Any.t);
 type t = {
   term: Language.Exp.t,
+  last_expression: option(Language.Id.t),
   terms: TermMap.t,
   term_data: TermData.t,
   projectors: Language.Id.Map.t(Piece.projector),
   projector_list: list(Language.Id.t),
 };
 let ids: unsorted => list(Language.Id.t);
-let map: ref(TermMap.t);
+/* Segment.skel(~sort) of a level's segment, reusing the level's own skeleton
+   where that is the same. For tests. */
+let skel_of:
+  (~sort: Language.Sort.t, Segment.SecondaryCollection.level) => Skel.t;
 let return:
   (
     Language.IdTagged.t('a) => Language.Any.t,
     ~lexeme: option(string)=?,
     list(Id.t),
+    ~mask_ids: list(Id.t)=?,
     'a
   ) =>
   Language.IdTagged.t('a);
@@ -59,3 +64,6 @@ let semantic_source: Zipper.t => Segment.t;
 let from_zip_for_sem_with_completion:
   (Zipper.t, ~root: Language.Sort.t) => (t, completion_snapshot);
 let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;
+
+/* Hash used by the semantic zipper memo, exposed for its laws. */
+let zipper_hash: Zipper.t => int;

@@ -45,7 +45,7 @@ let _ = ^^probe_drawer(squares(600)) in
 
 # NESTED VALUES #
 
-# Constructors and tuples fold too. A folded constructor #
+# Constructors, tuples and modules fold too. A constructor #
 # keeps its argument slots: Node(…, 40, …). Open a few #
 # levels, then fold the root `Node(`: it reopens as you left it. #
 type Tree =

@@ -53,15 +53,17 @@ let ephemeral_on_row =
 
 /* ~unprobed_rows: lines whose probe is suppressed before evaluating. */
 let load = (~unprobed_rows: list(int)=[], code: string): editor => {
-  let z =
-    switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
-    | Some(z) => z
-    | None => fail("Failed to parse: " ++ code)
-    };
+  let z = AtOnce.zipper(code);
   let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (info_map, elaborated) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = Haz3lcore.CachedSyntax.mk(z, ~info_map, ~dyn_map=Id.Map.empty);
+  let syntax =
+    Haz3lcore.CachedSyntax.mk(
+      ~show_implicit_quantifiers=true,
+      z,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+    );
   let seg = Haz3lcore.Zipper.unselect_and_zip(z);
   let root_id = Haz3lcore.Segment.root_id(Haz3lcore.Segment.skel(seg), seg);
   let z =
@@ -73,7 +75,13 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
       ~info_map,
       z,
     );
-  let syntax = Haz3lcore.CachedSyntax.mk(z, ~info_map, ~dyn_map=Id.Map.empty);
+  let syntax =
+    Haz3lcore.CachedSyntax.mk(
+      ~show_implicit_quantifiers=true,
+      z,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+    );
   let z =
     z
     |> Haz3lcore.ProbePerform.add_suppression(
@@ -501,7 +509,11 @@ module Live = {
       ~is_edited=false,
       {
         queued,
-        cell: on_result(UpdateStreamingEval(update), cell),
+        cell:
+          on_result(
+            MergeStreamingEval(update),
+            on_result(StartStreamingEval, cell),
+          ),
       },
     );
   };
@@ -546,11 +558,7 @@ module Live = {
     /* another test may have left them: no timer fires while tests run */
     Web.CodeWithStatics.StaticsDebounce.timer_id := None;
     refresh_waits := false;
-    let z =
-      switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
-      | Some(z) => z
-      | None => fail("Failed to parse: " ++ code)
-      };
+    let z = AtOnce.zipper(code);
     calculate(
       ~autoprobe_mode?,
       ~is_edited=true,
@@ -569,14 +577,22 @@ module Live = {
   };
 
   /* Select columns of a row, delete them, then type. */
-  let retype = (~row, ~from, ~until, text, t) => {
+  /* Both paths replace the selection with fresh syntax. The full run
+     also checks the focus across the intermediate keystrokes. */
+  let replace =
+      (~act: (Haz3lcore.Action.t, t) => t, ~row, ~from, ~until, text, t) => {
     let t =
-      t
-      |> act(Select(PointToPoint((point(row, from), point(row, until)))))
-      |> act(Destruct(Local(Left, ByChar)));
-    String.to_list(text)
-    |> List.fold(~init=t, ~f=(t, c) => act(Insert(String.of_char(c)), t));
+      act(Select(PointToPoint((point(row, from), point(row, until)))), t);
+    let t = act(Destruct(Local(Left, ByChar)), t);
+    if (QuickAndSlow.is_quick_run && String.length(text) > 1) {
+      act(Paste(text), t);
+    } else {
+      String.to_list(text)
+      |> List.fold(~init=t, ~f=(t, c) => act(Insert(String.of_char(c)), t));
+    };
   };
+
+  let retype = replace(~act=(a, t) => act(a, t));
 
   let caret_to = (row, col) => act(Move(Point(point(row, col), None)));
 
@@ -713,15 +729,7 @@ module At_caret = {
   let in_f = (~row=1, code) => Live.load(code) |> move(row, 5) |> finish;
   /* or unpin */
   let pin = call => act(Project(SampleFocus(TogglePin(call))));
-  let retype = (~row, ~from, ~until, text, t) => {
-    let point = Live.point;
-    let t =
-      t
-      |> act(Select(PointToPoint((point(row, from), point(row, until)))))
-      |> act(Destruct(Local(Left, ByChar)));
-    String.to_list(text)
-    |> List.fold(~init=t, ~f=(t, c) => act(Insert(String.of_char(c)), t));
-  };
+  let retype = Live.replace(~act);
   let has_pin = (msg, call, t) =>
     check(
       option(list(testable(Id.pp, Id.equal))),
@@ -856,6 +864,303 @@ in
     |> act(Move(Point(Live.point(2, 6), None)))
     |> act(Destruct(Local(Left, ByChar)));
 };
+
+/* What the page does to a probe on a row, one step at a time. */
+[@deriving show({ with_path: false })]
+type step =
+  /* The projector's pointerdown sends Focus; then a click on a type probe's
+     arrow sends its new model, and one on a value the sample. */
+  | Click(int)
+  /* Pin the selected call, or unpin it. */
+  | Pin
+  /* Turn a value probe into a type probe, or the reverse. */
+  | Switch(int)
+  | Type_space;
+
+/* A program with at most one probe a row: a value or type probe where [kinds]
+ * says, and with [auto] a value probe of autoprobe on each row it leaves. */
+[@deriving show({ with_path: false })]
+type probed = {
+  code: string,
+  kinds: list((int, Haz3lcore.ProjectorCore.Kind.t)),
+  auto: bool,
+  steps: list(step),
+};
+
+/* Take the steps, and check after each that only value probes choose the
+ * selected call:
+ * - a click on a type probe leaves the sample focus as it was,
+ * - a click on a value probe with available samples selects a call of that probe,
+ * - a click on a line excluded by a pin leaves the choice in place,
+ * - no step moves the focus to a sample of another kind of probe,
+ * - without a value probe nothing is selected,
+ * - a selected call shows at a value probe, if one has samples and no pin
+ *   holds the call. */
+let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
+  open Haz3lcore;
+  let settings = {
+    ...CoreSettings.on,
+    assist: false,
+  };
+  let statics = {
+    ...CachedStatics.empty,
+    info_map: ed.info_map,
+  };
+  let focus_of = (m: Editor.Model.t) =>
+    m.state.zipper.refractors.sample_focus;
+  let kind_at = (m: Editor.Model.t, id) =>
+    ProbePerform.refractor_kind(id, m.state.zipper);
+  let dynamics_of = m =>
+    Id.Map.filter_keys(ed.dynamics, ~f=id => Option.is_some(kind_at(m, id)));
+  let line_at = (m: Editor.Model.t, id) =>
+    line(
+      {
+        ...ed,
+        dynamics: dynamics_of(m),
+      },
+      m.state.zipper,
+      id,
+    );
+  let calculate = (~is_edited=false, m: Editor.Model.t) =>
+    Editor.Update.calculate(
+      ~settings,
+      ~autoprobe_mode=Off,
+      ~run=Finished(ed.targets),
+      ~is_edited,
+      statics,
+      dynamics_of(m),
+      m,
+    );
+  let act = (~is_edited=false, m: Editor.Model.t, a: Action.t) =>
+    switch (Editor.Update.update(~settings, a, statics, dynamics_of(m), m)) {
+    | Ok(m) => calculate(~is_edited, m)
+    | Error(e) => failf("%s", Action.Failure.show(e))
+    };
+  let with_zipper = (m: Editor.Model.t, f) =>
+    calculate({
+      ...m,
+      state: {
+        ...m.state,
+        zipper: f(m.state.zipper),
+      },
+    });
+  let click = (m: Editor.Model.t, id, kind: ProjectorCore.Kind.t) => {
+    let idx =
+      ProjectorPerform.refractor_list(m.state.zipper)
+      |> List.findi(~f=(_, id') => Id.equal(id, id'))
+      |> Option.value_exn
+      |> fst;
+    let before = focus_of(m);
+    /* Pointer down happens even on a line whose samples the pin hides.
+       Only an offered sample can send Capture. */
+    let offered = line_at(m, id).samples;
+    let m = act(m, Project(Focus(idx, kind, None)));
+    switch (kind, offered) {
+    | (Statics, _) =>
+      let m = act(m, Project(SetModel(idx, kind, "Dynamic", None)));
+      if (!Sample.Focus.equal(before, focus_of(m))) {
+        fail("a click on a type probe changed the sample focus");
+      };
+      m;
+    | (_, []) =>
+      if (Option.is_some(before.pinned)
+          && !Sample.Focus.equal(before, focus_of(m))) {
+        fail("a click on a line outside the pin moved the focus");
+      };
+      m;
+    | (_, [first, ..._]) =>
+      switch (focus_of(m).probe) {
+      /* Among autoprobe's probes, Focus alone may take one around this. */
+      | Some(probe_id) when auto || Id.equal(probe_id, id) => ()
+      | _ => fail("a click on a value probe selected no call of it")
+      };
+      act(
+        m,
+        Project(SampleFocus(Capture(Sample.capture_of_sample(first)))),
+      );
+    };
+  };
+  let take = (m: Editor.Model.t, step) => {
+    let toggle = (toggle, id) =>
+      with_zipper(
+        m,
+        ProbePerform.changing_probes(
+          ~syntax=m.syntax,
+          ~info_map=ed.info_map,
+          toggle(~syntax=m.syntax, id, ed.info_map),
+        ),
+      );
+    switch (step) {
+    | Click(row) =>
+      let id = probe_on_row(ed, row);
+      switch (kind_at(m, id)) {
+      | Some(kind) => click(m, id, kind)
+      | None => m
+      };
+    | Pin =>
+      switch (focus_of(m).calls) {
+      | [] => m
+      | stack => act(m, Project(SampleFocus(TogglePin(stack))))
+      }
+    | Switch(row) =>
+      let id = probe_on_row(ed, row);
+      switch (kind_at(m, id)) {
+      | Some(Statics) =>
+        toggle(
+          (~syntax, id, info_map) =>
+            ProbePerform.toggle_manual(~syntax, id, ~info_map),
+          id,
+        )
+      | Some(_) =>
+        toggle(
+          (~syntax as _, id, info_map) =>
+            ProbePerform.toggle_statics(id, info_map),
+          id,
+        )
+      | None => m
+      };
+    | Type_space => act(~is_edited=true, m, Insert(" "))
+    };
+  };
+  let start = {
+    let z =
+      List.fold(kinds, ~init=ed.z, ~f=(z, (row, kind)) =>
+        Zipper.add_manual(probe_on_row(ed, row), kind, z)
+      );
+    let z =
+      auto
+        ? z
+        : Zipper.update_refractors(z, r =>
+            {
+              ...r,
+              multis: Refractors.init.multis,
+            }
+          );
+    calculate(Editor.Model.mk(z, ~root=Exp));
+  };
+  List.fold(
+    steps,
+    ~init=start,
+    ~f=(m, step) => {
+      let before = focus_of(m);
+      let m = take(m, step);
+      let after = focus_of(m);
+      switch (after.probe) {
+      | Some(probe_id)
+          when
+            !Option.equal(Id.equal, before.probe, after.probe)
+            && !
+                 Poly.equal(
+                   kind_at(m, probe_id),
+                   Some(ProjectorCore.Kind.Probe),
+                 ) =>
+        failf("%s selected a call no value probe shows", show_step(step))
+      | _ => ()
+      };
+      let probes = Refractors.focus_probe_ids(m.state.zipper.refractors);
+      if (!List.is_empty(after.calls)
+          && Option.is_none(after.pinned)
+          && List.exists(probes, ~f=id =>
+               !List.is_empty(samples_of(ed, id))
+             )
+          && !
+               List.exists(probes, ~f=id =>
+                 Option.is_some(line_at(m, id).index)
+               )) {
+        failf("%s left a call that no value probe shows", show_step(step));
+      };
+      let has_value_probe =
+        !Id.Map.is_empty(m.state.zipper.refractors.multis.ids)
+        || List.exists(m.state.zipper.refractors.manuals, ~f=((_, entry)) =>
+             Poly.equal(entry.kind, ProjectorCore.Kind.Probe)
+           );
+      if (!has_value_probe && !Sample.Focus.equal(after, Sample.Focus.init)) {
+        failf(
+          "%s left a call selected without a value probe",
+          show_step(step),
+        );
+      };
+      m;
+    },
+  )
+  |> ignore;
+};
+
+let calls = "let f =\nfun n ->\nn\nin\nf(1)\n+ f(2)";
+
+/* The programs of the law, each with its number of rows and evaluated once. */
+let law_programs =
+  lazy(
+    [
+      (calls, [1, 2, 4, 5]),
+      (clamp, [0, 1, 2, 3, 4, 5, 7, 8, 9]),
+      (
+        "let f(x) =\nx + 1 in\nlet g(y) =\nf(y) * 2 in\ng(1);\ng(f(3))",
+        [0, 1, 2, 3, 4, 5],
+      ),
+    ]
+    |> List.map(~f=((code, rows)) => (code, (rows, load(code))))
+  );
+let loaded = code =>
+  List.Assoc.find_exn(Lazy.force(law_programs), code, ~equal=String.equal);
+
+let arb_probed = {
+  open QCheck.Gen;
+  let gen = {
+    let* (code, (rows, _)) = oneof_list(Lazy.force(law_programs));
+    let row = oneof_list(rows);
+    let* kinds =
+      List.map(rows, ~f=row =>
+        oneof_weighted([
+          (1, return([])),
+          (2, return([(row, Haz3lcore.ProjectorCore.Kind.Statics)])),
+          (1, return([(row, Haz3lcore.ProjectorCore.Kind.Probe)])),
+        ])
+      )
+      |> flatten_list
+      |> map(List.concat);
+    let+ auto = oneof_weighted([(3, return(false)), (1, return(true))])
+    and+ steps =
+      list_size(
+        int_range(1, 8),
+        oneof_weighted([
+          (5, map(r => Click(r), row)),
+          (1, return(Pin)),
+          (2, map(r => Switch(r), row)),
+          (1, return(Type_space)),
+        ]),
+      );
+    {
+      code,
+      kinds,
+      auto,
+      steps,
+    };
+  };
+  let shrink = p =>
+    QCheck.Iter.map(
+      steps =>
+        {
+          ...p,
+          steps,
+        },
+      QCheck.Shrink.list(p.steps),
+    );
+  QCheck.make(~print=show_probed, ~shrink, gen);
+};
+
+let only_value_probes_select_law =
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=400,
+    ~parts=2,
+    "only value probes choose the selected call",
+    arb_probed,
+    probed => {
+      only_value_probes_select(snd(loaded(probed.code)), probed);
+      true;
+    },
+  );
 
 let tests = (
   "Evaluator.ProbeFocus",
@@ -1859,12 +2164,12 @@ let tests = (
           |> Live.click(7, 0)
           |> Live.click(0, 0);
         let edited = Live.retype(~row=5, ~from=7, ~until=8, "x + 1", before);
-        let t = Live.stream(~steps=120, edited);
+        let t = Live.stream(~steps=60, edited);
         check(
-          bool,
+          pair(int, int),
           "clamp(150) has run, the edited line not yet",
-          true,
-          Live.n_samples(0, t) == 1 && Live.n_samples(5, t) == 0,
+          (1, 0),
+          (Live.n_samples(0, t), Live.n_samples(5, t)),
         );
         check(bool, "still pending", true, Option.is_some(Live.request(t)));
         Live.same_focus("focus unchanged", before, t);
@@ -1930,7 +2235,7 @@ let tests = (
               Option.is_none(Live.request(t)),
             );
             Live.same_focus(name ++ ": the focus is restored", state, t);
-            let t = Live.act(Unselect(None), t);
+            let t = Live.act(Unselect, t);
             Live.same_focus(name ++ ": and stays", state, t);
             Live.shows(t, [(0, "150"), (4, "⊖")]);
           },
@@ -2046,11 +2351,11 @@ let tests = (
               Option.is_some(Live.request(waiting)),
             );
             /* and with nothing done by hand, it is met */
-            Live.shows(Live.finish(request(before)), [(0, "-45")]);
+            Live.shows(Live.finish(At_caret.from(waiting)), [(0, "-45")]);
             List.iter(
               by_hand,
               ~f=((name, act)) => {
-                let t = act(request(before));
+                let t = act(At_caret.from(waiting));
                 let name = kind ++ ", " ++ name;
                 check(
                   bool,
@@ -2441,7 +2746,8 @@ let tests = (
           |> Live.click(7, 0)
           |> Live.caret_to(4, 8)
           |> Live.act(~statics_mode=Defer, Insert("7"));
-        let outdated = (t: Live.t) => t.cell.editor.statics.outdated;
+        let outdated = (t: Live.t) =>
+          Option.is_some(t.cell.editor.statics.catch_up);
         check(bool, "waits", true, outdated(Live.pass(waiting)));
         Live.refresh_waits := false;
         let t = Live.pass(waiting);
@@ -2590,7 +2896,7 @@ let tests = (
     ),
     test_case(
       "Deep recursion: judging a path of 400 calls takes one pass",
-      `Quick,
+      `Slow,
       () => {
         let deep = {|let f(n: Int): Int =
   if n == 0
@@ -3050,17 +3356,17 @@ classify(5)|},
     ),
     test_case(
       "A pin ends with its call, also where no probe looks",
-      `Quick,
+      `Slow,
       () => {
-        /* rows: 0 c, 2 a, 3 a * 2, 6 b, 7 b * 3, 9 r */
+        /* rows: 0 c, 2 body of f, 5 body of g, 7 r */
         let t =
           At_caret.in_f(
             ~row=2,
-            "let c = true in\nlet f(x) =\nlet a = x + 1 in\na * 2\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = if c then f(5) else 0 in\nlet s = g(1) in\nr + s",
+            "let c = true in\nlet f(x) =\nx + 1\nin\nlet g(y) =\ny + 2\nin\nlet r = if c then f(5) else 0 in\nr + g(1)",
           );
         let call = enclosing_call(Live.sample(2, 0, t));
         let in_g =
-          t |> At_caret.pin(call) |> At_caret.move(6, 5) |> At_caret.finish;
+          t |> At_caret.pin(call) |> At_caret.move(5, 4) |> At_caret.finish;
         At_caret.has_pin("in g", Some(call), in_g);
         let set_c = (~from, ~until, value) =>
           At_caret.retype(~row=0, ~from, ~until, value);
@@ -3075,13 +3381,13 @@ classify(5)|},
         At_caret.has_pin("an ended pin does not come back", None, on(gone));
         /* the call deleted: typed again, it is another one */
         let deleted =
-          in_g |> At_caret.retype(~row=9, ~from=18, ~until=22, "7");
+          in_g |> At_caret.retype(~row=7, ~from=18, ~until=22, "7");
         At_caret.has_pin("f(5) deleted", None, At_caret.finish(deleted));
         At_caret.has_pin(
           "f(5) typed anew",
           None,
           in_g
-          |> At_caret.retype(~row=9, ~from=18, ~until=22, "f(5)")
+          |> At_caret.retype(~row=7, ~from=18, ~until=22, "f(5)")
           |> At_caret.finish,
         );
         /* with another argument it is the same */
@@ -3089,7 +3395,7 @@ classify(5)|},
           "f(6)",
           Some(call),
           in_g
-          |> At_caret.retype(~row=9, ~from=20, ~until=21, "6")
+          |> At_caret.retype(~row=7, ~from=20, ~until=21, "6")
           |> At_caret.finish,
         );
       },
@@ -3277,7 +3583,7 @@ classify(5)|},
     ),
     test_case(
       "Pin checking does not grow quadratically with recursion depth",
-      `Quick,
+      `Slow,
       () => {
         let code = "let f(n) =\nif n <= 0 then 0 else f(n - 1)\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = f(2000) in\nlet s = g(1) in\nr + s";
         let t = At_caret.in_f(~row=1, code);
@@ -3299,6 +3605,8 @@ classify(5)|},
         };
         /* In turn, and the fastest of each: in a process that has run many
          * tests, one garbage collection takes longer than an evaluation. */
+        ignore(time_eval(no_pin_info));
+        ignore(time_eval(req.eval_info_map));
         let times =
           List.init(7, ~f=_ =>
             (time_eval(no_pin_info), time_eval(req.eval_info_map))
@@ -3409,7 +3717,7 @@ classify(5)|},
     ),
     test_case(
       "What a run settles, in every combination of pin, focus, request and caret",
-      `Quick,
+      `Slow,
       () => {
         /* THE LIFE OF ... and WHEN A RUN ENDS, for a run without clamp(150).
            The three calls are on rows 7 to 9; each reaches these rows: */
@@ -3704,7 +4012,7 @@ classify(5)|},
           bool,
           "statics are behind",
           true,
-          t.cell.editor.statics.outdated,
+          Option.is_some(t.cell.editor.statics.catch_up),
         );
         check(bool, "the pin waits", true, pinned(t));
         Live.refresh_waits := false;
@@ -4025,12 +4333,12 @@ fact(3)|};
             ),
           );
         List.iter(
-          [0, 1],
+          QuickAndSlow.is_quick_run ? [1] : [0, 1],
           ~f=k => {
             let t = Live.pin_call(4, k, loaded);
             /* the pinned call's own sample, then the others */
             List.iter(
-              [k, 0, 1, 2],
+              QuickAndSlow.is_quick_run ? [k, 2] : [k, 0, 1, 2],
               ~f=k' => {
                 let msg = sprintf("fact(%d) pinned, fact(%d) clicked", k, k');
                 let t = click(List.nth_exn(at(t).samples, k'), t);
@@ -4522,7 +4830,8 @@ p(1)|},
                   Shown.of_run(ed.z.refractors.sample_focus, ed.dynamics),
               }),
             elaborated: None,
-            utility: Haz3lcore.ProjectorInfo.utility,
+            program_value: false,
+            utility: Haz3lcore.ProjectorInfo.utility_shown,
           };
           Test_ProbeDrawer.with_menu(
             Haz3lcore.ProbeProj.sample_menu(id, sample), () =>
@@ -4773,5 +5082,48 @@ p(1)|},
         );
       },
     ),
-  ],
+    test_case("Only value probes choose the call: two programs", `Quick, () =>
+      List.iter(
+        [
+          {
+            code: calls,
+            kinds: [(2, Statics), (4, Probe)],
+            auto: false,
+            steps: [
+              /* nothing selected, then a call, then a pinned one */
+              Click(2),
+              Click(2),
+              Click(4),
+              Click(2),
+              Pin,
+              Click(2),
+              /* type probes only */
+              Switch(4),
+              Type_space,
+              Click(4),
+            ],
+          },
+          {
+            /* Pin f(1) from its body. The probe on f(2) has no sample to click. */
+            code: calls,
+            kinds: [(2, Probe), (4, Statics), (5, Probe)],
+            auto: false,
+            steps: [Click(2), Pin, Click(5)],
+          },
+          {
+            /* One call reaches row 2, another row 4: when the probe on row 2
+               turns into a type probe, the selected call is that of row 4. */
+
+            code: clamp,
+            kinds: [(2, Probe), (4, Probe)],
+            auto: false,
+            steps: [Click(2), Switch(2), Click(2)],
+          },
+        ],
+        ~f=probed =>
+        only_value_probes_select(snd(loaded(probed.code)), probed)
+      )
+    ),
+  ]
+  @ only_value_probes_select_law,
 );

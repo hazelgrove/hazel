@@ -17,3 +17,13 @@ let update_autoprobe:
     Zipper.t
   ) =>
   Zipper.t;
+
+let tail_id: CachedSyntax.t => option(Id.t);
+let update_tail:
+  (
+    ~on: bool,
+    ~syntax: CachedSyntax.t,
+    ~info_map: Language.Statics.Map.t,
+    Zipper.t
+  ) =>
+  Zipper.t;

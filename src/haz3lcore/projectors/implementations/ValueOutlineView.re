@@ -121,6 +121,7 @@ let fold_name = (key: path): string =>
       | List => "item"
       | Tuple => "entry"
       | Ctor(_) => "argument"
+      | Module => "binding"
       };
     sprintf("Fold %s %d", item, nth + 1);
   };

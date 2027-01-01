@@ -2,28 +2,27 @@ open Util;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type all = {
+  format: Haz3lcore.PersistentZipper.format,
   settings: string,
   explainThisModel: string,
   scratch: string,
   tutorial: string,
   exercise: string,
   documentation: string,
-  /* absent from exports that predate it */
-  [@default ""]
   configuration: string,
   log: string,
 };
-
-// fallback for saved state prior to release of lang doc in 490F22
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type all_public = {
-  settings: string,
-  scratch: string,
-  exercise: string,
-  tutorial: string,
-  log: string,
+exception Invalid_format(string);
+let report_invalid_format = message => {
+  open Js_of_ocaml;
+  let alert: Js.optdef(Js.Unsafe.any) =
+    Js.Unsafe.get(Dom_html.window, "alert");
+  if (Js.Optdef.test(alert)) {
+    Dom_html.window##alert(Js.string(message));
+  } else {
+    prerr_endline(message);
+  };
 };
-
 let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   let settings = Settings.Store.export();
   let explainThisModel = ExplainThisModel.Store.export();
@@ -49,6 +48,7 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   let exercise =
     ExercisesMode.Store.export(~settings=core_settings, ~instructor_mode);
   {
+    format: Haz3lcore.PersistentZipper.current_format,
     settings,
     explainThisModel,
     scratch,
@@ -67,17 +67,14 @@ let export_all = (~settings, ~instructor_mode, ~log) => {
 let parse_all = (data: string): all =>
   try(data |> Yojson.Safe.from_string |> all_of_yojson) {
   | _ =>
-    let all_public = data |> Yojson.Safe.from_string |> all_public_of_yojson;
-    {
-      settings: all_public.settings,
-      scratch: all_public.scratch,
-      documentation: "",
-      configuration: "",
-      exercise: all_public.exercise,
-      tutorial: all_public.tutorial,
-      log: all_public.log,
-      explainThisModel: "",
-    };
+    raise(
+      Invalid_format(
+        Printf.sprintf(
+          "Cannot read this file. Expected Hazel export format %d.",
+          Haz3lcore.PersistentZipper.current_format,
+        ),
+      ),
+    )
   };
 
 let import_all =

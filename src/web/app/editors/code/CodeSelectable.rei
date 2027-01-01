@@ -4,7 +4,7 @@ module Update: {
   type t =
     | Move(Haz3lcore.Action.move)
     | Select(Haz3lcore.Action.select)
-    | Unselect(option(Util.Direction.t))
+    | Unselect
     | Copy;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let convert_action: CodeEditable.Update.t => option(t);
@@ -12,6 +12,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
+      ~tail_probe: bool=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
       ~ctx: Language.Ctx.t=?,
@@ -45,11 +46,14 @@ module View: {
       ~globals: Globals.t,
       ~signal: CodeEditable.View.event => Ui_effect.t(unit),
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
-      ~lines: bool=?,
+      ~lines: bool,
       ~cull: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
-      ~predicted_reuse: Language.EvaluatorState.incr_eval=?,
-      ~pending_eval_ids: list(Util.Id.t)=?,
+      ~drawer:
+        Haz3lcore.ProjectorBase.info => option(Virtual_dom.Vdom.Node.t)=?,
+      ~proofs: list((Util.Id.t, Virtual_dom.Vdom.Node.t))=?,
+      ~incr_eval: Language.EvaluatorState.incr_eval=?,
+      ~pending_eval_ids: Language.EvalWorklist.t=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,
       CodeEditable.Model.t

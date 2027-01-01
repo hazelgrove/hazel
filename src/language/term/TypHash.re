@@ -23,11 +23,12 @@
    all three lanes are derived from it (of_int). Names become leaves by
    interning (of_string), so source text cannot choose them.
 
-   A type holding an expression, a signature or projector data gets no hash
+   A type holding an expression, a signature as written or projector data gets no hash
    (None), and callers then compute as if there were no cache. Binder names
    count, so alpha-equivalent types hash differently: a missed reuse, never a
-   wrong one. An Unknown's provenance does not count; callers whose answer
-   depends on it must not use this. */
+   wrong one. An Unknown's provenance does not count, nor what its hole holds,
+   which can be an expression; callers whose answer depends on it must not use
+   this, or ask TermBase.holds_other_terms. */
 type t = (int, int, int);
 
 let mask = 0x3FFFFFFF;
@@ -168,6 +169,22 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let* ht = hash(t);
     let+ hl = label(l);
     combine(16, [ht, hl]);
+  | Path(Select(p, selection, l)) =>
+    let* hp = hash(p);
+    let+ hl = label(l);
+    combine(
+      switch (selection) {
+      | ModuleStep => 38
+      | TypeStep => 39
+      },
+      [hp, hl],
+    );
+  | Path(Literal(_)) => None
+  | Path(Call(p, a)) => all(42, [p, a])
+  | Path(Instantiate(p, a)) => all(40, [p, a])
+  | Path(Narrow(p, a)) => all(41, [p, a])
+  | Path(This) => Some(tag(44))
+  | Path(Hidden({ name, _ })) => Some(combine(43, [of_tyvar(name)]))
   | ProdExtension(a, b) => all(17, [a, b])
   | TypAbs(p, t) =>
     let* hp = tpat(p);
@@ -176,9 +193,61 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | TypParamAp(a, b) => all(19, [a, b])
   | TypTuple(ts) => all(20, ts)
   | Deferral => Some(tag(30))
+  | TypeMember({ up, root }) =>
+    let (kind, name) =
+      switch (root) {
+      | ValueRoot(name) => (0, name)
+      | TypeRoot(name) => (1, name)
+      };
+    Some(combine(27, [of_int(up), of_int(kind), of_string(name)]));
+  | Sig(Closed(items)) =>
+    let+ hs = Option.all(List.map(ClosedSig.items(items), ~f=sig_item));
+    combine(28, hs);
   | Projector(_)
-  | ProofOf(_)
-  | Sig(_) => None
+  /* Not read yet: what its items refer to depends on their order. */
+  | Sig(Open(_)) => None
+  };
+}
+/* An item of a closed signature: what it declares, whatever it is written as. */
+and sig_item = (item: TermBase.Sig.t): option(t) => {
+  open Util.OptUtil.Syntax;
+  let rec value = (~ty=None, p: TermBase.Pat.t) =>
+    switch (p.term) {
+    | Var(x) => member(34, x, ty)
+    /* As in Sig.read_item, the outermost annotation declares the
+       member. Any inner one is checked against that declaration. */
+    | Asc(p, inner) => value(~ty=Option.first_some(ty, Some(inner)), p)
+    | Parens(p) => value(~ty, p)
+    /* Any other pattern declares no plain member. */
+    | _ => None
+    }
+  and member = (n, x, ty) =>
+    switch (ty) {
+    | None => Some(combine(n, [of_string(x)]))
+    | Some(ty) =>
+      let+ h = hash(ty);
+      combine(n, [of_string(x), h]);
+    };
+  switch (item.term) {
+  | SigLet(p) => value(p)
+  | SigModule({ term: Asc({ term: Var(x), _ }, ty), _ }) =>
+    member(35, x, Some(ty))
+  | SigType(p, None) =>
+    let+ hp = tpat(p);
+    combine(36, [hp]);
+  | SigType(p, Some(ty)) =>
+    let* hp = tpat(p);
+    let+ h = hash(ty);
+    combine(36, [hp, h]);
+  | SigHole([], args) =>
+    let+ h = hash(args);
+    combine(37, [h]);
+  | SigHole(_, _) => None
+  | EmptyHole => Some(tag(37))
+  /* Rare, and nothing is lost by not remembering them. */
+  | SigModule(_)
+  | Invalid(_)
+  | MultiHole(_) => None
   };
 }
 /* A labeled entry differs from its value alone, and an explicit `_ =`

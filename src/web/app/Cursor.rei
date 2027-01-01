@@ -4,7 +4,6 @@ type cursor('update) = {
   /* The value of the tuple entry whose label is inspected, if it is one. */
   entry_value: option(Language.Info.t),
   implied_hole: Core.Lazy.t(option(Language.Info.t)),
-  selected_text: option(unit => string),
   selection: option(Haz3lcore.Segment.t),
   indicated_piece: option(Haz3lcore.Piece.t),
   editor: option(Haz3lcore.Editor.t),
@@ -13,6 +12,9 @@ type cursor('update) = {
   undo_action: option('update),
   redo_action: option('update),
   error_ids: list(Util.Id.t),
+  /* Errors in syntax the indicated projector folds away, which its own
+     info does not show. */
+  folded_error_ids: list(Util.Id.t),
   contextual_actions: list(ContextualAction.t),
 };
 let map: ('a => 'b, cursor('a)) => cursor('b);

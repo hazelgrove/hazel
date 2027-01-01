@@ -2,7 +2,8 @@
 type scroll =
   | Never
   | Always
-  | IfCaretVisible;
+  | IfCaretVisible
+  | NewStep(Haz3lcore.CachedSyntax.owner);
 let merge_scroll: (scroll, scroll) => scroll;
 /* A drag's change of a projector's model. */
 [@deriving (show({ with_path: false }), sexp, yojson)]

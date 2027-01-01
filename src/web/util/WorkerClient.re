@@ -13,7 +13,7 @@ let eval_timeout_ms = 20000; // Evaluation timeout in ms
 type callbacks = {
   on_result: Response.t => unit,
   on_timeout: Request.batch => unit,
-  on_ack: ServerMessage.reuse_predictions => unit,
+  on_ack: Request.batch => unit,
   on_stream: (key, ServerMessage.stream_update) => unit,
 };
 
@@ -32,6 +32,12 @@ let worker_coverage = (): list(string) =>
   Option.to_list(live_coverage^) @ retired_coverage^;
 
 let next_request_id = ref(0);
+/* The worker can finish while its acknowledgement is still queued.
+   A request is live until the page consumes the final message (even
+   if it drops it), cancels it, or sends a newer request. */
+let finished_through = ref(0);
+let abandoned = id => id < next_request_id^ || id <= finished_through^;
+let consumed = id => finished_through := max(id, finished_through^);
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
@@ -141,6 +147,7 @@ let fail_latest = latest => {
  * abandoned request; client-side with_latest ignores its messages. A
  * subsequent request() posts Evaluate and the server abandons stale slices. */
 let cancel = (): unit => {
+  consumed(next_request_id^);
   clear_timeouts();
   latest_request := None;
 };
@@ -152,10 +159,13 @@ let setup_worker_message_handler = worker => {
       let now = Util.JsUtil.precise_timestamp();
       switch (Active.decode_response(evt##.data)) {
       | ServerMessage.Ack({ request_id }) =>
-        /* Liveness only — reuse tinting arrives next via ReusePlan. */
-        with_latest(request_id, _ => clear_timer(ack_timeout_id))
-      | ServerMessage.ReusePlan({ request_id, initial }) =>
-        with_latest(request_id, latest => latest.callbacks.on_ack(initial))
+        with_latest(
+          request_id,
+          latest => {
+            clear_timer(ack_timeout_id);
+            latest.callbacks.on_ack(latest.request.batch);
+          },
+        )
       | ServerMessage.Stream({ request_id, key, update }) =>
         with_latest(request_id, latest =>
           latest.callbacks.on_stream(key, update)
@@ -307,7 +317,7 @@ let request =
       batch: Request.batch,
       ~on_result: Response.t => unit,
       ~on_timeout: Request.batch => unit,
-      ~on_ack: ServerMessage.reuse_predictions => unit,
+      ~on_ack: Request.batch => unit,
       ~on_stream: (key, ServerMessage.stream_update) => unit,
     )
     : unit =>

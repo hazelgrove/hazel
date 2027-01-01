@@ -41,53 +41,139 @@ module Model = {
 
   let mk_from_exp =
       (
+        ~ctx,
         ~settings: Language.CoreSettings.t,
         ~inline=false,
+        ~width=?,
         ~root: Sort.t,
         term: Language.Exp.t,
       ) => {
     let seg =
       ExpToSegment.exp_to_segment(
+        ~ctx,
         term,
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
-      );
-    let seg = inline ? seg : PrettySegment.prettify(seg);
+      )
+      |> ExpToSegment.with_operand_holes;
+    let seg = inline ? seg : PrettySegment.prettify(~width?, seg);
     seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
   };
 
   let get_statics = (model: t) => model.statics;
 
-  let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
-    info: Indicated.ci_of(model.editor.state.zipper, model.statics.info_map),
-    inspected:
-      Indicated.presented_ci(
-        model.editor.state.zipper,
-        model.statics.info_map,
-      ),
-    entry_value:
-      Indicated.entry_value(
-        model.editor.state.zipper,
-        model.statics.info_map,
-      ),
-    implied_hole: Lazy.from_val(None),
-    indicated_piece:
-      Indicated.for_decoration(model.editor.state.zipper)
-      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-    selected_text:
-      Some(
-        () => {
-          let z = model.editor.state.zipper;
-          Printer.selected_text(~refractors=z.refractors.manuals, z);
+  /* The errors in syntax the projector at the cursor folds away. */
+  let folded_error_ids = (model: t, piece: option(Piece.t)): list(Id.t) =>
+    switch (piece) {
+    | Some(Projector({ id, _ })) =>
+      ErrorSites.folded_into(
+        ~info_map=model.statics.info_map,
+        ~measured=model.editor.syntax.measured,
+        id,
+        model.statics.error_ids,
+      )
+    | Some(Tile(_) | Grout(_) | Secondary(_))
+    | None => []
+    };
+
+  /* Statics marks a mismatch on the term inside parentheses and
+     projectors. Show that term's own error and count only the rest. */
+  let inspect_fold = (info_map, inspected: option(Language.Info.t), folded) => {
+    open Language;
+    /* A type wrapper can carry the marks of its inner type. Compare
+       both the site and the marks: a constructor position can give
+       the wrapper a different error, and two sites can say the same thing. */
+    let error_at = id =>
+      switch (Statics.Map.lookup_typ(id, info_map)) {
+      | Some({ user_term, marks, _ }) => (
+          Typ.rep_id(Typ.strip_wrappers(user_term)),
+          marks,
+        )
+      | None => (id, [])
+      };
+    let same_error = (id, other) => {
+      let (site, marks) = error_at(id);
+      let (other, other_marks) = error_at(other);
+      Id.equal(site, other) && List.equal(Poly.equal, marks, other_marks);
+    };
+    /* One pass, with the marks seen so far at each site: a fold can hide
+       thousands of errors, and this runs at every caret move. */
+    let folded =
+      List.fold(
+        folded,
+        ~init=(Id.Map.empty, []),
+        ~f=((seen, kept), id) => {
+          let (site, marks) = error_at(id);
+          let there = Option.value(Id.Map.find(seen, site), ~default=[]);
+          List.mem(there, marks, ~equal=List.equal(Poly.equal))
+            ? (seen, kept)
+            : (
+              Id.Map.set(seen, ~key=site, ~data=[marks, ...there]),
+              [id, ...kept],
+            );
         },
-      ),
-    selection: Some(model.editor.state.zipper.selection.content),
-    editor: Some(model.editor),
-    editor_read_only: true,
-    editor_action: x => Some(x),
-    undo_action: None,
-    redo_action: None,
-    error_ids: model.statics.error_ids,
-    contextual_actions: [],
+      )
+      |> snd
+      |> List.rev;
+    let show = info => (
+      Some(info),
+      List.filter(folded, ~f=id => !same_error(Info.id_of(info), id)),
+    );
+    let show_error = id =>
+      switch (Id.Map.find(info_map, id)) {
+      | Some(info)
+          when Info.is_error(info) && List.exists(folded, ~f=same_error(id)) =>
+        show(info)
+      | Some(_)
+      | None => (inspected, folded)
+      };
+    switch (inspected) {
+    | Some(info) when Info.is_error(info) => show(info)
+    | Some(InfoExp({ user_term: { term: Projector(_, e), _ }, _ })) =>
+      show_error(Exp.rep_id(Exp.strip_wrappers(e)))
+    | Some(InfoPat({ user_term: { term: Projector(_, p), _ }, _ })) =>
+      show_error(Pat.rep_id(Pat.strip_wrappers(p)))
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoHyp(_) |
+        InfoMPat(_) |
+        InfoLabel(_) |
+        Secondary(_),
+      )
+    | None => (inspected, folded)
+    };
+  };
+
+  let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
+    let z = model.editor.state.zipper;
+    let info_map = model.statics.info_map;
+    let info = Indicated.ci_of(z, info_map);
+    let indicated_piece =
+      Indicated.for_decoration(z)
+      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece);
+    let (inspected, folded_error_ids) =
+      inspect_fold(
+        info_map,
+        Indicated.presented(info_map, info),
+        folded_error_ids(model, indicated_piece),
+      );
+    {
+      info,
+      inspected,
+      entry_value: Indicated.entry_value(z, info_map),
+      implied_hole: Lazy.from_val(None),
+      indicated_piece,
+      selection: Some(z.selection.content),
+      editor: Some(model.editor),
+      editor_read_only: true,
+      editor_action: x => Some(x),
+      undo_action: None,
+      redo_action: None,
+      error_ids: model.statics.error_ids,
+      folded_error_ids,
+      contextual_actions: [],
+    };
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -156,6 +242,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+        ~tail_probe=false,
         ~is_edited,
         ~statics_mode: StaticsMode.t=Normal,
         ~ctx=?,
@@ -208,7 +295,7 @@ module Update = {
     /* An edit's refresh was deferred, and is not coming: undo restored this
      * state after the refresh had run (a pin made while it was waiting). */
     let refresh_missed =
-      statics.outdated
+      Option.is_some(statics.catch_up)
       && statics_mode == StaticsMode.Normal
       && !StaticsDebounce.pending();
     let needs_refresh =
@@ -237,7 +324,6 @@ module Update = {
                       },
                     }),
                 ),
-              outdated: true,
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -251,6 +337,7 @@ module Update = {
         Editor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           ~run,
           statics,
@@ -258,7 +345,7 @@ module Update = {
           editor,
         )
       );
-    let was_outdated = statics.outdated;
+    let was_outdated = Option.is_some(statics.catch_up);
     let uncalculated = editor;
     let editor = calculate_editor(statics, uncalculated);
 
@@ -273,7 +360,7 @@ module Update = {
      * have caught up: place them anew, or the run that starts now would lack
      * the edit's lines and another would follow. */
     let (editor, statics) =
-      if (was_outdated && !statics.outdated) {
+      if (was_outdated && !Option.is_some(statics.catch_up)) {
         let editor = calculate_editor(statics, uncalculated);
         (editor, refresh_if_differ(editor, statics));
       } else {
@@ -284,7 +371,9 @@ module Update = {
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
-      CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+      is_dynamic_term
+        ? statics
+        : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
     {
       editor,
       statics,
@@ -338,7 +427,7 @@ module View = {
       Arms.Errors.of_ids(
         ~refine_sort,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -354,7 +443,7 @@ module View = {
         ~refine_sort,
         ~is_warning=true,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -365,7 +454,7 @@ module View = {
       );
     let container_classes =
       ["code-container"]
-      @ (globals.meta_down ? ["meta-down"] : [])
+      @ (globals.live.meta_down ? ["meta-down"] : [])
       @ (globals.settings.show_row_lines ? ["show-row-lines"] : [])
       /* the cell the viewport-culling range is measured on
          (JsUtil.code_viewport_geometry) */

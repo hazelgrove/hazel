@@ -67,7 +67,8 @@
  *   - the probes are cleared, or none are left; but not while Auto Probe follows
  *     the caret, which can be at a definition without lines, as a type's
  * A call is in a run if a sample was taken in it or beneath it, or is its
- * result, or if it is or leads to the pinned call and the run made that; an
+ * result, or if it is or leads to the pinned call and the run made that. Without
+ * a pin, the samples of a type in the margin do not count: it chooses no call. An
  * application that comes to no call, as a constructor's or one whose
  * argument does not match, is none. One that an edit makes a call of another
  * function stays the focused one; one that it makes no call at all is gone.
@@ -379,6 +380,18 @@ let drop_dead_focus =
     )
     : Zipper.t => {
   let { calls, _ }: Sample.Focus.t = z.refractors.sample_focus;
+  /* Dynamic type annotations still display a value, but cannot be
+     the only evidence for retaining the selected call. */
+  let dynamics =
+    Option.is_some(z.refractors.sample_focus.pinned)
+      ? dynamics
+      : List.fold(
+          z.refractors.manuals,
+          ~init=dynamics,
+          ~f=(map, (id, entry: Refractors.entry)) =>
+          ProjectorCore.Kind.shows_samples_per_call(entry.kind)
+            ? map : Id.Map.remove(map, id)
+        );
   let shown = shown_of(~dynamics, z);
   if (is_lost(~run, ~autoprobe_mode, ~info_map, ~shown, z)) {
     SampleFocusPerform.lose_focus(z);

@@ -41,6 +41,7 @@ let info_of = (id, t): ProjectorBase.info => {
     ~statics=ed.info_map,
     ~dynamics=ed.dynamics,
     ~elaborated=None,
+    ~show_implicit_quantifiers=false,
   );
 };
 
@@ -345,7 +346,7 @@ in
 (p, f((3, 4)))|},
           );
         let drawn = row => {
-          let u = ProjectorInfo.utility;
+          let u = ProjectorInfo.utility_hidden;
           let { value, _ }: Sample.t = Live.sample(row, 0, t);
           ValueOutline.(summary(u, tree(u, value), 80));
         };
