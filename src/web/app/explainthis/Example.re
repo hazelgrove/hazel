@@ -32,8 +32,10 @@ let operator = (sort, v) =>
   Piece.mk_tile(Form.classify_label(sort, [v]), []);
 let exp = v => operand(Sort.Exp, v);
 let pat = v => operand(Sort.Pat, v);
+let hyp = v => operand(Sort.Hyp, v);
 let typ = t => operand(Sort.Typ, t);
 let tpat = v => operand(Sort.TPat, v);
+let label = v => operand(Sort.Label, v);
 let mk_list_exp = mk_tile(ListLit, Exp);
 let mk_list_pat = mk_tile(ListLit, Pat);
 let mk_list_typ = mk_tile(ListLit, Typ);
@@ -102,7 +104,6 @@ let mk_pause = mk_tile(FilterPause, Exp);
 let mk_debug = mk_tile(FilterDebug, Exp);
 let mk_theorem = mk_tile(Theorem, Exp);
 let mk_forall = mk_tile(Forall, Exp);
-let mk_proof_of = mk_tile(ProofOf, Typ);
 let linebreak = () => Piece.Secondary(Secondary.mk_newline(Id.mk()));
 let space = () => Piece.Secondary(Secondary.mk_space(Id.mk()));
 
@@ -117,6 +118,23 @@ let mk_example = str =>
 
 /* Int param below should be ~ width of sidebar */
 let abbreviate = Token.abbreviate(20);
+
+/* Omd folds newlines in code spans and splits paragraphs at blank lines.
+   Mark percent-encoded literals for ExplainThis to decode after parsing. */
+let multiline_class = "hazel-multiline";
+
+/* Formats a string literal as an inline Markdown code span, picking a
+   backtick fence longer than any run of backticks inside [s]. */
+let code_string_lit = (s: string): string => {
+  let quoted = Token.string_quote(s);
+  if (String.mem(quoted, '\n')) {
+    "`" ++ Util.StringUtil.compress(quoted) ++ "`{." ++ multiline_class ++ "}";
+  } else {
+    let ticks = String.count(quoted, ~f=Char.equal('`'));
+    let fence = String.make(ticks + 1, '`');
+    fence ++ quoted ++ fence;
+  };
+};
 
 /* [n] placeholder pieces named after [name] (`a`, or `a1`, `a2`, … for
    more than one) separated by commas, as in a binder list `a1, a2` or an
@@ -176,3 +194,21 @@ let links = (label: string, ids: list(Id.t)): string =>
       ),
     )
   };
+
+/* Only headings have a width limit. Keep both ends of long spellings
+   and supply the sort directly since the ellipsis is not a numeric token. */
+let number = (sort, s) => {
+  let text =
+    String.length(s) <= 32
+      ? s : String.prefix(s, 16) ++ Token.ellipsis ++ String.suffix(s, 15);
+  Piece.mk_tile((Form.Tok(text), sort), []);
+};
+
+/* The prose needs the full value, including digits omitted in the heading. */
+let literal_text = (~ctx, any: Language.Any.t): string =>
+  any
+  |> ExpToSegment.any_to_segment(
+       ~ctx,
+       ~settings=ExpToSegment.Settings.editable(~inline=true),
+     )
+  |> Printer.of_segment(~holes="?", _);

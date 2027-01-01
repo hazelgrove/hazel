@@ -1,9 +1,15 @@
 open ExplainThisForm;
 open Example;
 
-/* No triv_exp doc: `decide` routes Tuple([]) in expression position to the
-   function/let pattern cases, and in pattern position to TerminalPat.triv, so
-   an exp-side trivial-value group is unreachable. */
+let triv_exp: form = {
+  id: TrivExp,
+  syntactic_form: [exp("()")],
+  colorings: [],
+  expandable_id: None,
+  explanation: "The unique value of type `()`.",
+  examples: [],
+};
+let triv_exps: group = singleton(triv_exp);
 
 let deferral_exp_ex = {
   sub_id: Deferral,
@@ -11,7 +17,7 @@ let deferral_exp_ex = {
     mk_example(
       "let plus = fun (x, y) -> x + y in\nlet incr = plus(_, 1) in\nincr(5)",
     ),
-  message: "In the partial application plus(_, 1), the deferral expression marks the first argument, which was not applied until in the full function application incr(5).",
+  message: "In the partial application `plus(_, 1)`, the deferral expression marks the first argument, which was not applied until the full function application `incr(5)`.",
 };
 let deferral_exp: form = {
   id: DeferralExp,
@@ -36,45 +42,21 @@ let bool_exp = (b: bool): form => {
 };
 let bool_exps = (b: bool): group => singleton(bool_exp(b));
 
-let int_exp = (n: Bigint.t): form => {
-  id: IntExp,
-  syntactic_form: [n |> Bigint.to_string |> exp],
-  colorings: [],
-  expandable_id: None,
-  explanation: "A number literal.",
-  examples: [],
-};
-let int_exps = (i: Bigint.t): group => singleton(int_exp(i));
+/* Two literals can share a shortened heading. Name the full value here. */
+let number_exp = (id: form_id, kind, n: string): group =>
+  singleton({
+    id,
+    syntactic_form: [number(Exp, n)],
+    colorings: [],
+    expandable_id: None,
+    explanation: sprintf("`%s` is a %s literal.", n, kind),
+    examples: [],
+  });
 
-let sint_exp = (n: int): form => {
-  id: SIntExp,
-  syntactic_form: [n |> string_of_int |> exp],
-  colorings: [],
-  expandable_id: None,
-  explanation: "A system integer literal.",
-  examples: [],
-};
-let sint_exps = (i: int): group => singleton(sint_exp(i));
-
-let nat_exp = (n: Bigint.t): form => {
-  id: NatExp,
-  syntactic_form: [n |> Bigint.to_string |> exp],
-  colorings: [],
-  expandable_id: None,
-  explanation: "A natural number literal.",
-  examples: [],
-};
-let nat_exps = (i: Bigint.t): group => singleton(nat_exp(i));
-
-let float_exp = (f: float): form => {
-  id: FloatExp,
-  syntactic_form: [Language.Atom.to_literal(Float(f)) |> exp],
-  colorings: [],
-  expandable_id: None,
-  explanation: "A floating-point literal.",
-  examples: [],
-};
-let float_exps = (f: float): group => singleton(float_exp(f));
+let int_exps = number_exp(IntExp, "number");
+let sint_exps = number_exp(SIntExp, "system integer");
+let nat_exps = number_exp(NatExp, "natural number");
+let float_exps = number_exp(FloatExp, "floating-point");
 
 let string_exp = (s: string): form => {
   id: StringExp,

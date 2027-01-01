@@ -1,19 +1,12 @@
 open Util;
 
-/* Witness for incremental-eval cache invalidation when probing changes.
- * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
-[@deriving (show({ with_path: false }), sexp, yojson)]
+/* Reuse observations only with the same sites and the same captures.
+   A stepper needs the functions that an ordinary value can omit. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type probe_targets =
   | ProbeAll(SubexpProbeTargets.t)
-  | ProbeTargets(SubexpProbeTargets.t);
-
-let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
-  switch (a, b) {
-  | (ProbeAll(a), ProbeAll(b))
-  | (ProbeTargets(a), ProbeTargets(b)) => SubexpProbeTargets.equal(a, b)
-  | (ProbeAll(_), ProbeTargets(_))
-  | (ProbeTargets(_), ProbeAll(_)) => false
-  };
+  | ProbeTargets(SubexpProbeTargets.t)
+  | Stepping(bool, SubexpProbeTargets.t, list(Util.Id.t));
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
@@ -54,17 +47,79 @@ let of_targets = (targets: Sample.targets): t => {
 let of_info_map =
     (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
     : t => {
-  let entry_of = ({ co_ctx, probe_targets, _ }: Info.program, program_term) => {
+  /* Retake only the stepped site and enclosing expressions, including
+     implicit type abstractions and casts. */
+  let full =
+    Id.Map.fold(
+      targets,
+      ~init=Id.Map.empty,
+      ~f=(~key as id, ~data as spec: Sample.capture_spec, acc) =>
+      switch (spec.full, Id.Map.find(info_map, id)) {
+      | (true, Some(info)) =>
+        List.fold(
+          [id, ...Info.all_ancestors_of(info)], ~init=acc, ~f=(acc, key) =>
+          Id.Map.add_multi(acc, ~key, ~data=id)
+        )
+      | _ => acc
+      }
+    );
+  /* A cast or fixpoint wrapped around the expression has a fresh id.
+     Its cache entry depends on exactly the sites of the wrapped program. */
+  let entry_of = (program: Info.program, program_term) => {
     program_term,
-    co_ctx,
+    co_ctx: program.co_ctx,
+    /* These keys travel back in every worker answer. Only an entry
+       around a stepped site needs extra information. */
     probe_targets:
-      probe_all ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),
+      switch (Id.Map.find(full, Exp.rep_id(program.program_term))) {
+      | Some(ids) => Stepping(probe_all, program.probe_targets, ids)
+      | None =>
+        probe_all
+          ? ProbeAll(program.probe_targets)
+          : ProbeTargets(program.probe_targets)
+      },
   };
   let with_inserted = ref([]);
+  /* A ModuleStep runs just the remaining items. Share each suffix
+     with the checked module, and its projected names with the preceding
+     suffix. The caller adds back earlier exports, so only names read by
+     the suffix matter. Keep the enclosing module's probes as a bound. */
+  let suffixes = ref([]);
+  let record_suffixes = (program, items) => {
+    let names = CoCtx.program_names(CoCtx.empty);
+    let rec go = items =>
+      switch (items) {
+      | [] => ()
+      | [item, ...rest] =>
+        switch (StaticsBase.Map.lookup(Mod.rep_id(item), info_map)) {
+        | Some(InfoMod({ co_ctx, _ })) =>
+          let entry = entry_of(program, Mod.suffix(items));
+          suffixes :=
+            [
+              {
+                ...entry,
+                co_ctx: names(co_ctx),
+              },
+              ...suffixes^,
+            ];
+        /* A bare expression item has only the expression's info. */
+        | _ => ()
+        };
+        go(rest);
+      };
+    go(items);
+  };
   let statics =
-    Id.Map.filter_map(info_map, ~f=info =>
+    Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
       switch (info) {
       | Info.InfoExp({ program, _ }) =>
+        /* The module has an entry at each separator too. Keep them all,
+           but the remaining items belong to the same module at each id. */
+        switch (program.program_term.term) {
+        | Module([_, ...rest]) when Id.equal(id, Info.id_of(info)) =>
+          record_suffixes(program, rest)
+        | _ => ()
+        };
         if (!List.is_empty(program.inserted)) {
           with_inserted := [program, ...with_inserted^];
         };
@@ -77,8 +132,13 @@ let of_info_map =
       | InfoSig(_)
       | InfoMPat(_)
       | InfoLabel(_)
+      | InfoHyp(_)
       | Secondary(_) => None
       }
+    );
+  let statics =
+    List.fold(suffixes^, ~init=statics, ~f=(statics, entry) =>
+      Id.Map.set(statics, ~key=Exp.rep_id(entry.program_term), ~data=entry)
     );
   let statics =
     List.fold(with_inserted^, ~init=statics, ~f=(statics, program) =>

@@ -1,7 +1,8 @@
 let seg_settings:
   (~inline: bool, ~show_implicit_quantifiers: bool) => ExpToSegment.Settings.t;
-/* What a projector converts with, with the "Implicit quantifiers" setting
-   on and off. */
+/* What projectors show terms and types with, with the "Implicit quantifiers"
+   setting on or off, each type by what it is called where only what is in scope
+   everywhere is: that of the projected term in [mk_info] goes by its own ctx. */
 let utility_shown: ProjectorBase.utility;
 let utility_hidden: ProjectorBase.utility;
 /* The pinned span's step interval, when a sample resolves it. */
@@ -10,6 +11,7 @@ let pinned_interval:
   option((int, int));
 let mk_info:
   (
+    ~tail: option(Id.t)=?,
     ~show_implicit_quantifiers: bool,
     Piece.projector,
     ~sample_focus: Language.Sample.Focus.t,
@@ -43,3 +45,5 @@ module ShapeMapSemantics: {
       Language.Id.Map.t(ProjectorBase.error),
     );
 };
+let is_program_value:
+  (~tail: option(Id.t), Id.t, ProjectorCore.Kind.t, string) => bool;

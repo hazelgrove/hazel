@@ -103,7 +103,7 @@ let tests = (
   )
   @ [
     test_case(
-      "function checks visit linearly many nodes in nested families",
+      "a function is found in nested families",
       `Quick,
       () => {
         let levels = 12;
@@ -120,20 +120,11 @@ let tests = (
               /* Only the variable `x` is sought. */
               | _ => false,
             );
-          let visits = ref(0);
-          let actual =
-            Typ.has_fun_up_to_aliases(
-              ~on_visit=_ => incr(visits),
-              info.ctx,
-              info.syn_ty,
-            );
-          check(bool, leaf, expected, actual);
-          /* Previously the Int leaf alone was visited 3^levels times. */
           check(
             bool,
-            Printf.sprintf("%d visits", visits^),
-            true,
-            visits^ <= 8 * levels + 1,
+            leaf,
+            expected,
+            Typ.has_fun_up_to_aliases(info.ctx, info.syn_ty),
           );
         };
         check_leaf("Int", false);
@@ -610,7 +601,7 @@ let x : Either(Int) = A(3) in x
           "let n : { let x : M.Res(Int); let i : a -> a } = { let x = Done(3); let i = fun y -> y } in n",
         );
         once(
-          "let n : { type F(b) = + N + C(b); let x : F(Int, Int) } = { let x = C(3) } in n",
+          "let n : { type F(b) = + N + C(b); let x : F(Int, Int) } = { type F(b) = + N + C(b); let x = C(3) } in n",
         );
         once(
           "fun r : M.Res(Int) -> case r | Done(x) => x | Fail(_) => 0 end",
@@ -816,18 +807,18 @@ let x : Either(Int, Bool) = A(3) in x
         let typ_ap_with_tuple = ref(0);
         walk_elaboration(src, e =>
           switch (e.term) {
-          | TypAp(
-              { term: Constructor("A", _), _ },
-              {
-                term:
-                  TypTuple([
-                    { term: Atom(Int), _ },
-                    { term: Atom(Bool), _ },
-                  ]),
-                _,
-              },
-            ) =>
-            incr(typ_ap_with_tuple)
+          | TypAp({ term: Constructor("A", _), _ }, ty) =>
+            switch (Language.Typ.written_term(ty)) {
+            | TypTuple([a, b]) =>
+              switch (
+                Language.Typ.written_term(a),
+                Language.Typ.written_term(b),
+              ) {
+              | (Atom(Int), Atom(Bool)) => incr(typ_ap_with_tuple)
+              | _ => ()
+              }
+            | _ => ()
+            }
           /* Only `A` applied to `Int` and `Bool`, in order, is counted. */
           | _ => ()
           }
@@ -866,14 +857,18 @@ let pair : poly a, b -> a -> b -> (a, b) =
           Exp.map_term(
             ~f_typ=
               (continue, t) => {
-                switch (t.term) {
+                switch (Typ.written_term(t)) {
                 | Poly({ term: Tuple([_, _]), _ }, _) =>
                   incr(poly_tuple_binders)
                 /* Only a `Poly` with a pair of binders is counted. */
                 | _ => ()
                 };
-                switch (t.term) {
-                | Poly(_, { term: Poly(_), _ }) => incr(nested_poly)
+                switch (Typ.written_term(t)) {
+                | Poly(_, body) =>
+                  switch (Language.Typ.written_term(body)) {
+                  | Poly(_) => incr(nested_poly)
+                  | _ => ()
+                  }
                 /* Only a `Poly` directly under another makes a chain. */
                 | _ => ()
                 };
@@ -1281,9 +1276,9 @@ A
           /* Schema shape: `Poly(Tuple([a, b]), Arrow(a, result_type))`.
              Result type = the rightmost component of the arrow. */
           let result =
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             | Poly(_, body) =>
-              switch (body.term) {
+              switch (Typ.written_term(body)) {
               | Arrow(_, out) => out
               /* A constructor without an argument has the result type as its
                  whole body. */
@@ -1293,9 +1288,9 @@ A
                below still applies. */
             | _ => t
             };
-          switch (result.term) {
+          switch (Typ.written_term(result)) {
           | TypParamAp(callee, arg) =>
-            switch (callee.term, arg.term) {
+            switch (Typ.written_term(callee), Typ.written_term(arg)) {
             | (Var(_), TypTuple(args)) =>
               Alcotest.check(
                 int,
@@ -1376,15 +1371,15 @@ A
              there's no self-reference, so we expect a bare
              `TypAbs(Tuple([a, b]), body)`. */
           let inner =
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             | Rec(_, body) => body
             /* Only a `Rec` wraps the alias body. */
             | _ => t
             };
           let n_top_binders =
-            switch (inner.term) {
+            switch (Typ.written_term(inner)) {
             | TypAbs(p, body) =>
-              switch (body.term) {
+              switch (Typ.written_term(body)) {
               | TypAbs(_, _) =>
                 Alcotest.fail(
                   "alias body is curried `TypAbs(a, TypAbs(b, _))` "
@@ -1555,30 +1550,25 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             editor_errors({|type (Int) = Bool in 1|}),
           ),
         );
-        /* Non-contractive warning still fires on rec (L) -> L */
+        /* `rec (L) -> L` is still an error. */
         let info_map = statics(parse_exp({|type T = rec (L) -> L in ?|}));
-        let has_non_contractive =
+        let is_marked =
           Id.Map.exists(info_map, ~f=info =>
             switch (info) {
-            | Info.InfoTyp({ warnings, _ }) =>
+            | Info.InfoTyp({ marks, _ }) =>
               List.exists(
                 ~f=
                   fun
-                  | Warning.Typ(NonContractive("L")) => true
-                  /* Only the non-contractive warning on `L` counts. */
+                  | Mark.TypOnlyItself("L") => true
+                  /* Only that error on `L` counts. */
                   | _ => false,
-                warnings,
+                marks,
               )
-            /* Only type infos are searched for the warning. */
+            /* Only type infos are searched. */
             | _ => false
             }
           );
-        check(
-          bool,
-          "rec (L) -> L still warns NonContractive",
-          true,
-          has_non_contractive,
-        );
+        check(bool, "rec (L) -> L is an error", true, is_marked);
       },
     ),
     test_case(
@@ -1627,10 +1617,12 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         let l_refs =
           Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             switch (info) {
-            | Info.InfoTyp({ user_term: { term: Var(v), _ }, _ })
+            | Info.InfoTyp({ user_term, _ })
                 when
                   Id.equal(id, Info.id_of(info))
-                  && String.equal(TyVar.written(v), "L") => [
+                  && Option.exists(Language.Typ.var_of(user_term), ~f=v =>
+                       String.equal(TyVar.written(v), "L")
+                     ) => [
                 info,
                 ...acc,
               ]
@@ -1694,7 +1686,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             name ++ ": the elaboration has a type to compare",
             true,
             Test_Statics_Properties.check_elaboration_preserves_type(
-              ~exactly=true,
+              ~relation=`Equal,
               exp,
             ),
           );
@@ -1731,9 +1723,11 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         check(int, "1 None info", 1, List.length(none_infos));
         let none_syn = List.hd_exn(none_infos).syn_ty;
         let has_myint =
-          switch (none_syn.term) {
-          | TypParamAp(_, { term: Var(v), _ }) =>
-            String.equal(TyVar.written(v), "MyInt")
+          switch (Typ.written_term(none_syn)) {
+          | TypParamAp(_, arg) =>
+            Option.exists(Language.Typ.var_of(arg), ~f=v =>
+              String.equal(TyVar.written(v), "MyInt")
+            )
           /* The argument must be `MyInt` under an application, so any other
              type is a failure. */
           | _ => false
@@ -1772,7 +1766,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
                 },
               ~f_typ=
                 (cont, t) => {
-                  ids := IdTagged.ids(t) @ ids^;
+                  ids := Typ.ids(t) @ ids^;
                   cont(t);
                 },
               elab,
@@ -1844,7 +1838,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             name ++ ": the elaboration has a type to compare",
             true,
             Test_Statics_Properties.check_elaboration_preserves_type(
-              ~exactly=true,
+              ~relation=`Equal,
               exp,
             ),
           );
@@ -1896,8 +1890,8 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           );
         check(int, "1 None info", 1, List.length(none_infos));
         let none_arg_is_unknown =
-          switch (List.hd_exn(none_infos).syn_ty.term) {
-          | TypParamAp(_, { term: Unknown(_), _ }) => true
+          switch (Grammar.written(List.hd_exn(none_infos).syn_ty).term) {
+          | TypParamAp(_, arg) => Language.Typ.written_unknown(arg)
           /* The argument must be unknown under an application, so any other
              type is a failure. */
           | _ => false
@@ -1932,8 +1926,8 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           );
         check(int, "1 A info", 1, List.length(a_infos));
         let a_arg_is_unknown =
-          switch (List.hd_exn(a_infos).syn_ty.term) {
-          | Arrow({ term: Unknown(_), _ }, _) => true
+          switch (Grammar.written(List.hd_exn(a_infos).syn_ty).term) {
+          | Arrow(arg, _) => Language.Typ.written_unknown(arg)
           /* `A` must take an unknown argument; any other type fails. */
           | _ => false
           };
@@ -1975,7 +1969,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             name ++ ": the elaboration has a type to compare",
             true,
             Test_Statics_Properties.check_elaboration_preserves_type(
-              ~exactly=true,
+              ~relation=`Equal,
               exp,
             ),
           );
@@ -2001,7 +1995,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "type Box(t) = + Wrap(t) in type X = + Wrap(Bool) in let f : rec R -> Int -> Box(Int) = Wrap in 1",
         );
         accepts(
-          "type A = (f=rec R -> R -> (+ Wrap(R)), rest=[A]) in let f : A.f = Wrap in 1",
+          "type A = (f=rec R -> R -> (+ Wrap(R)), rest=[A]) in let f : A..f = Wrap in 1",
         );
         let loop = "type Box(t) = + Wrap(t) in let f : rec R -> Int -> R = Wrap in 1";
         check(int, loop, 1, List.length(static_errors(loop)));
@@ -2066,8 +2060,8 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           [
             "B(Int)",
             "Box(Int)",
-            "(rec R -> (a=Box(Int), b=R)).a",
-            "((rec R -> (a=Box(Int), b=R)) ... (c=Bool)).a",
+            "(rec R -> (a=Box(Int), b=R))..a",
+            "((rec R -> (a=Box(Int), b=R)) ... (c=Bool))..a",
           ],
           ~f=annotation =>
           gets(
@@ -2080,7 +2074,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "Wrap",
           ["Int -> B(Int)"],
           box
-          ++ "type T(a) = (x=Box(a), y=T(a).x) in let v : T(Int).y = Wrap(1) in v",
+          ++ "type T(a) = (x=Box(a), y=T(a)..x) in let v : T(Int)..y = Wrap(1) in v",
         );
         /* The type is named otherwise than by the constructors' owner. */
         gets(

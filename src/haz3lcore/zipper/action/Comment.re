@@ -32,11 +32,12 @@ let classify = (seg: Segment.t): line_class => {
   };
 };
 
-/* A multiline comment has continuation rows to reindent. A comment
-   per line already carries the exact spaces of the original lines,
-   either side of the opening delimiter. */
-let uncommented_text = (seg: Segment.t) => {
-  let auto_indent = List.exists(seg, ~f=Piece.is_multiline_comment);
+/* Extract text from a comment-classified selection, stripping comment
+ * delimiters. Settle.type_text auto-indents each linebreak it inserts, so row
+ * indentation after a linebreak is dropped: both the space pieces and the
+ * leading spaces of a multiline comment's continuation rows. Spaces just
+ * inside a delimiter are content and stay. */
+let uncommented_text = (seg: Segment.t): string => {
   let dedent_rows = text =>
     String.split(text, ~on='\n')
     |> List.mapi(~f=(i, line) =>
@@ -52,26 +53,19 @@ let uncommented_text = (seg: Segment.t) => {
             String.sub(text, ~pos=1, ~len=String.length(text) - 2),
           ),
         )
-      | Secondary({ content: UnclosedComment(text), _ }) => (
-          false,
-          String.drop_prefix(text, 1),
-        )
       | Secondary({ content: Whitespace(ws), _ })
           when String.equal(ws, Token.linebreak) => (
           true,
           ws,
         )
-      | Secondary({ content: Whitespace(_), _ }) when row_start && auto_indent => (
-          true,
-          "",
-        )
+      | Secondary({ content: Whitespace(_), _ }) when row_start => (true, "")
       | Secondary({ content: Whitespace(ws), _ }) => (false, ws)
       | Tile(_)
       | Grout(_)
       | Projector(_) => (row_start, "")
       }
     );
-  (auto_indent, String.concat(parts, ~sep=""));
+  String.concat(parts, ~sep="");
 };
 
 /* Select the current line's content, excluding line breaks.
@@ -86,16 +80,20 @@ let select_line = (z: t): t => {
   |> OptUtil.replace(Select.to_linebreak(Right));
 };
 
-/* Type these keys in place of the selected pieces, whole. A line selection can end inside a
+/* Type `text` in place of the selected pieces, whole. A line selection can end inside a
  * multiline comment; the caret must not keep that inner offset. */
-let retype = (~auto_indent, z: t, keys, ~root): option(t) =>
+let retype = (z: t, text: string, ~root): option(t) =>
   Settle.type_text(
     ~was=z,
-    ~auto_indent,
-    keys,
+    Token.to_list(text),
     Zipper.destroy_selection(z) |> Zipper.Caret.set(Outer),
     ~root,
   );
+
+/* Uncomment: extract content from comment pieces, destroy
+ * selection, and re-insert the content as code. */
+let uncomment = (z: t, ~root): option(t) =>
+  retype(z, uncommented_text(z.selection.content), ~root);
 
 /* A blank row inside a multiline comment selects nothing; take the
  * whole comment instead. */
@@ -106,8 +104,25 @@ let select_blank_comment_row = (z: t): t =>
   | _ => z
   };
 
-/* Classify all lines in a segment split by linebreaks.
- * Returns the uniform class if all lines agree, or Mixed. */
+/* Toggle comment for a single line at the caret position */
+let toggle_single = (z: t, ~root): option(t) => {
+  let z = select_line(z) |> select_blank_comment_row;
+  if (List.is_empty(z.selection.content)) {
+    Some(Zipper.unselect(z));
+  } else {
+    switch (classify(z.selection.content)) {
+    | Code =>
+      Insert.try_wrap_selection("#", z, ~root)
+      |> Option.map(~f=Settle.go(~was=z, ~d=Left, ~root))
+    | Comment => uncomment(z, ~root)
+    | Empty
+    | Mixed => Some(Move.unselect_at_focus(z))
+    };
+  };
+};
+
+/* Classify all lines in a segment split by linebreaks, those inside its
+ * forms included. Returns the uniform class if all lines agree, or Mixed. */
 let classify_lines = (seg: Segment.t): line_class => {
   /* Split segment on linebreaks into per-line groups */
   let lines =
@@ -123,7 +138,7 @@ let classify_lines = (seg: Segment.t): line_class => {
             }
           },
       ~init=[[]],
-      seg,
+      Segment.disassemble(seg),
     )
     |> List.map(~f=List.rev)
     |> List.rev;
@@ -157,78 +172,74 @@ let reselect_lines = (z: t, num_newlines: int): t => {
       ~init=z,
       List.init(num_newlines, ~f=Fn.id),
     );
-  /* Select to end of current (first) line */
-  let z = or_stay(Select.to_linebreak(Right), z);
-  /* Cross linebreaks going right, selecting each subsequent line */
-  List.fold_left(
-    ~f=
-      (z, _) =>
-        z
-        |> or_stay(Select.local(Right))
-        |> or_stay(Select.to_linebreak(Right)),
-    ~init=z,
-    List.init(num_newlines, ~f=Fn.id),
+  or_stay(
+    Zipper.extend((step, z) => {
+      /* Select to end of current (first) line */
+      let z = or_stay(Select.by_linebreak(step, Right), z);
+      /* Cross linebreaks going right, selecting each subsequent line */
+      Some(
+        List.fold_left(
+          ~f=
+            (z, _) =>
+              z
+              |> or_stay(Select.by(ByToken, step, Right))
+              |> or_stay(Select.by_linebreak(step, Right)),
+          ~init=z,
+          List.init(num_newlines, ~f=Fn.id),
+        ),
+      );
+    }),
+    z,
   );
 };
 
 /* Toggle comment for multiple lines spanned by the current selection.
  * Extends selection to cover full lines, then processes each line
  * individually from top to bottom. Result remains selected. */
-let select_lines = (z: t) => {
-  /* Extend selection to cover full lines.
-   * Must set focus to match the extension direction,
-   * since to_linebreak moves the focus end. */
-  let z = z.selection.focus == Left ? z : Zipper.toggle_focus(z);
-  let z = OptUtil.replace(Select.to_linebreak(Left), z);
-  let z = Zipper.toggle_focus(z);
-  OptUtil.replace(Select.to_linebreak(Right), z);
-};
-
-/* A hash here would close the earlier comment and hide intervening code. */
-let earlier_open = (rs: Relatives.t) => {
-  let (before, _) =
-    Segment.split_tokens(Relatives.tokens_before(rs), Relatives.zip(rs));
-  Segment.exists_deep(~f=Piece.is_unclosed_comment, before);
-};
-
-let go = (original: t, ~root): option(t) => {
+let toggle_multi = (z: t, ~root): option(t) => {
   open OptUtil.Syntax;
-  let multi = !List.is_empty(original.selection.content);
-  let z =
-    multi
-      ? select_lines(original)
-      : select_line(original) |> select_blank_comment_row;
+  /* Extend selection to cover full lines.
+   * Must focus the end on the side it extends to,
+   * since to_linebreak moves the focus end. */
+  let z = Zipper.focus_on(Left, z);
+  let z = OptUtil.replace(Select.to_linebreak(Left), z);
+  let z = Zipper.focus_on(Right, z);
+  let z = OptUtil.replace(Select.to_linebreak(Right), z);
   let content = z.selection.content;
-  let kind = multi ? classify_lines(content) : classify(content);
-  switch (kind) {
+  switch (classify_lines(content)) {
   | Empty
   | Mixed => Some(Move.unselect_at_focus(z))
-  | Code when earlier_open(z.relatives) => Some(original)
-  | Code when !multi =>
-    Insert.try_wrap_selection(Token.comment_delim, z, ~root)
-    |> Option.map(~f=Settle.go(~was=z, ~d=Left, ~root))
   | Code =>
     /* Comment each line: destroy selection, split on newlines,
      * wrap each line in #...#, re-insert with newlines between */
-    let (text, z) = Insert.quote_selection(Token.comment_delim, z);
-    let* () =
-      Insert.is_valid_quote_content(Token.comment_delim, text)
-        ? Some() : None;
+    let text =
+      Segment.to_string(
+        ~refractor_seg_to_seg=Triggers.refractor_seg_to_seg,
+        ~projector_to_segment=Triggers.projector_to_invoke,
+        content,
+      );
+    let* () = Insert.is_valid_quote_content("#", text) ? Some() : None;
     let lines = String.split(text, ~on='\n');
     let num_newlines = List.length(lines) - 1;
     let commented =
       lines
-      |> List.map(~f=line =>
-           Token.comment_delim ++ line ++ Token.comment_delim
-         )
-      |> List.intersperse(~sep=Token.linebreak);
-    let+ z = retype(~auto_indent=false, z, commented, ~root);
+      |> List.map(~f=line => "#" ++ line ++ "#")
+      |> String.concat(~sep="\n");
+    let+ z = retype(z, commented, ~root);
     reselect_lines(z, num_newlines);
   | Comment =>
     /* Uncomment each line: destroy selection, extract content
      * from each comment, re-insert with newlines between */
-    let (auto_indent, text) = uncommented_text(content);
-    let+ z = retype(~auto_indent, z, Token.to_list(text), ~root);
-    multi ? reselect_lines(z, String.count(text, ~f=Char.equal('\n'))) : z;
+    let text = uncommented_text(content);
+    let num_newlines = List.length(String.split(text, ~on='\n')) - 1;
+    let+ z = retype(z, text, ~root);
+    reselect_lines(z, num_newlines);
   };
 };
+
+/* Main entry point: toggle line comment.
+ * No selection → toggle current line.
+ * With selection → toggle all lines the selection spans. */
+let go = (z: t, ~root): option(t) =>
+  !List.is_empty(z.selection.content)
+    ? toggle_multi(z, ~root) : toggle_single(z, ~root);

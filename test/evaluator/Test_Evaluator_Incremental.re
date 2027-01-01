@@ -188,57 +188,222 @@ let test_add_stream_keeps_the_streams_entry = () => {
   );
 };
 
-/* The same for append and the probes: newest sample first, and shifted onto
-   the base's timeline, whichever state holds more of them. A sample is told
-   by its first step. */
-let test_append_keeps_the_order_of_samples = () => {
-  let ids = List.init(5, ~f=_ => Id.mk());
-  let state = (~step_count: int, step: int, ids): EvaluatorState.t => {
-    ...EvaluatorState.empty,
-    step_count,
-    probes:
-      List.fold_left(ids, ~init=Sample.Map.empty, ~f=(probes, id) =>
-        Sample.Map.extend(
-          id,
-          Sample.mk(
-            ~step_start=step,
-            ~step_end=step,
-            id,
-            parse_exp("1"),
-            Environment.empty,
-            CallStack.empty,
-            Sample.empty_capture_spec,
-          ),
-          probes,
-        )
-      ),
-  };
-  let steps = (base, ext) => {
-    let probes = EvaluatorState.append(base, ext).probes;
-    List.map(ids, ~f=id =>
-      Id.Map.find(probes, id)
-      |> Option.value(~default=[])
-      |> List.map(~f=(s: Sample.t) => s.step_start)
+/* Record one sample and one theorem per step, with repeated probe ids. */
+let recorded = (ids, exp, initial_step_count, events): EvaluatorState.t => {
+  let samples =
+    List.mapi(events, ~f=(i, probe) =>
+      Sample.mk(
+        ~step_start=initial_step_count + i,
+        ~step_end=initial_step_count + i + 1,
+        ids[probe],
+        exp,
+        Environment.empty,
+        CallStack.empty,
+        Sample.empty_capture_spec,
+      )
     );
+  {
+    ...EvaluatorState.empty,
+    initial_step_count,
+    step_count: initial_step_count + List.length(events),
+    probes:
+      List.fold(samples, ~init=Sample.Log.empty, ~f=(log, s) =>
+        Sample.Log.add(s, log)
+      ),
+    theorems:
+      List.map(events, ~f=i =>
+        (ids[i], Int.to_string(i), Environment.empty, exp)
+      )
+      |> Util.JoinList.of_list,
   };
-  let shared = List.take(ids, 1);
-  check(
-    list(list(int)),
-    "to a larger state",
-    [[12, 1], [1], [1], [1], [1]],
-    steps(state(~step_count=10, 1, ids), state(~step_count=5, 2, shared)),
+};
+
+/* Joining states from any starting steps is recording both on the first timeline. */
+let append_is_replay = ((start, a, offset, b)) => {
+  let ids = Array.init(5, ~f=_ => Id.mk());
+  let state = recorded(ids, parse_exp("1"));
+  let joined = EvaluatorState.append(state(start, a), state(offset, b));
+  let replay = state(start, a @ b);
+  let bounds = map =>
+    Id.Map.map(
+      map,
+      ~f=List.map(~f=(s: Sample.t) => (s.step_start, s.step_end)),
+    );
+  let same = (a, b) => Id.Map.equal(Poly.equal, bounds(a), bounds(b));
+  let probes = EvaluatorState.get_probes(replay);
+  joined.initial_step_count == start
+  && joined.step_count == replay.step_count
+  && same(probes, EvaluatorState.get_probes(joined))
+  && same(
+       Sample.Map.finalize(probes),
+       EvaluatorState.finalized_probes(joined),
+     )
+  && List.equal(
+       Id.equal,
+       List.rev_map(a @ b, ~f=i => ids[i]),
+       List.map(EvaluatorState.get_theorems(joined), ~f=((id, _, _, _)) =>
+         id
+       ),
+     );
+};
+
+let append_law = {
+  let events =
+    QCheck.list_size(QCheck.Gen.int_bound(12), QCheck.int_bound(4));
+  let start = QCheck.int_bound(15);
+  QuickAndSlow.law(
+    ~quick=25,
+    ~count=1000,
+    "appending probe samples and theorems agrees with one continuous run",
+    QCheck.quad(start, events, start, events),
+    append_is_replay,
   );
+};
+
+/* A sample outside of all calls stands for those inside of calls that come
+   after it, also when it came with another state. */
+let test_append_keeps_dominance = () => {
+  let id = Id.mk();
+  let sample = (step, call_stack) =>
+    Sample.mk(
+      ~step_start=step,
+      ~step_end=step,
+      id,
+      parse_exp("1"),
+      Environment.empty,
+      call_stack,
+      Sample.empty_capture_spec,
+    );
+  let in_call =
+    CallStack.add_entry(
+      CallStack.empty,
+      {
+        id: Id.mk(),
+        name: None,
+        fn_def_id: None,
+      },
+    );
+  let log = samples =>
+    List.fold_left(samples, ~init=Sample.Log.empty, ~f=(log, sample) =>
+      Sample.Log.add(sample, log)
+    );
+  let steps = log =>
+    Id.Map.find_exn(Sample.Log.to_map(log), id)
+    |> List.map(~f=(s: Sample.t) => s.step_start);
+  let outside = log([sample(1, CallStack.empty)]);
+  let inside = log([sample(2, in_call), sample(3, in_call)]);
+  let later = sample(4, in_call);
   check(
-    list(list(int)),
-    "to a smaller state",
-    [[12, 1], [12], [12], [12], [12]],
-    steps(state(~step_count=10, 1, shared), state(~step_count=5, 2, ids)),
+    list(int),
+    "inside calls",
+    [4, 3, 2],
+    steps(Sample.Log.add(later, inside)),
   );
-  check(
-    list(list(int)),
-    "to a smaller state, on the same timeline",
-    [[2, 1], [2], [2], [2], [2]],
-    steps(state(~step_count=0, 1, shared), state(~step_count=5, 2, ids)),
+  List.iter(
+    [
+      ("the first has it", outside, inside, [3, 2, 1]),
+      ("the last has it", inside, outside, [1, 3, 2]),
+    ],
+    ~f=((msg, first, last, expected)) =>
+    check(
+      list(int),
+      msg,
+      expected,
+      steps(Sample.Log.add(later, Sample.Log.append(first, last))),
+    )
+  );
+};
+
+/* Sample.Log.add and Sample.Log.append match the list-of-samples model with
+   ascription dominance, whichever side is larger. */
+let qcheck_sample_log_matches_map = {
+  let ids = Array.init(4, ~f=_ => Id.mk());
+  let exp = parse_exp("1");
+  let in_call =
+    CallStack.add_entry(
+      CallStack.empty,
+      {
+        id: Id.mk(),
+        name: None,
+        fn_def_id: None,
+      },
+    );
+  let mk_sample = (probe, step, outside) =>
+    Sample.mk(
+      ~step_start=step,
+      ~step_end=step,
+      ids[probe],
+      exp,
+      Environment.empty,
+      outside ? CallStack.empty : in_call,
+      Sample.empty_capture_spec,
+    );
+  let add_all = (items, log) =>
+    List.fold_left(items, ~init=log, ~f=(log, (probe, step, outside)) =>
+      Sample.Log.add(mk_sample(probe, step, outside), log)
+    );
+  /* Reference model: RAW newest-first list per probe id, scanning for an
+     empty call stack on every add. */
+  let model_add = (map, (probe, step, outside)) => {
+    let existing = Id.Map.find(map, ids[probe]) |> Option.value(~default=[]);
+    let dominated = !outside && List.exists(existing, ~f=((_, o)) => o);
+    dominated
+      ? map
+      : Id.Map.set(
+          map,
+          ~key=ids[probe],
+          ~data=[(step, outside), ...existing],
+        );
+  };
+  let model_of = items =>
+    List.fold_left(items, ~init=Id.Map.empty, ~f=model_add);
+  let model_append = (first, last) =>
+    Id.Map.merge_skewed(first, last, ~combine=(~key as _, f, l) => l @ f);
+  let shown = (log: Sample.Log.t) =>
+    Sample.Log.to_map(log)
+    |> Id.Map.to_alist
+    |> List.map(~f=((id, ss)) =>
+         (
+           id,
+           List.map(ss, ~f=(s: Sample.t) =>
+             (s.step_start, List.is_empty(s.call_stack))
+           ),
+         )
+       );
+  let same = (model, log) =>
+    List.equal(
+      Tuple2.equal(
+        ~eq1=Id.equal,
+        ~eq2=List.equal(Tuple2.equal(~eq1=Int.equal, ~eq2=Bool.equal)),
+      ),
+      Id.Map.to_alist(model),
+      shown(log),
+    );
+  let expected = (a, b, c, tail) =>
+    List.fold_left(
+      tail,
+      ~init=
+        model_append(model_append(model_of(a), model_of(b)), model_of(c)),
+      ~f=model_add,
+    );
+  /* Grouping joins and saving the log both preserve which later samples survive. */
+  let joins_match_lists = ((a, b, c, tail)) => {
+    let log = items => add_all(items, Sample.Log.empty);
+    let (la, lb, lc) = (log(a), log(b), log(c));
+    let left = Sample.Log.append(Sample.Log.append(la, lb), lc);
+    let right = Sample.Log.append(la, Sample.Log.append(lb, lc));
+    let saved = Sample.Log.t_of_sexp(Sample.Log.sexp_of_t(left));
+    let want = expected(a, b, c, tail);
+    let agrees = joined => same(want, add_all(tail, joined));
+    agrees(left) && agrees(right) && agrees(saved);
+  };
+  let batch = QCheck.(list_small(triple(int_bound(3), nat_small, bool)));
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=500,
+    "Sample.Log matches list append and dominance",
+    QCheck.quad(batch, batch, batch, batch),
+    joins_match_lists,
   );
 };
 
@@ -1150,23 +1315,18 @@ let test_pbt_regression_unit_pat_dup_label_dh_let = () => {
  * "frozen" decoration set.
  *
  * Background:
- *   `ModuleHelpers.lower` desugars `{ let bb = 12; let x = ... }` into
- *   a chain `Let(bb, 12, Let(x, ..., Let(...,Tuple(...))))`. The chain
- *   inverts surface nesting: the surface-outer Module M becomes the
- *   elab-innermost Tuple, and surface-sibling ModLets become elab-
- *   ancestors of one another.
+ *   A module elaborates to a `Module` whose items keep their surface ids.
+ *   When the evaluator hits module `c` on run 2 and finds its cached entry,
+ *   it short-circuits and marks only that one id as reused
+ *   (`IncrEval.mark_reused`). The inner items
+ *   `let x = fib(b)`, `let y = fib(b)`, `let z = x + y` are never visited
+ *   during evaluation, so the UI must derive frozen ids by walking the
+ *   reuse plan rather than visited output.
  *
- *   When the evaluator hits the OUTERMOST elab Let on run 2 and finds
- *   its cached entry, it short-circuits and marks only that one id as
- *   reused (`IncrEval.reused`). The
- *   surface-sibling inner ModLets `let x = fib(b)`, `let y = fib(b)`,
- *   `let z = x + y` are never visited during evaluation, so the UI must
- *   derive frozen ids by walking what was reused rather than visited output.
- *
- *   The fix is to derive a "frozen set" from the reused entries by walking
- *   each entry's `prev_program_term` and unioning all rep_ids encountered.
- *   That set is what the UI should paint as frozen. This test pins down
- *   the desired contents of that set. */
+ *   The "frozen set" is derived from the reused entries by walking each
+ *   entry's `prev_program_term` and unioning all rep_ids encountered, including the
+ *   ids of module items. That set is what the UI should paint as frozen.
+ *   This test pins down the desired contents of that set. */
 let test_module_c_inner_ids_in_frozen_set_after_edit_in_module_a = () => {
   let src = {|let fib = fun n ->
   if n < 2 then 1 else fib(n - 1) + fib(n - 2) in
@@ -1261,20 +1421,14 @@ r + knob|};
   let (_, _, incr1) = eval_incr(exp1);
   let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
   check(dhexp_typ, "result after the edit", parse_exp("13"), r2);
-  /* The module elaborates to its items as nested lets, the first item
-     outermost (see test_module_c_inner_ids_in_frozen_set_after_edit_in_
-     module_a), so the module is reused when its first item has a cache
-     entry of its own. */
-  let first_item_id =
-    switch (nth_top_level_rhs(0, exp2).term) {
-    | Module([first, ..._]) => Mod.rep_id(first)
-    | _ => failwith("lib's definition is not a module")
-    };
+  /* A module is a value, cached at its own id: had `count` stayed free in
+     the item, the module would read a name with no provenance and never
+     be reused. */
   check(
     bool,
     "the module, unchanged, is reused",
     true,
-    directly_reused(first_item_id, incr2),
+    directly_reused(Exp.rep_id(nth_top_level_rhs(0, exp2)), incr2),
   );
   check(
     bool,
@@ -1459,8 +1613,9 @@ let test_diag_nested_module_rhs_edit_marks_binder_dirty = () => {
  *   - the outer Tuple `({}, 0)` (the rhs)
  * should all land in `frozen_ids(incr2)`. Bug we're pinning: only `0`
  * tinted; `{}` and the Tuple didn't, because `SubexpProbeTargets`
- * pulled in synthetic ids from `ModuleHelpers.lower` and the resulting
- * MerkleSet construction shape diverged across runs. */
+ * pulled in synthetic ids that statics' lowering of a module body to
+ * lets minted afresh on each run (that lowering has since been removed),
+ * and the resulting MerkleSet construction shape diverged across runs. */
 let test_diag_module_in_unchanged_rhs_tuple_lands_in_frozen = () => {
   let src = {|let x = ({}, 0) in (x, 3)|};
   let exp1 = parse_exp(src);
@@ -2170,7 +2325,7 @@ let test_cast_has_the_entry_of_its_term = () =>
             list(string),
             what ++ ": what it reads",
             reads,
-            List.map(Util.VarMap.to_list(entry.co_ctx), ~f=fst),
+            List.map(Util.VarMap.to_list(entry.co_ctx.uses), ~f=fst),
           );
         }
       };
@@ -2387,20 +2542,123 @@ let lexeme_edit_test =
       let (r1, _, incr1) = eval_incr(exp1);
       let exp2 = replace_lexeme("@@", "@@@", exp1);
       let (r2, _, _) = eval_incr(~prev=incr1, exp2);
-      let has_lex = (l, e: Exp.t) =>
-        List.mem(
-          List.map(
-            Exp.annotation_trace(e).annotated,
-            ~f=((_, x: IdTagged.IdTag.annotation_entry)) =>
-            x.lexeme
-          ),
-          Some(l),
-          ~equal=Option.equal(String.equal),
-        );
+      let has_lex = (l, e: Exp.t) => {
+        let has = ref(false);
+        let f_exp = (continue, e: Exp.t) => {
+          has :=
+            has^ || Option.equal(String.equal, e.annotation.lexeme, Some(l));
+          continue(e);
+        };
+        let _ = Exp.map_term(~f_exp, e);
+        has^;
+      };
       check(bool, "first result carries @@", true, has_lex("@@", r1));
       check(bool, "second result carries @@@", true, has_lex("@@@", r2));
       check(bool, "second result not stale @@", false, has_lex("@@", r2));
     },
+  );
+
+/* Replace every type node [from] by [to_] in [exp], preserving every other
+ * id: an ascription edited in place. */
+let retype = (~from: Typ.term, ~to_: Typ.term, exp: Exp.t): Exp.t => {
+  let f_typ = (continue, t: Typ.t): Typ.t =>
+    Typ.fast_equal(t, Typ.with_term(t, from))
+      ? Typ.with_term(t, to_) : continue(t);
+  TermBase.Exp.map_term(~f_typ, exp);
+};
+
+/* Evaluating [after] reusing the cache from evaluating [before] gives the
+ * same result as evaluating [after] from scratch. [after] must be derived
+ * from [before] by an id-preserving edit, or nothing is reused. */
+let incremental_matches_fresh = (~before: Exp.t, ~after: Exp.t) => {
+  check(
+    bool,
+    "the edit changed the expression",
+    false,
+    Exp.fast_equal(before, after),
+  );
+  let (r_fresh, _, _) = eval_incr(after);
+  let (_, _, incr_prev) = eval_incr(before);
+  let (r_incr, _, _) = eval_incr(~prev=incr_prev, after);
+  check(dhexp_typ, "incremental matches fresh", r_fresh, r_incr);
+};
+
+/* An ascription is part of a binding's value: `1` bound as `x : Int` is `1`,
+ * bound as `x : Bool` it is the failed cast, so editing the annotation must
+ * invalidate the cached use of `x` rather than hand back the old `1`. */
+let test_asc_edit_invalidates_binding = () => {
+  let before = parse_exp({|let x : Int = 1 in x|});
+  incremental_matches_fresh(
+    ~before,
+    ~after=retype(~from=Atom(Int), ~to_=Atom(Bool), before),
+  );
+};
+
+let test_module_function_member_reused = () => {
+  let before =
+    parse_exp(
+      {|module W = { let f = fun m -> m; let check = fun _ -> f(180) } in W.check(())|},
+    );
+  incremental_matches_fresh(
+    ~before,
+    ~after=replace_int_lit(~from=180, ~to_=181, before),
+  );
+};
+
+let test_module_member_moved_above_dependency = () => {
+  let before = parse_exp({|module M = { let x = 1; let y = x + 1 } in M.y|});
+  let reorder = (continue, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Module(items) => {
+        ...e,
+        term: Module(List.rev(items)),
+      }
+    | _ => continue(e)
+    };
+  incremental_matches_fresh(
+    ~before,
+    ~after=TermBase.Exp.map_term(~f_exp=reorder, before),
+  );
+};
+
+/* Keep ids: these are annotation edits, not a freshly parsed program. */
+let module_annotation_edits =
+  List.map(
+    [
+      (
+        "module member annotation",
+        {|module M : {let x : Int} = {let x = 1} in M.x|},
+      ),
+      (
+        "nested module signature",
+        {|module M : {module N : {let x : Int}} = {module N = {let x = 1}} in M.N.x|},
+      ),
+      (
+        "signature hole becomes concrete",
+        {|module M : {let x : ?} = {let x = 1} in M.x|},
+      ),
+    ],
+    ~f=((name, code)) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let before = parse_exp(code);
+        let after =
+          TermBase.Exp.map_term(
+            ~f_typ=
+              (continue, t) =>
+                switch (Typ.written_term(t)) {
+                | Atom(Int)
+                | Unknown(_) => Typ.with_term(t, Atom(Bool))
+                | _ => continue(t)
+                },
+            before,
+          );
+        incremental_matches_fresh(~before, ~after);
+        incremental_matches_fresh(~before=after, ~after=before);
+      },
+    )
   );
 
 /* An edit that changes how the result is shown. As text: the comparison of terms
@@ -2432,6 +2690,7 @@ let test_malformed_type_pattern_edit = () => {
               term: Var(TyVar.of_written("c")),
             }
           | Var(_)
+          | Nonrec(_)
           | Param(_)
           | Tuple(_)
           | Parens(_)
@@ -2532,31 +2791,87 @@ let qcheck_dependencies = {
 let qcheck_remembering_equality_agrees = {
   let terms = (e: Exp.t): (list(Exp.t), list(Typ.t)) => {
     let (exps, typs) = (ref([]), ref([]));
-    let note = (found, continue, t) => {
-      found := [t, ...found^];
+    let f_typ = (continue, t) => {
+      typs := [t, ...typs^];
       continue(t);
     };
-    let _ = Exp.map_term(~f_exp=note(exps), ~f_typ=note(typs), e);
+    /* As in EvalInfo, a module can be compared again starting at
+       any binding, including after the item where a comparison failed. */
+    let rec suffixes = items =>
+      switch (items) {
+      | [] => ()
+      | [item, ...rest] =>
+        if (Option.is_some(Mod.suffix_id(item))) {
+          exps := [Mod.suffix(items), ...exps^];
+        };
+        suffixes(rest);
+      };
+    let f_exp = (continue, e: Exp.t) => {
+      exps := [e, ...exps^];
+      switch (e.term) {
+      | Module([_, ...rest]) => suffixes(rest)
+      | _ => ()
+      };
+      continue(e);
+    };
+    let _ = Exp.map_term(~f_exp, ~f_typ, e);
     (List.rev(exps^), List.rev(typs^));
   };
-  let respelled = (t: IdTagged.t(_)) => {
+  let marked = (mark, t: IdTagged.t(_)) => {
     ...t,
-    annotation: {
-      ...t.annotation,
-      lexeme: Some("respelled"),
-    },
+    annotation:
+      switch (mark) {
+      | `Lexeme => {
+          ...t.annotation,
+          lexeme: Some("respelled"),
+        }
+      | `Mask => {
+          ...t.annotation,
+          incomplete: [
+            (
+              IdTagged.rep_id(t),
+              {
+                present: [0],
+                prefixes: [],
+              },
+            ),
+          ],
+        }
+      },
   };
-  let with_plus = (t: Typ.t): Typ.t => {
-    ...t,
-    annotation: {
-      ...t.annotation,
-      ids: t.annotation.ids @ List.init(50, ~f=_ => Id.mk()),
-    },
+  /* Only the number of a sum's ids tells of the plus. */
+  let with_other_plus = (variants, t: Typ.t): Typ.t => {
+    let written = Grammar.written(t);
+    Grammar.typ({
+      ...written,
+      annotation: {
+        ...written.annotation,
+        ids:
+          ConstructorMap.has_leading_plus(~ids=Typ.ids(t), variants)
+            ? [Typ.rep_id(t)] : Typ.ids(t) @ List.init(50, ~f=_ => Id.mk()),
+      },
+    });
+  };
+  /* map_term also makes a temporary Var for each sum constructor so
+     that ids can be renamed. Only a node in the grammar stores a change
+     to its lexeme or mask. Choose among those actual annotations. */
+  let written_annotations = e => {
+    let found = ref([]);
+    let _ =
+      Grammar.map_exp_annotation(
+        ann => {
+          found := [ann, ...found^];
+          ann;
+        },
+        e,
+      );
+    found^;
   };
   /* The n-th term of the kind changed, modulo how many there are, or None if
      there is none. */
-  let change_nth = (n, kind, e: Exp.t): option(Exp.t) => {
+  let change_nth = (n, mark, kind, e: Exp.t): option(Exp.t) => {
     let count = ref(0);
+    let written = Poly.equal(kind, `Typ) ? written_annotations(e) : [];
     let visit = (at: option(int)) => {
       count := 0;
       let change = (here, changed, continue, t) =>
@@ -2568,18 +2883,39 @@ let qcheck_remembering_equality_agrees = {
           continue(t);
         };
       let of_kind = (kind', continue, t: IdTagged.t(_)) =>
-        change(Poly.equal(kind, kind'), respelled, continue, t);
+        change(Poly.equal(kind, kind'), marked(mark), continue, t);
       let f_exp = (continue, e: Exp.t) =>
         switch (kind) {
-        | `Hole => change(true, _ => Exp.fresh(EmptyHole), continue, e)
+        | `Hole =>
+          /* Make a real edit also when the chosen expression is a hole. */
+          let changed = (e: Exp.t) =>
+            switch (e.term) {
+            | EmptyHole => IdTagged.FreshGrammar.Exp.int(~ann=e.annotation, 0)
+            | _ => {
+                ...e,
+                term: EmptyHole,
+              }
+            };
+          change(true, changed, continue, e);
         | `Paren => change(true, e => Exp.fresh(Parens(e)), continue, e)
         | _ => of_kind(`Exp, continue, e)
         };
+      let visit_typ = Grammar.map_written(of_kind(`Typ));
       let f_typ = (continue, t: Typ.t) =>
-        switch (kind, t.term) {
+        switch (kind, Typ.written_term(t)) {
         /* One entry alone always has the plus. */
-        | (`Plus, Sum([_, _, ..._])) => change(true, with_plus, continue, t)
-        | _ => of_kind(`Typ, continue, t)
+        | (`Plus, Sum([_, _, ..._] as variants)) =>
+          change(true, with_other_plus(variants), continue, t)
+        | (`Typ, _)
+            when
+              !
+                List.mem(
+                  written,
+                  Grammar.written(t).annotation,
+                  ~equal=phys_equal,
+                ) =>
+          continue(t)
+        | _ => visit_typ(continue, t)
         };
       Exp.map_term(
         ~f_exp,
@@ -2590,17 +2926,32 @@ let qcheck_remembering_equality_agrees = {
         ~f_mod=of_kind(`Mod),
         ~f_sig=of_kind(`Sig),
         ~f_mpat=of_kind(`MPat),
+        ~f_hyp=of_kind(`Hyp),
         ~f_label=of_kind(`Label),
         e,
       );
     };
     ignore(visit(None));
-    count^ > 0 ? Some(visit(Some(n mod count^))) : None;
+    if (count^ > 0) {
+      Some(visit(Some(n mod count^)));
+    } else {
+      switch (kind) {
+      | `Hole
+      | `Paren
+      | `Exp
+      | `Typ =>
+        QCheck.Test.fail_report(
+          "the ascribed expression did not supply a required edit",
+        )
+      | _ => None
+      };
+    };
   };
-  let agrees = ((e, t, n)) => {
+  /* A copy agrees, and each actual edit disagrees, with or without memoization. */
+  let agrees = ((e, t, n, mark)) => {
     let e = Exp.fresh(Asc(e, t));
     let versions =
-      [Exp.map_term(e)]
+      [(`Copy, Exp.map_term(e))]
       @ List.filter_map(
           [
             `Hole,
@@ -2614,46 +2965,60 @@ let qcheck_remembering_equality_agrees = {
             `Mod,
             `Sig,
             `MPat,
+            `Hyp,
             `Label,
           ],
           ~f=kind =>
-          change_nth(n, kind, e)
+          Option.map(change_nth(n, mark, kind, e), ~f=e => (kind, e))
         );
     let same = Equality.syntactic_with_annotations_remembering();
+    let plain = Equality.syntactic_with_annotations;
     let listing = Equality.(with_annotations(syntactic));
-    let agree = (same, listing, xs, ys) =>
+    let agree = (id, same, listing, xs, ys) =>
       List.for_all(xs, ~f=x =>
         List.for_all(ys, ~f=y =>
-          !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
+          !Id.equal(id(x), id(y))
           || Bool.equal(same(x, y), listing(x, y))
         )
       );
     let (exps, typs) = terms(e);
     List.for_all(
       versions,
-      ~f=version => {
+      ~f=((kind, version)) => {
         let (exps', typs') = terms(version);
-        agree(same.exp, listing.exp, exps, exps')
-        && agree(same.exp, listing.exp, exps', exps)
-        && agree(same.typ, listing.typ, typs, typs')
-        && agree(same.typ, listing.typ, typs', typs);
+        let expected = listing.exp(e, version);
+        Bool.equal(plain.exp(e, version), expected)
+        && Bool.equal(same.exp(e, version), expected)
+        && Bool.equal(same.exp(version, e), expected)
+        /* What was changed is seen: neither overlooks it. */
+        && (
+          switch (kind) {
+          | `Copy => plain.exp(e, version)
+          | _ => !plain.exp(e, version)
+          }
+        )
+        && agree(Exp.rep_id, same.exp, listing.exp, exps, exps')
+        && agree(Exp.rep_id, same.exp, listing.exp, exps', exps)
+        && agree(Typ.rep_id, same.typ, listing.typ, typs, typs')
+        && agree(Typ.rep_id, same.typ, listing.typ, typs', typs);
       },
     );
   };
   let cases = size =>
     QCheck.(
-      triple(
+      quad(
         QCheck_Util.arb_exp_full(~size, ~fuel=2, ~loose_rules=true, ()),
         /* So few of the expressions have a type that some of its forms would
            hardly be drawn. */
         QCheck_Util.arb_typ_full(~size, ~fuel=2, ()),
         nat_small,
+        make(Gen.oneof_list([`Lexeme, `Mask])),
       )
     );
   let members = {
     MenhirParser.AST.(
       QCheck.(
-        triple(
+        quad(
           QCheck_Util.core_exps(
             make(gen_module_member(~size=2, ~fuel=1, ())),
           ),
@@ -2661,13 +3026,14 @@ let qcheck_remembering_equality_agrees = {
             make(gen_signature_member(~size=2, ~fuel=1, ())),
           ),
           nat_small,
+          make(Gen.oneof_list([`Lexeme, `Mask])),
         )
       )
     );
   };
   let name = "Remembering comparisons does not change an answer";
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=16,
     ~count=2000,
     ~slow_cases=cases(8),
     name,
@@ -2791,6 +3157,62 @@ let partial_completion_edit_test =
     },
   );
 
+/* [exp] with the type [from] written as [to_] where it is used, each node with
+   the id it has. */
+let replace_type_name = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
+  let f_typ = (continue, ty: Typ.t): Typ.t =>
+    switch (Typ.written_term(ty)) {
+    | Var(x) when String.equal(TyVar.written(x), from) =>
+      Typ.with_term(ty, Var(TyVar.of_written(to_)))
+    | _ => continue(ty)
+    };
+  TermBase.Exp.map_term(~f_typ, exp);
+};
+
+/* A result is shown with the names its types were written by, so one from
+   before an edit of such a name is stale, though the types are equal. */
+let type_name_edit_test = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let exp1 = parse_exp(src);
+      let exp2 = replace_type_name(~from="Age", ~to_="Size", exp1);
+      let (elab1, elab2) = (
+        snd(statics_and_elab(exp1)),
+        snd(statics_and_elab(exp2)),
+      );
+      check(
+        bool,
+        "recompute gate sees no edit where there is none",
+        true,
+        Exp.fast_equal_with_annotations(elab1, snd(statics_and_elab(exp1))),
+      );
+      check(
+        bool,
+        "recompute gate sees the edit",
+        false,
+        Exp.fast_equal_with_annotations(elab1, elab2),
+      );
+      let (_, _, incr1) = eval_incr(exp1);
+      let (again, _, _) = eval_incr(~prev=incr1, exp2);
+      let (afresh, _, _) = eval_incr(exp2);
+      check(
+        bool,
+        "the result is as from scratch, names too",
+        true,
+        Exp.fast_equal_with_annotations(again, afresh),
+      );
+      let (before, _, _) = eval_incr(exp1);
+      check(
+        bool,
+        "and not as before",
+        false,
+        Exp.fast_equal_with_annotations(again, before),
+      );
+    },
+  );
+
 /* Regression (#2462): directly under a `Closure`, a function value is left
  * unwrapped, since the enclosing `Closure` supplies its environment. Here
  * the `fun` is the body of `let b`, so it is evaluated under `let b`'s
@@ -2891,11 +3313,7 @@ let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
     ~f_typ=
       (continue, t: Typ.t) =>
         Typ.fast_equal(t, from)
-          ? {
-            ...t,
-            term: to_.term,
-          }
-          : continue(t),
+          ? Typ.with_term(t, Typ.written_term(to_)) : continue(t),
     exp,
   );
 };
@@ -3017,11 +3435,8 @@ let test_reversed_sum_edit = () => {
     Exp.map_term(
       ~f_typ=
         (continue, t: Typ.t) =>
-          switch (t.term) {
-          | Sum(entries) => {
-              ...t,
-              term: Sum(List.rev(entries)),
-            }
+          switch (Typ.written_term(t)) {
+          | Sum(entries) => Typ.with_term(t, Sum(List.rev(entries)))
           /* There is only the one sum. */
           | _ => continue(t)
           },
@@ -3517,12 +3932,60 @@ let test_same_value = () => {
   expect("closures within closures", true, nested(60), nested(60));
 };
 
-/* A module's id is on the tuple of its members, whose names are bound inside
- * the module, so what is at that id reads names that the module does not. */
+/* Later items see the changed binding, as does the exported member. */
 let test_module_member_edit = () => {
   let exp =
     parse_exp("module M = { let a = 1; let b = a + 2 } in (M.a, M.b)");
   check_edit(~expected="(5, 7)", exp, replace_int_lit(~from=1, ~to_=5, exp));
+};
+
+/* The later A does not replace what B names. After the last use of B
+   the suffix can be taken from the cache, even after a whole-module hit. */
+let test_module_suffix = () => {
+  let exp =
+    parse_exp(
+      "{ module A = { type T = Int; let x = 1 }; module B = A; module A = { let x = 7 }; let both = ((B.x : B.T), A.x); let last = 42 }",
+    );
+  let (both, last) =
+    switch (exp.term) {
+    | Module([_, _, _, both, last]) => (Mod.rep_id(both), Mod.rep_id(last))
+    | _ => fail("expected five members")
+    };
+  let (_, _, prev) = eval_incr(exp);
+  let prev = rerun(~prev, exp);
+  check(
+    bool,
+    "the unchanged module was reused",
+    true,
+    directly_reused(Exp.rep_id(exp), prev),
+  );
+  let edited = replace_int_lit(~from=1, ~to_=5, exp);
+  let (value, _, cache) = eval_incr(~prev, edited);
+  let (fresh, _, _) = eval_incr(edited);
+  check(dhexp_typ, "both names have their current values", fresh, value);
+  check(bool, "B was read again", false, directly_reused(both, cache));
+  check(
+    bool,
+    "the suffix after the last read was reused",
+    true,
+    directly_reused(last, cache),
+  );
+  let frozen = IncrEval.frozen_ids(cache);
+  let marked = id => List.mem(frozen, id, ~equal=Id.equal);
+  check(bool, "the changed item is not frozen", false, marked(both));
+  check(bool, "the reused item is frozen", true, marked(last));
+  List.iter(
+    [
+      "module A = { let x = 1 } in module B = A in { let n = 0; module C = B; let y = C.x }",
+      "module M = { module A = { let x = 1 }; let (b,z) = (A,0); module C = b; let y = C.x } in M.y",
+      "module M = { module A = { let x = 1 }; module B = A; 0; let p = theorem t = B.x == 2 in B.x } in M",
+      "let a = 1 in { let x = a; let (y,z) = ?; let w = x }",
+    ],
+    ~f=src => {
+      let exp = parse_exp(src);
+      check_shown_edit(exp, replace_int_lit(~from=1, ~to_=5, exp));
+    },
+  );
 };
 
 /* The meta-variables of a filter's pattern are not in the environment. */
@@ -3771,7 +4234,7 @@ let test_quoted_variables_are_free = () => {
         );
       List.sort(
         ~compare=String.compare,
-        List.map(Util.VarMap.to_list(co_ctx), ~f=fst),
+        List.map(Util.VarMap.to_list(co_ctx.uses), ~f=fst),
       );
     },
   );
@@ -3779,8 +4242,8 @@ let test_quoted_variables_are_free = () => {
 
 /* An explicit probe captures bindings listed in its `refs_in` (from `co_ctx`),
  * which may include names absent from the elaborated expression's own free
- * variables (module type projections like `M.T`, or outer names discarded
- * inside a module whose id sits on its lowered export tuple). Editing such a
+ * variables (for example, a module type projection such as `M.T` that
+ * elaboration has resolved to Int). Editing such a
  * binding must invalidate the probe's entry so its captured environment stays
  * fresh, while probe-only refs absent from the environment (like an unshadowed
  * recursive binder name) must not block reuse. */
@@ -3827,6 +4290,12 @@ let test_explicit_probe_captured_bindings_stay_fresh = () => {
     fun
     | Asc(_) => true
     /* Only the ascription is the probe target, whatever other forms exist. */
+    | _ => false,
+  );
+  check_probed_edit(
+    "module M = { let x = 1; type T = Int } in module N = M in { let a = 0; let b = (2 : N.T) }",
+    fun
+    | Asc(_) => true
     | _ => false,
   );
   check_probed_edit(
@@ -3960,10 +4429,9 @@ let test_rename_invalidates_reuse = () =>
     ~f=check_renamed,
   );
 
-/* A proof object records its theorem with the values of the variables that it
- * reads. */
+/* A theorem records the values of the variables its statement reads. */
 let test_theorem_after_edit = () => {
-  let exp = parse_exp("let y = 1 in proof_object y == 3 end");
+  let exp = parse_exp("let y = 1 in theorem t = y == 3 in ()");
   let edited = replace_int_lit(~from=1, ~to_=2, exp);
   let goals = state =>
     EvaluatorState.get_theorems(state)
@@ -4070,17 +4538,110 @@ let check_added_probe = (src, ()) => {
   );
 };
 
+/* [exp] with the `let` items of these names left out of its signatures and, unless
+   it is one of those only, its modules, and every other id kept, as an edit does. */
+let without_items =
+    (~signatures_only, names: list(string), exp: Exp.t): Exp.t => {
+  let is_kept = name => !List.mem(names, name, ~equal=String.equal);
+  TermBase.Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Module(items) when !signatures_only =>
+          continue({
+            ...e,
+            term:
+              Module(
+                List.filter(items, ~f=item =>
+                  List.for_all(Mod.labels(item), ~f=is_kept)
+                ),
+              ),
+          })
+        | _ => continue(e)
+        },
+    ~f_typ=
+      (continue, ty) =>
+        switch (Typ.written_term(ty)) {
+        | Sig(Open(items)) =>
+          continue(
+            Typ.with_term(
+              ty,
+              Sig(
+                Open(
+                  List.filter(items, ~f=item =>
+                    switch (Sig.member_of_item(item)) {
+                    | Some(Val(name, _)) => is_kept(name)
+                    | Some(TypeManifest(_) | TypeAbstract(_))
+                    | None => true
+                    }
+                  ),
+                ),
+              ),
+            ),
+          )
+        | _ => continue(ty)
+        },
+    exp,
+  );
+};
+
+/* The value of a program, and after an edit, each way: from nothing, and from
+   what the run before the edit has left. */
+let test_members_left_out = (~signatures_only=false, name, ~items, program) =>
+  test_case(
+    "An edit of members that a signature leaves out: " ++ name,
+    `Quick,
+    () => {
+      let with_items = parse_exp(program);
+      let without = without_items(~signatures_only, items, with_items);
+      check(bool, "edited", false, Exp.fast_equal(with_items, without));
+      List.iter(
+        [(with_items, without), (without, with_items)],
+        ~f=((before, after)) => {
+          let (afresh, _, _) = eval_incr(after);
+          let (_, _, prev) = eval_incr(before);
+          let (again, _, _) = eval_incr(~prev, after);
+          check(
+            string,
+            program,
+            printed_with_ascriptions(afresh),
+            printed_with_ascriptions(again),
+          );
+        },
+      );
+    },
+  );
+let members_left_out = [
+  test_members_left_out(
+    "of a module written out",
+    ~items=["h"],
+    "module M : { let x : Int } = { let h = 1; let x = 2 } in (M, M.x + 1)",
+  ),
+  test_members_left_out(
+    "of a variable",
+    ~items=["h"],
+    "let m = { let h = 1; let x = 2 } in let a : { let x : Int } = m in (m, a, a.x + 1)",
+  ),
+  test_members_left_out(
+    "of a module inside",
+    ~items=["h"],
+    "let m = { module I = { let h = 1; let x = 2 } } in (m : { module I : { let x : Int } }).I",
+  ),
+  test_members_left_out(
+    "of the signature",
+    ~signatures_only=true,
+    ~items=["k"],
+    "module M : { let k : Int; let x : Int } = { let k = 1; let x = 2 } in (M, M.x)",
+  ),
+];
 /* Changes the `Int`s in a program's types to `String`, keeping every id: an
    edit to an annotation alone. */
 let retype_int_to_string = (exp: Exp.t): Exp.t =>
   TermBase.Exp.map_term(
     ~f_typ=
       (continue, t: Typ.t) =>
-        switch (t.term) {
-        | Atom(Int) => {
-            ...t,
-            term: Atom(String),
-          }
+        switch (Typ.written_term(t)) {
+        | Atom(Int) => Typ.with_term(t, Atom(String))
         /* Intentionally a wildcard: only `Int` changes, and every other
            type, leaf or not, goes to `continue`, the standard traversal,
            which looks for `Int`s in its children. */
@@ -4105,9 +4666,281 @@ let test_list_annotation_edit = () => {
   );
 };
 
+/* --- What an edit leaves waiting --- */
+
+/* Definitions one after another, a number or a module, whose parts read earlier
+   ones. The first is the number that is edited. */
+module Waiting = {
+  type def = {
+    is_module: bool,
+    source: string,
+    /* What it reads, by place. */
+    reads: list(int),
+  };
+  let name = Printf.sprintf("d%d");
+
+  let program: QCheck.Gen.t(list(def)) = {
+    open QCheck.Gen;
+    /* A number, or an earlier definition's. No literal is the edited one. */
+    let part = (defs: list(def)) => {
+      let* i = int_bound(List.length(defs) + 1);
+      switch (List.nth(defs, i)) {
+      | None => return((string_of_int(100 + i), []))
+      | Some({ is_module, _ }) =>
+        let+ member = oneof_list(["a", "b"]);
+        (is_module ? name(i) ++ "." ++ member : name(i), [i]);
+      };
+    };
+    let def = defs => {
+      let* (a, read) = part(defs);
+      let* (b, read') = part(defs);
+      let+ (is_module, source) =
+        oneof_list([
+          (false, a ++ " + " ++ b),
+          (true, Printf.sprintf("{ let a = %s; let b = a }", a)),
+          (
+            true,
+            Printf.sprintf(
+              "{ type T = Int; let a : T = %s; let i = { let a = a }; let b = i.a + %s }",
+              a,
+              b,
+            ),
+          ),
+        ]);
+      let mentions = read =>
+        List.for_all(read, ~f=i =>
+          String.is_substring(source, ~substring=name(i))
+        );
+      {
+        is_module,
+        source,
+        reads: List.concat(List.filter([read, read'], ~f=mentions)),
+      };
+    };
+    let edited = {
+      is_module: false,
+      source: "2",
+      reads: [],
+    };
+    let* n = int_range(1, 6);
+    List.fold(List.init(n, ~f=Fn.id), ~init=return([edited]), ~f=(defs, _) =>
+      defs >>= (defs => def(defs) >|= (d => defs @ [d]))
+    );
+  };
+
+  let source_of = defs =>
+    String.concat(
+      List.mapi(defs, ~f=(i, { source, _ }) =>
+        Printf.sprintf("let %s = %s in ", name(i), source)
+      ),
+    )
+    ++ name(0);
+
+  /* The places of the definitions that have to run again. */
+  let run_again = (defs: list(def)): list(int) =>
+    List.foldi(defs, ~init=[], ~f=(i, again, { reads, _ }) =>
+      i == 0 || List.exists(reads, ~f=List.mem(again, ~equal=Int.equal))
+        ? [i, ...again] : again
+    )
+    |> List.rev;
+
+  /* Each definition stops waiting once, including when its result
+     and its parent's result arrive in different batches. */
+  let finished_once = defs => {
+    let e = parse_exp(source_of(defs));
+    let (_, batches, _) =
+      eval_in_batches(~step_budget=30, ~prev=IncrEval.empty, e);
+    let (_, ids) =
+      List.fold_map(
+        batches,
+        ~init=IncrEval.empty_outbox,
+        ~f=(seen, batch) => {
+          let ids =
+            IncrEval.visible_ids(~finished=seen.completed, batch.completed);
+          (IncrEval.merge_outbox(batch, seen), ids);
+        },
+      );
+    let ids = List.concat(ids);
+    List.for_alli(
+      defs,
+      ~f=(i, _) => {
+        let id = Exp.rep_id(nth_top_level_rhs(i, e));
+        let count = List.count(ids, ~f=Id.equal(id));
+        count == 1
+        || QCheck.Test.fail_reportf("%s finished %d times", name(i), count);
+      },
+    );
+  };
+  let programs = QCheck.make(~print=source_of, program);
+  let law =
+    QuickAndSlow.law(
+      ~quick=7,
+      ~count=500,
+      "what runs again after an edit is what reads it, a module like a number",
+      programs,
+      defs => {
+        let before = parse_exp(source_of(defs));
+        let (_, _, prev) = eval_incr(before);
+        let after = replace_int_lit(~from=2, ~to_=7, before);
+        let (_, _, incr) = eval_incr(~prev, after);
+        let not_run_again = IncrEval.frozen_ids(incr);
+        let found =
+          List.filter(List.init(List.length(defs), ~f=Fn.id), ~f=i =>
+            !
+              List.mem(
+                not_run_again,
+                Exp.rep_id(nth_top_level_rhs(i, after)),
+                ~equal=Id.equal,
+              )
+          );
+        List.equal(Int.equal, found, run_again(defs))
+        || QCheck.Test.fail_reportf(
+             "run again: %s",
+             String.concat(~sep=" ", List.map(found, ~f=name)),
+           );
+      },
+    )
+    @ QuickAndSlow.law(
+        ~quick=4,
+        ~count=100,
+        "each completed definition leaves the waiting list once",
+        programs,
+        finished_once,
+      );
+};
+
+/* An edit visible in a returned closure must survive cache reuse. */
+let closure_edit = (label, program, edit) =>
+  test_case(
+    label,
+    `Quick,
+    () => {
+      let before = parse_exp(program);
+      let after = edit(before);
+      let (old, _, prev) = eval_incr(before);
+      let (fresh, _, _) = eval_incr(after);
+      let (reused, _, _) = eval_incr(~prev, after);
+      check(
+        bool,
+        "edit changes the result",
+        false,
+        Equality.syntactic.exp(old, fresh),
+      );
+      check(
+        bool,
+        "incremental matches fresh",
+        true,
+        Equality.syntactic.exp(fresh, reused),
+      );
+    },
+  );
+
+let closure_edits = {
+  let body = "let f = fun x -> ^^fold(x) in f";
+  let model = {|((text "new_label"))|};
+  [
+    closure_edit("fold model edit", body, exp =>
+      TermBase.Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) =>
+            switch (e.term) {
+            | Projector(data, inner) => {
+                ...e,
+                term:
+                  Projector(
+                    {
+                      ...data,
+                      model,
+                    },
+                    inner,
+                  ),
+              }
+            /* Only a projector owns the model being edited. */
+            | _ => continue(e)
+            },
+        exp,
+      )
+    ),
+    closure_edit("fold replaced by parens", body, exp =>
+      TermBase.Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) =>
+            switch (e.term) {
+            | Projector(_, inner) => {
+                ...e,
+                term: Parens(inner),
+              }
+            /* Only the projector is replaced by parentheses in this edit. */
+            | _ => continue(e)
+            },
+        exp,
+      )
+    ),
+    closure_edit(
+      "pattern fold model edit", "let f = fun ^^fold(x) -> x in f", exp =>
+      TermBase.Exp.map_term(
+        ~f_pat=
+          (continue, p: Pat.t) =>
+            switch (p.term) {
+            | Projector(data, inner) => {
+                ...p,
+                term:
+                  Projector(
+                    {
+                      ...data,
+                      model,
+                    },
+                    inner,
+                  ),
+              }
+            /* Only a projector pattern owns the model being edited. */
+            | _ => continue(p)
+            },
+        exp,
+      )
+    ),
+    closure_edit("moved parens", "let f = fun (x, y) -> (x) + y in f", exp =>
+      TermBase.Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) =>
+            switch (e.term) {
+            | BinOp(op, { term: Parens(a), _ }, b) => {
+                ...e,
+                term: BinOp(op, a, IdTagged.FreshGrammar.Exp.parens(b)),
+              }
+            /* Only a binary operation with parentheses on the left can move them to the right. */
+            | _ => continue(e)
+            },
+        exp,
+      )
+    ),
+  ];
+};
+
 let tests = (
   "Evaluator.Incremental",
-  [
+  module_annotation_edits
+  @ [
+    test_case(
+      "only the same environment shares its clean bindings",
+      `Quick,
+      () => {
+        let clean = IncrEval.clean_reuse_map_of_env;
+        let base = Builtins.env_init;
+        let original = clean(base);
+        let more = Environment.extend(base, ("local", parse_exp("1")));
+        let has_local = env => Util.Maps.StringMap.mem(clean(env), "local");
+        check(bool, "extended", true, has_local(more));
+        check(bool, "original", false, has_local(base));
+        check(bool, "empty", false, has_local(Environment.empty));
+        check(bool, "shared", true, phys_equal(original, clean(base)));
+      },
+    ),
+    test_case(
+      "append keeps which samples stand for later ones",
+      `Quick,
+      test_append_keeps_dominance,
+    ),
     test_case(
       "Editing a type application preserves specialization",
       `Quick,
@@ -4187,6 +5020,18 @@ let tests = (
     nan_edit_test,
     completion_edit_test,
     partial_completion_edit_test,
+    type_name_edit_test(
+      "a result is called by the name a type is edited to",
+      "type Age = Int in type Size = Int in let f = fun (x : Age) -> x in f",
+    ),
+    type_name_edit_test(
+      "and so where it reads a variable of that type",
+      "type Age = Int in type Size = Int in let u : ? = fun x -> x in let (g : Age -> Age) = u in let h = g in h",
+    ),
+    type_name_edit_test(
+      "and where the name is an argument of a name",
+      "type Age = Int in type Size = Int in type F(a) = a -> a in let f : F(Age) = fun x -> x in f",
+    ),
     test_case(
       "Type functions after an edit of what they are applied to or read",
       `Quick,
@@ -4296,11 +5141,6 @@ let tests = (
       "add_stream keeps the stream's entry, whichever cache is larger",
       `Quick,
       test_add_stream_keeps_the_streams_entry,
-    ),
-    test_case(
-      "append keeps the order of samples, whichever state is larger",
-      `Quick,
-      test_append_keeps_the_order_of_samples,
     ),
     test_case(
       "Reversing the entries of a sum type re-evaluates what shows it",
@@ -4533,6 +5373,21 @@ let tests = (
       test_builtin_call_reuses_after_unrelated_edit,
     ),
     test_case(
+      "ASCRIPTION: retyping `x : Int` as `x : Bool` in place invalidates the cached x",
+      `Quick,
+      test_asc_edit_invalidates_binding,
+    ),
+    test_case(
+      "MODULE: an edit beside a function member keeps the member's closure",
+      `Quick,
+      test_module_function_member_reused,
+    ),
+    test_case(
+      "MODULE: a member moved above its dependency doesn't reuse its value",
+      `Quick,
+      test_module_member_moved_above_dependency,
+    ),
+    test_case(
       "Reuse keeps a function value's environment",
       `Quick,
       test_reuse_keeps_function_env,
@@ -4546,6 +5401,11 @@ let tests = (
       "an edited member of a module changes the module",
       `Quick,
       test_module_member_edit,
+    ),
+    test_case(
+      "A module suffix after the last read of an alias",
+      `Quick,
+      test_module_suffix,
     ),
     test_case(
       "a program with a filter is reused",
@@ -4621,6 +5481,7 @@ let tests = (
       check_added_probe({|select_labels((x=^^probe(1+1), y=2))|}),
     ),
   ]
+  @ members_left_out
   @ List.map(label_edits, ~f=((name, src, (from, to_), expected)) =>
       test_case(
         "edited annotation: " ++ name,
@@ -4632,6 +5493,10 @@ let tests = (
       )
     )
   @ qcheck_append_keeps_the_order_of_tests
+  @ closure_edits
+  @ append_law
+  @ qcheck_sample_log_matches_map
   @ qcheck_remembering_equality_agrees
-  @ qcheck_dependencies,
+  @ qcheck_dependencies
+  @ Waiting.law,
 );

@@ -4,12 +4,6 @@ let statics_and_elab = StandaloneProgram.statics_and_elab;
 
 let elaborate = (exp: Exp.t): Exp.t => snd(statics_and_elab(exp));
 
-let evaluate = (exp: Exp.t): Exp.t => {
-  let (result, _) =
-    Evaluator.evaluate(~env=Builtins.env_init, elaborate(exp));
-  result;
-};
-
 /* Eval-only entry points for `hazel bench-eval`: parse/statics excluded. */
 let elab_and_eval_info = StandaloneProgram.prepare;
 

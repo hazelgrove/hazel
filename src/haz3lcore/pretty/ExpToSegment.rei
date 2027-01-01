@@ -45,8 +45,15 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
+/* Whether a space goes between two tokens that are printed next to each other;
+   [left_sort] is the sort of the form that the first opens. */
+let should_add_space: (~left_sort: Language.Sort.t=?, string, string) => bool;
+/* Whether a float negation can be written with a unary minus. */
+let is_float_by_form: Language.Exp.t => bool;
 /* The term left visible before adding grouping parentheses. */
-let displayed: (~settings: Settings.t, Language.Any.t) => Language.Any.t;
+let displayed:
+  (~ctx: Language.Ctx.t=?, ~settings: Settings.t, Language.Any.t) =>
+  Language.Any.t;
 let parenthesize:
   (
     ~parenthesization: Settings.parenthesization,
@@ -76,17 +83,12 @@ let parenthesize_typ:
   ) =>
   Language.Typ.t;
 let (@): (Segment.t, Segment.t) => Segment.t;
-let drv_exp_to_pretty:
-  (~settings: Settings.t, Language.Drv.Exp.t, ~sort: Language.DrvSort.t) =>
-  PrettySegment.pretty;
-let drv_pat_to_pretty:
-  (~settings: Settings.t, Language.Drv.Pat.t) => PrettySegment.pretty;
-let drv_typ_to_pretty:
-  (~settings: Settings.t, Language.Drv.Typ.t) => PrettySegment.pretty;
-let drv_tpat_to_pretty:
-  (~settings: Settings.t, Language.Drv.TPat.t) => PrettySegment.pretty;
-let drv_formula_to_pretty:
-  (Language.RuleFormula.t('a), Language.DrvSort.t) => PrettySegment.pretty;
+/* Complete derivation displays, with distinct ids for repeated pieces. */
+let drv_to_segment:
+  (~settings: Settings.t, Language.Drv.Any.t, ~sort: Language.DrvSort.t) =>
+  Segment.t;
+let drv_formula_to_segment:
+  (Language.RuleFormula.t('a), Language.DrvSort.t) => Segment.t;
 let exp_to_pretty:
   (~settings: Settings.t, Language.Exp.t) => PrettySegment.pretty;
 let pat_to_pretty:
@@ -111,13 +113,38 @@ let finish:
     Segment.t
   ) =>
   Segment.t;
-let uniquify_repeated_tiles: Segment.t => Segment.t;
+let uniquify_repeated_pieces: Segment.t => Segment.t;
 /* As an editor needs it, with a hole for every missing operand */
 let with_operand_holes: Segment.t => Segment.t;
+
+/* The builtins are in scope even away from the program. A sample
+   is read at its source site, a result below the last declaration. */
+let in_scope_everywhere: Language.Ctx.t;
+let context_at: (Language.Id.t, Language.Statics.Map.t) => Language.Ctx.t;
+let result_context: (Language.Exp.t, Language.Statics.Map.t) => Language.Ctx.t;
+
+/* [ctx], what is in scope where the term is shown, says what the types in it
+   that were written out are called there (Naming). It has no default, so that
+   who knows of a scope does not forget it. */
 let exp_to_segment:
-  (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
+  (
+    ~already_paren: bool=?,
+    ~settings: Settings.t,
+    ~ctx: Language.Ctx.t,
+    Language.Exp.t
+  ) =>
+  Segment.t;
+/* The segment of a term as it was read from text: its types are written as they
+   are, and there are no others to find names for. */
+let read_exp_to_segment: Language.Exp.t => Segment.t;
 let any_to_segment:
-  (~already_paren: bool=?, ~settings: Settings.t, Language.Any.t) => Segment.t;
+  (
+    ~already_paren: bool=?,
+    ~settings: Settings.t,
+    ~ctx: Language.Ctx.t,
+    Language.Any.t
+  ) =>
+  Segment.t;
 let collect_shard_masks:
   Language.Any.t => Util.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask);
 /* How often a type was searched for the operators open at its end: the work of

@@ -2,8 +2,8 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
-/* A builtin applied to labeled arguments, which statics rejects, stays
-   unapplied */
+/* A call with the wrong input shape remains unapplied, including
+   when the argument went through ?. */
 let stays_unapplied = (builtin, src) =>
   test_case(src, `Quick, () =>
     switch (parse_and_evaluate(src).term) {
@@ -38,7 +38,42 @@ let keeps_its_type = (src: string) => {
 module DeclaredTypes = {
   open Alcotest;
 
+  /* With no common field type, retain the declared dynamic payload. */
+  let dynamic_values = src =>
+    test_case(
+      src,
+      `Quick,
+      () => {
+        let e = parse_exp(src);
+        let (info, _) = StandaloneProgram.statics_and_elab(e);
+        check(
+          int,
+          "no static errors",
+          0,
+          List.length(Statics.Map.error_ids(info)),
+        );
+        let actual = elaborated_type(info, e);
+        let expected =
+          IdTagged.FreshGrammar.Typ.(
+            list(
+              prod_entries([
+                labeled("label", string()),
+                labeled("value", unknown(Dynamic)),
+              ]),
+            )
+          );
+        check(
+          testable(Fmt.using(Typ.pretty_print, Fmt.string), Typ.equal),
+          "call type",
+          expected,
+          actual,
+        );
+      },
+    );
+
   let tests = [
+    dynamic_values("to_lvs(())"),
+    dynamic_values("to_lvs((a=1,b=true))"),
     test_case("to_lvs of an empty tuple keeps its declared type", `Quick, () =>
       keeps_its_type("to_lvs(())")
     ),
@@ -72,6 +107,18 @@ module DeclaredTypes = {
 let tests = (
   "Evaluator.BuiltinsTupleOperations",
   [
+    stays_unapplied(
+      "project_labels",
+      {|let m : ? = {let a = 1; let b = 2} in project_labels(m, `a`)|},
+    ),
+    stays_unapplied(
+      "select_labels",
+      {|let m : ? = {let a = 1; let b = 2} in select_labels(m, `a`, `b`)|},
+    ),
+    stays_unapplied(
+      "omit_labels",
+      {|let m : ? = {let a = 1; let b = 2} in omit_labels(m, `b`)|},
+    ),
     stays_unapplied(
       "group_by_label",
       {|group_by_label(table=[(a="x", b=1)], key=`a`)|},

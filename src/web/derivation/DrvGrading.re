@@ -62,10 +62,10 @@ module ProofTree = {
          ~f=
            Tree.map(
              fun
-             | (Some(result), Abbr.Just({ rule, _ })) =>
+             | (Some(result), Abbr.Just(d)) =>
                Abbr.Just({
+                 ...d,
                  jdmt: conclusion_of_result(result),
-                 rule,
                })
              | (None, Abbr(i)) => Abbr(i)
              | _ =>
@@ -119,7 +119,7 @@ module VerifiedTree = {
           res: Pending(NoRule),
           rule: None,
         }
-      | Just({ rule: Some(rule), jdmt: concl }) =>
+      | Just({ rule: Some(rule), jdmt: concl, _ }) =>
         switch (RuleImage.to_rule(rule_set, rule)) {
         | None => {
             res: Pending(NotAvailable),
@@ -169,11 +169,31 @@ module VerifiedTree = {
   };
 
   let verify: (RuleImage.rule_set, ProofTree.t) => t = (rule_set, ts) => {
+    /* References can justify premises, but the final root must itself
+       deduce the assigned goal. A saved submission can bypass the menu. */
+    let last = List.length(ts) - 1;
     let folded =
-      List.fold_left(
+      List.foldi(
         ~f=
-          (acc, tree) =>
-            acc @ [Tree.fold_deep(verify_single(rule_set, acc), tree)],
+          (i, acc, tree) => {
+            let verified =
+              switch (Tree.value(tree)) {
+              | Abbr(_) when i == last => (
+                  Tree.map(
+                    _ =>
+                      {
+                        rule: None,
+                        res: Pending(NotAJudgment),
+                      },
+                    tree,
+                  ),
+                  None,
+                )
+              | Just(_)
+              | Abbr(_) => Tree.fold_deep(verify_single(rule_set, acc), tree)
+              };
+            acc @ [verified];
+          },
         ~init=[],
         ts,
       );

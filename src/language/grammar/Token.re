@@ -34,6 +34,7 @@ let rm_edge = (d: Direction.t, t) =>
 let split_nth = Unicode.split_nth;
 let insert_nth = (idx, s, t) => Unicode.insert_nth(t, idx, s);
 let to_list = Unicode.to_list;
+[@for_tests]
 let of_list = Unicode.of_list;
 
 /* Token Recognition Predicates */
@@ -42,25 +43,12 @@ let of_list = Unicode.of_list;
 let empty = ""; /* This is invalid for view */
 let space = " ";
 let linebreak = "\n";
-let comment_delim = "#";
-let is_comment_delim = t => String.equal(t, comment_delim);
-/* Both kinds store exactly what is in the source, including delimiters.
-   A final newline belongs to neither. */
-let comment = (t: t): option(Secondary.secondary_content) =>
-  if (!String.is_prefix(t, ~prefix=comment_delim)) {
-    None;
-  } else {
-    let rest = String.drop_prefix(t, 1);
-    let body = QuotedText.after_hash(Lexing.from_string(rest));
-    if (!String.equal(rest, body)) {
-      None;
-    } else if (String.is_suffix(body, ~suffix=comment_delim)) {
-      Some(Comment(t));
-    } else {
-      Some(UnclosedComment(t));
-    };
-  };
-let is_comment = t => Option.is_some(comment(t));
+let comment_regexp = regexp("^#[^#]*#$");
+/* JS regex `$` also matches before a final newline. Do not absorb the
+   newline typed AFTER a closed comment into that comment. */
+let is_comment = t =>
+  String.is_suffix(~suffix="#", t) && match(comment_regexp, t);
+let is_comment_delim = t => String.equal(t, "#");
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
 
@@ -120,10 +108,11 @@ let label_delim = "`";
 let is_quoted_label_delim = y => String.equal(label_delim, y);
 let label_quote = s => label_delim ++ s ++ label_delim;
 
-let is_quoted = t => is_string(t) || is_quoted_label(t);
-let closing_quote = (char, t: t): bool =>
+let closing_stringlit_or_comment = (char, t: t): bool =>
   is_string(t)
   && is_string_delim(char)
+  || is_comment(t)
+  && is_comment_delim(char)
   || is_quoted_label(t)
   && is_quoted_label_delim(char);
 
@@ -140,9 +129,8 @@ let is_string_or_comment = t =>
     | _ => false
     }
   );
-let is_quote_delim = t => is_string_delim(t) || is_quoted_label_delim(t);
 let is_string_or_comment_delim = t =>
-  is_quote_delim(t) || is_comment_delim(t);
+  is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
 
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces = (line: string): int => {
@@ -214,34 +202,47 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
 let trim_leading_code_whitespace = (s: string): string => {
   let s = StringUtil.unix_linebreaks(s);
   let result = Buffer.create(String.length(s));
+  let quote = ref(None);
   let line_start = ref(true);
+  /* columns dropped from the current line, and from the line the open
+     comment started on */
   let line_cut = ref(0);
-  List.iter(
-    QuotedText.split(s),
-    ~f=part => {
-      let cut =
-        if (is_comment(part)) {
-          line_cut^;
-        } else if (String.equal(part, " ") || String.equal(part, "\t")) {
-          Int.max_value;
-        } else {
-          0;
-        };
-      String.iter(part, ~f=c =>
+  let comment_cut = ref(0);
+  String.iter(
+    ~f=
+      c =>
         if (Char.equal(c, '\n')) {
           Buffer.add_char(result, c);
           line_start := true;
           line_cut := 0;
         } else if (line_start^
-                   && line_cut^ < cut
-                   && (Char.equal(c, ' ') || Char.equal(c, '\t'))) {
+                   && (Char.equal(c, ' ') || Char.equal(c, '\t'))
+                   && (
+                     switch (quote^) {
+                     | None => true
+                     | Some('#') => line_cut^ < comment_cut^
+                     | Some(_) => false
+                     }
+                   )) {
           incr(line_cut);
         } else {
           Buffer.add_char(result, c);
           line_start := false;
-        }
-      );
-    },
+          switch (quote^) {
+          | Some(q) =>
+            if (Char.equal(c, q)) {
+              quote := None;
+            }
+          | None =>
+            if (Char.equal(c, '#')
+                || Char.equal(c, '"')
+                || Char.equal(c, '`')) {
+              quote := Some(c);
+              comment_cut := line_cut^;
+            }
+          };
+        },
+    s,
   );
   Buffer.contents(result);
 };
@@ -282,6 +283,7 @@ let keywords = [
 /* Keywords reserved only in type position: valid as variables and record
    labels in expressions/patterns, so kept out of the global [keywords] list. */
 let typ_keywords = ["poly", "abs", "rec"];
+let is_tpat_keyword = String.equal("nonrec");
 
 let is_keyword = match(regexp("^(" ++ concat("|", keywords) ++ ")$"));
 let is_typ_keyword =
@@ -293,13 +295,14 @@ let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
     switch (sort) {
     | Typ
     | Drv(Typ) => is_typ_keyword(t)
+    | TPat => is_tpat_keyword(t)
     | Any
     | Pat
-    | TPat
     | Rul
     | Exp
     | Mod
     | Sig
+    | Hyp
     | MPat
     | Label
     | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
@@ -364,7 +367,7 @@ let begins_token = {|(?![\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D\u0E33\
  * containing byte 0xA0. */
 /* A name, or a number with a `.` in it. The number starts with a digit, as
  * Menhir's does: `_.a` is a projection from `_`, not one token. */
-let is_potential_operand =
+let is_word =
   unicode_match(
     unicode_regexp(
       "^"
@@ -402,8 +405,9 @@ let int_regexp = regexp("^-?\\d+[0-9_]*$");
 let is_float = match(regexp("^-?[0-9]*\\.?[0-9]*((e|E)-?[0-9]*)?$"));
 let is_arbitary_float = x =>
   !String.equal(x, ".") && !String.equal(x, "-") && is_float(x);
-let is_int = str =>
-  match(int_regexp, str) && Option.is_some(Bigint.of_string_opt(str));
+let int_value = str =>
+  match(int_regexp, str) ? Bigint.of_string_opt(str) : None;
+let is_int = str => Option.is_some(int_value(str));
 /* NOTE: The is_arbitary_int check is necessary to prevent
    minuses from being parsed as part of the int token. */
 
@@ -417,6 +421,25 @@ let is_float = str =>
   !match(int_regexp, str)
   && is_arbitary_float(str)
   && Option.is_some(float_of_string_opt(str));
+
+/* A complete negative exponent is an operand too. Its minus is an
+   operator until Form.tokens_of_run sees the digits after it. */
+let has_negative_exponent = t =>
+  String.length(t) > 0
+  && Char.is_digit(t.[0])
+  && String.contains(t, '-')
+  && is_float(t);
+
+let is_potential_operand = t => is_word(t) || has_negative_exponent(t);
+
+/* A letter next to 1e-5 can join 1e or 5, breaking the number apart. */
+let operand_edge = (d: Direction.t, t) =>
+  has_negative_exponent(t)
+    ? {
+      let (left, right) = String.lsplit2_exn(t, ~on='-');
+      Direction.equal(d, Left) ? left : right;
+    }
+    : t;
 
 /* CASE. Hazel tells constructors from variables by capitalization, but most
  * of Unicode has no case at all. Caseless characters count as NON-uppercase,
@@ -490,6 +513,7 @@ let label_breaking_words = [
   "case",
   "debug",
   "else",
+  "end",
   "eval",
   "fix",
   "forall",
@@ -509,8 +533,6 @@ let label_breaking_words = [
   "of_prop",
   "pause",
   "poly",
-  "proof_object",
-  "proof_of",
   "rec",
   "test",
   "then",
@@ -537,6 +559,7 @@ let base_typs = BaseAtom.base_typs;
 let is_base_typ = match(regexp("^(" ++ concat("|", base_typs) ++ ")$"));
 let is_typ_var = str =>
   is_var(str) || unicode_match(capitalized_name_regexp, str);
+let is_tpat_var = str => is_typ_var(str) && !is_tpat_keyword(str);
 
 /* List literals */
 let list_start = "[";

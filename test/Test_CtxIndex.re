@@ -6,75 +6,68 @@ open Language;
    answer exactly as a scan of the entries does: the same entry, not merely an
    equal one. */
 
-let scan_tvar = (ctx: Ctx.t, name) =>
-  List.find_map(
-    ~f=
+/* The entries of a ctx in their order, those of each kind with the names they
+   are scanned for: a name is written out once, not at each question. */
+type entries = {
+  tvars: list(Ctx.tvar_entry),
+  written_tvars: list((string, Ctx.tvar_entry)),
+  vars: list((string, Ctx.var_entry)),
+  ctrs: list((string, Ctx.var_entry)),
+  livelits: list((string, LivelitCtx.raw_livelit)),
+  values: list((string, Ctx.value)),
+};
+let entries_of = (ctx: Ctx.t): entries => {
+  let of_kind = f => List.filter_map(ctx.entries, ~f);
+  let tvars =
+    of_kind(
       fun
-      | Ctx.TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
-      | _ => None,
-    ctx.entries,
-  );
-
-let scan_var = (ctx: Ctx.t, name) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.VarEntry(v) when String.equal(v.name, name) => Some(v)
-      | _ => None,
-    ctx.entries,
-  );
-
-let scan_ctr = (ctx: Ctx.t, name) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
-      | _ => None,
-    ctx.entries,
-  );
-
-let scan_ctrs = (ctx: Ctx.t, name) =>
-  List.filter_map(
-    ~f=
-      fun
-      | Ctx.ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
-      /* Only a constructor entry declares a constructor. */
-      | _ => None,
-    ctx.entries,
-  );
-
-/* The first type variable for which [f] holds. */
-let scan_tvar_entry = (ctx: Ctx.t, f): option(Ctx.tvar_entry) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.TVarEntry(v) when f(v) => Some(v)
+      | TVarEntry(v) => Some(v)
       /* Only this entry is of a type variable. */
       | _ => None,
-    ctx.entries,
-  );
+    );
+  {
+    tvars,
+    written_tvars: List.map(tvars, ~f=v => (TyVar.written(v.name), v)),
+    vars:
+      of_kind(
+        fun
+        | VarEntry(v) => Some((TyVar.written(v.name), v))
+        /* Only this entry is of a variable. */
+        | _ => None,
+      ),
+    ctrs:
+      of_kind(
+        fun
+        | ConstructorEntry(v) => Some((TyVar.written(v.name), v))
+        /* Only a constructor entry declares a constructor. */
+        | _ => None,
+      ),
+    livelits:
+      of_kind(
+        fun
+        | LivelitEntry(v) => Some((v.name, v))
+        /* Only this entry is of a livelit. */
+        | _ => None,
+      ),
+    values:
+      of_kind(
+        fun
+        | VarEntry(v) => Some((TyVar.written(v.name), Ctx.Variable(v)))
+        | ConstructorEntry(c) =>
+          Some((TyVar.written(c.name), Constructor(c)))
+        /* Any other entry is not of a term. */
+        | _ => None,
+      ),
+  };
+};
 
-let scan_livelit = (ctx: Ctx.t, name) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.LivelitEntry(v) when String.equal(v.name, name) => Some(v)
-      /* Only this entry is of a livelit. */
-      | _ => None,
-    ctx.entries,
+let scan = (named, name) =>
+  List.find_map(named, ~f=((x, v)) =>
+    String.equal(x, name) ? Some(v) : None
   );
-
-let scan_value = (ctx: Ctx.t, name): option(Ctx.value) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.VarEntry(v) when String.equal(v.name, name) =>
-        Some(Ctx.Variable(v))
-      | ConstructorEntry(c) when String.equal(c.name, name) =>
-        Some(Constructor(c))
-      /* Any other entry has another name, or is not of a term. */
-      | _ => None,
-    ctx.entries,
+let scan_all = (named, name) =>
+  List.filter_map(named, ~f=((x, v)) =>
+    String.equal(x, name) ? Some(v) : None
   );
 
 let same = (a, b) =>
@@ -88,8 +81,9 @@ let entry_name: Ctx.entry => string =
   fun
   | VarEntry({ name, _ })
   | ConstructorEntry({ name, _ })
-  | LivelitEntry({ name, _ }) => name
-  | TVarEntry({ name, _ }) => TyVar.written(name);
+  | TVarEntry({ name, _ }) => TyVar.written(name)
+  | TheoremEntry({ name, _ })
+  | LivelitEntry({ name, _ }) => name;
 
 /* Every ctx statics records for a program. */
 let ctxs_of = (name, text): list(Ctx.t) =>
@@ -124,10 +118,10 @@ let same_value = (a: option(Ctx.value), b: option(Ctx.value)) =>
   | (Some(Variable(_) | Constructor(_)) | None, _) => false
   };
 
-let agree_on_tvar = (ctx: Ctx.t, x: TyVar.t): bool => {
-  let named = scan_tvar_entry(ctx, v => TyVar.equal(v.name, x));
-  let called = scan_tvar_entry(ctx, v => TyVar.equal(v.in_term, x));
-  same(Ctx.lookup_tvar(ctx, x), scan_tvar(ctx, x))
+let agree_on_tvar = (ctx: Ctx.t, entries, x: TyVar.t): bool => {
+  let named = List.find(entries.tvars, ~f=v => TyVar.equal(v.name, x));
+  let called = List.find(entries.tvars, ~f=v => TyVar.equal(v.in_term, x));
+  same(Ctx.lookup_tvar(ctx, x), Option.map(named, ~f=v => v.kind))
   && Option.equal(
        Id.equal,
        Ctx.lookup_tvar_id(ctx, x),
@@ -145,16 +139,37 @@ let agree_on_tvar = (ctx: Ctx.t, x: TyVar.t): bool => {
      );
 };
 
-let agree_on_name = (ctx: Ctx.t, name: string): bool =>
-  List.equal(phys_equal, Ctx.lookup_ctrs(ctx, name), scan_ctrs(ctx, name))
-  && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
-  && same(Ctx.lookup_ctr(ctx, name), scan_ctr(ctx, name))
-  && same(Ctx.lookup_livelit(ctx, name), scan_livelit(ctx, name))
-  && same_value(Ctx.lookup_value(ctx, name), scan_value(ctx, name));
+/* The two lookups are independent, even at identical spellings. */
+let agree_on_root = (ctx: Ctx.t, entries, written: string): bool =>
+  Option.equal(
+    TyVar.equal,
+    Ctx.lookup_tvar_as_written(ctx, written),
+    scan(entries.written_tvars, written)
+    |> Option.map(~f=(v: Ctx.tvar_entry) => v.name),
+  )
+  && Option.equal(
+       TyVar.equal,
+       Ctx.lookup_module_root(ctx, written)
+       |> Option.map(~f=(v: Ctx.var_entry) => v.name),
+       scan(entries.vars, written)
+       |> Option.map(~f=(v: Ctx.var_entry) => v.name),
+     );
+
+let agree_on_name = (ctx: Ctx.t, entries, name: string): bool =>
+  List.equal(
+    phys_equal,
+    Ctx.lookup_ctrs(ctx, name),
+    scan_all(entries.ctrs, name),
+  )
+  && same(Ctx.lookup_var(ctx, name), scan(entries.vars, name))
+  && same(Ctx.lookup_ctr(ctx, name), scan(entries.ctrs, name))
+  && same(Ctx.lookup_livelit(ctx, name), scan(entries.livelits, name))
+  && same_value(Ctx.lookup_value(ctx, name), scan(entries.values, name));
 
 /* The names, and type variables, for which a lookup in ctx is not the scan:
    every one in the ctx is asked about, and some in no ctx. */
 let disagreements = (ctx: Ctx.t): list(string) => {
+  let entries = entries_of(ctx);
   let names =
     ["NoSuchName", "no_such_name", "T", "Html", "HTML", "Int"]
     @ List.map(ctx.entries, ~f=entry_name)
@@ -164,8 +179,9 @@ let disagreements = (ctx: Ctx.t): list(string) => {
     @ List.concat_map(ctx.entries, ~f=e =>
         switch (e) {
         | TVarEntry({ name, in_term, _ }) => [name, in_term]
-        | VarEntry(_)
+        | VarEntry({ name, _ }) => [name]
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => []
         }
       )
@@ -173,18 +189,24 @@ let disagreements = (ctx: Ctx.t): list(string) => {
   let rec type_scope = (entries: list(Ctx.entry)) =>
     switch (entries) {
     | []
-    | [TVarEntry(_) | ConstructorEntry(_), ..._] => entries
-    | [VarEntry({ name, _ }), ..._] when Token.is_ctr(name) => entries
-    | [VarEntry(_) | LivelitEntry(_), ...rest] => type_scope(rest)
+    | [TVarEntry(_) | VarEntry(_), ..._] => entries
+    | [ConstructorEntry(_) | TheoremEntry(_) | LivelitEntry(_), ...rest] =>
+      type_scope(rest)
     };
   (
     phys_equal(Ctx.type_scope(ctx), type_scope(ctx.entries))
       ? [] : ["(type_scope)"]
   )
-  @ List.filter(names, ~f=name => !agree_on_name(ctx, name))
+  @ List.filter(names, ~f=name => !agree_on_name(ctx, entries, name))
   @ (
-    List.filter(tvars, ~f=x => !agree_on_tvar(ctx, x))
+    List.filter(tvars, ~f=x => !agree_on_tvar(ctx, entries, x))
     |> List.map(~f=TyVar.show)
+  )
+  /* Once for each spelling, which many type variables can share. */
+  @ (
+    List.map(tvars, ~f=TyVar.written)
+    |> List.dedup_and_sort(~compare=String.compare)
+    |> List.filter(~f=written => !agree_on_root(ctx, entries, written))
   );
 };
 
@@ -213,15 +235,31 @@ let gen_tyvar =
 
 let gen_entry: QCheck.Gen.t(Ctx.entry) =
   QCheck.Gen.(
-    let typ = oneof_list([(Int: Atom.cls), Bool]) >|= Typ.fresh_atom;
+    let atom = oneof_list([(Int: Atom.cls), Bool]) >|= Typ.fresh_atom;
+    /* Values that may be modules and values that are not. */
+    let typ = oneof([atom, return(Typ.fresh(Unknown(Internal)))]);
     let var = (name, typ): Ctx.var_entry => {
-      name,
+      name: TyVar.of_written(name),
       id: Id.mk(),
       typ,
       custom_statics: None,
+      known: Known.nothing,
     };
     oneof_weighted([
       (3, map2((x, ty) => Ctx.VarEntry(var(x, ty)), gen_name, typ)),
+      (
+        2,
+        map2(
+          (name, truth) =>
+            Ctx.TheoremEntry({
+              name,
+              id: Id.mk(),
+              prop: IdTagged.FreshGrammar.Exp.bool(truth),
+            }),
+          gen_name,
+          bool,
+        ),
+      ),
       (
         3,
         map2((c, ty) => Ctx.ConstructorEntry(var(c, ty)), gen_name, typ),
@@ -322,7 +360,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
               (ctx: Ctx.t) => {
                 let onto = extend_all(Ctx.empty, onto);
                 (
-                  Ctx.retail(~from=ctx, ~onto, extend_all(ctx, es))
+                  Ctx.retail(~from=ctx, ~onto, (), extend_all(ctx, es))
                   |> Option.value_exn,
                   List.rev(es) @ onto.entries,
                 );
@@ -330,74 +368,6 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
             ),
           some,
           some,
-        ),
-      ),
-      /* Every other entry, or those from the third on, given a new type. */
-      (
-        2,
-        oneof_list([i => i mod 2 == 0, i => i >= 2])
-        >|= (
-          chosen => (
-            "retype",
-            (ctx: Ctx.t) => {
-              let asked = ref([]);
-              let ty = Typ.fresh_atom(Float);
-              let retyped =
-                Ctx.retype(
-                  ctx,
-                  ~init=0,
-                  ~f=(i, e) => {
-                    asked := [e, ...asked^];
-                    (i + 1, chosen(i) ? Some(ty) : None);
-                  },
-                );
-              if (!List.equal(phys_equal, List.rev(asked^), ctx.entries)) {
-                QCheck.Test.fail_report("retype: not asked in order");
-              };
-              List.iteri(
-                retyped.entries,
-                ~f=(i, e) => {
-                  let given = List.nth_exn(ctx.entries, i);
-                  let right =
-                    switch (given) {
-                    | VarEntry(v) when chosen(i) =>
-                      Poly.equal(
-                        e,
-                        Ctx.VarEntry({
-                          ...v,
-                          typ: ty,
-                        }),
-                      )
-                    | ConstructorEntry(c) when chosen(i) =>
-                      Poly.equal(
-                        e,
-                        Ctx.ConstructorEntry({
-                          ...c,
-                          typ: ty,
-                        }),
-                      )
-                    | TVarEntry({ kind: Singleton(_), _ } as v)
-                        when chosen(i) =>
-                      Poly.equal(
-                        e,
-                        Ctx.TVarEntry({
-                          ...v,
-                          kind: Singleton(ty),
-                        }),
-                      )
-                    | VarEntry(_)
-                    | ConstructorEntry(_)
-                    | TVarEntry(_)
-                    | LivelitEntry(_) => phys_equal(e, given)
-                    };
-                  if (!right) {
-                    QCheck.Test.fail_reportf("retype: wrong entry %d", i);
-                  };
-                },
-              );
-              (retyped, retyped.entries);
-            },
-          )
         ),
       ),
       /* These choose the entries they keep; that is not the index's. */
@@ -420,6 +390,20 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
     ])
   );
 
+/* A scope can contain both a real $hole and an unfinished expression. */
+let gen_co_ctx = bindings =>
+  QCheck.Gen.(
+    map2(
+      (uses, has_hole) =>
+        CoCtx.{
+          uses,
+          has_hole,
+        },
+      bindings,
+      bool,
+    )
+  );
+
 /* Compare the temporary index in CoCtx.union with reading off all uses
    of each name, including repeated names within a single input. */
 let union_keeps_uses = {
@@ -434,8 +418,9 @@ let union_keeps_uses = {
             },
           oneof_list([(Int: Atom.cls), Bool]),
         );
-      let binding = pair(gen_name, list_size(0 -- 3, use));
-      list_size(0 -- 6, list_size(0 -- 5, binding))
+      let binding =
+        pair(oneof([gen_name, pure("$hole")]), list_size(0 -- 3, use));
+      list_size(0 -- 6, gen_co_ctx(list_size(0 -- 5, binding)))
     );
   QuickAndSlow.law(
     ~quick=50,
@@ -443,7 +428,7 @@ let union_keeps_uses = {
     "a co-context union keeps names and all their uses in order",
     QCheck.make(~print=QCheck.Print.list(CoCtx.show), cases),
     ctxs => {
-      let bindings = List.concat(ctxs);
+      let bindings = List.concat_map(ctxs, ~f=(c: CoCtx.t) => c.uses);
       let names =
         List.map(bindings, ~f=fst)
         |> List.stable_dedup(~compare=String.compare)
@@ -453,8 +438,9 @@ let union_keeps_uses = {
           String.equal(name, n) ? entries : []
         );
       let merged = CoCtx.union(ctxs);
-      List.equal(String.equal, names, List.map(merged, ~f=fst))
-      && List.for_all(merged, ~f=((n, entries)) =>
+      Bool.equal(merged.has_hole, List.exists(ctxs, ~f=c => c.has_hole))
+      && List.equal(String.equal, names, List.map(merged.uses, ~f=fst))
+      && List.for_all(merged.uses, ~f=((n, entries)) =>
            List.equal(phys_equal, uses(n), entries)
          );
     },
@@ -464,15 +450,17 @@ let union_keeps_uses = {
 /* Every name of [extra] and [local] appears once, with an empty use list. */
 let has_exact_program_names =
     (extra: CoCtx.t, local: CoCtx.t, result: CoCtx.t) => {
-  let keys = List.map(result, ~f=fst);
-  let expected = List.map(extra @ local, ~f=fst) |> String.Set.of_list;
-  List.length(keys) == Set.length(expected)
+  let keys = List.map(result.uses, ~f=fst);
+  let expected =
+    List.map(extra.uses @ local.uses, ~f=fst) |> String.Set.of_list;
+  Bool.equal(result.has_hole, extra.has_hole || local.has_hole)
+  && List.length(keys) == Set.length(expected)
   && String.Set.equal(String.Set.of_list(keys), expected)
-  && List.for_all(result, ~f=((_, uses)) => List.is_empty(uses));
+  && List.for_all(result.uses, ~f=((_, uses)) => List.is_empty(uses));
 };
 
 /* [prev] is physically a tail of [next]. */
-let rec shares_tail = (prev: CoCtx.t, next: CoCtx.t): bool =>
+let rec shares_tail = (prev, next): bool =>
   phys_equal(prev, next)
   || (
     switch (next) {
@@ -483,7 +471,9 @@ let rec shares_tail = (prev: CoCtx.t, next: CoCtx.t): bool =>
 
 let program_names_law = {
   let gen_names =
-    QCheck.Gen.(list_size(0 -- 5, map(name => (name, []), gen_name)));
+    gen_co_ctx(
+      QCheck.Gen.(list_size(0 -- 5, map(name => (name, []), gen_name))),
+    );
   QuickAndSlow.law(
     ~quick=50,
     ~count=500,
@@ -504,13 +494,16 @@ let program_names_law = {
         | [] => true
         | [local, ...rest] =>
           let result = collect(local);
-          let key_set = String.Set.of_list(List.map(result, ~f=fst));
+          let key_set = String.Set.of_list(List.map(result.uses, ~f=fst));
           let grew =
             Option.for_all(prev, ~f=p =>
-              List.for_all(p, ~f=((k, _)) => Set.mem(key_set, k))
+              List.for_all(p.uses, ~f=((k, _)) => Set.mem(key_set, k))
             );
           has_exact_program_names(extra, local, result)
-          && (!grew || Option.for_all(prev, ~f=p => shares_tail(p, result)))
+          && (
+            !grew
+            || Option.for_all(prev, ~f=p => shares_tail(p.uses, result.uses))
+          )
           && check(Some(result), rest);
         };
       check(None, steps);
@@ -564,13 +557,14 @@ let random_ctxs =
 
 /* --- Ctx.added_bindings: what was put in front of a ctx --- */
 
-let var = (name): Ctx.entry =>
-  VarEntry({
-    name,
-    id: Id.mk(),
-    typ: Typ.fresh_atom(Int),
-    custom_statics: None,
-  });
+let var_entry = (name): Ctx.var_entry => {
+  name: TyVar.of_written(name),
+  id: Id.mk(),
+  typ: Typ.fresh_atom(Int),
+  custom_statics: None,
+  known: Known.nothing,
+};
+let var = name => Ctx.VarEntry(var_entry(name));
 
 let check_added = (what, expected, ~after, ~before) =>
   check(
@@ -621,11 +615,6 @@ let added_bindings_tests = [
         "of_entries",
         Ctx.of_entries(List.map(after.entries, ~f=Fn.id)),
       );
-      let ty = Typ.fresh_atom(Float);
-      check_rebuilt(
-        "retype",
-        Ctx.retype(after, ~init=(), ~f=((), _) => ((), Some(ty))),
-      );
     },
   ),
   test_case(
@@ -655,12 +644,130 @@ let sample = ctxs => {
   List.filteri(ctxs, ~f=(i, _) => i mod step == 0);
 };
 
+/* Under any common bindings, probes may reuse a copy of an ordinary
+   binding but only the original livelit, even with the same callbacks. */
+let binding_identity = ((before, after, name, l: LivelitCtx.raw_livelit)) => {
+  let base = extend_all(Ctx.empty, before);
+  let context = middle => extend_all(extend_all(base, middle), after);
+  let x = var_entry(name);
+  let copy = {
+    ...x,
+    typ: Typ.with_term(x.typ, Typ.written_term(x.typ)),
+  };
+  let other = {
+    ...l,
+    name: l.name,
+  };
+  let original = context([VarEntry(x), LivelitEntry(l)]);
+  let agrees = entries => {
+    let ctx = context(entries);
+    Ctx.same_entries(original, ctx) && Ctx.same_entries(ctx, original);
+  };
+  let differs = entries => {
+    let ctx = context(entries);
+    !Ctx.same_entries(original, ctx) && !Ctx.same_entries(ctx, original);
+  };
+  agrees([VarEntry(copy), LivelitEntry(l)])
+  && differs([VarEntry(x), LivelitEntry(other)])
+  && differs([
+       VarEntry(x),
+       LivelitEntry({
+         ...l,
+         expand: e => l.expand(e),
+       }),
+     ])
+  && differs([var(name), LivelitEntry(l)])
+  && differs([LivelitEntry(l), VarEntry(x)])
+  && differs([VarEntry(x)])
+  && differs([VarEntry(x), LivelitEntry(l), LivelitEntry(l)]);
+};
+
+let common_bindings =
+  QCheck.make(
+    ~print=es => String.concat(~sep=", ", List.map(es, ~f=entry_name)),
+    QCheck.Gen.(list_size(0 -- 8, gen_entry)),
+  );
+
+let binding_law =
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=1000,
+    "probe bindings distinguish sites, order and livelit identity under common extensions",
+    QCheck.quad(
+      common_bindings,
+      common_bindings,
+      QCheck.make(~print=Fn.id, gen_name),
+      QCheck.make(
+        ~print=(l: LivelitCtx.raw_livelit) => l.name,
+        QCheck.Gen.oneof_list(Livelit.livelits),
+      ),
+    ),
+    binding_identity,
+  );
+
 let tests = (
   "Ctx.Index",
   random_ctxs
+  @ binding_law
   @ union_keeps_uses
   @ program_names_law
   @ [
+    test_case(
+      "A hole adds no name to the shared list used for incremental evaluation",
+      `Quick,
+      () => {
+        let single = CoCtx.singleton("$hole", Id.mk(), Typ.fresh_atom(Int));
+        let merged = CoCtx.union([single, CoCtx.hole]);
+        check(bool, "same uses", true, phys_equal(single.uses, merged.uses));
+        check(bool, "contains a hole", true, merged.has_hole);
+      },
+    ),
+    test_case(
+      "local and builtin types keep distinct sites through shadowing",
+      `Quick,
+      () => {
+        let written = TyVar.of_written("Option");
+        let bind = ctx => {
+          let id = Id.mk();
+          let name = TyVar.named_at(written, id);
+          (
+            name,
+            Ctx.extend_tvar(
+              ctx,
+              {
+                name,
+                in_term: written,
+                id,
+                written_at: None,
+                kind: Abstract,
+                typ_kind: Type,
+              },
+            ),
+          );
+        };
+        let (outer, ctx) = bind(Builtins.ctx_init(None));
+        let (inner, ctx) = bind(ctx);
+        let ctx =
+          Ctx.extend(
+            ctx,
+            VarEntry({
+              name: TyVar.of_written("x"),
+              id: Id.mk(),
+              typ: Typ.fresh_atom(Int),
+              custom_statics: None,
+              known: Known.nothing,
+            }),
+          );
+        List.iter([written, outer, inner, TyVar.at("Option", Builtin)], ~f=x =>
+          check(
+            bool,
+            "matches a scan of the context",
+            true,
+            agree_on_tvar(ctx, entries_of(ctx), x),
+          )
+        );
+      },
+    ),
     test_case("Probes slide: index is the scan", `Quick, () =>
       check_ctxs(
         "probes",

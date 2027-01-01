@@ -50,6 +50,7 @@ let timestamp = () => Js.to_float(date_now()##valueOf);
 
 let precise_timestamp = () => Js.Unsafe.global##.performance##now()##valueOf;
 
+[@keep "format browser timestamps when debugging"]
 let print_timestamp = (ts: float): string => {
   let date =
     Js.Unsafe.new_obj(Js.date_fromTimeValue, [|Js.Unsafe.inject(ts)|]);
@@ -111,6 +112,11 @@ let focus_page = () =>
   | None => ()
   };
 
+/* Native copy and cut in fields can supersede a pending editor write.
+   Capture them before the field stops propagation. The fallback also
+   fires copy, but reports its result synchronously with no retry left. */
+let latest_copy = ref(0);
+
 /* Page text selection vs. presses, in the capture phase (projectors stop
    pointerdown propagation):
    - A press in an editable code editor hands selection over to the editor,
@@ -122,7 +128,7 @@ let focus_page = () =>
 let install_text_selection_guards = (): unit =>
   Js.Unsafe.fun_call(
     Js.Unsafe.pure_js_expr(
-      {|(function(){
+      {|(function(supersede){
         var sig = function(s){
           return s.rangeCount ? [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset] : [];
         };
@@ -144,7 +150,9 @@ let install_text_selection_guards = (): unit =>
           e.preventDefault();
           e.stopPropagation();
         }, true);
+        document.addEventListener('cut', supersede, true);
         document.addEventListener('copy', function(e){
+          supersede();
           var text = String(window.getSelection());
           if (!e.clipboardData || text.indexOf('\u200b') < 0) return;
           e.clipboardData.setData('text/plain', text.replace(/\u200b/g, ''));
@@ -152,7 +160,7 @@ let install_text_selection_guards = (): unit =>
         }, true);
       })|},
     ),
-    [||],
+    [|Js.Unsafe.inject(Js.wrap_callback(_ => incr(latest_copy)))|],
   );
 
 /* The caret is CSS-gated on `.code-editor:focus`, so the .code-editor element
@@ -195,48 +203,74 @@ let focus_active_cell = (): bool =>
   | None => false
   };
 
+/* Renew the notice on the page that received the copy. Replacing the
+   text also gives the live region a change to announce on repeat copies. */
+let show_copy_toast = {
+  let timer = ref(None);
+  () =>
+    Option.iter(
+      get_elem_by_id_opt("copy-toast"),
+      ~f=toast => {
+        Option.iter(timer^, ~f=id => Dom_html.window##clearTimeout(id));
+        toast##.textContent := Js.some(Js.string("Copied!"));
+        timer :=
+          Some(
+            Dom_html.window##setTimeout(
+              Js.wrap_callback(() => {
+                toast##.textContent := Js.some(Js.string(""));
+                timer := None;
+              }),
+              Js.float(2000.0),
+            ),
+          );
+      },
+    );
+};
+
 /* Without the async Clipboard API (insecure contexts), copy through a
    throwaway textarea and hand focus back. */
-let copy_text = (str: string): unit =>
+let copy_text = (str: string): unit => {
+  /* A delayed rejection may retry only while this is still the latest
+     request, including copies from another part of the page. */
+  incr(latest_copy);
+  let request = latest_copy^;
+  let current = () => Js.bool(request == latest_copy^);
   Js.Unsafe.fun_call(
     Js.Unsafe.pure_js_expr(
-      {|(function(s){
-        if (typeof navigator.clipboard !== 'undefined') {
-          navigator.clipboard.writeText(s);
-          return;
-        }
-        var prev = document.activeElement;
-        var ta = document.createElement('textarea');
-        ta.value = s;
-        ta.setAttribute('readonly', '');
-        ta.style.cssText = 'position:fixed;top:-100px;opacity:0';
-        document.body.appendChild(ta);
-        ta.focus({preventScroll: true});
-        ta.select();
-        try { document.execCommand('copy'); } catch (e) {}
-        document.body.removeChild(ta);
-        if (prev && prev.focus) prev.focus({preventScroll: true});
-      })|},
+      {|(function(s, copied, current){
+          function fallback() {
+            if (!current()) return;
+            var prev = document.activeElement;
+            var ta = document.createElement('textarea');
+            ta.value = s;
+            ta.setAttribute('readonly', '');
+            ta.style.cssText = 'position:fixed;top:-100px;opacity:0';
+            document.body.appendChild(ta);
+            ta.focus({preventScroll: true});
+            ta.select();
+            try { if (document.execCommand('copy')) copied(); } catch (e) {}
+            document.body.removeChild(ta);
+            if (prev && prev.focus) prev.focus({preventScroll: true});
+          }
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(s).then(function() {
+                if (current()) copied();
+              }, fallback);
+              return;
+            }
+          } catch (e) {}
+          fallback();
+        })|},
     ),
-    [|Js.Unsafe.inject(Js.string(str))|],
-  );
-
-let show_copy_toast = (): unit => {
-  Js.Opt.iter(
-    Dom_html.document##getElementById(Js.string("copy-toast")),
-    toast => {
-      toast##.classList##add(Js.string("show"));
-      ignore(
-        Dom_html.window##setTimeout(
-          Js.wrap_callback(() => {
-            toast##.classList##remove(Js.string("show"))
-          }),
-          Js.float(2000.0),
-        ),
-      );
-    },
+    [|
+      Js.Unsafe.inject(Js.string(str)),
+      Js.Unsafe.inject(Js.wrap_callback(show_copy_toast)),
+      Js.Unsafe.inject(Js.wrap_callback(current)),
+    |],
   );
 };
+
 /* Clipboard access as Effects. Both directions go through the async
    Clipboard API, because the editor's key handlers run with focus on a
    non-editable div and Firefox refuses to dispatch native copy/paste
@@ -728,11 +762,15 @@ let scroll_main_by = (dy: float): unit =>
  * Uses float arithmetic throughout: scrollTop is sub-pixel (especially with
  * trackpad scrolling), and OCaml int ops compile to JS `| 0` which truncates
  * the fractional part, causing visible drift on each toggle. */
+let bar_width = ref(None);
+let focus_bar_width = () => Option.value(bar_width^, ~default=600);
 let setup_focus_bar_scroll_compensation = {
   let current = ref(None);
   let height = ref(None);
   let measure = (bar: Js.t(Dom_html.element)) => {
-    let h = Js.to_float(bar##getBoundingClientRect##.height);
+    let rect = AfterLayout.bounds(bar);
+    bar_width := Some(int_of_float(Js.to_float(rect##.width)));
+    let h = Js.to_float(rect##.height);
     let delta = h -. Option.value(height^, ~default=h);
     height := Some(h);
     if (!Float.equal(delta, 0.) && Float.(main_scroll_top() > 0.)) {
@@ -764,6 +802,7 @@ let setup_focus_bar_scroll_compensation = {
     if (!Option.equal(phys_equal, bar, current^)) {
       Option.iter(current^, ~f=AfterLayout.unwatch(watcher));
       current := bar;
+      bar_width := None;
       height := None;
       Option.iter(
         bar,
@@ -975,6 +1014,51 @@ module QueryParams = {
            Js.some(Js.string(href)),
          );
        });
+  };
+
+  /* Keep the raw page and fragment, including any escapes and the #. */
+  let parts = () => {
+    let href = Js.to_string(Dom_html.window##.location##.href);
+    let (address, fragment) =
+      switch (String.lsplit2(href, ~on='#')) {
+      | Some((address, fragment)) => (address, "#" ++ fragment)
+      | None => (href, "")
+      };
+    switch (String.lsplit2(address, ~on='?')) {
+    | Some((page, query)) => (page, query, fragment)
+    | None => (address, "", fragment)
+    };
+  };
+
+  /* Re-encoding the query would drop bare flags and rewrite escapes. Decode
+     only the keys, just as get_param does. */
+  let remove_params = (names: list(string)): unit => {
+    let (page, query, fragment) = parts();
+    let kept =
+      String.split(query, ~on='&')
+      |> List.filter(~f=param => {
+           let key =
+             switch (String.lsplit2(param, ~on='=')) {
+             | Some((key, _)) => key
+             | None => param
+             };
+           !List.mem(names, Url.urldecode(key), ~equal=String.equal);
+         });
+    let href =
+      page
+      ++ (List.is_empty(kept) ? "" : "?" ++ String.concat(~sep="&", kept))
+      ++ fragment;
+    /* A sandboxed frame may not change its address. */
+    let history = Dom_html.window##.history;
+    try(
+      history##replaceState(
+        history##.state,
+        Js.string(""),
+        Js.some(Js.string(href)),
+      )
+    ) {
+    | Js_error.Exn(_) => ()
+    };
   };
 };
 

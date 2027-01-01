@@ -89,35 +89,13 @@ let at_line_leading_whitespace = (z: Zipper.t): bool =>
     all_white(List.rev(fst(z.relatives.siblings)));
   };
 
-/* Backspace inverts enter: when the caret sits at first-content (or a
-   blank line's position) with [linebreak ++ spaces*] immediately left
-   of it at its own level, return (space count, linebreak id) — one
-   keystroke then removes the whole indentation AND its linebreak.
-   The consumer gates on the run being no wider than the line's
-   AUTO-INDENT level: spaces the user typed beyond the indent are
-   real material, deleted one per press. */
-let indent_join_run = (z: Zipper.t): option((int, Id.t)) =>
-  if (z.caret != Outer || !List.is_empty(z.selection.content)) {
-    None;
-  } else {
-    let right_is_space =
-      switch (z.relatives.siblings) {
-      | (_, [Piece.Secondary(w), ..._]) => Secondary.is_space(w)
-      | _ => false
-      };
-    if (right_is_space) {
-      None; /* inside the run: normal char-delete */
-    } else {
-      let rec scan = (n, ps: list(Piece.t)) =>
-        switch (ps) {
-        | [Piece.Secondary(s), ...rest] when Secondary.is_space(s) =>
-          scan(n + 1, rest)
-        | [Piece.Secondary(s), ..._] when Secondary.is_linebreak(s) =>
-          Some((n, s.id))
-        | _ => None
-        };
-      scan(0, List.rev(fst(z.relatives.siblings)));
-    };
+/* Backspace joins a visible line at its first content. Extra
+   spaces typed by the user still go one at a time. */
+let indent_join_run = (~program, ~new_member, z: Zipper.t) =>
+  switch (snd(z.relatives.siblings)) {
+  | [Piece.Secondary(w), ..._] when Secondary.is_space(w) => false
+  | _ =>
+    Option.exists(Destruct.indentation(~program, ~new_member, z), ~f=snd)
   };
 
 /* Last linebreak (textual order) within a segment, deep */
@@ -184,6 +162,16 @@ let adjust_indent = (d: Direction.t, z: Zipper.t): Zipper.t => {
     |> Id.Set.of_list;
   let line0 = Option.is_none(first_line_lb);
   let indent = d == Direction.Right;
+  /* The gap inside the single token {} has no piece at all. Give it
+     the ordinary operand hole before indenting so the caret stays
+     between the spaces and the hole. */
+  let z =
+    switch (z.relatives) {
+    | { siblings: ([], []), ancestors: [] }
+        when indent && Selection.is_empty(z.selection) =>
+      Zipper.regrout(Left, z)
+    | _ => z
+    };
   let adjust_run = (seg: Segment.t): Segment.t =>
     if (indent) {
       [
@@ -282,7 +270,13 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
               };
             },
           );
-        [Piece.mk_secondary(w.id, text), ...level(rest)];
+        [
+          Piece.Secondary({
+            ...w,
+            content: Comment(text),
+          }),
+          ...level(rest),
+        ];
       | [p, ...rest] => [p, ...level(rest)]
       };
     let segment = Zipper.unselect_and_zip(z);
@@ -319,13 +313,53 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
  * before spacing normalization in Format(Spacing)). Lives here, not in
  * Indentation.re: PrettySegment depends on Indentation, and Zipper's
  * dependency cone reaches PrettySegment through ProbeProj. */
-let reindent_zipper = (z: Zipper.t): Zipper.t => {
-  let indent_map = Indentation.level_map(Zipper.unselect_and_zip(z));
+let reindent_zipper = (~root=Sort.Exp, z: Zipper.t): Zipper.t => {
+  let indent_map = Indentation.level_map(~root, Zipper.unselect_and_zip(z));
   ZipperBase.MapSegment.go(
     Indentation.fix_indentation_in_segment(indent_map),
     z,
   )
   |> LocalReformat.follow_comments(~before=z);
+};
+
+/* When formatting replaces the whitespace separating the caret from a
+   keyword, keep the next letter on the other side of the remaining blank. */
+let keep_keyword_space = (~before: Zipper.t, z: Zipper.t) => {
+  let beside = (z, d, f) =>
+    Option.exists(Zipper.generalized_neighbor(d, z), ~f);
+  let keyword = (z, d) =>
+    Option.exists(Zipper.neighbor_token(d, z), ~f=Language.Token.is_keyword);
+  let across = d => {
+    let other = Direction.toggle(d);
+    if (beside(before, d, Piece.is_whitespace)
+        && keyword(z, d)
+        && beside(z, other, Piece.is_whitespace)) {
+      Zipper.move(other, z)
+      |> Option.map(~f=moved
+           /* One separator between two keywords has no safe interior.
+              Keep a space on the caret's original side as well. */
+           =>
+             keyword(moved, other)
+               ? Zipper.replace_selected(
+                   other,
+                   [Piece.Secondary(Secondary.mk_space(Id.mk()))],
+                   z,
+                 )
+               : moved
+           );
+    } else {
+      None;
+    };
+  };
+  if (before.caret == Outer
+      && z.caret == Outer
+      && Selection.is_empty(before.selection)
+      && Selection.is_empty(z.selection)) {
+    List.find_map([Direction.Left, Right], ~f=across)
+    |> Option.value(~default=z);
+  } else {
+    z;
+  };
 };
 
 /* The action that `a` stands for where the caret is, and what it acts on */
@@ -388,10 +422,31 @@ let resolve =
   | Structural(_) => (a, z)
   };
 
+/* A walk across a module takes its tiles apart and puts them back
+   together. Keep the parser's original pieces on the new
+   caret path. Piece.equal ignores ids, so compare the entire piece. */
+let keep_crossed = (terms, d: Action.move, z) =>
+  switch (d) {
+  | Point(_)
+  | Start
+  | End
+  | Goal(Hole(_)) =>
+    let keep = p =>
+      switch (TermData.root_piece(Piece.id(p), terms)) {
+      | Some(old) when phys_equal(old, p) || Poly.equal(old, p) => old
+      | _ => p
+      };
+    Zipper.map_segments(ListUtil.map_keep(keep), z);
+  | Goal(TileId(_) | NextProblem(_) | BindingSiteOfIndicatedVar)
+  | Local(_)
+  | Vertical(_)
+  | Line(_) => z
+  };
+
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
-      ~has_hash,
+      ~program,
       ~settings: Language.CoreSettings.t,
       ~statics: CachedStatics.t,
       ~syntax: CachedSyntax.t,
@@ -400,8 +455,10 @@ let act =
       { zipper: z, col_target }: state,
     )
     : Action.Result.t((Zipper.t, option(Id.t))) => {
+  /* Count the same automatic spaces that Enter put before a closing brace. */
+  let new_member = settings.auto_reindent;
   let destruct = d =>
-    Destruct.go(d, z, ~root)
+    Destruct.go(~program, ~new_member, d, z, ~root)
     |> Result.of_option(~error=Action.Failure.Cant_destruct);
   switch (a) {
   | Introduce =>
@@ -428,19 +485,19 @@ let act =
     |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
-    switch (Parser.try_segment_paste(~has_hash, clipboard, z, ~root)) {
+    switch (Parser.try_segment_paste(clipboard, z, ~root)) {
     | Some(z) => ok(z)
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
-      switch (Parser.fast_paste(~has_hash, clipboard, z, ~root)) {
+      switch (Parser.fast_paste(clipboard, z, ~root)) {
       | Ok(z) =>
         print_endline("FastParse paste (" ++ n ++ "): linear path");
         ok(z);
       | Error(why) =>
         print_endline("FastParse paste fallback (" ++ n ++ "): " ++ why);
         (
-          Parser.can_splice_paste(~has_hash, clipboard, z, ~root)
+          Parser.can_splice_paste(clipboard, z, ~root)
             ? Parser.splice_paste(clipboard, z, ~root)
             /* Typed over what is selected, a bracket or a quote would go
                around it, which pasted text replaces. Read the first key
@@ -481,7 +538,7 @@ let act =
     /* Spacing can move the first unfinished opener. Check the final
        layout, including within-line spacing, against the original. */
     let render = z => {
-      let indented = reindent_zipper(z);
+      let indented = reindent_zipper(~root, z);
       if (kind == Indent) {
         indented;
       } else {
@@ -493,6 +550,7 @@ let act =
       };
     };
     PrettySegment.try_layout(~segment=MakeTerm.semantic_source, render, z)
+    |> Option.map(~f=keep_keyword_space(~before=z))
     |> return(CantFormat);
   | Format(Pretty) =>
     /* SpaceNormalize first: a no-op on parsed buffers (they can't
@@ -503,6 +561,7 @@ let act =
       seg |> SpaceNormalize.go_with_comments |> PrettySegment.try_prettify
     )
     |> Option.map(~f=LocalReformat.keep_inner_caret(~before=z))
+    |> Option.map(~f=keep_keyword_space(~before=z))
     |> return(CantFormat)
   | Buffer(a) =>
     Buffer.go(
@@ -562,18 +621,15 @@ let act =
              }
            )
        )
+    |> Option.map(~f=keep_crossed(syntax.term_data, d))
     |> return(Cant_move)
   | Unselect => ok(Move.unselect_at_focus(z))
   /* A suggestion can shrink as it is accepted, but growing it would
      put the user's own code in the part that Clear discards. */
   | Select(Resize(Local(Left, _))) when z.selection.mode == Buffer(Parsed) =>
     ok(z)
-  | Select(Resize(Local(d, ByToken))) =>
-    Select.local(d, z) |> return(Cant_select)
-  | Select(Resize(Local(d, ByChar))) =>
-    Select.local_by_char(d, z) |> return(Cant_select)
-  | Select(Resize(Local(d, BySmart))) =>
-    Select.local_smart(d, z) |> return(Cant_select)
+  | Select(Resize(Local(d, size))) =>
+    Select.local(size, d, z) |> return(Cant_select)
   | Select(Resize(Vertical(d, chunkiness))) =>
     Select.vertical(
       ~col_target=Option.value(col_target, ~default=0),
@@ -651,26 +707,12 @@ let act =
     | None => Error(Cant_select)
     }
   | Select(ToggleFocus) => ok(Zipper.toggle_focus(z))
-  | Select(SetFocus(d)) => ok(Zipper.set_focus(z, d))
+  | Select(SetFocus(d)) => ok(Zipper.focus_on(d, z))
   | Destruct(d) =>
-    let join =
-      switch (d) {
-      | Local(Left, ByChar) when settings.indentation_ux =>
-        switch (indent_join_run(z)) {
-        | Some((n, lb_id)) =>
-          /* width gate: see indent_join_run */
-          let level =
-            Indentation.level_of(
-              ~target_id=lb_id,
-              Zipper.unselect_and_zip(z),
-            );
-          n <= level ? Some(n) : None;
-        | None => None
-        }
-      | _ => None
-      };
-    switch (join) {
-    | Some(_) =>
+    switch (d) {
+    | Local(Left, ByChar)
+        when
+          settings.indentation_ux && indent_join_run(~program, ~new_member, z) =>
       /* indentation + linebreak go in one action (one undo step).
          Adaptive: destruct's own whitespace cleanup can consume more
          than one piece per call, so re-inspect the left neighbor each
@@ -682,7 +724,8 @@ let act =
             ? `Space : Secondary.is_linebreak(w) ? `Linebreak : `Other
         | _ => `Other
         };
-      let delete_space = z => Destruct.go(d, z, ~root) |> Option.map(~f=fst);
+      let delete_space = z =>
+        Destruct.go(~program, ~new_member, d, z, ~root) |> Option.map(~f=fst);
       let rec del_run = (~fuel=10000, z) =>
         fuel <= 0
           ? Some(z)
@@ -695,7 +738,8 @@ let act =
             }
           );
       del_run(z) |> return(Cant_destruct);
-    | None =>
+    | Local(_)
+    | Line(_) =>
       let comment_join =
         switch (d, settings.indentation_ux, comment_indent_prefix(z)) {
         | (Local(Left, ByChar), true, Some((prefix, spaces, suffix))) =>
@@ -724,15 +768,30 @@ let act =
       | Some(z) => ok(z)
       | None => destruct(d)
       };
-    };
-  | Insert(char) => z |> Insert.key(char, ~root) |> return(Cant_insert)
+    }
+  | Insert(char) =>
+    z
+    |> Insert.go(~auto_reindent=settings.auto_reindent, char, ~root)
+    |> return(Cant_insert)
   | ApplyCompletion(Next) =>
+    /* Keep the caret in front of an accepted member separator so
+       the next key fills the inner definition's body. */
+    let finish = (separator, result) =>
+      (
+        switch (separator) {
+        | None => result
+        | Some(token) =>
+          result
+          |> Option.bind(~f=z => Settle.type_text([token], z, ~root))
+          |> Option.bind(~f=Move.by_char(Left))
+        }
+      )
+      |> return(Cant_put_down);
     switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
-    | Some((z, `Plain(text))) =>
-      Settle.type_text(Token.to_list(text), z, ~root)
-      |> return(Cant_put_down)
-    | Some((z, `ProtectHoles(text, after))) =>
+    | Some((z, `Plain(text), separator)) =>
+      Settle.type_text(Token.to_list(text), z, ~root) |> finish(separator)
+    | Some((z, `ProtectHoles(text, after, protect_right), separator)) =>
       /* Parse the short completion with its leading hole as a marker TILE:
          ordinary regrouting would move an implicit hole ahead of the user's
          spaces. Restore protected holes and the new marker after all shards
@@ -753,7 +812,6 @@ let act =
         );
       /* Preserve the positions of existing operand holes and their spaces
          on both sides of the caret while the parser reassembles the tile. */
-      let protect_right = CompletionQuery.accepts_right_hole(z);
       let (mark, restore) =
         Zipper.hole_markers(
           ~protect=_ => true,
@@ -787,8 +845,8 @@ let act =
            after == ""
              ? Some(z) : type_part(after, Settle.trigger(z, ~root));
          })
-      |> return(Cant_put_down);
-    }
+      |> finish(separator);
+    };
   | ApplyCompletion(All) => ok(Materialize.all(z, ~root))
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id) |> return(Cant_put_down)
@@ -809,18 +867,10 @@ let act =
   };
 };
 
-/* Ask once for the paste gate, indentation and reassociation. */
-let writes_hash = (a: Action.t) =>
-  switch (a) {
-  | Insert(key) => Token.is_comment_delim(key)
-  | Paste(text) => Language.QuotedText.has_hash(text)
-  | _ => false /* Other commands change delimiters as pieces. */
-  };
-
 /* The indentation to give what `a` completed or put in, from what the code is
    before. That changes only whitespace, in which no form or sort can change. */
 let reformat =
-    (~has_hash, ~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
+    (~root, ~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
     : (Zipper.t => Zipper.t) => {
   let pieces_before = () =>
     LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
@@ -828,6 +878,7 @@ let reformat =
      shards lets them come together. */
   let completed = () =>
     LocalReformat.go(
+      ~root,
       ~before=LocalReformat.snapshot(~enabled=settings.auto_reindent, z),
     );
   switch (a) {
@@ -846,12 +897,9 @@ let reformat =
     let comment_pieces =
       LocalReformat.snapshot_pieces(
         ~enabled=
-          String.contains(clipboard, '\n')
-          && has_hash
-          && Zipper.equal_caret(z.caret, Outer)
-          /* A pasted continuation belongs to an existing comment,
-             even at its unfinished Outer edge. */
-          && Option.is_none(Zipper.in_comment(z)),
+          String.contains(clipboard, '#')
+          && String.contains(clipboard, '\n')
+          && Zipper.equal_caret(z.caret, Outer),
         z,
       );
     (
@@ -861,14 +909,14 @@ let reformat =
              ~before_pieces=comment_pieces,
            )
         |> completed
-        |> LocalReformat.go_region(~before_pieces)
+        |> LocalReformat.go_region(~root, ~before_pieces)
     );
   /* agent edits funnel pasted code through introduce with indentation
      stripped; re-indent new lines like user Paste */
   | Structural(_) =>
     let completed = completed();
     let before_pieces = pieces_before();
-    (z => z |> completed |> LocalReformat.go_region(~before_pieces));
+    (z => z |> completed |> LocalReformat.go_region(~root, ~before_pieces));
   | Introduce
   | Reparse
   | Copy
@@ -886,7 +934,7 @@ let reformat =
 /* What `a` made of the settled `was`, settled */
 let settle =
     (
-      ~has_hash,
+      ~neighbours,
       ~grout_id,
       ~statics: CachedStatics.t,
       ~was: Zipper.t,
@@ -895,13 +943,14 @@ let settle =
       z: Zipper.t,
     )
     : Zipper.t => {
-  let settle = Settle.go(~writes_hash=has_hash, ~was, ~root);
   let trigger = z =>
     Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
   switch (a) {
   /* Layout keeps the code. Structural edits and comments settle before
      computing statics or reselecting lines. A selection can cut through
      a form that would be reassembled across one of its ends. */
+  | ToggleLineComment
+  | Structural(_) when neighbours => Settle.go(~was, z, ~root)
   | AdjustIndent(_)
   | Format(_)
   | ToggleLineComment
@@ -910,12 +959,20 @@ let settle =
      before another action can read the code or dismiss the rest. */
   | Select(Resize(Local(Right, _)))
       when was.selection.mode == Buffer(Parsed) =>
-    settle(z)
-  | _ when !Action.is_edit(a) => z
+    Settle.go(~was, z, ~root)
   | Paste(_) =>
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
-    settle(~settled=fst(z.relatives.siblings), z) |> trigger
+    let z =
+      Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root)
+      |> trigger;
+    /* A paste into an empty editor or over the whole program has no
+       surviving tiles. Avoid taking the pasted program apart. */
+    switch (was.relatives) {
+    | { ancestors: [], siblings: ([] | [Grout(_)], [] | [Grout(_)]) } => z
+    | _ => Reassociate.preserve_ids(~was, `Paste, z)
+    };
+  | _ when !Action.is_edit(a) => z
   | Reparse
   | Buffer(_)
   | Copy
@@ -947,7 +1004,8 @@ let settle =
       | _ => Right
       };
     let z =
-      settle(
+      Settle.go(
+        ~was,
         ~d,
         ~grout_id?,
         ~deleted=
@@ -975,6 +1033,7 @@ let settle =
         /* The hole that is introduced, as in `B(?)`, is to be filled. */
         ~merge_tokens=a != Introduce,
         z,
+        ~root,
       );
     switch (a) {
     | Insert(_)
@@ -1003,26 +1062,169 @@ let settle =
   };
 };
 
-let go =
-    (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
-    : Action.Result.t(Zipper.t) => {
-  let was = state.zipper;
-  let (a, z) = resolve(~settings, ~root, a, was);
-  let has_hash = writes_hash(a);
-  let reformat = reformat(~has_hash, ~settings, a, z);
-  act(
-    ~has_hash,
-    ~settings,
-    ~statics,
-    ~syntax,
-    ~root,
-    a,
+/* A pane bounds the operands of a command. Its result still belongs
+   to the program: put the pieces back before repairing syntax. */
+type scope = {
+  anchor: Language.Id.t,
+  view: Zipper.t,
+  layout: CachedSyntax.t,
+  sort: Sort.t,
+  put: Zipper.t => Zipper.t,
+  neighbours: bool,
+};
+
+/* Putting an unchanged zipper back must preserve structural sharing.
+   Clearing or replacing text also clears the probes it owned. */
+let restore = (~syntax, scope, a: Action.t, was: Zipper.t, changed: Zipper.t) =>
+  switch (scope) {
+  | None => changed
+  | Some({ anchor, view, layout, put, _ }) =>
+    let refractors =
+      switch (a) {
+      | Reparse
+      | Probe(RemoveAll) =>
+        ProbePerform.remove_in(~syntax, anchor, layout.segment, view).
+          refractors
+      | Probe(
+          ToggleManual | ToggleAuto | ToggleStatics | ShowSteps(_) | HideSteps |
+          StepInto(_) |
+          Pin(_),
+        )
+      | Buffer(_)
+      | Paste(_)
+      | Copy
+      | Cut
+      | Project(_)
+      | Move(_)
+      | Select(_)
+      | Unselect
+      | Destruct(_)
+      | Insert(_)
+      | Put_down
+      | ApplyCompletion(_)
+      | Introduce
+      | Format(_)
+      | AdjustIndent(_)
+      | ToggleLineComment
+      | Structural(_) => changed.refractors
+      };
+    let z =
+      phys_equal(view.relatives, changed.relatives)
+      && Zipper.equal_caret(view.caret, changed.caret)
+      && phys_equal(view.selection, changed.selection)
+        ? was : put(changed);
     {
-      ...state,
-      zipper: z,
-    },
-  )
-  |> Result.map(~f=((z', grout_id)) =>
-       settle(~has_hash, ~grout_id, ~statics, ~was, ~root, a, z') |> reformat
-     );
+      ...z,
+      refractors,
+    };
+  };
+
+/* A key on a single visible token can retype it, for example when
+   opening a quote. Give it the same grammar as typing. A line or a
+   run of spaces still has to be taken from the bounded editor. */
+let token_edit = (a: Action.t, z: Zipper.t) => {
+  let touches = d =>
+    z.caret != Outer
+    || Option.exists(Zipper.generalized_neighbor(d, z), ~f=p =>
+         !Piece.is_whitespace(p)
+       );
+  Selection.is_empty(z.selection)
+  && (
+    switch (a) {
+    | Destruct(Local(d, _)) => touches(d)
+    | Cut => touches(Left)
+    | Destruct(Line(_))
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Project(_)
+    | Move(_)
+    | Select(_)
+    | Unselect
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Introduce
+    | Probe(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => false
+    }
+  );
+};
+
+let go =
+    (~scope=?, ~settings, ~statics, ~syntax, ~root, a: Action.t, state: state)
+    : Action.Result.t(Zipper.t) => {
+  switch (a) {
+  /* An image can give us no text. Refuse it before resolve removes
+     a selection that starts or ends inside a token. */
+  | Paste("") => Error(CantPaste)
+  | _ =>
+    let (sort, layout, view) =
+      switch (scope) {
+      | None => (root, syntax, state.zipper)
+      | Some({ sort, layout, view, _ }) =>
+        /* Probe ranges and comment columns belong to the whole program.
+           The indicated token and deletion range still come from the pane. */
+        let layout =
+          switch (a) {
+          | Probe(_)
+          | Destruct(_) => syntax
+          | Reparse
+          | Buffer(_)
+          | Paste(_)
+          | Copy
+          | Cut
+          | Project(_)
+          | Move(_)
+          | Select(_)
+          | Unselect
+          | Insert(_)
+          | Put_down
+          | ApplyCompletion(_)
+          | Introduce
+          | Format(_)
+          | AdjustIndent(_)
+          | ToggleLineComment
+          | Structural(_) => layout
+          };
+        let view =
+          Selection.is_buffer(state.zipper.selection)
+            ? view : Zipper.clear_buffer(view);
+        (sort, layout, view);
+      };
+    let (a, z) = resolve(~settings, ~root=sort, a, view);
+    let (scope, sort, layout, z) =
+      Option.is_some(scope) && token_edit(a, z)
+        ? (None, root, syntax, state.zipper) : (scope, sort, layout, z);
+    let program = Option.is_some(scope) ? state.zipper : z;
+    let reformat = reformat(~root, ~settings, a, program);
+    act(
+      ~program=(root, program),
+      ~settings,
+      ~statics,
+      ~syntax=layout,
+      ~root=sort,
+      a,
+      {
+        ...state,
+        zipper: z,
+      },
+    )
+    |> Result.map(~f=((changed, grout_id)) =>
+         restore(~syntax, scope, a, state.zipper, changed)
+         |> settle(
+              ~neighbours=Option.exists(scope, ~f=s => s.neighbours),
+              ~grout_id,
+              ~statics,
+              ~was=state.zipper,
+              ~root,
+              a,
+            )
+         |> reformat
+       );
+  };
 };

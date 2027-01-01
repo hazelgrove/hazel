@@ -7,7 +7,10 @@ open Exp;
 
 let exp_to_segment =
   ExpToSegment.(
-    exp_to_segment(~settings=Settings.of_core(~inline=true, CoreSettings.on))
+    exp_to_segment(
+      ~ctx=in_scope_everywhere,
+      ~settings=Settings.of_core(~inline=true, CoreSettings.on),
+    )
   );
 /* Hazel currently supplies livelits through Ctx. Give ^slider an expansion
    that reads its model as an expression, then change the definition alone.
@@ -78,9 +81,10 @@ let probed = () => {
       ~env=Builtins.env_init,
       elab,
     );
+  let probes = EvaluatorState.get_probes(state);
   let values =
     List.concat_map(own^, ~f=id =>
-      Sample.Map.lookup(id, state.probes) |> Option.value(~default=[])
+      Sample.Map.lookup(id, probes) |> Option.value(~default=[])
     )
     |> List.map(~f=(sample: Sample.t) => sample.value);
   check(list(dhexp_typ), "the probe's values", [parse_exp("12")], values);

@@ -23,36 +23,25 @@ let is_in_user_code = (~info_map: Statics.Map.t, id: Id.t): bool =>
 let get_fn_info =
     (~info_map: Statics.Map.t, app_id: Id.t)
     : (option(string), option(Id.t)) =>
-  switch (Statics.Map.lookup(app_id, info_map)) {
-  | Some(InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ })) =>
-    let fn_id = Exp.rep_id(fn_exp);
-    switch (fn_exp.term) {
-    | Var(name) =>
-      /* Look up binding site for the variable.
-       * Skip for built-in names: their FixF patterns create context entries
-       * with fresh IDs that aren't navigable tiles in the user's zipper. */
-      let body_id: option(Id.t) =
-        if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
-          None;
-        } else {
-          Statics.Map.lookup(fn_id, info_map)
-          |> Option.bind(~f=Info.get_binding_site);
-        };
-      (Some(name), body_id);
-    | Constructor(name, _) =>
-      let body_id =
-        Statics.Map.lookup(fn_id, info_map)
-        |> Option.bind(~f=Info.get_binding_site);
-      (Some(name), body_id);
-    | Fun(_) =>
-      /* Anonymous function - the fn_exp itself is the body */
-      (Some({js|λ|js}), Some(fn_id))
-    | BuiltinFun(name) =>
-      /* Built-in functions have no user-visible body */
-      (Some(name), None)
-    | _ => (Some("fn"), None)
-    };
-  | _ => (None, None)
+  switch (Option.bind(Statics.Map.lookup(app_id, info_map), ~f=Info.callee)) {
+  | None => (None, None)
+  | Some(head) =>
+    let id = Exp.rep_id(head);
+    let target =
+      switch (head.term) {
+      | Var(_)
+      | Constructor(_) =>
+        /* Statics excludes builtins and resolves local shadowing. */
+        Option.bind(
+          Statics.Map.lookup(id, info_map),
+          ~f=Info.get_binding_site,
+        )
+      | Fun(_) => Some(id)
+      /* A computed function has no single definition in the written head.
+         The call frame can still supply its target. */
+      | _ => None
+      };
+    (Some(ProbeProj.callee_name(head)), target);
   };
 
 /* Jump to syntax location */
@@ -98,72 +87,30 @@ let get_call_site_target =
     : find_nearest_user_app(~info_map, ~call_stack, ~from_index=index - 1);
 };
 
-/* Whether a call-stack name (possibly suffixed with "+") names a builtin. */
-let is_builtin_stack_name = (stack_name: option(string)): bool =>
-  Option.exists(stack_name, ~f=n =>
-    Option.is_some(
-      Environment.lookup(
-        Builtins.env_init,
-        String.chop_suffix_if_exists(n, ~suffix="+"),
-      ),
-    )
-  );
-
-/* Get the definition jump target for a breadcrumb entry.
- * Used for the "body" icon at the end of the bar.
- * Tier 1: body_id from statics. Tier 2: fn_def_id from Closure.
- * Skips built-in names (non-navigable IDs). */
-let get_definition_target =
-    (
-      ~info_map: Statics.Map.t,
-      ~app_id: Id.t,
-      ~fn_def_id: option(Id.t),
-      ~stack_name: option(string),
-    )
-    : option(Id.t) =>
-  if (is_builtin_stack_name(stack_name)) {
-    None;
-  } else {
-    let (_, body_id_opt) = get_fn_info(~info_map, app_id);
-    Option.first_some(body_id_opt, fn_def_id);
+/* A closure can point into the implementation of a builtin. Test its
+   location, since a user function can have the same name. A pin created
+   before entering the call has only the application id. */
+let get_definition_target = (~info_map, frame: CallStack.frame) => {
+  let recorded =
+    Option.filter(frame.fn_def_id, ~f=is_in_user_code(~info_map));
+  let (_, binding) = get_fn_info(~info_map, frame.id);
+  let fn =
+    Option.first_some(recorded, binding)
+    |> Option.bind(~f=id => Statics.Map.lookup(id, info_map));
+  switch (fn) {
+  | Some(InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
+    Some(Pat.rep_id(pat))
+  /* Only a written function literal has a parameter to jump to.
+     Otherwise prefer the declaration at the call site. */
+  | Some(_)
+  | None => Option.first_some(binding, recorded)
   };
-
-/* Get the parameter pattern target for a breadcrumb's body icon.
- * Looks up the function literal in info_map and extracts the
- * parameter pattern ID from Fun(pat, _, _, _). */
-let get_param_target =
-    (
-      ~info_map: Statics.Map.t,
-      ~app_id: Id.t,
-      ~fn_def_id: option(Id.t),
-      ~stack_name: option(string),
-    )
-    : option(Id.t) =>
-  if (is_builtin_stack_name(stack_name)) {
-    None;
-  } else {
-    /* First, find the function definition ID */
-    let fn_id_opt =
-      switch (fn_def_id) {
-      | Some(_) => fn_def_id
-      | None =>
-        let (_, body_id_opt) = get_fn_info(~info_map, app_id);
-        body_id_opt;
-      };
-    switch (fn_id_opt) {
-    | None => None
-    | Some(fn_id) =>
-      switch (Statics.Map.lookup(fn_id, info_map)) {
-      | Some(InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
-        Some(Pat.rep_id(pat))
-      | _ => None
-      }
-    };
-  };
+};
 
 /* Windowed breadcrumb display: when the call stack has more entries than
  * fit in the available space, we show entry 0 (outermost call), a sliding
  * window around the focused entry, and ellipsis markers for collapsed ranges.
+ * If even that is too wide, keep the focused call alone.
  *
  * The window slides as the user navigates with arrow keys or clicks. */
 type visible_item =
@@ -198,20 +145,13 @@ let visible_char_cost =
 let bar_overhead_chars = 20;
 
 let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
-  if (n == 0) {
-    [];
-  } else if (n <= cap) {
+  if (n <= cap) {
     List.init(n, ~f=i => Entry(i));
-  } else if (cap <= 0) {
-    [];
-  } else if (cap == 1) {
-    [Entry(0)];
-  } else if (cap == 2) {
-    [Entry(0), Ellipsis];
   } else {
-    /* cap >= 3, n > cap */
-    let effective_focus = max(focus, 0);
-    if (effective_focus <= cap - 2) {
+    let effective_focus = min(n - 1, max(focus, 0));
+    if (cap < 3) {
+      [Entry(effective_focus)];
+    } else if (effective_focus <= cap - 2) {
       /* Case A: Focus near start — right ellipsis only */
       List.init(cap - 1, ~f=i => Entry(i)) @ [Ellipsis];
     } else if (effective_focus >= n - (cap - 2)) {
@@ -249,24 +189,22 @@ let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
     };
   };
 
-/* Find the largest cap where the selected entries fit within the budget.
- * Searches from n down to 3 — since higher cap always means more characters,
- * the first cap that fits is optimal. */
-let compute_dynamic_cap =
-    (~names: array(string), ~focus: int, ~budget: int): int => {
+/* Try the whole stack, then shorter windows. A partial path needs at
+   least three slots for the outer call, an ellipsis and the focus.
+   At top level (focus -1) the outer call is the first jump target. */
+let fit_calls = (~names, ~focus, ~budget) => {
   let n = Array.length(names);
-  let rec find = (cap: int): int =>
-    if (cap <= 2) {
-      max(1, min(3, n));
+  let rec fit = cap => {
+    let items = compute_visible(~n, ~focus, ~cap);
+    if (cap <= 1 || visible_char_cost(items, names) <= budget) {
+      items;
     } else {
-      let items = compute_visible(~n, ~focus, ~cap);
-      if (visible_char_cost(items, names) <= budget) {
-        cap;
-      } else {
-        find(cap - 1);
-      };
+      fit(cap - 1);
     };
-  find(n);
+  };
+  /* Every item costs at least its separator. Bound the search by the
+     pane even for a recursive call stack thousands of frames deep. */
+  fit(min(n, max(1, budget / separator_chars)));
 };
 
 /* Keyboard handler for navigation */
@@ -314,15 +252,23 @@ let key_handler =
   };
 };
 
+/* The measured bar can change width without another editor action.
+   Only a rendered stack has a window of calls to fit again. */
+let fitted_at = ref(None: option(int));
+let needs_reflow = () =>
+  Option.exists(fitted_at^, ~f=width => width != JsUtil.focus_bar_width());
+
 /* Main view function */
 let view =
     (
       ~globals: Globals.t,
+      ~scoped,
       ~refractors: Zipper.Refractor.t,
       ~info_map: Statics.Map.t,
       ~indicated_id as _: option(Id.t),
     )
-    : Node.t =>
+    : Node.t => {
+  fitted_at := None;
   /* Hide when call stack is empty, unless auto-probe mode keeps bar visible */
   if (refractors.sample_focus.call_stack == []
       && globals.settings.autoprobe_mode == AutoProbe.Off) {
@@ -362,12 +308,7 @@ let view =
       );
 
     /* Compute dynamic capacity based on actual bar width and entry names */
-    let bar_width_px =
-      try(
-        Js_of_ocaml.Dom_html.getElementById("sample-focus-bar")##.clientWidth
-      ) {
-      | _ => 600
-      };
+    let bar_width_px = Util.JsUtil.focus_bar_width();
     let available_chars =
       int_of_float(
         float_of_int(bar_width_px) /. globals.live.font_metrics.col_width,
@@ -450,10 +391,16 @@ let view =
         div(
           ~attrs=[
             Attr.classes(entry_classes),
-            Attr.title(entry_tooltip),
+            Attr.title(display_text ++ " — " ++ entry_tooltip),
             Attr.on_pointerdown_js_of_ocaml(on_entry_click),
           ],
-          pin_icon @ [text(display_text)],
+          pin_icon
+          @ [
+            span(
+              ~attrs=[Attr.class_("breadcrumb-name")],
+              [text(display_text)],
+            ),
+          ],
         );
 
       let sep_ghost = i > index + 1;
@@ -489,9 +436,8 @@ let view =
           ),
         ];
       } else {
-        let n = List.length(call_stack);
-        let cap = compute_dynamic_cap(~names, ~focus=index, ~budget);
-        let visible = compute_visible(~n, ~focus=index, ~cap);
+        fitted_at := Some(bar_width_px);
+        let visible = fit_calls(~names, ~focus=index, ~budget);
         List.concat_map(
           ~f=
             item =>
@@ -512,24 +458,7 @@ let view =
     let body_icon =
       switch (List.last(call_stack)) {
       | Some(last_frame) =>
-        let param_target =
-          get_param_target(
-            ~info_map,
-            ~app_id=last_frame.id,
-            ~fn_def_id=last_frame.fn_def_id,
-            ~stack_name=last_frame.name,
-          );
-        let def_target =
-          switch (param_target) {
-          | Some(_) => param_target
-          | None =>
-            get_definition_target(
-              ~info_map,
-              ~app_id=last_frame.id,
-              ~fn_def_id=last_frame.fn_def_id,
-              ~stack_name=last_frame.name,
-            )
-          };
+        let def_target = get_definition_target(~info_map, last_frame);
         switch (def_target) {
         | Some(target_id) =>
           let on_body_click = evt => {
@@ -558,23 +487,34 @@ let view =
       | None => []
       };
 
-    let clear_all_button =
+    /* Automatic mode belongs to the whole slide. Clearing this editor
+       may remove only the probes the user put in it. */
+    let clear_all_button = {
+      let (label, title) =
+        scoped
+          ? (
+            "Clear placed probes here",
+            "Keep automatic probes and probes in other definitions",
+          )
+          : ("Clear all", "Remove all probes");
+      let clear = _ => {
+        let remove = globals.inject_global(ActiveEditor(Probe(RemoveAll)));
+        scoped
+          ? remove
+          : Effect.Many([
+              globals.inject_global(Set(SetAutoprobe(AutoProbe.Off))),
+              remove,
+            ]);
+      };
       span(
         ~attrs=[
           Attr.classes(["clear-all"]),
-          Attr.title("Remove all probes"),
-          Attr.on_pointerdown_js_of_ocaml(_
-            /* also switch auto-probe off, else the auto system repopulates
-               the probes we just cleared */
-            =>
-              Effect.Many([
-                globals.inject_global(Set(SetAutoprobe(AutoProbe.Off))),
-                globals.inject_global(ActiveEditor(Probe(RemoveAll))),
-              ])
-            ),
+          Attr.title(title),
+          Attr.on_pointerdown_js_of_ocaml(clear),
         ],
-        [text("Clear all")],
+        [text(label)],
       );
+    };
 
     div(
       ~attrs=[
@@ -597,3 +537,4 @@ let view =
       ],
     );
   };
+};

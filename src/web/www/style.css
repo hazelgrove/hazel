@@ -1,6 +1,7 @@
 @import "style/fonts.css";
 @import "style/theme-generated.css";
 @import "style/variables.css";
+@import "style/sorts.css";
 @import "style/animations.css";
 @import "style/loading.css";
 @import "style/editor.css";
@@ -15,6 +16,7 @@
 @import "style/agent/agent-chat-messages.css";
 @import "style/probesystem.css";
 @import "style/sidebar.css";
+@import "style/outline.css";
 @import "style/settings-panel.css";
 @import "style/exercise-mode.css";
 @import "style/tutorial-mode.css";
@@ -88,7 +90,7 @@ select {
 
 /* PAGE */
 
-#page {
+#page-layout {
   position: fixed;
   top: 0;
   left: 0;
@@ -142,6 +144,23 @@ textarea {
   left: 100%;
 }
 
+#copy-toast {
+  position: fixed;
+  bottom: 3em;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--bottom-bar-z);
+  pointer-events: none;
+  color: var(--text-strong);
+  background: var(--surface-default);
+  border-radius: 0.4em;
+}
+
+#copy-toast:not(:empty) {
+  padding: 0.4em 0.8em;
+  border: 1px solid var(--border-default);
+}
+
 #main {
   grid-row: 3 / span 1;
   grid-column: 1 / span 1;
@@ -159,8 +178,8 @@ textarea {
   border-left: 0.6px solid var(--border-default);
   background-color: var(--surface-default);
   position: relative;
-  min-width: 300px;
-  width: 400px;
+  flex: none;
+  max-width: max(300px, 50vw);
   scrollbar-color: var(--main-scroll-thumb) var(--surface-none);
   scrollbar-width: thin;
 }
@@ -361,17 +380,26 @@ textarea {
   z-index: calc(var(--top-bar-z) - 1);
   display: flex;
   align-items: center;
-  gap: 0.5em;
+  gap: min(0.5em, 3%);
   background-color: var(--ui-bkg);
   border-bottom: 0.6px solid var(--border-default);
-  padding: 0 0.75em 0 0.3em;
+  padding: 0 min(0.75em, 4%) 0 min(0.3em, 2%);
   font-family: var(--code-font);
   height: 2.2em;
-  overflow: hidden;
+  container: call-bar / inline-size;
+  /* Keep the actions reachable even when only the call fits. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   transition: height 125ms ease-out;
 }
 
+/* The label takes only space left over by the calls and controls. */
 #sample-focus-bar .title {
+  flex: 1 1 0;
+  max-width: max-content;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 0.85em;
   font-family: var(--ui-font);
   color: var(--text-inverse);
@@ -403,12 +431,22 @@ textarea {
 }
 
 #sample-focus-bar .breadcrumb-entry {
+  min-width: 0;
   cursor: pointer;
   padding: 0 0.4em;
   border-radius: 1em;
   color: var(--text-accent);
   transition: background-color 0.1s;
   position: relative;
+}
+
+/* When one name is wider than the bar, shorten only the text.
+   The pin sits outside the entry. */
+#sample-focus-bar .breadcrumb-name {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #sample-focus-bar .breadcrumb-entry:hover {
@@ -539,6 +577,48 @@ textarea {
 
 #sample-focus-bar .clear-all:hover {
   background-color: var(--surface-highlight);
+}
+
+/* Below the space for the controls alone, drop the decoration.
+   Keep a letter and an ellipsis beside the jump-to-body button. */
+@container call-bar (width < 20ch) {
+  #sample-focus-bar:has(.breadcrumb-entry) .title,
+  #sample-focus-bar .breadcrumb-separator {
+    display: none;
+  }
+
+  /* Without the separator, leave room for the pin beyond its entry. */
+  #sample-focus-bar .breadcrumb-entry:has(> .pin-icon) {
+    margin-inline-end: 0.5em;
+  }
+
+  #sample-focus-bar .breadcrumb-body {
+    flex: none;
+  }
+}
+
+/* At phone and sidebar widths reserve room for both actions. The
+   clear button keeps its label in the DOM and its existing tooltip. */
+@container call-bar (width < 14ch) {
+  #sample-focus-bar .breadcrumbs {
+    gap: 0;
+  }
+
+  #sample-focus-bar .breadcrumb-entry,
+  #sample-focus-bar .breadcrumb-body {
+    padding-inline: 0.05em;
+  }
+
+  #sample-focus-bar .clear-all {
+    font-size: 0;
+    padding: 0;
+  }
+
+  #sample-focus-bar .clear-all::before {
+    content: "×";
+    font-size: 0.875rem;
+    padding: 0 0.15em;
+  }
 }
 
 #bottom-bar {

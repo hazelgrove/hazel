@@ -16,7 +16,11 @@ type lexed = {
 /* A program's tokens as Menhir's lexer cuts them, each with the space and
    comments before it, and what follows the last. None if it can't lex it. */
 let lex_with_gaps: string => option(lexed);
+/* Convert Menhir's parse directly, retaining the source's hole tokens. */
+let term_of_lexed: lexed => option(Language.Exp.t);
 type materialize = (string, Segment.t) => option(Piece.t);
+/* Whether the source integer has this canonical decimal print. */
+let int_matches_print: (string, string) => bool;
 /* Whether two float tokens spell the same float */
 let float_equal_toks: (string, string) => bool;
 type parsed = {
@@ -27,6 +31,7 @@ let parsed_of_text:
   (
     ~materialize: materialize=?,
     ~loading: bool=?,
+    ~spans: ref(SourceSpans.t)=?,
     ~collect_refractors: bool=?,
     ~root: Sort.t,
     string

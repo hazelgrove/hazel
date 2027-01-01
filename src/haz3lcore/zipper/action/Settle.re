@@ -161,7 +161,15 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
     | [_, _, ..._] => List.exists(tokens, ~f=is_symbol)
     };
   let wanted = is_run ? Form.tokens_of_run(String.concat(tokens)) : tokens;
-  if (List.equal(String.equal, tokens, wanted)) {
+  /* Reassociate joins the number with its first tile's id. Retyping
+     the minus here would only split the number again and lose that id. */
+  if (List.equal(String.equal, tokens, wanted)
+      || (
+        switch (wanted) {
+        | [word] => Token.has_negative_exponent(word)
+        | _ => false
+        }
+      )) {
     z;
   } else {
     let length = List.sum((module Int), ~f=Token.length);
@@ -210,7 +218,12 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
       | (Left | Right, Outer | Inner(_), _) => z
       };
     };
-    Option.value(recut, ~default=z);
+    /* With a number before a symbol (cut the space in `1 ./x`),
+       difference may have to retype even the unchanged final word. */
+    switch (recut) {
+    | None => z
+    | Some(typed) => Reassociate.preserve_ids(~was=z, `Recut, typed)
+    };
   };
 };
 
@@ -323,7 +336,6 @@ let close_empty_pairs = (z: Zipper.t): Zipper.t =>
 let settle =
     (
       ~is_step: bool,
-      ~writes_hash=false,
       ~was: Zipper.t,
       ~settled: Segment.t=[],
       ~d: Direction.t=Right,
@@ -359,9 +371,7 @@ let settle =
     let deleted = deleted || !List.is_empty(selected_code(was));
     let was = program(was);
     let reassociate = z =>
-      is_step
-        ? z
-        : Reassociate.go(~was, ~join=merge_tokens, ~writes_hash, ~root, ~d, z);
+      is_step ? z : Reassociate.go(~was, ~join=merge_tokens, ~root, z);
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
     | [] =>
@@ -387,11 +397,12 @@ let settle =
 let go = settle(~is_step=false);
 let step = (~was, z, ~root) => settle(~is_step=true, ~was, z, ~root);
 
-let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
+let trigger =
+    (~on_projector=?, ~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let expanded = Triggers.insert(~ci, z);
+    let expanded = Triggers.insert(~on_projector?, ~ci, z);
     loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
   };
 
@@ -403,16 +414,14 @@ let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
 let ended_operand = (~last: string, z: Zipper.t): bool =>
   Poly.(z.caret == Outer)
   && (
-    Token.is_quote_delim(last)
+    Token.is_string_or_comment_delim(last)
     || String.equal(last, ")")
     && !
          Option.exists(
            Zipper.neighbor_token(Left, z),
            ~f=String.is_suffix(~suffix=")"),
          )
-  )
-  /* A quote or trigger in an unfinished comment is still its text. */
-  && Option.is_none(Zipper.in_comment(z));
+  );
 
 let type_text =
     (
@@ -421,6 +430,7 @@ let type_text =
       ~auto_indent=true,
       ~apart=false,
       ~defer_triggers=false,
+      ~on_projector=?,
       cs,
       z: Zipper.t,
       ~root,
@@ -436,14 +446,8 @@ let type_text =
       | Some(next) =>
         let next = step(~was=z, next, ~root);
         let next =
-          switch (Token.comment(c)) {
-          | Some(UnclosedComment(_))
-              when Option.is_some(Zipper.in_comment(next)) =>
-            Reassociate.comments(~root, next)
-          | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))
-          | None => next
-          };
-        let next = defer_triggers ? next : trigger(~loading, next, ~root);
+          defer_triggers
+            ? next : trigger(~on_projector?, ~loading, next, ~root);
         /* Text restored from a comment or a quote has the same word
            boundaries as text pasted key by key. */
         let apart = !List.is_empty(rest) && ended_operand(~last=c, next);

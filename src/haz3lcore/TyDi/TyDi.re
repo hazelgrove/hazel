@@ -7,13 +7,23 @@ open Poly;
  * Adjust this value to control when suggestions first appear. */
 let min_prefix_len = 2;
 
+/* A completion prefix must be a whole token immediately before the caret. */
+let prefix_tile = (z: Zipper.t) =>
+  switch (z.caret) {
+  | Outer => Zipper.adjacent_monotile(Left, z)
+  | Inner(_) => None
+  };
+
+let token_to_left = z =>
+  Option.map(prefix_tile(z), ~f=t => Tile.token(t, 0));
+
 /* Delimiter suggestions come from the completion engine: a witness
    insertion anchored at the token left of the caret is the engine
    recognizing that token, so ghost and quiver share one recognition
    source. Syntax-derived; needs no statics. */
 let suggest_witnesses = (z: Zipper.t): list(t) =>
-  switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
-  | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
+  switch (prefix_tile(z)) {
+  | Some({ id, _ } as t) =>
     let tok = Tile.token(t, 0);
     let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
     let result = CanonicalCompletion.for_editor(seg);
@@ -31,32 +41,16 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
              }
            : None
        );
-  | _ => []
+  | None => []
   };
 
 /* Check if the expected type is unknown (no type annotation context) */
 let has_unknown_expectation = (ci: Info.t): bool =>
   switch (ci) {
   | InfoExp({ ana, _ })
-  | InfoPat({ ana, _ }) =>
-    switch (Typ.term_of(ana)) {
-    | Unknown(_) => true
-    | _ => false
-    }
+  | InfoPat({ ana, _ }) => Typ.is_unknown(Info.typ_ctx_of(ci), ana)
+  /* Whether nothing is known: any type but ? says something. */
   | _ => false
-  };
-
-/* If there is a monotile to the left of the caret, return it. We
- * currently only make suggestions in such situations */
-let token_to_left = (z: Zipper.t): option(string) =>
-  switch (
-    z.caret,
-    z.relatives.siblings |> fst |> List.rev,
-    z.relatives.siblings |> snd,
-  ) {
-  | (Outer, [Tile(t), ..._], _) when Tile.arity(t) == 1 =>
-    Some(Tile.token(t, 0))
-  | _ => None
   };
 
 /* `label=` for a tuple entry being typed where a label is expected: the
@@ -94,6 +88,7 @@ let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoDrv(_)
   | InfoLabel(_)
@@ -101,15 +96,17 @@ let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
   };
 };
 
-/* A label as it is completed. The name of a type function that has to be applied
+/* A label as it is completed. A type function or a constructor with a payload
  * comes with the parenthesis of its arguments, as in TyDiCtx.bound_types. */
-let label_completion = (labels_to_apply: list(string), label: string): string =>
-  List.mem(labels_to_apply, label, ~equal=String.equal)
+let label_completion =
+    (labels_to_apply: lazy_t(list(string)), label: string): string =>
+  List.mem(Lazy.force(labels_to_apply), label, ~equal=String.equal)
     ? label ++ "(" : label;
 
 /* ~prefix: the caller keeps only suggestions starting with it, so the
  * expensive ones that cannot are not computed. */
-let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
+let suggest_with_gate =
+    (~long_enough, ~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   /* NOTE: Sorting ensures that if we have an exact match already,
    * we won't suggest extending it, but straight-up lexical sorting
    * may not be desirable in other ways, for example maybe we want
@@ -117,7 +114,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
    * combination because we want missing-shard suggestions to show up first */
   switch (ci) {
   | InfoLabel({ dot_labels, labels_to_apply, _ })
-      when !List.is_empty(dot_labels) =>
+      when long_enough && !List.is_empty(Lazy.force(dot_labels)) =>
     List.map(
       ~f=
         label =>
@@ -125,12 +122,15 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
             content: label_completion(labels_to_apply, label),
             strategy: Exp(Common(FromCtx(Label(label) |> Typ.fresh))),
           },
-      dot_labels,
+      Lazy.force(dot_labels),
     )
+  | InfoHyp(_)
   | InfoLabel(_)
   | InfoExp({ cls: Exp(LabelLit), _ })
   | InfoPat({ cls: Pat(LabelLit), _ })
   | InfoTyp({ cls: Typ(Label), _ }) => []
+  /* Outside labels and hypotheses only syntax may complete one letter. */
+  | _ when !long_enough => suggest_witnesses(z)
   | InfoExp(_)
   | InfoPat(_)
   | InfoTyp(_)
@@ -144,15 +144,14 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
      * prioritize keywords/forms over context variables. This prevents
      * e.g. 'f' completing to 'false' when the user likely wants 'fun'. */
     let forms =
-      TyDiForms.suggest_leading(ci)
-      @ TyDiForms.suggest_operand(ci)
+      TyDiForms.suggest_leading(~prefix?, ci)
+      @ TyDiForms.suggest_operand(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
-      TyDiCtx.suggest_variable(~prefix?, ci)
-      @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
+      TyDiCtx.suggest_variable(~lookahead=true, ~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =
-      TyDiForms.suggest_operator(ci)
+      TyDiForms.suggest_operator(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     /* An expected label is the most specific signal there is */
     let entry_labels =
@@ -175,6 +174,10 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     };
   };
 };
+
+[@for_tests]
+let suggest = (~prefix=?, ci, z) =>
+  suggest_with_gate(~long_enough=true, ~prefix?, ci, z);
 
 /* The selection buffer used by TyDi is currently unstructured; it simply
  * holds an unparsed string, which is parsed via the same mechanism as
@@ -206,10 +209,14 @@ let quoted_label_completion =
     (~ci: option(Info.t), z: Zipper.t, completion: Token.t): option(Token.t) => {
   let* tok_to_left = token_to_left(z);
   switch (ci) {
+  /* A further projection, with a dot that is not part of the name. */
+  | Some(InfoLabel({ cls: Typ(ModuleMember), _ }))
+      when String.is_suffix(completion, ~suffix=".") =>
+    None
   /* The name of a type, with a parenthesis that is not part of it */
   | Some(InfoLabel({ labels_to_apply, _ }))
       when
-        List.exists(labels_to_apply, ~f=label =>
+        List.exists(Lazy.force(labels_to_apply), ~f=label =>
           String.equal(
             label_completion(labels_to_apply, label),
             tok_to_left ++ completion,
@@ -223,6 +230,7 @@ let quoted_label_completion =
   | Some(
       InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       InfoDrv(_) |
       Secondary(_),
@@ -245,40 +253,25 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     switch (z.selection.mode) {
     /* Make sure not to populate the completion buffer if there is a non-empty
      * selection, otherwise it will get clobbered by the buffer */
-    | Buffer(Unparsed | Parsed) => Some()
+    | Buffer(Unparsed) => Some()
     | Normal when Selection.is_empty(z.selection) => Some()
+    | Buffer(Parsed)
     | Normal => None
     };
   let* tok_to_left = token_to_left(z);
-  /* witness suggestions need no statics — ci is None on exactly the
-     states they serve (completion consumed the prefix token) */
+  let starts_with_typed = ({ content, _ }: TyDiSuggestion.t) =>
+    String.is_prefix(content, ~prefix=tok_to_left);
+  /* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
+  let long_enough = Util.Unicode.length(tok_to_left) >= min_prefix_len;
+  /* Only the syntax's expected delimiters may complete a short prefix. */
   let suggestions =
     switch (ci) {
-    | Some(ci) => suggest(~prefix=tok_to_left, ci, z)
+    | Some(ci) => suggest_with_gate(~long_enough, ~prefix=tok_to_left, ci, z)
     | None => suggest_witnesses(z)
     };
-  let suggestions =
-    suggestions
-    |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
-         String.is_prefix(content, ~prefix=tok_to_left)
-       );
-  /* expectation-backed suggestions bypass the length gate: a 1-char
-     prefix of a delimiter the syntax expects is high-signal */
-  let expectation_backed =
-    List.exists(
-      ~f=
-        ({ strategy, _ }: TyDiSuggestion.t) =>
-          strategy == Any(FromMissingShards),
-      suggestions,
-    );
-  /* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
-  let* _ =
-    Util.Unicode.length(tok_to_left) >= min_prefix_len || expectation_backed
-      ? Some() : None;
-  /* If any suggestion is an exact match for the current token, suppress
-   * all suggestions. This check must scan the full list, not just the
-   * top suggestion, because exact-match variables and keyword suggestions
-   * come from different pipelines and may be ordered differently. */
+  let suggestions = List.filter(suggestions, ~f=starts_with_typed);
+  let* top_suggestion = List.hd(suggestions);
+  /* An exact match can follow a higher-ranked suggestion from another source. */
   let has_exact_match =
     List.exists(
       ~f=
@@ -286,8 +279,10 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
           String.equal(content, tok_to_left),
       suggestions,
     );
-  let* _ = has_exact_match ? None : Some();
-  let* top_suggestion = suggestions |> List.hd;
+  /* In `case 1 | x =`, the expected `=>` wins even when `=` is an operator. */
+  let* _ =
+    has_exact_match && top_suggestion.strategy != Any(FromMissingShards)
+      ? None : Some();
   let* suggestion_suffix = suffix_of(top_suggestion.content, tok_to_left);
   let content = mk_unparsed_buffer(suggestion_suffix);
   let z = Zipper.set_buffer(z, ~content, ~mode=Unparsed);

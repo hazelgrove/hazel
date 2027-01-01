@@ -28,6 +28,8 @@ type ColorOverrides = ^^fold((
   `chrome-faint-text` = ColorValue,
   `chrome-toggle-track` = ColorValue,
   `editor-cell` = ColorValue,
+  # hue of surface-1, shared with the high-contrast scheme #
+  `surface-hue` = Float,
   # the sort plate's chroma factor, and the lightness it is pinned to #
   `cursor-tint` = Float, `cursor-level` = Float,
   # the lightness the stepper's next-step plate is pinned to #
@@ -77,12 +79,17 @@ let wash(c, t, sat) = at(color_saturate(c, sat), t) in
 let code_l = color_lightness(p.`code-background`) in
 let on_code(c, t, sat) =
   toward(code_l, color_saturate(c, sat), t) in
-# the plate behind an indicated tile: the sort's own hue, desaturated #
-# and pinned to one lightness. All three sorts share the pair. #
 # sample text: its shared place on the axis, moved on toward the ink by #
 # the scheme's own amount #
 let probe_text(c, t, sat) =
   wash(c, t +. (1. -. t) *. role.`probe-text-toward-ink`, sat) in
+# Add chroma even to a gray high-contrast surface. At the same hue and #
+# lightness, twice the chroma of a halfway mix is the sum. #
+let tint_surface(c, by) =
+  let tint = Oklch(color_lightness(c), by, role.`surface-hue`) in
+  color_saturate(color_mix(c, tint, 0.5), 2.) in
+# the plate behind an indicated tile: the sort's own hue, desaturated #
+# and pinned to one lightness. All three sorts share the pair. #
 let sort_plate(c) =
   color_with_lightness(
     color_saturate(c, role.`cursor-tint`), role.`cursor-level`) in
@@ -116,7 +123,6 @@ let sort_plate(c) =
       `derivation` = wash(p.`success`, 0.82, 0.67),
       `locked-cell` = role.`frame-border`,
       # findable aliases; each defaults to its place in the ramp #
-      `string` = p.`attention-4`,
       `comment` = p.`success-muted`,
       `selection` = p.`attention-2`,
       # the hues a token cycles through while an LLM is filling it, at #
@@ -136,7 +142,7 @@ let sort_plate(c) =
       `type-pattern` = sort_plate(p.`type-pattern`),
       `label` = sort_plate(p.`label`),
       `derivation` = wash(p.`success`, 0.04, 0.25),
-      `module` = wash(p.`label`, 0.04, 0.25),
+      `module` = color_rotate(tint_surface(p.`surface-2`, 0.02), 25.),
       `signature` = wash(p.`type`, 0.04, 0.25),
       `module-pattern` = wash(p.`pattern`, 0.04, 0.25)
     ),
@@ -253,6 +259,7 @@ let light_roles(p : ColorPalette): ColorOverrides = ^^fold((
   `chrome-faint-text` = p.`frame-1`,
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` = p.`code-background`,
+  `surface-hue` = 90.,
   `cursor-tint` = 0.25,
   `cursor-level` = 95.,
   `step-next-level` = 85.,
@@ -276,6 +283,7 @@ let light =
       `attention-2` = ^^color(Oklch(91., 0.11, 95.)),
       `attention-3` = ^^color(Oklch(88., 0.2, 95.)),
       `attention-4` = ^^color(Oklch(71., 0.2, 95.)),
+      `string` = ^^color(Oklch(74., 0.18, 72.)),
       `error-1` = ^^color(Oklch(85., 0.1, 30.)),
       `error-2` = ^^color(Oklch(60., 0.3, 30.)),
       `error-3` = ^^color(Oklch(40., 0.3, 30.)),
@@ -334,6 +342,7 @@ let dark_roles(p : ColorPalette): ColorOverrides = ^^fold((
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` =
   color_with_lightness(color_saturate(p.`code-background`, 4. /. 3.), 30.),
+  `surface-hue` = 250.,
   `cursor-tint` = 0.3333,
   `cursor-level` = 40.,
   `step-next-level` = 31.,
@@ -359,6 +368,7 @@ let dark = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(32., 0.09, 169.5)),
       `attention-3` = ^^color(Oklch(45., 0.15, 95.)),
       `attention-4` = ^^color(Oklch(65., 0.18, 118.38)),
+      `string` = ^^color(Oklch(78., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(40., 0.1, 30.)),
       `error-2` = ^^color(Oklch(55., 0.25, 30.)),
       `error-3` = ^^color(Oklch(70., 0.3, 30.)),
@@ -409,6 +419,8 @@ let contrast_light = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(90., 0.14, 95.)),
       `attention-3` = ^^color(Oklch(85., 0.2, 95.)),
       `attention-4` = ^^color(Oklch(41.5, 0.2, 95.)),
+      # high contrast: darker than in the other schemes #
+      `string` = ^^color(Oklch(42., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(90., 0.1, 30.)),
       `error-2` = ^^color(Oklch(35.5, 0.28, 30.)),
       `error-3` = ^^color(Oklch(28., 0.28, 30.)),
@@ -462,6 +474,7 @@ let contrast_dark = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(38., 0.13, 169.5)),
       `attention-3` = ^^color(Oklch(75., 0.16, 95.)),
       `attention-4` = ^^color(Oklch(88., 0.18, 118.38)),
+      `string` = ^^color(Oklch(78., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(30., 0.14, 30.)),
       `error-2` = ^^color(Oklch(70., 0.2, 30.)),
       `error-3` = ^^color(Oklch(80., 0.15, 30.)),

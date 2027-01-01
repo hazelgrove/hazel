@@ -79,6 +79,11 @@ module F =
     };
   };
 
+  let drop_caches = (model: model): model => {
+    ...model,
+    next_exp: Calc.Pending,
+  };
+
   let update = (~settings as _: Settings.t, action: action, _model: model) =>
     switch (action) {
     | _ => .
@@ -105,10 +110,10 @@ module F =
         and.calc info_map = info_map;
         let* e = ProofHacks.nth_exp(at_exp, at_idx, exp);
         let proof_ctx =
-          ProofCtx.of_env(
+          ProofCtx.of_ctx(
             ~builtins=Axioms.v,
-            ~ctx=SemanticCtx.get_ctx(ctx),
-            SemanticCtx.get_env(ctx),
+            ~env=SemanticCtx.get_env(ctx),
+            SemanticCtx.get_ctx(ctx),
           );
         let* proofrule = ProofCtx.lookup_rule(equality, proof_ctx);
         let (l, r) =
