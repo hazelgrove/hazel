@@ -1,6 +1,24 @@
 open Util;
 open Poly;
 
+let remove_projector: Piece.t => Segment.t =
+  fun
+  | Projector(pr) => Triggers.projector_to_invoke(pr)
+  | x => [x];
+
+/* Restore the invocation text with the original term IDs. As in
+   Base.segment_to_string, restore manual triggers before descending
+   into children. Each pin wraps its target only once. */
+let invocations = (~refractors=[], segment: Segment.t) => {
+  let pending = ref(refractors);
+  segment
+  |> Segment.map_deep(seg => {
+       let (rest, seg) = Triggers.refractor_seg_to_seg(pending^, seg);
+       pending := rest;
+       List.concat_map(seg, ~f=remove_projector);
+     });
+};
+
 let insert_string = (s: string, point: Point.t, rows: list(string)) => {
   switch (ListUtil.split_nth_opt(point.row, rows)) {
   | Some((pre, caret_row, suf)) =>
