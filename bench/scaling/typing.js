@@ -5,7 +5,6 @@
 "use strict";
 const { execFileSync } = require("node:child_process");
 const { loadavg } = require("node:os");
-const { chromium } = require("playwright-core");
 
 const actions = process.argv[2] === "--actions";
 const [bundle, base, head, size, ...shapes] = process.argv.slice(actions ? 3 : 2);
@@ -85,7 +84,18 @@ async function edits(page, target, round) {
   return keys;
 }
 
+function settledZero() {
+  // Both samples end in 0. Scratch can still show the previous value
+  // while it evaluates the paste, including in the folded dynamics bar.
+  const bar = document.querySelector("#dynamics");
+  const value = document.querySelector(bar ? ".program-value .value" : ".result");
+  const status = (bar || value)?.classList;
+  return status?.contains("ok") && !status.contains("running") &&
+    value?.innerText.trim() === "0";
+}
+
 async function turn(url, target, program, round) {
+  const { chromium } = require("playwright-core");
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
     args: ["--disable-dev-shm-usage", "--js-flags=--stack-size=16384"],
@@ -106,8 +116,7 @@ async function turn(url, target, program, round) {
     await page.keyboard.press("Control+v");
     const token = page.getByText(target, {exact: true}).first();
     await token.waitFor({timeout: 90000});
-    await page.waitForFunction(() =>
-      document.querySelector(".result")?.innerText.includes("0"), null, {timeout: 90000});
+    await page.waitForFunction(settledZero, null, {timeout: 90000});
     const chunks = await page.locator(".code-chunk").count();
     const load = loadavg()[0];
     if (actions) return {chunks, load, keys: await edits(page, target, round)};
@@ -144,7 +153,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { settledZero };
