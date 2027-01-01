@@ -1565,10 +1565,11 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
 
 /* After each key, and as the caret leaves the place, which takes what was
    edited apart and puts it together again. `observe` gets the last key's. */
-let fault_after = (~observe=(_, _) => (), text, edit): option(fault) =>
+let fault_after =
+    (~entry=Typed, ~observe=(_, _) => (), text, edit): option(fault) =>
   switch (
     {
-      let start = enter(Typed, Zipper.init(), text);
+      let start = enter(entry, Zipper.init(), text);
       let steps = steps_from(start, text, edit);
       let (last_text, last) = List.last_exn(steps);
       let left =
@@ -2465,11 +2466,11 @@ let wrapped_blank =
     },
   );
 
-let check_no_fault = (text, edit) =>
+let check_no_fault = (~entry=Typed, text, edit) =>
   Alcotest.(check(option(string)))(
     text_after(text, edit),
     None,
-    Option.map(fault_after(text, edit), ~f=show_fault),
+    Option.map(fault_after(~entry, text, edit), ~f=show_fault),
   );
 
 /* A dot typed between the two texts, and taken out again. */
@@ -2485,19 +2486,22 @@ let no_fault_case = (~speed=`Slow, text, edit) =>
   );
 
 /* Without a fault, and the same as the text read whole. */
+let edit_reads_whole = (~entry=Typed, text, edit) => {
+  let (after, z) =
+    List.last_exn(
+      steps_from(enter(entry, Zipper.init(), text), text, edit),
+    );
+  check_no_fault(~entry, text, edit);
+  Alcotest.(check(EditingPrelude.segment))(
+    after,
+    holes_first(read_whole(after)),
+    holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+  );
+};
+
 let edit_case = (speed, (text, edit)) =>
-  Alcotest.test_case(
-    show_edit((text, edit)),
-    speed,
-    () => {
-      let (after, z) = List.last_exn(steps(text, edit));
-      check_no_fault(text, edit);
-      Alcotest.(check(EditingPrelude.segment))(
-        after,
-        holes_first(read_whole(after)),
-        holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z)),
-      );
-    },
+  Alcotest.test_case(show_edit((text, edit)), speed, () =>
+    edit_reads_whole(text, edit)
   );
 
 /* Reassociate.read makes of the tokens what typing them from left to right
@@ -3882,6 +3886,7 @@ let annotated_child = {
       (payload, ""),
       ("+A + B", ""),
       ("+ A(Int) + B + C", ""),
+      ("#sum# + A(Int) + B({let y : Int})", ""),
       ("+A + B", " :: []"),
       (prefix ++ "A", " :: []"),
       ("+ A", " - 2"),
@@ -3902,6 +3907,29 @@ let annotated_child = {
   let text = wrap(term ++ " : " ++ annotation ++ rest);
   let control = wrap("(" ++ term ++ " : (" ++ annotation ++ "))" ++ rest);
   (text, control);
+};
+
+let leading_plus_edits = {
+  open QCheck.Gen;
+  let* (text, _) = annotated_child;
+  let+ compact = bool;
+  let i = String.index_exn(text, ':');
+  let text =
+    compact
+      ? String.prefix(text, i - 1) ++ ":" ++ String.drop_prefix(text, i + 2)
+      : text;
+  (text, compact ? i : i + 2);
+};
+
+/* Adding or deleting a leading plus gives the same pieces as typing the new text. */
+let leading_plus_reads_whole = ((text, i)) => {
+  let with_plus =
+    String.prefix(text, i) ++ "+" ++ String.drop_prefix(text, i);
+  /* Typing a lone quote adds its partner. Paste strings intact. */
+  let entry = String.contains(text, '"') ? Pasted : Typed;
+  edit_reads_whole(~entry, text, Type(i, "+"));
+  edit_reads_whole(~entry, with_plus, Key(i, Right));
+  true;
 };
 
 /* FastParse.weave names the operators that Menhir gives to the type where typing
@@ -5361,7 +5389,14 @@ let tests = [
   ),
   (
     "Typing Order: Edits",
-    [
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      "adding or deleting a leading plus reads like the new text",
+      QCheck.make(~print=fst, leading_plus_edits),
+      leading_plus_reads_whole,
+    )
+    @ [
       Alcotest.test_case(
         "a pattern dot settles its receiver on both insertion and deletion",
         `Quick,
@@ -5802,9 +5837,6 @@ let tests = [
       edit_case(`Quick, ("ax", Type(1, "\n"))),
       edit_case(`Quick, ("casex || 1 => 2 end", Cut(4, 7))),
       edit_case(`Quick, ("x : M.fun T -> 1", Cut(6, 10))),
-      /* Changing the first plus also changes the sort of the second. */
-      edit_case(`Quick, ("A : A + B", Type(4, "+"))),
-      edit_case(`Quick, ("A : +A + B", Key(4, Right))),
       edit_case(`Quick, ("x:++A", Key(2, Right))),
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
@@ -6125,7 +6157,6 @@ let tests = [
           "x:+A(1)",
           "(1 : + ?)",
           "let x = A : +A + B in x",
-          "A : #sum# + A(Int) + B({let y : Int})",
           "(1 : A + B)",
           "(a:A ... b)",
           "f(1 : A + B)",
