@@ -108,6 +108,7 @@ let rec has_type = (v: Exp.t, ty: Typ.t): bool =>
   | List(ty) =>
     switch (Exp.strip_wrappers(v).term) {
     | ListLit((rows, _)) => List.for_all(rows, ~f=r => has_type(r, ty))
+    /* A finished list has to be a list literal once wrappers are stripped. */
     | _ => false
     }
   | Prod(tys) =>
