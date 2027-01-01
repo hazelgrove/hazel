@@ -43,6 +43,26 @@ let invalid_name = (~name, init, new_name) =>
     )
   );
 
+/* A partial selection must have two valid ends after a shortening. */
+let selection_ends = () => {
+  let selected = (input, name, expected) => {
+    let z = Test_Editing.parse_zipper(input);
+    check(string, "partial selection", input, Test_Editing.printer(z));
+    switch (Test_Editing.perform_one(Rename(name), z)) {
+    | Ok(after) =>
+      let valid = Test_SelectionEdits.caret_is_in_a_token;
+      check(bool, "focus", true, valid(after));
+      check(bool, "anchor", true, valid(Zipper.toggle_focus(after)));
+      check(string, input, expected, Test_Editing.printer(after));
+    | Error(e) => fail(Action.Failure.show(e))
+    };
+  };
+  selected("fun a§b¦ -> 0", "x", "fun §x¦ -> 0");
+  selected("fun a¦b§ -> 0", "x", "fun ¦x§ -> 0");
+  selected("fun a§b¦c -> abc", "xy", "fun x§y¦ -> xy");
+  selected("fun abc -> a¦b§c", "xy", "fun xy -> x¦y§");
+};
+
 /* The shortcut registry must be able to unbind F2. */
 let registry_owns_f2 = () => {
   let binding = overrides =>
@@ -79,6 +99,7 @@ let registry_owns_f2 = () => {
 let tests = (
   "Rename",
   [
+    test_case("both ends of a shortened selection", `Quick, selection_ends),
     test_case("F2 respects shortcut overrides", `Quick, registry_owns_f2),
     renames(
       ~name="from a reference",

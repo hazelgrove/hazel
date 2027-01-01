@@ -1028,6 +1028,12 @@ let check_ids = seg => {
   };
 };
 
+/* Shortening a partially selected name must leave both ends in range. */
+let rename_selection_fits = after => {
+  let valid = Test_SelectionEdits.caret_is_in_a_token;
+  valid(after) && valid(Zipper.toggle_focus(after));
+};
+
 let check_selection = (before: Zipper.t, a: Action.t, after) => {
   let words = String.filter(~f=c => !Char.is_whitespace(c));
   let check = (f, expected) => {
@@ -1081,6 +1087,10 @@ let check_selection = (before: Zipper.t, a: Action.t, after) => {
     };
   | AdjustIndent(_)
   | Format(_) => check(words, selected(before))
+  | Rename(_) =>
+    if (!rename_selection_fits(after)) {
+      QCheck.Test.fail_reportf("rename_selection_fits after %s", Action.show(a));
+    }
   | _ => ()
   };
 };
@@ -1888,6 +1898,16 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
   let delete = Action.Destruct(Local(Right, ByChar));
   let select = Action.Select(Resize(Local(Left, ByChar)));
   [
+    /* Shorten a selected suffix, then let later keys act at either end. */
+    (
+      Exp,
+      "fun ab -> 0",
+      [
+        point(0, 5),
+        Select(Resize(Local(Right, ByChar))),
+        Rename("x"),
+      ],
+    ),
     /* Tab supplies the missing bracket, also over a selection. A wrap
        then depends on the empty pair already being a single token. */
     (Exp, "1 + )", [point(0, 4), Put_down, Select(All), Insert("{")]),
@@ -1979,6 +1999,7 @@ let must_preserve_probes = (before: Zipper.t, a: Action.t) =>
   switch (a) {
   | Copy
   | Move(_)
+  | Rename(_)
   | Format(_)
   | AdjustIndent(_)
   | Select(_)
@@ -1996,7 +2017,6 @@ let must_preserve_probes = (before: Zipper.t, a: Action.t) =>
   | Put_down
   | ApplyCompletion(_)
   | Introduce
-  | Rename(_)
   | Probe(_)
   | ToggleLineComment
   | Structural(_) => false
@@ -2021,10 +2041,10 @@ let check_key_and_range = (before: Zipper.t, a: Action.t, z, seg, fail) => {
   };
 };
 
-/* A live probe survives a move or layout and no two probes share a target. */
+/* A live probe survives moves, renames and layout. No two share a target. */
 let check_live_probes = (before: Zipper.t, a, z: Zipper.t, seg, fail) => {
   let ids = List.map(z.refractors.manuals, ~f=fst);
-  /* Moving or formatting may not discard a live manual probe, even
+  /* Moving, renaming or formatting may not discard a live manual probe, even
      when it is on a hole. Deleting its target is a different action. */
   let preserves = must_preserve_probes(before, a);
   if (preserves && !List.is_empty(before.refractors.manuals)) {

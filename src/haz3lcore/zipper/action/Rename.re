@@ -119,30 +119,41 @@ let relabel = (~old_name: Token.t, name: Token.t, t: Tile.t): option(Tile.t) => 
     : None;
 };
 
-/* Inner(n) indexes the token at the caret (the right neighbor, or with a
-   char-level selection the selection's focus-side piece): keep it within
-   the new name, or leave the token if the new name has no inner positions. */
-let fix_caret = (ids: Id.Set.t, name: Token.t, z: Zipper.t): Zipper.t => {
-  let indexed =
-    switch (z.selection.content) {
-    | [] => Siblings.neighbor(Right, z.relatives.siblings)
-    | [_, ..._] => Selection.focus_piece(z.selection)
+/* An inner offset belongs to its own piece. Clamp the start to the
+   last selectable character and the end to the right edge, so a
+   nonempty selection stays nonempty even within a shortened token. */
+let fix_caret = (ids: Id.Set.t, name, z: Zipper.t): Zipper.t => {
+  let fit = (~ending, piece: option(Piece.t), caret: CaretBase.t) =>
+    switch (caret, piece) {
+    | (Inner(n), Some(Tile(t))) when Id.Set.mem(ids, t.id) =>
+      let last = Token.length(name) - 2;
+      last < 0 || ending && n > last ? CaretBase.Outer : Inner(min(n, last));
+    | (Outer, _)
+    | (
+        Inner(_),
+        Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) | None,
+      ) => caret
     };
-  let renamed =
-    switch (indexed) {
-    | Some(Tile(t)) => Id.Set.mem(ids, t.id)
-    | Some(Grout(_) | Secondary(_) | Projector(_))
-    | None => false
-    };
-  switch (z.caret) {
-  | Inner(n) when renamed =>
-    let last = Unicode.length(name) - 2;
+  let sel = z.selection;
+  if (Selection.is_empty(sel)) {
+    let piece = Siblings.neighbor(Right, z.relatives.siblings);
     {
       ...z,
-      caret: last < 0 ? Outer : Inner(min(n, last)),
+      caret: fit(~ending=false, piece, z.caret),
     };
-  | Inner(_)
-  | Outer => z
+  } else {
+    let right = Direction.equal(sel.focus, Right);
+    let caret = fit(~ending=right, Selection.focus_piece(sel), z.caret);
+    let anchor_caret =
+      fit(~ending=!right, Selection.anchor_piece(sel), sel.anchor_caret);
+    {
+      ...z,
+      caret,
+      selection: {
+        ...sel,
+        anchor_caret,
+      },
+    };
   };
 };
 
