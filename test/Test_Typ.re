@@ -50,6 +50,37 @@ let meet_tests = (
   "Typ.meet",
   IdTagged.FreshGrammar.Typ.[
     test_case(
+      "each end of a cycle sees the other end's independent demand",
+      `Quick,
+      () => {
+        let (_, a, b, roots, fact) = three_holes();
+        let facts = [
+          fact(a, list(Solver.variable(b))),
+          fact(b, list(Solver.variable(a))),
+          fact(a, int()),
+          fact(b, string()),
+        ];
+        let check_both = facts => {
+          let solved = Solver.solve(roots, facts);
+          let menus = id => Lazy.force(Id.Map.find_exn(solved, id).choices);
+          check(
+            Alcotest.list(typ),
+            "left",
+            [int(), list(string())],
+            menus(a),
+          );
+          check(
+            Alcotest.list(typ),
+            "right",
+            [string(), list(int())],
+            menus(b),
+          );
+        };
+        check_both(facts);
+        check_both(List.rev(facts));
+      },
+    ),
+    test_case(
       "an arrow made of two projections is still an ordinary demand",
       `Quick,
       () => {

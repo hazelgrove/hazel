@@ -86,8 +86,8 @@ available at its definition. It records which functions capture an
 open variable. After the enclosing solve it uses the same comparisons
 from outer to inner to fill in their lexical contexts. Only in this
 case does it collect again with those contexts, so that clients can
-see a more precise result. This extra collection counts towards the
-global bound, regardless of how many functions are nested.
+see a more precise result. One extra collection covers the whole nest,
+regardless of how many functions are nested.
 
 An unannotated parameter with no expectation is a hole. Both
 `fun x -> x + 1` and `fun (x : ?) -> x + 1` take an integer.
@@ -147,6 +147,14 @@ does not enumerate combinations of independent conflicts.
 
 The comparison queue in `Compare` visits corresponding type parts.
 `Solver` joins references, resolves demands and checks scope.
+When two demands name the same open fields, the solver links those
+fields once. Each demand still supplies its own evidence. For example,
+in `(?,Int)`, `(?,Int)` and `(Bool,?)`, both uses supply the Int.
+A cycle gives the same error from either end. To explain it, follow
+the paths from the requested hole, stopping before revisiting a part.
+If `x=[y]` and `y=[x]`, demands for Int on x and String on y leave
+Int and [String] at x, String and [Int] at y.
+
 All calls through one unknown function share one arrow and its two parts.
 Pattern constructors likewise refer to the same argument of the scrutinee.
 `Inference` owns the collection for one run and adds answers to the final

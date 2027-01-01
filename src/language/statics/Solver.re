@@ -127,10 +127,7 @@ type state =
    The final equality checks the positions of inference references.
    Ordinary consistency treats them just like other unknowns. */
 type index =
-  Hashtbl.Poly.t(
-    (bool, list(Definition.key)),
-    list((list(Typ.t), demand)),
-  );
+  Hashtbl.Poly.t((bool, list(Definition.key)), list(list(Typ.t)));
 type cell = {
   key: (Id.t, list(Grammar.type_part)),
   mutable parent: option(cell),
@@ -139,7 +136,6 @@ type cell = {
   mutable demands: list(demand),
   mutable index: option(index),
   mutable open_demands: list(demand),
-  mutable closed_demands: list(demand),
   mutable seen: Id.Map.t(list(demand)),
   mutable limits: Id.Map.t(Typ.t),
   mutable state,
@@ -261,9 +257,11 @@ let skeleton = (d: demand) => {
   );
 };
 
-/* Compare [a] to one [b], linking corresponding references. All
-   further evidence can reach both of them through that link. Each
-   original demand remains in demands for the result and sources. */
+/* An incoming demand has to teach one representative of every
+   open shape. Its source matters even if an equal type was here
+   before. For a new shape, also learn from every earlier source.
+   Repeated shapes already receive that evidence through the link
+   to their representative. */
 let compare_open = (literals, compare, c, d: demand) => {
   let index =
     switch (c.index) {
@@ -281,16 +279,11 @@ let compare_open = (literals, compare, c, d: demand) => {
     );
   let key = (Id.Set.mem(literals, d.at), keys);
   let bucket = Hashtbl.find_multi(index, key);
-  switch (
-    List.find(bucket, ~f=((other, _)) =>
-      List.equal(Typ.equal, forms, other)
-    )
-  ) {
-  | Some((_, other)) => compare(d, other)
-  | None =>
-    Hashtbl.add_multi(index, ~key, ~data=(forms, d));
+  if (List.exists(bucket, ~f=List.equal(Typ.equal, forms))) {
     List.iter(c.open_demands, ~f=compare(d));
-    List.iter(c.closed_demands, ~f=compare(d));
+  } else {
+    Hashtbl.add_multi(index, ~key, ~data=forms);
+    List.iter(c.demands, ~f=compare(d));
     c.open_demands = [d, ...c.open_demands];
   };
 };
@@ -309,8 +302,9 @@ let give = ((literals, compare), c, d: demand) => {
       compare_open(literals, compare, c, d);
     } else {
       /* Closed demands never teach each other anything. */
-      List.iter(c.open_demands, ~f=other => compare(other, d));
-      c.closed_demands = [d, ...c.closed_demands];
+      List.iter(c.open_demands, ~f=other =>
+        compare(other, d)
+      );
     };
     c.demands = [d, ...c.demands];
   };
@@ -359,7 +353,6 @@ let collect = (literals, selected, roots, facts) => {
         demands: [],
         index: None,
         open_demands: [],
-        closed_demands: [],
         seen: Id.Map.empty,
         limits: Id.Map.empty,
         state: Pending,
@@ -1041,53 +1034,89 @@ let solve =
       facts,
     ) => {
   let get = collect(literals, selected, roots, facts);
+  let cycle = failed(Cycle, lazy([]), lazy([]));
+  let demands = (resolve, ctx, c) => {
+    let result =
+      switch (c.demands) {
+      | [] => solved(reference(fst(c.key), snd(c.key)), lazy([]))
+      | [_, ..._] as ds =>
+        let ds =
+          from_neighbors(
+            ctx,
+            literals,
+            at_head(ctx, List.map(ds, ~f=in_context(ctx))),
+          );
+        let ds = c.selects ? open_labels(ctx, literals, ds) : ds;
+        settle(
+          ctx,
+          List.map(ds, ~f=expand(export(at_binder), get, resolve, ctx)),
+        );
+      };
+    Id.Map.is_empty(c.limits)
+      ? result
+      : failed(
+          ComparisonLimit,
+          lazy([]),
+          lazy(
+            Id.Map.fold(
+              c.limits,
+              ~init=Lazy.force(result.sources),
+              ~f=(~key as id, ~data as ty, acc) =>
+              [
+                Typ.{
+                  id,
+                  ty,
+                },
+                ...acc,
+              ]
+            )
+          ),
+        );
+  };
   let rec resolve = (ctx, c) =>
     switch (c.state) {
     | Done(scope, result) when phys_equal(ctx, scope) => result
-    | Visiting => failed(Cycle, lazy([]), lazy([]))
+    | Visiting => cycle
     | Done(_)
     | Pending =>
       c.state = Visiting;
-      let result =
-        switch (c.demands) {
-        | [] => solved(reference(fst(c.key), snd(c.key)), lazy([]))
-        | [_, ..._] as ds =>
-          let ds =
-            from_neighbors(
-              ctx,
-              literals,
-              at_head(ctx, List.map(ds, ~f=in_context(ctx))),
-            );
-          let ds = c.selects ? open_labels(ctx, literals, ds) : ds;
-          settle(
-            ctx,
-            List.map(ds, ~f=expand(export(at_binder), get, resolve, ctx)),
-          );
-        };
-      let result =
-        Id.Map.is_empty(c.limits)
-          ? result
-          : failed(
-              ComparisonLimit,
-              lazy([]),
-              lazy(
-                Id.Map.fold(
-                  c.limits,
-                  ~init=Lazy.force(result.sources),
-                  ~f=(~key as id, ~data as ty, acc) =>
-                  [
-                    Typ.{
-                      id,
-                      ty,
-                    },
-                    ...acc,
-                  ]
-                )
-              ),
-            );
+      let result = demands(resolve, ctx, c);
       c.state = Done(ctx, result);
       result;
     };
+  /* A cycle has the same error from every entry, but cutting the
+     first back edge can hide the other side's alternatives. On query
+     follow simple paths from the requested root, reusing every answer
+     that does not depend on the cut. */
+  let rec explain = (path, ctx, c) =>
+    switch (c.state) {
+    | Done(scope, result)
+        when
+          phys_equal(ctx, scope) && !Poly.equal(result.problem, Some(Cycle)) => result
+    | Done(_)
+    | Visiting
+    | Pending =>
+      let (id, parts) = c.key;
+      visited(path, id, parts)
+        ? cycle
+        : demands(
+            explain(Id.Map.add_multi(path, ~key=id, ~data=parts)),
+            ctx,
+            c,
+          );
+    };
+  let answer = (ctx, id) => {
+    let root = get(id, []);
+    let result = resolve(ctx, root);
+    switch (result.problem) {
+    | Some(Cycle) =>
+      let details = lazy(explain(Id.Map.empty, ctx, root));
+      let from_root = field => lazy(Lazy.force(field(Lazy.force(details))));
+      failed(Cycle, from_root(r => r.possible), from_root(r => r.sources));
+    | Some(ComparisonLimit | Escape | Disagreement)
+    | None => result
+    };
+  };
   /* Each use of a missing definition has its own type. Generalize
      across completed instances, keeping each call's results with its
      arguments. A conflict inside one instance remains a conflict. */
@@ -1103,13 +1132,9 @@ let solve =
       let { ctx, site, place, _ }: root = root;
       let result =
         switch (Id.Map.find(uses, id)) {
-        | None => resolve(ctx, get(id, []))
+        | None => answer(ctx, id)
         | Some(ids) =>
-          settle(
-            ~instances=Some(site),
-            ctx,
-            List.map(ids, ~f=i => resolve(ctx, get(i, []))),
-          )
+          settle(~instances=Some(site), ctx, List.map(ids, ~f=answer(ctx)))
         };
       let result =
         switch (result.problem) {

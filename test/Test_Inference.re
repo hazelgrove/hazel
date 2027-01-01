@@ -857,6 +857,33 @@ let permutation = d => {
   !String.equal(fst(a), "-") && Poly.equal(a, inspect(List.rev(types)));
 };
 
+/* In x=[y], y=[x], each side keeps its own demand and the
+   list of the other's demand, whichever side we ask about first. */
+let mutual_cycle = d => {
+  let t = List.hd_exn(d.types);
+  let side = "(x : (" ++ t ++ ",Int))";
+  let uses = [side, "(y : String)", "x :: y", "y :: x"];
+  let inspect = uses => {
+    let text =
+      "fun ((x,y) : (?,?)) -> (" ++ String.concat(uses, ~sep=",") ++ ")";
+    let (exp, segment) = AtOnce.exp_and_segment(text);
+    let (m, _) = checked(exp);
+    let sites = in_source_order(segment, m);
+    let slots = List.map(sites, ~f=snd);
+    let both = (a: Solver.answer) =>
+      Poly.equal(a.conflict, Some(Cycle))
+      && List.length(Lazy.force(a.choices)) == 2;
+    if (List.length(slots) != 2 || !List.for_all(slots, ~f=both)) {
+      QCheck.Test.fail_reportf("%s gave %s", text, answers(m));
+    };
+    (
+      List.map(sites, ~f=((info, a)) => answer(info, a)),
+      Written.marks(m),
+    );
+  };
+  Poly.equal(inspect(uses), inspect(List.rev(uses)));
+};
+
 /* Reversing the uses of a cyclic variable preserves its error
    and the alternative supplied by an independent use. */
 let growing_cycle = d => {
@@ -877,8 +904,15 @@ let growing_cycle = d => {
   Poly.equal(inspect(ann, "x :: x"), inspect("x :: x", ann));
 };
 
-/* Supplying the two fields separately through equal abbreviations
-   resolves every occurrence, including a repeated open field. */
+let both_sources = (a: Solver.answer) =>
+  Lazy.force(a.sources)
+  |> List.map(~f=(s: Typ.source) => s.id)
+  |> List.dedup_and_sort(~compare=Id.compare)
+  |> List.length
+  |> Int.equal(2);
+
+/* Equal abbreviations resolve every field and both uses contribute
+   to the answer for the second slot, in either order. */
 let aliased_fields = d => {
   let first = List.hd_exn(d.types);
   let second = List.last_exn(d.types);
@@ -887,11 +921,15 @@ let aliased_fields = d => {
   let fields = ["(?,T0)", "(?,T1)", "(" ++ first ++ ",?)"];
   let (_, _, expected) =
     observe("fun (x:(" ++ first ++ "," ++ second ++ ")) -> (x,x,x)");
-  let all = types => {
-    let (m, _, actual) = observe(prefix ++ uses("x", types));
-    let holes = solutions(m);
+  let all = (types, second_slot) => {
+    let (exp, segment) = AtOnce.exp_and_segment(prefix ++ uses("x", types));
+    let (m, _) = checked(exp);
+    let actual =
+      Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(exp), m));
+    let holes = List.map(in_source_order(segment, m), ~f=snd);
     List.length(holes) == 4
     && List.is_empty(messages(m))
+    && both_sources(List.nth_exn(holes, second_slot))
     && List.for_all(holes, ~f=(a: Solver.answer) =>
          !Typ.has_unknown(a.ty) && !List.is_empty(Lazy.force(a.sources))
        )
@@ -901,7 +939,7 @@ let aliased_fields = d => {
          expected.elab_syn_ty,
        );
   };
-  all(fields) && all(List.rev(fields));
+  all(fields, 3) && all(List.rev(fields), 1);
 };
 
 /* The type, elaboration and marks of a function are independent of its clients. */
@@ -2024,6 +2062,7 @@ let tests = (
   @ law("permutation", permutation)
   @ law(~quick=1, "each aliased field", aliased_fields)
   @ law(~quick=1, "permutation with a growing cycle", growing_cycle)
+  @ law(~quick=1, "both sides of a cycle", mutual_cycle)
   @ law("callers", callers)
   @ law("captured callers", captured_callers)
   @ law("captured argument", captured_argument)
