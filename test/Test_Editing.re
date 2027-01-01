@@ -8995,6 +8995,18 @@ let word_deletion_tests = {
       ~expected="⟦12⟧ + 45",
     ),
     probe_survives(
+      "A line cut keeps the probe on the surviving prefix",
+      ~start="123¦",
+      ~edit=mv_l(2) @ [Destruct(Line(Right))],
+      ~expected="⟦1⟧",
+    ),
+    probe_survives(
+      "A line cut across tokens keeps the probe on the surviving prefix",
+      ~start="123¦+4",
+      ~edit=mv_l(2) @ [Destruct(Line(Right))],
+      ~expected="⟦1⟧",
+    ),
+    probe_survives(
       "Transpose preserves a two-digit probe",
       ~start="12¦",
       ~edit=mv_l(1) @ [Transpose],

@@ -27,7 +27,7 @@ let remove_selection = (z: t) => {
   (destroy_selection(z), grout_id);
 };
 
-let delete_selection = (z: t, ~root) =>
+let delete_selection = (~prefix_id=?, z: t, ~root) =>
   switch (z.selection.content, z.relatives) {
   /* A deletion of nothing must leave both history stacks alone. The
      sole implicit hole in an empty editor will only be put back. */
@@ -37,7 +37,7 @@ let delete_selection = (z: t, ~root) =>
   | ([_, ..._], _) =>
     /* Normalizing a range within one token can consume the entire
        selection, leaving only the characters that are to be kept. */
-    let z = Zipper.normalize_char_selection(z, ~root);
+    let z = Zipper.normalize_char_selection(~prefix_id?, z, ~root);
     Some(remove_selection(z));
   };
 
@@ -276,7 +276,12 @@ let delete_to_line_end = (z: t, ~root) => {
         && List.for_all(rest, ~f=Piece.is_gap)
         && snd(Token.split_nth(t, i + 1)) == snd(Token.delims(t)) =>
     None
-  | (Outer | Inner(_), None | Some(_), [] | [_, ..._]) =>
+  | (Inner(_), None | Some(_), [] | [_, ..._]) =>
+    /* The range is synthesized here. Unlike a clipboard cut, its probe
+       belongs to the token left behind. */
+    let prefix_id = Zipper.adjacent_monotile_id(Right, z);
+    delete_selection(~prefix_id?, selected, ~root);
+  | (Outer, None | Some(_), [] | [_, ..._]) =>
     delete_selection(selected, ~root)
   };
 };

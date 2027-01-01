@@ -546,7 +546,7 @@ let split_char_selection = (z: t, ~root): (Segment.t, Segment.t, Segment.t) =>
  * portions, setting caret appropriately. Must be called explicitly
  * by top-level actions (Destruct, Insert) — NOT from internal helpers
  * like replace_shard which set Inner caret for other purposes. */
-let normalize_char_selection = (z: t, ~root): t =>
+let normalize_char_selection = (~prefix_id=?, z: t, ~root): t =>
   if (!has_char_selection(z)) {
     z;
   } else {
@@ -611,7 +611,10 @@ let normalize_char_selection = (z: t, ~root): t =>
         );
       };
 
-    let mk_remainder_piece = tok => typed_piece(~id=Id.mk(), tok, z, ~root);
+    let mk_remainder_piece = tok => {
+      let id = Option.value_or_thunk(prefix_id, ~default=Id.mk);
+      typed_piece(~id, tok, z, ~root);
+    };
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
