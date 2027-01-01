@@ -7,7 +7,6 @@ module Local: {
     | Body;
   module Utils: {
     let get_inner_term_id: (inner_term, node) => Language.Id.t;
-    let is_module_member: node => bool;
     let member_body_error: string => Core._result('a, Action.Failure.t);
   };
   let segment_of_term:

@@ -59,23 +59,6 @@ module Local = {
       };
     };
 
-    /* Module members are nodes of their own. Their pat/def ids are real
-       syntax; they end at their `;` and have no body to edit. */
-    let is_module_member = (node: node): bool =>
-      switch (node.info) {
-      | InfoMod(_) => true
-      | InfoDrv(_)
-      | InfoExp(_)
-      | InfoPat(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoSig(_)
-      | InfoHyp(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => false
-      };
-
     let member_body_error = (what: string) =>
       Error(
         Action.Failure.Composition_action_failure(
@@ -1248,7 +1231,10 @@ module Local = {
         };
       };
     | Update(Body, path, code)
-        when Utils.is_module_member(path_to_node(initial_node_map, path)) =>
+        when
+          GeneralTreeUtils.is_module_member(
+            path_to_node(initial_node_map, path).info,
+          ) =>
       ignore(code);
       Utils.member_body_error("update the body");
     | Update(Body, path, code) =>
@@ -1415,7 +1401,8 @@ module Local = {
     | Update(BindingClause, path, code) =>
       let initial_node = path_to_node(initial_node_map, path);
       let target_id = path_to_id(initial_node_map, path);
-      let root = Utils.is_module_member(initial_node) ? Sort.Mod : Sort.Exp;
+      let member = GeneralTreeUtils.is_module_member(initial_node.info);
+      let root = member ? Sort.Mod : Sort.Exp;
       switch (
         PerformUtils.overwrite_term(
           ~root,
@@ -1434,7 +1421,7 @@ module Local = {
         let clause =
           HighLevelNodeMap.nearest_form(new_z, new_info_map, Left)
           |> Option.filter(~f=info =>
-               Utils.is_module_member(initial_node)
+               member
                || Option.is_some(
                     Info.any_of(info)
                     |> Option.bind(~f=Any.is_exp)
@@ -1469,7 +1456,9 @@ module Local = {
       // todo: figure out a better method than magic space
       let target_id = path_to_id(initial_node_map, path);
       let is_member =
-        Utils.is_module_member(path_to_node(initial_node_map, path));
+        GeneralTreeUtils.is_module_member(
+          path_to_node(initial_node_map, path).info,
+        );
       switch (
         is_member
           ? PerformUtils.insert_member(
@@ -1508,7 +1497,9 @@ module Local = {
       // todo: figure out a better method than magic space
       let target_id = path_to_id(initial_node_map, path);
       let is_member =
-        Utils.is_module_member(path_to_node(initial_node_map, path));
+        GeneralTreeUtils.is_module_member(
+          path_to_node(initial_node_map, path).info,
+        );
       switch (
         is_member
           ? PerformUtils.insert_member(
@@ -1552,7 +1543,10 @@ module Local = {
         syntax,
       );
     | Delete(Body, path)
-        when Utils.is_module_member(path_to_node(initial_node_map, path)) =>
+        when
+          GeneralTreeUtils.is_module_member(
+            path_to_node(initial_node_map, path).info,
+          ) =>
       Utils.member_body_error("delete the body")
     | Delete(Body, path) =>
       let node = path_to_node(initial_node_map, path);

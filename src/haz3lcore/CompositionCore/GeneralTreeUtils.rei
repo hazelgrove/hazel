@@ -1,3 +1,4 @@
+let is_module_member: Language.Statics.Info.t => bool;
 let subtree_of:
   (
     ~info: Language.Statics.Info.t,

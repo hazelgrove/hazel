@@ -1,6 +1,11 @@
 open Language;
 open Language.Statics;
 
+/* Module members end at their separator. Both selection and validation
+   need to distinguish them from bindings with a continuation. */
+let is_module_member = info =>
+  Option.is_some(Option.bind(Info.any_of(info), ~f=Any.is_mod));
+
 /* The infos of the wanted parts of a binding, out of those of the program. A
    part is not checked again by itself: what it means can depend on where it
    stands. A function's name in `let f(x) = …` is no constructor pattern, and
@@ -54,8 +59,7 @@ let subtree_of =
     | Body =>
       let (pat, def, body) = binding_ids();
       ([pat, def, body], None);
-    | BindingClause
-        when Option.is_some(Option.bind(Info.any_of(before), ~f=Any.is_mod)) =>
+    | BindingClause when is_module_member(before) =>
       /* Replacement members are siblings. The unchanged members keep their
          ids, and EditIdentity can also reuse the selected member itself. */
       let items =
