@@ -298,6 +298,39 @@ let is_hidden = src =>
   | AvailableSteps(_) => false
   };
 
+let waiting_if = rs => {
+  open Test_Evaluator_ListTypes;
+  let ty = random_ty(rs);
+  let branch = () => exp(~size=1, less(ty, rs), rs);
+  let body = Printf.sprintf("if ? then %s else %s", branch(), branch());
+  let cast = e => Printf.sprintf("(%s) : %s", e, print_ty(ty));
+  (cast(body), cast("debug () in " ++ body));
+};
+
+/* Until the guard decides, the cast and both branches stay where elaboration put them. */
+let cast_waits_for_guard = ((plain, filtered)) => {
+  let close = Substitution.in_exp(Builtins.env_init);
+  /* A bare ? directs elaboration but imposes no run-time check. */
+  let expected =
+    switch (close(elaborate(parse_exp(plain)))) {
+    | { term: Asc(inner, ty), _ } when Typ.written_unknown(ty) => inner
+    | e => e
+    };
+  check(
+    testable_core_exp,
+    "cast_waits_for_guard: evaluation",
+    expected,
+    parse_and_evaluate(filtered),
+  );
+  check(
+    testable_core_exp,
+    "cast_waits_for_guard: stepping",
+    expected,
+    close(step_to_value(filtered)),
+  );
+  true;
+};
+
 let tests = (
   "Evaluator.Stepper",
   [
@@ -944,17 +977,6 @@ m.two@<Int>(4)|},
         "let x=1 in (debug () in if ? then x else x):Int",
       )
     ),
-    test_case(
-      "A cast waits outside an undecided if and leaves both operations unevaluated",
-      `Quick,
-      () =>
-      check(
-        testable_core_exp,
-        "neither error nor sum",
-        parse_exp("(if ? then 1 / 0 else 2 + 3) : Int"),
-        step_to_value("(debug () in if ? then 1 / 0 else 2 + 3) : Int"),
-      )
-    ),
     /* #2331: a `pause` filter directly around a redex made
        EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
        the stepper. Every step offered along the way must persist and
@@ -1530,6 +1552,13 @@ m.two@<Int>(4)|},
       },
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "cast_waits_for_guard",
+      QCheck.make(~print=snd, waiting_if),
+      cast_waits_for_guard,
+    )
   @ QuickAndSlow.law(
       ~quick=3,
       ~count=100,
