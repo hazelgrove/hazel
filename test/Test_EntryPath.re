@@ -1273,13 +1273,17 @@ let move_up =
     },
   );
 
-/* History stores the id before the row moves. On the next display the
-   browser may have destroyed the original element altogether. */
+/* When the browser replaces both chosen rows, undo must restore the
+   group and focus while clearing the selection left by the edit. */
 let row_focus = () => {
   module Js = Js_of_ocaml.Js;
   let js = Js.Unsafe.inject;
-  let focus = ref(0);
+  let focus = ref([]);
   let id = Web.OutlineFollow.row_id(Id.mk());
+  let peer = Web.OutlineFollow.row_id(Id.mk());
+  let selected = ref([]);
+  let cleared = ref(false);
+  let mounted = ref(true);
   let before =
     Js.Unsafe.obj([|
       ("id", js(Js.string(id))),
@@ -1299,21 +1303,77 @@ let row_focus = () => {
         ),
       ),
     |]);
-  let after =
-    Js.Unsafe.obj([|("focus", js(Js.wrap_callback(() => incr(focus))))|]);
-  let lookup = key =>
-    String.equal(id, Js.to_string(key)) ? js(after) : js(Js.null);
+  let after = name =>
+    Js.Unsafe.obj([|
+      ("focus", js(Js.wrap_callback(() => focus := [name, ...focus^]))),
+      (
+        "setAttribute",
+        js(
+          Js.wrap_callback((key, value) =>
+            selected :=
+              [
+                (name, Js.to_string(key), Js.to_string(value)),
+                ...selected^,
+              ]
+          ),
+        ),
+      ),
+    |]);
+  let other = Js.Unsafe.obj([|("id", js(Js.string(peer)))|]);
+  let stale =
+    Js.Unsafe.obj([|
+      (
+        "removeAttribute",
+        js(
+          Js.wrap_callback(k =>
+            cleared := String.equal(Js.to_string(k), "aria-selected")
+          ),
+        ),
+      ),
+    |]);
+  let lookup = key => js(after(Js.to_string(key)));
   FakePage.with_props(
     FakePage.document(),
     [
       ("activeElement", js(before)),
+      (
+        "querySelectorAll",
+        js(
+          Js.wrap_callback(selector => {
+            let rows =
+              String.equal(
+                Js.to_string(selector),
+                ".history-focus[aria-selected]",
+              );
+            Js.Unsafe.obj([|
+              ("length", js(rows ? mounted^ ? 2 : 1 : 0)),
+              (
+                "item",
+                js(
+                  Js.wrap_callback(i =>
+                    mounted^ ? i == 0 ? before : other : stale
+                  ),
+                ),
+              ),
+            |]);
+          }),
+        ),
+      ),
       ("getElementById", js(Js.wrap_callback(lookup))),
     ],
     () => {
       let snap = FocusEffect.capture();
+      mounted := false;
       FocusEffect.restore(snap);
       ignore(FocusEffect.execute(): bool);
-      check(int, "focused the new row", 1, focus^);
+      check(list(string), "focused the new row", [id], focus^);
+      check(
+        list(triple(string, string, string)),
+        "restored selection",
+        [(id, "aria-selected", "true"), (peer, "aria-selected", "true")],
+        List.rev(selected^),
+      );
+      check(bool, "previous marks cleared", true, cleared^);
     },
   );
 };

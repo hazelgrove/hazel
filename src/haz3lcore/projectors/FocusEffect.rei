@@ -2,8 +2,8 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type snapshot =
   | EditorFocus
-  /* A stable page element marked history-focus may have been remounted. */
-  | PageFocus(string)
+  /* DOM ids of the focused row and its selected peers survive remounts. */
+  | PageFocus(string, list(string))
   | TextAreaFocus(string, int, int, string)
   /* the DOM id of a probe, or of the probe around the focused fold */
   | ProbeFocus(string);
@@ -46,3 +46,7 @@ let before_textarea_input: Uuidm.t => unit;
 let after_textarea_input: unit => unit;
 
 let input_focus: ref(option(snapshot));
+
+let page_selection:
+  unit => list(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+let select_page: list(string) => unit;

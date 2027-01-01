@@ -52,21 +52,11 @@ let row = target =>
   Option.bind(Js.Opt.to_option(target), ~f=t =>
     JsUtil.closest(Js.Unsafe.coerce(t), ".outline-row")
   );
-let all = selector => {
-  let els = Dom_html.document##querySelectorAll(Js.string(selector));
-  List.filter_map(List.init(els##.length, ~f=Fn.id), ~f=i =>
-    Js.Opt.to_option(els##item(i))
-  );
-};
-let selected = () => all(".outline-row[aria-selected]");
-let reset = () => List.iter(selected(), ~f=r => clear(r, "aria-selected"));
-let selected_ids = () => List.filter_map(selected(), ~f=id);
+module Focus = Haz3lcore.FocusEffect;
+let reset = () => Focus.select_page([]);
+let selected_ids = () => List.filter_map(Focus.page_selection(), ~f=id);
 let mark_selected = ids =>
-  List.iter(ids, ~f=i =>
-    Option.iter(JsUtil.get_elem_by_id_opt(OutlineFollow.row_id(i)), ~f=r =>
-      set(r, "aria-selected", "true")
-    )
-  );
+  Focus.select_page(List.map(ids, ~f=OutlineFollow.row_id));
 let block = (ctx, i) => Cmd.block(~entries=ctx.entries, ~paths=ctx.paths, i);
 let select = (t, ~range, el) =>
   switch (t.context, id(el)) {
@@ -79,7 +69,6 @@ let select = (t, ~range, el) =>
         block(ctx, i),
         i,
       );
-    reset();
     mark_selected(ids);
     t.anchor = Some(i);
     Haz3lcore.FocusEffect.focus_no_scroll(el);
@@ -111,7 +100,8 @@ let send = (t, ~edit, ids, op) => {
   | Move(_)
   | Delete
   | Duplicate =>
-    reset();
+    /* The undo entry captures the selection before the next layout. */
+    AfterLayout.scroll(reset, ());
     t.anchor = None;
   };
   edit(ids, op);
@@ -148,7 +138,8 @@ let show = (t, el: element) => {
   let menu = JsUtil.get_elem_by_id(menu_id);
   let box = el##getBoundingClientRect;
   let ids = selection(el);
-  List.iter2_exn(all("#outline-actions button"), Cmd.commands, ~f=(b, cmd) =>
+  List.iter2_exn(
+    JsUtil.query_all("#outline-actions button"), Cmd.commands, ~f=(b, cmd) =>
     switch (prepare(t, ids, cmd)) {
     | Ok(_) =>
       clear(b, "disabled");
@@ -180,12 +171,13 @@ let show = (t, el: element) => {
   );
   Effect.Ignore;
 };
-let button = (t, i) =>
+let button = (t, i) => {
+  let (key, title) = Cmd.label(Menu);
   Node.button(
     ~attrs=[
       Attr.tabindex(-1),
-      Attr.title("Row actions (M)"),
-      Attr.create("aria-label", "Row actions"),
+      Attr.title(title ++ " (" ++ String.uppercase(key) ++ ")"),
+      Attr.create("aria-label", title),
       Attr.class_("outline-more"),
       Attr.on_click_js_of_ocaml(evt => {
         Dom_html.stopPropagation(evt);
@@ -194,6 +186,7 @@ let button = (t, i) =>
     ],
     [Node.text({js|⋯|js})],
   );
+};
 
 let command = (t, ~edit, el, cmd) => {
   let ids = selection(el);
@@ -225,7 +218,7 @@ let menu = (t, ~edit) => {
       Attr.id(menu_id),
       Attr.create("popover", "auto"),
       Attr.create("role", "group"),
-      Attr.create("aria-label", "Row actions"),
+      Attr.create("aria-label", snd(Cmd.label(Menu))),
       Attr.on_keydown_js_of_ocaml(evt => {
         Dom_html.stopPropagation(evt);
         switch (key(evt)) {
