@@ -285,77 +285,152 @@ let chain = (~apply: bool): QCheck.arbitrary(string) => {
   QCheck.make(gen, ~print=Fn.id);
 };
 
-let typed = QCheck.make(~print=Fn.id, rs => {
-  let {types, typ, value, _}: Programs.typed = Programs.gen_typed(Programs.running, rs);
-  types ++ "type Unused = " ++ typ ++ " in " ++ value;
-});
+let typed =
+  QCheck.make(
+    ~print=Fn.id,
+    rs => {
+      let { types, typ, value, _ }: Programs.typed =
+        Programs.gen_typed(Programs.running, rs);
+      types ++ "type Unused = " ++ typ ++ " in " ++ value;
+    },
+  );
 
 /* Remove exactly the inserted declaration, keeping every other site's id. */
 let without_alias = exp => {
   let removed = ref(0);
-  let before = Exp.map_term(~f_exp=(continue, e) =>
-    switch (e.term) {
-    | TyAlias({term: Var(x), _}, _, body) when String.equal(TyVar.written(x), "Unused") =>
-      incr(removed);
-      body;
-    | _ => continue(e)
-    }, exp);
+  let before =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | TyAlias({ term: Var(x), _ }, _, body)
+              when String.equal(TyVar.written(x), "Unused") =>
+            incr(removed);
+            body;
+          | _ => continue(e)
+          },
+      exp,
+    );
   check(int, "fresh alias", 1, removed^);
   before;
 };
 
 let issues = infos =>
-  List.map(errors(infos), ~f=((id, ms)) => (Id.to_string(id), Marks(ms)));
+  List.map(errors(infos), ~f=((id, ms)) =>
+    (Id.to_string(id), Marks(ms))
+  );
 
 /* Adding an unused alias preserves each error, the types at each site and the value. */
 let unused_alias = source => {
   let exp = Programs.parse(source);
-  let (before, elab) = StandaloneProgram.statics_and_elab(without_alias(exp));
+  let (before, elab) =
+    StandaloneProgram.statics_and_elab(without_alias(exp));
   let (after, elab') = StandaloneProgram.statics_and_elab(exp);
-  check(list(pair(string, testable_issue)), "errors", issues(before), issues(after));
-  check(list(string), "types", [], Test_Statics_TypeBinders.changed_types("Unused", before, after));
-  Test_Evaluator_Prelude.(check(dhexp_typ, "value", evaluate(elab), evaluate(elab')));
+  check(
+    list(pair(string, testable_issue)),
+    "errors",
+    issues(before),
+    issues(after),
+  );
+  check(
+    list(string),
+    "types",
+    [],
+    Test_Statics_TypeBinders.changed_types("Unused", before, after),
+  );
+  Test_Evaluator_Prelude.(
+    check(dhexp_typ, "value", evaluate(elab), evaluate(elab'))
+  );
   true;
 };
 
 let examples = [
-  test_case("only the later sum supplies the unqualified constructor", `Quick, () =>
-    List.iter([(shadow, "type U = T in ", "A(1)"), (exported, "type O = M.O in ", "S(1)")],
+  test_case(
+    "only the later sum supplies the unqualified constructor", `Quick, () =>
+    List.iter(
+      [
+        (shadow, "type U = T in ", "A(1)"),
+        (exported, "type O = M.O in ", "S(1)"),
+      ],
       ~f=((prefix, alias, use)) => {
         /* S already belongs to Html. Both programs have a payload mismatch. */
         let expected = messages(prefix ++ use);
         check(int, use, 1, List.length(expected));
-        check(list(string), use, expected, messages(prefix ++ alias ++ use));
-      })
+        check(
+          list(string),
+          use,
+          expected,
+          messages(prefix ++ alias ++ use),
+        );
+      },
+    )
   ),
   test_case("holes introduce no constructors", `Quick, () =>
     List.iter(["?", ""], ~f=rhs =>
-      check(list(string), rhs, messages("Fresh(1)"), messages("type U = " ++ rhs ++ " in Fresh(1)"))
+      check(
+        list(string),
+        rhs,
+        messages("Fresh(1)"),
+        messages("type U = " ++ rhs ++ " in Fresh(1)"),
+      )
     )
   ),
-  test_case("only a signature's own sum binds constructors for later items", `Quick, () => {
-    let source = "module M = { type T = + Outside } in type P = { type U = M.T; type V = + Inside; let x : V } in 0";
-    let infos = info_map(source);
-    check(list(string), source, [], Haz3lcore.ErrorPrint.all(infos));
-    let ctx = Id.Map.data(infos) |> List.find_map(~f=fun
-      | Info.InfoSig({user_term: {term: SigLet(_), _}, ctx, _}) => Some(ctx)
-      | _ => None
-    ) |> Option.value_exn;
-    check(bool, "Inside", true, Option.is_some(Ctx.lookup_ctr(ctx, "Inside")));
-    check(bool, "Outside", false, Option.is_some(Ctx.lookup_ctr(ctx, "Outside")));
-  }),
+  test_case(
+    "only a signature's own sum binds constructors for later items",
+    `Quick,
+    () => {
+      let source = "module M = { type T = + Outside } in type P = { type U = M.T; type V = + Inside; let x : V } in 0";
+      let infos = info_map(source);
+      check(list(string), source, [], Haz3lcore.ErrorPrint.all(infos));
+      let ctx =
+        Id.Map.data(infos)
+        |> List.find_map(
+             ~f=
+               fun
+               | Info.InfoSig({ user_term: { term: SigLet(_), _ }, ctx, _ }) =>
+                 Some(ctx)
+               | _ => None,
+           )
+        |> Option.value_exn;
+      check(
+        bool,
+        "Inside",
+        true,
+        Option.is_some(Ctx.lookup_ctr(ctx, "Inside")),
+      );
+      check(
+        bool,
+        "Outside",
+        false,
+        Option.is_some(Ctx.lookup_ctr(ctx, "Outside")),
+      );
+    },
+  ),
 ];
 
 let tests = (
   "Statics.AliasConstructors",
-  List.map(rows, ~f=row) @ examples
+  List.map(rows, ~f=row)
+  @ examples
   @ QuickAndSlow.law(
-      ~quick=4, ~count=30, "unused_alias", chain(~apply=false), unused_alias,
+      ~quick=4,
+      ~count=30,
+      "unused_alias",
+      chain(~apply=false),
+      unused_alias,
     )
   @ QuickAndSlow.law(
-      ~quick=3, ~count=30, "unused_alias through an application", chain(~apply=true), unused_alias,
+      ~quick=3,
+      ~count=30,
+      "unused_alias through an application",
+      chain(~apply=true),
+      unused_alias,
     )
   @ QuickAndSlow.law(
-      ~quick=2, ~count=30, "unused_alias in generated programs", typed, unused_alias,
+      ~quick=2,
+      ~count=30,
+      "unused_alias in generated programs",
+      typed,
+      unused_alias,
     ),
 );

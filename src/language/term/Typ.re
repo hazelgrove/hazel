@@ -2039,8 +2039,7 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   };
 
 /* ctx where the names [tp] binds stay as they are written. */
-let keep_written =
-    (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+let keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
   List.fold(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
     switch (TPat.tyvar_of_utpat(b)) {
     | Some(name) =>
@@ -2362,7 +2361,11 @@ let bind_constructors = (~in_hole=false, ctx, name, def) => {
       )
     | Rec(tp, body) =>
       Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
-        (groups, in_hole ? ctrs : ConstructorMap.map_preserving(subst(ty, tp), ctrs))
+        (
+          groups,
+          in_hole
+            ? ctrs : ConstructorMap.map_preserving(subst(ty, tp), ctrs),
+        )
       )
     | _ => None
     };
@@ -5286,11 +5289,7 @@ and resolve_vars_in_decl =
     : (Ctx.t, TPat.t, t) => {
   let (head, params) = head_and_params(tp);
   let bound =
-    keep_written(
-      ~arity=List.length(params),
-      ctx,
-      TPat.unwrap_parens(head),
-    );
+    keep_written(~arity=List.length(params), ctx, TPat.unwrap_parens(head));
   let (def_ctx, params) =
     List.fold_map(params, ~init=bound, ~f=(ctx, p) =>
       bind_tpat_abstract(~site=false, ctx, p)
@@ -5314,7 +5313,13 @@ and resolve_vars_in_decl =
     };
   let below =
     switch (TPat.tyvar_of_utpat(head)) {
-    | Some(name) => bind_constructors(~in_hole=true, bound, name, type_function(params, def))
+    | Some(name) =>
+      bind_constructors(
+        ~in_hole=true,
+        bound,
+        name,
+        type_function(params, def),
+      )
     | None => bound
     };
   (below, with_params(tp), def);

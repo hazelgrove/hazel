@@ -549,8 +549,7 @@ let rec typ = (~closed, counter, scope, fuel, rs): typ => {
     Option.map(reference(Type, scope, rs), ~f=(a): typ => Var(a));
   let path = rs =>
     Option.map(
-      path(scope, ~root=in_typ, ~want=ms => ms.types, rs),
-      ~f=((m, p)): typ =>
+      path(scope, ~root=in_typ, ~want=ms => ms.types, rs), ~f=((m, p)): typ =>
       Path(m, p)
     );
   let free = rs =>

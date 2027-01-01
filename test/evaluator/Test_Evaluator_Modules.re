@@ -2160,7 +2160,9 @@ let tests = (
     test_type_alias,
     /* Elaborated at the later `B`'s type, the value would be cast to it. */
     test_case(
-      "An expected alias selects the module constructor after its name is reused", `Quick, () =>
+      "An expected alias selects the module constructor after its name is reused",
+      `Quick,
+      () =>
       parse_and_evaluate_test(
         "3",
         {|module M = { type T = + A + B(Int) } in type V = + B(Bool) in type U = M.T in case (B(3) : U) | A => 0 | B(n) => n end|},

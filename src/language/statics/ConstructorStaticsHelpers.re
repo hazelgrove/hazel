@@ -165,8 +165,8 @@ let instantiation_args_for =
 
 /* Qualified selection and expected types see the family through names
    and projections, independently of which constructors are in scope. */
-let constructors = (ctx: Ctx.t, typ: Typ.t)
-    : option((list(list(TPat.t)), Typ.sum_map)) => {
+let constructors =
+    (ctx: Ctx.t, typ: Typ.t): option((list(list(TPat.t)), Typ.sum_map)) => {
   open Util.OptUtil.Syntax;
   let rec go = (ctx: Ctx.t, ty: Typ.t) => {
     let* ty = Typ.written_head(ctx, ty);

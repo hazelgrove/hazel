@@ -560,8 +560,11 @@ and sig_item_scopes_in =
           let ctx_after =
             switch (declares) {
             | Some((_, name)) =>
-              let decl = {...decl, name};
-              bind_constructors(bind(ctx, decl), decl)
+              let decl = {
+                ...decl,
+                name,
+              };
+              bind_constructors(bind(ctx, decl), decl);
             | None => ctx
             };
           (

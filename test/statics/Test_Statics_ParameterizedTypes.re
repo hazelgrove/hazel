@@ -2072,12 +2072,13 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         gets(
           "Leaf",
           ["Tree(Int)"],
-          tree
-          ++ "type T = Tree in let t : T(Int) = Node(Leaf, 1, Leaf) in t",
+          tree ++ "type T = Tree in let t : T(Int) = Node(Leaf, 1, Leaf) in t",
         );
         gets(
           "Leaf",
-          ["(rec Tree -> abs a -> (+ Leaf + Node(Tree(a), a, Tree(a))))(Int)"],
+          [
+            "(rec Tree -> abs a -> (+ Leaf + Node(Tree(a), a, Tree(a))))(Int)",
+          ],
           "module M = { type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) } in type T = M.Tree in let t : M.Tree(Int) = Node(Leaf, 1, Leaf) in t",
         );
       },
