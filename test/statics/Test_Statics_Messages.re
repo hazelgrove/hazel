@@ -566,7 +566,45 @@ let laws =
       of_term,
     );
 
+/* When a list has to synthesize a type, print and cursor identify both conflicting types. */
+let names_both_types = source => {
+  let both = text =>
+    String.is_substring(text, ~substring="Int")
+    && String.is_substring(text, ~substring="Bool");
+  let at_cursor = node =>
+    H.has_class(node, ~cls="error") && both(H.inner_text(node));
+  List.exists(
+    marked(of_text(source).map),
+    ~f=info => {
+      let marks = Info.marks_of(info);
+      switch (Mark.highest(marks)) {
+      | Some(NoMeet(_)) =>
+        both(Haz3lcore.ErrorPrint.string_of_marks(info, marks))
+        && List.exists(statuses(info), ~f=at_cursor)
+      | _ => false
+      };
+    },
+  );
+};
+
+let mixed_lists = {
+  open QCheck.Gen;
+  let* context = oneof_list(contexts);
+  let* n = int_range(0, 99);
+  let+ b = bool;
+  context(Printf.sprintf("let v = [%d, %b] in v", n, b));
+};
+
 let tests = (
   "Statics.Messages",
-  [kinds_are_complete, faults_are_there, competing_marks] @ each_kind @ laws,
+  [kinds_are_complete, faults_are_there, competing_marks]
+  @ each_kind
+  @ laws
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "names_both_types",
+      QCheck.make(~print=Fn.id, mixed_lists),
+      names_both_types,
+    ),
 );
