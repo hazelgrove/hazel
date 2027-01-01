@@ -527,7 +527,7 @@ module Selection = {
       | Config(_)
       | Exercises(_) => selection
       }
-    | Tutorial(_)
+    | Tutorial(TextBox)
     | Configuration(_)
     | Assistant => selection
     };

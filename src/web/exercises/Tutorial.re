@@ -166,8 +166,9 @@ let no_editor_marker = "{{no_editor}}";
 
 let has_editor = (p: p('a)): bool =>
   switch (Util.StringUtil.plain_split(p.prompt, no_editor_marker)) {
+  | []
   | [_] => true
-  | _ => false
+  | [_, _, ..._] => false
   };
 
 /* Whether a cell is rendered in this lesson. Drives view rendering,
