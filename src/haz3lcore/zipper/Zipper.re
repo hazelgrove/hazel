@@ -133,16 +133,41 @@ let keep_inside = (z: t): t =>
   | (Inner(_) | Outer, _) => z
   };
 
+/* A loose delimiter acquires its form's id. Move its manual only if
+   the old id disappeared and the new id survived the chosen reading.
+   Several probes on one form coalesce, with the opener's taking priority. */
+let joining_probes = (z: t) => {
+  let moves = ref([]);
+  let joined = (old: Tile.t, form: Tile.t) =>
+    if (old.id != form.id && has_manual(z, old.id)) {
+      moves := [(old.id, form.id), ...moves^];
+    };
+  let restore = (z: t) =>
+    if (List.is_empty(moves^)) {
+      z;
+    } else {
+      let live = Id.Set.of_list(Segment.ids(zip(z)));
+      List.fold(moves^, ~init=z, ~f=(z, (id, target)) =>
+        !Id.Set.mem(live, id) && Id.Set.mem(live, target)
+          ? move_manual(~keep_existing=true, ~from_id=id, ~to_id=target, z)
+          : z
+      );
+    };
+  (joined, restore);
+};
+
 /* Finish an edit or a reassociation. Either can displace a delimiter,
  * and its new mold decides whether it can stand on its own. */
 let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t => {
-  let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
+  let (joined, restore) = joining_probes(z);
+  let relatives =
+    Relatives.settle(~was, ~settled, ~joined, ~root, z.relatives);
   /* What can stand where the delimiter is, the molds say. */
   let relatives =
     switch (Relatives.set_free(~root, relatives)) {
     | None => relatives
     | Some(freed) =>
-      Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
+      Relatives.settle(~was=Relatives.zip(relatives), ~joined, ~root, freed)
     };
   let d = Direction.toggle(d);
   let z =
@@ -169,30 +194,7 @@ let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t =
         ? remold_regrout(d, z, ~root) : z;
     | _ => z
     };
-  keep_inside(z);
-};
-
-/* A loose delimiter acquires its form's id. Move its manual only if
-   the old id disappeared and the new id survived the chosen reading.
-   Several probes on one form coalesce, with the opener's taking priority. */
-let joining_probes = (z: t) => {
-  let moves = ref([]);
-  let joined = (old: Tile.t, form: Tile.t) =>
-    if (old.id != form.id && has_manual(z, old.id)) {
-      moves := [(old.id, form.id), ...moves^];
-    };
-  let restore = (z: t) =>
-    if (List.is_empty(moves^)) {
-      z;
-    } else {
-      let live = Id.Set.of_list(Segment.ids(zip(z)));
-      List.fold(moves^, ~init=z, ~f=(z, (id, target)) =>
-        !Id.Set.mem(live, id) && Id.Set.mem(live, target)
-          ? move_manual(~keep_existing=true, ~from_id=id, ~to_id=target, z)
-          : z
-      );
-    };
-  (joined, restore);
+  keep_inside(z) |> restore;
 };
 
 /* Rescan ancestor-level siblings: converts standalone monotiles that

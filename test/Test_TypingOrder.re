@@ -4679,7 +4679,7 @@ let probed_delimiters = {
       [List.last_exn(label)],
       [List.nth_exn(label, 1)],
     ]);
-  let* in_module = bool;
+  let* surround = oneof_list([("", ""), ("{", "}"), ("(", "")]);
   let* on_opener = bool;
   let+ side = oneof_list(Util.Direction.[Left, Right]);
   let mark = word =>
@@ -4689,7 +4689,7 @@ let probed_delimiters = {
     "x"
     ++ String.concat(~sep, List.map(label, ~f=mark))
     ++ (String.equal(sep, " ") ? "" : " a");
-  (in_module ? "{" ++ text ++ "}" : text, label, which, on_opener, side);
+  (fst(surround) ++ text ++ snd(surround), label, which, on_opener, side);
 };
 
 /* The joined form owns the only manual and uses a surviving probe's settings. */
@@ -5225,6 +5225,36 @@ let tests = [
         "an outer let takes a probed in during repair",
         `Quick,
         unfinished_probe,
+      ),
+      Alcotest.test_case(
+        "settle transfers a probed delimiter when reopening a form",
+        `Quick,
+        () => {
+          let z =
+            Test_Editing.perform(
+              Zipper.init(),
+              Test_Editing.string_to_ltr_actions("(1  poly t -> t"),
+            );
+          let tokens = reading(Zipper.zip(z)).tokens;
+          let one = List.find_exn(tokens, ~f=t => String.equal(t.word, "1"));
+          let poly_tok =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "poly"));
+          let arrow =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "->"));
+          Alcotest.(check(bool))(
+            "arrow is separate from poly before insert",
+            true,
+            !Id.equal(poly_tok.tile, arrow.tile),
+          );
+          let z = Zipper.add_manual(~model="arrow", arrow.tile, Probe, z);
+          let z = move_to(~side=Left, one.at + 2, z);
+          let after = perform(z, Insert(":"));
+          Alcotest.(check(bool))(
+            "reopened poly owns the probe from ->",
+            true,
+            joined_manual(["poly", "->"], ["arrow"], after),
+          );
+        },
       ),
       Alcotest.test_case(
         "an ancestor takes a probed middle delimiter",
