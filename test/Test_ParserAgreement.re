@@ -332,9 +332,19 @@ let same_beside_hole = (seg, term, typed) => {
       ~excused_pat=
         p =>
           switch (p.term) {
-          | MultiHole(_) => true
-          /* Only a multihole can absorb the ascription. Every other pattern
-             must still agree structurally, including any new form. */
+          | MultiHole(pieces) =>
+            /* Only an ascription with a following piece can take that
+               piece into its type. Other holes still compare in full. */
+            Option.exists(List.drop_last(pieces), ~f=before =>
+              List.exists(before, ~f=piece =>
+                switch (piece) {
+                | Pat({ term: Asc(_), _ }) => true
+                /* Only a pattern ascription can move this boundary. */
+                | _ => false
+                }
+              )
+            )
+          /* Other patterns have no sequence of pieces to regroup. */
           | _ => false
           },
       ~excused_mod=m => Id.Set.mem(grout, Mod.rep_id(m)),
@@ -1354,6 +1364,9 @@ let beside_hole =
         ~f=text =>
         check_disagreement(~allowed=true, text, text)
       );
+      let nested = "fun x : A ⧖ B -> fun y ⧖ () -> 1";
+      check_disagreement(~allowed=true, nested, nested);
+      check_disagreement(nested, "fun x : A ⧖ B -> fun y ⧖ ? -> 1");
       check_disagreement("fun x : A ⧖ B -> (1)", good);
       check_disagreement("fun x : A ⧖ B -> 1", "fun x : A ⧖ C -> 1");
       check_disagreement("(5, {let x = 1 ⧖ 2})", "(6, {let x = 1 ⧖ 2})");
