@@ -823,6 +823,30 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
+/* A paste completes a keyword from either side of the caret, inside
+   a signature. The one-edit law also checks the resulting reading. */
+let keyword_paste = {
+  open QCheck.Gen;
+  let* (word, rest) =
+    oneof_list([
+      ("let", " x : Int"),
+      ("type", " T"),
+      ("module", " M : {}"),
+    ]);
+  let+ split = int_range(1, String.length(word) - 1)
+  and+ suffix = bool
+  and+ (before, close) =
+    oneof_list([("1 : {", "}"), ("1 : {module N : {type U; ", "} }")]);
+  let left = String.prefix(word, split);
+  let right = String.drop_prefix(word, split);
+  let start = before ++ (suffix ? left : "");
+  (
+    start ++ (suffix ? "" : right) ++ rest ++ close,
+    String.length(start),
+    suffix ? right : left,
+  );
+};
+
 let histories_of = (~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
@@ -836,6 +860,14 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
         (1, gestures),
         (1, unfinished_alias),
         (2, quoted_deletion),
+        (
+          1,
+          map(
+            ((text, col, part)) =>
+              [Edit(Paste(text)), click(at(col)), Edit(Paste(part))],
+            keyword_paste,
+          ),
+        ),
       ]);
     };
   let* p = point(s);
