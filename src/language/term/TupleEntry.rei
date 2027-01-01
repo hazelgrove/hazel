@@ -28,6 +28,9 @@ type claim =
   | Written(IdTagged.IdTag.t, Label.t)
   | Open
   | Closed;
+/* An open claim leaves the label unspecified. A closed one and an
+   explicit nonlabel both require no label. */
+let claim_status: claim => option(Label.status);
 let claim: (~unwritten: 'e => claim, t('e)) => claim;
 let term_claim: t('e) => claim;
 let value_claim: t('e) => claim;
