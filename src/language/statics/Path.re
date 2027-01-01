@@ -698,6 +698,8 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
+            /* Without matching product labels there is no common column for
+               each parameter. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
