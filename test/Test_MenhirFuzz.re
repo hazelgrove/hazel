@@ -16,25 +16,19 @@ let menhir_parse = (s: string): option(Exp.t) =>
 
 let equal_terms = QCheck_Util.same_reading;
 
-let bare_tuple = {
+let tuple_in = contexts => {
   /* Printing a generated term puts parentheses back around tuples.
      Also draw the bare commas that the editor saves. */
   open QCheck.Gen;
   let field = QCheck_Util.arb_typ(~minimal_idents=false, 2).gen;
-  let* (prefix, suffix) =
-    oneof_list([
-      ("type T = ", " in 1"),
-      ("use ", " in 1"),
-      ("module M = {type T = ", "} in 1"),
-      ("module M : {type T = ", "} = {} in 1"),
-    ]);
+  let* (prefix, suffix) = oneof_list(contexts);
   let entry = {
     let* label = option(oneof_list(["x", "y"]));
     let+ ty = field;
     (label, ty);
   };
   let+ entries = list_size(int_range(2, 5), entry);
-  let print = clean => {
+  let print = (~grouped, clean) => {
     let entry = ((name, ty)) => {
       let ty =
         clean
@@ -48,10 +42,33 @@ let bare_tuple = {
       | None => text
       };
     };
-    prefix ++ String.concat(~sep=", ", List.map(entries, ~f=entry)) ++ suffix;
+    let fields = String.concat(~sep=", ", List.map(entries, ~f=entry));
+    prefix ++ (grouped ? "(" ++ fields ++ ")" : fields) ++ suffix;
   };
-  (print(false), () => print(true));
+  print;
 };
+
+let alias_or_use = [("type T = ", " in 1"), ("use ", " in 1")];
+
+let bare_tuple =
+  QCheck.Gen.map(
+    print =>
+      (print(~grouped=false, false), () => print(~grouped=false, true)),
+    tuple_in(
+      alias_or_use
+      @ [
+        ("module M = {type T = ", "} in 1"),
+        ("module M : {type T = ", "} = {} in 1"),
+      ],
+    ),
+  );
+
+/* Both spellings are prints of exactly the same labelled fields. */
+let tuple_spellings =
+  QCheck.Gen.map(
+    print => (print(~grouped=false, false), print(~grouped=true, false)),
+    tuple_in(alias_or_use),
+  );
 
 /* Keep the tree so a fallback can remove just the unsupported syntax.
    Replay the same choices on both prints. */
@@ -110,7 +127,8 @@ let rec parses_the_printed_program = (~fallback=?, text) => {
   let fail = what => QCheck.Test.fail_reportf("%s:\n%s", what, text);
   switch (make_term_parse(text), menhir_parse(text)) {
   | (Some(editor), Some(grammar)) =>
-    equal_terms(editor, grammar) || fail("The two read different programs")
+    Equality.syntactic.exp(editor, grammar)
+    || fail("The two read different programs")
   | (Some(_), None) =>
     switch (fallback) {
     | Some(f) => parses_the_printed_program(f())

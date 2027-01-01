@@ -497,12 +497,8 @@ let deep_concave_count = (seg: Segment.t): int => {
 
 /* Every tile's tokens with the sort it is molded at, and every grout's
    shape, in order: what the user sees (colours, which holes) and what
-   MakeTerm reads. With [~keyword_sorts=false], a base-type keyword
-   (`Int`, `Bool`, ...) prints without its sort: right of a type-level
-   hole the editor molds it as an exp or pat constructor (`Bool` in
-   `let x : (Int Bool)` is an exp), but text reloads it as a type, as
-   in every other type position. */
-let molds = (~keyword_sorts=true, seg: Segment.t): string => {
+   MakeTerm reads. */
+let molds = (seg: Segment.t): string => {
   let rec go = (seg: Segment.t) =>
     List.filter_map(
       seg,
@@ -510,11 +506,7 @@ let molds = (~keyword_sorts=true, seg: Segment.t): string => {
         fun
         | Piece.Tile(t) => {
             let label = Tile.label(t);
-            let sort =
-              !keyword_sorts
-              && List.length(label) == 1
-              && Token.is_base_typ(List.hd_exn(label))
-                ? "" : ":" ++ Sort.show(t.sort);
+            let sort = ":" ++ Sort.show(t.sort);
             let children = List.map(t.children, ~f=c => "[" ++ go(c) ++ "]");
             Some(String.concat(~sep=" ", label @ children) ++ sort);
           }
@@ -559,7 +551,7 @@ let check_fast_matches_slow = (text: string, fast: Zipper.t) =>
   };
 
 /* With [~fast=false] the fast parser leaves the text to the editor's. */
-let edited_grout_fast_case = (~name, ~keyword_sorts=true, ~fast=true, typed) =>
+let edited_grout_fast_case = (~name, ~fast=true, typed) =>
   test_case(
     name,
     `Quick,
@@ -607,8 +599,8 @@ let edited_grout_fast_case = (~name, ~keyword_sorts=true, ~fast=true, typed) =>
         check(
           string,
           "reload molds every tile at the sort the editor had",
-          molds(~keyword_sorts, Zipper.unselect_and_zip(z)),
-          molds(~keyword_sorts, Zipper.unselect_and_zip(z')),
+          molds(Zipper.unselect_and_zip(z)),
+          molds(Zipper.unselect_and_zip(z')),
         );
         check_fast_matches_slow(text, z');
       };
@@ -691,28 +683,20 @@ let edited_grout_cases = [
   ),
   edited_grout_fast_case(
     ~name="pat: deleted arrow in an annotation",
-    ~keyword_sorts=false,
     "let x : Int Bool = 1 in x",
   ),
   edited_grout_fast_case(~name="pat: fun parameter", "fun x y -> x"),
-  edited_grout_fast_case(
-    ~name="typ: alias",
-    ~keyword_sorts=false,
-    "type t = Int Bool in 1",
-  ),
+  edited_grout_fast_case(~name="typ: alias", "type t = Int Bool in 1"),
   edited_grout_fast_case(
     ~name="typ: beside an arrow",
-    ~keyword_sorts=false,
     "type t = Int -> Bool String in 1",
   ),
   edited_grout_fast_case(
     ~name="typ: parenthesized annotation",
-    ~keyword_sorts=false,
     "let x : (Int Bool) = 1 in x",
   ),
   edited_grout_fast_case(
     ~name="typ: in an unparenthesized tuple alias",
-    ~keyword_sorts=false,
     "type t = Int, Bool String in 1",
   ),
   edited_grout_fast_case(~name="tpat: alias binder", "type a b = Int in 1"),
