@@ -143,6 +143,24 @@
      %{dep:haz3ltest.bc.js}
      (run bash %{dep:run_node.sh} -q))))))
 
+; Exercise the actual CLI, including source spans and process exit status.
+
+(rule
+ (alias runtest)
+ (deps ../src/CLI/cli.bc.js ../src/CLI/polyfill.js)
+ (action
+  (run python3 %{dep:cli/test_modules_diagnostics.py} -v)))
+
+(rule
+ (alias runtest)
+ (deps
+  ../src/CLI/cli.bc.js
+  ../src/CLI/polyfill.js
+  %{bin:node}
+  (env_var NODE_OPTIONS))
+ (action
+  (run python3 %{dep:cli/test_type_depth.py} -v)))
+
 ; Named arguments, so that run_node.sh runs it in one process. --verbose prints
 ; every count, also when all are within budget.
 
@@ -188,7 +206,7 @@
   (alias ../scripts/test_check_test_linkage)))
 
 (cram
- (applies_to test_slow_parse)
+ (applies_to test_slow_parse test_cli_lines)
  (deps
   ../src/CLI/cli.bc.js
   ../src/CLI/polyfill.js
@@ -199,16 +217,22 @@
 ; machine. The script tests under scripts/ also run with @scripts/runtest.
 
 (alias
- (name test-support)
+ (name test-support-quick)
  (deps
   (alias test-linkage)
   (alias test-run-node)
   (alias test_slow_parse)))
 
 (alias
+ (name test-support)
+ (deps
+  (alias test-support-quick)
+  (alias test_cli_lines)))
+
+(alias
  (name test-quick)
  (deps
-  (alias test-support)
+  (alias test-support-quick)
   (alias ../scripts/test_gen_bisect_exclude)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.

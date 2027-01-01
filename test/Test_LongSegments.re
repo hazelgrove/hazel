@@ -204,6 +204,69 @@ let tests = (
       on_each([unfinished], Segment.rescan),
     ),
     Alcotest.test_case(
+      "loose in shards without an opener stop a backward search",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let loose = () =>
+          List.hd_exn(Tile.split_shards(Id.mk(), form, sort, [2]))
+          |> Tile.to_piece;
+        let n = 512;
+        let orphans = List.init(n, ~f=_ => loose());
+        let before = Segment.pieces_searched^;
+        let scanned = Segment.rescan(orphans);
+        let searched = Segment.pieces_searched^ - before;
+        Alcotest.(check(bool))(
+          "unchanged",
+          true,
+          phys_equal(orphans, scanned),
+        );
+        Alcotest.(check(bool))("linear search", true, searched <= 3 * n);
+      },
+    ),
+    Alcotest.test_case(
+      "a loose in passes a nested definition all the way to its first shard",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let (member, mod_sort) =
+          Form.classify_label(Sort.Mod, ["let", "="]);
+        let loose = () =>
+          List.hd_exn(Tile.split_shards(Id.mk(), form, sort, [2]))
+          |> Tile.to_piece;
+        let outer = Id.mk();
+        let inner = Id.mk();
+        let binding = (id, f, s, x) => {
+          let shard = i =>
+            List.hd_exn(Tile.split_shards(id, f, s, [i])) |> Tile.to_piece;
+          [shard(0), tile([x]), shard(1)];
+        };
+        let first = binding(outer, member, mod_sort, "x");
+        let check = (name, inside) => {
+          let pieces =
+            Segment.rescan(first @ inside @ [tile(["y"]), loose()]);
+          Alcotest.(check(bool))(
+            name,
+            true,
+            Id.equal(Piece.id(List.last_exn(pieces)), outer),
+          );
+        };
+        let last =
+          List.hd_exn(Tile.split_shards(inner, form, sort, [2]))
+          |> Tile.to_piece;
+        check(
+          "already paired",
+          binding(inner, form, sort, "y") @ [tile(["1"]), last],
+        );
+        check(
+          "both loose",
+          binding(inner, member, mod_sort, "y") @ [tile(["1"]), loose()],
+        );
+      },
+    ),
+    Alcotest.test_case(
       "a form takes each delimiter once",
       `Quick,
       () => {
