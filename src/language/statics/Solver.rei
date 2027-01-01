@@ -37,6 +37,8 @@ type root = {
 };
 
 type comparison = {
+  /* The left side was supplied by the application rule. */
+  for_call: bool,
   at: Id.t,
   ctx: Ctx.t,
   left: Typ.t,

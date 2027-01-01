@@ -42,6 +42,26 @@ let messages = (src: string): list(string) => {
      );
 };
 
+/* The implicit arguments, in the form in which they run. */
+let inferred = src => {
+  let m = statics(parse_exp(src));
+  Id.Map.to_alist(m)
+  |> List.concat_map(~f=((id, info)) =>
+       Id.equal(id, Info.id_of(info))
+         ? List.filter_map(Inference.answers(m, id), ~f=(a: Solver.answer) =>
+             switch (a.place) {
+             | Argument(_) => Some(Typ.pretty_print(Solver.runtime(a.ty)))
+             | Parameter
+             | Expression
+             | Element
+             | Written => None
+             }
+           )
+         : []
+     )
+  |> List.sort(~compare=String.compare);
+};
+
 /* Whether the program's type is an implicit `poly`. */
 let implicit_poly = (src: string): bool => {
   let exp = parse_exp(src);
@@ -1402,18 +1422,18 @@ y@<Int>|},
       () => {
         let order = "type Order(a) = { let le : (a, a) -> Bool } in module IntO : Order(Int) = { let le = fun (x, y) -> x <= y } in ";
         let make = order ++ "module F(O : Order(a)) = { let le = O.le } in ";
+        no_errors(make ++ "F(IntO)");
         check(
-          bool,
-          "suggest the type argument",
-          true,
-          List.exists(
-            messages(make ++ "F(IntO)"),
-            ~f=
-              String.is_substring(
-                _,
-                ~substring="it needs a type argument, e.g. F@<Int>",
-              ),
-          ),
+          list(string),
+          "inferred header argument",
+          ["Int"],
+          inferred(make ++ "F(IntO)"),
+        );
+        check(
+          string,
+          "same module type",
+          typ_of(make ++ "F@<Int>(IntO)"),
+          typ_of(make ++ "F(IntO)"),
         );
         List.iter(
           ~f=no_errors,
@@ -2272,74 +2292,51 @@ let y : O.I.T = ? in y|},
       },
     ),
     test_case(
-      "a polymorphic use supplies the arguments it used to ask for",
-      `Quick,
-      () => {
-        let inferred = src => {
-          let m = statics(parse_exp(src));
-          Id.Map.to_alist(m)
-          |> List.concat_map(~f=((id, info)) =>
-               Id.equal(id, Info.id_of(info))
-                 ? List.filter_map(
-                     Inference.answers(m, id), ~f=(a: Solver.answer) =>
-                     switch (a.place) {
-                     | Argument(_) =>
-                       Some(Typ.pretty_print(Solver.runtime(a.ty)))
-                     | Parameter
-                     | Expression
-                     | Element
-                     | Written => None
-                     }
-                   )
-                 : []
-             )
-          |> List.sort(~compare=String.compare);
-        };
-        List.iter(
-          [
-            ("let id : a -> a = fun x -> x in id(1)", ["Int"]),
-            ("let f(x : a, y : b) = x in f(1, true)", ["Bool", "Int"]),
-            (
-              "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in k(1)",
-              ["?", "Int"],
-            ),
-            (
-              "let id : a -> a = fun x -> x in let g : Int -> Int = id in g",
-              ["Int"],
-            ),
-            (
-              "module M = { let id : a -> a = fun x -> x } in M.id(1)",
-              ["Int"],
-            ),
-            ("let id : a -> a = fun x -> x in (id)(1)", ["Int"]),
-            ("(typfun a -> fun (x : a) -> x)(1)", ["Int"]),
-            ("let f : [a] -> Int = fun xs -> f(xs) in f([1])", ["Int", "a"]),
-            (
-              "let f : poly a -> a -> a = typfun b -> fun x -> f(x) in 1",
-              ["b"],
-            ),
-            (
-              "type a(x) = [x] in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
-              ["Int"],
-            ),
-            (
-              "module a = { type T = Int } in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
-              ["Int"],
-            ),
-            ("let k : poly a, ? -> a -> a = ? in k(1)", ["?", "Int"]),
-            ("let k : poly ? -> Int = ? in k + 1", []),
-            ("let id : a -> a = fun x -> x in let y : Int = id in y", ["?"]),
-            ("let f : Int -> Int = fun x -> x in let y : Int = f in y", []),
-            (
-              "let f : a -> Int = fun x -> 1 in let g : poly a -> a -> a = f in g",
-              [],
-            ),
-          ],
-          ~f=((src, expected)) =>
-          check(list(string), src, expected, inferred(src))
-        );
-      },
-    ),
+      "a polymorphic use supplies the arguments it used to ask for", `Quick, () => {
+      List.iter(
+        [
+          ("let id : a -> a = fun x -> x in id(1)", ["Int"]),
+          ("let f(x : a, y : b) = x in f(1, true)", ["Bool", "Int"]),
+          (
+            "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in k(1)",
+            ["?", "Int"],
+          ),
+          (
+            "let id : a -> a = fun x -> x in let g : Int -> Int = id in g",
+            ["Int"],
+          ),
+          (
+            "module M = { let id : a -> a = fun x -> x } in M.id(1)",
+            ["Int"],
+          ),
+          ("let id : a -> a = fun x -> x in (id)(1)", ["Int"]),
+          ("(typfun a -> fun (x : a) -> x)(1)", ["Int"]),
+          ("let f : [a] -> Int = fun xs -> f(xs) in f([1])", ["Int", "a"]),
+          (
+            "let f : poly a -> a -> a = typfun b -> fun x -> f(x) in 1",
+            ["b"],
+          ),
+          (
+            "type a(x) = [x] in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
+            ["Int"],
+          ),
+          (
+            "module a = { type T = Int } in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
+            ["Int"],
+          ),
+          ("let k : poly a, ? -> a -> a = ? in k(1)", ["?", "Int"]),
+          ("let k : poly ? -> Int = ? in k + 1", []),
+          ("let id : a -> a = fun x -> x in let y : Int = id in y", ["?"]),
+          ("let f : Int -> Int = fun x -> x in let y : Int = f in y", []),
+          (
+            "let f : a -> Int = fun x -> 1 in let g : poly a -> a -> a = f in g",
+            [],
+          ),
+        ],
+        ~f=((src, expected)) =>
+        check(list(string), src, expected, inferred(src))
+      )
+    }),
     test_case(
       "the errors of the programs with which the rule for names was agreed on",
       `Quick,

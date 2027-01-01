@@ -39,6 +39,7 @@ let three_holes = () => {
     Solver.{
       at,
       ctx,
+      for_call: false,
       left: variable(site),
       right,
     };
@@ -48,6 +49,41 @@ let three_holes = () => {
 let meet_tests = (
   "Typ.meet",
   IdTagged.FreshGrammar.Typ.[
+    test_case(
+      "an arrow made of two projections is still an ordinary demand",
+      `Quick,
+      () => {
+        let (outer, a, b, roots, fact) = three_holes();
+        let parts = id =>
+          MatchedTyp.arrow_tolerant(Ctx.empty, Solver.variable(id));
+        let demand =
+          fact(outer, Typ.temp(Arrow(fst(parts(a)), snd(parts(b)))));
+        let poly =
+          Typ.resolve_vars(
+            Ctx.empty,
+            poly(IdTagged.FreshGrammar.TPat.var("a"), int()),
+          );
+        let other = fact(outer, poly);
+        List.iter(
+          [[demand, other], [other, demand]],
+          ~f=facts => {
+            let result = Id.Map.find_exn(Solver.solve(roots, facts), outer);
+            check(
+              Alcotest.bool,
+              "incompatible demands",
+              true,
+              Poly.equal(result.conflict, Some(Solver.Disagreement)),
+            );
+            check(
+              Alcotest.int,
+              "both alternatives",
+              2,
+              List.length(Lazy.force(result.choices)),
+            );
+          },
+        );
+      },
+    ),
     test_case(
       "each side of an open arrow supplies the other side's missing part",
       `Quick,
@@ -165,6 +201,7 @@ let meet_tests = (
             Solver.{
               at: Id.mk(),
               ctx,
+              for_call: false,
               left: variable(site),
               right,
             }
@@ -188,6 +225,7 @@ let meet_tests = (
         let fact: Solver.comparison = {
           at: Id.mk(),
           ctx,
+          for_call: false,
           left: Solver.variable(site),
           right: dynamic,
         };

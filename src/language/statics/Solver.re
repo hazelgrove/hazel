@@ -38,6 +38,8 @@ type root = {
 };
 
 type comparison = {
+  /* The left side was supplied by the application rule. */
+  for_call: bool,
   at: Id.t,
   ctx: Ctx.t,
   left: Typ.t,
@@ -105,6 +107,7 @@ let visited = (paths, id, path) =>
   );
 
 type demand = {
+  for_call: bool,
   through: projections,
   at: Id.t,
   ctx: Ctx.t,
@@ -137,7 +140,7 @@ type cell = {
   mutable index: option(index),
   mutable open_demands: list(demand),
   mutable closed_demands: list(demand),
-  mutable seen: Id.Map.t(list(Typ.t)),
+  mutable seen: Id.Map.t(list(demand)),
   mutable limits: Id.Map.t(Typ.t),
   mutable state,
 };
@@ -295,10 +298,13 @@ let compare_open = (literals, compare, c, d: demand) => {
 let give = ((literals, compare), c, d: demand) => {
   let c = find(c);
   let seen = Id.Map.find(c.seen, d.at) |> Option.value(~default=[]);
-  /* Two facts from one expression can mention different references.
-     Equality here must distinguish their ids and paths. */
-  if (!List.exists(seen, ~f=Typ.equal(d.ty))) {
-    c.seen = Id.Map.set(c.seen, ~key=d.at, ~data=[d.ty, ...seen]);
+  /* Two facts from one expression can mention different references
+     or ask about the same arrow at different stages of a call. */
+  if (!
+        List.exists(seen, ~f=(prior: demand) =>
+          Bool.equal(prior.for_call, d.for_call) && Typ.equal(d.ty, prior.ty)
+        )) {
+    c.seen = Id.Map.set(c.seen, ~key=d.at, ~data=[d, ...seen]);
     if (Typ.is_open(d.ty)) {
       compare_open(literals, compare, c, d);
     } else {
@@ -388,6 +394,7 @@ let collect = (literals, selected, roots, facts) => {
                 through: Id.Map.empty,
                 ctx,
                 at,
+                for_call: Poly.equal(key, Grammar.DomainPart),
                 ty,
               },
             )
@@ -444,18 +451,20 @@ let collect = (literals, selected, roots, facts) => {
     record(a.ty, b.ty);
     family_arguments(b.ctx, a.ty, b.ty, ~record);
   };
-  List.iter(facts, ~f=({ at, ctx, left, right }: comparison) =>
+  List.iter(facts, ~f=({ for_call, at, ctx, left, right }: comparison) =>
     visit(
       {
         through: Id.Map.empty,
         at,
         ctx,
+        for_call,
         ty: left,
       },
       {
         through: Id.Map.empty,
         at,
         ctx,
+        for_call: false,
         ty: right,
       },
     )
@@ -798,27 +807,8 @@ let at_head = (ctx, ds: list(demand)) => {
     /* Only a poly can supply a later type application. */
     | _ => false
     };
-  let part = (ty, p) =>
-    switch (Typ.view(ctx, ty)) {
-    | Unknown(Infer(_, path)) =>
-      Option.equal(Poly.equal, List.last(path), Some(p))
-    /* Only a projection introduced by shape has this path. */
-    | _ => false
-    };
-  !List.exists(ds, ~f=poly)
-    ? ds
-    : List.filter(ds, ~f=d =>
-        switch (Typ.view(ctx, d.ty)) {
-        | Arrow(a, b) =>
-          !(
-            Typ.is_syn_plus(d.ty)
-            || part(a, DomainPart)
-            && part(b, CodomainPart)
-          )
-        /* Only the function position asks for an arrow. */
-        | _ => true
-        }
-      );
+  List.exists(ds, ~f=poly)
+    ? List.filter(ds, ~f=(d: demand) => !d.for_call) : ds;
 };
 
 /* Give the same reason whatever order the comparisons arrived in. */

@@ -23,6 +23,7 @@ type book = {
   mutable waiting: Id.Map.t(Solver.root),
   /* Do not anticipate a head again after other demands disproved it. */
   mutable postponed: Id.Set.t,
+  mutable introductions: Id.Set.t,
   mutable answers: Id.Map.t(Solver.answer),
   mutable replay: bool,
   detached: bool,
@@ -51,6 +52,7 @@ let create = (~lexical=Id.Map.empty, ~postponed=Id.Set.empty, ()) => {
   book: {
     answers: Id.Map.empty,
     postponed,
+    introductions: Id.Set.empty,
     waiting: Id.Map.empty,
     lexical,
     joined: Id.Map.empty,
@@ -91,6 +93,7 @@ let checkpoint = t => {
   let answers = t.book.answers;
   let waiting = t.book.waiting;
   let postponed = t.book.postponed;
+  let introductions = t.book.introductions;
   let active = t.book.active;
   let named_holes = t.book.named_holes;
   let binders = t.book.binders;
@@ -109,6 +112,7 @@ let checkpoint = t => {
     t.book.answers = answers;
     t.book.waiting = waiting;
     t.book.postponed = postponed;
+    t.book.introductions = introductions;
     t.book.active = active;
     t.book.named_holes = named_holes;
     t.book.binders = binders;
@@ -183,25 +187,27 @@ let root = (t, ctx, site, place) => {
   };
 };
 
-/* A formerly open expectation can acquire a poly on replay.
-   The solution of the hole is then already a value of that type.
-   Introducing it a second time would wrap the solution in a typfun. */
-let polymorphic_hole = (t, ctx, ana, e: Exp.t) =>
+/* A solved hole can already have the entire polymorphic type.
+   Suppress only a new introduction. A recursive poly and its body
+   can be equal even though the original wrapper is still needed.
+   wrap_exp gives each wrapper its own id derived from site and depth. */
+let introduce = (t, ctx, ana, e: Exp.t, wrapped) =>
   switch (e.term) {
-  | EmptyHole when t.book.replay =>
-    Option.exists(
-      Id.Map.find(t.book.answers, Exp.rep_id(e)),
-      ~f=a => {
-        let ty = Solver.argument(a);
-        switch (Typ.view(ctx, ana)) {
-        | Poly(_) => Typ.equal_up_to_aliases(ctx, ty, ana)
-        /* The introduction rule asks only about polymorphic expectations. */
-        | _ => false
-        };
-      },
-    )
-  /* The type of every other form comes from its rule, as before. */
-  | _ => false
+  | EmptyHole =>
+    let id = Exp.rep_id(wrapped);
+    if (Id.Set.mem(t.book.introductions, id)) {
+      true;
+    } else if (Option.exists(
+                 Id.Map.find(t.book.answers, Exp.rep_id(e)), ~f=a =>
+                 Typ.equal_up_to_aliases(ctx, Solver.argument(a), ana)
+               )) {
+      false;
+    } else {
+      t.book.introductions = Id.Set.add(t.book.introductions, id);
+      true;
+    };
+  /* The rule applies unchanged to all other introduction forms. */
+  | _ => true
   };
 
 /* A projection alone says neither where a field is nor even
@@ -363,7 +369,7 @@ let open_in = (t, ctx, ty) =>
     ? StaticsBase.holds_of_definitions(ctx, ~holds=Typ.is_open, ty)
     : Typ.is_open(ty);
 
-let fits = (~met=None, t, ctx, at, left, right) =>
+let fits = (~for_call=false, ~met=None, t, ctx, at, left, right) =>
   if (t.book.active && (open_in(t, ctx, left) || open_in(t, ctx, right))) {
     Option.iter(
       met,
@@ -383,6 +389,7 @@ let fits = (~met=None, t, ctx, at, left, right) =>
       {
         ctx,
         at,
+        for_call,
         left: stored(left),
         right: stored(right),
       },
@@ -653,8 +660,9 @@ let close = (parent, t) => {
     );
     t.book.answers = install(t.book.answers, answers);
     let before = parent.unit_.facts;
-    List.iter(u.facts, ~f=({ at, ctx, left, right }) =>
+    List.iter(u.facts, ~f=({ for_call, at, ctx, left, right }) =>
       fits(
+        ~for_call,
         parent,
         ctx,
         at,

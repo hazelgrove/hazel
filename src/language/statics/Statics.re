@@ -914,20 +914,19 @@ and uexp_to_info_map =
           ~scope,
         );
       switch (
-        List.is_empty(own_tvars)
-        && Inference.polymorphic_hole(inference, ctx, ana, uexp)
-          ? None
-          : ImplicitQuantification.wrap_exp(
-              ~ctx,
-              ~ana,
-              ~own=own_tvars,
-              ~scope,
-              ~chain,
-              uexp,
-            )
+        ImplicitQuantification.wrap_exp(
+          ~ctx,
+          ~ana,
+          ~own=own_tvars,
+          ~scope,
+          ~chain,
+          uexp,
+        )
       ) {
-      | None => go(~ctx, ~ana, ~ap_head, ~chain, uexp, m)
-      | Some((wrapped, chain)) =>
+      | Some((wrapped, chain))
+          when
+            !List.is_empty(own_tvars)
+            || Inference.introduce(inference, ctx, ana, uexp, wrapped) =>
         /* The user sees the body of an implicit typfun. Lifting it into a
            singleton returns the tuple's types to the caller, but records the
            entry's types, marks and inferred labels on the wrapper. */
@@ -980,6 +979,8 @@ and uexp_to_info_map =
           );
         | None => (info, elab, m)
         };
+      | None
+      | Some(_) => go(~ctx, ~ana, ~ap_head, ~chain, uexp, m)
       };
     },
   );
@@ -1170,6 +1171,7 @@ and uexp_to_info_map_core =
         && List.is_empty(marks)
         && !Exp.is_deferral(user_term)) {
       Inference.fits(
+        ~for_call=phys_equal(ana, any_fn),
         ~met,
         inference,
         ctx,
@@ -6570,6 +6572,7 @@ and upat_to_info_map =
     let met = Typ.meet(ctx, ana, rule_ty);
     if (Inference.active(inference) && List.is_empty(marks)) {
       Inference.fits(
+        ~for_call=phys_equal(ana, any_fn),
         ~met,
         inference,
         ctx,

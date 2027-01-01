@@ -10,14 +10,16 @@ let active: t => bool;
 let definition: (t, ~named: bool, Pat.t, Exp.t) => t;
 let body: t => t;
 let root: (t, Ctx.t, Id.t, Solver.place) => Typ.t;
-let polymorphic_hole: (t, Ctx.t, Typ.t, Exp.t) => bool;
+let introduce: (t, Ctx.t, Typ.t, Exp.t, Exp.t) => bool;
 let selects: (t, Id.t, list(Grammar.type_part)) => unit;
 let parameter: (t, Ctx.t, Id.t, Typ.t) => Typ.t;
 let declaration: (t, Ctx.t, Typ.t) => Typ.t;
 let has_written_hole: Typ.t => bool;
 let annotation:
   (~waiting: bool=?, ~map: StaticsBase.Map.t=?, t, Ctx.t, Typ.t) => Typ.t;
-let fits: (~met: option(Typ.t)=?, t, Ctx.t, Id.t, Typ.t, Typ.t) => unit;
+let fits:
+  (~for_call: bool=?, ~met: option(Typ.t)=?, t, Ctx.t, Id.t, Typ.t, Typ.t) =>
+  unit;
 let join: (t, Ctx.t, list(Id.t), list(Typ.t)) => unit;
 /* Already matched fields, even if another label is missing. */
 let remember_entries:
