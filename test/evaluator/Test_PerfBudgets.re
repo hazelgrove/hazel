@@ -409,8 +409,8 @@ let mutual_test = () => {
 };
 
 /* The same cost without a tuple to unpack: each call casts the fixpoint to the
-   inner type by a `let` (6,232 nodes vs 2,630, and 25,727 steps vs 18,532). When
-   the body was cast to it instead, it was 4,629 nodes and 21,127 steps. */
+   inner type by a `let`. Waiting for the condition before casting the chosen
+   branch reduced the extra nodes from 3,602 to 2,804. */
 let single_recursion_test = () => {
   let work = binder => {
     let program =
@@ -428,7 +428,7 @@ let single_recursion_test = () => {
   within_budget(
     "extra nodes: one function inside ?",
     ~what=Nodes,
-    ~budget=3_950,
+    ~budget=3_100,
     nested - flat,
   );
   /* 16,678 steps with SetEnv (no Closure step per body). */

@@ -766,12 +766,23 @@ let check_push = (outer, before, expected) => {
   };
 };
 
-/* Put a cast at each result position of a stuck expression or a wrapper. */
+/* A pending guard leaves the cast outside both arms. */
+let waits_for_guard = (last, before) => {
+  open IdTagged.FreshGrammar;
+  let input = Exp.asc(Exp.if_(Exp.empty_hole(), before(), before()), last);
+  Option.is_none(Ascriptions.transition(input))
+  || QCheck.Test.fail_reportf(
+       "cast entered a waiting if: %s",
+       QCheck_Util.show_core_exp(input),
+     );
+};
+
+/* Check each form that can receive a cast or wait for a guard. */
 let cast_results = (last, before, after) => {
   open IdTagged.FreshGrammar;
   let hole = () => Exp.empty_hole();
   let check = form => check_push(last, form(before), form(after));
-  check(p => Exp.if_(hole(), p(), p()))
+  waits_for_guard(last, before)
   && check(p =>
        Exp.match(hole(), [(Pat.int(1), p()), (Pat.wild(), p())])
      )
