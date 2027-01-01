@@ -87,15 +87,38 @@ let example_feedback_view =
 let code_node = text =>
   Node.span(~attrs=[clss(["code"])], [Node.text(text)]);
 
-let link_attrs = (~globals: Globals.t, id: Id.t): list(Attr.t) => [
-  Attr.on_mouseenter_js_of_ocaml(_ =>
-    globals.inject_global(Set(ExplainThis(SetHighlight(Hover(id)))))
-  ),
-  Attr.on_mouseleave_js_of_ocaml(_ =>
-    globals.inject_global(Set(ExplainThis(SetHighlight(UnsetHover))))
-  ),
-  Attr.on_click_js_of_ocaml(_ => globals.inject_global(JumpToTile(id))),
-];
+let link_attrs = (~globals: Globals.t, id: Id.t): list(Attr.t) => {
+  let highlight = action =>
+    globals.inject_global(Set(ExplainThis(SetHighlight(action))));
+  let enter = _ => highlight(Hover(id));
+  let leave = _ => highlight(UnsetHover);
+  /* A jump may remove the link before mouseleave or blur can fire.
+     UnsetHover leaves the user's All setting intact. */
+  let jump = _ =>
+    Effect.Many([
+      highlight(UnsetHover),
+      globals.inject_global(JumpToTile(id)),
+    ]);
+  [
+    Attr.create("role", "link"),
+    Attr.tabindex(0),
+    Attr.on_mouseenter_js_of_ocaml(enter),
+    Attr.on_mouseleave_js_of_ocaml(leave),
+    Attr.on_focus_js_of_ocaml(enter),
+    Attr.on_blur_js_of_ocaml(leave),
+    Attr.on_click_js_of_ocaml(jump),
+    Attr.on_keydown_js_of_ocaml(evt =>
+      switch (Util.Key.mk(KeyDown, evt).key) {
+      | D("Enter") =>
+        Js_of_ocaml.Dom.preventDefault(evt);
+        Effect.Many([Effect.Stop_propagation, jump(evt)]);
+      /* Other keys, including Tab, retain their browser behavior. */
+      | D(_)
+      | U(_) => Effect.Ignore
+      }
+    ),
+  ];
+};
 
 let highlight =
     (
@@ -2004,13 +2027,17 @@ let view_doc =
         ~font_metrics=globals.live.font_metrics,
         ~syntax=editor.syntax,
         ~style=
-          code_id => {
+          (code_id, segment) => {
             let (color, _) = ColorSteps.get_color(code_id, color_map);
             (
               color,
               [
                 clss(["clickable"]),
                 Attr.create("pointer-events", "visiblePainted"),
+                Attr.create(
+                  "aria-label",
+                  "Jump to " ++ Printer.of_segment(~holes="?", segment),
+                ),
                 ...link_attrs(~globals, code_id),
               ],
             );

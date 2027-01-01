@@ -72,17 +72,17 @@ let color:
     ~syntax: Haz3lcore.CachedSyntax.t,
     ~font_metrics: FontMetrics.t,
     ~sweep: bool=?,
-    ~path_attrs: list(Virtual_dom.Vdom.Attr.t)=?,
     list(string),
     Haz3lcore.Id.t
   ) =>
   list(Util.WebUtil.Node.t);
-/* The style supplies a color and attributes for the painted path only. */
+/* Use the segment being painted to supply its color and path attributes. */
 let colors_with_attrs:
   (
     ~font_metrics: FontMetrics.t,
     ~syntax: Haz3lcore.CachedSyntax.t,
-    ~style: 'a => (string, list(Virtual_dom.Vdom.Attr.t)),
+    ~style:
+      ('a, Haz3lcore.Segment.t) => (string, list(Virtual_dom.Vdom.Attr.t)),
     list((Haz3lcore.Id.t, 'a))
   ) =>
   Util.WebUtil.Node.t;

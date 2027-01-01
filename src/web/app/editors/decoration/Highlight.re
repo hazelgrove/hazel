@@ -941,13 +941,12 @@ let indicated_refractor =
   );
 };
 
-let color =
+let color_with_style =
     (
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
       ~sweep: bool=false,
-      ~path_attrs: list(Attr.t)=[],
-      clss: list(string),
+      ~style,
       id: Id.t,
     ) =>
   switch (TermData.segment(id, syntax.term_data)) {
@@ -957,6 +956,7 @@ let color =
      piece answers for it. */
   | Some([first, ..._] as segment)
       when Measured.is_laid_out(first, syntax.measured) =>
+    let (clss, path_attrs) = style(segment);
     of_segment(
       ~measured=syntax.measured,
       ~shape_map=syntax.shape_map,
@@ -966,26 +966,34 @@ let color =
       ~sweep,
       ~path_attrs,
       segment,
-    )
+    );
   | Some(_)
   | None => []
   };
 
+let color = (~syntax, ~font_metrics, ~sweep=false, clss, id) =>
+  color_with_style(
+    ~syntax,
+    ~font_metrics,
+    ~sweep,
+    ~style=_ => (clss, []),
+    id,
+  );
+
 let colors_with_attrs = (~font_metrics, ~syntax, ~style, pieces) =>
   div_c(
     "color-highlights",
-    List.concat_map(
-      pieces,
-      ~f=((id, piece)) => {
-        let (c, path_attrs) = style(piece);
-        color(
-          ~syntax,
-          ~font_metrics,
-          ~path_attrs,
-          ["highlight-code-" ++ c],
-          id,
-        );
-      },
+    List.concat_map(pieces, ~f=((id, piece)) =>
+      color_with_style(
+        ~syntax,
+        ~font_metrics,
+        ~style=
+          segment => {
+            let (c, attrs) = style(piece, segment);
+            (["highlight-code-" ++ c], attrs);
+          },
+        id,
+      )
     ),
   );
 
@@ -993,7 +1001,7 @@ let colors = (~font_metrics, ~syntax, color_highlights) =>
   colors_with_attrs(
     ~font_metrics,
     ~syntax,
-    ~style=c => (c, []),
+    ~style=(c, _) => (c, []),
     switch (color_highlights) {
     | Some(map) => ColorSteps.to_list(map)
     | None => []

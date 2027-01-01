@@ -599,6 +599,38 @@ async function diagramLinks(page) {
   await form.locator("svg.highlight-code-a path").click();
   await settle(page);
   assert.doesNotMatch(await form.innerText(), /^LET EXPRESSION/i);
+  await focus(page, "let");
+  assert.equal(await highlights.count(), 0, "a removed path must not leave a hover");
+  await diagramKeyboard(page, form, highlights);
+  await page.locator("#explain-this .header .toggle-switch").click();
+  await settle(page);
+  assert.equal(await highlights.count(), 3);
+  await form.locator("svg.highlight-code-a path").click();
+  await settle(page);
+  await focus(page, "let");
+  assert.equal(await highlights.count(), 3, "a jump preserves show all");
+}
+
+async function diagramKeyboard(page, form, highlights) {
+  const links = form.locator("svg").getByRole("link");
+  const names = await links.evaluateAll(nodes => nodes.map(el => el.getAttribute("aria-label")));
+  assert.deepEqual(names.sort(), ["Jump to e_body", "Jump to e_def", "Jump to x"]);
+  await links.first().focus();
+  await settle(page);
+  assert.equal(await highlights.count(), 1, "focus highlights the term");
+  await links.first().blur();
+  await settle(page);
+  assert.equal(await highlights.count(), 0, "blur clears the highlight");
+  await links.first().focus();
+  await page.keyboard.press("Tab");
+  await settle(page);
+  assert(await links.nth(1).evaluate(el => el === document.activeElement));
+  assert.equal(await highlights.count(), 1);
+  await page.keyboard.press("Enter");
+  await settle(page);
+  assert.doesNotMatch(await form.innerText(), /^LET EXPRESSION/i);
+  await focus(page, "let");
+  assert.equal(await highlights.count(), 0, "keyboard jump clears focus highlight");
 }
 
 async function run(url, check) {

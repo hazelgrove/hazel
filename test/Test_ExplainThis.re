@@ -1981,10 +1981,8 @@ let syntax_form_hover = () => {
   let injected = ref([]);
   let globals = {
     ...globals,
-    inject_global: action => {
-      injected := [action, ...injected^];
-      Ui_effect.Ignore;
-    },
+    inject_global: action =>
+      Ui_effect.of_sync_fun(() => injected := [action, ...injected^], ()),
   };
   let exp = AtOnce.exp("let x = 1 in x");
   let info = Id.Map.find(statics(exp), Exp.rep_id(exp)) |> Option.value_exn;
@@ -2013,23 +2011,34 @@ let syntax_form_hover = () => {
           ~selector=
             ".syntactic-form svg.highlight-code-" ++ color ++ " > path",
         );
-      injected := [];
-      HoverNode.User_actions.mouseenter(piece);
-      HoverNode.trigger(piece, ~event_name="onmouseleave");
-      HoverNode.trigger(piece, ~event_name="onclick");
-      switch (injected^) {
-      | [
-          JumpToTile(target),
-          Set(ExplainThis(SetHighlight(UnsetHover))),
-          Set(ExplainThis(SetHighlight(Hover(actual)))),
-        ] =>
-        Alcotest.(check(bool))(
-          color,
-          true,
-          Id.equal(id, actual) && Id.equal(id, target),
-        )
-      | _ => Alcotest.fail("expected hover, leave and click on " ++ color)
+      let check_events = (events, expected) => {
+        injected := [];
+        List.iter(events, ~f=event_name =>
+          HoverNode.trigger(piece, ~event_name)
+        );
+        let action =
+          Alcotest.testable(
+            Fmt.of_to_string(Web.Globals.Action.show),
+            Poly.equal,
+          );
+        Alcotest.check(
+          Alcotest.list(action),
+          color ++ " " ++ String.concat(~sep=", ", events),
+          expected,
+          List.rev(injected^),
+        );
       };
+      let enter =
+        Web.Globals.Action.Set(ExplainThis(SetHighlight(Hover(id))));
+      let leave =
+        Web.Globals.Action.Set(ExplainThis(SetHighlight(UnsetHover)));
+      check_events(["onmouseenter", "onmouseleave"], [enter, leave]);
+      check_events(["onfocus", "onblur"], [enter, leave]);
+      /* The jump may remove the link before a leave event. */
+      check_events(
+        ["onmouseenter", "onclick"],
+        [enter, leave, JumpToTile(id)],
+      );
     },
   );
 };
