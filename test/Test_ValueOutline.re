@@ -105,6 +105,31 @@ let closure_keeps_captured_bindings = () => {
   );
 };
 
+let singleton_unlabeled_tuple = () => {
+  module E = IdTagged.FreshGrammar.Exp;
+  let t = E.tuple([E.int(7)]);
+  let c = E.ap(Forward, E.constructor("Wrap", None), t);
+  let open_root = change(no_folds, "", Open(true));
+  check(
+    list(string),
+    "standalone 1-tuple inline",
+    ["(_ = 7)"],
+    layout(~width=42, ~rows=8, ~folds=no_folds, value(t)) |> lines,
+  );
+  check(
+    list(string),
+    "standalone 1-tuple expanded",
+    ["(", "_ = 7", ")"],
+    layout(~width=42, ~rows=8, ~folds=open_root, value(t)) |> lines,
+  );
+  check(
+    list(string),
+    "constructor 1-tuple arg expanded",
+    ["Wrap(", "_ = 7", ")"],
+    layout(~width=42, ~rows=8, ~folds=open_root, value(c)) |> lines,
+  );
+};
+
 let tests = (
   "ValueOutline",
   [
@@ -113,6 +138,11 @@ let tests = (
       "closures keep captured bindings when expanded",
       `Quick,
       closure_keeps_captured_bindings,
+    ),
+    test_case(
+      "expanded one-element unlabeled tuples keep explicit non-label",
+      `Quick,
+      singleton_unlabeled_tuple,
     ),
   ]
   @ QuickAndSlow.law(

@@ -87,6 +87,22 @@ let rec make =
       ~child=entry,
       es,
     );
+  /* A one-element unlabeled tuple prints as (_ = e) so it stays distinct
+     from parenthesized e (ExpToSegment.parenthesize_exp). */
+  let tuple_args = (name, es: list(TupleEntry.t(Exp.t))) =>
+    switch (es) {
+    | [Unlabeled(e)] =>
+      entries(
+        ~opener=name ++ "(",
+        ~closer=")",
+        ~separator=",",
+        ~child=e => ("_ = ", value(e)),
+        [e],
+      )
+    | []
+    | [Labeled(_)]
+    | [_, _, ..._] => args(name, es)
+    };
   let plain = () =>
     leaf(~inline, width =>
       print(~inline=false, Exp(DHExp.strip_ascriptions(e)))
@@ -123,13 +139,13 @@ let rec make =
     )
   | ListLit(([_, ..._] as xs, _)) =>
     entries(~opener="[", ~closer="]", ~separator=",", ~child=one, xs)
-  | Tuple([_, ..._] as xs) => args("", xs)
+  | Tuple([_, ..._] as xs) => tuple_args("", xs)
   | Ap(Forward, callee, arg) =>
     switch (unwrap(callee).term) {
     | Constructor(name, _)
     | BuiltinFun(name) =>
       switch (unwrap(arg).term) {
-      | Tuple([_, ..._] as xs) => args(name, xs)
+      | Tuple([_, ..._] as xs) => tuple_args(name, xs)
       | _ => args(name, [Unlabeled(arg)])
       }
     | _ => plain()
