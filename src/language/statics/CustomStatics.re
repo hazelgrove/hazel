@@ -372,6 +372,14 @@ let takes_positional_arguments: Ctx.custom_statics => bool =
   | ToLvs
   | OmitAllLabels => false;
 
+let label_builtins =
+  List.filter_map(BuiltinsTupleOperations.builtins, ~f=(fn: BuiltinsUtil.fn) =>
+    Option.some_if(
+      Option.exists(fn.custom_statics, ~f=takes_positional_arguments),
+      fn.name,
+    )
+  );
+
 /* Read the names before the ordinary tuple pass so they never contribute
    variable references, even when the context binds the same names. */
 let read_label_argument = (e: Exp.t): Exp.t =>

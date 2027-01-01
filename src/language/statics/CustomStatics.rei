@@ -8,6 +8,9 @@
    The checking rules take the enclosing statics as a module. They cannot call
    Statics directly because Statics calls them. */
 
+/* Names of builtins taking label arguments after the receiver. */
+let label_builtins: list(string);
+
 /* Once the head is resolved, read label positions in full and partial calls. */
 let read_call: (Ctx.custom_statics, Exp.t) => Exp.term;
 

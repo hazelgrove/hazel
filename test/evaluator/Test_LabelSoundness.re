@@ -3511,7 +3511,7 @@ module Projection = {
   /* Only terminating, closed calls here. The general renaming laws also
      draw ill-typed terms and recursive functions. */
   let calls = {
-    let* name = Gen.oneof_list(Test_Statics_AlphaRenaming.label_builtins);
+    let* name = Gen.oneof_list(Language.CustomStatics.label_builtins);
     let* binder =
       Gen.oneof_list([
         Printf.sprintf("let %s = fun (x,y) -> x+y in %s"),

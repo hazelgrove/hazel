@@ -1013,9 +1013,6 @@ let labeled_exp = (label: entry_label, e: exp): exp =>
   | EntryLabelHole => TupLabel(EmptyHole, e)
   };
 
-/* The builtins that take a tuple and labels */
-let label_builtins = ["group_by_label", "omit_labels", "project_labels"];
-
 /* Both F(A, B) and e@<A, B> pack two or more arguments in TypTuple.
    Keep it out of the generator for standalone types. */
 let gen_typ_application = (n, gen_fn, gen_typ) =>
@@ -1143,7 +1140,7 @@ let rec gen_exp_sized =
           },
           {
             /* Label positions in a call or after a dot. */
-            let* name = oneof_list(label_builtins);
+            let* name = oneof_list(Language.CustomStatics.label_builtins);
             let* e = self(n - 1);
             let size =
               String.equal(name, "group_by_label")

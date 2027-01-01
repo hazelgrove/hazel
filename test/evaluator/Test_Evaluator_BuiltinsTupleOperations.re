@@ -87,7 +87,7 @@ let tests = (
       },
     ),
     test_case("A local function can shadow a label builtin", `Quick, () =>
-      List.iter(Test_Statics_AlphaRenaming.label_builtins, ~f=name =>
+      List.iter(Language.CustomStatics.label_builtins, ~f=name =>
         parse_and_evaluate_test(
           "3",
           Printf.sprintf(

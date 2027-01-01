@@ -303,14 +303,13 @@ let same_sort = (a: sort, b: sort): bool =>
 /* The names binders of a sort are picked from. A module bound by `module`
    may be capitalized, as a type may. */
 let types = ["x", "y", "T"];
-let label_builtins = ["omit_labels", "project_labels", "group_by_label"];
 let values = ["x", "y"];
 let ctrs = ["A", "B", "T"];
 /* A builtin may be shadowed but can never stand for an unbound name. */
 let pool = (~binding, sort) =>
   switch (sort) {
   | Type(_) => types
-  | Value(_) when binding => values @ label_builtins
+  | Value(_) when binding => values @ Language.CustomStatics.label_builtins
   | Fact
   | Value(_) => values
   | Ctor => ctrs
