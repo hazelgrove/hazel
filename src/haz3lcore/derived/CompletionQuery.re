@@ -351,6 +351,8 @@ let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) => {
           Id.equal(r.tile_id, tid) && List.is_empty(r.original_shards)
         ) =>
     Some(Action.ApplyCompletion(One(tid)))
+  /* Any other delimiter (witnessed prefix or non-opener of an existing tile)
+     types locally without re-materializing the form. */
   | Some(_) => Some(Action.ApplyCompletion(Next))
   };
 };

@@ -82,15 +82,24 @@ let tuple_position = (z: Zipper.t) => {
           Siblings.neighbor(Left, siblings),
           Ancestors.parent(z.relatives.ancestors),
         ) {
+        /* A left sibling is the immediate left boundary, so the enclosing
+           parent cannot consume a comma here. */
         | (Some(Tile(t)), _) =>
           !Tile.has_label_of(t, ListLit)
           && !(Tile.is_case_rule(t) && Tile.has_end(Right, t))
+        | (Some(Grout(_) | Secondary(_) | Projector(_)), _) => true
+        | (None, None) => true
+        /* At an empty left edge the enclosing form is the immediate boundary.
+           A form consumes a comma only when its own child syntax uses commas
+           as element separators rather than tuple punctuation (ListLit). */
         | (None, Some({ form: Compound(ListLit), _ })) => false
-        | _ => true
+        | (None, Some(_)) => true
         }
       );
     (label, comma);
-  | _ => (false, false)
+  | (Convex, Concave(_))
+  | (Concave(_), Convex)
+  | (Convex, Convex) => (false, false)
   };
 };
 
@@ -219,15 +228,32 @@ let suggest = (~info_map, ~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     switch (ci) {
     /* The arguments are already written. No keyword or base type takes them. */
     | InfoTyp(_) when is_ap_head => suggest_witnesses(z) @ ctx_suggestions
-    | _ when has_unknown_expectation(ci) =>
-      /* Unknown type: keywords first, then context, then operators */
-      suggest_witnesses(z)
-      @ entry_labels
-      @ forms
-      @ ctx_suggestions
-      @ operators
-    | _ =>
-      /* Known type: context variables first (type-directed), then forms */
+    | InfoExp(_)
+    | InfoPat(_) =>
+      if (has_unknown_expectation(ci)) {
+        /* Unknown type: keywords first, then context, then operators */
+        suggest_witnesses(z)
+        @ entry_labels
+        @ forms
+        @ ctx_suggestions
+        @ operators;
+      } else {
+        /* Known type: context variables first (type-directed), then forms */
+        suggest_witnesses(z)
+        @ entry_labels
+        @ ctx_suggestions
+        @ forms
+        @ operators;
+      }
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoHyp(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | InfoLabel(_)
+    | Secondary(_) =>
       suggest_witnesses(z)
       @ entry_labels
       @ ctx_suggestions

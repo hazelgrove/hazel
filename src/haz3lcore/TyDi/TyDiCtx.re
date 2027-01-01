@@ -187,15 +187,17 @@ let bound_constructors =
 /* A function or field needs an argument only if it does not itself fit. */
 let application = (~scope, expected, typ, name) =>
   switch (MatchedTyp.arrow(scope, typ)) {
-  | Some((_, result))
-      when
-        Typ.is_consistent(scope, expected, result)
-        && !Typ.is_consistent(scope, expected, typ) =>
-    Some({
-      content: name ++ "(",
-      strategy: Exp(Common(FromCtxAp(result))),
-    })
-  | _ => None
+  | None => None
+  | Some((_, result)) =>
+    if (Typ.is_consistent(scope, expected, result)
+        && !Typ.is_consistent(scope, expected, typ)) {
+      Some({
+        content: name ++ "(",
+        strategy: Exp(Common(FromCtxAp(result))),
+      });
+    } else {
+      None;
+    }
   };
 
 let bound_aps =
@@ -409,6 +411,8 @@ let type_application =
           slot_kinds: slot_kinds_of(arg),
         };
         go(Typ.rep_id(parent.user_term), expects, [step, ...aps], rest);
+      /* Any other parent (including an application where child_id is an
+         argument rather than the callee) ends the callee's application chain. */
       | Some(_)
       | None => (List.rev(aps), expects)
       }

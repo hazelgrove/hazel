@@ -371,6 +371,7 @@ let is_ap_head = (z: ZipperBase.t) => {
     | (Some(Tile(t)), _) =>
       Tile.has_end(Left, t)
       && (Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t))
+    | (Some(Grout(_) | Secondary(_) | Projector(_)), _) => false
     | (
         None,
         [({ form: Compound(Parens), _ }: Ancestor.t, outer), ...rest],
@@ -380,7 +381,9 @@ let is_ap_head = (z: ZipperBase.t) => {
             Piece.is_term(p) || Piece.is_dot(p) || Piece.is_secondary(p)
           ) =>
       applied(outer, rest)
-    | _ => false
+    /* Only parentheses transparently group a callee without introducing an
+       operator or new form; any other enclosing form or the root ends it. */
+    | (None, [_, ..._] | []) => false
     };
   applied(z.relatives.siblings, z.relatives.ancestors);
 };
@@ -440,7 +443,18 @@ let complete_member = (~is_ap_head, info_map, id, label: Language.Info.label) =>
           },
         );
       members @ List.map(paths, ~f=name => name ++ ".");
-    | _ => Lazy.force(label.dot_labels)
+    /* label.dot_labels already holds the legal member names from statics;
+       only applied patterns/expressions and module type paths add constraints. */
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+        InfoSig(_) |
+        InfoHyp(_) |
+        InfoMPat(_) |
+        InfoDrv(_) |
+        InfoLabel(_) |
+        Secondary(_),
+      )
+    | None => Lazy.force(label.dot_labels)
     };
   Info.InfoLabel({
     ...label,
@@ -498,7 +512,17 @@ let ci_for_completion =
       Some(complete_member(~is_ap_head=true, info_map, Piece.id(p), label))
     | Some(InfoPat({ user_term: { term: Var(_), _ }, _ } as pat)) =>
       Some(complete_binder(info_map, Piece.id(p), pat))
-    | Some(_) as ci => ci
+    /* Any other token's candidates depend only on its own statics entry,
+       not on sibling binders or its enclosing form. */
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+        InfoSig(_) |
+        InfoHyp(_) |
+        InfoMPat(_) |
+        InfoDrv(_) |
+        InfoLabel(_) |
+        Secondary(_),
+      ) as ci => ci
     /* completion may have consumed the neighbor token (witness
        prefix), leaving no info at its id — fall back to indication */
     | None => ci_of(z, info_map)
