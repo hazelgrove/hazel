@@ -1020,6 +1020,44 @@ let examples = {
   ];
 };
 
+/* Both entries lead to the same module. Without sharing each extra
+   equation doubles the work of guarding the cast to an unknown. */
+let guard_cost = n => {
+  let items =
+    List.init(
+      n,
+      ~f=i => {
+        let name = "T" ++ Int.to_string(i + 1);
+        let body =
+          i == n - 1
+            ? "{let x:Int; let again:() -> T0}"
+            : "(" ++ name ++ "," ++ name ++ ")";
+        "type T" ++ Int.to_string(i) ++ "=" ++ body;
+      },
+    )
+    |> String.concat(~sep="; ");
+  let ctx = Ctx.empty;
+  let ty = parse_typ("{" ++ items ++ "}..T0");
+  let ty = TypeDecl.read(ctx, Typ.resolve_vars(ctx, ty));
+  let ana = Typ.temp(Unknown(Internal));
+  let x = parse_exp("x");
+  let before = TypWalk.work^;
+  let cast = StaticsBase.at_unknown(ctx, ~ana, x, ty);
+  Alcotest.(check(bool))("guarded", true, Option.is_some(cast));
+  TypWalk.work^ - before;
+};
+
+let guard_scaling =
+  Alcotest.test_case(
+    "Guarding repeated sibling projections",
+    `Quick,
+    () => {
+      let small = guard_cost(5);
+      let large = guard_cost(10);
+      Alcotest.(check(bool))("walking", true, large <= 3 * small);
+    },
+  );
+
 let cost = (shape, n) => {
   let items =
     List.init(
@@ -1064,6 +1102,7 @@ let costs =
 let tests = (
   "Statics.TypeGroups",
   examples
+  @ [guard_scaling]
   @ costs
   @ [
     Test_Statics_Modules.no_marks_test(
