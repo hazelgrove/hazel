@@ -3490,7 +3490,218 @@ let module_tests = [
 
 /* A signature's `type` starts a declaration. A following `=` makes
    it a definition. In a module body every `type` needs a definition. */
+let sig_kinds_test = (~name, ~acts, ~kinds) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let term =
+        MakeTerm.from_zip_for_sem(perform(Zipper.init(), acts), ~root=Exp).
+          term;
+      let items =
+        switch (term.term) {
+        | Let({ term: Asc(_, { term: Sig(s), _ }), _ }, _, _)
+        | ModuleExp({ term: Asc(_, { term: Sig(s), _ }), _ }, _, _) =>
+          Language.Sig.items(s)
+        | _ => fail("Expected a signature annotation")
+        };
+      let kind = testable(Language.Sig.pp_cls, Language.Sig.equal_cls);
+      check(
+        list(kind),
+        name,
+        kinds,
+        List.map(items, ~f=(item: Language.Sig.t) =>
+          Language.Sig.cls_of_term(item.term)
+        ),
+      );
+    },
+  );
+
 let sig_abstract_tests = [
+  sig_kinds_test(
+    ~name="Sig abstract: bare and let members parse as such",
+    ~acts=mk({|let m : { type T; let x : T } = 1 in m¦|}),
+    ~kinds=[SigTypeAbstract, SigLet],
+  ),
+  test_complete(
+    ~name="Sig abstract: module keyword with an abstract annotation",
+    ~acts=mk({|module M : { type T; let x : T } = ? in M¦|}),
+    ~goal={|module M : { type T; let x : T } = ? in M¦|},
+  ),
+  test_complete(
+    ~name="Sig abstract: module-typed function parameter",
+    ~acts=mk({|let f = fun (m : { type T; let x : T }) -> m.x¦ in f|}),
+    ~goal={|let f = fun (m : { type T; let x : T }) -> m.x¦ in f|},
+  ),
+  sig_kinds_test(
+    ~name="Sig abstract: the upgraded member parses as manifest",
+    ~acts=
+      mk({|let m : { type T¦; let x : T } = 1 in m|})
+      @ string_to_ltr_actions(" = Int"),
+    ~kinds=[SigType, SigLet],
+  ),
+  test_complete(
+    ~name="Sig abstract: = upgrades before a following item",
+    ~acts=
+      mk({|let m : { type T¦; let x : T } = 1 in m|})
+      @ string_to_ltr_actions(" = Int"),
+    ~goal={|let m : { type T = Int¦; let x : T } = 1 in m|},
+  ),
+  test_complete(
+    ~name="Sig abstract: = upgrades with a space before the caret",
+    ~acts=
+      mk({|let m : { type T ¦} = 1 in m|}) @ string_to_ltr_actions("= Int"),
+    ~goal={|let m : { type T = Int¦} = 1 in m|},
+  ),
+  test_complete(
+    ~name="Sig abstract: = upgrades the last of two abstract members",
+    ~acts=
+      mk({|let m : { type T; type U¦ } = 1 in m|})
+      @ string_to_ltr_actions(" = Int"),
+    ~goal={|let m : { type T; type U = Int¦ } = 1 in m|},
+  ),
+  test_complete(
+    ~name="Sig abstract: = upgrades inside a module keyword annotation",
+    ~acts=
+      mk({|module M : { type T¦ } = { type T = Int } in M|})
+      @ string_to_ltr_actions(" = Int"),
+    ~goal={|module M : { type T = Int¦ } = { type T = Int } in M|},
+  ),
+  sig_kinds_test(
+    ~name="Sig abstract: module keyword annotation parses as manifest after =",
+    ~acts=
+      mk({|module M : { type T¦ } = { type T = Int } in M|})
+      @ string_to_ltr_actions(" = Int"),
+    ~kinds=[SigType],
+  ),
+  test_complete(
+    ~name="Sig abstract: = upgrades inside a nested signature",
+    ~acts=
+      mk({|let m : { module Inner : { type T¦ } } = 1 in m|})
+      @ string_to_ltr_actions(" = Int"),
+    ~goal={|let m : { module Inner : { type T = Int¦ } } = 1 in m|},
+  ),
+  test_complete(
+    ~name="Sig abstract: = typed before the type pattern",
+    ~acts=mk({|let m : { type ¦T } = 1 in m|}) @ [Insert("=")],
+    ~goal={|let m : { type? =¦T } = 1 in m|},
+  ),
+  test(
+    ~name="Sig abstract: no upgrade after the closing brace",
+    ~acts=mk({|let m : { type T }¦ = 1 in m|}) @ [Insert("=")],
+    ~goal={|let m : { type T }=¦? = 1 in m|},
+  ),
+  test_complete(
+    ~name="Sig abstract: deleting = downgrades to an abstract member",
+    ~acts=
+      mk({|let m : { type T =¦ Int } = 1 in m|})
+      @ [Destruct(Local(Left, ByChar))],
+    ~goal={|let m : { type T ¦~ Int } = 1 in m|},
+  ),
+  sig_kinds_test(
+    ~name="Sig abstract: after deleting = the member parses as abstract",
+    ~acts=
+      mk({|let m : { type T =¦ Int } = 1 in m|})
+      @ [Destruct(Local(Left, ByChar))],
+    ~kinds=[SigTypeAbstract, MultiHole],
+  ),
+  test_complete(
+    ~name="Sig abstract: deleting = and the space before it",
+    ~acts=
+      mk({|let m : { type T = ¦Int } = 1 in m|})
+      @ [Destruct(Local(Left, ByChar)), Destruct(Local(Left, ByChar))],
+    ~goal={|let m : { type T ¦~Int } = 1 in m|},
+  ),
+  test_complete(
+    ~name="Sig abstract: deleting = forward",
+    ~acts=
+      mk({|let m : { type T ¦= Int } = 1 in m|})
+      @ [Destruct(Local(Right, ByChar))],
+    ~goal={|let m : { type T~ ¦ Int } = 1 in m|},
+  ),
+  test_complete(
+    ~name="Sig abstract: deleting a selected =",
+    ~acts=
+      mk({|let m : { type T ¦= Int } = 1 in m|})
+      @ [
+        Select(Resize(Local(Right, ByToken))),
+        Destruct(Local(Left, ByChar)),
+      ],
+    ~goal={|let m : { type T ¦~ Int } = 1 in m|},
+  ),
+  test_complete(
+    ~name="Sig abstract: deleting = before a following item",
+    ~acts=
+      mk({|let m : { type T =¦ Int; let x : T } = 1 in m|})
+      @ [Destruct(Local(Left, ByChar))],
+    ~goal={|let m : { type T ¦~ Int; let x : T } = 1 in m|},
+  ),
+  test_complete(
+    ~name=
+      "Sig abstract: deleting = leaves an explicit hole definition dangling",
+    ~acts=
+      mk({|let m : { type T =¦ ? } = 1 in m|})
+      @ [Destruct(Local(Left, ByChar))],
+    ~goal={|let m : { type T ¦~ ? } = 1 in m|},
+  ),
+  test_complete(
+    ~name="Sig abstract: deleting = inside a module keyword annotation",
+    ~acts=
+      mk({|module M : { type T =¦ Int } = { type T = Int } in M|})
+      @ [Destruct(Local(Left, ByChar))],
+    ~goal={|module M : { type T ¦~ Int } = { type T = Int } in M|},
+  ),
+  test_complete(
+    ~name="Sig abstract: deleting = then the dangling definition",
+    ~acts=
+      mk({|let m : { type T =¦ Int } = 1 in m|})
+      @ [Destruct(Local(Left, ByChar))]
+      @ List.init(5, ~f=_ => Action.Destruct(Local(Right, ByChar))),
+    ~goal={|let m : { type T ¦ } = 1 in m|},
+  ),
+  sig_kinds_test(
+    ~name=
+      "Sig abstract: after removing the definition only the abstract member remains",
+    ~acts=
+      mk({|let m : { type T =¦ Int } = 1 in m|})
+      @ [Destruct(Local(Left, ByChar))]
+      @ List.init(5, ~f=_ => Action.Destruct(Local(Right, ByChar))),
+    ~kinds=[SigTypeAbstract],
+  ),
+  test(
+    ~name="Mod: deleting = in a module body keeps the definition form",
+    ~acts=mk({|{ type T =¦ Int }|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|{ type T ¦~ Int }|},
+  ),
+  test_complete(
+    ~name="Sig abstract: upgrade then downgrade",
+    ~acts=
+      mk({|let m : { type T¦ } = 1 in m|})
+      @ string_to_ltr_actions(" = Int")
+      @ mv_l(4)
+      @ [Destruct(Local(Left, ByChar))],
+    ~goal={|let m : { type T ¦~ Int } = 1 in m|},
+  ),
+  test_complete(
+    ~name="Sig abstract: upgrade, downgrade, upgrade again",
+    ~acts=
+      mk({|let m : { type T¦ } = 1 in m|})
+      @ string_to_ltr_actions(" = Int")
+      @ mv_l(4)
+      @ [Destruct(Local(Left, ByChar))]
+      @ string_to_ltr_actions("="),
+    ~goal={|let m : { type T =¦ Int } = 1 in m|},
+  ),
+  sig_kinds_test(
+    ~name="Sig abstract: upgrade, downgrade, upgrade again parses as manifest",
+    ~acts=
+      mk({|let m : { type T¦ } = 1 in m|})
+      @ string_to_ltr_actions(" = Int")
+      @ mv_l(4)
+      @ [Destruct(Local(Left, ByChar))]
+      @ string_to_ltr_actions("="),
+    ~kinds=[SigType],
+  ),
   Alcotest.test_case(
     "A displayed pattern or cast reads the checked signature", `Quick, () =>
     List.iter(
