@@ -87,6 +87,7 @@ type t =
   | Statics
   | Livelit
   | Introduce
+  | RenameSymbol
   | ReIndent
   | NormalizeSpacing
   | PrettyPrint
@@ -242,6 +243,12 @@ let meta = (a: t): action_meta =>
       section: Refactoring,
       mdIcon: "bolt",
       default_binding: Bound([Meta], "i"),
+    }
+  | RenameSymbol => {
+      label: "Rename Symbol",
+      section: Refactoring,
+      mdIcon: "drive_file_rename_outline",
+      default_binding: Bound([], "F2"),
     }
   | ReIndent => {
       label: "Re-indent",
@@ -486,3 +493,11 @@ let string_of_binding = S.string_of_binding;
 
 let default_hotkey = (a: t): option(string) =>
   string_of_binding(default_binding(a));
+
+/* An explicit Unbound clears the default. Use the same answer for
+   registering the chord and telling the user which keys to press. */
+let hotkey = (~overrides, a) =>
+  switch (List.Assoc.find(overrides, label(a), ~equal=String.equal)) {
+  | Some(key) => key
+  | None => default_hotkey(a)
+  };

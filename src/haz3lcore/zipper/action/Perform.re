@@ -387,6 +387,7 @@ let resolve =
   | Put_down
   | ApplyCompletion(_)
   | Introduce
+  | Rename(_)
   | Probe(_)
   | Format(_)
   | AdjustIndent(_)
@@ -397,6 +398,7 @@ let resolve =
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
+      ~check_rename=?,
       ~settings: Language.CoreSettings.t,
       ~statics: CachedStatics.t,
       ~syntax: CachedSyntax.t,
@@ -420,6 +422,10 @@ let act =
          ~f=Introduce.introduce(Indicated.ci_of(z, statics.info_map)),
        )
     |> return(CantIntroduce)
+  | Rename(name) =>
+    Rename.go(~check_rename?, ~root, name, z)
+    |> Result.map(~f=edited)
+    |> Result.map_error(~f=msg => Action.Failure.CantRename(msg))
   /* A linebreak never splits a string or label: an expression string
      becomes a text projector; anything else refuses the edit. */
   | Paste(clipboard)
@@ -864,6 +870,7 @@ let reformat =
     let before_pieces = pieces_before();
     (z => z |> completed |> LocalReformat.go_region(~before_pieces));
   | Introduce
+  | Rename(_)
   | Reparse
   | Copy
   | Format(_)
@@ -891,12 +898,13 @@ let settle =
   let trigger = z =>
     Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
   switch (a) {
-  /* Layout keeps the code. Structural edits and comments settle before
+  /* Layout keeps the code. Renames, structural edits and comments settle before
      computing statics or reselecting lines. A selection can cut through
      a form that would be reassembled across one of its ends. */
   | AdjustIndent(_)
   | Format(_)
   | ToggleLineComment
+  | Rename(_)
   | Structural(_) => z
   /* Pieces released from a suggestion are edits. Settle them now,
      before another action can read the code or dismiss the rest. */
@@ -959,6 +967,7 @@ let settle =
           | Put_down
           | ApplyCompletion(_)
           | Introduce
+          | Rename(_)
           | Probe(_)
           | Format(_)
           | AdjustIndent(_)
@@ -988,6 +997,7 @@ let settle =
     | Select(_)
     | Unselect
     | Introduce
+    | Rename(_)
     | Probe(_)
     | Format(_)
     | AdjustIndent(_)
@@ -998,11 +1008,12 @@ let settle =
 };
 
 let go =
-    (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
+    (~check_rename=?, ~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, ~root, a, state.zipper);
   let reformat = reformat(~settings, a, z);
   act(
+    ~check_rename?,
     ~settings,
     ~statics,
     ~syntax,

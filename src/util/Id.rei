@@ -64,6 +64,7 @@ module Set: {
   let add: (t, Key.t) => t;
   let is_subset: (t, ~of_: t) => bool;
   let is_empty: t => bool;
+  let length: t => int;
   let to_list: t => list(Key.t);
 };
 

@@ -324,6 +324,52 @@ module Update = {
       Updated.return_quiet(model);
     };
 
+  /* A rename can unbind a use or capture a different name in another
+     cell. Check each distinct stitched program, including hidden tests,
+     without disclosing which cell or name caused the refusal. */
+  let check_rename = (~selection, editors, ids, zipper) => {
+    let editor: Editor.t =
+      CodeExercise.main_editor_of_state(~selection, editors);
+    let proposed =
+      CodeExercise.put_main_editor(
+        ~selection,
+        editors,
+        {
+          ...editor,
+          state: {
+            ...editor.state,
+            zipper,
+          },
+        },
+      );
+    let checked = ref([]);
+    let changed = Id.Set.to_list(ids);
+    let safe = ref(true);
+    let verify =
+        (_, before: CodeExercise.TermItem.t, after: CodeExercise.TermItem.t) =>
+      if (safe^
+          && !
+               List.exists(checked^, ~f=((a, b)) =>
+                 phys_equal(before.term, a) && phys_equal(after.term, b)
+               )) {
+        checked := [(before.term, after.term), ...checked^];
+        let old_map = Rename.check_term(before.term);
+        if (List.exists(changed, ~f=Id.Map.mem(old_map))) {
+          let new_map = Rename.check_term(after.term);
+          safe :=
+            Rename.preserves_bindings(~before=old_map, new_map)
+            && !Rename.adds_errors(~before=old_map, new_map);
+        };
+      };
+    CodeExercise.map2_stitched(
+      verify,
+      CodeExercise.stitch_term(editors),
+      CodeExercise.stitch_term(proposed),
+    )
+    |> ignore;
+    safe^;
+  };
+
   let update =
       (~settings: Settings.t, ~schedule_action as _, action, model: Model.t)
       : Updated.t(Model.t) => {
@@ -345,7 +391,11 @@ module Update = {
           ...cell.editor,
           editor,
         }
-        |> CodeEditable.Update.update(~settings, action);
+        |> CodeEditable.Update.update(
+             ~check_rename=check_rename(~selection=pos, model.editors),
+             ~settings,
+             action,
+           );
       {
         ...model,
         editors:

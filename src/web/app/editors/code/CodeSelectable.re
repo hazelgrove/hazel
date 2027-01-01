@@ -44,8 +44,10 @@ module Update = {
         AdjustIndent(_, _) |
         ApplyCompletion(_) |
         Introduce |
+        Rename(_) |
         ToggleLineComment,
       )
+    | PromptRename
     | DebugConsole(_)
     | ContextMenu(_)
     | TAB => None;
