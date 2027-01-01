@@ -71,6 +71,18 @@ let by_a_name = [
 ];
 let rows = [
   row(
+    "a label in the view of a selected tuple",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f(p).T=f(((a=p,b=q):(□=Int,b=Int)).a).x in 0",
+    "a",
+  ),
+  row(
+    "a label in the view of a named tuple",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let r=((a=p,b=q):(□=Int,b=Int)) in let _:f(p).T=f(r.a).x in let _:f(r.a).T=f(p).x in 0",
+    "a",
+  ),
+  row(
     "the inner view of a selected tuple in a type",
     "",
     "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f((((a=p,b=q):□):(a=Int,b=Int)).a).T=f(p).x in 0",

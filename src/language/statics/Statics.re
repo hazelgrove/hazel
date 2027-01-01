@@ -3606,6 +3606,15 @@ and uexp_to_info_map_core =
           elab_syn_ty,
         );
       | None =>
+        /* A hole in the receiver type or in a label can leave the
+           position open. An anonymous tuple has no path to use instead. */
+        let unplaced = name =>
+          switch (info_e1.known.at, info_e1.known.parts) {
+          | (None, Entries(_)) => Known.hole
+          | (None, Members(_) | Elements(_) | Result(_) | Nothing)
+          /* Selection by name is available on every path. */
+          | (Some(_), _) => Path.member(info_e1.known, name)
+          };
         /* `t.x`: the entry x of a tuple, or the column x of a list of
            tuples, at the type [projected] from the entry's. */
         let project = (~unplaced=_ => Known.nothing, ts, ~projected, ~known) => {
@@ -3656,8 +3665,7 @@ and uexp_to_info_map_core =
             ts,
             ~projected=Fun.id,
             ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
-            /* An open entry can supply the field even before its position is known. */
-            ~unplaced=Path.member(info_e1.known),
+            ~unplaced,
           )
         | List(elem) =>
           switch (MatchedTyp.head(ctx, elem).term) {
@@ -3703,16 +3711,7 @@ and uexp_to_info_map_core =
         | Unknown(_) =>
           let known =
             switch (l.term) {
-            | Label(name) =>
-              switch (info_e1.known.at, info_e1.known.parts) {
-              /* An anonymous tuple viewed through ? has entries but no
-                 field positions. Which one the dot selects is open. */
-              | (None, Entries(_)) => Known.hole
-              | (None, Members(_) | Elements(_) | Result(_) | Nothing)
-              /* A path supports selection by name regardless of what
-                 else is known about the receiver's parts. */
-              | (Some(_), _) => Path.member(info_e1.known, name)
-              }
+            | Label(name) => unplaced(name)
             | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
