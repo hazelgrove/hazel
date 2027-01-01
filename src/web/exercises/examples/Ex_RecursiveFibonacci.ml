@@ -364,7 +364,8 @@ let exercise : Exercise.t =
                       3bc8a310-aa4c-4145-909e-7e708c760a97)(content(Whitespace\" \
                       \")))))((Grout((id \
                       df31a9f5-448f-4464-98aa-d575516b0216)(shape \
-                      Convex)(spaces 0)(written false))))))(ancestors())))(caret \
+                      Convex)(spaces 0)(written \
+                      false))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                       -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                    backup_text =
@@ -498,7 +499,8 @@ let exercise : Exercise.t =
                       35777fa2-52a2-46dd-b39e-4ab07077875e)(content(Whitespace\" \
                       \")))))((Grout((id \
                       4a85c9d5-d254-400f-bf23-0d2c85cdc9ee)(shape \
-                      Convex)(spaces 0)(written false))))))(ancestors())))(caret \
+                      Convex)(spaces 0)(written \
+                      false))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
                       -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                    backup_text =
