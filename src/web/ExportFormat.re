@@ -45,6 +45,8 @@ let write_sexp = (encode, data) => sexp_of_envelope(encode, wrap(data));
 let read_sexp = (decode, sexp) => {
   let data =
     try(envelope_of_sexp(Fn.id, sexp) |> unwrap) {
+    /* Exceptions are open. Any failure to read the envelope prevents a
+       version check. Leave payload errors to the caller below. */
     | _ => raise(Refused)
     };
   decode(data);
