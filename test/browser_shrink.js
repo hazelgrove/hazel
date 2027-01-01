@@ -25,7 +25,11 @@ module.exports = async function shrink(original, failure, replay) {
         history.length && repeats({...example, steps: trial(history)}));
     }
   }
-  if (steps.some(s => s.hover)) {
+  if (steps.some(s => s.display === "induction")) {
+    // The exercise supplies both the theorem and the definitions it unfolds.
+    const source = example.source.replaceAll(/\s+/g, " ");
+    if (await repeats({...example, source})) example.source = source;
+  } else if (steps.some(s => s.hover)) {
     // Deleting a declaration changes which token ought to be underlined.
     const source = example.source.replaceAll(/ *([={}]) */g, "$1");
     if (source !== example.source && await repeats({...example, source})) example.source = source;

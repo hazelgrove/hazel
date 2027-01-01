@@ -2,13 +2,13 @@
 const {execFileSync} = require("node:child_process");
 const {launchBrowser, shortcut} = require("./run_browser");
 const {laws, noError, caret, afterKey, nearestClick, pointerLaws,
-  shown, undoRedo, cutPaste, emptySelection} = require("./browser_laws");
+  shown, undoRedo, cutPaste, emptySelection, layout} = require("./browser_laws");
 const shrink = require("./browser_shrink");
 const url = process.argv[2];
 const seed = Number(process.env.BROWSER_SEED ?? 4197);
 const count = Number(process.env.BROWSER_COUNT ?? 48);
 
-function sequence([source, name, item], index) {
+function sequence([source, name, item, proof], index) {
   let state = (seed + Math.imul(index, 2654435769)) >>> 0;
   const below = n => {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
@@ -34,6 +34,11 @@ function sequence([source, name, item], index) {
     case 5: return {viewport, source, steps: below(2)
       ? [{history: times(() => pick(["x", "1", "2", "Space", "Enter"]))}]
       : [{cutPaste: true}]};
+    case 6: {
+      const display = pick(["menu", "bracket", "probe", "induction"]);
+      return {viewport, source: display === "induction" ? proof : String(1 + below(99)),
+        steps: [{resize: size()}, {display}]};
+    }
     case 0: return {viewport, exercise: 1 + below(4), steps: times(view)};
     case 2: return {viewport, source: "\n".repeat(1 + below(3)) + below(10) + "\n".repeat(32),
       steps: [{click: 0, pause: true}, {fromTop: below(6)}, {key: String(below(10))}]};
@@ -218,7 +223,31 @@ async function clipboard(page, empty) {
   }
 }
 
+async function display(page, kind) {
+  switch (kind) {
+    case "induction": {
+      const token = page.locator(".theorems .step-output").first().locator(".token",
+        {hasText: /^\($/}).nth(1);
+      await token.scrollIntoViewIfNeeded();
+      await settle(page);
+      const r = await token.boundingBox();
+      await page.mouse.click(r.x + r.width/2, r.y + r.height/2);
+      await settle(page);
+      await page.locator(".proof-button", {hasText: "Cases/Induction"}).click();
+      break;
+    }
+    case "menu": await page.mouse.click(...await point(page, 0), {button: "right"}); break;
+    case "bracket": await page.keyboard.type(" + ("); break;
+    case "probe": await page.keyboard.press(shortcut("e")); break;
+  }
+  await settle(page);
+  await layout(page, {induction: "induction-scrut", menu: "editor-context-menu",
+    bracket: "quiver-chip", probe: "live-offside"}[kind]);
+  if (kind === "menu") await page.keyboard.press("Escape");
+}
+
 async function perform(page, step) {
+  if (step.display) await display(page, step.display);
   if (step.history) await history(page, step.history);
   if (step.cutPaste || step.empty) await clipboard(page, step.empty);
   if (step.place !== undefined) await place(page, step.place);
@@ -284,6 +313,7 @@ async function run(page, example) {
       }
     }
     await settle(page);
+    await layout(page);
     await laws(page, () => probe(page, example), async () => {
       // Editors.SwitchMode loads the saved program through Store.load just
       // as boot does, with new statics and a new worker request.
@@ -344,6 +374,7 @@ async function main() {
       if (process.env.BROWSER_TRACE) console.log(i+1, JSON.stringify(example));
       const error = await run(page, example);
       if (!error) continue;
+      if (process.env.BROWSER_TRACE) console.log("observed", JSON.stringify(error.actual)?.slice(0,500));
       console.error("FAIL", error.property, "sequence", i+1, JSON.stringify(example));
       await page.context().close();
       const {example:small, failure, unstable} = process.env.BROWSER_REPLAY || error.property === "driver"

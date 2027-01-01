@@ -1,5 +1,5 @@
 "use strict";
-const known = !process.env.BROWSER_KNOWN;
+const omitKnown = !process.env.BROWSER_KNOWN;
 const {isDeepStrictEqual} = require("node:util");
 
 function requireThat(property, actual, expected) {
@@ -60,7 +60,7 @@ function caret() {
 // #4182 moves a visible row just inside a ten-percent vertical margin.
 // Keep checking visibility, and catch movement anywhere else.
 function margin4182(before, after) {
-  if (!before || !known) return false;
+  if (!before || !omitKnown) return false;
   const margin = before.pane / 10;
   return before.y < margin && after.scroll < before.scroll &&
       (after.scroll === 0 || Math.abs(after.y - margin) <= 1) ||
@@ -136,7 +136,7 @@ function definition(actual, target) {
 
 // #3184 on dev tracks Meta alone for hover and omits module members.
 function missingUnderline3184({underlined, expected, modifier, metaDown, kind}) {
-  return known && !underlined.length && expected.length === 1 &&
+  return omitKnown && !underlined.length && expected.length === 1 &&
     ((modifier === "Control" && !metaDown) || kind === "member");
 }
 
@@ -166,11 +166,64 @@ function emptySelection(key, first, last, before, after) {
 }
 
 // #4187 clears the clipboard. Inside the number, Cut also deletes the digit to the right.
-const cleared4187 = after => known && after === "";
+const cleared4187 = after => omitKnown && after === "";
 const deletedDigit4187 = (key, first, last, after) =>
   key === "cut" && cleared4187(after) && /^\d{3}\u200b$/.test(first) &&
   last === first.slice(0, 2) + "\u200b";
 
 
+// Rows contain their contents. Wide code can scroll inside a narrower box.
+function fitsRow(boxes) {
+  requireThat("fitsRow", boxes.filter(b => b.overflow > 1), []);
+}
+
+// Where an item is visible, a hit in its middle reaches it or one of its children.
+function uncovered(boxes) {
+  requireThat("uncovered", boxes.filter(b => b.cover), []);
+}
+
+function boxes() {
+  const main = document.querySelector("#main");
+  const pane = main.getBoundingClientRect();
+  const screen = {left: 0, top: 0, right: innerWidth, bottom: innerHeight};
+  const result = [];
+  function measure(selector, parent, clip = pane) {
+    for (const el of document.querySelectorAll(selector)) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const row = parent ? el.closest(parent).getBoundingClientRect() : screen;
+      const overflow = Math.max(0, row.left-r.left, r.right-row.right, row.top-r.top, r.bottom-row.bottom,
+        el.closest(".induction-scrut") ? r.right-pane.right : 0);
+      const x = r.left + r.width/2, y = r.top + r.height/2;
+      const visible = x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom;
+      const hit = visible && document.elementFromPoint(x,y);
+      const wideProof = !!el.closest(".induction-scrut") && !el.querySelector(".code-scroll");
+      result.push({selector, overflow, wideProof, cover: hit && !el.contains(hit) && hit.outerHTML.slice(0,80)});
+    }
+  }
+  // The context menu deliberately covers the code until dismissed.
+  if (document.querySelector("#editor-context-menu")) {
+    measure("#editor-context-menu", null, screen);
+    return result;
+  }
+  measure("#main .cell-result > .result", ".cell-result");
+  measure("#main .step-output", ".step-display");
+  measure("#main .induction-scrut .inline-editor-wrapper", ".induction-scrut");
+  measure("#main .offside-wrapper .live-offside", ".code-editor");
+
+  measure("#main .quiver-chip-body", null);
+  return result;
+}
+
+async function layout(page, required) {
+  const seen = await page.evaluate(boxes);
+  if (required && !seen.some(b => b.selector.includes(required)))
+    requireThat("displayed", seen.map(b => b.selector), required);
+  if (process.env.BROWSER_TRACE && required) console.log(JSON.stringify(seen));
+  // #4186: the induction input lacks its own horizontal scroll box.
+  fitsRow(seen.filter(b => !omitKnown || !b.wideProof));
+  uncovered(seen);
+}
+
 module.exports = {laws, noError, caret, afterKey, nearestClick, pointerLaws,
-  shown, undoRedo, cutPaste, emptySelection};
+  shown, undoRedo, cutPaste, emptySelection, layout};

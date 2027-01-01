@@ -1,3 +1,13 @@
+/* Load the exercise's two code cells into Scratch for editable proof steps. */
+let proof = {
+  let spec =
+    List.find_exn(Test_TheoremExercise.theorem_exercises, ~f=spec =>
+      String.equal(spec.module_name, "Ex_ReverseReverse")
+    );
+  let text = Haz3lcore.Printer.of_zipper(~holes="", ~concave_holes="");
+  text(spec.prelude) ++ "\n" ++ text(spec.theorem) ++ " 0";
+};
+
 /* Draw each program independently, so a case keeps its source across shards. */
 let draw = (seed, index) => {
   let state = Stdlib.Random.State.make([|seed, index|]);
@@ -18,7 +28,7 @@ let draw = (seed, index) => {
   let (name, item) = Test_Evaluator_ModuleLaws.gen_literal_item(state);
   print_endline(
     Yojson.Safe.to_string(
-      `List([`String(source), `String(name), `String(item)]),
+      `List([`String(source), `String(name), `String(item), `String(proof)]),
     ),
   );
 };
