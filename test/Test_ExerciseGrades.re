@@ -531,6 +531,113 @@ let hidden_text_only_lesson_cursor =
     remaining_cursor(run(after_paste, lesson(with_editor)));
   });
 
+let calculate_page =
+  History.Update.calculate(
+    ~schedule_action=_ => (),
+    ~is_edited=false,
+    ~dynamics=true,
+  );
+
+let evaluate_hidden_tests = term => {
+  let statics =
+    Haz3lcore.CachedStatics.init_from_term(
+      ~settings,
+      ~is_dynamic_term=false,
+      term,
+    );
+
+  switch (
+    Evaluator.evaluate_and_limit(
+      ~step_limit=1000000,
+      ~env=Builtins.env_init,
+      statics.elaborated,
+    )
+  ) {
+  | StepLimitExceeded => fail("hidden tests ran out of steps")
+  | LimitedCompleted((result, state)) =>
+    ProgramResult.{
+      result,
+      state,
+    }
+  };
+};
+
+/* Some Probes tasks have all their tests in the visible editor. */
+let tutorial_grading_jump =
+  TestStore.with_clean_store(() => {
+    open Test_SaveLeft;
+    let i =
+      List.findi_exn(TutorialSettings.lessons, ~f=(_, l: TutorialText.lesson) =>
+        String.equal(l.title, "Probes / Task - Planting Bug")
+      )
+      |> fst;
+    let current = (h: History.Model.t) =>
+      switch (h.current.editors) {
+      | Tutorial(m) => TutorialsMode.Model.get_current(m)
+      | Exercises(_)
+      | Config(_)
+      | Scratch(_)
+      | Documentation(_) => fail("expected tutorial")
+      };
+    let page =
+      run(open_in(Tutorial) |> instructor_mode(false), lesson(i))
+      |> calculate_page;
+    let term = Tutorial.stitch_term(current(page).editors).hidden_tests.term;
+    let result: EvalResult.Update.t =
+      UpdateResult(ResultOk(evaluate_hidden_tests(term)));
+    let graded =
+      run(
+        page,
+        Editors(
+          Tutorial(Tutorial(Editor(HiddenTests, ResultAction(result)))),
+        ),
+      )
+      |> calculate_page;
+    let model = current(graded);
+    let actions = ref([]);
+    let push = a =>
+      Ui_effect.of_sync_fun(() => actions := [a, ...actions^], ());
+    let globals = {
+      ...graded.current.globals,
+      inject_global: a => push(Page.Update.Globals(a)),
+    };
+    let view =
+      Virtual_dom.Vdom.Node.div(
+        TutorialMode.View.view(
+          ~globals,
+          ~signal=_ => Ui_effect.Ignore,
+          ~inject=a => push(Page.Update.Editors(Tutorial(Tutorial(a)))),
+          ~inject_explainthis=_ => Ui_effect.Ignore,
+          ~selection=None,
+          ~is_first=false,
+          ~is_last=false,
+          model,
+        ),
+      )
+      |> H.unsafe_convert_exn;
+    let rows = H.select(view, ~selector=".test-report");
+    H.User_actions.click_on(List.nth_exn(rows, 1));
+    let after = run_all(graded, List.rev(actions^));
+    check(
+      bool,
+      "select visible test",
+      true,
+      Poly.equal(
+        after.current.selection,
+        Editors.Selection.Tutorial(Cell(YourImpl, MainEditor)),
+      ),
+    );
+    check(
+      bool,
+      "move to clicked test",
+      false,
+      Haz3lcore.Zipper.equal(
+        model.editors.your_impl.state.zipper,
+        current(after).editors.your_impl.state.zipper,
+      ),
+    );
+  });
+
 let impl_grading_jump =
   TestStore.with_clean_store(() => {
     open Test_SaveLeft;
@@ -562,34 +669,10 @@ let impl_grading_jump =
         open_in(Exercises) |> instructor_mode(true),
         [exercise(fib), answer(`Code)],
       )
-      |> History.Update.calculate(
-           ~schedule_action=_ => (),
-           ~is_edited=false,
-           ~dynamics=true,
-         );
+      |> calculate_page;
     let e = code_model(page);
     let term = CodeExercise.stitch_term(e.editors).hidden_tests.term;
-    let statics =
-      Haz3lcore.CachedStatics.init_from_term(
-        ~settings,
-        ~is_dynamic_term=false,
-        term,
-      );
-    let inner =
-      switch (
-        Evaluator.evaluate_and_limit(
-          ~step_limit=1000000,
-          ~env=Builtins.env_init,
-          statics.elaborated,
-        )
-      ) {
-      | StepLimitExceeded => fail("fibonacci hidden tests ran out of steps")
-      | LimitedCompleted((result, state)) =>
-        ProgramResult.{
-          result,
-          state,
-        }
-      };
+    let inner = evaluate_hidden_tests(term);
     let graded =
       run(
         page,
@@ -604,11 +687,7 @@ let impl_grading_jump =
           ),
         ),
       )
-      |> History.Update.calculate(
-           ~schedule_action=_ => (),
-           ~is_edited=false,
-           ~dynamics=true,
-         );
+      |> calculate_page;
     let render_and_click = (h: History.Model.t, ~selector, ~index) => {
       let actions = ref([]);
       let push = a =>
@@ -768,6 +847,11 @@ let removed_cursor =
 let tests = (
   "ExerciseGrades",
   [
+    test_case(
+      "click tutorial report with tests in the program",
+      `Quick,
+      tutorial_grading_jump,
+    ),
     test_case("delete selected mutant", `Quick, removed_cursor),
     test_case(
       "click implementation grading row and bar",

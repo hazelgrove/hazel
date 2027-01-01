@@ -931,11 +931,11 @@ module View = {
       CodeGrading.ImplGradingReport.view(
         ~globals,
         ~signal_jump=
-          id =>
-            Option.is_some(
-              Selection.jump_to_tile(~settings=globals.settings, id, model),
-            )
-              ? globals.inject_global(JumpToTile(id)) : Ui_effect.Ignore,
+          TestView.jump_to_visible_test(
+            ~globals,
+            Selection.jump_to_tile,
+            model,
+          ),
         ~inject_set_editing_impl_grd_rep=
           inject(Instructor(EditingImplGrdRep)),
         ~inject_update_impl_grd_rep=

@@ -719,19 +719,6 @@ module View = {
           };
 
         div([checkmark_view]);
-      } else if (test_count > 1) {
-        TutorialGrading.ImplGradingReport.view(
-          ~signal_jump=
-            id =>
-              inject(
-                Editor(
-                  HiddenTests,
-                  MainEditor(Perform(Move(Goal(TileId(id))))),
-                ),
-              ),
-          ~report=grading_report.impl_grading_report,
-          ~max_points=1,
-        );
       } else {
         div(
           [] // Ensure nothing appears if test_count is 0
@@ -766,13 +753,11 @@ module View = {
           eds.show_report
             ? TutorialGrading.ImplGradingReport.view(
                 ~signal_jump=
-                  id =>
-                    inject(
-                      Editor(
-                        HiddenTests,
-                        MainEditor(Perform(Move(Goal(TileId(id))))),
-                      ),
-                    ),
+                  TestView.jump_to_visible_test(
+                    ~globals,
+                    Selection.jump_to_tile,
+                    model,
+                  ),
                 ~report=grading_report.impl_grading_report,
                 ~max_points=1,
               )
