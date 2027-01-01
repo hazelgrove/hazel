@@ -616,12 +616,12 @@ let extract_links lines =
                 | Some stop -> String.sub rest 1 (stop - 1)
                 | None -> ""
               else
-                let stop =
-                  match String.index_opt rest ' ' with
-                  | Some sp -> sp
-                  | None -> String.length rest
+                let rec stop i =
+                  if i = String.length rest || rest.[i] = ' ' || rest.[i] = '\t'
+                  then i
+                  else stop (i + 1)
                 in
-                String.sub rest 0 stop
+                String.sub rest 0 (stop 0)
             in
             if dest <> "" then links := (lineno, unescape dest) :: !links
       | Some _ | None -> ()

@@ -384,6 +384,13 @@ Wrapped destinations in quotes exclude the quote markers.
   [1]
   $ mv README.bak README.md
 
+Spaces and tabs both separate a reference destination from its title.
+
+  $ cp README.md README.bak
+  $ printf '[ref]\n\n[ref]: README.md\t"title"\n' > README.md
+  $ ./check_docs.exe .
+  $ mv README.bak README.md
+
 A virtual library is a dependency of its implementation, even without a
 libraries field. Both ends of the arrow already occur in the diagram.
 
