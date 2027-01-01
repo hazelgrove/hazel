@@ -1420,7 +1420,7 @@ let theorem_names = () => {
 
 /* Ask about the proposed stop before requiring a visible mark. A missing
    mark would otherwise make even a failed cast look like a missed step. */
-let check_cast = (~steps, e) => {
+let check_step = (~steps, e) => {
   let judge =
     switch (Final.observe(Statics.Map.empty, e).status) {
     | Unexplained(site) when phys_equal(site, e) => true
@@ -1455,10 +1455,10 @@ let module_casts = () => {
       ]),
     );
   let cast = (v, items) => Exp.fresh(Asc(v, signature(items)));
-  check_cast(~steps=true, cast(value, [x]));
-  check_cast(~steps=true, cast(value, [t(int), x]));
-  check_cast(~steps=false, cast(value, [t(bool), x]));
-  check_cast(~steps=false, cast(value, [x, Sig.val_item("y", int)]));
+  check_step(~steps=true, cast(value, [x]));
+  check_step(~steps=true, cast(value, [t(int), x]));
+  check_step(~steps=false, cast(value, [t(bool), x]));
+  check_step(~steps=false, cast(value, [x, Sig.val_item("y", int)]));
   let own = signature([x]);
   let both = signature([x, t(int)]);
   let fits = (msg, v, from, to_, expected) =>
@@ -1512,8 +1512,8 @@ let module_casts = () => {
     sealed,
     false,
   );
-  check_cast(~steps=true, Exp.fresh(Asc(value, sealed)));
-  check_cast(
+  check_step(~steps=true, Exp.fresh(Asc(value, sealed)));
+  check_step(
     ~steps=false,
     Exp.fresh(Asc(Exp.fresh(Module([member])), sealed)),
   );
@@ -1591,7 +1591,7 @@ let module_arities = () => {
   let check = (~steps, def, target) => {
     let t =
       Mod.fresh(ModType(TPat.fresh(Var(TyVar.of_written("T"))), def));
-    check_cast(~steps, Exp.fresh(Asc(Exp.fresh(Module([t])), target)));
+    check_step(~steps, Exp.fresh(Asc(Exp.fresh(Module([t])), target)));
   };
   List.iteri(families, ~f=(i, (def, hidden)) =>
     List.iteri(
@@ -1621,12 +1621,12 @@ let recursive_labels = () => {
   let rec nested = n =>
     n == 0 ? typ("Int") : Typ.temp(TypParamAp(family, nested(n - 1)));
   let cast = ty => Exp.fresh(Asc(Exp.fresh(Atom(Int(Bigint.one))), ty));
-  check_cast(~steps=true, cast(nested(3)));
+  check_step(~steps=true, cast(nested(3)));
   /* It does not come back to itself, so its labels end, however many. */
-  check_cast(~steps=true, cast(nested(18)));
-  check_cast(~steps=false, cast(typ("rec R -> (x=R)")));
+  check_step(~steps=true, cast(nested(18)));
+  check_step(~steps=false, cast(typ("rec R -> (x=R)")));
   let growing = typ("rec R -> abs a -> (x=R([a]))");
-  check_cast(
+  check_step(
     ~steps=false,
     cast(Typ.temp(TypParamAp(growing, typ("Int")))),
   );
@@ -1638,18 +1638,18 @@ let nested_casts = () => {
   let cast = (v, t) =>
     Exp.fresh(Asc(v, Test_Statics_Prelude.parse_typ(t)));
   let twice = (v, a, b) => cast(cast(v, a), b);
-  check_cast(~steps=false, cast(one, "Bool"));
-  check_cast(~steps=true, twice(one, "Bool", "Bool"));
-  check_cast(~steps=false, twice(one, "Bool", "Int"));
-  check_cast(~steps=true, twice(one, "(Int, ?)", "(?, Bool)"));
-  check_cast(~steps=true, twice(one, "[Int]", "[?]"));
-  check_cast(~steps=false, twice(hole, "[Int]", "[?]"));
-  check_cast(~steps=true, twice(hole, "[?]", "[Int]"));
-  check_cast(~steps=true, twice(hole, "[Int] -> Int", "[?] -> Int"));
-  check_cast(~steps=false, twice(hole, "[?] -> Int", "[Int] -> Int"));
-  check_cast(~steps=false, twice(hole, "(a=Int)", "(?=Int)"));
-  check_cast(~steps=true, cast(twice(one, "Bool", "Int"), "Bool"));
-  check_cast(~steps=false, cast(twice(hole, "Bool", "Int"), "Bool"));
+  check_step(~steps=false, cast(one, "Bool"));
+  check_step(~steps=true, twice(one, "Bool", "Bool"));
+  check_step(~steps=false, twice(one, "Bool", "Int"));
+  check_step(~steps=true, twice(one, "(Int, ?)", "(?, Bool)"));
+  check_step(~steps=true, twice(one, "[Int]", "[?]"));
+  check_step(~steps=false, twice(hole, "[Int]", "[?]"));
+  check_step(~steps=true, twice(hole, "[?]", "[Int]"));
+  check_step(~steps=true, twice(hole, "[Int] -> Int", "[?] -> Int"));
+  check_step(~steps=false, twice(hole, "[?] -> Int", "[Int] -> Int"));
+  check_step(~steps=false, twice(hole, "(a=Int)", "(?=Int)"));
+  check_step(~steps=true, cast(twice(one, "Bool", "Int"), "Bool"));
+  check_step(~steps=false, cast(twice(hole, "Bool", "Int"), "Bool"));
 };
 
 let observations = () => {
@@ -1901,6 +1901,23 @@ let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "A hole can name a field in from_lvs but cannot supply a string",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let call = (name, arg) => ap(Forward, builtin_fun(name), arg);
+        let row =
+          tuple_entries([
+            labeled("label", empty_hole()),
+            labeled("value", int(1)),
+          ]);
+        let rows =
+          list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), [row]);
+        check_step(~steps=true, call("from_lvs", rows));
+        check_step(~steps=false, call("string_length", empty_hole()));
+      },
+    ),
     Alcotest.test_case(
       "each wrong name of a theorem needs its own error",
       `Quick,
