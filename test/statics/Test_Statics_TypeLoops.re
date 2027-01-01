@@ -85,7 +85,7 @@ let make = (~contractive=false, name, prop) =>
           /* Only the hole is sought. */
           | _ => false,
         );
-      switch (Typ.head(ctx, ana).term) {
+      switch (Typ.written_term(Typ.head(ctx, ana))) {
       | Prod(entries) =>
         switch (List.map(entries, ~f=TupleEntry.value)) {
         | [left, right, int, bool, string] =>
@@ -187,7 +187,7 @@ let same_head = (ctx, ty, shape) =>
 
 /* No unfolding, application or selection remains at the head. */
 let reduced = shape =>
-  switch (Typ.term_of(shape)) {
+  switch (Typ.written_term(shape)) {
   | Rec(_)
   | TypParamAp(_)
   | Path(_)
@@ -199,8 +199,8 @@ let reduced = shape =>
 /* There are no module values in these programs, so a single dot at the
    head of the annotation must give an unknown type. */
 let wrong_dot_is_unknown = (ty, shape) =>
-  switch (Typ.strip_wrappers(ty).term) {
-  | Path(Select(_, TypeStep, _)) => Typ.is_unknown(shape)
+  switch (Typ.written_term(Typ.strip_wrappers(ty))) {
+  | Path(Select(_, TypeStep, _)) => Typ.written_unknown(shape)
   | _ => true
   };
 
@@ -549,7 +549,7 @@ let tests = (
             Alcotest.(check(bool))(
               src,
               true,
-              Typ.is_unknown(Typ.normalize(ctx, ty)),
+              Typ.written_unknown(Typ.normalize(ctx, ty)),
             );
           },
         );
@@ -631,7 +631,7 @@ let x : mk(1).T = mk(1).cur in x|},
           let products = ref(0);
           TypWalk.each(
             ty =>
-              switch (ty.term) {
+              switch (Typ.written_term(ty)) {
               | Prod(_) => incr(products)
               /* Count the products only. */
               | _ => ()

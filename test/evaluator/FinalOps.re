@@ -46,6 +46,24 @@ let bad_pattern = src => {
 
 let outside_domain = (name, arg: Exp.t) =>
   switch (name, arg.term) {
+  | ("from_lvs", ListLit((pairs, _))) =>
+    /* The declared input type checks each pair. It cannot say that the
+       strings in different pairs must be distinct. */
+    let field = (pair: Exp.t) =>
+      switch (pair.term) {
+      | Tuple(fields) => TupleEntry.find("label", fields)
+      /* A non-pair fails the input type check. */
+      | _ => None
+      };
+    let labels =
+      List.filter_map(pairs, ~f=pair =>
+        switch (field(pair)) {
+        | Some({ term: Atom(String(s)), _ }) => Some(s)
+        /* Only a known string witnesses a repeated name. */
+        | _ => None
+        }
+      );
+    List.contains_dup(labels, ~compare=String.compare);
   | ("string_unescaped", Atom(String(s))) =>
     /* The whole input must be readable as the contents of a string. */
     Option.is_none(Scanf.sscanf_opt("\"" ++ s ++ "\"", "%S%!", _ => ()))
@@ -196,13 +214,12 @@ let rec data = (v: Exp.t): option(Typ.t) => {
   | ListLit((vs, _)) =>
     let+ t = common(vs);
     Typ.temp(List(t));
-  | Constructor(_, Some(Some(t)))
-  | Ap(
-      _,
-      { term: Constructor(_, Some(Some({ term: Arrow(_, t), _ }))), _ },
-      _,
-    ) =>
-    Option.some_if(!Typ.has_fun(t), t)
+  | Constructor(_, Some(Some(t))) => Option.some_if(!Typ.has_fun(t), t)
+  | Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, t) => Option.some_if(!Typ.has_fun(t), t)
+    | _ => None
+    }
   /* Nothing else is data for equality. */
   | _ => None
   };
@@ -357,13 +374,23 @@ let binary = (op: Operators.op_bin, a, b) => {
   };
 };
 
+let rec string_field = (~allow_hole=false, v: Exp.t) =>
+  switch (v.term) {
+  | Asc(v, _) => string_field(~allow_hole, v)
+  | Atom(String(_)) => true
+  | EmptyHole => allow_hole
+  /* Only string literals name fields. Only from_lvs also accepts a hole. */
+  | _ => false
+  };
+
 /* For an ordinary builtin its declaration tells us what data the
    argument must supply. A bare ? accepts a label too, as in fst. */
-let rec supplies = (v: Exp.t, t) =>
+let rec supplies = (~from_lvs=false, v: Exp.t, t) =>
   switch (v.term, Types.head(t)) {
   | (_, Unknown(_)) => true
   | (_, Atom(cls)) => atom(cls, v)
-  | (ListLit((vs, _)), List(t)) => List.for_all(vs, ~f=supplies(_, t))
+  | (ListLit((vs, _)), List(t)) =>
+    List.for_all(vs, ~f=supplies(~from_lvs, _, t))
   | (Tuple(es), Prod(ts)) =>
     List.length(es) == List.length(ts)
     && List.for_all2_exn(es, ts, ~f=(e, t) =>
@@ -374,30 +401,30 @@ let rec supplies = (v: Exp.t, t) =>
                 TupleEntry.label_status(t),
               )
          )
-         && supplies(TupleEntry.value(e), TupleEntry.value(t))
+         /* from_lvs builds an unknown label from a hole, even under
+            a cast to String. Keep checking the row against its declaration. */
+         && (
+           switch (TupleEntry.label_status(t)) {
+           | Named("label") when from_lvs =>
+             string_field(~allow_hole=true, TupleEntry.value(e))
+           | Named(_)
+           | NoLabel
+           | UnknownLabel =>
+             supplies(TupleEntry.value(e), TupleEntry.value(t))
+           }
+         )
        )
-  | (Constructor(_, Some(Some(s))), Sum(_))
-  | (
-      Ap(
-        _,
-        { term: Constructor(_, Some(Some({ term: Arrow(_, s), _ }))), _ },
-        _,
-      ),
-      Sum(_),
-    ) =>
+  | (Constructor(_, Some(Some(s))), Sum(_)) =>
     Typ.is_consistent(Ctx.empty, s, t)
+  | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), Sum(_)) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, s) => Typ.is_consistent(Ctx.empty, s, t)
+    | _ => false
+    }
   /* These demands are on the outer constructor. */
   | (_, List(_) | Prod(_) | Sum(_)) => false
   /* No other type witnesses a failed primitive demand. */
   | _ => true
-  };
-
-let rec string_field = (v: Exp.t) =>
-  switch (v.term) {
-  | Asc(v, _) => string_field(v)
-  | Atom(String(_)) => true
-  /* Only a string literal can name a field. */
-  | _ => false
   };
 
 /* A label hole might name this field, unless another entry already does.
@@ -466,7 +493,8 @@ let builtin = (name, arg) =>
   | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
   | Some({ typ, _ }) =>
     switch (Types.head(Typ.normalize(Builtins.ctx_init(None), typ))) {
-    | Arrow(input, _) => supplies(arg, input)
+    | Arrow(input, _) =>
+      supplies(~from_lvs=String.equal(name, "from_lvs"), arg, input)
     /* No declaration of a demand cannot justify a stop. */
     | _ => true
     }
