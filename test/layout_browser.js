@@ -203,14 +203,17 @@ async function checkChip(page, selector) {
     const pane = document.querySelector("#main").getBoundingClientRect();
     const r = el.getBoundingClientRect();
     const x = r.left + r.width / 2, y = r.top + 2;
-    const through = document.elementFromPoint(x, y)?.closest("#top-bar") != null;
+    const through = [y, pane.top - 1].every(py =>
+      document.elementFromPoint(x, py)?.closest("#top-bar") != null);
+    const segment = el.querySelector(".chip-seg");
+    const inside = segment.contains(document.elementFromPoint(x, r.bottom - 4));
     const previous = el.style.pointerEvents;
     el.style.pointerEvents = "auto";
     const above = el.contains(document.elementFromPoint(x, y));
     el.style.pointerEvents = previous;
-    return {straddles: y < pane.top && r.bottom > pane.top, above, through};
+    return {straddles: y < pane.top && r.bottom > pane.top, above, through, inside};
   });
-  assert.deepEqual(hit, {straddles: true, above: true, through: true});
+  assert.deepEqual(hit, {straddles: true, above: true, through: true, inside: true});
   const scroll = async dy => {
     await page.locator("#main").evaluate((el, n) => { el.scrollTop += n; }, dy);
     await settle(page);
