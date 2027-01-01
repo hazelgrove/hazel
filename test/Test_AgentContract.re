@@ -36,7 +36,9 @@ let call =
     );
   switch (message.role) {
   | ToolResult(result) => ((agent, updated.model), result)
-  | _ => fail("missing tool result for " ++ name)
+  | Agent(_)
+  | System(_)
+  | User => fail("missing tool result for " ++ name)
   };
 };
 
@@ -517,6 +519,7 @@ let pins_by_hand = (state, first, place) => {
         Language.Exp.rep_id(term),
         Language.Exp.rep_id(body),
       )
+    /* Every pin fixture wraps its generated RHS in a fixed outer let; any other root form invalidates the fixture. */
     | _ => fail("expected two bindings")
     };
   let one = place(~syntax, first ? a : b, info, z);
@@ -749,6 +752,7 @@ let by_hand = (initial, text) => {
   let id =
     switch (Language.Exp.term_of(term(initial))) {
     | Let(_, rhs, _) => Language.Exp.rep_id(rhs)
+    /* Both paste generators prefix every continuation with a fixed outer let; any other root form invalidates the fixture. */
     | _ => fail("missing patch definition")
     };
   let selected = Select.tile(id, initial) |> Option.value_exn;
