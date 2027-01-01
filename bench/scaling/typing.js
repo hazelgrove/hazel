@@ -1,7 +1,7 @@
 // Build each checkout with dune build --profile release src. Serve each
 // _build/default/src/web/www and pass both URLs and the new scaling bundle.
-// --actions measures the letter and Enter of DrawingWork.measure. Without
-// the flag the sample is the original ten digits in one binding.
+// --actions measures the letter, Enter and Backspace of DrawingWork.measure.
+// Without the flag the sample is ten successive digits in one binding.
 "use strict";
 const { execFileSync } = require("node:child_process");
 const { loadavg } = require("node:os");
@@ -60,19 +60,27 @@ async function press(page, key, text) {
 }
 
 /* Start each edit at the original text. Warm up each key once on a
-   fresh page. Alternate which key comes first, and undo both kinds. */
+   fresh page. Rotate which key comes first and undo every edit. */
 async function edits(page, target, round) {
   const name = "x" + Math.trunc(Number(size) / 2);
   const keys = [];
   const original = await page.getByText(name, {exact: true}).first().evaluate(
     el => el.closest(".code-text").textContent);
   if (original.split("\n").length !== Number(size)) throw Error("wrong line count");
+  const order = ["a", "Enter", "Backspace"];
   for (let i = 0; i <= 3; i++) {
-    const order = (round + i) % 2 ? ["a", "Enter"] : ["Enter", "a"];
-    for (const key of order) {
+    const offset = (round + i) % order.length;
+    for (const key of order.slice(offset).concat(order.slice(0, offset))) {
       const anchor = key === "a" ? name : target;
       if (await clickAfter(page, anchor) !== original) throw Error("undo failed");
-      const text = anchor + (key === "a" ? "a" : "\n");
+      let text;
+      if (key === "Backspace") {
+        await page.keyboard.press("ArrowRight");
+        await frames(page);
+        text = original.replace(target + ")", target);
+      } else {
+        text = anchor + (key === "a" ? "a" : "\n");
+      }
       const timing = await press(page, key, text);
       if (i > 0) keys.push({key, ...timing});
       await page.keyboard.press("Control+z");
