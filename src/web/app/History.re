@@ -158,32 +158,23 @@ module Update = {
     | [] => stack
     };
 
-  /* Recover a deletion before undoing edits anywhere in the mode. Redo
-     can remove a restored slide only on that slide, in layout order. */
+  /* Both stacks are newest first. A deletion can be undone anywhere in
+     the mode, but redone only on the slide it would remove. */
   let take = (~undo, editors, stack) => {
     let here = index(editors);
-    let latest =
-      List.find(stack, ~f=e =>
-        same_mode(editors, e)
-        && (
+    ListUtil.find_with_rest(
+      e =>
+        if (!same_mode(editors, e)) {
+          None;
+        } else {
           switch (e.model.scope) {
-          | Layout(_) => true
-          | Slide(_) => !undo
-          | Hidden(_) => false
-          }
-        )
-      );
-    let wanted =
-      switch (latest) {
-      | Some({ model: { scope: Layout({ after, _ }), _ }, _ } as e)
-          when undo || after == here =>
-        phys_equal(e)
-      | _ => (
-          e =>
-            same_mode(editors, e) && Poly.equal(e.model.scope, Slide(here))
-        )
-      };
-    ListUtil.find_with_rest(e => Option.some_if(wanted(e), e), stack);
+          | Slide(i) => Option.some_if(i == here, e)
+          | Layout({ after, _ }) => Option.some_if(undo || after == here, e)
+          | Hidden(_) => None
+          };
+        },
+      stack,
+    );
   };
 
   let scope = (action: t, from: Editors.Model.t, next) => {
@@ -204,9 +195,9 @@ module Update = {
     };
   };
 
-  let inverse = (~from, scope) =>
+  let inverse = (~from, ~next, scope) =>
     switch (scope) {
-    | Layout({ change, before, id, _ }) =>
+    | Layout({ change, id, _ }) =>
       let change =
         switch (change) {
         | Added => Deleted
@@ -217,28 +208,39 @@ module Update = {
       Layout({
         change,
         before: index(from),
-        after: before,
+        after: index(next),
         id,
       });
     | Slide(_)
     | Hidden(_) => scope
     };
 
-  /* Insertion and removal shift the same indices in both directions of
-     history. Layout steps themselves are replayed in order in each mode. */
+  /* A restored slide may move again before redo. Its pending deletion
+     follows the same shifts as its edits. The step just made already
+     has the new position. */
   let move = (editors, scope, stack) =>
     switch (scope) {
     | Slide(_)
     | Hidden(_)
     | Layout({ change: Renamed, _ }) => stack
     | Layout({ change, before, after, id }) =>
+      let shift = i =>
+        switch (change) {
+        | Deleted when i > before => i - 1
+        | Added when i >= after => i + 1
+        | _ => i
+        };
       let moved = scope =>
         switch (scope, change) {
         | (Slide(i), Deleted | Replaced) when i == before => Hidden(id)
         | (Hidden(other), Added | Replaced) when Id.equal(id, other) =>
           Slide(after)
-        | (Slide(i), Deleted) when i > before => Slide(i - 1)
-        | (Slide(i), Added) when i >= after => Slide(i + 1)
+        | (Slide(i), _) => Slide(shift(i))
+        | (Layout(layout), _) when !Id.equal(layout.id, id) =>
+          Layout({
+            ...layout,
+            after: shift(layout.after),
+          })
         | _ => scope
         };
       List.map(stack, ~f=e =>
@@ -317,6 +319,10 @@ module Update = {
       ...live,
       scratchpads: ListUtil.put_nth(current, s, slides),
     };
+    let recovered = (): ScratchMode.Scratchpad.t => {
+      ...slide,
+      name: ScratchMode.Persist.restored_name(prefix, live, slide.name),
+    };
     switch (scope) {
     | Slide(_) => put(ScratchMode.Model.restore_edit(~live=here, slide))
     | Layout({ change: Renamed, _ }) =>
@@ -324,31 +330,30 @@ module Update = {
         ...here,
         name: slide.name,
       })
-    | Layout({ change: Replaced, _ }) => put(slide)
-    | Layout({ change: Deleted, before, _ }) =>
-      let name = ScratchMode.Persist.restored_name(prefix, live, slide.name);
-      {
+    | Layout({ change: Replaced, _ }) =>
+      put(String.equal(here.name, slide.name) ? slide : recovered())
+    | Layout({ change: Deleted, before, _ }) => {
         current: before,
-        scratchpads:
-          ListUtil.insert(
-            {
-              ...slide,
-              name,
-            },
-            slides,
-            before,
-          ),
-      };
-    | Layout({ change: Added, before, _ }) =>
+        scratchpads: ListUtil.insert(recovered(), slides, before),
+      }
+    | Layout({ change: Added, _ }) =>
+      let scratchpads =
+        Option.value_exn(ListUtil.remove_nth(current, slides));
+      /* The return slide may have moved or itself been deleted. Names
+         stay unique, and renaming clears pending layout redos. */
+      let return_to =
+        List.findi(scratchpads, ~f=(_, s) =>
+          String.equal(s.name, slide.name)
+        )
+        |> Option.value_map(~default=max(0, current - 1), ~f=fst);
       ScratchMode.Persist.hydrate_current(
         ~settings,
         prefix,
         {
-          current: before,
-          scratchpads:
-            Option.value_exn(ListUtil.remove_nth(current, slides)),
+          current: return_to,
+          scratchpads,
         },
-      )
+      );
     | Hidden(_) => assert(false)
     };
   };
@@ -437,7 +442,7 @@ module Update = {
             editors,
           },
         );
-      let scope = inverse(~from=from.editors, entry.scope);
+      let scope = inverse(~from=from.editors, ~next=editors, entry.scope);
       let destination = advance(~undo=!undo, destination);
       let left = snapshot(~scope, ~focus, from);
       let rest = move(editors, scope, rest);

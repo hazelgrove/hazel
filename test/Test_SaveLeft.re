@@ -1065,7 +1065,7 @@ module Law = {
       let+ change = edit;
       [GoToMode(Scratch), change, Reply, Delete, Reply, Undo, Redo, Undo];
     };
-    /* An intervening edit leaves the deletion available and the addition final. */
+    /* A newer edit on this slide goes first. An addition still expires. */
     let interrupted = {
       let* change = edit;
       let+ other = edit;
@@ -1086,6 +1086,36 @@ module Law = {
         Undo,
       ];
     };
+    /* Edits and undos on another slide cannot delay this slide's turn. */
+    let elsewhere = {
+      let* change = edit;
+      let+ other = edit;
+      [
+        change,
+        GoTo(1),
+        Delete,
+        GoTo(1),
+        other,
+        GoTo(0),
+        Undo,
+        GoTo(2),
+        Undo,
+        GoTo(1),
+        Redo,
+        GoTo(1),
+        Redo,
+      ];
+    };
+    /* Redo deletions in either order, including a last-slide replacement
+       whose default name is now in use. */
+    let restored = {
+      let* change = edit;
+      let+ first = int_bound(2);
+      let last = first == 2 ? [Delete, Undo] : [];
+      [Rename("A"), GoTo(1), change, GoTo(0), Delete, Delete]
+      @ last
+      @ [Undo, Undo, GoTo(first), Redo, GoTo(0), Redo, Undo, Undo];
+    };
     /* Restore from a different position, with the old name already in use. */
     let reused = {
       let* change = edit;
@@ -1097,6 +1127,7 @@ module Law = {
         GoTo(1),
         Rename("Two"),
         other,
+        Undo,
         Undo,
         Redo,
         Undo,
@@ -1161,6 +1192,8 @@ module Law = {
         ? oneof([interrupted, across_reply, replace_only])
         : oneof_weighted([
             (1, interrupted),
+            (1, elsewhere),
+            (1, restored),
             (1, reused),
             (1, visit),
             (1, layout),
@@ -1484,7 +1517,8 @@ module Law = {
   /* An edit restores text by number. A layout step restores names and
      membership, with today's programs for every surviving slide. */
   let restore = (~back, ~on_page, now, { subject, previous, _ }) => {
-    let by_number = (v, s) => List.find(v.seen, ~f=x => x.number == s.number);
+    let by_number = (seen, s) =>
+      List.find(seen, ~f=x => x.number == s.number);
     switch (subject) {
     | Program(n) =>
       let text = current(previous).text;
@@ -1500,12 +1534,35 @@ module Law = {
               : s
           ),
       };
-    | Removal(prefix) when back =>
+    | Removal(prefix) when !back =>
+      let seen = List.filter(now.seen, ~f=s => !is_at(now.here, s));
+      /* Return to the same slide by number. If it is gone, choose the
+         previous neighbor, or the first survivor when there is none. */
+      let here =
+        switch (by_number(seen, current(previous))) {
+        | Some(s) => s.place
+        | None =>
+          let slides = List.filter(now.seen, ~f=belongs(prefix));
+          let (left, _) =
+            List.split_while(slides, ~f=s => !is_at(now.here, s));
+          let first = List.find_exn(seen, ~f=belongs(prefix));
+          Option.value(List.last(left), ~default=first).place;
+        };
+      {
+        seen,
+        here,
+      };
+    | Removal(prefix)
+    | Replacement(prefix) =>
       let removed = current(previous);
-      let old = List.filter(previous.seen, ~f=belongs(prefix));
-      let i =
-        List.findi_exn(old, ~f=(_, s) => s.number == removed.number) |> fst;
-      let others = List.filter(now.seen, ~f=belongs(prefix));
+      let swap = Poly.equal(subject, Replacement(prefix));
+      let source = swap ? now : previous;
+      let old = List.filter(source.seen, ~f=belongs(prefix));
+      let i = List.findi_exn(old, ~f=(_, s) => is_at(source.here, s)) |> fst;
+      let others =
+        List.filter(now.seen, ~f=s =>
+          belongs(prefix, s) && !(swap && is_at(now.here, s))
+        );
       /* Only a collision permits a new name. Its spelling is immaterial,
          but the survivor and the restored slide must be distinct. */
       let here =
@@ -1531,13 +1588,11 @@ module Law = {
           ]
           @ List.filter(now.seen, ~f=s => !belongs(prefix, s)),
       };
-    | Removal(prefix)
-    | Replacement(prefix)
     | Names(prefix) =>
       let slides =
         List.filter(previous.seen, ~f=belongs(prefix))
         |> List.map(~f=s =>
-             switch (by_number(now, s)) {
+             switch (by_number(now.seen, s)) {
              | Some(live) => {
                  ...s,
                  text: live.text,
@@ -1552,35 +1607,19 @@ module Law = {
     };
   };
 
-  /* Recover the latest deletion from anywhere in the mode. A redo that
-     removes a slide must be on that slide. */
+  /* Take the newest step for this slide, including a deletion in its
+     mode. Redo belongs to the slide that undo brought back. */
   let choice = (~back, v, stack) => {
-    let here = current(v).number;
-    let program = () =>
-      List.find(stack, ~f=r => Poly.equal(r.subject, Program(here)));
-    switch (v.here) {
-    | Lesson(_)
-    | Exercise(_) => program()
-    | Slide(prefix, _) =>
-      let in_mode = r =>
-        switch (r.subject) {
-        | Names(p)
-        | Removal(p)
-        | Replacement(p) => String.equal(p, prefix)
-        | Program(n) =>
-          !back
-          && List.exists(v.seen, ~f=s => s.number == n && belongs(prefix, s))
-        };
-      switch (List.find(stack, ~f=in_mode)) {
-      | Some({
-          subject: Names(_) | Removal(_) | Replacement(_),
-          destination,
-          _,
-        }) as r
-          when back || destination == here => r
-      | _ => program()
-      };
-    };
+    let here = current(v);
+    List.find(stack, ~f=r =>
+      switch (r.subject) {
+      | Program(n) => n == here.number
+      | Names(prefix)
+      | Removal(prefix)
+      | Replacement(prefix) =>
+        back ? belongs(prefix, here) : r.destination == here.number
+      }
+    );
   };
 
   let travel = (t, ~back) => {

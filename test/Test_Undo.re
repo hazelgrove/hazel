@@ -940,34 +940,119 @@ let tests = (
       }),
     ),
     test_case(
-      "undo of deletion restores B and its steps before undoing an edit to A",
+      "ten letters on A undo before the deletion of B",
       `Quick,
       TestStore.with_clean_store(() => {
-        let initial = mk_model();
-        let b = apply(initial, Editors(Scratch(AddSlide)));
+        let b = apply(mk_model(), Editors(Scratch(AddSlide)));
         let written = apply(b, insert("7"));
         let a =
           Test_SaveLeft.confirming(() =>
             apply(written, Editors(Scratch(DeleteSlide)))
           );
-        let edited = apply(a, insert("5"));
-        let restored = apply(edited, undo);
+        let letters = "abcdefghij";
+        let typed =
+          String.fold(letters, ~init=a, ~f=(m, c) =>
+            apply(m, insert(String.of_char(c)))
+          );
+        check(string, "ten letters", letters, text_of(typed));
+        let erased =
+          List.foldi(
+            String.to_list(letters),
+            ~init=typed,
+            ~f=(i, m, _) => {
+              let next = apply(m, undo);
+              let left = String.length(letters) - i - 1;
+              check(
+                int,
+                "only A",
+                1,
+                List.length(Test_SaveLeft.scratchpads(next).scratchpads),
+              );
+              check(
+                string,
+                "one letter at a time",
+                left == 0 ? text_of(a) : String.prefix(letters, left),
+                text_of(next),
+              );
+              next;
+            },
+          );
+        let restored = apply(erased, undo);
         check(
           int,
-          "B is back in place",
+          "eleventh undo restores B",
           1,
           Test_SaveLeft.scratchpads(restored).current,
         );
         check(string, "B's text", "7", text_of(restored));
         let earlier = apply(restored, undo);
         check(string, "B's own undo", text_of(b), text_of(earlier));
-        let a = apply(earlier, Test_SaveLeft.slide(0));
-        check(string, "A's edit", "5", text_of(a));
+        let back = apply(earlier, redo);
+        check(string, "redo B's edit before deleting B", "7", text_of(back));
+        let alone = apply(back, redo);
+        check(
+          int,
+          "only A again",
+          1,
+          List.length(Test_SaveLeft.scratchpads(alone).scratchpads),
+        );
         check(
           string,
-          "A's own undo",
-          text_of(initial),
-          text_of(apply(a, undo)),
+          "redo the letters on A",
+          letters,
+          text_of(repeat(alone, redo, 10)),
+        );
+      }),
+    ),
+    test_case(
+      "editing C does not delay recovery of B from A or redo on B",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let a = apply(mk_model(), insert("1"));
+        let b = apply(apply(a, Editors(Scratch(AddSlide))), insert("2"));
+        let blank_c = apply(b, Editors(Scratch(AddSlide)));
+        let select = (m, i) => apply(m, Test_SaveLeft.slide(i));
+        let deleted =
+          Test_SaveLeft.confirming(() =>
+            apply(select(blank_c, 1), Editors(Scratch(DeleteSlide)))
+          );
+        let edited = apply(select(deleted, 1), insert("3"));
+        let restored = apply(select(edited, 0), undo);
+        check(
+          int,
+          "B is back in place",
+          1,
+          Test_SaveLeft.scratchpads(restored).current,
+        );
+        check(string, "B's text", "2", text_of(restored));
+        check(
+          string,
+          "A's older edit stays",
+          "1",
+          text_of(select(restored, 0)),
+        );
+        let c = select(restored, 2);
+        check(string, "C's newer edit stays", "3", text_of(c));
+        let erased = apply(c, undo);
+        check(
+          string,
+          "C is blank again",
+          text_of(blank_c),
+          text_of(erased),
+        );
+        let again = apply(select(erased, 1), redo);
+        check(
+          int,
+          "redo B's deletion",
+          2,
+          List.length(Test_SaveLeft.scratchpads(again).scratchpads),
+        );
+        check(string, "back on A", "1", text_of(again));
+        check(
+          string,
+          "redo C's edit",
+          "3",
+          text_of(apply(select(again, 1), redo)),
         );
       }),
     ),
