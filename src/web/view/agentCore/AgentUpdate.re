@@ -125,6 +125,19 @@ let release_if_missing = (~present, model: Model.t): Model.t => {
   };
 };
 
+/* A timeline preview and its original replace the program in the same
+   cell. Retire the old request before any queued answer can reach it. */
+let replace_segment = (editor: CellEditor.Model.t, segment) => {
+  let zipper = Zipper.unzip(~direction=Right, segment);
+  let code = CodeWithStatics.Model.mk(Editor.Model.mk(zipper, ~root=Exp));
+  WorkerClient.cancel();
+  {
+    ...editor,
+    editor: code,
+  }
+  |> Updated.return;
+};
+
 /* `update`, for an action whose chat, if any, is one of `model`'s. */
 let update_present =
     (
@@ -352,54 +365,30 @@ let update_present =
         Some(Select.all(editor.editor.editor.state.zipper).selection.content)
       | Some(_) => model.restore_editor_state
       };
-    let new_zipper = Zipper.unzip(~direction=Right, segment);
-    let new_editor_model = Editor.Model.mk(new_zipper, ~root=Exp);
-    let new_code_with_statics = CodeWithStatics.Model.mk(new_editor_model);
     (
       {
         ...model,
         restore_editor_state,
         active_timeline_node: Some(node_index),
       },
-      {
-        ...editor,
-        editor: new_code_with_statics,
-      }
-      |> Updated.return,
+      replace_segment(editor, segment),
     );
   | RestoreOriginal =>
     switch (model.restore_editor_state) {
-    | Some(saved_segment) =>
-      let new_zipper = Zipper.unzip(~direction=Right, saved_segment);
-      let new_editor_model = Editor.Model.mk(new_zipper, ~root=Exp);
-      let new_code_with_statics = CodeWithStatics.Model.mk(new_editor_model);
-      (
+    | Some(saved_segment) => (
         {
           ...model,
           restore_editor_state: None,
           active_timeline_node: None,
         },
-        {
-          ...editor,
-          editor: new_code_with_statics,
-        }
-        |> Updated.return,
-      );
+        replace_segment(editor, saved_segment),
+      )
     | None => (model, editor |> Updated.return)
     }
-  | LoadSegmentIntoEditor(segment) =>
-    // Replace editor with segment by converting to zipper
-    let new_zipper = Zipper.unzip(~direction=Right, segment);
-    let new_editor_model = Editor.Model.mk(new_zipper, ~root=Exp);
-    let new_code_with_statics = CodeWithStatics.Model.mk(new_editor_model);
-    (
+  | LoadSegmentIntoEditor(segment) => (
       model,
-      {
-        ...editor,
-        editor: new_code_with_statics,
-      }
-      |> Updated.return,
-    );
+      replace_segment(editor, segment),
+    )
   | SetActiveTimelineNode(node_index) => (
       {
         ...model,

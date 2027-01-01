@@ -54,6 +54,7 @@ module Update = {
         let actions = Log.read(data);
         let previous = model.current.current;
         let current = History.Model.reset();
+        WorkerClient.cancel();
         let page =
           Page.Model.keep_environment(~from=previous, current.current);
         // Retain log panel after import
