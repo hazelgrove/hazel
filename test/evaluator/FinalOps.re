@@ -125,6 +125,24 @@ let outside_domain = (name, arg: Exp.t): option(InvalidOperationError.t) => {
   let error = (undefined, err) =>
     Option.some_if(undefined, err: InvalidOperationError.t);
   switch (name, arg.term) {
+  | ("from_lvs", ListLit((pairs, _))) =>
+    /* The declared input type checks each pair. It cannot say that the
+       strings in different pairs must be distinct. */
+    let field = (pair: Exp.t) =>
+      switch (pair.term) {
+      | Tuple(fields) => TupleEntry.find("label", fields)
+      /* A non-pair fails the input type check. */
+      | _ => None
+      };
+    let labels =
+      List.filter_map(pairs, ~f=pair =>
+        switch (field(pair)) {
+        | Some({ term: Atom(String(s)), _ }) => Some(s)
+        /* Only a known string witnesses a repeated name. */
+        | _ => None
+        }
+      );
+    List.contains_dup(labels, ~compare=String.compare);
   | ("string_unescaped", Atom(String(s))) =>
     /* The whole input must be readable as the contents of a string. */
     error(
