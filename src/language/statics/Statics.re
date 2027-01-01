@@ -4880,7 +4880,8 @@ and uexp_to_info_map_core =
                   Some(member.root),
                 ) =>
             Typ.with_term(t, Var(x))
-          | _ => t
+          | Some(_)
+          | None => t
           };
         };
         Typ.needs_owner(ty) ? Typ.map_member_refs(~f=from_sibling, ty) : ty;
@@ -5002,7 +5003,8 @@ and uexp_to_info_map_core =
                 && Typ.equal_up_to_aliases(ctx, local, resolved)
                   ? local : resolved,
               );
-            | _ => Some(resolved)
+            | Some(_)
+            | None => Some(resolved)
             };
           };
         };
@@ -5378,6 +5380,9 @@ and uexp_to_info_map_core =
               ty_p: ty,
               own_ty: ty,
             }
+          /* Only a single unannotated variable can take the entire expectation
+             as its own spelling; every other pattern keeps its inferred
+             bindings. */
           | _ => b
           };
         let (f, m) =
