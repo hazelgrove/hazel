@@ -33,7 +33,7 @@ src/language/proof/ProofRule.re build Construct proof rules
 src/language/statics/CoCtx.re build Build co-context expectations
 src/language/statics/ConstructorStaticsHelpers.re build,match,read Inspect constructor schemas
 src/language/statics/Coverage.re build,match,read Translate types for coverage
-src/language/statics/CoverageTyp.re build Construct coverage types
+src/language/statics/CoverageTyp.re build,read Construct coverage types and recover constructors from an unknown reduced head
 src/language/statics/Ctx.re build,match,read Record named bindings
 src/language/statics/CustomStatics.re build,match,read Check custom syntax
 src/language/statics/FloatLitBits.re match,read Walk annotations for literal bits
