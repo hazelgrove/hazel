@@ -481,3 +481,128 @@ let () = {
     - Base (`3f2e3abd53`): `edit=21,146,445`, `reeval=2,306,601`, `total=23,453,046` (identical across both runs).
     - Head (`942eaeba75`): `edit=21,146,176` (`-269`), `reeval=2,306,601`, `total=23,452,777` (`-0.001%`, identical across both runs).
 - **Could not measure**: Nothing left unmeasured for #3383.
+
+---
+
+## PR #3287 — Splice balanced pastes into open forms and traverse long segments iteratively
+
+- **Claim**: Takes a linear splice path when pasting balanced or comma-separated text into an open list/form (instead of falling back to character-by-character typing) and makes `PrettySegment.prettify`, `Indentation.reindent_segment`, and `Segment.reassemble` linear (and `FastParse`/`SpaceNormalize`/`split_nth_opt` stack-safe) on long lists/segments of size `n`.
+- **Commits**:
+  - Merge base with `origin/dev`: `8a9b0f27f7a00656d99782090450e284de38d348`
+  - PR head: `c81ba21b930016fb7cbf7e58bbc16548ba249b40`
+- **Scratch benchmark (`bench_3287/bench3287.re`)**:
+```reason
+open Haz3lcore;
+
+let take_work = (): float =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
+
+let settings = EditorWork.settings;
+let comma_items = n => String.concat(", ", List.init(n, string_of_int));
+let fast_parse = text =>
+  switch (FastParse.of_text(~root=Exp, text)) {
+  | Some(seg) => seg
+  | None => failwith("fast_parse failed")
+  };
+
+let measure_paste_open = n => {
+  let z =
+    switch (Parser.to_zipper(~root=Exp, "let xs = [")) {
+    | Some(z) => z
+    | None => failwith("open list parse failed")
+    };
+  let text = comma_items(n);
+  let st = CachedStatics.empty;
+  let syn = CachedSyntax.init(z);
+  ignore(take_work());
+  let res =
+    Perform.go(
+      ~settings, ~statics=st, ~syntax=syn, ~root=Exp,
+      Paste(text), { zipper: z, col_target: None },
+    );
+  let blocks = take_work();
+  switch (res) {
+  | Ok(_) => blocks
+  | Error(_) => failwith("paste failed")
+  };
+};
+
+let measure_prettify = n => {
+  let seg = fast_parse("[" ++ comma_items(n) ++ "]");
+  ignore(take_work());
+  ignore(PrettySegment.prettify(~width=80, seg));
+  take_work();
+};
+
+let measure_reindent = n => {
+  let text =
+    "[  \n" ++ String.concat(",  \n", List.init(n, string_of_int)) ++ " \n]";
+  let seg = fast_parse(text);
+  ignore(take_work());
+  ignore(Indentation.reindent_segment(seg));
+  take_work();
+};
+
+let measure_reassemble = n => {
+  let text = "[" ++ String.concat("], [", List.init(n, string_of_int)) ++ "]";
+  let shards =
+    switch (fast_parse("[" ++ text ++ "]")) {
+    | [Tile({ children: [items], _ })] =>
+      List.concat_map(
+        (p: Piece.t) =>
+          switch (p) {
+          | Tile(t) => Tile.disassemble(t)
+          | Grout(_) | Secondary(_) | Projector(_) => [p]
+          },
+        items,
+      )
+    | _ => failwith("expected outer list")
+    };
+  ignore(take_work());
+  ignore(Segment.reassemble(shards));
+  take_work();
+};
+
+let () = {
+  ignore(measure_paste_open(2));
+  ignore(measure_prettify(2));
+  ignore(measure_reindent(2));
+  ignore(measure_reassemble(2));
+  List.iter(n => Printf.printf("PASTE_OPEN N=%d blocks=%.0f\n", n, measure_paste_open(n)), [4, 8, 16, 32, 64, 128, 256]);
+  List.iter(n => Printf.printf("PRETTIFY N=%d blocks=%.0f\n", n, measure_prettify(n)), [64, 128, 256, 512]);
+  List.iter(n => Printf.printf("REINDENT N=%d blocks=%.0f\n", n, measure_reindent(n)), [64, 128, 256, 512]);
+  List.iter(n => Printf.printf("REASSEMBLE N=%d blocks=%.0f\n", n, measure_reassemble(n)), [64, 128, 256, 512]);
+};
+```
+- **Commands**:
+  - `opam exec --switch=hazel-js-upgrade -- dune build --profile release ./bench_3287/bench3287.bc.js ./bench_ord/ord400.bc.js`
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_3287/bench3287.bc.js` (twice on base, twice on head)
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_ord/ord400.bc.js` (twice on base, twice on head)
+- **Results** (run 1 == run 2 on every measurement):
+  - Paste `n` items into open list `let xs = [` (V8 blocks):
+    - `n=4`: `281,677 -> 80,809` (`-71.3%`)
+    - `n=8`: `849,234 -> 138,176` (`-83.7%`)
+    - `n=16`: `3,343,013 -> 254,303` (`-92.4%`)
+    - `n=32`: `13,017,363 -> 486,018` (`-96.3%`)
+    - `n=64`: `50,041,403 -> 954,728` (`-98.1%`)
+    - `n=128`: `213,655,361 -> 1,899,852` (`-99.1%`)
+    - `n=256`: `933,871,598 -> 3,821,729` (`-99.6%`)
+  - `PrettySegment.prettify(~width=80)` on `[0, ..., n-1]`:
+    - `n=64`: `331,983 -> 140,082` (`-57.8%`)
+    - `n=128`: `1,052,187 -> 279,382` (`-73.4%`)
+    - `n=256`: `3,665,696 -> 562,873` (`-84.6%`)
+    - `n=512`: `13,575,855 -> 1,144,821` (`-91.6%`)
+  - `Indentation.reindent_segment` on `n`-line list with trailing spaces:
+    - `n=64`: `107,833 -> 57,453` (`-46.7%`)
+    - `n=128`: `315,232 -> 116,539` (`-63.0%`)
+    - `n=256`: `1,026,494 -> 237,262` (`-76.9%`)
+    - `n=512`: `3,643,321 -> 492,063` (`-86.5%`)
+  - `Segment.reassemble` on `n` sibling lists `[0], ..., [n-1]`:
+    - `n=64`: `546,006 -> 67,779` (`-87.6%`)
+    - `n=128`: `2,103,738 -> 146,391` (`-93.0%`)
+    - `n=256`: `8,254,120 -> 304,639` (`-96.3%`)
+    - `n=512`: `32,695,720 -> 633,742` (`-98.1%`)
+  - Ordinary 400-line key (`ord400`):
+    - Base (`8a9b0f27f7`): `edit=43,485,584`, `reeval=298,842,530`, `total=342,328,114` (identical across both runs).
+    - Head (`c81ba21b93`): `edit=43,457,481` (`-28,103`, `-0.06%`), `reeval=298,842,530`, `total=342,300,011` (`-0.01%`, identical across both runs).
+- **Could not measure**: Nothing left unmeasured for #3287.
