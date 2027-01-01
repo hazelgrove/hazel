@@ -584,6 +584,201 @@ let test_missing_binder = () => {
   wrong("keep z free after the first use", "x + z", "z + z");
 };
 
+/* The only possible binder can be named in either outer occurrence. */
+let test_outer_binder = () => {
+  let blank = parse_jdmt(~holes=true);
+  let result =
+    RuleVerify.verify(
+      RuleSpec.of_spec(T_Let),
+      (
+        blank("[y : ] |- (let  = 1 in 1) : Num"),
+        [blank("[ : Bool] |- 1 : Num"), blank("[ : Num] |- 1 : Num")],
+      ),
+    );
+  check(
+    bool,
+    "the blank binder can shadow y",
+    true,
+    grade(result) == `Partial,
+  );
+};
+
+/* Assumptions over three variables and three types. None is a blank. */
+type assumption = (option(string), option(Drv.Typ.term));
+let typings: list(assumption) =
+  List.cartesian_product(
+    [Some("x"), Some("y"), Some("z")],
+    [Some(Num: Drv.Typ.term), Some(Bool), Some(Unit)],
+  );
+let typing = ((x, t): assumption): Drv.Exp.t => {
+  let e = Drv.Exp.fresh;
+  let t: Drv.Typ.term = Option.value(t, ~default=Hole(EmptyHole));
+  switch (x, t) {
+  | (None, Hole(_)) => e(Hole(EmptyHole))
+  /* Any known part makes this a typing assumption. */
+  | _ =>
+    let x: Drv.Exp.term =
+      Option.value_map(x, ~default=Hole(EmptyHole): Drv.Exp.term, ~f=x =>
+        Var(x)
+      );
+    e(HasType(e(x), Drv.Typ.fresh(t)));
+  };
+};
+
+/* Each entry, filled, is in the context, and the entries give all of it. */
+let fills_to = (context: list(assumption), entries: list(assumption)) => {
+  let fits = ((x, t), (x', t')) =>
+    (Option.is_none(x) || x == x') && (Option.is_none(t) || t == t');
+  let rec go = (missing, entries) =>
+    switch (entries) {
+    | [] => List.is_empty(missing)
+    | [entry, ...rest] =>
+      List.exists(context, ~f=p =>
+        fits(entry, p) && go(List.filter(missing, ~f=q => q != p), rest)
+      )
+    };
+  go(context, entries);
+};
+
+/* The body is the context with x : Num in place of every other x. */
+let extends = (context, body) => {
+  let num = (Some("x"), Some(Num: Drv.Typ.term));
+  let extended = [
+    num,
+    ...List.filter(context, ~f=((x, _)) => x != Some("x")),
+  ];
+  List.for_all(extended, ~f=List.mem(body, ~equal=(==)))
+  && List.for_all(body, ~f=List.mem(extended, ~equal=(==)));
+};
+
+let let_judgements =
+  lazy({
+    let judgement = text =>
+      switch (jdmt("[] |- " ++ text).term) {
+      | Entail(_, p) => p
+      /* Only an entailment has a context to replace. */
+      | _ => fail("no entailment")
+      };
+    (
+      judgement("(let x = 1 in x) : Num"),
+      judgement("1 : Num"),
+      judgement("x : Num"),
+    );
+  });
+
+let max_entries = 3;
+let outer_sets =
+  List.fold(typings, ~init=[[]], ~f=(contexts, p) =>
+    contexts
+    @ List.filter_map(contexts, ~f=ctx =>
+        List.length(ctx) < max_entries ? Some([p, ...ctx]) : None
+      )
+  );
+
+let let_grade = (outer, outer', body) => {
+  let entails = (context, p) => {
+    let e = Drv.Exp.fresh;
+    e(Entail(e(Ctx(List.map(context, ~f=typing))), p));
+  };
+  let (let_, one, x) = Lazy.force(let_judgements);
+  let result =
+    RuleVerify.verify(
+      RuleSpec.of_spec(T_Let),
+      (entails(outer, let_), [entails(outer', one), entails(body, x)]),
+    );
+  grade(result);
+};
+
+let test_repeated_outer = () => {
+  let step = (outer, outer', body, name, expected) => {
+    check(bool, name, true, let_grade(outer, outer', body) == expected);
+    check(
+      bool,
+      name ++ ", swapped",
+      true,
+      let_grade(outer', outer, body) == expected,
+    );
+  };
+  let num = Some(Num: Drv.Typ.term);
+  let boolean = Some(Bool: Drv.Typ.term);
+  let x = (Some("x"), num);
+  let y = (Some("y"), None);
+  let z = (Some("z"), num);
+  let both = step([z, y], [(None, boolean), z]);
+  both([x, z], "missing y", `Wrong);
+  both([x, z, (Some("y"), boolean)], "y must be Bool", `Partial);
+  let forced =
+    step([(Some("x"), boolean), y], [(None, num), (None, boolean)]);
+  forced([x, (Some("y"), boolean)], "x needs the only Bool", `Wrong);
+  forced([x, (Some("y"), num)], "y must be Num", `Partial);
+  step(
+    [(Some("x"), None), y, y],
+    [(None, boolean), (None, num), y],
+    [x, (Some("y"), Some(Unit))],
+    "one hidden assumption cannot supply both Num and Bool",
+    `Wrong,
+  );
+  let blank = (None, None);
+  let z_blank = (Some("z"), None);
+  step(
+    [z, (Some("x"), None), blank],
+    [(None, num), z_blank, z_blank],
+    [x, z, (Some("y"), num)],
+    "a hidden x still needs a place alongside y and z",
+    `Wrong,
+  );
+};
+
+/* A let with blanks in both outer contexts gets partial credit if and only if
+   one context fills both and the body extends it. */
+let one_outer_filling = ((outer, outer', body)) => {
+  let possible =
+    List.exists(outer_sets, ~f=context =>
+      extends(context, body)
+      && fills_to(context, outer)
+      && fills_to(context, outer')
+    );
+  let_grade(outer, outer', body) == (possible ? `Partial : `Wrong);
+};
+
+let outer_law = {
+  let contexts = st => {
+    open QCheck.Gen;
+    let some = st =>
+      List.take(shuffle_list(typings, st), int_range(1, max_entries, st));
+    let context = some(st);
+    let hide = ((x, t)) =>
+      oneof_list([(None, None), (None, t), (x, None), (x, t)], st);
+    let occurrence = () =>
+      switch (shuffle_list(context, st)) {
+      | [(x, _), ...rest] =>
+        shuffle_list([(x, None), ...List.map(rest, ~f=hide)], st)
+      | [] => []
+      };
+    let base = bool(st) ? context : some(st);
+    let body = [
+      (Some("x"), Some(Num: Drv.Typ.term)),
+      ...List.filter(base, ~f=((x, _)) => x != Some("x")),
+    ];
+    (occurrence(), occurrence(), body);
+  };
+  let show = ps =>
+    List.map(ps, ~f=((x, t)) =>
+      Option.value(x, ~default="_")
+      ++ " : "
+      ++ Option.value_map(t, ~default="_", ~f=Drv.Typ.show_term)
+    )
+    |> String.concat(~sep=", ")
+    |> (s => "[" ++ s ++ "]");
+  QuickAndSlow.law(
+    ~quick=30,
+    ~count=1500,
+    "a body extends one filling of both outer contexts",
+    QCheck.make(~print=QCheck.Print.triple(show, show, show), contexts),
+    one_outer_filling,
+  );
+};
+
 let and_step = (context, left, right) => {
   let e = Drv.Exp.fresh;
   let (a, b) = (e(Var("A")), e(Var("B")));
@@ -1183,6 +1378,16 @@ let tests = (
     ),
     test_case("names of bound variables", `Slow, test_bound_names),
     test_case("a blank binder can be renamed", `Quick, test_missing_binder),
+    test_case(
+      "a body extends one filling of its outer context",
+      `Quick,
+      test_repeated_outer,
+    ),
+    test_case(
+      "a blank binder can shadow an outer name",
+      `Quick,
+      test_outer_binder,
+    ),
     test_case("contexts are sets of hypotheses", `Quick, test_contexts),
     test_case(
       "contexts with holes are partly correct",
@@ -1258,6 +1463,7 @@ let tests = (
     ),
   ]
   @ substitution_law
+  @ outer_law
   @ context_law
   @ incomplete_law("three incomplete contexts must fit the same names", x =>
       x
