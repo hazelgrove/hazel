@@ -5,6 +5,8 @@ let comment_pieces: ref(int);
 let comment_bytes: ref(int);
 type t = ZipperBase.t;
 
+/* Caret in the text a comment would cover, including probe invocations. */
+let source_offset: t => int;
 let before_hash: (~writes_hash: bool, Action.t, t) => t;
 /* Read a literal opener without reassociating a partial program. */
 let comments: (~root: Sort.t, t) => t;

@@ -932,6 +932,14 @@ let written_out =
   );
 };
 
+/* Grapheme position in the text of a run. A hole contributes only
+   the spaces it stands for, regardless of its width on the screen. */
+let offset_in = (run, index, into) =>
+  List.sum((module Int), List.take(run, index), ~f=p =>
+    Token.length(comment_text(p))
+  )
+  + into;
+
 /* Keep the caret on the same character when a run changes its cut. */
 let recut_caret = (caret: place, start, stop, run, news) =>
   if (caret.index < start) {
@@ -942,10 +950,7 @@ let recut_caret = (caret: place, start, stop, run, news) =>
       index: caret.index - (stop - start) + List.length(news),
     };
   } else {
-    let width = p => Token.length(comment_text(p));
-    let left = List.take(run, caret.index - start);
-    let before = List.sum((module Int), left, ~f=width);
-    place_in(start, before + caret.into, news);
+    place_in(start, offset_in(run, caret.index - start, caret.into), news);
   };
 
 let cut_runs =
@@ -1390,6 +1395,18 @@ let place_of = (~index, z: t): place => {
     | Outer => 0
     | Inner(i) => i + 1
     },
+};
+
+let source_offset = z => {
+  let z = z |> Zipper.clear_unparsed_buffer |> Zipper.unselect;
+  let code = Zipper.zip(z);
+  let at = place_of(~index=Relatives.tokens_before(z.relatives), z);
+  switch (z.refractors.manuals) {
+  | [] => offset_in(taken_apart(code), at.index, at.into)
+  | [_, ..._] as refractors =>
+    let (_, tokens, caret) = written_out(~refractors, at, code);
+    offset_in(tokens, caret.index, caret.into);
+  };
 };
 
 /* Splitting l|et can retire its id. Opening a comment inside a
