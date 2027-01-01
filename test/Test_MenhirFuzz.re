@@ -72,7 +72,7 @@ let parses_the_printed_program = text => {
   let fail = what => QCheck.Test.fail_reportf("%s:\n%s", what, text);
   switch (make_term_parse(text), menhir_parse(text)) {
   | (Some(editor), Some(grammar)) =>
-    Equality.(equality(syntactic_settings)).exp(editor, grammar)
+    Equality.syntactic.exp(editor, grammar)
     || fail("The two read different programs")
   | (Some(_), None) => fail("The grammar doesn't read what the editor reads")
   | (None, _) => fail("The editor doesn't read")
