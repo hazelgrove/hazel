@@ -1481,14 +1481,39 @@ let same_result = (cached, fresh) => {
   Language.ProgramResult.(
     switch (cached, fresh) {
     | (ResultOk(a), ResultOk(b)) when same_value(a.result, b.result) => ()
-    /* Two timeouts leave no values to compare. A pending result or even
-       a shared evaluator error cannot establish value equality either.
+    /* An edit may introduce divergence. Exhausting the same step budget
+       on both sides agrees only on that bounded observation. */
+    | (ResultFail(Timeout), ResultFail(Timeout)) => ()
+    /* A pending result or even a shared evaluator error gives no value.
        Any new outcome must fail until we define how to compare it. */
     | _ =>
       wrong("fresh", "evaluation", "the cell and a new evaluation disagree")
     }
   );
 };
+
+let timeout_agreement =
+  Alcotest.test_case(
+    "a timeout agrees only with another timeout",
+    `Quick,
+    () => {
+      open Language;
+      let timeout = ProgramResult.ResultFail(Timeout);
+      let value =
+        ProgramResult.ResultOk({
+          ProgramResult.result: IdTagged.FreshGrammar.Exp.int(1),
+          state: EvaluatorState.empty,
+        });
+      same_result(timeout, timeout);
+      let rejects = (a, b) =>
+        switch (same_result(a, b)) {
+        | exception (Mismatch("fresh", "evaluation", _)) => ()
+        | () => Alcotest.fail("a one-sided timeout passed")
+        };
+      rejects(timeout, value);
+      rejects(value, timeout);
+    },
+  );
 
 let agrees_after_key = (m: History.Model.t) => {
   let cell = Option.value_exn(scratch_cell(m));
@@ -1792,6 +1817,7 @@ let tests = (
     put_down_over_partial_string,
     select_across_pastes,
     evaluates,
+    timeout_agreement,
     different_observations,
     point_before_function,
     shown_twice,
