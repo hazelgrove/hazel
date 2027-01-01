@@ -259,6 +259,8 @@ elaborates it with `Statics`, and calls `Evaluator.evaluate` directly.
   compiler version.
 - [browser-coverage.md](browser-coverage.md): measuring coverage from browser
   sessions.
+- [changed-lines.md](changed-lines.md): finding edits of changed lines that the
+  quick tests let pass.
 
 An earlier architecture diagram, from July 2024, is in
 [hazel-architecture-july-2024.png](hazel-architecture-july-2024.png) (source:
