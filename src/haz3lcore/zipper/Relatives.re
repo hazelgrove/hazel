@@ -116,15 +116,14 @@ let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
         | (Some(gl), _) when fits(gl) => (seg_l, ws(trim_r))
         | (_, Some(gr)) when fits(gr) => (ws(trim_l), seg_r)
         | _ =>
-          // no fitting grout present: mint one on the caret's side
-          switch (d) {
-          | Left =>
-            let trim = add_grout(~id=?grout_id, s_r, strip_grout(trim_r));
-            (ws(trim_l), to_seg(trim));
-          | Right =>
-            let trim = add_grout(~id=?grout_id, s_l, strip_grout(trim_l));
-            (to_seg(trim), ws(trim_r));
-          }
+          /* A hole inheriting the deleted piece's id takes its place at
+             the caret. Other new holes precede their run of whitespace. */
+          let hole = Piece.Grout(Grout.mk_fits_shape(~id=?grout_id, s_l));
+          switch (d, grout_id) {
+          | (Left, _) => (ws(trim_l), [hole, ...ws(trim_r)])
+          | (Right, Some(_)) => (ws(trim_l) @ [hole], ws(trim_r))
+          | (Right, None) => ([hole, ...ws(trim_l)], ws(trim_r))
+          };
         };
       };
     };

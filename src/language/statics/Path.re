@@ -223,6 +223,10 @@ type choice =
   /* It is, by a hole. */
   | Open;
 let hole = Typ.temp(Unknown(Internal));
+/* A hole in any part leaves the entire call argument open. */
+let tuple_argument = (es, values) =>
+  List.exists(values, ~f=Known.is_a_hole)
+    ? hole : Typ.temp(Prod(TupleEntry.with_values(es, values)));
 let choice_of: Compare.answer => choice =
   fun
   | Yes(by_a_hole) => Lazy.force(by_a_hole) ? Open : Is
@@ -803,10 +807,7 @@ and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
           |> Option.bind(~f=rows =>
                Option.all(List.map(List.transpose_exn(rows), ~f=argument))
              )
-          |> Option.map(~f=values =>
-               List.exists(values, ~f=Known.is_a_hole)
-                 ? hole : Typ.temp(Prod(TupleEntry.with_values(es, values)))
-             );
+          |> Option.map(~f=tuple_argument(es));
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>
@@ -1121,17 +1122,30 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       };
     Sequence.append(itself, below);
   };
-  let takes_argument = (fn, indices, { scope, _ } as part, place) => {
-    let expected =
-      Typ.path_value_type(scope, fn)
-      |> Option.bind(~f=MatchedTyp.arrow(scope))
-      |> Option.map(~f=fst);
-    let expected =
-      List.fold_right(indices, ~init=expected, ~f=(i, ty) =>
-        Option.bind(ty, ~f=ty =>
-          Option.bind(entries_of(scope, ty), ~f=List.nth(_, i))
+  /* The same argument can occur at different parameter types. Keep the
+     expected type at each candidate scope as we descend the tuple. */
+  let inputs_of = (around, fn) =>
+    List.filter_map(around.namers, ~f=({ at: { part, _ }, _ }) =>
+      Typ.path_value_type(part.scope, fn)
+      |> Option.bind(~f=MatchedTyp.arrow(part.scope))
+      |> Option.map(~f=((input, _)) => (part, input))
+    );
+  /* Index each candidate once, even for a wide tuple. A shorter
+     candidate stops constraining the remaining entries. */
+  let inputs_by_entry = inputs => {
+    let products =
+      List.filter_map(inputs, ~f=((part, ty)) =>
+        Option.map(entries_of(part.scope, ty), ~f=ts =>
+          (part, Array.of_list(ts))
         )
       );
+    i =>
+      List.filter_map(products, ~f=((part, ts)) =>
+        i < Array.length(ts) ? Some((part, ts[i])) : None
+      );
+  };
+  let takes_argument = (inputs, { scope, _ } as part, place) => {
+    let expected = List.Assoc.find(inputs, part, ~equal=phys_equal);
     switch (expected, typ_in(part, place)) {
     | (Some(expected), Some(given)) =>
       let (fit, by_a_hole) =
@@ -1366,22 +1380,40 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
           rebuilt(near, ~is_open=Known.is_a_hole(p), Select(p, kind, name));
         | Path(Call(f, x)) =>
           let (near_f, new_f) = go(f);
-          let rec argument = (indices, x: Typ.t) =>
+          /* VALID for this call. A shared tuple needs one name for each
+             set of input types, regardless of the routes to it. */
+          let seen = ObjectTable.create();
+          let equal =
+            List.equal(((p, t), (q, u)) =>
+              phys_equal(p, q) && phys_equal(t, u)
+            );
+          let rec argument = (inputs, x: Typ.t) =>
             switch (x.term) {
             | Prod(es) =>
-              let (near, xs) =
-                List.mapi(es, ~f=(i, e) =>
-                  argument([i, ...indices], TupleEntry.value(e))
-                )
-                |> List.unzip;
-              (
-                List.fold(near, ~init=not_named, ~f=Int.max),
-                List.exists(xs, ~f=Known.is_a_hole)
-                  ? hole : Typ.temp(Prod(TupleEntry.with_values(es, xs))),
-              );
-            | _ => go(~takes=Some(takes_argument(f, indices)), x)
+              let names = ObjectTable.find_or_add(seen, x, () => ref([]));
+              switch (List.Assoc.find(names^, inputs, ~equal)) {
+              | Some(result) => result
+              | None =>
+                let at_entry = inputs_by_entry(inputs);
+                let (near, xs) =
+                  List.mapi(es, ~f=(i, e) =>
+                    argument(at_entry(i), TupleEntry.value(e))
+                  )
+                  |> List.unzip;
+                let result = (
+                  List.fold(near, ~init=not_named, ~f=Int.max),
+                  tuple_argument(es, xs),
+                );
+                names := [(inputs, result), ...names^];
+                result;
+              };
+            /* Only Prod encodes a group of arguments. Every leaf is
+               itself a path, so go owns the cases for all path forms. */
+            | _ => go(~takes=Some(takes_argument(inputs)), x)
             };
-          let (near_x, x) = argument([], x);
+          /* No candidate will be tried for a path that needs no new name. */
+          let inputs = speaks_of(own, x) ? inputs_of(around, f) : [];
+          let (near_x, x) = argument(inputs, x);
           rebuilt(
             Int.max(near_f, near_x),
             ~is_open=Known.is_a_hole(new_f) || Known.is_a_hole(x),
@@ -1451,9 +1483,17 @@ type ending = {
 };
 
 let result =
-    (~ctx, ~only_type, ~ana, ~expected, ~typ as typ_of_all, k: Known.t)
+    (
+      ~ctx,
+      ~inner=ctx,
+      ~only_type,
+      ~ana,
+      ~expected,
+      ~typ as typ_of_all,
+      k: Known.t,
+    )
     : ending => {
-  let from_inside = from_inside(ctx, ~ana);
+  let from_inside = from_inside(inner, ~ana);
   let own_in = tys =>
     List.concat_map(tys, ~f=TypWalk.hidden_in) |> names |> from_inside;
   let typ = (~left=?, ty) => {
