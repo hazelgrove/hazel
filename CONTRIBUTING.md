@@ -224,7 +224,7 @@ rules are in `.github/scripts/plan-checks.js`, tested by
 `node --test .github/scripts/plan-checks.test.js` (part of Static checks). Test
 results are in each job's summary.
 
-On the first run of a push, **Choose runner** in `ci.yml` gives GitHub's runner
+On the first run of a push, the same job's **Choose runner** step gives GitHub's runner
 API five seconds to list our machines. It picks the first pool with enough
 online, idle runners for the planned Static and Fast checks, preferring
 `batcat` (ARM64) over `fplab` (X64). If neither pool qualifies or the lookup
