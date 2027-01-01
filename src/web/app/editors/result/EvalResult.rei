@@ -53,6 +53,7 @@ module Model: {
   let unpersist: persistent => t;
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);
+  let runtime_errors: t => Util.Id.Map.t(Language.InvalidOperationError.t);
   let dynamics: t => Language.Dynamics.Map.t;
   /* How far a finished run got when it never reached [tail]. */
   type stop =
@@ -75,6 +76,8 @@ module Model: {
   let pending_eval_ids: t => Language.EvalWorklist.t;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
+  let drop_results: t => t;
+  let ask_again: (~statics: Haz3lcore.CachedStatics.t, t) => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -164,19 +167,14 @@ module View: {
       Haz3lcore.Measured.Shards.t
     ) =>
     option(Virtual_dom.Vdom.Node.t);
-  let test_result_layer:
-    (
-      ~font_metrics: FontMetrics.t,
-      ~measured: Haz3lcore.Measured.t,
-      Language.TestResults.t
-    ) =>
-    Util.WebUtil.Node.t;
+  let report_visits: ref(int);
   let view:
     (
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
+      ~test_reports: list(Language.TestMap.report)=?,
       ~result_kind:
         [
           | `Custom(Virtual_dom.Vdom.Node.t)

@@ -6,6 +6,8 @@ module Model: {
     root: Language.Sort.t,
     state,
     pending_edit: bool,
+    sample_source:
+      option((Language.Dynamics.Map.t, Util.Id.Map.t(Language.Any.t))),
     syntax: CachedSyntax.t,
   };
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;
@@ -42,6 +44,7 @@ module Update: {
     (Model.state, CachedSyntax.t);
   let update:
     (
+      ~scope: Perform.scope=?,
       ~settings: Language.CoreSettings.t,
       Action.t,
       CachedStatics.t,

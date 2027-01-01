@@ -32,6 +32,8 @@ type t = {
 };
 let init: t;
 let entry_at: (Id.t, t) => option(entry);
+/* Entries used to size and draw the probes. */
+let entries: t => Map.t;
 let kind_at: (Id.t, t) => option(ProjectorCore.Kind.t);
 let chooses_focus: (Id.t, t) => bool;
 let focus_probe_ids: t => list(Id.t);

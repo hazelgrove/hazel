@@ -87,7 +87,7 @@ let reserved = z => {
 
 /* by the predicate the views use */
 let is_program_value = (z: Zipper.t, id: Id.t): bool =>
-  switch (Id.Map.find(CachedSyntax.refractor_entries(z.refractors), id)) {
+  switch (Id.Map.find(Refractors.entries(z.refractors), id)) {
   | Some(e) =>
     ProjectorInfo.is_program_value(
       ~tail=z.refractors.tail_target,
@@ -286,7 +286,7 @@ let projector_flag = () => {
   let data = (~visible=?, (z: Zipper.t, id: Id.t)) => {
     let (info_map, syntax) = analysed(z);
     Web.RefractorView.mk_data(
-      ~refractors=CachedSyntax.refractor_entries(z.refractors),
+      ~refractors=Refractors.entries(z.refractors),
       ~syntax,
       ~indicated=None,
       ~statics=info_map,

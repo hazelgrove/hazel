@@ -1,14 +1,13 @@
 /* Shared wiring for modes that evaluate cells on the worker: translates
  * worker keys back to mode positions and turns the worker's lifecycle
  * callbacks into EvalResult actions. `dispatch` delivers one action to one
- * position; `on_timeout` handles a timed-out batch (exercise modes mark
- * every stitched cell, not just the batch items). */
+ * position. Only the cells in a batch are waiting for it. Other cells
+ * can already have results that a timeout would discard. */
 let request =
     (
       batch: WorkerServer.Request.batch,
       ~pos_of_key: WorkerServer.key => 'pos,
       ~dispatch: ('pos, EvalResult.Update.t) => unit,
-      ~on_timeout: WorkerServer.Request.batch => unit,
     )
     : unit =>
   WorkerClient.request(
@@ -26,7 +25,13 @@ let request =
           };
         dispatch(pos_of_key(key), EvalResult.Update.UpdateResult(result));
       }),
-    ~on_timeout,
+    ~on_timeout=
+      List.iter(~f=((key, _)) =>
+        dispatch(
+          pos_of_key(key),
+          EvalResult.Update.UpdateResult(ResultFail(Timeout)),
+        )
+      ),
     ~on_ack=
       List.iter(~f=((key, _)) =>
         dispatch(pos_of_key(key), EvalResult.Update.StartStreamingEval)

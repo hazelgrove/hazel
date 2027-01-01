@@ -19,6 +19,7 @@ module Model: {
   let with_editor: (Haz3lcore.Editor.t, t) => t;
   let mounted_proofs: t => list(Util.Id.t);
   let to_string: t => string;
+  let map_editor: (Haz3lcore.Editor.t => Haz3lcore.Editor.t, t) => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -65,6 +66,8 @@ module View: {
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
       ~caption: Virtual_dom.Vdom.Node.t=?,
+      ~pending: (Language.EvalWorklist.t, bool)=?,
+      ~test_reports: list(Language.TestMap.report)=?,
       ~result_kind:
         [
           | `Custom(Virtual_dom.Vdom.Node.t)
@@ -80,6 +83,8 @@ module View: {
       ~locked: bool=?,
       ~lines: bool,
       ~cull: bool=?,
+      ~decorations: CodeEditable.View.decorations=?,
+      ~stack_key: CodeEditable.Update.t => Ui_effect.t(unit)=?,
       ~scroll_code: bool=?,
       Model.t
     ) =>

@@ -36,6 +36,7 @@ type t = {
      cached_tail below is the probe last used to compute the layout. */
   last_expression: option(Id.t),
   terms: TermMap.t,
+  semantic_terms: Lazy.t(TermMap.t),
   /* A list of projector IDs in the order they appear in the segment
    * (allows actions to refer to projectors by index) */
   projector_list: list(Id.t),
@@ -98,14 +99,6 @@ let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
       }),
   );
 
-let refractor_entries = (r: Refractors.t) =>
-  Id.Map.merge_skewed(
-    Id.Map.of_list(r.manuals),
-    r.multis.ephemerals,
-    ~combine=(~key as _, _, b) =>
-    b
-  );
-
 let rows_key = (id, term_data) =>
   Option.value_map(TermData.extreme_ids(id, term_data), ~default=id, ~f=snd);
 
@@ -126,7 +119,7 @@ let mk_refractor_rows =
       ~elaborated: option(Language.Exp.t),
     )
     : Id.Map.t(int) => {
-  let entries = refractor_entries(z.refractors);
+  let entries = Refractors.entries(z.refractors);
   let height = d => max(d.minimum, d.measured_rows);
   let proofs =
     Id.Map.filter_mapi(drawers.proofs, ~f=(~key, ~data) =>
@@ -176,8 +169,9 @@ let empty_drawers = {
   steps: None,
   proofs: Id.Map.empty,
 };
-let mk =
+let build =
     (
+      ~previous,
       ~drawers=empty_drawers,
       ~show_implicit_quantifiers,
       ~info_map,
@@ -186,16 +180,29 @@ let mk =
       z,
     )
     : t => {
+  let (measured_before, index_before) =
+    switch (previous) {
+    | Some(s) => (s.measured, s.term_data)
+    | None => (Measured.empty, TermData.empty)
+    };
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{
     last_expression,
+    term: _,
     terms,
     projectors,
     projector_list,
     term_data,
-    _,
   } =
-    MakeTerm.go(segment);
+    MakeTerm.after(index_before, segment);
+  let missing_shards = Segment.global_missing_shards(segment);
+  /* A sample can come from a call whose closing parenthesis is implied.
+     Share the evaluator's parse in that case, without running completion
+     just to measure an editor or counting a suggestion as user code. */
+  let semantic_terms =
+    List.is_empty(missing_shards) && !Selection.is_buffer(z.selection)
+      ? Lazy.from_val(terms)
+      : (lazy(MakeTerm.from_zip_for_sem(z, ~root=Exp).terms));
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       ~show_implicit_quantifiers,
@@ -216,7 +223,12 @@ let mk =
       ~elaborated,
     );
   let measured =
-    Measured.of_program_segment(segment, projector_shapes, refractor_rows);
+    Measured.of_program_segment(
+      ~previous=measured_before,
+      segment,
+      projector_shapes,
+      refractor_rows,
+    );
   {
     drawers,
     old: false,
@@ -226,6 +238,7 @@ let mk =
     measured,
     selection_ids: Selection.selection_ids(z.selection),
     terms,
+    semantic_terms,
     projectors,
     projector_list,
     shape_map: projector_shapes,
@@ -234,13 +247,15 @@ let mk =
     cached_tail: z.refractors.tail_target,
     cached_ephemerals: z.refractors.multis.ephemerals,
     projector_errors,
-    missing_shards: Segment.global_missing_shards(segment),
+    missing_shards,
     shape_info_map: info_map,
     shape_dyn_map: dyn_map,
     shape_elaborated: elaborated,
     shape_show_implicit_quantifiers: show_implicit_quantifiers,
   };
 };
+
+let mk = build(~previous=None);
 
 /* (no dynamics, so no probe values to show) */
 let init = (z: Zipper.t) =>
@@ -255,6 +270,11 @@ let mark_old: t => t = old => {
   ...old,
   old: true,
 };
+
+/* RefractorShift uses physical equality as its signal, in the slide
+   and in each of its open panes. */
+let keep_rows = (old, rows) =>
+  Id.Map.equal((==), rows, old.refractor_rows) ? old.refractor_rows : rows;
 
 /* statics or refractor model changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */
@@ -289,11 +309,14 @@ let refresh_shapes =
       dyn_map,
       ~elaborated,
     );
-  let refractor_rows =
-    Id.Map.equal((==), refractor_rows, old.refractor_rows)
-      ? old.refractor_rows : refractor_rows;
+  let refractor_rows = keep_rows(old, refractor_rows);
   let measured =
-    Measured.of_program_segment(old.segment, shape_map, refractor_rows);
+    Measured.of_program_segment(
+      ~previous=old.measured,
+      old.segment,
+      shape_map,
+      refractor_rows,
+    );
   {
     ...old,
     shape_map,
@@ -334,7 +357,8 @@ let calculate =
     || !Option.equal(Id.equal, z.refractors.tail_target, old.cached_tail)
     || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
   if (old.old) {
-    mk(
+    build(
+      ~previous=Some(old),
       ~drawers=old.drawers,
       z,
       ~show_implicit_quantifiers,

@@ -71,6 +71,7 @@ module rec StepKind: {
   type focus = step_kind_focus;
   let persist: model => persistent;
   let unpersist: persistent => model;
+  let drop_caches: model => model;
   let update: (~settings: Settings.t, action, model) => Updated.t(model);
   let calculate:
     (
@@ -133,6 +134,7 @@ and Stepper: {
   let init: model;
   let persist: model => persistent;
   let unpersist: persistent => model;
+  let drop_caches: model => model;
   let update: (~settings: Settings.t, action, model) => Updated.t(model);
   let calculate:
     (

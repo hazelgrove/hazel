@@ -13,6 +13,10 @@ type t = {
 };
 let empty: t;
 let is_placeholder: Language.Exp.t => bool;
+/* In place of the statics of a program that is nested too deeply for the
+   stack: it knows no types and no errors, and is told by is_too_deep. */
+let too_deep: t;
+let is_too_deep: t => bool;
 let up_to_date: (Zipper.t, t) => t;
 let compute_targets:
   (
@@ -23,8 +27,18 @@ let compute_targets:
   ) =>
   Language.Sample.targets;
 let probe_ids_of_zipper: Zipper.t => Language.Id.Map.t(unit);
+/* Walks are transient. A frame can keep a walk only for an editor
+   it calculated with the same identity, even across deferred edits. */
+module Walks: {
+  let reset: unit => unit;
+  let during: (~key: string, unit => 'a) => 'a;
+  let keep: t => unit;
+  let forget: t => unit;
+  let previous: (~root: Language.Sort.t, t) => option(Language.Statics.cache);
+};
 let init_from_term:
   (
+    ~previous: t=?,
     ~settings: Language.CoreSettings.t,
     ~is_dynamic_term: bool,
     ~ctx: Language.Ctx.t=?,
@@ -47,6 +61,7 @@ let for_zipper:
   (~settings: Language.CoreSettings.t, Zipper.t, t) => option(t);
 let init:
   (
+    ~previous: t=?,
     ~settings: Language.CoreSettings.t,
     ~is_dynamic_term: bool,
     ~stitch: Language.Exp.t => Language.Exp.t,

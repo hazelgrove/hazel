@@ -24,6 +24,12 @@ let mk = (~id=?, ~spaces=0, shape: shape): t => {
 let equal = (a: t, b: t) => a.shape == b.shape;
 let id = g => g.id;
 
+let is_protected_operand = (~protect, g: t) =>
+  switch (g.shape) {
+  | Convex => protect(g.id)
+  | Concave => false
+  };
+
 let shapes = g =>
   switch (g.shape) {
   | Convex => Nib.Shape.(Convex, Convex)
@@ -56,6 +62,7 @@ let owed_spaces = (g: t): list(Secondary.t) =>
 let merge = (gs: list(t)): option(t) =>
   switch (gs) {
   | [] => None
+  | [g] => Some(g)
   | [hd, ...tl] =>
     let ft = List.last(tl) |> Option.value(~default=hd);
     hd.shape == ft.shape

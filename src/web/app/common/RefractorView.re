@@ -64,6 +64,7 @@ let mk_data =
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
   |> List.filter_map(~f=((id, entry: Refractors.entry)) => {
+       incr(ProjectorView.ViewCache.candidates);
        let program_value =
          ProjectorInfo.is_program_value(~tail, id, entry.kind, entry.model);
        (

@@ -23,6 +23,9 @@ type t = {
   projector_list: list(Language.Id.t),
 };
 let ids: unsorted => list(Language.Id.t);
+/* A bare call head the printer must protect in an ordinary application. */
+let drv_special_call:
+  Language.Drv.Exp.term => option(Language.Drv.Exp.t => Language.Drv.Exp.term);
 /* Segment.skel(~sort) of a level's segment, reusing the level's own skeleton
    where that is the same. For tests. */
 let skel_of:
@@ -50,6 +53,8 @@ let go_impl:
   ) =>
   t;
 let go: Core.Memo.fn(Segment.t, t);
+/* The previous display supplies candidates. Only the segment determines the answer. */
+let after: (TermData.t, Segment.t) => t;
 let for_projection:
   Core.Memo.fn(
     Segment.t,
@@ -61,6 +66,14 @@ type completion_snapshot = {
   completed: Segment.t,
 };
 let semantic_source: Zipper.t => Segment.t;
+/* The same parse together with which delimiters are actually written.
+   Unlike the snapshot, the masks stay local to the editor. */
+let from_segment_for_sem:
+  Segment.t =>
+  (
+    (t, completion_snapshot),
+    Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask),
+  );
 let from_zip_for_sem_with_completion:
   (Zipper.t, ~root: Language.Sort.t) => (t, completion_snapshot);
 let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;

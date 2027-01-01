@@ -149,6 +149,21 @@ module Model = {
     |> Calc.get_saved(None)
     |> Option.map(~f=(d: Dynamics.t) => d.test_results);
 
+  /* Saved dynamics can describe the previous edit while a request is
+     pending or after a timeout. Only the current result or stream owns errors. */
+  let runtime_errors = (model: t): Id.Map.t(InvalidOperationError.t) =>
+    switch (Calc.get_value(model.result)) {
+    | ResultOk({ state, _ }) => EvaluatorState.get_errors(state)
+    | ResultPending(Evaluating) =>
+      Option.value_map(
+        Calc.get_saved(None, model.streaming_state),
+        ~default=Id.Map.empty,
+        ~f=EvaluatorState.get_errors,
+      )
+    | ResultPending(AwaitingWorkerAck)
+    | ResultFail(_) => Id.Map.empty
+    };
+
   let dynamics = (model: t): Dynamics.Map.t =>
     probe_results(model) |> Option.value(~default=Sample.Map.empty);
 
@@ -255,6 +270,98 @@ module Model = {
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
 
+  /* Drop derived evaluation caches (result, probe samples, elaboration,
+     incremental state, evaluation display, theorem eval contexts, and what the
+     steps of a stepper derive) while keeping user-authored state (an open
+     stepper or theorem proofs) and the test results: a page shows those of
+     slides it does not recalculate (the check marks on finished tutorial
+     lessons). Proofs keep the settings they were calculated with, or their
+     steps would all count as changed. Cells with none of these return [init]
+     directly. */
+  let drop_results = (model: t): t => {
+    let init =
+      switch (test_results(model)) {
+      | Some({ test_map: [_, ..._], _ } as test_results) => {
+          ...init,
+          dynamics:
+            Calc.Calculated(
+              Some(
+                Dynamics.{
+                  probe_map: Sample.Map.empty,
+                  test_results,
+                  theorems: [],
+                },
+              ),
+            ),
+        }
+      | Some({ test_map: [], _ })
+      | None => init
+      };
+    let theorems =
+      Id.Map.is_empty(model.theorems.thm_map)
+        ? Theorems.Model.init
+        : {
+          thm_map:
+            Id.Map.map(
+              model.theorems.thm_map, ~f=(thm: Theorems.Model.theorem) =>
+              {
+                ...thm,
+                ctx: Calc.Pending,
+                env: Calc.Pending,
+                sem_ctx: Calc.Pending,
+                goal_exp: Calc.Pending,
+                stepper_view: StepperView.Model.drop_caches(thm.stepper_view),
+              }
+            ),
+          thms: Calc.Pending,
+        };
+    /* A probe stepper also owns selections. Drop the sampled environment
+       and derived values while keeping the steps and the selected text. */
+    let init =
+      switch (model.probe_steps) {
+      | None => init
+      | Some(ps) => {
+          ...init,
+          cached_settings: model.cached_settings,
+          probe_steps:
+            Some({
+              ...ps,
+              exp: None,
+              source: None,
+              dirty: true,
+              stepper: StepperView.Model.drop_caches(ps.stepper),
+            }),
+        }
+      };
+    switch (model.display) {
+    | Evaluation(_) when phys_equal(theorems, Theorems.Model.init) => init
+    | Evaluation(_) => {
+        ...init,
+        cached_settings: model.cached_settings,
+        theorems,
+      }
+    | Stepper(stepper) => {
+        ...init,
+        cached_settings: model.cached_settings,
+        display: Stepper(StepperView.Model.drop_caches(stepper)),
+        theorems,
+      }
+    };
+  };
+
+  /* For a copy that is put aside while the page goes on: the page's next
+     request takes the place of the one this waits for, so calculate has to
+     ask again. While statics are deferred, even a finished result belongs
+     to the previous edit. Refresh the targets on restore even if the new
+     elaboration and capture ids compare equal. */
+  let ask_again = (~statics: Haz3lcore.CachedStatics.t, model: t): t =>
+    Option.is_some(statics.catch_up) || eval_is_pending(model)
+      ? {
+        ...model,
+        cached_targets: Calc.Pending,
+      }
+      : model;
+
   /* The evaluated value, however the model came to hold it. `UpdateResult`
      announces a FRESH evaluation, which is the right signal for work that
      should happen once per evaluation; anything that has to track the value
@@ -352,6 +459,18 @@ module Update = {
         ...model,
         theorems,
       };
+    /* No evaluation is under way for a program that is nested too deeply, so
+       this is the answer for the one before it. */
+    | (
+        UpdateResult(_) | StartStreamingEval | MergeStreamingEval(_),
+        {
+          result:
+            NewValue(ResultFail(NestedTooDeeply(_))) |
+            OldValue(ResultFail(NestedTooDeeply(_))),
+          _,
+        },
+      ) =>
+      model |> Updated.return_quiet
     | (UpdateResult(result), _) =>
       {
         ...model,
@@ -478,6 +597,8 @@ module Update = {
         switch (queue_worker) {
         // Dynamics is off:
         | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
+        | _ when Haz3lcore.CachedStatics.is_too_deep(statics) =>
+          ProgramResult.ResultFail(NestedTooDeeply(Checking))
         // Using the webworker:
         | Some(queue_worker) =>
           queue_worker({
@@ -507,6 +628,9 @@ module Update = {
         };
       };
 
+    /* Before the first batch, the saved dynamics still belong to the
+       previous program. A timeout cannot make them current. */
+    let received = Option.is_some(Calc.get_saved(None, streaming_state));
     let streaming_outbox =
       streaming_outbox
       |> {
@@ -552,7 +676,7 @@ module Update = {
     // Turn state into dynamics map
     let dynamics_of_state = (state: EvaluatorState.t) =>
       Dynamics.{
-        probe_map: state |> EvaluatorState.get_probes |> Sample.Map.finalize,
+        probe_map: EvaluatorState.finalized_probes(state),
         test_results:
           state |> EvaluatorState.get_tests |> TestResults.mk_results,
         /* The worker records calls newest first. A source theorem has
@@ -597,9 +721,11 @@ module Update = {
         /* A failure finishes the run. No old sample or proof may
            displace the error in a drawer. */
         | (ProgramResult.ResultFail(_), _) when !result_row => None
-        | (ProgramResult.ResultPending(_), None)
-        | (ProgramResult.ResultFail(_), _) =>
+        | (ProgramResult.ResultFail(NestedTooDeeply(_)), _) => None
+        | (ProgramResult.ResultPending(_), None) =>
           dynamics |> Calc.get_saved(None)
+        | (ProgramResult.ResultFail(_), _) =>
+          received ? Calc.get_saved(None, dynamics) : None
         | (ProgramResult.ResultOk({ state, _ }), _) =>
           Some(dynamics_of_state(state))
         };
@@ -648,6 +774,7 @@ module Update = {
                      ~root=Exp,
                    ),
               ));
+            | ResultFail(NestedTooDeeply(_)) => None
             | ResultFail(_)
             | ResultPending(_) =>
               ev_display |> Calc.get_saved_opt |> Option.join
@@ -673,6 +800,9 @@ module Update = {
            )
         |> Calc.save
         |> (x => Model.Evaluation(x));
+      /* Keep the chosen display for the next edit. The placeholder for
+         failed checking has no steps. */
+      | Stepper(_) when Haz3lcore.CachedStatics.is_too_deep(statics) => display
       | Stepper(stepper) =>
         Model.Stepper(
           StepperView.Update.calculate(
@@ -757,6 +887,46 @@ module Update = {
       }: Model.t
     );
   };
+
+  /* Preparing the request or displaying the answer can exhaust the
+     stack here as well as in the worker. Keep the keys so the same
+     program is not retried on every update, and drop the stream. */
+  let calculate =
+      (
+        ~settings,
+        ~queue_worker,
+        ~result_row=?,
+        ~last_expression=?,
+        ~tail=?,
+        ~stepping=?,
+        ~is_edited,
+        statics: Haz3lcore.CachedStatics.t,
+        model: Model.t,
+      )
+      : Model.t =>
+    try(
+      calculate(
+        ~settings,
+        ~queue_worker,
+        ~result_row?,
+        ~last_expression?,
+        ~tail?,
+        ~stepping?,
+        ~is_edited,
+        statics,
+        model,
+      )
+    ) {
+    | Stack_overflow => {
+        ...Model.init,
+        theorems: model.theorems,
+        cached_settings: Calculated(settings),
+        cached_targets: Calculated(statics.targets),
+        elab: Calculated(statics.elaborated),
+        display: Evaluation(Calculated(None)),
+        result: OldValue(ResultFail(NestedTooDeeply(Evaluation))),
+      }
+    };
 };
 
 module Selection = {
@@ -822,6 +992,7 @@ module Selection = {
       mr.display,
     ) {
     | (Nothing, _, _)
+    | (Message(NestedTooDeeply(Checking)), Stepper(_), Stepper(_))
     | (Message(_), Evaluation(_), Evaluation(_)) => Cursor.empty
     | (Message(_) | Editor(_), _, _) => of_selection()
     };
@@ -840,6 +1011,7 @@ module View = {
     switch (err) {
     | EvaulatorError(err) => EvaluatorError.show(err)
     | UnknownException(str) => str
+    | NestedTooDeeply(stage) => ProgramResult.depth_message(stage)
     | Timeout =>
       Printf.sprintf(
         "Evaluation timed out after %d s",
@@ -1067,28 +1239,35 @@ module View = {
         ~selected: option(Selection.t),
         ~locked,
         model: Model.t,
-      ) =>
-    switch (model.display) {
-    | _
-        when
-          Model.shown(
-            ~dynamics=globals.settings.core.dynamics,
-            Calc.get_value(model.result),
-          )
-          == Nothing =>
-      []
-    | Evaluation(editor) => [
-        live_eval(
-          ~globals,
-          ~signal,
-          ~inject,
-          ~selected=selected == Some(Evaluation()),
+      ) => {
+    let result = Calc.get_value(model.result);
+    let evaluation = (~locked, editor) =>
+      live_eval(
+        ~globals,
+        ~signal,
+        ~inject,
+        ~selected=selected == Some(Evaluation()),
+        ~locked,
+        result,
+        editor,
+      );
+    switch (
+      Model.shown(~dynamics=globals.settings.core.dynamics, result),
+      model.display,
+    ) {
+    | (Nothing, _) => []
+    /* A failed evaluation still has a program to step through. A failed
+       check has only the message, so omit the stepper toggle too. */
+    | (Message(NestedTooDeeply(Checking)), _) => [
+        evaluation(~locked=true, None),
+      ]
+    | (Message(_) | Editor(_), Evaluation(editor)) => [
+        evaluation(
           ~locked,
-          model.result |> Calc.get_value,
           editor |> Calc.get_saved_exc(~print="result editor missing"),
         ),
       ]
-    | Stepper(s) =>
+    | (Message(_) | Editor(_), Stepper(s)) =>
       StepperView.View.view(
         ~globals,
         ~selected=
@@ -1104,6 +1283,7 @@ module View = {
         s,
       )
     };
+  };
 
   let test_status_icon_view =
       (~font_metrics, insts, ms: Haz3lcore.Measured.Shards.t): option(Node.t) =>
@@ -1117,23 +1297,27 @@ module View = {
     | _ => None
     };
 
+  let report_visits = ref(0);
+
   let test_result_layer =
       (
         ~font_metrics,
         ~measured: Haz3lcore.Measured.t,
-        test_results: TestResults.t,
+        reports: list(TestMap.report),
       )
       : WebUtil.Node.t =>
     WebUtil.div_c(
       "test-decos",
       List.filter_map(
         ~f=
-          ((id, insts)) =>
-            Id.Map.find(measured.tiles, id)
+          ((id, insts)) => {
+            incr(report_visits);
+            Haz3lcore.Measured.shards(id, measured)
             |> Option.bind(~f=ms =>
                  test_status_icon_view(~font_metrics, insts, ms)
-               ),
-        test_results.test_map,
+               );
+          },
+        reports,
       ),
     );
 
@@ -1143,6 +1327,7 @@ module View = {
         ~signal: event => Ui_effect.t(unit),
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected: option(Selection.t),
+        ~test_reports=?,
         ~result_kind: [
            | `NoResults
            | `TestSigilsOnly
@@ -1156,7 +1341,18 @@ module View = {
          ]=`EvalResults,
         ~locked: bool,
         model: Model.t,
-      ) =>
+      ) => {
+    let test_overlay = (editor: Haz3lcore.Editor.t) =>
+      switch (Model.test_results(model)) {
+      | Some(result) => [
+          test_result_layer(
+            ~font_metrics=globals.live.font_metrics,
+            ~measured=editor.syntax.measured,
+            Option.value(test_reports, ~default=result.test_map),
+          ),
+        ]
+      | None => []
+      };
     switch (result_kind) {
     // Normal case:
     | `EvalResults
@@ -1166,17 +1362,6 @@ module View = {
       let result =
         result_kind == `JustTheorems || result_kind == `StatusLine
           ? [] : footer(~globals, ~signal, ~inject, ~selected, ~locked, model);
-      let test_overlay = (editor: Haz3lcore.Editor.t) =>
-        switch (Model.test_results(model)) {
-        | Some(result) => [
-            test_result_layer(
-              ~font_metrics=globals.live.font_metrics,
-              ~measured=editor.syntax.measured,
-              result,
-            ),
-          ]
-        | None => []
-        };
       let theorems =
         result_kind == `NoTheorems || result_kind == `StatusLine
           ? []
@@ -1220,19 +1405,10 @@ module View = {
       (result, (_ => []));
 
     // test forms keep pass/fail sigils but no result footer (tutorial mode)
-    | `TestSigilsOnly when globals.settings.core.dynamics =>
-      let test_overlay = (editor: Haz3lcore.Editor.t) =>
-        switch (Model.test_results(model)) {
-        | Some(result) => [
-            test_result_layer(
-              ~font_metrics=globals.live.font_metrics,
-              ~measured=editor.syntax.measured,
-              result,
-            ),
-          ]
-        | None => []
-        };
-      ([], test_overlay);
+    | `TestSigilsOnly when globals.settings.core.dynamics => (
+        [],
+        test_overlay,
+      )
 
     // Not showing any results:
     | `EvalResults
@@ -1242,37 +1418,11 @@ module View = {
     | `TestSigilsOnly
     | `NoResults => ([], (_ => []))
 
-    | `Custom(node) => (
-        [node],
-        (
-          (editor: Haz3lcore.Editor.t) =>
-            switch (Model.test_results(model)) {
-            | Some(result) => [
-                test_result_layer(
-                  ~font_metrics=globals.live.font_metrics,
-                  ~measured=editor.syntax.measured,
-                  result,
-                ),
-              ]
-            | None => []
-            }
-        ),
-      )
+    | `Custom(node) => ([node], test_overlay)
 
     // Just showing test results (school mode)
     | `TestResults =>
       let test_results = Model.test_results(model);
-      let test_overlay = (editor: Haz3lcore.Editor.t) =>
-        switch (Model.test_results(model)) {
-        | Some(result) => [
-            test_result_layer(
-              ~font_metrics=globals.live.font_metrics,
-              ~measured=editor.syntax.measured,
-              result,
-            ),
-          ]
-        | None => []
-        };
       (
         [
           CellCommon.report_footer_view([
@@ -1285,4 +1435,5 @@ module View = {
         test_overlay,
       );
     };
+  };
 };

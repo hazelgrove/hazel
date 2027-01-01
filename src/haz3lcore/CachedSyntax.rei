@@ -29,6 +29,7 @@ type t = {
   term_data: TermData.t,
   last_expression: option(Id.t),
   terms: TermMap.t,
+  semantic_terms: Lazy.t(TermMap.t),
   projector_list: list(Id.t),
   projectors: Id.Map.t(Base.projector),
   shape_map: ProjectorCore.Shape.Map.t,
@@ -62,6 +63,7 @@ let mk:
   t;
 let init: Zipper.t => t;
 let mark_old: t => t;
+let keep_rows: (t, Id.Map.t(int)) => Id.Map.t(int);
 let elaborated_phys_eq:
   (option(Language.Exp.t), option(Language.Exp.t)) => bool;
 let calculate:
@@ -75,7 +77,6 @@ let calculate:
   ) =>
   t;
 
-let refractor_entries: Refractors.t => Refractors.Map.t;
 let rows_key: (Id.t, TermData.t) => Id.t;
 
 let live_drawers:

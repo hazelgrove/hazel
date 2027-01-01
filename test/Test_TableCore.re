@@ -309,7 +309,7 @@ let tests = (
         let render = x => {
           let info = info_at(x);
           module H = Virtual_dom_test_helpers.Node_helpers;
-          let view_seg = (_, seg) =>
+          let view_seg = (~classes as _, _, seg) =>
             Virtual_dom.Vdom.Node.text(info.utility.seg_to_string(seg));
           TableRenderer.render(
             ~scope="test",

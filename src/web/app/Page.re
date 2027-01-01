@@ -169,13 +169,13 @@ module Update = {
      RefractorShift, paired with display labels.
      `None` labels indicate no section header. */
   let get_problem_editors =
-      (model: Model.t): list((option(string), list(CodeEditable.Model.t))) => {
+      (model: Model.t): list((option(string), list(CellEditor.Model.t))) => {
     let scratchpad_editors =
         (m: ScratchMode.Model.t)
-        : list((option(string), list(CodeEditable.Model.t))) => {
+        : list((option(string), list(CellEditor.Model.t))) => {
       let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({ editor, _ }) => [(None, [editor.editor])]
+      | Code({ editor: cell, _ }) => [(None, [cell])]
       | Drv(dm) =>
         /* Scratch/documentation Drv slides don't render the Prelude. */
         DerivationExerciseMode.Model.get_problem_editors(
@@ -188,16 +188,14 @@ module Update = {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
     | Tutorial(m) => [
-        (None, [TutorialsMode.Model.get_current(m).cells.user_impl.editor]),
+        (None, [TutorialsMode.Model.get_current(m).cells.user_impl]),
       ]
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
         ~instructor_mode=model.globals.settings.instructor_mode,
         m,
       )
-    | Config(m) => [
-        (None, [(List.nth_exn(m.configs, m.current) |> snd).editor]),
-      ]
+    | Config(m) => [(None, [List.nth_exn(m.configs, m.current) |> snd])]
     };
   };
 
@@ -630,19 +628,22 @@ module Update = {
     /* Everything below is one frame for the telemetry panels. */
     PerfMetrics.time_frame(() => {
       let editors =
-        Editors.Update.calculate(
-          ~settings=
-            dynamics
-              ? model.globals.settings.core
-              : {
-                ...model.globals.settings.core,
-                dynamics: false,
-              },
-          ~autoprobe_mode=model.globals.settings.autoprobe_mode,
-          ~tail_probe=model.globals.settings.tail_probe,
-          ~schedule_action=a => schedule_action(Editors(a)),
-          ~is_edited,
-          model.editors,
+        Haz3lcore.CachedStatics.Walks.during(
+          ~key=Editors.Model.editor_key(model.editors), () =>
+          Editors.Update.calculate(
+            ~settings=
+              dynamics
+                ? model.globals.settings.core
+                : {
+                  ...model.globals.settings.core,
+                  dynamics: false,
+                },
+            ~autoprobe_mode=model.globals.settings.autoprobe_mode,
+            ~tail_probe=model.globals.settings.tail_probe,
+            ~schedule_action=a => schedule_action(Editors(a)),
+            ~is_edited,
+            model.editors,
+          )
         );
       /* Only drawers can disappear during the calculation. */
       let selection =
@@ -746,6 +747,13 @@ module Selection = {
       (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
       : cursor(Editors.Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
+    let outline =
+      switch (Editors.Model.code_slide(model.editors)) {
+      | None => []
+      | Some(_) =>
+        let show = inject(Globals(Set(ShowOutline(true))));
+        [of_shortcut(~action=OutlineFollow.enter(~show), FocusOutline)];
+      };
     Editors.Selection.get_cursor_info(
       ~inject=a => inject(Editors(a)),
       ~selection,
@@ -840,11 +848,55 @@ module Selection = {
          /* Export / Diagnostics */
          of_shortcut(~action=inject(Globals(ExportForInit)), ExportForInit),
          of_shortcut(~action=inject(Benchmark(Start)), RunBenchmark),
+         ...outline,
        ]);
   };
 };
 
 module View = {
+  /* Copy is a view effect, never replayed. The page query runs in the
+     same queue as the moves and selections preceding the shortcut. */
+  let dispatch =
+      (~current: Ui_effect.t(option(Model.t)), ~inject, action: Update.t) =>
+    switch (action) {
+    | Editors(Scratch(Stack(Here(Perform((Copy | Cut) as op))))) =>
+      Effect.bind(
+        current,
+        ~f=
+          fun
+          | None => Effect.Ignore
+          | Some(page: Model.t) => {
+              let live =
+                switch (Editors.Model.open_editors(page.editors)) {
+                | Some((_, editor, _)) => editor
+                | None => Update.get_editor(page)
+                };
+              /* A pane can receive Select All and Cut before another frame.
+                 Both the clipboard guard and the deletion need that selection. */
+              let z = live.editor.state.zipper;
+              if (Haz3lcore.Selection.is_empty(z.selection)) {
+                Effect.Ignore;
+              } else {
+                let copy = CodeEditable.View.copy_selection(~shown=false, z);
+                if (op == Haz3lcore.Action.Cut) {
+                  let delete =
+                    CodeEditable.Update.Perform(
+                      Destruct(Local(Right, ByChar)),
+                    );
+                  Effect.Many([
+                    copy,
+                    inject(Update.Editors(Scratch(Stack(Here(delete))))),
+                  ]);
+                } else {
+                  copy;
+                };
+              };
+            },
+      )
+    /* Only a clipboard read needs a snapshot without updating the model.
+       Forward every other action unchanged to the page update. */
+    | _ => inject(action)
+    };
   let handlers = (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
@@ -1151,6 +1203,51 @@ module View = {
       | Exercises(_) => None
       };
     let bottom_bar = CursorInspector.view(~globals, ~dynamics?, cursor);
+
+    /* Both panels use the same collection for the current slide. */
+    let problem_collection =
+      Haz3lcore.ProblemCollection.make(
+        ~display_warnings=globals.settings.core.display_warnings,
+        List.map(
+          ~f=
+            ((label, cells: list(CellEditor.Model.t))) =>
+              Haz3lcore.ProblemCollection.{
+                label,
+                sources:
+                  List.map(
+                    ~f=
+                      (cell: CellEditor.Model.t) =>
+                        Haz3lcore.ProblemCollection.{
+                          statics: cell.editor.statics,
+                          runtime_errors:
+                            EvalResult.Model.runtime_errors(cell.result),
+                          syntax: cell.editor.editor.syntax,
+                        },
+                    cells,
+                  ),
+              },
+          Update.get_problem_editors(model),
+        ),
+      );
+    let outline =
+      switch (Editors.Model.code_slide(editors)) {
+      | None => Node.none
+      | Some({ editor, outline, _ }) =>
+        let enter = action =>
+          Effect.Many([
+            inject(MakeActive(Scratch(Cell(MainEditor)))),
+            inject(Editors(Scratch(Stack(action)))),
+          ]);
+        OutlineControl.view(
+          ~globals,
+          ~problems=problem_collection,
+          ~zoom=id => enter(Zoom(id)),
+          ~open_cell=id => enter(Open(id)),
+          ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
+          editor,
+          outline,
+        );
+      };
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(
@@ -1162,7 +1259,7 @@ module View = {
         ~editors,
         ~selection=model.selection,
         ~editor=Update.get_editor(model),
-        ~problem_editors=Update.get_problem_editors(model),
+        ~problem_collection,
         ~signal=
           fun
           | MakeActive(s: Selection.t) => inject(MakeActive(s)),
@@ -1190,6 +1287,7 @@ module View = {
     let closure_cursor_bar =
       SampleFocusBar.view(
         ~globals,
+        ~scoped=Option.is_some(Editors.Model.active_cell(editors)),
         ~refractors=current_editor.editor.state.zipper.refractors,
         ~info_map=current_editor.statics.info_map,
         ~indicated_id,
@@ -1202,7 +1300,8 @@ module View = {
         ~f=inject,
       );
 
-    [
+    let contents = [
+      FontSpecimen.view,
       top_bar(~globals, ~inject, ~editors),
       closure_cursor_bar,
       div(
@@ -1216,9 +1315,19 @@ module View = {
         ],
         editors_view,
       ),
+      outline,
       sidebar,
       bottom_bar,
+      div(
+        ~attrs=[Attr.id("copy-toast"), Attr.create("role", "status")],
+        [],
+      ),
       ContextInspector.view(~globals, cursor.info),
+    ];
+    /* The fixed page is its own stacking context. A preview inside it
+       would receive neither clicks nor scrolls through the palette. */
+    [
+      div(~attrs=[Attr.id("page-layout")], contents),
       HoverRuleSpec.view(~globals),
     ];
   };
@@ -1242,10 +1351,11 @@ module View = {
       ~overrides=model.globals.settings.shortcut_overrides,
       cursor.contextual_actions,
     );
+    /* incr_dom makes the root focusable. Keep the focus target and its
+       keyboard handlers together, outside the fixed grid. */
     div(
       ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+      main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
     );
   };
 };

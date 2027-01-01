@@ -93,7 +93,7 @@ module Model = {
      matching jump-to-tile routing. */
   let get_problem_editors =
       (~instructor_mode: bool, model: t)
-      : list((option(string), list(CodeEditable.Model.t))) => {
+      : list((option(string), list(CellEditor.Model.t))) => {
     let c = model.cells;
     let hidden_bug_labels =
       List.mapi(
@@ -127,9 +127,22 @@ module Model = {
       ~f=
         ((pos, label, cell: CellEditor.Model.t)) =>
           CodeExercise.shown_in(pos, ~instructor_mode)
-            ? Some((Some(label), [cell.editor])) : None,
+            ? Some((Some(label), [cell])) : None,
       pairs,
     );
+  };
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    spec: model.spec,
+    editors: CodeExercise.map(model.editors, editor, editor),
+    cells: CodeExercise.map_stitched((_, c) => cell(c), model.cells),
+    editing_flags: model.editing_flags,
   };
 };
 
@@ -466,23 +479,8 @@ module Update = {
     EvalRequest.request(
       worker_request^,
       ~pos_of_key=CodeExercise.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            CodeExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
+      ~dispatch=(pos, action) =>
+      schedule_action(Editor(pos, ResultAction(action)))
     );
 
     /* The following section pulls statics back from cells into the editors

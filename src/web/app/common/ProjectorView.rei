@@ -2,6 +2,8 @@ let offside_offset: int;
 module ViewCache: {
   /* Drop all views: for what the lookup does not compare. */
   let clear: unit => unit;
+  /* Projectors and probes considered before measurement and culling. */
+  let candidates: ref(int);
   let hits: ref(int);
   let misses: ref(int);
   /* The page is drawn again: views that the last frame did not draw go. */

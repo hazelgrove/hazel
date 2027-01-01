@@ -89,6 +89,18 @@ module Model = {
     } else {
       exercise.editors.title;
     };
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    spec: model.spec,
+    editors: Tutorial.map(model.editors, editor, editor),
+    cells: Tutorial.map_stitched((_, c) => cell(c), model.cells),
+  };
 };
 
 module Update = {
@@ -276,23 +288,8 @@ module Update = {
     EvalRequest.request(
       worker_request^,
       ~pos_of_key=Tutorial.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            Tutorial.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
+      ~dispatch=(pos, action) =>
+      schedule_action(Editor(pos, ResultAction(action)))
     );
     /* The following section pulls statics back from cells into the editors
        There are many ad-hoc things about this code, including the fact that

@@ -32,14 +32,15 @@ let default_settings = {
   statics: true,
 };
 
-/* An action reads its pre-state's statics. They are built anew each time:
- * their ids are the state's own, and two parses of one text differ in ids. */
+/* Read the action's own pre-state as source, as in CellEditor. A result
+   has already been elaborated, but source can have open signatures.
+   Build anew because two parses of one text differ in ids. */
 let statics_of =
     (~settings: Language.CoreSettings.t, ~root=Sort.Exp, z: Zipper.t)
     : CachedStatics.t =>
   CachedStatics.init_from_term(
     ~settings,
-    ~is_dynamic_term=true,
+    ~is_dynamic_term=false,
     MakeTerm.from_zip_for_sem(z, ~root).term,
   );
 
@@ -355,6 +356,21 @@ let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
 
 let basic_tests = [
   test(
+    ~name="Two sum signs leave a space for the missing variant",
+    ~acts=mk({|type  = + +C in ¦|}),
+    ~goal={|type?  = + ?+C in ¦?|},
+  ),
+  test(
+    ~name="Missing variant after an infix sum sign",
+    ~acts=mk({|type T = A + +C in 0¦|}),
+    ~goal={|type T = A + ?+C in 0¦|},
+  ),
+  test(
+    ~name="A comment between sum signs leaves the variant missing",
+    ~acts=mk({|type T = + #gap# +A in 0¦|}),
+    ~goal={|type T = + #gap# ?+A in 0¦|},
+  ),
+  test(
     ~name="Initialize caret position from string",
     ~acts=mk("¦foo"),
     ~goal="¦foo",
@@ -486,13 +502,12 @@ let basic_tests = [
   test(
     ~name="Delete leading constructor in sum type with prefix plus",
     ~acts=mk("1:(+A¦ +A)") @ [Destruct(Local(Left, ByChar))],
-    // suceeds but crashes later with split_kids
-    ~goal={|1:(+¦ +A)|},
+    ~goal={|1:(+¦? +A)|},
   ),
   test(
     ~name="Split ++ op in type sort context",
     ~acts=mk({|1:(++A)¦|}) @ mv_l(3) @ [Insert(" ")],
-    ~goal={|1:(+ ¦+A)|},
+    ~goal={|1:(+?¦+A)|},
   ),
   test(
     ~name="Split !! infix op !s into prefix ops !]",
@@ -505,10 +520,10 @@ let basic_tests = [
     ~acts=mk("! ! X¦") @ mv_l(3) @ [Destruct(Local(Left, ByChar))],
     ~goal={|!¦! X|},
   ),
-  // wrong caret placement (and its in weird escapee mode...)
   test(
     ~name="Merge + + ops in type sort context",
-    ~acts=mk({|1:(+ ¦+A)|}) @ [Destruct(Local(Left, ByChar))],
+    /* Cross the new hole to reach the space. */
+    ~acts=mk({|1:(+ +A)¦|}) @ mv_l(4) @ [Destruct(Local(Left, ByChar))],
     ~goal={|1:(?+¦+A)|},
   ),
 ];
@@ -551,6 +566,82 @@ let insertion_tests = [
     ~name="Insert string after concave grout",
     ~acts=mk({|1 ¦|}) @ [Insert({|"|})],
     ~goal={|1 ~"¦"|},
+  ),
+  /* Negative exponents typed char by char (the editor's Insert/paste path):
+   * the `-` must stay in the number, so no operator grout appears. */
+  test(
+    ~name="Type float with negative exponent",
+    ~acts=string_to_ltr_actions("1e-5"),
+    ~goal={|1e-5¦|},
+  ),
+  test(
+    ~name="Type float with fraction and negative exponent",
+    ~acts=string_to_ltr_actions("1.e-5"),
+    ~goal={|1.e-5¦|},
+  ),
+  /* What follows can rule the number out, and then the `-` is a subtraction
+   * after all: no operator grout between it and what was typed. */
+  test(
+    ~name="Type name after unfinished exponent",
+    ~acts=string_to_ltr_actions("1e-x"),
+    ~goal={|1e-x¦|},
+  ),
+  test(
+    ~name="Type letter after negative exponent",
+    ~acts=string_to_ltr_actions("1e-5a"),
+    ~goal={|1e-5a¦|},
+  ),
+  test(
+    ~name="Type space after unfinished exponent",
+    ~acts=string_to_ltr_actions("1e- x"),
+    ~goal={|1e- x¦|},
+  ),
+  test(
+    ~name="Close parens on unfinished exponent",
+    ~acts=string_to_ltr_actions("(1e-)"),
+    ~goal={|(1e-?)¦|},
+  ),
+  test(
+    ~name="Type name inside negative exponent literal",
+    ~acts=mk({|1e-¦5|}) @ [Insert("x")],
+    ~goal={|1e-x¦5|},
+  ),
+  test(
+    ~name="Paste name after unfinished exponent",
+    ~acts=mk({|1e-¦|}) @ [Paste("x")],
+    ~goal={|1e-x¦|},
+  ),
+  test(
+    ~name="Delete space joining minus to e with a name following",
+    ~acts=
+      mk({|1e -x¦|}) @ mv_l(2) @ [Action.Destruct(Local(Left, ByChar))],
+    ~goal={|1e¦-x|},
+  ),
+  test(
+    ~name="Delete space joining minus to e with digits following",
+    ~acts=
+      mk({|1e -5¦|}) @ mv_l(2) @ [Action.Destruct(Local(Left, ByChar))],
+    ~goal={|1e¦-5|},
+  ),
+  test(
+    ~name="Delete space joining trailing minus to e, then finish the number",
+    ~acts=
+      mk({|1e -¦|})
+      @ mv_l(1)
+      @ [Action.Destruct(Local(Left, ByChar))]
+      @ mv_r(1)
+      @ [Insert("5")],
+    ~goal={|1e-5¦|},
+  ),
+  test(
+    ~name="Finish negative exponent in front of a delimiter",
+    ~acts=mk({|(1¦, 2)|}) @ string_to_ltr_actions("e-5"),
+    ~goal={|(1e-5¦, 2)|},
+  ),
+  test(
+    ~name="Type e before the decimal point of a number",
+    ~acts=mk({|1¦2.5|}) @ [Insert("e")],
+    ~goal={|1e¦2.5|},
   ),
   test(
     ~name="Insert char at end of token",
@@ -880,9 +971,9 @@ let insertion_tests = [
     ~goal={|type T = A  +¦B|},
   ),
   test(
-    ~name="Amphibious Plus - Before - 4",
+    ~name="Inserting a leading plus before another leaves a missing variant",
     ~acts=mk({|type T = ¦ + A + B|}) @ [Insert("+")],
-    ~goal={|type T = +¦ + A + B|},
+    ~goal={|type T = +¦? + A + B|},
   ),
   /* DROPPING */
   test(
@@ -1209,6 +1300,65 @@ let insertion_tests = [
   ),
 ];
 
+/* Removing a whole operand leaves its ID on a hole at exactly that
+   position, with the caret on the same side as the deletion key. */
+let replacement_in_place = ((before, operand, after, offset)) => {
+  let check_key = (operand, d, chunk, pos) => {
+    let (l, r) = Token.split_nth(operand, pos);
+    let start = before ++ l ++ caret_char ++ r ++ after;
+    let z = parse_with_caret(start);
+    let result = perform(z, [Destruct(Local(d, chunk))]);
+    let hole = Poly.(d == Right) ? "?¦" : "¦?";
+    check(string, start, before ++ hole ++ after, printer(result));
+    let ids = z => Segment.IDs.all(Zipper.zip(z));
+    check(
+      bool,
+      "piece ids in order",
+      true,
+      List.equal(Id.equal, ids(z), ids(result)),
+    );
+  };
+  check_key(operand, Right, ByToken, offset);
+  check_key(operand, Left, ByToken, offset);
+  check_key("1", Right, ByChar, 0);
+  check_key("1", Left, ByChar, 1);
+  true;
+};
+
+let replacement_law = {
+  let draws = rs => {
+    open QCheck.Gen;
+    let gap = () => QCheck_Util.fuzz_whitespace([|int_bound(5, rs)|], " ");
+    let (l, r) =
+      oneof_list(
+        [
+          ("", ""),
+          ("(", ")"),
+          ("(1 +", ")"),
+          ("#comment#", "+ 2"),
+          ("let x = 5 in", "+ 2"),
+          ("if true then", "else 3"),
+          ("[1,", ", 3]"),
+        ],
+        rs,
+      );
+    let name =
+      oneof_list(["total", "v" ++ Int.to_string(int_bound(9999, rs))], rs);
+    let suffix = String.equal(r, ")") && bool(rs) ? r : gap() ++ r;
+    (l ++ gap(), name, suffix, int_range(1, String.length(name) - 1, rs));
+  };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=200,
+    "A replacement hole occupies the deleted operand's place and inherits its ID",
+    QCheck.make(
+      ~print=((l, x, r, i)) => Printf.sprintf("%S %s %S at %d", l, x, r, i),
+      draws,
+    ),
+    replacement_in_place,
+  );
+};
+
 let destruct_tests = [
   /* DESTRUCTION: BASIC */
   test(
@@ -1342,10 +1492,9 @@ let destruct_tests = [
     ~goal={|type T = ¦ A + B + C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 8",
+    ~name="Deleting the first variant leaves a hole after the leading plus",
     ~acts=mk({|type T = + A¦ + B + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + ¦ + B + C|},
+    ~goal={|type T = + ¦? + B + C|},
   ),
   test(
     ~name="Amphibious Plus Destruct 9",
@@ -1353,10 +1502,9 @@ let destruct_tests = [
     ~goal={|type T = + A + B ¦~ C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 10",
+    ~name="Deleting a middle variant leaves a hole between the plus signs",
     ~acts=mk({|type T = + A + B¦ + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + A + ¦ + C|},
+    ~goal={|type T = + A + ¦? + C|},
   ),
   /* Regressions */
   test(
@@ -2274,6 +2422,28 @@ else f|});
       mk({|1 ¦+ 2|})
       @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
+  ),
+  test_from_parse(
+    ~name="Triple-click ends at the sequence separator",
+    ~init="test 2 + 2 == 4 end¦;\nlet x = 1 in\nx",
+    ~acts=[Select(Smart(2, Right)), Select(Smart(3, Right))],
+    ~goal="§test 2 + 2 == 4 end;¦\nlet x = 1 in\nx",
+  ),
+  test_from_parse(
+    ~name="Triple-click includes the whole preceding statement",
+    ~init="a; (b +\n c);¦ d",
+    ~acts=[Select(Smart(2, Left)), Select(Smart(3, Left))],
+    ~goal="a; §(b +\n c);¦ d",
+  ),
+  test_from_parse(
+    ~name="Expanding a statement selects its sequence",
+    ~init="a; b¦; c; d",
+    ~acts=[
+      Select(Smart(2, Right)),
+      Select(Smart(3, Right)),
+      Select(Term(Current)),
+    ],
+    ~goal="a; §b; c; d¦",
   ),
   /* --- Tile edge Smart(2): select indicated child, not delimiter --- */
   test(
@@ -5342,6 +5512,24 @@ let sel_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
 let char_selection_tests = [
+  /* The selection takes a comment delimiter and the operand beside it.
+     Retyping # steps over the surviving comment. The operand needs a
+     hole even though no new token was inserted. The hole follows
+     the = before its trailing comment. */
+  test(
+    ~name="Close a comment after selecting through the following hole",
+    ~acts=
+      mk({|x=¦|})
+      @ [Insert("#")]
+      @ sel_r(1)
+      @ [Select(Resize(Line(Right))), Insert("#")],
+    ~goal={|x=?##¦|},
+  ),
+  test(
+    ~name="Close a comment after selecting back through the operand",
+    ~acts=mk({|x=1¦|}) @ [Insert("#")] @ sel_l(2) @ [Insert("#")],
+    ~goal={|x=?##¦|},
+  ),
   test_case(
     "Word, line and document selection start inside a token",
     `Quick,
@@ -9058,7 +9246,7 @@ let tests = [
   ("Editing.SmartSelection", smart_selection_tests),
   ("Editing.Basic", basic_tests),
   ("Editing.Insertion", insertion_tests),
-  ("Editing.Destruction", destruct_tests),
+  ("Editing.Destruction", replacement_law @ destruct_tests),
   ("Editing.Format", format_tests),
   ("Editing.CaseIndent", case_indent_tests),
   ("Editing.NestedCase", nested_case_tests),

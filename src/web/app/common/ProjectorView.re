@@ -15,6 +15,7 @@ module Actions = {
     inject: Action.t => Ui_effect.t(unit),
     make_active: Ui_effect.t(unit),
     inject_global: Globals.Action.t => Ui_effect.t(unit),
+    projector_list: list(Id.t),
   };
 };
 
@@ -39,6 +40,7 @@ module ViewCache = {
     /* A pin keeps its model when ⇓ changes where its sample goes and
        what Escape does. Only reuse a view drawn for the same role. */
     program_value: bool,
+    syntax: Segment.t,
     actions: ref(Actions.t),
     view: View.t,
   };
@@ -49,10 +51,12 @@ module ViewCache = {
   let last: ref(frame) = ref(mk_frame());
   let current: ref(frame) = ref(mk_frame());
 
+  let candidates = ref(0);
   let hits = ref(0);
   let misses = ref(0);
 
   let new_frame = () => {
+    candidates := 0;
     last := current^;
     current := mk_frame();
     hits := 0;
@@ -82,6 +86,7 @@ module ViewCache = {
         ~status,
         ~model,
         ~program_value,
+        ~syntax,
         ~actions: Actions.t,
       )
       : option(View.t) => {
@@ -96,7 +101,9 @@ module ViewCache = {
       && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
       && Poly.equal(e.status, status)
       && String.equal(e.model, model)
-      && e.program_value == program_value;
+      && e.program_value == program_value
+      /* SetSyntax changes the input to P.view under the same id. */
+      && Poly.equal(e.syntax, syntax);
     switch (
       List.split_while(Hashtbl.find_multi(last^, id), ~f=e => !same(e))
     ) {
@@ -195,9 +202,9 @@ module Model = {
     let warnings_shown_at = shown_at(warning_ids);
     List.filter_map(
       ~f=
-        ((id, _)) => {
-          let* p = Id.Map.find(projectors, id);
-          let+ measurement = Measured.find_pr_opt(p, measured);
+        ((id, measurement)) => {
+          incr(ViewCache.candidates);
+          let+ p = Id.Map.find(projectors, id);
           let info =
             /* as the shapes were computed */
             ProjectorInfo.mk_info(
@@ -232,7 +239,8 @@ module Model = {
             elaborated,
           };
         },
-      Id.Map.to_alist(projectors),
+      /* Only the measurements are local to this pane. */
+      Measured.projector_positions(measured),
     );
   };
 };
@@ -496,7 +504,6 @@ let draw =
       ~live: Globals.Live.t,
       ~color_highlights,
       { p, info, status, _ }: Model.projector_data,
-      projector_list: list(Id.t),
     )
     : View.t => {
   let inject = a => actions^.inject(a);
@@ -511,16 +518,19 @@ let draw =
       Effect.Many([actions^.make_active, actions^.inject_global(a)]),
   };
   let (module P) = ProjectorInit.to_module(p.kind);
+  /* A sibling can be added or removed between drawing the slider
+     and using it. Resolve both its own id and focus targets in the
+     frame receiving the action. */
   let index = id =>
-    List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
+    List.findi(actions^.projector_list, ~f=(_, x) => Id.equal(x, id))
     |> Option.map(~f=fst);
-  let idx = Option.value_exn(index(p.id));
+  let idx = () => Option.value_exn(index(p.id));
   P.view({
     model: p.model,
     info,
     local: a => {
       let new_model = P.update(p.model, info, a);
-      inject(Project(SetModel(idx, p.kind, new_model)));
+      inject(Project(SetModel(idx(), p.kind, new_model)));
     },
     parent: a =>
       switch (a) {
@@ -533,7 +543,7 @@ let draw =
           ])
         | None => Effect.Ignore
         }
-      | a => inject(handle(idx, p.kind, a))
+      | a => inject(handle(idx(), p.kind, a))
       },
     view_typ:
       CodeViewable.view_linked_typ(
@@ -571,6 +581,7 @@ let mk_view =
     inject,
     make_active,
     inject_global,
+    projector_list,
   };
   /* A cached view keeps the same properties, which the vdom differ skips,
    * hooks included. A checkbox needs its hook run at every patch. */
@@ -589,6 +600,7 @@ let mk_view =
         ~status,
         ~model=p.model,
         ~program_value,
+        ~syntax=data.info.syntax,
         ~actions,
       )
     };
@@ -599,15 +611,7 @@ let mk_view =
   | None =>
     ViewCache.misses := ViewCache.misses^ + 1;
     let actions = ref(actions);
-    let view =
-      draw(
-        ~actions,
-        ~settings,
-        ~live,
-        ~color_highlights,
-        data,
-        projector_list,
-      );
+    let view = draw(~actions, ~settings, ~live, ~color_highlights, data);
     ViewCache.store(
       p.id,
       {
@@ -622,6 +626,7 @@ let mk_view =
         status,
         model: p.model,
         program_value,
+        syntax: data.info.syntax,
         actions,
         view,
       },

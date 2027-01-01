@@ -6,29 +6,14 @@ let require = (property, holds) =>
     Alcotest.fail(property);
   };
 
-let layout_agrees = (msg, a: Measured.t, b: Measured.t) => {
-  require(msg ++ " tiles", Id.Map.equal(Poly.equal, a.tiles, b.tiles));
-  require(msg ++ " grout", Id.Map.equal(Poly.equal, a.grout, b.grout));
+let layout_agrees = (msg, seg, a, b) => {
   require(
-    msg ++ " secondary",
-    Id.Map.equal(Poly.equal, a.secondary, b.secondary),
+    msg ++ " positions and shards",
+    Test_DrawingLaw.same_places(Segment.ids(seg), b, a),
   );
   require(
-    msg ++ " projectors",
-    Id.Map.equal(Poly.equal, a.projectors, b.projectors),
-  );
-  require(
-    msg ++ " drawer offsets",
-    Util.IntMap.equal(Int.equal, a.drawer_shifts, b.drawer_shifts),
-  );
-  require(msg ++ " rows", Util.IntMap.equal(Poly.equal, a.rows, b.rows));
-  /* The end of every measured line is a synthetic break with a fresh id.
-     The map above still checks every real break by its id and position. */
-  let piece = (a, b) =>
-    Poly.equal(a, b) || Piece.is_linebreak(a) && Piece.is_linebreak(b);
-  require(
-    msg ++ " pieces",
-    List.equal(List.equal(piece), a.piece_rows, b.piece_rows),
+    msg ++ " rows, pieces and drawer offsets",
+    Test_DrawingLaw.same_rows(b, a),
   );
 };
 
@@ -37,7 +22,7 @@ let same_layout = (msg, fresh: CachedSyntax.t, current: CachedSyntax.t) => {
     msg ++ " live drawers",
     Id.Map.equal(Int.equal, fresh.refractor_rows, current.refractor_rows),
   );
-  layout_agrees(msg, fresh.measured, current.measured);
+  layout_agrees(msg, fresh.segment, fresh.measured, current.measured);
 };
 
 /* Resize the actual opening. In the fresh layout give that many rows
@@ -301,6 +286,7 @@ module Drawn = {
     let syntax = ce.editor.editor.syntax;
     layout_agrees(
       "whole layout",
+      syntax.segment,
       Measured.of_segment(
         syntax.segment,
         syntax.shape_map,
@@ -419,8 +405,20 @@ module Drawn = {
     open Test_Autoprobe;
     let calc =
       calculate_cell(~probe_all=false, ~tail_probe=true, ~statics_mode=Defer);
+    /* Initial load always checks. Paste into that checked buffer so the
+       first check of the function really is waiting for the pause. */
     let pasted =
-      cell_of("let f = fun x -> x¦ in f(1)") |> calc(~is_edited=true);
+      cell_of("¦")
+      |> calculate_cell(~probe_all=false, ~is_edited=true)
+      |> perform_cell(~probe_all=false, Paste("let f = fun x -> x in f(1)"))
+      |> calc(~is_edited=true);
+    let pasted =
+      List.fold(
+        Test_Indication.mv_l(String.length(" in f(1)")),
+        ~init=pasted,
+        ~f=(cell, a) =>
+        perform_cell(~probe_all=false, a, cell)
+      );
     require(
       "the paste is awaiting a check",
       Option.is_some(pasted.editor.statics.catch_up),
@@ -1119,7 +1117,10 @@ module Replay = {
       let job = Option.value_exn(WorkerClient.latest_request^);
       switch (through_worker(job.request)) {
       | [(_, Ok((_, state)))] =>
-        require("one sample for 1", Id.Map.length(state.probes) == 1);
+        require(
+          "one sample for 1",
+          Id.Map.length(Language.Sample.Log.to_map(state.probes)) == 1,
+        );
         require(
           "no transient environments in the reply",
           List.is_empty(state.obs_trace) && List.is_empty(state.obs_opens),
@@ -1239,8 +1240,11 @@ module Replay = {
     with_worker((calc, complete, _) => {
       let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
       let sent = pending_edit(calc, complete, "2", "2");
+      /* Undo cancels outstanding work. The reply can already be in
+         the event queue and reach the page after it is restored. */
+      let late = complete();
       let back = next(sent, Test_Undo.undo);
-      let ignored = next(back, complete());
+      let ignored = next(back, late);
       Drawn.check_value("1", cell(ignored));
       let again = next(ignored, Test_Undo.redo);
       Alcotest.(

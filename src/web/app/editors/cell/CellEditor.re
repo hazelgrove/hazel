@@ -79,6 +79,19 @@ module Model = {
     |> List.concat_map(~f=(d: CachedSyntax.drawer(_)) => d.content);
 
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
+
+  let map_editor = (f: Editor.t => Editor.t, model: t): t => {
+    let ed = f(model.editor.editor);
+    phys_equal(ed, model.editor.editor)
+      ? model
+      : {
+        ...model,
+        editor: {
+          ...model.editor,
+          editor: ed,
+        },
+      };
+  };
 };
 
 module Update = {
@@ -323,16 +336,27 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected: option(Selection.t),
         ~caption: option(Node.t)=?,
+        ~pending=?,
+        ~test_reports=?,
         ~result_kind=?,
         ~locked=false,
         ~lines: bool,
         /* opt out for cells that are not the viewport-culling scope */
         ~cull=true,
+        ~decorations=?,
+        ~stack_key=?,
         /* opt out for cells that are as wide as their code, which then has
            nowhere to scroll */
         ~scroll_code=true,
         model: Model.t,
       ) => {
+    let (pending_eval_ids, show_active_eval) =
+      Option.value_or_thunk(pending, ~default=() =>
+        (
+          EvalResult.Model.pending_eval_ids(model.result),
+          EvalResult.Model.eval_is_pending(model.result),
+        )
+      );
     let (footer, overlays) =
       EvalResult.View.view(
         ~globals={
@@ -360,6 +384,7 @@ module View = {
           | _ => None
           };
         },
+        ~test_reports?,
         ~result_kind?,
         ~locked,
         model.result,
@@ -471,10 +496,12 @@ module View = {
         ~lines,
         ~gutter=true,
         ~cull,
+        ~decorations?,
+        ~stack_key?,
         ~dynamics=EvalResult.Model.dynamics(model.result),
         ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),
-        ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
-        ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
+        ~pending_eval_ids,
+        ~show_active_eval,
         model.editor,
       );
     div(

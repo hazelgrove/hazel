@@ -172,15 +172,33 @@ let rec misfits =
        of one type function can fail to fit by them. */
     let in_application = ann => {
       let (ann_fn, ann_args) = Typ.head_and_args(ann);
-      let owner = TypeDecl.read(~any_kind=true, ctx, ann_fn);
+      let owner = TypeDecl.read(~any_kind=true, ~known, ctx, ann_fn);
       switch (Typ.called_by_family(ctx, ~owner, ana)) {
       | Some(ana_args)
           when !List.exists(ann_args @ ana_args, ~f=TypDeferral.has_deferral) =>
         let go = (ann, ana) =>
           misfits(~any_kind=true, ~known, ctx, ~ann, ~ana);
         let slots = List.concat_map(~f=TypDeferral.slots);
-        switch (List.map2(slots(ann_args), slots(ana_args), ~f=go)) {
-        | Ok(parts) => within_parts([go(ann_fn, owner), ...parts])
+        /* Only parameters used by the family can explain a mismatch.
+           Like head_and_args, uses_of_parameters lists them in call order. */
+        let s = Definition.scope(ctx);
+        let uses =
+          Definition.uses_of_parameters(
+            s,
+            ~params=0,
+            ~entry=[],
+            Definition.of_typ(s, owner),
+          );
+        let check = (i, (ann, expected)) =>
+          switch (List.nth(uses, i)) {
+          | Some(Idle) => None
+          /* No declared parameter to rule it out, or the family needs it. */
+          | None
+          | Some(Compatible | Exact) => go(ann, expected)
+          };
+        switch (List.zip(slots(ann_args), slots(ana_args))) {
+        | Ok(pairs) =>
+          within_parts([go(ann_fn, owner), ...List.mapi(pairs, ~f=check)])
         | Unequal_lengths => None
         };
       | Some(_)
@@ -235,7 +253,7 @@ let rec misfits =
       };
     };
     let within =
-      switch (ann.term, Typ.head(ctx, ana).term) {
+      switch (Typ.written_term(ann), Typ.view(ctx, ana)) {
       | (Parens(inner), _) => go(inner, ana)
       /* A projector hides the parts of its type, so it is what holds them,
          but a label within it still has its own error. */
@@ -265,7 +283,7 @@ let rec misfits =
       | (Rec(ann_tp, ann_body), _) =>
         let written =
           List.find_map([ana, ...Typ.calls(ctx, ana)], ~f=ty =>
-            switch (Typ.strip_wrappers(ty).term) {
+            switch (Typ.written_term(Typ.strip_wrappers(ty))) {
             | Rec(tp, body) => Some((tp, body))
             /* No other form is a recursive type. */
             | _ => None
@@ -341,7 +359,7 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
                      ctx,
                    ),
               written_size:
-                switch (Typ.strip_wrappers(part).term) {
+                switch (Typ.written_term(Typ.strip_wrappers(part))) {
                 | Prod(entries) => Some(List.length(entries))
                 /* Only a Prod is written with entries. For any other form, one
                    added later too, the message counts the type it stands
