@@ -52,6 +52,7 @@ let explains_subject = (cursor: Web.Cursor.cursor(_)) => {
       {
         cursor: cursor.info,
         indicated: cursor.indicated_piece,
+        projector: Web.Cursor.indicated_projector(cursor),
         deduction: None,
       },
     )
@@ -64,19 +65,25 @@ let explains_subject = (cursor: Web.Cursor.cursor(_)) => {
   let has_body =
     !String.equal(section, title ++ " No docs available")
     && !String.equal(section, title);
-  switch (cursor.info) {
+  switch (Web.Cursor.indicated_projector(cursor)) {
+  | Some({ kind, _ }) when !ProjectorKind.is_refractor(kind) =>
+    String.equal(title, ProjectorKind.label(kind)) && has_body
+  | Some(_)
   | None =>
-    names_syntax(cursor.indicated_piece, title)
-    && (
-      switch (cursor.indicated_piece) {
-      | None
-      | Some(Secondary(_)) => true
-      | Some(Grout(_) | Projector(_) | Tile(_)) => has_body
-      }
-    )
-  | Some(info) =>
-    String.equal(title, Info.cls_label(Info.pre_labeled_info(info)))
-    && has_body
+    switch (cursor.info) {
+    | None =>
+      names_syntax(cursor.indicated_piece, title)
+      && (
+        switch (cursor.indicated_piece) {
+        | None
+        | Some(Secondary(_)) => true
+        | Some(Grout(_) | Projector(_) | Tile(_)) => has_body
+        }
+      )
+    | Some(info) =>
+      String.equal(title, Info.cls_label(Info.pre_labeled_info(info)))
+      && has_body
+    }
   };
 };
 
@@ -88,11 +95,11 @@ let backspaces = QuickAndSlow.aim("Backspace actions");
 let deletes = QuickAndSlow.aim("Delete actions");
 let probes = QuickAndSlow.aim("probe actions");
 
-/* At a visible piece, the cursor uses the static entry for its id, if any. */
-let at_piece = (map, cursor: Web.Cursor.cursor(_)) =>
-  switch (cursor.indicated_piece) {
+/* The caret keeps its own static entry even when the inspector follows a selection. */
+let at_piece = (map, z, cursor: Web.Cursor.cursor(_)) =>
+  switch (Indicated.for_decoration(z)) {
   | None => true
-  | Some(piece) =>
+  | Some({ piece, _ }) =>
     Option.equal(
       (l, r) => Id.equal(Info.id_of(l), Info.id_of(r)),
       cursor.info,
@@ -124,7 +131,7 @@ let inspect = (~statics, ~editor: Editor.Model.t, z) => {
   if (Option.is_none(cursor.info) && Option.is_some(cursor.indicated_piece)) {
     QuickAndSlow.reach(unchecked);
   };
-  require("at_piece", at_piece(statics.info_map, cursor));
+  require("at_piece", at_piece(statics.info_map, z, cursor));
   require("bar_answers", bar_answers(cursor));
   require("explains_subject", explains_subject(cursor));
 };
@@ -135,7 +142,14 @@ let problems = QuickAndSlow.aim(~minimum=1, "distinct problems");
    click to the same site in both layouts, even under a fold. */
 let problem_rows = (~statics, ~syntax) => {
   open ProblemCollection;
-  let ctx = make_problem_context(~statics, ~syntax, ~display_warnings=true);
+  let runtime_errors = Language.Id.Map.empty;
+  let ctx =
+    make_problem_context(
+      ~runtime_errors,
+      ~statics,
+      ~syntax,
+      ~display_warnings=true,
+    );
   let keys =
     collect_all_problems(ctx)
     |> List.map(~f=(p: problem) => (p.id, p.category))
@@ -150,6 +164,7 @@ let problem_rows = (~statics, ~syntax) => {
     );
   let collection =
     Test_ProblemCollection.single_source({
+      runtime_errors,
       statics,
       syntax,
     });
@@ -203,12 +218,7 @@ let inspect_all = z => {
 
 /* Include the edit's selection before walking the whole text. */
 let after_edits = case => {
-  let (actions, z) =
-    Fuzz.edited(
-      Fuzz.label_programs,
-      ~edit=n => [Fuzz.wide_action_of(n)],
-      case,
-    );
+  let (actions, z) = Fuzz.edited(Fuzz.label_programs, case);
   List.iter(actions, ~f=action =>
     switch (action) {
     | Action.Destruct(Local(Left, _)) => QuickAndSlow.reach(backspaces)
@@ -221,11 +231,7 @@ let after_edits = case => {
   inspect_all(z);
   true;
 };
-let edits = {
-  let shrink = ((start, left, ns), yield) =>
-    QCheck.Shrink.list(ns, ns => yield((start, left, ns)));
-  QCheck.set_shrink(shrink, Fuzz.edits_of(Fuzz.label_programs));
-};
+let edits = Fuzz.edits_of(Fuzz.label_programs);
 
 let tests = (
   "InspectorEdits",
@@ -236,7 +242,7 @@ let tests = (
       () => {
         let (_, z) = Fuzz.edit_program("fun(x=)", ~left=3, [Insert(")")]);
         let id =
-          Test_HighlightProjector.tile("x", Zipper.unselect_and_zip(z))
+          Test_HighlightProjector.tile_id("x", Zipper.unselect_and_zip(z))
           |> Option.value_exn;
         let editor = Editor.Model.mk(~root=Exp, z);
         let statics = Test_ProblemCollection.statics_of_editor(editor);

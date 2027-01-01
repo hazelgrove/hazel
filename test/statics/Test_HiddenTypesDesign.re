@@ -1415,7 +1415,7 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
         ++ other
         ++ "(N.start, N.read))) in\nr(x)",
         Errors([
-          "if true then (A.start, A.read) else (module N:Counter = { type T = Bool; let start = true; let next(b) = ! b; let read(b) = if b then 1 else 0 } in (N.start, N.read)): (static error)",
+          "if true then (A.start, A.read) else (module N:Counter = { type T = Bool; let start = true; let next(b) = ! b; let read(b) = if b then 1 else 0 } in (N.start, N.read)): Expecting branches to have consistent types but got types: (A.T, A.T -> Int), (N~.T, N~.T -> Int)",
         ]),
       ),
       row(
@@ -2647,7 +2647,8 @@ let laws = {
               elab_syn_ty,
               _,
             }) =>
-            !Typ.has_unknown(syn_ty) && !Typ.has_unknown(elab_syn_ty)
+            !Test_TypeSafety.needs_runtime_checks(syn_ty)
+            && !Test_TypeSafety.needs_runtime_checks(elab_syn_ty)
           | _ => true,
       );
     })

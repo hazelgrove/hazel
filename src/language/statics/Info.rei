@@ -189,6 +189,8 @@ let class_of: t => string;
 let cls_of: t => Cls.t;
 let is_type_variable: (typ, TyVar.t) => bool;
 let is_type_parameter: tpat => bool;
+let builtin_function_type:
+  (~ctx: Ctx.t, ~syn_ty: Typ.t, Exp.term) => option(Typ.t);
 let cls_label: t => string;
 let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;
@@ -198,13 +200,31 @@ let ctx_of: t => Ctx.t;
 let typ_ctx_of: t => Ctx.t;
 /* The context that the types of one of the term's marks are read in. */
 let ctx_of_mark: (exp, Mark.t) => Ctx.t;
-let map_exp_ctx: (Ctx.t => option(Ctx.t), exp) => option(exp);
-let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
+let map_exp_ctx:
+  (
+    ~parents: ancestors => option(ancestors)=?,
+    Ctx.t => option(Ctx.t),
+    exp
+  ) =>
+  option(exp);
+let map_pat_ctx:
+  (
+    ~parents: ancestors => option(ancestors)=?,
+    Ctx.t => option(Ctx.t),
+    pat
+  ) =>
+  option(pat);
+let map_ctx:
+  (~parents: ancestors => option(ancestors)=?, Ctx.t => option(Ctx.t), t) =>
+  option(t);
 /* The terms this one is in, innermost first. With [all_ancestors_of], also
    those that statics put around it, such as the `typfun` of a definition whose
    type variables are quantified implicitly: they have no syntax to go to. */
 let ancestors_of: t => ancestors;
 let all_ancestors_of: t => ancestors;
+/* The first match among at most [within] written ancestors. */
+let find_ancestor:
+  (~within: int=?, ~f: Util.Id.t => bool, t) => option(Util.Id.t);
 let parent_id_of: t => option(Util.Id.t);
 let id_of: t => Util.Id.t;
 let marks_of: t => list(Mark.t);
@@ -217,8 +237,18 @@ let exp_probe_targets: exp => SubexpProbeTargets.t;
 let pat_probe_targets: pat => SubexpProbeTargets.t;
 let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;
+let projection_label: t => option(Label.t);
 let is_label: t => bool;
-let projector_kind_of: t => option(ProjectorKind.t);
+/* The function position of a value application under transparent wrappers. */
+let callee: t => option(Exp.t);
+/* The use site and name of a called variable under transparent wrappers. */
+let var_callee: t => option((Util.Id.t, string));
+/* Resolve a written variable in the calling context, excluding builtins. */
+let var_binding_site: (Ctx.t, string) => option(Util.Id.t);
+let selection_label: t => option(Label.t);
 let get_binding_site: t => option(Util.Id.t);
+/* For a source edit, follow an implicit type binder to the annotation
+   that names it. A written typfun still binds at its own parameter. */
+let written_binding_site: t => option(Util.Id.t);
 let typ_is_constructor_expected: typ => bool;
 let pre_labeled_info: t => t;

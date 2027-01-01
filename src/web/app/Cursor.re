@@ -41,6 +41,8 @@ let map_opt = (f: 'a => option('b), cursor) => {
   contextual_actions: cursor.contextual_actions,
 };
 
+let has_caret = cursor => Option.is_some(cursor.editor);
+
 let empty = {
   info: None,
   inspected: None,
@@ -60,6 +62,13 @@ let empty = {
 
 let indicated_id = (cursor: cursor(_)): option(Id.t) =>
   Option.map(~f=Piece.id, cursor.indicated_piece);
+
+let indicated_projector = (cursor: cursor(_)): option(Base.projector) =>
+  switch (cursor.indicated_piece) {
+  | Some(Projector(pr)) => Some(pr)
+  | Some(Tile(_) | Grout(_) | Secondary(_))
+  | None => None
+  };
 
 let with_actions = (actions: list(ContextualAction.t), cursor) => {
   ...cursor,

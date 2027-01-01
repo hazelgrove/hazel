@@ -1,0 +1,13 @@
+{
+ "format": 2,
+ "data": {
+  "settings": "",
+  "explainThisModel": "",
+  "scratch": "",
+  "tutorial": "",
+  "exercise": "((format 2)(data ((cur_exercise f2132f9f-a452-481b-ba9a-c40e7d2346aa) (exercise_data ((f2132f9f-a452-481b-ba9a-c40e7d2346aa (PTheorem ((lemmas ((zipper \"\") (backup_text \"1\"))) (lemmas_result ((stepper ()) (theorems ((thm_map ()))))) (theorem ((stepper ()) (theorems ((thm_map ())))))))))))))",
+  "documentation": "",
+  "log": "",
+  "configuration": ""
+ }
+}

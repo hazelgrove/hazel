@@ -32,6 +32,7 @@ type t = {
   assist: bool,
   dynamics: bool,
   probe_all: bool,
+  incremental_eval: bool,
   auto_reindent: bool,
   format_shortcut: FormatShortcut.t,
   indentation_ux: bool,
@@ -45,4 +46,13 @@ type t = {
 };
 let off: t;
 let on: t;
+/* Whether a setting is in effect, not just chosen: what it needs is on too.
+   Gate features on these, not on the fields. */
+let evaluating: t => bool;
+let completing: t => bool;
+let elaborating: t => bool;
+/* Both evaluation and the elaboration view consume the elaborated term. */
+let needs_elaboration: t => bool;
+let probing_all: t => bool;
+let showing_warnings: t => bool;
 let eq_ignoring_stepper_modals: (t, t) => bool;
