@@ -103,6 +103,143 @@ async function scratch(page, source, token) {
   assert.equal(tokens(pasted), tokens(source), "Scratch contains only the requested program");
 }
 
+// A bare caret cannot supply a clipboard entry or a deletion for Cut.
+async function emptyCopy(page) {
+  await page.setViewportSize({width: 820, height: 400});
+  await scratch(page, "7", "7");
+  await page.keyboard.press("ArrowLeft");
+  await frames(page);
+  await page.evaluate(() => {
+    window.attempts = 0;
+    navigator.clipboard.writeText = () => {
+      ++window.attempts;
+      return Promise.reject(Error("denied"));
+    };
+  });
+  for (const key of ["Control+c", "Control+x"]) {
+    await page.keyboard.press(key);
+    await frames(page);
+    assert.equal(await page.evaluate(() => window.attempts), 0, key + " with no selection");
+    assert.equal(await page.locator("#copy-toast").textContent(), "");
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "7");
+    assert.equal(await code(page).getByText("7", {exact: true}).count(), 1);
+  }
+  await page.evaluate(() => { delete navigator.clipboard.writeText; });
+}
+
+// Exercise the browser's real fallback with a different string from the paste.
+async function fallbackCopy(page) {
+  await scratch(page, "12345", "12345");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await frames(page);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(Error("denied"));
+  });
+  await page.keyboard.press("Control+c");
+  await frames(page);
+  await page.evaluate(() => { delete navigator.clipboard.writeText; });
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "5");
+  assert.equal(await page.locator(".code-editor.selected:focus").count(), 1);
+  const status = page.locator("#copy-toast");
+  assert.equal(await status.textContent(), "Copied!");
+  assert(await status.isVisible(), "fallback notice is visible");
+  await page.waitForFunction(() => !document.querySelector("#copy-toast").textContent);
+}
+
+// A delayed rejection must not retry an older copy over a newer one.
+async function pendingCopy(page) {
+  await scratch(page, "1+2", "2");
+  await page.keyboard.press("Control+a");
+  await frames(page);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = text => new Promise((_, reject) => {
+      window.rejectCopy = () => { reject(Error("denied")); return text; };
+    });
+  });
+  await page.keyboard.press("Control+c");
+  await page.evaluate(() => { delete navigator.clipboard.writeText; });
+}
+
+async function lateCopy(page) {
+  await pendingCopy(page);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await frames(page);
+  await page.keyboard.press("Control+c");
+  await page.waitForFunction(() => document.querySelector("#copy-toast").textContent);
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(await clipboard(), "2");
+  assert.equal(await page.evaluate(() => window.rejectCopy()), "1+2");
+  await frames(page);
+  assert.equal(await clipboard(), "2", "late rejection preserves the newer copy");
+  await page.waitForFunction(() => !document.querySelector("#copy-toast").textContent);
+}
+
+const toggleSettings = page =>
+  page.locator('.nut-menu [title="Settings"]').first().dispatchEvent("mousedown", {button: 0});
+
+// The filter uses native clipboard events and stops their propagation.
+async function nativeCopy(page) {
+  for (const key of ["Control+c", "Control+x"]) {
+    await pendingCopy(page);
+    await toggleSettings(page);
+    const filter = page.locator(".settings-filter");
+    await filter.fill("font");
+    await filter.selectText();
+    await page.keyboard.press(key);
+    const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(await clipboard(), "font");
+    assert.equal(await page.evaluate(() => window.rejectCopy()), "1+2");
+    await frames(page);
+    assert.equal(await clipboard(), "font", key + " supersedes the editor copy");
+    assert.equal(await page.locator("#copy-toast").textContent(), "");
+    await toggleSettings(page);
+    await frames(page);
+  }
+}
+
+// A second successful write gets the full two seconds. Neither a pending
+// write nor failure of both clipboard paths should announce success.
+async function copyNotice(page) {
+  await scratch(page, "12345", "12345");
+  await page.keyboard.press("Control+a");
+  await frames(page);
+  const status = page.locator('#page > #copy-toast[role="status"]');
+  assert.equal(await status.count(), 1, "one page-wide copy notice");
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = text => new Promise((ok, fail) => {
+      window.copiedText = text;
+      window.finishCopy = success => success ? ok() : fail(Error("denied"));
+    });
+    document.execCommand = () => false;
+  });
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  const copy = async success => {
+    await page.keyboard.press("Control+c");
+    assert.equal(await page.evaluate(() => window.copiedText), "12345");
+    if (!success) assert.equal(await status.textContent(), "");
+    await page.evaluate(ok => {
+      window.finishCopy(ok);
+      delete window.finishCopy;
+    }, success);
+  };
+  await page.keyboard.press("Control+c");
+  await page.evaluate(() => { window.olderCopy = window.finishCopy; });
+  await copy(false);
+  assert.equal(await status.textContent(), "");
+  await page.evaluate(() => window.olderCopy(true));
+  assert.equal(await status.textContent(), "", "superseded completion stays silent");
+  await copy(true);
+  assert.equal(await status.textContent(), "Copied!");
+  await page.clock.fastForward(1500);
+  await copy(true);
+  await page.clock.fastForward(600);
+  assert.equal(await status.textContent(), "Copied!");
+  await page.clock.fastForward(1500);
+  assert.equal(await status.textContent(), "");
+}
+
 async function focus(page, name, nth = 0) {
   const term = code(page).getByText(name, {exact: true}).nth(nth);
   await term.scrollIntoViewIfNeeded();
@@ -178,6 +315,22 @@ async function harness(browser, url, check) {
   return {page, key, counts, check, errors, scrolls: {}};
 }
 
+// Exercise the pointer click counter as well as the selection actions.
+async function statementClicks(page) {
+  await scratch(page, "a; b; c; d", "d");
+  const r = await code(page).getByText(";", {exact: true}).nth(1).boundingBox();
+  for (let click = 1; click <= 4; ++click) {
+    await page.mouse.click(r.x + r.width / 3, r.y + r.height / 2);
+    await frames(page);
+    if (click >= 3) {
+      await page.keyboard.press("Control+c");
+      await frames(page);
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
+        click === 3 ? "b;" : "b; c; d", "selection after click " + click);
+    }
+  }
+}
+
 async function editing({page, key, scrolls}) {
   await scratch(page, "let x = 1 in\nlet y = x + 2 in\nx + y", "y");
   await probe(page, "x", 0);
@@ -241,12 +394,11 @@ async function firstFit({page, scrolls}, numbered = false) {
   await page.setViewportSize({width: 620, height: 500});
   await page.evaluate(() => document.documentElement.style.removeProperty("--base-font-size"));
   if (numbered) {
-    const gear = page.locator('.nut-menu [title="Settings"]').first();
-    await gear.dispatchEvent("mousedown", {button: 0});
+    await toggleSettings(page);
     await page.locator(".settings-filter").fill("Line numbers");
     await page.getByText("Line numbers", {exact: true}).first().evaluate(e => e.click());
     await page.locator(".code-editor:not(.with-gutter) > .line-numbers").first().waitFor();
-    await gear.dispatchEvent("mousedown", {button: 0});
+    await toggleSettings(page);
     await settle(page);
   }
   await scratch(page, cards, "Rank");
@@ -622,6 +774,78 @@ async function undoDrawer({page, check}) {
   }
 }
 
+// The editor opens the fixed menu at the bottom corner of the clicked caret.
+async function menuAtPointer(page) {
+  await page.setViewportSize({width: 1050, height: 720});
+  await scratch(page, "42", "42");
+  // Older browsers also apply layout containment to size query containers.
+  await page.locator("#main").evaluate(pane => {
+    if (getComputedStyle(pane).containerType.includes("size")) pane.style.contain = "layout";
+  });
+  const caret = await page.locator(".code-editor.selected #caret").boundingBox();
+  const x = Math.round(caret.x);
+  const y = Math.floor(caret.y + caret.height);
+  await page.mouse.click(x, y, {button: "right"});
+  const menu = page.locator("#main #editor-context-menu");
+  await menu.waitFor();
+  await settle(page);
+  const box = await menu.boundingBox();
+  near(box.x, x, "menu at pointer horizontally");
+  near(box.y, y, "menu at pointer vertically");
+  await page.keyboard.press("Escape");
+  await settle(page);
+}
+
+// Results stay flush with the code and supply any space they already occupy.
+async function resultSpace(page, main) {
+  const result = main.locator(".cell-result").first();
+  await result.evaluate(el => { el.style.minHeight = "400px"; });
+  await settle(page);
+  const bounds = await main.evaluate(m => {
+    const code = m.querySelector(".code-scroll").getBoundingClientRect();
+    const result = m.querySelector(".cell-result").getBoundingClientRect();
+    return {gap: result.top - code.bottom, height: m.scrollHeight,
+      content: code.height + result.height};
+  });
+  near(bounds.gap, 0, "result follows the code");
+  near(bounds.height, bounds.content, "tall result supplies the scroll range");
+  await result.click({position: {x: 8, y: 8}});
+  await result.evaluate(el => el.style.removeProperty("min-height"));
+}
+
+// Programs whose last line already fits above the middle need no extra scroll.
+async function pageEnd(page) {
+  // firstFit can leave the sample bar open. Start with the normal Scratch height.
+  const bar = page.locator("#sample-focus-bar");
+  await bar.evaluate(el => { el.style.height = "0px"; });
+  await settle(page);
+  const main = page.locator("#main");
+  for (const [height, source, token] of [[170, "1", "1"], [400, "1+\n".repeat(5) + "42", "42"]]) {
+    await page.setViewportSize({width: 820, height});
+    await scratch(page, source, token);
+    assert.equal(await main.evaluate(m => m.scrollHeight - m.clientHeight), 0, "fits at " + height);
+  }
+  await scratch(page, "let x = 1 in\n".repeat(28) + "43", "43");
+  for (const height of [600, 400]) {
+    await page.setViewportSize({width: 820, height});
+    if (height === 400) await bar.evaluate(el => { el.style.height = "100px"; });
+    await settle(page);
+    await main.evaluate(m => { m.scrollTop = m.scrollHeight; });
+    await settle(page);
+    const {middle, caret, target} = await main.evaluate(m => {
+      const row = m.querySelector(".code-editor.selected #caret").getBoundingClientRect();
+      const box = m.getBoundingClientRect();
+      return {middle: box.top + m.clientHeight / 2, caret: row.top + row.height / 2,
+        target: document.elementFromPoint(box.left + 8, box.bottom - 8).id};
+    });
+    near(caret, middle, "last caret at maximum scroll");
+    assert((await position(page)).visible);
+    assert.equal(target, "main", "empty space lets pointer events through");
+  }
+  await bar.evaluate(el => el.style.removeProperty("height"));
+  await resultSpace(page, main);
+}
+
 /* Left and Right on one line never alternate which edge is clipped.
    If the row fits without padding, it must be fully visible. */
 async function tinyPane({page, scrolls}) {
@@ -654,10 +878,65 @@ async function tinyPane({page, scrolls}) {
   }
 }
 
+// Reproduce a result cell's isolation with a panel overlapping the menu.
+async function editorMenu(page) {
+  await scratch(page, "1", "1");
+  const editor = page.locator(".code-editor.selected").first();
+  await editor.evaluate(e => e.style.isolation = "isolate");
+  const menu = page.locator("#editor-context-menu");
+  const caret = editor.locator("#caret");
+  const open = async () => {
+    await code(page).getByText("1", {exact: true}).first().click({
+      button: "right", position: {x: 1, y: 5}
+    });
+    await menu.waitFor();
+    await settle(page);
+  };
+  await open();
+  await menu.locator(".named-menu-item").first().dispatchEvent("wheel");
+  await settle(page);
+  assert(await menu.isVisible(), "scrolling a menu row keeps the menu open");
+  const start = await caret.boundingBox();
+  const box = await menu.boundingBox();
+  near(box.x, start.x, "menu left edge");
+  near(box.y, start.y + start.height, "menu top edge");
+  assert.equal(await menu.evaluate(m => getComputedStyle(m.parentElement).backgroundColor),
+    "rgba(0, 0, 0, 0)", "the backdrop is transparent");
+  assert(await menu.evaluate(m => {
+    const panel = document.createElement("div");
+    panel.id = "cover";
+    panel.style.cssText = "position:fixed;inset:0;z-index:999";
+    document.body.append(panel);
+    const r = m.getBoundingClientRect();
+    return m.contains(document.elementFromPoint(r.left + 12, r.top + 12));
+  }), "the editor menu receives clicks above a neighbouring panel");
+  const dismiss = async () => {
+    await page.mouse.click(start.x + 45, start.y + start.height / 2);
+    await menu.waitFor({state: "detached"});
+    await settle(page);
+  };
+  await dismiss();
+  near((await caret.boundingBox()).x, start.x, "caret under the panel");
+  await page.locator("#cover").evaluate(e => e.remove());
+  await open();
+  await dismiss();
+  assert((await caret.boundingBox()).x > start.x + 2, "uncovered editor moves the caret");
+  await open();
+  await page.mouse.move(start.x + 45, start.y + start.height / 2);
+  await page.mouse.wheel(0, 90);
+  await menu.waitFor({state: "detached"});
+  await settle(page);
+  await open();
+  await page.keyboard.press("Escape");
+  await menu.waitFor({state: "detached"});
+  await editor.evaluate(e => e.style.removeProperty("isolation"));
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
     const h = await harness(browser, url, check);
+    if (check) await statementClicks(h.page);
     await editing(h);
     await fontAndScroll(h);
     await samples(h);
@@ -670,8 +949,12 @@ async function run(url, check) {
     await slides(h);
     if (check) {
       await breadcrumbs(h.page);
+      await editorMenu(h.page);
       await firstFit(h, true);
+      await pageEnd(h.page);
+      await menuAtPointer(h.page);
       await tinyPane(h);
+      await numberSidebar(h.page);
     }
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, bar, outside, duplicate} = layout;
@@ -681,17 +964,42 @@ async function run(url, check) {
     });
     console.log(check ? "branch" : "dev", browser.version(),
       JSON.stringify({counts: h.counts, scroll: h.scrolls, stats, errors: h.errors}));
-    assert.deepEqual(h.errors, [], "page errors");
     if (check) {
       assert(stats.passes && stats.displays, "exercise the page observer and display reads");
       assert.equal(stats.frames, stats.passes, "one page pass per frame");
       assert(stats.bar > 0, "exercise the bar measurement");
       assert.equal(stats.outside, 0, "measure displays and bar only after layout");
       assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
+      await emptyCopy(h.page);
+      await fallbackCopy(h.page);
+      await lateCopy(h.page);
+      await nativeCopy(h.page);
+      // Last, since it takes control of this page's clock and clipboard.
+      await copyNotice(h.page);
     }
+    assert.deepEqual(h.errors, [], "page errors");
     return {counts: h.counts, scroll: h.scrolls};
   } finally {
     await browser.close();
+  }
+}
+
+// Inline numeric prose must stay readable even when its heading is shortened.
+async function numberSidebar(page) {
+  await page.setViewportSize({width: 1250, height: 740});
+  const n = "1234567890".repeat(5);
+  for (const sort of ["Pat", "Exp"]) {
+    await scratch(page, sort === "Pat" ? "fun " + n + " -> ?" : n, n);
+    if (!await page.locator("#explain-this").isVisible())
+      await page.locator(".explain-this-button").first().click();
+    await code(page).getByText(n, {exact: true}).first().click({position: {x: 3, y: 7}});
+    await settle(page);
+    const section = page.locator("#explain-this .syntactic-form").first();
+    assert.equal(await section.locator(".token." + sort).first().innerText(),
+      n.slice(0, 16) + "…" + n.slice(-15));
+    assert((await section.innerText()).includes(n), sort + " prose gives the full value");
+    assert(await section.evaluate(e => e.scrollWidth <= e.clientWidth),
+      sort + " explanation fits the sidebar");
   }
 }
 
