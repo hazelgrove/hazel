@@ -275,23 +275,80 @@ let test_span_is_written = (text, spans, z) => {
   };
 };
 
+let both_readers = (property, text) => {
+  let spans = ref(SourceSpans.empty);
+  let (_, fast) =
+    PersistentZipper.fast_load(~spans, ~root=Exp, text)
+    |> Result.ok_or_failwith;
+  let first = property(text, spans^, fast);
+  let slow = MarkerParse.of_text(~spans, ~root=Exp, text) |> Option.value_exn;
+  first && property(text, spans^, slow);
+};
+
+/* Each wrapper spans its own trigger and closing parenthesis. A surrounding
+   probe contributes no columns to that span or to the operand inside. */
+let fold_spans_are_written = (text, spans, z) => {
+  let point = col => Util.Point.mk(~row=0, ~col);
+  let rec visit = (start, stop, seg: Segment.t) =>
+    switch (seg) {
+    | [p] =>
+      SourceSpans.find(Piece.id(p), spans)
+      == Some(
+           Measured.{
+             origin: point(start),
+             last: point(stop),
+           },
+         )
+      && (
+        switch (p) {
+        | Projector(pr) =>
+          visit(
+            start + String.length("^^fold("),
+            stop - 1,
+            Piece.unparenthesize(pr.syntax),
+          )
+        | Tile(_) =>
+          String.equal(String.slice(text, start, stop), print_seg(seg))
+        | Secondary(_)
+        | Grout(_) => false
+        }
+      )
+    /* Each generated level contains exactly one fold or one integer. */
+    | []
+    | [_, _, ..._] => false
+    };
+  let start = String.substr_index_exn(text, ~pattern="^^fold");
+  visit(start, String.length(text) - (start == 0 ? 0 : 1), Zipper.zip(z));
+};
+
+let folded_values = {
+  open QCheck.Gen;
+  let* depth = int_range(1, 3);
+  let* operand = int_bound(999);
+  let+ probe = bool;
+  let text =
+    List.fold(
+      List.init(depth, ~f=Fn.id), ~init=Int.to_string(operand), ~f=(s, _) =>
+      "^^fold(" ++ s ++ ")"
+    );
+  probe ? "^^probe(" ++ text ++ ")" : text;
+};
+
 let written_spans =
   QuickAndSlow.law(
     ~quick=8,
     ~count=100,
     "a test spans exactly its written text through nested probes",
     probed_tests,
-    text => {
-      let spans = ref(SourceSpans.empty);
-      let (_, fast) =
-        PersistentZipper.fast_load(~spans, ~root=Exp, text)
-        |> Result.ok_or_failwith;
-      let first = test_span_is_written(text, spans^, fast);
-      let slow =
-        MarkerParse.of_text(~spans, ~root=Exp, text) |> Option.value_exn;
-      first && test_span_is_written(text, spans^, slow);
-    },
-  );
+    both_readers(test_span_is_written),
+  )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=50,
+      "each fold and its operand span their own written text",
+      QCheck.make(~print=Fn.id, folded_values),
+      both_readers(fold_spans_are_written),
+    );
 
 let tests = (
   "FastParse",

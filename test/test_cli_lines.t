@@ -153,3 +153,12 @@ other. The caret belongs under x in both files.
     --> -:2:9
   2 | ^^probe(x)
     |         ^
+
+A mark on a projector spans the invocation itself.
+
+  $ printf 'type A = Int in type T = + ^^fold(A) + B in 1' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^1 \||\^$' errors
+    --> -:1:28
+  1 | type A = Int in type T = + ^^fold(A) + B in 1
+    |                            ^^^^^^^^^

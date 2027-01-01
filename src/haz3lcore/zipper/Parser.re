@@ -187,6 +187,7 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
    left. */
 let type_keys =
     (
+      ~on_projector=?,
       ~loading,
       ~name: string,
       ~root,
@@ -198,6 +199,7 @@ let type_keys =
   let z =
     try(
       Settle.type_text(
+        ~on_projector?,
         ~loading,
         ~auto_indent=false,
         ~apart=is_apart(~loading, ~last, z, cs),
@@ -621,8 +623,14 @@ let read =
       str,
     ) => {
   let record = Option.map(spans, ~f=SourceSpans.start);
-  /* Only committed keys count. A closing trigger has disappeared by
-     now, so its ')' belongs to no adjacent piece. A hole inserted just
+  /* A key can be retried after restoring a cut. Transfer the invocation
+     span only when its closing key is committed. */
+  let projector = ref(None);
+  let on_projector =
+    Option.map(record, ~f=(_, trigger, wrapper) =>
+      projector := Some((trigger, wrapper))
+    );
+  /* A refractor's ')' belongs to no adjacent piece. A hole inserted just
      before a token has a position but consumes no input. */
   let record_keys = (~closes_trigger, keys, next: Zipper.t) =>
     Option.iter(
@@ -635,7 +643,7 @@ let read =
           };
         let id =
           if (closes_trigger) {
-            None;
+            Option.map(projector^, ~f=fst);
           } else {
             let+ (piece, before) = Relatives.pop(side, next.relatives);
             switch (Siblings.neighbor(Left, before.siblings)) {
@@ -646,6 +654,10 @@ let read =
             Piece.id(piece);
           };
         write(~id?, String.concat(keys));
+        Option.iter(
+          Option.both(spans, projector^), ~f=((spans, (trigger, wrapper))) =>
+          SourceSpans.materialize(spans, trigger, wrapper)
+        );
       },
     );
   let rec go = (~last, settled, cuts, chars, z: Zipper.t, cs) =>
@@ -653,7 +665,8 @@ let read =
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      projector := None;
+      switch (type_keys(~on_projector?, ~loading, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
@@ -695,7 +708,7 @@ let read =
           | Some((settled, cuts, z)) => go(~last, settled, cuts, 0, z, rest)
           };
         };
-      }
+      };
     };
   go(~last="", [], [], 0, z, keys_of(str));
 };

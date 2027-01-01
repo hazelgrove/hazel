@@ -477,9 +477,14 @@ let weave =
         ];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
-      let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
+      let id = Option.map(spans, ~f=_ => Util.Id.mk());
+      let (trigger, trig_gap, inner, rest) = consume_trigger(~id?, seg);
       switch (materialize(trigger, inner)) {
-      | Some(proj) => Some((gap_pieces(trig_gap) @ [proj], rest))
+      | Some(proj) =>
+        Option.iter(Option.both(spans, id), ~f=((spans, id)) =>
+          SourceSpans.materialize(spans, id, Piece.id(proj))
+        );
+        Some((gap_pieces(trig_gap) @ [proj], rest));
       | None =>
         note("trigger '" ++ trigger ++ "' could not materialize");
         raise(Mismatch);
@@ -583,9 +588,9 @@ let weave =
      segment). The first unmatched `)` closes the trigger: inner parens
      are consumed symmetrically by the wrapped pieces. */
   and consume_trigger =
-      (seg: Segment.t): (string, string, Segment.t, Segment.t) => {
+      (~id=?, seg: Segment.t): (string, string, Segment.t, Segment.t) => {
     let trigger = toks[idx^].text;
-    let (trig_gap, _) = expect(trigger);
+    let (trig_gap, _) = expect(~id?, trigger);
     let (paren_gap, _) = expect("(");
     if (!String.equal(paren_gap, "")) {
       raise(
@@ -606,7 +611,7 @@ let weave =
         };
       };
     let (wrapped, rest) = grab(seg, []);
-    let (close_gap, _) = expect(")");
+    let (close_gap, _) = expect(~id?, ")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };
   let woven = weave_seg(seg);
