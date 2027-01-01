@@ -382,13 +382,6 @@ let arguments_of = (~several, kind: Atom.cls): list(string) => {
 let calls_of_builtins = () => {
   let ctx = Builtins.ctx_init(Some(Int));
   let kind_of = MatchedTyp.atom(ctx);
-  let rec products =
-    fun
-    | [] => [[]]
-    | [choices, ...rest] => {
-        let rest = products(rest);
-        List.concat_map(choices, ~f=x => List.map(rest, ~f=xs => [x, ...xs]));
-      };
   Ctx.get_var_entries(ctx)
   |> List.concat_map(~f=({ name, typ, _ }: Ctx.var_entry) => {
        let kinds =
@@ -407,7 +400,8 @@ let calls_of_builtins = () => {
        | None => []
        | Some(kinds) =>
          let several = List.length(kinds) > 1;
-         products(List.map(kinds, ~f=arguments_of(~several)))
+         List.map(kinds, ~f=arguments_of(~several))
+         |> List.Cartesian_product.all
          |> List.map(~f=args =>
               TyVar.written(name)
               ++ "("
