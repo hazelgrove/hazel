@@ -158,7 +158,6 @@ let test_add_stream_keeps_the_streams_entry = () => {
         id,
         IncrEval.{
           prev_program_term: parse_exp("1"),
-          prev_ascribed: None,
           prev_reuse_map: empty_reuse_map,
           prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
           value: parse_exp("1"),
@@ -3166,9 +3165,23 @@ let test_parameter_type_edit = () => {
   );
 };
 
-/* An ascription is pushed into the expression it is on: `y::[y]` is
- * evaluated as `(y : Int)::([y] : [Int])` under its own id, and its
- * elaboration says nothing of `Int`. */
+/* Editing the outer type can reuse the unchanged operand. The cache
+   must supply the value before the cast, even on a stuck branch. */
+let test_edited_outer_cast = () =>
+  List.iter(["module M = {} in ?", "if ? then ? else ?"], ~f=body => {
+    let before = parse_exp("(0, (" ++ body ++ ") : Int)");
+    let after = replace_annotation(~from="Int", ~to_="String", before);
+    let (_, _, prev) = eval_incr(before);
+    let (fresh, _, _) = eval_incr(after);
+    let (again, _, cache) = eval_incr(~prev, after);
+    check(dhexp_typ, body, fresh, again);
+    switch (Exp.strip_wrappers(after).term) {
+    | Tuple([_, Unlabeled({term: Asc(inner, _), _})]) =>
+      check(bool, body ++ " reused", true, directly_reused(Exp.rep_id(inner), cache))
+    | _ => fail("expected an ascribed second component")
+    };
+  });
+
 let test_ascription_edit = () => {
   let exp =
     parse_exp(
@@ -4687,7 +4700,12 @@ let tests = (
       test_projected_function_value_edit,
     ),
     test_case(
-      "Editing an ascription re-evaluates what it is pushed into",
+      "An edited cast reuses its operand before the cast",
+      `Quick,
+      test_edited_outer_cast,
+    ),
+    test_case(
+      "Editing the list type changes the cast of the elements",
       `Quick,
       test_ascription_edit,
     ),

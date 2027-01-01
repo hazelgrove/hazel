@@ -244,17 +244,6 @@ let stays_in_place: step_kind => bool =
   | ModuleBind(_)
   | ModuleDiscardExp => true;
 
-/* The type of the ascription that a step of `d` pushes into the expression
-   under it. What the step goes on with has that expression's id, but not
-   only its content (see Ascriptions). */
-let pushed_ascription = (kind: step_kind, d: DHExp.t): option(Typ.t) =>
-  switch (kind, DHExp.term_of(d)) {
-  | (Ascription, Asc(_, t)) => Some(t)
-  /* This is about one rule of the transitions, the one for an ascription.
-     Any other pair, of a new kind or form too, is not that rule. */
-  | _ => None
-  };
-
 type rule =
   | Step({
       expr: DHExp.t,
@@ -1658,42 +1647,22 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       Indet;
     | Asc(d', t) =>
-      switch (Ascriptions.transition(d)) {
-      | Some(d') =>
-        let. _ = otherwise(env, d);
+      /* Evaluate the operand as written. Pushing the cast in first would
+         cache a rewrite under the operand's id and probe its children again.
+         Resolve all layers on the finished result, including stuck forms. */
+      let. _ = otherwise(env, d => Asc(d, t) |> rewrap)
+      and. d' = req_final(req(env), d => Asc(d, t) |> wrap_ctx, d');
+      switch (Ascriptions.transition(~recursive=true, Asc(d', t) |> rewrap)) {
+      | Some(d'') =>
         Step({
-          expr: d',
+          expr: Ascriptions.transition_multiple(d''),
           side_effects: [],
           kind: Ascription,
-          is_value: false,
+          is_value: true,
           at: None,
-        });
-      | None =>
-        let. _ = otherwise(env, d => Asc(d, t) |> rewrap)
-        and. d' = req_final(req(env), d => Asc(d, t) |> wrap_ctx, d');
-        /* ~recursive, since the operand is evaluated: a cast in it is stuck
-           for good. */
-        switch (
-          Ascriptions.transition(~recursive=true, Asc(d', t) |> rewrap)
-        ) {
-        | Some(d'') =>
-          /* Use transition_multiple to fully resolve all Asc layers in one
-           * step, and is_value: true to prevent re-evaluation. This is critical
-           * because d' was already fully evaluated by req_final above — probes
-           * inside d' have already fired. Without this, the distributed Asc
-           * wrappers would cause sub-expressions to be re-evaluated, hitting
-           * probe targets a second time with a different (shorter) call_stack,
-           * producing duplicate samples that bypass dedup. */
-          Step({
-            expr: Ascriptions.transition_multiple(d''),
-            side_effects: [],
-            kind: Ascription,
-            is_value: true,
-            at: None,
-          })
-        | None => Constructor
-        };
-      }
+        })
+      | None => Constructor
+      };
     | Undefined =>
       let. _ = otherwise(env, d);
       Indet;

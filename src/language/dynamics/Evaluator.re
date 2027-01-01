@@ -110,9 +110,6 @@ let rec evaluate =
              (Transition.stays_in_place): the incremental cache works only
              there. */
           ~in_place: bool,
-          /* The type of the ascription pushed into `exp`, if one was
-             (Transition.pushed_ascription) */
-          ~ascribed: option(Typ.t)=None,
           ~delegations: list(delegation),
           // Inputs
           ~reuse_map: IncrEval.reuse_map,
@@ -238,15 +235,6 @@ let rec evaluate =
           ]
         | _ => delegations
         };
-      let ascribed =
-        switch (pushed_ascription(kind, exp)) {
-        | Some(_) as pushed => pushed
-        /* A step that keeps the id, as the one that closes a fixpoint, goes
-           on with the same expression: what was pushed into that still is. */
-        | None =>
-          Option.is_some(ascribed) && Id.equal(DHExp.rep_id(next), expr_id)
-            ? ascribed : None
-        };
       let next =
         Trampoline.Next(
           () =>
@@ -255,7 +243,6 @@ let rec evaluate =
               ~reuse_map=body_reuse_map,
               ~call_stack,
               ~in_place,
-              ~ascribed,
               ~delegations,
               ~parent_state=state,
               ~current_top_id,
@@ -382,7 +369,6 @@ let rec evaluate =
             ~prev,
             ~projected,
             ~program,
-            ~ascribed,
             ~id=expr_id,
           )
         )
@@ -431,7 +417,6 @@ let rec evaluate =
           )) =>
           let entry: IncrEval.entry(EvaluatorState.t) = {
             prev_program_term,
-            prev_ascribed: ascribed,
             prev_reuse_map: IncrEval.bindings(projected),
             prev_probe_targets,
             value: final_value,
