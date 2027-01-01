@@ -924,11 +924,13 @@ let browser = () => {
       ++ marker
       ++ {|
     const palette = new NinjaKeys();
+    // ninja-keys registers the opener separately from its actions.
+    hotkeys("cmd+k,ctrl+k", event => event.preventDefault());
     return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field, code) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
       const special = {
-        "Ω":90, "ƒ":70, "±":226, "Л":75,
+        "Ω":90, "ƒ":70, "±":226, "Л":75, "л":75,
         "*":56, "+":187, ",":188, "!":49, "?":191,
         PageUp:33, Shift:16, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123
       };
@@ -1062,6 +1064,26 @@ let recorded_literal_runs = (code, key) =>
       );
     },
   );
+
+/* The unshifted Cyrillic letter on KeyK also reaches the palette opener. */
+let palette_key = () =>
+  on_both(sys => {
+    let ctrl = Poly.equal(sys, Key.PC);
+    let code = "KeyK";
+    let key = {js|л|js};
+    let binding = record_binding(~ctrl, ~cmd=!ctrl, ~alt=false, ~code, key);
+    let overrides = [(A.label(Fold), binding)];
+    let (actions, ran) = page_actions();
+    let data = Web.NinjaKeys.data(~overrides, actions);
+    dispatch(
+      ~overrides,
+      ~event=press(~ctrl, ~cmd=!ctrl, ~code, key),
+      browser(),
+      data,
+      Option.value_exn(binding),
+    );
+    check(int, "only the palette opens", 0, List.length(ran^));
+  });
 
 /* An Option character the editor yields to a recorded binding runs its command. */
 let recorded_option_runs = () =>
@@ -1302,6 +1324,7 @@ let tests = [
           recorded_literal_runs("KeyK", {js|Л|js});
         },
       ),
+      test_case("palette key across layouts", `Quick, palette_key),
       test_case("Ctrl+Y redoes unless assigned", `Quick, redo_alias),
       test_case("fields keep their letter shortcuts", `Quick, field_keys),
       test_case("one action per key", `Quick, one_action_per_key),

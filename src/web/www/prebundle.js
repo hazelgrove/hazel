@@ -53,14 +53,18 @@ hotkeys.filter = event => {
     return ['Escape', 'Enter', 'ArrowUp', 'ArrowDown', 'Backspace', 'Tab'].includes(event.key);
   }
 
+  // ninja-keys opens the palette by key code, even when KeyK types л.
+  // Reserve that event before the wildcard can run a literal shortcut.
+  const opensPalette = Boolean(event.metaKey) !== Boolean(event.ctrlKey)
+    && !event.shiftKey && !event.altKey
+    && (event.keyCode || event.which || event.charCode) === 75;
+  if (opensPalette) handledShortcuts.add(event);
+
   // The user's keys for Undo and Redo work in the text of a projector and on a
   // dropdown (NinjaKeys.accepts), but the key that opens the palette does not:
   // Ctrl+K edits text on a Mac. The classes here are those of
   // JsUtil.text_projector_selector.
   if (target.closest?.('.text-projector-input, .cp-text, select')) {
-    const opensPalette = (event.metaKey || event.ctrlKey)
-      && !event.shiftKey && !event.altKey
-      && (event.keyCode || event.which || event.charCode) === 75;
     return !opensPalette;
   }
 
