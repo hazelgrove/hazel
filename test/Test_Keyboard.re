@@ -1108,6 +1108,37 @@ let print_without_command = () =>
     check(int, "no Probe", 0, List.length(ran^));
   });
 
+/* A result accepts selection but cannot probe. Leave printing to the browser. */
+let print_in_result = () =>
+  on(
+    PC,
+    () => {
+      let issued = ref([]);
+      let cursor =
+        Web.CodeSelectable.Selection.get_cursor_info(
+          ~inject=
+            a => Ui_effect.of_sync_fun(() => issued := [a, ...issued^], ()),
+          ~selection=(),
+          Web.CodeSelectable.Model.mk(
+            Haz3lcore.Editor.Model.mk(
+              Test_Editing.parse_zipper("1¦"),
+              ~root=Exp,
+            ),
+          ),
+        );
+      let data = Web.NinjaKeys.data(cursor.contextual_actions);
+      let send = browser();
+      dispatch(send, data, "ctrl+a");
+      dispatch(~prevented=false, send, data, "ctrl+p");
+      check(
+        bool,
+        "only Select All",
+        true,
+        Poly.equal(issued^, [Web.CodeSelectable.Update.Select(All)]),
+      );
+    },
+  );
+
 let resolved_modifiers = () => {
   open A.S;
   let chord = mods => string_of_chord(mods, "f");
@@ -1275,6 +1306,7 @@ let tests = [
       test_case("fields keep their letter shortcuts", `Quick, field_keys),
       test_case("one action per key", `Quick, one_action_per_key),
       test_case("Option is for typing", `Quick, option_is_for_typing),
+      test_case("print in a read-only result", `Quick, print_in_result),
       test_case("print without a command", `Quick, print_without_command),
       test_case(
         "one event with two hotkeys-js spellings",

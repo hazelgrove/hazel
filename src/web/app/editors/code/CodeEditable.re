@@ -292,7 +292,7 @@ module Selection = {
     Js.Unsafe.get(palette, "opened");
   };
 
-  let get_cursor_info =
+  let selectable_cursor =
       (
         ~inject: Update.t => Ui_effect.t(unit),
         ~selection as (),
@@ -301,19 +301,8 @@ module Selection = {
       : cursor(Update.t) => {
     let of_shortcut = ContextualAction.of_shortcut;
     let action = a => inject(Perform(a));
-    {
-      ...
-        CodeWithStatics.Model.get_cursor_info(model)
-        |> map(x => Update.Perform(x)),
-      editor_read_only: false,
-      implied_hole:
-        Lazy.from_fun(() =>
-          ImpliedHole.at_caret(
-            ~statics=model.statics,
-            model.editor.state.zipper,
-          )
-        ),
-    }
+    CodeWithStatics.Model.get_cursor_info(model)
+    |> map(x => Update.Perform(x))
     |> Cursor.with_actions([
          /* Navigation */
          of_shortcut(
@@ -354,6 +343,24 @@ module Selection = {
            ~action=action(Select(Resize(Local(Right, ByToken)))),
            ExtendSelectionRightByToken,
          ),
+       ]);
+  };
+
+  let get_cursor_info = (~inject, ~selection, model) => {
+    let of_shortcut = ContextualAction.of_shortcut;
+    let action = (a: Action.t) => inject(Update.Perform(a));
+    {
+      ...selectable_cursor(~inject, ~selection, model),
+      editor_read_only: false,
+      implied_hole:
+        Lazy.from_fun(() =>
+          ImpliedHole.at_caret(
+            ~statics=model.statics,
+            model.editor.state.zipper,
+          )
+        ),
+    }
+    |> Cursor.with_actions([
          /* Projection */
          of_shortcut(
            ~action=action(Project(SetIndicated(Specific(Fold)))),
@@ -379,10 +386,7 @@ module Selection = {
          ),
          /* Editor tools */
          of_shortcut(~action=action(Buffer(Set(TyDi))), TydiAssistant),
-         of_shortcut(
-           ~action=inject(Perform(Reparse)),
-           ReparseCurrentEditor,
-         ),
+         of_shortcut(~action=action(Reparse), ReparseCurrentEditor),
          of_shortcut(~action=action(Introduce), Introduce),
          of_shortcut(~action=action(ApplyCompletion(All)), ApplyCompletion),
          of_shortcut(~action=action(Format(Indent)), ReIndent),

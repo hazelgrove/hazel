@@ -32,6 +32,10 @@ module Selection: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = unit;
   let is_command_palette_open: unit => bool;
+  /* Navigation and selection are also available on read-only results. */
+  let selectable_cursor:
+    (~inject: Update.t => Ui_effect.t(unit), ~selection: unit, Model.t) =>
+    Cursor.cursor(Update.t);
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: unit, Model.t) =>
     Cursor.cursor(Update.t);

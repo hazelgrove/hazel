@@ -57,7 +57,7 @@ module Selection = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = CodeEditable.Selection.t;
   let get_cursor_info = (~inject, ~selection, model) =>
-    CodeEditable.Selection.get_cursor_info(
+    CodeEditable.Selection.selectable_cursor(
       ~inject=
         a =>
           switch (Update.convert_action(a)) {
@@ -66,13 +66,6 @@ module Selection = {
           },
       ~selection,
       model,
-    )
-    |> (
-      ci =>
-        Cursor.{
-          ...ci,
-          editor_read_only: true,
-        }
     )
     |> Cursor.map_opt(Update.convert_action);
 };
