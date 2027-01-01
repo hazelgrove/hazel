@@ -2349,6 +2349,8 @@ let member_type = c =>
          switch (p.term, Id.Map.find(c.infos, Pat.rep_id(p))) {
          | (Var("x"), Some(InfoPat({ ctx, ty, _ }))) =>
            Some(inspect(ctx, ty))
+         /* This observation requires the checked pattern of x, regardless of
+            what else is in the map. */
          | _ => None
          };
        | _ => None
