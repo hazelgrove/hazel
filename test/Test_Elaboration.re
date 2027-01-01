@@ -601,6 +601,24 @@ module PlainTests = {
         dhexp_of_uexp(parse_exp("fix (f : Int -> Int) -> fun n -> f(n)")),
       )
     ),
+    test_case(
+      "An arrow alias gives one fixpoint with an uncast function body",
+      `Quick,
+      () => {
+        let source = "type F = Int -> Int in let f : F = fun n -> if n == 0 then 0 else f(n - 1) in f(10)";
+        let count = ref(0);
+        Test_Statics_Prelude.iter_exp(
+          e =>
+            switch (e.term) {
+            | FixF(_, { term: Fun(_), _ }, _) => incr(count)
+            | FixF(_) => fail("expected a function directly under fix")
+            | _ => ()
+            },
+          dhexp_of_uexp(parse_exp(source)),
+        );
+        check(int, "fixpoints", 1, count^);
+      },
+    ),
     test_case("Inconsistent let ascription", `Quick, () =>
       alco_check(
         {|let x : String = 4  in x|},
@@ -1256,6 +1274,14 @@ in 1|},
     elaborates(
       "A quoted label in a refutable let pattern elaborates",
       "let (`a`, true) = (x, x) in x",
+    ),
+    elaborates(
+      "A quoted label binds the fixpoint scrutinized by an empty case",
+      "case fix `a` -> () end",
+    ),
+    elaborates(
+      "A quoted let pattern inside a case branch elaborates",
+      "case (()) | _ => [(let `a` = x in x)] end",
     ),
   ];
 

@@ -306,6 +306,37 @@ let any_step_law =
   );
 };
 
+/* The two reductions can choose different names for a repeated binder.
+   Make the body read that name, with a single binder as a control. */
+let binding_uses = {
+  open IdTagged.FreshGrammar;
+  open QCheck.Gen;
+  let gen = {
+    let* name = MenhirParser.AST.gen_ident;
+    let pat = () => Pat.var(name);
+    let use = Exp.var(name);
+    oneof_list([
+      Exp.forall(pat(), use),
+      Exp.forall(Pat.ap(pat(), pat()), use),
+      Exp.fn(Pat.cons(pat(), pat()), use, None, None),
+    ]);
+  };
+  QCheck.make(~print=QCheck_Util.show_core_exp, gen);
+};
+
+/* Start the stepper at the elaboration itself. Substituting the builtins
+   first can rename the binder before either reduction is compared. */
+let agrees_on_binders = program => {
+  check_evaluator_stepper_consistent(
+    ~step_limit=20,
+    ~testable=testable_core_exp,
+    ~msg="the reductions agree up to renaming",
+    ~require_comparison=true,
+    program,
+  );
+  true;
+};
+
 let stepper_laws = {
   let programs =
     Programs.arb({
@@ -334,6 +365,13 @@ let stepper_laws = {
     "programs that run",
     programs,
   )
+  @ QuickAndSlow.law(
+      ~quick=10,
+      ~count=100,
+      "Evaluator and stepper agree on uses of single and repeated binders",
+      binding_uses,
+      agrees_on_binders,
+    )
   @ stepper_law(
       ~quick=1,
       ~count=300,
@@ -388,6 +426,9 @@ let known_faults = {
 /* Besides the type on the term itself, recheck what the editor
    shows after a step on these incomplete programs. */
 let recheck_steps = [
+  test_case("A hole stepped into an argument stays a hole", `Quick, () =>
+    one_step_preserves("()(_, fix _ -> _, _, `a`)")
+  ),
   test_case("a hole in a tuple keeps its explicit nonlabel", `Quick, () =>
     List.iter(
       [
@@ -1183,7 +1224,7 @@ let incremental_recursive_lets_tests =
     )
   );
 
-let literal_edit_test = (name, src, ~from) =>
+let literal_edit_test = (name, src) =>
   test_case(
     "Incremental eval agrees with fresh eval " ++ name,
     `Quick,
@@ -1193,22 +1234,31 @@ let literal_edit_test = (name, src, ~from) =>
         ~msg="Incremental eval and fresh eval agree",
         ~require_comparison=true,
         exp,
-        replace_int_lit(~from, ~to_=from + 1, exp),
+        Option.value_exn(ProgramEdits.increment_integer(-1, exp)),
       );
     },
   );
 
 let literal_edit_tests = [
+  /* Reusing the function must still reduce the call to a hole. */
+  literal_edit_test(
+    "when calling the function returned by an incomplete let",
+    "(let ? = a in fun x -> ?)(0)",
+  ),
+  /* Only the cons head changes. Its tail stays stuck with the list cast. */
+  literal_edit_test(
+    "beside a cast pushed into a stuck cons tail",
+    "(0, 0::(let true = ? in ?))",
+  ),
   /* #2457: the program gets stuck on `let true = A`. The residual keeps `x`'s
      binding, which reuse must not lose. */
   literal_edit_test(
     "on a stuck result after a literal edit",
     "{ let x = (); let _ = 4; let true = A }",
-    ~from=4,
   ),
   /* The two results are the same, but a comparison of literals that takes NaN
      as unequal to itself, as IEEE equality does, reports a disagreement. */
-  literal_edit_test("beside a NaN after a literal edit", "(0, nan)", ~from=0),
+  literal_edit_test("beside a NaN after a literal edit", "(0, nan)"),
 ];
 
 let rec finish_yielding = (~remaining_slices: int, evaluation) => {
@@ -1554,17 +1604,44 @@ let tests = (
       },
     ),
     test_case(
+      "A divide-by-zero hole still wraps parenthesized unit",
+      `Quick,
+      () => {
+        let exp =
+          IdTagged.FreshGrammar.(
+            Exp.dynamic_error_hole(Exp.parens(Exp.tuple([])), DivideByZero)
+          );
+        /* Semantic equality ignores parentheses. Check both results against
+           the original error, including its wrapper and the division error. */
+        let { evaluated, stepped, _ } =
+          evaluated_and_stepped(~max_steps=20, exp);
+        check(option(Test_DHExp.exp), "evaluator", Some(exp), evaluated);
+        check(option(Test_DHExp.exp), "stepper", Some(exp), stepped);
+      },
+    ),
+    test_case(
       "Blocked propositions keep their free variables bound", `Quick, () =>
-      List.iter(["theorem _ = y in ()", "forall x -> y"], ~f=body =>
-        switch (
-          evaluated_and_stepped(
-            ~max_steps=20,
-            parse_exp("let y = ? in " ++ body),
-          )
-        ) {
+      List.iter(
+        [
+          ("let y = ? in theorem _ = y in ()", false),
+          ("let y = ? in forall x -> y", false),
+          /* A recursive use needs the fixpoint itself in the blocked body. */
+          ("fix x -> (theorem ? = y in x)", true),
+          ("fix x -> (forall y -> x)", true),
+        ],
+        ~f=((source, recursive)) =>
+        switch (evaluated_and_stepped(~max_steps=20, parse_exp(source))) {
         | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
-          check_same_result(stepped, evaluated)
-        | _ => fail(body)
+          check_same_result(stepped, evaluated);
+          let fix =
+            Exp.find_subterm(evaluated, ~f=e =>
+              switch (e.term) {
+              | FixF(_) => true
+              | _ => false
+              }
+            );
+          check(bool, source, recursive, Option.is_some(fix));
+        | _ => fail(source)
         }
       )
     ),
