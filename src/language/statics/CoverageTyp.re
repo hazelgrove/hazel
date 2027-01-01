@@ -23,8 +23,7 @@ let common = (ctx, tys) =>
 
 /* The type of the values that an elaborated pattern is for, as far as it says.
    Statics has its `ty` for that, but not all that the pattern says is in it:
-   `Some(true)` at `?` is of type `Option(?)` there, and `_ :: true :: _` of type
-   `[?]`. */
+   `Some(true)` at `?` is of type `Option(?)` there. */
 let rec of_pattern = (ctx: Ctx.t, pat: Pat.t): Typ.t => {
   let of_pattern = of_pattern(ctx);
   switch (pat.term) {

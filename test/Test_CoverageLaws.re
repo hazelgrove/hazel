@@ -2447,7 +2447,13 @@ let known_faults =
     unexpected_demand("fun x : (a=Int, Int) -> let (0, _) = x in 0"),
     /* B resolves to Html.B even though x supplies B(Bool). */
     unexpected_demand("fun x : (+ A + B(Bool)) -> let B(true) = x in 0"),
-    known_fault("#3893 the head of x :: [1] should have type Int", () => {
+  ];
+
+let inferred_head =
+  Alcotest.test_case(
+    "#3893 the head of x :: [1] has type Int",
+    `Quick,
+    () => {
       let src = "fun (x :: [1]) -> x";
       let (map, _) = checked_program(src);
       let x =
@@ -2459,13 +2465,11 @@ let known_faults =
           | _ => false,
         );
       switch (Typ.written_term(Typ.head(x.ctx, x.syn_ty))) {
-      | Unknown(_) => false
-      | Atom(Int) => true
-      /* There is only one element type supplied. */
+      | Atom(Int) => ()
       | _ => Alcotest.fail(src)
       };
-    }),
-  ];
+    },
+  );
 
 let tests = (
   "Pattern Coverage Laws",
@@ -2595,6 +2599,7 @@ let tests = (
       "repeated_hole_free_arms_are_redundant",
       repeated_hole_free_arms_are_redundant,
     ),
+    [inferred_head],
     known_faults,
   ]),
 );

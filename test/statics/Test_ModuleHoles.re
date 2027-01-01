@@ -296,7 +296,35 @@ let no_a =
   Test_HiddenTypesDesign.Errors([
     "a.P.x: Expecting type A.T but got inconsistent type a.P.T",
   ]);
-let says =
+let says = {
+  /* Both spellings must preserve the hidden owner of the element. */
+  let read_element = (yes, no, pat) =>
+    s0
+    ++ fmt(
+         "case (if true then %s else %s) | (m, %s) => m.read(v) | _ => 0 end",
+         yes,
+         no,
+         pat,
+       );
+  let other_module = pat =>
+    Test_HiddenTypesDesign.row(
+      "a list of one module beside an empty one, with another module, " ++ pat,
+      read_element(
+        hides("X", hides("Y", "(X, [Y.x])")),
+        hides("X", "(X, [])"),
+        pat,
+      ),
+      Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
+    );
+  let same_module = pat =>
+    Test_HiddenTypesDesign.row(
+      "a list of the module that is beside it, and an empty one, " ++ pat,
+      read_element(hides("X", "(X, [X.x])"), hides("Y", "(Y, [])"), pat),
+      Gives({
+        ty: "Int",
+        value: "1",
+      }),
+    );
   Test_HiddenTypesDesign.[
     /* No hole says that they can be one with A. */
     row(
@@ -347,29 +375,10 @@ let says =
       ++ " else []) | [v] => v + 1 | _ => 0 end",
       Errors(["v: Expecting type Int but got inconsistent type X~.T"]),
     ),
-    row(
-      "a list of one module beside an empty one, with another module",
-      s0
-      ++ "case (if true then "
-      ++ hides("X", hides("Y", "(X, [Y.x])"))
-      ++ " else "
-      ++ hides("X", "(X, [])")
-      ++ ") | (m, [v]) => m.read(v) | _ => 0 end",
-      Errors(["v: Expecting type m.T but got inconsistent type Y~.T"]),
-    ),
-    row(
-      "a list of the module that is beside it, and an empty one",
-      s0
-      ++ "case (if true then "
-      ++ hides("X", "(X, [X.x])")
-      ++ " else "
-      ++ hides("Y", "(Y, [])")
-      ++ ") | (m, [v]) => m.read(v) | _ => 0 end",
-      Gives({
-        ty: "Int",
-        value: "1",
-      }),
-    ),
+    other_module("[v]"),
+    same_module("[v]"),
+    other_module("v :: []"),
+    same_module("v :: []"),
     row(
       "a constructor beside one without an argument",
       s0
@@ -726,6 +735,7 @@ let says =
       }),
     ),
   ];
+};
 let test_says = ({ name, program, gives, _ }: Test_HiddenTypesDesign.row) =>
   Alcotest.test_case(
     name,
