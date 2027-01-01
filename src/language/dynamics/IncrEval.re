@@ -210,6 +210,9 @@ module Program =
       acc;
     };
 
+    let known = (typ, acc, k) =>
+      List.fold(Known.paths(k), ~init=acc, ~f=typ);
+
     /* A closure's environment and a constructor's runtime type are not
        subterms of the program. */
     let environment = (_, acc, _) => acc;

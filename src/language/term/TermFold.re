@@ -8,6 +8,8 @@ module type Visitor = {
   let enter: (acc, TermBase.exp_t) => bool;
   /* The visitor controls sharing of types and closure environments. */
   let typ: ((acc, TermBase.typ_t) => acc, acc, TermBase.typ_t) => acc;
+  /* A visitor may need the identity of each shared part as well as its paths. */
+  let known: ((acc, TermBase.typ_t) => acc, acc, Known.t) => acc;
   let constructor:
     ((acc, TermBase.typ_t) => acc, acc, option(option(TermBase.typ_t))) =>
     acc;
@@ -146,7 +148,7 @@ module Make = (F: Visitor) => {
     | Path(Literal(a)) => F.atom(acc, a)
     | Path(This) => acc
     | Path(Hidden({ typ: t, known, _ })) =>
-      list(typ, typ(acc, t), Known.paths(known))
+      F.known(typ, typ(acc, t), known)
     | Path(Call(p, t) | Instantiate(p, t) | Narrow(p, t)) =>
       typ(typ(acc, p), t)
     | Sum(m) => list(variant, acc, m)

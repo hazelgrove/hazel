@@ -8,6 +8,8 @@ module type Visitor = {
   let enter: (acc, TermBase.exp_t) => bool;
   /* The visitor controls sharing of types and closure environments. */
   let typ: ((acc, TermBase.typ_t) => acc, acc, TermBase.typ_t) => acc;
+  /* A visitor may need the identity of each shared part as well as its paths. */
+  let known: ((acc, TermBase.typ_t) => acc, acc, Known.t) => acc;
   let constructor:
     ((acc, TermBase.typ_t) => acc, acc, option(option(TermBase.typ_t))) =>
     acc;

@@ -26,7 +26,8 @@ type acc = {
   envs: list(int),
   walked: int,
   seen: Id.Map.t(list((Environment.t(TermBase.exp_t), int))),
-  seen_typs: lazy_t(ObjectTable.t(TermBase.typ_t, int)),
+  seen_typs: ObjectTable.t(TermBase.typ_t, int),
+  seen_parts: ObjectTable.t(Known.parts, int),
 };
 
 type t = {
@@ -72,29 +73,40 @@ let rec environment = (exp, acc: acc, env: Environment.t(TermBase.exp_t)) =>
     }
   };
 
-/* Only an expression in a type holds a float. Most types have none, and can be
-   huge, with one object in many places; those that do can still share objects
-   as a DAG, so each walked type object is recorded once like an env node. */
-let typ = (typ_with_terms, acc: acc, t: TermBase.typ_t) =>
-  if (!TermBase.holds_other_terms(t)) {
-    acc;
-  } else {
-    let seen_typs = Lazy.force(acc.seen_typs);
-    switch (ObjectTable.find(seen_typs, t)) {
-    | Some(k) => {
-        ...acc,
-        envs: [k, ...acc.envs],
-      }
-    | None =>
-      ObjectTable.set(seen_typs, t, acc.walked);
-      let acc = {
-        ...acc,
-        envs: [(-1), ...acc.envs],
-        walked: acc.walked + 1,
-      };
-      typ_with_terms(acc, t);
-    };
+/* A repeated part of a hidden value can carry a signed zero. As for a
+   shared type, record which visit supplied it. Listing unique paths alone
+   would give [a,b,a] and [a,b,b] the same key. */
+let once = (table, acc: acc, node, visit) =>
+  switch (ObjectTable.find(table, node)) {
+  | Some(k) => {
+      ...acc,
+      envs: [k, ...acc.envs],
+    }
+  | None =>
+    ObjectTable.set(table, node, acc.walked);
+    visit({
+      ...acc,
+      envs: [(-1), ...acc.envs],
+      walked: acc.walked + 1,
+    });
   };
+
+let typ = (children, acc: acc, t) =>
+  TermBase.holds_other_terms(t)
+    ? once(acc.seen_typs, acc, t, a => children(a, t)) : acc;
+
+let rec known = (typ, acc: acc, { at, parts }: Known.t) => {
+  let acc = Option.fold(at, ~init=acc, ~f=typ);
+  let visit = once(acc.seen_parts, acc, parts);
+  switch (parts) {
+  | Nothing => acc
+  | Entries(ks) => visit(a => List.fold(ks, ~init=a, ~f=known(typ)))
+  | Members(ks) =>
+    visit(a => List.fold(ks, ~init=a, ~f=(a, (_, k)) => known(typ, a, k)))
+  | Result(k)
+  | Elements(k) => visit(a => known(typ, a, k))
+  };
+};
 
 module Walk =
   TermFold.Make({
@@ -102,6 +114,7 @@ module Walk =
     let atom = atom;
     let enter = (_, _) => true;
     let typ = typ;
+    let known = known;
     let constructor = (typ, acc, t) =>
       Option.fold(Option.join(t), ~init=acc, ~f=typ);
     let environment = environment;
@@ -111,21 +124,10 @@ module Walk =
 
 open Walk;
 
-let rec known = (acc, { at, parts }: Known.t) => {
-  let acc = Option.fold(at, ~init=acc, ~f=typ);
-  switch (parts) {
-  | Nothing => acc
-  | Entries(ks) => list(known, acc, ks)
-  | Members(ks) => list(known, acc, List.map(ks, ~f=snd))
-  | Result(k)
-  | Elements(k) => known(acc, k)
-  };
-};
-
 let ctx_entry = (acc, entry: Ctx.entry) =>
   switch (entry) {
   | TheoremEntry({ prop, _ }) => exp(acc, prop)
-  | VarEntry({ typ: t, known: k, _ }) => known(typ(acc, t), k)
+  | VarEntry({ typ: t, known: k, _ }) => known(typ, typ(acc, t), k)
   | ConstructorEntry({ typ: t, _ }) => typ(acc, t)
   | TVarEntry({ kind: Singleton(t), _ }) => typ(acc, t)
   | TVarEntry({ kind: Abstract | Called(_), _ }) => acc
@@ -152,9 +154,10 @@ let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
     envs: [],
     walked: 0,
     seen: Id.Map.empty,
-    seen_typs: lazy(ObjectTable.create()),
+    seen_typs: ObjectTable.create(),
+    seen_parts: ObjectTable.create(),
   };
-  let { bits, envs, walked: _, seen: _, seen_typs: _ } =
+  let { bits, envs, walked: _, seen: _, seen_typs: _, seen_parts: _ } =
     exp(ctx(typ(init, ana), c), e);
   {
     bits,
