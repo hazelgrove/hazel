@@ -280,6 +280,16 @@ let tests = (
       `Quick,
       argument,
     ),
+    /* Both plus signs belong to the sum, including when an edit
+       outside the braces leaves just the saved reading of its type. */
+    Alcotest.test_case(
+      "a saved sum keeps the positions of both plus signs",
+      `Quick,
+      () => {
+        ignore(inside(("module M={type T = + A + B} in z", "z", "x")));
+        ignore(inside(("z:{type T = + A + B}", "z", "x")));
+      },
+    ),
   ]
   @ QuickAndSlow.law(
       ~quick=1,
