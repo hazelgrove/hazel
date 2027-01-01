@@ -406,6 +406,24 @@ let constructor_tests = (
       ~expect=Some("ne"),
     ),
     tydi_loaded_test(
+      ~name="An ascribed constructor cannot match just the singleton field",
+      ~code=
+        "type Color = + Red + Blue in type Box = (a=Color) in let Re¦ : Box = (a=Red) in 1",
+      ~expect=None,
+    ),
+    tydi_loaded_test(
+      ~name="An ascribed constructor with a payload cannot lift either",
+      ~code=
+        "type Color = + Red(Int) + Blue in type Box = (a=Color) in let Re¦ : Box = (a=Red(1)) in 1",
+      ~expect=None,
+    ),
+    tydi_loaded_test(
+      ~name="A case arm can still match the singleton field",
+      ~code=
+        "type Color = + Red + Blue in type Box = (a=Color) in fun x : Box -> case x | Re¦ => 1 | _ => 0 end",
+      ~expect=Some("d"),
+    ),
+    tydi_loaded_test(
       ~name="Constructor with parentheses around the callee",
       ~code="fun x : Option(Int) -> case x | (So¦)(y) => y end",
       ~expect=Some("me"),

@@ -635,7 +635,8 @@ let direct =
  */
 
 let look_ahead =
-    (~prefix, ~scope, ~allow_tuple, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
+    (~info_map, ~prefix, ~scope, ~allow_tuple, ctx, ci: Info.t)
+    : list(TyDiSuggestion.t) => {
   let restrategize = (suffix, { content, strategy }) => {
     content: content ++ suffix,
     strategy,
@@ -717,7 +718,17 @@ let look_ahead =
       List.map(~f=restrategize(" )::"), pat_aps(ty))
       @ List.map(~f=restrategize("::"), pat_refs(ty))
     /* A bare variable binds the whole singleton, already checked in
-       direct. Constructors can still match the field by lifting. */
+       direct. An ascription checks its immediate pattern without lifting,
+       so even a constructor must match the whole tuple there. */
+    | Prod([_])
+        when
+          Option.bind(info_map, ~f=m =>
+            Statics.Map.parent_ci_of(m, Info.id_of(ci))
+          )
+          |> Option.exists(~f=parent =>
+               Cls.equal(Info.cls_of(parent), Pat(Asc))
+             ) =>
+      []
     | Prod([entry]) =>
       tuple(entry, [], pat_aps, ty =>
         bound_constructors(pat_position(scope), ty, ctx)
@@ -770,5 +781,6 @@ let suggest_variable =
   let ctx = suggestible(~prefix, scope);
   let names = direct(~info_map, ~prefix, ~scope, ~is_ap_head, ctx, ci);
   lookahead && !is_ap_head
-    ? names @ look_ahead(~prefix, ~scope, ~allow_tuple, ctx, ci) : names;
+    ? names @ look_ahead(~info_map, ~prefix, ~scope, ~allow_tuple, ctx, ci)
+    : names;
 };
