@@ -1217,13 +1217,24 @@ let equality_with =
     /* Only a tuple of the same width can be equal to a tuple. */
     | (TypTuple(_), _) => false
     | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
+      /* Part.read discards repeated labels before asking whether an entry
+         is open. A name that passes tuple_entry occurs at the same places
+         on both sides. Look for repeats only if discarding it matters. */
+      let repeated = TupleEntry.has_repeated_label(tys1);
+      let same_openness = (x, y) =>
+        switch (x, y) {
+        | (Grammar.Labeled(_, _, a), Grammar.Labeled(_, _, b)) =>
+          TupleEntry.both_or_neither_open(Unlabeled(a), Unlabeled(b))
+          || !repeated(x)
+        | _ => TupleEntry.both_or_neither_open(x, y)
+        };
       List.equal(
         (ty1, ty2) =>
-          TupleEntry.both_or_neither_open(ty1, ty2)
+          same_openness(ty1, ty2)
           && tuple_entry(alphas_exp, alphas_typ, typ', ty1, ty2),
         tys1,
         tys2,
-      )
+      );
     | (Prod(_), _) => false
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
       typ'(t11, t21) && typ'(t12, t22)
