@@ -78,11 +78,14 @@ let does_fit: fit => bool;
 /* Whether a thing of the first type, of which this is known, fits the second: as an
    argument, or with [seal] where the second is the type that is written at it, or
    that is expected of a module that is written out, with [holes] in it. The second
-   is said of a thing that fits. */
+   is said of a thing that fits. With [projections], all value members have
+   already been identified with the corresponding projections of the argument.
+   Holes in their common types do not count against that identity. */
 let fits:
   (
     ~seal: bool,
     ~holes: Sig.holes,
+    ~projections: bool=?,
     Ctx.t,
     Known.t,
     TermBase.Typ.t,

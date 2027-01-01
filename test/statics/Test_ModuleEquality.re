@@ -4033,6 +4033,36 @@ let literal_members =
     },
   );
 
+/* A hole in the type of a projection cannot change which module supplied it. */
+let projected_client = (d: Laws.draw) => {
+  let (field, forward) =
+    switch (d.head) {
+    | Simple
+    | Member => ("?", "p.y")
+    | Field
+    | Family => ("Int -> ?", "p.y")
+    | Apply
+    | Both => ("Int -> ?", "fun x -> p.y(x)")
+    };
+  let (decl, def) = d.shadow ? ("type T;", "type T=p.T;") : ("", "");
+  let source =
+    fmt(
+      "type W={%slet x:Int;let y:%s} in fun (p:W,q:W) -> fun (h:W -> %s) -> let it=h({%slet x=p.x;let y=%s}).x in ",
+      decl,
+      field,
+      sig0,
+      def,
+      forward,
+    );
+  let accepted = source ++ "h(p).read(it)";
+  let (ctx, ty) = Laws.at_it(Laws.clean(accepted));
+  Laws.reads(accepted, ctx, ty, "h(p).T");
+  refuse(
+    ~property="the projections still distinguish p from q",
+    source ++ "h(q).read(it)",
+  );
+};
+
 let dependent_results =
   List.concat([
     [
@@ -4083,7 +4113,7 @@ let dependent_results =
       "renaming the parameter preserves the arrow",
       rename_argument,
     ),
-    results("an eta expansion is the same argument", eta_argument),
+    results(~quick=1, "an eta expansion is the same argument", eta_argument),
     [permuted, eta_known, eta_pair, binder_examples],
     results("a result selects the supplied entry", tuple_result),
     results("a named result reads back under shadowing", named_result_reads),
@@ -4120,6 +4150,11 @@ let dependent_results =
       returned_client,
     ),
     [literal_members],
+    results(
+      ~quick=1,
+      "a projection with a hole in its type still identifies the argument",
+      projected_client,
+    ),
   ]);
 
 let tests = (

@@ -1057,8 +1057,20 @@ and found =
    fit, and it is not gone into. Coming back to a signature counts for the limit, as
    it is at a longer path each time.
 
-   [holes]: those of the module itself, where it is written out. */
-let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => {
+   [holes]: those of the module itself, where it is written out.
+   [projections]: the value members are already known to be the corresponding
+   projections. Check the names and equations as usual, but the same value
+   at the same type does not use a hole in that type to establish identity. */
+let fits =
+    (
+      ~seal,
+      ~holes,
+      ~projections=false,
+      ctx,
+      known,
+      a: TermBase.Typ.t,
+      b: TermBase.Typ.t,
+    ) => {
   let s = scope(ctx);
   let used = ref([]);
   let use = hole => used := [hole, ...used^];
@@ -1161,13 +1173,29 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
   let found = ref([]);
   /* What is found of a part, now or when it is its turn. [go_on]: whether it is of
      use to look at its parts. */
-  let look_at = (~go_on=true, ~holes=Sig.no_holes, p, a, b) => {
+  let look_at = (~go_on=true, ~holes=Sig.no_holes, ~whole=false, p, a, b) => {
     let finding = { is: Settled(Misfit) };
+    let by_parts = () => Queue.enqueue(queue, (finding, holes, p, a, b));
+    let signature = () =>
+      switch (head_of(s, b)) {
+      | Sig(_) => true
+      | _ => false
+      };
     switch (run(s, Types(Consistent, a, b))) {
+    | Yes(hole) when projections && whole && Lazy.force(hole) && signature() =>
+      by_parts()
     | Yes(hole) =>
-      use(hole);
+      if (projections && !whole && Lazy.force(hole)) {
+        switch (run(s, Types(Equal, a, b))) {
+        | Yes(_) => ()
+        | No
+        | Stopped => use(hole)
+        };
+      } else {
+        use(hole);
+      };
       finding.is = Settled(As_it_is);
-    | No when go_on => Queue.enqueue(queue, (finding, holes, p, a, b))
+    | No when go_on => by_parts()
     | No => ()
     /* No difference was found up to the limit. By parts the same is asked, at a
        path, and it would be stopped there too. */
@@ -1295,7 +1323,7 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
       go();
     };
   let (a, b) = (of_typ(s, a), of_typ(s, b));
-  let whole = look_at(~holes, at_new(known, a), a, b);
+  let whole = look_at(~whole=true, ~holes, at_new(known, a), a, b);
   go();
   /* A part was found after what it is a part of. So each is settled before that is
      asked for, however deep they are. */

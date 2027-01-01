@@ -312,6 +312,7 @@ let module_path =
         let (fit, used) =
           Compare.fits(
             ~seal=false,
+            ~projections=true,
             ~holes,
             ctx,
             Known.at(parent),
