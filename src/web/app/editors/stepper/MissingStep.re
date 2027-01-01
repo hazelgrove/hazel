@@ -569,28 +569,33 @@ module View = {
                         div_c(
                           "inline-editor-wrapper",
                           [
-                            CodeEditable.View.view(
-                              ~globals,
-                              ~shown=false,
-                              ~signal=
-                                fun
-                                | MakeActive =>
-                                  signal(MakeActive(RewriteEditor())),
-                              ~edit_mode=
-                                EditMode.Editable({
-                                  inject: x =>
-                                    inject(RewriteEditorAction(x)),
-                                  escape: _ => Ui_effect.Ignore,
-                                  take_focus: _ => Ui_effect.Ignore,
-                                  focus:
-                                    switch (selected) {
-                                    | Some(RewriteEditor ()) => Some()
-                                    | _ => None
-                                    },
-                                }),
-                              ~lines=false,
-                              ~dynamics=Dynamics.Map.empty,
-                              editor,
+                            div_c(
+                              JsUtil.CodeScroll.class_name,
+                              [
+                                CodeEditable.View.view(
+                                  ~globals,
+                                  ~shown=false,
+                                  ~signal=
+                                    fun
+                                    | MakeActive =>
+                                      signal(MakeActive(RewriteEditor())),
+                                  ~edit_mode=
+                                    EditMode.Editable({
+                                      inject: x =>
+                                        inject(RewriteEditorAction(x)),
+                                      escape: _ => Ui_effect.Ignore,
+                                      take_focus: _ => Ui_effect.Ignore,
+                                      focus:
+                                        switch (selected) {
+                                        | Some(RewriteEditor ()) => Some()
+                                        | _ => None
+                                        },
+                                    }),
+                                  ~lines=false,
+                                  ~dynamics=Dynamics.Map.empty,
+                                  editor,
+                                ),
+                              ],
                             ),
                           ],
                         ),
