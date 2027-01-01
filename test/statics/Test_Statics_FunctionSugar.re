@@ -431,6 +431,8 @@ let tests = (
                 MPat.rep_id(mp),
                 Pat.rep_id(SugaredLet.binder(MPat.to_pat(mp))),
               )
+            /* Each fixture has one header at the root or as the only
+               module item. Any other parse would test a different site. */
             | _ => Alcotest.fail(src)
             };
           let (m, elab) =
