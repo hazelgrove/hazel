@@ -1067,7 +1067,11 @@ module Transition = (EV: EV_MODE) => {
           | None => (Indet, arg, false)
           | Some(arg) => (apply(arg), arg, true)
           }
-        | rule => (rule, arg, false)
+        | (Step(_) | ModuleStep(_) | Constructor | Value) as rule => (
+            rule,
+            arg,
+            false,
+          )
         };
       switch (applied) {
       | Step(step) when !List.is_empty(results) =>
