@@ -36,7 +36,8 @@
    names have ended.
 
       Left out (not faults): functor application at a module literal in place of
-   a path, results that name the parameter (#3838), and programs with holes. */
+   a path, results that name the parameter (#3838), and programs with holes
+   except in the law about naming a call or its argument. */
 
 open Language;
 module Laws = Test_ModuleNameLaws;
@@ -3064,6 +3065,8 @@ let gen_call = rs => {
         "Pair(A, KA)",
         "(if true then A else KA)",
         fmt("(A : %s)", sig0),
+        /* Hide the argument's type while keeping its implementation. */
+        "(A : ?)",
         "make(1 + 1)",
       ],
       rs,
