@@ -6,7 +6,7 @@ module Request: {
   type value = {
     expr: Language.Exp.t,
     eval_info_map: Language.EvalInfo.t,
-    prev: Language.EvaluatorState.incr_eval,
+    doc: string,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -75,13 +75,22 @@ module MarshalEncoding: ENCODING;
 module SexpEncoding: ENCODING;
 let module_of_encoding: encoding => (module ENCODING);
 module Active = MarshalEncoding;
-let evaluate_sync: Request.value => Response.value;
+let evaluate_sync:
+  (~prev: Language.EvaluatorState.incr_eval, Request.value) => Response.value;
+module Held: {
+  let max_keys: int;
+  let touch_batch: Request.batch => unit;
+  let clear: unit => unit;
+  let find: (~doc: string, key) => Language.EvaluatorState.incr_eval;
+  let keep: (~doc: string, key, Response.value) => Response.value;
+};
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
   | CompletedImmediately(Response.value);
 type running = {
   request_id: int,
   key,
+  doc: string,
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
@@ -97,5 +106,6 @@ type model = {
 };
 let incremental_min_statics: int;
 let incremental_min_prev_steps: int;
-let start_evaluation: Request.value => evaluation_start;
+let start_evaluation:
+  (~prev: Language.EvaluatorState.incr_eval, Request.value) => evaluation_start;
 let install_message_handler: unit => unit;

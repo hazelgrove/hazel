@@ -1466,7 +1466,7 @@ let messages =
                   {
                     expr,
                     eval_info_map,
-                    prev: IncrEval.empty,
+                    doc: "",
                   },
                 ),
               ],
@@ -1476,7 +1476,7 @@ let messages =
           Encoding.decode_request(request);
         let sent = snd(List.hd_exn(batch));
         check(int, "sent as shared", objects(expr), objects(sent.expr));
-        let value = WorkerServer.evaluate_sync(sent);
+        let value = WorkerServer.evaluate_sync(~prev=IncrEval.empty, sent);
         let result = (value: WorkerServer.Response.value) =>
           switch (value) {
           | Ok((exp, _)) => exp

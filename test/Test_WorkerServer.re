@@ -148,6 +148,278 @@ let test_span_yojson = (): test_case(_) =>
     },
   );
 
+/* A request for [exp], keyed [key] in document [doc]. */
+let request =
+    (~key: WorkerServer.key="cell", ~doc="", exp: Exp.t)
+    : (WorkerServer.key, WorkerServer.Request.value) => {
+  let (info_map, elab) = Test_Evaluator_Incremental.statics_and_elab(exp);
+  (
+    key,
+    {
+      expr: elab,
+      eval_info_map:
+        Test_Evaluator_Incremental.eval_info_of_statics(info_map),
+      doc,
+    },
+  );
+};
+
+/* Id-preserving edit of the program's top-level `_ + n`: only the addend
+ * literal's payload changes, every id stays (the zipper keeps the ids of
+ * untouched tokens; this keeps even the edited one). */
+let set_addend = (n: int, exp: Exp.t): Exp.t => {
+  let rec go = (e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Let(p, def, body) => {
+        ...e,
+        term: Let(p, def, go(body)),
+      }
+    | BinOp(op, lhs, { term: Atom(Int(_)), _ } as rhs) => {
+        ...e,
+        term:
+          BinOp(
+            op,
+            lhs,
+            {
+              ...rhs,
+              term: Atom(Int(Bigint.of_int(n))),
+            },
+          ),
+      }
+    | _ => fail("expected `let ... in _ + n`")
+    };
+  go(exp);
+};
+
+let program = n =>
+  "let f = fun n -> n * 2 in let xs = [1, 2, 3] in (f("
+  ++ string_of_int(n)
+  ++ "), xs)";
+
+/* One run as the worker does it. */
+let run_held = ((key, v: WorkerServer.Request.value)) =>
+  WorkerServer.Held.keep(
+    ~doc=v.doc,
+    key,
+    WorkerServer.evaluate_sync(
+      ~prev=WorkerServer.Held.find(~doc=v.doc, key),
+      v,
+    ),
+  );
+
+let result_of = (r: WorkerServer.Response.value) =>
+  switch (r) {
+  | Ok((result, _)) => result
+  | Error(_) => fail("the run failed")
+  };
+
+let nothing_held = (~doc="", key) =>
+  phys_equal(WorkerServer.Held.find(~doc, key), IncrEval.empty);
+
+let test_held_by_key = () =>
+  test_case(
+    "the worker keeps each key's cache",
+    `Quick,
+    () => {
+      WorkerServer.Held.clear();
+      check(bool, "nothing is held at first", true, nothing_held("a"));
+      switch (run_held(request(~key="a", parse(program(10))))) {
+      | Ok((_, state)) =>
+        check(
+          bool,
+          "the answer leaves the cache out",
+          true,
+          phys_equal(state.incr_eval, IncrEval.empty),
+        )
+      | Error(_) => fail("the run failed")
+      };
+      check(bool, "the next run gets the cache", false, nothing_held("a"));
+      check(bool, "another key gets none", true, nothing_held("b"));
+    },
+  );
+
+let test_held_by_document = () =>
+  test_case(
+    "each document keeps its own cache under the same key",
+    `Quick,
+    () => {
+      WorkerServer.Held.clear();
+      let _ =
+        run_held(request(~key="", ~doc="scratch:A", parse(program(10))));
+      let held_a = WorkerServer.Held.find(~doc="scratch:A", "");
+      check(
+        bool,
+        "slide B does not get slide A's cache",
+        true,
+        nothing_held(~doc="scratch:B", ""),
+      );
+      let _ =
+        run_held(request(~key="", ~doc="scratch:B", parse(program(20))));
+      check(
+        bool,
+        "back on slide A, its own cache is still held",
+        true,
+        phys_equal(WorkerServer.Held.find(~doc="scratch:A", ""), held_a),
+      );
+    },
+  );
+
+/* Uses an id-preserving edit: re-parsing would mint fresh ids, leaving
+ * nothing in the held cache to reuse. */
+let test_held_same_result = () =>
+  test_case(
+    "an edit reuses the held cache and gives the same result",
+    `Quick,
+    () => {
+      WorkerServer.Held.clear();
+      let exp1 = parse("let x = 1 + 2 in let y = x + 10 in y + 7");
+      let _ = run_held(request(~key="a", exp1));
+      let exp2 = set_addend(2, exp1);
+      check(
+        bool,
+        "the held cache has something to reuse for the edit",
+        true,
+        Test_Evaluator_Incremental.has_reuse(
+          Test_Evaluator_Incremental.rerun(
+            ~prev=WorkerServer.Held.find(~doc="", "a"),
+            exp2,
+          ),
+        ),
+      );
+      let held = result_of(run_held(request(~key="a", exp2)));
+      let fresh =
+        result_of(
+          WorkerServer.evaluate_sync(
+            ~prev=IncrEval.empty,
+            snd(request(exp2)),
+          ),
+        );
+      check(
+        bool,
+        "the same as a fresh run",
+        true,
+        Exp.fast_equal(held, fresh),
+      );
+    },
+  );
+
+let test_held_dropped_on_failure = () =>
+  test_case(
+    "a failed run keeps nothing",
+    `Quick,
+    () => {
+      WorkerServer.Held.clear();
+      let _ = run_held(request(~key="a", parse(program(10))));
+      let _ =
+        WorkerServer.Held.keep(~doc="", "a", Error(ProgramResult.Timeout));
+      check(bool, "no cache after a failure", true, nothing_held("a"));
+    },
+  );
+
+/* nothing_held asks Held.find, which counts as a use of a held key: the
+   checks below are ordered with that in mind. */
+let test_held_bound = () =>
+  test_case(
+    "past max_keys, a new key takes the place of the least recently used",
+    `Quick,
+    () => {
+      WorkerServer.Held.clear();
+      let response =
+        WorkerServer.evaluate_sync(
+          ~prev=IncrEval.empty,
+          snd(request(parse(program(10)))),
+        );
+      let keep = key =>
+        ignore(WorkerServer.Held.keep(~doc="", key, response));
+      let max = WorkerServer.Held.max_keys;
+      for (i in 1 to max) {
+        keep(string_of_int(i));
+      };
+      /* re-keeping key 1 makes it the most recent, and evicts nothing;
+         key 2 is now the least recently used */
+      keep("1");
+      keep("one more");
+      check(
+        bool,
+        "a new key past the bound is held",
+        false,
+        nothing_held("one more"),
+      );
+      check(
+        bool,
+        "the least recently used is dropped",
+        true,
+        nothing_held("2"),
+      );
+      check(
+        bool,
+        "and every other key is still held",
+        true,
+        List.for_all(List.init(max, ~f=i => string_of_int(i + 1)), ~f=key =>
+          String.equal(key, "2") || !nothing_held(key)
+        ),
+      );
+    },
+  );
+
+let test_held_bound_spares_document_in_use = () =>
+  test_case(
+    "the document in use keeps its caches when the table is full",
+    `Quick,
+    () => {
+      WorkerServer.Held.clear();
+      let response =
+        WorkerServer.evaluate_sync(
+          ~prev=IncrEval.empty,
+          snd(request(parse(program(10)))),
+        );
+      let keep = (~doc, key) =>
+        ignore(WorkerServer.Held.keep(~doc, key, response));
+      let max = WorkerServer.Held.max_keys;
+      /* the document in use ran first, so its caches are the oldest */
+      keep(~doc="in use", "a");
+      keep(~doc="in use", "b");
+      for (i in 1 to max - 2) {
+        keep(~doc="other", string_of_int(i));
+      };
+      let doc = "in use";
+      let batch =
+        List.map(["c", "a", "b"], ~f=key =>
+          request(~doc, ~key, parse(program(10)))
+        );
+      WorkerServer.Held.touch_batch(batch);
+      keep(~doc, "c");
+      check(
+        bool,
+        "a survives c before a starts",
+        false,
+        nothing_held(~doc, "a"),
+      );
+      keep(~doc, "a");
+      check(
+        bool,
+        "b survives c and a before b starts",
+        false,
+        nothing_held(~doc, "b"),
+      );
+      keep(~doc, "b");
+      check(
+        bool,
+        "its held keys survive its new key",
+        true,
+        List.for_all(["a", "b", "c"], ~f=key =>
+          !nothing_held(~doc="in use", key)
+        ),
+      );
+      check(
+        bool,
+        "another document's oldest cache made room",
+        true,
+        nothing_held(~doc="other", "1"),
+      );
+    },
+  );
+
 /* A request that covers only some keys must not drop the rest of the one in
  * flight: Next onto a task slide re-requested YourImpl alone, and HiddenTests
  * never got its result. */
@@ -159,7 +431,7 @@ let test_supersede_keeps_other_keys = () =>
       let value: WorkerServer.Request.value = {
         expr: parse("1"),
         eval_info_map: EvalInfo.empty,
-        prev: IncrEval.empty,
+        doc: "",
       };
       let replies = ref([]);
       let callbacks = (caller): Web.WorkerClient.callbacks => {
@@ -205,7 +477,7 @@ let test_supersede_keeps_other_keys = () =>
 let supersede_value = (): WorkerServer.Request.value => {
   expr: parse("1"),
   eval_info_map: EvalInfo.empty,
-  prev: IncrEval.empty,
+  doc: "",
 };
 
 let logging_callbacks =
@@ -396,24 +668,8 @@ let test_cancel_drops_in_flight = () =>
  * large or its previous evaluation was expensive. Uses id-preserving edits —
  * re-parsing would mint fresh ids and nothing could be reused regardless of
  * the gate. */
-let request =
-    (~prev=IncrEval.empty, exp: Exp.t)
-    : (WorkerServer.key, WorkerServer.Request.value) => {
-  let (info_map, elab) = Test_Evaluator_Incremental.statics_and_elab(exp);
-  (
-    "cell",
-    {
-      expr: elab,
-      eval_info_map:
-        Test_Evaluator_Incremental.eval_info_of_statics(info_map),
-      prev,
-    },
-  );
-};
-
-/* The cache that the worker's evaluation of a request leaves. */
-let run_request = value => {
-  switch (WorkerServer.start_evaluation(value)) {
+let run_request = (~prev=IncrEval.empty, value) => {
+  switch (WorkerServer.start_evaluation(~prev, value)) {
   | CompletedImmediately(_) => fail("evaluation failed")
   | Yielding(evaluation) =>
     switch (
@@ -425,36 +681,9 @@ let run_request = value => {
   };
 };
 
-let run = (~prev=?, exp) => run_request(snd(request(~prev?, exp)));
+let run = (~prev=?, exp) => run_request(~prev?, snd(request(exp)));
 
-/* Id-preserving edit of the program's top-level `_ + n`: only the addend
- * literal's payload changes, every id stays (the zipper keeps the ids of
- * untouched tokens; this keeps even the edited one). */
-let set_addend = (n: int, exp: Exp.t): Exp.t => {
-  let rec go = (e: Exp.t): Exp.t =>
-    switch (e.term) {
-    | Let(p, def, body) => {
-        ...e,
-        term: Let(p, def, go(body)),
-      }
-    | BinOp(op, lhs, { term: Atom(Int(_)), _ } as rhs) => {
-        ...e,
-        term:
-          BinOp(
-            op,
-            lhs,
-            {
-              ...rhs,
-              term: Atom(Int(Bigint.of_int(n))),
-            },
-          ),
-      }
-    | _ => fail("expected `let ... in _ + n`")
-    };
-  go(exp);
-};
-
-/* Id of the `fib(17)` application in the elaboration. */
+/* Id of the fib(17) call after elaboration. */
 let fib_17_id = (elab: Exp.t): Id.t => {
   let found = ref(None);
   let rec strip = (e: Exp.t) =>
@@ -521,9 +750,9 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
       );
 
       let exp2 = set_addend(2, exp1);
-      let (_, req2) = request(~prev=incr1, exp2);
+      let (_, req2) = request(exp2);
       let fib_id = fib_17_id(req2.expr);
-      let incr2 = run_request(req2);
+      let incr2 = run_request(~prev=incr1, req2);
       check(
         bool,
         "the edit reuses fib(17)",
@@ -599,6 +828,48 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
     },
   );
 
+let test_slide_requests = (kind, pad): test_case(_) =>
+  test_case(
+    kind ++ " requests keep Scratch and Documentation caches separate",
+    `Quick,
+    () => {
+      /* Give both stores the very same slide, including its editor IDs. */
+      let m: Web.ScratchMode.Model.t = {
+        current: 0,
+        scratchpads: [pad()],
+      };
+      let batch = model =>
+        Web.WorkerClient.For_tests.capture_batch(() =>
+          ignore(
+            Web.Editors.Update.calculate(
+              ~settings=CoreSettings.on,
+              ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+              ~is_edited=true,
+              ~schedule_action=_ => (),
+              model,
+            ),
+          )
+        );
+      let scratch = batch(Scratch(m));
+      let docs = batch(Documentation(m));
+      check(bool, "queued a request", false, List.is_empty(scratch));
+      check(
+        list(string),
+        "same cell keys",
+        List.map(scratch, ~f=fst),
+        List.map(docs, ~f=fst),
+      );
+      List.iter2_exn(scratch, docs, ~f=((key, a), (_, b)) => {
+        check(
+          bool,
+          "distinct stores for " ++ key,
+          false,
+          String.equal(a.doc, b.doc),
+        )
+      });
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -626,6 +897,26 @@ let tests = [
       test_isomorphic(~name="Marshal", (module WorkerServer.MarshalEncoding)),
       test_isomorphic(~name="Direct", (module WorkerServer.DirectEncoding)),
       test_isomorphic(~name="Sexp", (module WorkerServer.SexpEncoding)),
+    ],
+  ),
+  (
+    "WorkerServer held cache",
+    [
+      test_held_by_key(),
+      test_held_by_document(),
+      test_held_same_result(),
+      test_held_dropped_on_failure(),
+      test_held_bound(),
+      test_held_bound_spares_document_in_use(),
+      test_slide_requests("code", () =>
+        Web.ScratchMode.Scratchpad.blank_code("Intro")
+      ),
+      test_slide_requests("derivation", () =>
+        Web.ScratchMode.Scratchpad.blank_drv(
+          ~settings=CoreSettings.on,
+          "Intro",
+        )
+      ),
     ],
   ),
 ];

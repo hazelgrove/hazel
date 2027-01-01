@@ -419,11 +419,14 @@ let test_superseded_evaluation = () => {
       term,
     );
   let last_request = (): WorkerServer.Request.value => List.hd_exn(requests^);
+  WorkerServer.Held.clear();
+  let previous = () =>
+    WorkerServer.Held.find(~doc=last_request().doc, "cell");
   let start = () => {
-    let { expr, eval_info_map, prev }: WorkerServer.Request.value =
+    let { expr, eval_info_map, _ }: WorkerServer.Request.value =
       last_request();
     Evaluator.start_yielding_evaluation(
-      ~prev,
+      ~prev=previous(),
       ~eval_info=eval_info_map,
       ~env=Builtins.env_init,
       expr,
@@ -434,12 +437,22 @@ let test_superseded_evaluation = () => {
       Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
     ) {
     | EvaluationCompleted((result, state)) =>
-      Web.EvalResult.Update.UpdateResult(
-        ResultOk({
-          result,
-          state,
-        }),
-      )
+      switch (
+        WorkerServer.Held.keep(
+          ~doc=last_request().doc,
+          "cell",
+          Ok((result, state)),
+        )
+      ) {
+      | Ok((result, state)) =>
+        Web.EvalResult.Update.UpdateResult(
+          ResultOk({
+            result,
+            state,
+          }),
+        )
+      | Error(_) => fail("the completed evaluation failed")
+      }
     | EvaluationYielded(_) => fail("evaluation yielded")
     };
   let reused = model =>
@@ -453,13 +466,13 @@ let test_superseded_evaluation = () => {
 
   let model = calculate(Web.EvalResult.Model.init, exp);
   let model = update(model, exp, StartStreamingEval);
+  let finished = previous();
   let model = update(model, exp, finish(start()));
-  let finished = last_request().prev;
   check(bool, "the first has no cache", true, IncrEval.is_empty(finished));
   check(int, "and reuses nothing", 0, reused(model));
 
   let model = calculate(model, edited(101));
-  let cache = last_request().prev;
+  let cache = previous();
   check(bool, "the second has one", false, IncrEval.is_empty(cache));
   let model = update(model, edited(101), StartStreamingEval);
   check(int, "no marks when it starts", 0, reused(model));
@@ -481,12 +494,30 @@ let test_superseded_evaluation = () => {
     bool,
     "a third has the cache that the second had",
     true,
-    phys_equal(last_request().prev, cache),
+    phys_equal(previous(), cache),
   );
   check(int, "and no marks yet", 0, reused(superseding));
 
   let model = update(model, edited(101), finish(evaluation));
-  check(bool, "all marks at the end", true, reused(model) >= 2);
+  let frozen = IncrEval.frozen_ids(previous());
+  check(
+    bool,
+    "both parts reused",
+    true,
+    Id.Map.length(previous().reused) >= 2,
+  );
+  check(bool, "there are frozen marks", true, !List.is_empty(frozen));
+  check(
+    bool,
+    "all marks at the end",
+    true,
+    List.equal(
+      Id.equal,
+      frozen,
+      IncrEval.frozen_ids(Web.EvalResult.Model.latest_incr_eval(model)),
+    ),
+  );
+  WorkerServer.Held.clear();
 };
 
 let tests = (

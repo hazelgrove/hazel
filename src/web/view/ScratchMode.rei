@@ -136,6 +136,7 @@ module Update: {
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
       ~schedule_action: t => unit,
       ~is_edited: bool,
+      ~is_documentation: bool,
       Model.t
     ) =>
     Model.t;

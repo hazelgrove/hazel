@@ -1026,12 +1026,19 @@ module Update = {
     };
   };
 
+  /* The held cache's document key. Scratch and Documentation keep separate
+     stores, so the mode is part of the key: same-named slides in the two
+     never share a cache. */
+  let held_doc_key = (~is_documentation: bool, name: string): string =>
+    (is_documentation ? "documentation:" : "scratch:") ++ name;
+
   let calculate =
       (
         ~settings,
         ~autoprobe_mode,
         ~schedule_action,
         ~is_edited,
+        ~is_documentation,
         model: Model.t,
       )
       : Model.t => {
@@ -1051,7 +1058,17 @@ module Update = {
       let queue_worker =
         Some(
           (req_value: WorkerServer.Request.value) => {
-            worker_request := worker_request^ @ [("", req_value)]
+            worker_request :=
+              worker_request^
+              @ [
+                (
+                  "",
+                  {
+                    ...req_value,
+                    doc: held_doc_key(~is_documentation, scratchpad.name),
+                  },
+                ),
+              ]
           },
         );
       let new_ed =
@@ -1095,6 +1112,7 @@ module Update = {
     | Drv(m) =>
       let new_m =
         DerivationExerciseMode.Update.calculate(
+          ~doc=held_doc_key(~is_documentation, scratchpad.name),
           ~settings,
           ~autoprobe_mode,
           ~is_edited,

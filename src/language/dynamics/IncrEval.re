@@ -59,6 +59,8 @@ type t('state) = {
   reused: Id.Map.t(unit),
   /* Steps of the evaluation that produced this cache. */
   steps: int,
+  /* The page can paint reused subtrees after the worker strips entries. */
+  frozen_without_entries: list(Id.t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -77,6 +79,7 @@ let empty: t('state) = {
   entries: Id.Map.empty,
   reused: Id.Map.empty,
   steps: 0,
+  frozen_without_entries: [],
 };
 
 let empty_outbox: outbox('state) = {
@@ -231,11 +234,13 @@ let visible_ids = (~finished, incr: t('state)): list(Id.t) =>
 
 /* What was not evaluated again: the frozen debug tint paints these. */
 let frozen_ids = (incr: t('state)): list(Id.t) =>
-  ids_under(
-    Id.Map.filteri(incr.entries, ~f=(~key as id, ~data as _) =>
-      Id.Map.mem(incr.reused, id)
-    ),
-  );
+  is_empty(incr)
+    ? incr.frozen_without_entries
+    : ids_under(
+        Id.Map.filteri(incr.entries, ~f=(~key as id, ~data as _) =>
+          Id.Map.mem(incr.reused, id)
+        ),
+      );
 
 /* Whether a projection of an entry's reuse map is the one there is now.
  *

@@ -431,6 +431,7 @@ module Update = {
 
   let calculate =
       (
+        ~doc=?,
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
@@ -444,9 +445,24 @@ module Update = {
       );
     let stitched_elabs = DerivationExercise.stitch_term(model.editors);
     let worker_request = ref([]);
-    let queue_worker = (pos, expr) => {
+    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
+      /* each exercise its own document, so two exercises' positions do not
+         share the worker's caches (#2606 review) */
       worker_request :=
-        worker_request^ @ [(pos |> DerivationExercise.key_for_statics, expr)];
+        worker_request^
+        @ [
+          (
+            pos |> DerivationExercise.key_for_statics,
+            {
+              ...req_value,
+              doc:
+                Option.value(
+                  doc,
+                  ~default="derivation:" ++ Id.to_string(model.editors.id),
+                ),
+            },
+          ),
+        ];
     };
     let cells: DerivationExercise.stitched(CellEditor.Model.t) =
       DerivationExercise.map_stitched(

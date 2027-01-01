@@ -268,7 +268,7 @@ let supersede =
   | None => (batch, callbacks)
   | Some(prev) =>
     /* Invariant: a key is absent from [batch] only because its inputs did not
-       change, so the old request's expr/prev for it are still current. A
+       change, so the old request's value for it is still current. A
        caller that omits a cell for any other reason (say, after an edit)
        would get the stale value evaluated and delivered as if fresh. */
     let carried =
@@ -351,3 +351,24 @@ let request =
     start_eval_timeout(latest);
     start_ack_timeout(~cold_start=false, latest);
   };
+
+module For_tests = {
+  /* Run normal request assembly without starting a browser worker. */
+  let capture_batch = calculate => {
+    let saved = worker_ref^;
+    let sink = Js.Unsafe.js_expr("({postMessage: function() {}})");
+    Exn.protect(
+      ~finally=
+        () => {
+          cancel();
+          worker_ref := saved;
+        },
+      ~f=
+        () => {
+          worker_ref := Some(sink);
+          calculate();
+          Option.value_exn(latest_request^).request.batch;
+        },
+    );
+  };
+};
