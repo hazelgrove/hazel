@@ -29,28 +29,28 @@ let segments_for_token = (token: string): list(segment) => {
          (acc, cluster) =>
            if (String.equal(cluster, "")) {
              acc;
-           } else if (Unicode.is_invisible_cluster(cluster)) {
-             [
-               Invisible(cluster, Unicode.Width.classify_cluster(cluster)),
-               ...acc,
-             ];
-           } else if (Unicode.Width.is_wide_cluster(cluster)
-                      /* A join can start with a narrow character, e.g. a text heart. */
-                      || String.is_substring(
-                           cluster,
-                           ~substring="\xe2\x80\x8d",
-                         )) {
-             [
-               Grapheme(cluster, Unicode.Width.classify_cluster(cluster)),
-               ...acc,
-             ];
            } else {
-             switch (acc) {
-             | [Text(existing), ...rest] => [
-                 Text(existing ++ cluster),
-                 ...rest,
-               ]
-             | _ => [Text(cluster), ...acc]
+             let width = Unicode.Width.classify_cluster(cluster);
+             if (Unicode.is_invisible_cluster(cluster)) {
+               [Invisible(cluster, width), ...acc];
+             } else {
+               switch (width) {
+               /* A join can start with a narrow base such as a text heart. */
+               | One when !Unicode.Width.has_zwj(cluster) =>
+                 switch (acc) {
+                 | [Text(existing), ...rest] => [
+                     Text(existing ++ cluster),
+                     ...rest,
+                   ]
+                 | []
+                 | [Grapheme(_) | Invisible(_), ..._] => [
+                     Text(cluster),
+                     ...acc,
+                   ]
+                 }
+               | One
+               | Two => [Grapheme(cluster, width), ...acc]
+               };
              };
            },
        ~init=[],
