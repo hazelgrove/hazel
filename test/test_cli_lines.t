@@ -136,3 +136,16 @@ second pair has distinct operands, so neither invocation is missing.
     --> -:1:17
     --> -:1:42
     --> -:1:52
+
+A pin discards an unused option. Its spelling still counts in the file,
+and must not undo the grouping correction on the earlier probe.
+
+  $ printf '^^probe(x+2)*y; ^^statics_unused(1); z' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:9
+    --> -:1:14
+    --> -:1:38
+  $ printf '^^probe(1+2) * 3; test true end; ^^statics_unused(1)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test -v - >results
+  $ grep '^PASS' results
+  PASS [line 1]: test true end

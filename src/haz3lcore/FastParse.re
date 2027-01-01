@@ -345,9 +345,21 @@ let weave =
     | (None, None)
     | (Some(_), Some(_)) => String.equal(src, printed)
     };
-  /* Returns (gap before the token, the SOURCE spelling that matched).
-     The source spelling is what must land in the zipped piece: it equals
-     the segment's token except through the float-equivalence accept. */
+  let trigger_kind = (trigger: string): option(Language.ProjectorKind.t) =>
+    Option.bind(
+      Token.of_projector_invoke_base(trigger),
+      ~f=Language.ProjectorKind.of_name_opt,
+    );
+  /* A pin retains only options that select a renderer. Measure the
+     spelling in the file even when the printer omitted its option. */
+  let same_refractor = (src, printed) =>
+    literal_triggers
+    && Option.exists(trigger_kind(src), ~f=kind =>
+         Language.ProjectorKind.is_refractor(kind)
+         && trigger_kind(printed) == Some(kind)
+       );
+  /* Keep the source spelling whenever the printer chose an equivalent
+     token, so later file positions still line up. */
   let expect = (text: string): (string, string) => {
     if (idx^ >= Array.length(toks)) {
       note(
@@ -358,7 +370,8 @@ let weave =
     let t = toks[idx^];
     if (String.equal(t.text, text)
         || float_equal_toks(t.text, text)
-        || label_equal_toks(t.text, text)) {
+        || label_equal_toks(t.text, text)
+        || same_refractor(t.text, text)) {
       incr(idx);
       (t.gap, t.text);
     } else if (idx^
@@ -425,11 +438,6 @@ let weave =
      the typing parser's trigger machinery handles them. Unknown kinds
      answer None on both predicates. Token splits the ^^ prefix and the
      _opt suffix. */
-  let trigger_kind = (trigger: string): option(Language.ProjectorKind.t) =>
-    Option.bind(
-      Token.of_projector_invoke_base(trigger),
-      ~f=Language.ProjectorKind.of_name_opt,
-    );
   let trigger_is_refractor = (trigger: string): bool =>
     Option.exists(
       trigger_kind(trigger),
