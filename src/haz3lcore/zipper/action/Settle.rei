@@ -33,6 +33,7 @@ let step: (~was: Zipper.t, Zipper.t, ~root: Sort.t) => Zipper.t;
 let trigger:
   (
     ~file_end: unit => bool=?,
+    ~on_projector: (Util.Id.t, Util.Id.t) => unit=?,
     ~loading: bool=?,
     ~ci: option(Language.Info.t)=?,
     Zipper.t,
@@ -51,6 +52,7 @@ let type_text:
     ~apart: bool=?,
     /* Leave expansion to Perform while holes are temporarily marked. */
     ~defer_triggers: bool=?,
+    ~on_projector: (Util.Id.t, Util.Id.t) => unit=?,
     list(string),
     Zipper.t,
     ~root: Sort.t
