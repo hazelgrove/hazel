@@ -95,6 +95,20 @@ let toggles = ((text, start, stop, expected)) => {
 };
 
 let cases = [
+  example("deleting another hash keeps the new caret", () => {
+    let z =
+      perform(
+        at("\"##\"", 0, 3),
+        [
+          Insert("#"),
+          Move(Start),
+          Move(Local(Right, ByChar)),
+          del,
+          Insert("x"),
+        ],
+      );
+    check(string, "next key at the deletion", "\"x##\"", source(z));
+  }),
   example("a new hash scans earlier unfinished blocks once", () => {
     let text = String.concat(List.init(100, ~f=_ => "#(\n")) ++ "1";
     let z = perform(load(text), [Move(End)]);
