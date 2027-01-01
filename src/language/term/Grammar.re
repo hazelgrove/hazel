@@ -351,12 +351,7 @@ let make_annotation_memo = (): annotation_memo('a, 'b) => {
    non-empty [known_parts], and [typ_t] nodes per traversal, matching
    [Known.map] and [TypWalk.once]. */
 let map_known_with =
-    (
-      type a,
-      type b,
-      ~memo: annotation_memo(a, b),
-      f: typ_t(a) => typ_t(b),
-    )
+    (type a, type b, ~memo: annotation_memo(a, b), f: typ_t(a) => typ_t(b))
     : (known(a) => known(b)) => {
   let rec go = (k: known(a)): known(b) =>
     ObjectTable.find_or_add(memo.known_nodes, k, () =>
@@ -389,7 +384,8 @@ let map_known_with =
 };
 
 let map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
-  (f, k) => map_known_with(~memo=make_annotation_memo(), f, k);
+    (f, k) =>
+  map_known_with(~memo=make_annotation_memo(), f, k);
 
 let rec map_exp_annotation_with
         : type a b. (annotation_memo(a, b), a => b, exp_t(a)) => exp_t(b) =
@@ -685,123 +681,143 @@ and map_pat_annotation_with
 and map_typ_annotation_with
     : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, typ_t('a)) => typ_t('b) =
     (memo, f, e) =>
-  ObjectTable.find_or_add(memo.typs, e, () => {
-    let (term, annotation) = (e.term, e.annotation);
-    let new_annotation = f(annotation);
-    {
-      term:
-        switch (term) {
-      | Unknown(p) => Unknown(map_type_provenance_annotation_with(memo, f, p))
-      | Atom(c) => Atom(c)
-      | DrvQuoteTy(s) => DrvQuoteTy(s)
-      | Var(s) => Var(s)
-      | List(t) => List(map_typ_annotation_with(memo, f, t))
-      | Arrow(t1, t2) =>
-        Arrow(
-          map_typ_annotation_with(memo, f, t1),
-          map_typ_annotation_with(memo, f, t2),
-        )
-      | TypAbs(tp, t) =>
-        TypAbs(
-          map_tpat_annotation_with(memo, f, tp),
-          map_typ_annotation_with(memo, f, t),
-        )
-      | TypParamAp(t1, t2) =>
-        TypParamAp(
-          map_typ_annotation_with(memo, f, t1),
-          map_typ_annotation_with(memo, f, t2),
-        )
-      | TypTuple(ts) =>
-        TypTuple(List.map(~f=x => map_typ_annotation_with(memo, f, x), ts))
-      | Parens(t) => Parens(map_typ_annotation_with(memo, f, t))
-      | Projector(data, t) =>
-        Projector(data, map_typ_annotation_with(memo, f, t))
-      | Rec(tp, t) =>
-        Rec(
-          map_tpat_annotation_with(memo, f, tp),
-          map_typ_annotation_with(memo, f, t),
-        )
-      | Poly(tp, t) =>
-        Poly(
-          map_tpat_annotation_with(memo, f, tp),
-          map_typ_annotation_with(memo, f, t),
-        )
-      | Prod(l) =>
-        Prod(
-          List.map(
-            ~f=
-              map_tuple_entry_annotation_with(
-                memo,
-                f,
-                map_typ_annotation_with(memo),
+  ObjectTable.find_or_add(
+    memo.typs,
+    e,
+    () => {
+      let (term, annotation) = (e.term, e.annotation);
+      let new_annotation = f(annotation);
+      {
+        term:
+          switch (term) {
+          | Unknown(p) =>
+            Unknown(map_type_provenance_annotation_with(memo, f, p))
+          | Atom(c) => Atom(c)
+          | DrvQuoteTy(s) => DrvQuoteTy(s)
+          | Var(s) => Var(s)
+          | List(t) => List(map_typ_annotation_with(memo, f, t))
+          | Arrow(t1, t2) =>
+            Arrow(
+              map_typ_annotation_with(memo, f, t1),
+              map_typ_annotation_with(memo, f, t2),
+            )
+          | TypAbs(tp, t) =>
+            TypAbs(
+              map_tpat_annotation_with(memo, f, tp),
+              map_typ_annotation_with(memo, f, t),
+            )
+          | TypParamAp(t1, t2) =>
+            TypParamAp(
+              map_typ_annotation_with(memo, f, t1),
+              map_typ_annotation_with(memo, f, t2),
+            )
+          | TypTuple(ts) =>
+            TypTuple(
+              List.map(~f=x => map_typ_annotation_with(memo, f, x), ts),
+            )
+          | Parens(t) => Parens(map_typ_annotation_with(memo, f, t))
+          | Projector(data, t) =>
+            Projector(data, map_typ_annotation_with(memo, f, t))
+          | Rec(tp, t) =>
+            Rec(
+              map_tpat_annotation_with(memo, f, tp),
+              map_typ_annotation_with(memo, f, t),
+            )
+          | Poly(tp, t) =>
+            Poly(
+              map_tpat_annotation_with(memo, f, tp),
+              map_typ_annotation_with(memo, f, t),
+            )
+          | Prod(l) =>
+            Prod(
+              List.map(
+                ~f=
+                  map_tuple_entry_annotation_with(
+                    memo,
+                    f,
+                    map_typ_annotation_with(memo),
+                  ),
+                l,
               ),
-            l,
-          ),
-        )
-      | Label(l) => Label(l)
-      | Deferral => Deferral
-      | Sum(m) =>
-        Sum(ConstructorMap.map_preserving(map_typ_annotation_with(memo, f), m))
-      | ProdProjection(t, l) =>
-        ProdProjection(
-          map_typ_annotation_with(memo, f, t),
-          map_label_annotation_with(memo, f, l),
-        )
-      | ProdExtension(t1, t2) =>
-        ProdExtension(
-          map_typ_annotation_with(memo, f, t1),
-          map_typ_annotation_with(memo, f, t2),
-        )
-      | Sig(Open(items)) =>
-        Sig(Open(List.map(~f=map_sig_annotation_with(memo, f), items)))
-      | Sig(Closed(items)) =>
-        Sig(Closed(ClosedSig.map(map_sig_annotation_with(memo, f), items)))
-      | TypeMember(name) => TypeMember(name)
-      | Path(Select(p, kind, l)) =>
-        Path(
-          Select(
-            map_typ_annotation_with(memo, f, p),
-            kind,
-            map_label_annotation_with(memo, f, l),
-          ),
-        )
-      | Path(Literal(a)) => Path(Literal(a))
-      | Path(Call(f', x)) =>
-        Path(
-          Call(
-            map_typ_annotation_with(memo, f, f'),
-            map_typ_annotation_with(memo, f, x),
-          ),
-        )
-      | Path(Instantiate(p, t)) =>
-        Path(
-          Instantiate(
-            map_typ_annotation_with(memo, f, p),
-            map_typ_annotation_with(memo, f, t),
-          ),
-        )
-      | Path(Narrow(p, t)) =>
-        Path(
-          Narrow(
-            map_typ_annotation_with(memo, f, p),
-            map_typ_annotation_with(memo, f, t),
-          ),
-        )
-      | Path(This) => Path(This)
-      | Path(Hidden({ name, thing, typ, known })) =>
-        Path(
-          Hidden({
-            name,
-            thing,
-            typ: map_typ_annotation_with(memo, f, typ),
-            known:
-              map_known_with(~memo, map_typ_annotation_with(memo, f), known),
-          }),
-        )
-      },
-      annotation: new_annotation,
-    };
-  })
+            )
+          | Label(l) => Label(l)
+          | Deferral => Deferral
+          | Sum(m) =>
+            Sum(
+              ConstructorMap.map_preserving(
+                map_typ_annotation_with(memo, f),
+                m,
+              ),
+            )
+          | ProdProjection(t, l) =>
+            ProdProjection(
+              map_typ_annotation_with(memo, f, t),
+              map_label_annotation_with(memo, f, l),
+            )
+          | ProdExtension(t1, t2) =>
+            ProdExtension(
+              map_typ_annotation_with(memo, f, t1),
+              map_typ_annotation_with(memo, f, t2),
+            )
+          | Sig(Open(items)) =>
+            Sig(Open(List.map(~f=map_sig_annotation_with(memo, f), items)))
+          | Sig(Closed(items)) =>
+            Sig(
+              Closed(
+                ClosedSig.map(map_sig_annotation_with(memo, f), items),
+              ),
+            )
+          | TypeMember(name) => TypeMember(name)
+          | Path(Select(p, kind, l)) =>
+            Path(
+              Select(
+                map_typ_annotation_with(memo, f, p),
+                kind,
+                map_label_annotation_with(memo, f, l),
+              ),
+            )
+          | Path(Literal(a)) => Path(Literal(a))
+          | Path(Call(f', x)) =>
+            Path(
+              Call(
+                map_typ_annotation_with(memo, f, f'),
+                map_typ_annotation_with(memo, f, x),
+              ),
+            )
+          | Path(Instantiate(p, t)) =>
+            Path(
+              Instantiate(
+                map_typ_annotation_with(memo, f, p),
+                map_typ_annotation_with(memo, f, t),
+              ),
+            )
+          | Path(Narrow(p, t)) =>
+            Path(
+              Narrow(
+                map_typ_annotation_with(memo, f, p),
+                map_typ_annotation_with(memo, f, t),
+              ),
+            )
+          | Path(This) => Path(This)
+          | Path(Hidden({ name, thing, typ, known })) =>
+            Path(
+              Hidden({
+                name,
+                thing,
+                typ: map_typ_annotation_with(memo, f, typ),
+                known:
+                  map_known_with(
+                    ~memo,
+                    map_typ_annotation_with(memo, f),
+                    known,
+                  ),
+              }),
+            )
+          },
+        annotation: new_annotation,
+      };
+    },
+  )
 and map_tpat_annotation_with
     : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, tpat_t('a)) => tpat_t('b) =
     (memo, f, e) => {
@@ -974,7 +990,7 @@ and map_tuple_entry_annotation_with
           annotation_memo('a, 'b),
           'a => 'b,
           ('a => 'b, 'e1) => 'e2,
-          tuple_entry('a, 'e1),
+          tuple_entry('a, 'e1)
         ) =>
         tuple_entry('b, 'e2)
        =
@@ -1030,7 +1046,10 @@ and map_type_provenance_annotation_with
   };
 }
 and map_type_hole_annotation_with
-    : 'a 'b. (annotation_memo('a, 'b), 'a => 'b, type_hole('a)) => type_hole('b) =
+    :
+        'a 'b.
+        (annotation_memo('a, 'b), 'a => 'b, type_hole('a)) => type_hole('b)
+       =
     (memo, f, e) => {
   switch (e) {
   | Invalid(s) => Invalid(s)
@@ -1061,7 +1080,12 @@ let map_mpat_annotation = (f, e) =>
 let map_hyp_annotation = (f, e) =>
   map_hyp_annotation_with(make_annotation_memo(), f, e);
 let map_tuple_entry_annotation = (f, map_value, entry) =>
-  map_tuple_entry_annotation_with(make_annotation_memo(), f, map_value, entry);
+  map_tuple_entry_annotation_with(
+    make_annotation_memo(),
+    f,
+    map_value,
+    entry,
+  );
 let map_label_annotation = (f, e) =>
   map_label_annotation_with(make_annotation_memo(), f, e);
 let map_stepper_filter_kind_annotation = (f, e) =>

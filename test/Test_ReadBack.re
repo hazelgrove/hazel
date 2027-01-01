@@ -1765,10 +1765,8 @@ let tests = [
             false,
             same_outside_argument_holes(with_hole, bad_b),
           );
-          let nullary_a =
-            Option.value_exn(Typed.read("(w (1, 2), f())"));
-          let unit_b =
-            Option.value_exn(Typed.read("(w(1, 2), f(()))"));
+          let nullary_a = Option.value_exn(Typed.read("(w (1, 2), f())"));
+          let unit_b = Option.value_exn(Typed.read("(w(1, 2), f(()))"));
           let nullary_with_hole =
             Exp.map_term(
               ~f_exp=

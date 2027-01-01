@@ -174,7 +174,8 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
     | Cons(_)
     | Constructor(_, Some(Some(_))) => true
     | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => arrow(t)
-    | Asc({ term: Module(_), _ }, ty) when Option.is_some(guard(ty)) => true
+    | Asc({ term: Module(_), _ }, ty) when Option.is_some(guard(ty)) =>
+      true
     | Asc(_) => callable(v) || Option.is_some(parameters(v))
     /* An indeterminate term may still turn out to have the label. */
     | _ => false

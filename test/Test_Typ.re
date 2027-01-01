@@ -5404,20 +5404,16 @@ let known_memoization_tests = {
     );
   };
   let syn_of_v = (depth: int): Typ.t => {
-    let e =
-      Test_Statics_Prelude.parse_exp(diamond_program(depth));
+    let e = Test_Statics_Prelude.parse_exp(diamond_program(depth));
     let info_map = Test_Statics_Prelude.statics(e);
     let found =
       Id.Map.data(info_map)
-      |> List.find_map(~f=
-           fun
-           | Info.InfoExp({
-               user_term: { term: Var("v"), _ },
-               syn_ty,
-               _,
-             }) =>
-             Some(syn_ty)
-           | _ => None,
+      |> List.find_map(
+           ~f=
+             fun
+             | Info.InfoExp({ user_term: { term: Var("v"), _ }, syn_ty, _ }) =>
+               Some(syn_ty)
+             | _ => None,
          );
     Option.value_exn(found);
   };
@@ -5515,8 +5511,7 @@ let known_memoization_tests = {
             Grammar.map_typ_annotation(
               (ann: IdTagged.IdTag.t) => {
                 incr(ann_calls);
-                seen_ids :=
-                  List.fold(ann.ids, ~init=seen_ids^, ~f=Id.Set.add);
+                seen_ids := List.fold(ann.ids, ~init=seen_ids^, ~f=Id.Set.add);
                 ann;
               },
               pair,

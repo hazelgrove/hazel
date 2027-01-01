@@ -1839,7 +1839,10 @@ let tests = (
             bool,
             label ++ " (closed)",
             expected,
-            Equality.semantic.typ(close(parse_typ(a)), close(parse_typ(b))),
+            Equality.semantic.typ(
+              close(parse_typ(a)),
+              close(parse_typ(b)),
+            ),
           );
         };
         check_both(
@@ -1896,9 +1899,9 @@ let tests = (
       },
     ),
   ]
+  /* Property law for Equality.semantic.typ vs Compare.types on closed
+     hole-free types with parameterized abstract type declarations. */
   @ {
-    /* Property law for Equality.semantic.typ vs Compare.types on closed
-       hole-free types with parameterized abstract type declarations. */
     let compare_equal = (t1, t2) =>
       switch (Compare.types(Equal, Ctx.empty, t1, t2)) {
       | Yes(_) => Some(true)
@@ -1962,7 +1965,7 @@ let tests = (
     };
     let gen_closed_sig_pair = {
       open QCheck.Gen;
-      let (let*) = bind;
+      let ( let* ) = bind;
       let (let+) = (g, f) => map(f, g);
       let var_pool = ["a", "b", "c", "d"];
       let alt_pool = [|"p", "q", "r", "s"|];

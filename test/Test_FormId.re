@@ -873,9 +873,13 @@ let tests = (
         let check_linear = (label, mk_run, expected_tokens) => {
           let (n1, n2) = (500, 2000);
           let (toks1, w1) =
-            Form.with_tokens_of_run_work(() => Form.tokens_of_run(mk_run(n1)));
+            Form.with_tokens_of_run_work(() =>
+              Form.tokens_of_run(mk_run(n1))
+            );
           let (toks2, w2) =
-            Form.with_tokens_of_run_work(() => Form.tokens_of_run(mk_run(n2)));
+            Form.with_tokens_of_run_work(() =>
+              Form.tokens_of_run(mk_run(n2))
+            );
           check(list(string), label ++ " (n1)", expected_tokens(n1), toks1);
           check(list(string), label ++ " (n2)", expected_tokens(n2), toks2);
           check(
@@ -938,9 +942,9 @@ let tests = (
       },
     ),
   ]
+  /* Reference specification: left-to-right incremental fold using
+     Form.is_potential_token directly. */
   @ {
-    /* Reference specification: left-to-right incremental fold using
-       Form.is_potential_token directly. */
     let ref_tokens_of_run = (run: string): list(Token.t) =>
       Token.to_list(run)
       |> List.fold(~init=[], ~f=(tokens, char) =>
@@ -1022,7 +1026,7 @@ let tests = (
     |];
     let gen_run = {
       open QCheck.Gen;
-      let (let*) = bind;
+      let ( let* ) = bind;
       let (let+) = (g, f) => map(f, g);
       let* len = int_range(0, 24);
       let+ parts = list_size(return(len), oneof_array(alphabet));
