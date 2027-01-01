@@ -26,11 +26,15 @@ module Update: {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t)
     | DrawerRows(Haz3lcore.CachedSyntax.owner, int);
+  [@deriving eq]
   type mode =
     | Editable
     | ReadOnly
     | ProveOnly;
   let takes: (mode, ContextMenu.command) => bool;
+  /* The editor for a cell that now takes this: a probe's open steps are closed
+     if the cell would take neither a step nor the closing of them. */
+  let without_rejected_steps: (mode, Haz3lcore.Editor.t) => Haz3lcore.Editor.t;
   let update:
     (~settings: Settings.t, ~mode: mode, t, Model.t) => Updated.t(Model.t);
   /* The run that the result's dynamics come from; Unsettled also while an

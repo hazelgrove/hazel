@@ -120,27 +120,28 @@ let settings = {
   instructor_mode: true,
 };
 
+let blank_code =
+  CodeExercise.blank_spec(
+    ~title="",
+    ~module_name="",
+    ~point_distribution={
+      test_validation: 1,
+      mutation_testing: 1,
+      impl_grading: 1,
+    },
+    ~required_tests=1,
+    ~provided_tests=1,
+    ~num_wrong_impls=0,
+  );
+
 let code_exercise = () => {
   let pos = CodeExercise.YourImpl;
-  let blank =
-    CodeExercise.blank_spec(
-      ~title="",
-      ~module_name="",
-      ~point_distribution={
-        test_validation: 1,
-        mutation_testing: 1,
-        impl_grading: 1,
-      },
-      ~required_tests=1,
-      ~provided_tests=1,
-      ~num_wrong_impls=0,
-    );
   keeps_drawer(
     ~init=
       CodeExerciseMode.Model.of_spec(
         ~settings=settings.core,
         ~instructor_mode=true,
-        CodeExercise.put_main_editor(~selection=pos, blank, code()),
+        CodeExercise.put_main_editor(~selection=pos, blank_code, code()),
       ),
     ~update=CodeExerciseMode.Update.update(~settings, ~schedule_action=()),
     ~calculate=CodeExerciseMode.Update.calculate,
@@ -192,9 +193,112 @@ let derivation = () =>
         ),
   );
 
+/* As an instructor, steps are opened in cells of every kind of exercise. For a
+   student they close where a step or Close would be refused, also in the
+   exercises that are not on the screen, and nothing else changes. */
+let role_changes = () => {
+  let steps = (editor: Editor.t) => editor.state.zipper.refractors.stepping;
+  let opened = zipper => {
+    let editor = Editor.Model.mk(zipper, ~root=Exp);
+    let span: Language.Sample.span_ref = {
+      probe_id: Test_ProbeSteps.probe_id(editor.state.zipper),
+      stack: [],
+      opened: None,
+    };
+    let editor = {
+      ...editor,
+      state: {
+        ...editor.state,
+        zipper:
+          Zipper.update_refractors(editor.state.zipper, r =>
+            {
+              ...r,
+              stepping: Some(span),
+            }
+          ),
+      },
+    };
+    check(bool, "steps are open", true, Option.is_some(steps(editor)));
+    editor;
+  };
+  let code_model =
+    CodeExerciseMode.Model.of_spec(
+      ~settings=settings.core,
+      ~instructor_mode=true,
+      blank_code,
+    );
+  let code_model = {
+    ...code_model,
+    editors: {
+      ...code_model.editors,
+      prelude: opened(code()),
+      your_impl: opened(code()),
+    },
+  };
+  let derivation_model =
+    DerivationExerciseMode.Model.of_spec(
+      ~settings=settings.core,
+      ~instructor_mode=true,
+      DerivationExercise.blank_spec(~title="", ~module_name=""),
+    );
+  let derivation_model = {
+    ...derivation_model,
+    editors: {
+      ...derivation_model.editors,
+      prelude: opened(code()),
+      setup: opened(code()),
+    },
+  };
+  let m =
+    Test_Undo.with_editors(
+      Test_Undo.mk_model(),
+      Exercises({
+        current: 0,
+        exercises: [Code(code_model), Derivation(derivation_model)],
+      }),
+    );
+  let open_steps = (m: History.Model.t) =>
+    switch (m.current.editors) {
+    | Exercises({
+        exercises: [Code({ editors: c, _ }), Derivation({ editors: d, _ })],
+        _,
+      }) =>
+      List.map(
+        [c.prelude, c.your_impl, d.prelude, d.setup],
+        ~f=editor => {
+          check(
+            string,
+            "the program",
+            Editor.Model.to_string(opened(code())),
+            Editor.Model.to_string(editor),
+          );
+          Option.is_some(steps(editor));
+        },
+      )
+    | _ => fail("expected the two exercises")
+    };
+  let toggle = Test_Undo.(apply(_, set(InstructorMode)));
+  let as_instructor = toggle(m);
+  let check_open = (msg, expected, m) =>
+    check(list(bool), msg, expected, open_steps(m));
+  check_open("as an instructor", [true, true, true, true], as_instructor);
+  let as_student = toggle(as_instructor);
+  check_open("as a student", [false, true, false, true], as_student);
+  check_open(
+    "undone",
+    [true, true, true, true],
+    Test_Undo.(apply(as_student, undo)),
+  );
+};
+
 let tests = (
   "ExerciseDrawers",
   [
+    test_case(
+      "open steps close for a student who could not use them",
+      `Quick,
+      role_changes,
+    ),
     test_case("steps in a code exercise", `Quick, code_exercise),
     test_case("steps in a tutorial", `Quick, tutorial),
     test_case("steps in a derivation exercise", `Quick, derivation),

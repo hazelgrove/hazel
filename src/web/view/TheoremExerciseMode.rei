@@ -67,6 +67,7 @@ module Update: {
   /* What the prelude and theorem cells take. */
   let prelude_mode: (~instructor_mode: bool) => CellEditor.Update.mode;
   let theorem_mode: (~instructor_mode: bool) => CellEditor.Update.mode;
+  let without_rejected_steps: (~instructor_mode: bool, Model.t) => Model.t;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (

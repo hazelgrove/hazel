@@ -1558,15 +1558,21 @@ module Projectors = {
     | Takes(CellEditor.Update.mode)
     | Locked;
 
+  type step =
+    | Act(Action.t)
+    | Open_steps; /* of the first sample there is */
+
   type case = {
     /* the program's projectors, each as it starts or as it was left */
     projectors: list((Kind.t, bool)),
+    /* the roles that the user had before, and what they did in each */
+    before: list((CellEditor.Update.mode, list(step))),
     who,
     selected: bool,
-    actions: list(Action.t),
+    actions: list(step),
   };
 
-  let gen_action: QCheck.Gen.t(Action.t) = {
+  let gen_step = (mode): QCheck.Gen.t(step) => {
     open QCheck.Gen;
     let side = oneof_list([Util.Direction.Left, Right]);
     let chunk = oneof_list([Action.ByChar, ByToken, BySmart]);
@@ -1612,41 +1618,18 @@ module Projectors = {
         map(i => Action.JoinTextLines(i, 1, 1, Left), idx),
       ]);
     oneof_weighted([
-      (4, map(m => Action.Move(m), step)),
-      (2, map(g => Action.Move(Goal(g)), goal)),
-      (2, map(m => Action.Select(Resize(m)), step)),
+      (4, map(m => Act(Move(m)), step)),
+      (2, map(g => Act(Move(Goal(g))), goal)),
+      (1, oneof_list([Act(Select(Term(Current))), Act(Copy)])),
+      (8, map(n => Act(Test_RoundtripFuzz.wide_action_of(n)), 0 -- 9999)),
+      (1, oneof_list([Act(Introduce), Act(Probe(ToggleStatics))])),
+      /* These name projectors that there may not be, which an editable cell
+         is never asked for. */
       (
-        2,
-        oneof_list([
-          Action.Select(All),
-          Select(Term(Current)),
-          Unselect,
-          Copy,
-        ]),
+        CellEditor.Update.equal_mode(mode, Editable) ? 0 : 4,
+        map(p => Act(Project(p)), project),
       ),
-      (
-        3,
-        map(s => Action.Insert(s), oneof_list(["x", "1", " ", "(", "\""])),
-      ),
-      (2, map2((d, c): Action.t => Destruct(Local(d, c)), side, chunk)),
-      (
-        3,
-        oneof_list([
-          Action.Cut,
-          Paste("2"),
-          Reparse,
-          Put_down,
-          Introduce,
-          ApplyCompletion(All),
-          Format(Pretty),
-          AdjustIndent(Right, Always),
-          ToggleLineComment,
-          Probe(ToggleManual),
-          Probe(ToggleStatics),
-          Probe(RemoveAll),
-        ]),
-      ),
-      (4, map(p => Action.Project(p), project)),
+      (1, return(Open_steps)),
     ]);
   };
 
@@ -1662,10 +1645,18 @@ module Projectors = {
         (2, return(Takes(ProveOnly))),
         (1, return(Locked)),
       ]);
+    let mode = oneof_list([CellEditor.Update.Editable, ReadOnly, ProveOnly]);
+    let* before =
+      list_size(
+        0 -- 3,
+        mode
+        >>= (mode => pair(return(mode), list_size(0 -- 3, gen_step(mode)))),
+      );
     let* selected = bool;
-    let+ actions = list_size(0 -- 6, gen_action);
+    let+ actions = list_size(0 -- 6, gen_step(ReadOnly));
     {
       projectors,
+      before,
       who,
       selected,
       actions,
@@ -1677,7 +1668,17 @@ module Projectors = {
     |> String.concat(~sep=",\n")
     |> Printf.sprintf("(0,\n%s)");
 
-  let show = ({ projectors, who, selected, actions }: case): string =>
+  let show_mode: CellEditor.Update.mode => string =
+    fun
+    | Editable => "editable"
+    | ReadOnly => "read-only"
+    | ProveOnly => "prove-only";
+  let show_step =
+    fun
+    | Act(action) => Action.show(action)
+    | Open_steps => "open the steps of a sample";
+
+  let show = ({ projectors, before, who, selected, actions }: case): string =>
     String.concat(
       ~sep="\n",
       [
@@ -1689,14 +1690,17 @@ module Projectors = {
                left ? Some(Kind.name(kind)) : None
              ),
            ),
-        switch (who) {
-        | Takes(Editable) => "editable"
-        | Takes(ReadOnly) => "read-only"
-        | Takes(ProveOnly) => "prove-only"
-        | Locked => "locked"
-        },
-        selected ? "selected" : "not selected",
-        ...List.map(~f=Action.show, actions),
+        ...List.concat_map(before, ~f=((mode, steps)) =>
+             [show_mode(mode), ...List.map(~f=show_step, steps)]
+           )
+           @ [
+             switch (who) {
+             | Takes(mode) => show_mode(mode)
+             | Locked => "locked"
+             },
+             selected ? "selected" : "not selected",
+             ...List.map(~f=show_step, actions),
+           ],
       ],
     );
 
@@ -1713,13 +1717,28 @@ module Projectors = {
           QCheck.Shrink.list(case.projectors),
         ),
       ),
-      QCheck.Iter.map(
-        actions =>
-          {
-            ...case,
-            actions,
-          },
-        QCheck.Shrink.list(case.actions),
+      QCheck.Iter.append(
+        QCheck.Iter.map(
+          before =>
+            {
+              ...case,
+              before,
+            },
+          QCheck.Shrink.list(
+            ~shrink=
+              ((mode, steps), yield) =>
+                QCheck.Shrink.list(steps, steps => yield((mode, steps))),
+            case.before,
+          ),
+        ),
+        QCheck.Iter.map(
+          actions =>
+            {
+              ...case,
+              actions,
+            },
+          QCheck.Shrink.list(case.actions),
+        ),
       ),
     );
 
@@ -1732,9 +1751,33 @@ module Projectors = {
         cell,
       )
     ) {
-    /* as when there is nothing to select or to go to */
-    | exception (Action.Failure.Exception(_)) => cell
+    /* there is nowhere to go, or nothing to select */
+    | exception (Action.Failure.Exception(Cant_move | Cant_select)) => cell
+    /* and an edit may not apply where it is */
+    | exception (Action.Failure.Exception(_))
+        when CellEditor.Update.equal_mode(mode, Editable) => cell
     | updated => updated.model
+    };
+
+  /* The first sample of the cell's last run. */
+  let sample = (cell: CellEditor.Model.t) =>
+    EvalResult.Model.dynamics(cell.result)
+    |> Util.Id.Map.data
+    |> List.find_map(~f=List.hd);
+
+  let take = (~mode, step, cell) =>
+    switch (step) {
+    | Act(action) => update(~mode, action, cell)
+    | Open_steps =>
+      switch (sample(cell)) {
+      | Some(sample) =>
+        update(
+          ~mode,
+          Probe(ShowSteps(Language.Sample.ref_of_sample(sample))),
+          cell,
+        )
+      | None => cell
+      }
     };
 
   /* The projectors by kind, each with the index that actions have for it. */
@@ -1839,25 +1882,48 @@ module Projectors = {
     };
   };
 
-  let holds = ({ projectors, who, selected, actions }: case): bool => {
-    let start = cell_of(projectors);
-    let cell =
-      switch (who) {
-      | Locked => start
-      | Takes(mode) =>
-        List.fold(actions, ~init=start, ~f=(cell, action) =>
-          update(~mode, action, cell)
-        )
-        |> Probes.calculate(~is_edited=true)
-      };
-    if (!Poly.equal(content(start), content(cell))) {
+  /* The user has this role now and does this. Only an editable cell changes. */
+  let in_role = (cell: CellEditor.Model.t, (mode, steps)) => {
+    let start =
+      CellEditor.Model.with_editor(
+        CellEditor.Update.without_rejected_steps(mode, cell.editor.editor),
+        cell,
+      )
+      |> Probes.calculate(~is_edited=false);
+    let after =
+      List.fold(steps, ~init=start, ~f=(cell, step) =>
+        CellEditor.Update.equal_mode(mode, Editable)
+          ? take(~mode, step, cell) |> Probes.calculate(~is_edited=true)
+          : take(~mode, step, cell)
+      )
+      |> Probes.calculate(~is_edited=true);
+    if (!CellEditor.Update.equal_mode(mode, Editable)
+        && !Poly.equal(content(start), content(after))) {
       QCheck.Test.fail_report("an action changed the cell");
     };
+    after;
+  };
+
+  let holds = ({ projectors, before, who, selected, actions }: case): bool => {
+    let start = List.fold(before, ~init=cell_of(projectors), ~f=in_role);
+    let cell =
+      switch (who) {
+      | Locked => in_role(start, (ReadOnly, []))
+      | Takes(mode) => in_role(start, (mode, actions))
+      };
+    let edited =
+      List.exists(before, ~f=((mode, steps)) =>
+        CellEditor.Update.equal_mode(mode, Editable) && !List.is_empty(steps)
+      );
     let done_ = ref([]);
     let drawn =
       view(~who, ~selected, ~did=what => done_ := what @ done_^, cell);
+    if (!List.is_empty(H.select(drawn, ~selector=".steps-drawer"))) {
+      QCheck.Test.fail_report("steps are open that take nothing");
+    };
     List.iter(projectors, ~f=((kind, _)) =>
       switch (projectors_of(kind, drawn)) {
+      | [] when edited => ()
       | [] => QCheck.Test.fail_reportf("no %s is drawn", Kind.name(kind))
       | drawn =>
         if (Option.is_none(to_read(kind))

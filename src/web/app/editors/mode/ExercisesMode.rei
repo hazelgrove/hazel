@@ -107,6 +107,9 @@ module Update: {
     | ExportTransitionary;
   let export_exercise_module: Model.t => unit;
   let export_transitionary: Model.t => unit;
+  /* For the user who now has the page: what is left open of a probe's steps in
+     a cell that no longer takes them is closed. */
+  let without_rejected_steps: (~instructor_mode: bool, Model.t) => Model.t;
   let update:
     (~globals: Globals.t, ~schedule_action: 'a, t, Model.t) =>
     Updated.t(Model.t);

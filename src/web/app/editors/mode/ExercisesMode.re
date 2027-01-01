@@ -437,6 +437,37 @@ module Update = {
     JsUtil.download_string_file(~filename, ~content_type, ~contents);
   };
 
+  let without_rejected_steps = (~instructor_mode, model: Model.t): Model.t => {
+    ...model,
+    exercises:
+      List.map(
+        model.exercises,
+        ~f=
+          fun
+          | Model.Code(m) =>
+            Model.Code(
+              CodeExerciseMode.Update.without_rejected_steps(
+                ~instructor_mode,
+                m,
+              ),
+            )
+          | Derivation(m) =>
+            Derivation(
+              DerivationExerciseMode.Update.without_rejected_steps(
+                ~instructor_mode,
+                m,
+              ),
+            )
+          | Theorem(m) =>
+            Theorem(
+              TheoremExerciseMode.Update.without_rejected_steps(
+                ~instructor_mode,
+                m,
+              ),
+            ),
+      ),
+  };
+
   let update =
       (~globals: Globals.t, ~schedule_action, action: t, model: Model.t) => {
     switch (Model.get_current(model), action) {

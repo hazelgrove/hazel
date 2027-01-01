@@ -62,6 +62,9 @@ module Update: {
     | Configuration(ConfigurationMode.Update.t)
     | Tutorial(TutorialsMode.Update.t)
     | Exercises(ExercisesMode.Update.t);
+  /* For the user who now has the page: what is left open of a probe's steps in
+     a cell that no longer takes them is closed. */
+  let without_rejected_steps: (~instructor_mode: bool, Model.t) => Model.t;
   let update:
     (
       ~globals: Globals.t,

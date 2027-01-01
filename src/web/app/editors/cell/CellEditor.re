@@ -101,28 +101,17 @@ module Update = {
     );
 
   /* What a cell takes from the user. */
+  [@deriving eq]
   type mode =
     | Editable
     | ReadOnly
     | ProveOnly; /* ReadOnly, except that its theorems can be proved */
 
-  let rec takes_result_action = (mode, action: EvalResult.Update.t): bool =>
+  let takes_result_action = (mode, action: EvalResult.Update.t): bool =>
     switch (mode) {
     | Editable => true
-    | ReadOnly => EvalResult.Update.applies_to_read_only(action)
-    | ProveOnly =>
-      switch (action) {
-      | TheoremsAction(_) => true
-      | ToggleStepper
-      | StepperAction(_)
-      | ProbeStepperAction(_)
-      | EvalEditorAction(_)
-      | UpdateResult(_)
-      | StartStreamingEval
-      | MergeStreamingEval(_) =>
-        EvalResult.Update.applies_to_read_only(action)
-      | Answer(_, action) => takes_result_action(mode, action)
-      }
+    | ReadOnly => EvalResult.Update.applies_to_read_only(~prove=false, action)
+    | ProveOnly => EvalResult.Update.applies_to_read_only(~prove=true, action)
     };
 
   /* What a cell takes on its main editor: its menu, keys, probes and
@@ -133,6 +122,26 @@ module Update = {
     | ReadOnly
     | ProveOnly => CodeSelectable.Update.takes_command(command)
     };
+
+  /* A probe's steps, opened while the cell took more of the user: they close
+     where it would take neither a step nor the closing of them. */
+  let without_rejected_steps = (mode, editor: Editor.t): Editor.t =>
+    takes(mode, Perform(Probe(HideSteps)))
+    || Option.is_none(editor.state.zipper.refractors.stepping)
+      ? editor
+      : {
+        ...editor,
+        state: {
+          ...editor.state,
+          zipper:
+            Zipper.update_refractors(editor.state.zipper, r =>
+              {
+                ...r,
+                stepping: None,
+              }
+            ),
+        },
+      };
 
   /* A cell that is not [Editable] takes only selection actions (see
      CodeSelectable) on its main editor. What a cell does not take is quietly

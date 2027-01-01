@@ -286,6 +286,16 @@ module Update = {
         );
       {
         ...model,
+        editors:
+          Bool.equal(
+            settings.instructor_mode,
+            model.globals.settings.instructor_mode,
+          )
+            ? model.editors
+            : Editors.Update.without_rejected_steps(
+                ~instructor_mode=settings.instructor_mode,
+                model.editors,
+              ),
         globals: {
           ...model.globals,
           settings,
