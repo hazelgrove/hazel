@@ -2083,6 +2083,8 @@ let break_call = (s: session) => {
         ),
       ) =>
       Haz3lcore.Measured.find_by_id(Exp.rep_id(f), ed.syntax.measured)
+    /* This edit appends a letter to the variable of a call that ran.
+       Only a frame and an Ap with a Var callee witness both requirements. */
     | _ => None
     };
   if (Option.is_none(Live.focus(live(s)).pinned)) {
