@@ -732,12 +732,37 @@ let all_partial_correct: res => option(specced) = res => {
   List.exists(~f=Option.is_none, ss) ? None : List.hd_exn(ss);
 };
 
+/* A quotation with a hole retains its grouping for display. Match the
+   underlying terms and keep their ids for links to incomplete subterms. */
+let ungroup = judgment =>
+  Drv.Exp.map_term(
+    ~f_exp=
+      (descend, e) =>
+        switch (descend(e)) {
+        | { term: Parens(child), _ } => child
+        | e => e
+        },
+    ~f_pat=
+      (descend, p) =>
+        switch (descend(p)) {
+        | { term: Parens(child), _ } => child
+        | p => p
+        },
+    ~f_typ=
+      (descend, t) =>
+        switch (descend(t)) {
+        | { term: Parens(child), _ } => child
+        | t => t
+        },
+    judgment,
+  );
+
 let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
     ({ concl, prems, tests }, (concl_syntax, prems_syntax)) => {
   let rec go_specs = (xs, ys, acc) =>
     switch (xs, ys) {
     | ([x, ...xs], [y, ...ys]) =>
-      go_specs(xs, ys, go_spec(acc, (Exp(x), Exp(y))))
+      go_specs(xs, ys, go_spec(acc, (Exp(x), Exp(ungroup(y)))))
     | _ => acc
     };
   let (matches, res) =

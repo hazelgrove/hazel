@@ -157,10 +157,10 @@ let test_bound_names = () => {
 };
 
 let show_jdmt = (d: Drv.Exp.t): string =>
-  ExpToSegment.drv_exp_to_pretty(
+  ExpToSegment.drv_to_segment(
     ~settings=ExpToSegment.Settings.editable(~inline=true),
     ~sort=Jdmt,
-    d,
+    Exp(d),
   )
   |> Printer.of_segment(~holes="?", _);
 
@@ -1025,7 +1025,7 @@ let test_e_let_pair = () => {
   let shown =
     RuleSpec.of_spec(E_LetPair).tests
     |> List.map(~f=test =>
-         ExpToSegment.drv_formula_to_pretty(test, Jdmt)
+         ExpToSegment.drv_formula_to_segment(test, Jdmt)
          |> Printer.of_segment(~holes="?", _)
          |> String.filter(~f=c => !Char.equal(c, ' '))
        );
@@ -1045,7 +1045,7 @@ let test_binding_side_condition = () =>
     ["gamma'=(x:t_def)::gamma"],
     RuleSpec.of_spec(T_LetAnn).tests
     |> List.map(~f=test =>
-         ExpToSegment.drv_formula_to_pretty(test, Jdmt)
+         ExpToSegment.drv_formula_to_segment(test, Jdmt)
          |> Printer.of_segment(~holes="?", _)
          |> String.filter(~f=c => !Char.equal(c, ' '))
        ),

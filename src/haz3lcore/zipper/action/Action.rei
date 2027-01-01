@@ -97,7 +97,9 @@ type probe =
   | ToggleStatics
   | StepInto(Language.CallStack.t, Language.CallStack.frame)
   | Pin(Language.CallStack.t, Util.Id.t)
-  | RemoveAll;
+  | RemoveAll
+  | ShowSteps(Language.Sample.span_ref)
+  | HideSteps;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type destruct =
   | Local(Util.Direction.t, chunkiness)

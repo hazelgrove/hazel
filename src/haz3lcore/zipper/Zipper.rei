@@ -9,7 +9,8 @@ let refresh_ids: t => t;
 let hole_markers:
   (~protect: Util.Id.t => bool, ~added: Util.Id.t => bool=?, unit) =>
   (Piece.t => Piece.t, t => t);
-let has_manual: (t, Util.Id.t) => bool;
+let restore_pinned_hole: (t, Util.Id.t, Segment.t) => Segment.t;
+let regrout_segment: (Refractors.t, Segment.t) => Segment.t;
 let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
@@ -73,6 +74,7 @@ let put_down_no_reassemble: (Segment.t, t) => t;
 let put_down_seg: (Util.Direction.t, Segment.t, t) => t;
 let can_put_down: t => bool;
 let delete: (Util.Direction.t, t) => option(t);
+let adjacent_monotile: (Util.Direction.t, t) => option(Tile.t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);
 let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
 let representative_piece: t => option((Piece.t, Util.Direction.t));

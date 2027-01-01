@@ -111,6 +111,59 @@ let saved = (k: string, v: string): unit => {
 
 let journal_tests = [
   test_case(
+    "clearing first-use view preferences survives journal recovery",
+    `Quick,
+    () => {
+      fresh();
+      let slide = ScratchMode.Scratchpad.blank_code("A");
+      let save = (kind: ScratchMode.Scratchpad.kind) =>
+        ScratchMode.Persist.save_current(
+          ~autosave=true,
+          "prefs",
+          {
+            current: 0,
+            scratchpads: [
+              {
+                ...slide,
+                kind,
+              },
+            ],
+          },
+        );
+      let code =
+        switch (slide.kind) {
+        | Code(c) => c
+        | Drv(_) => assert(false)
+        };
+      let id = Util.Id.mk();
+      let stack = CellStack.restore(~zoom=id, [id]);
+      let outline = lazy(OutlineControl.create(~folded=[id], ()));
+      HazelDB.kv_journal(() =>
+        save(
+          Code({
+            ...code,
+            stack,
+            outline,
+          }),
+        )
+      );
+      let keys = ["cells:prefs:A", "outline:prefs:A", "zoom:prefs:A"];
+      List.iter(keys, ~f=key =>
+        check(
+          bool,
+          key,
+          true,
+          Option.is_some(get_item(HazelDB.journal_prefix ++ key)),
+        )
+      );
+      save(slide.kind);
+      HazelDB.recover_journal();
+      List.iter(keys, ~f=key =>
+        check(option(string), key, Some("()"), HazelDB.kv_get(key))
+      );
+    },
+  ),
+  test_case(
     "journal keys are scoped to this build's database",
     `Quick,
     () => {
