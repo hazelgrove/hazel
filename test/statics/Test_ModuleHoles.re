@@ -1038,32 +1038,6 @@ let call_program = (~named, (ty, x, y)) => {
   };
 };
 
-/* The only possible error in these programs is the mismatch at f(...).x. */
-let mismatch = source => {
-  let infos = Test_Statics_Prelude.statics(read(source));
-  switch (
-    Id.Map.data(infos)
-    |> List.filter(~f=i => !List.is_empty(Info.marks_of(i)))
-  ) {
-  | [] => false
-  | [
-      InfoExp({
-        user_term: { term: Dot(_), _ },
-        marks: [ExpectationMismatch(_)],
-        _,
-      }),
-    ] =>
-    true
-  | _ =>
-    Alcotest.fail(
-      String.concat(
-        ~sep="\n",
-        [source, ...Haz3lcore.ErrorPrint.all(infos)],
-      ),
-    )
-  };
-};
-
 let call_rows =
   List.map(
     [
@@ -1085,7 +1059,11 @@ let call_rows =
         List.iter(
           [("named first", true), ("in the call", false)],
           ~f=((name, named)) =>
-          Alcotest.(check(bool))(name, expected, mismatch(program(~named)))
+          Alcotest.(check(bool))(
+            name,
+            expected,
+            Test_ModuleCallsDesign.call_mismatch(program(~named)),
+          )
         )
       );
     },
@@ -1104,8 +1082,8 @@ let tuple_pairs = {
 let naming_preserves_errors = args =>
   Alcotest.(check(bool))(
     "mismatch at f(...).x",
-    mismatch(call_program(~named=true, args)),
-    mismatch(call_program(~named=false, args)),
+    Test_ModuleCallsDesign.call_mismatch(call_program(~named=true, args)),
+    Test_ModuleCallsDesign.call_mismatch(call_program(~named=false, args)),
   );
 
 let naming_law =

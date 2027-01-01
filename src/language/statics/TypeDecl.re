@@ -403,6 +403,22 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               ),
             )
             |> rewrap
+          /* As in the expression rule for a dot, ask which entry the
+             label selects. Here the entries are already paths. */
+          | Path(Select(_, ModuleStep, { term: Label(name), _ })) =>
+            let selection = continue(ty);
+            switch (selection.term) {
+            | Path(Select(receiver, _, _)) =>
+              switch (Typ.strip_wrappers(receiver).term) {
+              | Prod(es) =>
+                switch (Typ.project_type_at(es, name)) {
+                | Some((Some(_), path)) => path
+                | _ => selection
+                }
+              | _ => selection
+              }
+            | _ => selection
+            };
           | Path(Call(_)) =>
             let call = continue(ty);
             switch (Typ.term_of(call)) {

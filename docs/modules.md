@@ -325,6 +325,10 @@ signature `{ type T; let x : T }`.
   and that use of `x` is an error. An unlabeled entry stays positional.
   A hole in a label, as in `?=1`, can still stand for any label.
 
+To tell which module an expression stands for, Hazel follows names through
+`let`, looks inside known tuples and modules, and uses what all branches
+agree on. It never runs a function or chooses a branch of an `if` to decide.
+
 A path may contain further calls, selections from modules and constants.
 A signature view such as `(Big : Desk)` can explicitly drop extra members.
 A computed argument, including a choice between desks, needs a name first.

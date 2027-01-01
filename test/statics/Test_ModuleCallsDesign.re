@@ -1317,6 +1317,73 @@ let call_paths = {
   ];
 };
 
+/* The only possible error in these programs is the mismatch at the selected result. */
+let call_mismatch = source => {
+  open Language;
+  let infos = Test_Statics_Prelude.statics(read(source));
+  switch (
+    Id.Map.data(infos)
+    |> List.filter(~f=i => !List.is_empty(Info.marks_of(i)))
+  ) {
+  | [] => false
+  | [
+      InfoExp({
+        user_term: { term: Dot(_), _ },
+        marks: [ExpectationMismatch(_)],
+        _,
+      }),
+    ] =>
+    true
+  | _ =>
+    Alcotest.fail(
+      String.concat(
+        ~sep="\n",
+        [source, ...Haz3lcore.ErrorPrint.all(infos)],
+      ),
+    )
+  };
+};
+
+/* The argument can always be an expression. Only paths can occur in a type. */
+let argument_identities = {
+  let setup =
+    "type S={type T; let v:T} in type Arg={let n:Int} in "
+    ++ "module A={let n=1} in module B=A in module B2={let n=1} in "
+    ++ "let p=(a=A,b=A) in module W={module M=A} in "
+    ++ "let id=fun (m:Arg) -> m in fun (f:Arg -> S) -> ";
+  List.map(
+    [
+      ("B", true, true),
+      ("p.a", true, true),
+      ("(a=A,b=A).a", true, true),
+      ("(a=B2,b=A).b", true, true),
+      ("(a=B2,b=A).a", true, false),
+      ("W.M", true, true),
+      ("{module M=A}.M", false, true),
+      ("let q=A in q", false, true),
+      ("if true then A else A", false, true),
+      ("if true then A else B2", false, false),
+      ("(fun m -> m)(A)", false, false),
+      ("id(A)", true, false),
+    ],
+    ~f=((e, path, same)) =>
+    Alcotest.test_case(
+      "argument " ++ e,
+      `Quick,
+      () => {
+        let check = (x, y) => {
+          let body = Printf.sprintf("let _:f(%s).T=f(%s).v in 0", x, y);
+          Alcotest.(check(bool))(body, !same, call_mismatch(setup ++ body));
+        };
+        check("A", e);
+        if (path) {
+          check(e, "A");
+        };
+      },
+    )
+  );
+};
+
 /* Give the module alias generator a client that calls a maker. Its
    result's representation contains the number supplied by the argument. */
 let gen_call = {
@@ -1326,6 +1393,7 @@ let gen_call = {
   let* narrowed = bool;
   let* fn = oneof_list(["f", "g"]);
   let* local = bool;
+  let* project = bool;
   let arg = "{ let n = " ++ Int.to_string(n) ++ " }";
   let signature = "{ let n : Int }";
   let ty = boxed ? "[Int]" : "Int";
@@ -1348,6 +1416,7 @@ let gen_call = {
              | `Alias => b
              | `Other => "D"
              };
+           let b = project ? "(a=D,b=" ++ b ++ ").b" : b;
            let x = narrowed ? "(" ++ x ++ " : Arg)" : x;
            let rec more = (i, x) =>
              i == 0 ? x : "s.next(" ++ more(i - 1, x) ++ ")";
@@ -1496,5 +1565,6 @@ let tests = (
   @ printed_paths
   @ cases
   @ call_paths
+  @ argument_identities
   @ call_laws,
 );
