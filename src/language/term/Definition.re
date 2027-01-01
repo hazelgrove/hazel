@@ -101,6 +101,9 @@ and need = {
 and needed =
   | An_unknown(unknown)
   | A_name(TyVar.t)
+  /* Two equal questions can still supply different holes. Keep the
+     origin among the parameters, outside the interned form. */
+  | A_hole(Util.Id.t, list(Grammar.type_part))
   | Of_nobody
 and key = {
   id: int,
@@ -1332,10 +1335,11 @@ let equal_needed = (a, b) =>
   switch (a, b) {
   | (An_unknown(a), An_unknown(b)) => equal_unknown(a, b)
   | (A_name(a), A_name(b)) => TyVar.equal(a, b)
+  | (A_hole(x, p), A_hole(y, q)) =>
+    Util.Id.equal(x, y) && List.equal(Grammar.equal_type_part, p, q)
   | (Of_nobody, Of_nobody) => true
-  | (An_unknown(_), A_name(_) | Of_nobody)
-  | (A_name(_), An_unknown(_) | Of_nobody)
-  | (Of_nobody, An_unknown(_) | A_name(_)) => false
+  /* Different kinds of parameters cannot stand for one another. */
+  | (An_unknown(_) | A_name(_) | A_hole(_) | Of_nobody, _) => false
   };
 let equal_key = (a: key, b: key) =>
   a.id == b.id && List.equal(equal_needed, a.vars, b.vars);
@@ -1462,6 +1466,18 @@ let in_one_order = (members: list((string, Part.member))) =>
 let rec parts_of = (~casts, head: head): (string, list(child)) =>
   switch (head) {
   | Unknown(Dynamic) => ("dynamic", [])
+  | Unknown(Infer(id, path)) => (
+      "?",
+      [
+        Variable_of({
+          what: A_hole(id, path),
+          exact: false,
+          given: false,
+          member: None,
+        }),
+      ],
+    )
+  /* All other unknowns are gradual and receive no evidence. */
   | Unknown(_) => ("?", [])
   | Atom(c) => ("a" ++ Atom.show_cls(c), [])
   | DrvQuoteTy(q) => ("d" ++ DrvSort.show(q), [])
@@ -2079,6 +2095,7 @@ let needs = (s, v: value): list(need) => {
         }
       | An_unknown(New(_) | Self_outside(_))
       | A_name(_)
+      | A_hole(_)
       | Of_nobody => [need]
       }
     )
@@ -2099,6 +2116,7 @@ let needs = (s, v: value): list(need) => {
         | An_unknown(Self_around(up)) => outside(Self_around(up - 1))
         | An_unknown(New(_) | Self_outside(_))
         | A_name(_)
+        | A_hole(_)
         | Of_nobody => Some(need)
         };
       },

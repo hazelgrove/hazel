@@ -1452,6 +1452,7 @@ let result =
              switch (what) {
              | A_name(x) => Some(x)
              | An_unknown(_)
+             | A_hole(_)
              | Of_nobody => None
              }
            );

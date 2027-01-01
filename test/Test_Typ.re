@@ -272,6 +272,35 @@ let meet_tests = (
       },
     ),
     test_case(
+      "the same answer at distinct projections of one hole",
+      `Quick,
+      () => {
+        let site = Id.mk();
+        let paths = List.init(51, ~f=i => [Grammar.Entry(i, 51)]);
+        let variables = List.map(paths, ~f=p => unknown(Infer(site, p)));
+        let reached = ref([]);
+        Typ.evidence(
+          Ctx.empty,
+          prod(variables),
+          prod(List.map(paths, ~f=_ => int())),
+          ~on_limit=
+            (~from_left as _, _, _) =>
+              Alcotest.fail("a finite tuple stopped"),
+          ~on_hole=
+            (~from_left as _, id, path, ty) =>
+              if (Id.equal(id, site) && Typ.fast_equal(ty, int())) {
+                reached := [path, ...reached^];
+              },
+        );
+        check(
+          Alcotest.int,
+          "paths that received Int",
+          List.length(paths),
+          List.count(paths, ~f=List.mem(reached^, _, ~equal=Poly.equal)),
+        );
+      },
+    ),
+    test_case(
       "a mismatch does not swallow evidence on either side",
       `Quick,
       () => {

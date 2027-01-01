@@ -28,6 +28,7 @@ let is_bound =
   | An_unknown(Around(up, _) | Self_around(up)) => up == bound
   | An_unknown(Self_outside(_) | New(_))
   | A_name(_)
+  | A_hole(_)
   | Of_nobody => false;
 
 let opened = (s, part: Part.t, env, ~by: int => unknown, ~self: unknown) => {
@@ -107,6 +108,7 @@ let argument = (env, what): argument =>
     }
   | An_unknown((New(_) | Self_outside(_)) as x) => Type(Unknown_type(x))
   | A_name(x) => Type(Made(Variable(Named(x))))
+  | A_hole(id, path) => Type(Made(Unknown(Infer(id, path))))
   | Of_nobody => Part.impossible("a parameter that is nobody's")
   };
 
@@ -153,6 +155,7 @@ let rec key = (s, v: value): key =>
   switch (v) {
   | Unknown_type(x) => variable(An_unknown(x))
   | Made(Variable(Named(x))) => variable(A_name(x))
+  | Made(Unknown(Infer(id, path))) => variable(A_hole(id, path))
   | Made(head) => key_of_head(s, head)
   | Closure({ key: Some((round, key)), _ })
       when round == search.round || round == for_good => key
@@ -582,6 +585,7 @@ and settle_one = (s, part, head) => {
         switch (head) {
         | Variable(Unknown_var(x)) => Some(An_unknown(x))
         | Variable(Named(x)) => Some(A_name(x))
+        | Unknown(Infer(id, path)) => Some(A_hole(id, path))
         /* It is a type of its own. */
         | _ => None
         },

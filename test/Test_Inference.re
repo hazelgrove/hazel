@@ -960,6 +960,25 @@ let field_answers = types => {
 /* A type such as Option(Bool) needs its checked family application. */
 let expected_field = t => expected_typ(parse_typ(t));
 
+/* Repeating a field never deprives a later occurrence of its answer. */
+let each_field = d => {
+  let t = List.hd_exn(d.types);
+  let ty = expected_field(t);
+  let tuple = s =>
+    "(" ++ String.concat(List.init(51, ~f=_ => s), ~sep=",") ++ ")";
+  let source = "fun (x:" ++ tuple("?") ++ ") -> (x:" ++ tuple(t) ++ ")";
+  let (program, _) = AtOnce.exp_and_segment(source);
+  let (m, _) = checked(program);
+  let slots = solutions(m);
+  List.length(slots) == 51
+  && List.is_empty(messages(m))
+  && List.for_all(slots, ~f=(a: Solver.answer) =>
+       Solver.equal_place(a.place, Written)
+       && Typ.equal_up_to_aliases(Written.ctx, ty, a.ty)
+       && !List.is_empty(Lazy.force(a.sources))
+     );
+};
+
 /* Opposite fields give two choices to each other, including when
    they differ only outside the open part. */
 let opposite_fields = d => {
@@ -2139,6 +2158,7 @@ let tests = (
   @ law("a missing member preserves evidence", sibling_evidence)
   @ law("permutation", permutation)
   @ law(~quick=1, "each aliased field", aliased_fields)
+  @ law(~quick=1, "each repeated field", each_field)
   @ law(~quick=1, "permutation with a growing cycle", growing_cycle)
   @ law(~quick=1, "both sides of a cycle", mutual_cycle)
   @ law(~quick=1, "opposite fields", opposite_fields)

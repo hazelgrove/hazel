@@ -351,6 +351,7 @@ let folded_member = (ctx, ty): option((t, t, string)) =>
       | A_name(x) => List.mem(free_vars(owner), x, ~equal=TyVar.equal)
       | An_unknown(Self_outside(_)) => true
       | An_unknown(Around(_) | Self_around(_) | New(_))
+      | A_hole(_)
       | Of_nobody => false
       };
     if (Option.is_some(recursive_call(s, seen))

@@ -151,6 +151,9 @@ and need = {
 and needed =
   | An_unknown(unknown)
   | A_name(TyVar.t)
+  /* Two equal questions can still supply different holes. Keep the
+     origin among the parameters, outside the interned form. */
+  | A_hole(Util.Id.t, list(Grammar.type_part))
   /* The signature itself, where it is no module's ([Nobody]). */
   | Of_nobody
 /* A type but for how its variables are called: two have one [id] if they are

@@ -369,6 +369,7 @@ let meet_of =
     | A_name(x) => Some(x)
     /* A self is no type: what is said of it is a parameter ([at_parameters]). */
     | An_unknown(_)
+    | A_hole(_)
     | Of_nobody => None;
   let is_bound_in = (bound, what) =>
     Option.exists(name(what), ~f=List.mem(bound, ~equal=TyVar.equal));
@@ -516,6 +517,7 @@ let meet_of =
             Definition.An_unknown(Self_outside(n - depth))
           | (
               An_unknown(Around(_) | Self_around(_) | New(_)) | A_name(_) |
+              A_hole(_) |
               Of_nobody
             ) as it => it,
       );
