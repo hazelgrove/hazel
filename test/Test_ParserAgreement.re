@@ -98,7 +98,7 @@ let parses_the_program = (~term, ~editor) =>
 
 /* The editor's reader keeps every character of the text, a tab as a space and
    each kind of line end as `\n`, and adds only holes. */
-let editor_keeps_the_text = (~text, ~editor) => {
+let keeps_characters = (text, printed) => {
   let is_hole = c =>
     Token.is_implicit_hole_marker(c) || Token.is_concave_hole_marker(c);
   let rec keeps = (written, printed) =>
@@ -115,9 +115,12 @@ let editor_keeps_the_text = (~text, ~editor) => {
     };
   keeps(
     Token.to_list(Util.StringUtil.unix_linebreaks(text)),
-    Token.to_list(MarkerParse.to_text(editor)),
+    Token.to_list(printed),
   );
 };
+
+let editor_keeps_the_text = (~text, ~editor) =>
+  keeps_characters(text, MarkerParse.to_text(editor));
 
 /* THE EXCEPTIONS, each to one property, and only at the places it names. */
 
@@ -241,6 +244,28 @@ let probed_type_binder = (text: string): bool => {
   go(false, tokens_of(text));
 };
 
+/* In x^^probe(t), t can start "then" and takes the fallback infix mold.
+   The pin stays on t but prints around the whole expression. Count this
+   only when printing the same pin on that tile restores every character. */
+let probed_delimiter_prefix = (text, editor) => {
+  let moved = ref(false);
+  let at_prefix = (pins: Refractors.RefractorList.t, seg) =>
+    switch (pins) {
+    | [(id, entry)] =>
+      switch (List.split_while(seg, ~f=p => !Util.Id.equal(Piece.id(p), id))) {
+      | (before, [p, ...after]) when Piece.is_infix_delimiter_op_prefix(p) =>
+        moved := true;
+        let marked =
+          Triggers.refractor_to_invoke(~model=entry.model, entry.kind, [p]);
+        ([], before @ marked @ after);
+      | _ => (pins, seg)
+      }
+    | _ => (pins, seg)
+    };
+  let printed = MarkerParse.to_text(~refractor_seg_to_seg=at_prefix, editor);
+  moved^ && keeps_characters(text, printed);
+};
+
 let exceptions = [
   ("parses_the_program", hole_after_a_type_or_in_braces),
   ("parses_the_program", folded_entry_or_label),
@@ -305,6 +330,8 @@ let outcome = (text: string): outcome => {
          List.exists(exceptions, ~f=((excused, applies)) =>
            String.equal(excused, property) && applies(text)
          )
+         || String.equal(property, "editor_keeps_the_text")
+         && probed_delimiter_prefix(text, editor)
        );
   {
     speed:
@@ -588,6 +615,7 @@ let found = [
       "let y = 1+-1 in let x = ^^probe(1)in x",
       "let y = 1+-1 in let x = ^^probe()in x",
       "^^probe(x)y",
+      "x^^probe(t)",
       "^^probe(1)^^probe(2)",
       "\"a\"\"b\"",
       "`a``b`",
