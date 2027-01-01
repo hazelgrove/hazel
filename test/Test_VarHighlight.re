@@ -1519,15 +1519,16 @@ module Definition = {
   };
 
   /* Only the browser's hit test and geometry are fake. Observe the class
-     on the token through the editor's actual mousemove handler. */
-  let view = model => {
+     on the token through the editor's actual mousemove handler, and the
+     dispatched actions through its actual pointerdown handler. */
+  let view = (~inject=_ => Ui_effect.Ignore, model) => {
     let ignore = _ => Ui_effect.Ignore;
     CodeEditable.View.view(
       ~globals,
       ~signal=ignore,
       ~edit_mode=
         Editable({
-          inject: ignore,
+          inject,
           escape: ignore,
           take_focus: ignore,
           focus: None,
@@ -1556,79 +1557,335 @@ module Definition = {
   })|},
     );
 
-  let with_hover = (model, f) => {
-    let node = view(model);
+  type pixel = {
+    x: float,
+    y: float,
+  };
+
+  let with_editor = (model, f) => {
+    let dispatched = ref([]);
+    let inject = action => {
+      dispatched := dispatched^ @ [action];
+      Ui_effect.Ignore;
+    };
+    let node = view(~inject, model);
     let marked = ref(false);
     let mark = Js.wrap_callback(b => marked := Js.to_bool(b));
     let target = Js.Unsafe.fun_call(make_box, [|Js.Unsafe.inject(mark)|]);
     let hit = Js.Unsafe.get(target, "hit");
-    let hover = (p: Util.Point.t) => {
-      let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+    let primary_fields = (~buttons, pixel: pixel) => [
+      ("currentTarget", target),
+      ("clientX", Js.Unsafe.inject(pixel.x)),
+      ("clientY", Js.Unsafe.inject(pixel.y)),
+      ("button", Js.Unsafe.inject(0)),
+      ("buttons", Js.Unsafe.inject(buttons)),
+      ("pointerId", Js.Unsafe.inject(1)),
+      ("shiftKey", Js.Unsafe.inject(Js._false)),
+      ("ctrlKey", Js.Unsafe.inject(Js.bool(! Util.Os.is_mac^))),
+      ("metaKey", Js.Unsafe.inject(Js.bool(Util.Os.is_mac^))),
+      ("altKey", Js.Unsafe.inject(Js._false)),
+    ];
+    let hover = (pixel: pixel) => {
       H.trigger(
         node,
         ~event_name="onmousemove",
-        ~extra_fields=[
-          ("currentTarget", target),
-          ("clientX", Js.Unsafe.inject(Float.of_int(p.col) *. col_width)),
-          ("clientY", Js.Unsafe.inject(Float.of_int(p.row) *. row_height)),
-          ("button", Js.Unsafe.inject(0)),
-          ("buttons", Js.Unsafe.inject(0)),
-          ("shiftKey", Js.Unsafe.inject(Js._false)),
-          ("ctrlKey", Js.Unsafe.inject(Js._true)),
-          ("metaKey", Js.Unsafe.inject(Js._false)),
-          ("altKey", Js.Unsafe.inject(Js._false)),
-        ],
+        ~extra_fields=primary_fields(~buttons=0, pixel),
       );
       marked^;
     };
+    let command_click = (pixel: pixel) => {
+      dispatched := [];
+      H.trigger(
+        node,
+        ~event_name="onpointerdown",
+        ~extra_fields=primary_fields(~buttons=1, pixel),
+      );
+      dispatched^;
+    };
     FakePage.with_props(FakePage.document(), [("elementFromPoint", hit)], () =>
-      f(hover)
+      f(~hover, ~command_click)
     );
   };
 
-  /* A successful goal counts even if the caret is already on the binding. */
-  let click = (model, point) => {
-    let move = (model, action) =>
-      CodeEditable.Update.update(
-        ~settings=globals.settings,
-        Perform(Move(action)),
-        model,
-      ).
-        model;
-    let at_point = move(model, Point(point, None));
-    switch (move(at_point, Goal(BindingSiteOfIndicatedVar))) {
-    | _ => true
-    | exception (Action.Failure.Exception(Cant_move)) => false
+  let caret_of = (model: CodeEditable.Model.t) =>
+    Zipper.Caret.point(
+      model.editor.syntax.measured,
+      model.editor.state.zipper,
+    );
+
+  let move = (model, action) =>
+    CodeEditable.Update.update(
+      ~settings=globals.settings,
+      Perform(Move(action)),
+      model,
+    ).
+      model;
+
+  let goal_of = (pixel: pixel): Util.Point.t => {
+    let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+    {
+      row: Float.to_int(pixel.y /. row_height),
+      col: Float.to_int(Float.round(pixel.x /. col_width)),
     };
   };
 
-  /* Both edges of every token, including every delimiter of a compound tile. */
-  let each_token = (model: CodeEditable.Model.t, check) => {
-    let tiles = model.editor.syntax.measured.tiles;
-    if (Id.Map.is_empty(tiles)) {
+  let cell_halves = (row: int, col: int): list(pixel) => {
+    let FontMetrics.{ col_width, row_height } = globals.live.font_metrics;
+    let y = (Float.of_int(row) +. 0.5) *. row_height;
+    [
+      {
+        x: (Float.of_int(col) +. 0.25) *. col_width,
+        y,
+      },
+      {
+        x: (Float.of_int(col) +. 0.75) *. col_width,
+        y,
+      },
+    ];
+  };
+
+  /* Left and right half of every column inside the token, including the
+     first and last character. */
+  let positions_in = (m: Measured.measurement): list(pixel) =>
+    if (m.origin.row == m.last.row) {
+      List.concat_map(
+        List.init(max(0, m.last.col - m.origin.col), ~f=i =>
+          m.origin.col + i
+        ),
+        ~f=cell_halves(m.origin.row),
+      );
+    } else {
+      cell_halves(m.origin.row, m.origin.col)
+      @ (m.last.col > 0 ? cell_halves(m.last.row, m.last.col - 1) : []);
+    };
+
+  /* Every laid-out single-shard token with its tile, text and span. */
+  let measured_tokens =
+      (model: CodeEditable.Model.t)
+      : list((Tile.t, Token.t, Measured.measurement)) => {
+    let measured = model.editor.syntax.measured;
+    let seen = Hashtbl.Poly.create();
+    let tokens =
+      List.rev(measured.piece_rows)
+      |> List.concat_map(~f=row =>
+           List.rev(row)
+           |> List.filter_map(~f=piece =>
+                switch (piece) {
+                | Piece.Tile(t) =>
+                  let shard = Tile.l_shard(t);
+                  let key = (t.id, shard);
+                  if (Hashtbl.mem(seen, key)) {
+                    None;
+                  } else {
+                    Hashtbl.set(seen, ~key, ~data=());
+                    Some((
+                      t,
+                      Tile.token(t, shard),
+                      Measured.find_p(piece, measured),
+                    ));
+                  };
+                | Piece.Grout(_)
+                | Piece.Secondary(_)
+                | Piece.Projector(_) => None
+                }
+              )
+         );
+    if (List.is_empty(tokens)) {
       fail("no tokens");
     };
-    Id.Map.iter(
-      tiles,
-      ~f=
-        List.iter(~f=((_, m: Measured.measurement)) => {
-          check(m.origin);
-          check(m.last);
-        }),
+    tokens;
+  };
+
+  let is_name = (tile: Tile.t, tok: Token.t): bool =>
+    switch (tile.form) {
+    | Form.Tok(_) =>
+      !Token.is_keyword_for_sort(tile.sort, tok)
+      && (
+        Token.is_var(tok) || Token.is_ctr(tok) || Token.is_quoted_label(tok)
+      )
+    | Form.Compound(_)
+    | Form.TokInfix(_) => false
+    };
+
+  /* Go to definition from inside a name token (or its left edge when one
+     grapheme wide), returning the destination caret point if it succeeds. */
+  let jump_from_inside = (model, tok: Token.t, m: Measured.measurement) => {
+    let inside =
+      Token.length(tok) > 1 ? Measured.point_in_token(m, tok, 1) : m.origin;
+    let at_inside = move(model, Point(inside, None));
+    switch (move(at_inside, Goal(BindingSiteOfIndicatedVar))) {
+    | jumped => Some(caret_of(jumped))
+    | exception (Action.Failure.Exception(Cant_move)) => None
+    };
+  };
+
+  let run_click = (model, actions) => {
+    let jumped = ref(false);
+    let final =
+      List.fold(actions, ~init=model, ~f=(m, action) =>
+        switch (
+          CodeEditable.Update.update(~settings=globals.settings, action, m)
+        ) {
+        | updated =>
+          switch (action) {
+          | Perform(Move(Goal(_))) => jumped := true
+          | Perform(
+              Move(
+                Start | End | Line(_) | Local(_) | Vertical(_) | Point(_),
+              ) |
+              Reparse |
+              Buffer(_) |
+              Paste(_) |
+              Copy |
+              Cut |
+              Project(_) |
+              Select(_) |
+              Unselect |
+              Destruct(_) |
+              Insert(_) |
+              Put_down |
+              ApplyCompletion(_) |
+              Introduce |
+              Probe(_) |
+              Format(_) |
+              AdjustIndent(_, _) |
+              ToggleLineComment |
+              Structural(_),
+            )
+          | TAB
+          | ContextMenu(_)
+          | DebugConsole(_) => ()
+          };
+          updated.model;
+        | exception (Action.Failure.Exception(Cant_move)) => m
+        }
+      );
+    (jumped^, caret_of(final));
+  };
+
+  /* A name token is marked at every position in it iff Go to definition
+     from inside it succeeds. */
+  let name_marked_iff_jump_succeeds = (~hover, model, tile, tok, m) =>
+    if (is_name(tile, tok)) {
+      let expected = Option.is_some(jump_from_inside(model, tok, m));
+      List.iter(positions_in(m), ~f=pos =>
+        if (hover(pos) != expected) {
+          QCheck.Test.fail_reportf(
+            "name_marked_iff_jump_succeeds: token %S at %s (x=%.1f): expected %b, got %b",
+            tok,
+            Util.Point.show(m.origin),
+            pos.x,
+            expected,
+            hover(pos),
+          );
+        }
+      );
+    };
+
+  /* No non-name token (dot, comma, bracket, operator, keyword, literal,
+     hole) is ever marked at any position in it. */
+  let non_name_never_marked = (~hover, tile, tok, m) =>
+    if (!is_name(tile, tok)) {
+      List.iter(positions_in(m), ~f=pos =>
+        if (hover(pos)) {
+          QCheck.Test.fail_reportf(
+            "non_name_never_marked: token %S at %s (x=%.1f) was marked",
+            tok,
+            Util.Point.show(m.origin),
+            pos.x,
+          );
+        }
+      );
+    };
+
+  /* Command-click on an unmarked token never jumps and places the caret
+     like an ordinary click; on a marked token it jumps to the same
+     destination from every position in it. */
+  let command_click_matches_mark =
+      (~hover, ~command_click, ~ordinary_at, model, tile, tok, m) => {
+    let dest = ref(None);
+    let inside_dest =
+      is_name(tile, tok) ? jump_from_inside(model, tok, m) : None;
+    List.iter(
+      positions_in(m),
+      ~f=pos => {
+        let marked = hover(pos);
+        let (jumped, landed) = run_click(model, command_click(pos));
+        if (!marked) {
+          let ordinary = ordinary_at(goal_of(pos));
+          if (jumped || !Util.Point.equals(landed, ordinary)) {
+            QCheck.Test.fail_reportf(
+              "command_click_matches_mark: unmarked token %S at %s (x=%.1f) jumped=%b landed=%s ordinary=%s",
+              tok,
+              Util.Point.show(m.origin),
+              pos.x,
+              jumped,
+              Util.Point.show(landed),
+              Util.Point.show(ordinary),
+            );
+          };
+        } else {
+          if (!jumped) {
+            QCheck.Test.fail_reportf(
+              "command_click_matches_mark: marked token %S at %s (x=%.1f) did not jump",
+              tok,
+              Util.Point.show(m.origin),
+              pos.x,
+            );
+          };
+          switch (inside_dest) {
+          | Some(expected) when !Util.Point.equals(landed, expected) =>
+            QCheck.Test.fail_reportf(
+              "command_click_matches_mark: marked token %S at %s (x=%.1f) jumped to %s, expected %s",
+              tok,
+              Util.Point.show(m.origin),
+              pos.x,
+              Util.Point.show(landed),
+              Util.Point.show(expected),
+            )
+          | Some(_)
+          | None => ()
+          };
+          switch (dest^) {
+          | None => dest := Some(landed)
+          | Some(first) when !Util.Point.equals(first, landed) =>
+            QCheck.Test.fail_reportf(
+              "command_click_matches_mark: marked token %S at %s (x=%.1f) jumped to %s, earlier position jumped to %s",
+              tok,
+              Util.Point.show(m.origin),
+              pos.x,
+              Util.Point.show(landed),
+              Util.Point.show(first),
+            )
+          | Some(_) => ()
+          };
+        };
+      },
     );
   };
 
-  /* A token is marked exactly where the click can reach a definition. */
-  let hover_agrees_with_click = source => {
+  let definition_hover_and_click = source => {
     let model = editor(source);
-    with_hover(model, hover =>
-      each_token(model, point =>
-        if (hover(point) != click(model, point)) {
-          QCheck.Test.fail_reportf(
-            "hover_agrees_with_click at %s",
-            Util.Point.show(point),
+    let ordinary_at =
+      Memo.general(~hashable=Hashtbl.Hashable.poly, goal =>
+        caret_of(move(model, Point(goal, None)))
+      );
+    with_editor(model, (~hover, ~command_click) =>
+      List.iter(
+        measured_tokens(model),
+        ~f=((tile, tok, m)) => {
+          name_marked_iff_jump_succeeds(~hover, model, tile, tok, m);
+          non_name_never_marked(~hover, tile, tok, m);
+          command_click_matches_mark(
+            ~hover,
+            ~command_click,
+            ~ordinary_at,
+            model,
+            tile,
+            tok,
+            m,
           );
-        }
+        },
       )
     );
     true;
@@ -1647,23 +1904,30 @@ module Definition = {
       ])
     );
 
+  let fixed_examples = [
+    "let x = 1 in let f = fun n -> n in [x, f(x), (x + x)]",
+    "let p : (a=Int, b=Int) = (a=1, b=2) in (p.a, p.b)",
+    "module M = { type T = Int; let x = 1 } in (M.x : M.T)",
+    "let xs : [(a=Int, b=Int)] = [(a=1, b=2)] in (xs.a, xs.b)",
+  ];
+
   let examples =
     test_case(
-      "Definition hover on names, projections and builtins",
+      "Definition hover and Command-click on names, projections, columns and punctuation",
       `Quick,
       () => {
+        List.iter(fixed_examples, ~f=source =>
+          ignore(definition_hover_and_click(source))
+        );
         let example = (source, word, expected) => {
           let col =
             String.substr_index_exn(source, ~pattern=word)
             + String.length(word)
             - 1;
           let model = editor(source);
-          with_hover(model, hover =>
-            check(
-              bool,
-              source,
-              expected,
-              hover(Util.Point.mk(~row=0, ~col)),
+          with_editor(model, (~hover, ~command_click as _) =>
+            List.iter(cell_halves(0, col), ~f=pos =>
+              check(bool, source, expected, hover(pos))
             )
           );
         };
@@ -1678,6 +1942,20 @@ module Definition = {
         example("module M = { let x = 1 } in M.x", "in M", true);
         example("int_mod(5,2)", "int_mod", false);
         example("let int_mod = 1 in int_mod", "in int_mod", true);
+        /* A space beside a name never jumps on Command-click. */
+        let model = editor("let x = 1 in x");
+        let space_col =
+          String.substr_index_exn("let x = 1 in x", ~pattern=" x");
+        with_editor(model, (~hover, ~command_click) =>
+          List.iter(
+            cell_halves(0, space_col),
+            ~f=pos => {
+              check(bool, "space before x is not marked", false, hover(pos));
+              let (jumped, _) = run_click(model, command_click(pos));
+              check(bool, "space before x does not jump", false, jumped);
+            },
+          )
+        );
       },
     );
   /* The short client always projects the one item its module declares. */
@@ -1694,9 +1972,9 @@ module Definition = {
       ~quick=2,
       ~count=12,
       ~slow_cases=QCheck.make(~print=Fn.id, programs),
-      "Definition hover agrees with Go to definition at each token",
+      "Definition hover and Command-click follow the token under the mouse",
       QCheck.make(~print=Fn.id, short),
-      hover_agrees_with_click,
+      definition_hover_and_click,
     );
 };
 
