@@ -230,20 +230,25 @@ module Update = {
 
   let equal = phys_equal;
 
-  /* Unlike input from the view, scheduled editor actions include one-shot
+  /* Unlike input from the view, scheduled actions include one-shot
      replies from the worker and assistant. Keep them for the page that
      requested them. Replacing its queue also retires its late callbacks. */
-  let replies: ref(Queue.t(Editors.Update.t)) = ref(Queue.create());
-  let schedule_editor = (schedule: t => unit) => {
+  let replies: ref(Queue.t(t)) = ref(Queue.create());
+  let schedule_reply = (schedule: t => unit) => {
     let page = replies^;
     action =>
       if (phys_equal(page, replies^)) {
         switch (Store.phase^) {
-        | Idle => schedule(Editors(action))
+        | Idle => schedule(action)
         | Reading
         | Saving => Queue.enqueue(page, action)
         };
       };
+  };
+
+  let schedule_editor = schedule => {
+    let reply = schedule_reply(schedule);
+    action => reply(Editors(action));
   };
 
   let update_global =
@@ -319,10 +324,11 @@ module Update = {
         },
       };
     | SetAgentGlobals(agent_globals_action) =>
+      let reply = schedule_reply(schedule_action);
       let agent_globals =
         AgentGlobals.Update.update(
           agent_globals_action, model.globals.settings.agent_globals, action =>
-          schedule_action(Globals(SetAgentGlobals(action)))
+          reply(Globals(SetAgentGlobals(action)))
         );
       {
         ...model,
@@ -621,7 +627,7 @@ module Update = {
     /* Reading can fail before any transaction starts. Both kinds of
        failure leave the original page and its queue in place. */
     if (Store.phase^ == Idle && !Queue.is_empty(replies^)) {
-      Queue.iter(replies^, ~f=a => schedule_action(Editors(a)));
+      Queue.iter(replies^, ~f=schedule_action);
       Queue.clear(replies^);
     };
     /* The selection is held apart from the editors it points into, so any

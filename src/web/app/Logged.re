@@ -338,7 +338,10 @@ module Update = {
     /* A reply scheduled just before import can arrive during it. Wait
        with the replies scheduled during import for the same page. */
     | (Reading | Saving, Editors(reply)) when is_deferred_reply(reply) =>
-      Page.Update.schedule_editor(schedule_action, reply);
+      Page.Update.schedule_reply(schedule_action, action);
+      return_quiet(model);
+    | (Reading | Saving, Globals(SetAgentGlobals(SetAvailableLLMs(_)))) =>
+      Page.Update.schedule_reply(schedule_action, action);
       return_quiet(model);
     /* Pause all other actions until we know which page survives; replies
        and modifier releases are handled above. */

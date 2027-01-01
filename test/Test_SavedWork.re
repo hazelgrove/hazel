@@ -1398,6 +1398,7 @@ let pending_reply = () =>
     let worker_result: CellEditor.Update.t =
       ResultAction(UpdateResult(ResultFail(Timeout)));
     let mode_replies: list(Page.Update.t) = [
+      Globals(SetAgentGlobals(SetAvailableLLMs([]))),
       Editors(Tutorial(Tutorial(Editor(YourImpl, worker_result)))),
       Editors(Exercises(Exercise(Editor(YourImpl, worker_result)))),
       Editors(Exercises(Derivation(Editor(Setup, worker_result)))),
