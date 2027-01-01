@@ -1,3 +1,5 @@
+/* Bind and resolve names in types and the terms that contain them. */
+
 open Util;
 open TypSyntax;
 open TypSubstitution;
@@ -23,7 +25,7 @@ let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
         )
   );
 
-let forget_tokens = (ty: t): t =>
+let forget_tokens = (~on_multi=ignore, ty: t): t =>
   map_term(
     ~f_typ=
       TypWalk.once((continue, ty: t) =>
@@ -31,7 +33,9 @@ let forget_tokens = (ty: t): t =>
         | Unknown(Hole(Invalid(_) | MultiHole([Typ(_)]))) =>
           with_term(ty, Unknown(Internal))
         /* Terms as the user wrote them, tokens included */
-        | Unknown(Hole(MultiHole(_))) => ty
+        | Unknown(Hole(MultiHole(_))) =>
+          on_multi(ty);
+          ty;
         | Unknown(
             Hole(EmptyHole) | SynSwitch | Erased(_) | Dynamic | Internal,
           )
@@ -170,6 +174,7 @@ let rec bind_tpat_abstract =
         ~f=bind_tpat_abstract(~site, ~skip_base),
       );
     (ctx, (Tuple(tps): TPat.term) |> rewrap);
+  | Nonrec(_)
   | Param(_, _)
   | Invalid(_)
   | EmptyHole
@@ -331,6 +336,7 @@ let under_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (Ctx.t, TPat.t, t) => {
         );
       (ctx, (Tuple(List.rev(rev_tps)): TPat.term) |> rewrap, body);
     | Var(_)
+    | Nonrec(_)
     | Param(_, _)
     | Invalid(_)
     | EmptyHole
@@ -517,6 +523,9 @@ let bind_member_params = (ctx: Ctx.t, tp: TPat.t): (Ctx.t, TPat.t) => {
   let rec go = (tp: TPat.t): (Ctx.t, TPat.t) => {
     let (term, rewrap) = IdTagged.unwrap(tp);
     switch (term) {
+    | Nonrec(inner) =>
+      let (ctx, inner) = go(inner);
+      (ctx, (Nonrec(inner): TPat.term) |> rewrap);
     | Parens(inner) =>
       let (ctx, inner) = go(inner);
       (ctx, (Parens(inner): TPat.term) |> rewrap);
@@ -613,8 +622,9 @@ let keep_written =
   );
 
 /* The parameters of the declaration that [tp] is the head of, and its name. */
-let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
+let rec head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
   switch (TPat.unwrap_parens(tp).term) {
+  | Nonrec(inner) => head_and_params(inner)
   | Param(head, params) => (head, params)
   | Var(_)
   | Tuple(_)
@@ -677,6 +687,33 @@ let keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
     )
   );
 
+/* Each written equation can use the first local declaration further
+   down. In a hole those names stay written until statics reaches it.
+   Add just the missing bindings, preserving preceding paths. */
+let forward_scope = (~by_site=false, heads) => {
+  let types =
+    List.fold_right(heads, ~init=Ctx.TyVarMap.empty, ~f=(tp, types) =>
+      switch (TPat.alias_head(tp)) {
+      | Some((x, head, _)) when !Ctx.is_base_typ(x) =>
+        let key = TyVar.of_written(TyVar.written(x));
+        let name = by_site ? TPat.declared_name(head, x) : x;
+        Ctx.TyVarMap.set(types, ~key, ~data=(name, head));
+      | Some(_)
+      | None => types
+      }
+    );
+  (ctx, def) =>
+    List.fold(TypWalk.type_dependencies(def), ~init=ctx, ~f=(ctx, x) =>
+      switch (Ctx.TyVarMap.find(types, x)) {
+      | Some((name, head))
+          when !by_site || Option.is_none(Ctx.lookup_tvar(ctx, name)) =>
+        bind_named(ctx, ~name, head, Abstract)
+      | Some(_)
+      | None => ctx
+      }
+    );
+};
+
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */
 type in_exp = {
@@ -684,7 +721,7 @@ type in_exp = {
   /* The name of a `typfun`. */
   f_binder: (Ctx.t, TPat.t) => Ctx.t,
   /* The declaration `type tp = def`, and ctx below it. */
-  f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
+  f_decl: (~forward: Ctx.t => Ctx.t, Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
 /* The names are in scope where statics has them: a variable of a pattern in
    the parts of the pattern after it too, and a function's in the function. */
@@ -697,25 +734,49 @@ let map_types_in_exp =
       ~f_typ=(_, ty) => f_typ(ctx, ty),
       exp,
     )
-  and node = (ctx, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
+  and node = (ctx, continue, e) =>
+    TermBase.Exp.program(
+      ~enter,
+      ~f_exp=ordinary,
+      ~f_typ=(ctx, _, ty) => f_typ(ctx, ty),
+      ctx,
+      continue,
+      e,
+    )
+  and enter = (ctx, exp: TermBase.Exp.t) => {
+    let (term, rewrap) = IdTagged.unwrap(exp);
+    switch (term) {
+    | TyAlias(tp, def, _) =>
+      let (ctx, tp, def) = f_decl(~forward=Fn.id, ctx, tp, def);
+      Some((
+        ctx,
+        (body => (TyAlias(tp, def, body): TermBase.Exp.term) |> rewrap),
+      ));
+    | Let(p, def, _) =>
+      let (below, p, def) = binding(ctx, p, def);
+      Some((
+        below,
+        (body => (Let(p, def, body): TermBase.Exp.term) |> rewrap),
+      ));
+    | ModuleExp(mp, def, _) =>
+      let (below, mp, def) = module_binding(ctx, mp, def);
+      Some((
+        below,
+        (body => (ModuleExp(mp, def, body): TermBase.Exp.term) |> rewrap),
+      ));
+    | _ => None
+    };
+  }
+  and ordinary = (ctx, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
     let (term, rewrap) = IdTagged.unwrap(exp);
     switch (term) {
     | TypFun(tp, body, name) =>
       let ctx = f_binder(ctx, tp);
       (TypFun(tp, go(ctx, body), name): TermBase.Exp.term) |> rewrap;
-    | TyAlias(tp, def, body) =>
-      let (ctx, tp, def) = f_decl(ctx, tp, def);
-      (TyAlias(tp, def, go(ctx, body)): TermBase.Exp.term) |> rewrap;
     | Fun(p, body, typ, name) =>
       let (below, p) = pat(ctx, p);
       let typ = Option.map(typ, ~f=f_typ(ctx));
       (Fun(p, go(below, body), typ, name): TermBase.Exp.term) |> rewrap;
-    | Let(p, def, body) =>
-      let (below, p, def) = binding(ctx, p, def);
-      (Let(p, def, go(below, body)): TermBase.Exp.term) |> rewrap;
-    | ModuleExp(mp, def, body) =>
-      let (below, mp, def) = module_binding(ctx, mp, def);
-      (ModuleExp(mp, def, go(below, body)): TermBase.Exp.term) |> rewrap;
     | Forall(p, body) =>
       let (below, p) = pat(ctx, p);
       (Forall(p, go(below, body)): TermBase.Exp.term) |> rewrap;
@@ -730,13 +791,15 @@ let map_types_in_exp =
       let scrut = go(ctx, scrut);
       (Match(scrut, List.map(rules, ~f=rule)): TermBase.Exp.term) |> rewrap;
     | Module(items) =>
-      let (_, items) = List.fold_map(items, ~init=ctx, ~f=item);
+      let heads = List.map(TermBase.module_equations(items), ~f=fst);
+      let ahead = forward_scope(heads);
+      let (_, items) = List.fold_map(items, ~init=ctx, ~f=item(~ahead));
       (Module(items): TermBase.Exp.term) |> rewrap;
     /* The forms above are the ones that bind type variables or values. */
     | _ => continue(exp)
     };
   }
-  and item = (ctx, item: TermBase.Mod.t): (Ctx.t, TermBase.Mod.t) => {
+  and item = (~ahead, ctx, item: TermBase.Mod.t): (Ctx.t, TermBase.Mod.t) => {
     let (term, rewrap) = IdTagged.unwrap(item);
     let map = () =>
       TermBase.Mod.map_term(
@@ -746,7 +809,8 @@ let map_types_in_exp =
       );
     switch (term) {
     | ModType(tp, def) =>
-      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      let (ctx, tp, def) =
+        f_decl(~forward=c => ahead(c, def), ctx, tp, def);
       (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
     | ModLet(p, def) =>
       let (below, p, def) = binding(ctx, p, def);
@@ -994,18 +1058,18 @@ let written_spelling = (scope, alias) =>
   )
   |> Option.value(~default=alias);
 
-/* VALID in the scope: the first place there of each hidden name. */
-let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
+/* VALID in the scope: the places there of each hidden name, the first one first. */
+let places_in_scope: (Ctx.t, TyVar.t) => list(t) = {
   let by_scope = ObjectTable.create();
   (ctx, h) =>
     switch (Ctx.type_scope(ctx)) {
-    | [] => None
+    | [] => []
     | [_, ..._] as scope =>
       Hashtbl.find_or_add(
         ObjectTable.find_or_add(by_scope, scope, Hashtbl.Poly.create),
         h,
         ~default=() =>
-        List.fold(scope, ~init=None, ~f=(found, entry: Ctx.entry) =>
+        List.fold(scope, ~init=[], ~f=(found, entry: Ctx.entry) =>
           switch (entry) {
           | VarEntry(entry) =>
             List.find_map(aliases_of(entry), ~f=((place, path)) =>
@@ -1015,7 +1079,7 @@ let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
               | _ => None
               }
             )
-            |> Option.first_some(_, found)
+            |> Option.value_map(~default=found, ~f=place => [place, ...found])
           | TVarEntry(_)
           | ConstructorEntry(_)
           | TheoremEntry(_)
@@ -1025,19 +1089,21 @@ let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
       )
     };
 };
-let hidden_in_scope = ctx =>
+let place_in_scope = (ctx, h) => List.hd(places_in_scope(ctx, h));
+let at_places = place_of =>
   TypWalk.map_roots(path =>
     switch (written_term(path)) {
     | Path(Hidden({ name, _ })) =>
-      Option.value(place_in_scope(ctx, name), ~default=path)
+      Option.value(place_of(name), ~default=path)
     | _ => path
     }
   );
+let hidden_in_scope = ctx => at_places(place_in_scope(ctx));
 
 /* Give the first names of the modules selected by [resolve] and keep the
    views needed to pass the arguments. When leaving a scope, only names
-   ending there need to be replaced. */
-let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
+   ending there need to be replaced. [place_of]: the place of a hidden name. */
+let spell_path = (~at: Ctx.t, ~resolve, ~place_of, ctx: Ctx.t, path: t): t => {
   let by = (p, alias: option(t)) =>
     switch (alias) {
     /* A hole can stand for either of two different things. It gives neither
@@ -1059,6 +1125,7 @@ let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
       /* A view is required at an argument. Adding it at the root
          of an ordinary selection changes the preferred spelling
          and can keep inserting another view under the last one. */
+      | Prod(_) => TypWalk.map_parts(written_spelling(at), p)
       | Path(Call(f, x)) =>
         let arg = written_spelling(at, x);
         phys_equal(x, arg) ? p : with_term(p, Path(Call(f, arg)));
@@ -1078,9 +1145,15 @@ let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
     },
     path,
   )
-  |> hidden_in_scope(ctx)
+  |> at_places(place_of)
   |> (spelled => equal(spelled, path) ? path : spelled);
 };
 
 let spelled_path = (~at, ctx, path) =>
-  spell_path(~at, ~resolve=_ => true, ctx, path);
+  spell_path(
+    ~at,
+    ~resolve=_ => true,
+    ~place_of=place_in_scope(ctx),
+    ctx,
+    path,
+  );

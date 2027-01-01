@@ -2,12 +2,32 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* Whether the dot [id] takes a member of a module. */
+/* Only a tuple field names a value. A list column computes a new list. */
 let is_module_dot = (m, id) =>
   switch (StaticsBase.Map.lookup_exp(id, m)) {
   | Some({ cls: Exp(ModuleProjection), _ }) => true
+  | Some({
+      cls: Exp(TupleProjection),
+      user_term: { term: Dot(receiver, _), _ },
+      _,
+    }) =>
+    switch (StaticsBase.Map.lookup_exp(Exp.rep_id(receiver), m)) {
+    | Some({ ctx, elab_syn_ty, _ }) =>
+      switch (Typ.view(ctx, elab_syn_ty)) {
+      | List(_) => false
+      | _ => true
+      }
+    | None => true
+    }
   | _ => false
   };
+
+type path_expression = {
+  ctx: Ctx.t,
+  exp: Exp.t,
+  no_paths: list(Typ.t),
+  unstable: StaticsBase.Map.t => list(Typ.t),
+};
 
 /* Check calls with the expression rule. Keep every occurrence id, so
    a mismatch belongs to the argument, including inside a nested call.
@@ -22,7 +42,33 @@ let as_expression = (ctx, path: Typ.t) => {
     dots := [p, ...dots^];
     p;
   };
-  let view = t => !Typ.hides_members(ctx, TypeDecl.close(ctx, t));
+  /* Neither may be in a stable path, and the rest is still checked: a view that
+     hides members, which is checked in its place, and what is no path, for which
+     a hole stands. */
+  let hiding = ref([]);
+  let view = (p: Typ.t) => {
+    switch (Typ.written_term(p)) {
+    | Path(Narrow(_, t))
+        when Typ.hides_members(ctx, TypeDecl.close(ctx, t)) =>
+      hiding := [p, ...hiding^]
+    /* The view hides nothing, or [p] is no view. */
+    | _ => ()
+    };
+    p;
+  };
+  let no_paths = ref([]);
+  let other = (p: Typ.t) =>
+    if (phys_equal(p, path)) {
+      Error(p);
+    } else {
+      no_paths := [p, ...no_paths^];
+      Ok(
+        {
+          annotation: Grammar.written(p).annotation,
+          term: EmptyHole,
+        }: Exp.t,
+      );
+    };
   /* After a module has stepped, an earlier item binds a path root
      only. Make it available to the expression checker just for this
      path, including a call's argument as well as its function. */
@@ -46,13 +92,19 @@ let as_expression = (ctx, path: Typ.t) => {
     };
     written;
   };
-  Result.map(TypWalk.as_expression(~root, ~dot, ~view, path), ~f=e =>
-    (
-      in_path^,
-      e,
-      m => List.find(dots^, ~f=t => !is_module_dot(m, Typ.rep_id(t))),
-    )
-  );
+  TypWalk.as_expression(~root, ~dot, ~view, ~other, path)
+  |> Result.map(~f=exp =>
+       {
+         ctx: in_path^,
+         exp,
+         no_paths: no_paths^,
+         unstable: m =>
+           hiding^
+           @ Option.to_list(
+               List.find(dots^, ~f=t => !is_module_dot(m, Typ.rep_id(t))),
+             ),
+       }
+     );
 };
 
 let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>
@@ -347,15 +399,15 @@ let map_entries = (~f, ctx, fits, ~ana, ty) =>
   | _ => ty
   };
 
-/* Whether these members have one by this way through the modules in them. */
-let rec declares = (ctx, members, names) =>
+/* Whether these members declare a type at this path through submodules:
+   each leading segment names a module, and the last names a type. */
+let rec declares_type = (ctx, members, names) =>
   switch (names) {
   | [] => false
-  | [x] =>
-    Sig.has_type(members, x) || Option.is_some(Sig.find_value(members, x))
+  | [x] => Sig.has_type(members, x)
   | [m, ...names] =>
     switch (Option.bind(Sig.find_value(members, m), ~f=Typ.head_sig(ctx))) {
-    | Some(s) => declares(ctx, Typ.sig_members(~ctx, s), names)
+    | Some(s) => declares_type(ctx, Typ.sig_members(~ctx, s), names)
     | None => false
     }
   };
@@ -392,8 +444,10 @@ let rec at_expected =
           ignore(
             Typ.map_dependencies(
               ty,
-              ~f=(~out, ~call as _, names, ty) => {
-                stays := stays^ && (out > 0 || declares(ctx, expected, names));
+              ~f=(~out, ~call, names, ty) => {
+                stays :=
+                  stays^
+                  && (out > 0 || !call && declares_type(ctx, expected, names));
                 ty;
               },
             ),

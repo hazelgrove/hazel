@@ -250,7 +250,21 @@ let has_type = (~source=?, ~complete=false, e: Exp.t, typ: Typ.t): verdict =>
   };
 
 let has_static_error = (info_map: Statics.Map.t): bool =>
-  !List.is_empty(Statics.Map.error_ids(info_map));
+  List.exists(Statics.Map.error_ids(info_map), ~f=id =>
+    switch (Info.marks_of(Id.Map.find_exn(info_map, id))) {
+    /* An error in a quotation has no mark of its own. */
+    | [] => true
+    | marks =>
+      List.exists(
+        marks,
+        ~f=
+          fun
+          /* An error of the evaluation, which only a result can have */
+          | DynamicError(_) => false
+          | _ => true,
+      )
+    }
+  );
 
 let has_no_static_error = (e: Exp.t): verdict => {
   /* Each step is checked once. Keeping the previous thousand info
@@ -477,9 +491,9 @@ let test_results = (~complete, info, state) => {
     | (_, Indet) =>
       /* Any non-Bool value fails the test's unboxing demand. */
       switch (classify(~probe=true, info, e)) {
-      | Indeterminate(Undefined_operation) => true
+      | Indeterminate(Undefined_operation | Proposition) => true
       | Value
-      | Indeterminate(_) => !complete
+      | Indeterminate(Hole | Failed_cast | Marked | Unbound) => !complete
       | Unexplained(_) => false
       }
     };
@@ -559,7 +573,8 @@ let reason =
   | Failed_cast => "A value fails a type demand, as in (true : ?) + 1."
   | Marked => "Statics marks the operation, as in let (a=a) = (a=3) in a.a."
   | Unbound => "A name has no binding, as in nope + 1."
-  | Undefined_operation => "The operation has no value on its arguments, as in 1 / 0.";
+  | Undefined_operation => "The operation has no value on its arguments, as in 1 / 0."
+  | Proposition => "A proposition is not computed, as in forall x -> true.";
 
 /* ---- The properties ---- */
 
@@ -600,14 +615,15 @@ let progress = status =>
     },
   );
 
-/* A fully static program can still demand an undefined operation. */
+/* A fully static program can still demand an undefined operation or stop at a proposition. */
 let progress_for_static_programs = (e, status) =>
   property(
     "progress for fully static programs",
     switch (status) {
     | Final.Value
-    | Indeterminate(Undefined_operation) => Holds
-    | Indeterminate(why) => fails(e, "expected a value. " ++ reason(why))
+    | Indeterminate(Undefined_operation | Proposition) => Holds
+    | Indeterminate((Hole | Failed_cast | Marked | Unbound) as why) =>
+      fails(e, "expected a value. " ++ reason(why))
     | Unexplained(stuck) => fails(stuck, "no reason to stop")
     },
   );
@@ -628,6 +644,25 @@ let nothing_stuck_inside = (~complete, info, state) =>
     &&& test_results(~complete, info, state),
   );
 
+/* The evaluator reports an operation without a result, for the list of the
+   problems, exactly if one was tried, also if its value is dropped. */
+let errors_are_reported = (e, state) => {
+  let tried =
+    List.exists(samples(state), ~f=s =>
+      !List.is_empty(Final.error_holes(sample_value(s)))
+    );
+  let reported = !Id.Map.is_empty(EvaluatorState.get_errors(state));
+  property(
+    "errors are reported",
+    Bool.equal(tried, reported)
+      ? Holds
+      : fails(
+          e,
+          tried ? "an error is not reported" : "there is no such error",
+        ),
+  );
+};
+
 /* A completed evaluation preserves the program's type. */
 let result_keeps_type = (~complete, v, typ) =>
   property("the evaluator preserves the type", has_type(~complete, v, typ));
@@ -637,7 +672,7 @@ let result_keeps_type = (~complete, v, typ) =>
 let breaks = ({ at, why }) => Breaks(why ++ "\n" ++ Types.text(at));
 
 /* Check each step, up to the work limits, and progress when no step is offered. */
-let check_steps =
+let check_casts =
     (~order, ~max_steps, ~complete, ~evaluated, info_map, elab, typ) => {
   let other = ref(0);
   let choose =
@@ -715,7 +750,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
   | Holds =>
     switch (evaluate(~prev, info, exp, elab)) {
     | StepLimitExceeded => (
-        check_steps(
+        check_casts(
           ~order,
           ~max_steps,
           ~complete,
@@ -731,11 +766,12 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
         switch (
           final(~complete, info, v)
           &&& nothing_stuck_inside(~complete, info, state)
+          &&& errors_are_reported(elab, state)
           &&& result_keeps_type(~complete, v, typ)
         ) {
         | Fails(problem) => breaks(problem)
         | Holds =>
-          check_steps(
+          check_casts(
             ~order,
             ~max_steps,
             ~complete,
@@ -1135,6 +1171,110 @@ let near_a_literal = {
   );
 };
 
+/* Every operation that can fail, at operands on both sides of what it accepts
+   and at holes, also when it ends up in a function's body. */
+let operations_on_any_operands = {
+  let gen = st => {
+    let pick = options => Programs.pick(options, st);
+    let value = () =>
+      pick([
+        "1",
+        {|"a"|},
+        "?",
+        "A",
+        "B(1)",
+        "B(true)",
+        "[]",
+        "[A]",
+        "(A, 1)",
+        "(1, fun x -> x)",
+        "fun x -> A",
+        "int_plus(_, ?)",
+        "?(_, 1)",
+        "fun x -> B(1)",
+        "string_length",
+        "B",
+      ]);
+    let text = () => pick([{|"a"|}, {|"1"|}, "?"]);
+    let pattern = () => pick([{|"["|}, {|"["|}, {|"a"|}, "?"]);
+    let number = () => pick(["0", "1", "(-1)", "?"]);
+    let call = (name, args) =>
+      name ++ "(" ++ String.concat(~sep=", ", args) ++ ")";
+    let operation = () =>
+      switch (
+        pick([
+          `Compare,
+          `Compare,
+          `ModuleComparison,
+          `Lookup,
+          `Match,
+          `Replace,
+          `Search,
+          `Sub,
+          `Parse,
+          `Arithmetic,
+        ])
+      ) {
+      | `Compare =>
+        Printf.sprintf(
+          "((%s) : ?) %s ((%s) : ?)",
+          value(),
+          pick(["==", "!="]),
+          value(),
+        )
+      | `ModuleComparison =>
+        let operand = () => "{type U=(" ++ pick(["?", "a", "b"]) ++ "=Int)}";
+        Printf.sprintf(
+          "(%s : ?) %s (%s : ?)",
+          operand(),
+          pick(["==", "!="]),
+          operand(),
+        );
+      | `Lookup =>
+        call("nth", [pick(["[]", "[1]"]), pick([number(), "?", "1 / 0"])])
+      | `Match => call("string_match", [pattern(), text()])
+      | `Replace => call("string_replace", [pattern(), text(), text()])
+      | `Search => call("string_search", [pattern(), text(), number()])
+      | `Sub => call("string_sub", [text(), number(), number()])
+      | `Parse =>
+        call(
+          pick([
+            "int_of_string",
+            "sint_of_string",
+            "nat_of_string",
+            "float_of_string",
+            "bool_of_string",
+          ]),
+          [text()],
+        )
+      | `Arithmetic =>
+        let (a, b) = (number(), number());
+        pick([a ++ " / " ++ b, a ++ " ** " ++ b, call("int_mod", [a, b])]);
+      };
+    let payload = pick(["?", "Int", "(a=Int)", "(?=Int)", "(?=Int)"]);
+    Printf.sprintf("type T = + A + B(%s) in ", payload)
+    ++ {
+      let operations =
+        List.init(4, ~f=_ => operation()) |> String.concat(~sep=", ");
+      Programs.percent(30, st)
+        ? "let x = (" ++ operations ++ ") in fun y -> (x, y)"
+        : "(" ++ operations ++ ")";
+    };
+  };
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=150,
+    "Progress and preservation for an operation on any operands",
+    QCheck.make(~print=Fn.id, gen),
+    src => {
+      let exp = Programs.parse(src);
+      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+      ignore(check_example(info, exp, elab));
+      true;
+    },
+  );
+};
+
 let holds_of = (~speed=`Slow, ~max_steps=?, ~require_complete=false, src) =>
   Alcotest.test_case(
     src,
@@ -1292,7 +1432,43 @@ let branch_examples = [
   ),
 ];
 
+/* Small limits let us check both sides of the exact bit count.
+   Shifting the base also exercises rounding before multiplication. */
+let power_size =
+  QuickAndSlow.law(
+    ~quick=24,
+    ~count=120,
+    "A power fits in its exact bit count and no fewer bits",
+    QCheck.triple(
+      QCheck.int_range(2, 1000),
+      QCheck.int_range(0, 64),
+      QCheck.int_range(1, 24),
+    ),
+    ((x, shift, n)) => {
+      let base = Z.shift_left(Z.of_int(x), shift);
+      let bits = Z.numbits(Z.pow(base, n));
+      let too_big = limit =>
+        FinalOps.oversized_power(
+          ~limit,
+          Bigint.of_zarith_bigint(base),
+          Bigint.of_int(n),
+        );
+      !too_big(bits) && too_big(bits - 1);
+    },
+  );
+
 let operations = () => {
+  /* Whether to stop here is right, before asking for the marks. */
+  let expect_stop = (msg, expected, e) =>
+    Alcotest.(check(bool))(
+      msg,
+      expected,
+      switch (Final.observe(Statics.Map.empty, e).status) {
+      | Value
+      | Indeterminate(_) => true
+      | Unexplained(_) => false
+      },
+    );
   let n = i => Exp.temp(Atom(Int(Bigint.of_int(i))));
   let div = b => Exp.temp(BinOp(Int(Divide), n(8), n(b)));
   let error = (e, err) => Exp.temp(DynamicErrorHole(e, err));
@@ -1304,12 +1480,125 @@ let operations = () => {
         Exp.temp(Atom(String(s))),
       ),
     );
-  expect_stop("a partial conversion", true, parse("not a number"));
+  expect_stop(
+    "an unwritten undefined",
+    false,
+    Exp.replace_all_ids(Exp.fresh(Undefined)),
+  );
+  expect_stop("a call still to perform", false, parse("not a number"));
+  expect_stop(
+    "a partial conversion",
+    true,
+    error(parse("not a number"), InvalidOfString),
+  );
   expect_stop("a defined conversion", false, parse("34"));
   expect_stop("an operation still to perform", false, div(0));
   expect_stop("the right error", true, error(div(0), DivideByZero));
   expect_stop("the wrong error", false, error(div(0), NegativeExponent));
   expect_stop("no error", false, error(div(2), DivideByZero));
+  /* Check the two powers on either side of Node's bit limit without
+     asking the evaluator to allocate either of them. */
+  let overflow = (base, exponent) =>
+    error(
+      Exp.temp(BinOp(Int(Power), n(base), n(exponent))),
+      IntegerTooBig,
+    );
+  expect_stop("large power that fits", false, overflow(3, 677455664));
+  expect_stop("first power too large", true, overflow(3, 677455665));
+  expect_stop("negative base", true, overflow(-3, 1000000000));
+  /* Both 32-bit estimates straddle the limit. The logarithms to
+     base two lie about 0.00075 below and 0.0071 above it. */
+  expect_stop("fits after refinement", false, overflow(1830, 99075354));
+  expect_stop("too big after refinement", true, overflow(472, 120880893));
+  /* The base fits but its cube would need one more bit than Node
+     allows. Construct only the base, and test the size check directly. */
+  let wide = Bigint.of_zarith_bigint(Z.shift_left(Z.of_int(3), 357913940));
+  Alcotest.(check(bool))(
+    "a cube too large even as an intermediate",
+    true,
+    FinalOps.oversized_power(wide, Bigint.of_int(3)),
+  );
+  /* The mark has to say what went wrong, at the operation itself. */
+  let marked = (msg, expected, ~marks, e, op) => {
+    let (info, _) = StandaloneProgram.statics_and_elab(e);
+    let shown = Statics.set_marks_exp(info, op, marks);
+    Alcotest.(check(bool))(
+      msg,
+      expected,
+      switch (Final.classify(~shown, Final.observe(Statics.Map.empty, e))) {
+      | Value
+      | Indeterminate(Undefined_operation) => true
+      | Indeterminate(_)
+      | Unexplained(_) => false
+      },
+    );
+  };
+  let op = Exp.fresh(BinOp(Int(Divide), n(8), n(0)));
+  let hole = Exp.fresh(DynamicErrorHole(op, DivideByZero));
+  let within = body => Exp.fresh(Fun(Pat.fresh(Wild), body, None, None));
+  let f = within(hole);
+  expect_stop(
+    "an error without a reason, in a function",
+    false,
+    within(error(div(2), DivideByZero)),
+  );
+  let call = (name, args) =>
+    Exp.temp(
+      Ap(
+        Forward,
+        Exp.temp(BuiltinFun(name)),
+        Exp.temp(Tuple(List.map(args, ~f=x => Grammar.Unlabeled(x)))),
+      ),
+    );
+  let lookup = (name, arg) =>
+    call(
+      name,
+      [IdTagged.FreshGrammar.Exp.list_lit(~ty=Types.unknown, []), arg],
+    );
+  let missing = key => error(lookup("assoc", key), MissingKey);
+  expect_stop("computed key", true, missing(n(3)));
+  expect_stop(
+    "unfinished key",
+    false,
+    missing(Exp.temp(BinOp(Int(Plus), n(1), n(2)))),
+  );
+  expect_stop("indeterminate key", true, missing(Exp.temp(EmptyHole)));
+  let nth = lookup("nth");
+  expect_stop("unmarked empty lookup", false, nth(Exp.temp(EmptyHole)));
+  expect_stop(
+    "unfinished index",
+    false,
+    error(
+      nth(Exp.temp(BinOp(Int(Plus), n(1), n(2)))),
+      ListIndexOutOfBounds,
+    ),
+  );
+  let s = s => Exp.temp(Atom(String(s)));
+  let open_ = Exp.temp(EmptyHole);
+  List.iter(
+    [
+      (true, "string_match", [s("["), s("x")]),
+      (false, "string_match", [s("["), open_]),
+      (true, "string_replace", [s("["), s("x"), s("y")]),
+      (false, "string_replace", [s("["), s("x"), open_]),
+      (true, "string_search", [s("["), s("x"), n(0)]),
+      (false, "string_search", [s("["), open_, n(0)]),
+    ],
+    ~f=((expected, name, args)) => {
+      let e = call(name, args);
+      expect_stop(Types.text(e), expected, error(e, InvalidPattern));
+    },
+  );
+  List.iter(
+    [("on its own", hole), ("in a function", f)],
+    ~f=((where, e)) => {
+      let marked = (msg, expected, marks) =>
+        marked(msg ++ " " ++ where, expected, ~marks, e, op);
+      marked("the error", true, [DynamicError(DivideByZero)]);
+      marked("another error", false, [DynamicError(NegativeExponent)]);
+      marked("no mark", false, []);
+    },
+  );
   expect_stop(
     "numbers compare",
     false,
@@ -1327,7 +1616,22 @@ let operations = () => {
       Constructor(c, Some(Some(Typ.temp(Arrow(Types.unknown, sum))))),
     );
   let wrap = (c, v) => Exp.temp(Ap(Forward, tag(c), v));
-  let eq = (x, y) => Exp.temp(BinOp(Poly(Equals), x, y));
+  let eq = (x, y) =>
+    error(Exp.temp(BinOp(Poly(Equals), x, y)), Incomparable);
+  let partial = arg =>
+    IdTagged.FreshGrammar.Exp.(
+      deferred_ap(builtin_fun("int_plus"), [deferral(InAp), arg])
+    );
+  expect_stop(
+    "unmarked comparison of partial applications",
+    false,
+    Exp.temp(BinOp(Poly(Equals), partial(open_), partial(n(1)))),
+  );
+  expect_stop(
+    "unfinished captured argument",
+    false,
+    eq(partial(div(2)), partial(n(1))),
+  );
   let values = (x, y) =>
     Exp.fresh(
       Module([Mod.fresh(ModVal(x, n(1))), Mod.fresh(ModVal(y, n(2)))]),
@@ -1561,6 +1865,28 @@ let module_casts = () => {
     false,
     Exp.fresh(Module([pending])),
   );
+  /* A module containing a hole or guarded by a signature can still lift
+     into a labeled singleton tuple (a=?). */
+  let prod_a_hole =
+    Typ.temp(
+      Prod([
+        Labeled(
+          IdTagged.IdTag.temp(),
+          Label.temp(Label("a")),
+          Typ.temp(Unknown(Hole(EmptyHole))),
+        ),
+      ]),
+    );
+  let mod_with_hole = Exp.fresh(Module([Mod.fresh(EmptyHole)]));
+  check_cast(~steps=true, Exp.fresh(Asc(mod_with_hole, prod_a_hole)));
+  let guarded_mod =
+    Exp.fresh(
+      Asc(
+        Exp.fresh(Module([member, Mod.fresh(EmptyHole)])),
+        Typ.any_module,
+      ),
+    );
+  check_cast(~steps=true, Exp.fresh(Asc(guarded_mod, prod_a_hole)));
 };
 
 /* Hiding T forgets its definition, but a client still knows how many
@@ -1683,6 +2009,15 @@ let observations = () => {
         ask(builtin, Exp.temp(LabelLit("b")), "a"),
       );
     },
+  );
+  let distinct =
+    Test_Evaluator_Prelude.parse_and_evaluate(
+      {|[(label="a", value=1), (label="b", value=1)]|},
+    );
+  expect_stop(
+    "equal values with distinct labels still form a tuple",
+    false,
+    Exp.temp(Ap(Forward, Exp.temp(BuiltinFun("from_lvs")), distinct)),
   );
   let omit = ask("omit_labels", row, _);
   expect_stop("the hole could supply b", true, omit("b"));
@@ -1879,9 +2214,133 @@ let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun
     ++ body,
   );
 
+/* The marks that are drawn in a result: the text of the expression and what
+   the inspector says there. */
+let undefined_marks = {
+  let check = (src, expected) =>
+    Alcotest.test_case(
+      "The marks in the result of " ++ src,
+      `Quick,
+      () => {
+        let (_, elab) =
+          StandaloneProgram.statics_and_elab(
+            Test_Evaluator_Prelude.parse_exp(src),
+          );
+        let editor = result_editor(Test_Evaluator_Prelude.evaluate(elab));
+        let info_map = editor.statics.info_map;
+        let drawn =
+          Haz3lcore.ErrorSites.drawn(
+            ~info_map,
+            ~measured=editor.editor.syntax.measured,
+            editor.statics.error_ids,
+          )
+          |> List.map(~f=id =>
+               switch (Statics.Map.lookup_exp(id, info_map)) {
+               | Some({ user_term, _ } as info) => (
+                   Types.text(user_term),
+                   List.is_empty(info.marks)
+                     ? ""
+                     : {
+                       module H = Virtual_dom_test_helpers.Node_helpers;
+                       let globals =
+                         Web.Globals.Model.init(
+                           ~settings=Web.Settings.Model.init,
+                           (),
+                         );
+                       Web.CursorInspector.exp_view(~globals, info)
+                       |> H.unsafe_convert_exn
+                       |> H.inner_text;
+                     },
+                 )
+               | None => Alcotest.fail("a mark on no expression")
+               }
+             );
+        Alcotest.(check(list(pair(string, string))))(
+          src,
+          List.sort(expected, ~compare=Poly.compare),
+          List.sort(drawn, ~compare=Poly.compare),
+        );
+      },
+    );
+  let zero = "Division by zero has no result";
+  let says = (src, message) => check(src, [(src, message)]);
+  let invalid_escape = "This text has an invalid escape sequence or an unescaped double quote";
+  [
+    /* Only the operation, not what is around it. */
+    check("[1 / 0, 2]", [("1 / 0", zero)]),
+    says("head([])", "An empty list has no head or tail"),
+    says("tail([])", "An empty list has no head or tail"),
+    check("undefined", []),
+    check("(1 / 0, true)", [("1 / 0", zero)]),
+    check("1 / 0 + 2", [("1 / 0", zero)]),
+    /* The function is folded, and the fold is marked. */
+    check(
+      "let x = 1 / 0 in fun y -> x + y",
+      [("fun y:? -> 1 / 0 + y", "")],
+    ),
+    check("int_mod(1, 0)", [("int_mod(1, 0)", zero)]),
+    check("[1 / 2, 3]", []),
+    check("? / 0", []),
+    /* What each error says. */
+    check(
+      "2 ** (-1)",
+      [("2 ** -1", "An integer cannot be raised to a negative power")],
+    ),
+    says(
+      {|int_of_string("a")|},
+      "This text cannot be read as a number of this type",
+    ),
+    says({|bool_of_string("a")|}, "This text is neither true nor false"),
+    says({|string_sub("abc", 5, 9)|}, "This range goes outside the text"),
+    says({|string_match("[", "a")|}, "This search pattern is malformed"),
+    says({|string_unescaped("\q")|}, invalid_escape),
+    check(
+      {|string_unescaped(string_unescaped("\034"))|},
+      [({|string_unescaped(""")|}, invalid_escape)],
+    ),
+    says("nat_of_int(-1)", "This number is negative, and a Nat is 0 or more"),
+    says("int_of_float(nan)", "nan and the infinities are not whole numbers"),
+    check(
+      "1 ** (2 ** 31)",
+      [
+        (
+          "1 ** 2147483648",
+          "This operation cannot take an integer of this size",
+        ),
+      ],
+    ),
+    check(
+      "type T = + B(?) in B(1) == B(true)",
+      [
+        (
+          "(type t' = + B(?) in B)(1) == (type t = + B(?) in B)(true)",
+          "These values cannot be compared with each other",
+        ),
+      ],
+    ),
+  ];
+};
+
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "A hole can name a field in from_lvs but cannot supply a string",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let call = (name, arg) => ap(Forward, builtin_fun(name), arg);
+        let row =
+          tuple_entries([
+            labeled("label", empty_hole()),
+            labeled("value", int(1)),
+          ]);
+        let rows =
+          list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), [row]);
+        check_cast(~steps=true, call("from_lvs", rows));
+        check_cast(~steps=false, call("string_length", empty_hole()));
+      },
+    ),
     Alcotest.test_case(
       "each wrong name of a theorem needs its own error",
       `Quick,
@@ -2490,6 +2949,22 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     ),
     holds_of("let a = (a=3) in a.a"),
     holds_of(~speed=`Quick, "(?, 1 / 0, 2 ** (-1), true + 1, nope)"),
+    holds_of(~speed=`Quick, "(undefined, 1 / 0)"),
+    holds_of(~speed=`Quick, "nth([], ?)"),
+    holds_of(~speed=`Quick, "nth([], 1 / 0)"),
+    holds_of(~speed=`Quick, "(int_plus(_, ?) : ?) == (int_plus(_, 1) : ?)"),
+    holds_of(~speed=`Quick, "(?(_, 1) : ?) == (int_plus(_, 1) : ?)"),
+    holds_of(
+      ~speed=`Quick,
+      "(int_plus(_, 1 / 0) : ?) == (int_plus(_, 1) : ?)",
+    ),
+    holds_of(~speed=`Quick, "let x = undefined in (x, x, 1 / 0)"),
+    holds_of("[1 / 0, 2]"),
+    holds_of("^^fold(1 / 0)"),
+    holds_of("let x = 1 / 0 in fun y -> x + y"),
+    holds_of("let x = 1 / 0 in let f = fun y -> x + y in (f, 1)"),
+    holds_of("test 1 / 0 == 1 end"),
+    holds_of("use Nat in 3 - 1"),
     holds_of({|int_of_string("a")|}),
     holds_of("let 1 = 2 in 3"),
     holds_of("case true | false => 1 end"),
@@ -2524,6 +2999,10 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       "let t=(a=1,b=true) in (project_labels(t,`a`), omit_all_labels(t))",
     ),
     holds_of("to_lvs(1)"),
+    holds_of(
+      ~speed=`Quick,
+      {|from_lvs([(label="a", value=1), (label="a", value=2)])|},
+    ),
     holds_of("let (a=f,b=_):(c=(Int->Int),d=Int)=? in f(1)"),
     holds_of("let (b=x,b=y):(a=Int,b=Bool)=(a=1,b=true) in x"),
     holds_of(
@@ -2535,6 +3014,14 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of("let (a=x,y):? = (1,2) in 0"),
     holds_of("let ((a=x,y):?) = (a=1,2) in x"),
     holds_of("let (a=x,y):(?,?) = (_=1,2) in 0"),
+    holds_of(
+      ~require_complete=true,
+      {|(int_of_string(""), nat_of_string("-"), int_of_string("0x"), int_of_string("0x+1"), sint_of_float(nan), sint_of_float(2147483648.))|},
+    ),
+    holds_of(
+      ~require_complete=true,
+      "(2 ** 2147483647, int_power(2, 2147483647), 1 ** 2147483647)",
+    ),
     holds_of(
       ~require_complete=true,
       "(int_of_float(nan), int_of_float(infinity), int_of_float(neg_infinity), int_of_float(1.5))",
@@ -2576,7 +3063,18 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       ~require_complete=true,
       "use Nat in (1 ** (2 ** 31), nat_power(1, 2 ** 31))",
     ),
+    holds_of(~require_complete=true, "int_mod(7, -2)"),
     holds_of("type T = + B(?) in B(1) == B(true)"),
+    holds_of("type T = + A + B((?=Int)) in (fun x -> A) == (fun x -> A)"),
+    /* The label can still turn out to be a. */
+    holds_of(~speed=`Quick, "({type T=(?=Int)}:?) == ({type T=(a=Int)}:?)"),
+    holds_of(
+      ~speed=`Quick,
+      "let x : + A + B((?=Int)) = A in let y : + A + B((a=Int)) = A in { let v = (x : ?) } == { let v = (y : ?) }",
+    ),
+    holds_of(
+      "let x : + A + B((?=Int)) = A in let y : + A + B((a=Int)) = A in (x : ?) == (y : ?)",
+    ),
     holds_of("type T = + B(?) in B(fun x -> x) == B(fun x -> x)"),
     holds_of("type T = + B(?) in [B(true)] != [B(3)]"),
     holds_of("type T = + B(?) in B((1,true)) == B((1,3))"),
@@ -2785,6 +3283,7 @@ module A : B = {
       recursive_let,
     ),
     ...List.concat([
+         undefined_marks,
          law(~original=true),
          law(~original=false),
          near_a_literal,
@@ -2802,8 +3301,30 @@ module A : B = {
            ({ client, _ }) =>
            ignore(check_client(client))
          ),
+         operations_on_any_operands,
+         power_size,
          branch_examples,
          [
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|module A : { type U; type G(a) = (x=U, z=a); let y : G(Int)..x } = { type U = Bool; type G(a) = (x=U, z=a); let y = true } in 1|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|module A : { module I : { type V; type P = (x=V) }; type W = I.P..x } = { module I = { type V = Bool; type P = (x=V) }; type W = Bool } in 1|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|type P = (x=Int) in module A : { type U; type P = (x=U); let y : P..x } = { type U = Bool; type P = (x=U); let y = true } in 1|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|module A : { type U; type P = (x=U); module N : { let y : P..x } } = { type U = Bool; type P = (x=U); module N = { let y = true } } in 1|},
+           ),
            holds_of(
              ~speed=`Quick,
              ~require_complete=true,

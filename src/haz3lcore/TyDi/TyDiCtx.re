@@ -58,7 +58,7 @@ let free_variables =
           };
         | Some(_) => None
         },
-    co_ctx,
+    co_ctx.uses,
   );
 };
 
@@ -196,6 +196,7 @@ let bound_aps =
             content: TyVar.written(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
           })
+        /* This misses aliases. The suggestion currently requires a written arrow and a compatible result. */
         | _ => None
         }
       | ConstructorEntry(_)

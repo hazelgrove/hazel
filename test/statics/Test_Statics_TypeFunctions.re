@@ -637,6 +637,13 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
           List.exists(marks, ~f=m =>
             Mark.Variants.to_rank(m) == want_ctr_rank
           );
+        List.iter(
+          ["(Int)", "[Int]", "(Int)(Bool)", "(Int, Bool)"],
+          ~f=entry => {
+            let text = "type V = + " ++ entry ++ " + Nil in ?";
+            check(bool, text, true, has_want_ctr(editor_marks(text)));
+          },
+        );
         check(
           bool,
           "parenthesized sum variant: + (A) + B",
@@ -1083,7 +1090,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             List.concat_map(errors(infos), ~f=snd) |> List.map(~f=Mark.show),
           );
         };
-        not_contractive("type F(a) = F(a)", "F(Int)");
+        not_contractive("type F(a) = F([a])", "F(Int)");
         not_contractive("type Id(t) = t in type F(a) = Id(F(a))", "F(Int)");
         not_contractive("type Id(t) = t in type F = Id(F)", "F");
         not_contractive(

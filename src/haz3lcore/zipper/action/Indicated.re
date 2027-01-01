@@ -295,6 +295,7 @@ let presented_here =
           !List.is_empty(marks)
           || Option.is_none(Language.Label.name(label)) =>
       Some(label_ci)
+    /* Keep the original indication unless the label needs attention. */
     | _ => ci
     }
   | Some(InfoPat({ user_term, _ })) =>
@@ -338,14 +339,16 @@ let presented_ci =
   presented(info_map, ci_of(z, info_map));
 
 /* The ci of the value of the entry whose label is indicated */
-let entry_value =
-    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+let entry_value_of =
+    (id: option(Id.t), info_map: Language.Statics.Map.t)
     : option(Language.Statics.Info.t) => {
-  let* id = index(z);
+  let* id = id;
   let* entries = Language.Statics.Map.parent_term_of(info_map, id);
   let* value = Language.Any.value_at_label(id, entries);
   Id.Map.find(info_map, Language.Any.rep_id(value));
 };
+
+let entry_value = (z, map) => entry_value_of(index(z), map);
 
 /* While typing the last label of a type path one can still extend it. Offer
    `Inner.` after `M.` as well as the types that end the path. Keep this out
@@ -364,6 +367,7 @@ let complete_type_path = (info_map, id, label: Language.Info.label) => {
             Typ.resolved_items(~ctx=label.ctx, ~self=carrier, Closed(items)),
           )
         )
+      /* Only a selection has a carrier whose module names can extend the path. */
       | _ => []
       }
     | _ => []

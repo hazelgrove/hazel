@@ -647,6 +647,50 @@ let examples = [
     },
   ),
   test_case(
+    "A quantifier that nobody wrote is left out of a module name's definition, as of a let's",
+    `Quick,
+    () => {
+      /* Without its parameter's type a function needs no quantifier. */
+      let display = shown_with(~casts=true, ());
+      let shown = source => {
+        let text = shown_text(display, result_of(source));
+        check(
+          bool,
+          "has no typfun: " ++ text,
+          false,
+          String.is_substring(text, ~substring="typfun"),
+        );
+        text;
+      };
+      List.iter(
+        [
+          "{ let id = fun (x : a) -> x }",
+          "{ let id = fun (x : a) -> x; let y = 1 }",
+          "fun (y : Int) -> (let id = fun (x : a) -> x in id)",
+        ],
+        ~f=source => {
+          let as_module = source =>
+            String.substr_replace_all(
+              source,
+              ~pattern="let id",
+              ~with_="module Id",
+            )
+            |> String.substr_replace_all(~pattern="id", ~with_="Id");
+          check(
+            string,
+            source,
+            as_module(shown(source)),
+            shown(as_module(source)),
+          );
+        },
+      );
+      check_result(
+        ~use=client("Q.M@<Int>(3)"),
+        "{ module M = fun (x : a) -> x }",
+      );
+    },
+  ),
+  test_case(
     "A pending item keeps its label, including a module name",
     `Quick,
     () => {
@@ -1036,14 +1080,11 @@ let examples = [
       )
     )
   ),
-  /* TODO: ExpToSegment.parenthesize does not go into derivation terms. It
-     needs a case for each of their forms, with the precedences of Form.re. */
-  test_case(
-    "Known to fail: a quotation put in another loses its grouping", `Quick, () =>
+  test_case("A sum substituted into a product keeps its grouping", `Quick, () =>
     check(
       string,
-      "shown without the parentheses of (6 + 4) * 2",
-      "of_alfa_exp 6 + 4 * 2 end",
+      "the whole sum is multiplied",
+      "of_alfa_exp (6 + 4) * 2 end",
       shown_text(
         shown_with(),
         result_of("let $a = of_alfa_exp 6 + 4 end in of_alfa_exp $a * 2 end"),
@@ -1051,7 +1092,7 @@ let examples = [
     )
   ),
   test_case(
-    "Only its grouping is excused in a quotation, not what a `!` takes",
+    "Reading back a quotation detects regrouped arithmetic and a shorter scope for `!`",
     `Quick,
     () => {
       let is_excused = (shown, read) =>
@@ -1061,8 +1102,8 @@ let examples = [
         );
       check(
         bool,
-        "another grouping",
-        true,
+        "a product on the right of a sum",
+        false,
         is_excused(
           result_of(
             "let $a = of_alfa_exp 6 + 4 end in of_alfa_exp $a * 2 end",

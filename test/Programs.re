@@ -424,11 +424,14 @@ let written = (scope, t: ty, st): string =>
   scope.options.unknowns && percent(10, st)
     ? gradual(st) : named(scope, t, st);
 
-/* An alias of `t` and the scope after it. It does not see an outer alias of
-   its own name: `type T = T` is a recursive type. */
+/* An alias of `t` and the scope after it. Only an exact re-export
+   may use a previous alias of this name. */
 let gen_alias = (scope, t: ty, st): (scope, string) => {
   let alias = alias_name(scope, st);
-  let definition = named(hide([alias], scope), t, st);
+  let definition =
+    List.mem(aliases(scope), (alias, t), ~equal=Poly.equal)
+    && percent(40, st)
+      ? alias : named(hide([alias], scope), t, st);
   (
     add_alias(scope, alias, t),
     Printf.sprintf("type %s = %s", alias, definition),
@@ -522,6 +525,50 @@ let gen_test = (condition: string, st): string =>
   ++ " end";
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
+
+/* Closed calls whose result type fits an Int position, with the reason
+   each one must stop. Also used to check several reports in one program. */
+let failed_calls: list((string, InvalidOperationError.t)) = [
+  ("int_mod(1, 0)", DivideByZero),
+  ("head([])", EmptyList),
+  ("nth([1], 5)", ListIndexOutOfBounds),
+  ("find([1], fun x -> false)", NoMatchingElement),
+  ("assoc([(1,2)], 0)", MissingKey),
+  ("int_of_float(nan)", NonFiniteFloat),
+  ({|int_of_string("a")|}, InvalidOfString),
+  ({|string_search("[", "x", 0)|}, InvalidPattern),
+  ("int_power(2, -1)", NegativeExponent),
+  ("int_divide(1, 0)", DivideByZero),
+];
+
+let linked_types = (representation, value) => {
+  /* Read the same value through mutually recursive type members.
+     The signature deliberately reverses their order. */
+  let element = "type T = " ++ representation ++ "; ";
+  let link = "type Link = (item=T, more=Links); ";
+  let links = "type Links = [Link]; ";
+  (
+    "{ " ++ links ++ link ++ element ++ "let a : T }",
+    "{ "
+    ++ element
+    ++ link
+    ++ links
+    ++ "let a = ((item=("
+    ++ value
+    ++ "), more=[]) : Link).item }",
+  );
+};
+
+/* A prefix at the end of an operand can take the operator after it.
+   Keep these quotations closed so result tests can also evaluate them alone. */
+let grouped_sum = st => {
+  let prefix =
+    pick(["fun x -> x", "if a then b else c", "let x = 1 in x"], st);
+  let left =
+    percent(50, st)
+      ? digit(st) ++ "+(" ++ prefix ++ ")" : "-(" ++ prefix ++ ")";
+  Printf.sprintf("of_alfa_exp (%s)+%s end", left, digit(st));
+};
 
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
@@ -664,6 +711,7 @@ and gen_intro = (scope, t, fuel, st): string => {
       fst(pick(known, st))
     | _ => "?"
     }
+  | Quoted when percent(20, st) => grouped_sum(st)
   | Quoted =>
     let quotable = List.map(variables(scope, ~quotable=true), ~f=fst);
     let operand = () =>
@@ -722,7 +770,7 @@ and gen_intro = (scope, t, fuel, st): string => {
     let x = name(scope, t1, st);
     let annotated = x ++ " : " ++ written(scope, t1, st);
     let binder =
-      if (percent(scope.options.unknowns ? 50 : 5, st)) {
+      if (percent(scope.options.unknowns ? 50 : 0, st)) {
         x;
       } else if (String.mem(annotated, '=')) {
         /* FastParse does not know labels there without the parentheses. */
@@ -747,7 +795,7 @@ and gen_intro = (scope, t, fuel, st): string => {
 /* What does not say itself which type it is of, all of `t`: ascribed, mostly,
    where no type is to be left unknown */
 and gen_untold = (scope, written, t, st): string =>
-  scope.options.unknowns || percent(8, st)
+  scope.options.unknowns
     ? written : Printf.sprintf("(%s : %s)", written, named(scope, t, st))
 /* A function of two arguments that is given one of them, by its place or by its
    label. With labels what is left to give has one too. */
@@ -819,11 +867,30 @@ and gen_stuck = (t: ty, st): string => {
        draws the name on its own. */
     | Int =>
       pick(
-        ["(1 / 0)", "(2 ** (-1))", {|int_of_string("a")|}, "(^slider)"],
+        ["(^slider)", "(1 / 0)", "(2 ** (-1))"]
+        @ List.map(failed_calls, ~f=fst),
         st,
       )
-    | String => pick(["(^emotion)", "(^js)"], st)
-    | Bool => "(forall x -> true)"
+    | String =>
+      pick(
+        [
+          "(^emotion)",
+          "(^js)",
+          {|string_sub("a", 1, 1)|},
+          {|string_replace("[", "", "")|},
+        ],
+        st,
+      )
+    | Float => {|float_of_string("a")|}
+    | Bool =>
+      pick(
+        [
+          "(forall x -> true)",
+          {|bool_of_string("a")|},
+          {|((1 : ?) == ("a" : ?))|},
+        ],
+        st,
+      )
     /* For other types use the failing cast or the parameter hole above. */
     | _ => miscast
     };
@@ -864,7 +931,7 @@ and gen_operation = (scope, t, fuel, st): string => {
       number(st),
     );
   switch (t) {
-  | _ when percent(10, st) =>
+  | _ when scope.options.unknowns && percent(10, st) =>
     let t1 = gen_ty(scope, 0, st);
     let bound = gen_operation(scope, option_of(t1), fuel, st);
     let x = name(scope, t1, st);
@@ -933,7 +1000,7 @@ and gen_operation = (scope, t, fuel, st): string => {
       gen_exp(scope, t, fuel - 1, st),
     )
   | List(_) => operation(["@"], t)
-  | Sum(_) when Option.is_some(of_option(t)) =>
+  | Sum(_) when scope.options.unknowns && Option.is_some(of_option(t)) =>
     let t1 = gen_ty(scope, 0, st);
     Printf.sprintf(
       "option_bind(%s, %s)",
@@ -1492,7 +1559,7 @@ and gen_tested = (scope, st): string =>
       gen_test(condition, st),
       digit(st),
     );
-  } else if (percent(50, st)) {
+  } else if (!scope.options.unknowns || percent(50, st)) {
     "let _ = " ++ gen_test(gen_exp(scope, Bool, 1, st), st);
   } else {
     let x = name(scope, Int, st);
@@ -1535,8 +1602,15 @@ and gen_module_definition = (scope, fuel, st) => {
     /* The type member is in scope in the following definition and
        shadows an outer T there, including inside a local annotation. */
     let value = gen_exp(add_alias(scope, "T", t), t, 1, st);
-    let signature = "{ type T = " ++ show(t) ++ "; let a : T }";
-    let body = "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ " }";
+    let (signature, body) =
+      if (scope.options.module_types && percent(35, st)) {
+        linked_types(show(t), value);
+      } else {
+        (
+          "{ type T = " ++ show(t) ++ "; let a : T }",
+          "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ " }",
+        );
+      };
     let x = name(scope, t, st);
     let def =
       if (!scope.options.module_types || percent(40, st)) {
@@ -1828,6 +1902,16 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
+let mutual_recursion = (~binder="(e, o)", calls: int) =>
+  Printf.sprintf(
+    {|let %s = (
+  fun n -> if n == 0 then true else o(n - 1),
+  fun n -> if n == 0 then false else e(n - 1)) in
+e(%d)|},
+    binder,
+    calls,
+  );
+
 /* Exercise a member read as the result of the program. A suspended
    match can otherwise be hidden behind an unused binding. */
 let gen_member_read = st => {
@@ -2048,7 +2132,7 @@ let entries = [
   (AppliedEntry, "applied recursive entry"),
 ];
 let gen_box = QCheck.Gen.oneof_list(List.map(box_paths, ~f=fst));
-let gen_route = {
+let routes = (~finite) => {
   open QCheck.Gen;
   let all =
     List.filter_map(box_paths, ~f=((step, _)) =>
@@ -2073,7 +2157,7 @@ let gen_route = {
     });
   };
   let shifts = map(n => Shifts(n), int_range(1, 3));
-  let family = oneof_weighted([(4, wraps), (1, shifts)]);
+  let family = finite ? wraps : oneof_weighted([(4, wraps), (1, shifts)]);
   let+ steps =
     oneof_weighted([
       (1, pure([Direct])),
@@ -2085,6 +2169,9 @@ let gen_route = {
     family,
   };
 };
+
+let gen_route = routes(~finite=false);
+let gen_finite_route = routes(~finite=true);
 
 /* Shrink the derivation, preserving its declarations and owner paths. */
 let shrink_route = ({ steps, family }, yield) => {
@@ -2443,15 +2530,11 @@ let box = (~argument, ~body, path) => {
   );
 };
 
-let route_aims = (~minimum) => {
+let route_aims = (~finite, ~minimum) => {
   let paths = List.map(box_paths, ~f=snd);
   let others =
-    [
-      "1 signature step",
-      "2 signature steps",
-      "3 signature steps",
-      is_shifting,
-    ]
+    ["1 signature step", "2 signature steps", "3 signature steps"]
+    @ (finite ? [] : [is_shifting])
     @ List.map(entries, ~f=snd)
     @ [is_computed_inside, is_nested, is_deep, is_mutual];
   List.map(paths @ others, ~f=what =>
@@ -2748,6 +2831,20 @@ module SignaturePrograms = {
       ("recursive signature, second seal", reseal(three)),
       ("recursive signature, sharing", share(three)),
       (
+        "a value read through mutually recursive type members",
+        {
+          let (signature, impl) = linked_types(rep, x);
+          accept(
+            fmt(
+              "module A : %s = %s in let z : A.T = A.a in %s",
+              signature,
+              impl,
+              read,
+            ),
+          );
+        },
+      ),
+      (
         "sum through a recursive submodule",
         accept(
           fmt(
@@ -2891,7 +2988,7 @@ let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
   let named =
     QuickAndSlow.aim(~minimum=1, "Box of a hidden signature by name");
   let siblings = QuickAndSlow.aim(~minimum=1, "signature through a sibling");
-  let routes = route_aims(~minimum=0);
+  let routes = route_aims(~finite=false, ~minimum=0);
   let gen = st => {
     let fmt = Printf.sprintf;
     let (rep, value, read) =

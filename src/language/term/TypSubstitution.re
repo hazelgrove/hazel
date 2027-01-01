@@ -1,3 +1,5 @@
+/* Substitute types while avoiding capture by local binders. */
+
 open Util;
 open TypSyntax;
 
@@ -51,6 +53,7 @@ let rec avoid_capture
     let (tps, body) = each(~before=[], tps, body);
     ((Tuple(tps): TPat.term) |> rewrap, body);
   | Var(_)
+  | Nonrec(_)
   | Param(_)
   | Invalid(_)
   | EmptyHole
@@ -66,13 +69,12 @@ let needs_owner = ty => TypWalk.member_depth(ty) > 0;
 /* The visits of a pass over a type for which only the number of signatures
    around a part matters: those of each number. So a signature that is shared is
    gone through once for each, however many hold it. */
-let visits_by_depth = (): (int => TypWalk.visits(t)) => {
+let visits_by_depth_from = (make: int => TypWalk.visits(t)) => {
   let table = Hashtbl.create((module Int));
-  up =>
-    Hashtbl.find_or_add(table, up, ~default=() =>
-      TypWalk.visits_keeping(~after=0)
-    );
+  up => Hashtbl.find_or_add(table, up, ~default=() => make(up));
 };
+let visits_by_depth = () =>
+  visits_by_depth_from(_ => TypWalk.visits_keeping(~after=0));
 
 /* [ty], the type of an item of a signature, with [f] of each reference in it to
    a member of that signature, or, by [out] more, of one further out, in its
@@ -168,6 +170,10 @@ let map_dependencies_at = (~f) => {
       | Some(_) as found => found
       | None => owner(~call=true, up, arg, labels)
       }
+    | Prod(entries) =>
+      List.find_map(entries, ~f=e =>
+        owner(~call, up, TupleEntry.value(e), labels)
+      )
     | Path(Instantiate(p, _)) => owner(~call=true, up, p, labels)
     | Parens(p)
     | Projector(_, p)

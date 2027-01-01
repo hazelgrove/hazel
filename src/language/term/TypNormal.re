@@ -1,3 +1,5 @@
+/* Normalize the parts of a type, folding recursive calls. */
+
 open TypSyntax;
 open TypSubstitution;
 open TypBinding;
@@ -39,16 +41,44 @@ let new_normal_forms = (~is_held=false, own) => {
   };
   tables(Some(lazy(tables(None))));
 };
-let of_empty_scope = new_normal_forms([]);
+/* A reset releases both scopes together. Keep object keys weak and only
+   retain the names of the scope. Hash keys belong to one call. */
+let of_empty_scope = TypHash.global_cache(() => new_normal_forms([]));
 let normal_forms_in: Ctx.t => normal_forms = {
-  let of_scope = ObjectTable.create();
+  let of_scope = TypHash.global_cache(ObjectTable.create);
   ctx =>
     switch (Ctx.normal_scope(ctx)) {
-    | [] => of_empty_scope
+    | [] => of_empty_scope^
     | [_, ..._] as scope =>
-      ObjectTable.find_or_add(of_scope, scope, () => new_normal_forms([]))
+      ObjectTable.find_or_add(of_scope^, scope, () => new_normal_forms([]))
     };
 };
+let forms_held = (ctx: Ctx.t): int => {
+  let held = ({ named, applied, applied_to_own, _ }: normal_forms) =>
+    Hashtbl.length(named)
+    + Hashtbl.length(applied)
+    + Hashtbl.length(applied_to_own);
+  let forms = normal_forms_in(ctx);
+  held(forms)
+  + Option.value_map(forms.in_names, ~default=0, ~f=forms =>
+      held(Lazy.force(forms))
+    );
+};
+/* The same change of scope or lifetime applies to arguments in display
+   names. Those arguments keep their own arguments as written. */
+let map_forms = (forms: normal_forms, ~f) => {
+  ...f(forms),
+  in_names:
+    Option.map(forms.in_names, ~f=inner => lazy(f(Lazy.force(inner)))),
+};
+let for_one_call = forms =>
+  map_forms(forms, ~f=forms =>
+    {
+      ...forms,
+      applied: Hashtbl.Poly.create(),
+      applied_to_own: Hashtbl.Poly.create(),
+    }
+  );
 /* A type that names nothing is the same in every scope, so it is made once for all
    (as Definition.facts). Not one that is held, or inside a recursive type, which it
    can have written out in it. */
@@ -58,9 +88,10 @@ let forms_for = (forms: normal_forms, ty: t): normal_forms =>
   && List.is_empty(mentioned_vars(ty))
   && List.is_empty(TypWalk.hidden_in(ty))
   && !needs_owner(ty)
-    ? switch (forms.in_names, of_empty_scope.in_names) {
-      | (None, Some(in_names)) => Lazy.force(in_names)
-      | (_, _) => of_empty_scope
+    ? switch (forms.in_names, of_empty_scope^.in_names) {
+      | (None, Some(in_names)) => for_one_call(Lazy.force(in_names))
+      | (None, None)
+      | (Some(_), None | Some(_)) => for_one_call(of_empty_scope^)
       }
     : forms;
 
@@ -139,6 +170,63 @@ let find_or_add_in_steps = (table, key, find: unit => Trampoline.t('a)) =>
     )
   };
 
+/* The type of the module at a path, unreduced. A maker is never run to find it:
+   the result that it declares says it. None if [path] is no module's. */
+let path_value_type = (ctx: Ctx.t, path: t): option(t) => {
+  open Util.OptUtil.Syntax;
+  let s = Definition.scope(ctx);
+  let* p = Definition.path_of_typ(s, path);
+  Option.map(Lazy.force(p.typ), ~f=typ_of(s));
+};
+
+/* A recursive member can stand alone when it uses only manifest types.
+   Keep just the equations it reaches. Including unrelated members can
+   put the value being cast back inside its own type, and can bring
+   names into a result that should have left scope. */
+let equations_of = (s, label): option(TermBase.signature) => {
+  let items = Sig.closed(s);
+  let members = Sig.members(ClosedSig.items(items));
+  let reached = Hash_set.create((module String));
+  let independent = ref(true);
+  let rec visit = name =>
+    if (!Hash_set.mem(reached, name)) {
+      Hash_set.add(reached, name);
+      switch (Sig.lookup(members, TypeRoot(name))) {
+      | Manifest(body) =>
+        ignore(
+          map_member_refs(
+            ~f=
+              ({ root, _ }, ty) => {
+                switch (root) {
+                | TypeRoot(name) => visit(name)
+                | ValueRoot(_) => independent := false
+                };
+                ty;
+              },
+            body,
+          ),
+        )
+      | Abstract(_)
+      | Missing => independent := false
+      };
+    };
+  visit(label);
+  independent^
+    ? Some(
+        Closed(
+          ClosedSig.filter(
+            item =>
+              Sig.declares_type(item)
+              && Option.exists(Sig.declared_by(item), ~f=((name, _)) =>
+                   Hash_set.mem(reached, name)
+                 ),
+            items,
+          ),
+        ),
+      )
+    : None;
+};
+
 /* RULE. [ty] written out, with no name of ctx for a type: by its head, with its
    parts written out, unless a call of it comes back to itself
    (Question.recursive_call). Then it stays the first that does, with its arguments
@@ -155,7 +243,7 @@ let find_or_add_in_steps = (table, key, find: unit => Trampoline.t('a)) =>
    A type can be as deep as a program is long, and this is asked for where statics is
    as deep in the program already. So it goes in steps (Trampoline), with nothing on
    the stack for a type that waits for its parts. */
-let normalize = (ctx: Ctx.t, ty: t): t => {
+let normalize = (scope: Ctx.t, ty: t): t => {
   open Trampoline.Syntax;
   let return = Trampoline.return;
   let typ = (ty: t) => return(ty);
@@ -190,8 +278,12 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
     | Var(x)
         when List.mem(forms.own, x, ~equal=TyVar.equal) || !is_bound(ctx, x) =>
       return(ty)
-    | Var(x) =>
+    /* Only type bindings belong here. A value can root a path, but a
+       non-module value need not even be in Ctx.normal_scope. */
+    | Var(x) when Option.is_some(Ctx.lookup_tvar(scope, x)) =>
       find_or_add_in_steps(forms.named, x, () => by_head(forms, ctx, ty))
+    /* A binder inside the type has a fresh name on each reading. */
+    | Var(_) => by_head(forms, ctx, ty)
     /* Held (ill_kinded), so its names leave their scope as others do. Once: in
        `type F(a) = {let x : F}` the F that has no argument holds itself. */
     | Unknown(Hole(MultiHole([Typ(_)]))) when forms.is_held =>
@@ -223,7 +315,22 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
         find_or_add_in_steps(table, hash, () => by_head(forms, ctx, ty));
       | None => by_head(forms, ctx, ty)
       }
-    | _ => by_head(forms, ctx, ty)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_) => by_head(forms, ctx, ty)
     }
   and out_parts = (forms, ctx, ty: t): Trampoline.t(t) =>
     map_in_steps(TypWalk.map_parts(_, ty), out(forms, ctx))
@@ -331,7 +438,22 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       let.trampoline of_ = Trampoline.Next(() => out(forms, ctx, of_));
       typ(with_term(ty, ProdProjection(of_, label)));
     | ProdExtension(_) => out_parts(forms, ctx, ty)
-    /* A member that comes back to itself through its module. */
+    | Path(Select(owner, TypeStep, { term: Label(name), _ } as label)) =>
+      let equations =
+        path_value_type(ctx, owner)
+        |> Option.bind(~f=signature =>
+             switch (written_term(head(ctx, signature))) {
+             | Sig(s) => equations_of(s, name)
+             /* Only a signature has a closed list of member equations to project from. */
+             | _ => None
+             }
+           );
+      switch (equations) {
+      | Some(s) =>
+        call(forms, ctx, temp(ProdProjection(temp(Sig(s)), label)))
+      /* A hidden type or a value member still needs this module. */
+      | None => return(ty)
+      };
     | _ => return(ty)
     }
   /* The name of a recursive type around this one that it is, by any call. */
@@ -357,13 +479,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       applied_to_own: Hashtbl.Poly.create(),
       recursive: TypWalk.under(names, forms.recursive),
     };
-    let forms = {
-      ...inside(forms),
-      in_names:
-        Option.map(forms.in_names, ~f=forms =>
-          lazy(inside(Lazy.force(forms)))
-        ),
-    };
+    let forms = map_forms(forms, ~f=inside);
     let.trampoline body = Trampoline.Next(() => out(forms, ctx, body));
     let is_used =
       List.exists(names, ~f=x =>
@@ -382,13 +498,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
         made: TypWalk.under(names, forms.made),
         recursive: TypWalk.under(names, forms.recursive),
       };
-      let forms = {
-        ...under(forms),
-        in_names:
-          Option.map(forms.in_names, ~f=forms =>
-            lazy(under(Lazy.force(forms)))
-          ),
-      };
+      let forms = map_forms(forms, ~f=under);
       let.trampoline body = Trampoline.Next(() => out(forms, inner, body));
       return((tp, body));
     };
@@ -421,5 +531,5 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
     | _ => out_parts(forms, ctx, ty)
     };
   };
-  Trampoline.run(out(normal_forms_in(ctx), ctx, ty));
+  Trampoline.run(out(for_one_call(normal_forms_in(scope)), scope, ty));
 };

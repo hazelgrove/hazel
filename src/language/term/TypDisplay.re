@@ -1,3 +1,5 @@
+/* Choose spellings for names and limit the size of displayed types. */
+
 open Util;
 open TypSyntax;
 open TypSubstitution;
@@ -144,10 +146,13 @@ let read_in = (~as_root: bool, ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
       |> Option.map(~f=(v: Ctx.var_entry) => v.name)
     : Ctx.lookup_tvar_as_written(ctx, TyVar.written(x));
 
-let bind_alias =
-    (ctx: Ctx.t, tp: TPat.t, ~params: list(TPat.t)): (Ctx.t, Ctx.t) => {
-  let outer = bind_binders(ctx, TPat.binders_of(tp));
-  (bind_binders(outer, List.concat_map(params, ~f=TPat.binders_of)), outer);
+let bind_alias = (~forward, ctx, tp, def) => {
+  let (head, params) = head_and_params(tp);
+  let below = bind_binders(ctx, TPat.binders_of(head));
+  let inner =
+    Option.exists(def, ~f=TPat.in_previous_scope(tp))
+      ? ctx : forward(below);
+  (bind_binders(inner, List.concat_map(params, ~f=TPat.binders_of)), below);
 };
 
 /* The type variables of a type that is shown together with [tys] where [ctx] is
@@ -274,7 +279,7 @@ let occurrences_among =
     | ProdProjection(ty, _) => occurrences(ctx, ty)
     | Path(Literal(_) | This) => []
     /* Shown as a shadowed name is: no one can write it. */
-    | Path(Hidden({ name, _ })) =>
+    | Path(Hidden({ name, thing, _ })) =>
       let bound_at =
         switch (TyVar.site(name)) {
         | Some(Binder(id)) => Some(id)
@@ -288,7 +293,8 @@ let occurrences_among =
           bound_at,
           written_at: Option.bind(bound_at, ~f=IdTagged.place_of_id),
           from_outside: false,
-          shadowed: true,
+          /* `[·]` is no name. */
+          shadowed: !Thing.equal(thing, Some_hidden),
         },
       ];
     | Path(Call(p, x)) =>
@@ -302,18 +308,18 @@ let occurrences_among =
     | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
     | Prod(tys) =>
       List.concat_map(tys, ~f=entry =>
-        occurrences(ctx, TupleEntry.value(entry))
+        occurrences(~as_root, ctx, TupleEntry.value(entry))
       )
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(s) =>
-      /* Each item is read below those before it (resolve_vars_in_items). */
+      let ahead = forward_scope(TermBase.signature_heads(Sig.items(s)));
       List.folding_map(
         Sig.items(s),
         ~init=ctx,
         ~f=(ctx, item) => {
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
-          | SigType(tp, def) => in_decl(ctx, tp, def)
+          | SigType(tp, def) => in_decl(~ahead, ctx, tp, def)
           | SigLet(_)
           | SigModule(_) => (
               bind_sig_item(ctx, item),
@@ -329,15 +335,16 @@ let occurrences_among =
           };
         },
       )
-      |> List.concat
+      |> List.concat;
     };
   }
   /* Those of `type tp = def`, and ctx below it. */
-  and in_decl = (~unbound, ctx, tp, def) => {
+  and in_decl = (~unbound, ~ahead, ctx, tp, def) => {
     let (head, params) = head_and_params(tp);
-    let (ctx_def, ctx) = bind_alias(ctx, head, ~params);
+    let forward = c => Option.value_map(def, ~default=c, ~f=ahead(c));
+    let (ctx_def, below) = bind_alias(~forward, ctx, tp, def);
     (
-      ctx,
+      below,
       List.concat_map([head, ...params], ~f=binders)
       @ List.concat_map(
           Option.to_list(def),

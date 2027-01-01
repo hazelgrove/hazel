@@ -723,6 +723,97 @@ let break_signature = (index, item, replaces, exp) =>
     },
   );
 
+/* Keep all ids below the boundary, including that of the module name. */
+let reseal = (index, exp) =>
+  at_place(
+    index,
+    here => {
+      let f_mpat = (continue, p: MPat.t) =>
+        switch (p.term) {
+        | Asc(inner, _) => here() ? inner : p
+        | Var(_) when here() =>
+          MPat.fresh(Asc(p, Typ.fresh(Sig(Open([])))))
+        | _ => continue(p)
+        };
+      Exp.map_term(~f_mpat, exp);
+    },
+  );
+
+/* The first declaration leaves the module and retains its binding site. */
+let move_member = (index, exp) =>
+  change_exp(
+    index,
+    e =>
+      switch (e.term) {
+      | ModuleExp(
+          mp,
+          {
+            term: Module([{ term: ModLet(p, def), _ } as item, ...rest]),
+            _,
+          } as m,
+          body,
+        ) =>
+        let inside: Exp.t = {
+          ...e,
+          term:
+            ModuleExp(
+              mp,
+              {
+                ...m,
+                term: Module(rest),
+              },
+              body,
+            ),
+        };
+        Some(
+          {
+            annotation: item.annotation,
+            term: Let(p, def, inside),
+          }: Exp.t,
+        );
+      | _ => None
+      },
+    exp,
+  );
+
+let redirect = (index, exp) => {
+  let modules = ref([]);
+  let f_mpat = (continue, mp) => {
+    Option.iter(MPat.name(mp), ~f=x => modules := [x, ...modules^]);
+    continue(mp);
+  };
+  ignore(Exp.map_term(~f_mpat, exp));
+  let names = modules^ @ bound_names(exp);
+  change_exp(
+    index,
+    e =>
+      switch (e.term) {
+      | Ap(dir, fn, { term: Var(x) | Constructor(x, None), _ } as arg) =>
+        List.find(names, ~f=y => !String.equal(x, y))
+        |> Option.map(~f=y => {
+             let term: Exp.term =
+               Token.is_ctr(y) ? Constructor(y, None) : Var(y);
+             (
+               {
+                 ...e,
+                 term:
+                   Ap(
+                     dir,
+                     fn,
+                     {
+                       ...arg,
+                       term,
+                     },
+                   ),
+               }: Exp.t
+             );
+           })
+      | _ => None
+      },
+    exp,
+  );
+};
+
 type edit =
   | Type(int, change, place)
   | Spell_out(int)
@@ -737,7 +828,11 @@ type edit =
   | Delete(int)
   | Swap(int)
   | Apply(int)
-  | Misplace(int);
+  | Misplace(int)
+  /* Change only a module boundary or the identity used by a call. */
+  | Reseal(int)
+  | Move_member(int)
+  | Redirect(int);
 
 let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
   let (edited, otherwise) =
@@ -766,6 +861,9 @@ let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
     | Delete(index) => (delete_definition(index, exp), None)
     | Swap(index) => (swap_definitions(index, exp), None)
     | Apply(index) => (apply_at_another_type(index, exp), None)
+    | Reseal(index) => (reseal(index, exp), None)
+    | Move_member(index) => (move_member(index, exp), None)
+    | Redirect(index) => (redirect(index, exp), None)
     | Misplace(index) => (misplace(index, exp), None)
     };
   switch (edited, otherwise) {
@@ -821,6 +919,9 @@ let show =
   | Swap(index) =>
     Printf.sprintf("definition %d swapped with the next", index)
   | Apply(index) => Printf.sprintf("application %d at another type", index)
+  | Reseal(i) => Printf.sprintf("change seal %d", i)
+  | Move_member(i) => Printf.sprintf("move member %d", i)
+  | Redirect(i) => Printf.sprintf("redirect call %d", i)
   | Misplace(index) =>
     Printf.sprintf("expression %d replaced by a literal", index);
 
@@ -829,7 +930,10 @@ let gen = (st): edit => {
   let pair = QCheck.Gen.int_range(0, 999999, st);
   let index = pair mod 1000;
   if (percent(50, st)) {
-    switch (QCheck.Gen.int_range(0, 7, st)) {
+    switch (QCheck.Gen.int_range(0, 10, st)) {
+    | 8 => Reseal(index)
+    | 9 => Move_member(index)
+    | 10 => Redirect(index)
     | 6 =>
       Break_signature(
         index,

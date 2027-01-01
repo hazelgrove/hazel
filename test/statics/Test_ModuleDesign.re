@@ -549,7 +549,8 @@ let names_for_showing =
       "a signature with a member of an outer type's name",
       "type T = Bool in\nlet m : { type U = T; type T = Int; let y : U } = { type U = Bool; type T = Int; let y = true } in\n(m : Bool)",
       Errors([
-        "m: Expecting type Bool but got inconsistent type { type U = Bool; type T = Int; let y:U }",
+        "Bool: Type member U is defined as Bool but its signature declares Int",
+        "m: Expecting type Bool but got inconsistent type { type T = Int; type U = T; let y:U }",
       ]),
     ),
     (
@@ -942,7 +943,9 @@ module B : { module M : R({type T=Int})..slot; let x : M.J.T; let f : M.J.T -> I
   let x = "bad";
   let f(n) = n + 1
 } in B.f(B.x)|},
-    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+    Errors([
+      "\"bad\": Expecting type M.J.T but got inconsistent type String",
+    ]),
   ),
   line(
     "a module supplied by an argument between two signature projections",
@@ -1351,7 +1354,9 @@ module B : { module M : R..Slot(H); let x : M.J.T } = {
   module M = { type J = { type T = String }; module J = { type T = Int }; let back = [] };
   let x = "bad"
 } in B.x|},
-    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+    Errors([
+      "\"bad\": Expecting type M.J.T but got inconsistent type String",
+    ]),
   ),
   line(
     "a later application of a recursive member still checks the argument",
@@ -2965,7 +2970,7 @@ let at_signatures = [
       (
         "a member of the wrong type",
         "{ type T = Int; let x = true; let y(n) = n < 1 }",
-        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+        Errors(["true: Expecting type T but got inconsistent type Bool"]),
       ),
       (
         "a missing member",
@@ -3272,6 +3277,8 @@ and ty =
   | List(ty)
   /* A type declared above, or one of a module above: `x0.T`. */
   | Named(string)
+  /* A list on a cycle. Its value ends the unfolding with []. */
+  | Linked(string)
   /* `a -> a`, for every `a`; a `module`, which quantifies nothing, writes the
      `poly`. */
   | Implicit
@@ -3289,6 +3296,7 @@ let rec ty_text =
   | Bool => "Bool"
   | List(ty) => "[" ++ ty_text(ty) ++ "]"
   | Named(name) => name
+  | Linked(name) => "[" ++ name ++ "]"
   | Implicit => "a -> a";
 
 /* With a space inside the braces the editor reads a hole. */
@@ -3325,6 +3333,7 @@ let rec meant = (types, ty) =>
   | Bool => Bool
   | List(ty) => List(meant(types, ty))
   | Named(name) => List.Assoc.find_exn(types, name, ~equal=String.equal)
+  | Linked(_) => ty
   | Implicit => Implicit
   };
 
@@ -3379,6 +3388,7 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
     | List(ty) => "[" ++ value(types, ty) ++ "]"
     | Named(name) =>
       value(types, List.Assoc.find_exn(types, name, ~equal=String.equal))
+    | Linked(_) => "[]"
     | Implicit => "fun y -> y"
     };
   let item = ({ keyword, name, _ }, def) =>
@@ -3468,56 +3478,82 @@ let gen_members: QCheck.Gen.t(list(member)) = {
       typed,
     };
   };
-  /* A type may be declared again: the names below then mean the last. The names
-     of a module's members are not those around it, which its types may use. */
-  let rec members = (~depth, ~types, ~i, n) =>
-    n == 0
-      ? return([])
-      : {
-        let* line = line(~depth, i);
+  /* Draw the labels first. A value sees the lines before it. A
+     definition can use an outer name only if no type here hides it,
+     or if the line itself re-exports it. For a recursive list end
+     the witness with [] instead of looking up an older binding. */
+  let rec members = (~depth, ~types, n) => {
+    let* plan =
+      list_size(
+        return(n),
+        oneof_weighted([
+          (3, return(`Value)),
+          (2, map(name => `Type(name), oneof_list(["T", "U"]))),
+          (depth == 0 ? 0 : 2, return(`Module)),
+        ]),
+      );
+    let local =
+      List.filter_map(
+        plan,
+        ~f=
+          fun
+          | `Type(name) => Some(name)
+          | `Value
+          | `Module => None,
+      );
+    let outer =
+      List.filter(types, ~f=x => !List.mem(local, x, ~equal=String.equal));
+    let rec draw = (plan, before, i) =>
+      switch (plan) {
+      | [] => return([])
+      | [kind, ...rest] =>
+        let visible = before @ types;
+        let* l = line(~depth, i);
         let* fault = fault;
         let* member =
-          oneof_weighted([
-            (
-              3,
-              map(
-                ty => Value(line, ty, fault),
-                oneof_weighted([(4, ty(types)), (1, return(Implicit))]),
-              ),
-            ),
-            (
-              2,
-              map2(
-                (name, ty) =>
-                  Type(
-                    name,
-                    ty,
-                    switch (fault) {
-                    /* The signature's own types may name it. */
-                    | Too_many => Right
-                    | Right
-                    | Missing
-                    | Wrong_type
-                    | Wrong_kind => fault
-                    },
-                  ),
-                oneof_list(["T", "U"]),
-                ty(types),
-              ),
-            ),
-            (
-              depth == 0 ? 0 : 2,
-              map(
-                members => Module(line, members, fault),
-                int_range(1, 3) >>= members(~depth=depth - 1, ~types, ~i=0),
-              ),
-            ),
-          ]);
-        let types = type_names(member) @ types;
-        let+ rest = members(~depth, ~types, ~i=i + 1, n - 1);
-        [member, ...rest];
+          switch (kind) {
+          | `Value =>
+            let+ t =
+              oneof_weighted([(4, ty(visible)), (1, return(Implicit))]);
+            Value(l, t, fault);
+          | `Type(name) =>
+            let aliases = before @ outer;
+            let aliases =
+              List.mem(types, name, ~equal=String.equal)
+                ? [name, ...aliases] : aliases;
+            let+ t = ty(aliases);
+            let t =
+              switch (t) {
+              | List(Named(x)) when String.equal(name, x) => Linked(x)
+              /* Only this self-reference needs the empty list witness. Preserve every other draw. */
+              | _ => t
+              };
+            /* The signature's own types may name it. */
+            Type(name, t, Poly.equal(fault, Too_many) ? Right : fault);
+          | `Module =>
+            let+ inner =
+              int_range(1, 3) >>= members(~depth=depth - 1, ~types=visible);
+            Module(l, inner, fault);
+          };
+        let+ more = draw(rest, type_names(member) @ before, i + 1);
+        [member, ...more];
       };
-  int_range(1, 4) >>= members(~depth=1, ~types=[], ~i=0);
+    draw(plan, [], 0);
+  };
+  let* n = int_range(1, 4);
+  let* group = oneof_list([false, false, true]);
+  let* reverse = bool;
+  let (first, second) = reverse ? ("Odd", "Even") : ("Even", "Odd");
+  let* inside = bool;
+  let* l = line(~depth=1, n);
+  let pair = [
+    Type(first, Linked(second), Right),
+    Type(second, Linked(first), Right),
+  ];
+  let before = group ? inside ? [Module(l, pair, Right)] : pair : [];
+  let+ rest =
+    members(~depth=1, ~types=List.concat_map(before, ~f=type_names), n);
+  before @ rest;
 };
 
 /* The value of a program, and its errors, each as its term and its kind: a
@@ -3646,25 +3682,6 @@ let used_at = (~signature, ~ty, ~x) => [
 let gen_order: QCheck.Gen.t(list(int)) =
   QCheck.Gen.(list_size(return(4), int_range(0, 9)));
 
-/* A type that names itself is recursive, and no module here is of one. */
-let rec names_no_type_in_itself = (members: list(member)): bool =>
-  List.for_all(members, ~f=member =>
-    switch (member) {
-    | Type(name, ty, _) =>
-      let rec free = (
-        fun
-        | Int
-        | Bool
-        | Implicit => true
-        | List(ty) => free(ty)
-        | Named(other) => !String.equal(name, other)
-      );
-      free(ty);
-    | Module(_, members, _) => names_no_type_in_itself(members)
-    | Value(_) => true
-    }
-  );
-
 /* By its name, by a name for that, by its path from a module, and as the
    signature of a member. The right module has no error. */
 let named_signature =
@@ -3692,7 +3709,6 @@ let named_signature =
       )
     ),
     (((members, order), use, (_, program), nested)) => {
-      QCheck.assume(names_no_type_in_itself(members));
       let signature = signature_text(members);
       let m = module_text(~order, [], members);
       let at = signature =>
@@ -3892,7 +3908,6 @@ let second_names =
     "A module by a second name is the same module",
     QCheck.make(gen_second_names, ~print=by_names(~at=0, ~value=0)),
     drawn => {
-      QCheck.assume(names_no_type_in_itself(drawn.members));
       QCheck.assume(declares_types_once(drawn.members));
       let by_first = type_shown(drawn, ~by_second=false);
       let by_second = type_shown(drawn, ~by_second=true);
@@ -3962,6 +3977,7 @@ let module_lines =
         | Named(path) => Named(in_lower_case(path))
         | Int
         | Bool
+        | Linked(_)
         | Implicit => ty
         }
       and in_lower_case = text =>
@@ -4029,6 +4045,7 @@ let rec reading = (scope: list(member), ty: ty): reading =>
   | Int
   | Bool
   | Implicit
+  | Linked(_)
   | List(_) => Declared
   | Named(path) => reading_at(scope, String.split(path, ~on='.'))
   }
@@ -4060,6 +4077,49 @@ and reading_at = (scope, path) =>
     }
   | ([Value(_) | Type(_) | Module(_), ...before], _) =>
     reading_at(before, path)
+  };
+
+/* Whether [ty] is of a missing type by whose name the module has another one, further
+   out: in `{ type T = [Int]; module X = { type U = T } }` a T that X lacks is [Int]
+   for U. That is an error too where the signature says something else of U. */
+let rec takes_another = (scope: list(member), ty: ty): bool =>
+  switch (ty) {
+  | Int
+  | Bool
+  /* The link names this declaration or its partner in the same group. */
+  | Linked(_)
+  | Implicit => false
+  | List(ty) => takes_another(scope, ty)
+  | Named(path) => takes_another_at(scope, String.split(path, ~on='.'))
+  }
+and takes_another_at = (scope, path) =>
+  switch (scope, path) {
+  | ([], _)
+  | (_, []) => false
+  | ([Type(name, ty, fault), ...before], [t]) when String.equal(name, t) =>
+    switch (fault) {
+    | Missing =>
+      List.exists(
+        before,
+        ~f=
+          fun
+          | Type(name, _, _) => String.equal(name, t)
+          | Value(_)
+          | Module(_) => false,
+      )
+    | Right => takes_another(before, ty)
+    | Too_many
+    | Wrong_type
+    | Wrong_kind => false
+    }
+  | (
+      [Module({ name, _ }, members, _), ...before],
+      [m, ...[_, ..._] as rest],
+    )
+      when String.equal(name, m) =>
+    takes_another_at(List.rev(members) @ before, rest)
+  | ([Value(_) | Type(_) | Module(_), ...before], _) =>
+    takes_another_at(before, path)
   };
 
 /* The original dispute must be marked. A dependent member may
@@ -4128,6 +4188,8 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
             /* An unapplied type function cannot fill a slot for a type. */
             | Type(name, ty, Right)
                 when Poly.equal(meaning(ty), Type_function) =>
+              error(~possible=true, mismatch(name, ty_text(ty)))
+            | Type(name, ty, Right) when takes_another(scope, ty) =>
               error(~possible=true, mismatch(name, ty_text(ty)))
             | Value(_, ty, Wrong_type) =>
               error(~possible=Poly.equal(meaning(ty), Text), wrong)
@@ -4198,7 +4260,6 @@ let faults_are_errors =
       program(signature_text(members), "", module_text(~order, [], members))
     ),
     (((members, order), (_, program))) => {
-      QCheck.assume(names_no_type_in_itself(members));
       /* A type declared twice is an error of the signature. */
       QCheck.assume(declares_types_once(members));
       let { certain, possible } = errors_of_faults(members);
@@ -4236,6 +4297,38 @@ let faults_are_errors =
            ),
          );
     },
+  );
+
+let faults_apart =
+  List.map(
+    [
+      (
+        "What a module lacks does not change what is said of a member after it",
+        "{ module X : { let y : Int }; let m; let v : [m.T] }",
+        "{ let more = 1; module X = { let z = 1 }; let m = { type T = String }; let v = [1] }",
+        ["module: ModuleMissingMembers"],
+      ),
+      (
+        "A type that a module lacks can be another around it",
+        "{ type T = [Int]; module X : { type T = Bool; type U = T } }",
+        "{ type T = [Int]; module X = { type U = T } }",
+        ["T: ModuleTypeMemberMismatch U", "module: ModuleMissingMembers"],
+      ),
+    ],
+    ~f=((name, signature, body, expected)) =>
+    Alcotest.test_case(
+      name,
+      `Quick,
+      () => {
+        let program =
+          Printf.sprintf("(fun (m : %s) -> m)(%s)", signature, body);
+        Alcotest.(check(list(string)))(
+          program,
+          expected,
+          List.sort(errors_by_term(program), ~compare=String.compare),
+        );
+      },
+    )
   );
 
 /* A function that calls itself is analyzed more than once, at first for its type
@@ -4634,5 +4727,6 @@ let tests = (
   @ second_names
   @ module_lines
   @ faults_are_errors
+  @ faults_apart
   @ in_a_recursive_function,
 );

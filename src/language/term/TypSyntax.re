@@ -1,3 +1,5 @@
+/* Build and inspect written types, their labels and annotations. */
+
 open Util;
 open OptUtil.Syntax;
 
@@ -317,10 +319,11 @@ let show_cls: cls => string =
   | Sig => "Signature type"
   | TypeMember => "Type member";
 
-let rec written_arrow = (typ: t) =>
+let rec written_arrow = (~under_polys=false, typ: t) =>
   switch (written_term(typ)) {
   | Parens(ty)
-  | Projector(_, ty) => written_arrow(ty)
+  | Projector(_, ty) => written_arrow(~under_polys, ty)
+  | Poly(_, ty) => under_polys && written_arrow(~under_polys, ty)
   | Arrow(_) => true
   | _ => false
   };
@@ -415,43 +418,34 @@ let meet_type_provenance =
   | (SynSwitch, SynSwitch) => SynSwitch
   };
 
-let rec strip_wrappers = (ty: t): t =>
-  switch (written_term(ty)) {
-  | Parens(ty)
-  | Projector(_, ty) => strip_wrappers(ty)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Rec(_)
-  | Poly(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sig(_)
-  | TypeMember(_) => ty
-  };
-
-/* With a module to its left, a dot reads a value spelling.
-   The parser may already have recognized `Int` or `Void` as a
-   type token. That reading still applies in a type position. */
-let module_root_name = (term: term) =>
+/* A module root or a sum constructor can be spelled with a token
+   that the type parser already read as a built-in type. */
+let name_token = (term: term) =>
   switch (term) {
   | Var(name) => Some(name)
   | Unknown(Dynamic) => Some(TyVar.of_written(BaseAtom.dynamic_token))
   | Atom(cls) => Some(TyVar.of_written(BaseAtom.atom_token(cls)))
   | Sum([]) => Some(TyVar.of_written(BaseAtom.void_token))
   | DrvQuoteTy(s) => Some(TyVar.of_written(DrvSort.to_string(s)))
-  | _ => None
+  | Sum([_, ..._])
+  | TypParamAp(_)
+  | TypeMember(_)
+  | Unknown(_)
+  | Deferral
+  | Label(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | Path(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sig(_) => None
   };
 
 /* The root of a written module path is a value occurrence. Each
@@ -474,9 +468,7 @@ let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
             ~in_type=below(scope),
             (go, p) => {
               let (term, rewrap) = unwrap_written(p);
-              switch (
-                Option.bind(module_root_name(term), ~f=TyVar.as_written)
-              ) {
+              switch (Option.bind(name_token(term), ~f=TyVar.as_written)) {
               | Some(x) =>
                 let y = root(scope, x);
                 String.equal(x, y) ? p : Var(TyVar.of_written(y)) |> rewrap;
@@ -762,13 +754,7 @@ let has_open_sig: t => bool =
     }
   );
 
-let is_dynamic: TermBase.type_provenance => bool =
-  fun
-  | Dynamic => true
-  | Internal
-  | Erased(_)
-  | Hole(_)
-  | SynSwitch => false;
+let is_dynamic = TermBase.is_dynamic;
 
 /* A signature hole could declare anything. An item written without a type
    has the type `?`. */
@@ -807,12 +793,10 @@ let hole_site = item =>
   Option.value(IdTagged.place(item), ~default=Sig.rep_id(item));
 
 let hash_for_cast = {
-  let table = ObjectTable.create();
   let rec go = (ty: t) =>
     !has_hole_item(ty)
       ? TypHash.hash(ty)
-      : ObjectTable.find_or_add(
-          table,
+      : TypHash.remember_cast(
           ty,
           () => {
             let* h = TypHash.hash(ty);

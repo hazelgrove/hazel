@@ -318,15 +318,28 @@ let keep_malformed_labels_in =
   );
 };
 
-/* The type of an argument tuple, given its entries' values and their types. They
-   are written without labels, so they have none, as in any tuple. */
-let type_of_arguments = (ctx, arguments: list((Exp.t, Typ.t))): Typ.t =>
-  Prod(
-    List.map(arguments, ~f=((e, ty)) =>
-      LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, e, ty)
-    ),
-  )
-  |> Typ.temp;
+/* Positional calls still have a tuple with its own type. Keep the slots
+   from tuple checking, including a written label rejected by the builtin.
+   A malformed argument may have no product type to start from. */
+let type_of_arguments =
+    (ctx, original, arguments: list((Exp.t, Typ.t))): Typ.t => {
+  let positional = ((e, ty)) =>
+    LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, e, ty);
+  let slots =
+    switch (Typ.written_tuple(original)) {
+    | Entries(entries) when List.length(entries) == List.length(arguments) =>
+      List.map2_exn(entries, arguments, ~f=(entry, arg) =>
+        switch (entry) {
+        | Labeled(_) => TupleEntry.map(_ => snd(arg), entry)
+        | Unlabeled(_) => positional(arg)
+        }
+      )
+    | Entries(_)
+    | MayBeTuple
+    | NoTuple => List.map(arguments, ~f=positional)
+    };
+  Typ.temp(Prod(slots));
+};
 
 /* A builtin reads its argument tuple's type and marks its own way. The rest of
    the tuple's info stands as the tuple rule made it. */
@@ -434,6 +447,7 @@ let handle_tuple_operation =
       let args_typ =
         type_of_arguments(
           ctx,
+          arg_info.elab_syn_ty,
           [
             (tup, tup_info.elab_syn_ty),
             ...List.map(labs, ~f=lab => (lab, unknown)),
@@ -626,11 +640,13 @@ let group_by_label_statics =
           ~elab_syn_ty=
             type_of_arguments(
               ctx,
+              arg_info.elab_syn_ty,
               [(table, table_info.elab_syn_ty), (pivot_label, unknown)],
             ),
           ~syn_ty=
             type_of_arguments(
               ctx,
+              arg_info.syn_ty,
               [(table, table_info.syn_ty), (pivot_label, unknown)],
             ),
           m,

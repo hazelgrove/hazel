@@ -101,16 +101,33 @@ let definitions_in =
         /* Prefer the owner's own name to a longer route to it. */
         let (own, children) =
           List.fold_right(
-            Typ.sig_members(~ctx, ~self=path, s),
+            Typ.resolved_items(~ctx, ~self=path, s),
             ~init=([], []),
-            ~f=(member: Sig.member, (own, children) as both) =>
-            switch (member) {
-            | TypeManifest(label, def) => (
-                [(Typ.project(path, [label]), def), ...own],
-                children,
-              )
-            | Val(label, typ) => (own, [(label, typ), ...children])
-            | TypeAbstract(_) => both
+            ~f=(item, (own, children) as both) =>
+            switch (Sig.member_of_item(item)) {
+            | Some(TypeManifest(label, def)) =>
+              let member = Typ.project(path, [label]);
+              /* An elaborated value from M remembers T by its declaration
+                 inside M. M.T names that binder, even when the definition
+                 itself is not a name. */
+              let own = [(member, def), ...own];
+              let own =
+                switch (Sig.declared_by(item)) {
+                | Some((_, name)) =>
+                  switch (TyVar.site(name)) {
+                  | Some(Binder(id)) when !Id.equal(id, Id.invalid) => [
+                      (member, Typ.temp(Var(name))),
+                      ...own,
+                    ]
+                  | Some(Binder(_) | Builtin | PathRoot(_))
+                  | None => own
+                  }
+                | None => own
+                };
+              (own, children);
+            | Some(Val(label, typ)) => (own, [(label, typ), ...children])
+            | Some(TypeAbstract(_))
+            | None => both
             }
           );
         repeated
@@ -414,6 +431,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
       | Some(Singleton(ty)) =>
         switch (Typ.written_term(ty)) {
         | Unknown(Internal) => None
+        /* Only the internal placeholder stands for a missing definition. */
         | _ => Some(ty)
         }
       | Some(Abstract | Called(_))
@@ -460,6 +478,8 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
      and no type to be written out. */
   let rec argument = (x: Typ.t): Typ.t =>
     switch (Typ.written_term(x)) {
+    | Prod(_) =>
+      TypWalk.map_parts(t => argument(Typ.written_spelling(ctx, t)), x)
     | Path(Select(owner, ModuleStep, label))
         when !List.is_empty(TypWalk.hidden_in(Typ.hidden_in_scope(ctx, x))) =>
       Typ.with_term(x, Path(Select(argument(owner), ModuleStep, label)))
@@ -525,6 +545,17 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
       } else {
         let written_out =
           comes_back ? [called_.name, ...written_out] : written_out;
+        /* A hidden recursive member has a finite spelling as a
+           projection of its equations. Expanding even one more turn
+           can make the printer cut off what the reader needs. */
+        let definition =
+          switch (Typ.written_term(called_.name)) {
+          | Path(Select(_)) when comes_back =>
+            let folded = Typ.normalize(ctx, applied(called_));
+            TypWalk.has_module_path(folded) ? definition : folded;
+          /* Only a selection has a receiver whose equations can replace this path. */
+          | _ => definition
+          };
         called(~written_out, ~definitions, scope, definition);
       };
     };
@@ -616,44 +647,66 @@ and closed_items =
   /* One of each for all the items, which can have parts in common. */
   let opened = Typ.of_member_refs(~siblings);
   let closed = Typ.to_member_refs(~siblings);
+  let extend = (scope, declared, typ) =>
+    switch (declared, typ) {
+    | (Some({ name, _ } as d), Some(typ)) =>
+      new_scope(~around=(scope, [name]), bind(scope.ctx, d, typ))
+    | (Some({ name, root: TypeRoot(_), _ } as d), None) =>
+      new_scope(
+        ~around=(scope, [name]),
+        bind_type(~kind=Abstract, scope.ctx, d),
+      )
+    | (None, _)
+    | (Some({ root: ValueRoot(_), _ }), None) => scope
+    };
+  /* Values and equations naming an outer homonym use just the preceding
+     scope. A later sibling can be printed by name only in a type equation. */
   List.folding_map(
     items,
-    ~init=new_scope(~around=(scope, names), ctx),
-    ~f=(inside, (item, declared)) => {
+    ~init=(new_scope(~around=(scope, names), ctx), scope),
+    ~f=((inside, before), (item, declared)) => {
       let item = Sig.map_typ(opened, item);
-      let below =
-        switch (declared, Sig.typ_of_item(item)) {
-        | (Some({ name, _ } as declared), Some(typ)) =>
-          new_scope(
-            ~around=(inside, [name]),
-            bind(inside.ctx, declared, typ),
-          )
-        | (Some(_), None)
-        | (None, _) => inside
+      let typ = Sig.typ_of_item(item);
+      let at =
+        switch (item.term) {
+        | SigType(_, Some(ty))
+            when
+              List.exists(Typ.mentioned_vars(ty), ~f=x =>
+                Ctx.TyVarMap.mem(siblings, x) && !Typ.is_bound(before.ctx, x)
+              ) => inside
+        | SigType(_)
+        | SigLet(_)
+        | SigModule(_)
+        | SigHole(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => before
         };
-      (
-        below,
+      let shown =
         Sig.map_typ(
-          ty => closed(called(~written_out, ~definitions, inside, ty)),
+          ty => closed(called(~written_out, ~definitions, at, ty)),
           item,
-        ),
+        );
+      (
+        (extend(inside, declared, typ), extend(before, declared, typ)),
+        shown,
       );
     },
   )
-  |> ClosedSig.of_items;
+  |> ClosedSig.of_items
+  |> WrittenNames.for_display;
 }
-/* Of a signature in a type as written, each item is read below those before
-   it. */
-and written_items = (~written_out, ~definitions, scope, items: list(Sig.t)) =>
+and written_items = (~written_out, ~definitions, scope, items: list(Sig.t)) => {
+  let ahead = Typ.forward_scope(TermBase.signature_heads(items));
   List.folding_map(
     items,
     ~init=scope.ctx,
     ~f=(ctx, item: Sig.t) => {
       let shown = ctx => called(~written_out, ~definitions, new_scope(ctx));
       switch (item.term) {
-      | SigType(tp, _) =>
-        let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
+      | SigType(tp, def) =>
+        let forward = c => Option.value_map(def, ~default=c, ~f=ahead(c));
+        let (inside, ctx) = Typ.bind_alias(~forward, ctx, tp, def);
         (ctx, Sig.map_typ(shown(inside), item));
       | SigLet(_)
       | SigModule(_)
@@ -667,6 +720,7 @@ and written_items = (~written_out, ~definitions, scope, items: list(Sig.t)) =>
       };
     },
   );
+};
 
 /* The signatures in [ty], itself among them. */
 let signatures_in = (ty: Typ.t): list(Typ.t) => {
@@ -756,10 +810,30 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
     {
       f_typ,
       f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
-      f_decl: (ctx, tp, def) => {
-        let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
-        (ctx, tp, called_here(inside, def));
+      f_decl: (~forward, ctx, tp, def) => {
+        let (inside, below) = Typ.bind_alias(~forward, ctx, tp, Some(def));
+        /* In an elaborated module even a type function is a plain binder
+           followed by its closed definition. Its original binding site is
+           still on the pattern. The definition itself cannot use this name. */
+        let below =
+          switch (tp.term) {
+          | Var(x) when !IdTagged.is_temp(tp) =>
+            Typ.bind_named(
+              ctx,
+              ~name=TPat.declared_name(tp, x),
+              tp,
+              Singleton(def),
+            )
+          | Var(_)
+          | Param(_)
+          | Tuple(_)
+          | Parens(_)
+          | Invalid(_)
+          | EmptyHole
+          | Nonrec(_)
+          | MultiHole(_) => below
+          };
+        (below, tp, called_here(inside, def));
       },
     },
     ctx,

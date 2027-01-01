@@ -105,6 +105,7 @@ let form = (any: Any.t): Any.t => {
                 annotation: node.annotation,
               }),
             )
+          /* Only the two postfix encodings need their annotation restored. */
           | _ => formed
           };
         } else {
@@ -310,29 +311,31 @@ let form = (any: Any.t): Any.t => {
       /* A sum's entry reads as a constructor if it is a name, alone or
          applied, and as a bad entry whatever else it is. */
       | BadEntry(t) =>
-        let constructor = ty =>
-          switch (Typ.written_term(ty)) {
-          | Var(name) => Some((name, None))
-          | TypParamAp(fn, arg) =>
-            switch (Typ.written_term(fn)) {
-            | Var(name) => Some((name, Some(arg)))
-            | _ => None
-            }
-          | _ => None
-          };
-        switch (constructor(t)) {
+        let as_constructor = (t: Typ.t) => {
+          let (head, arg) =
+            switch (Typ.written_term(t)) {
+            | TypParamAp(head, arg) => (head, Some(arg))
+            /* Without an application the whole entry must be a name. */
+            | _ => (t, None)
+            };
+          Option.map(Typ.name_token(Typ.written_term(head)), ~f=name =>
+            (TyVar.written(name), arg)
+          );
+        };
+        switch (as_constructor(t)) {
         | Some((name, arg)) =>
           Variant(
-            TyVar.written(name),
+            name,
             ConstructorMap.empty_variant_ann,
-            Option.map(arg, ~f=arg => typ(continue, payload(arg))),
+            Option.map(arg, ~f=a => typ(continue, payload(a))),
           )
         | None =>
-          /* A name in parentheses is not a constructor, so the parens stay. */
-          let t = typ(continue, t);
-          BadEntry(
-            Option.is_some(constructor(t)) ? rewrap(Parens(t)) : t,
-          );
+          let normalized = typ(continue, t);
+          /* Parentheses that prevent a constructor reading are significant. */
+          switch (as_constructor(normalized)) {
+          | Some(_) => BadEntry(rewrap(Parens(normalized)))
+          | None => BadEntry(normalized)
+          };
         };
       };
     switch (Typ.written_term(t)) {
@@ -405,6 +408,7 @@ let form = (any: Any.t): Any.t => {
       };
     | Invalid(_)
     | Var(_)
+    | Nonrec(_)
     | Param(_)
     | Tuple(_) =>
       continue({
@@ -496,8 +500,8 @@ let form = (any: Any.t): Any.t => {
    `?a`, which are not `?`, and what joins its pieces, an operator
    (`1 === 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`), and
    the `(` of a postfix `(…)` in it. A plain `?` has a token or none. */
-let equal: Equality.equality = {
-  let hole_token = (ann: IdTagged.IdTag.t) =>
+let annotation_key = (ann: IdTagged.IdTag.t) => {
+  let hole_token =
     Option.filter(ann.lexeme, ~f=lexeme =>
       IdTagged.IdTag.is_hole_parens(ann)
       || Token.is_potential_operator(lexeme)
@@ -507,12 +511,15 @@ let equal: Equality.equality = {
     );
   /* A nullary call and a call with the unit argument both carry
      an empty tuple. Its flag is the spelling the printer keeps. */
-  let same_annotation = (a, b) =>
-    Option.equal(String.equal, hole_token(a), hole_token(b))
-    && Bool.equal(
-         Id.is_nullary_ap_flag(a.ids),
-         Id.is_nullary_ap_flag(b.ids),
-       );
+  (hole_token, Id.is_nullary_ap_flag(ann.ids));
+};
+
+let equal: Equality.equality = {
+  let same_annotation = (a, b) => {
+    let (x, nullary_x) = annotation_key(a);
+    let (y, nullary_y) = annotation_key(b);
+    Option.equal(String.equal, x, y) && Bool.equal(nullary_x, nullary_y);
+  };
   let any = (a, b) =>
     Grammar.equal_any_t(same_annotation, form(a), form(b));
   {

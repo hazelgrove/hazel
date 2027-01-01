@@ -195,7 +195,7 @@ let cast_positions = (e, observation: Final.observation) => {
       ~f=
         fun
         | (site, Failed_ascription(_)) => Some(Exp.rep_id(site))
-        | (_, Rejected(_)) => None,
+        | (_, Rejected(_) | No_operator | No_result(_)) => None,
     );
   if (List.is_empty(operands)) {
     Some([]);

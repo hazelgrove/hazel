@@ -15,11 +15,14 @@ type reason =
   | Failed_cast
   | Marked
   | Unbound
-  | Undefined_operation;
+  | Undefined_operation
+  | Proposition;
 
 type evidence =
   | Rejected(Id.t, Exp.t)
-  | Failed_ascription(Typ.t);
+  | Failed_ascription(Typ.t)
+  | No_operator
+  | No_result(InvalidOperationError.t);
 
 exception Not_final(Exp.t);
 
@@ -29,7 +32,7 @@ let both = (left, right) =>
   switch (left) {
   /* An undefined operation must never hide a failed demand in a
      strict sibling. */
-  | Some(Undefined_operation) => Option.first_some(right, left)
+  | Some(Undefined_operation | Proposition) => Option.first_some(right, left)
   | Some(Hole | Failed_cast | Marked | Unbound)
   | None => Option.first_some(left, right)
   };
@@ -125,6 +128,25 @@ let rec parameters = (v: Exp.t) =>
   | _ => None
   };
 
+/* Sealing checks names and type evidence, then casts the value members.
+   A retained guard remembers which members a hole may have supplied. */
+let signature = ty =>
+  switch (Typ.written_term(ty)) {
+  | Sig(s) => Some(s)
+  | _ => None
+  };
+let guard = (t: Typ.t) =>
+  switch (Typ.written_term(t)) {
+  | Sig(Closed(s)) =>
+    Option.first_some(
+      ClosedSig.guard(s),
+      Option.some_if(Typ.written_any_module(t), []),
+    )
+  /* Both an explicit guard and the unknown module view are encoded
+     only by a closed signature. No other type can carry that evidence. */
+  | _ => None
+  };
+
 /* A cast can put a value into one named field. An existing singleton
    with the wrong label can only be the field when that field may itself
    be a tuple. A recursive chain of labels with no end cannot be built. */
@@ -153,8 +175,7 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
       /* A tuple cannot provide this field. */
       | _ => false
       }
-    | Module(items) =>
-      !Mod.has_hole_item(items) && Option.is_some(Mod.value_bindings(items))
+    | Module(items) => Option.is_some(Mod.value_bindings(items))
     | Atom(_)
     | DrvQuote(_)
     | LabelLit(_)
@@ -167,6 +188,8 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
     | Cons(_)
     | Constructor(_, Some(Some(_))) => true
     | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => arrow(t)
+    | Asc({ term: Module(_), _ }, ty) when Option.is_some(guard(ty)) =>
+      true
     | Asc(_) => callable(v) || Option.is_some(parameters(v))
     /* An indeterminate term may still turn out to have the label. */
     | _ => false
@@ -314,24 +337,6 @@ let available = (~through_unknown=false, items, name) =>
   )
   |> Option.exists(~f=Mod.has_run);
 
-/* Sealing checks names and type evidence, then casts the value members.
-   A retained guard remembers which members a hole may have supplied. */
-let signature = ty =>
-  switch (Typ.written_term(ty)) {
-  | Sig(s) => Some(s)
-  | _ => None
-  };
-
-let guard = (t: Typ.t) =>
-  switch (Typ.written_term(t)) {
-  | Sig(Closed(s)) =>
-    Option.first_some(
-      ClosedSig.guard(s),
-      Option.some_if(Typ.written_any_module(t), []),
-    )
-  | _ => None
-  };
-
 let missing = (items, s) => {
   let holes = Mod.holes(items);
   let names = List.concat_map(items, ~f=Mod.labels);
@@ -476,7 +481,7 @@ let cast = (~require_mark, e, v: Exp.t, t, reason) => {
   | (Asc(_, first), _)
       when !Typ.has_hole_item(first) && composes(v, first, t) =>
     steps()
-  | (If(_) | Match(_) | Let(_), _) => steps()
+  | (Match(_) | Let(_), _) => steps()
   | (_, Prod(ts)) =>
     switch (
       FinalPattern.product(~lifts=lifts(v), ts, FinalPattern.entries(v), v)
@@ -519,13 +524,17 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   let go = check(~require_mark, info);
   let stuck = () => raise(Not_final(e));
   let all = List.fold(~init=None, ~f=(why, x) => both(why, go(x)));
-  let fields = (~vacancies, entries) => {
+  let fields = (~vacancies, ~captured=false, entries) => {
     let values = List.map(entries, ~f=TupleEntry.value);
     let why =
       all(
         vacancies ? List.filter(values, ~f=v => !Exp.is_deferral(v)) : values,
       );
-    List.exists(entries, ~f=TupleEntry.label_unknown) ? Some(Hole) : why;
+    if (List.exists(entries, ~f=TupleEntry.label_unknown)) {
+      Some(Hole);
+    } else {
+      captured ? None : why;
+    };
   };
   let patterns = (~site=Exp.rep_id(e), ps, v, why) =>
     switch (
@@ -556,7 +565,10 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     | (Some(_), _) => why
     | (None, Ready) => stuck()
     | (None, Wrong_shape) => failed
-    | (None, Undefined) => Some(Undefined_operation)
+    | (None, No_operator) =>
+      require_mark(e, No_operator);
+      Some(Marked);
+    | (None, Open_label) => Some(Hole)
     };
   let bool = (v: Exp.t) =>
     switch (go(v), v.term) {
@@ -571,8 +583,18 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | LivelitName(_)
   | EmptyHole
   | MultiHole(_)
-  | Invalid(_)
-  | Undefined => Some(Hole)
+  | Invalid(_) => Some(Hole)
+  | Undefined =>
+    /* Only a hole written in this program can explain undefined. */
+    switch (
+      Option.bind(IdTagged.place(e), ~f=id =>
+        Statics.Map.lookup_exp(id, info)
+      )
+    ) {
+    | Some({ user_term: { term: Undefined, _ }, _ }) => Some(Hole)
+    | Some(_)
+    | None => stuck()
+    }
   /* A residual name needs a free-name mark for this very name.
      Other marks cannot explain a missing binding. */
   | Var(x) =>
@@ -591,15 +613,33 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       | _ => false,
     )
       ? Some(Unbound) : stuck()
+  /* An operation without a result must have become an error hole. The
+     error must be the one that its operands explain. [observe] asks for
+     the marks of all error holes. */
+  | DynamicErrorHole({ term: BinOp(Poly(_), a, b), _ }, Incomparable) =>
+    /* A hole in either side could still settle it. */
+    switch (both(go(a), go(b))) {
+    | None when !FinalOps.comparable(a, b) && !FinalOps.labels_matter(a, b) =>
+      Some(Undefined_operation)
+    | None
+    | Some(_) => stuck()
+    }
   | DynamicErrorHole(op, err) =>
+    /* A builtin can fail with an indeterminate argument, but only
+       after all strict work in that argument has finished. */
+    switch (op.term) {
+    | Ap(_, { term: BuiltinFun(_), _ }, arg) => ignore(go(arg))
+    /* The only other evidence accepted below is literal operands. */
+    | _ => ()
+    };
     if (FinalOps.domain_error(op, err)) {
       Some(Undefined_operation);
     } else {
       stuck();
-    }
+    };
   /* A universal proposition has no computational interpretation.
      It is a proof obligation. */
-  | Forall(_) => Some(Undefined_operation)
+  | Forall(_) => Some(Proposition)
   /* Every abbreviation must have been replaced, even beside a hole.
      A missing or ill-sorted abbreviation leaves a hole of its own. */
   | DrvQuote(drv, _) =>
@@ -627,11 +667,11 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     /* Only a singleton needs the explicit _ to remain a tuple. */
     stuck()
   | Tuple(es) => fields(~vacancies=probe, es)
-  /* Check the function and every supplied field. Only a callable
-     value can wait for the remaining arguments. */
+  /* A partial application waits for its slots even when the callee
+     is a hole. Only filling the slots will demand a callable. */
   | DeferredAp(f, es) =>
-    let why = both(go(f), fields(~vacancies=true, es));
-    callable(f) ? why : Option.first_some(why, failed);
+    ignore(go(f));
+    fields(~vacancies=true, ~captured=true, es);
   /* Check the operand first, then the cast rules above. */
   | Asc(v, t) => cast(~require_mark, e, v, t, go(v))
   /* A module runs in order. All the values already bound, and the
@@ -666,7 +706,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | If(v, _, _)
   | BinOp(Bool(And | Or), v, _) => bool(v)
   /* Other operators need all operands. On values they must step
-     unless unboxing fails or the operation is undefined. */
+     unless unboxing fails or the type has no such operator. */
   | UnOp(op, v) => operation(go(v), FinalOps.unary(op, v))
   | BinOp(op, a, b) =>
     operation(both(go(a), go(b)), FinalOps.binary(op, a, b))
@@ -684,9 +724,8 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     | BuiltinFun(name) =>
       if (!FinalOps.builtin(name, v)) {
         Option.first_some(why, failed);
-      } else if (FinalOps.outside_domain(name, v)) {
-        Some(Undefined_operation);
       } else {
+        /* Outside its domain it must step too, to an error hole. */
         stuck();
       }
     | DeferredAp(_, es) =>
@@ -832,27 +871,53 @@ type observation = {
   required: list((Exp.t, evidence)),
 };
 
+/* Every error hole of a term, also in the body of a function, which is a
+   value whatever is in it. A user sees none of them but by their marks. */
+let error_holes = (e: Exp.t) => {
+  let found = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | DynamicErrorHole(op, err) => found := [(e, op, err), ...found^]
+    /* No other form is an error of the evaluation. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, e));
+  found^;
+};
+
 let observe = (~probe=false, info, e): observation => {
+  let holes = error_holes(e);
   let required = ref([]);
   let require_mark = (site, evidence) =>
     required := [(site, evidence), ...required^];
   let status =
-    try(
-      switch (check(~probe, ~require_mark, info, e)) {
+    try({
+      let why = check(~probe, ~require_mark, info, e);
+      /* [check] does not go into functions. The operands must explain the
+         error of a hole in one too. */
+      List.iter(holes, ~f=((hole, _, _)) =>
+        ignore(check(~require_mark, info, hole))
+      );
+      switch (why) {
       | None => Value
       | Some(why) => Indeterminate(why)
-      }
-    ) {
+      };
+    }) {
     | Not_final(stuck) => Unexplained(stuck)
     };
   {
     status,
-    required: required^,
+    required:
+      required^
+      @ List.map(holes, ~f=((_, op, err)) => (op, No_result(err))),
   };
 };
 
 /* A failed cast marks the operand or the offending label itself. A
-   missing case marks the match, with a pattern or the rejected value.
+   missing case marks the match, with a pattern or the rejected value. An
+   operation without a result is marked itself, with the error that it had.
    A mark on another field or a different failure cannot explain either. */
 let classify = (~shown=Statics.Map.empty, { status, required }) => {
   let at = (id, f) =>
@@ -907,6 +972,20 @@ let classify = (~shown=Statics.Map.empty, { status, required }) => {
         | _ => false,
       )
       || wrong_label(site)
+    | No_operator =>
+      at(
+        Exp.rep_id(site),
+        fun
+        | BadOperator(_) => true
+        | _ => false,
+      )
+    | No_result(err) =>
+      at(
+        Exp.rep_id(site),
+        fun
+        | DynamicError(shown) => InvalidOperationError.equal(shown, err)
+        | _ => false,
+      )
     };
   };
   switch (List.find(required, ~f=x => !covered(x))) {
