@@ -378,6 +378,11 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
         map(sp("omit_labels(%s, `a`)"), labels),
         map(sp("omit_all_labels(%s)"), labels),
         map(sp("to_lvs(%s)"), labels),
+        map2(
+          sp({|from_lvs([(label="a", value=%s), (label="%s", value=true)])|}),
+          e,
+          oneof_list(["a", "b"]),
+        ),
         map(sp("select_labels(%s, _)"), labels),
       ]);
     let module_ = {

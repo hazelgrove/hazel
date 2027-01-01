@@ -70,6 +70,34 @@ test('only a first push can query or use a self-hosted pool', () => {
   }
 });
 
+test('a landing uses our runners only when it is marked as ours and they are free', () => {
+  const condition = workflowJob('ci.yml', 'plan').match(/^    if: \$\{\{(.*?)\}\}/m);
+  const choice = workflowJob('ci.yml', 'checks').match(/^      runs-on: >-\s+\$\{\{([^}]+)\}\}/m);
+  assert.ok(condition);
+  assert.ok(choice);
+  // GitHub Actions ignores case in startsWith.
+  const startsWith = (text, start) => text.toLowerCase().startsWith(start.toLowerCase());
+  const shouldPlan = new Function('github', 'startsWith', `return (${condition[1]})`);
+  const expression = choice[1].replace('needs.plan.outputs.runs-on', 'planned').trim().replace(/\s+/g, ' ');
+  const select = new Function('github', 'vars', 'planned', 'startsWith', `return (${expression})`);
+  // Give the planner a different pool so we notice if it runs on a landing.
+  const runsOn = (branch, { free = true, planned = JSON.stringify(BATCAT) } = {}) => {
+    const github = { ref: `refs/heads/${branch}` };
+    const vars = { LANDING_RUNNER: free ? JSON.stringify(FPLAB) : '' };
+    const output = shouldPlan(github, startsWith) ? planned : '';
+    return JSON.parse(select(github, vars, output, startsWith));
+  };
+  assert.deepEqual(runsOn('mm/queue/own-4120-ff18b28b'), FPLAB);
+  assert.deepEqual(runsOn('mm/queue/OWN-4120-ff18b28b'), FPLAB);
+  assert.deepEqual(runsOn('mm/queue/own-4120-ff18b28b', { free: false }), HOSTED);
+  // Code of a fork may be in it, or nobody has said that there is none.
+  assert.deepEqual(runsOn('mm/queue/4120-ff18b28b'), HOSTED);
+  for (const branch of ['dev', 'feature', 'try/mm/queue/own-1-a']) {
+    assert.deepEqual(runsOn(branch, { planned: '' }), HOSTED);
+    assert.deepEqual(runsOn(branch), BATCAT);
+  }
+});
+
 // Runners as the REST API lists them.
 const runners = (count, labels, extra = {}) =>
   Array.from({ length: count }, (_, i) => ({

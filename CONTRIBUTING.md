@@ -230,6 +230,10 @@ results are in each job's summary.
 
 Trial merges of the landing queue (`mm/queue/**`) skip **Plan checks**: no check
 can have passed on such a commit before, so both required checks start at once.
+While the repository variable `LANDING_RUNNER` is set (a JSON array of labels,
+set only while enough of our runners are idle), they use those machines for
+`mm/queue/own-*`. A trial merge gets that name only if none of its pull requests
+comes from a fork. All others, and every re-run, use GitHub's machines.
 
 On the first run of a push, the same job's **Choose runner** step gives GitHub's runner
 API five seconds to list our machines. It picks the first pool with enough
