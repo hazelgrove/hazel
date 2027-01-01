@@ -18,7 +18,10 @@ let enclose = (sort: Language.Sort.t, s) =>
   | Drv(Exp) => "of_alfa_exp " ++ s ++ " end"
   | Drv(Pat) => "of_alfa_pat " ++ s ++ " end"
   | Drv(Typ) => "of_alfa_typ " ++ s ++ " end"
-  | _ => failwith("missing typing context for " ++ Language.Sort.show(sort))
+  | Any
+  | Hyp
+  | Drv(Jdmt | Ctx | Prop | TPat) =>
+    failwith("missing typing context for " ++ Language.Sort.show(sort))
   };
 
 /* Draw a spelling even for derivation delimiters that don't coalesce.
