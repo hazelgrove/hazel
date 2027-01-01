@@ -4081,6 +4081,78 @@ let meet_out_of_phase_tests = {
   );
 };
 
+/* PROPERTY. What was found of a type is forgotten with the type: after many types
+   in one scope, as many again leave no more behind. */
+let leaves_nothing = (~types: int, normalize: int => unit): bool => {
+  open Js_of_ocaml;
+  let collect: Js.Unsafe.any =
+    Js.Unsafe.pure_js_expr(
+      {|(require("node:v8").setFlagsFromString("--expose_gc"),
+         require("node:vm").runInNewContext("gc"))|},
+    );
+  let held_mb = (): float => {
+    ignore(Js.Unsafe.fun_call(collect, [||]): Js.Unsafe.any);
+    Js.Unsafe.eval_string("process.memoryUsage().heapUsed / 1e6");
+  };
+  let run = (~from) =>
+    for (i in from to from + types - 1) {
+      normalize(i);
+    };
+  /* The first ones also make the tables larger, and compile the code. */
+  run(~from=0);
+  let before = held_mb();
+  run(~from=types);
+  let more = held_mb() -. before;
+  Printf.printf("%.2f MB more\n", more);
+  /* The bound names alone are some 3.5 MB, the entries 20 MB. */
+  Float.(more < 2.);
+};
+let forgotten_tests = (
+  "Typ.normalize forgets",
+  IdTagged.FreshGrammar.Typ.[
+    test_case(
+      "bound names and entries, in scopes that never end",
+      `Quick,
+      () => {
+        let large = () => prod(List.init(60, ~f=_ => list(int())));
+        /* No two are alike, as what is written alike would be found again. Each
+           reading of a program has other variables. */
+        let bound = i => {
+          let a = TyVar.of_written("a" ++ Int.to_string(i));
+          let called: IdTagged.IdTag.called = {
+            name: var("N"),
+            args: [large()],
+          };
+          poly(
+            TPat.temp(Var(a)),
+            IdTagged.with_called([called], Typ.temp(Var(a))),
+          );
+        };
+        let entry = i => {
+          let l = "l" ++ Int.to_string(i);
+          prod_projection(
+            prod_entries([labeled(l, large()), labeled("m", int())]),
+            IdTagged.FreshGrammar.Label.label(l),
+          );
+        };
+        let scopes = [Ctx.empty, Builtins.ctx_init(None)];
+        check(
+          Alcotest.bool,
+          "nothing is left",
+          true,
+          leaves_nothing(~types=30, i =>
+            List.iter(scopes, ~f=ctx =>
+              List.iter([bound(i), entry(i)], ~f=ty =>
+                ignore(Typ.normalize(ctx, ty): Typ.t)
+              )
+            )
+          ),
+        );
+      },
+    ),
+  ],
+);
+
 let normalize_tests = (
   "Typ.normalize",
   IdTagged.FreshGrammar.Typ.[
@@ -5382,6 +5454,7 @@ let tests = [
   meet_tests,
   type_function_tests,
   normalize_tests,
+  forgotten_tests,
   fun_in_tests,
   normalize_binder_tests,
   closed_entry_tests,
