@@ -178,7 +178,17 @@ let tuple_argument = (s, ~used, types, xs, q: path) => {
             project();
           }
         | Some(Prod(_) | Unknown(_)) => project()
-        | _ => None
+        | Some(
+            Atom(_) | DrvQuoteTy(_) | Label(_) | Variable(_) | List(_) |
+            Arrow(_) |
+            Sum(_) |
+            Abs(_) |
+            Poly(_) |
+            Sig(_) |
+            Hidden(_) |
+            Applied(_),
+          )
+        | None => None
         };
       };
     },
