@@ -2083,6 +2083,8 @@ let break_call = (s: session) => {
         ),
       ) =>
       Haz3lcore.Measured.find_by_id(Exp.rep_id(f), ed.syntax.measured)
+    /* This edit needs a call frame and a bare variable callee to extend;
+       other shapes cannot supply that target. */
     | _ => None
     };
   if (Option.is_none(Live.focus(live(s)).pinned)) {
