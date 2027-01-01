@@ -71,41 +71,6 @@ let touches_delimiter = (z: Zipper.t) => {
   || candidate(List.find(r, ~f=content));
 };
 
-/* Undo a clamped shift only if the same comment is moving back and
-   its contents have not been edited in the meantime. Keep clamped
-   entries for comments that did not move on this edit, so an unrelated
-   delimiter edit elsewhere does not drop them. */
-let follow_comments = (~before_seg, z: Zipper.t) => {
-  let clamped = ref(z.clamped_comments);
-  let shift = (id, delta, text) => {
-    let move = Token.shift_continuation_rows;
-    let rest =
-      List.filter(clamped^, ~f=((other, _, _)) => !Id.equal(id, other));
-    if (delta < 0) {
-      let shifted = move(delta, text);
-      clamped :=
-        String.equal(move(- delta, shifted), text)
-          ? rest : [(id, delta, text), ...rest];
-      shifted;
-    } else {
-      let prev =
-        List.find(clamped^, ~f=((other, _, _)) => Id.equal(id, other));
-      clamped := rest;
-      switch (prev) {
-      | Some((_, d, original))
-          when d == - delta && String.equal(move(d, original), text) => original
-      | Some(_)
-      | None => move(delta, text)
-      };
-    };
-  };
-  let z = LocalReformat.follow_comments_seg(~shift, ~before_seg, z);
-  {
-    ...z,
-    clamped_comments: clamped^,
-  };
-};
-
 type edit =
   | Typing
   | Deletion
@@ -205,14 +170,14 @@ let after_edit =
       );
     if (Id.Map.is_empty(changed)) {
       phys_equal(updated, z)
-        ? z : LocalReformat.follow_comments_seg(~before_seg=full, updated);
+        ? z : LocalReformat.follow_auto_comments(~before_seg=full, updated);
     } else {
       let targets =
         Id.Map.filter_mapi(changed, ~f=(~key as lb, ~data as _) =>
           Id.Map.find(Lazy.force(levels), lb)
         );
       LocalReformat.set_lb_indents(targets, updated)
-      |> follow_comments(~before_seg=full);
+      |> LocalReformat.follow_auto_comments(~before_seg=full);
     };
   };
 };

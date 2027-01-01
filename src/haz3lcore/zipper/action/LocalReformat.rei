@@ -5,13 +5,8 @@ let snapshot: (~enabled: bool, Zipper.t) => option(Id.Map.t(unit));
 let keep_inner_caret: (~before: ZipperBase.t, ZipperBase.t) => ZipperBase.t;
 /* Re-indenting moves rows: carry each multiline comment's continuation
    rows along with the row its `#` is on (Indentation.follow_comments) */
-let follow_comments_seg:
-  (
-    ~shift: (Id.t, int, string) => string=?,
-    ~before_seg: Segment.t,
-    ZipperBase.t
-  ) =>
-  ZipperBase.t;
+let follow_auto_comments:
+  (~before_seg: Segment.t, ZipperBase.t) => ZipperBase.t;
 let follow_comments: (~before: ZipperBase.t, ZipperBase.t) => ZipperBase.t;
 type child_plan =
   | Fix

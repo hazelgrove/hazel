@@ -1406,6 +1406,26 @@ let pending_delimiter_tests = [
     ~expected="  [\n    1\n    ,¦?",
   ),
   test_case(
+    "A pasted keyword becoming a name restores clamped comment rows",
+    `Quick,
+    () => {
+      let z = parse_with_caret("let x =\n  1¦ # a\nb\n c\n    d #");
+      let pasted = perform(~settings=reindent_on, z, [Paste("\n  in")]);
+      check(
+        string,
+        "the keyword moves left with its comment",
+        "let x =\n  1\nin¦? # a\nb\nc\n  d #",
+        printer(pasted),
+      );
+      check(
+        string,
+        "each row returns to its original column",
+        "let x =\n  1\n  ~inp¦ # a\nb\n c\n    d #",
+        perform(~settings=reindent_on, pasted, [Insert("p")]) |> printer,
+      );
+    },
+  ),
+  test_case(
     "Backspacing a keyword restores the line and comment",
     `Quick,
     () => {
