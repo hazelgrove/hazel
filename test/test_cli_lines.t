@@ -109,3 +109,30 @@ inside the probe and after it. Written parentheses still count.
   $ printf '^^probe(1+2) * 3; test true end' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test -v - >results
   $ grep '^PASS' results
   PASS [line 1]: test true end
+
+Two triggers on the same operand leave one editor pin. Both invocations
+still occupy space in the file. Losing the outer one used to shift the
+earlier carets to columns 10 and 16 and cut the excerpt to "st true end;".
+
+  $ printf '^^probe(x+2)*y; ^^statics(^^probe(1))' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^1 \||\^$' errors
+    --> -:1:9
+  1 | ^^probe(x+2)*y; ^^statics(^^probe(1))
+    |         ^
+    --> -:1:14
+  1 | ^^probe(x+2)*y; ^^statics(^^probe(1))
+    |              ^
+  $ printf '^^probe(1+2) * 3; test true end; ^^statics(^^probe(1))' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test -v - >results
+  $ grep '^PASS' results
+  PASS [line 1]: test true end
+
+Count both invocations even when the pins have the same name. The
+second pair has distinct operands, so neither invocation is missing.
+
+  $ printf '^^probe(^^probe(f(1))) + ^^probe(^^probe(x) + 1) + y' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep ' --> ' errors
+    --> -:1:17
+    --> -:1:42
+    --> -:1:52

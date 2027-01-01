@@ -439,6 +439,22 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
+  /* Only the inner pin survives when its invocation fills the entire
+     outer operand. In ^^probe(^^probe(x) + 1) both pins survive. */
+  let shares_target = () => {
+    let rec closes_together = (i, depth) =>
+      switch (peek(i)) {
+      | None => false
+      | Some(")") when depth == 1 => peek(i + 1) == Some(")")
+      | Some(")") => closes_together(i + 1, depth - 1)
+      | Some("(") => closes_together(i + 1, depth + 1)
+      | Some(_) => closes_together(i + 1, depth)
+      };
+    trigger_is_refractor(toks[idx^].text)
+    && Option.exists(peek(2), ~f=trigger_is_refractor)
+    && peek(3) == Some("(")
+    && closes_together(4, 1);
+  };
   /* At file load the outer segment is remolded already. Inside a child,
      a type sum or tuple extension can straddle an ascription, as in
      (1 : A + B) and (a:A ... b). Paste settles children later. */
@@ -520,7 +536,13 @@ let weave =
       (targets, seg: Segment.t): option((list(Piece.t), Segment.t)) =>
     switch (seg) {
     | [] => None
-    | [_, ..._] when literal_triggers || !is_trigger_next() => None
+    | [_, ..._] when !is_trigger_next() => None
+    | [_, ..._] when literal_triggers && shares_target() =>
+      /* The expanded segment starts at the inner invocation. Measure
+         the missing outer one from the file, keeping the operand IDs. */
+      let (trigger, gap, inner, rest) = consume_trigger(seg);
+      Some((gap_pieces(gap) @ Segment.invocation(trigger, inner), rest));
+    | [_, ..._] when literal_triggers => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
       /* refractor decoration: consume the trigger, splice the wrapped
