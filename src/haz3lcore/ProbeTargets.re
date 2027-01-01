@@ -4,21 +4,27 @@
 open Language;
 
 /* A labeled entry of a tuple is no term, so it is never evaluated: at its `=`
- * or its label, a probe is on its value. Any other id is itself. */
+ * or its label, a probe is on its value. A sugared function header (`f(x)`,
+ * `f@<a>`) is desugared before evaluation, so a probe on it is on its name.
+ * Any other id is itself. */
 let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
-  let value =
+  let next =
     switch (Statics.Map.lookup(id, info_map)) {
     | Some(InfoLabel(_)) =>
       Statics.Map.parent_term_of(info_map, id)
       |> Option.bind(~f=Any.value_at_label(id))
+      |> Option.map(~f=Any.rep_id)
     | info =>
       info
       |> Option.bind(~f=Info.any_of)
       |> Option.bind(~f=Any.value_at_eq(id))
+      |> Option.map(~f=Any.rep_id)
     };
-  switch (value) {
-  | Some(value) => entry_to_value(Any.rep_id(value), info_map)
-  | None => id
+  switch (next) {
+  | Some(next_id) when !Id.equal(next_id, id) =>
+    entry_to_value(next_id, info_map)
+  | Some(_)
+  | None => FunctionSugar.sample_id(id, info_map)
   };
 };
 
