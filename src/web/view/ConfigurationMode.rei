@@ -23,6 +23,7 @@ module Model: {
   let expected_type: config_type => option(Language.Typ.t);
   let persist: t => persistent;
   let unpersist: (~settings: 'a, persistent) => t;
+  let map_editors: (~cell: CellEditor.Model.t => CellEditor.Model.t, t) => t;
 };
 module StoreConfig: {
   type t = Model.persistent;

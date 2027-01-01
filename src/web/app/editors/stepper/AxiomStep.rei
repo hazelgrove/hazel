@@ -34,6 +34,7 @@ module F:
     type focus = focus'(Stepper.focus);
     let persist: model => persistent;
     let unpersist: persistent => model;
+    let drop_caches: model => model;
     let update: (~settings: Settings.t, action, model) => Updated.t(model);
     let calculate:
       (

@@ -103,29 +103,28 @@ let kind_of = (e: ExercisesMode.Model.exercise) =>
 
 let index_of_kind = kind =>
   List.findi_exn(ExerciseSettings.exercises, ~f=(_, spec) =>
-    Poly.equal(
-      kind,
-      kind_of(
-        ExercisesMode.Model.exercise_of_spec(
-          ~settings=Language.CoreSettings.on,
-          ~instructor_mode=true,
-          spec,
-        ),
-      ),
-    )
+    switch (spec, kind) {
+    | (Exercise.Code(_), `Code)
+    | (Derivation(_), `Derivation)
+    | (Theorem(_), `Theorem) => true
+    | _ => false
+    }
   )
   |> fst;
 
-let answer = (kind): Page.Update.t =>
-  MakeActive(
-    Exercises(
-      switch (kind) {
-      | `Code => Code(Cell(YourImpl, MainEditor))
-      | `Derivation => Derivation(InCell(Setup, MainEditor))
-      | `Theorem => TheoremExercise(Lemmas(MainEditor))
-      },
-    ),
+let first_spec = kind =>
+  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind));
+
+/* The editor of the answer to an exercise. */
+let answer_editor = (kind): Editors.Selection.t =>
+  Exercises(
+    switch (kind) {
+    | `Code => Code(Cell(YourImpl, MainEditor))
+    | `Derivation => Derivation(InCell(Setup, MainEditor))
+    | `Theorem => TheoremExercise(Lemmas(MainEditor))
+    },
   );
+let answer = (kind): Page.Update.t => MakeActive(answer_editor(kind));
 
 let config_cell: Page.Update.t =
   MakeActive(Configuration(Cell(MainEditor)));
@@ -336,7 +335,7 @@ let undo_of_instructor_toggle =
   });
 
 let stored_exercise = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind))
+  first_spec(kind)
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
@@ -353,9 +352,7 @@ let instructor_edits = () => {
     paste,
   ];
   let goal =
-    switch (
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Derivation))
-    ) {
+    switch (first_spec(`Derivation)) {
     | Derivation(spec) =>
       DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
     | Code(_)
@@ -415,8 +412,7 @@ let instructor_edits_survive_student_mode =
 /* Cells left as the exercise has them are left to the exercise. */
 let untouched_instructor_cells_are_not_stored =
   with_clean_store(() => {
-    let spec =
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code));
+    let spec = first_spec(`Code);
     switch (
       ExercisesMode.Model.exercise_of_spec(
         ~settings=Language.CoreSettings.on,
@@ -446,7 +442,7 @@ let file_without_documentation = () => {
       ...Test_LivePage.small_export(Off),
       documentation: "",
     }
-    |> Export.yojson_of_all
+    |> Export.to_json
     |> Yojson.Safe.to_string;
   /* Not a color scheme, so the import applies no theme: that needs a
      document, which Node has not. */
@@ -492,6 +488,40 @@ let import_all_keeps_what_the_file_lacks =
       Editors.Model.mode_string(m.current.editors),
     );
     check(bool, "the edit is stored", true, in_store(Documentation));
+  });
+
+/* An incompatible file is refused before even the pre-import save. */
+let incompatible_import =
+  with_clean_store(() => {
+    let all = Test_LivePage.small_export(Off);
+    let m = run(open_in(Scratch), paste);
+    check(int, "one edit", 1, List.length(m.undo_stack));
+    let stored = HazelDB.cache^;
+    let refuse = json => {
+      let file = Yojson.Safe.to_string(json);
+      check_raises("import refused", ExportFormat.Refused, () =>
+        ignore(run(m, Globals(FinishImportAll(Some(file)))))
+      );
+      check(
+        bool,
+        "store unchanged",
+        true,
+        phys_equal(stored, HazelDB.cache^),
+      );
+    };
+    switch (Export.to_json(all)) {
+    | `Assoc(fields) =>
+      let payload = List.Assoc.find_exn(fields, "data", ~equal=String.equal);
+      refuse(payload);
+      refuse(`Assoc([("format", `Int(999)), ("data", payload)]));
+    | _ => fail("expected a versioned export")
+    };
+    refuse(
+      Export.to_json({
+        ...all,
+        settings: "(999 ())",
+      }),
+    );
   });
 
 /* An undo entry does not hold what the store had, so an import cannot be
@@ -1311,6 +1341,10 @@ let quick = (name, f) => test_case(name, `Quick, f);
 let tests = (
   "SaveLeft",
   [
+    quick(
+      "incompatible imports leave history and storage alone",
+      incompatible_import,
+    ),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),

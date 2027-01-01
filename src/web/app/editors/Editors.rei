@@ -14,16 +14,19 @@ module Model: {
   let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;
   let extra_main_classes: t => list(string);
+  /* For cache maintenance only. The store treats each mapped slide as the
+     same version, so these functions must preserve all saved edits. */
+  let map_editors:
+    (
+      ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=?,
+      ~cell: CellEditor.Model.t => CellEditor.Model.t=?,
+      t
+    ) =>
+    t;
 };
 module StoreMode: {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t = Model.mode;
-  let key_string: string;
-  let default: unit => Model.mode;
-  let serialize: t => string;
-  let deserialize: (string, t) => t;
-  let save: t => unit;
-  let load: unit => t;
+  let save: Model.mode => unit;
+  let load: unit => Model.mode;
 };
 module Store: {
   let scratch_defaults: unit => (int, list(string));

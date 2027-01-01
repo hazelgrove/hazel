@@ -49,6 +49,8 @@ module Model: {
   let pending_eval_ids: t => Language.EvalWorklist.t;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
+  let drop_results: t => t;
+  let ask_again: t => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

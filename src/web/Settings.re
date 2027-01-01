@@ -29,7 +29,6 @@ module Model = {
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
     /* Shortcut overrides derived from the Shortcuts config slide: a
@@ -107,7 +106,6 @@ module Model = {
     agent_globals: AgentGlobals.init(),
     line_numbers: false,
     relative_line_numbers: false,
-    cap_undo_stack: false,
     show_row_lines: false,
     show_incremental_deco: false,
     shortcut_overrides: [],
@@ -156,13 +154,28 @@ module Model = {
   type persistent = t;
 };
 
-module Store =
-  Store.F({
-    [@deriving (show({ with_path: false }), sexp, yojson)]
+module Store = {
+  include Store.F({
+    [@deriving (show({ with_path: false }), yojson)]
     type t = Model.persistent;
     let key = Store.Settings;
     let default = () => Model.init;
+
+    /* Removing the optional history cap changes both SETTINGS and Export All. */
+    let format = "2";
+    let sexp_of_t = settings =>
+      Sexplib.Sexp.List([Atom(format), Model.sexp_of_persistent(settings)]);
+    let t_of_sexp = (data: Sexplib.Sexp.t) =>
+      switch (data) {
+      | List([Atom(v), settings]) when String.equal(v, format) =>
+        Model.persistent_of_sexp(settings)
+      | _ => failwith("Unsupported Hazel settings format")
+      };
   });
+
+  /* A stale record must not be copied into a current export. */
+  let export = () => serialize(load());
+};
 
 module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -213,7 +226,6 @@ module Update = {
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
-    | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
@@ -622,10 +634,6 @@ module Update = {
       | ToggleRelativeLineNumbers => {
           ...settings,
           relative_line_numbers: !settings.relative_line_numbers,
-        }
-      | CapUndoStack => {
-          ...settings,
-          cap_undo_stack: !settings.cap_undo_stack,
         }
       | ShowRowLines => {
           ...settings,

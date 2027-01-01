@@ -290,22 +290,7 @@ let elaborating = (m: History.Model.t): History.Model.t => {
   };
 };
 
-let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
-  let paste = text =>
-    Action.Paste(Parser.prepare_clipboard(zipper(m), text));
-  let active = a => Page.Update.Globals(ActiveEditor(a));
-  let action: Page.Update.t =
-    switch (key) {
-    | Undo => Globals(Undo)
-    | Redo => Globals(Redo)
-    | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
-    | PasteClipboard => active(paste(clipboard^))
-    | Edit(Paste(text)) => active(paste(text))
-    | Edit((Copy | Cut) as a) =>
-      clipboard := Test_Editing.copy_selection(zipper(m));
-      active(a);
-    | Edit(a) => active(a)
-    };
+let perform = (~evaluate=?, m: History.Model.t, action: Page.Update.t) => {
   let after =
     switch (
       History.Update.update(
@@ -333,6 +318,25 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   check_ids(zipper(after));
   Option.iter(shown_result(after), ~f=check_ids);
   after;
+};
+
+let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
+  let paste = text =>
+    Action.Paste(Parser.prepare_clipboard(zipper(m), text));
+  let active = a => Page.Update.Globals(ActiveEditor(a));
+  let action: Page.Update.t =
+    switch (key) {
+    | Undo => Globals(Undo)
+    | Redo => Globals(Redo)
+    | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
+    | PasteClipboard => active(paste(clipboard^))
+    | Edit(Paste(text)) => active(paste(text))
+    | Edit((Copy | Cut) as a) =>
+      clipboard := Test_Editing.copy_selection(zipper(m));
+      active(a);
+    | Edit(a) => active(a)
+    };
+  perform(~evaluate?, m, action);
 };
 
 let run = (~evaluate=?, ~observe, ~attempt, keys) => {
@@ -776,6 +780,7 @@ let gestures = {
     backspace,
   ];
   QCheck.Gen.oneof_list([
+    type_keys("th") @ [Edit(Move(Local(Right, ByChar))), Tab],
     type_keys("[a")
     @ [left, backspace, Undo, Edit(Move(Start))]
     @ type_keys("f("),
