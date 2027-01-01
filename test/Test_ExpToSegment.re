@@ -4619,7 +4619,7 @@ let pad_ids_tests = (
     ),
     /* A parsed declaration carries one id, so its commas take theirs from it.
        Print the two apart, as two pastes do: in one print
-       uniquify_repeated_tiles would give a repeated id anew. */
+       uniquify_repeated_pieces would give a repeated id anew. */
     Alcotest.test_case(
       "comma ids differ between type declarations printed apart",
       `Quick,
