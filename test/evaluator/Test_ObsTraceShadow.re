@@ -117,6 +117,7 @@ let trace = term => {
 };
 
 let span_law = {
+  let options = {...Programs.running, stuck: true, shadows: true};
   let observed = QuickAndSlow.aim(~minimum=150, "programs with spans");
   let observed_trace = term => {
     let events = trace(term);
@@ -127,10 +128,11 @@ let span_law = {
   };
   QuickAndSlow.law(
     ~aims=[observed],
-    ~quick=5,
+    ~quick=9,
+    ~slow_cases=Programs.arb(options),
     ~count=250,
     "A probe has at most one open span per call path",
-    Programs.arb({...Programs.running, stuck: true, shadows: true}),
+    Programs.arb({...options, size: 2, quotations: false}),
     term => unique_open_spans(observed_trace(term)),
   );
 };
