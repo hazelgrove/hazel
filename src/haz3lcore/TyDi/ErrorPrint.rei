@@ -32,7 +32,7 @@ let correction:
   (
     ~ctx: Language.Ctx.t,
     ~ana: Language.Typ.t=?,
-    ~is_ap_head: bool=?,
+    ~ap_result: option(Language.Typ.t)=?,
     Language.Cls.t,
     string
   ) =>

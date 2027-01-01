@@ -445,12 +445,15 @@ let missing_letter_law =
     a_missing_letter_finds_the_binding,
   );
 
-/* A deletion after the capital still finds the constructor when its argument is present. */
+/* A deletion after the capital finds the applied constructor even when
+   an equally near constructor belongs to another sum. */
 let an_applied_pattern_finds_the_constructor = ((stem, pos)) => {
   let name = "StudentX_" ++ stem;
   let typo = Token.rm_nth(name, pos + 1);
   let code =
-    "type T = + "
+    "type U = + "
+    ++ typo
+    ++ "Q(Int) in type T = + "
     ++ name
     ++ "(Int) in case "
     ++ name

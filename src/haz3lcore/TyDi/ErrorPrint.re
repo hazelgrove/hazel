@@ -331,12 +331,13 @@ let spellings = (cls: Cls.t, ctx) =>
   );
 
 let correction =
-    (~ctx, ~ana=?, ~is_ap_head=false, cls: Cls.t, name): list(part) => {
+    (~ctx, ~ana=?, ~ap_result: option(Typ.t)=None, cls: Cls.t, name)
+    : list(part) => {
   let fits = (~pattern, candidate) =>
     switch (ana) {
     | None => true
     | Some(ty) =>
-      TyDiCtx.accepts_name(~pattern, ~is_ap_head, ctx, candidate, ty)
+      TyDiCtx.accepts_name(~pattern, ~ap_result, ctx, candidate, ty)
     };
   let offer = (literals, accept) =>
     switch (closest(~accept, name, literals @ spellings(cls, ctx))) {
@@ -617,7 +618,13 @@ let hidden_type = (error: Mark.hidden_error) =>
   };
 
 let core_mark_string =
-    (~is_ap_head=false, ~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
+    (
+      ~ap_result: option(Typ.t)=None,
+      ~cls: Cls.t,
+      ctx: Ctx.t,
+      ana: Typ.t,
+      m: Mark.t,
+    )
     : string => {
   switch (m) {
   | BadLabel(_) => "Invalid label"
@@ -646,7 +653,7 @@ let core_mark_string =
   | CompareFun(c) => string_of_parts(ctx, compare_fun_parts(c))
   | FreeConstructor(name) =>
     "Constructor is not defined"
-    ++ string_of_parts(ctx, correction(~ctx, ~ana, ~is_ap_head, cls, name))
+    ++ string_of_parts(ctx, correction(~ctx, ~ana, ~ap_result, cls, name))
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
@@ -872,14 +879,14 @@ let exp_mark_to_string =
 };
 
 let pat_marks_to_string =
-    (~is_ap_head, ~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t))
+    (~ap_result, ~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t))
     : string =>
   switch (marks) {
   | [Redundant, ...tl] =>
     switch (Mark.highest(tl)) {
     | None => "Redundant"
     | Some(m) =>
-      core_mark_string(~is_ap_head, ~cls, ctx, ana, m)
+      core_mark_string(~ap_result, ~cls, ctx, ana, m)
       ++ "; pattern is redundant"
     }
   | [ExpectedConstructor, ..._] => "Expected a constructor"
@@ -888,7 +895,7 @@ let pat_marks_to_string =
   | _ =>
     switch (Mark.highest(marks)) {
     | None => "(static error)"
-    | Some(m) => core_mark_string(~is_ap_head, ~cls, ctx, ana, m)
+    | Some(m) => core_mark_string(~ap_result, ~cls, ctx, ana, m)
     }
   };
 
@@ -1163,8 +1170,8 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       )
     | None => "(static error)"
     }
-  | InfoPat({ ctx, ana, cls, is_ap_head, _ }) =>
-    pat_marks_to_string(~is_ap_head, ~cls, ctx, ana, marks)
+  | InfoPat({ ctx, ana, cls, ap_result, _ }) =>
+    pat_marks_to_string(~ap_result, ~cls, ctx, ana, marks)
   | InfoTyp({ ctx, cls, expects, _ }) =>
     switch (marks) {
     | [] => "(static error)"

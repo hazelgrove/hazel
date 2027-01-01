@@ -129,7 +129,7 @@ type pat = {
   typ_co_ctx: CoCtx.t, /* what the types written in the pattern use */
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
-  is_ap_head: bool, /* A constructor argument is already written. */
+  ap_result: option(Typ.t), /* Scrutinee type at the head of C(p). */
   syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
   marks: list(Mark.t),
   cls: Cls.t,

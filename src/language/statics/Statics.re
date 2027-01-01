@@ -6261,8 +6261,9 @@ and upat_to_info_map =
          pattern gives it. Inside an ascription or a constructor we
          instead match a value of the type given there. */
       ~from_call: bool=false,
-      /* At the head of C(p), the type to use for constructor lookup. */
-      ~ap_head=Unapplied,
+      /* At the head of C(p), keep both the lookup type for C and the
+         scrutinee type for checking alternative spellings. */
+      ~ap_head=None,
       /* Whether ana says more than is known of the value, by what is written
          beside this pattern. Only a variable takes the value for what ana says,
          so it casts it, whatever stands around it. */
@@ -6291,7 +6292,6 @@ and upat_to_info_map =
     )
     : (Info.pat, Pat.t, Map.t) => {
   let (term, rewrap) = Pat.unwrap(upat);
-  let is_ap_head = directly_applied(ap_head);
   let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
   let duplicate_bindings =
     switch (duplicate_bindings) {
@@ -6382,7 +6382,7 @@ and upat_to_info_map =
       );
     let info: Info.pat = {
       cls,
-      is_ap_head,
+      ap_result: Option.map(ap_head, ~f=snd),
       syn_ty,
       marks,
       ana,
@@ -6406,10 +6406,10 @@ and upat_to_info_map =
     let (syn_ctr, cms_ctr) =
       ConstructorStaticsHelpers.pat_typ(
         ~qualified?,
-        ~is_ap_head,
+        ~is_ap_head=Option.is_some(ap_head),
         ctx,
         ctr,
-        constructor_target(ap_head, ana),
+        Option.value_map(ap_head, ~default=ana, ~f=fst),
         ty,
       );
     /* The elaboration carries the type synthesized here, so checking it
@@ -6449,7 +6449,7 @@ and upat_to_info_map =
         ~under_ascription=false,
         ~is_of_value=is_of_value,
         ~from_call=from_call,
-        ~ap_head=Unapplied,
+        ~ap_head=None,
         ~cast_variables=cast_variables,
         ~not_a_name=false,
         ~refine_lists=refine_lists,
@@ -7376,7 +7376,7 @@ and upat_to_info_map =
           ~ctx,
           ~duplicate_bindings=[],
           ~ana=fn_ana,
-          ~ap_head=Direct(lookup),
+          ~ap_head=Some((lookup, ana)),
           ~not_a_name,
           fn,
           m,
@@ -10012,7 +10012,7 @@ let upat_to_info_map =
     ~is_of_value=false,
     ~modules=ModuleNames.empty,
     ~from_call=false,
-    ~ap_head=Unapplied,
+    ~ap_head=None,
     ~cast_variables=false,
     ~at_binder=[],
     ~is_param=false,

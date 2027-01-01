@@ -6,7 +6,7 @@ let suggest_variable:
 let accepts_name:
   (
     ~pattern: bool,
-    ~is_ap_head: bool,
+    ~ap_result: option(Language.Typ.t),
     Language.Ctx.t,
     string,
     Language.Typ.t

@@ -124,12 +124,10 @@ let pat_position = (scope: Ctx.t): ctr_position => {
     ConstructorStaticsHelpers.pat_typ(~is_ap_head, scope, name, ana, None),
 };
 
-/* Completion tries a bare constructor. Spelling can also correct the
-   head of a pattern whose argument is already present. */
-let ctr_fits =
-    (~is_ap_head=false, { ctr_typ, scope, _ }: ctr_position, name, ty: Typ.t)
-    : bool => {
-  let (typ, marks) = ctr_typ(~is_ap_head, name, ty);
+/* Whether statics accepts constructor [name] on its own where [ty] is
+   expected. */
+let ctr_fits = ({ ctr_typ, scope, _ }: ctr_position, name, ty: Typ.t): bool => {
+  let (typ, marks) = ctr_typ(~is_ap_head=false, name, ty);
   List.is_empty(marks) && Typ.is_consistent(scope, ty, typ);
 };
 
@@ -227,7 +225,7 @@ let applied_result = (position: ctr_position, name, ty) => {
   };
 };
 
-/* Completion can also offer an application, unlike spelling advice. */
+/* Completion can offer both a bare name and an application. */
 module For_testing = {
   let possible_constructor = possible_constructor;
   let accepts = (~pattern, scope, name, ty) => {
@@ -239,22 +237,30 @@ module For_testing = {
 
 /* Check only the names that already match the spelling. As in direct,
    Boolean literals and constructors in expressions admit implicit typfuns. */
-let accepts_name = (~pattern, ~is_ap_head, scope, name, ty) =>
-  if (Token.is_bool(name)) {
-    let (scope, ty) =
-      pattern
-        ? (scope, ty) : ImplicitQuantification.under_typfuns(scope, ty);
-    Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)));
-  } else if (pattern) {
-    ctr_fits(~is_ap_head, pat_position(scope), name, ty);
-  } else {
-    switch (Ctx.lookup_value(scope, name)) {
-    | Some(Variable({ typ, _ })) => Typ.is_consistent(scope, ty, typ)
-    | Some(Constructor(_)) =>
-      let (scope, ty) = ImplicitQuantification.under_typfuns(scope, ty);
-      ctr_fits(exp_position(scope), name, ty);
-    | None => false
-    };
+let accepts_name = (~pattern, ~ap_result, scope, name, ty) =>
+  switch (ap_result) {
+  /* The original spelling had no declaration, so its own expected
+     arrow may say nothing about the scrutinee. Check the whole call. */
+  | Some(result) =>
+    Token.is_ctr(name)
+    && Option.is_some(applied_result(pat_position(scope), name, result))
+  | None =>
+    if (Token.is_bool(name)) {
+      let (scope, ty) =
+        pattern
+          ? (scope, ty) : ImplicitQuantification.under_typfuns(scope, ty);
+      Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)));
+    } else if (pattern) {
+      ctr_fits(pat_position(scope), name, ty);
+    } else {
+      switch (Ctx.lookup_value(scope, name)) {
+      | Some(Variable({ typ, _ })) => Typ.is_consistent(scope, ty, typ)
+      | Some(Constructor(_)) =>
+        let (scope, ty) = ImplicitQuantification.under_typfuns(scope, ty);
+        ctr_fits(exp_position(scope), name, ty);
+      | None => false
+      };
+    }
   };
 
 let bound_constructor_aps =
