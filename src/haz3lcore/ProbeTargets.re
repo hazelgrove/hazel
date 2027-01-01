@@ -14,9 +14,6 @@ let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
       Statics.Map.parent_term_of(info_map, id)
       |> Option.bind(~f=Any.value_at_label(id))
       |> Option.map(~f=Any.rep_id)
-    | Some(InfoPat({ user_term, _ }))
-        when Option.is_some(SugaredLet.detect(user_term)) =>
-      Some(Pat.rep_id(SugaredLet.binder(user_term)))
     | info =>
       info
       |> Option.bind(~f=Info.any_of)
@@ -27,7 +24,7 @@ let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
   | Some(next_id) when !Id.equal(next_id, id) =>
     entry_to_value(next_id, info_map)
   | Some(_)
-  | None => id
+  | None => FunctionSugar.sample_id(id, info_map)
   };
 };
 
