@@ -56,22 +56,26 @@ let as_short = text => {
 let statics = program =>
   Test_Statics_Prelude.statics(Test_ModuleDesign.read(program));
 let errors = program => Haz3lcore.ErrorPrint.all(statics(program));
+let typ_of = (exp): (Ctx.t, Typ.t) =>
+  switch (
+    Statics.Map.lookup(Exp.rep_id(exp), Test_Statics_Prelude.statics(exp))
+  ) {
+  | Some(InfoExp({ syn_ty, ctx, _ })) => (ctx, syn_ty)
+  | _ => Alcotest.fail("no type")
+  };
 let said = (program): said => {
   let exp = Test_ModuleDesign.read(program);
-  let infos = Test_Statics_Prelude.statics(exp);
-  let typ =
-    switch (Statics.Map.lookup(Exp.rep_id(exp), infos)) {
-    /* What the type is: an alias with a parameter that ends is shown as its
-       definition applied, a path as the result. */
-    | Some(InfoExp({ syn_ty, ctx, _ })) =>
-      Typ.pretty_print(Typ.normalize(ctx, syn_ty))
-    | _ => Alcotest.fail("no type: " ++ program)
-    };
+  let (ctx, typ) = typ_of(exp);
   {
     errors:
-      List.map(Haz3lcore.ErrorPrint.all(infos), ~f=as_short)
+      List.map(
+        Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(exp)),
+        ~f=as_short,
+      )
       |> List.sort(~compare=String.compare),
-    typ: as_short(typ),
+    /* What the type is: an alias with a parameter that goes out of scope is shown as
+       its definition applied, a path as the result. */
+    typ: as_short(Typ.pretty_print(Typ.normalize(ctx, typ))),
     value:
       Test_Evaluator_Prelude.(
         as_short(printed_with_ascriptions(evaluate(elaborate(exp))))
@@ -128,7 +132,7 @@ let count_parts = (text: text) => {
 };
 
 /* The model. What a scope, a module or a signature has, the newest first. A type is what
-   it is defined as, also a hidden one, whose definition only the model knows. */
+   it is defined as, also an abstract one, whose definition only the model knows. */
 type entry =
   | Type(type_)
   | Value(string, string)
@@ -139,7 +143,7 @@ and type_ = {
   /* With a parameter it is a pair of that and [is]. */
   has_parameter: bool,
   is: string,
-  hidden: bool,
+  abstract: bool,
 }
 and members = {
   entries: list(entry),
@@ -154,7 +158,7 @@ type use = {
   head: string,
   short_name: bool,
   is: string,
-  hidden: bool,
+  abstract: bool,
 };
 let bases = [("Int", "1"), ("Bool", "true"), ("String", {|"s"|})];
 let unknown = "?";
@@ -189,15 +193,15 @@ let own_module = ({ entries, _ }, x) =>
       | _ => None,
   );
 let use_of = (~head, ~short, ~long, t: option(type_)) => {
-  let (argument, is, hidden) =
+  let (argument, is, abstract) =
     switch (t) {
     | None => ("", unknown, false)
-    | Some({ has_parameter: true, is, hidden, _ }) => (
+    | Some({ has_parameter: true, is, abstract, _ }) => (
         "(Int)",
         "(Int, " ++ is ++ ")",
-        hidden,
+        abstract,
       )
-    | Some({ is, hidden, _ }) => ("", is, hidden)
+    | Some({ is, abstract, _ }) => ("", is, abstract)
     };
   {
     text: p =>
@@ -212,7 +216,7 @@ let use_of = (~head, ~short, ~long, t: option(type_)) => {
     head,
     short_name: !String.equal(short, long),
     is,
-    hidden,
+    abstract,
   };
 };
 /* The type that a module brings along, for what is written [short] and [long]. None if
@@ -313,7 +317,7 @@ let gen_type = (~own, scope): Gen.t(item) => {
   /* By a name, but not by its own, which would be the type itself. */
   let* by_name =
     gen_use(
-      ~but=u => String.equal(u.head, name) || u.hidden,
+      ~but=u => String.equal(u.head, name) || u.abstract,
       ~is=base,
       scope,
     );
@@ -328,7 +332,7 @@ let gen_type = (~own, scope): Gen.t(item) => {
     name,
     has_parameter,
     is: base,
-    hidden: false,
+    abstract: false,
   };
   let text = fixed(header ++ " = ") ++++ definition;
   return({
@@ -336,10 +340,10 @@ let gen_type = (~own, scope): Gen.t(item) => {
     entry: Type(t),
     declares: _ =>
       map(
-        hidden =>
+        abstract =>
           (
             fixed(
-              hidden
+              abstract
                 ? header
                 : header
                   ++ " = "
@@ -347,7 +351,7 @@ let gen_type = (~own, scope): Gen.t(item) => {
             ),
             Type({
               ...t,
-              hidden,
+              abstract,
             }),
           ),
         bool,
@@ -358,7 +362,7 @@ let gen_type = (~own, scope): Gen.t(item) => {
 let gen_value = (~x, scope): Gen.t(item) => {
   open Gen;
   let* base = gen_base;
-  let* use = gen_use(~but=u => u.hidden, scope);
+  let* use = gen_use(~but=u => u.abstract, scope);
   let (text, is) =
     switch (use) {
     | Some({ text, is, _ }) => (text, is)
@@ -637,7 +641,7 @@ let gen_program = (~ill): Gen.t(drawn) => {
     let* is_ill =
       ill ? oneof_list_weighted([(4, false), (1, true)]) : return(false);
     return(
-      u.hidden
+      u.abstract
         ? fixed("(fun (v : ") ++++ u.text ++++ fixed(") -> v)")
         : fixed("(" ++ value_of(is_ill ? other : u.is) ++ " : ")
           ++++ u.text
@@ -743,12 +747,12 @@ type gives =
   | Error(string);
 let examples = [
   (
-    "a stack with a hidden type",
+    "a stack with an abstract type",
     "module Stack : { type Stack; let empty : Stack; let push : (Int, Stack) -> Stack } = { type Stack = [Int]; let empty = []; let push = fun (x, s) -> x::s } in let s : Stack = Stack.push(1, Stack.empty) in s",
     Gives("[1]"),
   ),
   (
-    "a hidden type stays hidden",
+    "an abstract type stays abstract",
     "module Stack : { type Stack; let empty : Stack } = { type Stack = [Int]; let empty = [] } in let s : Stack = [1] in s",
     Error("Stack"),
   ),
@@ -906,7 +910,65 @@ let test_example = ((name, program, gives)) =>
     }
   );
 
+/* What a type is called where a module of the same name is in scope. */
+let shown = [
+  (
+    "after a module that brings another type of the name along",
+    "type T = Int in let x : T = 1 in { module T = { type T = Bool }; let y = x }",
+    "{ module T : { type T = Bool }; let y : Int }",
+  ),
+  (
+    "in a signature, the type that it declares itself",
+    "{ type T = Int; let a : T = 1; module T = { type T = Bool }; let y = a }",
+    "{ type T = Int; let a : T; module T : { type T = Bool }; let y : T }",
+  ),
+  (
+    "outside of the module's scope",
+    "module T = { type T = Bool } in { let y : T = true }",
+    "{ let y : Bool }",
+  ),
+];
+let test_shown = ((name, program, typ)) =>
+  test_case("shown " ++ name, `Quick, () =>
+    check(
+      string,
+      program,
+      typ,
+      Typ.pretty_print(snd(typ_of(Test_ModuleDesign.read(program)))),
+    )
+  );
+/* #4088: the private `T` of the argument is no name in its signature, though a module
+   of that name is. */
+let sealed_argument =
+  test_case(
+    "the signature of a sealed argument (#4088)",
+    `Quick,
+    () => {
+      let program = {|let f(m : { module T : {}; let x : ? }) = m.x("hello") in f({ type T = Int; module T = {}; let x : T -> Int = fun y -> y + 1 })|};
+      let elaborated =
+        Test_Evaluator_Prelude.(
+          printed_with_ascriptions(
+            elaborate(Test_ModuleDesign.read(program)),
+          )
+        );
+      check(
+        bool,
+        elaborated,
+        true,
+        String.is_suffix(
+          elaborated,
+          ~suffix="}:{ module T:{}; let x:Int -> Int })",
+        ),
+      );
+    },
+  );
+
 let tests = (
   "Statics.ModuleTypeNames",
-  List.map(examples, ~f=test_example) @ law @ law_of_the_alias @ law_of_holes,
+  List.map(examples, ~f=test_example)
+  @ List.map(shown, ~f=test_shown)
+  @ [sealed_argument]
+  @ law
+  @ law_of_the_alias
+  @ law_of_holes,
 );

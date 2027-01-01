@@ -5105,8 +5105,8 @@ let folded_member = (ctx, ty): option((t, t, string)) =>
   | _ => None
   };
 
-/* What is known of the thing at a path, by the entry of the name that it starts
-   at, or of the thing that this is a second name of. */
+/* What is known of the module that a path refers to, by the entry of the path's root,
+   or of the module that this is a second name of. */
 let rec known_at = (ctx, path: t): Known.t => {
   let first = (k: Known.t) =>
     switch (k) {
@@ -5126,7 +5126,8 @@ let rec known_at = (ctx, path: t): Known.t => {
   | Path(Hidden({ known, _ })) => first(known)
   | Path(Select(p, ModuleStep, { term: Label(name), _ })) =>
     first(Known.member(known_at(ctx, p), name))
-  /* A view says what it shows, and what a call gives is known by its type. */
+  /* Nothing else is a path, but for a view, which says what it shows, and an
+     application, whose result is known by its type. */
   | _ => Known.nothing
   };
 };

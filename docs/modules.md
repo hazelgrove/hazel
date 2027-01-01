@@ -250,6 +250,23 @@ or expands a visible definition. For example, in a context containing
 `{ let x : Bool; type T = Int }`. Hidden definitions are never expanded
 for a client.
 
+### A type with the name of its module
+
+```hazel
+module Stack : { type Stack; let empty : Stack; let push : (Int, Stack) -> Stack }
+  = { type Stack = [Int]; let empty = []; let push(x, s) = x :: s } in
+let s : Stack = Stack.push(1, Stack.empty) in s
+```
+
+A module brings the type of its name along, no constructors. After `module Stack`
+the type `Stack` is short for the path `Stack.Stack`, as if `type Stack = Stack.Stack`
+were written there. An abstract type stays abstract. The module's own signature and
+definition are read before that, with what `Stack` means outside. From outside of a
+module `G`, the type `G.Stack` is short for `G.Stack.Stack`. A type that `G` or a
+signature declares under that name itself comes first. Module functions and module
+parameters bring no type along. A module that is a hole, or has an unfinished item, may
+still have the type: then the name is `?`.
+
 ### Second names
 
 `module N = M` and `let n = M` make no new module but a second name for `M`:
@@ -440,6 +457,10 @@ definition of `x`. In `{ let x = 10 let y = 3 }`, completion recognizes
 both definitions and keeps the missing separator visible as a gap.
 `CanonicalCompletion.module_items` recognizes the openers and
 `CompositionGo.normalize_runs` handles whitespace between items.
+
+`Typ.type_along` is the one answer to which type a module brings along by its name.
+`TypeDecl.bring_along` binds it after a definition or an item (`Ctx.tvar_entry`'s
+`along`), and `Typ.at_member` reads `G.X` with it.
 
 Start with `Sig.re` for the members of a signature. `TypeDecl.close` reads a written
 one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `ModuleExp`

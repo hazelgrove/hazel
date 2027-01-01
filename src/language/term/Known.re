@@ -53,7 +53,8 @@ let part_of = (k, part) =>
     }
     : part;
 let any_name = "";
-/* It is no thing, so it has no place among those of the module. */
+/* No member has this name. What is known there has no path, so it is not among the
+   modules in this one. */
 let any_type = " type";
 let some_type = of_parts(Result(hole));
 let may_declare_type = ({ parts, _ }: t) =>
