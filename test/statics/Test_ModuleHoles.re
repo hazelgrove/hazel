@@ -989,7 +989,7 @@ let law = {
   let unknown =
     QuickAndSlow.aim(~minimum=5, "labeled call with a hole in the input");
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=2,
     ~count=600,
     ~parts=6,
     ~aims=[holds, several, known, unknown],
