@@ -593,7 +593,7 @@ f(B)|},
       row(
         "a member that does not fit the definition",
         "module M : { type T; let x : T } = { type T = Int; let x = true } in\n1",
-        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+        Errors(["true: Expecting type T but got inconsistent type Bool"]),
       ),
       row(
         "a member that the signature leaves out",
@@ -1713,6 +1713,16 @@ module M : S = { type T = Int; let x = 1 } in M.x|},
         Gives({
           ty: "Int",
           value: "3",
+        }),
+      ),
+      row(
+        "a stepper takes and returns the reader's hidden type",
+        a
+        ++ "type Reader(t) = { let read : t -> Int } in type Stepper(t) = { let next : t -> t } in "
+        ++ "module Read : Reader(A.T) = A in module Step : Stepper(A.T) = A in Read.read(Step.next(A.start))",
+        Gives({
+          ty: "Int",
+          value: "1",
         }),
       ),
       row(
