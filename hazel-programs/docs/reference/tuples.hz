@@ -99,7 +99,7 @@ in
 let entries : [(label=String, value=Int)] = [("strength", 10), ("agility", 8), ("intelligence", 7)] in
 let reconstructed = from_lvs(entries) in
 ^^probe(reconstructed);
-# Edge case: duplicate labels in from_lvs (projection is stuck) #
+# Edge case: no tuple has a label twice, so this from_lvs is stuck #
 ^^fold((
   let entries_with_dupes : [(label=String, value=Int)] = [("x", 1), ("x", 2)] in
   let ^^probe(duplicate_entries) = from_lvs(entries_with_dupes) in
@@ -150,10 +150,10 @@ let ^^statics(i) =
 # Only a tuple that is written out gets labels from a type. #
 # A value of unknown type is put in the type's order by the labels it has. Without them its cast fails when the program runs #
 ^^fold((
-  let with_labels : ? = (y=2, x=1) in
+  let with_labels : Any = (y=2, x=1) in
   let reordered : (x=Int, y=Int) = with_labels in
   ^^probe(reordered);
-  let without_labels : ? = (1, 2) in
+  let without_labels : Any = (1, 2) in
   let failed_cast : (x=Int, y=Int) = without_labels in
   ^^probe(failed_cast)
 ));

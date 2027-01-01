@@ -7,6 +7,5 @@ let is_space: t => bool;
 let is_linebreak: t => bool;
 let is_comment: t => bool;
 let get_string: Language.Secondary.secondary_content => string;
-let length: t => int;
 let columns: t => int;
 let id: Language.Secondary.t => Util.Id.t;

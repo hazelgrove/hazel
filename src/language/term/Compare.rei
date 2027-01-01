@@ -5,7 +5,11 @@ type judgment =
   | Consistent
   /* The first says all that the second does: they are consistent, and what they
      say together is the first. */
-  | More_precise;
+  | More_precise
+  /* As More_precise, but can a meet reuse the first type as written?
+     A type hole and the dynamic type make the same demands. Only the
+     latter keeps the explicit answer when they meet. */
+  | Keeps_meet;
 
 /* RULE (the page, to use a `?`). Whether something was agreed on only because of a
    `?`, of a name that a hole of a signature stands for, or of any other hole: on
@@ -27,6 +31,7 @@ type answer =
    yes by a hole, if the question is whether they are consistent. */
 let types:
   (
+    ~on_misfit: TupleEntry.on_misfit=?,
     ~casts: bool=?,
     ~branching: Id.t=?,
     judgment,

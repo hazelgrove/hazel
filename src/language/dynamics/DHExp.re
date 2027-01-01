@@ -268,8 +268,8 @@ let rec constructor_type = (d: t): option(Typ.t) =>
   switch (term_of(d)) {
   | Constructor(_, Some(Some(ty))) => Some(ty)
   | TypAp(d, tau) =>
-    switch (constructor_type(d)) {
-    | Some({ term: Poly(tpat, body), _ }) =>
+    switch (Option.map(constructor_type(d), ~f=Typ.written_term)) {
+    | Some(Poly(tpat, body)) =>
       let (binders, args) = type_args(tpat, tau);
       Some(Typ.subst_many(args, binders, body));
     /* It takes no type. */
@@ -286,22 +286,23 @@ let rec constructor_type = (d: t): option(Typ.t) =>
 let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
   Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));
 
-let have_common_type = types =>
+let have_common_type = (~labels_known, types) =>
   Option.is_some(
     OptUtil.fold_left_opt(
-      Typ.meet(~labels_known=true, Ctx.empty_post_elaboration),
+      Typ.meet(~labels_known, Ctx.empty_post_elaboration),
       List.tl_exn(types),
       List.hd_exn(types),
     ),
   );
 
 /* A hole in one stored type must not hide a function in another. */
-let comparable_types = types =>
-  !List.exists(types, ~f=Typ.has_fun) && have_common_type(types);
+let comparable_types = (~labels_known, types) =>
+  !List.exists(types, ~f=Typ.has_fun)
+  && have_common_type(~labels_known, types);
 
 /* A module retains type evidence, which can be observed by a cast
    after going through ?. Check it here, before comparing values. */
-let common_types = (items, others) => {
+let common_types = (~labels_known, items, others) => {
   let first = Mod.type_bindings(items);
   let rest = List.map(others, ~f=Mod.type_bindings);
   List.for_all(rest, ~f=types => Map.length(first) == Map.length(types))
@@ -312,7 +313,7 @@ let common_types = (items, others) => {
          Option.exists(
            Option.all(List.map(rest, ~f=types => Map.find(types, key))),
            ~f=defs =>
-           have_common_type([ty, ...List.map(defs, ~f=snd)])
+           have_common_type(~labels_known, [ty, ...List.map(defs, ~f=snd)])
          );
        },
      );
@@ -347,7 +348,7 @@ let carries_evidence = {
 /* A comparison needs one common type for every set of values in the
    same position. For lists all the elements share one position. For a
    sum each tag has its own argument position, even across a list. */
-let rec comparable = (values: list(t)): bool =>
+let rec comparable = (~labels_known, values: list(t)): bool =>
   switch (values) {
   | []
   | [_] => true
@@ -385,7 +386,8 @@ let rec comparable = (values: list(t)): bool =>
         ),
         lists => {
           let (elements, types) = List.unzip([(xs, ty), ...lists]);
-          comparable_types(types) && comparable(List.concat(elements));
+          comparable_types(~labels_known, types)
+          && comparable(~labels_known, List.concat(elements));
         },
       )
     | Tuple(xs) =>
@@ -407,7 +409,10 @@ let rec comparable = (values: list(t)): bool =>
                   ~default=false,
                 )
               )
-              && comparable(List.map(entries, ~f=TupleEntry.value));
+              && comparable(
+                   ~labels_known,
+                   List.map(entries, ~f=TupleEntry.value),
+                 );
             }),
         )
       )
@@ -416,26 +421,24 @@ let rec comparable = (values: list(t)): bool =>
       let read = (term: term) =>
         switch (term) {
         | Constructor(_, Some(Some(ty))) => Some((ty, None))
-        | Ap(
-            _,
-            {
-              term: Constructor(c, Some(Some({ term: Arrow(_, ty), _ }))),
-              _,
-            },
-            arg,
-          ) =>
-          Some((ty, Some((c, arg))))
+        | Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, arg) =>
+          switch (Typ.written_term(schema)) {
+          | Arrow(_, ty) => Some((ty, Some((c, arg))))
+          /* Only an arrow schema gives the result of a constructor application. */
+          | _ => None
+          }
         | _ => None
         };
       Option.exists(
         Option.all(List.map([first, ...others], ~f=read)),
         ~f=sums => {
           let (types, args) = List.unzip(sums);
-          comparable_types(types)
+          comparable_types(~labels_known, types)
           && List.filter_map(args, ~f=Fn.id)
           |> String.Map.of_alist_multi
           |> Map.for_all(~f=ds =>
-               !List.exists(ds, ~f=carries_evidence) || comparable(ds)
+               !List.exists(ds, ~f=carries_evidence)
+               || comparable(~labels_known, ds)
              );
         },
       );
@@ -447,7 +450,7 @@ let rec comparable = (values: list(t)): bool =>
           | _ => None
         ),
         others =>
-        common_types(items, others)
+        common_types(~labels_known, items, others)
         && Option.exists(
              Option.all(List.map(others, ~f=Mod.paired_bindings(items))),
              ~f=rows =>
@@ -455,10 +458,10 @@ let rec comparable = (values: list(t)): bool =>
                List.transpose_exn(rows),
                ~f=pairs => {
                  let (_, (first, _)) = List.hd_exn(pairs);
-                 comparable([
-                   first,
-                   ...List.map(pairs, ~f=((_, (_, d))) => d),
-                 ]);
+                 comparable(
+                   ~labels_known,
+                   [first, ...List.map(pairs, ~f=((_, (_, d))) => d)],
+                 );
                },
              )
            )
@@ -468,7 +471,8 @@ let rec comparable = (values: list(t)): bool =>
     };
   };
 
-let ty_comparable = (d1: t, d2: t): bool => comparable([d1, d2]);
+let ty_comparable = (~labels_known=true, d1: t, d2: t): bool =>
+  comparable(~labels_known, [d1, d2]);
 
 /* Returns Some(true) if they are definitely equal, Some(false) if they are definitely not equal, and None if either d1 or d2 is indet or incomparable.*/
 let rec poly_equal = (d1, d2): option(bool) => {
@@ -564,16 +568,7 @@ let rec poly_equal = (d1, d2): option(bool) => {
      values needs only the value members, matched by name. */
   | (Module(items1), Module(items2)) =>
     let* pairs = Mod.paired_bindings(items1, items2);
-    List.fold_left(
-      ~f=
-        (eq, (_, (v1, v2))) => {
-          let* eq = eq;
-          let+ v_eq = poly_equal(v1, v2);
-          eq && v_eq;
-        },
-      ~init=Some(true),
-      pairs,
-    );
+    ListUtil.forall_opt(((_, (v1, v2))) => poly_equal(v1, v2), pairs);
   | (Module(_), _) => None
   | (ModuleExp(_), _) => None
   };
