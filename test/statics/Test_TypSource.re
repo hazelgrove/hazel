@@ -604,7 +604,7 @@ let unit_tests = [
       check(ids, "source", [scrutinee], sources_at(map, t, []));
     },
   ),
-  test_case("builtin context types carry no ids", `Quick, () =>
+  test_case("builtin context types carry no ids", `Slow, () =>
     List.iter(Builtins.ctx_init(None).entries, ~f=entry =>
       switch (entry) {
       | Ctx.VarEntry({ typ, _ })
