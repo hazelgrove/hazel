@@ -5846,13 +5846,34 @@ module PrecisionLaw = {
     equiv(ctx', m_t, ty);
   };
 
+  /* The comparison treats repeated labels as absent. Ask fast equality
+     again that way, only if it could have hidden a closed tuple slot. */
+  let erase_repeated = ty =>
+    Typ.map_term(
+      ~f_typ=
+        TypWalk.once((cont, t) =>
+          switch (t.term) {
+          | Prod(es) =>
+            cont({
+              ...t,
+              term: Prod(TupleEntry.without_repeated_labels(es)),
+            })
+          | _ => cont(t)
+          }
+        ),
+      ty,
+    );
+
+  let agrees_with_equality = (ctx, a, b, expected) =>
+    Bool.equal(expected, Typ.equal_up_to_aliases(ctx, a, b))
+    || !expected
+    && Typ.fast_equal(a, b)
+    && !Typ.fast_equal(erase_repeated(a), erase_repeated(b));
+
   /* Two types are mutually as precise as each other iff they are equal up to
      aliases. */
   let antisymmetry_agrees_with_equality = (ctx, ty1, ty2) =>
-    Bool.equal(
-      equiv(ctx, ty1, ty2),
-      Typ.equal_up_to_aliases(ctx, ty1, ty2),
-    );
+    agrees_with_equality(ctx, ty1, ty2, equiv(ctx, ty1, ty2));
 
   /* A label that is written twice is an error, and its entries count as unlabeled.
      Typ.fast_equal does not know that, so for it `(x=(?), x=?)` is `(x=?, x=?)`, as
@@ -5870,16 +5891,15 @@ module PrecisionLaw = {
 
   /* A type is as precise as another just if it is their meet. */
   let precision_agrees_with_meet = (ctx, ty1, ty2) => {
-    let is_meet = (ty, met) => Typ.equal_up_to_aliases(ctx, ty, met);
     let met = Typ.meet(ctx, ty1, ty2);
-    Bool.equal(
-      Typ.is_more_precise(ctx, ty1, ty2),
-      Option.exists(met, ~f=is_meet(ty1)),
-    )
-    && Bool.equal(
-         Typ.is_more_precise(ctx, ty2, ty1),
-         Option.exists(met, ~f=is_meet(ty2)),
-       );
+    let direction = (a, b) => {
+      let precise = Typ.is_more_precise(ctx, a, b);
+      switch (met) {
+      | Some(m) => agrees_with_equality(ctx, a, m, precise)
+      | None => !precise
+      };
+    };
+    direction(ty1, ty2) && direction(ty2, ty1);
   };
 
   let base_ctx = {
@@ -6121,9 +6141,7 @@ module PrecisionLaw = {
         if (has_blocked_proj(ty1) || has_blocked_proj(ty2)) {
           QuickAndSlow.reach(aim_blocked_pair);
         };
-        /* Precision and equality differ on `(x=?, x=?)` against `(x=(?), x=?)`. */
-        let repeats = repeats_a_label(ty1) || repeats_a_label(ty2);
-        if (!repeats && !antisymmetry_agrees_with_equality(base_ctx, ty1, ty2)) {
+        if (!antisymmetry_agrees_with_equality(base_ctx, ty1, ty2)) {
           QCheck.Test.fail_reportf(
             "Property `antisymmetry_agrees_with_equality` failed on:\n  ty1 = %s\n  ty2 = %s\n  p12=%b p21=%b eq=%b",
             Typ.pretty_print(ty1),
@@ -6133,7 +6151,7 @@ module PrecisionLaw = {
             Typ.equal_up_to_aliases(base_ctx, ty1, ty2),
           );
         };
-        if (!repeats && !precision_agrees_with_meet(base_ctx, ty1, ty2)) {
+        if (!precision_agrees_with_meet(base_ctx, ty1, ty2)) {
           QCheck.Test.fail_reportf(
             "Property `precision_agrees_with_meet` failed on:\n  ty1 = %s\n  ty2 = %s",
             Typ.pretty_print(ty1),
@@ -6235,11 +6253,10 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
   let strict = QuickAndSlow.aim(~minimum=250, "with a part forgotten");
   let unordered =
     QuickAndSlow.aim(~minimum=25, "with two that meet and neither is first");
-  let repeated =
-    QuickAndSlow.aim(~maximum=60, "not asked for a meet: a label twice");
+  let repeated = QuickAndSlow.aim("checked the meet with a repeated label");
   let order_law =
     QuickAndSlow.law(
-      ~quick=20,
+      ~quick=8,
       ~count=500,
       ~aims=[strict, unordered, repeated],
       "precision is an order, a name in any form has the place of its definition",
@@ -6276,8 +6293,7 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
           Bool.equal(is(0, i), is(1, i))
           && Bool.equal(is(i, 0), is(i, 1));
         let all = List.mapi(types, ~f=(i, _) => i);
-        let asks_the_meet = !List.exists(types, ~f=repeats_a_label);
-        if (!asks_the_meet) {
+        if (List.exists(types, ~f=repeats_a_label)) {
           QuickAndSlow.reach(repeated);
         };
         let laws = [
@@ -6290,10 +6306,9 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
           ("a name compares as its definition", List.for_all(all, ~f=alike)),
           (
             "agrees with the meet",
-            !asks_the_meet
-            || List.for_all(types, ~f=x =>
-                 List.for_all(types, ~f=precision_agrees_with_meet(ctx, x))
-               ),
+            List.for_all(types, ~f=x =>
+              List.for_all(types, ~f=precision_agrees_with_meet(ctx, x))
+            ),
           ),
         ];
         switch (List.filter(laws, ~f=((_, holds)) => !holds)) {

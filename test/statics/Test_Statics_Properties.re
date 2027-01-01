@@ -113,31 +113,34 @@ let same_type = (~on_closed_hole, ctx, before, after) =>
     false;
   };
 
-/* Whether a builtin that reads the labels it is given is named, as in
-   select_labels(t, `x`). See the row "Known fault". */
-let calls_a_label_builtin = exp => {
+/* Only a loss of precision at or around an actual label builtin call
+   can be the known fault. Naming the function alone is insufficient. */
+let loses_label_information = (exp, before, after) => {
   let found = ref(false);
-  let reads_labels = name =>
-    switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
-    | Some({ custom_statics, _ }) => Option.is_some(custom_statics)
-    | None => false
+  let reads_labels = fn =>
+    switch (Exp.strip_wrappers(fn).term) {
+    | Var(name)
+    | BuiltinFun(name) =>
+      Option.exists(Ctx.lookup_var(Builtins.ctx_init(None), name), ~f=entry =>
+        Option.is_some(entry.custom_statics)
+      )
+    | _ => false
     };
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | Var(name)
-    | BuiltinFun(name) => found := found^ || reads_labels(name)
-    /* No other form names a builtin. */
+    | Ap(_, fn, _)
+    | DeferredAp(fn, _) => found := found^ || reads_labels(fn)
     | _ => ()
     };
     continue(e);
   };
   ignore(Exp.map_term(~f_exp, exp));
-  found^;
+  found^ && Typ.is_more_precise(Ctx.empty, before, after);
 };
 
 /* A disagreement about such a program's own type is excused, and counted. */
-let for_a_label_builtin = (aim, exp) => {
-  let excused = calls_a_label_builtin(exp);
+let for_a_label_builtin = (aim, exp, before, after) => {
+  let excused = loses_label_information(exp, before, after);
   if (excused) {
     QuickAndSlow.reach(aim);
   };
@@ -151,7 +154,7 @@ let check_elaboration_preserves_type =
       ~exactly=false,
       ~on_closed_hole=() => (),
       ~on_elab=_ => (),
-      ~excused=_ => false,
+      ~excused=(_, _, _) => false,
       exp,
     )
     : bool => {
@@ -166,7 +169,7 @@ let check_elaboration_preserves_type =
       ? Typ.equal_up_to_aliases(Ctx.empty, before, after)
       : same_type(~on_closed_hole, Ctx.empty, before, after);
   holds
-  || excused(exp)
+  || excused(exp, before, after)
   || Alcotest.failf(
        "Elaboration preserves type: the program has type %s, its elaboration %s",
        QCheck_Util.show_core_typ(before),
@@ -219,30 +222,13 @@ let elaboration_laws =
       QCheck_Util.arb_exp_full(~fuel=2, ()),
     );
 
-/* The info records the wrapper's type but stores only its body in
-   elab_term. For example, () : (poly x -> x).
-   Strip the outer `poly` layers an implicit `typfun` added around a term
-   (`Statics.uexp_to_info_map`): their binders are the type variables `ctx`
-   introduces over `typ_ctx`. */
-let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  if (phys_equal(ctx, typ_ctx)) {
-    ty;
-  } else {
-    let added = Ctx.added_bindings(ctx, typ_ctx);
-    let rec strip = (ty: Typ.t) =>
-      switch (ty.term) {
-      | Poly(tp, body)
-          when
-            !List.is_empty(TPat.tyvars_of(tp))
-            && List.for_all(TPat.tyvars_of(tp), ~f=tv =>
-                 Option.is_some(Ctx.lookup_tvar(added, tv))
-               ) =>
-        strip(body)
-      /* Only `poly` binders introduced between `typ_ctx` and `ctx` are
-         implicit; any other type form is kept as is. */
-      | _ => ty
-      };
-    strip(ty);
+/* Info gives an inserted typfun's type but stores its body in elab_term.
+   Only implicit binder IDs identify the wrappers, as a written poly inside
+   can bind the same name. */
+let rec without_implicit_polys = ty =>
+  switch (ImplicitQuantification.split_implicit_poly(ty)) {
+  | Some((_, body)) => without_implicit_polys(body)
+  | None => ty
   };
 
 type syn_disagreement = {
@@ -265,7 +251,9 @@ let beside_label_builtins =
     (~on_excused=() => (), found: list(syn_disagreement))
     : list(syn_disagreement) => {
   let (excused, reported) =
-    List.partition_tf(found, ~f=({ sub, _ }) => calls_a_label_builtin(sub));
+    List.partition_tf(found, ~f=({ sub, parent_ty, fresh_ty }) =>
+      loses_label_information(sub, parent_ty, fresh_ty)
+    );
   if (!List.is_empty(excused)) {
     on_excused();
   };
@@ -317,13 +305,15 @@ let differing_subs =
       )
     | Some(_) when !only(i) => ()
     | Some({ elab_syn_ty, ctx, typ_ctx, elab_term, _ }) =>
-      let recorded = without_implicit_polys(ctx, typ_ctx, elab_syn_ty);
+      let recorded =
+        phys_equal(ctx, typ_ctx)
+          ? elab_syn_ty : without_implicit_polys(elab_syn_ty);
       if (!phys_equal(recorded, elab_syn_ty)) {
         on_implicit_poly();
       };
       let parent_ty = Typ.normalize(ctx, recorded) |> Typ.all_ids_temp;
       let fresh_ty = fresh_type(ctx, elab_term);
-      if (!is_label_argument(sub, parent_ty)
+      if (!(is_label_argument(sub, parent_ty) && Typ.is_unknown(fresh_ty))
           && !same_type(~on_closed_hole, ctx, parent_ty, fresh_ty)) {
         results :=
           [
@@ -828,7 +818,7 @@ let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
    on dev too: a slot that closes can no longer be the one of the label. In the
    others the check that a module goes through `?` stands around the tuple of
    arguments, where the builtin does not see the label. Remove
-   calls_a_label_builtin from the law on whole programs once this row fails. */
+   loses_label_information from the law on whole programs once this row fails. */
 let label_builtins_lose_their_type =
   Alcotest.test_case(
     "Known fault: the elaboration of a label builtin's call has type ?",
@@ -1006,29 +996,17 @@ f|},
     ),
     label_builtins_lose_their_type,
     Alcotest.test_case(
-      "A wrong type beside a label builtin's call is reported",
+      "A wrong type beside or around a label builtin call is reported",
       `Quick,
       () => {
         let exp = parse_exp("(select_labels((x=1), `x`), 2)");
-        let second = ref(None);
-        ignore(
-          Exp.map_term(
-            ~f_exp=
-              (continue, e: Exp.t) => {
-                switch (e.term) {
-                | Tuple([Unlabeled({ term: Ap(_), _ }), Unlabeled(entry)]) =>
-                  second := Some(entry)
-                /* Only the program's own pair is looked for. */
-                | _ => ()
-                };
-                continue(e);
-              },
-            exp,
-          ),
-        );
-        let id = Exp.rep_id(Option.value_exn(second^));
-        let info_map = statics_unchecked(exp);
-        let planted =
+        let second =
+          switch (Exp.strip_wrappers(exp).term) {
+          | Tuple([_, Unlabeled(entry)]) => entry
+          | _ => Alcotest.fail("expected a pair")
+          };
+        let plant = (info_map, e) => {
+          let id = Exp.rep_id(e);
           switch (Statics.Map.lookup_exp(id, info_map)) {
           | Some(info) =>
             Id.Map.set(
@@ -1040,16 +1018,23 @@ f|},
                   elab_syn_ty: IdTagged.FreshGrammar.Typ.string(),
                 }),
             )
-          | None => Alcotest.fail("missing info for the second entry")
+          | None => Alcotest.fail("missing info for the planted error")
           };
+        };
+        let planted = plant(plant(statics_unchecked(exp), second), exp);
+        let (root, rest) =
+          differing_subs(planted, exp)
+          |> beside_label_builtins
+          |> List.partition_tf(~f=({ sub, _ }) =>
+               Id.equal(Exp.rep_id(sub), Exp.rep_id(exp))
+             );
+        Alcotest.(check(int, "around the call", 1, List.length(root)));
         Alcotest.(
           check(
             list(string),
-            "reported",
+            "beside the call",
             ["2: parent String, fresh Int"],
-            differing_subs(planted, exp)
-            |> beside_label_builtins
-            |> List.map(~f=show_syn_disagreement),
+            List.map(rest, ~f=show_syn_disagreement),
           )
         );
       },
