@@ -266,10 +266,8 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
         |> Option.bind(~f=JsUtil.get_elem_by_id_opt)
         |> Option.map(~f=pane => {
              let edge = Js.to_float(AfterLayout.bounds(pane)##.top);
-             /* Include the CSS transform at the new fixed position. */
-             let drawn = Js.to_float(AfterLayout.bounds(el)##.top);
-             let placed = Js.to_float(Js.parseFloat(el##.style##.top));
-             Float.(viewport_top + (drawn - placed) < edge);
+             let height = Js.to_float(AfterLayout.bounds(el)##.height);
+             Float.(viewport_top - height / 2. < edge);
            });
       let visible =
         Option.is_some(shown)
@@ -304,6 +302,52 @@ let measure_one = (el: Js.t(Dom_html.element)): option(unit => unit) => {
   };
 };
 
+/* Row items get their local position from the parent. Their inline style
+   belongs to measure_one, so clearing it restores ordinary positioning. */
+let place_row_item = (row, el: Js.t(Dom_html.element)) => {
+  let edge = Js.string("float-at-edge");
+  switch (get_data_string(el, "row")) {
+  | Some(r) when String.equal(row, r) =>
+    Option.map(
+      measure_one(el),
+      ~f=(write, ()) => {
+        el##.classList##add(edge);
+        write();
+      },
+    )
+  | _ =>
+    Some(
+      () => {
+        el##.classList##remove(edge);
+        el##removeAttribute(Js.string("style"));
+      },
+    )
+  };
+};
+
+/* Chips straddle a row boundary and are shorter than a row. Only the
+   boundary nearest the pane top can cross it. Include the old row to
+   restore it in the same paint, without measuring every chip. */
+let measure_row = (group: Js.t(Dom_html.element), height) =>
+  switch (
+    JsUtil.get_elem_by_id_opt("main"),
+    JsUtil.find_ancestor_with_class(group, "code-container"),
+  ) {
+  | (Some(pane), Some(code)) when Float.(height > 0.) =>
+    let top = el => Js.to_float(AfterLayout.bounds(el)##.top);
+    let row =
+      Float.iround_nearest_exn((top(pane) -. top(code)) /. height)
+      |> Int.to_string;
+    let writes =
+      group##querySelectorAll(
+        Js.string("[data-float-row='" ++ row ++ "'], .float-at-edge"),
+      )
+      |> Dom.list_of_nodeList
+      |> List.filter_map(~f=place_row_item(row));
+    Some(() => List.iter(writes, ~f=write => write()));
+  | _ => None
+  };
+
 let elements = () =>
   Dom_html.document##getElementsByClassName(Js.string("floating-fixed"));
 
@@ -314,7 +358,11 @@ let position =
       List.init(els##.length, ~f=i =>
         switch (els##item(i) |> Js.Opt.to_option) {
         /* In sticky mode only the focused sample's menu has a place. */
-        | Some(el) when el##getClientRects##.length > 0 => measure_one(el)
+        | Some(el) when el##getClientRects##.length > 0 =>
+          switch (get_data_string(el, "row-height")) {
+          | Some(height) => measure_row(el, float_of_string(height))
+          | None => measure_one(el)
+          }
         | Some(_)
         | None => None
         }

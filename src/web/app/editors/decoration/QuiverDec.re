@@ -253,39 +253,28 @@ let flagpole_geometry =
   };
 };
 
-/* Both caret chips escape the pane's clip. Only the raised flag can
-   stay up when its anchor is above the pane. */
-let floating_attrs = (~left, ~top, ~offset=0., classes) => [
-  Attr.classes(["floating-fixed", ...classes]),
+let anchor_attrs = (~left, ~top) => [
   Attr.create("data-float-anchor-class", "code-container"),
   Attr.create("data-float-local-top", Float.to_string(top)),
   Attr.create("data-float-local-left", Float.to_string(left)),
-  Attr.create(
-    "style",
-    Printf.sprintf(
-      "position: fixed; visibility: hidden; top: 0; left: 0; margin-left: %fpx;",
-      offset,
-    ),
-  ),
 ];
 
 let flagpole_view = (~font_metrics, ~row, ~col, ~caret_form, body) => {
   let { top, left, width, height }: DecUtil.fdims =
     flagpole_geometry(~font_metrics, ~row, ~col, ~caret_form);
   div(
-    ~attrs=
-      floating_attrs(
-        ~left,
-        ~top,
-        ["quiver-chip", "chip-live", "quiver-flagpole"],
-      )
-      @ [
-        Attr.create("data-float-min-top", "2"),
-        Attr.create(
-          "data-float-local-bottom",
-          Float.to_string(top +. height),
-        ),
-      ],
+    ~attrs=[
+      Attr.classes([
+        "quiver-chip",
+        "chip-live",
+        "quiver-flagpole",
+        "floating-fixed",
+      ]),
+      Attr.create("style", "visibility: hidden; top: 0; left: 0;"),
+      Attr.create("data-float-min-top", "2"),
+      Attr.create("data-float-local-bottom", Float.to_string(top +. height)),
+      ...anchor_attrs(~left, ~top),
+    ],
     [
       div(
         ~attrs=[
@@ -327,21 +316,6 @@ let chip_view =
       fst(CaretDec.top_edge(side, shape)) *. font_metrics.col_width
     | _ => 0.
     };
-  /* Anchor visibility follows the column, even when the caret's
-     chevron sticks out to the left of column zero. */
-  let attrs =
-    at_caret
-      ? [
-        Attr.create("data-float-pass-through-above", "main"),
-        ...floating_attrs(
-             ~left=x,
-             ~top=y,
-             ~offset=body_left,
-             ["quiver-chip-body"],
-           ),
-      ]
-      : [Attr.classes(["quiver-chip-body"])];
-  let chip = div(~attrs, body);
   div(
     ~attrs=[
       Attr.classes(
@@ -349,20 +323,27 @@ let chip_view =
         @ (live ? ["chip-live"] : [])
         @ (at_caret ? ["chip-at-caret"] : []),
       ),
+      /* Keep the chevron offset separate from the column used for clipping. */
+      Attr.create(
+        "style",
+        Printf.sprintf(
+          "left: %fpx; top: %fpx; --chip-offset: %fpx;",
+          x,
+          y,
+          body_left,
+        ),
+      ),
     ],
     [
-      at_caret
-        ? chip
-        : div(
-            ~attrs=[
-              Attr.classes(["quiver-chip-anchor"]),
-              Attr.create(
-                "style",
-                Printf.sprintf("left: %fpx; top: %fpx;", x, y),
-              ),
-            ],
-            [chip],
-          ),
+      div(
+        ~attrs=[
+          Attr.classes(["quiver-chip-body"]),
+          Attr.create("data-float-row", Int.to_string(row)),
+          Attr.create("data-float-pass-through-above", "main"),
+          ...anchor_attrs(~left=x, ~top=y),
+        ],
+        body,
+      ),
     ],
   );
 };
@@ -566,6 +547,15 @@ let view =
                  body,
                );
          });
-    div(~attrs=[Attr.classes(["quiver-decorations"])], chips);
+    div(
+      ~attrs=[
+        Attr.classes(["quiver-decorations", "floating-fixed"]),
+        Attr.create(
+          "data-float-row-height",
+          Float.to_string(font_metrics.row_height),
+        ),
+      ],
+      chips,
+    );
   };
 };

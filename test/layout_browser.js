@@ -196,8 +196,8 @@ async function statementClicks(page) {
 
 // A bounding box includes clipped pixels. Temporarily make the chip a hit
 // target to check that the top bar really paints underneath it.
-async function checkChip(page) {
-  const chip = page.locator(".chip-at-caret .quiver-chip-body");
+async function checkChip(page, selector) {
+  const chip = page.locator(selector + " .quiver-chip-body");
   assert.match(await chip.innerText(), /\)/, "the chip offers the missing bracket");
   const hit = await chip.evaluate(el => {
     const pane = document.querySelector("#main").getBoundingClientRect();
@@ -211,15 +211,27 @@ async function checkChip(page) {
     return {straddles: y < pane.top && r.bottom > pane.top, above, through};
   });
   assert.deepEqual(hit, {straddles: true, above: true, through: true});
-  await page.locator("#main").evaluate(el => { el.scrollTop += 40; });
-  await settle(page);
-  assert(await chip.isHidden(), "the chip leaves with its row");
-  await page.locator("#main").evaluate(el => { el.scrollTop -= 80; });
-  await settle(page);
+  const scroll = async dy => {
+    await page.locator("#main").evaluate((el, n) => { el.scrollTop += n; }, dy);
+    await settle(page);
+  };
+  // Move the row under the toolbar but still inside the window.
+  await scroll(28);
+  // A chip back in the code can have a box entirely clipped by the pane.
+  assert(await chip.evaluate(el => new Promise(resolve => {
+    const observer = new IntersectionObserver(([entry]) => {
+      observer.disconnect();
+      resolve(!entry.isIntersecting);
+    });
+    observer.observe(el);
+  })), "the chip leaves with its row");
+  await scroll(-56);
   assert(await chip.evaluate(el => {
     const r = el.getBoundingClientRect();
-    return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    return getComputedStyle(el).position === "absolute" &&
+      el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
   }), "the chip takes modifier-clicks again inside the pane");
+  await scroll(28);
 }
 
 async function firstRow(page) {
@@ -252,7 +264,11 @@ async function firstRow(page) {
   await page.keyboard.type(" + (");
   await settle(page);
   assert.equal((await position(page)).top, start.top, "incomplete expression");
-  await checkChip(page);
+  await checkChip(page, ".chip-at-caret");
+  await page.keyboard.press("ArrowLeft");
+  await settle(page);
+  assert.equal((await position(page)).top, start.top, "leaving the bracket");
+  await checkChip(page, ".quiver-chip:not(.chip-at-caret)");
 }
 
 async function editing({page, key, scrolls, check}) {

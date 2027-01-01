@@ -5,6 +5,8 @@
 }
 
 .quiver-chip {
+  position: absolute;
+  --chip-offset: 0px;
   pointer-events: none;
   --quiver-chip: var(--token-incomplete);
 }
@@ -24,13 +26,10 @@
 }
 
 /* Bubble centered on the line boundary above its insertion site. */
-.quiver-chip-anchor {
-  position: absolute;
-  z-index: 15; /* above code text, below the caret */
-}
-
 .quiver-chip-body {
   position: absolute;
+  margin-left: var(--chip-offset);
+  z-index: 15; /* above code text, below the caret */
   transform: translateY(-50%);
   /* pointer events only to test the modifier; unmodified clicks
      bubble through to the editor */
@@ -107,8 +106,8 @@
 
 /* Above the editor toolbar (31), as the original backpack was. Fixed
    positioning is maintained by FloatingElement, escaping #main's clip. */
-.chip-at-caret .quiver-chip-body,
-.quiver-flagpole { z-index: 32; }
+.quiver-chip-body.float-at-edge,
+.quiver-flagpole { position: fixed; z-index: 32; }
 .quiver-flagpole .quiver-chip-body { transform: none; }
 .quiver-flagpole-stem {
   position: absolute;
