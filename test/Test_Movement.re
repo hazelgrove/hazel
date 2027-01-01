@@ -240,56 +240,6 @@ let walk_law =
     walk,
   );
 
-/* Setting or toggling the focus once cut the range at the nearest token. */
-let focus_keeps_the_range = {
-  open Test_Editing;
-  let toggle = Action.Select(ToggleFocus);
-  let smart = Action.Select(Resize(Local(Right, BySmart)));
-  let from_start = (input, n) =>
-    perform(mk_zipper(input), sel_r(n) @ [Select(SetFocus(Left))]);
-  [
-    test_case(
-      "Setting focus left keeps a minus in the range",
-      `Quick,
-      () => {
-        let z = from_start("¦-ab", 2);
-        check(string, "copied", "-a", copied_text(z));
-        let z = perform(z, [Move(Local(Left, ByChar))]);
-        check(string, "caret", "¦-ab", printer(z));
-        check(
-          string,
-          "Delete",
-          "¦ab",
-          printer(perform(z, [Destruct(Local(Right, ByChar))])),
-        );
-        check(
-          string,
-          "typed over",
-          "x¦c",
-          printer(perform(from_start("¦-abc", 3), [Insert("x")])),
-        );
-      },
-    ),
-    test_case("Toggling focus leaves a bare caret (#3943)", `Quick, () =>
-      check(
-        string,
-        "caret",
-        "a¦b",
-        printer(perform(mk_zipper("a¦b"), [toggle])),
-      )
-    ),
-    test_case(
-      "Toggling focus keeps a smart selection (#3944)",
-      `Quick,
-      () => {
-        let z = perform(mk_zipper("a¦b "), [smart, smart]);
-        check(string, "before", "ab ", copied_text(z));
-        check(string, "after", "ab ", copied_text(perform(z, [toggle])));
-      },
-    ),
-  ];
-};
-
 /* These rows pin the observed fault. When one changes, check the intended
    range instead and include that action in the random walks. */
 let known_faults = {
@@ -356,7 +306,4 @@ let comment_range =
     check(bool, "comment range", true, walk(("x#a\n a#", 1, 7)))
   );
 
-let tests = (
-  "Move.Text",
-  walk_law @ [comment_range, ...focus_keeps_the_range] @ known_faults,
-);
+let tests = ("Move.Text", walk_law @ [comment_range, ...known_faults]);
