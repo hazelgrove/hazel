@@ -207,3 +207,78 @@ let () = {
     - Base: `edit=21,146,445`, `reeval=2,164,629`, `total=23,311,074` (identical across both runs).
     - Head: `edit=21,147,504`, `reeval=2,235,972`, `total=23,383,476` (identical across both runs; `+0.31%` total, `+3.30%` re-eval).
 - **Could not measure**: Nothing left unmeasured for #4123.
+
+---
+
+## PR #3991 — Find manual probes by an index of their IDs, not a scan of the list
+
+- **Claim**: Replaces linear scans of `z.refractors.manuals` with a weakly-memoized `Id.Set.t` index in `ZipperBase.has_manual` and `add_manual`, reducing quadratic work to linear when reading or updating zippers with many manual probes (e.g., `n` bindings each wrapped in `^^probe(...)`, growing with `n`).
+- **Commits**:
+  - Merge base with `origin/dev`: `3f2e3abd536a9f3b49b07cca5365ecef1ccbcf82`
+  - PR head: `d5cc1659f8fa47cfd704c36bc38ba12e5a264840`
+- **Scratch benchmark (`bench_3991/bench3991.re`)**:
+```reason
+open Haz3lcore;
+
+let take_work = (): float =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
+
+let probe_text = (~probed, n) => {
+  let line = i => {
+    let value = string_of_int(1000 + i);
+    let rhs = probed ? "^^probe(" ++ value ++ ")" : value;
+    Printf.sprintf("let x%d = %s in\n", i, rhs);
+  };
+  String.concat("", List.init(n, line)) ++ "x0";
+};
+
+let measure_read = (~probed, n) => {
+  let text = probe_text(~probed, n);
+  let tw0 = TypingWork.total^;
+  ignore(take_work());
+  let z =
+    switch (Parser.to_zipper(~root=Exp, text)) {
+    | Some(z) => z
+    | None => failwith("parse failed")
+    };
+  let blocks = take_work();
+  let tw = TypingWork.total^ - tw0;
+  let manuals = List.length(z.refractors.manuals);
+  if (probed && manuals != n) {
+    failwith(Printf.sprintf("expected %d manuals, got %d", n, manuals));
+  };
+  (blocks, tw);
+};
+
+let () = {
+  ignore(measure_read(~probed=true, 2));
+  List.iter(
+    n => {
+      let (bp, tp) = measure_read(~probed=true, n);
+      let (bu, tu) = measure_read(~probed=false, n);
+      Printf.printf(
+        "N=%d probed_blocks=%.0f plain_blocks=%.0f extra_blocks=%.0f probed_tw=%d plain_tw=%d extra_tw=%d\n",
+        n, bp, bu, bp -. bu, tp, tu, tp - tu,
+      );
+    },
+    [4, 8, 16, 32, 64, 128, 256],
+  );
+};
+```
+- **Commands**:
+  - `opam exec --switch=hazel-js-upgrade -- dune build --profile release ./bench_3991/bench3991.bc.js ./bench_ord/ord400.bc.js`
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_3991/bench3991.bc.js` (twice on base, twice on head)
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_ord/ord400.bc.js` (twice on base, twice on head)
+- **Results** (run 1 == run 2 on every measurement):
+  - `Parser.to_zipper` on `n` probed bindings (`probed_blocks`, `extra_blocks = probed - plain`, and `extra_tw = TypingWork`):
+    - `n=4`: total `865,080 -> 865,175` (+0.01%), extra `456,003 -> 456,196` (+0.04%), `extra_tw` `4,710 -> 4,636`
+    - `n=8`: total `1,740,162 -> 1,738,637` (-0.09%), extra `925,205 -> 923,874` (-0.14%), `extra_tw` `9,804 -> 9,364`
+    - `n=16`: total `3,544,380 -> 3,528,454` (-0.45%), extra `1,880,858 -> 1,865,318` (-0.83%), `extra_tw` `20,904 -> 18,820`
+    - `n=32`: total `7,231,834 -> 7,135,987` (-1.33%), extra `3,844,786 -> 3,749,709` (-2.47%), `extra_tw` `46,752 -> 37,732`
+    - `n=64`: total `14,816,140 -> 14,363,250` (-3.06%), extra `7,983,222 -> 7,531,870` (-5.65%), `extra_tw` `113,040 -> 75,556`
+    - `n=128`: total `31,041,173 -> 29,054,698` (-6.40%), extra `17,125,368 -> 15,141,967` (-11.58%), `extra_tw` `303,984 -> 151,204`
+    - `n=256`: total `67,365,500 -> 58,989,507` (-12.43%), extra `38,827,764 -> 30,457,917` (-21.56%), `extra_tw` `919,344 -> 302,500`
+  - Ordinary 400-line key (`ord400`):
+    - Base: `edit=21,146,445`, `reeval=2,306,601`, `total=23,453,046` (identical across both runs).
+    - Head: `edit=21,144,919`, `reeval=2,306,601`, `total=23,451,520` (identical across both runs; `-0.01%`).
+- **Could not measure**: Nothing left unmeasured for #3991.
