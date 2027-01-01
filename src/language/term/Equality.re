@@ -206,6 +206,7 @@ let has_leading_plus = (t: Typ.t): bool =>
 let equality_with =
     (
       ~evaluation=false,
+      ~targets=Id.Map.empty,
       memory: option(memory),
       {
         type_alpha,
@@ -276,6 +277,15 @@ let equality_with =
     };
   let differs: 'a. (IdTagged.t('a), IdTagged.t('a)) => bool = (x, y) =>
     compare_annotations && !IdTagged.same_annotation_entry(x, y);
+  /* Probe all samples even a literal with no placed probe. A hit on
+     its parent would replay the sample at the previous tile. Only
+     compare sites the current evaluation actually samples, since
+     lowering can give fresh ids to inserted terms on every check. */
+  let sampling = !Id.Map.is_empty(targets);
+  let moved_sample = (previous, current) =>
+    sampling
+    && !Id.equal(IdTagged.rep_id(previous), IdTagged.rep_id(current))
+    && Id.Map.mem(targets, IdTagged.rep_id(current));
   let differently_called = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2) =>
     compare_annotations && !same_names(same, t1, t2);
 
@@ -320,7 +330,7 @@ let equality_with =
     let filter' = filter(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
-    | _ when differs(e1, e2) => false
+    | _ when differs(e1, e2) || moved_sample(e1, e2) => false
     /* EvaluatorState records tests and theorems at their own tile,
        and call frames at the application and definition. Repasting the
        same text moves those observations. Comparing every id would also
@@ -925,7 +935,7 @@ let equality_with =
     let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
-    | _ when differs(p1, p2) => None
+    | _ when differs(p1, p2) || moved_sample(p1, p2) => None
     // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => pat'(x, p2)
     | (_, Parens(x)) when ignore_parens => pat'(p1, x)
@@ -2013,9 +2023,10 @@ let memory = () =>
   });
 let syntactic_with_annotations_remembering = (): equality =>
   equality_with(memory(), syntactic_with_annotations_settings);
-let for_evaluation = (~remember): equality =>
+let for_evaluation = (~remember, ~targets=?, ()): equality =>
   equality_with(
     ~evaluation=true,
+    ~targets?,
     remember ? memory() : None,
     syntactic_with_annotations_settings,
   );

@@ -446,7 +446,7 @@ module Update = {
     };
   };
 
-  let same_program = Equality.for_evaluation(~remember=false).exp;
+  let same_program = Equality.for_evaluation(~remember=false, ()).exp;
 
   let calculate =
       (

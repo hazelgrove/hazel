@@ -21,6 +21,7 @@ type step =
   | Pin
   | Slider(int)
   | Dynamics
+  | ProbeAll
   | Auto(Haz3lcore.AutoProbe.t)
   | Mode(EditorMode.t)
   | Slide(int)
@@ -55,6 +56,7 @@ let step_name =
   | Pin => "pin"
   | Slider(n) => "slider " ++ Int.to_string(n)
   | Dynamics => "evaluation"
+  | ProbeAll => "probe all"
   | Auto(m) => "auto " ++ Haz3lcore.AutoProbe.show(m)
   | Mode(m) => "mode " ++ EditorMode.show(m)
   | Slide(n) => "slide " ++ Int.to_string(n)
