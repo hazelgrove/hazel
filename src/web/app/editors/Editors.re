@@ -37,7 +37,7 @@ module Model = {
       ...now,
       scratchpads:
         fill(before.scratchpads, now.scratchpads, ~f=(old, slide) =>
-          slide.dormant ? old : slide
+          slide.dormant && String.equal(old.name, slide.name) ? old : slide
         ),
     };
     switch (saved, live) {
