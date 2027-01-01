@@ -1266,7 +1266,7 @@ let cold_editor_tests = {
   [
     budget(
       "Cold MakeTerm",
-      ~budget=800000,
+      ~budget=651000,
       () => {
         let z = program();
         () => ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
@@ -1283,7 +1283,7 @@ let cold_editor_tests = {
     ),
     budget(
       "Print one probe in a sequence of 100 tests",
-      ~budget=145000,
+      ~budget=114000,
       () => {
         let text =
           "^^probe(0); " ++ parts(~sep="; ", 100, _ => "test true end");
