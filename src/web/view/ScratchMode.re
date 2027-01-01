@@ -143,7 +143,10 @@ module Persist = {
   let zoom_key = (prefix, name) => "zoom:" ++ slide_key(prefix, name);
   let cells_key = (prefix, name) => "cells:" ++ slide_key(prefix, name);
   let save_ids = (key, ids) =>
-    if (!List.is_empty(ids) || Option.is_some(HazelDB.kv_get(key))) {
+    /* Hiding the tab may have saved the first value only in the journal. */
+    if (!List.is_empty(ids)
+        || Option.is_some(HazelDB.kv_get(key))
+        || Maps.StringMap.mem(HazelDB.journaled^, key)) {
       HazelDB.kv_save(key, sexp_of_ids(ids) |> Sexplib.Sexp.to_string);
     };
   let load_ids = key =>

@@ -1266,8 +1266,7 @@ let complete =
 let manuals = m => zipper(m).refractors.manuals;
 let with_probes = run =>
   with_slide(
-    "let outside = 1 + 2 in\nmodule M = {\n  let a = 3\n} in\nM.a + outside",
-    (m, rows) => {
+    "let f(x) = x + 2 in\nmodule M = {\n  let a = f(3)\n} in\nM.a", (m, rows) => {
     let probe = m => key(m, Probe(ToggleManual));
     let out =
       probe(key(m, Move(Point(Util.Point.mk(~row=0, ~col=16), None))));
@@ -1281,7 +1280,34 @@ let with_probes = run =>
 /* Remove every probe in the editor and keep the very same probes outside. */
 let remove_probes = () =>
   with_probes((out, both, _) => {
-    let left = key(both, Probe(RemoveAll));
+    let id =
+      List.find_map(manuals(both), ~f=((id, _)) =>
+        Id.Map.find_exn(editor(both).statics.info_map, id)
+        |> Language.Sample.Focus.cur_var_ap
+      )
+      |> Option.value_exn;
+    let call = Language.CallStack.extend(id, []);
+    let pinned = key(both, Probe(Pin(call, id)));
+    let focus = m => zipper(m).refractors.sample_focus;
+    check(
+      bool,
+      "span pinned",
+      true,
+      Option.is_some(focus(pinned).pinned_span),
+    );
+    let left = key(pinned, Probe(RemoveAll));
+    check(
+      bool,
+      "stack released",
+      true,
+      Option.is_none(focus(left).pinned_stack),
+    );
+    check(
+      bool,
+      "span released",
+      true,
+      Option.is_none(focus(left).pinned_span),
+    );
     check(
       bool,
       "only the outside probe",
