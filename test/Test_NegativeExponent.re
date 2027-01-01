@@ -149,9 +149,7 @@ let examples = [
     ["1", "+", "-", "5"],
   ),
   /* Pasting */
-  case("1e-¦", "paste 5", [Paste("5")], ["1e-5"]),
   case("1e-¦", "paste 5 + x", [Paste("5 + x")], ["1e-5", "+", "x"]),
-  case("1e¦", "paste -5", [Paste("-5")], ["1e-5"]),
   case("¦-5", "paste 1e", [Paste("1e")], ["1e-5"]),
   case("¦5", "paste x + 1e-", [Paste("x + 1e-")], ["x", "+", "1e-5"]),
   case("1¦2.5", "e", type_("e"), ["1e2", ".", "5"]),
@@ -259,43 +257,6 @@ let edits: array(Action.t) = [|
 |];
 let starts = [|"1e-5¦", "2.5E-3¦", "1e-x¦", "1e-5¦ + 2.5E-3"|];
 
-/* A caret that steps over a hole leaves the hole to its left, and what is then
-   typed does not join the token before the hole, whatever the tokens. Stay
-   left of holes, so that only numbers are tested. */
-let rec left_of_holes = (z: Zipper.t): Zipper.t =>
-  switch (List.last(fst(z.relatives.siblings))) {
-  | Some(Grout(_)) =>
-    switch (Test_Editing.perform_one(left, z)) {
-    | Ok(z) => left_of_holes(z)
-    | Error(err) => Alcotest.fail(Action.Failure.show(err))
-    }
-  | Some(Tile(_) | Secondary(_) | Projector(_))
-  | None => z
-  };
-
-/* Deleting the 2 of `2.5` leaves the one token `.5` (or `.E` of `2.E`), which
-   loads as `.` and `5`. That is so for every float, and is not tested here. */
-let is_cut_float = (t: string): bool =>
-  String.length(t) > 1 && Char.equal(t.[0], '.') && Char.is_alphanum(t.[1]);
-
-/* Some edits leave two operands touching with no hole between them, with or
-   without an exponent: deleting the space of `e 2.5`, or typing the spaces of
-   `x e 5` right to left. Not tested here either. */
-let has_touching_names = (z: Zipper.t): bool => {
-  let is_operand = Token.is_potential_operand;
-  let rec go = (seg: Segment.t) =>
-    switch (seg) {
-    | [Tile(_) as l, Tile(_) as r, ...rest] =>
-      switch (Piece.token_of(l), Piece.token_of(r)) {
-      | (Some(l), Some(r)) when is_operand(l) && is_operand(r) => true
-      | _ => go([r, ...rest]) /* a form of several tokens, or an operator */
-      }
-    | [_, ...rest] => go(rest)
-    | [] => false
-    };
-  go(Zipper.unselect_and_zip(z));
-};
-
 let histories =
   QCheck.(
     pair(
@@ -311,34 +272,39 @@ let histories =
   );
 
 let apply_edits = ((start, ns)) => {
-  let z =
-    List.fold(
-      ns,
-      ~init=Test_Editing.(mk(starts[start]) |> perform(Zipper.init())),
-      ~f=(z, n) =>
-      switch (Test_Editing.perform_one(edits[n], z)) {
-      | Ok(z) => left_of_holes(z)
-      | Error(Cant_move | Cant_select | Cant_destruct) => z /* past an edge */
-      | Error(err) =>
-        Alcotest.fail(
-          Action.show(edits[n]) ++ " " ++ Action.Failure.show(err),
-        )
-      }
-    );
-  QCheck.assume(!List.exists(tokens_of(z), ~f=is_cut_float));
-  QCheck.assume(!has_touching_names(z));
-  z;
+  List.fold(
+    ns,
+    ~init=Test_Editing.(mk(starts[start]) |> perform(Zipper.init())),
+    ~f=(z, n) =>
+    switch (Test_Editing.perform_one(edits[n], z)) {
+    | Ok(z) => z
+    | Error(Cant_move | Cant_select | Cant_destruct) => z /* past an edge */
+    | Error(err) =>
+      Alcotest.fail(
+        Action.show(edits[n]) ++ " " ++ Action.Failure.show(err),
+      )
+    }
+  );
 };
 
-let random_edits =
+let random_edits = {
+  let complete =
+    QuickAndSlow.aim(~minimum=300, "end with a negative exponent present");
   QuickAndSlow.law(
     ~quick=3,
     ~count=1000,
+    ~aims=[complete],
     "random edits read as their text loaded whole",
     histories,
-    history =>
-    reads_as_loaded(apply_edits(history))
+    history => {
+      let z = apply_edits(history);
+      if (List.exists(tokens_of(z), ~f=Token.has_negative_exponent)) {
+        QuickAndSlow.reach(complete);
+      };
+      reads_as_loaded(z);
+    },
   );
+};
 
 /* Correcting a trailing typo restores one number with its original spelling. */
 let correction_restores_number = number => {
@@ -358,6 +324,51 @@ let numbers = {
   };
   QCheck.make(~print=Fn.id, gen);
 };
+
+/* A complete negative exponent is one float with the written value,
+   whether a file is read at once or the number is pasted in two parts. */
+let one_float = (number, z) =>
+  List.equal(String.equal, tokens_of(z), [number])
+  && Language.Exp.fast_equal(
+       term_of(z),
+       Language.IdTagged.FreshGrammar.Exp.float(Float.of_string(number)),
+     );
+
+/* A direct file load reads the same literal. */
+let loads_one_float = number =>
+  switch (PersistentZipper.fast_load(~root=Exp, number)) {
+  | Ok((_, z)) => one_float(number, z)
+  | Error(_) => false
+  };
+
+/* The boundary between two pastes can be anywhere inside the number. */
+let pastes_one_float = number =>
+  List.for_all(
+    List.range(1, String.length(number)),
+    ~f=at => {
+      let pasted =
+        Test_Editing.perform(
+          Zipper.init(),
+          [
+            Paste(String.prefix(number, at)),
+            Paste(String.drop_prefix(number, at)),
+          ],
+        );
+      one_float(number, pasted)
+      || QCheck.Test.fail_reportf("pastes_one_float at %d", at);
+    },
+  );
+
+let spelling_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=100,
+    "negative exponent spelling and value",
+    numbers,
+    number =>
+    (loads_one_float(number) || QCheck.Test.fail_report("loads_one_float"))
+    && pastes_one_float(number)
+  );
 
 /* Correcting a typo beside the sign restores the probed number even
    after toggling the probe off. */
@@ -386,6 +397,7 @@ let probe_recovers = ((number, before_minus)) => {
 };
 
 let tests = [
+  ("Negative exponent: spelling", spelling_law),
   (
     "Negative exponent: probe",
     QuickAndSlow.law(
