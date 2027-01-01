@@ -161,15 +161,14 @@ let recursive = (n: int, leaf: Typ.t): Typ.t => {
 };
 
 /* [f] at a size and at twice that: [count] says how much it did, and the second
-   does at most [growth] times as much. */
+   does at most [growth] times as much. Some read only a part that all sizes
+   share, and do the same. */
 let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
-  test_case(name, `Quick, ()
-    /* Some of these read a part that every size shares, and no more. */
-    =>
-      WorkCount.check_growth(~n, ~growth, ~grows=false, ~what=name, n =>
-        snd(WorkCount.counted(count, () => f(n)))
-      )
-    );
+  test_case(name, `Quick, () =>
+    WorkCount.check_growth(~n, ~growth, ~grows=false, ~what=name, n =>
+      snd(WorkCount.counted(count, () => f(n)))
+    )
+  );
 
 /* `rec L -> abs x -> + N + A(…) + C(L(x))` at [arg], the parameter in a large
    part. */
