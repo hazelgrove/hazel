@@ -59,8 +59,8 @@ content. Each flag can appear once and versions are nonnegative integers.
   student to fill. Probes and projectors round-trip as `^^probe(...)`.
   - In *expression* position `?` is an explicit hole *tile*, which the student
     deletes rather than fills. It is not the same thing — prefer `¿`.
-  - In *type* position `?` means the unknown type (as in lesson 22), which is
-    neither of the above.
+  - In *type* position `?` leaves a type to fill in. Use `Any` to accept any
+    value and check its uses at run time (lesson 22).
   - `⧖` is an operator hole, a missing operator between two operands
     (`1 ⧖ 2`). The editor writes it when a program has one; a lesson has
     no reason to.

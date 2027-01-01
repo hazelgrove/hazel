@@ -76,6 +76,7 @@ let program_lines = (~rel, raw) => {
   (lines(Code), lines(Solution), lines(Test));
 };
 
+[@for_tests]
 let has_solution = source =>
   Option.is_some(optional(parse_sections(~rel="lesson", source), Solution));
 

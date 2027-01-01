@@ -215,7 +215,7 @@ module Model = {
      groups are present. */
   let get_problem_editors =
       (~instructor_mode: bool, model: t)
-      : list((option(string), list(CodeEditable.Model.t))) => {
+      : list((option(string), list(CellEditor.Model.t))) => {
     let current = List.nth_exn(model.exercises, model.current);
     switch (current) {
     | Code(e) =>
@@ -224,6 +224,35 @@ module Model = {
       DerivationExerciseMode.Model.get_problem_editors(~scratch_mode=false, e)
     | Theorem(e) => TheoremExerciseMode.Model.get_problem_editors(e)
     };
+  };
+
+  module Slides =
+    Store.Slides({
+      type t = exercise;
+    });
+
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    current: model.current,
+    exercises:
+      Slides.map_caches(
+        model.exercises,
+        ~f=
+          fun
+          | Code(e) =>
+            Code(CodeExerciseMode.Model.map_editors(~editor, ~cell, e))
+          | Derivation(e) =>
+            Derivation(
+              DerivationExerciseMode.Model.map_editors(~editor, ~cell, e),
+            )
+          | Theorem(e) =>
+            Theorem(TheoremExerciseMode.Model.map_editors(~cell, e)),
+      ),
   };
 };
 
@@ -281,7 +310,7 @@ module Store = {
   };
 
   let save_left = (~from: Model.t, to_: Model.t) =>
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.exercises),
       (to_.current, to_.exercises),
     )
@@ -476,9 +505,10 @@ module Update = {
       };
     | (_, Derivation(_)) => model |> raise_invalid_action
     | (Code(_) | Derivation(_) | Theorem(_), ResetExercise) =>
+      WorkerClient.cancel();
       /* Rebuild the current exercise from its registered spec, whatever
          its kind. `exercises` is index-aligned with
-         `ExerciseSettings.exercises` (see `Model.unpersist`). */
+         `ExerciseSettings.exercises()` (see `Model.unpersist`). */
       let spec = List.nth_exn(ExerciseSettings.exercises(), model.current);
       let exercise =
         Model.exercise_of_spec(
@@ -572,26 +602,34 @@ module Selection = {
     | Derivation(DerivationExerciseMode.Selection.t)
     | TheoremExercise(TheoremExerciseMode.Selection.t);
 
+  /* Pair a selection with the exercise it can address. */
+  let resolve = (selection: t, model: Model.t) =>
+    switch (Model.get_current(model), selection) {
+    | (Code(e), Code(s)) => Some(`Code((e, s)))
+    | (Derivation(e), Derivation(s)) => Some(`Derivation((e, s)))
+    | (Theorem(e), TheoremExercise(s)) => Some(`Theorem((e, s)))
+    | (Code(_), Derivation(_) | TheoremExercise(_))
+    | (Derivation(_), Code(_) | TheoremExercise(_))
+    | (Theorem(_), Code(_) | Derivation(_)) => None
+    };
+
+  let fits = (selection, model) =>
+    Option.is_some(resolve(selection, model));
+
   let clamp = (~selection: t, model: Model.t): t =>
-    switch (selection) {
-    | Derivation(s) =>
-      switch (List.nth_exn(model.exercises, model.current)) {
-      | Derivation(e) =>
-        Derivation(DerivationExerciseMode.Selection.clamp(~selection=s, e))
-      | Code(_)
-      | Theorem(_) => selection
-      }
-    | Code(_)
-    | TheoremExercise(_) => selection
+    switch (resolve(selection, model)) {
+    | Some(`Derivation(e, s)) =>
+      Derivation(DerivationExerciseMode.Selection.clamp(~selection=s, e))
+    | Some(`Code(_) | `Theorem(_))
+    | None => selection
     };
 
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {
-    let current = List.nth_exn(model.exercises, model.current);
     let cursor =
-      switch (current, selection) {
-      | (Code(e), Code(selection)) =>
+      switch (resolve(selection, model)) {
+      | Some(`Code(e, selection)) =>
         let+ ci =
           CodeExerciseMode.Selection.get_cursor_info(
             ~inject=a => inject(Exercise(a)),
@@ -599,8 +637,7 @@ module Selection = {
             e,
           );
         Update.Exercise(ci);
-      | (Code(_), _) => Cursor.empty
-      | (Derivation(e), Derivation(selection)) =>
+      | Some(`Derivation(e, selection)) =>
         let+ ci =
           DerivationExerciseMode.Selection.get_cursor_info(
             ~inject=a => inject(Derivation(a)),
@@ -608,8 +645,7 @@ module Selection = {
             e,
           );
         Update.Derivation(ci);
-      | (Derivation(_), _) => Cursor.empty
-      | (Theorem(e), TheoremExercise(selection)) =>
+      | Some(`Theorem(e, selection)) =>
         let+ ci =
           TheoremExerciseMode.Selection.get_cursor_info(
             ~inject=a => inject(TheoremExercise(a)),
@@ -617,7 +653,7 @@ module Selection = {
             e,
           );
         Update.TheoremExercise(ci);
-      | (Theorem(_), _) => Cursor.empty
+      | None => Cursor.empty
       };
     cursor
     |> Cursor.with_actions(
@@ -636,7 +672,7 @@ module Selection = {
                ),
              ]
              @ (
-               if (Model.has_transitionary_export(current)) {
+               if (Model.has_transitionary_export(Model.get_current(model))) {
                  [
                    ContextualAction.of_shortcut(
                      ~action=inject(ExportTransitionary),
@@ -673,11 +709,31 @@ module Selection = {
   };
 
   let get_derivation_info = (~selection: t, model: Model.t) => {
-    let current = List.nth_exn(model.exercises, model.current);
-    switch (selection, current) {
-    | (Derivation(sel), Derivation(e)) =>
+    switch (resolve(selection, model)) {
+    | Some(`Derivation(e, sel)) =>
       DerivationExerciseMode.Selection.get_derivation_info(~selection=sel, e)
-    | _ => None
+    | Some(`Code(_) | `Theorem(_))
+    | None => None
+    };
+  };
+
+  /* The cell a fresh visit to the current exercise selects: the first one
+     a student can edit (the read-only Prelude comes before it). */
+  let default_selection = (model: Model.t): t => {
+    let current = Model.get_current(model);
+    switch (current) {
+    | Code(_) =>
+      Code(
+        Cell(
+          CodeExercise.YourTestsValidation,
+          CellEditor.Selection.MainEditor,
+        ),
+      )
+    | Derivation(_) =>
+      Derivation(
+        InCell(DerivationExercise.Setup, CellEditor.Selection.MainEditor),
+      )
+    | Theorem(_) => TheoremExercise(Lemmas(CellEditor.Selection.MainEditor))
     };
   };
 };
