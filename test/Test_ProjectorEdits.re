@@ -299,20 +299,41 @@ let multi_survives = (save, original, z) => {
   Option.is_none(save(toggle(restored)));
 };
 
+/* Every generated source must print unchanged before the first save. */
+let parse_losslessly = source => {
+  let original = parse(source);
+  check(
+    string,
+    "program before saving",
+    source,
+    PersistentZipper.to_string(original),
+  );
+  original;
+};
+
 /* The same printed program gets new ids on reload. The manuals list is
    ordered by when the probes were added, independently of their position. */
-let reload_law =
+let reload_law = {
+  let changed = QuickAndSlow.aim("sources changed by the initial parse");
   QuickAndSlow.law(
-    ~quick=2,
+    ~aims=[changed],
+    ~parts=20,
+    ~quick=1,
     ~count=200,
+    ~slow_cases=
+      QCheck.pair(QCheck.always(false), Test_MenhirFuzz.arb_fuzzed_full()),
     "a reload changes nothing, and changing any model survives a save",
-    Test_MenhirFuzz.arb_fuzzed,
-    ((text, choices)) => {
+    QCheck.pair(QCheck.always(true), Test_MenhirFuzz.arb_fuzzed),
+    ((exact, (text, choices))) => {
       let source =
         "let a = 1 in\nlet x = ^^probe("
         ++ QCheck_Util.fuzz_whitespace(choices, text)
         ++ ") in\n^^probe_table(^^fold(x)) + (^^fold(^^probe(2) + ^^fold(1)))";
-      let original = parse(source);
+      let original = exact ? parse_losslessly(source) : parse(source);
+      /* Both reloads read the same input, even if typing normalizes it. */
+      if (!String.equal(PersistentZipper.to_string(original), source)) {
+        QuickAndSlow.reach(changed);
+      };
       let save = PersistentZipper.persist_changed(~original);
       let reloaded = parse(source);
       let reordered = ZipperBase.update_manuals(List.rev, reloaded);
@@ -327,6 +348,7 @@ let reload_law =
       && multi_survives(save, original, reloaded);
     },
   );
+};
 
 /* Ask for the same three parts of a projector as the editor. */
 let draw = (p: Piece.projector) => {

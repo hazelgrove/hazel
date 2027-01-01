@@ -32,6 +32,12 @@ let worker_coverage = (): list(string) =>
   Option.to_list(live_coverage^) @ retired_coverage^;
 
 let next_request_id = ref(0);
+/* The worker can finish while its acknowledgement is still queued.
+   A request is live until the page consumes the final message (even
+   if it drops it), cancels it, or sends a newer request. */
+let finished_through = ref(0);
+let abandoned = id => id < next_request_id^ || id <= finished_through^;
+let consumed = id => finished_through := max(id, finished_through^);
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
@@ -141,6 +147,7 @@ let fail_latest = latest => {
  * abandoned request; client-side with_latest ignores its messages. A
  * subsequent request() posts Evaluate and the server abandons stale slices. */
 let cancel = (): unit => {
+  consumed(next_request_id^);
   clear_timeouts();
   latest_request := None;
 };

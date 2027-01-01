@@ -1,6 +1,3 @@
-/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
-[@alert "-deprecated"];
-
 open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
@@ -8,9 +5,6 @@ open Util.WebUtil;
 /* The settings, in the sidebar: NutMenu's sections plus the config
    editors, each section foldable, with a filter over names and
    descriptions */
-
-/* clicks act without taking focus from the editor */
-let keep_focus = Attr.on_mousedown_js_of_ocaml(_ => Effect.Prevent_default);
 
 let colors_and_keys =
     (~editors_inject: Editors.Update.t => Effect.t(unit)): NutMenu.section => {

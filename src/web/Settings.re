@@ -22,6 +22,10 @@ module Model = {
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
     sidebar: SidebarModel.Settings.t,
+    sidebar_width: int,
+    /* Until the first explicit choice, show it where there is room. */
+    outline_visible: option(bool),
+    outline_width: int,
     [@sexp.default false]
     quiver_flagpole: bool,
     quiver: bool, /* Show completion visualization (quiver arrows) */
@@ -29,7 +33,6 @@ module Model = {
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
-    cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
     /* Shortcut overrides derived from the Shortcuts config slide: a
@@ -38,6 +41,9 @@ module Model = {
        (NinjaKeys.initialize), so it survives palette rebuilds and reloads. */
     shortcut_overrides: list((string, option(string))),
     simple_indication: bool,
+    /* the ⇓ toggle: a Scratch or Documentation program's value in a
+       drawer after the program */
+    tail_probe: bool,
   };
 
   let init = {
@@ -101,17 +107,20 @@ module Model = {
       worker_encodings: [WorkerServer.Marshal],
       settings_folded: ["Stepper", "Developer"],
     },
+    sidebar_width: 400,
+    outline_visible: None,
+    outline_width: 224,
     quiver_flagpole: false,
     quiver: true, /* On by default (andrew 2026-07-09) */
     autoprobe_mode: Off,
     agent_globals: AgentGlobals.init(),
     line_numbers: false,
     relative_line_numbers: false,
-    cap_undo_stack: false,
     show_row_lines: false,
     show_incremental_deco: false,
     shortcut_overrides: [],
     simple_indication: false,
+    tail_probe: true,
   };
 
   /* Keep the persisted fields compatible with existing preferences, while
@@ -201,6 +210,9 @@ module Update = {
     | ShowDebugPanel
     | Evaluation(evaluation)
     | Sidebar(SidebarModel.Settings.action)
+    | SidebarWidth(int)
+    | ShowOutline(bool)
+    | OutlineWidth(int)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
     | ShowImplicitQuantifiers
@@ -211,11 +223,11 @@ module Update = {
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
-    | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
-    | SimpleIndication;
+    | SimpleIndication
+    | TailProbe;
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
@@ -229,6 +241,18 @@ module Update = {
       : Updated.t(Model.t) => {
     (
       switch (action) {
+      | SidebarWidth(width) => {
+          ...settings,
+          sidebar_width: width,
+        }
+      | ShowOutline(visible) => {
+          ...settings,
+          outline_visible: Some(visible),
+        }
+      | OutlineWidth(width) => {
+          ...settings,
+          outline_width: width,
+        }
       | Statics => {
           ...settings,
           core: {
@@ -606,10 +630,6 @@ module Update = {
           ...settings,
           relative_line_numbers: !settings.relative_line_numbers,
         }
-      | CapUndoStack => {
-          ...settings,
-          cap_undo_stack: !settings.cap_undo_stack,
-        }
       | ShowRowLines => {
           ...settings,
           show_row_lines: !settings.show_row_lines,
@@ -626,14 +646,59 @@ module Update = {
           ...settings,
           simple_indication: !settings.simple_indication,
         }
+      | TailProbe => {
+          ...settings,
+          tail_probe: !settings.tail_probe,
+        }
       }
     )
     |> Updated.return(
          ~scroll=Never,
+         /* The sample menu lives entirely in the view. Opening it
+            changes neither the program nor the owner of a measurement. */
+         ~is_edit=
+           switch (action) {
+           | SampleStickyInPlace => false
+           | _ => true
+           },
          ~historic=
            switch (action) {
+           | SampleStickyInPlace
+           | SidebarWidth(_)
+           | OutlineWidth(_)
+           | ShowOutline(_)
            | Evaluation(ShowSettings) => false
-           | _ => true
+           | Captions
+           | SecondaryIcons
+           | Statics
+           | Dynamics
+           | ProbeAll
+           | AutoReindent
+           | FormatShortcut(_)
+           | SelectionChunkiness
+           | Assist
+           | Elaborate
+           | Benchmark
+           | ContextInspector
+           | InstructorMode
+           | ShowLogPanel
+           | ShowDebugPanel
+           | Evaluation(_)
+           | Sidebar(_)
+           | ExplainThis(_)
+           | DisplayWarnings
+           | ShowImplicitQuantifiers
+           | FlipAnimations
+           | CompletionDisplay(_)
+           | AutoprobeMode
+           | SetAutoprobe(_)
+           | TailProbe
+           | ToggleLineNumbers
+           | ToggleRelativeLineNumbers
+           | ShowRowLines
+           | ShowIncrementalDeco
+           | SetShortcutOverrides(_)
+           | SimpleIndication => true
            },
        );
   };

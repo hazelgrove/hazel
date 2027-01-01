@@ -5,9 +5,19 @@ open Poly;
 
 let place = Zipper.place;
 
-let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
+/* Without automatic reindent the next line may have to carry a
+   closing brace. With it, Enter can indent for another member and
+   typing the brace itself will bring it back to its own column. */
+type indentation =
+  | Off
+  | Indent
+  | Reindent;
+
+let insert_indentation_spaces =
+    (~root, ~new_member, ~linebreak_id: Id.t, z: t): t => {
   let seg = Zipper.unselect_and_zip(z);
-  let indent_level = Indentation.level_of(~target_id=linebreak_id, seg);
+  let indent_level =
+    Indentation.level_of(~root, ~new_member, ~target_id=linebreak_id, seg);
   let spaces = Indentation.make_indent_spaces(indent_level);
   if (List.is_empty(spaces)) {
     z;
@@ -23,7 +33,7 @@ let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
 let insert_shard_core =
     (
       ~put_down: (Segment.t, t) => t,
-      ~auto_indent: bool,
+      ~auto_indent,
       ~id: Id.t,
       t: Token.t,
       z: t,
@@ -32,20 +42,19 @@ let insert_shard_core =
     : t => {
   let z = destroy_selection(z);
   let z = put_down([Zipper.typed_piece(~id, t, z, ~root)], z);
-  auto_indent && t == Token.linebreak
-    ? insert_indentation_spaces(~linebreak_id=id, z) : z;
+  auto_indent != Off && t == Token.linebreak
+    ? insert_indentation_spaces(
+        ~root,
+        ~new_member=auto_indent == Reindent,
+        ~linebreak_id=id,
+        z,
+      )
+    : z;
 };
 
 /* Insert a new shard based on token `t` on the `d`-side of the caret */
 let insert_shard =
-    (
-      ~auto_indent: bool=true,
-      ~id: Id.t,
-      ~d: Direction.t,
-      t: Token.t,
-      z: t,
-      ~root,
-    )
+    (~auto_indent=Indent, ~id: Id.t, ~d: Direction.t, t: Token.t, z: t, ~root)
     : t => {
   let (l, r) = z.relatives.siblings;
   let z =
@@ -56,11 +65,10 @@ let insert_shard =
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
-    /* A probed operand may have briefly been filled by the prefix
-       of a delimiter (the i in in). It is empty again now. */
-    let pieces: Segment.t =
-      Zipper.has_manual(z, id) && d == Left && Tile.l_shard(target) > 0
-        ? [Grout(Grout.mk(~id, Convex)), Tile(target)] : [Tile(target)];
+    let pieces = [Piece.Tile(target)];
+    let pieces =
+      d == Left && Tile.l_shard(target) > 0
+        ? Zipper.restore_pinned_hole(z, id, pieces) : pieces;
     Zipper.put_down_seg(d, pieces, z);
   } else {
     insert_shard_core(
@@ -78,7 +86,7 @@ let insert_shard =
  * `~id` overrides the default id choice (adjacent monotile or fresh);
  * used by merge_or_noop to keep a tile's id through a shard merge. */
 let replace_shard =
-    (~auto_indent: bool=true, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
+    (~auto_indent=Indent, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
     : option(t) => {
   let id =
     switch (id) {
@@ -111,7 +119,7 @@ let replace_shard =
 let insert_shard_inplace = (~id: Id.t, t: Token.t, z: t, ~root): t =>
   insert_shard_core(
     ~put_down=Zipper.put_down_no_reassemble,
-    ~auto_indent=false,
+    ~auto_indent=Off,
     ~id,
     t,
     z,
@@ -255,7 +263,9 @@ let sibling_appendability = (~apart, char: string, z: t): appendability =>
     Some((Left, Token.append(t, char)))
   | (_, Some(t))
       when
-        Form.is_potential_token(Token.append(char, t))
+        Form.is_potential_token(
+          Token.append(char, Token.operand_edge(Left, t)),
+        )
         && !parens_edge_case(char, z)
         && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
@@ -420,7 +430,7 @@ let read_on = (z: t, ~root): t => {
  * single-character token (or grout) in the middle, which Settle joins to the
  * right part if it can. */
 let split =
-    (~auto_indent: bool, z: t, char: string, idx: int, t: Token.t, ~root)
+    (~auto_indent, z: t, char: string, idx: int, t: Token.t, ~root)
     : option(t) => {
   let insert_shard = insert_shard(~root);
   let (l, r) = Token.split_nth(t, idx);
@@ -570,7 +580,7 @@ let merge_or_noop = (z: t, ~root): t =>
 /* Append char to a neighboring token if possible (biasing left, see
  * sibling_appendability), else insert it as a new token. */
 let insert_or_append =
-    (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
+    (~auto_indent, ~apart, char: string, z: t, ~root): option(t) => {
   let z = apart ? z : step_over_hole(char, z);
   switch (sibling_appendability(~apart, char, z)) {
   | Some((Right, t))
@@ -766,7 +776,11 @@ let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
   let (before, after) = Token.split_nth(t, idx);
   let prefix = before ++ text;
   let new_token = prefix ++ after;
-  if (Form.is_potential_token(new_token)) {
+  /* read_on recuts a broken number from the start, keeping its id.
+     Splitting at the caret first would give its suffix another id. */
+  if (Form.is_potential_token(new_token)
+      || Token.has_negative_exponent(t)
+      && Token.is_potential_operand(text)) {
     /* A leading combining mark merges into the preceding cluster. */
     z
     |> Caret.set(Inner(max(0, Token.length(prefix) - 1)))
@@ -779,7 +793,7 @@ let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
 /* Wrap selection in a quote delimiter (string, label, or comment).
  * Returns None if the text contains invalid characters, causing
  * fallthrough to normal insert behavior (selection replacement). */
-let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
+let wrap_quote = (~auto_indent, char: string, z: t, ~root): option(t) => {
   let text = selected_text(char, z);
   if (!is_valid_quote_content(char, text)) {
     None;
@@ -822,7 +836,7 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
 /* Try to wrap selection in a delimiter. Returns Some if wrapping
  * occurred, None to fall through to normal insert behavior. */
 let try_wrap_selection =
-    (~auto_indent: bool=true, char: string, z: t, ~root): option(t) =>
+    (~auto_indent=Indent, char: string, z: t, ~root): option(t) =>
   if (is_opening_delimiter(char)) {
     Some(wrap_balanced(char, z, ~root));
   } else if (Token.is_string_or_comment_delim(char)) {
@@ -831,7 +845,7 @@ let try_wrap_selection =
     None;
   };
 
-let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
+let go = (~auto_indent, ~apart, char: string, z: t, ~root): option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
     !List.is_empty(z.selection.content)
@@ -856,7 +870,7 @@ let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
     | (Inner(idx), (_, Some(t))) =>
       let idx = idx + 1;
       let char =
-        if (auto_indent && char == "\n" && Token.is_comment(t)) {
+        if (auto_indent != Off && char == "\n" && Token.is_comment(t)) {
           let (prefix, _) = Token.split_nth(t, idx);
           let lines = String.split(prefix, ~on='\n');
           let indent =
@@ -885,10 +899,29 @@ let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
   };
 };
 
+let replace_shard = (~auto_indent=true, ~id=?, d, t, z, ~root) =>
+  replace_shard(
+    ~auto_indent=auto_indent ? Indent : Off,
+    ~id?,
+    d,
+    t,
+    z,
+    ~root,
+  );
+let try_wrap_selection = (~auto_indent=true, char, z, ~root) =>
+  try_wrap_selection(~auto_indent=auto_indent ? Indent : Off, char, z, ~root);
+
 /* What it leaves is not settled, and may trigger something then: see
  * Settle.trigger. */
 let go =
-    (~auto_indent: bool=true, ~apart=false, char: string, z: t, ~root)
+    (
+      ~auto_indent: bool=true,
+      ~auto_reindent=false,
+      ~apart=false,
+      char: string,
+      z: t,
+      ~root,
+    )
     : option(t) => {
   let char =
     switch (char, z.caret, Zipper.caret_token(z)) {
@@ -899,5 +932,6 @@ let go =
     | ("\t", _, _) => Token.space
     | _ => char
     };
+  let auto_indent = !auto_indent ? Off : auto_reindent ? Reindent : Indent;
   go(~auto_indent, ~apart, char, z, ~root);
 };

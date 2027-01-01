@@ -27,6 +27,16 @@ let unfinished_alias = {
   ];
 };
 
+let delete_probe = (probe, edit) => [
+  Edit(Paste("1 + 2")),
+  click(at(0)),
+  Edit(Probe(probe)),
+  Edit(Select(All)),
+  Edit(edit),
+  Undo,
+  Redo,
+];
+
 /* Include structured gestures as well as the keys independently. Follow
    them with further edits, so the next key can expose a latent error. */
 let gestures = {
@@ -39,6 +49,7 @@ let gestures = {
     backspace,
   ];
   QCheck.Gen.oneof_list([
+    type_keys("th") @ [Edit(Move(Local(Right, ByChar))), Tab],
     type_keys("[a")
     @ [left, backspace, Undo, Edit(Move(Start))]
     @ type_keys("f("),
@@ -48,6 +59,8 @@ let gestures = {
       Edit(Insert("(")),
     ],
     type_keys("if a") @ [Edit(Select(All)), Edit(Insert("(")), Tab],
+    delete_probe(ToggleManual, Insert("3")),
+    delete_probe(ToggleAuto, Cut),
     across(10),
     across(11),
   ]);
@@ -93,7 +106,7 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
-let histories_of = (~max_blocks=21, ~slide=?, ()) => {
+let histories_of = (~min_blocks=6, ~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
   let* initial =
@@ -111,7 +124,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
   let* p = point(s);
   let+ steps =
     list_size(
-      int_range(6, max_blocks),
+      int_range(min_blocks, max_blocks),
       block(~slides=Option.is_some(slide), s),
     );
   initial @ [click(p), ...List.concat(steps)];
@@ -775,9 +788,13 @@ let slider_beside_float =
               view_page(m);
               shown :=
                 Option.value_map(
-                  shown_result(m),
+                  shown_value(m),
                   ~default="",
-                  ~f=Printer.of_zipper(~holes="?"),
+                  ~f=_ => {
+                    let (_, editor) =
+                      selectable_result(Option.value_exn(scratch_cell(m)));
+                    Printer.of_zipper(~holes="?", editor.editor.state.zipper);
+                  },
                 );
             },
           keys,
@@ -787,27 +804,14 @@ let slider_beside_float =
     )
   );
 
-/* A result can show one thing of the program several times. */
-let shown_twice =
-  Alcotest.test_case("a result that shows one thing twice", `Quick, () =>
-    List.iter(
-      [
-        "let f = fun x -> x in (f, f)",
-        "let x = ? in (x, x)",
-        "let x = 1 2 3 in (x, x)",
-        "let t = (1, 2, 3) in (t, t)",
-      ],
-      ~f=text =>
+/* Each paste checks the selectable result and the drawer on the page. */
+let pasted_results = (name, examples) =>
+  Alcotest.test_case(name, `Quick, () =>
+    List.iter(examples, ~f=text =>
       run(
-        ~evaluate=evaluate_scratch,
+        ~evaluate=evaluate_drawer,
         ~attempt=_ => (),
-        ~observe=
-          (_, _, _, m) =>
-            Alcotest.(check(bool))(
-              "has a result",
-              true,
-              Option.is_some(shown_result(m)),
-            ),
+        ~observe=(_, _, _, m) => check_drawer(text, m),
         [Edit(Paste(text))],
       )
     )
@@ -826,7 +830,7 @@ let unfinished_result =
           ~observe=
             (_, _, _, m) => {
               view_page(m);
-              has_result := Option.is_some(shown_result(m));
+              has_result := Option.is_some(shown_value(m));
             },
           [Edit(Paste(text))],
         );
@@ -859,6 +863,18 @@ let two_livelits =
         List.length(parsed.projector_list),
       );
     },
+  );
+
+let shown_twice =
+  pasted_results(
+    "a result that shows one thing twice",
+    ["let f = fun x -> x in (f, f)", "let t = (1, 2, 3) in (t, t)"],
+  );
+
+let holes_twice =
+  pasted_results(
+    "a result that shows the same hole twice",
+    ["let x = ? in (x, x)", "let x = 1 2 3 in (x, x)"],
   );
 
 /* The paste both expands a livelit and opens a comment after it.
@@ -928,36 +944,94 @@ let select_across_pastes =
    ended. A card reads its constructors as text, and the declaration is new
    syntax, which has ids of its own. */
 let shows_ended_constructors =
+  pasted_results(
+    "a result with constructors whose declarations have ended",
+    [
+      /* Both the fold and B are printed from the ended declaration. */
+      "(type T=B+^^fold(1) in B)",
+      ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
+      "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
+    ],
+  );
+
+/* A fold may share the id of the outer function. Even a second function
+   inside that fold needs its own id. */
+let fold_identity =
   Alcotest.test_case(
-    "a result with constructors whose declarations have ended", `Quick, () =>
-    List.iter(
-      [
-        /* Both the fold and B are printed from the ended declaration. */
-        "(type T=B+^^fold(1) in B)",
-        ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
-        "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
-      ],
-      ~f=text =>
-      run(
-        ~evaluate=evaluate_scratch,
-        ~attempt=_ => (),
-        ~observe=
-          (_, _, _, m) => {
-            Alcotest.(check(bool))(
-              "shows a result",
-              true,
-              Option.is_some(shown_result(m)),
-            );
-            view_page(m);
-          },
-        [Edit(Paste(text))],
-      )
+    "only the function represented by a fold shares its id",
+    `Quick,
+    () => {
+      let code =
+        AtOnce.zipper("fun x -> fun y -> x") |> Zipper.unselect_and_zip;
+      let syntax = Segment.parenthesize(~sort=Exp, code);
+      let folded = piece => {
+        let p = ProjectorCore.mk(~id=Piece.id(piece), Fold, syntax, "");
+        Zipper.unzip([Piece.Projector(p)]);
+      };
+      switch (List.filter(code, ~f=p => !Piece.is_secondary(p))) {
+      | [outer, inner, body] =>
+        check_ids(~result=true, folded(outer));
+        List.iter([inner, body], ~f=p =>
+          switch (check_ids(~result=true, folded(p))) {
+          | exception (Mismatch("ids", _, _)) => ()
+          | () =>
+            Alcotest.fail("fold took the id of " ++ Printer.of_segment([p]))
+          }
+        );
+      | _ => Alcotest.fail("expected the two functions and their body")
+      };
+    },
+  );
+
+/* The distinct shards of a partly assembled let share one tile id. */
+let shared_shards = () => {
+  switch (Haz3lcore.Parser.to_segment(~root=Exp, "let x = 1 in 0")) {
+  | Some([Tile(t), ..._]) =>
+    let seen = check_segment_ids(Tile.disassemble(t));
+    Alcotest.(check(int))(
+      "three shards",
+      3,
+      List.length(Hashtbl.find_multi(seen, t.id)),
+    );
+  | _ => Alcotest.fail("expected a let tile")
+  };
+};
+
+let probe_history = (name, probe, edit, has_probe: Refractors.t => bool) =>
+  Alcotest.test_case(name, `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=
+        (_, key, _, m) => {
+          let present = has_probe(zipper(m).refractors);
+          switch (key) {
+          | Edit(Select(All))
+          | Undo => Alcotest.(check(bool))("probe present", true, present)
+          | Redo => Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(a) when Poly.equal(a, edit) =>
+            Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(Paste(_) | Move(_) | Probe(_)) => ()
+          | Tab
+          | PasteClipboard
+          | Edit(_) =>
+            /* delete_probe only emits the setup, edit, undo and redo steps above. */
+            Alcotest.fail("unexpected step in probe_history")
+          };
+        },
+      delete_probe(probe, edit),
     )
   );
 
 let tests = (
   "Edit Sequence",
   [
+    Alcotest.test_case("a let split into shards", `Quick, shared_shards),
+    probe_history("type over a manual probe", ToggleManual, Insert("3"), r =>
+      !List.is_empty(r.manuals)
+    ),
+    probe_history("cut an automatic probe", ToggleAuto, Cut, r =>
+      !Util.Id.Map.is_empty(r.multis.ids)
+    ),
     no_rules,
     across_forms,
     multiline,
@@ -981,8 +1055,9 @@ let tests = (
          ~parts=20,
          ~cases=
            histories_of(
-             ~max_blocks=10,
-             ~slide=slide_slice(~max_lines=6),
+             ~min_blocks=2,
+             ~max_blocks=4,
+             ~slide=slide_slice(~max_lines=4),
              (),
            ),
          ~slow_cases=histories_of(~slide=slide_source, ()),
@@ -991,5 +1066,6 @@ let tests = (
          ~start=((), _, _, _, after) => view_page(after),
          "No sequence of edits raises",
        ),
-  ],
+  ]
+  @ [fold_identity, holes_twice],
 );

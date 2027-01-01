@@ -19,6 +19,10 @@ type deadline_check =
   | Expire
   | Postpone;
 let check_deadline: (~late_ms: float, ~postponed: int) => deadline_check;
+/* Scratch and Documentation have a single request per visible cell.
+   A queued answer still belongs to it until consumed or cancelled. */
+let abandoned: int => bool;
+let consumed: int => unit;
 let cancel: unit => unit;
 let get_worker:
   unit =>
