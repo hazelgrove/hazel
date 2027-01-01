@@ -24,8 +24,9 @@ concurrency:
   # A newer push cancels the branch's older run. On dev the run in progress goes
   # on to its end, and only the newest landing waits behind it: GitHub drops the
   # one that waited before (it shows as cancelled, not as failed). If a run on
-  # dev fails, run pre-land-full-tests.yml on the landings since the last green
-  # one. Queue runs each get their own group, so they are never cancelled.
+  # dev fails, start pre-land-full-tests.yml on the landings since the last green
+  # one, each from a branch that points at it: a manual run takes no commit.
+  # Queue runs each get their own group, so they are never cancelled.
   group: >-
     ${{
     github.event_name == 'merge_group'
@@ -43,19 +44,19 @@ jobs:
   # dev and on branches with an open PR into dev. The rules live in
   # .github/scripts/plan-checks.js, tested by Static checks.
   #
-  # One job for all that comes before the checks: with every machine busy, each
+  # One job for all that the checks wait for: with every machine busy, each
   # job waits in line for one of its own, and the checks wait for it. The trial
   # merges of Mergemageddon's landing queue (mm/queue/) go without it: such a
   # commit is new, so no check has passed on it, and both checks start at once.
   # Without it they run on GitHub's machines. To give them runners of our own,
-  # name those in `runs-on` of the job `checks`, not in a job before it.
+  # pass those as `runs-on` to checks.yml in the job `checks`, not from a job
+  # before it.
   plan:
     name: Plan checks
     if: ${{ !startsWith(github.ref, 'refs/heads/mm/queue/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: write # to cancel runs
       contents: read
       checks: read
       pull-requests: read
@@ -186,14 +187,28 @@ jobs:
               core.setOutput('runs-on', fallback);
             }
 
-      # A push to a PR branch stops the pre-land runs of its older commits. Not
-      # by a shared concurrency group: that also stopped the run which had been
-      # dispatched for the pushed commit itself. A re-run of an old CI workflow
-      # must stop nothing. If this fails, an old run goes on, which is better
-      # than ever stopping the wrong one.
-      - name: Cancel full tests of older commits
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref != 'refs/heads/dev' && github.run_attempt == 1 }}
-        uses: actions/github-script@v7
+  # A push to a PR branch stops the pre-land runs of its older commits. Not
+  # by a shared concurrency group: that also stopped the run which had been
+  # dispatched for the pushed commit itself. A re-run of an old CI workflow
+  # must stop nothing. No check waits for this job or needs it to pass. It
+  # waits for a machine itself, so with all of them busy an old run goes on
+  # for some minutes. That is better than ever stopping the wrong one.
+  cancel-superseded:
+    name: Cancel full tests of older commits
+    if: >-
+      ${{ github.event_name == 'push' && github.run_attempt == 1
+          && github.ref != 'refs/heads/dev' && !startsWith(github.ref, 'refs/heads/mm/queue/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@v7
         continue-on-error: true
         with:
           script: |

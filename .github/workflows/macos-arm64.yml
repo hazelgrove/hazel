@@ -62,7 +62,8 @@ on:
 # flight. On dev the run in progress goes on to its end, and only the newest
 # landing waits behind it, so several landings in a row share one result; a red
 # run is narrowed down by hand (workflow_dispatch) on the landings since the
-# last green one. Merge groups and manual runs always finish.
+# last green one, each from a branch that points at it. Merge groups and manual
+# runs always finish.
 concurrency:
   group: >-
     ${{
