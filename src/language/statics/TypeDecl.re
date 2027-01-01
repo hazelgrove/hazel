@@ -248,6 +248,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  /* Only grouping forwards the expected type unchanged. Every other argument
+     can itself need a label. */
   | _ =>
     let lift =
       switch (
