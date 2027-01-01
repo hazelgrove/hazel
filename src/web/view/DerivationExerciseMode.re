@@ -486,23 +486,8 @@ module Update = {
     EvalRequest.request(
       worker_request^,
       ~pos_of_key=DerivationExercise.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            DerivationExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
+      ~dispatch=(pos, action) =>
+      schedule_action(Editor(pos, ResultAction(action)))
     );
     /* The following section pulls statics back from cells into the editors
        There are many ad-hoc things about this code, including the fact that
