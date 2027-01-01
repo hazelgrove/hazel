@@ -557,7 +557,13 @@ let law =
   );
 
 module Breadcrumbs = {
-  let show = (page: Web.Page.Model.t, ~index=(-1), call_stack) => {
+  let show =
+      (
+        page: Web.Page.Model.t,
+        ~index=(-1),
+        ~info_map=Haz3lcore.Id.Map.empty,
+        call_stack,
+      ) => {
     let r = Haz3lcore.Refractors.init;
     Web.SampleFocusBar.view(
       ~globals={
@@ -572,7 +578,7 @@ module Breadcrumbs = {
           index,
         },
       },
-      ~info_map=Haz3lcore.Id.Map.empty,
+      ~info_map,
       ~indicated_id=None,
     );
   };
@@ -631,6 +637,46 @@ module Breadcrumbs = {
       );
     });
 
+  let pinned_call =
+    with_bar((page, resize) => {
+      open Language;
+      open Virtual_dom_test_helpers.Node_helpers;
+      resize(900);
+      List.iter(
+        ["f", "(f)", "^^fold(f)"],
+        ~f=head => {
+          let info_map =
+            Test_Statics_Prelude.(
+              statics(parse_exp("let f(x) = x in " ++ head ++ "(1)"))
+            );
+          let call =
+            Test_Statics_Prelude.info_where(
+              info_map,
+              fun
+              | Ap(_) => true
+              /* Pinning uses the application id, regardless of its callee. */
+              | _ => false,
+            );
+          let stack = CallStack.extend(Exp.rep_id(call.user_term), []);
+          let bar =
+            unsafe_convert_exn(show(page, ~index=0, ~info_map, stack));
+          check(
+            list(string),
+            head,
+            ["f"],
+            select(bar, ~selector=".breadcrumb-entry")
+            |> List.map(~f=inner_text),
+          );
+          check(
+            int,
+            "jump to function",
+            1,
+            List.length(select(bar, ~selector=".breadcrumb-body")),
+          );
+        },
+      );
+    });
+
   /* Narrowing a stack preserves exactly the selected call. */
   let keeps_focus = (page, width, n, index) => {
     let frame = List.hd_exn(Test_Undo.call_stack);
@@ -682,6 +728,11 @@ module Breadcrumbs = {
 let tests = (
   "CaretReveal",
   [
+    test_case(
+      "pinning a wrapped call retains the name and jump target",
+      `Quick,
+      Breadcrumbs.pinned_call,
+    ),
     test_case(
       "refit the call path when the bar narrows",
       `Quick,

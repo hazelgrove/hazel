@@ -23,36 +23,25 @@ let is_in_user_code = (~info_map: Statics.Map.t, id: Id.t): bool =>
 let get_fn_info =
     (~info_map: Statics.Map.t, app_id: Id.t)
     : (option(string), option(Id.t)) =>
-  switch (Statics.Map.lookup(app_id, info_map)) {
-  | Some(InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ })) =>
-    let fn_id = Exp.rep_id(fn_exp);
-    switch (fn_exp.term) {
-    | Var(name) =>
-      /* Look up binding site for the variable.
-       * Skip for built-in names: their FixF patterns create context entries
-       * with fresh IDs that aren't navigable tiles in the user's zipper. */
-      let body_id: option(Id.t) =
-        if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
-          None;
-        } else {
-          Statics.Map.lookup(fn_id, info_map)
-          |> Option.bind(~f=Info.get_binding_site);
-        };
-      (Some(name), body_id);
-    | Constructor(name, _) =>
-      let body_id =
-        Statics.Map.lookup(fn_id, info_map)
-        |> Option.bind(~f=Info.get_binding_site);
-      (Some(name), body_id);
-    | Fun(_) =>
-      /* Anonymous function - the fn_exp itself is the body */
-      (Some({js|λ|js}), Some(fn_id))
-    | BuiltinFun(name) =>
-      /* Built-in functions have no user-visible body */
-      (Some(name), None)
-    | _ => (Some("fn"), None)
-    };
-  | _ => (None, None)
+  switch (Option.bind(Statics.Map.lookup(app_id, info_map), ~f=Info.callee)) {
+  | None => (None, None)
+  | Some(head) =>
+    let id = Exp.rep_id(head);
+    let target =
+      switch (head.term) {
+      | Var(_)
+      | Constructor(_) =>
+        /* Statics excludes builtins and resolves local shadowing. */
+        Option.bind(
+          Statics.Map.lookup(id, info_map),
+          ~f=Info.get_binding_site,
+        )
+      | Fun(_) => Some(id)
+      /* A computed function has no single definition in the written head.
+         The call frame can still supply its target. */
+      | _ => None
+      };
+    (Some(ProbeProj.callee_name(head)), target);
   };
 
 /* Jump to syntax location */

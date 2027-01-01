@@ -219,6 +219,8 @@ let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;
 let is_label: t => bool;
 let projector_kind_of: t => option(ProjectorKind.t);
+/* The function position of a value application under transparent wrappers. */
+let callee: t => option(Exp.t);
 /* The use site and name of a called variable under transparent wrappers. */
 let var_callee: t => option((Util.Id.t, string));
 let get_binding_site: t => option(Util.Id.t);

@@ -1066,18 +1066,14 @@ let sample_primary_actions =
   };
 };
 
-let get_fn_name_from_statics =
-    (statics: Language.Statics.Info.t): option(string) =>
-  switch (statics) {
-  | InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ }) =>
-    switch (Exp.strip_wrappers(fn_exp).term) {
-    | Var(name) => Some(name)
-    | Constructor(name, _) => Some(name)
-    | Fun(_) => Some({js|λ|js})
-    | BuiltinFun(name) => Some(name)
-    | _ => Some("fn")
-    }
-  | _ => None
+let callee_name = (head: Exp.t) =>
+  switch (head.term) {
+  | Var(name)
+  | Constructor(name, _)
+  | BuiltinFun(name) => name
+  | Fun(_) => {js|λ|js}
+  /* Every other expression is displayed as an unnamed computed function. */
+  | _ => "fn"
   };
 
 let get_arg_var_info =
@@ -1167,7 +1163,7 @@ let call_arg_row =
 
 let sample_call_display =
     (ctx: probe_ctx, view_seg, sample: Sample.t): list(Node.t) =>
-  switch (sample.args, get_fn_name_from_statics(ctx.statics)) {
+  switch (sample.args, Option.map(Info.callee(ctx.statics), ~f=callee_name)) {
   | (Some(arg_val), Some(fn_name)) =>
     let length = dropdown_value_width;
     let arg_var_info = get_arg_var_info(ctx.statics);
