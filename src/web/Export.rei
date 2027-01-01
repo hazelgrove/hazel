@@ -1,4 +1,5 @@
 type all = {
+  format: Haz3lcore.PersistentZipper.format,
   settings: string,
   explainThisModel: string,
   scratch: string,
@@ -10,7 +11,7 @@ type all = {
 };
 let to_json: all => Yojson.Safe.t;
 let read: (string, all => 'a) => 'a;
-let parse_all: string => all;
+
 let mk_all:
   (
     ~core_settings: Language.CoreSettings.t,
@@ -21,6 +22,7 @@ let mk_all:
 let export_all:
   (~settings: 'a, ~instructor_mode: bool, ~log: string) =>
   Ppx_yojson_conv_lib.Yojson.Safe.t;
+let parse_all: string => all;
 let import_all:
   (
     ~import_log: string => unit,

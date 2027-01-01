@@ -160,7 +160,12 @@ let test_add_stream_keeps_the_streams_entry = () => {
           prev_program_term: parse_exp("1"),
           prev_ascribed: None,
           prev_reuse_map: empty_reuse_map,
-          prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
+          prev_probe_targets: {
+            all: false,
+            own: SubexpProbeTargets.empty,
+            full: [],
+            pin: None,
+          },
           value: parse_exp("1"),
           state,
         },
@@ -445,7 +450,8 @@ let test_streams_what_is_reused = () => {
 let eval_with_targets =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, ~term, ~targets, ()) => {
   let (info_map, elab) = statics_and_elab(term);
-  let eval_info = EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
+  let eval_info =
+    EvalInfo.of_info_map(~pinned=None, ~targets, ~probe_all=false, info_map);
   Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
 };
 
@@ -1084,7 +1090,12 @@ let test_probe_replay_on_reuse = () => {
   let exp = parse_exp(src);
   let (info_map, elab) = statics_and_elab(exp);
   let eval_info =
-    EvalInfo.of_info_map(~targets=Id.Map.empty, ~probe_all=false, info_map);
+    EvalInfo.of_info_map(
+      ~pinned=None,
+      ~targets=Id.Map.empty,
+      ~probe_all=false,
+      info_map,
+    );
   /* First run: no probes targeted. */
   let (_, state1) =
     Evaluator.evaluate(
@@ -3551,7 +3562,12 @@ let test_same_samples_of_functions = () => {
     let (exp, elab, info_map, targets) = parse_with_probes(src);
     let samples = (elab, info_map) => {
       let eval_info =
-        EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
+        EvalInfo.of_info_map(
+          ~pinned=None,
+          ~targets,
+          ~probe_all=false,
+          info_map,
+        );
       let (_, state) =
         Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
       EvaluatorState.get_probes(state);
@@ -4276,7 +4292,12 @@ let check_added_probe = (src, ()) => {
       );
     let targets = probed ? targets_of_zipper(z, info_map) : Id.Map.empty;
     let eval_info =
-      EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
+      EvalInfo.of_info_map(
+        ~pinned=None,
+        ~targets,
+        ~probe_all=false,
+        info_map,
+      );
     Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab) |> snd;
   };
   let before = run(~probed=false, ());

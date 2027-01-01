@@ -2030,8 +2030,15 @@ let inspector_view =
   );
 };
 
-let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
-  let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
+/* [dynamics]: the slide program's, at the bar's right end */
+let view =
+    (
+      ~globals: Globals.t,
+      ~dynamics: option(Node.t)=?,
+      cursor: Cursor.cursor(Editors.Update.t),
+    ) => {
+  let bar_view = kids =>
+    div(~attrs=[Attr.id("bottom-bar")], kids @ Option.to_list(dynamics));
   let err_view = err =>
     bar_view([
       div(
@@ -2049,7 +2056,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     | (_, None) => None
     };
   if (!globals.settings.core.statics) {
-    div_empty;
+    dynamics == None ? div_empty : bar_view([]);
   } else {
     switch (info) {
     | None => err_view(Cursor.syntax_label(cursor.indicated_piece))

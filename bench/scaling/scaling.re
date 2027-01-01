@@ -267,6 +267,7 @@ let calculate = (~settings, ~is_edited, statics, model) =>
     ~settings,
     ~autoprobe_mode=Off,
     ~is_edited,
+    ~run=Unsettled,
     statics,
     Id.Map.empty,
     model,
@@ -336,6 +337,7 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
       failwith("scaling: nothing is probed in " ++ family.name);
     };
     EvalInfo.of_info_map(
+      ~pinned=None,
       ~probe_all=family.probed,
       ~targets=cached.targets,
       cached.info_map,

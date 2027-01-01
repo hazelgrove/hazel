@@ -14,18 +14,28 @@ module Model: {
   let unpersist: (~settings: 'a=?, persistent) => t;
   let from_persistent_zipper:
     (~root: Language.Sort.t, Haz3lcore.PersistentZipper.t) => persistent;
+  /* The cell with its editor as an exercise mode stores it. The open drawers
+     and their heights are the cell's, not the stored editor's. */
+  let with_editor: (Haz3lcore.Editor.t, t) => t;
+  let mounted_proofs: t => list(Util.Id.t);
   let to_string: t => string;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | MainEditor(CodeEditable.Update.t)
-    | ResultAction(EvalResult.Update.t);
+    | ResultAction(EvalResult.Update.t)
+    | DrawerRows(Haz3lcore.CachedSyntax.owner, int);
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
+  /* The run that the result's dynamics come from; Unsettled also while an
+     edit's deferred statics are waiting. */
+  let run: Model.t => Language.Dynamics.run;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
+      ~tail_probe: bool=?,
+      ~drawers: bool=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
       ~queue_worker: option(WorkerServer.Request.value => int),
@@ -48,6 +58,9 @@ module Selection: {
 module View: {
   type event =
     | MakeActive(Selection.t);
+  let dynamics:
+    (~tail: bool, ~toggle_tail: Ui_effect.t(unit)=?, Model.t) =>
+    Virtual_dom.Vdom.Node.t;
   let view:
     (
       ~globals: Globals.t,
@@ -59,6 +72,7 @@ module View: {
         [
           | `Custom(Virtual_dom.Vdom.Node.t)
           | `EvalResults
+          | `StatusLine
           | `JustTheorems
           | `NoResults
           | `NoTheorems

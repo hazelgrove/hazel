@@ -247,14 +247,19 @@ module Update = {
       })
     | DeleteBuggyImplementation(i) =>
       WorkerClient.cancel();
+      let editors =
+        CodeExercise.delete_buggy_impl({ eds: model.editors }, i).eds;
       Updated.return({
         ...model,
-        editors:
-          CodeExercise.delete_buggy_impl({ eds: model.editors }, i).eds,
+        editors,
         cells: {
           ...model.cells,
+          /* New cells, which ask for runs of their own: an answer that is
+             under way goes to a mutant by its number, and those have moved. */
           hidden_bugs:
-            List.filteri(~f=(j, _) => j != i, model.cells.hidden_bugs),
+            List.map(editors.hidden_bugs, ~f=mutant =>
+              CellEditor.Model.mk(mutant.impl)
+            ),
         },
       });
     | UpdatePrompt(prompt) =>
@@ -342,10 +347,7 @@ module Update = {
         };
       let* new_code_editor =
         // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        {
-          ...cell.editor,
-          editor,
-        }
+        CellEditor.Model.with_editor(editor, cell).editor
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
@@ -386,6 +388,17 @@ module Update = {
         };
       | None => Updated.return_quiet(model)
       }
+    /* the answer for a mutant that has been deleted */
+    | Editor(HiddenBugs(i), ResultAction(_) | DrawerRows(_))
+        when i >= List.length(model.cells.hidden_bugs) =>
+      Updated.return_quiet(model)
+    | Editor(pos, DrawerRows(_) as action) =>
+      let cell = CodeExercise.get_stitched(pos, model.cells);
+      let* new_cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
+      };
     | Editor(pos, ResultAction(result_action) as action)
         when
           CodeExercise.is_editable(pos, ~instructor_mode)
@@ -441,15 +454,8 @@ module Update = {
           { term, editor }: CodeExercise.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          cell
+          |> CellEditor.Model.with_editor(editor)
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
@@ -474,85 +480,15 @@ module Update = {
       schedule_action(Editor(pos, ResultAction(action)))
     );
 
-    /* The following section pulls statics back from cells into the editors
-       There are many ad-hoc things about this code, including the fact that
-       one of the editors is shown in two cells, so we arbitrarily choose which
-       statics to take */
-    let editors: CodeExercise.p('a) = {
-      let calculate = (statics, dynamics, ed) =>
-        Editor.Update.calculate(
-          ~settings,
-          ~autoprobe_mode,
-          statics,
-          dynamics,
-          ~is_edited,
-          ed,
-        );
-
-      {
-        id: model.editors.id,
-        title: model.editors.title,
-        module_name: model.editors.module_name,
-        prompt: model.editors.prompt,
-        point_distribution: model.editors.point_distribution,
-        prelude:
-          calculate(
-            cells.prelude.editor.statics,
-            cells.prelude.editor.dynamics,
-            model.editors.prelude,
-          ),
-        correct_impl:
-          calculate(
-            cells.test_validation.editor.statics,
-            cells.test_validation.editor.dynamics,
-            model.editors.correct_impl,
-          ),
-        your_tests: {
-          tests:
-            calculate(
-              cells.user_tests.editor.statics,
-              cells.user_tests.editor.dynamics,
-              model.editors.your_tests.tests,
-            ),
-          required: model.editors.your_tests.required,
-          provided: model.editors.your_tests.provided,
-        },
-        your_impl:
-          calculate(
-            cells.user_impl.editor.statics,
-            cells.user_impl.editor.dynamics,
-            model.editors.your_impl,
-          ),
-        hidden_bugs:
-          List.map2_exn(
-            cells.hidden_bugs,
-            model.editors.hidden_bugs,
-            ~f=(
-                 cell: CellEditor.Model.t,
-                 editor: CodeExercise.wrong_impl('a),
-               ): CodeExercise.wrong_impl('a) =>
-            {
-              impl:
-                calculate(
-                  cell.editor.statics,
-                  cell.editor.dynamics,
-                  editor.impl,
-                ),
-              hint: editor.hint,
-            }
-          ),
-        hidden_tests: {
-          tests:
-            calculate(
-              cells.hidden_tests.editor.statics,
-              cells.hidden_tests.editor.dynamics,
-              model.editors.hidden_tests.tests,
-            ),
-          hints: model.editors.hidden_tests.hints,
-        },
-        syntax_tests: model.editors.syntax_tests,
-      };
-    };
+    /* The cells have calculated the editors that they were given above. */
+    let editors =
+      CodeExercise.unstitch(
+        model.editors,
+        CodeExercise.map_stitched(
+          (_, cell: CellEditor.Model.t) => cell.editor.editor,
+          cells,
+        ),
+      );
     {
       spec: model.spec,
       editors,

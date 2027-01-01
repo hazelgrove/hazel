@@ -319,16 +319,52 @@ let incompatible_import =
       Sexplib.Sexp.of_string(all.exercise)
       |> ExportFormat.read_sexp(Fn.id)
       |> Sexplib.Sexp.to_string;
-    let current = Export.to_json(all);
     let old =
-      switch (current) {
+      switch (Export.to_json(all)) {
       | `Assoc(fields) =>
-        List.Assoc.find_exn(fields, "data", ~equal=String.equal)
-      | _ => fail("expected an export envelope")
+        `Assoc(List.Assoc.remove(fields, "format", ~equal=String.equal))
+      | _ => fail("expected an object")
       };
+    /* Both envelopes are current, but a student's editor is not. */
+    let incompatible_editor = {
+      module P = Haz3lcore.PersistentZipper;
+      let saved = P.of_text("1");
+      let id = ExercisesMode.StoreExerciseKey.load();
+      let entry =
+        ExercisesMode.Model.PCode({
+          editors: [
+            (
+              YourImpl,
+              {
+                ...saved,
+                format: P.current_format - 1,
+              },
+            ),
+          ],
+          title: None,
+          hidden_bugs: None,
+          prompt: None,
+          point_distribution: None,
+          required: None,
+          module_name: None,
+          syntax_tests: None,
+          hidden_test_hints: None,
+        });
+      ExercisesMode.Store.write_export({
+        cur_exercise: id,
+        exercise_data: [(id, entry)],
+      });
+    };
     let files = [
       old,
-      `Assoc([("format", `Int(0)), ("data", old)]),
+      Export.to_json({
+        ...all,
+        exercise: incompatible_editor,
+      }),
+      Export.to_json({
+        ...all,
+        format: 0,
+      }),
       Export.to_json({
         ...all,
         exercise: inner,
@@ -361,6 +397,62 @@ let incompatible_import =
       },
     );
   });
+/* Both import buttons check the envelope before reading any mode. */
+let reject_old_exports = () => {
+  let all: Export.all = {
+    format: Haz3lcore.PersistentZipper.current_format,
+    settings: "",
+    explainThisModel: "",
+    scratch: "",
+    tutorial: "",
+    exercise: "",
+    documentation: "",
+    configuration: "",
+    log: "present",
+  };
+  let read = json => Export.import_just_log(Yojson.Safe.to_string(json));
+  check(string, "current", "present", read(Export.to_json(all)));
+  let reject = json =>
+    switch (read(json)) {
+    | _ => fail("accepted incompatible export")
+    | exception ExportFormat.Refused => ()
+    };
+  reject(
+    Export.to_json({
+      ...all,
+      format: all.format - 1,
+    }),
+  );
+  switch (Export.to_json(all)) {
+  | `Assoc(fields) =>
+    List.iter(["format", "configuration"], ~f=key =>
+      reject(
+        `Assoc(List.filter(fields, ~f=((k, _)) => !String.equal(k, key))),
+      )
+    )
+  | _ => fail("expected an object")
+  };
+};
+
+/* Usable backup text does not authorize recovery across a format change. */
+let reject_old_editors = () => {
+  module P = Haz3lcore.PersistentZipper;
+  let saved = P.of_text("1");
+  let roundtrip = editor => P.t_of_sexp(P.sexp_of_t(editor));
+  check(string, "current editor", "1", roundtrip(saved).backup_text);
+  let other = {
+    ...saved,
+    format: saved.format + 1,
+  };
+  let rejected = decode =>
+    switch (decode(other)) {
+    | _ => fail("accepted incompatible editor")
+    | exception (P.Unsupported_format(msg)) =>
+      check(bool, "diagnostic", true, String.length(msg) > 0)
+    };
+  rejected(roundtrip);
+  rejected(editor => P.t_of_yojson(P.yojson_of_t(editor)));
+};
 
 /* Share sets `name` only together with `share`. A derivation slide has no
    text to share, so it removes both: a previously shared slide's link must
@@ -655,6 +747,16 @@ let tests = (
       "an untouched configuration stays untouched after export + import",
       `Quick,
       untouched_configuration_stays_untouched,
+    ),
+    test_case(
+      "exports require the current version and all fields",
+      `Quick,
+      reject_old_exports,
+    ),
+    test_case(
+      "saved editors require the current version",
+      `Quick,
+      reject_old_editors,
     ),
     test_case(
       "Share on a derivation slide removes the share params",

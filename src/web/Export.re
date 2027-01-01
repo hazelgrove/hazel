@@ -2,6 +2,7 @@ open Util;
 
 [@deriving yojson]
 type all = {
+  format: Haz3lcore.PersistentZipper.format,
   settings: string,
   explainThisModel: string,
   scratch: string,
@@ -37,6 +38,7 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   let exercise =
     ExercisesMode.Store.export(~settings=core_settings, ~instructor_mode);
   {
+    format: Haz3lcore.PersistentZipper.current_format,
     settings,
     explainThisModel,
     scratch,
@@ -48,7 +50,7 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   };
 };
 
-let to_json = all => ExportFormat.write(yojson_of_all(all));
+let to_json = all => yojson_of_all(all);
 let read = (file, decode) =>
   ExportFormat.read(json => decode(all_of_yojson(json)), file);
 let parse_all = file => read(file, Fn.id);

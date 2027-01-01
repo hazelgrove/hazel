@@ -293,9 +293,11 @@ module Update = {
   let cancelled_cell = (action: CellEditor.Update.t) =>
     switch (action) {
     | ResultAction(Answer(id, _)) => WorkerClient.is_abandoned(id)
+    | DrawerRows(_)
     | MainEditor(_)
     | ResultAction(
-        ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+        ToggleStepper | ProbeStepperAction(_) | StepperAction(_) |
+        EvalEditorAction(_) |
         UpdateResult(_) |
         StartStreamingEval |
         MergeStreamingEval(_) |
@@ -361,8 +363,14 @@ module Update = {
         action: t,
         model: Model.t,
       ) => {
+    let dropped = cancelled(action);
+    switch (action) {
+    | Scratch(CellAction(ResultAction(Answer(id, UpdateResult(_))))) =>
+      WorkerClient.consumed(id)
+    | _ => ()
+    };
     switch (action, model) {
-    | _ when cancelled(action) => return_quiet(model)
+    | _ when dropped => return_quiet(model)
     | (Scratch(action), Scratch(m)) =>
       let* scratch =
         ScratchMode.Update.update(
@@ -411,6 +419,8 @@ module Update = {
           m,
         );
       Model.Exercises(m');
+    | (Scratch(CellAction(ResultAction(Answer(_, _)))), _) =>
+      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
@@ -493,7 +503,14 @@ module Update = {
   };
 
   let calculate =
-      (~settings, ~autoprobe_mode, ~is_edited, ~schedule_action, model) => {
+      (
+        ~settings,
+        ~autoprobe_mode,
+        ~tail_probe=false,
+        ~is_edited,
+        ~schedule_action,
+        model,
+      ) => {
     switch (model) {
     | Model.Scratch(m) =>
       Model.Scratch(
@@ -501,6 +518,7 @@ module Update = {
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           m,
         ),
@@ -511,6 +529,7 @@ module Update = {
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           m,
         ),
@@ -560,7 +579,7 @@ module Selection = {
     | Assistant;
   /* Assistant = user has focus in the sidebar (e.g. agent panel text box) */
 
-  /* Only derivations have cells that an edit can remove. */
+  /* A tree edit can remove a cell, and a new result can remove a drawer. */
   let clamp = (~selection: t, editors: Model.t): t =>
     switch (selection) {
     | Scratch(s) =>

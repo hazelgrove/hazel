@@ -16,7 +16,8 @@ let zipper = (text: string): Zipper.t =>
       text,
     )
   ) {
-  | Ok({ segment, _ }) => Zipper.unzip(segment)
+  | Ok({ segment, refractors }) =>
+    Zipper.unzip(segment) |> Triggers.apply_refractors(refractors)
   | Error(_) =>
     switch (Parser.to_zipper(text, ~root=Exp)) {
     | Some(z) => z

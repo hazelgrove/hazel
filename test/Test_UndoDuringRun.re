@@ -175,6 +175,11 @@ let tests = (
         run();
         act(page, pin);
         finish();
+        /* The first run could not look for a pin made while it ran.
+           Its missing call requires one run under the pin. */
+        if (Option.is_some(WorkerClient.latest_request^)) {
+          finish();
+        };
         check_shown("with the pin", ("1", "1"), page);
         act(page, undo);
         finish();

@@ -64,32 +64,28 @@ module EvaluatorEVMode: {
 
 module Eval = Transition(EvaluatorEVMode);
 
-/* A declared delegation: a delegating administrative step (cast
- * distribution rebuilding a redex under its own id — see
- * Transition.provenance_of_kind) pushes the redex's span key here, and a
- * nested evaluation matching it CONTINUES the enclosing observation span
- * instead of opening its own (the delegation law; consumed in
- * eval_3_record_probe_sample). Keys are (syntax id, call-stack instance);
- * genuine re-entry (recursion) always differs in stack. The stack is
- * kept by reference, not projected to ids: projecting is O(depth) per
- * delegating step, which made an ascription inside deep recursion
- * quadratic (#2524). Only probe targets are declared, since only a
- * target's key is ever looked up. */
-type delegation = (Id.t, CallStack.t);
+/* Declared delegations: a delegating administrative step (see
+ * Transition.provenance_of_kind) rebuilds a redex under its own id, and some of
+ * what is evaluated then was observed before. It CONTINUES that observation
+ * instead of opening a span of its own (the delegation law; consumed in
+ * eval_3_record_probe_sample). A delegation holds until a call is entered: what
+ * runs in one is new, also if it has the same id (recursion). */
+type delegations = {
+  /* the redexes, whose spans are open; only those that are probe targets */
+  redexes: list(Id.t),
+  /* the redex's function and arguments, all of them evaluated, are evaluated
+     again as those of the rebuilt call (Transition.Redex_and_operands) */
+  operands: bool,
+};
 
-let continues_delegation =
-    (expr_id: Id.t, call_stack: CallStack.t, delegations: list(delegation))
-    : bool =>
-  List.exists(
-    ~f=
-      ((id, stack): delegation) =>
-        Id.equal(id, expr_id)
-        /* the continuation runs on the very stack value that was declared */
-        && (
-          phys_equal(stack, call_stack) || CallStack.equal(stack, call_stack)
-        ),
-    delegations,
-  );
+let no_delegations = {
+  redexes: [],
+  operands: false,
+};
+
+let continues_delegation = (expr_id: Id.t, delegations): bool =>
+  delegations.operands
+  || List.mem(delegations.redexes, expr_id, ~equal=Id.equal);
 
 let rec evaluate =
         // Constants
@@ -99,6 +95,7 @@ let rec evaluate =
              (IncrEval.reuse_check). */
           ~same: Equality.equality,
           ~track_reuse: bool,
+          ~observe: bool,
           /* What this evaluation leaves for the next one, so far. One for all
              of it: kept in the state of each expression, the entries would be
              merged into those of the one around it at every level. */
@@ -106,6 +103,7 @@ let rec evaluate =
           ~eval_info: EvalInfo.t,
           // Call Stack
           ~call_stack: CallStack.t,
+          ~pinned_tail: list(Id.t),
           /* Whether `exp` is evaluated in its place in the program
              (Transition.stays_in_place): the incremental cache works only
              there. */
@@ -113,7 +111,7 @@ let rec evaluate =
           /* The type of the ascription pushed into `exp`, if one was
              (Transition.pushed_ascription) */
           ~ascribed: option(Typ.t)=None,
-          ~delegations: list(delegation),
+          ~delegations: delegations,
           // Inputs
           ~reuse_map: IncrEval.reuse_map,
           ~parent: option(IncrEval.projected),
@@ -130,7 +128,15 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
+    evaluate(
+      ~same,
+      ~prev,
+      ~track_reuse,
+      ~observe,
+      ~cache,
+      ~eval_info,
+      ~outbox,
+    );
   let expr_id = DHExp.rep_id(exp);
   /* What the program has here, if this is one of its expressions, evaluated in
    * its place (EvalInfo.find_opt). Keep the last projection through
@@ -181,6 +187,7 @@ let rec evaluate =
           ~parent,
           ~reuse_map,
           ~call_stack,
+          ~pinned_tail,
           ~in_place,
           ~delegations,
           ~parent_state=state,
@@ -198,12 +205,29 @@ let rec evaluate =
   /* Run the effects of every transition, including the last. Prepare
      the continuation only when there is another step. */
   let eval_2_until_final =
-      (~reuse_map, ~call_stack, ~delegations, ~state, env, exp: DHExp.t) => {
+      (
+        ~probe,
+        ~reuse_map,
+        ~call_stack,
+        ~delegations,
+        ~state,
+        env,
+        exp: DHExp.t,
+      ) => {
     let.trampoline (status, effects, next) =
       eval_0_main(~reuse_map, ~call_stack, ~delegations, ~state, env, exp);
 
-    let (call_stack, new_state, next_env) =
-      EvaluatorState.update(eval_info, state^, call_stack, env, exp, effects);
+    let outer_stack = call_stack;
+    let (call_stack, pinned_tail, new_state, next_env) =
+      EvaluatorState.update(
+        probe,
+        state^,
+        call_stack,
+        pinned_tail,
+        env,
+        expr_id,
+        effects,
+      );
 
     state := new_state;
     update_outbox_current(state^);
@@ -215,7 +239,7 @@ let rec evaluate =
       /* Out of place there is no incremental cache, so nothing downstream
        * consumes the map: skip the update. */
       let body_reuse_map =
-        if (!track_reuse || !in_place) {
+        if (!track_reuse || !in_place || List.is_empty(effects)) {
           reuse_map;
         } else {
           EvaluatorState.update_reuse_map_after_effects(
@@ -231,13 +255,25 @@ let rec evaluate =
        * inferred — so an undeclared same-id re-evaluation now surfaces
        * as a visible duplicate sample instead of a silent suppression. */
       let delegations =
-        switch (provenance_of_kind(kind)) {
-        | Administrative({ may_delegate: true })
-            when Id.Map.mem(eval_info.targets, DHExp.rep_id(exp)) => [
-            (DHExp.rep_id(exp), call_stack),
-            ...delegations,
-          ]
-        | _ => delegations
+        if (!observe) {
+          no_delegations;
+        } else {
+          let delegations =
+            phys_equal(call_stack, outer_stack)
+              ? delegations : no_delegations;
+          switch (provenance_of_kind(kind)) {
+          | Proper
+          | Administrative(Nothing) => delegations
+          | Administrative((Redex | Redex_and_operands) as step) =>
+            let redexes =
+              Option.is_some(probe)
+                ? [expr_id, ...delegations.redexes] : delegations.redexes;
+            {
+              redexes,
+              operands:
+                delegations.operands || phys_equal(step, Redex_and_operands),
+            };
+          };
         };
       let ascribed =
         switch (pushed_ascription(kind, exp)) {
@@ -255,6 +291,7 @@ let rec evaluate =
               ~parent,
               ~reuse_map=body_reuse_map,
               ~call_stack,
+              ~pinned_tail,
               ~in_place,
               ~ascribed,
               ~delegations,
@@ -293,9 +330,11 @@ let rec evaluate =
      * heuristically by ascription dominance in Sample.Map.dominated,
      * applied by the trace fold — unifying it needs delegation markers
      * that scope over subtree re-evaluation; deferred.) */
-    switch (Id.Map.find(eval_info.targets, expr_id)) {
-    | Some(probe)
-        when !continues_delegation(expr_id, call_stack, delegations) =>
+    /* Only probe spans need delegation. A pin, a print and a frame
+       are effects of the transition itself even with no targets. */
+    let probe = observe ? Id.Map.find(eval_info.targets, expr_id) : None;
+    switch (probe) {
+    | Some(spec) when !continues_delegation(expr_id, delegations) =>
       /* The probe sample for THIS expression uses the call_stack it was
        * entered with, before any RecordStackFrame inside it; the updated
        * call_stack is what recursive evaluation passes to inner
@@ -312,6 +351,7 @@ let rec evaluate =
 
       let.trampoline final_value =
         eval_2_until_final(
+          ~probe,
           ~reuse_map,
           ~call_stack,
           ~delegations,
@@ -330,7 +370,7 @@ let rec evaluate =
             syntax_id: expr_id,
             value: final_value,
             env,
-            spec: probe,
+            spec,
             step: state^.step_count - 1,
           }),
         );
@@ -343,6 +383,7 @@ let rec evaluate =
          only returns its value costs a step and three allocations, at
          every node) */
       eval_2_until_final(
+        ~probe,
         ~reuse_map,
         ~call_stack,
         ~delegations,
@@ -535,10 +576,13 @@ let prepare_evaluation =
       ~same=Equality.for_evaluation(~remember=true),
       ~prev,
       ~track_reuse,
+      ~observe=!Id.Map.is_empty(eval_info.targets),
       ~eval_info,
       ~call_stack=CallStack.empty,
       ~in_place=true,
-      ~delegations=[],
+      ~delegations=no_delegations,
+      ~pinned_tail=
+        Option.value_map(eval_info.pinned, ~default=[], ~f=List.rev),
       ~reuse_map,
       ~parent=None,
       ~cache,

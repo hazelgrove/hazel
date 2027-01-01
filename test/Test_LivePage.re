@@ -152,6 +152,7 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
   });
   let all: Export.all = {
     settings: Settings.Store.export(),
+    format: Haz3lcore.PersistentZipper.current_format,
     explainThisModel: ExplainThisModel.Store.export(),
     scratch: Lazy.force(empty_slide),
     documentation: Lazy.force(empty_slide),

@@ -272,7 +272,7 @@ let check_view = page => {
       Edit.check_ids(z);
       switch (c.result.display) {
       | Evaluation(Calculated(Some((_, display)))) =>
-        Edit.check_ids(display.editor.state.zipper)
+        Edit.check_ids(~result=true, display.editor.state.zipper)
       | Evaluation(Pending | Calculated(None))
       | Stepper(_) => ()
       };

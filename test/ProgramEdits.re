@@ -35,6 +35,23 @@ let change_exp = (index, change: Exp.t => option(Exp.t), exp: Exp.t) =>
     Exp.map_term(~f_exp=change_if(is_here, change), exp)
   );
 
+/* One of the applications that lead to the pinned call is deleted and typed
+   again unchanged, which makes it another one. */
+let retype_pinned =
+    (~index: int, ~pinned: option(list(Id.t)), exp: Exp.t): option(Exp.t) =>
+  switch (pinned) {
+  | None
+  | Some([]) => None
+  | Some(call) =>
+    let id = List.nth_exn(call, index mod List.length(call));
+    change_exp(
+      0,
+      (e: Exp.t) =>
+        Id.equal(Exp.rep_id(e), id) ? Some(Exp.fresh(e.term)) : None,
+      exp,
+    );
+  };
+
 /* An edit of a type: what is written in its place, or a change of its parts,
    the fields of a tuple or the constructors of a sum */
 type change =

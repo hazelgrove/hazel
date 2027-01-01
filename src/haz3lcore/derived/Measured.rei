@@ -29,10 +29,13 @@ type t = {
   secondary: Util.Id.Map.t(measurement),
   projectors: Util.Id.Map.t(measurement),
   rows: Rows.t,
+  drawer_shifts: Util.IntMap.t(int),
   piece_rows: list(list(Piece.t)),
 };
 let empty: t;
 let total_rows: t => int;
+/* Extra rows between an anchor and its drawer, for tall projectors. */
+let drawer_shift: (int, t) => int;
 /* Each row's line number, from the top. None for a row that a projector
    above it runs on into: it takes no number. */
 let line_numbers: t => list(option(int));
@@ -60,12 +63,11 @@ type measure_acc = {
 module MkDeferredLinebreaks:
   () =>
    {
-    let lbs: ref(int);
-    let consume: unit => int;
-    let update: int => unit;
+    let after_piece: (Util.Id.Map.t(int), Piece.t) => unit;
     let of_projector:
       (Base.projector, Util.Id.Map.t(Util.ProjectorShape.t)) => Point.t;
     let of_secondary: unit => int;
+    let consume: unit => int;
   };
 let small_cache_bound: int;
 let program_cache_bound: int;

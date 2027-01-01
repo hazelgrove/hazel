@@ -12,6 +12,7 @@ type t = {
   catch_up: option(Zipper.t => t),
 };
 let empty: t;
+let is_placeholder: Language.Exp.t => bool;
 let up_to_date: (Zipper.t, t) => t;
 let compute_targets:
   (

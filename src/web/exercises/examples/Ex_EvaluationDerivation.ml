@@ -11,28 +11,28 @@ let exercise : Exercise.t =
          max_points = 10;
          prelude =
            {
+             format = 2;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
                 false)))(relatives((siblings(()((Grout((id \
                 4142fcba-10d7-46a5-aa4f-39e5e83fea37)(shape Convex)(spaces \
                 0))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
              backup_text = "\194\191\n";
            };
          setup =
            {
+             format = 2;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
                 false)))(relatives((siblings(()((Grout((id \
                 54bc9a91-0c32-4fce-a146-23a705a914c1)(shape Convex)(spaces \
                 0))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
              backup_text = "\194\191\n";
            };
          rule_set = ALF;
@@ -43,6 +43,7 @@ let exercise : Exercise.t =
                    {
                      jdmt =
                        {
+                         format = 2;
                          zipper =
                            "((selection((focus Left)(content())(mode \
                             Normal)(anchor_caret Outer)(smart_rounded \
@@ -127,9 +128,8 @@ let exercise : Exercise.t =
                             \"))))(Tile((id \
                             cd5a80ac-17d5-42e9-9b2c-f8f1d756c470)(form(Tok \
                             1))(sort(Drv Exp)))))()))(ancestors())))(caret \
-                            Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                            -1)(pinned_stack())(indicated_call())(time())(seq \
-                            0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                            Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                            -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                          backup_text =
                            "let isNat = fun a -> a > -1 in if isNat (5 - 3) \
                             then 1 else 2 \\=/ 1\n";

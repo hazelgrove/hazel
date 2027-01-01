@@ -78,7 +78,10 @@ let targets_of_zipper =
           | None => []
           }
         };
-      let spec: Sample.capture_spec = { refs: refs };
+      let spec: Sample.capture_spec = {
+        refs,
+        full: false,
+      };
       Id.Map.set(acc, ~key=id, ~data=spec);
     },
   );
@@ -116,7 +119,8 @@ let statics_with_probes =
 /* The eval info of `term` with these probes, as the editor makes it, from
    statics_with_probes */
 let eval_info_with_probes =
-    (probes: probes, term: Exp.t, info_map: Statics.Map.t): EvalInfo.t => {
+    (~pinned=None, probes: probes, term: Exp.t, info_map: Statics.Map.t)
+    : EvalInfo.t => {
   let targets =
     Haz3lcore.CachedStatics.compute_targets(
       ~settings={
@@ -127,7 +131,7 @@ let eval_info_with_probes =
       ~info_map,
       ~probe_ids=probe_ids(probes),
     );
-  EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
+  EvalInfo.of_info_map(~pinned, ~probe_all=probes.all, ~targets, info_map);
 };
 
 /* The ids of the expressions and patterns in `term`. Inserted terms
@@ -340,8 +344,9 @@ let check_same_samples =
   let differences = (s1: Sample.t, s2: Sample.t): list(string) =>
     List.filter_map(
       [
-        ("call and definition", Option.equal(equal_call, s1.frame, s2.frame)),
-        ("call stack", List.equal(equal_call, s1.call_stack, s2.call_stack)),
+        ("origin", Sample.equal_origin(s1.origin, s2.origin)),
+        ("calls", List.equal(equal_call, s1.call_stack, s2.call_stack)),
+        ("called frame", Option.equal(equal_call, s1.frame, s2.frame)),
         ("value", equal_exp(s1.value, s2.value)),
         ("argument", Option.equal(equal_value, s1.args, s2.args)),
         ("bindings", List.equal(equal_entry, s1.env, s2.env)),
@@ -387,17 +392,14 @@ let check_same_samples =
 /* Parse code with probes (^^probe syntax), elaborate it, and build targets */
 let parse_with_probes =
     (s: string): (Exp.t, Exp.t, Statics.Map.t, Sample.targets) => {
-  switch (Haz3lcore.Parser.to_zipper(~root=Exp, s)) {
-  | None => Alcotest.fail("Failed to parse expression: " ++ s)
-  | Some(z) =>
-    let make_term_result = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
-    let term = make_term_result.term;
-    /* Build statics map for refs lookup and evaluation */
-    let (info_map, elaborated) =
-      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-    let targets = targets_of_zipper(z, info_map);
-    (term, elaborated, info_map, targets);
-  };
+  let z = AtOnce.zipper(s);
+  let make_term_result = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let term = make_term_result.term;
+  /* Build statics map for refs lookup and evaluation */
+  let (info_map, elaborated) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let targets = targets_of_zipper(z, info_map);
+  (term, elaborated, info_map, targets);
 };
 
 let get_probes_map = (code: string): Id.Map.t(list(Sample.t)) => {

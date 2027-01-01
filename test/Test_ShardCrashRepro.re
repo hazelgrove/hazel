@@ -186,7 +186,7 @@ let tests = (
             },
             Exp.tuple([hole, f, hole, f]),
           );
-        Test_EditSequence.check_ids(Zipper.unzip(seg));
+        Test_EditSequence.check_ids(~result=true, Zipper.unzip(seg));
         let parsed = MakeTerm.go(seg);
         let folds = parsed.projector_list;
         check(int, "two folds", 2, List.length(folds));
@@ -838,7 +838,12 @@ let shared_sample = (source, expected) =>
     () => {
       let (_, expr, info_map, targets) = parse_with_probes(source);
       let eval_info =
-        Language.EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
+        Language.EvalInfo.of_info_map(
+          ~pinned=None,
+          ~probe_all=false,
+          ~targets,
+          info_map,
+        );
       let (_, state) =
         Language.Evaluator.evaluate(
           ~eval_info,

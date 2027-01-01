@@ -1,12 +1,9 @@
-open Util;
-
-/* Bump this once for an incompatible change to any downloadable data. */
-let version = 1;
+let version = Haz3lcore.PersistentZipper.current_format;
 
 let message = "This file was exported by a different version of Hazel and can't be imported.";
 exception Refused;
 
-[@deriving (sexp, yojson)]
+[@deriving sexp]
 type envelope('a) = {
   format: int,
   data: 'a,
@@ -24,16 +21,8 @@ let unwrap = envelope => {
   envelope.data;
 };
 
-let write = data => yojson_of_envelope(Fn.id, wrap(data));
-
 let read = (decode, file) =>
-  try(
-    file
-    |> Yojson.Safe.from_string
-    |> envelope_of_yojson(Fn.id)
-    |> unwrap
-    |> decode
-  ) {
+  try(file |> Yojson.Safe.from_string |> decode) {
   | _ => raise(Refused)
   };
 

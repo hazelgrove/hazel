@@ -343,6 +343,7 @@ module Update = {
             switch (action) {
             | MainEditor(a) =>
               Option.is_some(CodeSelectable.Update.convert_action(a))
+            | DrawerRows(_) => true
             | ResultAction(a) => EvalResult.Update.applies_to_read_only(a)
             }
           ) =>
@@ -393,13 +394,9 @@ module Update = {
           theorem: new_cell,
         },
       };
-    | Theorem(ResultAction(action)) =>
+    | Theorem((ResultAction(_) | DrawerRows(_)) as action) =>
       let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ResultAction(action),
-          model.cells.theorem,
-        );
+        CellEditor.Update.update(~settings, action, model.cells.theorem);
       {
         ...model,
         cells: {
@@ -519,6 +516,7 @@ module Update = {
               ~statics_mode=Defer,
               ~stitch=_ => stitched_theorem,
               ~dynamics=EvalResult.Model.dynamics(result),
+              ~run=Unsettled,
               ~is_dynamic_term=false,
               editor,
             ),

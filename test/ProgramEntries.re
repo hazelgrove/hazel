@@ -27,7 +27,12 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
   let probe_ids = probe_ids^;
   let (info_map, elab) = Statics.mk(~probe_ids, CoreSettings.on, ctx, term);
   let eval_info =
-    EvalInfo.of_info_map(~probe_all=false, ~targets=Id.Map.empty, info_map);
+    EvalInfo.of_info_map(
+      ~pinned=None,
+      ~probe_all=false,
+      ~targets=Id.Map.empty,
+      info_map,
+    );
   let found = ref([]);
   let differs = (id, e: Exp.t, what) =>
     found :=
@@ -46,11 +51,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
       ids := Id.Set.add(ids^, id);
       Sexplib.Sexp.Atom("");
     };
-    switch (targets) {
-    | ProbeAll({ probe_ids })
-    | ProbeTargets({ probe_ids }) =>
-      ignore(MerkleSet.sexp_of_t(note, probe_ids))
-    };
+    ignore(MerkleSet.sexp_of_t(note, targets.own.probe_ids));
     ids^;
   };
   /* The probes inside the expression being walked, so far */

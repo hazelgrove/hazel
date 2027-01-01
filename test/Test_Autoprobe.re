@@ -427,7 +427,12 @@ let called_definitions = (program: string): list(string) => {
     Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
       switch (info) {
       | InfoExp(_) =>
-        Some(Sample.{ refs: Statics.Map.refs_in(info_map, id) })
+        Some(
+          Sample.{
+            full: false,
+            refs: Statics.Map.refs_in(info_map, id),
+          },
+        )
       | InfoPat(_)
       | InfoTyp(_)
       | InfoTPat(_)
@@ -580,12 +585,21 @@ let probe_all_settings = probe_all => {
 };
 
 let calculate_cell =
-    (~probe_all=true, ~is_edited, ~statics_mode=Web.StaticsMode.Normal, cell) =>
+    (
+      ~probe_all=true,
+      ~is_edited,
+      ~statics_mode=Web.StaticsMode.Normal,
+      ~tail_probe=false,
+      ~queue_worker=None,
+      cell,
+    ) =>
   Web.CellEditor.Update.calculate(
     ~settings=probe_all_settings(probe_all).core,
+    ~tail_probe,
+    ~drawers=tail_probe,
     ~is_edited,
     ~statics_mode,
-    ~queue_worker=None,
+    ~queue_worker,
     ~stitch=Fn.id,
     cell,
   );
@@ -625,13 +639,28 @@ let perform_cell = (~probe_all=true, a: Action.t, cell) =>
     model;
 
 /* INPUT analyzed, then KEYS typed before the pause that statics waits for */
-let typed_and_waiting = (~probe_all=true, input: string, keys: list(string)) => {
-  let loaded = cell_of(input) |> calculate_cell(~probe_all, ~is_edited=true);
+let typed_and_waiting =
+    (
+      ~probe_all=true,
+      ~tail_probe=false,
+      ~queue_worker=None,
+      input: string,
+      keys: list(string),
+    ) => {
+  let loaded =
+    cell_of(input)
+    |> calculate_cell(~probe_all, ~tail_probe, ~is_edited=true);
   let waiting =
     List.fold(keys, ~init=loaded, ~f=(cell, key) =>
       cell
       |> perform_cell(~probe_all, Insert(key))
-      |> calculate_cell(~probe_all, ~is_edited=true, ~statics_mode=Defer)
+      |> calculate_cell(
+           ~probe_all,
+           ~tail_probe,
+           ~queue_worker,
+           ~is_edited=true,
+           ~statics_mode=Defer,
+         )
     );
   (loaded, waiting);
 };
@@ -858,6 +887,7 @@ let after_edit = (z, edit) => {
       let editor =
         Metrics.time_frame(() =>
           Web.CodeEditable.Update.calculate(
+            ~run=Unsettled,
             ~settings,
             ~is_edited=true,
             ~statics_mode=Defer,
@@ -964,11 +994,15 @@ let pending_after_cut = line => {
   let ids = List.map(z.refractors.manuals, ~f=fst);
   check(int, "two pending probes", 2, List.length(ids));
   let selected =
-    Test_Editing.perform(ProbePerform.set_pending_probe(ids, z), [line]);
+    Test_Editing.perform(
+      SampleFocusPerform.set_pending_probe(~kind=Explicit, ids, z),
+      [line],
+    );
   let z = Test_Editing.perform(selected, [Cut]);
   let z =
     ProbeFocus.editor_effects(
-      ~is_edited=true,
+      ~autoprobe_mode=Off,
+      ~run=Unsettled,
       ~syntax=CachedSyntax.init(z),
       ~info_map=Statics.Map.empty,
       ~dynamics=Dynamics.Map.empty,
@@ -980,7 +1014,11 @@ let pending_after_cut = line => {
     option(list(string)),
     "only the surviving probe is pending",
     Some([Id.show(live)]),
-    Option.map(z.refractors.pending_probe_cursor, ~f=List.map(~f=Id.show)),
+    Option.map(
+      z.refractors.pending_probe_cursor,
+      ~f=({ ids, _ }: Refractors.pending_probe_cursor) =>
+      List.map(ids, ~f=Id.show)
+    ),
   );
 };
 
@@ -994,6 +1032,7 @@ let caret_autoprobe_deleted_deferred = () => {
   let editor =
     Web.CodeEditable.Model.mk(Editor.Model.mk(z, ~root=Exp))
     |> Web.CodeEditable.Update.calculate(
+         ~run=Unsettled,
          ~settings,
          ~autoprobe_mode=AutoProbe.Caret,
          ~is_edited=true,
@@ -1021,6 +1060,7 @@ let caret_autoprobe_deleted_deferred = () => {
     |> perform_cell(~probe_all=false, Destruct(Local(Left, ByChar)));
   let after =
     Web.CodeEditable.Update.calculate(
+      ~run=Unsettled,
       ~settings,
       ~autoprobe_mode=AutoProbe.Caret,
       ~is_edited=true,
@@ -1038,7 +1078,25 @@ let caret_autoprobe_deleted_deferred = () => {
       !List.mem(live_ids, id, ~equal=Id.equal)
     );
   check(int, "no dead autoprobe_target", 0, List.length(dead));
-  check(int, "no multis.ids", 0, Id.Map.length(r.multis.ids));
+  /* Removing a probe may already have refreshed statics and placed
+     the fresh anchor. No old or unanchored entry may survive. */
+  check(
+    bool,
+    "only the current anchors remain",
+    true,
+    Util.Id.Set.equal(
+      Util.Id.Set.of_list(r.autoprobe_target),
+      Util.Id.Set.of_list(Id.Map.keys(r.multis.ids)),
+    ),
+  );
+  if (Option.is_some(after.statics.catch_up)) {
+    check(
+      int,
+      "no multis.ids while deferred",
+      0,
+      Id.Map.length(r.multis.ids),
+    );
+  };
 };
 
 let deletion_tests = {

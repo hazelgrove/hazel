@@ -13,6 +13,9 @@ and incr_eval = IncrEval.t(t);
 type effect =
   | RecordTest(TestMap.instance_report)
   | RecordStackFrame(option(string), option(DHExp.t), option(Util.Id.t))
+  /* The argument of a partial application, which is the one written at the
+     call, if this comes to a call (RecordStackFrame) */
+  | RecordPartialArg(DHExp.t)
   | RecordPatMatch({
       pat: Pat.t,
       rhs: DHExp.t,
@@ -36,14 +39,15 @@ let get_theorems:
 let get_incr_eval: t => incr_eval;
 let update:
   (
-    EvalInfo.t,
+    option(Sample.capture_spec),
     t,
     CallStack.t,
+    list(Util.Id.t),
     Environment.t(Exp.t),
-    DHExp.t,
+    Util.Id.t,
     list(effect)
   ) =>
-  (CallStack.t, t, Environment.t(Exp.t));
+  (CallStack.t, list(Util.Id.t), t, Environment.t(Exp.t));
 let update_reuse_map_after_effects:
   (
     ~rhs_reused: Util.Id.t => bool,

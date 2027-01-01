@@ -1718,6 +1718,7 @@ let fast_typing_tests = {
     CodeWithStatics.Model.mk(Editor.Model.mk(~root=Exp, Zipper.init()));
   let calc = (~is_edited, ~statics_mode, m: CodeWithStatics.Model.t) =>
     CodeWithStatics.Update.calculate(
+      ~run=Unsettled,
       ~settings=core_settings,
       ~is_edited,
       ~statics_mode,

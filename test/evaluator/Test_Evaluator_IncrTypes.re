@@ -43,7 +43,14 @@ let testable_as_shown =
 
 /* As the laws compare */
 let check_runs =
-    (~on_limit=?, ~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
+    (
+      ~pinned=None,
+      ~on_limit=?,
+      ~on_compared=?,
+      ~require_comparison,
+      ~may_diverge,
+      runs,
+    ) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~same=Alcotest.equal(testable_as_shown),
@@ -52,7 +59,7 @@ let check_runs =
     ~may_diverge,
     ~on_limit?,
     ~on_compared?,
-    runs,
+    List.map(runs, ~f=((p, e)) => (p, pinned, e)),
   );
 
 let edit_law =
@@ -577,6 +584,57 @@ let erase_and_fill = () =>
     },
   );
 
+let check_retyped_calls = exp => {
+  let calls = Test_Evaluator_Properties.calls_made(exp);
+  Alcotest.(check(int))("the outer and inner calls", 2, List.length(calls));
+  List.iter(
+    calls,
+    ~f=call => {
+      let pinned = Some(call);
+      let p = Test_Evaluator_Prelude.no_probes;
+      let edited =
+        Option.value_exn(ProgramEdits.retype_pinned(~index=0, ~pinned, exp));
+      check_runs(
+        ~pinned,
+        ~require_comparison=true,
+        ~may_diverge=false,
+        [(p, exp), (p, edited)],
+      );
+    },
+  );
+};
+
+/* A module has several syntax ids. Pick the order that used to let
+   another id overwrite the pin on its inserted signature cast. */
+let test_pin_in_module = () => {
+  let exp =
+    Programs.parse(
+      "(fun (m : { let a : Int }) -> m.a)({ let b = 0; let a = (fun x -> x)(1) })",
+    )
+    |> Exp.map_term(~f_exp=(continue, e: Exp.t) =>
+         switch (e.term) {
+         | Module(_) =>
+           let ids =
+             List.sort(IdTagged.ids(e), ~compare=(a, b) =>
+               Id.compare(b, a)
+             );
+           continue({
+             ...e,
+             annotation: {
+               ...e.annotation,
+               ids,
+             },
+           });
+         | _ => continue(e)
+         }
+       );
+  check_retyped_calls(exp);
+};
+
+let test_pin_in_implicit_typfun = () =>
+  Programs.parse("let f : a -> a = fun x -> (fun y -> y)(x) in f@<Int>(1)")
+  |> check_retyped_calls;
+
 let tests = (
   "Evaluator.IncrTypes",
   edit_programs(~module_types=false, ~shadows=false, "programs that run")
@@ -605,6 +663,16 @@ let tests = (
       "any expressions",
     )
   @ [
+    Alcotest.test_case(
+      "Retyping a pinned call inside a module with an inserted cast",
+      `Quick,
+      test_pin_in_module,
+    ),
+    Alcotest.test_case(
+      "Retyping a pinned call under an implicit type abstraction",
+      `Quick,
+      test_pin_in_implicit_typfun,
+    ),
     Alcotest.test_case(
       "An edit to a value beside a signature hole",
       `Quick,

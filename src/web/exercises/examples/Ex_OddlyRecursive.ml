@@ -13,6 +13,7 @@ let exercise : Exercise.t =
            { test_validation = 1; mutation_testing = 1; impl_grading = 2 };
          prelude =
            {
+             format = 2;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -77,9 +78,8 @@ let exercise : Exercise.t =
                 ddb3e489-c2df-4e67-a10f-7f13bc2a94a0)(content(Whitespace\" \
                 \")))))((Grout((id eb5dbce3-88e3-494e-aa29-0d512045a946)(shape \
                 Convex)(spaces 0))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
              backup_text =
                "let not : Bool -> Bool =\n\
                \  fun x ->\n\
@@ -88,6 +88,7 @@ let exercise : Exercise.t =
            };
          correct_impl =
            {
+             format = 2;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -212,9 +213,8 @@ let exercise : Exercise.t =
                 1d00e963-0561-4bd0-a5a4-7a6fda480c58)(content(Whitespace\" \
                 \")))))((Grout((id 84e0eb4d-d8da-43b7-966f-643bac9fe1be)(shape \
                 Convex)(spaces 0))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
              backup_text =
                "let odd:Int->Bool =\n\
                \  fun x ->\n\
@@ -228,6 +228,7 @@ let exercise : Exercise.t =
            {
              tests =
                {
+                 format = 2;
                  zipper =
                    "((selection((focus Left)(content())(mode \
                     Normal)(anchor_caret Outer)(smart_rounded \
@@ -268,9 +269,8 @@ let exercise : Exercise.t =
                     99e9c2cd-80ca-4a1e-8a2b-6c8d3a529c1a)(content(Whitespace\"\\n\")))))((Grout((id \
                     3b710475-5b43-4e13-b7f3-323880c553ac)(shape Convex)(spaces \
                     0))))))(ancestors())))(caret \
-                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                    -1)(pinned_stack())(indicated_call())(time())(seq \
-                    0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                    -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                  backup_text =
                    "test not(false) end;\ntest not(not(true)) end;\n\194\191\n";
                };
@@ -279,6 +279,7 @@ let exercise : Exercise.t =
            };
          your_impl =
            {
+             format = 2;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -319,9 +320,8 @@ let exercise : Exercise.t =
                 33139dcf-83e0-47f9-97d9-9bf090573326)(content(Whitespace\" \
                 \")))))((Grout((id 2f69627f-253b-4d80-af1b-d2321abf0fbe)(shape \
                 Convex)(spaces 0))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                -1)(pinned_stack())(indicated_call())(time())(seq \
-                0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
              backup_text =
                "let odd: Int -> Bool =\n  fun n ->\194\191\nin \194\191\n";
            };
@@ -330,6 +330,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
+                   format = 2;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -378,9 +379,8 @@ let exercise : Exercise.t =
                       \")))))((Grout((id \
                       1c84de0f-5625-4704-9b2f-d0b97e6a9bd3)(shape \
                       Convex)(spaces 0))))))(ancestors())))(caret \
-                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                      -1)(pinned_stack())(indicated_call())(time())(seq \
-                      0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                      -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                    backup_text =
                      "let odd: Int -> Bool =\n  fun x -> false\nin \194\191\n";
                  };
@@ -389,6 +389,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
+                   format = 2;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -437,9 +438,8 @@ let exercise : Exercise.t =
                       \")))))((Grout((id \
                       0b3175f5-9638-44ba-9d58-1b311dfa7264)(shape \
                       Convex)(spaces 0))))))(ancestors())))(caret \
-                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                      -1)(pinned_stack())(indicated_call())(time())(seq \
-                      0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                      -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                    backup_text =
                      "let odd: Int -> Bool =\n  fun x -> true\nin \194\191\n";
                  };
@@ -448,6 +448,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
+                   format = 2;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -595,9 +596,8 @@ let exercise : Exercise.t =
                       68fc234f-0497-4d94-9d78-be550e4c7490)(content(Whitespace\"\\n\")))))((Grout((id \
                       561709df-4ca9-4cd7-b7cd-915dab6bd3ec)(shape \
                       Convex)(spaces 0))))))(ancestors())))(caret \
-                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                      -1)(pinned_stack())(indicated_call())(time())(seq \
-                      0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                      Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                      -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                    backup_text =
                      "let odd: Int -> Bool =\n\
                      \  fun x -> if x < 0 then odd(-x)\n\
@@ -613,6 +613,7 @@ let exercise : Exercise.t =
            {
              tests =
                {
+                 format = 2;
                  zipper =
                    "((selection((focus Left)(content())(mode \
                     Normal)(anchor_caret Outer)(smart_rounded \
@@ -716,9 +717,8 @@ let exercise : Exercise.t =
                     27)))))))))(Secondary((id \
                     5e56d9c6-5039-421e-962d-a368419b98c8)(content(Whitespace\" \
                     \"))))))))))()))(ancestors())))(caret \
-                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                    -1)(pinned_stack())(indicated_call())(time())(seq \
-                    0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                    Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                    -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                  backup_text =
                    "test not(odd(0)) end;\n\
                     test odd(1) end;\n\

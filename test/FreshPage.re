@@ -46,6 +46,7 @@ let run = (m: EvalResult.Model.t, value): SameResults.run => {
 
 let check_cell =
     (
+      ~drawers,
       ~dynamics,
       (key, expected: CellEditor.Model.t),
       (name, actual: CellEditor.Model.t),
@@ -94,11 +95,28 @@ let check_cell =
       if (!Poly.equal(theorem_sites(state), theorem_sites(current))) {
         fail("different theorem sites");
       };
-      let (value, text) = printed(a);
-      let (shown, rendered) = printed(b);
-      if (!same(value, shown) || !String.equal(text, rendered)) {
-        let (expected, shown) = SameResults.excerpts(text, rendered);
-        fail("expected " ++ expected ++ ", shown " ++ shown);
+      /* Scratch and Documentation show the result in the probe drawers.
+         They have no second editor. Compare its settled value and the
+         actual samples below, including the last line. */
+      if (drawers && String.is_empty(key)) {
+        let settled_value = (m: EvalResult.Model.t) =>
+          switch (m.settled, m.display) {
+          | (
+              Some({ outcome: Ok(v), outdated: false, _ }),
+              Evaluation(Calculated(None)),
+            ) => v
+          | _ => fail("no current drawer result")
+          };
+        if (!same(settled_value(a), settled_value(b))) {
+          fail("different drawer results");
+        };
+      } else {
+        let (value, text) = printed(a);
+        let (shown, rendered) = printed(b);
+        if (!same(value, shown) || !String.equal(text, rendered)) {
+          let (expected, shown) = SameResults.excerpts(text, rendered);
+          fail("expected " ++ expected ++ ", shown " ++ shown);
+        };
       };
       let probes = r => EvalResult.Model.probe_results(r) |> Option.value_exn;
       Test_Evaluator_Prelude.check_same_samples(
@@ -145,6 +163,15 @@ let compare = (~errors, page) => {
   List.iter2_exn(
     cells(fresh),
     cells(page),
-    ~f=check_cell(~dynamics=current.globals.settings.core.dynamics),
+    ~f=
+      check_cell(
+        ~drawers=
+          switch (current.editors) {
+          | Scratch(_)
+          | Documentation(_) => true
+          | _ => false
+          },
+        ~dynamics=current.globals.settings.core.dynamics,
+      ),
   );
 };

@@ -8,18 +8,19 @@ let exercise : DerivationExercise.spec =
       max_points = 10;
       prelude =
         {
+          format = 2;
           zipper =
             "((selection((focus Left)(content())(mode Normal)(anchor_caret \
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
              4608e291-678c-449b-b492-663b763b207b)(shape Convex)(spaces \
              0))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
           backup_text = "\194\191\n";
         };
       setup =
         {
+          format = 2;
           zipper =
             "((selection((focus Left)(content())(mode Normal)(anchor_caret \
              Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -54,9 +55,8 @@ let exercise : DerivationExercise.spec =
              2fbff963-f2a2-4c85-923a-de38f337bec7)(content(Whitespace\" \
              \")))))((Grout((id 7b511b73-9d61-4a77-9114-579206175a33)(shape \
              Convex)(spaces 0))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
           backup_text = "let $ab = of_ctx [A /\\ B] end in \194\191\n";
         };
       rule_set = PropositionalLogic;
@@ -67,6 +67,7 @@ let exercise : DerivationExercise.spec =
                 {
                   jdmt =
                     {
+                      format = 2;
                       zipper =
                         "((selection((focus Left)(content())(mode \
                          Normal)(anchor_caret Outer)(smart_rounded \
@@ -89,9 +90,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          6c695218-ee9a-4082-9a66-6099cff1ba35)(form(Tok \
                          B))(sort(Drv Exp)))))()))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                       backup_text = "$ab |- A /\\ B\n";
                     };
                   rule = Some Assumption;
@@ -102,6 +102,7 @@ let exercise : DerivationExercise.spec =
                 {
                   jdmt =
                     {
+                      format = 2;
                       zipper =
                         "((selection((focus Left)(content())(mode \
                          Normal)(anchor_caret Outer)(smart_rounded \
@@ -146,9 +147,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          fcc47be3-2c2e-411d-a3d9-8760f269edac)(form(Tok \
                          A))(sort(Drv Exp))))))))))()))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                       backup_text = "[] |- (A /\\ B) ==> (B /\\ A)\n";
                     };
                   rule = Some Implies_I;
@@ -159,6 +159,7 @@ let exercise : DerivationExercise.spec =
                       {
                         jdmt =
                           {
+                            format = 2;
                             zipper =
                               "((selection((focus Left)(content())(mode \
                                Normal)(anchor_caret Outer)(smart_rounded \
@@ -181,9 +182,8 @@ let exercise : DerivationExercise.spec =
                                \"))))(Tile((id \
                                996cc49c-e5d7-4031-a076-1841a8639e8b)(form(Tok \
                                A))(sort(Drv Exp)))))()))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                             backup_text = "$ab |- B /\\ A\n";
                           };
                         rule = Some And_I;
@@ -194,6 +194,7 @@ let exercise : DerivationExercise.spec =
                             {
                               jdmt =
                                 {
+                                  format = 2;
                                   zipper =
                                     "((selection((focus Left)(content())(mode \
                                      Normal)(anchor_caret Outer)(smart_rounded \
@@ -209,9 +210,8 @@ let exercise : DerivationExercise.spec =
                                      dfd798d4-c53f-47bd-ad3c-1bf477457340)(form(Tok \
                                      B))(sort(Drv \
                                      Exp)))))()))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                                   backup_text = "$ab |- B\n";
                                 };
                               rule = Some And_E_R;
@@ -222,6 +222,7 @@ let exercise : DerivationExercise.spec =
                             {
                               jdmt =
                                 {
+                                  format = 2;
                                   zipper =
                                     "((selection((focus Left)(content())(mode \
                                      Normal)(anchor_caret Outer)(smart_rounded \
@@ -237,9 +238,8 @@ let exercise : DerivationExercise.spec =
                                      ce52b876-7256-448a-a000-98b39dc245e9)(form(Tok \
                                      A))(sort(Drv \
                                      Exp)))))()))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                                   backup_text = "$ab |- A\n";
                                 };
                               rule = Some And_E_L;

@@ -1,19 +1,21 @@
 open Util;
 
-/* Witness for incremental-eval cache invalidation when probing changes.
- * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type probe_targets =
-  | ProbeAll(SubexpProbeTargets.t)
-  | ProbeTargets(SubexpProbeTargets.t);
+/* With the pinned call and its distinct ids present in the program, so
+ * replacing an inner call site with a fresh id invalidates both its enclosing
+ * definition and any outer cached call (e.g. an inline lambda in `map`). */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type pin_witness = {
+  pinned: list(Id.t),
+  present: list(Id.t),
+};
 
-let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
-  switch (a, b) {
-  | (ProbeAll(a), ProbeAll(b))
-  | (ProbeTargets(a), ProbeTargets(b)) => SubexpProbeTargets.equal(a, b)
-  | (ProbeAll(_), ProbeTargets(_))
-  | (ProbeTargets(_), ProbeAll(_)) => false
-  };
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type probe_targets = {
+  all: bool,
+  own: SubexpProbeTargets.t,
+  full: list(Util.Id.t),
+  pin: option(pin_witness),
+};
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
@@ -25,12 +27,14 @@ type entry = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: Id.Map.t(entry),
-  targets: Sample.targets /* IDs of expressions/patterns to sample */
+  targets: Sample.targets,
+  pinned: option(list(Util.Id.t)),
 };
 
 let empty: t = {
   statics: Id.Map.empty,
   targets: Sample.no_targets,
+  pinned: None,
 };
 
 /* Observation and stream publication key only on PROPER program
@@ -50,15 +54,91 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
+/* The applications that make up the pinned call, and what they are in:
+ * outermost for the cached call itself, and any inner ones so that replacing
+ * an inner call with a fresh id invalidates its enclosing definition too. */
+/* Both a pin and a step drawer affect reuse at the sampled site
+   and in every enclosing program, even under an implicit type function. */
+let enclosing = (id, info) => [id, ...Info.all_ancestors_of(info)];
+
+let around_pinned =
+    (pinned: option(list(Id.t)), info_map: StaticsBase.Map.t)
+    : (Id.Map.t(unit), option(pin_witness)) =>
+  switch (pinned) {
+  | None => (Id.Map.empty, None)
+  | Some(call) =>
+    let (around, present_rev) =
+      List.fold_left(
+        call, ~init=(Id.Map.empty, []), ~f=((ids, present), id) =>
+        if (List.mem(present, id, ~equal=Id.equal)) {
+          (ids, present);
+        } else {
+          switch (Id.Map.find(info_map, id)) {
+          | None => (ids, present)
+          | Some(info) =>
+            let ids =
+              List.fold_left(enclosing(id, info), ~init=ids, ~f=(ids, id) =>
+                Id.Map.set(ids, ~key=id, ~data=())
+              );
+            (ids, [id, ...present]);
+          };
+        }
+      );
+    (
+      around,
+      Some({
+        pinned: call,
+        present: List.rev(present_rev),
+      }),
+    );
+  };
+
 /* Copies what statics says of the program (Info.program). */
 let of_info_map =
-    (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
+    (
+      ~probe_all: bool,
+      ~pinned: option(list(Util.Id.t)),
+      ~targets: Sample.targets,
+      info_map: StaticsBase.Map.t,
+    )
     : t => {
-  let entry_of = ({ co_ctx, probe_targets, _ }: Info.program, program_term) => {
+  let (around, witness) = around_pinned(pinned, info_map);
+  /* Retake only the stepped site and enclosing expressions, including
+     implicit type abstractions and casts. */
+  let full =
+    Id.Map.fold(
+      targets,
+      ~init=Id.Map.empty,
+      ~f=(~key as id, ~data as spec: Sample.capture_spec, acc) =>
+      switch (spec.full, Id.Map.find(info_map, id)) {
+      | (true, Some(info)) =>
+        List.fold(enclosing(id, info), ~init=acc, ~f=(acc, key) =>
+          Id.Map.add_multi(acc, ~key, ~data=id)
+        )
+      | _ => acc
+      }
+    );
+  /* A cast or fixpoint wrapped around the expression has a fresh id.
+     Its cache entry depends on exactly the sites of the wrapped program. */
+  let entry_of = (program: Info.program, program_term) => {
     program_term,
-    co_ctx,
-    probe_targets:
-      probe_all ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),
+    co_ctx: program.co_ctx,
+    /* Use the representative id even for a module separator, suffix or
+       inserted cast. All share the dependencies of the original term. */
+    probe_targets: {
+      let id = Exp.rep_id(program.program_term);
+      {
+        all: probe_all,
+        own: program.probe_targets,
+        full: Option.value(Id.Map.find(full, id), ~default=[]),
+        pin:
+          switch (witness) {
+          | Some(_) when Id.Map.mem(around, id) => witness
+          | None
+          | Some(_) => None
+          },
+      };
+    },
   };
   let with_inserted = ref([]);
   /* A ModuleStep runs just the remaining items. Share each suffix
@@ -133,5 +213,6 @@ let of_info_map =
        id (MakeTerm.re). */
     statics: Id.Map.remove(statics, Id.invalid),
     targets,
+    pinned,
   };
 };

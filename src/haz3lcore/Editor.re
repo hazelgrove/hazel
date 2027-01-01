@@ -191,11 +191,31 @@ module Update = {
     let+ zipper =
       Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
 
+    let zipper =
+      switch (a) {
+      | Probe(_) => zipper
+      | _
+          when
+            Action.is_edit(a) && Option.is_some(zipper.refractors.stepping) =>
+        Zipper.update_refractors(zipper, r =>
+          {
+            ...r,
+            stepping: None,
+          }
+        )
+      | _ => zipper
+      };
     Model.{
       root,
       state: {
         ...state,
-        zipper,
+        zipper:
+          Zipper.update_refractors(zipper, r =>
+            {
+              ...r,
+              line_edited: Action.is_program_edit(a),
+            }
+          ),
       },
       syntax,
       /* Clear is an edit for recalculation, but dismisses even an offer
@@ -209,7 +229,10 @@ module Update = {
       (
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
+        ~tail_probe=false,
         ~is_edited,
+        /* the run that new_dynamics come from */
+        ~run: Dynamics.run,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
         { syntax, state, root, pending_edit }: Model.t,
@@ -262,46 +285,67 @@ module Update = {
         syntax,
       );
 
-    /* 3. Probe effects: collision cleanup, auto-probe regeneration,
+    /* 3. Probe effects: collision cleanup, auto-probe placement,
      *    step-into focus resolution, and cursor reset. May mutate
      *    refractors (manuals/ephemerals). */
     let zipper =
       ProbeFocus.editor_effects(
-        ~is_edited=edited_here,
+        ~autoprobe_mode,
+        ~run,
         ~syntax,
         ~info_map=statics.info_map,
         ~dynamics=new_dynamics,
         zipper,
       );
 
-    /* 4. Handle auto probe (Off/Caret/All — see AutoProbe.t). */
+    /* Follow the last expression of the checked program. Moving its
+       probe to an unchecked id would force a check and a worker request
+       on each key. Turning the drawer off still removes it at once. */
+    let on = tail_probe && settings.dynamics;
+    let deferred = Option.is_some(statics.catch_up);
     let zipper =
-      switch (autoprobe_mode) {
-      | Off =>
-        AutoProbePerform.clear_autoprobe(
-          ~syntax,
-          ~info_map=statics.info_map,
-          zipper,
-        )
-      | Caret
-      | All =>
-        let z =
-          AutoProbePerform.update_autoprobe(
-            ~mode=autoprobe_mode,
+      /* A deleted target cannot keep a probe. Only place its replacement
+         once the new expression has been checked. */
+      on
+      && deferred
+      && Option.for_all(
+           zipper.refractors.tail_target,
+           ~f=ProbePerform.live_target(~syntax),
+         )
+        ? zipper
+        : AutoProbePerform.update_tail(
+            ~on=on && !deferred,
             ~syntax,
             ~info_map=statics.info_map,
             zipper,
           );
-        /* Resolve pending_probe_cursor again since update_autoprobe
-           may have set it after editor_effects already ran */
-        ProbeFocus.resolve_pending_probe_cursor(
-          ~dynamics=new_dynamics,
-          ~syntax,
-          ~info_map=statics.info_map,
-          z,
-        );
+
+    /* A stepper closes with its probe, which auto-probe and the program's
+       drawer remove here, and any other action before. */
+    let zipper =
+      switch (zipper.refractors.stepping) {
+      | Some({ probe_id, _ })
+          when !SampleFocusPerform.has_probe(probe_id, zipper) =>
+        Zipper.update_refractors(zipper, r =>
+          {
+            ...r,
+            stepping: None,
+          }
+        )
+      | Some(_)
+      | None => zipper
       };
 
+    /* Measure the probes that survived the focus and automatic probe updates. */
+    let syntax =
+      CachedSyntax.calculate(
+        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
+        zipper,
+        statics.info_map,
+        new_dynamics,
+        ~elaborated=Some(statics.elaborated),
+        syntax,
+      );
     Model.{
       root,
       state: {

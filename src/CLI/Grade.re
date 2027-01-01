@@ -210,7 +210,13 @@ let grade_submission = (submission_path: string): chapter => {
     | Ok(hw) => hw
     | Error(_) => refuse("the submission")
     };
-  hw.exercise_data |> List.map(~f=prepare_grade) |> List.map(~f=run => run());
+  let grades =
+    try(List.map(hw.exercise_data, ~f=prepare_grade)) {
+    | PersistentZipper.Unsupported_format(message) =>
+      eprintf("%s\n%!", message);
+      exit(1);
+    };
+  List.map(grades, ~f=run => run());
 };
 
 /* ---- Output: JSON ---- */

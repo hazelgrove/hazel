@@ -788,9 +788,12 @@ let sampled_readings =
             ~globals,
             ~model="Dynamic",
             ~dynamics={
-              samples,
-              sample_focus: Sample.Focus.init,
-              pinned_interval: None,
+              let shown = Shown.of_run(Sample.Focus.init, probes);
+              Dynamics.Info.{
+                samples,
+                shown,
+                line: Option.value_exn(Shown.line(id, shown)),
+              };
             },
             info,
           );
@@ -1198,9 +1201,12 @@ let tests = (
             ~globals=g,
             ~model="Dynamic",
             ~dynamics={
-              samples,
-              sample_focus: Sample.Focus.init,
-              pinned_interval: None,
+              let shown = Shown.of_run(Sample.Focus.init, probes);
+              Dynamics.Info.{
+                samples,
+                shown,
+                line: Option.value_exn(Shown.line(id, shown)),
+              };
             },
             info,
           );

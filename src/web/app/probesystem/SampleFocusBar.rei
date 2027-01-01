@@ -8,8 +8,7 @@ let needs_reflow: unit => bool;
 let view:
   (
     ~globals: Globals.t,
-    ~refractors: Haz3lcore.Refractors.t,
-    ~info_map: Language.Statics.Map.t,
-    ~indicated_id: option(Uuidm.t)
+    ~shown: Language.Shown.t,
+    ~info_map: Language.Statics.Map.t
   ) =>
   Virtual_dom.Vdom.Node.t;

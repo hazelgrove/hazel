@@ -30,40 +30,54 @@ let frame = (name: string): CallStack.frame => {
   fn_def_id: None,
 };
 
-/* A probe that sampled these values, one per call, with the focus on one. */
-let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
+/* A probe that sampled these values, one per call, with the focus on one and
+   perhaps a pin on another. */
+let probe = (~focus=0, ~pin=?, values: list(Exp.t)): ProjectorBase.info => {
   let stack = i => [frame("call" ++ string_of_int(i))];
   {
     id: Id.mk_str("probe"),
     syntax: [],
     statics: Some(statics),
-    dynamics:
-      Some({
-        samples:
-          List.mapi(values, ~f=(i, value): Sample.t =>
-            {
-              id: i,
-              syntax_id: Id.invalid,
-              value,
-              env: Sample.Env.empty,
-              call_stack: stack(i),
-              args: None,
-              frame: None,
-              time: 0.0,
-              seq: i,
-              origin: Probe,
-              step_start: i,
-              step_end: i,
-            }
-          ),
-        sample_focus: {
-          ...Sample.Focus.init,
-          call_stack: stack(focus),
-          index: 0,
-        },
-        pinned_interval: None,
-      }),
+    dynamics: {
+      let samples =
+        List.mapi(values, ~f=(i, value): Sample.t =>
+          {
+            id: i,
+            syntax_id: Id.invalid,
+            value,
+            env: Sample.Env.empty,
+            call_stack: stack(i),
+            args: None,
+            frame: None,
+            time: 0.0,
+            seq: i,
+            origin: Probe,
+            step_start: i,
+            step_end: i,
+          }
+        );
+      let shown =
+        Shown.of_run(
+          {
+            ...Sample.Focus.init,
+            calls: CallStack.ids_of_stack(stack(focus)),
+            index: 0,
+            pinned:
+              Option.map(pin, ~f=i => CallStack.ids_of_stack(stack(i))),
+          },
+          Id.Map.singleton(Id.invalid, samples),
+        );
+      Shown.line(Id.invalid, shown)
+      |> Option.map(~f=(line): Dynamics.Info.t =>
+           {
+             samples,
+             line,
+             shown,
+           }
+         );
+    },
     elaborated: None,
+    program_value: false,
     utility: ProjectorInfo.utility_shown,
   };
 };
@@ -100,24 +114,37 @@ let drawer_rows = (info, model): int =>
   | Block(_) => 0
   };
 
-let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
+let in_window =
+    (
+      ~auto_rich_default=ProbeProj.Settings.s^.auto_rich_default,
+      window: Sample.Window.mode,
+      f: unit => 'a,
+    )
+    : 'a => {
   let before = ProbeProj.Settings.s^;
   ProbeProj.Settings.s :=
     {
       ...before,
       window,
+      auto_rich_default,
     };
   Exn.protect(~f, ~finally=() => ProbeProj.Settings.s := before);
 };
 
 /* What the probe draws, inline and in its drawer. Embedded code is its text. */
 let view =
-    (~parent=_ => Ui_effect.Ignore, ~indication=None, info, model)
+    (
+      ~local=_ => Ui_effect.Ignore,
+      ~parent=_ => Ui_effect.Ignore,
+      ~indication=None,
+      info,
+      model,
+    )
     : ProjectorBase.View.t =>
   ProbeProj.M.view({
     model,
     info,
-    local: _ => Ui_effect.Ignore,
+    local,
     parent,
     view_typ: ProjectorStubs.view_typ,
     view_seg:
@@ -173,6 +200,43 @@ let tall_text = (lines: int): Exp.t =>
   );
 
 let card: Exp.t = CardSyntax.card_to_exp((Hearts, Ace));
+
+/* A card needs the same space whether chosen by the user or recognized
+   automatically, even when another call has focus. Text takes one row here. */
+let auto_card = (window, values, ()) =>
+  in_window(
+    ~auto_rich_default=true,
+    window,
+    () => {
+      let info = probe(values);
+      let show = update(info, ToggleDrawerMode);
+      let automatic = show(plain);
+      let chosen = show(model_of("card"));
+      let rows = drawer_rows(info, chosen);
+      check(bool, "the chosen card spans rows", true, rows > 1);
+      let expect = (model, cards, height) => {
+        check(
+          int,
+          "cards shown",
+          cards,
+          count(drawer(info, model), ".card-scene"),
+        );
+        check(int, "reserved rows", height, drawer_rows(info, model));
+      };
+      expect(automatic, 1, rows);
+      let text = update(info, ToggleAutoRich, automatic);
+      expect(text, 0, 1);
+      expect(update(info, ToggleAutoRich, text), 1, rows);
+      in_window(
+        ~auto_rich_default=false,
+        window,
+        () => {
+          expect(automatic, 0, 1);
+          expect(chosen, 1, rows);
+        },
+      );
+    },
+  );
 
 let run: Ui_effect.t(unit) => unit = Ui_effect.Expert.handle(~on_exn=raise);
 
@@ -253,9 +317,187 @@ let with_keyboard = (f: keyboard => unit): unit => {
   );
 };
 
+/* A probe without information displays its empty state inline. */
+let absent = () => {
+  let entry = model_of("table");
+  let info = probe([table(1)]);
+  List.iter(
+    [
+      {
+        ...info,
+        dynamics: None,
+      },
+      {
+        ...info,
+        statics: None,
+      },
+    ],
+    ~f=missing => {
+      check(
+        bool,
+        "no drawer node",
+        true,
+        Option.is_none(view(missing, entry).below),
+      );
+      check(int, "no empty row", 0, drawer_rows(missing, entry));
+    },
+  );
+};
+
+module Drag = {
+  module Js = Js_of_ocaml.Js;
+  let js = Js.Unsafe.inject;
+
+  /* The node on which the browser captured the pointer can be patched
+     with a different sample before the next move. */
+  let element = () =>
+    Js.Unsafe.eval_string(
+      {|(() => {
+      const text = {classList:{contains:()=>true},
+        getBoundingClientRect:()=>({left:0,top:0})};
+      // Handler.trigger proxies each object read anew. A function
+      // keeps the identity of currentTarget between browser events.
+      return Object.assign(function element() {}, {firstChild:text,querySelector:()=>text,
+        setPointerCapture(){},hasPointerCapture:()=>true,releasePointerCapture(){}});
+    })()|},
+    );
+  let fire = (element, local, focus, event_name, width) => {
+    let info = probe(~focus, [tall_text(2), tall_text(3)]);
+    let node =
+      view(~local, info, update(info, SetDrawerMode(true), plain)).below
+      |> Option.value_exn
+      |> H.unsafe_convert_exn
+      |> H.select(~selector=".value")
+      |> List.hd_exn;
+    let nothing = js(Js.wrap_callback(_ => ()));
+    H.trigger(
+      node,
+      ~event_name,
+      ~extra_fields=[
+        ("shiftKey", js(Js._true)),
+        ("ctrlKey", js(Js._false)),
+        ("altKey", js(Js._false)),
+        ("metaKey", js(Js._false)),
+        ("currentTarget", element),
+        ("target", element),
+        ("clientX", js(Js.float(Float.of_int(width * 10)))),
+        ("clientY", js(Js.float(0.))),
+        ("button", js(0)),
+        ("buttons", js(1)),
+        ("pointerId", js(1)),
+        ("preventDefault", nothing),
+        ("stopPropagation", nothing),
+      ],
+    );
+  };
+  let resize = widths => {
+    let changes = ref([]);
+    let local = a =>
+      Ui_effect.of_thunk(() => {
+        switch (ProbeProj.action_of_sexp(ProbeProj.M.sexp_of_action(a))) {
+        | ChangeLength(id, n) => changes := [(id, n), ...changes^]
+        | _ => Alcotest.fail("unexpected action while resizing")
+        }
+      });
+    let body = Js.Unsafe.eval_string({|({classList:{add(){},remove(){}}})|});
+    FakePage.with_props(FakePage.document(), [("body", body)], () =>
+      in_window(
+        Single,
+        () => {
+          let event = fire(element(), local);
+          event(1, "onpointerdown", 10);
+          List.iteri(
+            widths,
+            ~f=(i, width) => {
+              ProbeProj.Settings.go(ToggleWindow);
+              event((i + 1) mod 2, "onmousemove", width);
+            },
+          );
+          event(1, "onpointerup", 20);
+          event(1, "onmousemove", 70);
+        },
+      )
+    );
+    check(
+      list(pair(int, int)),
+      "only the pressed sample, until release",
+      List.map(widths, ~f=n => (1, n)),
+      List.rev(changes^),
+    );
+    true;
+  };
+};
+
+/* Changing the visible calls during a drag cannot resize a different call. */
+let drag =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=30,
+    "a drag follows the pressed sample through One and Many until release",
+    QCheck.make(
+      ~print=QCheck.Print.(list(int)),
+      QCheck.Gen.(list_size(int_range(1, 5), int_range(5, 90))),
+    ),
+    Drag.resize,
+  );
+
+let inline_pin = () => {
+  let pin = probe([G.int(1)]);
+  let inline =
+    ProbeProj.tail_model
+    |> Sexplib.Sexp.of_string
+    |> ProbeProj.M.model_of_sexp
+    |> update(pin, ToggleDrawerMode);
+  (pin, inline);
+};
+
+/* A pin hides the samples of other calls, also the one clicked before. The
+   drawer draws the pinned call's table and has exactly the rows for it. */
+let pinned_table = () =>
+  List.iter(
+    [(2, 9), (9, 2)],
+    ~f=((clicked, pinned)) => {
+      let info = probe(~focus=0, ~pin=1, [table(clicked), table(pinned)]);
+      let model = model_of("table");
+      in_window(
+        Single,
+        () => {
+          let header_and_rows = pinned + 1;
+          check(
+            int,
+            "drawn",
+            header_and_rows,
+            count(drawer(info, model), "tr"),
+          );
+          check(int, "reserved", header_and_rows, drawer_rows(info, model));
+        },
+      );
+    },
+  );
+
 let tests = (
   "ProbeDrawer",
-  [
+  drag
+  @ [
+    test_case("press the second sample, switch to Many and drag", `Quick, () =>
+      ignore(Drag.resize([40, 20]))
+    ),
+    test_case("an absent drawer reserves no space", `Quick, absent),
+    test_case(
+      "the pinned call's table, in the rows for it",
+      `Quick,
+      pinned_table,
+    ),
+    test_case(
+      "a card in a probe clears the next line",
+      `Quick,
+      auto_card(Single, [card]),
+    ),
+    test_case(
+      "a card beside a focused number clears the next line",
+      `Quick,
+      auto_card(Many, [G.int(1), card]),
+    ),
     test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,
@@ -489,41 +731,38 @@ let tests = (
       },
     ),
     test_case(
-      "pinning the enclosing call pins the call the sample came from",
+      "P pins the call a sample is of, or came from",
       `Quick,
       () => {
         let samples =
           (probe([table(1)]).dynamics |> Option.value_exn).samples;
         let sample = List.hd_exn(samples);
-        let pin = (call_stack): option(CallStack.t) =>
-          switch (
-            ProbeProj.enclosing_call_pin({
-              ...sample,
-              call_stack,
-            })
-          ) {
-          | Some(TogglePin(stack)) => Some(stack)
-          | Some(_)
-          | None => None
-          };
-        let inner = [frame("inner"), frame("outer")];
-        check(
-          bool,
-          "whole stack",
-          true,
-          Option.equal(CallStack.equal, Some(inner), pin(inner)),
+        let pins = (~frame=None, call_stack, expected) =>
+          check(
+            bool,
+            "what P pins",
+            true,
+            Option.equal(
+              Poly.equal,
+              expected,
+              ProbeProj.pin({
+                ...sample,
+                call_stack,
+                frame,
+              }),
+            ),
+          );
+        let (inner, outer) = (frame("inner"), frame("outer"));
+        pins(
+          [inner, outer],
+          Some(SampleFocus(TogglePin([inner.id, outer.id]))),
         );
-        check(
-          bool,
-          "no call, no pin",
-          true,
-          Option.is_none(
-            ProbeProj.enclosing_call_pin({
-              ...sample,
-              call_stack: [],
-            }),
-          ),
+        pins(
+          ~frame=Some(inner),
+          [outer],
+          Some(Probe(Pin([inner.id, outer.id]))),
         );
+        pins([], None);
       },
     ),
     test_case(
@@ -789,7 +1028,7 @@ let tests = (
           "captured",
           true,
           switch (focused^) {
-          | [SampleFocus(Capture(capture, _))] =>
+          | [SampleFocus(Capture(capture))] =>
             Poly.equal(capture, Sample.capture_of_sample(sample))
           | _ => false
           },
@@ -1115,6 +1354,29 @@ let tests = (
           "tuple with label hole in drawer keeps _=",
           "(? = 1, _ = 2)",
           drawer_text(eval_value("(?=1, _=2)")),
+        );
+      },
+    ),
+    test_case(
+      "an inline pin restored as the program value of 1",
+      `Quick,
+      () => {
+        let (pin, inline) = inline_pin();
+        check(
+          bool,
+          "inline while pinned",
+          true,
+          Option.is_none(view(pin, inline).below),
+        );
+        let final = {
+          ...pin,
+          program_value: true,
+        };
+        check(
+          int,
+          "below the program when switched back on",
+          1,
+          count(drawer(final, inline), ".sample"),
         );
       },
     ),

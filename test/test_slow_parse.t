@@ -10,9 +10,9 @@ keeping the excerpt on the same line.
   $ sed -n 's/^SLOW PARSE (cli, .* | head: /head: /p' notes
   head: let x = f y in\nx
 
-A current submission with an unreadable zipper loads from its backup text. The warning
-must stay out of the grades on stdout, which are read as JSON. The id is that
-of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
+A damaged editor in a current submission loads from its backup text. Keep
+the diagnostic out of the grades on stdout, which are read as JSON. The
+id is that of the Recursive Fibonacci exercise.
 
   $ cat > exercise.sexp <<'EOF'
   > ((cur_exercise 12f5e34d-d211-4332-91e2-815e9e183885)
@@ -20,7 +20,7 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   >   ((12f5e34d-d211-4332-91e2-815e9e183885
   >     (PCode
   >      ((editors
-  >        ((YourImpl ((zipper stale) (backup_text "let x = 1 in x")))))
+  >        ((YourImpl ((format 2) (zipper damaged) (backup_text "let x = 1 in x")))))
   >       (title t) (hidden_bugs ()) (prompt p)
   >       (point_distribution
   >        ((test_validation 1) (mutation_testing 1) (impl_grading 1)))
@@ -33,18 +33,18 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   >   documentation: "", configuration: "", log: "", exercise};
   > const write = (name, value) => fs.writeFileSync(name, JSON.stringify(value));
   > write("old.json", data);
-  > write("wrong.json", {format: 0, data});
-  > write("old-exercise.json", {format: 1, data});
-  > const submission = answers => ({format: 1, data: {...data,
-  >   exercise: "((format 1)(data " + answers + "))"}});
+  > write("wrong.json", {...data, format: 0});
+  > write("old-exercise.json", {...data, format: 2});
+  > const submission = answers => ({format: 2, ...data,
+  >   exercise: "((format 2)(data " + answers + "))"});
   > write("submission.json", submission(exercise));
   > const bad = "(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ()))";
   > write("mixed.json", submission(exercise.trimEnd().slice(0, -3) + bad + ")))"))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
   $ node -p 'require("./grades.json")[0].report.overall.join("/")'
   0/4
-  $ grep '^Warning' notes
-  Warning: using backup text! Serialization may be for an older version of Hazel.
+  $ grep '^The saved editor' notes
+  The saved editor is damaged. Restoring its program text.
 
 Neither grader may issue a partial grade when a later exercise is unreadable.
 The first answer would warn on evaluation, so only the refusal should appear.
@@ -71,6 +71,15 @@ Both grading commands must refuse old formats before opening the output.
   [1]
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json old-exercise.json --output report
   This file was exported by a different version of Hazel and can't be imported.
+  [1]
+  $ cat report
+  untouched
+
+A readable backup cannot substitute for an editor saved in a different format.
+
+  $ sed 's/YourImpl ((format 2)/YourImpl ((format 1)/' submission.json > other.json
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report other.json --output report
+  Unsupported Hazel editor format 1 (expected 2)
   [1]
   $ cat report
   untouched

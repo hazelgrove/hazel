@@ -35,6 +35,7 @@ let cancel: unit => unit;
 /* A number for a new request. */
 let new_request_id: unit => int;
 /* Whether the page has cancelled since this request. */
+let consumed: int => unit;
 let is_abandoned: int => bool;
 let get_worker:
   unit =>

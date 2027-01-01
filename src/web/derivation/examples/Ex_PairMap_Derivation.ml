@@ -13,19 +13,20 @@ let exercise : DerivationExercise.spec =
       max_points = 10;
       prelude =
         {
+          format = 2;
           zipper =
             "((selection((focus Left)(content())(mode Normal)(anchor_caret \
              Outer)(smart_rounded false)))(relatives((siblings(((Secondary((id \
              29da2b63-dd10-4b81-9217-90aa5176215b)(content(Whitespace\" \
              \")))))((Grout((id bbfcab4e-72c2-48dd-bc9e-fa4ae356e50c)(shape \
              Convex)(spaces 0))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
           backup_text = " \194\191\n";
         };
       setup =
         {
+          format = 2;
           zipper =
             "((selection((focus Left)(content())(mode Normal)(anchor_caret \
              Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -154,9 +155,8 @@ let exercise : DerivationExercise.spec =
              a5598551-0275-4593-870d-bfdb08259d4a)(content(Whitespace\"\\n\")))))((Grout((id \
              7f089dd8-7a3b-421f-8fd7-fe113b5ef3f6)(shape Convex)(spaces \
              0))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
           backup_text =
             "let $tau_pm = of_alfa_typ (Bool -> Bool) -> (Bool * Bool) -> \
              (Bool * Bool) end in\n\
@@ -172,6 +172,7 @@ let exercise : DerivationExercise.spec =
                 {
                   jdmt =
                     {
+                      format = 2;
                       zipper =
                         "((selection((focus Left)(content())(mode \
                          Normal)(anchor_caret Outer)(smart_rounded \
@@ -237,9 +238,8 @@ let exercise : DerivationExercise.spec =
                          83c34125-0287-4bdc-b506-b443ed26cc4e)(form(Tok \
                          Bool))(sort(Drv \
                          Typ))))))))))()))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                       backup_text =
                         "$gamma_pm |- (fun z -> if z then False else True) <= \
                          (Bool -> Bool)\n";
@@ -252,6 +252,7 @@ let exercise : DerivationExercise.spec =
                       {
                         jdmt =
                           {
+                            format = 2;
                             zipper =
                               "((selection((focus Left)(content())(mode \
                                Normal)(anchor_caret Outer)(smart_rounded \
@@ -295,9 +296,8 @@ let exercise : DerivationExercise.spec =
                                cd00bf6c-a9fc-4c63-80d9-676b88d196c0)(form(Tok \
                                Bool))(sort(Drv \
                                Typ)))))()))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                             backup_text =
                               "$gamma_pmz |- (if z then False else True) <= Bool\n";
                           };
@@ -309,6 +309,7 @@ let exercise : DerivationExercise.spec =
                             {
                               jdmt =
                                 {
+                                  format = 2;
                                   zipper =
                                     "((selection((focus Left)(content())(mode \
                                      Normal)(anchor_caret Outer)(smart_rounded \
@@ -333,9 +334,8 @@ let exercise : DerivationExercise.spec =
                                      bb2ba9dd-34bc-4c36-8d13-bc16151d45a9)(form(Tok \
                                      Bool))(sort(Drv \
                                      Typ)))))()))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                                   backup_text = "$gamma_pmz |- z <= Bool\n";
                                 };
                               rule = Some A_Subsumption;
@@ -346,6 +346,7 @@ let exercise : DerivationExercise.spec =
                                   {
                                     jdmt =
                                       {
+                                        format = 2;
                                         zipper =
                                           "((selection((focus \
                                            Left)(content())(mode \
@@ -374,9 +375,8 @@ let exercise : DerivationExercise.spec =
                                            0f5eb434-418e-474e-82c8-4e0f29c1a3f4)(form(Tok \
                                            Bool))(sort(Drv \
                                            Typ)))))()))(ancestors())))(caret \
-                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                           -1)(pinned_stack())(indicated_call())(time())(seq \
-                                           0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                           -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                                         backup_text =
                                           "$gamma_pmz |- z => Bool\n";
                                       };
@@ -389,6 +389,7 @@ let exercise : DerivationExercise.spec =
                             {
                               jdmt =
                                 {
+                                  format = 2;
                                   zipper =
                                     "((selection((focus Left)(content())(mode \
                                      Normal)(anchor_caret Outer)(smart_rounded \
@@ -413,9 +414,8 @@ let exercise : DerivationExercise.spec =
                                      83acbdcc-5b02-471f-9648-fbe908d87345)(form(Tok \
                                      Bool))(sort(Drv \
                                      Typ)))))()))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                                   backup_text = "$gamma_pmz |- False <= Bool\n";
                                 };
                               rule = Some A_Subsumption;
@@ -426,6 +426,7 @@ let exercise : DerivationExercise.spec =
                                   {
                                     jdmt =
                                       {
+                                        format = 2;
                                         zipper =
                                           "((selection((focus \
                                            Left)(content())(mode \
@@ -455,9 +456,8 @@ let exercise : DerivationExercise.spec =
                                            9dd12390-1b5e-4c8f-bc7e-8db6fe5f7ff6)(form(Tok \
                                            Bool))(sort(Drv \
                                            Typ)))))()))(ancestors())))(caret \
-                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                           -1)(pinned_stack())(indicated_call())(time())(seq \
-                                           0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                           -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                                         backup_text =
                                           "$gamma_pmz |- False => Bool\n";
                                       };
@@ -470,6 +470,7 @@ let exercise : DerivationExercise.spec =
                             {
                               jdmt =
                                 {
+                                  format = 2;
                                   zipper =
                                     "((selection((focus Left)(content())(mode \
                                      Normal)(anchor_caret Outer)(smart_rounded \
@@ -494,9 +495,8 @@ let exercise : DerivationExercise.spec =
                                      f1c7e487-303d-4c83-9556-408b9be0ef20)(form(Tok \
                                      Bool))(sort(Drv \
                                      Typ)))))()))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                                   backup_text = "$gamma_pmz |- True <= Bool\n";
                                 };
                               rule = Some A_Subsumption;
@@ -507,6 +507,7 @@ let exercise : DerivationExercise.spec =
                                   {
                                     jdmt =
                                       {
+                                        format = 2;
                                         zipper =
                                           "((selection((focus \
                                            Left)(content())(mode \
@@ -536,9 +537,8 @@ let exercise : DerivationExercise.spec =
                                            f3b62cbc-86b5-441c-b397-de4e1b911b69)(form(Tok \
                                            Bool))(sort(Drv \
                                            Typ)))))()))(ancestors())))(caret \
-                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                           -1)(pinned_stack())(indicated_call())(time())(seq \
-                                           0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                           -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                                         backup_text =
                                           "$gamma_pmz |- True => Bool\n";
                                       };
@@ -553,6 +553,7 @@ let exercise : DerivationExercise.spec =
                 {
                   jdmt =
                     {
+                      format = 2;
                       zipper =
                         "((selection((focus Left)(content())(mode \
                          Normal)(anchor_caret Outer)(smart_rounded \
@@ -640,9 +641,8 @@ let exercise : DerivationExercise.spec =
                          863dc5ed-77f4-4df0-8624-740a7c10c6db)(form(Tok \
                          Bool))(sort(Drv \
                          Typ))))))))))()))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                       backup_text =
                         "$gamma_pm |- pairmap (fun z -> if z then False else \
                          True) => (Bool * Bool) -> (Bool * Bool)\n";
@@ -655,6 +655,7 @@ let exercise : DerivationExercise.spec =
                       {
                         jdmt =
                           {
+                            format = 2;
                             zipper =
                               "((selection((focus Left)(content())(mode \
                                Normal)(anchor_caret Outer)(smart_rounded \
@@ -678,9 +679,8 @@ let exercise : DerivationExercise.spec =
                                82ac6a15-fa28-4bf4-91e6-ba966d431822)(form(Tok \
                                $tau_pm))(sort(Drv \
                                Typ)))))()))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
                             backup_text = "$gamma_pm |- pairmap => $tau_pm\n";
                           };
                         rule = Some S_Var;

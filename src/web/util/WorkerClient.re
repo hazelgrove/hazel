@@ -40,6 +40,9 @@ let new_request_id = (): int => {
   last_request_id := last_request_id^ + 1;
   last_request_id^;
 };
+/* A single cell has now spent its final answer. A restored pending
+   copy can no longer wait for it. A batch can still owe other cells. */
+let consumed = id => last_abandoned := max(id, last_abandoned^);
 let is_abandoned = (request_id: int): bool => request_id <= last_abandoned^;
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);

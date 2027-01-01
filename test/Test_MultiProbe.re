@@ -586,13 +586,6 @@ let module_sig_tests = [
         let MakeTerm.{ term, _ } = MakeTerm.go(Zipper.unselect_and_zip(z));
         let (info_map, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-        let syntax =
-          CachedSyntax.mk(
-            ~show_implicit_quantifiers=true,
-            z,
-            ~info_map,
-            ~dyn_map=Id.Map.empty,
-          );
         let ids =
           Id.Map.to_alist(info_map)
           |> List.filter_map(~f=((id, i: Info.t)) =>
@@ -628,11 +621,11 @@ let module_sig_tests = [
                 | _ => false
                 },
               );
-            let toggle = ProbePerform.toggle_statics(~syntax, id, info_map);
+            let toggle = ProbePerform.toggle_statics(id, info_map);
             let shown = toggle(z);
             check_visible(true, shown);
             check_visible(false, toggle(shown));
-            let place = ProbePerform.place_statics_at(~syntax, id, info_map);
+            let place = ProbePerform.place_statics_at(id, info_map);
             let placed = place(place(z));
             check_visible(true, placed);
             check_visible(

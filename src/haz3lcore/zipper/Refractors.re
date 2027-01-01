@@ -63,6 +63,26 @@ let empty_multi_state = {
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type request_kind =
+  /* adding or focusing a probe: always captures */
+  | Explicit
+  /* the automatic requests (post-edit alignment, new autoprobe lines,
+     autoprobe re-anchoring): move the focus only to fill a gap, i.e. when
+     the probe would otherwise show ⊖ */
+  | Fill_gap
+  /* unpinning: moves the focus only if its call has no sample */
+  | If_lost;
+
+/* A request to move the sample focus to the first of these probes that
+   evaluation gives samples. THE LIFE OF A REQUEST, in ProbeFocus.re, says
+   what sets it and what ends it. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type pending_probe_cursor = {
+  ids: list(Id.t),
+  kind: request_kind,
+};
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   manuals: RefractorList.t,
   multis: multi_state,
@@ -70,10 +90,20 @@ type t = {
   /* anchor ids of the top-level def being auto-probed; usually one (the body),
      but `let f(args) = body` sugar also anchors the param pattern, so it's a list. */
   autoprobe_target: list(Id.t),
-  /* When a probe is added, this stores the target IDs (in lexical order)
-     so that when evaluation results return, we can set the sample focus
-     to the first sample of the first probe that has samples. */
-  pending_probe_cursor: option(list(Id.t)),
+  /* A program's result and the exact sample being stepped are local to a cell. */
+  tail_target: option(Util.Id.t),
+  stepping: option(Language.Sample.span_ref),
+  /* That anchor is the whole program's, which Auto Probe's All mode takes. */
+  [@sexp.bool]
+  autoprobe_all: bool,
+  pending_probe_cursor: option(pending_probe_cursor),
+  /* The last action edited the program, and has not yet requested the focus
+     for the line it edited: the next pass, which has the program after the
+     edit, does that (ProbeFocus.request_edited_line). Kept in the state, and
+     set by the action, because undo and redo, which restore a state, are no
+     edits. */
+  [@sexp.bool]
+  line_edited: bool,
 };
 
 let init = {
@@ -81,15 +111,21 @@ let init = {
   multis: empty_multi_state,
   sample_focus: Language.Sample.Focus.init,
   autoprobe_target: [],
+  autoprobe_all: false,
+  tail_target: None,
+  stepping: None,
   pending_probe_cursor: None,
+  line_edited: false,
 };
 
-let kind_at = (id: Id.t, refractors: t): option(ProjectorCore.Kind.t) =>
+let entry_at = (id: Id.t, refractors: t): option(entry) =>
   Option.first_some(
     List.Assoc.find(refractors.manuals, id, ~equal=Id.equal),
     Id.Map.find(refractors.multis.ephemerals, id),
-  )
-  |> Option.map(~f=(entry: entry) => entry.kind);
+  );
+
+let kind_at = (id: Id.t, refractors: t): option(ProjectorCore.Kind.t) =>
+  entry_at(id, refractors) |> Option.map(~f=(entry: entry) => entry.kind);
 
 /* Whether the probe on this term takes part in choosing the sample focus.
  * Every automatic choice of a call asks this, or draws from

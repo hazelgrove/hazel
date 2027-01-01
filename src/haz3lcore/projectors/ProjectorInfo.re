@@ -94,21 +94,25 @@ let utility_hidden =
     ExpToSegment.in_scope_everywhere,
   );
 
-/* The pinned span's step interval, when a sample resolves it. */
-let pinned_interval =
-    (~sample_focus: Sample.Focus.t, dynamics: Dynamics.Map.t)
-    : option((int, int)) =>
-  switch (sample_focus.pinned_span) {
-  | None => None
-  | Some(r) =>
-    Dynamics.Map.lookup(r.probe_id, dynamics)
-    |> Option.value(~default=[])
-    |> List.find(~f=s => Sample.ref_matches(r, s))
-    |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
-  };
+/* the ⇓ toggle's probe: the probe on [tail] (Refractors.tail_target)
+   while it keeps the bare model, as it does when a pin or step-into makes
+   it manual. its drawer is drawn after the program's last line and
+   reserves no rows */
+let is_program_value =
+    (
+      ~tail: option(Id.t),
+      id: Id.t,
+      kind: ProjectorCore.Kind.t,
+      model: string,
+    )
+    : bool =>
+  Poly.equal(tail, Some(id))
+  && Poly.equal(kind, Probe)
+  && ProbeProj.is_bare(model);
 
 let mk_info =
     (
+      ~tail=None,
       ~show_implicit_quantifiers: bool,
       p: Piece.projector,
       ~sample_focus: Sample.Focus.t,
@@ -120,18 +124,22 @@ let mk_info =
   let info = Statics.Map.lookup(p.id, statics);
   {
     id: p.id,
+    program_value: is_program_value(~tail, p.id, p.kind, p.model),
     syntax: Piece.unparenthesize(p.syntax),
     statics: info,
     dynamics:
-      switch (Dynamics.Map.lookup(p.id, dynamics)) {
-      | Some(samples) =>
-        Some({
-          samples,
-          sample_focus,
-          pinned_interval: pinned_interval(~sample_focus, dynamics),
-        })
-      | None => None
-      },
+      Dynamics.Map.lookup(p.id, dynamics)
+      |> Option.bind(~f=samples => {
+           let shown = Shown.of_run(sample_focus, dynamics);
+           Shown.line(p.id, shown)
+           |> Option.map(~f=(line): Dynamics.Info.t =>
+                {
+                  samples,
+                  line,
+                  shown,
+                }
+              );
+         }),
     elaborated: {
       let (module P) = ProjectorInit.to_module(p.kind);
       if (P.elaborate_syntax) {

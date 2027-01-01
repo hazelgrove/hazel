@@ -836,6 +836,7 @@ let import_log_from =
   let data =
     Export.to_json({
       settings: "",
+      format: Haz3lcore.PersistentZipper.current_format,
       explainThisModel: "",
       scratch: "",
       tutorial: "",

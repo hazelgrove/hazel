@@ -1,7 +1,29 @@
 open Util;
 
+/* Saved editors and exports contain the probe focus in the zipper.
+   Check their format before any attempt at text recovery. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type format = int;
+exception Unsupported_format(string);
+let current_format = 2;
+let check_format = n =>
+  n == current_format
+    ? n
+    : raise(
+        Unsupported_format(
+          Printf.sprintf(
+            "Unsupported Hazel editor format %d (expected %d)",
+            n,
+            current_format,
+          ),
+        ),
+      );
+let format_of_sexp = data => check_format(format_of_sexp(data));
+let format_of_yojson = data => check_format(format_of_yojson(data));
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  format,
   zipper: string,
   backup_text: string,
 };
@@ -17,6 +39,7 @@ let to_string = z => MarkerParse.to_text(z);
    that genuinely end in blank lines lossless across a round-trip. */
 let persist = (zipper: Zipper.t) => {
   {
+    format: current_format,
     zipper: Zipper.sexp_of_t(zipper) |> Sexplib.Sexp.to_string,
     backup_text: to_string(zipper) ++ "\n",
   };
@@ -91,6 +114,7 @@ let persist_changed = (~text_only=false, ~original, zipper) => {
    intentional, so unpersist takes it without the stale-serialization
    warning. */
 let of_text = (text: string): t => {
+  format: current_format,
   zipper: "",
   backup_text: text,
 };
@@ -198,7 +222,7 @@ let unpersist = (persisted: t, ~root) =>
        backup text is what there is left to load. */
     | _ =>
       prerr_endline(
-        "Warning: using backup text! Serialization may be for an older version of Hazel.",
+        "The saved editor is damaged. Restoring its program text.",
       );
       from_backup_text(persisted.backup_text, ~root);
     };

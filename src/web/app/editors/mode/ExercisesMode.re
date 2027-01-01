@@ -314,17 +314,27 @@ module Store = {
 
   /* A nested decoder such as Id.t_of_sexp can raise its own exception. */
   let decode_exercise = sexp =>
-    Result.try_with(() => Model.persistent_exercise_of_sexp(sexp))
-    |> Result.ok;
+    switch (Result.try_with(() => Model.persistent_exercise_of_sexp(sexp))) {
+    | Ok(value) => Some(value)
+    | Error(Haz3lcore.PersistentZipper.Unsupported_format(_) as exn) =>
+      raise(exn)
+    /* An unreadable individual answer can still be skipped during import. */
+    | Error(_) => None
+    };
 
   /* Import All validates the file before saving the page. Apply the
      answers only after the imported settings are available. */
   let import = (~report=print_endline, data, ~exercise_specs) => {
     let exercise_export = read_export(data);
+    /* Reject an incompatible saved editor before saving any page or answer. */
+    let answers =
+      List.map(exercise_export.exercise_data, ~f=((key, raw)) =>
+        (key, decode_exercise(raw))
+      );
     (~settings, ~instructor_mode) => {
       StoreExerciseKey.save(exercise_export.cur_exercise);
-      List.iter(exercise_export.exercise_data, ~f=((key, value)) =>
-        switch (decode_exercise(value)) {
+      List.iter(answers, ~f=((key, value)) =>
+        switch (value) {
         | None =>
           report("Could not import exercise " ++ Id.to_string(key) ++ ".")
         | Some(value) =>
