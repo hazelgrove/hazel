@@ -46,7 +46,7 @@ exception Unreachable;
 
 /* Whether each of [ps] can have one of [qs] for itself that it fits: a
    matching in a bipartite graph, found by augmenting paths. */
-let each_has_own = (~fits, ps: list(Drv.Exp.t), qs: list(Drv.Exp.t)): bool => {
+let each_has_own = (~fits, ps, qs): bool => {
   let qs = Array.of_list(qs);
   let owner = Array.create(~len=Array.length(qs), None);
   /* Gives [p] a free one, or one whose owner can move to another. */
@@ -119,7 +119,7 @@ let fillable_ctx =
    but a structured hypothesis must agree with every member of its slot. */
 let common_slots = (contexts, required) => {
   let blank = p => DrvTerm.Any.is_hole(Exp(p));
-  let blanks = List.map(contexts, ~f=List.count(~f=blank));
+  let blanks = List.map(contexts, ~f=List.filter(~f=blank));
   let slots =
     List.map(
       required,
@@ -137,16 +137,30 @@ let common_slots = (contexts, required) => {
         is_complete(p) || blank(p) ? None : Some((i, p))
       )
     );
-  /* Each remaining entry, including a whole blank, can supply at most
-     one missing slot. Check the current context before trying another
-     assignment, even if it still has structured entries left. */
+  let fits = (members, p) =>
+    List.for_all(members, ~f=Drv.Exp.eq(~skip_hole=true, p));
+  /* A flexible entry might have taken the only slot another entry can
+     fill. Before continuing, match the missing slots of each context
+     to distinct remaining entries, including its whole blanks. */
   let covered = (slots, remaining) =>
-    List.for_alli(blanks, ~f=(i, n) =>
-      List.count(slots, ~f=((_, seen)) =>
-        !List.mem(seen, i, ~equal=Int.equal)
-      )
-      <= n
-      + List.count(remaining, ~f=((j, _)) => Int.equal(i, j))
+    List.for_alli(
+      blanks,
+      ~f=(i, holes) => {
+        let missing =
+          List.filter_map(slots, ~f=((members, seen)) =>
+            List.mem(seen, i, ~equal=Int.equal) ? None : Some(members)
+          );
+        List.length(missing) <= List.length(holes)
+        || {
+          let available =
+            List.filter_map(remaining, ~f=((j, p)) =>
+              Int.equal(i, j) ? Some(p) : None
+            )
+            @ holes;
+          List.length(missing) <= List.length(available)
+          && each_has_own(~fits, missing, available);
+        };
+      },
     );
   let rec place = (slots, remaining) =>
     switch (remaining) {
@@ -160,7 +174,7 @@ let common_slots = (contexts, required) => {
           )
           && place([([p], [i]), ...slots], rest)
         | [(members, seen) as slot, ...others] =>
-          List.for_all(members, ~f=Drv.Exp.eq(~skip_hole=true, p))
+          fits(members, p)
           && place(
                [
                  ([p, ...members], [i, ...seen]),

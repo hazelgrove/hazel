@@ -784,6 +784,19 @@ let test_contexts_with_holes = () => {
     and_step(fixed(), fixed(), partial @ [conj(v("Z"), hole())])
     == `Partial,
   );
+  /* Reserving space for Z still leaves just one choice for P29. */
+  let constrained = conj(List.last_exn(many), hole());
+  check(
+    bool,
+    "keep the only compatible fixed slot available",
+    true,
+    and_step(
+      fixed(),
+      fixed(),
+      List.tl_exn(partial) @ [constrained, conj(v("Z"), hole())],
+    )
+    == `Partial,
+  );
 };
 
 let test_s_if_gt = () => {
