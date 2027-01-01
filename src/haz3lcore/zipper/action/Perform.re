@@ -1097,19 +1097,29 @@ let room_for_operand = (z: Zipper.t) => {
   let (gap, rest) =
     switch (r) {
     | [Grout({ shape: Convex, _ }) as g, ...rest] => ([g], rest)
-    | _ => ([], r)
+    | [
+        Grout({ shape: Concave, _ }) | Secondary(_) | Projector(_) | Tile(_),
+        ..._,
+      ]
+    | [] => ([], r)
     };
-  /* Even without an operand hole, a letter after 'end' must start a
-     new token. Inside an empty pair the brackets already separate it. */
-  let needs_blank = (d, rs) =>
+  /* Even without an operand hole, a letter at the landing site must
+     start a new token instead of joining a neighboring word or '?'.
+     Look across empty gaps, which have zero width in source text. */
+  let rec first_token = (d, rs) =>
     switch (Relatives.pop(d, rs)) {
-    | Some((Tile(t), _))
-        when Tile.is_multidelimiter(t) || !List.is_empty(gap) =>
-      let text = Tile.token(t, Tile.l_shard(t));
-      Token.is_wordish(text)
+    | Some((p, rest)) when Piece.is_gap(p) => first_token(d, rest)
+    | Some((Tile(t), _)) => Some(Tile.token(t, Tile.l_shard(t)))
+    | Some((Grout(_) | Secondary(_) | Projector(_), _))
+    | None => None
+    };
+  let needs_blank = (d, rs) =>
+    switch (first_token(d, rs)) {
+    | Some(text) =>
+      Token.is_potential_operand(text)
       || !List.is_empty(gap)
-      && CompletionQuery.spaced_delimiter(text);
-    | _ => false
+      && CompletionQuery.spaced_delimiter(text)
+    | None => false
     };
   let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
   if (z.caret != Outer) {

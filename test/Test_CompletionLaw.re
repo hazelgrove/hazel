@@ -79,16 +79,24 @@ let with_operand_padding = (~chip, after, matches) => {
       };
     let l = String.prefix(f.text, f.focus);
     let r = String.drop_prefix(f.text, f.focus);
+    let joins_letter = s =>
+      !String.is_empty(s)
+      && Token.is_potential_operand(fst(Token.split_nth(s, 1)));
     let left =
       String.is_suffix(l, ~suffix=" ")
       && (
         hole
-        || String.length(l) > 1
-        && Char.is_alpha(l.[String.length(l) - 2])
+        || {
+          let before = String.drop_suffix(l, 1);
+          !String.is_empty(before)
+          && Token.is_potential_operand(
+               snd(Token.split_nth(before, Token.length(before) - 1)),
+             );
+        }
       );
     let right =
       String.is_prefix(r, ~prefix=" ")
-      && (hole || String.length(r) > 1 && Char.is_alpha(r.[1]));
+      && (hole || joins_letter(String.drop_prefix(r, 1)));
     left
     && matches(String.drop_suffix(l, 1) ++ r)
     || right
@@ -1243,6 +1251,7 @@ let unfinished = {
   let* (left, right, expected) =
     oneof_list([
       ("let " ++ name ++ String.make(gap, ' '), "in", Some(3)),
+      ("let " ++ name, " 1 in " ++ word, Some(5)),
       ("if(", "then", Some(2)),
       ("type", "{type", None),
       ("module M:T{let[1;type", "}", None),
@@ -1250,6 +1259,8 @@ let unfinished = {
       ("type " ++ name, "{type " ++ name ++ "==a=1}in", None),
       ("module:a", "{let " ++ name ++ " == b = 1}", None),
       ("", name ++ ")", Some(3)),
+      ("", name ++ ")then", Some(3)),
+      ("", name ++ ")" ++ word, Some(3)),
       ("if " ++ word ++ " ", "", None),
       ("let x = case(" ++ name ++ ")", "in x", Some(8)),
       ("", ") )", None),
