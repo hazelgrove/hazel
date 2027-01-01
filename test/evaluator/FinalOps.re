@@ -2,12 +2,54 @@
    Calling the primitive again would make a broken primitive its own excuse. */
 open Language;
 
-/* On Node, enough bits even in the lower bound |base| >= 2^(bits-1)
-   witness that the result cannot fit. Zero and units never overflow. */
-let oversized_power = (base, exponent) => {
-  let bits = Z.numbits(Bigint.to_zarith_bigint(base));
-  let lower = Bigint.of_int(bits - 1);
-  Bigint.(lower * exponent >= of_int(1073741824));
+/* Node permits up to 2^30 bits. For q = floor(limit / n), only a
+   base between 2^q and 2^(q+1) can need a closer look. Shifting to
+   that bit avoids counting every bit of a very large base in JS. */
+let oversized_power = (~limit=1073741824, base, exponent) => {
+  let x = Z.abs(Bigint.to_zarith_bigint(base));
+  /* The caller has already ruled out exponents outside machine range. */
+  let n = Option.value_exn(Bigint.to_int(exponent));
+  let q = n == 0 ? 0 : limit / n;
+  let leading = Z.shift_right(x, q);
+  if (n == 0 || Z.equal(leading, Z.zero)) {
+    false;
+  } else if (Z.gt(leading, Z.one) || limit mod n == 0) {
+    true;
+  } else {
+    let exceeds = (precision, ~up) => {
+      let round = (a, drop) =>
+        if (drop == 0) {
+          a;
+        } else if (up) {
+          Z.succ(Z.shift_right(Z.pred(a), drop));
+        } else {
+          Z.shift_right(a, drop);
+        };
+      /* Bound the base before the first multiplication. Even a cube
+         could otherwise overflow before we round its leading bits. */
+      let shift = Int.max(0, q + 1 - precision);
+      let top = round(x, shift);
+      /* (a, e) represents a * 2^e, a bound on top^k. */
+      let rec power = k =>
+        if (k == 1) {
+          (top, 0);
+        } else {
+          let (a, e) = power(k / 2);
+          let a = Z.mul(a, a);
+          let a = k mod 2 == 0 ? a : Z.mul(a, top);
+          let drop = Int.max(0, Z.numbits(a) - precision);
+          (round(a, drop), 2 * e + drop);
+        };
+      let (a, e) = power(n);
+      Z.numbits(a) + e > limit - n * shift;
+    };
+    /* Refine only when the two bounds straddle the limit. */
+    let rec decide = precision =>
+      exceeds(precision, ~up=false)
+      || exceeds(precision, ~up=true)
+      && decide(precision * 2);
+    decide(32);
+  };
 };
 
 /* Division and power have two spellings, an operator and a function. */
@@ -54,18 +96,35 @@ let bad_pattern = src => {
   rejected("u") && rejected("");
 };
 
-/* Why a call to this builtin has no result, if it has none. */
+/* The empty branches inspect only the list. The other argument has
+   finished, but need not supply a value of its declared type. */
+let exhausted = (name, arg: Exp.t): option(InvalidOperationError.t) =>
+  switch (name, arg.term) {
+  | ("head" | "tail", ListLit(([], _))) => Some(EmptyList)
+  | (
+      "nth",
+      Tuple([Unlabeled({ term: ListLit(([], _)), _ }), Unlabeled(_)]),
+    ) =>
+    Some(ListIndexOutOfBounds)
+  | (
+      "find",
+      Tuple([Unlabeled({ term: ListLit(([], _)), _ }), Unlabeled(_)]),
+    ) =>
+    Some(NoMatchingElement)
+  | (
+      "assoc",
+      Tuple([Unlabeled({ term: ListLit(([], _)), _ }), Unlabeled(_)]),
+    ) =>
+    Some(MissingKey)
+  /* Only these list lookups fail on reaching the empty list. */
+  | _ => None
+  };
+
+/* Why a primitive has no result on data it can unbox. */
 let outside_domain = (name, arg: Exp.t): option(InvalidOperationError.t) => {
   let error = (undefined, err) =>
     Option.some_if(undefined, err: InvalidOperationError.t);
   switch (name, arg.term) {
-  | ("head" | "tail", ListLit(([], _))) => Some(EmptyList)
-  | ("nth", Tuple([Unlabeled({ term: ListLit(([], _)), _ }), _])) =>
-    Some(ListIndexOutOfBounds)
-  | ("find", Tuple([Unlabeled({ term: ListLit(([], _)), _ }), _])) =>
-    Some(NoMatchingElement)
-  | ("assoc", Tuple([Unlabeled({ term: ListLit(([], _)), _ }), _])) =>
-    Some(MissingKey)
   | ("string_unescaped", Atom(String(s))) =>
     /* The whole input must be readable as the contents of a string. */
     error(
@@ -170,8 +229,7 @@ let outside_domain = (name, arg: Exp.t): option(InvalidOperationError.t) => {
    including lists inside a tuple. A function is never comparable. */
 module Types = Test_Statics_ElabTypes;
 
-let merge = Typ.meet(~labels_known=true, Ctx.empty_post_elaboration);
-let rec data = (v: Exp.t): option(Typ.t) => {
+let rec data = (~labels_known, v: Exp.t): option(Typ.t) => {
   open Util.OptUtil.Syntax;
   let ty = term => Some(Typ.temp(term));
   switch (v.term) {
@@ -182,7 +240,7 @@ let rec data = (v: Exp.t): option(Typ.t) => {
     let+ fields =
       Util.OptUtil.traverse(
         entry => {
-          let+ t = data(TupleEntry.value(entry));
+          let+ t = data(~labels_known, TupleEntry.value(entry));
           TupleEntry.map(_ => t, entry);
         },
         es,
@@ -193,7 +251,7 @@ let rec data = (v: Exp.t): option(Typ.t) => {
     let+ fields =
       Util.OptUtil.traverse(
         ((name, v)) => {
-          let+ t = data(v);
+          let+ t = data(~labels_known, v);
           Sig.val_item(name, t);
         },
         values,
@@ -206,31 +264,32 @@ let rec data = (v: Exp.t): option(Typ.t) => {
          );
     Typ.temp(Sig(Closed(ClosedSig.of_items(types @ fields))));
   | ListLit((vs, _)) =>
-    let+ t = common(vs);
+    let+ t = common(~labels_known, vs);
     Typ.temp(List(t));
-  | Constructor(_, Some(Some(t)))
-  | Ap(
-      _,
-      { term: Constructor(_, Some(Some({ term: Arrow(_, t), _ }))), _ },
-      _,
-    ) =>
-    Option.some_if(!Typ.has_fun(t), t)
+  | Constructor(_, Some(Some(t))) => Option.some_if(!Typ.has_fun(t), t)
+  | Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, t) => Option.some_if(!Typ.has_fun(t), t)
+    | _ => None
+    }
   /* Nothing else is data for equality. */
   | _ => None
   };
 }
-and common = values =>
+and common = (~labels_known, values) => {
+  let merge = Typ.meet(~labels_known, Ctx.empty_post_elaboration);
   Util.OptUtil.fold_left_opt(
-    (t, v) => Option.bind(data(v), ~f=merge(t)),
+    (t, v) => Option.bind(data(~labels_known, v), ~f=merge(t)),
     values,
     Types.unknown,
   );
+};
 
 /* A signature inside a constructor is evidence even at ?. Check the
    arguments at the same position together. In a list the position is
    shared by every element, including occurrences of a tag at different
    indices. Only the data of that tag are compared here. */
-let signatures_agree = (a, b) => {
+let signatures_agree = (~labels_known, a, b) => {
   let payloads = Hashtbl.Poly.create();
   let rec collect = (path, v: Exp.t) =>
     switch (v.term) {
@@ -262,7 +321,7 @@ let signatures_agree = (a, b) => {
   Hashtbl.for_all(payloads, ~f=args =>
     !List.exists(args, ~f=fst)
     || List.length(args) == 1
-    || Option.is_some(common(List.map(args, ~f=snd)))
+    || Option.is_some(common(~labels_known, List.map(args, ~f=snd)))
   );
 };
 
@@ -327,49 +386,46 @@ let rec observable = (a: Exp.t, b: Exp.t) => {
   };
 };
 
-let comparable = (a, b) =>
-  Option.is_some(common([a, b]))
-  && signatures_agree(a, b)
+let comparable = (~labels_known=true, a, b) =>
+  Option.is_some(common(~labels_known, [a, b]))
+  && signatures_agree(~labels_known, a, b)
   && observable(a, b);
 
-/* Whether data has a constructor whose type has a hole for a label. What is in
-   a function does not matter: it is no data for equality. */
+/* Labels in the types of constructors and module members count for
+   equality, including when the module has no value members. */
 let rec open_label = (v: Exp.t) => {
   let hole =
-    Typ.somewhere(
-      fun
-      | { term: Prod(es), _ } => List.exists(es, ~f=TupleEntry.label_unknown)
+    Typ.somewhere(t =>
+      switch (Typ.written_term(t)) {
+      | Prod(es) => List.exists(es, ~f=TupleEntry.label_unknown)
       /* Labels are in tuple types only. */
-      | _ => false,
+      | _ => false
+      }
     );
   switch (v.term) {
-  | Constructor(_, Some(Some({ term: Arrow(_), _ }))) => false
-  | Constructor(_, Some(Some(t))) => hole(t)
+  | Constructor(_, Some(Some(t))) =>
+    switch (Typ.written_term(t)) {
+    | Arrow(_) => false
+    | _ => hole(t)
+    }
   | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, payload) =>
     hole(t) || open_label(payload)
   | Tuple(es) => List.exists(es, ~f=e => open_label(TupleEntry.value(e)))
   | ListLit((vs, _)) => List.exists(vs, ~f=open_label)
-  /* Other data has no constructor in it. */
+  | Module(items) =>
+    Map.exists(Mod.type_bindings(items), ~f=((_, t)) => hole(t))
+    || Option.exists(
+         Mod.value_bindings(items),
+         ~f=List.exists(~f=((_, v)) => open_label(v)),
+       )
+  /* No other data contributes a type with labels to the comparison. */
   | _ => false
   };
 };
 
-/* Filling a label never changes the outer form of a type. */
+/* A completion must make all positions comparable at once. */
 let labels_matter = (a, b) =>
-  (open_label(a) || open_label(b))
-  && (
-    switch (data(a), data(b)) {
-    | (Some(x), Some(y)) =>
-      switch (Types.head(x), Types.head(y)) {
-      | (Sum(_), Sum(_))
-      | (List(_), List(_))
-      | (Prod(_), Prod(_))
-      | (Sig(_), Sig(_)) => true
-      | _ => false
-      }
-    | _ => false
-    }
-  );
+  (open_label(a) || open_label(b)) && comparable(~labels_known=false, a, b);
 
 type demand =
   | Ready
@@ -412,13 +468,23 @@ let binary = (op: Operators.op_bin, a, b) => {
   };
 };
 
+let rec string_field = (~allow_hole=false, v: Exp.t) =>
+  switch (v.term) {
+  | Asc(v, _) => string_field(~allow_hole, v)
+  | Atom(String(_)) => true
+  | EmptyHole => allow_hole
+  /* Only string literals name fields. Only from_lvs also accepts a hole. */
+  | _ => false
+  };
+
 /* For an ordinary builtin its declaration tells us what data the
    argument must supply. A bare ? accepts a label too, as in fst. */
-let rec supplies = (v: Exp.t, t) =>
+let rec supplies = (~from_lvs=false, v: Exp.t, t) =>
   switch (v.term, Types.head(t)) {
   | (_, Unknown(_)) => true
   | (_, Atom(cls)) => atom(cls, v)
-  | (ListLit((vs, _)), List(t)) => List.for_all(vs, ~f=supplies(_, t))
+  | (ListLit((vs, _)), List(t)) =>
+    List.for_all(vs, ~f=supplies(~from_lvs, _, t))
   | (Tuple(es), Prod(ts)) =>
     List.length(es) == List.length(ts)
     && List.for_all2_exn(es, ts, ~f=(e, t) =>
@@ -429,30 +495,30 @@ let rec supplies = (v: Exp.t, t) =>
                 TupleEntry.label_status(t),
               )
          )
-         && supplies(TupleEntry.value(e), TupleEntry.value(t))
+         /* from_lvs builds an unknown label from a hole, even under
+            a cast to String. Keep checking the row against its declaration. */
+         && (
+           switch (TupleEntry.label_status(t)) {
+           | Named("label") when from_lvs =>
+             string_field(~allow_hole=true, TupleEntry.value(e))
+           | Named(_)
+           | NoLabel
+           | UnknownLabel =>
+             supplies(TupleEntry.value(e), TupleEntry.value(t))
+           }
+         )
        )
-  | (Constructor(_, Some(Some(s))), Sum(_))
-  | (
-      Ap(
-        _,
-        { term: Constructor(_, Some(Some({ term: Arrow(_, s), _ }))), _ },
-        _,
-      ),
-      Sum(_),
-    ) =>
+  | (Constructor(_, Some(Some(s))), Sum(_)) =>
     Typ.is_consistent(Ctx.empty, s, t)
+  | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), Sum(_)) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, s) => Typ.is_consistent(Ctx.empty, s, t)
+    | _ => false
+    }
   /* These demands are on the outer constructor. */
   | (_, List(_) | Prod(_) | Sum(_)) => false
   /* No other type witnesses a failed primitive demand. */
   | _ => true
-  };
-
-let rec string_field = (v: Exp.t) =>
-  switch (v.term) {
-  | Asc(v, _) => string_field(v)
-  | Atom(String(_)) => true
-  /* Only a string literal can name a field. */
-  | _ => false
   };
 
 /* A label hole might name this field, unless another entry already does.
@@ -516,17 +582,47 @@ let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
   | _ => false
   };
 
-let builtin = (name, arg) =>
-  switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
-  | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
-  | Some({ typ, _ }) =>
-    switch (Types.head(Typ.normalize(Builtins.ctx_init(None), typ))) {
-    | Arrow(input, _) => supplies(arg, input)
-    /* No declaration of a demand cannot justify a stop. */
-    | _ => true
-    }
-  | None => true
+let repeated_fields = (name, arg: Exp.t) =>
+  switch (name, arg.term) {
+  | ("from_lvs", ListLit((pairs, _))) =>
+    /* The declared input type checks each pair. It cannot say that the
+       strings in different pairs must be distinct. */
+    let field = (pair: Exp.t) =>
+      switch (pair.term) {
+      | Tuple(fields) => TupleEntry.find("label", fields)
+      /* A non-pair fails the input type check. */
+      | _ => None
+      };
+    let labels =
+      List.filter_map(pairs, ~f=pair =>
+        switch (field(pair)) {
+        | Some({ term: Atom(String(s)), _ }) => Some(s)
+        /* Only a known string witnesses a repeated name. */
+        | _ => None
+        }
+      );
+    List.contains_dup(labels, ~compare=String.compare);
+  | _ => false
   };
+
+let accepts_input = (name, arg) =>
+  !repeated_fields(name, arg)
+  && (
+    switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
+    | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
+    | Some({ typ, _ }) =>
+      switch (Types.head(Typ.normalize(Builtins.ctx_init(None), typ))) {
+      | Arrow(input, _) =>
+        supplies(~from_lvs=String.equal(name, "from_lvs"), arg, input)
+      /* No declaration of a demand cannot justify a stop. */
+      | _ => true
+      }
+    | None => true
+    }
+  );
+
+let builtin = (name, arg) =>
+  Option.is_some(exhausted(name, arg)) || accepts_input(name, arg);
 
 /* The operation and its operands must explain this particular error. */
 let domain_error = (op: Exp.t, err: InvalidOperationError.t) => {
@@ -534,9 +630,11 @@ let domain_error = (op: Exp.t, err: InvalidOperationError.t) => {
     switch (op.term) {
     | BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }) =>
       arithmetic(op, x, y)
-    /* It needs all its arguments before it can fail on one of them. */
-    | Ap(_, { term: BuiltinFun(name), _ }, arg) when builtin(name, arg) =>
-      outside_domain(name, arg)
+    | Ap(_, { term: BuiltinFun(name), _ }, arg) =>
+      switch (exhausted(name, arg)) {
+      | Some(_) as reason => reason
+      | None => accepts_input(name, arg) ? outside_domain(name, arg) : None
+      }
     /* Nothing else is an operation on data. */
     | _ => None
     };

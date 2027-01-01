@@ -62,6 +62,14 @@ let tests = (
       )
     ),
     test_case(
+      "An unrelated label cannot reconcile nested operands", `Quick, () =>
+      check_error(
+        "constructor and integer inside tuples",
+        Incomparable,
+        "type T = + A + B((?=Int)) in ((A, 0) : ?) == ((1, 0) : ?)",
+      )
+    ),
+    test_case(
       "Division by zero is an error, not a value",
       `Quick,
       () => {

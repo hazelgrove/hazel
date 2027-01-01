@@ -616,18 +616,21 @@ module Update = {
     /* Everything below is one frame for the telemetry panels. */
     PerfMetrics.time_frame(() => {
       let editors =
-        Editors.Update.calculate(
-          ~settings=
-            dynamics
-              ? model.globals.settings.core
-              : {
-                ...model.globals.settings.core,
-                dynamics: false,
-              },
-          ~autoprobe_mode=model.globals.settings.autoprobe_mode,
-          ~schedule_action=a => schedule_action(Editors(a)),
-          ~is_edited,
-          model.editors,
+        Haz3lcore.CachedStatics.Walks.during(
+          ~key=Editors.Model.editor_key(model.editors), () =>
+          Editors.Update.calculate(
+            ~settings=
+              dynamics
+                ? model.globals.settings.core
+                : {
+                  ...model.globals.settings.core,
+                  dynamics: false,
+                },
+            ~autoprobe_mode=model.globals.settings.autoprobe_mode,
+            ~schedule_action=a => schedule_action(Editors(a)),
+            ~is_edited,
+            model.editors,
+          )
         );
       /* Compute cursor info against the POST-calculate editors: some modes
          (e.g. CodeExerciseMode, DerivationExerciseMode) only resync their
@@ -1083,7 +1086,13 @@ module View = {
       None;
     };
 
-  let follow_rows = page => follow(page);
+  /* A visible-row change already redraws the bar. Otherwise a resize
+     can be the only reason to refit the displayed call path. */
+  let follow_rows = page =>
+    switch (follow(page)) {
+    | None when SampleFocusBar.needs_reflow() => Some(Update.Globals(Redraw))
+    | action => action
+    };
 
   let main_view =
       (
@@ -1153,7 +1162,8 @@ module View = {
         ~f=inject,
       );
 
-    [
+    let contents = [
+      FontSpecimen.view,
       top_bar(~globals, ~inject, ~editors),
       closure_cursor_bar,
       div(
@@ -1169,7 +1179,16 @@ module View = {
       ),
       sidebar,
       bottom_bar,
+      div(
+        ~attrs=[Attr.id("copy-toast"), Attr.create("role", "status")],
+        [],
+      ),
       ContextInspector.view(~globals, cursor.info),
+    ];
+    /* The fixed page is its own stacking context. A preview inside it
+       would receive neither clicks nor scrolls through the palette. */
+    [
+      div(~attrs=[Attr.id("page-layout")], contents),
       HoverRuleSpec.view(~globals),
     ];
   };
@@ -1193,10 +1212,11 @@ module View = {
       ~overrides=model.globals.settings.shortcut_overrides,
       cursor.contextual_actions,
     );
+    /* incr_dom makes the root focusable. Keep the focus target and its
+       keyboard handlers together, outside the fixed grid. */
     div(
       ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+      main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
     );
   };
 };

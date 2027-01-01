@@ -39,7 +39,7 @@ let names =
   TypWalk.somewhere((ty: T.t) =>
     TermBase.holds_other_terms(ty)
     || (
-      switch (ty.term) {
+      switch (T.written_term(ty)) {
       | Var(_)
       | TypeMember(_)
       | Rec(_)
@@ -52,7 +52,7 @@ let names =
 
 let refers =
   TypWalk.somewhere(~in_names=true, (ty: T.t) =>
-    switch (ty.term) {
+    switch (T.written_term(ty)) {
     | TypeMember(_) => true
     | _ => false
     }
@@ -66,7 +66,7 @@ let names_in = (of_term: T.term => list(string)): (T.t => String.Set.t) => {
     names(ty)
       ? ObjectTable.find_or_add(table, ty, () =>
           String.Set.union_list([
-            String.Set.of_list(of_term(ty.term)),
+            String.Set.of_list(of_term(T.written_term(ty))),
             ...List.map(TypWalk.parts(ty), ~f=go),
           ])
         )
@@ -85,6 +85,46 @@ let members =
     | TypeMember({ root: TypeRoot(x) | ValueRoot(x), _ }) => [x]
     | _ => [],
   );
+
+/* Only a member reference names a sibling. A free variable with the
+   same spelling is from outside. Use nonrec if the current or a later
+   declaration would capture it. If the equation also needs a later
+   member, keep the forward scope and name the outer binder apart. */
+let for_display = items => {
+  let name = item =>
+    Sig.declares_type(item)
+      ? Option.map(Sig.declared_by(item), ~f=fst) : None;
+  let later =
+    ref(
+      String.Set.of_list(List.filter_map(ClosedSig.items(items), ~f=name)),
+    );
+  ClosedSig.map(
+    (item: Sig.t): Sig.t => {
+      let future = later^;
+      Option.iter(name(item), ~f=x => later := Set.remove(future, x));
+      switch (item.term) {
+      | SigType(tp, Some(ty))
+          when
+            !TPat.in_previous_scope(tp, ty)
+            && List.exists(TypWalk.type_dependencies(ty), ~f=x =>
+                 Set.mem(future, TyVar.written(x))
+               )
+            && !Set.exists(members(ty), ~f=Set.mem(future)) => {
+          ...item,
+          term: SigType(TPat.temp(Nonrec(tp)), Some(ty)),
+        }
+      | SigType(_)
+      | SigLet(_)
+      | SigModule(_)
+      | SigHole(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => item
+      };
+    },
+    items,
+  );
+};
 
 /* Whether [ty] is written alike in both scopes: all that it looks up is the
    same in them. A type can be in more places than we can afford to visit, and
@@ -126,7 +166,7 @@ let written_alike = (ty: T.t, a: scope, b: scope): bool => {
    even in the middle of a path. A value M still reads as M.T. */
 let projection = (t: T.t): T.t => {
   let rec from_type = (t: T.t) =>
-    switch (t.term) {
+    switch (T.written_term(t)) {
     | Rec(_)
     | Sig(Closed(_))
     | ProdProjection(_) => true
@@ -135,12 +175,12 @@ let projection = (t: T.t): T.t => {
     | Path(Select(inner, _, _)) => from_type(inner)
     | _ => false
     };
-  switch (t.term) {
+  switch (T.written_term(t)) {
   | Path(Select(p, _, l))
-      when IdTagged.IdTag.selected(t.annotation) && from_type(p) => {
-      ...t,
-      term: ProdProjection(p, l),
-    }
+      when
+        IdTagged.IdTag.selected(Grammar.written(t).annotation)
+        && from_type(p) =>
+    T.with_term(t, ProdProjection(p, l))
   | _ => t
   };
 };
@@ -323,7 +363,7 @@ let apart =
       };
     };
     let rec head = (ty: T.t) =>
-      switch (ty.term) {
+      switch (T.written_term(ty)) {
       | TypAbs(_, t)
       | Rec(_, t)
       | Parens(t)
@@ -332,7 +372,7 @@ let apart =
       };
     let constructors = (scope, member, ty) => {
       let sum = head(ty);
-      switch (sum.term) {
+      switch (T.written_term(sum)) {
       | Sum(entries) =>
         List.fold(entries, ~init=scope, ~f=(scope, entry) =>
           switch (entry) {
@@ -415,23 +455,65 @@ let apart =
     };
     /* The head is in scope in the definition and below the item. The
        parameters belong to the definition alone. */
-    let declaration = (~member=?, ~sibling=?, scope, tp: TPat.t) => {
+    /* The first equation supplies a forward name. A declaration already
+       passed takes precedence, including its site before a value was copied. */
+    let ahead = (~member, ~sibling=?, scope, heads) =>
+      List.fold(List.rev(heads), ~init=scope, ~f=(scope, tp) =>
+        switch (TPat.alias_head(tp)) {
+        | Some((x, head, _)) =>
+          add(
+            scope,
+            bind(~member, ~sibling?, ~site=TPat.declared_name(head, x), x),
+          )
+        | None => scope
+        }
+      ).
+        types
+      |> ref;
+    let declaration =
+        (~member=?, ~sibling=?, ~future=?, ~previous=false, scope, tp: TPat.t) => {
       let rec head = (tp: TPat.t) =>
         switch (tp.term) {
         | Var(x) =>
-          let site = TyVar.named_at(x, TPat.rep_id(tp));
+          let site = TPat.declared_name(tp, x);
           let b = bind(~member?, ~sibling?, ~site, x);
           let below = add(scope, b);
-          (below, below, TPat.rename(TyVar.of_written(b.text), tp));
+          let group =
+            switch (future) {
+            | Some(types) =>
+              let group =
+                add(
+                  {
+                    ...scope,
+                    types: types^,
+                  },
+                  b,
+                );
+              types := group.types;
+              group;
+            | None => below
+            };
+          let inside = previous ? scope : group;
+          (below, inside, TPat.rename(TyVar.of_written(b.text), tp));
         | Param(p, ps) =>
-          let (below, _, p) = head(p);
-          let (inside, ps) = List.fold_map(ps, ~init=below, ~f=binders);
+          let (below, inside, p) = head(p);
+          let (inside, ps) = List.fold_map(ps, ~init=inside, ~f=binders);
           (
             below,
             inside,
             {
               ...tp,
               term: Param(p, ps),
+            }: TPat.t,
+          );
+        | Nonrec(p) =>
+          let (below, inside, p) = head(p);
+          (
+            below,
+            inside,
+            {
+              ...tp,
+              term: Nonrec(p),
             }: TPat.t,
           );
         | Parens(p) =>
@@ -444,7 +526,10 @@ let apart =
               term: Parens(p),
             }: TPat.t,
           );
-        | _ => (scope, scope, tp)
+        | Tuple(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => (scope, scope, tp)
         };
       head(tp);
     };
@@ -499,7 +584,7 @@ let apart =
         t;
       } else {
         let t = projection(t);
-        let (term, wrap): (T.term, T.term => T.t) = IdTagged.unwrap(t);
+        let (term, wrap): (T.term, T.term => T.t) = T.unwrap_written(t);
         let under = (tp, body, make) => {
           let (inside, tp) = binders(scope, tp);
           wrap(make(tp, typ(inside, body)));
@@ -539,37 +624,32 @@ let apart =
               ~written=true,
               ~in_type=typ(scope),
               (go, p) =>
-                switch (p.term) {
+                switch (T.written_term(p)) {
                 /* Statics resolves an application to a call and
                    selects the intermediate modules after reading. */
                 | Path(Call(fn, arg)) =>
-                  go({
-                    ...p,
-                    term: TypParamAp(fn, arg),
-                  })
+                  go(T.with_term(p, TypParamAp(fn, arg)))
                 | Path(Select(left, ModuleStep, label)) =>
-                  go({
-                    ...p,
-                    term: Path(Select(left, TypeStep, label)),
-                  })
-                | Var(x) => {
-                    ...p,
-                    term: Var(TyVar.of_written(value(~save, scope, x))),
-                  }
-                | TypeMember({ root: ValueRoot(x), up }) => {
-                    ...p,
-                    term:
-                      Var(
-                        TyVar.of_written(
-                          value(
-                            ~save,
-                            ~sibling=scope.depth - up,
-                            scope,
-                            TyVar.of_written(x),
-                          ),
+                  go(T.with_term(p, Path(Select(left, TypeStep, label))))
+                | Var(x) =>
+                  T.with_term(
+                    p,
+                    Var(TyVar.of_written(value(~save, scope, x))),
+                  )
+                | TypeMember({ root: ValueRoot(x), up }) =>
+                  T.with_term(
+                    p,
+                    Var(
+                      TyVar.of_written(
+                        value(
+                          ~save,
+                          ~sibling=scope.depth - up,
+                          scope,
+                          TyVar.of_written(x),
                         ),
                       ),
-                  }
+                    ),
+                  )
                 | _ => go(p)
                 },
               t,
@@ -584,13 +664,15 @@ let apart =
           let result: TermBase.signature =
             switch (s) {
             | Open(items) =>
+              let future =
+                ahead(~member, scope, TermBase.signature_heads(items));
               Open(
                 List.folding_map(
                   items,
                   ~init=scope,
-                  ~f=signature(~member, ~sibling=None),
+                  ~f=signature(~member, ~future, ~sibling=None),
                 ),
-              )
+              );
             | Closed(items) =>
               /* In a closed signature only TypeMember refers to a sibling.
                  A plain variable, even one with the same spelling, refers
@@ -601,11 +683,20 @@ let apart =
                   ...scope,
                   depth,
                 });
+              let items = for_display(items);
+              let heads = TermBase.signature_heads(ClosedSig.items(items));
+              let future = ahead(~member, ~sibling=depth, local^, heads);
               let items =
                 ClosedSig.map(
                   item => {
                     let (next, item) =
-                      signature(~member, ~sibling=Some(depth), local^, item);
+                      signature(
+                        ~member,
+                        ~future,
+                        ~sibling=Some(depth),
+                        local^,
+                        item,
+                      );
                     local := next;
                     item;
                   },
@@ -629,10 +720,18 @@ let apart =
         | _ => go(t)
         };
       }
-    and signature = (~member, ~sibling, scope, item: Sig.t) =>
+    and signature = (~member, ~future, ~sibling, scope, item: Sig.t) =>
       switch (item.term) {
       | SigType(tp, def) =>
-        let (below, inside, tp) = declaration(~member, ~sibling?, scope, tp);
+        let (below, inside, tp) =
+          declaration(
+            ~member,
+            ~future,
+            ~sibling?,
+            ~previous=Option.exists(def, ~f=TPat.in_previous_scope(tp)),
+            scope,
+            tp,
+          );
         (
           below,
           {
@@ -710,7 +809,7 @@ let apart =
         below,
         p,
         expr(
-          ~at_let=Option.is_none(MPat.of_pat(p)),
+          ~at_let=true,
           {
             ...recursive(Pat.get_num_of_vars(p), d) ? below : scope,
             in_definition: true,
@@ -728,19 +827,24 @@ let apart =
          an application of the family to its parameters. Name the
          family itself. A specialized value also needs its argument. */
       let rec family = (ty: T.t): (T.t, option(T.t)) =>
-        switch (ty.term) {
+        switch (T.written_term(ty)) {
         | Poly(p, t) =>
           let (def, arg) = family(t);
           (Option.is_some(arg) ? def : Make.Typ.typ_abs(p, def), None);
         | Arrow(_, t) => family(t)
-        | TypParamAp({ term: Rec(_), _ } as fn, arg) => (fn, Some(arg))
+        | TypParamAp(fn, arg) =>
+          switch (T.written_term(fn)) {
+          | Rec(_) => (fn, Some(arg))
+          /* Only a recursive callee exposes its argument separately here. */
+          | _ => (ty, None)
+          }
         | _ => (ty, None)
         };
       let (def, arg) = family(schema);
       let sum = head(def);
       let same = other => Equality.semantic.typ(sum, other);
       let restore = (~missing=false, ()) =>
-        switch (sum.term) {
+        switch (T.written_term(sum)) {
         /* Only a sum that declares x is a spelling for it. In an
            unfinished term the constructor can carry a recovery type. */
         | Sum(entries)
@@ -799,7 +903,7 @@ let apart =
          that name (a later declaration may have reused it). */
       let selection = () => {
         let rec result = (~poly, t: T.t) =>
-          switch (t.term) {
+          switch (T.written_term(t)) {
           | Poly(_, body) => result(~poly=true, body)
           | Arrow(_, out) => result(~poly, out)
           | _ => (poly, t)
@@ -817,7 +921,7 @@ let apart =
                  }
                );
         List.find_map(IdTagged.called(t), ~f=(name: IdTagged.IdTag.called) =>
-          switch (name.name.term) {
+          switch (T.written_term(name.name)) {
           | Path(Select(owner, TypeStep, _))
               when Option.is_none(TypWalk.find_root(~f=missing, owner)) =>
             TypWalk.as_expression(
@@ -836,7 +940,7 @@ let apart =
                    poly
                      ? dot
                      : List.fold(name.args, ~init=dot, ~f=(e, t) =>
-                         switch (t.term) {
+                         switch (T.written_term(t)) {
                          | Unknown(Internal) => e
                          | _ => Make.Exp.typ_ap(e, typ(scope, t))
                          }
@@ -873,19 +977,26 @@ let apart =
               )
               |> Option.value_or_thunk(~default=() => fst(family(v.typ)));
             let known =
-              switch (def.term, declared.term) {
-              | (Sum(entries), TypAbs(p, { term: Sum(known), _ })) =>
-                let parameters = TPat.tyvars_of(p);
-                ConstructorMap.equal(
-                  (payload, formal: T.t) =>
-                    switch (formal.term) {
-                    | Var(x) when List.mem(parameters, x, ~equal=TyVar.equal) =>
-                      true
-                    | _ => same_type(payload, formal)
-                    },
-                  entries,
-                  known,
-                );
+              switch (T.written_term(def), T.written_term(declared)) {
+              | (Sum(entries), TypAbs(p, body)) =>
+                switch (T.written_term(body)) {
+                | Sum(known) =>
+                  let parameters = TPat.tyvars_of(p);
+                  ConstructorMap.equal(
+                    (payload, formal: T.t) =>
+                      switch (T.written_term(formal)) {
+                      | Var(x)
+                          when List.mem(parameters, x, ~equal=TyVar.equal) =>
+                        true
+                      /* Only a formal parameter can stand for an arbitrary payload. */
+                      | _ => same_type(payload, formal)
+                      },
+                    entries,
+                    known,
+                  );
+                /* Only a sum body permits comparison by constructor payload. */
+                | _ => same_type(def, declared)
+                }
               | _ => same_type(def, declared)
               };
             known ? body : restore();
@@ -893,7 +1004,52 @@ let apart =
         }
       };
     }
-    and exp = (~let_rhs=?, scope, go, e: E.t): E.t => {
+    and exp = (~let_rhs=?, scope, go, e) =>
+      E.program(
+        ~enter,
+        ~f_exp=ordinary(~let_rhs?),
+        ~f_typ=in_type,
+        scope,
+        go,
+        e,
+      )
+    and enter = (scope, e: E.t) => {
+      let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
+      switch (term) {
+      | Let(p, d, _) when Option.is_none(SugaredLet.detect(p)) =>
+        let (below, p, d) = definition(scope, p, d);
+        Some((below, (body => wrap(Let(p, d, body)))));
+      | ModuleExp(mp, d, _) when module_binder(mp) =>
+        let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
+        Some((
+          below,
+          (
+            body =>
+              wrap(
+                ModuleExp(
+                  Option.value(MPat.of_pat(p), ~default=mp),
+                  d,
+                  body,
+                ),
+              )
+          ),
+        ));
+      | TyAlias(tp, def, _) =>
+        let (below, inside, tp) =
+          declaration(~previous=TPat.in_previous_scope(tp, def), scope, tp);
+        let member = empty();
+        let below = constructors(below, member, def);
+        Some((
+          below,
+          (
+            body =>
+              outside(member, wrap(TyAlias(tp, typ(inside, def), body)))
+          ),
+        ));
+      | _ => None
+      };
+    }
+    and ordinary = (~let_rhs=?, scope, go, e: E.t): E.t => {
       let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
       let builtin = x => {
         let name = value(~free=true, scope, TyVar.of_written(x));
@@ -938,18 +1094,6 @@ let apart =
       | FixF(p, body, env) =>
         let (inside, p) = pattern(~ordinary=true, scope, p);
         wrap(FixF(p, expr(inside, body), env));
-      | Let(p, d, body) when Option.is_none(SugaredLet.detect(p)) =>
-        let (below, p, d) = definition(scope, p, d);
-        wrap(Let(p, d, expr(below, body)));
-      | ModuleExp(mp, d, body) when module_binder(mp) =>
-        let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
-        wrap(
-          ModuleExp(
-            Option.value(MPat.of_pat(p), ~default=mp),
-            d,
-            expr(below, body),
-          ),
-        );
       | Forall(p, body) =>
         let (inside, p) = pattern(~ordinary=true, scope, p);
         wrap(Forall(p, expr(inside, body)));
@@ -974,21 +1118,16 @@ let apart =
           tp,
         );
         wrap(TypFun(tp, body, n));
-      | TyAlias(tp, def, body) =>
-        let (below, inside, tp) = declaration(scope, tp);
-        let member = empty();
-        let below = constructors(below, member, def);
-        outside(
-          member,
-          wrap(TyAlias(tp, typ(inside, def), expr(below, body))),
-        );
       | Module(items) =>
         let member = empty();
         let inside = {
           ...scope,
           in_definition: true,
         };
-        let items = List.folding_map(items, ~init=inside, ~f=item(~member));
+        let heads = List.map(TermBase.module_equations(items), ~f=fst);
+        let future = ahead(~member, inside, heads);
+        let items =
+          List.folding_map(items, ~init=inside, ~f=item(~member, ~future));
         outside(member, wrap(Module(items)));
       /* These read the constructors in them as text. With the declaration
          of one around it, the projector would have nothing to show. */
@@ -1002,7 +1141,7 @@ let apart =
         ~f_typ=in_type(scope),
         e,
       )
-    and item = (~member, scope, item: Mod.t) =>
+    and item = (~member, ~future, scope, item: Mod.t) =>
       switch (item.term) {
       | ModVal(x, d) =>
         let name = TyVar.at(x, PathRoot(Mod.rep_id(item)));
@@ -1012,10 +1151,7 @@ let apart =
           );
         let below = add_value(scope, bind(~member, ~site?, ~label=x, name));
         let inside = recursive(Some(1), d) ? below : scope;
-        (
-          below,
-          Mod.with_def(item, expr(~at_let=!Token.is_ctr(x), inside, d)),
-        );
+        (below, Mod.with_def(item, expr(~at_let=true, inside, d)));
       | ModLet(p, d)
       | ModRenamed(_, p, d) when Option.is_none(SugaredLet.detect(p)) =>
         let (below, p, d) = definition(~item, ~member, scope, p, d);
@@ -1037,7 +1173,14 @@ let apart =
           }: Mod.t,
         );
       | ModType(tp, def) =>
-        let (below, inside, tp) = declaration(~member, scope, tp);
+        let (below, inside, tp) =
+          declaration(
+            ~member,
+            ~future,
+            ~previous=TPat.in_previous_scope(tp, def),
+            scope,
+            tp,
+          );
         let below = constructors(below, member, def);
         (
           below,

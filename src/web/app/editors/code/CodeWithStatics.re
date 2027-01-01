@@ -60,30 +60,181 @@ module Model = {
 
   let get_statics = (model: t) => model.statics;
 
+  /* The errors in syntax the projector at the cursor folds away. */
+  let folded_error_ids = (model: t, piece: option(Piece.t)): list(Id.t) =>
+    switch (piece) {
+    | Some(Projector({ id, _ })) =>
+      ErrorSites.folded_into(
+        ~info_map=model.statics.info_map,
+        ~measured=model.editor.syntax.measured,
+        id,
+        model.statics.error_ids,
+      )
+    | Some(Tile(_) | Grout(_) | Secondary(_))
+    | None => []
+    };
+
+  /* Statics marks a mismatch on the term inside parentheses and
+     projectors. Show that term's own error and count only the rest. */
+  let inspect_fold = (info_map, inspected: option(Language.Info.t), folded) => {
+    open Language;
+    /* A type wrapper can carry the marks of its inner type. Compare
+       both the site and the marks: a constructor position can give
+       the wrapper a different error, and two sites can say the same thing. */
+    let error_at = id =>
+      switch (Statics.Map.lookup_typ(id, info_map)) {
+      | Some({ user_term, marks, _ }) => (
+          Typ.rep_id(Typ.strip_wrappers(user_term)),
+          marks,
+        )
+      | None => (id, [])
+      };
+    let same_error = (id, other) => {
+      let (site, marks) = error_at(id);
+      let (other, other_marks) = error_at(other);
+      Id.equal(site, other) && List.equal(Poly.equal, marks, other_marks);
+    };
+    /* One pass, with the marks seen so far at each site: a fold can hide
+       thousands of errors, and this runs at every caret move. */
+    let folded =
+      List.fold(
+        folded,
+        ~init=(Id.Map.empty, []),
+        ~f=((seen, kept), id) => {
+          let (site, marks) = error_at(id);
+          let there = Option.value(Id.Map.find(seen, site), ~default=[]);
+          List.mem(there, marks, ~equal=List.equal(Poly.equal))
+            ? (seen, kept)
+            : (
+              Id.Map.set(seen, ~key=site, ~data=[marks, ...there]),
+              [id, ...kept],
+            );
+        },
+      )
+      |> snd
+      |> List.rev;
+    let show = info => (
+      Some(info),
+      List.filter(folded, ~f=id => !same_error(Info.id_of(info), id)),
+    );
+    let show_error = id =>
+      switch (Id.Map.find(info_map, id)) {
+      | Some(info)
+          when Info.is_error(info) && List.exists(folded, ~f=same_error(id)) =>
+        show(info)
+      | Some(_)
+      | None => (inspected, folded)
+      };
+    switch (inspected) {
+    | Some(info) when Info.is_error(info) => show(info)
+    | Some(InfoExp({ user_term: { term: Projector(_, e), _ }, _ })) =>
+      show_error(Exp.rep_id(Exp.strip_wrappers(e)))
+    | Some(InfoPat({ user_term: { term: Projector(_, p), _ }, _ })) =>
+      show_error(Pat.rep_id(Pat.strip_wrappers(p)))
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoHyp(_) |
+        InfoMPat(_) |
+        InfoLabel(_) |
+        Secondary(_),
+      )
+    | None => (inspected, folded)
+    };
+  };
+
+  /* The editor already has the term ranges. A segment such as 1+2 in
+     1+2*3 parses by itself but is no term of this program. */
+  let selected_piece = (content, term_data, measured) => {
+    open Util.OptUtil.Syntax;
+    let sel =
+      content
+      |> Segment.trim_secondary(Left)
+      |> Segment.trim_secondary(Right);
+    let* id = TermData.get_root_id_using_ranges(sel, term_data, measured);
+    let* segment = TermData.segment(id, term_data);
+    if (segment == sel) {
+      let+ piece = TermData.root_piece(id, term_data);
+      (id, Some(piece));
+    } else {
+      None;
+    };
+  };
+
+  /* Resolving each range walks the shared piece list. Keep just the
+     last lookup (even a miss) while these immutable inputs are unchanged.
+     Statics may finish later, so always read the current info map. */
+  let selected_term = {
+    let last = ref(None);
+    (model: t) => {
+      let z = model.editor.state.zipper;
+      if (Selection.is_empty(z.selection)
+          || Selection.is_buffer(z.selection)
+          || Zipper.has_char_selection(z)) {
+        last := None;
+        None;
+      } else {
+        let { term_data, measured, _ }: CachedSyntax.t = model.editor.syntax;
+        let content = z.selection.content;
+        switch (last^) {
+        | Some((s, d, m, piece))
+            when
+              phys_equal(s, content)
+              && phys_equal(d, term_data)
+              && phys_equal(m, measured) => piece
+        | Some(_)
+        | None =>
+          let piece = selected_piece(content, term_data, measured);
+          last := Some((content, term_data, measured, piece));
+          piece;
+        };
+      };
+    };
+  };
+
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
-    info: Indicated.ci_of(model.editor.state.zipper, model.statics.info_map),
-    inspected:
-      Indicated.presented_ci(
-        model.editor.state.zipper,
-        model.statics.info_map,
-      ),
-    entry_value:
-      Indicated.entry_value(
-        model.editor.state.zipper,
-        model.statics.info_map,
-      ),
-    implied_hole: Lazy.from_val(None),
-    indicated_piece:
-      Indicated.for_decoration(model.editor.state.zipper)
-      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-    selection: Some(model.editor.state.zipper.selection.content),
-    editor: Some(model.editor),
-    editor_read_only: true,
-    editor_action: x => Some(x),
-    undo_action: None,
-    redo_action: None,
-    error_ids: model.statics.error_ids,
-    contextual_actions: [],
+    let z = model.editor.state.zipper;
+    let map = model.statics.info_map;
+    let info = Indicated.ci_of(z, map);
+    let selection_info = {
+      open Util.OptUtil.Syntax;
+      let* (id, piece) = selected_term(model);
+      let+ selected = Language.Statics.Map.lookup(id, map);
+      (piece, Some(selected), Option.map(piece, ~f=Piece.id));
+    };
+    let (indicated_piece, inspected, entry_id) =
+      switch (selection_info) {
+      | Some(selection) => selection
+      | None => (
+          Indicated.for_decoration(z)
+          |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
+          info,
+          Indicated.index(z),
+        )
+      };
+    let (inspected, folded_error_ids) =
+      inspect_fold(
+        map,
+        Indicated.presented(map, inspected),
+        folded_error_ids(model, indicated_piece),
+      );
+    {
+      info,
+      inspected,
+      entry_value: Indicated.entry_value_of(entry_id, map),
+      implied_hole: Lazy.from_val(None),
+      indicated_piece,
+      selection: Some(z.selection.content),
+      editor: Some(model.editor),
+      editor_read_only: true,
+      editor_action: x => Some(x),
+      undo_action: None,
+      redo_action: None,
+      error_ids: model.statics.error_ids,
+      folded_error_ids,
+      contextual_actions: [],
+    };
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -177,28 +328,39 @@ module Update = {
      * tool path OFFERED for this very program (CachedStatics.offered_for),
      * computed there for its error check — one statics pass per tool call
      * instead of several. */
-    let do_init = (editor: Editor.t) =>
-      switch (
-        ctx == None
-        && ana == None
-        && !is_dynamic_term
-        && editor.root == Sort.Exp
-          ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
-      ) {
-      | Some(st) when phys_equal(stitch(st.term), st.term) => st
-      | Some(_)
-      | None =>
-        PerfMetrics.time_statics(() =>
-          CachedStatics.init(
-            ~settings,
-            ~stitch,
-            ~ctx?,
-            ~ana?,
-            ~is_dynamic_term,
-            ~root=editor.root,
-            editor.state.zipper,
+    let do_init = (~previous=?, editor: Editor.t) =>
+      try(
+        switch (
+          settings.Language.CoreSettings.statics
+          && ctx == None
+          && ana == None
+          && !is_dynamic_term
+          && editor.root == Sort.Exp
+            ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
+        ) {
+        | Some(st)
+            when
+              phys_equal(stitch(st.term), st.term)
+              && Option.is_none(st.catch_up) =>
+          Option.iter(previous, ~f=CachedStatics.Walks.forget);
+          st;
+        | Some(_)
+        | None =>
+          PerfMetrics.time_statics(() =>
+            CachedStatics.init(
+              ~previous?,
+              ~settings,
+              ~stitch,
+              ~ctx?,
+              ~ana?,
+              ~is_dynamic_term,
+              ~root=editor.root,
+              editor.state.zipper,
+            )
           )
-        )
+        }
+      ) {
+      | Stack_overflow => CachedStatics.too_deep
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force
@@ -209,7 +371,7 @@ module Update = {
        editor's source is unchanged. Implied-hole info must wait for refresh. */
     let statics =
       needs_refresh
-        ? do_init(editor)
+        ? do_init(~previous=statics, editor)
         : is_edited
             ? {
               ...statics,
@@ -251,7 +413,7 @@ module Update = {
      * this fires only when calculate itself changed the probe set. */
     let statics =
       probes_differ(editor.state.zipper, statics)
-        ? do_init(editor) : statics;
+        ? do_init(~previous=statics, editor) : statics;
 
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
@@ -259,6 +421,7 @@ module Update = {
       is_dynamic_term
         ? statics
         : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+    CachedStatics.Walks.keep(statics);
     {
       editor,
       statics,

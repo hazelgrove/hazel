@@ -12,10 +12,15 @@ type cursor('update) = {
   undo_action: option('update),
   redo_action: option('update),
   error_ids: list(Util.Id.t),
+  /* Errors in syntax the indicated projector folds away, which its own
+     info does not show. */
+  folded_error_ids: list(Util.Id.t),
   contextual_actions: list(ContextualAction.t),
 };
 let map: ('a => 'b, cursor('a)) => cursor('b);
 let map_opt: ('a => option('b), cursor('a)) => cursor('b);
+let has_caret: cursor(_) => bool;
+
 let empty: cursor('a);
 let indicated_id: cursor(_) => option(Util.Id.t);
 let with_actions: (list(ContextualAction.t), cursor('a)) => cursor('a);

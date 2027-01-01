@@ -43,10 +43,6 @@ include (module type of {
   include TermBase.Typ;
 });
 
-let term_of: t => term;
-
-let unwrap: t => (term, term => t);
-
 /* Walk the value occurrences of a type. In addition to expressions a
    written module path has a value for its root. An earlier signature
    member can bind a root. Resolved names are already bound by site. */
@@ -60,10 +56,6 @@ let map_values:
   ) =>
   t;
 
-let rep_id: t => Id.t;
-
-let fresh: term => t;
-
 let fresh_atom: Atom.cls => t;
 
 /* fresh assigns a random id, whereas temp assigns Id.invalid, which
@@ -74,7 +66,9 @@ let temp: term => t;
 /* The element type of a list as the user writes it, which statics settles. */
 let unsettled: t;
 
+let name_token: term => option(TyVar.t);
 let all_ids_temp: t => t;
+let all_ids: t => list(Id.t);
 
 let replace_temp: t => t;
 
@@ -92,18 +86,18 @@ let cls_of_term: Grammar.typ_term('a) => cls;
 
 let show_cls: cls => string;
 
-/* A function type; with [under_polys], also one that `poly`s are around. */
-let is_arrow: (~under_polys: bool=?, t) => bool;
+/* The shape of a constructor schema built by statics. */
+let written_arrow: (~under_polys: bool=?, t) => bool;
 
 let has_fun: t => bool;
 
-let is_sig: t => bool;
+let written_sig: t => bool;
 
 /* Whether a signature that is not closed yet is anywhere in the type
    (TypeDecl.close). */
 let has_open_sig: t => bool;
 
-let is_void: t => bool;
+let written_void: t => bool;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type source = {
@@ -116,17 +110,11 @@ let add_source: (list(Id.t), list(t)) => list(source);
 /* Strip location information from a list of sources */
 let of_source: list(source) => list(t);
 
-/* Parens and Projector are transparent: code that inspects the head or
-   shape of a type without normalizing it must look through them. */
-let strip_wrappers: t => t;
-
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
-/* TupleEntry.close_type_if and map_types: an entry that takes no label still
-   takes none, whatever its type becomes. */
+/* Close an entry conditionally, preserving an explicit nonlabel. */
 let closed_if: (bool, TupleEntry.t(t)) => TupleEntry.t(t);
-let map_entries: (t => t, list(TupleEntry.t(t))) => list(TupleEntry.t(t));
 let is_closed: TupleEntry.t(t) => bool;
 
 /* Whether two product entries' labels agree, or may once their label holes
@@ -159,13 +147,13 @@ let is_open_entry: TupleEntry.t(t) => bool;
 
 /* What a type in weak head normal form says about its values being tuples:
    their entries, or that they may yet be tuples, or that none is one as the
-   type stands. A recursive type has to be unrolled first
-   (MatchedTyp.head). */
+   type stands. [tuple_type] unfolds definitions, including recursive ones.
+   [written_tuple] inspects only the form supplied by its caller. */
 type tuple_type =
   | Entries(list(TupleEntry.t(t)))
   | MayBeTuple
   | NoTuple;
-let tuple_type: t => tuple_type;
+let written_tuple: t => tuple_type;
 
 /* What the entry says about the label its values already have. The value of
    an open entry may have any label or none, so that is as unknown as a label
@@ -209,7 +197,7 @@ let hole_signatures_to_unknown: t => t;
 
 /* `{ ? }`, the type of a module of which nothing is known. */
 let any_module: t;
-let is_any_module: t => bool;
+let written_any_module: t => bool;
 
 /* Whether a signature other than `{ ? }` is in it. */
 let knows_a_module: t => bool;
@@ -271,7 +259,8 @@ let names_of: t => list(IdTagged.IdTag.called);
    bound type shown beside it may be. One that stands for an ill-kinded
    type (ill_kinded) no longer says for which. Terms held in a multi-hole as the user
    wrote them keep theirs. */
-let forget_tokens: t => t;
+/* Report just the broken fragments whose tokens are still shown. */
+let forget_tokens: (~on_multi: t => unit=?, t) => t;
 
 /* [ty] without the projectors (a fold, say) wrapping any part of it: a
    projector is how the editor shows a written type, not part of the type
@@ -423,7 +412,9 @@ let read_in: (~as_root: bool, Ctx.t, TyVar.t) => option(TyVar.t);
 
 /* The ctx of the definition of the alias [tp], and that below the
    declaration, for reading the types there as they are. */
-let bind_alias: (Ctx.t, TPat.t, ~params: list(TPat.t)) => (Ctx.t, Ctx.t);
+let forward_scope: (~by_site: bool=?, list(TPat.t), Ctx.t, t) => Ctx.t;
+let bind_alias:
+  (~forward: Ctx.t => Ctx.t, Ctx.t, TPat.t, option(t)) => (Ctx.t, Ctx.t);
 
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it: [f_binder] gives ctx in the scope
@@ -432,7 +423,7 @@ let bind_alias: (Ctx.t, TPat.t, ~params: list(TPat.t)) => (Ctx.t, Ctx.t);
 type in_exp = {
   f_typ: (Ctx.t, t) => t,
   f_binder: (Ctx.t, TPat.t) => Ctx.t,
-  f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
+  f_decl: (~forward: Ctx.t => Ctx.t, Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
 let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 
@@ -442,7 +433,15 @@ let hides_members: (~by_a_hole: bool=?, Ctx.t, t) => bool;
 /* Whether the labels around a value of this type come to an end: they do not in
    `type R = (x=R)`. */
 let labels_end: (Ctx.t, t) => bool;
-/* Whether it is the type of a function, or can be, also below `poly`s. */
+/* Follow `poly` bodies and report an arrow, an unknown, or None for neither. */
+let function_form:
+  (Ctx.t, t) =>
+  option(
+    [
+      | `Arrow
+      | `Unknown
+    ],
+  );
 let is_function: (Ctx.t, t) => bool;
 /* Whether it leads to a definition that calls itself at more and more, as
    `type P(a) = (a, [P((a, a))])` does, so that there is no end of types in it. */
@@ -475,6 +474,7 @@ let spelled_path: (~at: Ctx.t, Ctx.t, t) => t;
    first, then by the names, as `A.I` for the `I` that ended in
    `module A = {module I : S = E}`. One that has none stays. */
 let hidden_in_scope: (Ctx.t, t) => t;
+/* Whether two paths are one, by what they are made of. */
 let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
 /* Change a prefix. A caller closing a path over local bindings
@@ -590,6 +590,9 @@ let project_entry:
 /* The type of a product's field, or None if it has no such field. It is
    unknown while an open entry (is_open_entry) may be that field. */
 let project_type: (list(TupleEntry.t(t)), string) => option(t);
+/* Also give the field's position when its label is known. */
+let project_type_at:
+  (list(TupleEntry.t(t)), string) => option((option(int), t));
 
 let drop_explicit_nonlabel: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 
@@ -606,6 +609,34 @@ let product_extension:
    error where it is written. A type variable, an abstract type `P.T` and a
    reference to a member of the signature around ([TypeMember]) are heads. */
 let head: (Ctx.t, t) => t;
+
+/* A parameter and a hidden member can themselves take type arguments.
+   Only these rigid heads retain the groups of arguments. A hidden type
+   carries its path (P.T), or its reference inside a closed signature.
+   TypTuple groups arguments of a single application, distinct from a
+   product supplied as one argument. Definition unfolds rec on the way to a head. */
+module View: {
+  type nonrec t =
+    | Unknown(TermBase.type_provenance)
+    | Atom(Atom.cls)
+    | DrvQuoteTy(DrvSort.t)
+    | Label(string)
+    | List(t)
+    | Arrow(t, t)
+    | Prod(list(TupleEntry.t(t)))
+    | Sum(ConstructorMap.ordered(t))
+    | TypAbs(TPat.t, t)
+    | Poly(TPat.t, t)
+    | Sig(TermBase.signature)
+    | TypTuple(list(t))
+    | Variable(TyVar.t, list(t))
+    | Hidden(t, list(t));
+};
+let view: (Ctx.t, t) => View.t;
+let is_unknown: (Ctx.t, t) => bool;
+let is_arrow: (Ctx.t, t) => bool;
+let tuple_type: (Ctx.t, t) => tuple_type;
+
 /* The last call of a definition on the way to the head, `Option(Int)` for a type
    `type T = Option(Int)`: what it is called, by which constructors are looked
    up. The head if there is none. */
@@ -630,9 +661,9 @@ let written_head: (Ctx.t, t) => option(t);
    it comes to, if it is written, and as the operand that it is. */
 let operands_of_variable: (Ctx.t, TyVar.t, t) => (list(list(t)), t);
 
-/* A table for each meaning of the type names in scope (Ctx.normal_scope). */
-type normal_forms;
-let normal_forms_in: Ctx.t => normal_forms;
+/* How many normal forms this scope keeps by name or by hash, in tables that let go
+   of nothing. For the test that they do not grow with each type that comes by. */
+let forms_held: Ctx.t => int;
 
 /* The members of a closed signature, each read on its own: a reference to a
    sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
@@ -722,10 +753,6 @@ let is_module: (Ctx.t, t) => bool;
 /* The definition of the type member the path [ty] names (`M.T`), as its
    signature gives it, read on its own. None if it is no path to one. */
 let member_definition: (Ctx.t, t) => option(t);
-
-/* What the path [ty] denotes: the definition of the type member it names, or,
-   for a path into a tuple type or to nothing, its head, unknown for nothing. */
-let path_definition: (Ctx.t, t) => t;
 
 /* RULE. [ty] written out: by its head, with its parts written out, unless a call
    comes back to itself ([folded]). Then it stays that call, with its
@@ -827,24 +854,42 @@ let recursive_def: (TPat.t, t) => alias_def;
    `shared_holes`), and a hole of a signature fits only a copy of that one. */
 let compare: (~labels_known: bool=?, Ctx.t, t, t) => Compare.answer;
 
-/* Which things the branches of an `if` or a `case` hide, what two are joined to
-   among them, and what one of the first and one of the second are joined to (the
-   page, §6). With it a meet is such a join. */
-type joining = {
-  of_branches: TyVar.t => bool,
-  with_a_hole: t => t,
-  of_two:
-    (Grammar.hidden(IdTagged.IdTag.t), Grammar.hidden(IdTagged.IdTag.t)) =>
-    Grammar.hidden(IdTagged.IdTag.t),
-};
+/* What two things that branches hid are joined to if they agree (the page, §6, and
+   [Thing.union]). The same two give one object. [known]: how what is known of them is
+   joined, where their types are joined to the one given. Without it nothing is known of
+   the parts of a vector that a meet makes. [branching]: whose branches they are of. */
+type joining;
+let joining:
+  (
+    ~branching: Id.t=?,
+    ~known: (~joining: joining, Ctx.t, t, Known.t, Known.t) => Known.t=?,
+    Ctx.t
+  ) =>
+  joining;
+/* Whether a path is made of a thing with a gap ([Thing]). */
+let has_a_gap: (~of_other: Id.t=?, t) => bool;
+let is_some_hidden: t => bool;
+/* `[·]` for the thing at a path: a hidden thing, not known which, with the type that
+   this one has there, of which [ended] is what is left. */
+let some_hidden: (~ended: t => t=?, Ctx.t, t) => t;
 /* The path that two are joined to, where they are ([Compare.paths]). */
 let join_paths: (~part: (t, t) => t, ~joining: joining, Ctx.t, t, t) => t;
 
 /* The most precise type that both stand for, if they are consistent, and None
    too where the comparison was stopped. A message that they are not says which
-   ([compare]). A signature has the members of the first in their order. */
+   ([compare]). A signature has the members of the first in their order.
+   [beside_a_hole]: what is left of a type where the other has a `?`, all of it if this
+   is not given. */
 let meet:
-  (~labels_known: bool=?, ~joining: joining=?, Ctx.t, t, t) => option(t);
+  (
+    ~labels_known: bool=?,
+    ~joining: joining=?,
+    ~beside_a_hole: t => t=?,
+    Ctx.t,
+    t,
+    t
+  ) =>
+  option(t);
 
 /* Fill unknowns in a public definition from the checked private
    instance. The definition keeps its own abstract sibling references. */
@@ -854,12 +899,11 @@ let refine_member: (Ctx.t, t, t) => t;
 let hash_for_cast: t => option(TypHash.t);
 
 /* Each `?` that asks for synthesis made one that is not known */
-let has_synswitch: t => bool;
 let synswitch_to_internal: t => t;
 
-/* REQUIRES NORMALIZED TYPES
-   Remove synswitches from t1 by matching against t2 */
-let match_synswitch: (t, t) => t;
+/* Fill synthesis requests from corresponding parts of the second type.
+   Supply ctx when its structure can be hidden by a name. */
+let match_synswitch: (~ctx: Ctx.t=?, t, t) => t;
 
 /* [met], the meet of the two, by the names that both were written by, or by those
    of the one that has any, at each place; the order of the two does not matter. */
@@ -869,16 +913,6 @@ let shared_names: (Ctx.t, ~met: t, t, t) => t;
 let in_message_order: t => t;
 /* The first type, by the names it shares with the second, unless it says less. */
 let called_as: (Ctx.t, t, t) => t;
-/* The things [of_branches], and how what is [known] of two of them is joined where
-   their types are joined to the one given. */
-let joining:
-  (
-    Ctx.t,
-    ~of_branches: TyVar.t => bool,
-    ~without: (TyVar.t => bool, t) => t,
-    ~known: (~joining: joining, Ctx.t, t, Known.t, Known.t) => Known.t
-  ) =>
-  joining;
 /* The meet of all, by the names they share. */
 let meet_all: (~joining: joining=?, ~empty: t, Ctx.t, list(t)) => option(t);
 
@@ -911,7 +945,7 @@ let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 let is_syn: t => bool;
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;
-let is_unknown: t => bool;
+let written_unknown: t => bool;
 /* TypWalk.somewhere */
 let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
@@ -940,11 +974,7 @@ let pretty_print_short: t => string;
    argument is written in its own parentheses: `T((a, b))`. */
 let tuple_elements: t => option(list(TupleEntry.t(t)));
 
-/* A labeled argument `a=Int` of `T(a=Int, b)` is the tuple of one label that
-   it is in `T(a=Int)`: [arg_of_entry] makes it one, and [entry_of_arg] gives
-   the entry back, for the places that list entries. The same goes for `_=Int`,
-   which is the tuple of one entry that `(_=Int)` is. */
-let arg_of_entry: TupleEntry.t(t) => t;
+/* Recover the labeled entry from a single-entry tuple argument. */
 let entry_of_arg: t => TupleEntry.t(t);
 
 /* The ids of the nodes of [ty'] that [ty] does not account for -- what has

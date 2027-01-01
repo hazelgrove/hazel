@@ -156,6 +156,64 @@ let tests = (
       },
     ),
     test_case(
+      "A decided unequal element decides == even alongside an indeterminate one",
+      `Quick,
+      () => {
+        let evaluates_to = (expected, src) =>
+          evaluation_test(src, bool(expected), elaborate(parse_exp(src)));
+        evaluates_to(
+          false,
+          "type S = +A(?) in { let a = 0; let b = A(1) } == { let a = 1; let b = A(true) }",
+        );
+        evaluates_to(
+          true,
+          "type S = +A(?) in { let a = 0; let b = A(1) } != { let a = 1; let b = A(true) }",
+        );
+        evaluates_to(
+          false,
+          "type S = +A(?) in { let b = A(1); let a = 0 } == { let b = A(true); let a = 1 }",
+        );
+        evaluates_to(
+          false,
+          "type S = +A(?) in { let a = 0; let b = A(1) } == { let b = A(true); let a = 1 }",
+        );
+        evaluates_to(
+          false,
+          "type S = +A(?) in { let b = A(true); let a = 1 } == { let a = 0; let b = A(1) }",
+        );
+        evaluates_to(false, "type S = +A(?) in (0, A(1)) == (1, A(true))");
+        evaluates_to(false, "type S = +A(?) in (A(1), 0) == (A(true), 1)");
+        evaluates_to(
+          false,
+          "type S = +A(?)+B(Int) in [B(0), A(1)] == [B(1), A(true)]",
+        );
+        evaluates_to(
+          false,
+          "type S = +A(?)+B(Int) in [A(1), B(0)] == [A(true), B(1)]",
+        );
+        /* An equal field leaves the incompatible payloads to decide the error. */
+        check(
+          Alcotest.bool,
+          "an equal field leaves the comparison incomparable",
+          true,
+          switch (
+            DHExp.term_of(
+              parse_and_evaluate(
+                "type S = +A(?) in { let a = 0; let b = A(1) } == { let a = 0; let b = A(true) }",
+              ),
+            )
+          ) {
+          | DynamicErrorHole(
+              { term: BinOp(Poly(Equals), _, _), _ },
+              Incomparable,
+            ) =>
+            true
+          | _ => false
+          },
+        );
+      },
+    ),
+    test_case(
       "== and float patterns compare bits, ==. is IEEE",
       `Quick,
       () => {

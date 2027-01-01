@@ -35,22 +35,21 @@ let rec typ = (~vars, ~count, fuel, rs): string => {
 };
 
 type chain = {
-  aliases: string,
+  aliases: list(string),
   left: string,
   right: string,
 };
+
+let binder = i => alias(i) ++ "(t, u)";
+let declaration = (i, rhs) =>
+  Printf.sprintf("type %s = %s in ", binder(i), rhs);
 
 let chain: QCheck.Gen.t(chain) = rs => {
   let count = QCheck.Gen.int_range(1, 4, rs);
   let aliases =
     List.init(count, ~f=i =>
-      Printf.sprintf(
-        "type %s(t, u) = %s in ",
-        alias(i),
-        typ(~vars=["t", "u"], ~count=i + 1, 2, rs),
-      )
-    )
-    |> String.concat;
+      declaration(i, typ(~vars=["t", "u"], ~count=i + 1, 2, rs))
+    );
   let closed = typ(~vars=["Bool"], ~count, 2);
   {
     aliases,
@@ -62,9 +61,89 @@ let chain: QCheck.Gen.t(chain) = rs => {
 let source = ({ aliases, left, right }) =>
   Printf.sprintf(
     "%slet x : (%s) = ? in 0",
-    aliases,
+    String.concat(aliases),
     [left, right, "Int", "Bool", "String"] |> String.concat(~sep=", "),
   );
+
+/* The annotation on the only hole in the generated program. */
+let at_hole = infos => {
+  let { ctx, ana, _ }: Info.exp =
+    info_where(
+      infos,
+      fun
+      | EmptyHole => true
+      /* Only the hole is sought. */
+      | _ => false,
+    );
+  (ctx, ana);
+};
+
+let alias_uses = ({ aliases, _ }) => {
+  let uses = List.mapi(aliases, ~f=(i, _) => alias(i) ++ "(Int, Bool)");
+  Printf.sprintf(
+    "%slet x : (%s, Int) = ? in 0",
+    String.concat(aliases),
+    String.concat(uses, ~sep=", "),
+  );
+};
+
+let loops = QuickAndSlow.aim(~minimum=1, "self-only aliases");
+let inherited =
+  QuickAndSlow.aim(
+    "aliases inheriting an unknown without a mark of their own",
+  );
+
+/* Each generated name is fresh. A literal re-export must therefore
+   name a missing outer alias, never a cycle. */
+let check_alias = (~marks, ~declaration_text, ~after_unknown, i, unknown) => {
+  let has = mark => List.mem(marks, mark, ~equal=equal_mark);
+  let loop = has(Mark.TypOnlyItself(alias(i)));
+  let free = has(Mark.TypFreeTypeVariable(alias(i)));
+  if (String.equal(declaration_text, declaration(i, binder(i)))) {
+    free
+    && !loop
+    && unknown
+    || QCheck.Test.fail_reportf("%s must be an unbound re-export", alias(i));
+  } else if (free) {
+    QCheck.Test.fail_reportf("%s unexpectedly unbound", alias(i));
+  } else if (loop) {
+    QuickAndSlow.reach(loops);
+    unknown || QCheck.Test.fail_reportf("%s is marked but known", alias(i));
+  } else if (unknown && after_unknown) {
+    QuickAndSlow.reach(inherited);
+    true;
+  } else {
+    !unknown
+    || QCheck.Test.fail_reportf("%s is unknown without a mark", alias(i));
+  };
+};
+
+/* The first unknown is marked at a cycle or an unbound re-export. */
+let first_unknown_is_marked = ({ aliases, _ } as chain) => {
+  let infos = statics_unchecked(parse_menhir_exp(alias_uses(chain)));
+  let (ctx, ana) = at_hole(infos);
+  let marks = marked(infos) |> List.concat_map(~f=Info.marks_of);
+  switch (Typ.view(ctx, ana)) {
+  | Prod(entries) when List.length(entries) == List.length(aliases) + 1 =>
+    let unknown =
+      List.map(entries, ~f=entry =>
+        Typ.is_unknown(ctx, TupleEntry.value(entry))
+      );
+    let first = List.findi(unknown, ~f=(_, u) => u);
+    List.take(unknown, List.length(aliases))
+    |> List.for_alli(~f=(i, u) =>
+         check_alias(
+           ~marks,
+           ~declaration_text=List.nth_exn(aliases, i),
+           ~after_unknown=Option.exists(first, ~f=((j, _)) => j < i),
+           i,
+           u,
+         )
+       );
+  /* Every alias has an entry before the final Int. */
+  | _ => QCheck.Test.fail_report("the annotation is a tuple")
+  };
+};
 
 let make = (~contractive=false, name, prop) =>
   QuickAndSlow.law(
@@ -77,15 +156,8 @@ let make = (~contractive=false, name, prop) =>
       if (contractive) {
         QCheck.assume(List.is_empty(errors(infos)));
       };
-      let { ctx, ana, _ }: Info.exp =
-        info_where(
-          infos,
-          fun
-          | EmptyHole => true
-          /* Only the hole is sought. */
-          | _ => false,
-        );
-      switch (Typ.head(ctx, ana).term) {
+      let (ctx, ana) = at_hole(infos);
+      switch (Typ.written_term(Typ.head(ctx, ana))) {
       | Prod(entries) =>
         switch (List.map(entries, ~f=TupleEntry.value)) {
         | [left, right, int, bool, string] =>
@@ -125,7 +197,10 @@ let seen_through: QCheck.Gen.t(string) = rs => {
     | 1 => pick(["Int", ...vars])
     | 2 => "[" ++ sub() ++ "]"
     | 3 => Printf.sprintf("(l=%s, m=%s)", sub(), sub())
-    | 4 => Printf.sprintf("(%s).%s", sub(), pick(["l", "m"]))
+    | 4 =>
+      /* A type takes two dots. Also try a mistaken module selection. */
+      let dot = pick(["..", "..", "..", "."]);
+      Printf.sprintf("(%s)%s%s", sub(), dot, pick(["l", "m"]));
     | _ => List.is_empty(aliases) ? "Int" : use(pick(aliases), sub, sub)
     };
   };
@@ -163,17 +238,33 @@ let seen_through: QCheck.Gen.t(string) = rs => {
   chain([], int_range(0, 3, rs));
 };
 
-let annotation = (src: string): (Ctx.t, Typ.t) => {
-  let { ctx, ana, _ }: Info.exp =
-    info_where(
-      statics(parse_menhir_exp(src)),
-      fun
-      | EmptyHole => true
-      /* Only the hole is sought. */
-      | _ => false,
-    );
-  (ctx, ana);
-};
+let annotation = src => at_hole(statics(parse_menhir_exp(src)));
+
+/* Taking the head again leaves it unchanged. */
+let stable_head = (ctx, shape) => Typ.equal(shape, Typ.head(ctx, shape));
+
+/* Matching sees the same head. */
+let same_head = (ctx, ty, shape) =>
+  Typ.fast_equal(shape, MatchedTyp.head(ctx, ty));
+
+/* No unfolding, application or selection remains at the head. */
+let reduced = shape =>
+  switch (Typ.written_term(shape)) {
+  | Rec(_)
+  | TypParamAp(_)
+  | Path(_)
+  | ProdProjection(_)
+  | ProdExtension(_) => false
+  | _ => true
+  };
+
+/* There are no module values in these programs, so a single dot at the
+   head of the annotation must give an unknown type. */
+let wrong_dot_is_unknown = (ty, shape) =>
+  switch (Typ.written_term(Typ.strip_wrappers(ty))) {
+  | Path(Select(_, TypeStep, _)) => Typ.written_unknown(shape)
+  | _ => true
+  };
 
 let exposed =
   QuickAndSlow.law(
@@ -187,19 +278,16 @@ let exposed =
          the type it projects from. */
       ignore(Typ.normalize(ctx, ty): Typ.t);
       let shape = Typ.head(ctx, ty);
-      Typ.equal(shape, Typ.head(ctx, shape))
-      && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
-      && (
-        switch (Typ.term_of(shape)) {
-        | Rec(_)
-        | TypParamAp(_)
-        | Path(_)
-        | ProdProjection(_)
-        | ProdExtension(_) => false
-        /* Any form that does not reduce is a shape. */
-        | _ => true
-        }
-      );
+      let check = (name, ok) =>
+        ok
+        || QCheck.Test.fail_report(name ++ ": " ++ Typ.pretty_print(shape));
+      check("stable head", stable_head(ctx, shape))
+      && check("same head when matching", same_head(ctx, ty, shape))
+      && check("reduced head", reduced(shape))
+      && check(
+           "a single dot gives an unknown type",
+           wrong_dot_is_unknown(ty, shape),
+         );
     },
   );
 
@@ -523,7 +611,7 @@ let tests = (
             Alcotest.(check(bool))(
               src,
               true,
-              Typ.is_unknown(Typ.normalize(ctx, ty)),
+              Typ.written_unknown(Typ.normalize(ctx, ty)),
             );
           },
         );
@@ -605,7 +693,7 @@ let x : mk(1).T = mk(1).cur in x|},
           let products = ref(0);
           TypWalk.each(
             ty =>
-              switch (ty.term) {
+              switch (Typ.written_term(ty)) {
               | Prod(_) => incr(products)
               /* Count the products only. */
               | _ => ()
@@ -690,6 +778,15 @@ let x : mk(1).T = mk(1).cur in x|},
         List.count(bases, ~f=Typ.is_consistent(ctx, left)) <= 1
       ),
       exposed,
+      QuickAndSlow.law(
+        ~quick=15,
+        ~parts=4,
+        ~count=500,
+        ~aims=[loops, inherited],
+        "a loop is unknown and the first unknown alias is marked",
+        QCheck.make(chain, ~print=alias_uses),
+        first_unknown_is_marked,
+      ),
       make("consistency is symmetric", (ctx, left, right, _) =>
         Bool.equal(
           Typ.is_consistent(ctx, left, right),

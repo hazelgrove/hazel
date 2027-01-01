@@ -13,6 +13,7 @@ let awaits_label: (DHExp.t, DHExp.t) => bool;
 let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);
 
 /* What a type is, as statics finds it (Typ.head). */
+let view_of: Typ.t => Typ.View.t;
 let head_of: Typ.t => Typ.t;
 
 /* Constructor compatibility, directly after unrolling the first
@@ -34,3 +35,7 @@ let says_nothing_new: (DHExp.t, Typ.t) => bool;
 
 /* Whether an expression is a constructor that takes no argument. */
 let is_nullary: DHExp.t => bool;
+
+/* Whether an expression is a constructor that can take a value argument
+   (neither nullary nor waiting for type arguments). */
+let takes_value_arg: DHExp.t => bool;
