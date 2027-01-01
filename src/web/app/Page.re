@@ -100,7 +100,7 @@ module Update = {
 
   let get_editor = (model: Model.t): CodeEditable.Model.t => {
     let get_scratchpad_editor = (m: ScratchMode.Model.t) => {
-      let sp = List.nth_exn(m.scratchpads, m.current);
+      let sp = SlideDeck.current(m);
       switch (sp.kind) {
       | Code({ editor, _ }) => editor.editor
       /* For Drv scratch slides, expose the Setup editor so the sidebar's
@@ -127,7 +127,7 @@ module Update = {
     let scratchpad_editors =
         (m: ScratchMode.Model.t)
         : list((option(string), list(CodeEditable.Model.t))) => {
-      let sp = List.nth_exn(m.scratchpads, m.current);
+      let sp = SlideDeck.current(m);
       switch (sp.kind) {
       | Code({ editor, _ }) => [(None, [editor.editor])]
       | Drv(dm) =>
@@ -384,7 +384,7 @@ module Update = {
           );
         | Scratch(model)
         | Documentation(model) =>
-          let current = List.nth_exn(model.scratchpads, model.current);
+          let current = SlideDeck.current(model);
           let (ext, contents) =
             switch (current.kind) {
             | Code({ editor, _ }) =>

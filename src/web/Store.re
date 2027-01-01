@@ -57,6 +57,14 @@ let off_screen_unsaved =
   );
 };
 
+/* The value a stored text or a file holds, if it is one. */
+let decode = (t_of_sexp: Sexplib.Sexp.t => 'a, data: string): option('a) =>
+  try(Some(data |> Sexplib.Sexp.of_string |> t_of_sexp)) {
+  /* Exceptions are an open type, and whichever one decoding raises, the
+     data is unreadable. */
+  | _ => None
+  };
+
 module F =
        (
          STORE_KIND: {
@@ -77,10 +85,9 @@ module F =
   /* `default` can be costly (a tutorial lesson's parses it), so it runs only
      when there is nothing else to return. */
   let deserialize = (data: string, default: unit => t) =>
-    try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
-    /* Exceptions are an open type, and whichever one decoding raises, the
-       data is unreadable and only the default is left. */
-    | _ =>
+    switch (decode(t_of_sexp, data)) {
+    | Some(value) => value
+    | None =>
       print_endline("Could not deserialize " ++ key_to_string(key) ++ ".");
       default();
     };

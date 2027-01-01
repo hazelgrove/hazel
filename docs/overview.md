@@ -136,6 +136,9 @@ The app follows the component pattern in
   `probesystem/` and `sidebar/` the probe and side panels.
   `editors/mode/` pages through exercises and tutorial slides
   (`ExercisesMode`, `TutorialsMode`).
+  `editors/slides/` holds the slides of Scratch and Documentation: `SlideDeck`
+  is their model, `SlideStore` saves and loads them, and `SlideActions` updates
+  them.
 - **`view/`**: the per-mode screens (`ScratchMode`, which also serves
   Documentation; `CodeExerciseMode`, `DerivationExerciseMode`,
   `TheoremExerciseMode`; `TutorialMode`; `ConfigurationMode`), the stepper
@@ -190,7 +193,7 @@ flowchart TD
    same program, they are reused (`CachedStatics.offered_for`). Then
    `Editor.Update.calculate` refreshes the cached syntax (`CachedSyntax`,
    `Measured`, projector shapes) and the probe state.
-4. **Evaluate.** The mode (`ScratchMode` and friends) sends the elaborated
+4. **Evaluate.** The mode (`SlideActions` and friends) sends the elaborated
    expression to the web worker via `EvalRequest`/`WorkerClient`. The worker
    (`WorkerServer`) runs `Language.Evaluator`, reusing previous results where
    it can, and streams partial results and then the final value, test results

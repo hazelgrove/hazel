@@ -208,3 +208,20 @@ let arb_typ = (~minimal_idents: bool, size: int) =>
   core_typs(AST.arb_typ(~minimal_idents, size));
 
 let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
+
+/* The core AST has no comments or projector wrappers. Generate those in
+   source, where the editor can materialize them around the generated term. */
+let arb_editor_source = size =>
+  QCheck.(
+    pair(arb_exp(~minimal_idents=true, size), int_range(0, 100))
+    |> map(((exp, n)) => {
+         let value = Int.to_string(n);
+         let body = show_core_exp(exp);
+         switch (n mod 3) {
+         | 0 => body
+         | 1 => "# " ++ value ++ " #\n^^fold(" ++ body ++ ")"
+         | _ => "let x = ^^fold(^^slider(" ++ value ++ ")) in\n# x # " ++ body
+         };
+       })
+    |> set_print(source => source)
+  );

@@ -19,11 +19,10 @@ let import = (all: Export.all) =>
   );
 
 let doc_names = (documentation: string): list(string) => {
-  let (_, slides) =
-    documentation
-    |> Sexplib.Sexp.of_string
-    |> ScratchMode.Model.persistent_of_sexp;
-  List.map(~f=(sp: ScratchMode.Scratchpad.persistent) => sp.name, slides);
+  SlideStore.import_all(Documentation, documentation);
+  SlideStore.load_meta(Documentation)
+  |> Option.value_exn
+  |> (meta => meta.names);
 };
 
 let derivation_doc_slides_exported = () => {
@@ -50,12 +49,12 @@ let derivation_doc_slides_round_trip = () => {
   let m = Editors.Store.load_documentation(~settings);
   let drv_names = Init.documentation_drv_slide_names();
   let kinds =
-    m.scratchpads
-    |> List.filter(~f=(sp: ScratchMode.Scratchpad.t) =>
+    m.slides
+    |> List.filter(~f=(sp: Slide.t) =>
          List.mem(drv_names, sp.name, ~equal=String.equal)
        )
-    |> List.map(~f=(sp: ScratchMode.Scratchpad.t) =>
-         ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name)
+    |> List.map(~f=(sp: Slide.t) =>
+         SlideStore.load_slide(~settings, Documentation, sp.name)
        );
   List.iter(
     ~f=
@@ -66,7 +65,7 @@ let derivation_doc_slides_round_trip = () => {
           true,
           List.exists(
             ~f=
-              (sp: ScratchMode.Scratchpad.t) =>
+              (sp: Slide.t) =>
                 String.equal(sp.name, drv)
                 && (
                   switch (sp.kind) {
@@ -79,6 +78,63 @@ let derivation_doc_slides_round_trip = () => {
         ),
     drv_names,
   );
+};
+
+let invalid_slide_roster = () => {
+  HazelDB.kv_clear();
+  let invalid = (current, names) =>
+    SlideStore.export_all(
+      Scratch,
+      ~default_names=names,
+      ~default_current=current,
+    );
+  let files = [
+    "(0 ())",
+    invalid(-1, ["Other"]),
+    invalid(1, ["Other"]),
+    invalid(1, ["Other", "_meta"]),
+    invalid(0, ["Other", "Other"]),
+    invalid(0, ["Other", "Other:agent"]),
+  ];
+  SlideStore.save_meta(
+    Scratch,
+    {
+      current: 0,
+      names: ["Mine"],
+    },
+  );
+  let selected = () =>
+    SlideDeck.current(Editors.Store.load_scratch(~settings)).name;
+  List.iter(
+    files,
+    ~f=data => {
+      SlideStore.import_all(Scratch, data);
+      check(string, "kept the stored deck", "Mine", selected());
+      check(
+        option(string),
+        "wrote no slide before rejecting the roster",
+        None,
+        HazelDB.kv_get(SlideStore.slide_key(Scratch, "Other")),
+      );
+    },
+  );
+  /* A bad roster may already be in the store. */
+  let (current, names) = Editors.Store.scratch_defaults();
+  let default_name = List.nth_exn(names, current);
+  List.iter(
+    [[], ["Other", "Other:agent"]],
+    ~f=names => {
+      SlideStore.save_meta(
+        Scratch,
+        {
+          current: 0,
+          names,
+        },
+      );
+      check(string, "opened the default slide", default_name, selected());
+    },
+  );
+  HazelDB.kv_clear();
 };
 
 let lesson_code = (model: TutorialsMode.Model.t): string =>
@@ -309,17 +365,17 @@ let share_params_need_text = () => {
   /* One slide of each kind. */
   let drv_names = Init.documentation_drv_slide_names();
   let (drv_slides, code_slides) =
-    Editors.Store.load_documentation(~settings).scratchpads
-    |> List.partition_tf(~f=(sp: ScratchMode.Scratchpad.t) =>
+    Editors.Store.load_documentation(~settings).slides
+    |> List.partition_tf(~f=(sp: Slide.t) =>
          List.mem(drv_names, sp.name, ~equal=String.equal)
        );
-  let load = (slides: list(ScratchMode.Scratchpad.t)) =>
-    ScratchMode.Persist.load_scratchpad(
+  let load = (slides: list(Slide.t)) =>
+    SlideStore.load_slide(
       ~settings,
-      "doc",
+      Documentation,
       List.hd_exn(slides).name,
     );
-  let is_drv = (sp: ScratchMode.Scratchpad.t) =>
+  let is_drv = (sp: Slide.t) =>
     switch (sp.kind) {
     | Drv(_) => true
     | Code(_) => false
@@ -356,6 +412,11 @@ let tests = (
       "derivation doc slides survive export + import",
       `Quick,
       derivation_doc_slides_round_trip,
+    ),
+    test_case(
+      "a deck needs a selected slide and distinct storage keys",
+      `Quick,
+      invalid_slide_roster,
     ),
     test_case(
       "tutorial work survives export + import before Tutorial is opened",

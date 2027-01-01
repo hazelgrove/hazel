@@ -919,13 +919,13 @@ let test_scratch_drv_refresh_statics = () => {
     elaborate: true,
     dynamics: false,
   };
-  let pad = S.Scratchpad.blank_drv(~settings=core_no_dyn, "D");
+  let pad = Web.Slide.blank_drv(~settings=core_no_dyn, "D");
   let scratch: S.Model.t = {
     current: 0,
-    scratchpads: [pad],
+    slides: [pad],
   };
   let drv_of = (s: S.Model.t) =>
-    switch (List.nth_exn(s.scratchpads, 0).kind) {
+    switch (List.nth_exn(s.slides, 0).kind) {
     | Drv(m) => m
     | Code(_) => fail("expected a derivation scratchpad")
     };
@@ -961,9 +961,9 @@ let test_scratch_drv_refresh_statics = () => {
   };
   let scratch: S.Model.t = {
     ...scratch,
-    scratchpads: [
+    slides: [
       {
-        ...List.nth_exn(scratch.scratchpads, 0),
+        ...List.nth_exn(scratch.slides, 0),
         kind: Drv(drv),
       },
     ],
