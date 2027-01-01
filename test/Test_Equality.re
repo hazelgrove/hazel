@@ -16,6 +16,68 @@ let tests = (
   "Equality",
   [
     test_case(
+      "Alpha renaming uses the value namespace at both ends of a call",
+      `Quick,
+      () => {
+        /* In the type position f(m).T, the application appears
+           as TypParamAp until resolution turns it into Path(Call). */
+        let resolve =
+          Language.Exp.map_term(~f_typ=(_, t) =>
+            Language.Typ.resolve_vars(Builtins.ctx_init(None), t)
+          );
+        let compare = (expected, a, b) => {
+          let check_both = (label, read) =>
+            check(
+              bool,
+              label ++ a ++ " and " ++ b,
+              expected,
+              Equality.semantic.exp(read(a), read(b)),
+            );
+          check_both("written ", parse);
+          check_both("resolved ", text => resolve(parse(text)));
+        };
+        compare(true, "fun m -> (x:f(m).T)", "fun n -> (x:f(n).T)");
+        compare(
+          true,
+          "module F(M)= (x:f(g(M)).T) in F",
+          "module F(N)= (x:f(g(N)).T) in F",
+        );
+        compare(true, "fun m -> (x:(f((m))).T)", "fun n -> (x:f(n).T)");
+        compare(
+          true,
+          "fun m -> (x:f((a=m, b=m)).T)",
+          "fun n -> (x:f((a=n, b=n)).T)",
+        );
+        compare(
+          false,
+          "fun m -> (x:f((a=m, b=m)).T)",
+          "fun n -> (x:f((a=m, b=m)).T)",
+        );
+        check(
+          bool,
+          "resolved parenthesized vs bare tuple call",
+          true,
+          Equality.semantic.exp(
+            resolve(parse("fun m -> (x:f((a=m, b=m)).T)")),
+            resolve(parse("fun n -> (x:f(a=n, b=n).T)")),
+          ),
+        );
+        compare(false, "fun m -> (x:f(m).T)", "fun n -> (x:f(m).T)");
+        compare(false, "typfun m -> (x:f(m).T)", "typfun n -> (x:f(n).T)");
+        compare(
+          true,
+          "typfun m -> (x:f@<m>(M).T)",
+          "typfun n -> (x:f@<n>(M).T)",
+        );
+        compare(false, "fun m -> (x:f@<m>(M).T)", "fun n -> (x:f@<n>(M).T)");
+        compare(
+          true,
+          "typfun a -> (x:f((M:S(a))).T)",
+          "typfun b -> (x:f((M:S(b))).T)",
+        );
+      },
+    ),
+    test_case(
       "Semantic: a pattern's `_=` field equals the bare pattern",
       `Quick,
       () => {
@@ -246,6 +308,59 @@ let tests = (
       },
     ),
     test_case(
+      "The provenance of a module hole matters only to syntactic equality",
+      `Quick,
+      () => {
+        let pieces: list(TermBase.Any.t) = [
+          Hyp(Language.Hyp.fresh(Var("t"))),
+        ];
+        let item = (x): TermBase.Any.t => Mod(Language.Mod.fresh(x));
+        let member = (x): TermBase.Any.t => Sig(Language.Sig.fresh(x));
+        let name = (x): TermBase.Any.t => MPat(Language.MPat.fresh(x));
+        let check_holes = (full, holes) =>
+          List.iteri(
+            holes,
+            ~f=(i, a) => {
+              check(
+                bool,
+                "not a hole",
+                false,
+                Equality.semantic.any(a, full),
+              );
+              List.iteri(
+                holes,
+                ~f=(j, b) => {
+                  check(bool, "semantic", true, Equality.semantic.any(a, b));
+                  check(
+                    bool,
+                    "syntactic",
+                    i == j,
+                    Equality.syntactic.any(a, b),
+                  );
+                },
+              );
+            },
+          );
+        check_holes(
+          item(ModExp(Exp.int(1))),
+          [item(EmptyHole), item(Invalid("!")), item(MultiHole(pieces))],
+        );
+        check_holes(
+          member(SigLet(Pat.var("x"))),
+          [
+            member(EmptyHole),
+            member(Invalid("!")),
+            member(MultiHole(pieces)),
+            member(SigHole(pieces, Typ.int())),
+          ],
+        );
+        check_holes(
+          name(Var("M")),
+          [name(EmptyHole), name(Invalid("!")), name(MultiHole(pieces))],
+        );
+      },
+    ),
+    test_case(
       "A module let binder's projectors",
       `Quick,
       () => {
@@ -318,7 +433,7 @@ let tests = (
       `Quick,
       () => {
         let sig_ty = p =>
-          Language.Typ.temp(Sig([Language.Sig.temp(SigLet(p))]));
+          Language.Typ.temp(Sig(Open([Language.Sig.temp(SigLet(p))])));
         let eq = (settings: Equality.equality, p1, p2) =>
           settings.typ(sig_ty(p1), sig_ty(p2));
         check(
@@ -380,6 +495,48 @@ let tests = (
             mod_with(c(Typ.int)),
             mod_with(c(Typ.string)),
           ),
+        );
+      },
+    ),
+    test_case(
+      "Paths in annotations follow the same binders as values",
+      `Quick,
+      () => {
+        let term = (x, y, root, by_type) => {
+          let use = by_type ? "([] : [(" ++ root ++ ").I.T])" : root ++ ".x";
+          parse("fun " ++ x ++ " -> fun " ++ y ++ " -> " ++ use);
+        };
+        let reuse = Equality.syntactic_with_annotations_remembering();
+        let pairs = [("a", "b"), ("b", "a"), ("b", "c"), ("a", "a")];
+        let names = ["a", "b", "c"];
+        /* Parse once on each side so the two terms have independent
+           annotations, even when their spellings are identical. */
+        let examples = () =>
+          List.concat_map(pairs, ~f=((x, y)) =>
+            List.map(names, ~f=p =>
+              ((x, y, p), term(x, y, p, false), term(x, y, p, true))
+            )
+          );
+        let left = examples();
+        let right = examples();
+        List.iter(left, ~f=((names, value, ty)) =>
+          List.iter(
+            right,
+            ~f=((other, value', ty')) => {
+              check(
+                bool,
+                "same correspondence",
+                Equality.semantic.exp(value, value'),
+                Equality.semantic.exp(ty, ty'),
+              );
+              check(
+                bool,
+                "evaluation reuse compares the written roots",
+                Poly.equal(names, other),
+                reuse.exp(ty, ty'),
+              );
+            },
+          )
         );
       },
     ),
@@ -662,6 +819,157 @@ let tests = (
       },
     ),
     test_case(
+      "an evaluated member compares with its written binder through ignored wrappers",
+      `Quick,
+      () => {
+        let value = Language.Mod.fresh(ModVal("x", Exp.int(1)));
+        let both = (eq: Equality.equality, expected, literal) => {
+          check(bool, "value first", expected, eq.mod_(value, literal));
+          check(bool, "value last", expected, eq.mod_(literal, value));
+        };
+        let bind = p => Mod.mod_let(p, Exp.int(1));
+        let x = Pat.var("x");
+        let folded =
+          Pat.projector(
+            {
+              kind: ProjectorKind.Fold,
+              model: "",
+            },
+            x,
+          );
+        List.iter(
+          [Pat.parens(x), folded],
+          ~f=p => {
+            both(Equality.semantic, true, bind(p));
+            both(Equality.syntactic, false, bind(p));
+          },
+        );
+        List.iter(
+          [
+            bind(Pat.asc(x, Typ.int())),
+            bind(Pat.parens(Pat.asc(folded, Typ.int()))),
+            Mod.module_mod(MPat.asc(MPat.var("x"), Typ.int()), Exp.int(1)),
+          ],
+          ~f=item => {
+            both(Equality.ignoring_ascriptions, true, item);
+            both(Equality.semantic, false, item);
+          },
+        );
+        both(Equality.semantic, false, bind(Pat.parens(Pat.var("y"))));
+      },
+    ),
+    test_case(
+      "A module function's name is a label and only its arguments can be renamed",
+      `Quick,
+      () => {
+        let short = parse("{ let f(x) = x + 1 }");
+        let long = parse("{ let f = fun y -> y + 1 }");
+        check(
+          bool,
+          "binder",
+          true,
+          Equality.semantic.exp(short, parse("{ let f(y) = y + 1 }")),
+        );
+        check(bool, "function", true, Equality.semantic.exp(short, long));
+        check(bool, "syntax", false, Equality.syntactic.exp(short, long));
+        let value =
+          Exp.module_([
+            {
+              ...Mod.mod_exp(Exp.var("f")),
+              term: ModVal("f", parse("fun y -> y + 1")),
+            },
+          ]);
+        check(
+          bool,
+          "evaluated",
+          true,
+          Equality.ignoring_ascriptions.exp(short, value),
+        );
+        check(
+          bool,
+          "written",
+          true,
+          Equality.ignoring_ascriptions.exp(value, short),
+        );
+        check(
+          bool,
+          "label",
+          false,
+          Equality.semantic.exp(short, parse("{ let g(x) = x + 1 }")),
+        );
+        check(
+          list(string),
+          "argument bound",
+          [],
+          Language.Exp.free_vars(short),
+        );
+        check(
+          list(string),
+          "argument free later",
+          ["x"],
+          Language.Exp.free_vars(
+            parse("{ let f(x)(y) = x + y; let t = f(x) }"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "an evaluated module binding is alpha-equivalent to its literal binding, either side",
+      `Quick,
+      () => {
+        let literal =
+          Exp.fn(
+            Pat.var("y"),
+            Exp.module_([Mod.mod_let(Pat.var("x"), Exp.var("y"))]),
+            None,
+            None,
+          );
+        let evaluated =
+          Exp.fn(
+            Pat.var("z"),
+            Exp.module_([
+              {
+                ...Mod.mod_exp(Exp.var("z")),
+                term: ModVal("x", Exp.var("z")),
+              },
+            ]),
+            None,
+            None,
+          );
+        check(
+          bool,
+          "fun y -> {let x = y} === fun z -> {x = z}",
+          true,
+          Equality.semantic.exp(literal, evaluated),
+        );
+        check(
+          bool,
+          "fun z -> {x = z} === fun y -> {let x = y}",
+          true,
+          Equality.semantic.exp(evaluated, literal),
+        );
+      },
+    ),
+    test_case(
+      "module let with a labeled pattern equals itself",
+      `Quick,
+      () => {
+        let labeled =
+          Exp.module_([
+            Mod.mod_let(
+              Pat.tuple_entries([Pat.labeled("a", Pat.var("x"))]),
+              Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]),
+            ),
+          ]);
+        check(
+          bool,
+          "{let (a=x) = (a=1)} === {let (a=x) = (a=1)}",
+          true,
+          Language.Exp.fast_equal(labeled, labeled),
+        );
+      },
+    ),
+    test_case(
       "annotation-aware equality across sorts (Exp, Pat, Typ, Mod, Sig, Any, Drv)",
       `Quick,
       () => {
@@ -918,8 +1226,8 @@ let tests = (
           );
         check_completion_gate(
           ~label="Sig (let x : [Int -> let x : [Int])",
-          ~blind_eq=Language.Sig.fast_equal,
-          ~aware_eq=Language.Sig.fast_equal_with_annotations,
+          ~blind_eq=Language.Equality.syntactic.sig_,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.sig_,
           ~to_any=s => Sig(s),
           ~incomplete_1=sig_inc1,
           ~incomplete_2=sig_inc2,
@@ -1137,8 +1445,8 @@ let tests = (
           [
             ("typfun A B -> 1", "typfun A C -> 1"),
             (
-              "fun x : (rec A B -> Int) -> 1",
-              "fun x : (rec A C -> Int) -> 1",
+              "fun x : (poly A B -> Int) -> 1",
+              "fun x : (poly A C -> Int) -> 1",
             ),
           ],
         );

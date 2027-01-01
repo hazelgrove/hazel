@@ -31,6 +31,7 @@ type edit =
   | Type(int, change, place)
   /* the name of a module's type replaced by what it stands for */
   | Spell_out(int)
+  | Break_signature(int, string, bool)
   /* a number or pattern literal, and whether to edit a derivation term */
   | Number(int, bool)
   | Label(int, Label.term)

@@ -27,6 +27,7 @@ let rec place = (~product, rs) => {
     | Ap(_) =>
       product ? [] : List.filter(K.parts(t), ~f=((proper, _, _)) => proper)
     | Int
+    | ModuleEntry(_)
     | Var(_)
     | List(_)
     | Tuple(_)
@@ -65,6 +66,7 @@ let form = (t: K.ty) =>
   | Signature(Submodule, _) => "sig module"
   | Abs(_) => "abs"
   | Int
+  | ModuleEntry(_)
   | Var(_) => failwith("a leaf has no parts")
   };
 
@@ -155,7 +157,7 @@ let wrong = (~proper, rs) => {
         rs,
       );
     let item = G.Sig.sig_let(G.Pat.asc(name, read(x)));
-    ("missing name", Typ.fresh(Sig([item])));
+    ("missing name", Typ.fresh(Sig(Open([item]))));
   | 9 =>
     let (params, def) = own_entry(rs);
     ("own entry", read(Signature(TypeMember(params, None), def)));
@@ -310,7 +312,7 @@ let token_case = {
     map(
       (e: Exp.t) =>
         switch (e.term) {
-        | TyAlias(_, { term: Sig(members), _ }, _) => members
+        | TyAlias(_, { term: Sig(Open(members)), _ }, _) => members
         /* Only the alias that gen_item_exp_full makes holds a signature. */
         | _ => []
         },
@@ -322,7 +324,7 @@ let token_case = {
     let+ (before, after) = pair(neighbor, neighbor);
     G.Exp.asc(
       G.Exp.empty_hole(),
-      Typ.fresh(Sig(before @ [G.Sig.invalid("x"), ...after])),
+      Typ.fresh(Sig(Open(before @ [G.Sig.invalid("x"), ...after]))),
     );
   };
   let+ (token, e) =
@@ -465,7 +467,7 @@ let token_marks = {
 
 /* `? : { let p }` */
 let signature_let = (p: Pat.t): Exp.t =>
-  G.Exp.asc(G.Exp.empty_hole(), Typ.fresh(Sig([G.Sig.sig_let(p)])));
+  G.Exp.asc(G.Exp.empty_hole(), Typ.fresh(Sig(Open([G.Sig.sig_let(p)]))));
 /* The ids of the pattern as written, without those of statics' own copies */
 let ids = (p: Pat.t): Id.Set.t => {
   let found = ref(Id.Set.empty);
@@ -539,10 +541,12 @@ let no_name_case = {
     | Wild
     | Atom(_)
     | ListLit(_)
+    | Qualified(_)
     | Constructor(_)
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_)
     | Parens(_)
     | Projector(_)

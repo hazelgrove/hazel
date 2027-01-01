@@ -64,6 +64,7 @@ let context_entry_view =
       ({ name: tvar, id, kind, typ_kind, _ }: Language.Ctx.tvar_entry)
       : list(Node.t) => {
     let name = Language.TyVar.written(tvar);
+    let ctx = Language.Naming.defining(ctx, tvar);
     switch (kind) {
     | Abstract
     | Called(_) => [
@@ -117,7 +118,7 @@ let context_entry_view =
       | _ => [
           div_name([typ_keyword, alias_view(name)]),
           div_c("seperator", [text("=")]),
-          view_type(unwrapped),
+          view_type(~ctx, unwrapped),
         ]
       };
     };
@@ -138,7 +139,7 @@ let context_entry_view =
     div(
       ~attrs,
       [
-        div_name([text(name)]),
+        div_name([text(Language.TyVar.written(name))]),
         div_c("seperator", [text(":")]),
         ...own_type(),
       ],

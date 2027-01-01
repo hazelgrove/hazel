@@ -41,6 +41,7 @@ module Model = {
 
   let mk_from_exp =
       (
+        ~ctx,
         ~settings: Language.CoreSettings.t,
         ~inline=false,
         ~root: Sort.t,
@@ -48,6 +49,7 @@ module Model = {
       ) => {
     let seg =
       ExpToSegment.exp_to_segment(
+        ~ctx,
         term,
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
       )

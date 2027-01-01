@@ -3,10 +3,9 @@ open Language;
 
 /*Create a testable type for dhexp which requires
   an equal function (dhexp_eq) and a print function (dhexp_print) */
-let dhexp_typ =
-  testable(
-    Fmt.using(Exp.show, Fmt.string),
-    // This is syntactic with ignore_wrappers=true
+let dhexp_typ = {
+  // This is syntactic with ignore_wrappers=true
+  let equal =
     Equality.(
       equality({
         ...syntactic_settings,
@@ -18,8 +17,13 @@ let dhexp_typ =
         ignore_list_types: true,
       })
     ).
-      exp,
+      exp;
+  /* Expectations are written in plain names, and statics names each type
+     binding by its site, so elaborations are compared as written. */
+  testable(Fmt.using(Exp.show, Fmt.string), (a, b) =>
+    equal(TyVar_Util.exp_as_written(a), TyVar_Util.exp_as_written(b))
   );
+};
 
 let dhexp_of_uexp = u => {
   let (_, elab) =
@@ -1048,76 +1052,129 @@ in 1|},
       )
     ),
     /* ===== MODULE ELABORATION TESTS =====
-       NOTE: Modules currently elaborate to labeled tuples.
-       These tests will need updating when modules get their own
-       semantics separate from labeled tuples (Phase 2). */
-    test_case("Module single binding elaborates to labeled tuple", `Quick, () =>
+       Modules elaborate to modules: each item keeps its elaborated
+       definition, and the signature annotation
+       stays a signature type. */
+    test_case("Module single binding elaborates to a module", `Quick, () =>
       alco_check(
-        {|{ let x = 1 } => let x = 1 in (x=x)|},
-        Exp.(
-          let_(
-            Pat.var("x"),
-            int(1),
-            tuple_entries([labeled("x", var("x"))]),
-          )
-        ),
+        {|{ let x = 1 }|},
+        Exp.(module_([Mod.mod_let(Pat.var("x"), int(1))])),
         dhexp_of_uexp(parse_exp({|{ let x = 1 }|})),
       )
     ),
-    test_case(
-      "Module multiple bindings elaborates to labeled tuple", `Quick, () =>
+    test_case("Module multiple bindings elaborates to a module", `Quick, () =>
       alco_check(
         {|{ let x = 1; let y = true }|},
         Exp.(
-          let_(
-            Pat.var("x"),
-            int(1),
-            let_(
-              Pat.var("y"),
-              bool(true),
-              tuple_entries([
-                labeled("x", var("x")),
-                labeled("y", var("y")),
-              ]),
-            ),
-          )
+          module_([
+            Mod.mod_let(Pat.var("x"), int(1)),
+            Mod.mod_let(Pat.var("y"), bool(true)),
+          ])
         ),
         dhexp_of_uexp(parse_exp({|{ let x = 1; let y = true }|})),
       )
     ),
-    test_case("Module in let binding preserves type", `Quick, () =>
+    test_case("Module type items are retained by elaboration", `Quick, () =>
+      alco_check(
+        {|{ type T = Int; let x = 1 }|},
+        Exp.(
+          module_([
+            Mod.mod_type(TPat.var("T"), Typ.int()),
+            Mod.mod_let(Pat.var("x"), int(1)),
+          ])
+        ),
+        dhexp_of_uexp(parse_exp({|{ type T = Int; let x = 1 }|})),
+      )
+    ),
+    /* Built by hand: the parser does not put a pattern or a type inside a
+       hole. */
+    test_case("A hole item keeps only its expression children", `Quick, () =>
+      alco_check(
+        "a hole item with a pattern child",
+        Exp.(
+          module_([Mod.mod_let(Pat.var("x"), int(1)), Mod.empty_hole()])
+        ),
+        dhexp_of_uexp(
+          Exp.(
+            module_([
+              Mod.mod_let(Pat.var("x"), int(1)),
+              Mod.multi_hole([Grammar.Pat(Pat.var("y"))]),
+            ])
+          ),
+        ),
+      )
+    ),
+    test_case("A hole pattern keeps only its pattern children", `Quick, () =>
+      Alcotest.(check(bool))(
+        "a hole pattern with a type child is an empty hole",
+        true,
+        switch (
+          dhexp_of_uexp(
+            Exp.(
+              let_(
+                Pat.multi_hole([Grammar.Typ(Typ.int())]),
+                int(2),
+                int(1),
+              )
+            ),
+          ).
+            term
+        ) {
+        | Let({ term: EmptyHole, _ }, _, _) => true
+        | _ => false
+        },
+      )
+    ),
+    test_case("Module in let binding elaborates in place", `Quick, () =>
       alco_check(
         {|let m = { let x = 1 } in m.x|},
-        dhexp_of_uexp(parse_exp({|let m = (let x = 1 in (x=x)) in m.x|})),
+        Exp.(
+          let_(
+            Pat.var("m"),
+            module_([Mod.mod_let(Pat.var("x"), int(1))]),
+            dot(var("m"), Language.IdTagged.FreshGrammar.Label.label("x")),
+          )
+        ),
         dhexp_of_uexp(parse_exp({|let m = { let x = 1 } in m.x|})),
       )
     ),
-    test_case("Module with sig annotation elaborates labels", `Quick, () =>
+    test_case("Module with sig annotation keeps the signature", `Quick, () =>
       alco_check(
-        {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
-        dhexp_of_uexp(
-          parse_exp(
-            {|let m : (x=Int, y=Bool) = (let x = 1 in let y = true in (x=x, y=y)) in m|},
-          ),
+        {|let m : { let x : Int } = { let x = 1 } in m|},
+        Exp.(
+          let_(
+            Pat.asc(
+              Pat.var("m"),
+              Language.Typ.temp(
+                Sig(
+                  Closed(
+                    Language.ClosedSig.of_items([
+                      Sig.sig_let(Pat.asc(Pat.var("x"), Typ.int())),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+            module_([Mod.mod_let(Pat.var("x"), int(1))]),
+            var("m"),
+          )
         ),
         dhexp_of_uexp(
-          parse_exp(
-            {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
-          ),
+          parse_exp({|let m : { let x : Int } = { let x = 1 } in m|}),
         ),
       )
     ),
     test_case(
-      "An equal module signature adds no cast under an ascription (2955/F24)",
+      "A module binding keeps its signature, also where its body is of another type (2955/F24)",
       `Quick,
       () => {
-        /* The body, `true`, is checked against `B.T` where `B` is the inner
-           module, whose `T` is Bool; outside, `B.T` is Int, so the binding
-           is ascribed. */
+        /* The body, `true`, is checked against the outer `B.T`, Int, also where
+           `B` is the inner module, whose `T` is Bool: the error is there, and
+           the binding needs no ascription of its own. */
         let elab =
           dhexp_of_uexp(
             parse_exp(
-              {|module B = { type T = Int } in let f = fun (x : B.T) -> x in f(module B : { let a : Int; let b : Int } = { type T = Bool; let a = 1; let b = 2 } in true)|},
+              {|module B = { type T = Int } in let f = fun (x : B.T) -> x in f(module B : { type T = Bool; let a : Int; let b : Int } = { type T = Bool; let a = 1; let b = 2 } in true)|},
             ),
           );
         let bindings = ref([]);
@@ -1141,7 +1198,7 @@ in 1|},
           );
         Alcotest.(check(list(string)))(
           "bindings, outermost first",
-          ["B", "ascribed", "B"],
+          ["B", "annotated"],
           List.rev(bindings^),
         );
       },
@@ -1170,11 +1227,10 @@ in 1|},
     ),
     /* Normalization stops at its cap without raising, so a loop between
        aliases shows only in the type it leaves. */
-    test_case(
-      "A type alias of itself elaborates to a recursive type", `Quick, () =>
+    test_case("A type that is only an alias of itself is unknown", `Quick, () =>
       alco_check(
-        "(()) @< (rec x -> x) >",
-        parse_exp("(()) @< (rec x -> x) >"),
+        "(()) @< ? >",
+        Exp.(typ_ap(parens(tuple([])), Typ.unknown(Internal))),
         dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
       )
     ),
@@ -1559,10 +1615,11 @@ module EmbeddedTypes = {
       Ctx.extend(
         int_ctx,
         VarEntry({
-          name: "x",
+          name: TyVar.of_written("x"),
           id: Id.mk(),
           typ: ty,
           custom_statics: None,
+          known: Known.nothing,
         }),
       );
     check(
@@ -1573,6 +1630,101 @@ module EmbeddedTypes = {
     );
   };
 
+  let by_path = () => {
+    let bind = (ctx, name, typ) =>
+      Ctx.extend(
+        ctx,
+        VarEntry({
+          name: TyVar.of_written(name),
+          id: Id.mk(),
+          typ,
+          custom_statics: None,
+          known: Known.nothing,
+        }),
+      );
+    let m = (ty: Typ.t) =>
+      Typ.fresh(
+        Sig(
+          Closed(ClosedSig.of_items([Sig.type_item(~id=Id.mk(), "T", ty)])),
+        ),
+      );
+    let int = Typ.fresh(Atom(Int));
+    let bool_ty = Typ.fresh(Atom(Bool));
+    let first = bind(Ctx.empty, "m", m(int));
+    let path = Typ.project(var("m"), ["T"]);
+    let given = StaticsBase.embedded_typ(first, path);
+    check(typ, "first module", int, given);
+    check(
+      bool,
+      "unrelated value",
+      true,
+      phys_equal(
+        given,
+        StaticsBase.embedded_typ(bind(first, "x", int), path),
+      ),
+    );
+    let shadows = bind(first, "m", int);
+    check(
+      typ,
+      "non-module hides m",
+      Typ.normalize(shadows, path),
+      StaticsBase.embedded_typ(shadows, path),
+    );
+    check(
+      typ,
+      "replacement module",
+      bool_ty,
+      StaticsBase.embedded_typ(bind(shadows, "m", m(bool_ty)), path),
+    );
+    check(
+      bool,
+      "back in first module",
+      true,
+      phys_equal(given, StaticsBase.embedded_typ(first, path)),
+    );
+    let hidden = Sig.item_of_member(TypeAbstract("T", []));
+    let abstract =
+      bind(
+        first,
+        "m",
+        Typ.fresh(Sig(Closed(ClosedSig.of_items([hidden])))),
+      );
+    let list = Typ.fresh(List(path));
+    let erased = StaticsBase.embedded_typ(abstract, list);
+    check(
+      typ,
+      "the hidden selection is erased",
+      Typ.fresh(List(Typ.fresh(Unknown(Erased(path))))),
+      erased,
+    );
+    check(
+      typ,
+      "checking the elaboration again with its owner recovers the selection",
+      list,
+      Typ.resolve_vars(abstract, erased),
+    );
+    check(
+      typ,
+      "a visible declaration of the same name cannot open the erased type",
+      erased,
+      Typ.resolve_vars(first, erased),
+    );
+    check(
+      bool,
+      "the erased type is shared too",
+      true,
+      phys_equal(
+        erased,
+        StaticsBase.embedded_typ(bind(abstract, "x", int), list),
+      ),
+    );
+    check(
+      typ,
+      "a visible use of the same path",
+      Typ.fresh(List(int)),
+      StaticsBase.embedded_typ(first, list),
+    );
+  };
   /* `L` mentions `a`, which has no meaning outside of the binder. */
   let under_binder = () => {
     let ctx = Ctx.empty |> alias("L", Typ.fresh(List(var("a"))));
@@ -1618,9 +1770,8 @@ module EmbeddedTypes = {
     );
   };
 
-  /* What `normalize` answers for a name past its depth limit, the name's
-     definition as it is written, is not the name's normal form. */
-  let past_the_limit = () => {
+  /* However deep a name stands, it has the one normal form. */
+  let deep_inside = () => {
     let ctx =
       Ctx.empty
       |> alias("B", Typ.fresh(Atom(Int)))
@@ -1630,7 +1781,7 @@ module EmbeddedTypes = {
     let _: Typ.t = StaticsBase.embedded_typ(ctx, nested);
     check(
       typ,
-      "found first past the limit",
+      "found first in a thousand lists",
       Typ.fresh(List(Typ.fresh(Atom(Int)))),
       StaticsBase.embedded_typ(ctx, var("A")),
     );
@@ -1639,9 +1790,10 @@ module EmbeddedTypes = {
   let tests = [
     test_case("Equal types are one object", `Quick, one_object),
     test_case("Types in many scopes", `Quick, many_scopes),
-    test_case("A type past the depth limit", `Quick, past_the_limit),
+    test_case("A name deep inside a type", `Quick, deep_inside),
     test_case("A type is resolved in its own scope", `Quick, by_scope),
     test_case("A name in and out of a binder", `Quick, under_binder),
+    test_case("Normal forms follow the root of a path", `Quick, by_path),
   ];
 };
 
@@ -1807,6 +1959,10 @@ module RuntimeSafeElaboration = {
     erroneous_names_no_alias(
       "a free annotation on a malformed fact name",
       "theorem [] : x = true in ()",
+    ),
+    erroneous_names_no_alias(
+      "a free type name in a theorem statement",
+      "theorem t = use x in () in ()",
     ),
     erroneous_names_no_alias(
       "a local annotation inside a tuple in a fact name",

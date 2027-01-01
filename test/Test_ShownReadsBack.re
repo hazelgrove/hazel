@@ -11,11 +11,9 @@
    Both hold for the program after elaboration, after any number of steps, and
    for its result; for programs with type errors too.
 
-   What no reader can know from a text, and so is not compared, stands at
-   ReadBack.reads_back and what it calls. What is left out: programs over 1,500
-   nodes or 20,000 steps of evaluation, types that are cut with `…`, which
-   hides_only_what_is_switched_off does not cut, and, in reads_back after some
-   steps, programs with a module (see [laws]). */
+   ReadBack.reads_back describes what a reader can recover from a text.
+   We leave out programs over 1,500 nodes or 20,000 steps of evaluation
+   and types cut with `…`. The display switch law uses uncut types. */
 
 open Alcotest;
 open Haz3lcore;
@@ -77,6 +75,50 @@ let source = (~quick) => {
       ? small
       : small
         @ [
+          /* Include types shown in a different scope from their original names. */
+          (
+            2,
+            map(
+              Test_Statics_Naming.source_of,
+              Test_Statics_Naming.gen_program,
+            ),
+          ),
+          (
+            2,
+            {
+              let* unknown = bool;
+              let* meeting = Test_Statics_Naming.gen_meeting(~unknown);
+              let+ way = oneof_list(meeting.ways);
+              Test_Statics_Naming.source_of_way(meeting, way);
+            },
+          ),
+          /* A type by one name for the module and a value by another. */
+          (
+            2,
+            map(
+              Test_ModuleDesign.by_names(~at=1, ~value=2),
+              Test_ModuleDesign.gen_second_names,
+            ),
+          ),
+          /* Module items survive elaboration, including nested binders.
+             Draw the same members as the signature laws. */
+          (
+            3,
+            map2(
+              (members, annotated) => {
+                let body = Test_ModuleDesign.module_text([], members);
+                annotated
+                  ? Printf.sprintf(
+                      "module M : %s = %s in M",
+                      Test_ModuleDesign.signature_text(members),
+                      body,
+                    )
+                  : body;
+              },
+              Test_ModuleDesign.gen_members,
+              bool,
+            ),
+          ),
           (2, named),
           (3, evaluator),
           (2, Test_LabelSoundness.program),
@@ -228,15 +270,10 @@ let show_display = (d: display) =>
 
 /* THE LAWS */
 
-/* Without [modules], programs that have one are left out, and counted. */
-let shown_law = (~quick, ~count, ~modules=true, name, moment, ~aims, holds) => {
+let shown_law = (~quick, ~count, name, moment, ~aims, holds) => {
   let with_error = QuickAndSlow.aim("with a type error");
-  let compared =
-    QuickAndSlow.aim(
-      ~minimum=modules ? count * 9 / 10 : count * 6 / 10,
-      "compared",
-    );
-  let left_out = QuickAndSlow.aim("left out: a module in the program");
+  let compared = QuickAndSlow.aim(~minimum=count * 9 / 10, "compared");
+  let modules = QuickAndSlow.aim(~minimum=1, "with a module");
   let cases = (~quick) =>
     QCheck.make(
       ~print=
@@ -259,23 +296,19 @@ let shown_law = (~quick, ~count, ~modules=true, name, moment, ~aims, holds) => {
     ~quick,
     ~count,
     ~slow_cases=cases(~quick=false),
-    ~aims=
-      modules
-        ? [compared, with_error, ...aims]
-        : [compared, left_out, with_error, ...aims],
+    ~aims=[compared, modules, with_error, ...aims],
     name,
     cases(~quick=true),
     ((src, display, moment)) => {
       let written = AtOnce.exp(src);
-      if (!modules && Programs.has_module(written)) {
-        QuickAndSlow.reach(left_out);
-        QCheck.assume_fail();
-      };
       let (info, elab) = StandaloneProgram.statics_and_elab(written);
       switch (at(moment, (info, elab))) {
       | Some(program) when !is_large(program) =>
         let well_typed = List.is_empty(Test_Statics_Prelude.errors(info));
         QuickAndSlow.reach(compared);
+        if (Programs.has_module(written)) {
+          QuickAndSlow.reach(modules);
+        };
         if (!well_typed) {
           QuickAndSlow.reach(with_error);
         };
@@ -287,12 +320,8 @@ let shown_law = (~quick, ~count, ~modules=true, name, moment, ~aims, holds) => {
   );
 };
 
-let reads_back_law = (~quick, ~count, ~modules=true, name, moment) => {
-  let by_all =
-    QuickAndSlow.aim(
-      ~minimum=modules ? count * 3 / 4 : count / 2,
-      "read by all three",
-    );
+let reads_back_law = (~quick, ~count, name, moment) => {
+  let by_all = QuickAndSlow.aim(~minimum=count * 3 / 4, "read by all three");
   let regrouped =
     QuickAndSlow.aim(
       ~maximum=count / 20,
@@ -303,21 +332,17 @@ let reads_back_law = (~quick, ~count, ~modules=true, name, moment) => {
       ~maximum=count * 3 / 20,
       "readings excused for an ill-typed type",
     );
-  let units =
-    QuickAndSlow.aim(~maximum=count / 20, "not typed for a folded ()");
   shown_law(
     ~quick,
     ~count,
-    ~modules,
     name,
     moment,
-    ~aims=[by_all, regrouped, types, units],
+    ~aims=[by_all, regrouped, types],
     (~well_typed, display, program) =>
     reads_back(
       ~on_read_by_all=() => QuickAndSlow.reach(by_all),
       ~on_regrouped_quotation=() => QuickAndSlow.reach(regrouped),
       ~on_type_as_text=() => QuickAndSlow.reach(types),
-      ~on_folded_unit=() => QuickAndSlow.reach(units),
       ~well_typed,
       display,
       program,
@@ -341,13 +366,9 @@ let laws =
     "a displayed elaboration reads back",
     QCheck.Gen.return(Elaborated),
   )
-  /* Evaluation can rename a module, which then prints as a `let`. #3705
-     replaces the present modules, and there synthesized modules print with
-     their keyword. Until then this law leaves out programs with a module. */
   @ reads_back_law(
       ~quick=4,
       ~count=100,
-      ~modules=false,
       "a displayed step reads back",
       QCheck.Gen.(map(n => Stepped(n), int_range(1, 30))),
     )
@@ -393,7 +414,534 @@ let result_of = text =>
     at(Finished, StandaloneProgram.statics_and_elab(AtOnce.exp(text))),
   );
 
+let module_elaboration = (~show_ascriptions=true, name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (info, elab) =
+        StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+      check(
+        int,
+        "errors",
+        0,
+        List.length(Test_Statics_Prelude.errors(info)),
+      );
+      let display = shown_with(~casts=show_ascriptions, ());
+      ignore(hides_only_what_is_switched_off(display, elab));
+      ignore(reads_back(display, elab));
+    },
+  );
+
+/* A change of binding can leave exactly the syntax the printer expected.
+   Check what the reader's names mean, too. */
+let check_result = (~use=Fn.id, src) => {
+  let checked = text => {
+    let (info, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(text));
+    check(list(string), text, [], ErrorPrint.all(info));
+    (info, elab);
+  };
+  let result = Option.value_exn(at(Finished, checked(src)));
+  let display = shown_with(~casts=true, ());
+  ignore(reads_back(display, result));
+  let text = shown_text(display, result);
+  let program = use(text);
+  let read = checked(program);
+  if (!String.equal(text, program)) {
+    let run = source =>
+      Option.value_exn(at(Finished, source)) |> shown_text(shown_with());
+    check(string, program, run(checked(use(src))), run(read));
+  };
+};
+
+let client = (what, text) => "module Q = (" ++ text ++ ") in " ++ what;
 let examples = [
+  test_case("An implicit parameter after a module keyword", `Quick, () =>
+    check_result(
+      ~use=client("Q.F@<Bool>(true)"),
+      "let g = fun (x : a) -> x in { module F = g }",
+    )
+  ),
+  test_case("An unfinished module name in an elaborated binding", `Quick, () =>
+    List.iter(
+      [
+        "{ module ^_^ = x; module y = `y`; module ? = ?; module ? = x; let 6 = undefined; _ }",
+        "{ module ? = ? }",
+        "{ module ^_^ = 1 }",
+        "module ? = ? in 0",
+      ],
+      ~f=src =>
+      ignore(reads_back(~well_typed=false, shown_with(), elaborated(src)))
+    )
+  ),
+  test_case(
+    "A recursive signature projects a type with two dots",
+    `Quick,
+    () => {
+      List.iter(["Self.T", "Self.Self.T", "Self.Self.Self.T"], ~f=path =>
+        check_result(
+          "type R = { module Self : R; type T = ["
+          ++ path
+          ++ "] } in fun (x : R..T) -> x",
+        )
+      );
+      /* Opening a sibling can put the recursive type in the middle of
+         a projection. Exercise that path before normalization. */
+      module F = IdTagged.FreshGrammar;
+      let receiver =
+        F.Typ.rec_(
+          F.TPat.var("R"),
+          F.Typ.sig_([
+            Sig.module_item("Self", F.Typ.var("R")),
+            F.Sig.sig_type(F.TPat.var("T"), F.Typ.int()),
+          ]),
+        );
+      let ty = Typ.project(receiver, ["Self", "T"]);
+      let e =
+        F.Exp.fn(
+          F.Pat.asc(F.Pat.var("x"), ty),
+          F.Exp.var("x"),
+          None,
+          None,
+        );
+      let display = shown_with(~casts=true, ());
+      ignore(reads_back(display, e));
+      let text = shown_text(display, e);
+      check(
+        bool,
+        text,
+        true,
+        String.is_substring(text, ~substring="..Self..T"),
+      );
+      check_result(text);
+    },
+  ),
+  test_case("A displayed result keeps the binder of its signature", `Quick, () =>
+    check_result(
+      ~use=client("Q@<Bool>(true).z"),
+      "let f : a -> { let z : a; type a = Int } = fun (x : a) -> { let z = x; type a = Int } in f",
+    )
+  ),
+  test_case("A hidden outer quantifier protects an inner one", `Quick, () =>
+    List.iter(
+      ["let g", "module G"],
+      ~f=binder => {
+        let src =
+          "let f : a -> Int = fun x -> "
+          ++ binder
+          ++ " : poly a -> a -> a = fun y -> y in "
+          ++ String.suffix(binder, 1)
+          ++ "@<Int>(1) in f@<Bool>(true)";
+        let e = elaborated(src);
+        let display = shown_with();
+        let text = shown_text(display, e);
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring="typfun a"),
+        );
+        ignore(hides_only_what_is_switched_off(display, e));
+        ignore(reads_back(display, e));
+      },
+    )
+  ),
+  test_case(
+    "A member keeps its implicit polymorphism behind a type", `Quick, () =>
+    List.iter(
+      ["let f", "module F"],
+      ~f=member => {
+        let name = String.suffix(member, 1);
+        check_result(
+          ~use=client("Q." ++ name ++ "@<Bool>(true)"),
+          "let g = fun (x : a) -> x in { type a = Int; " ++ member ++ " = g }",
+        );
+      },
+    )
+  ),
+  test_case("A function in a probed module keeps its environment", `Quick, () =>
+    List.iter(
+      [
+        "{ let y = 9; let f = fun (n : Int) -> n + y }",
+        "let y = 9 in let g = fun (n : Int) -> n + y in { let y = 1; let f = g }",
+      ],
+      ~f=source => {
+        let sample =
+          Test_DHExp.eval_probe_sample("^^probe(" ++ source ++ ")");
+        let text = ProbeText.format_value(~max_length=500, sample.value);
+        ignore(reads_back(shown_with(), sample.value));
+        let program =
+          Test_MenhirFuzz.make_term_parse(client("Q.f(1)", text))
+          |> Option.value_exn;
+        let answer =
+          StandaloneProgram.statics_and_elab(program)
+          |> at(Finished)
+          |> Option.value_exn;
+        check(string, text, "10", shown_text(shown_with(), answer));
+      },
+    )
+  ),
+  test_case("A constructor behind a module or a different sum", `Quick, () =>
+    List.iter(
+      [
+        "let f = fun (x : Int) -> None in { module None = { let x = 1 }; let g = f }",
+        "let f = fun (x : Int) -> Some(x) in { module Some = 1; let g = f }",
+        "let f = fun (x : Int) -> Some@<Int>(x) in { module Some = 1; let g = f }",
+        "type S = + M in let f = fun (x : Int) -> M in { module M = 1; let g = f }",
+        "let f = fun (x : Int) -> Some(x) in { type S = + Some(Bool); let g = f }",
+      ],
+      ~f=source =>
+      check_result(~use=client("Q.g(5)"), source)
+    )
+  ),
+  test_case(
+    "A constructor behind a module in recursive and parameterized sums",
+    `Slow,
+    () =>
+    List.iter(
+      [
+        "type R = + M + N(R) in let f = fun (x:Int) -> M in { module M=1; let g=f }",
+        "type S(a) = + None + Some([a]) in let f = fun (x:Int) -> Some@<Int>([x]) in {let g=f}",
+        "type S(a,b) = + M + N(a,b,S(a,b)) in let f = fun (x:Int) -> N@<Int,Bool>(x,true,M@<Int,Bool>) in { module N=1; let g=f }",
+        "type S(a) = + M + N(a) in let f = fun (x:Int) -> N@<Int>(x) in { module N=1; let g=f }",
+        "type S(a) = + M + N(a,S(a)) in let f = fun (x:Int) -> N@<Int>(x,M@<Int>) in { module N=1; let g=f }",
+      ],
+      ~f=source =>
+      check_result(~use=client("Q.g(5)"), source)
+    )
+  ),
+  test_case(
+    "A result remembers which sum supplied a constructor",
+    `Quick,
+    () => {
+      check_result(
+        ~use=client("let v : + None = Q.x in v"),
+        "type S = + None in {let x=None}",
+      );
+      check_result(
+        ~use=client("let v : + Some(Bool) + Other = Q.x in v"),
+        "type S = + Some(Bool) + Other in {let x=Some(true)}",
+      );
+      check_result(
+        ~use=client("Q.x"),
+        "type S(a) = + M + N(a,S(a)) in { let x=N(1,M) }",
+      );
+    },
+  ),
+  test_case(
+    "A module's fixpoint and parameter read as binders",
+    `Quick,
+    () => {
+      check_result(
+        ~use=client("Q(3)"),
+        "module F = fun (n : Int) -> if n <= 0 then 0 else F(n - 1) in F",
+      );
+      check_result(
+        ~use=client("Q({type T=Int; let x=3})"),
+        "module F(X : {type T = Int; let x : T}) = X.x in F",
+      );
+      check_result(
+        ~use=client("Q(3)"),
+        "module F = fun (f : Int) -> if f <= 0 then 0 else F(f - 1) in F",
+      );
+    },
+  ),
+  test_case(
+    "A quantifier that nobody wrote is left out of a module name's definition, as of a let's",
+    `Quick,
+    () => {
+      /* Without its parameter's type a function needs no quantifier. */
+      let display = shown_with(~casts=true, ());
+      let shown = source => {
+        let text = shown_text(display, result_of(source));
+        check(
+          bool,
+          "has no typfun: " ++ text,
+          false,
+          String.is_substring(text, ~substring="typfun"),
+        );
+        text;
+      };
+      List.iter(
+        [
+          "{ let id = fun (x : a) -> x }",
+          "{ let id = fun (x : a) -> x; let y = 1 }",
+          "fun (y : Int) -> (let id = fun (x : a) -> x in id)",
+        ],
+        ~f=source => {
+          let as_module = source =>
+            String.substr_replace_all(
+              source,
+              ~pattern="let id",
+              ~with_="module Id",
+            )
+            |> String.substr_replace_all(~pattern="id", ~with_="Id");
+          check(
+            string,
+            source,
+            as_module(shown(source)),
+            shown(as_module(source)),
+          );
+        },
+      );
+      check_result(
+        ~use=client("Q.M@<Int>(3)"),
+        "{ module M = fun (x : a) -> x }",
+      );
+    },
+  ),
+  test_case(
+    "A pending item keeps its label, including a module name",
+    `Quick,
+    () => {
+      let display = shown_with(~casts=true, ());
+      List.iter(
+        ["x", "M"],
+        ~f=x => {
+          let open_name = Exp.fresh(Var(x));
+          let item = (Token.is_ctr(x) ? "module " : "let ") ++ x ++ " = 1";
+          let source =
+            AtOnce.exp(
+              "{ " ++ item ++ "; let own = " ++ x ++ "; let outer = saved }",
+            );
+          let source = ReadBack.module_bindings(source);
+          /* A raw capitalized occurrence is still a Constructor. Here it
+             was resolved to the module of that name before substitution. */
+          let source =
+            Exp.map_term(
+              ~f_exp=
+                (go, e) =>
+                  switch (e.term) {
+                  | Constructor(y, None) when String.equal(y, x) => {
+                      ...e,
+                      term: Var(x),
+                    }
+                  | _ => go(e)
+                  },
+              source,
+            );
+          let pending =
+            Substitution.in_exp(
+              Environment.of_list([("saved", open_name)]),
+              source,
+            );
+          let printed = shown_text(display, pending);
+          ignore(reads_back(display, pending));
+          let bind = Token.is_ctr(x) ? "module " : "let ";
+          let test =
+            bind
+            ++ x
+            ++ " = 2 in "
+            ++ client("(Q." ++ x ++ ", Q.own, Q.outer)", printed);
+          check(
+            string,
+            printed,
+            "(1, 1, 2)",
+            shown_text(shown_with(), result_of(test)),
+          );
+        },
+      );
+    },
+  ),
+  test_case("A member can hide a float's builtin name", `Quick, () =>
+    List.iter(["infinity", "neg_infinity", "nan"], ~f=name =>
+      check_result(
+        ~use=client("(Q." ++ name ++ ", string_of_float(Q.y))"),
+        "let f = " ++ name ++ " in { let " ++ name ++ " = 1; let y = f }",
+      )
+    )
+  ),
+  test_case("A member and an outer builtin each keep their uses", `Quick, () =>
+    check_result(
+      ~use=client("(Q.string_of_int + 1, Q.g(5))"),
+      "let f = fun (x : Int) -> string_of_int(x) in { let string_of_int = 1; let g = f }",
+    )
+  ),
+  test_case(
+    "A member's own function may be in a labeled singleton", `Quick, () =>
+    check_result(
+      ~use=client("Q.string_length.a(\"abc\")"),
+      "let f = fun (s : String) -> string_length(s) in { let string_length = (a=f) }",
+    )
+  ),
+  test_case("A member keeps its name next to an outer binder", `Quick, () =>
+    List.iter(
+      [
+        "fun (m : rec T -> F(T)) -> m.x.x",
+        "fun (m : {type T; module N : F(T); let h:T -> Int}) -> m.h(m.N.x)",
+        "fun (m : poly T -> F(T)) -> m@<Int>.x + 1",
+        "fun (m : {type G = abs T -> F(T); let x : G(Int)}) -> m.x.x + 1",
+      ],
+      ~f=body =>
+      check_result(
+        "type F = abs a -> { type T = Bool; let x : a } in " ++ body,
+      )
+    )
+  ),
+  test_case(
+    "An outer module and its namesake both keep their names", `Quick, () =>
+    List.iter(
+      [
+        ("module M : {type T}", "M.T"),
+        ...QuickAndSlow.in_full_run([
+             ("module M : {type T = Int}", "M.T"),
+             ("module M : Int -> {type T}", "M(0).T"),
+             ("module M : poly a -> Int -> {type T}", "M@<Bool>(0).T"),
+           ]),
+      ],
+      ~f=((member, t)) =>
+      check_result(
+        "type F=abs a->{module M:{type T=Bool}; let x:a} in fun (m:{"
+        ++ member
+        ++ ";module N:F("
+        ++ t
+        ++ ");let check:"
+        ++ t
+        ++ "->Int})->m.check(m.N.x)",
+      )
+    )
+  ),
+  test_case("A type cannot rename a module in a path", `Quick, () =>
+    List.iter(
+      [
+        "fun (x : { module M : { type T = Int }; module N : { type M = Bool; let v : M.T; let w : M } }) -> x",
+        "fun (x : { module F : poly a -> Int -> { type T = a }; module N : { type F = Bool; let v : F@<F>(1).T; let w : F } }) -> x",
+        "fun (x : { module M : { type T = Int }; let f : {type T = Int} -> {type T = Int}; module N : { type M = Bool; let v : f(M).T; let w : M } }) -> x",
+      ],
+      ~f=src =>
+      check_result(src)
+    )
+  ),
+  test_case(
+    "A misplaced type parameter still has its head and parameters", `Quick, () =>
+    List.iter(
+      [
+        "{ let ?_? @< A((o^o)), ? > = undefined }",
+        "let _@<a> = 1 in 2",
+        "case 9 | ? @< A((^o^)) > => 1 end",
+        "fun f@<a> -> 1",
+      ],
+      ~f=src =>
+      List.iter([elaborated(src), result_of(src)], ~f=program =>
+        ignore(reads_back(~well_typed=false, shown_with(), program))
+      )
+    )
+  ),
+  test_case("Hole spellings in module and signature items", `Quick, () =>
+    List.iter(
+      [
+        "{??}",
+        "{?a}",
+        "module M:{??}={?a} in M",
+        "{ ?; let x:?a=??; type S={??}; ?a }",
+        "{ let x=1; type S={?a} }",
+        "{ type S(a)={??}; type T(a)={?} }",
+        "{ let x = ?a |> ?? }",
+      ],
+      ~f=src => {
+        let typed = Option.value_exn(Test_MenhirFuzz.make_term_parse(src));
+        let checked = StandaloneProgram.statics_and_elab(typed);
+        let e = snd(checked);
+        let result = Option.value_exn(at(Finished, checked));
+        List.iter(
+          [false, true],
+          ~f=casts => {
+            let display = shown_with(~casts, ());
+            ignore(reads_back(display, e));
+            ignore(reads_back(display, result));
+          },
+        );
+      },
+    )
+  ),
+  test_case(
+    "An expression item stays an expression after elaboration",
+    `Quick,
+    () => {
+      let display = shown_with(~casts=true, ());
+      List.iter(
+        ["{$_$}", "{_}", "{module ? = undefined; $_$; let x = ?}"], ~f=src =>
+        ignore(reads_back(~well_typed=false, display, elaborated(src)))
+      );
+      check(
+        string,
+        "hole in an expression",
+        "{(?)}",
+        shown_text(display, elaborated("{_}")),
+      );
+      check(
+        string,
+        "hole for a member",
+        "{?}",
+        shown_text(display, elaborated("{?}")),
+      );
+    },
+  ),
+  module_elaboration("a whole signature item hole", "{}:{?}"),
+  module_elaboration(
+    "a signature hole beside a member",
+    "let m:{let x:Int;?}={let x=1} in m",
+  ),
+  module_elaboration(
+    "a cast on an unannotated submodule",
+    "module M : { module X } = { module X = {let y=1} } in M",
+  ),
+  test_case(
+    "A module part way through evaluation and its result",
+    `Quick,
+    () => {
+      let src = "{ let x = 1; module Y = { module z = x; type T = Int }; let y = Y.z }";
+      let display = shown_with(~casts=true, ());
+      List.iter([src, "module M={let x=1} in M.x"], ~f=src =>
+        ignore(reads_back(display, after_steps(1, elaborated(src))))
+      );
+      ignore(reads_back(display, result_of(src)));
+    },
+  ),
+  module_elaboration(
+    "An alias for a hidden quantifier in a type argument",
+    "let f : b -> b = type X = b in let z : Option(X) = None in fun x -> x in f",
+  ),
+  module_elaboration(
+    "Module binders inside a module",
+    "{ let x0 = { module y0 = 1 }; let x1 = { type U = Bool }; module X2 = { module Y0 = true } }",
+  ),
+  module_elaboration(
+    ~show_ascriptions=false,
+    "Hiding casts keeps the type of a signature member",
+    "{ type T = { let y : Int } }",
+  ),
+  module_elaboration(
+    "A constructor applied at a named type",
+    "let x : Option(Option(Int)) = Some(Some(1)) in x",
+  ),
+  test_case(
+    "A constructor as an argument with a named result",
+    `Quick,
+    () => {
+      let e = elaborated("option_bind(None, Some)");
+      List.iter(
+        [true, false],
+        ~f=quantifiers => {
+          let display = shown_with(~casts=true, ~quantifiers, ());
+          ignore(hides_only_what_is_switched_off(display, e));
+          ignore(reads_back(display, e));
+        },
+      );
+    },
+  ),
+  module_elaboration(
+    "A module with only a type",
+    "module M : { type U = Int } = { type U = Int } in M",
+  ),
+  module_elaboration(
+    "A member hidden inside a nested signature",
+    "module M : { type U = Bool; let x : { let y : U; type U = Int } } = { type U = Bool; let x = { let y = true; type U = Int } } in M",
+  ),
+  module_elaboration(
+    "A signature referring to a sibling",
+    "module M : { type T = Int; let x : T } = { type T = Int; let x = 1 } in M",
+  ),
   test_case("A hidden cast also reserves its type names", `Quick, () =>
     ignore(
       reads_back(
@@ -442,8 +990,28 @@ let examples = [
       );
     },
   ),
-  /* Elaboration flattens signatures to products. Exercise the display
-     before that happens, while the signature still has a pattern. */
+  test_case(
+    "A printed hole separates the delimiters around it",
+    `Quick,
+    () => {
+      let display = shown_with(~casts=true, ());
+      let shown = (what, source, expected) => {
+        let program = result_of(source);
+        check(string, what, expected, shown_text(display, program));
+        ignore(reads_back(~well_typed=false, display, program));
+      };
+      shown("a single item", "{ ? }", "{?}");
+      shown(
+        "a type item with a missing name",
+        "{ type ? = (Float) }",
+        "{type ? = Float}",
+      );
+      ignore(
+        reads_back(~well_typed=false, display, result_of("[] @ (x <=. q)")),
+      );
+    },
+  ),
+  /* The type belongs to the declaration even with casts hidden. */
   test_case(
     "A signature keeps its field type when casts are hidden", `Quick, () =>
     ignore(
@@ -452,6 +1020,24 @@ let examples = [
         AtOnce.exp("(typfun t -> 1)@<{ let a : Int }>"),
       ),
     )
+  ),
+  test_case(
+    "A recursive member hides its own fixpoint",
+    `Quick,
+    () => {
+      let e =
+        elaborated("{let f = fun n:Int -> if n < 1 then 0 else f(n - 1)}");
+      List.iter([false, true], ~f=fixpoints =>
+        ignore(
+          hides_only_what_is_switched_off(shown_with(~fixpoints, ()), e),
+        )
+      );
+    },
+  ),
+  module_elaboration(
+    ~show_ascriptions=false,
+    "A partially ascribed tuple hides the same fixpoint on both prints",
+    "let (f, g : Int -> Int) = (fun n -> if n <= 0 then 0 else g(n-1), fun n -> f(n)) in f",
   ),
   /* A step puts the definition into the body, and its binder there differs
      from the fixpoint's in what no print shows. */
@@ -471,6 +1057,28 @@ let examples = [
   ),
   test_case("A projection from a number keeps its dot apart", `Quick, () =>
     ignore(reads_back(~well_typed=false, shown_with(), AtOnce.exp("(1).b")))
+  ),
+  test_case(
+    "A label named `end` stays quoted inside a test or case", `Quick, () =>
+    List.iter(
+      [
+        "test (`end`=true).`end` end",
+        "case 1 | _ => (`end`=true) end",
+        "case (`end`=1) | (`end`=x) => x end",
+      ],
+      ~f=source =>
+      List.iter(
+        [true, false],
+        ~f=inline => {
+          let display = {
+            ...shown_with(),
+            inline,
+          };
+          ignore(reads_back(display, AtOnce.exp(source)));
+          ignore(reads_back(display, elaborated(source)));
+        },
+      )
+    )
   ),
   /* TODO: ExpToSegment.parenthesize does not go into derivation terms. It
      needs a case for each of their forms, with the precedences of Form.re. */
@@ -517,23 +1125,79 @@ let examples = [
       );
     },
   ),
-  /* TODO: after `^^fold(` the `()` is taken for an empty argument list, and is
-     no term when the last `)` comes (Triggers.expand_projector). A text that
-     is read at once, as a file or a paste, is read right. */
   test_case(
-    "Known to fail: a folded () is no fold when it is typed", `Quick, () =>
-    check(
-      option(bool),
-      "read as a fold",
-      Some(false),
-      Test_MenhirFuzz.make_term_parse(folded_unit)
-      |> Option.map(~f=(e: Exp.t) =>
-           switch (e.term) {
-           | Projector(_) => true
-           /* Whatever else is read is no fold. */
-           | _ => false
-           }
-         ),
+    "A folded () and a string containing ^^fold(()) are read by all readers",
+    `Quick,
+    () => {
+      check(
+        option(bool),
+        "^^fold(()) typed key by key reads as a fold",
+        Some(true),
+        Test_MenhirFuzz.make_term_parse("^^fold(())")
+        |> Option.map(~f=(e: Exp.t) =>
+             switch (e.term) {
+             | Projector(_) => true
+             /* Whatever else is read is no fold. */
+             | _ => false
+             }
+           ),
+      );
+      let display = shown_with();
+      let with_fold = {
+        ...display,
+        fold_case_clauses: true,
+      };
+      List.iter(
+        [(display, "\"^^fold(())\""), (with_fold, "case 1 | _ => () end")],
+        ~f=((d, source)) => {
+          let all_read = ref(false);
+          ignore(
+            reads_back(
+              ~on_read_by_all=() => all_read := true,
+              d,
+              AtOnce.exp(source),
+            ),
+          );
+          check(bool, "all three readers read " ++ source, true, all_read^);
+        },
+      );
+      ignore(
+        reads_back(
+          display,
+          AtOnce.exp("(\"^^fold(())\", of_prop Truth end)"),
+        ),
+      );
+      ignore(
+        reads_back(
+          with_fold,
+          AtOnce.exp("(of_prop Truth end, case 1 | _ => () end)"),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Float infinity in a pattern or under shadowing stays a literal",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "case 0. | 1e309 => 1 | _ => 2 end",
+        "case 0. | -1e309 => 1 | _ => 2 end",
+        "let infinity = 0. in 1e309",
+        "(\"^^fold(())\", of_prop Truth end, case 0. | 1e309 => 1 | _ => 2 end)",
+      ],
+      ~f=source =>
+      List.iter(
+        [true, false],
+        ~f=inline => {
+          let display = {
+            ...shown_with(),
+            inline,
+          };
+          ignore(reads_back(display, AtOnce.exp(source)));
+          ignore(reads_back(display, elaborated(source)));
+        },
+      )
     )
   ),
 ];
