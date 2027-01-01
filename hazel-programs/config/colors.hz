@@ -25,8 +25,11 @@ type ColorOverrides = ^^fold((
   `chrome-background` = ColorValue,
   `chrome-heading` = ColorValue,
   `chrome-muted-text` = ColorValue,
+  `chrome-faint-text` = ColorValue,
   `chrome-toggle-track` = ColorValue,
   `editor-cell` = ColorValue,
+  # hue of surface-1, shared with the high-contrast scheme #
+  `surface-hue` = Float,
   # the sort plate's chroma factor, and the lightness it is pinned to #
   `cursor-tint` = Float, `cursor-level` = Float,
   # the lightness the stepper's next-step plate is pinned to #
@@ -76,12 +79,17 @@ let wash(c, t, sat) = at(color_saturate(c, sat), t) in
 let code_l = color_lightness(p.`code-background`) in
 let on_code(c, t, sat) =
   toward(code_l, color_saturate(c, sat), t) in
-# the plate behind an indicated tile: the sort's own hue, desaturated #
-# and pinned to one lightness. All three sorts share the pair. #
 # sample text: its shared place on the axis, moved on toward the ink by #
 # the scheme's own amount #
 let probe_text(c, t, sat) =
   wash(c, t +. (1. -. t) *. role.`probe-text-toward-ink`, sat) in
+# Add chroma even to a gray high-contrast surface. At the same hue and #
+# lightness, twice the chroma of a halfway mix is the sum. #
+let tint_surface(c, by) =
+  let tint = Oklch(color_lightness(c), by, role.`surface-hue`) in
+  color_saturate(color_mix(c, tint, 0.5), 2.) in
+# the plate behind an indicated tile: the sort's own hue, desaturated #
+# and pinned to one lightness. All three sorts share the pair. #
 let sort_plate(c) =
   color_with_lightness(
     color_saturate(c, role.`cursor-tint`), role.`cursor-level`) in
@@ -100,6 +108,7 @@ let sort_plate(c) =
       `background` = role.`chrome-background`,
       `heading` = role.`chrome-heading`,
       `muted-text` = role.`chrome-muted-text`,
+      `faint-text` = role.`chrome-faint-text`,
       `toggle-track` = role.`chrome-toggle-track`,
       `meter` = wash(p.`pattern`, 0.87, 1.),
       # the zebra stripe deliberately stays on `surface-2`: a fraction #
@@ -132,8 +141,9 @@ let sort_plate(c) =
       `pattern` = sort_plate(p.`pattern`),
       `type` = sort_plate(p.`type`),
       `type-pattern` = sort_plate(p.`type-pattern`),
+      `label` = sort_plate(p.`label`),
       `derivation` = wash(p.`success`, 0.04, 0.25),
-      `module` = wash(p.`label`, 0.04, 0.25),
+      `module` = color_rotate(tint_surface(p.`surface-2`, 0.02), 25.),
       `signature` = wash(p.`type`, 0.04, 0.25),
       `module-pattern` = wash(p.`pattern`, 0.04, 0.25)
     ),
@@ -247,8 +257,10 @@ let light_roles(p : ColorPalette): ColorOverrides = ^^fold((
   `chrome-background` = p.`surface-1`,
   `chrome-heading` = p.`frame-3`,
   `chrome-muted-text` = p.`frame-2`,
+  `chrome-faint-text` = p.`frame-1`,
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` = p.`code-background`,
+  `surface-hue` = 90.,
   `cursor-tint` = 0.25,
   `cursor-level` = 95.,
   `step-next-level` = 85.,
@@ -325,9 +337,12 @@ let dark_roles(p : ColorPalette): ColorOverrides = ^^fold((
   # frame-2 and frame-3 sit at 40 and 55 here, both too close to the #
   # surface to read as text; muted is the ramp lifted, not stepped. #
   `chrome-muted-text` = color_with_lightness(p.`frame-3`, 66.),
+  # frame-1 is as light as an active cell here #
+  `chrome-faint-text` = color_with_lightness(p.`frame-1`, 45.),
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` =
   color_with_lightness(color_saturate(p.`code-background`, 4. /. 3.), 30.),
+  `surface-hue` = 250.,
   `cursor-tint` = 0.3333,
   `cursor-level` = 40.,
   `step-next-level` = 31.,
@@ -498,6 +513,7 @@ let contrast_dark = ^^fold(let p = palette_of(
     `menu-hover` = color_with_lightness(p.`code-background`, 22.),
     `editor-cell` = color_with_lightness(p.`code-background`, 14.),
     `chrome-muted-text` = p.`frame-2`,
+    `chrome-faint-text` = p.`frame-1`,
     `cursor-tint` = 0.5,
     `cursor-level` = 28.,
     `step-next-level` = 27.,
