@@ -270,23 +270,91 @@ let duplicate_shard_raises = () => {
   );
 };
 
+/* A whole tile spans from its first delimiter through its last. */
+let whole_span =
+    (measured: Measured.t, tile: Haz3lcore.Tile.t, shards: Measured.Shards.t) => {
+  let span: Measured.measurement = {
+    origin: snd(List.hd_exn(shards)).origin,
+    last: snd(List.last_exn(shards)).last,
+  };
+  let piece = Haz3lcore.Piece.Tile(tile);
+  List.map(shards, ~f=fst) == tile.shards
+  && Measured.find_p(piece, measured) == span
+  && Measured.find_p_opt(piece, measured) == Some(span)
+  && Measured.find_opt_by_id(tile.id, measured) == Some(span)
+  || QCheck.Test.fail_report("whole_span");
+};
+
+/* Losing one delimiter hides the tile but leaves the others at their original coordinates. */
+let missing_shard =
+    (measured: Measured.t, tile: Haz3lcore.Tile.t, shards, lost) => {
+  let kept = List.filter(shards, ~f=((i, _)) => i != lost);
+  let partial = {
+    ...measured,
+    tiles: Id.Map.set(measured.tiles, ~key=tile.id, ~data=kept),
+  };
+  let piece = Haz3lcore.Piece.Tile(tile);
+  check_raises(
+    "missing_shard: required lookup",
+    Failure(
+      "find_t: inconsistent shard info between tile and map, id: "
+      ++ Id.to_string(tile.id),
+    ),
+    () =>
+    ignore(Measured.find_p(piece, partial))
+  );
+  Measured.find_p_opt(piece, partial) == None
+  && Measured.find_shards_opt(tile, partial) == None
+  && List.for_all(
+       shards,
+       ~f=((i, span)) => {
+         let one = Haz3lcore.Tile.shard_of(tile, i);
+         Measured.find_p_opt(Tile(one), partial)
+         == (i == lost ? None : Some(span));
+       },
+     )
+  || QCheck.Test.fail_reportf(
+       "missing_shard: %d in %s",
+       lost,
+       String.concat(~sep=" ", Haz3lcore.Tile.label(tile)),
+     );
+};
+
+let shard_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=150,
+    "removing one measurement hides just the spans that need it",
+    QCheck_Util.arb_exp_full(~size=2, ~fuel=2, ()),
+    exp => {
+      let text = "let x = " ++ ReadBack.defensive_print(exp) ++ " in x";
+      let seg = Test_Highlight.parse(text);
+      let tiles = EditingPrelude.find_tiles(_ => true, seg);
+      let measured = Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
+      (
+        List.exists(tiles, ~f=t => List.length(t.shards) >= 3)
+        || QCheck.Test.fail_report("whole_span: no multi-delimiter tile")
+      )
+      && List.for_all(
+           tiles,
+           ~f=tile => {
+             let shards = Id.Map.find_exn(measured.tiles, tile.id);
+             whole_span(measured, tile, shards)
+             && List.for_all(
+                  tile.shards,
+                  ~f=missing_shard(measured, tile, shards),
+                );
+           },
+         );
+    },
+  );
+
 /* A present tile missing its last shard cannot supply a drawing span. */
 let incomplete_span = () => {
   let syntax = syntax_from_string("let x = 1 in x");
   let id = term_id_of_label(["let", "=", "in"], syntax);
   let tile = TermData.root_tile(id, syntax.term_data) |> Option.value_exn;
   let shards = Measured.find_shards(tile, syntax.measured);
-  let missing_first = {
-    ...syntax.measured,
-    tiles:
-      Id.Map.set(syntax.measured.tiles, ~key=id, ~data=List.tl_exn(shards)),
-  };
-  check(
-    bool,
-    "no span without first shard",
-    true,
-    Measured.find_p_opt(Tile(tile), missing_first) == None,
-  );
   let measured = {
     ...syntax.measured,
     tiles:
@@ -319,15 +387,6 @@ let incomplete_span = () => {
       [Tile(tile)],
     )
     |> List.length,
-  );
-  check_raises(
-    "required lookup identifies inconsistent shards",
-    Failure(
-      "find_t: inconsistent shard info between tile and map, id: "
-      ++ Id.to_string(id),
-    ),
-    () =>
-    Measured.find_p(Tile(tile), measured) |> ignore
   );
 };
 
@@ -388,15 +447,6 @@ let missing_middle = () => {
       z,
     )
     |> List.length,
-  );
-  check_raises(
-    "required lookup reports the missing middle",
-    Failure(
-      "find_t: inconsistent shard info between tile and map, id: "
-      ++ Id.to_string(Haz3lcore.Piece.id(piece)),
-    ),
-    () =>
-    Measured.find_p(piece, partial) |> ignore
   );
 };
 
@@ -681,5 +731,6 @@ let tests = (
       `Quick,
       find_p_opt_all_piece_kinds,
     ),
+    ...shard_law,
   ],
 );
