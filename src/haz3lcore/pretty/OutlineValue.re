@@ -117,16 +117,24 @@ let rec make =
         | _ => "let "
         };
       (keyword ++ x ++ " = ", value(v));
-    | _ =>
-      let item: Any.t = Mod(m);
-      (
+    | _ => (
         "",
         leaf(
-          ~inline=_ => Some(render(item)),
+          ~inline=
+            limit =>
+              Abbreviate.whole_mod(~limit, m)
+              |> Option.bind(~f=m => {
+                   let shown =
+                     print(~inline=false, Mod(m))
+                     |> PrettySegment.prettify(~width=limit)
+                     |> text;
+                   String.mem(shown, '\n') ? None : Some(shown);
+                 }),
           width =>
-            print(~inline=false, item) |> PrettySegment.prettify(~width),
+            print(~inline=false, Mod(DHExp.strip_mod_ascriptions(m)))
+            |> PrettySegment.prettify(~width),
         ),
-      );
+      )
     };
   switch (e.term) {
   | Module([_, ..._] as items) =>
