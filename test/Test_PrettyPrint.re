@@ -20,7 +20,10 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
 };
 
 let segmentize =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings);
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=exp_to_segment_settings,
+  );
 
 let format =
     (~width=80, ~settings=PrettySegment.default_settings, input: string)
@@ -383,6 +386,30 @@ let flat_tests = [
       );
       check(string, "spacing", "-1 .x", once);
       check(string, "stable formatting", once, format_seg(once));
+    },
+  ),
+  test_case(
+    "Compound operands before a projection dot are formatted and wrapped",
+    `Quick,
+    () => {
+      check(
+        string,
+        "tuple before dot formatted",
+        "(aaaa = 1 + 2, bbbb = 3).aaaa",
+        format_seg("(aaaa=1+2,bbbb=3).aaaa"),
+      );
+      check(
+        string,
+        "tuple before dot wrapped at narrow width",
+        "(\n  aaaa = 1 + 2,\n  bbbb = 3\n).aaaa",
+        format_seg(~width=20, "(aaaa=1+2,bbbb=3).aaaa"),
+      );
+      check(
+        string,
+        "module before dot formatted",
+        "{\n  let x = 1;\n  let y = 2\n}.x",
+        format_seg("{let x=1;let y=2}.x"),
+      );
     },
   ),
   test_format(
@@ -1618,20 +1645,33 @@ let respace_tests = [
     "Formatting a displayed type leaves no space after its hole",
     `Quick,
     () => {
-      let source = "fun x -> if x then (if false then Some(true) else None) else x";
-      let (_, program) =
-        Language.StandaloneProgram.statics_and_elab(AtOnce.exp(source));
-      let text =
-        segmentize(program)
-        |> PrettySegment.prettify(~width=56)
-        |> Printer.of_segment(~holes="?");
-      check(
-        bool,
-        text,
-        true,
-        String.is_substring(text, ~substring="Some(?)"),
+      let displayed = (source, expected) => {
+        let (_, program) =
+          Language.StandaloneProgram.statics_and_elab(AtOnce.exp(source));
+        let text =
+          segmentize(program)
+          |> PrettySegment.prettify(~width=56)
+          |> Printer.of_segment(~holes="?");
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring=expected),
+        );
+        check(
+          bool,
+          text,
+          false,
+          String.is_substring(text, ~substring="(? )"),
+        );
+      };
+      /* The inferred type keeps its name. Also exercise the constructor
+         directly, where the same hole sits in a sum. */
+      displayed(
+        "fun x -> if x then (if false then Some(true) else None) else x",
+        "Option(?)",
       );
-      check(bool, text, false, String.is_substring(text, ~substring="(? )"));
+      displayed("fun (x : (+ None + Some(?))) -> x", "Some(?)");
     },
   ),
   test_case(

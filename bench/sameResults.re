@@ -75,6 +75,7 @@ let same_exp = (a: Exp.t, b: Exp.t): bool =>
 let show = (exp: Exp.t): string =>
   exp
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      )

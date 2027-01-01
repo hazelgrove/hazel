@@ -2,7 +2,7 @@ open Language;
 
 /* What Programs.rei promises of a program without stuck parts, and the laws
    take for granted: one that is ill typed or does not end would only make them
-   compare less. Without the types of modules for the fault below. */
+   compare less. */
 let promise_law = {
   let long = QuickAndSlow.aim(~minimum=250, "took more than 20 steps");
   let left_out = QuickAndSlow.aim(~minimum=10, "with a quantifier left out");
@@ -11,18 +11,24 @@ let promise_law = {
     ~count=500,
     ~aims=[long, left_out],
     "Random programs are well typed and end",
-    Programs.arb({
-      ...Programs.running,
-      shadows: true,
-      module_types: false,
-    }),
-    exp => {
+    /* The expression shrinker may turn a type error into an unbound
+       name. For a fault in the generator, report its source as drawn. */
+    QCheck.make(
+      ~print=Fn.id,
+      Programs.gen({
+        ...Programs.running,
+        size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
+        shadows: true,
+      }),
+    ),
+    src => {
+      let exp = Programs.parse(src);
       let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
-      Alcotest.(check(int))(
-        "static errors",
-        0,
-        List.length(Statics.Map.error_ids(info_map)),
-      );
+      if (!List.is_empty(Statics.Map.error_ids(info_map))) {
+        QCheck.Test.fail_report(
+          String.concat(~sep="\n", Haz3lcore.ErrorPrint.all(info_map)),
+        );
+      };
       if (Test_ImplicitQuantificationLaws.inserts(elab)) {
         QuickAndSlow.reach(left_out);
       };
@@ -44,8 +50,35 @@ let promise_law = {
   );
 };
 
-/* N.T is String, but the "s" is taken to be of the inner module's T. Repaired
-   by the new modules. */
+let member_reads = {
+  let cases = QuickAndSlow.aim(~minimum=1, "reads by case");
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=24,
+    ~aims=[cases],
+    "Reading a generated module member by its label gives that member",
+    QCheck.make(~print=Fn.id, Programs.gen_member_read),
+    src => {
+      let exp = Programs.parse(src);
+      if (Programs.has(
+            fun
+            | Match(_) => true
+            | _ => false,
+            exp,
+          )) {
+        QuickAndSlow.reach(cases);
+      };
+      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+      let result =
+        Test_Evaluator_Prelude.(printed_with_ascriptions(evaluate(elab)));
+      List.is_empty(Statics.Map.error_ids(info))
+      && String.equal(result, "7")
+      || QCheck.Test.fail_report("Expected 7, got " ++ result);
+    },
+  );
+};
+
+/* N.T is String at the ascription outside the inner module. */
 let is_type_of_outer_module = () => {
   let (info_map, _) =
     AtOnce.exp(
@@ -126,6 +159,14 @@ let test_spell_out = () => {
   );
   let signed = "module M : { type T = Int } = { type T = Int } in ";
   edits_reach(signed ++ "(1 : M.T)", spell, [signed ++ "(1 : Int)"]);
+  /* The public declaration, even when its spelling differs from the
+     implementation, is where the member is bound. */
+  let manifest = "type U = Int in module M : { type T = U } = { type T = Int } in ";
+  edits_reach(manifest ++ "(1 : M.T)", spell, [manifest ++ "(1 : U)"]);
+  let hidden = manifest ++ "type U = String in (1 : M.T)";
+  edits_reach(hidden, spell, [hidden]);
+  let second_name = manifest ++ "module N = M in ";
+  edits_reach(second_name ++ "(1 : N.T)", spell, [second_name ++ "(1 : U)"]);
   let nested = "module M = { module N = { type T = Int } } in ";
   edits_reach(nested ++ "(1 : M.N.T)", spell, [nested ++ "(1 : Int)"]);
   let outer = "type U = Int in module M = { type T = U } in ";
@@ -273,7 +314,7 @@ let quick = (name, test) => Alcotest.test_case(name, `Quick, test);
 let tests = (
   "Programs",
   [
-    Test_Evaluator_Prelude.known_fault(
+    Test_Evaluator_Prelude.regression(
       "the type of a module, expected where another module has its name",
       is_type_of_outer_module,
     ),
@@ -308,6 +349,6 @@ let tests = (
       let start = "type T = Int in let x : T = 2 in ";
       reaches_shrink(start ++ "x + 2", start ++ "1 + 2");
     }),
-    ...promise_law,
+    ...member_reads @ promise_law,
   ],
 );

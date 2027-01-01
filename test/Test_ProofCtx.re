@@ -297,6 +297,95 @@ theorem t2 = f(2) == 3 in
       )
     ),
     test_case(
+      "a lemma about a member of a module rewrites a goal about it", `Quick, () =>
+      List.iter(
+        [
+          ("module M = { let n = 1 } in", "M.n == 1", "M.n == 1", true),
+          (
+            "module M = { let n(x : Int) = x } in",
+            "forall x : Int -> M.n(x) == x",
+            "M.n(2) == 2",
+            true,
+          ),
+          (
+            "module M = { module N = { let n = 1 } } in",
+            "M.N.n == 1",
+            "M.N.n == 1",
+            true,
+          ),
+          (
+            "module M : { type T; let n : T; let f : T -> Int } = { type T = Int; let n = 1; let f(x : T) = x } in",
+            "M.f(M.n) == 1",
+            "M.f(M.n) == 1",
+            true,
+          ),
+          /* In a functor's body the parameter is bound, not a member's value. */
+          (
+            "module F(A : { let n : Int }) = { let n = A.n } in module M = { let n = 1 } in",
+            "F(M).n == 1",
+            "F(M).n == 1",
+            true,
+          ),
+          /* As any other values, equal modules are not told apart by name. */
+          (
+            "module M = { let n = 1 } in module K = { let n = 1 } in",
+            "M.n == 1",
+            "K.n == 1",
+            true,
+          ),
+          (
+            "module M = { let n = 1 } in module K = { let n = 2 } in",
+            "M.n == 1",
+            "K.n == 2",
+            false,
+          ),
+          (
+            "module M = { let n = 1; let k = 1 } in",
+            "M.n == 1",
+            "M.k == 1",
+            false,
+          ),
+          (
+            "",
+            "(fun (a, b) -> { let n = a })(1, 2).n == 1",
+            "(fun (c, d) -> { let n = c })(1, 2).n == 1",
+            true,
+          ),
+          (
+            "",
+            "(fun (a, b) -> { let n = a })(1, 2).n == 1",
+            "(fun (b, a) -> { let n = a })(1, 2).n == 2",
+            false,
+          ),
+          /* The rule's variable in a module stands for no other term, also
+             not for a variable of the goal with the same name. */
+          (
+            "",
+            "forall x : Int -> (x, { let n = x }.n) == (x, x)",
+            "forall x : Int -> (5, { let n = x }.n) == (5, x)",
+            false,
+          ),
+        ],
+        ~f=((modules, lemma, goal, cited)) => {
+          let program =
+            Printf.sprintf(
+              "%s theorem h = %s in theorem g = %s in ()",
+              modules,
+              lemma,
+              goal,
+            );
+          check(
+            bool,
+            program,
+            cited,
+            rewrites(program, ~theorem="g", ~rule="h", goal =>
+              fst(sides(goal))
+            ),
+          );
+        },
+      )
+    ),
+    test_case(
       "even the same value under a new let captures the lemma",
       `Quick,
       () => {
