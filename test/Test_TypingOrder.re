@@ -4032,7 +4032,7 @@ let annotated_child = {
       ("+ A", false),
       ("Int", true),
       ("(A + B)", true),
-      ("(+ +A)", true),
+      ("(+ +A)", false),
       ("(A + +B)", false),
     ]);
   let child = term ++ " : " ++ annotation;
@@ -4080,7 +4080,7 @@ let fast_reader_accepts = text =>
   Result.is_ok(FastParse.parsed_of_text(~loading=true, ~root=Exp, text));
 
 /* Every annotation must read as typed. The fast reader can leave missing
-   types (`1 : + A`) and missing variants in infix sums to the editor. */
+   types (`1 : + A`) and missing variants between two pluses to the editor. */
 let annotated_child_reads_as_typed = ((must_be_fast, text)) => {
   reads_as_typed(text)
   && (

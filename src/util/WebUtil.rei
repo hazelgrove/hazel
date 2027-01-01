@@ -4,6 +4,8 @@ module Node = Virtual_dom.Vdom.Node;
 module Attr = Virtual_dom.Vdom.Attr;
 /* Reapply a controlled boolean even when the model has not changed. */
 let bool_property: (string, bool) => Attr.t;
+/* Preserve the current focus through mousedown. */
+let keep_focus: Attr.t;
 /* Hints for extensions on the editor and Hazel's textareas. */
 let writing_assistant_opt_out: Attr.t;
 let clss: list(string) => Attr.t;

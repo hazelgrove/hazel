@@ -222,10 +222,15 @@ module Field = {
         /* The first hash supplies the pair. The second steps past it. */
         let s = in_comment(f.text, f.focus) ? f.text : replace(f, "##").text;
         edit(at(s, f.focus + 1));
+      /* No text means no edit, even with a selection. Spaces alone
+         are text. Strip indentation only before a copied word. */
+      | Edit(Paste("")) => ()
       | Edit(Insert(s) | Paste(s)) => edit(replace(f, s))
-      /* The code clipboard removes leading indentation on each line.
-         Our copied selections are single lines without strings. */
-      | PasteClipboard => edit(replace(f, String.lstrip(clipboard^)))
+      | PasteClipboard =>
+        if (!String.is_empty(clipboard^)) {
+          let trimmed = String.lstrip(clipboard^);
+          edit(replace(f, String.is_empty(trimmed) ? clipboard^ : trimmed));
+        }
       /* The generator defines the subset this model supports. Any key
          without a field rule must fail here, since ignoring it would
          compare the editor and the field after different inputs. */

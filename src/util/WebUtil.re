@@ -17,6 +17,13 @@ let bool_property = (name: string, b: bool): Attr.t =>
     ),
   );
 
+/* Cancel the browser's focus transfer but leave the click to the control. */
+let keep_focus =
+  Attr.on_mousedown_js_of_ocaml(evt => {
+    Dom.preventDefault(evt);
+    Effect.Ignore;
+  });
+
 /* Best-effort opt-outs for writing assistants that can modify the DOM
    behind the editor or a controlled field. */
 let writing_assistant_opt_out =
