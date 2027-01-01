@@ -78,15 +78,20 @@ let tool_allowed_in_mode =
     && !List.mem(ToolUtils.overlay_tool_names, name, ~equal=String.equal)
   };
 
+/* A reply can arrive after the user has changed the mode or the tools. */
+let tool_enabled = (~mode, prompting: Model.prompting, name) =>
+  !List.mem(prompting.disabled_tool_names, name, ~equal=String.equal)
+  && tool_allowed_in_mode(mode, name);
+
 let enabled_tools =
     (~mode: AgentGlobals.Model.session_mode, prompting: Model.prompting)
     : list(API.Json.t) =>
   List.filter(
     ~f=
       (tool: API.Json.t) =>
-        Option.for_all(ToolUtils.get_name(tool), ~f=name =>
-          !List.mem(prompting.disabled_tool_names, name, ~equal=String.equal)
-          && tool_allowed_in_mode(mode, name)
+        Option.for_all(
+          ToolUtils.get_name(tool),
+          ~f=tool_enabled(~mode, prompting),
         ),
     CompositionUtils.Public.tools,
   );

@@ -76,6 +76,28 @@ module Model = {
 };
 
 module Utils = {
+  let completion_info_to_pretty_string =
+      (~is_active: bool, completion_info: option(Model.completion_info))
+      : string =>
+    switch (completion_info) {
+    | Some(info) =>
+      let status_str =
+        switch (info.status) {
+        | Completed => "Completed"
+        | Failed => "Failed"
+        };
+      "Status: "
+      ++ status_str
+      ++ ", Summary: "
+      ++ info.summary
+      ++ ", Elapsed Time (s): "
+      ++ string_of_float(info.elapsed_time /. 1000.0);
+    | None =>
+      is_active
+        ? "Not Completed but In Progress."
+        : "Not Completed and Not in Progress."
+    };
+
   module SubtaskUtils = {
     // == IMPORTS ==
     open Model;
@@ -103,6 +125,7 @@ module Utils = {
       Option.exists(task.active_subtask, ~f=String.equal(subtask_name));
 
     let subtask_to_pretty_string = (task: task, subtask: subtask): string => {
+      let active = is_active(task, subtask.title);
       "=== Subtask ===\n"
       ++ "Title: "
       ++ subtask.title
@@ -111,29 +134,13 @@ module Utils = {
       ++ subtask.description
       ++ "\n"
       ++ "Is Active: "
-      ++ string_of_bool(is_active(task, subtask.title))
+      ++ string_of_bool(active)
       ++ "\n"
       ++ "Completion Info: "
-      ++ (
-        switch (subtask.completion_info) {
-        | Some(info) =>
-          let status_str =
-            switch (info.status) {
-            | Completed => "Completed"
-            | Failed => "Failed"
-            };
-          "Status: "
-          ++ status_str
-          ++ ", Summary: "
-          ++ info.summary
-          ++ ", Elapsed Time (s): "
-          ++ string_of_float(info.elapsed_time);
-        | None =>
-          is_active(task, subtask.title)
-            ? "Not Completed but In Progress."
-            : "Not Completed and Not in Progress."
-        }
-      )
+      ++ completion_info_to_pretty_string(
+           ~is_active=active,
+           subtask.completion_info,
+         )
       ++ "\n";
     };
 
@@ -198,6 +205,7 @@ module Utils = {
       Option.exists(model.active_task, ~f=String.equal(task_name));
 
     let task_to_pretty_string = (model: t, task: task): string => {
+      let active = is_active(model, task.title);
       "=== Task ===\n"
       ++ "Title: "
       ++ task.title
@@ -206,32 +214,16 @@ module Utils = {
       ++ task.description
       ++ "\n"
       ++ "Is Active: "
-      ++ string_of_bool(is_active(model, task.title))
+      ++ string_of_bool(active)
       ++ "\n"
       ++ "Last Updated: "
       ++ string_of_float(task.metadata.last_updated_at)
       ++ "\n"
       ++ "Completion Info: "
-      ++ (
-        switch (task.completion_info) {
-        | Some(info) =>
-          let status_str =
-            switch (info.status) {
-            | Completed => "Completed"
-            | Failed => "Failed"
-            };
-          "Status: "
-          ++ status_str
-          ++ ", Summary: "
-          ++ info.summary
-          ++ ", Elapsed Time (s): "
-          ++ string_of_float(info.elapsed_time);
-        | None =>
-          is_active(model, task.title)
-            ? "Not Completed but In Progress."
-            : "Not Completed and Not in Progress."
-        }
-      )
+      ++ completion_info_to_pretty_string(
+           ~is_active=active,
+           task.completion_info,
+         )
       ++ "\nSubtasks:\n"
       ++ String.concat(
            List.map(ordered_subtasks_of(task), ~f=subtask =>
@@ -533,35 +525,116 @@ module Update = {
       };
     };
 
-    let set_active_subtask_dispatch =
-        (~model: t, ~subtask_name: option(string)): Action.result => {
-      switch (MainUtils.active_task(model)) {
-      | Some(active_task) =>
-        let updated_task = {
-          ...active_task,
-          active_subtask: subtask_name,
-        };
-        let updated_task =
-          switch (TaskUtils.active_subtask(updated_task)) {
-          | None => updated_task
-          | Some(active_subtask) =>
-            let updated_subtask = {
-              ...active_subtask,
-              metadata: {
-                ...active_subtask.metadata,
-                began_at: JsUtil.timestamp(),
-              },
-            };
-            TaskUtils.write_subtask(
-              ~task=updated_task,
-              ~subtask=updated_subtask,
-            );
-          };
-        write_task(~model, ~task=updated_task);
-      | None => Failure("No active task to unset active subtask from")
+    let write_new_task = (~model: Model.t, ~task: task): Action.result =>
+      if (Maps.StringMap.mem(model.task_dict, task.title)) {
+        Failure(
+          "A task with the title \"" ++ task.title ++ "\" already exists",
+        );
+      } else {
+        write_task(~model, ~task);
       };
-    };
+
+    let select_subtask =
+        (~began_at: float, ~task: task, ~subtask_name: option(string))
+        : result(task, string) =>
+      switch (subtask_name) {
+      | None =>
+        Ok({
+          ...task,
+          active_subtask: None,
+        })
+      | Some(title) =>
+        switch (SubtaskUtils.find_subtask(task, title)) {
+        | None => Error("Unknown subtask: " ++ title)
+        | Some(subtask) =>
+          let updated_subtask = {
+            ...subtask,
+            metadata: {
+              ...subtask.metadata,
+              began_at,
+            },
+          };
+          Ok(
+            TaskUtils.write_subtask(
+              ~task={
+                ...task,
+                active_subtask: Some(title),
+              },
+              ~subtask=updated_subtask,
+            ),
+          );
+        }
+      };
+
+    let set_active_subtask_dispatch =
+        (~model: t, ~subtask_name: option(string)): Action.result =>
+      switch (MainUtils.active_task(model)) {
+      | None => Failure("No active task to select or clear a subtask in")
+      | Some(active_task) =>
+        switch (
+          select_subtask(
+            ~began_at=JsUtil.timestamp(),
+            ~task=active_task,
+            ~subtask_name,
+          )
+        ) {
+        | Ok(task) => write_task(~model, ~task)
+        | Error(msg) => Failure(msg)
+        }
+      };
   };
+
+  let complete_subtask =
+      (
+        ~clock_it: float,
+        ~status: completion_status,
+        ~summary: string,
+        subtask: subtask,
+      )
+      : subtask => {
+    ...subtask,
+    completion_info:
+      Some({
+        summary,
+        elapsed_time: clock_it -. subtask.metadata.began_at,
+        status,
+      }),
+    metadata: {
+      ...subtask.metadata,
+      completed_at: Some(clock_it),
+      last_updated_at: clock_it,
+    },
+  };
+
+  let finish_subtask = (~model, ~summary, ~status): Action.result =>
+    switch (MainUtils.active_task(model)) {
+    | None => Failure("No active task to finish a subtask")
+    | Some(active_task) =>
+      switch (TaskUtils.active_subtask(active_task)) {
+      | None => Failure("No active subtask to finish")
+      | Some(active_subtask) =>
+        let clock_it = JsUtil.timestamp();
+        let updated_subtask =
+          complete_subtask(~clock_it, ~status, ~summary, active_subtask);
+        let task =
+          TaskUtils.write_subtask(
+            ~task=active_task,
+            ~subtask=updated_subtask,
+          );
+        /* Choose from the remaining steps after recording this result,
+           starting its timer at this completion time. */
+        switch (
+          UpdateUtils.select_subtask(
+            ~began_at=clock_it,
+            ~task,
+            ~subtask_name=TaskUtils.get_next_incomplete_subtask_title(task),
+          )
+        ) {
+        | Ok(task) => UpdateUtils.write_task(~model, ~task)
+        | Error(msg) => Failure(msg)
+        };
+      }
+    };
 
   let update = (~model: Model.t, ~action: Action.action): Action.result => {
     switch (action) {
@@ -674,11 +747,6 @@ module Update = {
            - Sets it as the active task
          */
         let new_task = TaskUtils.set_first_subtask_as_active(new_task);
-        let model =
-          switch (UpdateUtils.write_task(~model, ~task=new_task)) {
-          | Success(updated_model) => updated_model
-          | Failure(_) => model
-          };
         let model = {
           ...model,
           active_task: Some(new_task.title),
@@ -687,7 +755,7 @@ module Update = {
             display_task: Some(new_task.title),
           } // todo: retain or override curr display task?
         };
-        UpdateUtils.write_task(~model, ~task=new_task);
+        UpdateUtils.write_new_task(~model, ~task=new_task);
       | UnsetActiveTask =>
         /*
            - Unsets the active task in the model
@@ -696,6 +764,9 @@ module Update = {
           ...model,
           active_task: None,
         })
+      | SetActiveTask(task_title)
+          when !Maps.StringMap.mem(model.task_dict, task_title) =>
+        Failure("Unknown task: " ++ task_title)
       | SetActiveTask(task_title) =>
         /*
            - Sets the active task in the model to the given task title
@@ -726,20 +797,14 @@ module Update = {
             List.fold_left(
               ~f=
                 (task, subtask: subtask) => {
-                  let updated_subtask = {
-                    ...subtask,
-                    completion_info:
-                      Some({
-                        summary: "(Auto-completed when the parent task was marked complete.)",
-                        elapsed_time: clock_it -. subtask.metadata.began_at,
-                        status: Completed,
-                      }),
-                    metadata: {
-                      ...subtask.metadata,
-                      completed_at: Some(clock_it),
-                      last_updated_at: clock_it,
-                    },
-                  };
+                  let updated_subtask =
+                    complete_subtask(
+                      ~clock_it,
+                      ~status=Completed,
+                      ~summary=
+                        "(Auto-completed when the parent task was marked complete.)",
+                      subtask,
+                    );
                   TaskUtils.write_subtask(~task, ~subtask=updated_subtask);
                 },
               ~init=active_task,
@@ -772,7 +837,7 @@ module Update = {
          - Keeps the active task set in the model
          */
         switch (MainUtils.active_task(model)) {
-        | None => Failure("No active task to mark complete")
+        | None => Failure("No active task to mark incomplete")
         | Some(active_task) =>
           let clock_it = JsUtil.timestamp();
           let task = {
@@ -787,41 +852,9 @@ module Update = {
           UpdateUtils.write_task(~model, ~task);
         }
       | MarkActiveSubtaskComplete(summary) =>
-        switch (MainUtils.active_task(model)) {
-        | None => Failure("No active task to mark subtask complete")
-        | Some(active_task) =>
-          switch (TaskUtils.active_subtask(active_task)) {
-          | None => Failure("No active subtask to mark complete")
-          | Some(active_subtask) =>
-            let clock_it = JsUtil.timestamp();
-            let updated_subtask = {
-              ...active_subtask,
-              completion_info:
-                Some({
-                  summary,
-                  elapsed_time: clock_it -. active_subtask.metadata.began_at,
-                  status: Completed,
-                }),
-              metadata: {
-                ...active_subtask.metadata,
-                completed_at: Some(clock_it),
-                last_updated_at: clock_it,
-              },
-            };
-            let updated_task =
-              TaskUtils.write_subtask(
-                ~task={
-                  ...active_task,
-                  active_subtask:
-                    Utils.TaskUtils.get_next_incomplete_subtask_title(
-                      active_task,
-                    ),
-                },
-                ~subtask=updated_subtask,
-              );
-            UpdateUtils.write_task(~model, ~task=updated_task);
-          }
-        }
+        finish_subtask(~model, ~summary, ~status=Completed)
+      | MarkActiveSubtaskFailed(reason) =>
+        finish_subtask(~model, ~summary=reason, ~status=Failed)
       | MarkActiveSubtaskIncomplete =>
         /*
          - Clears the completion info of the active subtask in the active task
@@ -845,42 +878,6 @@ module Update = {
             let updated_task =
               TaskUtils.write_subtask(
                 ~task=active_task,
-                ~subtask=updated_subtask,
-              );
-            UpdateUtils.write_task(~model, ~task=updated_task);
-          }
-        }
-      | MarkActiveSubtaskFailed(reason) =>
-        switch (MainUtils.active_task(model)) {
-        | None => Failure("No active task to mark subtask failed")
-        | Some(active_task) =>
-          switch (TaskUtils.active_subtask(active_task)) {
-          | None => Failure("No active subtask to mark failed")
-          | Some(active_subtask) =>
-            let clock_it = JsUtil.timestamp();
-            let updated_subtask = {
-              ...active_subtask,
-              completion_info:
-                Some({
-                  summary: reason,
-                  elapsed_time: clock_it -. active_subtask.metadata.began_at,
-                  status: Failed,
-                }),
-              metadata: {
-                ...active_subtask.metadata,
-                completed_at: Some(clock_it),
-                last_updated_at: clock_it,
-              },
-            };
-            let updated_task =
-              TaskUtils.write_subtask(
-                ~task={
-                  ...active_task,
-                  active_subtask:
-                    Utils.TaskUtils.get_next_incomplete_subtask_title(
-                      active_task,
-                    ),
-                },
                 ~subtask=updated_subtask,
               );
             UpdateUtils.write_task(~model, ~task=updated_task);
@@ -972,27 +969,21 @@ module Update = {
             },
           };
           if (title_changed) {
-            if (Maps.StringMap.mem(model.task_dict, new_title)) {
-              Failure(
-                "A task with the title \"" ++ new_title ++ "\" already exists",
-              );
-            } else {
-              let model = {
-                task_dict:
-                  Maps.StringMap.remove(model.task_dict, active_task.title),
-                active_task: Some(new_title),
-                t_ui: {
-                  ...model.t_ui,
-                  display_task:
-                    switch (model.t_ui.display_task) {
-                    | Some(t) when String.equal(t, active_task.title) =>
-                      Some(new_title)
-                    | other => other
-                    },
-                },
-              };
-              UpdateUtils.write_task(~model, ~task=updated_task);
+            let model = {
+              task_dict:
+                Maps.StringMap.remove(model.task_dict, active_task.title),
+              active_task: Some(new_title),
+              t_ui: {
+                ...model.t_ui,
+                display_task:
+                  switch (model.t_ui.display_task) {
+                  | Some(t) when String.equal(t, active_task.title) =>
+                    Some(new_title)
+                  | other => other
+                  },
+              },
             };
+            UpdateUtils.write_new_task(~model, ~task=updated_task);
           } else {
             UpdateUtils.write_task(~model, ~task=updated_task);
           };

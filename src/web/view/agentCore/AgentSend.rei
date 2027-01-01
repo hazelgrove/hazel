@@ -9,6 +9,13 @@ let defer_eval_wait: ref((float, unit => unit) => unit);
 let eval_settled: EvalResult.Model.t => bool;
 let max_empty_retries: int;
 let tool_allowed_in_mode: (AgentGlobals.Model.session_mode, string) => bool;
+let tool_enabled:
+  (
+    ~mode: AgentGlobals.Model.session_mode,
+    AgentModel.Model.prompting,
+    string
+  ) =>
+  bool;
 let backoff_ms: int => float;
 let defer_follow_up_llm:
   (AgentModel.Model.t, Haz3lcore.Id.t, Action.t => unit) => AgentModel.Model.t;

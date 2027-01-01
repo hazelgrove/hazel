@@ -156,10 +156,5 @@ module Update: {
       | Success(Model.t)
       | Failure(string);
   };
-  module UpdateUtils: {
-    let write_task: (~model: Model.t, ~task: Model.task) => Action.result;
-    let set_active_subtask_dispatch:
-      (~model: Model.t, ~subtask_name: option(string)) => Action.result;
-  };
   let update: (~model: Model.t, ~action: Action.action) => Action.result;
 };

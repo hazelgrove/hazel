@@ -83,6 +83,8 @@ let toggle_statics:
   (Language.Id.t, Language.Statics.Map.t, Zipper.t) => Zipper.t;
 let place_statics_at:
   (Language.Id.t, Language.Statics.Map.t, Zipper.t) => Zipper.t;
+let remove_probe_at:
+  (Language.Id.t, Language.Statics.Map.t, Zipper.t) => Zipper.t;
 let remove_statics_at:
   (Language.Id.t, Language.Statics.Map.t, Zipper.t) => Zipper.t;
 let go:

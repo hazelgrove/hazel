@@ -54,14 +54,15 @@ module Local = {
       WorkbenchTools.delete_subtask,
     ];
 
-  /** Read an optional string field: None when absent or empty-string, Some otherwise.
-      Empty-string is treated as absent so LLMs that emit `"path": ""` still hit the
-      no-path branch of insert_before/insert_after. */
+  /* Models also send null or an empty string for an omitted field.
+     Other types must not turn an addressed insertion into a boundary edit. */
   let get_optional_string = (args: API.Json.t, field: string): option(string) => {
     switch (API.Json.dot(field, args)) {
+    | None
+    | Some(`Null)
     | Some(`String("")) => None
     | Some(`String(s)) => Some(s)
-    | _ => None
+    | Some(_) => raise(Failure("Expected a string for " ++ field))
     };
   };
 

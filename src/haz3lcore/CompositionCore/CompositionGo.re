@@ -137,35 +137,36 @@ module Local = {
         ~new_syntax: CachedSyntax.t,
       )
       : option((Segment.t, option(Segment.t))) => {
+    let clause_old = path => {
+      let* old_node_map =
+        HighLevelNodeMap.build(old_zipper, mk_statics(old_zipper));
+      let old_target_id = path_to_id(old_node_map, path);
+      segment_of_term(old_zipper, Some(old_target_id), old_syntax);
+    };
     switch (action) {
-    | Insert(_, _, _) =>
+    /* A body is outside the selected clause. A rename changes both its
+       path and its uses. Show both programs for those edits, as for
+       insertion, since the old path need not denote the edited code. */
+    | Insert(_, _, _)
+    | Update(Body | Pattern | BindingClause, _, _)
+    | Delete(Body, _) =>
       let* old_segment = segment_of_term(old_zipper, None, old_syntax);
       let new_segment = segment_of_term(new_zipper, None, new_syntax);
       Some((old_segment, new_segment));
-    | Update(_, path, _)
-    | Delete(_, path) =>
-      /* Delete (especially BindingClause) removes the target from the new
-         program; Delete(Pattern) replaces the naming pat with a hole so the
-         path no longer resolves by name. Resolve the new-side target with
-         [[path_to_id_opt]] and treat non-resolution as "no replacement
-         segment" — the diff becomes "old segment deleted" instead of
-         raising. Historical bug: using [[path_to_id]] here raised
-         "Path X not found in node map" after every successful delete,
-         surfacing to the agent as a spurious tool-call failure. */
-      let old_statics = mk_statics(old_zipper);
-      let* old_node_map = HighLevelNodeMap.build(old_zipper, old_statics);
-      let new_statics = mk_statics(new_zipper);
-      let* new_node_map = HighLevelNodeMap.build(new_zipper, new_statics);
-      let old_target_id = path_to_id(old_node_map, path);
-      let* old_segment =
-        segment_of_term(old_zipper, Some(old_target_id), old_syntax);
-      let new_segment =
-        switch (path_to_id_opt(new_node_map, path)) {
-        | Some(new_target_id) =>
-          segment_of_term(new_zipper, Some(new_target_id), new_syntax)
-        | None => None
-        };
+    | Update(Definition, path, _) =>
+      let* old_segment = clause_old(path);
+      let new_segment = {
+        let* new_node_map =
+          HighLevelNodeMap.build(new_zipper, mk_statics(new_zipper));
+        let* id = path_to_id_opt(new_node_map, path);
+        segment_of_term(new_zipper, Some(id), new_syntax);
+      };
       Some((old_segment, new_segment));
+    /* Deleting the last binding leaves no map. A surviving path
+       after deletion names a different binding. */
+    | Delete(BindingClause | Definition | Pattern, path) =>
+      let* old_segment = clause_old(path);
+      Some((old_segment, None));
     };
   };
 
