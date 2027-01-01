@@ -1126,11 +1126,22 @@ module Law = {
       | Config(_) => t
       }
     | GoToMode(mode) =>
-      String.equal(
-        Editors.Model.mode_string(t.page.current.editors),
-        EditorMode.show(mode),
-      )
-        ? t : act(t, switch_mode(mode))
+      if (EditorMode.equal(
+            Editors.Model.mode_of(t.page.current.editors),
+            mode,
+          )) {
+        t;
+      } else {
+        let next = act(t, switch_mode(mode));
+        /* Navigation preserves both stacks even if it replaces a snapshot. */
+        if (Test_Undo.undo_len(next.page) != List.length(t.undo)
+            || Test_Undo.redo_len(next.page) != List.length(t.redo)) {
+          QCheck.Test.fail_report(
+            "switching mode changed undo or redo depth",
+          );
+        };
+        next;
+      }
     };
 
   let check = ({ page, seen, _ }: t) => {
