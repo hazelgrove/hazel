@@ -7782,7 +7782,6 @@ and resolved_utyp_to_info_map =
 and record_type =
     (
       ~only_type,
-      ~domain=false,
       ~ctx,
       ~expects=TypExpectation.TypeExpected,
       ~seen: typ_infos,
@@ -7794,7 +7793,7 @@ and record_type =
   let find =
     resolved_utyp_to_info_map_once(
       ~only_type,
-      ~domain,
+      ~domain=false,
       ~ctx,
       ~expects,
       ~seen,
@@ -7803,7 +7802,7 @@ and record_type =
     );
   switch (expects) {
   | TypeExpected
-  | AnyKindExpected when !domain && TypWalk.is_long(seen.infos) =>
+  | AnyKindExpected when TypWalk.is_long(seen.infos) =>
     Written.start(seen.pending);
     let table = TypWalk.table_for([utyp], seen.infos);
     let place = TypExpectation.equal(expects, TypeExpected);
@@ -7883,7 +7882,6 @@ and resolved_utyp_to_info_map_once =
     };
   /* The kind of this type, from those recorded in [m] of its parts. */
   let kind = (m, ty) => Kinding.kind_of_typ(~known=known(m), ctx, ty);
-  let ids = Typ.info_ids(utyp);
   let (term, rewrap) = Typ.unwrap(utyp);
   let path_is_module =
     Option.equal(Grammar.equal_selection, step, Some(ModuleStep));
@@ -8345,7 +8343,6 @@ and resolved_utyp_to_info_map_once =
         ~expects=expects,
         ~utyp=utyp,
         ~ancestors=ancestors,
-        ~ids=ids,
         ~co_ctx: CoCtx.t,
         ~ty: Typ.t,
         ~typ_kind=kind(m, ty),
@@ -8380,7 +8377,7 @@ and resolved_utyp_to_info_map_once =
       user_term: utyp,
       ty,
     };
-    (info, add_info(ids, InfoTyp(info), m));
+    (info, add_info(Typ.info_ids(utyp), InfoTyp(info), m));
   };
   let add =
       (
@@ -8421,7 +8418,6 @@ and resolved_utyp_to_info_map_once =
   let go =
       (
         ~ctx=ctx,
-        ~domain=false,
         ~expects=TypExpectation.TypeExpected,
         ~seen=seen,
         t: Typ.t,
@@ -8429,7 +8425,6 @@ and resolved_utyp_to_info_map_once =
       ) =>
     record_type(
       ~only_type,
-      ~domain,
       ~ctx,
       ~ancestors=ancestors_inclusive,
       ~expects,
@@ -8473,6 +8468,21 @@ and resolved_utyp_to_info_map_once =
     | VariantExpected(_)
     | ConstructorExpected(_) => TypeExpected
     };
+  /* Only a named domain needs this interpretation of its colon and
+     wrappers. Such a node is not an ordinary cached type. */
+  let in_domain = (t, m) =>
+    resolved_utyp_to_info_map_once(
+      ~only_type,
+      ~domain=true,
+      ~ctx,
+      ~expects=TypeExpected,
+      ~seen,
+      ~ancestors=ancestors_inclusive,
+      t,
+      m,
+    );
+  let inside = (t, m) =>
+    domain ? in_domain(t, m) : go(~expects=expects_inside, t, m);
   let wrapping = (inner: Info.typ, wrap: Typ.t => Typ.term, m) =>
     switch (expects) {
     | TypeExpected
@@ -8525,7 +8535,6 @@ and resolved_utyp_to_info_map_once =
     let invalid = (t, m) =>
       add_with_status(
         ~utyp=t,
-        ~ids=Typ.info_ids(t),
         ~co_ctx=CoCtx.empty,
         ~ty=Typ.temp(Unknown(Internal)),
         ~typ_kind=Unknown,
@@ -8970,17 +8979,16 @@ and resolved_utyp_to_info_map_once =
     let (t, m) = go(t, m);
     add(~co_ctx=t.co_ctx, ~ty=List(t.ty) |> rewrap, m);
   | Parens(t) =>
-    let (t, m) = go(~domain, ~expects=expects_inside, t, m);
+    let (t, m) = inside(t, m);
     wrapping(t, t => Parens(t), m);
   | Projector(d, t) =>
-    let (t, m) = go(~domain, ~expects=expects_inside, t, m);
+    let (t, m) = inside(t, m);
     wrapping(t, t => Projector(d, t), m);
   | Path(Narrow({ term: Var(_), _ } as node, input)) when domain =>
     let (input, m) = go(input, m);
     let (_, m) =
       add_with_status(
         ~utyp=node,
-        ~ids=Typ.info_ids(node),
         ~ancestors=ancestors_inclusive,
         ~expects=ProjectionExpected,
         ~ty=input.ty,
@@ -8999,7 +9007,7 @@ and resolved_utyp_to_info_map_once =
     );
   | Arrow(left, body) when Option.is_some(TypWalk.parameter(left)) =>
     let (x, node, _) = Option.value_exn(TypWalk.parameter(left));
-    let (input, m) = go(~domain=true, left, m);
+    let (input, m) = in_domain(left, m);
     let inner = Typ.under_argument(ctx, x, node, TypWalk.input(input.ty));
     let (body, m) = go(~ctx=inner, ~seen=under_names([x], seen), body, m);
     add(

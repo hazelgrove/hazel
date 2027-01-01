@@ -29,10 +29,7 @@ let rec arrow_domain = (ctx, ty) =>
 
 let arrow = (ctx, ty) =>
   Option.map(arrow_domain(ctx, ty), ~f=((left, body)) =>
-    switch (TypWalk.parameter(left)) {
-    | None => (left, body)
-    | Some((_, _, input)) => (input, body)
-    }
+    (TypWalk.input(left), body)
   );
 
 let function_parts = (ctx, ty) =>
