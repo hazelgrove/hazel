@@ -391,6 +391,16 @@ let tests = (
       },
     ),
     check_unused(
+      "an inferred outer label does not copy an unused warning",
+      "let _ : (a=(x=Int), b=Int) -> Int = fun (x,y) -> y in 0",
+      ["x"],
+    ),
+    check_unused(
+      "a sibling type uses a lifted entry with an inferred outer label",
+      "let _ : (a=(m={type T=Int}), b=Int) -> Int = fun (m, x : m.T) -> x in 0",
+      [],
+    ),
+    check_unused(
       "a sibling type uses a twice lifted parameter",
       "let _ : ((m=(m={type T=Int})), Int) -> Int = fun (m, x : m.T) -> x in 0",
       [],

@@ -7172,6 +7172,7 @@ and upat_to_info_map =
               go(~ctx, ~ana=TupleEntry.value(ana), value, m);
             let (info, m) =
               LabeledTupleStaticsHelpers.apply_inferred_label_pat(
+                ~written=value,
                 ~inferred_label,
                 info,
                 m,

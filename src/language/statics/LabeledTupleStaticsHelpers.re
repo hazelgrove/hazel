@@ -1074,7 +1074,7 @@ let apply_inferred_label_exp =
   };
 
 let apply_inferred_label_pat =
-    (~inferred_label: option(string), info: Info.pat, m: Map.t)
+    (~written, ~inferred_label: option(string), info: Info.pat, m: Map.t)
     : (Info.pat, Map.t) =>
   switch (inferred_label) {
   | Some(_) =>
@@ -1082,7 +1082,7 @@ let apply_inferred_label_pat =
       ...info,
       inferred_label,
     };
-    let m = Map.add_info(Pat.info_ids(info.user_term), InfoPat(info), m);
+    let m = Map.add_info(Pat.info_ids(written), InfoPat(info), m);
     (info, m);
   | None => (info, m)
   };
