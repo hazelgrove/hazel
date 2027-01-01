@@ -194,6 +194,7 @@ let form = (any: Any.t): Any.t => {
     | UnOp(op, x) => continue(rewrap(UnOp(un_op(op), x)))
     | BinOp(op, l, r) => continue(rewrap(BinOp(bin_op(op), l, r)))
     | EmptyHole => continue(e)
+    | Tuple([]) when IdTagged.IdTag.is_nullary_ap(e.annotation) => e
     | MultiHole(written) =>
       let formed = continue(e);
       switch (formed.term) {
@@ -246,6 +247,7 @@ let form = (any: Any.t): Any.t => {
     | Constructor(c, _) => rewrap(Constructor(c, None))
     | Atom(a) => rewrap(Atom(atom(a)))
     | EmptyHole => continue(p)
+    | Tuple([]) when IdTagged.IdTag.is_nullary_ap(p.annotation) => p
     | MultiHole(written) =>
       let formed = continue(p);
       switch (formed.term) {
@@ -486,19 +488,16 @@ let equal: Equality.equality = {
   let hole_token = (ann: IdTagged.IdTag.t) =>
     Option.filter(ann.lexeme, ~f=lexeme =>
       IdTagged.IdTag.is_hole_parens(ann)
+      || IdTagged.IdTag.is_nullary_ap(ann)
       || Token.is_potential_operator(lexeme)
       || Token.is_keyword(lexeme)
       || Token.is_var(lexeme)
       || Token.is_llm_hole(lexeme)
     );
   /* A nullary call and a call with the unit argument both carry
-     an empty tuple. Its flag is the spelling the printer keeps. */
+     an empty tuple. Its lexeme is the spelling the printer keeps. */
   let same_annotation = (a, b) =>
-    Option.equal(String.equal, hole_token(a), hole_token(b))
-    && Bool.equal(
-         Id.is_nullary_ap_flag(a.ids),
-         Id.is_nullary_ap_flag(b.ids),
-       );
+    Option.equal(String.equal, hole_token(a), hole_token(b));
   let any = (a, b) =>
     Grammar.equal_any_t(same_annotation, form(a), form(b));
   {

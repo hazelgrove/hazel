@@ -1240,15 +1240,24 @@ and Typ: {
                     switch (
                       typ_map_term({
                         term: Var(TyVar.of_written(c)),
-                        annotation: IdTagged.IdTag.mk_internal(ann.ids),
+                        annotation:
+                          IdTagged.IdTag.mk(
+                            ~after_name=ann.after_name,
+                            ann.ids,
+                            ann.secondary,
+                          ),
                       })
                     ) {
-                    | { term: Var(c), annotation: { ids, _ } } =>
+                    | {
+                        term: Var(c),
+                        annotation: { ids, secondary, after_name, _ },
+                      } =>
                       ConstructorMap.Variant(
                         TyVar.written(c),
                         {
-                          ...ann,
                           ids,
+                          secondary,
+                          after_name,
                         },
                         Option.map(~f=typ_map_term, t),
                       )

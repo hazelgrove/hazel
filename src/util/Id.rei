@@ -78,9 +78,6 @@ module Map: {
 };
 
 let invalid: t;
-/* Marks a trivial (empty) function application. */
-let nullary_ap_flag: t;
-let is_nullary_ap_flag: list(t) => bool;
 
 /* Union-find over ids. */
 module Uf: {

@@ -1,4 +1,7 @@
 let in_exp: (Environment.t(Exp.t), TermBase.Exp.t) => TermBase.Exp.t;
+/* Substitute and give the whole result fresh ids, visiting each shared
+   type only once across all inserted copies. */
+let with_fresh_ids: (Environment.t(Exp.t), Exp.t) => Exp.t;
 /* A name protecting a path from a signature member must bind outside
    the whole module. The already evaluated prefix is outside [env]. */
 let in_mod_items:
