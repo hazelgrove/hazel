@@ -23,8 +23,8 @@ Warnings go to stderr. A warning alone leaves the command successful.
 Verbose output quotes the passing test too. A failure makes the command fail.
 
   $ printf 'test true end;\ntest false end' | hazel test -v >results
-  hazel: Tests failed
-  [124]
+  hazel: -:2:1: test failed
+  [1]
   $ sed '/^$/d;/^Test Results:/s/ $//' results
   Test Results: Out of 2 tests, one is failing
   PASS [line 1]: test true end
@@ -40,8 +40,8 @@ running the original does.
 The excerpt of a test under a probe is the test.
 
   $ printf '^^probe(test false end)' | hazel test >results
-  hazel: Tests failed
-  [124]
+  hazel: -:1:9: test failed
+  [1]
   $ sed '/^$/d;/^Test Results:/s/ $//' results
   Test Results: All tests failing
   FAIL [line 1]: test false end
@@ -49,8 +49,8 @@ The excerpt of a test under a probe is the test.
 A test under a fold has its line, too.
 
   $ printf '^^fold(test false end)' | hazel test >results
-  hazel: Tests failed
-  [124]
+  hazel: -:1:8: test failed
+  [1]
   $ sed '/^$/d;/^Test Results:/s/ $//' results
   Test Results: All tests failing
   FAIL [line 1]: test false end
@@ -58,7 +58,7 @@ A test under a fold has its line, too.
 A lone carriage return starts a line: the second one contains x.
 
   $ printf '\rx' | hazel analyze 2>errors
-  [124]
+  [1]
   $ sed '/^$/d' errors
   Found 1 static error:
   error: Variable x is not bound
@@ -71,7 +71,7 @@ A lone carriage return starts a line: the second one contains x.
 The unbound x under a probe is at column 9 of the source.
 
   $ printf '^^probe(x)' | hazel analyze 2>errors
-  [124]
+  [1]
   $ sed '/^$/d' errors
   Found 1 static error:
   error: Variable x is not bound
