@@ -39,3 +39,18 @@
  (name check_typ)
  (modules check_typ)
  (libraries sexplib compiler-libs.common))
+
+(cram
+ (applies_to test_check_typ)
+ (deps
+  check_typ.exe
+  ../src/language/dune
+  ../src/language/.language.objs/byte/language.cmi
+  ../src/language/.language.objs/byte/language__Typ.cmi
+  ../src/language/.language.objs/byte/language__IdTagged.cmi
+  ../src/language/.language.objs/byte/language__Grammar.cmi))
+
+(alias
+ (name test-quick)
+ (deps
+  (alias test_check_typ)))
