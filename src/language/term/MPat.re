@@ -116,8 +116,14 @@ let rec parameter = (~written=false, p: TermBase.Pat.t): TermBase.Pat.t =>
    where the name was written. Only the occurrence owns a tile. */
 let is_marked = ids => List.mem(ids, module_name_id, ~equal=Id.equal);
 let names_module = (p: TermBase.Pat.t): bool => is_marked(IdTagged.ids(p));
-let renamed_ids = (ids: list(Id.t), copy: list(Id.t)): list(Id.t) =>
-  is_marked(ids) ? copy @ [module_name_id] : copy;
+let renamed_ids = (~implicit, ~without_place=implicit, original) => {
+  let copy =
+    switch (IdTagged.place(original)) {
+    | None => [without_place()]
+    | Some(place) => [implicit(), place]
+    };
+  is_marked(IdTagged.ids(original)) ? copy @ [module_name_id] : copy;
+};
 
 /* The value pattern that a module's name is elaborated to, as that name. None
    for any other pattern: a `let` binds no capitalized name. */

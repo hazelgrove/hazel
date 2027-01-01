@@ -6622,14 +6622,12 @@ and upat_to_info_map =
       | Var(_) =>
         /* As on a copied binder, Typ.bind_local uses the occurrence for
            paths and the written place for references in the editor. */
-        let ids = [
-          Id.derive_implicit(~salt, id),
-          ...Option.to_list(IdTagged.place(upat)),
-        ];
-        IdTagged.mk_internal(
-          MPat.renamed_ids(IdTagged.ids(upat), ids),
-          term,
-        );
+        let ids =
+          MPat.renamed_ids(
+            ~implicit=() => Id.derive_implicit(~salt, id),
+            upat,
+          );
+        IdTagged.mk_internal(ids, term);
       | _ => IdTagged.derived(~salt, id, term)
       };
     };
