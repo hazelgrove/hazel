@@ -509,6 +509,8 @@ let checked_export_signed_zero =
         | Module([item]) =>
           switch (Mod.exported(item)) {
           | [("x", ty)] => hole_bits(ty)
+          /* The fixture exports only x. Losing it or adding another name
+             would change the signature whose cached type we are testing. */
           | _ => fail("expected exported type for x")
           }
         | _ => fail("expected Module")
