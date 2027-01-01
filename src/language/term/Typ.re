@@ -89,7 +89,8 @@ let all_ids_temp = {
         (continue, l) =>
           switch (Label.status(l)) {
           | UnknownLabel => continue(l)
-          | _ => f(continue, l)
+          | Named(_)
+          | NoLabel => f(continue, l)
           },
       ~f_eq=_ => IdTagged.IdTag.temp(),
       ty,
