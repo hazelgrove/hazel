@@ -228,18 +228,19 @@ let reads_what_is_written = {
   );
 };
 
-/* A probe can have another probe on the same term. Vary the gaps inside
-   each pair of parentheses and leave the following expression unfinished
-   in some programs. */
-let probed_tests = gap => {
+/* Probe arguments may be padded. MakeTerm.for_projection requires an
+   unpadded term, so vary only the gaps within the test for folds. */
+let wrapped_tests = (~gap, wrapper) => {
   open QCheck.Gen;
   let gen = {
     let* depth = int_range(1, 3);
     let* prefix = oneof_list(["", "#日本#"]);
     let* choices = array_size(pure(2 * depth + 2), int_bound(5));
-    let+ suffix = oneof_list(["", ";", ";0"]);
+    let+ suffix =
+      String.equal(wrapper, "^^probe")
+        ? oneof_list(["", ";", ";0"]) : pure("");
     let text =
-      String.concat(List.init(depth, ~f=_ => "^^probe(" ++ gap))
+      String.concat(List.init(depth, ~f=_ => wrapper ++ "(" ++ gap))
       ++ "test false end"
       ++ String.concat(List.init(depth, ~f=_ => gap ++ ")"));
     prefix ++ QCheck_Util.fuzz_whitespace(choices, text) ++ suffix;
@@ -247,38 +248,69 @@ let probed_tests = gap => {
   QCheck.make(~print=Fn.id, gen);
 };
 
-/* The span of a probed test starts at its 'test' and ends just after its 'end'. */
-let test_span_is_written = (text, spans, z) => {
-  let point = n => {
-    let lines = String.split(String.prefix(text, n), ~on='\n');
-    Util.Point.mk(
-      ~row=List.length(lines) - 1,
-      ~col=Util.Unicode.Width.columns_of_string(List.last_exn(lines)),
-    );
-  };
-  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  let term =
-    switch (term.term) {
-    | Seq(test, _) => test
-    /* Only the generated semicolon suffix introduces a sequence. Every
-       other root must itself satisfy the test assertion below. */
-    | _ => term
-    };
-  let id = Language.Exp.rep_id(term);
-  let origin = point(String.substr_index_exn(text, ~pattern="test"));
-  let last = point(String.substr_index_exn(text, ~pattern="end") + 3);
+let point_at = (text, n) => {
+  let lines = String.split(String.prefix(text, n), ~on='\n');
+  Util.Point.mk(
+    ~row=List.length(lines) - 1,
+    ~col=Util.Unicode.Width.columns_of_string(List.last_exn(lines)),
+  );
+};
+
+let has_span = (text, spans, term, start, stop) =>
+  SourceSpans.find(Language.Exp.rep_id(term), spans)
+  == Some(
+       Measured.{
+         origin: point_at(text, start),
+         last: point_at(text, stop),
+       },
+     );
+
+/* Probes are metadata. A root other than Test means the test was lost. */
+let test_span_is_written = (text, spans, term: Language.Exp.t) =>
   switch (term.term) {
   | Test(_) =>
-    SourceSpans.find(id, spans)
-    == Some(
-         Measured.{
-           origin,
-           last,
-         },
-       )
-  /* Probes are metadata. The first expression must still be the test. */
+    has_span(
+      text,
+      spans,
+      term,
+      String.substr_index_exn(text, ~pattern="test"),
+      String.substr_index_exn(text, ~pattern="end") + 3,
+    )
   | _ => false
   };
+
+/* Each fold owns its invocation and leaves the enclosed test its own span. */
+let fold_spans_are_written = (text, spans, term) => {
+  let rec check = (term: Language.Exp.t, start, stop) =>
+    if (start == String.substr_index_exn(text, ~pattern="test")) {
+      test_span_is_written(text, spans, term);
+    } else {
+      switch (term.term) {
+      | Projector({ kind: Fold, _ }, inner) =>
+        has_span(text, spans, term, start, stop)
+        && check(inner, start + String.length("^^fold("), stop - 1)
+      /* Each generated invocation must have its own fold. */
+      | _ => false
+      };
+    };
+  check(
+    term,
+    String.substr_index_exn(text, ~pattern="^^fold"),
+    String.length(text),
+  );
+};
+
+/* An unfinished suffix may enclose the wrapped test in a sequence. */
+let first_term = (property, text, spans, z) => {
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let first =
+    switch (term.term) {
+    | Seq(test, _) => test
+    /* Only the semicolon suffix introduces a sequence. Every other
+       root has to satisfy the property on its own. */
+    | _ => term
+    };
+  property(text, spans, first);
 };
 
 /* The editor reads every probe. Menhir may decline a padded argument,
@@ -299,7 +331,7 @@ let check_readers = (~padded=false, property, text) => {
 
 /* Each wrapper spans its own trigger and closing parenthesis. A surrounding
    probe contributes no columns to that span or to the operand inside. */
-let fold_spans_are_written = (text, spans, z) => {
+let folded_value_spans = (text, spans, z) => {
   let point = col => Util.Point.mk(~row=0, ~col);
   let rec visit = (start, stop, seg: Segment.t) =>
     switch (seg) {
@@ -355,22 +387,29 @@ let written_spans =
     ~quick=8,
     ~count=100,
     "a test spans exactly its written text through nested probes",
-    probed_tests(" "),
-    check_readers(~padded=true, test_span_is_written),
+    wrapped_tests(~gap=" ", "^^probe"),
+    check_readers(~padded=true, first_term(test_span_is_written)),
   )
   @ QuickAndSlow.law(
       ~quick=4,
       ~count=100,
       "both readers preserve a test span through unpadded nested probes",
-      probed_tests(""),
-      check_readers(test_span_is_written),
+      wrapped_tests(~gap="", "^^probe"),
+      check_readers(first_term(test_span_is_written)),
     )
   @ QuickAndSlow.law(
       ~quick=4,
       ~count=50,
       "each fold and its operand span their own written text",
       QCheck.make(~print=Fn.id, folded_values),
-      check_readers(fold_spans_are_written),
+      check_readers(folded_value_spans),
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "each fold spans its own invocation around a test",
+      wrapped_tests(~gap="", "^^fold"),
+      check_readers(first_term(fold_spans_are_written)),
     );
 
 let tests = (

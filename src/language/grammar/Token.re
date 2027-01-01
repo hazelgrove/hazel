@@ -193,6 +193,21 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
+/* Remember the byte position or indentation at the opening delimiter.
+   Hashes in strings and quoted labels do not open comments. A backslash
+   is an ordinary character, as in is_string. */
+let scan_delimiters = (at, quote, c) =>
+  switch (quote) {
+  | Some((delimiter, _)) => Char.equal(c, delimiter) ? None : quote
+  | None =>
+    Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`')
+      ? Some((c, at)) : None
+  };
+
+let unclosed_at_end = (s: string): option((string, char)) =>
+  String.foldi(s, ~init=None, ~f=scan_delimiters)
+  |> Option.map(~f=((c, pos)) => (String.prefix(s, pos), c));
+
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
    its comment opened on, so it keeps its place relative to the `#`, and one of
@@ -204,10 +219,8 @@ let trim_leading_code_whitespace = (s: string): string => {
   let result = Buffer.create(String.length(s));
   let quote = ref(None);
   let line_start = ref(true);
-  /* columns dropped from the current line, and from the line the open
-     comment started on */
+  /* Columns dropped from the current line. */
   let line_cut = ref(0);
-  let comment_cut = ref(0);
   String.iter(
     ~f=
       c =>
@@ -220,7 +233,7 @@ let trim_leading_code_whitespace = (s: string): string => {
                    && (
                      switch (quote^) {
                      | None => true
-                     | Some('#') => line_cut^ < comment_cut^
+                     | Some(('#', comment_cut)) => line_cut^ < comment_cut
                      | Some(_) => false
                      }
                    )) {
@@ -228,19 +241,7 @@ let trim_leading_code_whitespace = (s: string): string => {
         } else {
           Buffer.add_char(result, c);
           line_start := false;
-          switch (quote^) {
-          | Some(q) =>
-            if (Char.equal(c, q)) {
-              quote := None;
-            }
-          | None =>
-            if (Char.equal(c, '#')
-                || Char.equal(c, '"')
-                || Char.equal(c, '`')) {
-              quote := Some(c);
-              comment_cut := line_cut^;
-            }
-          };
+          quote := scan_delimiters(line_cut^, quote^, c);
         },
     s,
   );

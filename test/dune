@@ -280,7 +280,7 @@
   (alias ../scripts/test_check_test_linkage)))
 
 (cram
- (applies_to test_slow_parse test_cli_lines)
+ (applies_to test_slow_parse test_cli_lines test_hazel_cli)
  (deps
   cli/theorem_submission.json
   cli/grade_report.expected
@@ -306,7 +306,8 @@
  (deps
   (alias test-support-quick)
   (alias test-small-stack)
-  (alias test_cli_lines)))
+  (alias test_cli_lines)
+  (alias test_hazel_cli)))
 
 (alias
  (name test-quick)

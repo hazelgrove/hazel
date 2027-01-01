@@ -165,6 +165,9 @@ let make_problem_context =
 
 /* ---------- Per-category collection (lazy) ---------- */
 
+let incomplete_description = (t: Tile.t) =>
+  "Incomplete: missing " ++ String.concat(~sep=", ", Tile.missing_tokens(t));
+
 let collect_category =
     (ctx: problem_context, cat: problem_category): Sequence.t(problem) =>
   switch (cat) {
@@ -183,14 +186,11 @@ let collect_category =
       Segment.incomplete_tiles_deep(ctx.segment)
       |> Sequence.of_list
       |> Sequence.map(~f=(t: Tile.t) => {
-           let description =
-             "Incomplete: missing "
-             ++ String.concat(~sep=", ", Tile.missing_tokens(t));
            {
              id: t.id,
              category: Syntax,
-             source: Structural(description),
-           };
+             source: Structural(incomplete_description(t)),
+           }
          });
     let syntax_info_seq =
       ctx.syntax_error_ids
