@@ -1,5 +1,6 @@
-/* A hole adds no error: a program without errors stays without one if an
-   expression in it becomes a hole, or a written type becomes `?`. */
+/* After label inference, replacing an expression or type by a hole adds
+   no error to a correct program. A filling that triggers label inference
+   changes the program, so write the inferred labels before erasing. */
 
 open Language;
 module Laws = Test_ModuleEquality;
@@ -72,7 +73,7 @@ let rows = [
   row(
     "the label and type of a projected field",
     "",
-    "type P=(□,b=Int) in fun (p:P,f:P -> {type T;let x:T}) -> let _:f(p).T=f(p.a,p.b).x in 0",
+    "type P=(□,b=Int) in fun (p:P,f:P -> {type T;let x:T}) -> let _:f(p).T=f(a=p.a,b=p.b).x in 0",
     "a=Int",
   ),
   row(
@@ -866,22 +867,25 @@ let is_of_what_went = (infos, gone: list(Any.t)) => {
     && !List.is_empty(variables);
 };
 
-/* The argument type can come from the parameter, the function or both. */
+/* Write the result of label inference in parameter order on both sides.
+   For instance, both f(b=2,a=1) and f(1,2) give f(a=1,b=2). */
 let tuple_calls = {
   open Gen;
   let* (ty, x, y) =
     oneof_list([
       ("()", "p", "()"),
-      ("(a=Int)", "p", "p.a"),
-      ("(a=Int,b=Int)", "p", "p.a,p.b"),
-      ("(a=Int,b=Int)", "p", "b=p.b,a=p.a"),
-      ("(a=Int,b=Int)", "b=2,a=1", "1,2"),
-      ("(a=(c=Int,d=Int),b=Int)", "p", "(p.a.c,p.a.d),p.b"),
+      ("(a=Int)", "p", "a=p.a"),
+      ("(a=Int,b=Int)", "p", "a=p.a,b=p.b"),
+      ("(a=Int,b=Int)", "a=p.a,b=p.b", "a=p.a,b=p.b"),
+      ("(a=Int,b=Int)", "a=1,b=2", "a=1,b=2"),
+      ("(a=(c=Int,d=Int),b=Int)", "p", "a=(c=p.a.c,d=p.a.d),b=p.b"),
     ]);
-  let+ (x, y) = oneof_list([(x, y), (y, x)]);
+  let* (x, y) = oneof_list([(x, y), (y, x)]);
+  let+ input = oneof_list(["P", "?"]);
   fmt(
-    "type P=%s in fun (f:P -> {type T;let x:T},p:P) -> let _:f(%s).T=f(%s).x in 0",
+    "type P=%s in fun (f:%s -> {type T;let x:T},p:P) -> let _:f(%s).T=f(%s).x in 0",
     ty,
+    input,
     x,
     y,
   );
@@ -929,15 +933,67 @@ let gen: Gen.t((string, list(int))) = {
 
 let counts_as_several = gone => List.length(gone) > 1;
 
+/* Count a program once, at a labeled call still present after erasure.
+   The argument's expected type is the input supplied by the function. */
+let labeled_call_input = (infos: Statics.Map.t) =>
+  Id.Map.data(infos)
+  |> List.find_map(~f=info =>
+       switch ((info: Info.t)) {
+       | InfoExp({
+           user_term: { term: Ap(_, { term: Var("f"), _ }, arg), _ },
+           _,
+         }) =>
+         switch (
+           Exp.strip_wrappers(arg).term,
+           Id.Map.find(infos, Exp.rep_id(arg)),
+         ) {
+         | (Tuple(es), Some(InfoExp({ ana, ctx, _ })))
+             when
+               List.exists(es, ~f=e =>
+                 Option.is_some(TupleEntry.known_label_name(e))
+               ) =>
+           Some(Typ.has_unknown(Typ.head(ctx, ana)))
+         | _ => None
+         }
+       | _ => None
+       }
+     );
+
+/* Erasing parts of a correct program after label inference adds no error. */
+let hole_adds_no_error = ((program, places)) => {
+  let e = read(program);
+  if (!List.is_empty(errors(e))) {
+    None;
+  } else {
+    let (holed, gone) = with_holes(places, e);
+    let infos = Test_Statics_Prelude.statics(holed);
+    switch (Haz3lcore.ErrorPrint.all(infos)) {
+    | [] => Some((infos, gone))
+    | found =>
+      switch (List.filter(found, ~f=e => !is_of_what_went(infos, gone, e))) {
+      | [] => None
+      | new_ =>
+        let program =
+          Haz3lcore.ExpToSegment.read_exp_to_segment(holed)
+          |> Haz3lcore.Printer.of_segment(~holes="?");
+        Alcotest.fail(String.concat(~sep="\n", [program, ...new_]));
+      }
+    };
+  };
+};
+
 let law = {
   let holds = QuickAndSlow.aim(~minimum=300, "no error added");
   let several = QuickAndSlow.aim(~minimum=100, "by more than one hole");
+  let known = QuickAndSlow.aim(~minimum=5, "labeled call with known input");
+  let unknown =
+    QuickAndSlow.aim(~minimum=5, "labeled call with a hole in the input");
   QuickAndSlow.law(
     ~quick=6,
     ~count=600,
     ~parts=6,
-    ~aims=[holds, several],
-    "a hole adds no error",
+    ~aims=[holds, several, known, unknown],
+    "after label inference a hole adds no error",
     QCheck.make(
       ~print=
         ((program, places)) =>
@@ -948,30 +1004,19 @@ let law = {
           ),
       gen,
     ),
-    ((program, places)) => {
-      let e = read(program);
-      if (List.is_empty(errors(e))) {
-        let (holed, gone) = with_holes(places, e);
-        let infos = Test_Statics_Prelude.statics(holed);
-        switch (Haz3lcore.ErrorPrint.all(infos)) {
-        | [] =>
+    draw => {
+      Option.iter(
+        hole_adds_no_error(draw),
+        ~f=((infos, gone)) => {
           QuickAndSlow.reach(holds);
+          Option.iter(labeled_call_input(infos), ~f=hole =>
+            QuickAndSlow.reach(hole ? unknown : known)
+          );
           if (counts_as_several(gone)) {
             QuickAndSlow.reach(several);
           };
-        | found =>
-          switch (
-            List.filter(found, ~f=e => !is_of_what_went(infos, gone, e))
-          ) {
-          | [] => ()
-          | new_ =>
-            let program =
-              Haz3lcore.ExpToSegment.read_exp_to_segment(holed)
-              |> Haz3lcore.Printer.of_segment(~holes="?");
-            Alcotest.fail(String.concat(~sep="\n", [program, ...new_]));
-          }
-        };
-      };
+        },
+      );
       true;
     },
   );
