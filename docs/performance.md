@@ -56,9 +56,9 @@ Run the same comparison as CI with
 bench/perf-compare.sh "$(git merge-base HEAD origin/dev)"
 ```
 
-The check runs on ready pull requests into `dev`, including retargeted
-branches. To repeat it for a same-repository pull request, use **Run
-workflow** or `gh workflow run perf-report.yml -f pr=NUMBER`. The job
+The check runs on ready pull requests into `dev`. A branch whose base
+becomes `dev` is measured at its next push. To repeat it or to run it
+earlier for a same-repository pull request, use **Run workflow** or `gh workflow run perf-report.yml -f pr=NUMBER`. The job
 summary shows every stage. The PR comment leaves out unchanged stage
 counts. Both put regressions first and fold improvements under **Better**.
 For example, if only `sum-type/cold/read` does 10% more work, it leads
