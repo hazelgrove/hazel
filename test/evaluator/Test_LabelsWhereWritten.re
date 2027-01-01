@@ -6,6 +6,8 @@ let contains = name =>
   Programs.has(
     fun
     | Tuple(es) => Option.is_some(TupleEntry.find(name, es))
+    /* Only Tuple introduces the field itself. Programs.has visits
+       the children of every other expression separately. */
     | _ => false,
   );
 
