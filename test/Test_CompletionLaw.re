@@ -8,7 +8,7 @@ open Poly;
 
 let segment = z => Zipper.clear_buffer(z) |> Zipper.unselect_and_zip;
 
-let unindent = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+let unindent = EditingPrelude.unindent;
 
 /* A comment's continuation rows move with its opening #. Ignore only
    their indentation. Strings and quoted labels keep every space.
@@ -411,21 +411,29 @@ let check_accept = (model, key, after) => {
     | Normal =>
       let (chips, fallback) = CompletionQuery.at_caret(z);
       switch (List.hd(chips)) {
-      | Some({ delimiters: [d, ..._], _ }) =>
+      | Some({ delimiters: [d, ...rest], _ }) =>
+        /* The in of a definition can be offered with the separator that
+           keeps the following member outside its body. */
+        let boundary =
+          switch (d.text, d.of_shard, List.last(rest)) {
+          | ("in", Some((_, 2)), Some({ text: ";", of_shard: None, _ })) => ";"
+          | _ => ""
+          };
         let partner =
           switch (d.of_shard, d.typed_len) {
           | (Some((tid, 0)), None) => Some(tid)
           | (Some((_, _)) | None, Some(_) | None) => None
           };
         switch (d.typed_len) {
-        | Some(n) => insert(~partner, "chip", String.drop_prefix(d.text, n))
+        | Some(n) =>
+          insert(~partner, "chip", String.drop_prefix(d.text, n) ++ boundary)
         | None =>
           let (pad_before, pad_after) = CompletionQuery.padding(z, d);
           let before_space =
             String.is_prefix(pad_before, ~prefix=" ") ? " " : "";
           insert(
             ~before_space,
-            ~after_space=pad_after,
+            ~after_space=pad_after ++ boundary,
             ~partner,
             "chip",
             d.text,
@@ -476,7 +484,7 @@ let scenarios = {
       "^^fold(1 + 2",
     ]);
   let* keys = oneof_list([type_keys(s), [Edit(Paste(s))]]);
-  let* open_ = oneof_list(["(", "[", "{"]);
+  let* open_ = oneof_list(EditorKeys.brackets);
   let* selection =
     oneof_list([
       [],
@@ -558,12 +566,20 @@ let openers = {
   };
 };
 
+let member_tabs = {
+  open QCheck.Gen;
+  let* (first, _) = oneof_list(Test_MemberCompletion.inner_definitions);
+  let+ paste = bool;
+  call_before(~paste, "{", first, "\nlet b=2}") @ [Tab, Undo, Redo];
+};
+
 let cases =
   QCheck.Gen.oneof_weighted([
     (4, scenarios),
     (2, histories),
     (1, calls),
     (1, openers),
+    (1, member_tabs),
   ]);
 
 let close_call = (keys, check) =>
@@ -1394,6 +1410,17 @@ let dependent_order =
 let tests = (
   "Completion Law",
   [
+    Alcotest.test_case(
+      "Tab leaves the next member outside the new body", `Quick, () =>
+      close_call(
+        call_before(~paste=true, "{", "let a=let x=1", "\nlet b=2}"), (_, z) =>
+        Alcotest.(check(string))(
+          "focus",
+          "{let a=let x=1 in ?¦;\n  let b=2}",
+          Test_Editing.printer(z),
+        )
+      )
+    ),
     projector,
     repeated_prefix,
     probe,

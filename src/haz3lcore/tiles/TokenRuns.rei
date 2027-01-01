@@ -27,7 +27,13 @@ let recut_caret: (place, int, int, Segment.t, list(Token.t)) => place;
 /* Recut touching tokens at this level only. Probes and intact forms
    separate runs. Use join_run where there is no caret to track. */
 let cut_runs:
-  (~is_probed: Util.Id.t => bool, ~caret: place, Segment.t) => joined;
+  (
+    ~at_edit: bool=?,
+    ~is_probed: Util.Id.t => bool,
+    ~caret: place,
+    Segment.t
+  ) =>
+  joined;
 let join_run: (~is_probed: Util.Id.t => bool, Segment.t) => Segment.t;
 /* Check the whole segment as if all forms were split and no probes present. */
 let keeps_tokens: Segment.t => bool;

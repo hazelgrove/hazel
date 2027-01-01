@@ -4,6 +4,7 @@ let local:
   (Action.chunkiness, Util.Direction.t, Zipper.t) => option(Zipper.t);
 let jump_to_side_of_id_by_walking:
   (Util.Direction.t, Zipper.t, Util.Id.t) => option(Zipper.t);
+let projector_path: (Util.Id.t, Segment.t) => option(list(Base.projector));
 exception Not_through_tiles;
 let direct_jumps: ref(int);
 let jump_to_side_of_id:

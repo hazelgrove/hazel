@@ -43,8 +43,9 @@ let try_wrap_selection:
 let go:
   (
     ~auto_indent: bool=?,
-    ~apart: bool=?,
+    ~auto_reindent: bool=?,
     ~partner: Util.Id.t=?,
+    ~apart: bool=?,
     string,
     Zipper.t,
     ~root: Sort.t

@@ -152,8 +152,8 @@ let update_body: API.Json.t =
 
 let update_pattern_description = {|
 Renames or changes the pattern (left-hand side of `=`) of the binding at the given path.
-Automatically updates all use sites of the variable throughout the program.
-Works at module MEMBER paths ("M/helper") — use sites inside the module are rewritten; a rename that would break references OUTSIDE the module (`M.member`) is rejected instead of applied.
+Updates references to the renamed values, modules and type aliases.
+Works at module MEMBER paths ("M/helper") — internal uses follow the rename. A selection (`M.member`) or signature mentioning the old or new name may refer to the member, so it blocks the rename. Equality that may compare modules also blocks the rename because it observes member names.
 
 Parameters:
 path: string — slash-delimited path to the binding to rename. Nested defs: use outer/inner. Duplicate sibling names are ambiguous — disambiguate with "name#k" (k-th occurrence in program order, 1-based).
@@ -162,8 +162,12 @@ code: string — the new pattern (may include type annotation)
 For a function-definition binding `let f(x, y) = ...` the path is just "f" but the pattern is the whole head: rename with code "g(x, y)" (or rename a param with "f(x, z)"); call sites and param uses update automatically.
 
 The rename is rejected (with an explanatory error) if:
-- the new name already occurs as a binder or variable reference within this binding's scope (it could capture existing references), or
-- the number of bound names changes (e.g. tuple pattern (x, y) → (a, b, c)), since old→new use-site mapping would be ambiguous, or
+- a use would lose its binding or refer to a different one, or
+- another module member has the old or new name, or
+- a type parameter would replace a value parameter or vice versa, or
+- a binding would move to a different argument or tuple label, or
+- a hole or wildcard moves within a pattern or type parameter list, which could redirect a use to a different argument, or
+- a pattern that bound names would bind a different number (e.g. tuple pattern (x, y) → (a, b, c)), since old→new use-site mapping would be ambiguous, or
 - rewriting the use sites would introduce new static errors.
 
 Example:

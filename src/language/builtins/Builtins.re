@@ -102,7 +102,9 @@ let ctx_init: option(Operators.mode) => Ctx.t =
   Ctx.set_use_mode(builtins_ctx);
 
 let forms_init: forms =
-  List.filter_map(~f=form_of_builtin, builtins) @ BuiltinsHtml.forms;
+  List.filter_map(~f=form_of_builtin, builtins)
+  @ BuiltinsHtml.forms
+  @ BuiltinsList.failures;
 
 /* Each Hazel-defined builtin is closed over the names its body refers to,
    taken from those before it, so they resolve there and not in the scope of
@@ -131,3 +133,21 @@ let env_init: Environment.t(Exp.t) =
       );
     },
   );
+
+/* A call through an alias or a parameter still records the stable id of
+   the function it called. Its name at the call site can be anything. */
+let contains_id = {
+  let ids =
+    lazy({
+      let ids = ref(Id.Set.empty);
+      let note = (tag: IdTagged.IdTag.t) =>
+        List.iter(tag.ids, ~f=id => ids := Id.Set.add(ids^, id));
+      Environment.fold(
+        ((_, e), ()) => Exp.each_tag(note, e),
+        (),
+        env_init,
+      );
+      ids^;
+    });
+  id => Id.Set.mem(Lazy.force(ids), id);
+};

@@ -7,6 +7,7 @@ type target =
   | Editor
   | Cell
   | Probe(Util.Id.t)
+  | StayProbe(Util.Id.t)
   | TextArea(string, int, int, string)
   | TextAreaEdge(string, Util.Direction.t)
   | EditorIfMissing(Util.Id.t)
@@ -14,8 +15,9 @@ type target =
 /* Focus this projector's element after the next render, in the cell that is
    selected then. */
 let schedule: Util.Id.t => unit;
-/* Keep focus where it is now, even if the render moves that element. */
-let schedule_stay: unit => unit;
+/* Restore dropped focus unless another control has taken it. A probe
+   that moves between slots must be looked up again after rendering. */
+let schedule_stay: (~probe: Util.Id.t=?, unit) => unit;
 /* Whether focus is on this projector, which the given element is part of: on
    anything in it, or on its double in another cell that draws it too. */
 let is_on:
@@ -37,6 +39,7 @@ let remember_textarea: Uuidm.t => unit;
 let keep_focus: unit => unit;
 
 let before_textarea_input: Uuidm.t => unit;
+let reject_textarea_input: (Util.Id.t, string) => unit;
 let after_textarea_input: unit => unit;
 
 let input_focus: ref(option(snapshot));

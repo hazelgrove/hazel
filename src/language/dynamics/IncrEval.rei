@@ -82,7 +82,7 @@ let update_maps_after_binding:
 /* A projection is local to evaluation. Only its clean bindings go into
    the cache. A parent's projection may save work, never change the result. */
 type projected;
-let project: (~parent: option(projected), reuse_map, CoCtx.t) => projected;
+let project: (~parent: option(projected), reuse_map, CoCtx.uses) => projected;
 let bindings: projected => reuse_map;
 let is_dirty: projected => bool;
 
@@ -91,7 +91,7 @@ let is_dirty: projected => bool;
    pushed into it, if one was. `same` says whether terms are what they were. The
    program at an expression has in it that at each expression inside, all asked
    about on the way to an edit, and the type of a variable is asked about at
-   each read. So `same` is Equality.syntactic_with_annotations_remembering, one
+   each read. So `same` is Equality.for_evaluation with [remember], one
    for each evaluation.
 
    To be asked only of an expression evaluated in its place

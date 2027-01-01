@@ -21,7 +21,7 @@ open Poly;
      states): typing Tab's text does not change the completed program
      (modulo whitespace) — Tab realizes the completion it shows rather
      than steering it elsewhere. A failure prints the state; shrink
-     via the int list (Test_RoundtripFuzz.action_of), promote below.
+     the action list and promote below.
    - DISPLAY PLUMBING (same sweep): the caret's bubble exists iff the
      caret owns records, sits at the caret, leads with them; bubbles
      never overlap. */
@@ -50,10 +50,7 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
   };
 
 let type_string = (z: Zipper.t, s: string): Zipper.t =>
-  s
-  |> Token.to_list
-  |> List.map(~f=c => Action.Insert(c))
-  |> List.fold_left(~f=apply, ~init=z);
+  List.fold_left(EditorKeys.typed(s), ~f=apply, ~init=z);
 
 let state_string = (z: Zipper.t): string =>
   Printer.of_zipper(~holes="?", ~caret="|", z);
@@ -71,8 +68,13 @@ let show_delims = (ds: list(CanonicalCompletion.delimiter_info)) =>
 let tab_head = (z: Zipper.t): option(string) =>
   switch (CompletionQuery.next_input(z)) {
   | None => None
-  | Some((_, _, `Plain(text))) => Some(text)
-  | Some((_, _, `ProtectHoles(text, after))) => Some(text ++ after)
+  | Some((_, _, input, sep)) =>
+    let text =
+      switch (input) {
+      | `Plain(text) => text
+      | `ProtectHoles(text, after, _) => text ++ after
+      };
+    Some(text ++ Option.value(sep, ~default=""));
   };
 
 /* the completed program, whitespace and holes erased */
@@ -467,14 +469,9 @@ let fuzz_tab =
   QCheck.Test.make(
     ~name="editor-action fuzz: Tab is faithful and drawn, at every caret",
     ~count=30,
-    QCheck.(list_size(Gen.int_range(10, 40), int_bound(1000000))),
-    ns => {
-      let z =
-        List.fold_left(
-          ~f=(z, n) => apply(z, Test_RoundtripFuzz.action_of(n)),
-          ~init=Zipper.init(),
-          ns,
-        );
+    EditorKeys.walk(~min=10, ~max=40, EditorKeys.burst),
+    actions => {
+      let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
       switch (sweep(z)) {
       | [] => true
       | ms =>
@@ -486,21 +483,28 @@ let fuzz_tab =
 
 /* Concrete text, chip payload, and result. Point placement avoids counting
    parser-created grout as a character when locating a multiline caret. */
-let padding_zipper = input => {
+let point_after = before => {
+  let lines = String.split(before, ~on='\n');
+  Util.Point.{
+    row: List.length(lines) - 1,
+    col: List.length(Token.to_list(List.last_exn(lines))),
+  };
+};
+
+let marked_point = (~root, input) => {
   switch (Util.StringUtil.plain_split(input, "¦")) {
   | [before, after] =>
-    let lines = String.split(before, ~on='\n');
-    let point =
-      Util.Point.{
-        row: List.length(lines) - 1,
-        col: List.length(Token.to_list(List.last_exn(lines))),
-      };
-    switch (MarkerParse.of_text(~root=Exp, before ++ after)) {
+    switch (MarkerParse.of_text(~root, before ++ after)) {
     | None => fail("Cannot parse " ++ input)
-    | Some(z) => Test_Editing.perform(z, [Move(Point(point, None))])
-    };
+    | Some(z) => (z, point_after(before))
+    }
   | _ => fail("Expected a caret in " ++ input)
   };
+};
+
+let padding_zipper = input => {
+  let (z, point) = marked_point(~root=Exp, input);
+  Test_Editing.perform(z, [Move(Point(point, None))]);
 };
 
 let padding_case = (input, preview, expected) =>
