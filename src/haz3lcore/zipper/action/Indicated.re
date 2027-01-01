@@ -438,6 +438,9 @@ let complete_member = (~is_ap_head, info_map, id, label: Language.Info.label) =>
           },
         );
       members @ List.map(paths, ~f=name => name ++ ".");
+    /* The label already carries the names statics permits. Without a
+       more specific constraint from a parent, preserve that exact list,
+       including when the parent has no info in an unfinished program. */
     | _ => Lazy.force(label.dot_labels)
     };
   Info.InfoLabel({
