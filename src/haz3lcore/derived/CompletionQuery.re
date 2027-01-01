@@ -182,11 +182,16 @@ let at_caret =
     };
     /* Where a missing opener goes depends on the forms before its closer:
        `fun -> {x}`, but `{fun -> x}` once the arrow is there. And in a
-       module brace `let x = 1` needs no `in`. So with a stranded closer
-       ahead, offer only a delimiter that leaves the plan as it is. */
-    let keeps_plan = (id, i) =>
+       module brace `let x = 1` needs no `in`. Stacked delimiters can
+       move too: in `if a then type t = Int 1`, accepting `in` moves
+       the planned `else` past the 1. */
+    let keeps_plan = (~stacked, id, i) =>
       switch (List.find(l @ r, ~f=p => Id.equal(Piece.id(p), id))) {
-      | Some(Tile(t)) when List.exists(r, ~f=loose) =>
+      | Some(Tile(t))
+          when
+            List.exists(r, ~f=loose)
+            || stacked
+            && List.exists(r, ~f=is_content) =>
         let sort = Ancestors.sort(Exp, caret.relatives.ancestors);
         let plan = seg =>
           CanonicalCompletion.complete_segment_deep(~sort, seg).completed_seg
@@ -246,12 +251,13 @@ let at_caret =
       | [
           {
             delimiters:
-              [{ of_shard: Some((id, i)), typed_len: None, _ }, ..._],
+              [{ of_shard: Some((id, i)), typed_len: None, _ }, ...more],
             _,
           },
-          ..._,
+          ...rest,
         ] =>
-        keeps_plan(id, i) ? owned : []
+        let stacked = !List.is_empty(more) || !List.is_empty(rest);
+        keeps_plan(~stacked, id, i) ? owned : [];
       /* A typed prefix already holds its place in the plan. Without an offer or its form there is nothing to compare. */
       | _ => owned
       };

@@ -1316,16 +1316,13 @@ let rec any_order = z =>
 let dependent_offers = {
   open QCheck.Gen;
   let* name = oneof_list(["x", "y", "a"]);
-  /* An alias gets only a body that can be a type. In
-     {if a then type t = Int 1} accepting the `in` moves the `else`,
-     with no opener missing. */
   let* (definition, body) =
     oneof([
       pair(
         oneof_list(["let x = 1", "module M = 1", "let f(a) = a"]),
         oneof_list(["x", "1", "f(x)", "x + 1"]),
       ),
-      return(("type t = Int", "x")),
+      pair(return("type t = Int"), oneof_list(["x", "1"])),
     ]);
   let* around = oneof_list(["", "(", "if a then ", "(let y = 2 in ", "[1, "]);
   oneof_list([
@@ -1354,8 +1351,32 @@ let order_law =
     },
   );
 
-/* Waiting hides no offer for good, except at a function without an arrow:
-   there only Accept All gives both. */
+let stacked_offers =
+  Alcotest.test_case(
+    "Tab keeps the branch after a type alias in place",
+    `Quick,
+    () => {
+      let left = "if a then type t = Int";
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (before, key, _, after) =>
+            if (key == Tab) {
+              Alcotest.(check(bool))(
+                "same running term",
+                true,
+                Test_MenhirCorpus.equal_terms(
+                  Judge.running(zipper(before)),
+                  Judge.running(zipper(after)),
+                ),
+              );
+            },
+        type_keys(left ++ " 1") @ [click(at(String.length(left))), Tab],
+      );
+    },
+  );
+
+/* Some dependent delimiters can only be accepted together with All. */
 let dependent_order =
   List.map(
     [("fun x}", false), ("let x = 1 x}", true), ("case|(=", true)],
@@ -1381,6 +1402,7 @@ let tests = (
     materialized_calls,
     opener_at_caret,
     opener_with_holes,
+    stacked_offers,
     ...dependent_order
        @ branch_law
        @ sequence_law
