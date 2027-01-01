@@ -914,29 +914,7 @@ let after_edit = (z, edit) => {
   );
 };
 
-/* A comment has a measured position but no term. A saved probe on that
-   piece still belongs to the program. */
-let measured_probe = () => {
-  let z = Test_Editing.parse_zipper("#( comment )#¦");
-  let id = Piece.id(List.hd_exn(Zipper.unselect_and_zip(z)));
-  let z = Zipper.add_manual(id, Probe, z);
-  let syntax = CachedSyntax.init(z);
-  check(
-    bool,
-    "measured",
-    true,
-    Option.is_some(Measured.find_opt_by_id(id, syntax.measured)),
-  );
-  check(bool, "no term", false, Id.Map.mem(syntax.term_data, id));
-  let z = ProbePerform.remove_colliding_probes(~syntax, z);
-  check(bool, "probe still present", true, Zipper.has_manual(z, id));
-};
-
-/* The probe inside a fold has no row but still has its original target. */
-let folded_probe = () => {
-  let z =
-    PersistentZipper.parse_text(~source="fold", ~root=Exp, "^^probe(1) + 2")
-    |> Option.value_exn;
+let check_fold_roundtrip = (z: Zipper.t) => {
   let (id, entry) = List.hd_exn(z.refractors.manuals);
   let step = (z, edit) => {
     let z = after_edit(Test_Editing.perform(z, [Select(All)]), edit);
@@ -952,6 +930,43 @@ let folded_probe = () => {
   check(bool, "folded", true, Test_Editing.has_fold(folded));
   let unfolded = step(folded, Project(RemoveIndicated));
   check(bool, "unfolded", false, Test_Editing.has_fold(unfolded));
+};
+
+/* A comment has a measured position but no term. A saved probe on that
+   piece still belongs to the program. */
+let measured_probe = () => {
+  let z = Test_Editing.parse_zipper("1 + #( comment )# 2¦");
+  let comment =
+    List.find_exn(
+      Zipper.unselect_and_zip(z),
+      ~f=
+        fun
+        | Secondary(w) => Haz3lcore.Secondary.is_comment(w)
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => false,
+    );
+  let id = Piece.id(comment);
+  let z = Zipper.add_manual(id, Probe, z);
+  let syntax = CachedSyntax.init(z);
+  check(
+    bool,
+    "measured",
+    true,
+    Option.is_some(Measured.find_opt_by_id(id, syntax.measured)),
+  );
+  check(bool, "no term", false, Id.Map.mem(syntax.term_data, id));
+  let z = ProbePerform.remove_colliding_probes(~syntax, z);
+  check(bool, "probe still present", true, Zipper.has_manual(z, id));
+  check_fold_roundtrip(z);
+};
+
+/* The probe inside a fold has no row but still has its original target. */
+let folded_probe = () => {
+  let z =
+    PersistentZipper.parse_text(~source="fold", ~root=Exp, "^^probe(1) + 2")
+    |> Option.value_exn;
+  check_fold_roundtrip(z);
 };
 
 /* Deleting a target removes its probe even while statics waits for a pause. */

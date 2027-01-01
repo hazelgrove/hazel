@@ -89,11 +89,18 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
     z,
   );
 
-/* Statics may lag an edit. The current syntax includes terms under folds,
-   and measurement covers visible pieces even in unfinished forms. */
+/* Statics may lag an edit. Only look inside projectors if both indexes
+   miss: a folded comment has neither a term nor a visible measurement.
+   Nested projectors have their own entries in syntax.projectors. */
 let live_target = (~syntax: CachedSyntax.t, id) =>
   Id.Map.mem(syntax.term_data, id)
-  || Option.is_some(Measured.find_opt_by_id(id, syntax.measured));
+  || Option.is_some(Measured.find_opt_by_id(id, syntax.measured))
+  || Id.Map.exists(syntax.projectors, ~f=p =>
+       Segment.exists_deep(
+         ~f=piece => Id.equal(Piece.id(piece), id),
+         [p.syntax],
+       )
+     );
 
 /* A saved program can have a probe on a labeled entry, and an edit can make an
  * entry of a probed expression: put it on the value, with its state, unless
