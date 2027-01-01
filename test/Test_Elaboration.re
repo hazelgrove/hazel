@@ -1712,7 +1712,47 @@ module EmbeddedTypes = {
     );
   };
 
+  /* A function taking a module needs no cast through a hole. A function
+     returning one does, even when both functions are called X in their
+     respective scopes. */
+  let module_cast_by_scope = () => {
+    let int_ty = Typ.fresh(Atom(Int));
+    let item =
+      IdTagged.FreshGrammar.(Sig.sig_let(Pat.asc(Pat.var("n"), int_ty)));
+    let signature_ty = Typ.fresh(Sig(Closed(ClosedSig.of_items([item]))));
+    let taking =
+      Ctx.empty |> alias("X", Typ.fresh(Arrow(signature_ty, int_ty)));
+    let returning =
+      Ctx.empty |> alias("X", Typ.fresh(Arrow(int_ty, signature_ty)));
+    let ty = var("X");
+    let hole = Exp.fresh(EmptyHole);
+    let cast = ctx =>
+      StaticsBase.at_unknown(
+        ctx,
+        ~ana=Typ.fresh(Unknown(Internal)),
+        hole,
+        ty,
+      );
+    ignore(StaticsBase.embedded_typ(taking, ty));
+    let before = TypWalk.work^;
+    check(bool, "only an argument", true, Option.is_none(cast(taking)));
+    check(int, "reuse the elaborated arrow", 0, TypWalk.work^ - before);
+    let (result, _) = Option.value_exn(cast(returning));
+    check(
+      typ,
+      "module result",
+      Typ.fresh(Arrow(int_ty, Typ.any_module)),
+      result,
+    );
+    check(bool, "original scope", true, Option.is_none(cast(taking)));
+  };
+
   let tests = [
+    test_case(
+      "Module casts reuse normal forms by scope",
+      `Quick,
+      module_cast_by_scope,
+    ),
     test_case("Equal types are one object", `Quick, one_object),
     test_case("Types in many scopes", `Quick, many_scopes),
     test_case("A type past the depth limit", `Quick, past_the_limit),

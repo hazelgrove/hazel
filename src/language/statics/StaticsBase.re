@@ -1551,13 +1551,14 @@ let at_unknown =
       || !holds_of_definitions(ctx, ~holds=Typ.has_unknown, ana)) {
     None;
   } else {
-    /* A reference such as M.T mentions a module, but its normal form
-       may have no module values at all. Only a positive depth needs a
+    /* A path such as M.T may name a plain record. Reuse the normal
+       form from elaboration in this type scope so that module_depth
+       also sees the same object. Only a positive depth needs the
        normalized expectation and the tables for the paired walk. */
-    let ty = Typ.normalize(ctx, ty);
+    let ty = embedded_typ(ctx, ty);
     let depth = module_depth(ty);
     depth == 0
-      ? None : cast_modules(ctx, ~ana=Typ.normalize(ctx, ana), d, ty, depth);
+      ? None : cast_modules(ctx, ~ana=embedded_typ(ctx, ana), d, ty, depth);
   };
 
 /* Casts to `ty` as ascribe does, for what is passed on: `d`, of type `t`, unless

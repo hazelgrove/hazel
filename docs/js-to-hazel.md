@@ -1239,6 +1239,15 @@ signature on its own. Reading it through a module path requires the
 path too. Test the same signature on its own, through `M.T` and `N.T`,
 then on its own again.
 
+A type path such as `M.T` can name an ordinary record. Hazel expands
+the name to check whether a module value crosses a type hole. Reuse
+the expansion that elaboration already computed for the same type
+object in the same type scope. A cache keyed by the text `M.T` could
+silently change the cast when another module shadows `M`. A useful
+test gives the same name to a function taking a module in one scope
+and a function returning a module in another. Only the second result
+needs the module cast. Keep the module boundaries in the slide.
+
 Check which editor redraws actually change the picture. In Firefox,
 two measurements before fonts settled gave the same row height and
 column width in different records. Comparing those dimensions by value
