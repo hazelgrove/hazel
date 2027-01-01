@@ -145,6 +145,8 @@ let describe =
   | Edit(Insert(c)) =>
     "Key "
     ++ (String.equal(c, "\n") ? "Enter" : String.equal(c, " ") ? "Space" : c)
+  /* Preserve the full printed command for every other key. Only
+     variable targets above need grouping across different programs. */
   | k => show_key(k);
 let tried = counts(List.map(actions, ~f=describe));
 let mark = (table, name) =>
