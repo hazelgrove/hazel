@@ -64,6 +64,22 @@ let partial_primitives = {
 };
 
 let evaluation_tests = [
+  test_case(
+    "A failed operator keeps its result type across a branch",
+    `Quick,
+    () => {
+      stepper_agrees(
+        "let f : Int -> (Int, Bool) = fun x -> if false then (2, true) else (2 ** -1, true) in f(1)",
+      );
+      evaluation_test(
+        "The error survives a matching cast",
+        div_hole,
+        asc(div_hole, Typ.int()),
+      );
+      let wrong = asc(div_hole, Typ.bool());
+      evaluation_test("An incompatible cast survives too", wrong, wrong);
+    },
+  ),
   /* the whole call, under the builtin's own name */
   evaluates_to("int_mod(7, 0)", int_mod_hole),
   evaluates_to(

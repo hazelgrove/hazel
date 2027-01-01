@@ -1596,6 +1596,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       }
     | (Test(_), Prod([])) => Some(e)
     // These are non-value cases we're handling to process ascriptions as early as possible
+    /* Selecting a branch can bring the cast here either before or after
+       an operator has failed. Its result type still licenses exactly the
+       same casts. Keep the error intact, without running the operator. */
+    | (DynamicErrorHole({ term: BinOp(bin_op, _, _), _ }, _), _)
     | (BinOp(bin_op, _, _), _) =>
       switch (Operators.semantics_of_bin_op(bin_op)) {
       | DefinedPoly(Equals | NotEquals)
@@ -1613,6 +1617,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | DefinedPoly(_)
       | Defined(_) => None
       }
+    | (DynamicErrorHole({ term: UnOp(un_op, _), _ }, _), _)
     | (UnOp(un_op, _), _) =>
       switch (Operators.semantics_of_un_op(un_op)) {
       | Defined(_, ty_out, _)
