@@ -193,7 +193,6 @@ let of_info_map =
           | Var(_)
           | Let(_)
           | Theorem(_)
-          | ProofObject(_)
           | Forall(_)
           | FixF(_)
           | TyAlias(_)
@@ -224,6 +223,7 @@ let of_info_map =
         | InfoTPat(_)
         | InfoMod(_)
         | InfoSig(_)
+        | InfoHyp(_)
         | InfoLabel(_)
         | InfoMPat(_)
         | Secondary(_) => acc

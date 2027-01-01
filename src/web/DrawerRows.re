@@ -73,7 +73,7 @@ let measure = (els: list(Js.t(Dom_html.element))): AfterLayout.write => {
   () => Option.iter(rows, ~f=report^);
 };
 
-let watcher = lazy(AfterLayout.watcher(measure));
+let watcher = lazy(AfterLayout.watcher(Place, measure));
 
 /* drawers print values at the editor's visible width: #main's, in
    columns from the main code's left edge, less a two-column margin,
@@ -114,7 +114,7 @@ let watch_width = (~report: int => unit): unit =>
             Option.iter(cols, ~f=report);
           };
         };
-        AfterLayout.watch(AfterLayout.watcher(read), main);
+        AfterLayout.watch(AfterLayout.watcher(Place, read), main);
       },
     );
   };
@@ -139,7 +139,7 @@ let update =
     List.filter(seen^, ~f=((el, _)) =>
       JsUtil.connected(el)
       || {
-        AfterLayout.unwatch(el);
+        AfterLayout.unwatch(Lazy.force(watcher), el);
         false;
       }
     );

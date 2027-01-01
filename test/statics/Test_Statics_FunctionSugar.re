@@ -470,6 +470,7 @@ let tests = (
                 ~term=e,
                 ~info_map=m,
                 ~probe_ids=Id.Map.singleton(probe_id, ()),
+                (),
               );
             let (_, state) =
               Evaluator.evaluate(
@@ -753,6 +754,7 @@ let tests = (
             ~term,
             ~info_map,
             ~probe_ids=Id.Map.singleton(id, ()),
+            (),
           );
         let prefixes =
           collect_ids(term)
