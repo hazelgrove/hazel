@@ -1492,12 +1492,7 @@ let lifted_param_law =
     ((src, name, used)) => {
       let exp = parse_exp(src);
       let m = statics(exp);
-      let param_pat =
-        switch (exp.term) {
-        | Let(_, { term: Fun(p, _, _, _), _ }, _) => p
-        /* The generator always builds `let _ : ... = fun ... -> ... in 0`. */
-        | _ => fail("expected a function binding: " ++ src)
-        };
+      let param_pat = Test_Statics_Prelude.let_fun_param(exp);
       let binder =
         List.find_exn(Pat.bindings(param_pat), ~f=b =>
           String.equal(b.name, name)
@@ -1565,11 +1560,7 @@ let tests = (
         let exp = parse_exp("let f : (x=Int) -> Int = fun x -> x in f(1)");
         let m = statics(exp);
         let (use_id, use) = first("x reference", find_var_refs(m, "x"));
-        let binder =
-          switch (exp.term) {
-          | Let(_, { term: Fun(p, _, _, _), _ }, _) => Pat.rep_id(p)
-          | _ => fail("expected a function binding")
-          };
+        let binder = Pat.rep_id(Test_Statics_Prelude.let_fun_param(exp));
         let info = Option.value_exn(Statics.Map.lookup(binder, m));
         check(
           option(string),
