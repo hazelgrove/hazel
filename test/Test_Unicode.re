@@ -813,6 +813,25 @@ let invisible_tests = [
         ["T:x", "G:\xe2\x9d\xa4\xef\xb8\x8f"],
         segs("x\xe2\x9d\xa4\xef\xb8\x8f"),
       );
+      check(
+        list(string),
+        "joined emoji with no shared glyph gets a grapheme cell",
+        ["T:a", "G:\xf0\x9f\x90\xb1\xe2\x80\x8d\xf0\x9f\x9a\x80", "T:b"],
+        segs("a\xf0\x9f\x90\xb1\xe2\x80\x8d\xf0\x9f\x9a\x80b"),
+      );
+      check(
+        list(string),
+        "join after a narrow base gets a grapheme cell",
+        ["T:a", "G:\xe2\x9d\xa4\xe2\x80\x8d\xf0\x9f\x9a\x80", "T:b"],
+        segs("a\xe2\x9d\xa4\xe2\x80\x8d\xf0\x9f\x9a\x80b"),
+      );
+      /* Standalone ZWJ must still stay invisible rather than becoming a grapheme cell. */
+      check(
+        list(string),
+        "standalone ZWJ stays invisible",
+        ["I:\xe2\x80\x8d"],
+        segs("\xe2\x80\x8d"),
+      );
     },
   ),
 ];
