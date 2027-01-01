@@ -1980,25 +1980,25 @@ module RuntimeSafeElaboration = {
     let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
     let rec_def =
       Test_Statics_Prelude.parse_typ("+ RecNil + RecCons(Number, Rec)");
-    let wrap_program = body =>
+    let declared = e =>
       E.ty_alias(
         TP.var("Number"),
         T.int(),
+        E.ty_alias(TP.var("Choice"), choice, e),
+      );
+    let wrap_program = body =>
+      declared(
         E.ty_alias(
-          TP.var("Choice"),
-          choice,
-          E.ty_alias(
-            TP.var("Rec"),
-            rec_def,
-            E.module_exp(
-              MP.var("AliasMod"),
-              E.module_([
-                M.mod_type(TP.var("T"), T.var("Number")),
-                M.mod_type(TP.var("Opt"), option_of(T.var("Choice"))),
-                M.mod_type(TP.var("J"), T.var("JSON")),
-              ]),
-              body,
-            ),
+          TP.var("Rec"),
+          rec_def,
+          E.module_exp(
+            MP.var("AliasMod"),
+            E.module_([
+              M.mod_type(TP.var("T"), T.var("Number")),
+              M.mod_type(TP.var("Opt"), option_of(T.var("Choice"))),
+              M.mod_type(TP.var("J"), T.var("JSON")),
+            ]),
+            body,
           ),
         ),
       );
@@ -2046,23 +2046,51 @@ module RuntimeSafeElaboration = {
       case_arb(QCheck_Util.arb_exp(~minimal_idents=true, 20));
     let slow_cases =
       QuickAndSlow.is_quick_run ? quick_cases : case_arb(slow_exp_arb());
-    QuickAndSlow.law(
-      ~quick=25,
-      ~count=500,
-      ~slow_cases,
-      ~aims=[inserted, ...List.map(variants, ~f=snd)],
-      "Types in elaborated terms have no free alias names",
-      quick_cases,
-      ((aim, operand, program)) => {
-        let elab = dhexp_of_uexp(program);
-        elaboration_has_no_unresolved_type_names(elab);
-        if (has_branch_cast(operand, elab)) {
-          QuickAndSlow.reach(inserted);
-        };
-        QuickAndSlow.reach(aim);
-        true;
-      },
-    );
+    /* Check the draw itself, then its aliases with and without an outer ascription. */
+    let names_none = e => {
+      let named = with_aliases(`User, e);
+      let ascribed = Exp.fresh(Asc(named, T.var("Number")));
+      List.iter([e, declared(named), declared(ascribed)], ~f=program =>
+        elaboration_has_no_unresolved_type_names(dhexp_of_uexp(program))
+      );
+      true;
+    };
+    [
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Quick,
+        QCheck.Test.make(
+          ~name="No type in an elaborated term names an alias",
+          ~count=50,
+          QCheck_Util.arb_exp(~minimal_idents=true, 20),
+          names_none,
+        ),
+      ),
+      ...QuickAndSlow.law(
+           ~quick=15,
+           ~count=2000,
+           ~slow_cases=QCheck_Util.arb_exp_full(),
+           "No type in an elaborated term names an alias, of every form",
+           QCheck_Util.arb_exp_full(~fuel=2, ()),
+           names_none,
+         ),
+    ]
+    @ QuickAndSlow.law(
+        ~quick=25,
+        ~count=500,
+        ~slow_cases,
+        ~aims=[inserted, ...List.map(variants, ~f=snd)],
+        "Types in elaborated terms have no free alias names",
+        quick_cases,
+        ((aim, operand, program)) => {
+          let elab = dhexp_of_uexp(program);
+          elaboration_has_no_unresolved_type_names(elab);
+          if (has_branch_cast(operand, elab)) {
+            QuickAndSlow.reach(inserted);
+          };
+          QuickAndSlow.reach(aim);
+          true;
+        },
+      );
   };
 
   /* As [names_no_alias], of a program with an error of its own. */
@@ -2202,6 +2230,11 @@ module RuntimeSafeElaboration = {
     names_no_alias(
       "a functor over a signature with a hidden type",
       "type S = { type U; let opt : Option(U) } in module F(X : S) : S = X in (F : S -> S)",
+    ),
+    names_no_alias(
+      ~elaborates_to_itself=false,
+      "a fixpoint of a function",
+      "type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)",
     ),
   ];
 
