@@ -2053,7 +2053,7 @@ let view =
     | (Some(Tile(_) | Grout(_) | Secondary(_)) | None, _) => None
     };
   if (!globals.settings.core.statics) {
-    dynamics == None ? div_empty : bar_view([]);
+    Option.is_none(dynamics) ? div_empty : bar_view([]);
   } else {
     switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
     | None => err_view("Whitespace or Comment")

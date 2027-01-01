@@ -387,7 +387,7 @@ module View = {
           ],
         ),
       );
-    | _ => None
+    | None => None
     };
   };
 

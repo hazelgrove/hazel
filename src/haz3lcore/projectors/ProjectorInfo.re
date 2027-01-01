@@ -106,9 +106,24 @@ let is_program_value =
       model: string,
     )
     : bool =>
-  Poly.equal(tail, Some(id))
-  && Poly.equal(kind, Probe)
-  && ProbeProj.is_bare(model);
+  Option.equal(Id.equal, tail, Some(id))
+  && (
+    switch (kind) {
+    | Probe => ProbeProj.is_bare(model)
+    | Fold
+    | Statics
+    | Checkbox
+    | Slider
+    | SliderF
+    | Card
+    | Livelit
+    | TextArea
+    | Table
+    | Csv
+    | Keybinding
+    | Color => false
+    }
+  );
 
 let mk_info =
     (

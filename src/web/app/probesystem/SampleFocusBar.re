@@ -422,7 +422,7 @@ let view =
             Attr.title(display_text ++ " — " ++ entry_tooltip),
             Attr.on_pointerdown_js_of_ocaml(on_entry_click),
           ],
-          (shown.bar_pin == Some(i) ? pin_icon : [])
+          (Option.equal(Int.equal, shown.bar_pin, Some(i)) ? pin_icon : [])
           @ [
             span(
               ~attrs=[Attr.class_("breadcrumb-name")],
@@ -479,7 +479,13 @@ let view =
 
     let is_pin_on_entry =
       Option.exists(shown.bar_pin, ~f=i =>
-        List.exists(visible, ~f=item => item == Entry(i))
+        List.exists(
+          visible,
+          ~f=
+            fun
+            | Entry(j) => j == i
+            | Ellipsis => false,
+        )
       );
 
     let max_index = List.length(call_stack) - 1;

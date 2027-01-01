@@ -219,11 +219,15 @@ let title = (seg: Haz3lcore.Segment.t): string => {
       switch (piece) {
       | Secondary({ id, content: Whitespace(_) })
       | Grout({ id, shape: Concave, _ }) =>
-        switch (rest) {
-        | [p, ..._] when Piece.is_space(p) => rest
-        | _ => [Piece.Secondary(Secondary.mk_space(id)), ...rest]
+        if (List.hd(rest) |> Option.exists(~f=Piece.is_space)) {
+          rest;
+        } else {
+          [Piece.Secondary(Secondary.mk_space(id)), ...rest];
         }
-      | _ => [piece, ...rest]
+      | Secondary({ content: Comment(_), _ })
+      | Grout({ shape: Convex, _ })
+      | Tile(_)
+      | Projector(_) => [piece, ...rest]
       };
     (rs, List.fold_right(pieces, ~init=[], ~f=add));
   };

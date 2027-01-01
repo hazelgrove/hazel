@@ -2,7 +2,6 @@
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),
   drawer_mode: bool,
-  [@default false]
   bare: bool,
   auto_rich: bool,
   rich_off: bool,

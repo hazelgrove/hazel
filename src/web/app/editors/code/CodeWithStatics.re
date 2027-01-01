@@ -294,16 +294,16 @@ module Update = {
       };
     /* An edit's refresh was deferred, and is not coming: undo restored this
      * state after the refresh had run (a pin made while it was waiting). */
-    let refresh_missed =
-      Option.is_some(statics.catch_up)
-      && statics_mode == StaticsMode.Normal
-      && !StaticsDebounce.pending();
     let needs_refresh =
-      statics_mode == StaticsMode.Force
-      || refresh_missed
-      || probes_differ(editor.state.zipper, statics)
-      || is_edited
-      && statics_mode != StaticsMode.Defer;
+      switch (statics_mode) {
+      | StaticsMode.Force => true
+      | StaticsMode.Normal =>
+        Option.is_some(statics.catch_up)
+        && !StaticsDebounce.pending()
+        || probes_differ(editor.state.zipper, statics)
+        || is_edited
+      | StaticsMode.Defer => probes_differ(editor.state.zipper, statics)
+      };
     /* A deferred edit can change external typing context even when this
        editor's source is unchanged. Implied-hole info must wait for refresh. */
     let statics =
