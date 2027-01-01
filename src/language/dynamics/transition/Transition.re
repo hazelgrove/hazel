@@ -1159,7 +1159,7 @@ module Transition = (EV: EV_MODE) => {
                 }),
               ],
             );
-          };
+          }
         | BuiltinFun(ident) =>
           if (String.equal(ident, "print")) {
             /* Println for probes study */
