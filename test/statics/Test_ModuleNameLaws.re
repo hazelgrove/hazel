@@ -2353,6 +2353,8 @@ let member_type = c =>
             type this law observes. */
          | _ => None
          };
+       /* Only a module let item identifies the implementation binder,
+          excluding the declaration and the enclosing expression. */
        | _ => None
        }
      )
