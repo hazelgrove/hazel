@@ -147,16 +147,20 @@ let chips_at_caret =
           let slot = Mold.child_sort(Tile.mold(u), 0);
           !CanonicalCompletion.clippable_sort(slot)
           && List.exists(List.drop(seg, i + 1), ~f=is_content);
-        | _ => false
+        | Some((_, _, Grout(_) | Secondary(_) | Projector(_)))
+        | None => false
         }
-      | _ => false
+      | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_))
+      | None => false
       };
     /* A missing opener can move across the newly finished form
        if the slot starts at a stranded closer, as in `let x y}`. */
     let loose = (p: Piece.t) =>
       switch (p) {
       | Tile(t) => !Tile.has_end(Left, t)
-      | _ => false
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
       };
     let stable = (t: Tile.t) => {
       (
@@ -195,12 +199,14 @@ let chips_at_caret =
                   && (
                     switch (Segment.find_ctx(result.completed_seg, id)) {
                     | Some((_, _, Tile(v))) => Sort.equal(u.sort, v.sort)
-                    | _ => false
+                    | Some((_, _, Grout(_) | Secondary(_) | Projector(_)))
+                    | None => false
                     }
                   )
                 );
           next ? owned : [];
         }
+      /* Readiness restricts only non-initial shards of an existing form; other offers have no preceding shard. */
       | _ => owned
       };
     probe(List.rev(l), ~facing=Direction.Right, ~adjacent=true)
@@ -379,7 +385,8 @@ let padding =
         /* In `) )` the first closer need not be the partner. */
         switch (d.of_shard) {
         | Some((id, 0)) when Id.equal(id, Piece.id(p)) => " "
-        | _ => ""
+        | Some(_)
+        | None => ""
         }
       | Some(t) => SpaceNormalize.needs_space(d.text, t) || word ? " " : ""
       | None => word ? " " : ""

@@ -2394,6 +2394,7 @@ and parenthesize_sig_item =
       switch (p.term) {
       | MultiHole(pieces) when reads_as_items(p.annotation, pieces) =>
         paren_pat_at(~parenthesization, Precedence.concave_grout, p)
+      /* Only MultiHole can expose a missing operator between adjacent item-level pattern pieces. */
       | _ => p
       };
     {
