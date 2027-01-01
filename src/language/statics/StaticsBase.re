@@ -224,15 +224,8 @@ module Map = {
 
   /* As own_binding_site_of, where a projection (`M.x` or `M.T`) has the binding site
      of its label: at the label, the caret indicates the projection. */
-  let binding_site_of = (m: t, info: Info.t): option(Id.t) => {
-    let label =
-      switch (info) {
-      | InfoPat({ user_term: { term: Qualified(_, label), _ }, _ }) =>
-        Some(label)
-      /* Qualified patterns name their own label. Delegate other selections. */
-      | _ => Info.projection_label(info)
-      };
-    switch (label) {
+  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+    switch (Info.selection_label(info)) {
     | Some(label) =>
       Option.bind(
         lookup(Label.rep_id(label), m),
@@ -240,7 +233,6 @@ module Map = {
       )
     | None => own_binding_site_of(m, info)
     };
-  };
 
   /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
      itself. Of a projected type only the label is one, not the projection.

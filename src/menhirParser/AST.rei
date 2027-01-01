@@ -229,6 +229,9 @@ let nonascii_name_suffix: QCheck.Gen.t(string);
 let invalid_token_examples: list(string);
 let gen_constructor_ident: QCheck.Gen.t(string);
 let gen_ident: QCheck.Gen.t(string);
+module Var: {
+  let gen: QCheck.Gen.t(string);
+};
 module Label: {
   let gen: QCheck.Gen.t(string);
 };

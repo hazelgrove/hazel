@@ -435,23 +435,37 @@ let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {
   List.is_empty(marks) && Typ.is_consistent(ctx, ana, typ);
 };
 
-/* The variables of the outermost `poly` of an annotation, each by its name and
-   its binder. `poly a -> poly b -> t` counts as one. No name in the definition
+/* Each outermost `poly` takes its own group of arguments. Only named slots
+   enter scope, but a pattern edit must also account for unnamed arguments.
+   No name in the definition
    means one that statics has renamed, as in the terms that the stepper shows,
    or one with the name of a base type, which is marked in the annotation. */
-let rec outermost = (ty: Typ.t): list((TyVar.t, Id.t)) =>
+let rec outermost = (~site, ty: Typ.t) =>
   switch (Typ.written_term(Typ.strip_wrappers(ty))) {
   | Poly(tp, body) =>
-    List.filter_map(TPat.binders_of(tp), ~f=b =>
-      TPat.tyvar_of_utpat(b)
-      |> Option.filter(~f=x =>
-           Option.is_some(TyVar.as_written(x)) && !Ctx.is_base_typ(x)
-         )
-      |> Option.map(~f=x => (x, TPat.rep_id(b)))
-    )
-    @ outermost(body)
+    let group =
+      List.map(TPat.binders_of(tp), ~f=b =>
+        TPat.tyvar_of_utpat(b)
+        |> Option.filter(~f=x =>
+             Option.is_some(TyVar.as_written(x)) && !Ctx.is_base_typ(x)
+           )
+        |> Option.map(~f=x => (x, site(b)))
+      );
+    [group, ...outermost(~site, body)];
   /* No other form is a `poly`. */
   | _ => []
+  };
+
+/* A pattern edit pairs the written parameters before seeing which
+   parts of the definition need an implicit type function. */
+let rec annotation_groups = (ty: Typ.t): list(list(option(variable))) =>
+  switch (Typ.written_term(Typ.strip_wrappers(ty))) {
+  | Prod(entries) =>
+    List.concat_map(entries, ~f=entry =>
+      annotation_groups(TupleEntry.value(entry))
+    )
+  /* Each entry has its own outermost quantifiers. */
+  | _ => outermost(~site=TPat.place_of_name, ty)
   };
 
 /* What a pattern annotates its definition with. */
@@ -497,7 +511,15 @@ let rec annotated_parts =
        )
     |> List.concat;
   /* one definition */
-  | _ => [(def, outermost(ty))]
+  | _ => [
+      (
+        def,
+        List.concat_map(
+          outermost(~site=TPat.rep_id, ty),
+          ~f=List.filter_opt,
+        ),
+      ),
+    ]
   };
 
 /* A module root never uses an implicit type variable. */

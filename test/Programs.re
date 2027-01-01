@@ -526,6 +526,26 @@ let gen_test = (condition: string, st): string =>
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
+/* Compare equal payloads by their export names, directly, through
+   casts, or inside a library call. Mismatched names can leave it stuck. */
+let gen_member_comparison = st => {
+  let n = digit(st);
+  let other = Printf.sprintf("{let %s=%s}", pick(["x", "y"], st), n);
+  let op = pick(["==", "!="], st);
+  "let m={let x="
+  ++ n
+  ++ "} in "
+  ++ pick(
+       [
+         "(m:?) " ++ op ++ " " ++ other,
+         "((m:?):Int) " ++ op ++ " ((" ++ other ++ ":?):Int)",
+         "mem([m], " ++ other ++ ")",
+         "assoc([(m,true)], " ++ other ++ ")",
+       ],
+       st,
+     );
+};
+
 /* Closed calls whose result type fits an Int position, with the reason
    each one must stop. Also used to check several reports in one program. */
 let failed_calls: list((string, InvalidOperationError.t)) = [
@@ -981,6 +1001,13 @@ and gen_operation = (scope, t, fuel, st): string => {
     switch (pick([`Int, `Float, `Any, `Any, `Any], st)) {
     | `Int => operation(["<", "<=", ">", ">="], Int)
     | `Float => operation(["<.", "<=.", ">.", ">=.", "==.", "!=."], Float)
+    | `Any
+        when
+          scope.options.stuck
+          && scope.options.unknowns
+          && scope.options.shadows
+          && percent(20, st) =>
+      "(" ++ gen_member_comparison(st) ++ ")"
     | `Any =>
       let compared =
         pick([Int, Int, String, Bool, List(Int), Pair(Int, String)], st);
