@@ -226,6 +226,8 @@ and path_step('a) =
    entry is what is known of it. */
 and hidden('a) = {
   name: TyVar.t,
+  /* [name] is [Thing.name] of it. */
+  thing: Thing.t,
   typ: typ_t('a),
   known: known('a),
 }
@@ -257,6 +259,7 @@ and tpat_term('a) =
   | MultiHole(list(any_t('a)))
   | Var(TyVar.t)
   | Param(tpat_t('a), list(tpat_t('a)))
+  | Nonrec(tpat_t('a))
   /* the binder list of `poly a, b -> …` (also `typfun`, `abs`) */
   | Tuple(list(tpat_t('a)))
   | Parens(tpat_t('a))
@@ -612,10 +615,11 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
       | Path(Narrow(p, t)) =>
         Path(Narrow(map_typ_annotation(f, p), map_typ_annotation(f, t)))
       | Path(This) => Path(This)
-      | Path(Hidden({ name, typ, known })) =>
+      | Path(Hidden({ name, thing, typ, known })) =>
         Path(
           Hidden({
             name,
+            thing,
             typ: map_typ_annotation(f, typ),
             known: map_known(map_typ_annotation(f), known),
           }),
@@ -642,6 +646,7 @@ and map_tpat_annotation: 'a 'b. ('a => 'b, tpat_t('a)) => tpat_t('b) =
           List.map(~f=x => map_tpat_annotation(f, x), params),
         )
       | Tuple(l) => Tuple(List.map(~f=x => map_tpat_annotation(f, x), l))
+      | Nonrec(tp) => Nonrec(map_tpat_annotation(f, tp))
       | Parens(tp) => Parens(map_tpat_annotation(f, tp))
       },
     annotation: new_annotation,

@@ -13,7 +13,12 @@ let surround = (~root: Sort.t, n, exp) => {
     ++ QCheck_Util.show_core_exp(e)
     ++ "); module N = {let y = x; test x == y end}";
   let m = "module M : { let x : Int } = {" ++ members;
-  switch (root, n mod 4) {
+  /* Editing the later member can change the first declaration
+     even when the intervening expression is untouched. */
+  let forward = "type A=B; " ++ members ++ "; type B=Int; let y:A=1";
+  switch (root, n mod 5) {
+  | (Mod, 4) => segment(~root, forward)
+  | (_, 4) => segment("module M={" ++ forward ++ "} in M.y")
   | (Mod, 0) =>
     switch (QCheck_Util.editable_segment(e)) {
     | [Tile({ form: Compound(ModBody), children: [body], _ })] => body
@@ -55,6 +60,7 @@ let histories = (~root, shape, speed) => {
         "unclosed",
         "module",
         "bindings",
+        "forward",
       |]),
     );
   let print = ((s, left, actions)) =>

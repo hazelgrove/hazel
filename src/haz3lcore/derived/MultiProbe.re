@@ -167,6 +167,7 @@ let term_is_hole = (term: Language.Any.t): bool =>
   | Typ(ty) =>
     switch (Language.Typ.written_term(ty)) {
     | Unknown(Hole(EmptyHole | MultiHole(_))) => true
+    /* Only empty and multi-holes count as holes in a probe row. */
     | _ => false
     }
   /* Whatever has another form is no hole, in each of the sorts. */
@@ -190,6 +191,7 @@ let term_is_parens = (term: Language.Any.t): bool =>
   | Typ(ty) =>
     switch (Language.Typ.written_term(ty)) {
     | Parens(_) => true
+    /* Only explicit parentheses form this boundary. */
     | _ => false
     }
   /* Whether the term is itself in parentheses: no other form is. */

@@ -54,6 +54,7 @@ type application =
 /* Inputs to the ordinary rules, after desugaring and signature lookup.
    The incoming scope and probes are checked separately. */
 type binding = {
+  prefer_signature: bool,
   p: Pat.t,
   user_pat: Pat.t,
   def: Exp.t,
@@ -252,7 +253,8 @@ let same_expectation =
   );
 let same_guide = Option.equal(FloatLitBits.same_type);
 let same_binding = (a: binding, b: binding) =>
-  FloatLitBits.same_exp(a.def, b.def)
+  Bool.equal(a.prefer_signature, b.prefer_signature)
+  && FloatLitBits.same_exp(a.def, b.def)
   && FloatLitBits.same_pat(a.p, b.p)
   && FloatLitBits.same_pat(a.user_pat, b.user_pat)
   && same_expectation(a.expectation, b.expectation)

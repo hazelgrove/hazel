@@ -120,13 +120,15 @@ type names = {
 type t = {
   use_mode: option(Operators.mode), // None if elaboration has already occurred
   entries: list(entry), // the newest first
-  size: int // how many entries
+  size: int, // how many entries
+  type_items: list(string),
 };
 
 let empty: t = {
   use_mode: None,
   entries: [],
   size: 0,
+  type_items: [],
 };
 
 let extend = (ctx: t, entry): t => {
@@ -139,6 +141,7 @@ let of_entries = (~use_mode=None, entries: list(entry)): t => {
   use_mode,
   entries,
   size: List.length(entries),
+  type_items: [],
 };
 
 let no_names: names = {
@@ -636,7 +639,14 @@ let retail = (~from: t, ~onto: t): (t => option(t)) => {
         r;
       };
     };
-  ctx => Option.map(go(ctx.entries), ~f=set_use_mode(_, ctx.use_mode));
+  ctx =>
+    Option.map(go(ctx.entries), ~f=rebuilt =>
+      {
+        ...ctx,
+        entries: rebuilt.entries,
+        size: rebuilt.size,
+      }
+    );
 };
 
 let is_alias = (ctx: t, name: TyVar.t): bool =>
@@ -771,7 +781,9 @@ let note_known = (notes, ctx: t): t => {
 };
 
 let shared = (a: t, b: t) =>
-  phys_equal(a.entries, b.entries) && Poly.equal(a.use_mode, b.use_mode);
+  phys_equal(a.entries, b.entries)
+  && Poly.equal(a.use_mode, b.use_mode)
+  && List.equal(String.equal, a.type_items, b.type_items);
 
 /* What ctx_after has in front of ctx_before. Only the sizes are looked at: that it
    extends ctx_before is for the caller to know. */
@@ -848,24 +860,45 @@ let filter_shadowed = (ctx: t): t =>
   |> (((ctx, _, _, _)) => List.rev(ctx))
   |> of_entries(~use_mode=ctx.use_mode);
 
-let filter_stepper_filter_variables = (ctx: t): t =>
+let filter_stepper_filter_variables = (ctx: t): t => {
+  /* The stepper's type and its constructors come from the prelude.
+     A program can bind even the same written names. */
+  let meta = TyVar.at("$Meta", Builtin);
   List.filter(ctx.entries, ~f=entry =>
     switch (entry) {
-    | TheoremEntry({ name, _ })
-    | LivelitEntry({ name, _ }) => !String.is_prefix(name, ~prefix="$")
-    | VarEntry({ name, _ })
-    | ConstructorEntry({ name, _ })
-    | TVarEntry({ name, _ }) =>
-      !String.is_prefix(TyVar.written(name), ~prefix="$")
+    | TVarEntry({ name, _ }) => !TyVar.equal(name, meta)
+    | ConstructorEntry({ typ, _ }) =>
+      !Option.exists(result_head_name_of(typ), ~f=TyVar.equal(meta))
+    | VarEntry(_)
+    | TheoremEntry(_)
+    | LivelitEntry(_) => true
     }
   )
   |> of_entries(~use_mode=ctx.use_mode);
+};
 
 /* Whether a type variable is written as a base type's name. */
 let is_base_typ = (x: TyVar.t): bool =>
   Option.exists(TyVar.as_written(x), ~f=name =>
     List.mem(Token.base_typs, name, ~equal=String.equal)
   );
+
+/* A free type name in the items can only be one of these if it is
+   declared further down. This is for the diagnostic alone. */
+let with_type_items = (ctx, names) =>
+  switch (names) {
+  | [] => ctx
+  | [_, ..._] => {
+      ...ctx,
+      type_items: names @ ctx.type_items,
+    }
+  };
+
+let at_type_item = (ctx, name) => {
+  ...ctx,
+  type_items:
+    List.filter(ctx.type_items, ~f=other => !String.equal(name, other)),
+};
 
 let empty_pre_elaboration =
   set_use_mode(empty, Some(Operators.default_mode));

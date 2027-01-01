@@ -194,8 +194,10 @@ let mk_tpat = (~seed: Id.t, variables: list(variable)): TPat.t => {
 type annotated =
   | By(Typ.t)
   | Not
-  /* It takes the value apart, which a value of a `poly` type can't be; or it
-     names a module. */
+  /* A module function quantifies its header, but an annotation on the
+     module name itself cannot turn a module into a type function. */
+  | ModuleName
+  /* It takes the value apart, which a value of a `poly` type can't be. */
   | Never;
 
 /* `x`, `_`, or either annotated, looking through parentheses and projectors:
@@ -205,12 +207,13 @@ type annotated =
 let rec annotated = (p: Pat.t): annotated =>
   switch (p.term) {
   | Var(_)
-  | Wild => MPat.names_module(p) ? Never : Not
+  | Wild => MPat.names_module(p) ? ModuleName : Not
   | Parens(p)
   | Projector(_, p) => annotated(p)
   | Asc(inner, t) =>
     switch (annotated(inner)) {
     | Not => By(t)
+    | ModuleName
     | By(_)
     | Never => Never
     }
@@ -347,6 +350,7 @@ let bound_here = (~ctx: Ctx.t, ~def: option(Exp.t), p: Pat.t): quantified => {
     | [] => Nothing
     | [_, ..._] as variables => Annotation(variables)
     }
+  | ModuleName
   | Not =>
     switch (Option.bind(def, ~f=fun_of)) {
     | Some((p, body)) =>
@@ -516,16 +520,17 @@ let rec names_under = (tp: TPat.t, body: Any.t): Names.t =>
 /* An abstract declaration binds the same head in the following
    items. Parameters bind only in a definition, if there is one. */
 and names_from_type =
-    (tp: TPat.t, def: option(Typ.t), after: Names.t): Names.t => {
+    (~forward=[], tp: TPat.t, def: option(Typ.t), after: Names.t): Names.t => {
   let here =
     Option.value_map(def, ~default=Names.empty, ~f=t => names_in(Typ(t)));
   switch (TPat.alias_head(tp)) {
   | Some((head, _, params)) =>
-    List.fold(params, ~init=here, ~f=(names, param) =>
-      except(names, TPat.tyvars_of(param))
-    )
-    |> Names.union(after)
-    |> except(_, [head])
+    let here = except(here, List.concat_map(params, ~f=TPat.tyvars_of));
+    let previous = Option.exists(def, ~f=TPat.in_previous_scope(tp));
+    Names.union(
+      previous ? here : except(here, [head, ...forward]),
+      except(after, [head]),
+    );
   | None => Names.union(here, after)
   };
 }
@@ -569,9 +574,14 @@ and compute_names_in = (part: Any.t): Names.t => {
       add(names_from_module(mp, def, names_in(Exp(body))))
     | Asc(def, t) => add(names_from_def(Typ(t), t, def, Names.empty))
     | Module(items) =>
+      let forward =
+        TPat.alias_names(
+          List.map(TermBase.module_equations(items), ~f=fst),
+        );
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
         switch (item.term) {
-        | ModType(tp, def) => names_from_type(tp, Some(def), after)
+        | ModType(tp, def) =>
+          names_from_type(~forward, tp, Some(def), after)
         | ModLet(p, def)
         | ModRenamed(_, p, def) => names_from_let(p, def, after)
         | ModuleMod(mp, def) => names_from_module(mp, def, after)
@@ -583,7 +593,7 @@ and compute_names_in = (part: Any.t): Names.t => {
         | ModVal(_, value) => Names.union(names_in(Exp(value)), after)
         }
       )
-      |> add
+      |> add;
     /* These bind no type name and annotate no definition. */
     | Invalid(_)
     | EmptyHole
@@ -642,10 +652,11 @@ and compute_names_in = (part: Any.t): Names.t => {
         | Open(items) => items
         | Closed(items) => ClosedSig.items(items)
         };
+      let forward = TPat.alias_names(TermBase.signature_heads(items));
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
         | SigHole(_) => after
-        | SigType(tp, def) => names_from_type(tp, def, after)
+        | SigType(tp, def) => names_from_type(~forward, tp, def, after)
         /* These bind no type name. */
         | Invalid(_)
         | EmptyHole

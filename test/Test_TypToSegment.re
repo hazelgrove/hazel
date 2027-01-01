@@ -36,9 +36,9 @@ let typ = (src: string): Typ.t =>
   | _ => Alcotest.failf("could not parse the type `%s`", src)
   };
 
-/* What each value member of a signature says when it is read on its own: a
-   type member is in scope in its own definition and in the items after it, and
-   each use stands for that definition (2955/F16). */
+/* Read each value member on its own. It can name types already
+   declared, whose definitions can use the other type members anywhere
+   in this signature (2955/F16, #1128). */
 let members_read = (src: string): list((string, Typ.t)) => {
   let ty =
     switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
@@ -74,9 +74,14 @@ let signature_tests = [
     List.iter(
       [
         ("{ type T = Int; let x : T }", [("x", "Int")]),
-        /* A capitalized name that nothing binds is unknown, and not quantified. */
+        /* U is visible in a type definition above it. In a nonrec
+           definition or an earlier value, U remains unknown. */
         (
           "{ type T = U; type U = Int; let x : T; let y : U }",
+          [("x", "Int"), ("y", "Int")],
+        ),
+        (
+          "{ type nonrec T = U; type U = Int; let x : T; let y : U }",
           [("x", "?"), ("y", "Int")],
         ),
         (
@@ -538,8 +543,17 @@ let dynamic_ids_and_printed =
 };
 
 /* A type as statics gives one to be shown: with its signatures closed, which
-   applying a written type function to its arguments relies on. */
-let closed = QCheck.map_same_type(TypeDecl.close(Ctx.empty));
+   applying a written type function to its arguments relies on. Shrink
+   candidates must stay closed as well. */
+let closed = (arb: QCheck.arbitrary(Typ.t)): QCheck.arbitrary(Typ.t) => {
+  let close = TypeDecl.close(Ctx.empty);
+  let arb = QCheck.map_same_type(close, arb);
+  switch (arb.shrink) {
+  | None => arb
+  | Some(shrink) =>
+    QCheck.set_shrink(t => QCheck.Iter.map(close, shrink(t)), arb)
+  };
+};
 
 /* The ids of the holes that print as their one piece, with nothing of their
    own: the malformed label of `x. (?)` is one. */
@@ -1399,6 +1413,35 @@ let tests = [
       labeled_singleton_sum_entry_ids_emitted,
       repeated_written_parens_kept,
       repeated_incomplete_type_keeps_masks,
+      test_case(
+        "closed shrink candidates contain no open signatures",
+        `Quick,
+        () => {
+          let closed_ty =
+            TypeDecl.close(Ctx.empty, typ("(abs a -> { let x : a })(Int)"));
+          check(bool, "seed is closed", false, Typ.has_open_sig(closed_ty));
+          let shrink = Option.value_exn(quick_types.shrink);
+          let count = ref(0);
+          shrink(
+            closed_ty,
+            cand => {
+              incr(count);
+              check(
+                bool,
+                "shrink candidate has no open signature: "
+                ++ Typ.pretty_print(cand),
+                false,
+                Typ.has_open_sig(cand),
+              );
+              ignore(
+                dynamic_ids_and_printed(~static_typ=cand, ~dynamic_typ=cand),
+              );
+              ignore(says_nothing(cand));
+            },
+          );
+          check(bool, "produced shrink candidates", true, count^ > 0);
+        },
+      ),
     ]
     @ qcheck_dynamic_ids_are_emitted
     @ qcheck_fully_dynamic_colours_everything

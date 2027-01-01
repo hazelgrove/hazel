@@ -54,6 +54,7 @@ type application =
 /* Inputs to the ordinary rules, after desugaring and signature lookup.
    The incoming scope and probes are checked separately. */
 type binding = {
+  prefer_signature: bool,
   p: Pat.t,
   user_pat: Pat.t,
   def: Exp.t,

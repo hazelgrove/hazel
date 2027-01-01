@@ -265,11 +265,16 @@ let update_autoprobe =
         )
       }
     | Caret =>
-      let current_def = current_toplevel_def(info_map, z);
+      /* Statics can lag an edit; ignore anchors from stale info_map whose
+         syntax was just deleted so autoprobe_target does not retain them. */
+      let live = ProbePerform.live_target(~syntax);
+      let current_def =
+        current_toplevel_def(info_map, z) |> Option.filter(~f=live);
       /* Function-sugar: also anchor the param patterns so params are probed on the header line(s). */
       let current_params =
         Option.value_map(current_def, ~default=[], ~f=def_id =>
           ProbePerform.function_sugar_param_anchors(info_map, def_id)
+          |> List.filter(~f=live)
         );
       let anchors = Option.to_list(current_def) @ current_params;
       /* def body carries cursor following (gated on auto_focus); the param anchor is added without it, keeping focus on the body's first sample. */

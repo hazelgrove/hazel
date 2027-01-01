@@ -299,6 +299,85 @@ let classification_tests = [
 
 let law_tests = [
   test_case(
+    "a type argument group is neither a hole nor a product",
+    `Quick,
+    () => {
+      let args = [int_(), bool_()];
+      let group = t(TypTuple(args));
+      let (ctx, alias) = through_alias(group);
+      check(
+        bool,
+        "known arguments",
+        false,
+        Typ.is_unknown(Ctx.empty, group),
+      );
+      check(
+        bool,
+        "product classification",
+        true,
+        Poly.equal(Typ.tuple_type(Ctx.empty, group), Typ.NoTuple),
+      );
+      check(
+        bool,
+        "arguments and their annotations through a name",
+        true,
+        Poly.equal(Typ.view(ctx, alias), Typ.View.TypTuple(args)),
+      );
+    },
+  ),
+  test_case("an unbound name remains a variable", `Quick, () =>
+    switch (Typ.view(Ctx.empty, var("free"))) {
+    | Variable(x, []) =>
+      check(string, "free name", "free", TyVar.written(x))
+    | _ => fail("expected the free variable without arguments")
+    }
+  ),
+  test_case(
+    "a variable keeps each argument group in application order",
+    `Quick,
+    () => {
+      let (ctx, h, _) =
+        Typ.bind_tvar(
+          Ctx.empty,
+          ~name=name("H"),
+          ~typ_kind=Arrow([Type, Type], Arrow([Type], Type)),
+          tvar("H"),
+          Abstract,
+        );
+      let fn = t(TypParamAp(t(Var(h)), pair()));
+      switch (Typ.view(ctx, t(TypParamAp(fn, bool_())))) {
+      | Variable(x, [first, second]) =>
+        check(bool, "callee", true, TyVar.equal(h, x));
+        same("first group", pair(), first);
+        same("second group", bool_(), second);
+      | _ => fail("expected H(Int, Bool)(Bool) with two argument groups")
+      };
+    },
+  ),
+  test_case(
+    "a lone deferral has the empty hole as its head",
+    `Quick,
+    () => {
+      let ty = deferred();
+      let hole = t(Unknown(Hole(EmptyHole)));
+      let empty = head =>
+        Poly.equal(Typ.written_term(hole), Typ.written_term(head));
+      check(bool, "head", true, empty(Typ.head(Ctx.empty, ty)));
+      check(
+        bool,
+        "matched head",
+        true,
+        empty(MatchedTyp.head(Ctx.empty, ty)),
+      );
+      check(
+        bool,
+        "view",
+        true,
+        Poly.equal(Typ.view(Ctx.empty, ty), Typ.view(Ctx.empty, hole)),
+      );
+    },
+  ),
+  test_case(
     "each form equals, meets and differs from itself not at all", `Quick, () =>
     each((n, ty) => {
       check(bool, n ++ " fast_equal", true, Typ.fast_equal(ty, ty));
@@ -1063,26 +1142,19 @@ let abbreviate_tests =
         );
       },
     ),
-    test_case(
-      "a cut still names an outer type apart",
-      `Quick,
-      () => {
-        let member = (x, ty) => sig_item(SigType(tvar(x), Some(ty)));
-        /* In a closed signature only a TypeMember can name a sibling. */
-        let inner =
-          t(
-            Sig(
-              Closed(
-                ClosedSig.of_items([
-                  member("T", int_()),
-                  member("U", var("T")),
-                ]),
-              ),
-            ),
-          );
-        abbreviated_typ(t(Sig(Open([member("T", inner)]))));
-      },
-    ),
+  ]
+  @ at_budgets("a cut still names an outer type apart", (~every) => {
+      let member = (x, ty) => sig_item(SigType(tvar(x), Some(ty)));
+      /* In a closed signature only a TypeMember can name a sibling. */
+      let check = items => {
+        let inner = t(Sig(Closed(ClosedSig.of_items(items))));
+        abbreviated_typ(~every, t(Sig(Open([member("T", inner)]))));
+      };
+      let items = [member("T", int_()), member("U", var("T"))];
+      check(items);
+      check(List.rev(items));
+    })
+  @ [
     test_case(
       "a list type applied to unit needs a space",
       `Quick,

@@ -142,6 +142,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
+  | (CtrExtraArg(a), CtrExtraArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedSignatureName, ExpectedSignatureName) => true
   | (ExpectedTheoremName, ExpectedTheoremName) => true
@@ -244,6 +245,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -442,6 +444,12 @@ let statics = term => {
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
    StaticsBase since nothing in production code consumes them. */
 type errors_map = Id.Map.t(list(Mark.t));
+
+/* Each info in the statics map, once. */
+let infos_in = map =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info, infos) =>
+    Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
+  );
 
 let errors = (map: Statics.Map.t): list((Id.t, list(Mark.t))) =>
   Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>

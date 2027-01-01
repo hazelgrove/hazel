@@ -109,20 +109,25 @@ let compute_targets =
   Id.Map.fold(
     effective_probe_ids,
     ~init=Id.Map.empty,
-    ~f=(~key as id, ~data as (), acc) => {
+    ~f=(~key as raw_id, ~data as (), acc) => {
+      let id = FunctionSugar.sample_id(raw_id, info_map);
       let refs =
         switch (Statics.Map.lookup_exp(id, info_map)) {
-        | Some(_) when ambient(id) => []
+        | Some(_) when ambient(raw_id) => []
         | Some(_) => Statics.Map.refs_in(info_map, id)
         | None =>
           switch (Statics.Map.lookup_pat(id, info_map)) {
-          | Some(_) when ambient(id) => []
+          | Some(_) when ambient(raw_id) => []
           | Some(_) => Statics.Map.bound_in(info_map, id)
           | None => []
           }
         };
       let spec: Sample.capture_spec = { refs: refs };
-      Id.Map.set(acc, ~key=id, ~data=spec);
+      if (List.is_empty(refs) && Id.Map.mem(acc, id)) {
+        acc;
+      } else {
+        Id.Map.set(acc, ~key=id, ~data=spec);
+      };
     },
   );
 };
@@ -317,6 +322,7 @@ let mark_dynamic_errors = (term, info_map) => {
       | Info.InfoTyp({ user_term, _ }) =>
         switch (Typ.written_term(user_term)) {
         | Sig(Open(_)) => true
+        /* Only an open signature still has items to close. */
         | _ => false
         }
       | _ => false

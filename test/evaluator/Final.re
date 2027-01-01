@@ -125,6 +125,25 @@ let rec parameters = (v: Exp.t) =>
   | _ => None
   };
 
+/* Sealing checks names and type evidence, then casts the value members.
+   A retained guard remembers which members a hole may have supplied. */
+let signature = ty =>
+  switch (Typ.written_term(ty)) {
+  | Sig(s) => Some(s)
+  | _ => None
+  };
+let guard = (t: Typ.t) =>
+  switch (Typ.written_term(t)) {
+  | Sig(Closed(s)) =>
+    Option.first_some(
+      ClosedSig.guard(s),
+      Option.some_if(Typ.written_any_module(t), []),
+    )
+  /* Both an explicit guard and the unknown module view are encoded
+     only by a closed signature. No other type can carry that evidence. */
+  | _ => None
+  };
+
 /* A cast can put a value into one named field. An existing singleton
    with the wrong label can only be the field when that field may itself
    be a tuple. A recursive chain of labels with no end cannot be built. */
@@ -153,8 +172,7 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
       /* A tuple cannot provide this field. */
       | _ => false
       }
-    | Module(items) =>
-      !Mod.has_hole_item(items) && Option.is_some(Mod.value_bindings(items))
+    | Module(items) => Option.is_some(Mod.value_bindings(items))
     | Atom(_)
     | DrvQuote(_)
     | LabelLit(_)
@@ -167,6 +185,8 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
     | Cons(_)
     | Constructor(_, Some(Some(_))) => true
     | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => arrow(t)
+    | Asc({ term: Module(_), _ }, ty) when Option.is_some(guard(ty)) =>
+      true
     | Asc(_) => callable(v) || Option.is_some(parameters(v))
     /* An indeterminate term may still turn out to have the label. */
     | _ => false
@@ -314,24 +334,6 @@ let available = (~through_unknown=false, items, name) =>
   )
   |> Option.exists(~f=Mod.has_run);
 
-/* Sealing checks names and type evidence, then casts the value members.
-   A retained guard remembers which members a hole may have supplied. */
-let signature = ty =>
-  switch (Typ.written_term(ty)) {
-  | Sig(s) => Some(s)
-  | _ => None
-  };
-
-let guard = (t: Typ.t) =>
-  switch (Typ.written_term(t)) {
-  | Sig(Closed(s)) =>
-    Option.first_some(
-      ClosedSig.guard(s),
-      Option.some_if(Typ.written_any_module(t), []),
-    )
-  | _ => None
-  };
-
 let missing = (items, s) => {
   let holes = Mod.holes(items);
   let names = List.concat_map(items, ~f=Mod.labels);
@@ -476,7 +478,7 @@ let cast = (~require_mark, e, v: Exp.t, t, reason) => {
   | (Asc(_, first), _)
       when !Typ.has_hole_item(first) && composes(v, first, t) =>
     steps()
-  | (If(_) | Match(_) | Let(_), _) => steps()
+  | (Match(_) | Let(_), _) => steps()
   | (_, Prod(ts)) =>
     switch (
       FinalPattern.product(~lifts=lifts(v), ts, FinalPattern.entries(v), v)

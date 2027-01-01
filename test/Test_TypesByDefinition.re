@@ -1530,7 +1530,15 @@ let distinct_positions = () => {
 
 let tests = (
   "Types by definition",
-  literal_edits
+  [
+    replace((
+      "A later definition changes an earlier alias",
+      "module M={type A=B; type B=Int; let x:A=1} in M.x",
+      "Int",
+      "Bool",
+    )),
+  ]
+  @ literal_edits
   @ cmd_d_tests
   @ [boundaries]
   @ completed

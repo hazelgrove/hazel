@@ -131,11 +131,13 @@ type context = {
   inside: bool,
   follows: bool,
 };
+[@deriving eq]
+type colour = (Sort.t, bool);
 type rendered = {
   context,
-  colours: list((Id.t, Sort.t, (Sort.t, bool))),
+  colours: list((Id.t, Sort.t, colour)),
   after: bool,
-  node: Node.t,
+  nodes: list(Node.t),
 };
 let drawn: PhysMemo.t(Measured.line, ref(option(rendered))) =
   PhysMemo.create();
@@ -196,7 +198,7 @@ let view =
          strict sort equality with the statics-refined sort would spuriously
          flag judgments/contexts/propositions as inconsistent. */
       | (Drv(_), _) => true
-      | _ => sort == data.sort
+      | _ => Sort.equal(sort, data.sort)
       }
     };
 
@@ -341,7 +343,7 @@ let view =
           when
             equal_context(r.context, context)
             && List.for_all(r.colours, ~f=((id, out, old)) =>
-                 colour(id, out) == old
+                 equal_colour(colour(id, out), old)
                ) => r
       | _ =>
         colours := [];
@@ -349,17 +351,28 @@ let view =
         let (after, rev) =
           List.fold_left(pieces, ~init=(follows, []), ~f=step);
         let key = Piece.id(List.hd_exn(pieces)) |> Id.to_string;
-        let node =
+        /* A measured run ends in a real break. Keep that break in
+           the surrounding text so the browser can lay out a single
+           row independently. A multi-row run needs the outer flow. */
+        let chunk = (cls, rev) =>
           span(
             ~key,
-            ~attrs=[Attr.class_("code-chunk")],
+            ~attrs=[Attr.classes(cls)],
             List.concat(List.rev(rev)),
           );
+        let nodes =
+          switch (rev) {
+          | [ending, ...body] when Measured.single_row(line) => [
+              chunk(["code-chunk", "code-row"], body),
+              ...ending,
+            ]
+          | _ => [chunk(["code-chunk"], rev)]
+          };
         let r = {
           context,
           colours: colours^,
           after,
-          node,
+          nodes,
         };
         slot := Some(r);
         r;
@@ -372,7 +385,7 @@ let view =
         switch (fresh && reuse ? Measured.line_at(rest, measured) : None) {
         | Some((line, tail)) =>
           let r = render(line, after);
-          draw(true, (r.after, [[r.node], ...acc]), tail);
+          draw(true, (r.after, [r.nodes, ...acc]), tail);
         | None => draw(Piece.is_linebreak(p), step(state, p), tail)
         }
       };

@@ -282,6 +282,7 @@ let rec check_syntax = (check, node: Any.t) => {
     | Deferral
     | DrvQuoteTy(_)
     | Var(_) => true
+    /* Other forms need the full syntax walk to count binders, labels and pieces. */
     | _ => false
     };
   switch (node) {
@@ -524,6 +525,7 @@ let sequence = (limit, node: Any.t): option(sequence) => {
           ),
         s => IdTagged.fresh(Invalid(s): Sig.term),
       )
+    /* Only the collections above can be shortened by omitting entries. */
     | _ => None
     };
   | Exp({ term: Module(xs), annotation }) =>
@@ -682,6 +684,7 @@ let token = (node: Any.t): option((string, int => Any.t)) => {
     switch (Typ.written_term(ty)) {
     | Var(x) => cut(typ, TyVar.written(x))
     | Label(s) => cut(typ, s)
+    /* Only names and labels supply a single string to truncate. */
     | _ => None
     }
   | TPat({ term: Var(x), _ }) =>
@@ -1126,6 +1129,7 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
                     | TypTuple(_)
                     | Sum(_)
                     | Sig(_) => phys_equal(pending, cut_short^)
+                    /* Without a collection to reopen, retry only a token. */
                     | _ => Option.is_some(token(slot.shown))
                     }
                   | x => Option.is_some(token(x))

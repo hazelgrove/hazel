@@ -76,6 +76,24 @@ let probes = (~globals: Globals.t, model: CodeEditable.Model.t, run) => {
       ),
     )
   );
+  let problems = [
+    ProblemCollection.{
+      label: None,
+      sources: [
+        {
+          statics: model.statics,
+          syntax,
+        },
+      ],
+    },
+  ];
+  let display_warnings = globals.settings.core.display_warnings;
+  probe("badge", () =>
+    ignore(ProblemCollection.prepare(~display_warnings, problems))
+  );
+  probe("problems", () =>
+    ignore(ProblemCollection.make(~display_warnings, problems))
+  );
   probe("numbers", () => ignore(LineNumbers.View.view(model, false, true)));
   probe("ends", () => ignore(ProbeStagger.row_ends_attr(measured)));
   probe("active", () =>
@@ -222,6 +240,33 @@ let measure = (shape, n, keys) => {
       failwith("undo failed");
     };
     ignore(test("paste", m, Paste("123"), target ++ "123"));
+  };
+};
+
+/* The first key of bench/scaling/typing.js, with its previous
+   warnings still visible and without waiting for the next result. */
+let digit = (shape, n) => {
+  let (target, text) = EditorWork.drawing_program(~brackets=false, shape, n);
+  let z = EditorWork.zipper_of(text);
+  let m = model(z, target);
+  let prior = EditorWork.statics(~is_dynamic_term=false, z);
+  let after =
+    count(
+      ~prior,
+      shape,
+      n,
+      "digit",
+      m,
+      Globals(ActiveEditor(Insert("1"))),
+    );
+  let expected =
+    String.substr_replace_first(
+      Test_Undo.text_of(m),
+      ~pattern=target,
+      ~with_=target ++ "1",
+    );
+  if (!String.equal(Test_Undo.text_of(after), expected)) {
+    failwith("digit missed " ++ target);
   };
 };
 

@@ -7,15 +7,16 @@ open Test_ItemCompletionLaw;
 
 let name = i => "v" ++ Int.to_string(i);
 
-let program = (shape, lines) => {
+let program = (~brackets=true, shape, lines) => {
   let rows = (sep, row) =>
     List.init(lines - 2, ~f=i => row(Int.to_string(i), name(i)))
     |> String.concat(~sep);
   switch (shape) {
   | "members" =>
+    let rhs = v => brackets ? "(" ++ v ++ ")" : v;
     "module M = {\n"
-    ++ rows(";\n", (i, v) => "  let x" ++ i ++ " = (" ++ v ++ ")")
-    ++ "\n} in M.x0"
+    ++ rows(";\n", (i, v) => "  let x" ++ i ++ " = " ++ rhs(v))
+    ++ "\n} in M.x0";
   | "table" =>
     "let f = fun z -> let table = [\n"
     ++ rows(",\n", (i, v) => "  (" ++ i ++ ", " ++ v ++ ")")

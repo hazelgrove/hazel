@@ -420,6 +420,7 @@ let rec comparable = (values: list(t)): bool =>
         | Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, arg) =>
           switch (Typ.written_term(schema)) {
           | Arrow(_, ty) => Some((ty, Some((c, arg))))
+          /* Only an arrow schema gives the result of a constructor application. */
           | _ => None
           }
         | _ => None
@@ -569,16 +570,7 @@ let rec poly_equal = (d1, d2): option(bool) => {
      values needs only the value members, matched by name. */
   | (Module(items1), Module(items2)) =>
     let* pairs = Mod.paired_bindings(items1, items2);
-    List.fold_left(
-      ~f=
-        (eq, (_, (v1, v2))) => {
-          let* eq = eq;
-          let+ v_eq = poly_equal(v1, v2);
-          eq && v_eq;
-        },
-      ~init=Some(true),
-      pairs,
-    );
+    ListUtil.forall_opt(((_, (v1, v2))) => poly_equal(v1, v2), pairs);
   | (Module(_), _) => None
   | (ModuleExp(_), _) => None
   };

@@ -342,6 +342,56 @@ let gen_changed_term = (~fuel=?, ()): QCheck.Gen.t(list(string)) => {
   |> List.map(~f=(t: FastParse.tok) => t.text);
 };
 
+let integer_spelling = {
+  open QCheck.Gen;
+  let digits = string_size(~gen=char_range('0', '9'), int_range(1, 5));
+  let+ groups = list_size(int_range(2, 5), digits);
+  String.concat(~sep="_", groups);
+};
+
+/* The AST has already discarded the spelling. Draw the source directly,
+   with indications and triggers in either order. */
+let wrapped_projection = {
+  open QCheck.Gen;
+  let* number =
+    oneof([integer_spelling, oneof_list(["007", "0_", "1.00", "1e3"])]);
+  let* base = oneof_list(["x.", "x@<Int>."]);
+  let+ wrappers =
+    list_size(
+      int_range(1, 3),
+      oneof_list([
+        ("{{{", "}}}"),
+        ("^^probe(", ")"),
+        ("^^probe_table(", ")"),
+      ]),
+    );
+  base
+  ++ List.fold(wrappers, ~init=number, ~f=(text, (l, r)) => l ++ text ++ r);
+};
+
+/* A projection parsed through wrappers must agree with the editor even
+   when the weave gives up or repeated probes print as one. */
+let parses_wrapped_projection = text => {
+  let editor = editor_zipper(text) |> Option.value_exn;
+  Option.for_all(menhir_term(text), ~f=term =>
+    parses_the_program(~term, ~editor)
+  );
+};
+
+/* Every decimal integer must load fast with the spelling and value typed. */
+let loads_integer = text =>
+  switch (outcome(text)) {
+  | { speed: Loads, broken: [], excused: [] } => true
+  | { speed: GivesUp | NotLanded, _ } =>
+    QCheck.Test.fail_reportf("fast load rejected %s", text)
+  | { broken, excused, _ } =>
+    QCheck.Test.fail_reportf(
+      "%s: %s",
+      String.concat(~sep=", ", broken @ excused),
+      text,
+    )
+  };
+
 /* A chain of operands and operators of one sort, with no parentheses around
    any two, in one of the places that sort can stand. What binds tighter, and
    where a form ends, is all there is to such a text, and full terms, being
@@ -361,17 +411,20 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
       [first, ...List.map(rest, ~f=((op, e)) => op ++ " " ++ e)],
     );
   };
-  let typ_operands = "A | A | Int | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | abs t , u -> t | poly ( t , u ) -> t ( Int ) | a ( Int , _ ) | ( A ) ( _ ) | A . A ( Int ) | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
+  let typ_operands = "A | A | Int | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | abs t , u -> t | poly ( t , u ) -> t ( Int ) | a ( Int , _ ) | ( A ) ( _ ) | A . A ( Int ) | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
   let typ =
     chain(~operands=typ_operands, ~operators="-> | ... | . | + | + | ⧖");
   /* What parentheses hold: entries, labeled or not. */
   let typ_entries =
     chain(~operands=typ_operands, ~operators="= | = | , | , | -> | . | +");
+  let* number = integer_spelling;
   let pat = {
     let* t = typ;
     chain(
       ~operands=
-        "x | y | A | 1 | 007 | - 1 | - 1.5 | ( - 1 ) ( x ) | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
+        "x | y | A | 1 | 007 | "
+        ++ number
+        ++ " | 1e5 | 1.0e3 | - 1 | - 1.5 | ( - 1 ) ( x ) | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
         ++ t,
       ~operators=":: | :: | ⧖ | = | = | ,",
     );
@@ -381,13 +434,25 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     /* Include a nonbreaking space inside a would-be dollar name. */
     chain(
       ~operands=
-        "x | y | $x | $A | $x y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
+        "x | y | $x | $A | $x y | A | 1 | 007 | "
+        ++ number
+        ++ " | 1e5 | 1.0e3 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
         ++ t,
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
   };
+  let path_arguments = {
+    let* label = choice("a = | _ = | ");
+    let* value = choice("1 | B . x");
+    let+ rest = choice(" | , 2 | , b = 2");
+    label ++ " " ++ value ++ " " ++ rest;
+  };
   let places = [
+    (path_arguments, "x : A (", ")"),
+    (path_arguments, "x : (", ")"),
     (typ, "type t =", "in 1"),
+    (typ_entries, "type t = ^^fold(¿) ,", "in 1"),
+    (typ_entries, "use", ", ^^fold(¿) in 1"),
     (typ, "let x :", "= 1 in 2"),
     (typ, "fun x :", "-> 1"),
     (typ, "case 1 | x :", "=> 1 end"),
@@ -471,6 +536,18 @@ let rec close_brackets = (tokens: list((string, string))) =>
   | [] => []
   };
 
+let secondary =
+  QCheck.Gen.oneof_list([
+    "\n",
+    "\r",
+    "\r\n",
+    "  ",
+    "\t",
+    "\n\t",
+    " # c # ",
+    "#c#",
+  ]);
+
 let arb_text = (~fuel=?, ()) => {
   open QCheck;
   open Gen;
@@ -482,23 +559,7 @@ let arb_text = (~fuel=?, ()) => {
         (1, gen_marked_chain),
       ]);
     let gap =
-      oneof_weighted([
-        (12, pure(" ")),
-        (1, pure("")),
-        (
-          1,
-          oneof_list([
-            "\n",
-            "\r",
-            "\r\n",
-            "  ",
-            "\t",
-            "\n\t",
-            " # c # ",
-            "#c#",
-          ]),
-        ),
-      ]);
+      oneof_weighted([(12, pure(" ")), (1, pure("")), (1, secondary)]);
     let+ gaps = list_size(pure(List.length(tokens)), gap);
     close_brackets(List.zip_exn(tokens, gaps));
   };
@@ -545,6 +606,19 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  ("Folded grout in a tuple type", ["type T = ^^fold(¿), Int in 1"]),
+  (
+    "negative zero in a pattern",
+    ["fun -0_->1", "case 0 | -0_0 => 1 | _ => 2 end"],
+  ),
+  (
+    "a suffix or a gap can rule out a negative exponent",
+    ["1e-5a", "1e-5.0", "1e-x", "1e- 5", "x.1e-5"],
+  ),
+  (
+    "literals outside a call cannot form a tuple type",
+    ["x:(1,2)", "x:(a=1,B)", "x:[Int,2]", "x@<A,2>"],
+  ),
   (
     "unfinished fact names",
     [
@@ -802,6 +876,12 @@ let found = [
   (
     "a number as a label, by its spelling",
     [
+      "(1_000 = 1)",
+      "x . 1_000",
+      "x.^^probe_table(0_)",
+      "x.{{{0_}}}",
+      "x.^^probe_table({{{0_}}})",
+      "x@<Int>.^^probe_table(007)",
       "(007 = 1)",
       "(1, 007 = 1)",
       "x . 007",
@@ -834,6 +914,33 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "integers and floats keep their source spelling",
+    [
+      "1_000",
+      "007",
+      "0__01_",
+      "-0_",
+      "123_456_789_012_345_678_901_234_567_890",
+      "case -1_000 | -1_000 => 1e5 | _ => 1.0e3 end",
+      "fun -1e5 -> 1_000",
+    ],
+  ),
+  ("scientific notation", ["1e-5 + 2", "2.5E-10", "1.e-5", "1e5 + 2"]),
+  (
+    "a type definition owns its commas up to the next member",
+    [
+      "module M = {type T = Int, Bool} in 1",
+      "module M : {type T = Int, Bool} = {} in 1",
+      "{type T = a=Int, b=Bool -> Int; let x = 1}",
+      "type S = {type T = a=Int, b=Bool -> Int; type U} in 1",
+      "{let x = 1 : Int, true}",
+    ],
+  ),
+  (
+    "a call in a type path can take a nested tuple of literals",
+    ["x:F((1,2),3).T", "x:F(A,(a=1,b=B.x)).T"],
+  ),
   (
     "a floating-point comparison keeps a numeric operand",
     ["x >. 1e3", "x@<Int> >. 1.00"],
@@ -1076,7 +1183,29 @@ let tests = (
   "MenhirParser: reads as the editor or gives up",
   table(found, ~must_load=false)
   @ table(agree, ~must_load=true)
+  @ QuickAndSlow.law(
+      ~quick=8,
+      ~count=200,
+      "integers load with their spelling and value",
+      QCheck.make(~print=Fn.id, integer_spelling),
+      loads_integer,
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=80,
+      "parses_wrapped_projection",
+      QCheck.make(~print=Fn.id, wrapped_projection),
+      parses_wrapped_projection,
+    )
   @ [
+    /* Two probes on one label print as one. Compare the grammar's
+       term directly, even where folded_entry_or_label would excuse it. */
+    Alcotest.test_case(
+      "probes keep the spelling of projection labels", `Quick, () =>
+      List.iter(["x.^^probe(0_)", "x.^^probe(^^probe_table(0_))"], ~f=text => {
+        Alcotest.(check(bool))(text, true, parses_wrapped_projection(text))
+      })
+    ),
     Alcotest.test_case(
       "A module keeps its type before a stray unit", `Quick, () =>
       List.iter(["x:{module M : Int ()}", "x:{module _ : Int ()}"], ~f=text =>

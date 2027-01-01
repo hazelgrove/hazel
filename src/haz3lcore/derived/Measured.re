@@ -59,17 +59,10 @@ module Shards = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
 
-  // elements of returned list are nonempty
-  let rec split_by_row: t => list(t) =
-    fun
-    | [] => []
-    | [hd, ...tl] =>
-      switch (split_by_row(tl)) {
-      | [] => [[hd]]
-      | [row, ...rows] =>
-        snd(List.hd_exn(row)).origin.row == snd(hd).origin.row
-          ? [[hd, ...row], ...rows] : [[hd], row, ...rows]
-      };
+  let split_by_row = (~measurement, items) =>
+    List.group(items, ~break=(a, b) =>
+      measurement(a).origin.row != measurement(b).origin.row
+    );
 };
 
 type local = {
@@ -90,22 +83,28 @@ let empty_local = {
   piece_rows: [],
 };
 
+/* Keep each tile's shards strictly increasing so both span lookups agree. */
 let add_s = (id: Id.t, i: int, m, map) => {
-  ...map,
-  tiles:
-    map.tiles
-    |> Id.Map.change(
-         _,
-         id,
-         ~f=
-           fun
-           | None => Some([(i, m)])
-           | Some(ms) =>
-             Some(
-               [(i, m), ...ms]
-               |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j)),
-             ),
-       ),
+  let rec insert = shards =>
+    switch (shards) {
+    | [] => [(i, m)]
+    | [(j, _), ..._] when i < j => [(i, m), ...shards]
+    | [(j, _), ..._] when i == j =>
+      failwith(
+        "Measured.add_s: duplicate shard index "
+        ++ Int.to_string(i)
+        ++ " for tile "
+        ++ Id.to_string(id),
+      )
+    | [head, ...tail] => [head, ...insert(tail)]
+    };
+  {
+    ...map,
+    tiles:
+      Id.Map.update(map.tiles, id, ~f=ms =>
+        insert(Option.value(ms, ~default=[]))
+      ),
+  };
 };
 
 let add_g = (g: Grout.t, m, map) => {
@@ -187,6 +186,30 @@ let plain = (outside: local): t => {
 
 let empty = plain(empty_local);
 
+/* Inject a missing or incomplete tile for tests of drawing during an edit.
+   The supplied positions are absolute, as returned by shards. Keep the
+   shared line and all the other measurements intact. */
+let with_test_shards = (m: t, id, data) => {
+  let { index, _ } = m;
+  let outside = index.outside;
+  let tiles =
+    switch (data) {
+    | None => Id.Map.remove(outside.tiles, id)
+    | Some(data) => Id.Map.set(outside.tiles, ~key=id, ~data)
+    };
+  {
+    ...m,
+    index: {
+      ...index,
+      outside: {
+        ...outside,
+        tiles,
+      },
+      owners: Id.Map.remove(index.owners, id),
+    },
+  };
+};
+
 let placed = (id, { index, _ }) =>
   switch (Id.Map.find(index.owners, id)) {
   | None => (0, index.outside)
@@ -216,6 +239,7 @@ let shards = (id, map) => {
   let (start, local) = placed(id, map);
   Option.map(Id.Map.find(local.tiles, id), ~f=shards_at(start));
 };
+let shards = TypingWork.by_id(shards);
 let tile_positions = ({ index, _ }) =>
   Places.fold(
     (_, (start, line), acc) =>
@@ -249,47 +273,78 @@ let line_numbers = (map: t): list(option(int)) =>
     }
   );
 
-let find_shards = (~msg="", t: Tile.t, map) =>
-  Option.value_exn(~message="find_shards: " ++ msg, shards(t.id, map));
-let find_w = (~msg="", w: Secondary.t, map): measurement =>
-  Option.value_exn(~message="find_w: " ++ msg, secondary(w.id, map));
-let find_g = (~msg="", g: Grout.t, map): measurement =>
-  Option.value_exn(
-    ~message="find_g: " ++ msg,
-    position(g.id, map, m => m.grout),
-  );
-let find_pr = (~msg="", p: Base.projector, map): measurement =>
-  Option.value_exn(~message="find_pr: " ++ msg, projector(p.id, map));
-let find_pr_opt = (p: Base.projector, map) => projector(p.id, map);
+let stored_shards = (t: Tile.t, map): option(Shards.t) => shards(t.id, map);
+let find_w_opt = (w: Secondary.t, map): option(measurement) =>
+  secondary(w.id, map);
+let find_g_opt = (g: Grout.t, map): option(measurement) =>
+  position(g.id, map, m => m.grout);
+let find_pr_opt = (p: Base.projector, map): option(measurement) =>
+  projector(p.id, map);
 
-// returns the measurement spanning the whole tile
-let find_t = (t: Tile.t, map): measurement => {
-  let shards = find_shards(t, map);
-  let (first, last) =
-    try({
-      let first = ListUtil.assoc_err(Tile.l_shard(t), shards, "find_t");
-      let last = ListUtil.assoc_err(Tile.r_shard(t), shards, "find_t");
-      (first, last);
-    }) {
-    | _ => failwith("find_t: inconsistent shard infor between tile and map")
-    };
-  {
-    origin: first.origin,
-    last: last.last,
+/* A tile and its individual shards share an id. Require exactly the
+   indices the piece requests, including those between its ends. */
+let requested_shards = (~inconsistent, t: Tile.t, map) => {
+  open OptUtil.Syntax;
+  let* shards = stored_shards(t, map);
+  let find = i => {
+    let+ m = List.Assoc.find(shards, i, ~equal=Int.equal);
+    (i, m);
+  };
+  switch (OptUtil.traverse(find, t.shards)) {
+  | Some([_, ..._] as requested) => Some(requested)
+  | Some([])
+  | None => inconsistent(t.id)
   };
 };
-let find_p = (~msg="", p: Piece.t, map): measurement =>
-  try(
-    p
-    |> Piece.get(
-         w => find_w(w, map),
-         g => find_g(g, map),
-         t => find_t(t, map),
-         p => find_pr(p, map),
-       )
-  ) {
-  | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
+let find_shards_opt = (t, map) =>
+  requested_shards(~inconsistent=_ => None, t, map);
+let find_t_opt = (~inconsistent, t, map) => {
+  open OptUtil.Syntax;
+  let+ shards = requested_shards(~inconsistent, t, map);
+  mk_measurement(
+    (List.hd_exn(shards) |> snd).origin,
+    (List.last_exn(shards) |> snd).last,
+  );
+};
+let lookup = (~inconsistent, p: Piece.t, map) =>
+  Piece.get(
+    w => find_w_opt(w, map),
+    g => find_g_opt(g, map),
+    t => find_t_opt(~inconsistent, t, map),
+    pr => find_pr_opt(pr, map),
+    p,
+  );
+let find_p_opt = (p, map) => lookup(~inconsistent=_ => None, p, map);
+
+let extent = (first, last, map) => {
+  open OptUtil.Syntax;
+  let* first = find_p_opt(first, map);
+  let+ last = find_p_opt(last, map);
+  mk_measurement(first.origin, last.last);
+};
+
+/* Raising lookups, for callers that know the piece is measured */
+let found = (name: string, ~msg: string, id: Id.t, m: option('a)): 'a =>
+  switch (m) {
+  | Some(m) => m
+  | None =>
+    let detail = String.is_empty(msg) ? "" : msg ++ " ";
+    failwith(name ++ ": " ++ detail ++ "id: " ++ Id.to_string(id));
   };
+let find_shards = (~msg="", t: Tile.t, map): Shards.t =>
+  stored_shards(t, map) |> found("find_shards", ~msg, t.id);
+let find_w = (~msg="", w: Secondary.t, map): measurement =>
+  find_w_opt(w, map) |> found("find_w", ~msg, w.id);
+let find_g = (~msg="", g: Grout.t, map): measurement =>
+  find_g_opt(g, map) |> found("find_g", ~msg, g.id);
+let find_p = (~msg="", p: Piece.t, map): measurement => {
+  let inconsistent = id =>
+    failwith(
+      "find_t: inconsistent shard info between tile and map, id: "
+      ++ Id.to_string(id),
+    );
+  lookup(~inconsistent, p, map) |> found("find_p", ~msg, Piece.id(p));
+};
 
 /* By the piece's own kind, as a projector and the syntax inside it can share
    an id */
@@ -311,23 +366,12 @@ let find_local = (id: Id.t, map: local): option(measurement) => {
     | Some(m) => Some(m)
     | None =>
       switch (Id.Map.find(map.tiles, id)) {
-      | Some(shards) =>
-        let first =
-          ListUtil.assoc_err(
-            List.hd_exn(shards) |> fst,
-            shards,
-            "find_by_id",
-          );
-        let last =
-          ListUtil.assoc_err(
-            List.last_exn(shards) |> fst,
-            shards,
-            "find_by_id",
-          );
-        Some({
-          origin: first.origin,
-          last: last.last,
-        });
+      /* add_s keeps the shards in index order. */
+      | Some([(_, first), ..._] as shards) =>
+        Some(
+          mk_measurement(first.origin, (List.last_exn(shards) |> snd).last),
+        )
+      | Some([]) => None
       | None => Id.Map.find(map.projectors, id)
       }
     }
@@ -338,6 +382,12 @@ let find_opt_by_id = (id, t) => {
   let (start, map) = placed(id, t);
   Option.map(find_local(id, map), ~f=at(start));
 };
+
+/* The line index already contains exactly the ids it placed.
+   Checking visibility needs neither their coordinates nor the line. */
+let has_id = (id, { index, _ }) =>
+  Id.Map.mem(index.owners, id)
+  || Option.is_some(find_local(id, index.outside));
 
 let find_by_id = (id: Id.t, map: t): option(measurement) => {
   let m = find_opt_by_id(id, map);
@@ -728,6 +778,7 @@ let line_at = (seg, { index, _ }) =>
     )
   };
 let pieces = line => line.pieces;
+let single_row = line => line.height == 1;
 
 /* A read-only view can pass different shapes from the editor. */
 let for_display = ({ index, _ }, shapes, drawers) =>

@@ -863,9 +863,10 @@ let tests = [
             "let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = ? in g) in let w : poly t -> t -> t = ? in [f, fun (x : Int) -> x, w]",
             "Expecting elements to have consistent types but got types: poly a -> Int -> Int, Int -> Int, poly t -> t -> t",
           );
+          /* In scope, use the signature's own words, as at a let. */
           says(
             "let g : Int -> Int = ? in module N : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { type Const(x, y) = x; let f = g } in N",
-            "Expecting type poly a -> Int -> Int but got inconsistent type Int -> Int",
+            "Expecting type Const(Int, a) -> Int but got inconsistent type Int -> Int",
           );
           /* Nothing quantifies the variables of an annotation in a pattern. */
           check_has(
@@ -1019,6 +1020,21 @@ let tests = [
         check_has(
           "type S = { let _ : Int } in 1",
           "Expected a variable name in a signature",
+        )
+      ),
+      test_case("a value before a type item", `Quick, () =>
+        List.iter(
+          [
+            "{ let x : Forest = 0; type Forest = Int }",
+            "type S = { let x : Forest; type Forest = Int } in 0",
+            "{ let x : Forest.T = 0; type Forest = { type T = Int } }",
+            "{ module M = { let x : Forest(Int) = 0 }; type Forest(a) = a }",
+          ],
+          ~f=program =>
+          check_has(
+            program,
+            "Forest is not in scope here. It is defined further down",
+          )
         )
       ),
       module_in_signature(

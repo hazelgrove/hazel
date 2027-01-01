@@ -1088,7 +1088,13 @@ module View = {
       None;
     };
 
-  let follow_rows = page => follow(page);
+  /* A visible-row change already redraws the bar. Otherwise a resize
+     can be the only reason to refit the displayed call path. */
+  let follow_rows = page =>
+    switch (follow(page)) {
+    | None when SampleFocusBar.needs_reflow() => Some(Update.Globals(Redraw))
+    | action => action
+    };
 
   let main_view =
       (
@@ -1158,7 +1164,8 @@ module View = {
         ~f=inject,
       );
 
-    [
+    let contents = [
+      FontSpecimen.view,
       top_bar(~globals, ~inject, ~editors),
       closure_cursor_bar,
       div(
@@ -1174,7 +1181,16 @@ module View = {
       ),
       sidebar,
       bottom_bar,
+      div(
+        ~attrs=[Attr.id("copy-toast"), Attr.create("role", "status")],
+        [],
+      ),
       ContextInspector.view(~globals, cursor.info),
+    ];
+    /* The fixed page is its own stacking context. A preview inside it
+       would receive neither clicks nor scrolls through the palette. */
+    [
+      div(~attrs=[Attr.id("page-layout")], contents),
       HoverRuleSpec.view(~globals),
     ];
   };
@@ -1198,10 +1214,11 @@ module View = {
       ~overrides=model.globals.settings.shortcut_overrides,
       cursor.contextual_actions,
     );
+    /* incr_dom makes the root focusable. Keep the focus target and its
+       keyboard handlers together, outside the fixed grid. */
     div(
       ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+      main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
     );
   };
 };

@@ -22,7 +22,14 @@ let same_places = (ids, m, whole) =>
       Measured.find_opt_by_id(id, m),
       Measured.find_opt_by_id(id, whole),
     )
-    && Poly.equal(Measured.shards(id, m), Measured.shards(id, whole))
+    && Bool.equal(
+         Measured.has_id(id, m),
+         Option.is_some(Measured.find_opt_by_id(id, whole)),
+       )
+    && Poly.equal(
+         Measured.shards(id, m),
+         TypingWork.from_scratch(() => Measured.shards(id, whole)),
+       )
     && Poly.equal(Measured.secondary(id, m), Measured.secondary(id, whole))
     && Poly.equal(Measured.projector(id, m), Measured.projector(id, whole))
   );
@@ -53,6 +60,15 @@ let valid_box = box =>
   | _ => false
   };
 
+/* A browser may lay out a run on its own only when it has no
+   internal line break. H.inner_text would trim the last one. */
+let rec one_row = (node: H.t) =>
+  switch (node) {
+  | Text(s) => !String.contains(s, '\n')
+  | Element(e) => List.for_all(e.children, ~f=one_row)
+  | Widget => true
+  };
+
 /* Compare the actual rendered tree, including whitespace. Drop just the
    spans grouping a measured line and the callbacks on interactive nodes. */
 let rec visible = (node: H.t) =>
@@ -65,6 +81,9 @@ let rec visible = (node: H.t) =>
     );
     let children = List.concat_map(e.children, ~f=visible);
     if (H.has_class(~cls="code-chunk", node)) {
+      if (H.has_class(~cls="code-row", node)) {
+        require("one_row", one_row(node));
+      };
       require(
         "a plain grouping span",
         String.Caseless.equal(e.tag_name, "span")
@@ -114,36 +133,23 @@ let same_picture =
     "current selection",
     List.equal(Id.equal, selection_ids, s.selection_ids),
   );
-  require(
-    "current missing shards",
-    Poly.equal(Segment.global_missing_shards(segment), s.missing_shards),
-  );
-  let fresh = MakeTerm.go_impl(segment);
-  Edit.check_records(
-    (field, same) => require("display " ++ field, same),
-    {
-      term: MakeTerm.go(segment).term,
-      terms: s.terms,
-      projectors: s.projectors,
-      projector_list: s.projector_list,
-      term_data: s.term_data,
-    },
-    fresh,
-  );
+  let fresh = Edit.check_display(~check=require, s, segment);
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } = fresh;
   let draw = paint(~globals, ~statics, editor);
   Poly.equal(
     draw(s),
-    draw({
-      ...s,
-      segment,
-      selection_ids,
-      terms,
-      term_data,
-      projectors,
-      projector_list,
-      measured: whole,
-    }),
+    TypingWork.from_scratch(() =>
+      draw({
+        ...s,
+        segment,
+        selection_ids,
+        terms,
+        term_data,
+        projectors,
+        projector_list,
+        measured: whole,
+      })
+    ),
   );
 };
 
@@ -237,6 +243,24 @@ let shifted = () => {
   Alcotest.(
     check(bool, "line shared", true, phys_equal(get(old), get(now)))
   );
+  /* A second view with the same first piece can stop early, or
+     continue with completely different text after this newline. */
+  let first = List.hd_exn(row);
+  require(
+    "no match for a fragment",
+    Option.is_none(Measured.line_at([first], now)),
+  );
+  let suffix = Test_Memo.parse_segment("2");
+  let (_, rest) = Measured.line_at(row @ suffix, now) |> Option.value_exn;
+  require("the caller's suffix", phys_equal(suffix, rest));
+  let id = Piece.id(first);
+  let shards = map => Measured.shards(id, map) |> Option.value_exn;
+  let original = shards(old);
+  require(
+    "same placement for both marks",
+    phys_equal(original, shards(old)),
+  );
+  require("new placement after Enter", !Poly.equal(original, shards(now)));
   check(Segment.ids(before), after, Id.Map.empty, Id.Map.empty, now);
 };
 
@@ -292,6 +316,8 @@ let same_ancestors = (~info_map, measured, whole) =>
     info_map,
     ~f=(~key as id, ~data as info) => {
       let parents = Language.Info.ancestors_of(info);
+      let past_parent = id =>
+        !Option.exists(List.hd(parents), ~f=Id.equal(id));
       let shown =
         List.find([id, ...parents], ~f=id =>
           Option.is_some(Measured.find_opt_by_id(id, whole))
@@ -301,6 +327,11 @@ let same_ancestors = (~info_map, measured, whole) =>
         Language.Info.parent_id_of(info),
         List.hd(parents),
       )
+      && Option.equal(
+           Id.equal,
+           Language.Info.find_ancestor(~within=2, ~f=past_parent, info),
+           List.find(List.take(parents, 2), ~f=past_parent),
+         )
       && Option.equal(
            Id.equal,
            ErrorSites.located(~info_map, ~measured, id),
@@ -383,6 +414,8 @@ let history = ((member, spec, paste, redo)) => {
   frame(initial, statics);
   let step = (model, a) => {
     let next = Test_Undo.apply(model, a);
+    /* A result can be displayed between the keystroke and redraw. */
+    Edit.display_result();
     frame(next, statics);
     next;
   };
@@ -425,6 +458,8 @@ let pages =
     history,
   );
 
+/* A new type check or a change of display settings can recolour the
+   same syntax. Only a drawing with the same answers may be reused. */
 let draw_code =
     (
       ~refine_sort=(_, x) => x,
@@ -485,6 +520,39 @@ let recolour = () => {
   );
   pictures("unparsed buffer", s, [[], [id], []], (buffer_ids, m) =>
     draw_code(~buffer_ids, s, m)
+  );
+  /* Each answer can change without the other. A derivation sort
+     stays consistent with the original expression. */
+  pictures("sort alone", s, [false, true, false], (use, m) =>
+    draw_code(
+      ~refine_sort=
+        (k, sort) => use && Id.equal(k, id) ? Sort.Drv(Pat) : sort,
+      s,
+      m,
+    )
+  );
+  let data = Id.Map.find_exn(s.term_data, id);
+  let term_data =
+    Id.Map.set(
+      s.term_data,
+      ~key=id,
+      ~data={
+        ...data,
+        sort: Pat,
+      },
+    );
+  pictures(
+    "consistency alone",
+    s,
+    [s.term_data, term_data, s.term_data],
+    (term_data, m) =>
+    draw_code(
+      {
+        ...s,
+        term_data,
+      },
+      m,
+    )
   );
   let settings = Web.Settings.Model.init;
   pictures("whitespace", s, [true, false, true], (secondary_icons, m) =>
@@ -622,9 +690,9 @@ let marks = () => {
     measured: Measured.of_segment(s.segment, s.shape_map, s.refractor_rows),
   };
   /* A single sign can be the whole term or have an arm on either side. */
-  let count = tile =>
+  let count = (~syntax=s, tile) =>
     List.length(
-      Web.Arms.term(~syntax=s, ~font_metrics=Web.FontMetrics.init, tile),
+      Web.Arms.term(~syntax, ~font_metrics=Web.FontMetrics.init, tile),
     );
   let plus =
     Test_Editing.find_tiles_by_label(["+"], s.segment) |> List.hd_exn;
@@ -640,6 +708,11 @@ let marks = () => {
   Alcotest.(
     check(bool, "reused the mark", true, phys_equal(first, mark(s)))
   );
+  let missing = {
+    ...s,
+    term_data: Id.Map.remove(s.term_data, tile.id),
+  };
+  require("a removed term has no mark", count(~syntax=missing, tile) == 0);
   let compare = (claim, draw) => {
     let actual = H.unsafe_convert_exn(draw(s));
     require(
@@ -664,6 +737,47 @@ let marks = () => {
       s,
     )
   );
+};
+
+/* A label's mark follows its projection only while the dot is visible.
+   Reuse the list of marked ids through a new type check and a fold. */
+let visibility = () => {
+  let z = Test_Memo.parse_zipper("let t=(a=1) in t.c");
+  let s = CachedSyntax.init(z);
+  let info_map = EditorWork.statics(~is_dynamic_term=false, z).info_map;
+  let tile =
+    Test_Editing.find_tiles_by_label(["c"], s.segment) |> List.hd_exn;
+  let ids = [tile.id];
+  let require_sites = (info_map, measured, expected) => {
+    let draw = () => ErrorSites.drawn(~info_map, ~measured, ids);
+    let actual = draw();
+    require(
+      "sites match a fresh search",
+      List.equal(Id.equal, actual, TypingWork.from_scratch(draw)),
+    );
+    require(
+      "mark on the intended tile",
+      List.equal(Id.equal, actual, expected),
+    );
+  };
+  let dot =
+    Test_Editing.find_tiles_by_label(["."], s.segment) |> List.hd_exn;
+  require_sites(Id.Map.empty, s.measured, ids);
+  require_sites(info_map, s.measured, [dot.id]);
+  let show = measured => ErrorSites.drawn(~info_map, ~measured, ids);
+  let fresh = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
+  require(
+    "the same sites survive a fresh layout",
+    phys_equal(show(s.measured), show(fresh)),
+  );
+  require_sites(
+    info_map,
+    Measured.of_segment([Tile(tile)], Id.Map.empty, Id.Map.empty),
+    ids,
+  );
+  require_sites(info_map, s.measured, [dot.id]);
+  require_sites(info_map, Measured.empty, []);
+  require_sites(info_map, s.measured, [dot.id]);
 };
 
 /* Swapping two equally wide tokens leaves every width and every line
@@ -691,8 +805,16 @@ let exchange = () => {
   check(Segment.ids(before), after, Id.Map.empty, Id.Map.empty, m);
   /* The same id on different lines has no single owner. Test the
      initial index and an update with one surviving line. */
-  let shared = (~previous=?, piece) => {
-    let seg = lines(piece, piece);
+  /* Use the two different shards of a pair. Repeating one shard
+     would be a malformed tile, rejected even by the whole reader. */
+  let pair =
+    switch (List.hd_exn(Test_Memo.parse_segment("(1)"))) {
+    | Piece.Tile(t) => t
+    | _ => Alcotest.fail("expected parentheses")
+    };
+  let shard = i => Piece.Tile(Tile.shard_of(pair, i));
+  let seg = lines(shard(0), shard(1));
+  let shared = (~previous=?, prior) => {
     let m =
       Measured.of_program_segment(
         ~previous?,
@@ -700,10 +822,13 @@ let exchange = () => {
         Id.Map.empty,
         Id.Map.empty,
       );
-    check(Segment.ids(before), seg, Id.Map.empty, Id.Map.empty, m);
+    check(Segment.ids(prior), seg, Id.Map.empty, Id.Map.empty, m);
   };
-  shared(a);
-  shared(~previous, b);
+  shared(before);
+  let prior = lines(shard(0), b);
+  let previous =
+    Measured.of_program_segment(prior, Id.Map.empty, Id.Map.empty);
+  shared(~previous, prior);
 };
 
 /* A mark can reach its two ends in the opposite order to the
@@ -1184,6 +1309,11 @@ let tests = (
       List.iter([2, 4], ~f=n => ignore(wrap(("let y = 1 in y", 4, n, "{"))))
     ),
     Alcotest.test_case("one mark with its ends reversed", `Quick, reversed),
+    Alcotest.test_case(
+      "a projection disappears before its label",
+      `Quick,
+      visibility,
+    ),
     Alcotest.test_case("two ids exchange lines", `Quick, exchange),
     Alcotest.test_case("a mark belongs to this frame", `Quick, marks),
     Alcotest.test_case("the same line can change colour", `Quick, recolour),

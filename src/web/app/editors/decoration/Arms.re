@@ -237,7 +237,7 @@ let paths =
     let path_cls = ["child-line", Sort.class_of(sort)] @ line_clss;
     let hx = Float.abs(ShardDec.offset_of(fst(rep_tips(tiles))));
     let min_col = min_col(~first, ~last, ~rows);
-    let shard_rows = Shards.split_by_row(shards);
+    let shard_rows = Shards.split_by_row(~measurement=snd, shards);
     List.concat([
       l_path(
         ~flip=false,
@@ -371,6 +371,7 @@ let tiles_of_term = (~term_data, ~measured, (id, any_term)) => {
       switch (Language.Typ.written_term(ty)) {
       | ProdProjection(_)
       | Path(Select(_)) => true
+      /* Only selections and projections introduce a label arm here. */
       | _ => false
       }
     | Exp(_)

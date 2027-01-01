@@ -527,7 +527,7 @@ let used_in_body = (source): list(string) => {
   | Fun(_, body, _, _) =>
     switch (Language.Id.Map.find(statics(e), Language.Exp.rep_id(body))) {
     | Some(InfoExp({ co_ctx, _ })) =>
-      co_ctx
+      co_ctx.uses
       |> List.map(~f=fst)
       |> List.dedup_and_sort(~compare=String.compare)
     | _ => Alcotest.fail("no expression info for the body of " ++ source)
@@ -1135,7 +1135,7 @@ let test_item_scope_references_are_variables =
         |> List.concat_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
              | InfoMod({ scope_co_ctx, _ }) =>
-               List.concat_map(~f=snd, scope_co_ctx)
+               List.concat_map(~f=snd, scope_co_ctx.uses)
              | _ => []
              }
            );
@@ -2853,7 +2853,11 @@ let test_error_sig_module_member_roots_path =
     {|module P = { type U = Bool } in
 module M : { module P : { type U = Int }; let x : P.U } = { module P = { type U = Int }; let x = true } in
 M.x|},
-    is_int_vs(Bool),
+    fun
+    | Language.Mark.ExpectationMismatch({ ana, syn, _ }) =>
+      String.equal(Language.Typ.pretty_print(ana), "P.U")
+      && String.equal(Language.Typ.pretty_print(syn), "Bool")
+    | _ => false,
   );
 
 /* The middle of a path names a sub-module; only its end names a type. */
@@ -2963,11 +2967,11 @@ f({ let x = 1; type x = { type U = Bool } })(true)|},
     Some(bool()),
   );
 
-/* `type T = T` is an error, and T is unknown. */
+/* `type T = Id(T)` is an error, and T is unknown. */
 let test_self_looping_type_member_is_a_mismatch =
   has_mark_test(
     "A type member that is only itself is an error, and fits any type",
-    {|let g = fun (m : { type T = T; let v : T }) -> (m.v : { let q : Int }) in g|},
+    {|type Id(a) = a in let g = fun (m : { type T = Id(T); let v : T }) -> (m.v : { let q : Int }) in g|},
     fun
     | Language.Mark.TypOnlyItself("T") => true
     | _ => false,
@@ -4610,25 +4614,35 @@ let test_sig_module_unknown =
     {|module M : { module N } = { module N = { let x = 1 } } in M.N.x + 1|},
   );
 
-let test_sig_shadowing_does_not_capture_outer_poly =
+let test_sig_type_shadows_parameter =
   reports_errors(
-    1,
-    "A signature's type member does not capture a type parameter around it that an earlier member names",
+    0,
+    "A signature's type member hides an outer parameter in an earlier type member",
     {|let f : poly a -> { type F(b) = (a, b); type a = Bool; type G(b) = F(b); let x : G(String) } = typfun a -> { type F(b) = (a, b); type a = Bool; type G(b) = F(b); let x = (true, "hi") } in (f@<Int>).x|},
   );
 
-let test_sig_shadowing_does_not_capture_outer_sig_member =
+let test_sig_type_shadows_outer_member =
   fully_consistent_typecheck(
-    "A signature's type member does not capture one of the signature around it that an earlier member names",
-    {|let m : { type T = Int; let n : { type A = T; type T = Bool; type C = A; let x : C } } = { type T = Int; let n = { type A = T; type T = Bool; type C = A; let x = 1 } } in m.n.x + 1|},
-    Some(int()),
+    "An earlier type member sees the local type in a nested signature",
+    {|let m : { type T = Int; let n : { type A = T; type T = Bool; type C = A; let x : C } } = { type T = Int; let n = { type A = T; type T = Bool; type C = A; let x = true } } in m.n.x|},
+    Some(bool()),
   );
 
-let test_sig_unbound_not_captured_by_later_member =
-  reports_errors(
-    1,
-    "A name that a signature's type member leaves unbound is not one declared below it",
-    {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|},
+let test_sig_type_refers_forward =
+  Alcotest.test_case(
+    "A later type determines the mismatch at a use of the earlier one",
+    `Quick,
+    () => {
+      let source = {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|};
+      let check = (where, marks) =>
+        Alcotest.(check(list(string)))(
+          where,
+          ["ExpectationMismatch"],
+          List.map(marks, ~f=Language.Mark.Variants.to_name),
+        );
+      check("at m.x", marks_at(source, is_dot));
+      check("in the whole program", marks_of(source));
+    },
   );
 
 let test_sig_recursive_sig_member =
@@ -4828,7 +4842,9 @@ let test_nested_module_definitions_checked_once = {
    signature, so it is the member's definition. */
 let test_sig_type_member_in_scope =
   Alcotest.test_case(
-    "a signature's type member is in scope in the items after it", `Quick, () =>
+    "a signature's type member scopes over type items and later values",
+    `Quick,
+    () =>
     List.iter(
       [
         (
@@ -4864,19 +4880,19 @@ let test_sig_type_member_in_scope =
           "Int",
           {|type T = Bool in module M : { type T = Int; let x : T } = { type T = Int; let x = 3 } in M.x|},
         ),
-        /* [U] is the outer [T], also where the member [T] shadows it */
+        /* The local [T] is visible in the earlier definition of [U]. */
         (
-          "Bool",
-          {|type T = Bool in module M : { type U = T; type T = Int; let x : U; let y : T } = { type U = T; type T = Int; let x = true; let y = 3 } in M.x && true|},
+          "Int",
+          {|type T = Bool in module M : { type U = T; type T = Int; let x : U; let y : T } = { type U = T; type T = Int; let x = 2; let y = 3 } in M.x + 1|},
         ),
         (
           "Bool",
           {|type T = Bool in type U = T in let m : { type T = Int; let x : U; let y : T } = { type T = Int; let x = true; let y = 2 } in m.x && true|},
         ),
-        /* a nested signature sees the outer signature's members */
+        /* The nested signature has its own group. */
         (
-          "Int",
-          {|module M : { type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T } } = { type T = Int; let n = { type U = T; type T = Bool; let y = 3; let z = true } } in M.n.y|},
+          "Bool",
+          {|module M : { type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T } } = { type T = Int; let n = { type U = T; type T = Bool; let y = false; let z = true } } in M.n.y|},
         ),
         (
           "(Bool, Int)",
@@ -5669,7 +5685,7 @@ let test_path_root_by_namespace =
           [],
         ),
         (
-          {|module M = { type T = Int } in type S = { type M = M; let x : M.T } in fun (m : S) -> m.x + 1|},
+          {|type Id(a) = a in module M = { type T = Int } in type S = { type M = Id(M); let x : M.T } in fun (m : S) -> m.x + 1|},
           ["TypOnlyItself"],
         ),
         (
@@ -5685,7 +5701,10 @@ let test_path_root_by_namespace =
           {|module M = { type T = Int } in type M = + Nil + Cons(M) in let x : M.T = 1 in x|},
           [],
         ),
-        ({|type S = { type M = M; let x : M..T } in 1|}, ["TypOnlyItself"]),
+        (
+          {|type Id(a) = a in type S = { type M = Id(M); let x : M..T } in 1|},
+          ["TypOnlyItself"],
+        ),
       ],
       ~f=((program, marks)) =>
       Alcotest.(check(list(string)))(
@@ -6405,9 +6424,9 @@ let tests = (
     test_sig_module_names_types_above,
     test_sig_module_unknown,
     test_name_twice_in_pattern,
-    test_sig_shadowing_does_not_capture_outer_poly,
-    test_sig_shadowing_does_not_capture_outer_sig_member,
-    test_sig_unbound_not_captured_by_later_member,
+    test_sig_type_shadows_parameter,
+    test_sig_type_shadows_outer_member,
+    test_sig_type_refers_forward,
     test_sig_recursive_sig_member,
     test_module_shadowing_tvar_keeps_variable_types,
     test_ascription_under_shadowing_module_keeps_expected_type,
@@ -6576,6 +6595,98 @@ let tests = (
     test_type_hole_head_stands_for_missing_members,
     test_hole_fn_shorthand_stands_for_missing_members,
     test_path_root_by_namespace,
+    Alcotest.test_case(
+      "Sealing hides a type even when a module or value of the same name stays visible",
+      `Quick,
+      () => {
+        /* A sealed argument's elaborated type must not retain a TypeRoot
+           for a type member that the signature hid, even when a module or
+           value of the same name stays visible. */
+        let sealed_arg_x_typ = (~pred, src) => {
+          Alcotest.(check(list(string)))(
+            "no static errors: " ++ src,
+            [],
+            List.map(marks_of(src), ~f=Language.Mark.show),
+          );
+          let infos = exp_infos_at(src, pred);
+          let outer = List.hd_exn(infos);
+          switch (Language.Typ.head_sig(outer.ctx, outer.elab_syn_ty)) {
+          | Some(s) =>
+            switch (
+              Language.Sig.find_value(
+                Language.Sig.members(Language.Sig.items(s)),
+                "x",
+              )
+            ) {
+            | Some(ty) => ty
+            | None =>
+              Alcotest.fail("no member x in sealed signature: " ++ src)
+            }
+          | None => Alcotest.fail("expected signature type: " ++ src)
+          };
+        };
+        let is_module_with_x =
+          fun
+          | Language.Info.InfoExp({
+              user_term: { term: Module(items), _ },
+              _,
+            }) =>
+            List.exists(items, ~f=item =>
+              List.mem(Language.Mod.labels(item), "x", ~equal=String.equal)
+            )
+          /* Only the literal argument defining x carries the view we inspect. */
+          | _ => false;
+        let is_sealed_a0 =
+          fun
+          | Language.Info.InfoExp({
+              user_term: { term: Constructor("A0", _), _ },
+              _,
+            }) =>
+            true
+          /* The only ascribed receiver in this fixture is the use of A0. */
+          | _ => false;
+        let int_arrow_int = arrow(int(), int());
+        let check_resolved = (label, ~pred, src) => {
+          let ty = sealed_arg_x_typ(~pred, src);
+          Alcotest.(check(bool))(
+            label ++ ": got " ++ Language.Typ.pretty_print(ty),
+            true,
+            Language.Equality.semantic.typ(ty, int_arrow_int),
+          );
+          Alcotest.(check(bool))(
+            label ++ ": no dangling member ref",
+            false,
+            Language.Typ.needs_owner(ty),
+          );
+        };
+        check_resolved(
+          "hidden type T alongside kept module T",
+          ~pred=is_module_with_x,
+          "let f(m : { module T : {}; let x : ? }) = m.x(\"hello\") in f({ type T = Int; module T = {}; let x : T -> Int = fun y -> y + 1 })",
+        );
+        check_resolved(
+          "hidden type t alongside kept value t",
+          ~pred=is_module_with_x,
+          "let f(m : { let t : Int; let x : ? }) = m.x(\"hello\") in f({ type t = Int; let t = 1; let x : t -> Int = fun y -> y + 1 })",
+        );
+        check_resolved(
+          "hidden M.T alongside kept module M.T",
+          ~pred=is_sealed_a0,
+          "module A0 = { module M = { type T = Int; module T = {} }; let x : M.T -> Int = fun y -> y + 1 } in (A0 : { module M : { module T : {} }; let x : ? }).x(\"hello\")",
+        );
+        /* When type T itself stays visible alongside module T, T is kept. */
+        let kept =
+          sealed_arg_x_typ(
+            ~pred=is_module_with_x,
+            "let f(m : { type T; module T : {}; let x : ? }) = m in f({ type T = Int; module T = {}; let x : T -> Int = fun y -> y + 1 })",
+          );
+        Alcotest.(check(bool))(
+          "kept type T stays T -> Int",
+          true,
+          Language.Typ.needs_owner(kept),
+        );
+      },
+    ),
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name

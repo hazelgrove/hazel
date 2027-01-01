@@ -66,8 +66,8 @@ let assistant_tab =
   tab_of(
     ~panel=HelpfulAssistant,
     ~cls=["assistant-button"],
-    ~icon=Icons.hazelnut_agent,
-    ~tooltip="Open Hazel Coding Agent",
+    ~icon=Icons.filbert,
+    ~tooltip="Open Filbert, Hazel’s coding agent",
     ~globals,
     ~state,
   );
@@ -430,8 +430,8 @@ let view =
       ~signal,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) => {
-  let problem_collection =
-    Haz3lcore.ProblemCollection.make(
+  let (counts, problem_collection) =
+    Haz3lcore.ProblemCollection.prepare(
       ~display_warnings=globals.settings.core.display_warnings,
       List.map(
         ~f=
@@ -452,7 +452,6 @@ let view =
         problem_editors,
       ),
     );
-  let counts = problem_collection.counts;
   /* See Page.calculate: use the live selection so Prelude/Setup focus
      doesn't show up as "in a derivation" via the stale model.pos. */
   let derivation_info =
@@ -472,6 +471,8 @@ let view =
         [
           resize_handle(),
           switch (panel) {
+          | LanguageDocumentation when !Cursor.has_caret(cursor) =>
+            ExplainThis.view_empty(~globals)
           | LanguageDocumentation =>
             ExplainThis.view(
               ~globals,
@@ -502,7 +503,7 @@ let view =
             ProblemSidebar.view(
               ~globals,
               ~cursor,
-              ~collection=problem_collection,
+              ~collection=Lazy.force(problem_collection),
             )
           | TaskReference(context) =>
             TutorialReferencePanel.view(

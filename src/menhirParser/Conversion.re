@@ -642,40 +642,47 @@ module rec Exp: {
       exp,
     )
   /* As MakeTerm reads the token in label position */
-  and label_of_menhir_ast = (exp: AST.exp): Language.Grammar.label_t(bool) =>
+  and label_of_menhir_ast =
+      (~error=?, exp: AST.exp): Language.Grammar.label_t(bool) =>
     switch (exp) {
     | Var(s)
     | Label(s)
     | Constructor(s, None) => IndicatedG.Label.label(s)
+    | EmptyHole => IndicatedG.Label.empty_hole()
+    /* A lone entry stands for itself. A TupLabel still converts to a tuple. */
+    | TupleExp([e]) => label_of_menhir_ast(~error?, e)
+    | IndicationExp(l) =>
+      let label = label_of_menhir_ast(~error?, l);
+      switch (label.term) {
+      /* An indication inside an ill-sorted mark stays on its contents. */
+      | MultiHole(_) when Option.is_some(error) => label
+      | Label(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ExplicitNonlabel
+      | Invalid(_) => {
+          ...label,
+          annotation: true,
+        }
+      };
+    | DynamicErrorHole(inner, _) =>
+      label_of_menhir_ast(~error=Option.value(error, ~default=exp), inner)
+    /* Only a name or a hole can carry an error mark. Keep every other
+       marked form whole, converting the outermost mark just once. */
+    | _ when Option.is_some(error) =>
+      IndicatedG.Label.multi_hole([
+        Exp(of_menhir_ast(Option.value_exn(error))),
+      ])
     | ExplicitNonlabel
     | Deferral => IndicatedG.Label.explicit_non_label()
-    | EmptyHole => IndicatedG.Label.empty_hole()
     | InvalidExp(s)
     | LivelitName(s) => IndicatedG.Label.invalid(s)
-    /* A lone entry stands for itself. A TupLabel still converts to a tuple. */
-    | TupleExp([e]) => label_of_menhir_ast(e)
-    | IndicationExp(l) => {
-        ...label_of_menhir_ast(l),
-        annotation: true,
-      }
     /* a literal is one token, which MakeTerm keeps as an invalid label */
     | Atom(c) => IndicatedG.Label.invalid(Language.Atom.to_literal(c))
     | Undefined => IndicatedG.Label.invalid(Language.Token.undefined)
     | TupleExp([]) => IndicatedG.Label.invalid("()")
     | ListExp([]) => IndicatedG.Label.invalid("[]")
     | Module([]) => IndicatedG.Label.invalid("{}")
-    /* The error mark a name can carry: `x. <<y ? `DivideByZero`>>` still names
-       `y`. Under one, any other form is ill-sorted and stays whole. */
-    | DynamicErrorHole(inner, _) =>
-      let label = label_of_menhir_ast(inner);
-      switch (label.term) {
-      | Label(_)
-      | EmptyHole => label
-      | ExplicitNonlabel
-      | Invalid(_)
-      | MultiHole(_) =>
-        IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
-      };
     | ParenExp(_)
     | Constructor(_, Some(_))
     | ListExp(_)
@@ -1050,16 +1057,16 @@ and Typ: {
   /* As MakeTerm reads the token in label position */
   and label_of_menhir_ast = (typ: AST.typ): Language.Grammar.label_t(bool) =>
     switch (typ) {
-    | TypVar(s)
     | LabelType(s) => IndicatedG.Label.label(s)
-    /* base type names lex as types, but MakeTerm reads them as names */
-    | IntType => IndicatedG.Label.label("Int")
-    | SIntType => IndicatedG.Label.label("SInt")
-    | StringType => IndicatedG.Label.label("String")
-    | FloatType => IndicatedG.Label.label("Float")
-    | BoolType => IndicatedG.Label.label("Bool")
-    | NatType => IndicatedG.Label.label("Nat")
-    | VoidType => IndicatedG.Label.label("Void")
+    | TypVar(_)
+    | IntType
+    | SIntType
+    | StringType
+    | FloatType
+    | BoolType
+    | NatType
+    | VoidType =>
+      IndicatedG.Label.label(Option.value_exn(AST.name_of_typ(typ)))
     | ExplicitNonlabelType => IndicatedG.Label.explicit_non_label()
     | UnknownType(EmptyHole) => IndicatedG.Label.empty_hole()
     | InvalidTyp(s) => IndicatedG.Label.invalid(s)
@@ -1142,6 +1149,7 @@ and Typ: {
     | Parens(t) =>
       switch (Language.Grammar.written(t).term) {
       | Path(Narrow(p, t)) => PathAsc(of_core(p), of_core(t))
+      /* Only a path ascription has a dedicated parenthesized form. */
       | _ => ParenTyp(of_core(t))
       }
     | Label(s) => LabelType(s)
@@ -1216,6 +1224,10 @@ and TPat: {
       )
       |> multi_hole
     | VarTPat(s) => var(s)
+    | NonrecTPat(tp) => {
+        term: Nonrec(of_menhir_ast(tp)),
+        annotation: false,
+      }
     | ParamTPat(name, params) =>
       param(var(name), List.map(~f=of_menhir_ast, params))
     | TupleTPat(tps) => tuple(List.map(~f=of_menhir_ast, tps))
@@ -1229,6 +1241,7 @@ and TPat: {
     switch (head.term) {
     | Var(x) => Language.TyVar.written(x)
     | Invalid(s) => s
+    | Nonrec(inner)
     | Parens(inner)
     /* The Menhir AST has no curried heads, so a `Param` head's own
        parameters are dropped. */
@@ -1245,6 +1258,7 @@ and TPat: {
     | Param(head, params) =>
       ParamTPat(head_name(head), List.map(~f=of_core, params))
     | Tuple(tps) => TupleTPat(List.map(~f=of_core, tps))
+    | Nonrec(inner) => NonrecTPat(of_core(inner))
     | Parens(inner) => ParenTPat(of_core(inner))
     | Invalid(i) => InvalidTPat(i)
     | MultiHole(ts) =>

@@ -265,6 +265,11 @@ let dot_requires_module_or_tuple_parts: list(part) = [
   Text("Expected a module or tuple on the left of the dot"),
 ];
 
+let defined_later_parts = (name: string): list(part) => [
+  Code(name),
+  Text(" is not in scope here. It is defined further down"),
+];
+
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts = (name: Var.t): list(part) => [
   Text("Module "),
@@ -550,6 +555,7 @@ let core_mark_string =
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
+  | CtrExtraArg(name) => prn("Constructor %s takes no argument", name)
   | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
     expectation_message(~written_size?, ~is_undecided, ctx, ~ana, ~syn)
     ++ Option.value(signature_hint(ctx, ~ana, ~syn), ~default="")
@@ -740,6 +746,7 @@ let exp_mark_to_string =
   | ExpectedSignatureName
   | CtrPatMissingArg(_) => "(internal)"
   | ExpectedTheoremName
+  | CtrExtraArg(_)
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
@@ -790,6 +797,9 @@ let pat_marks_to_string =
 let typ_mark_string =
     (~as_root=false, ~projection=false, ctx: Ctx.t, m: Mark.t): string =>
   switch (m) {
+  | TypFreeTypeVariable(name)
+      when List.mem(ctx.type_items, name, ~equal=String.equal) =>
+    string_of_parts(ctx, defined_later_parts(name))
   | TypFreeTypeVariable(name) when as_root =>
     string_of_parts(ctx, free_path_root_parts(name))
   | TypFreeTypeVariable(name)
@@ -880,6 +890,7 @@ let typ_mark_string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
@@ -958,6 +969,7 @@ let sig_mark_string: Mark.t => string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
@@ -1022,6 +1034,7 @@ let tpat_mark_string: Mark.t => string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant

@@ -12,8 +12,8 @@ publish the definition with `type T = Int` or keep it private with `type T`.
 Writing `type T = ?` leaves the definition unknown.
 
 Signatures and labeled tuple types are distinct. For example, `{ let x : Int }`
-and `(x=Int)` are inconsistent. The slides `modules.hz`, `module-signatures.hz`
-and `hidden-types.hz` in `hazel-programs/docs/reference/` give examples.
+and `(x=Int)` are inconsistent. The slides `modules.hz` and `module-signatures.hz`
+in `hazel-programs/docs/reference/` give examples.
 
 ## Modules
 
@@ -42,10 +42,70 @@ An item can have any of these forms.
   to bind a module in a pattern.
 - An expression, which is run and is no member.
 
-An item sees the items before it. Where several bind one name the last is the
+A value sees the items before it. Where several bind one name the last is the
 member, and the items between them see the earlier one.
 
 In `{ let y = theorem t = true in 1 }`, the module exports `y` and the fact `t` stays local to the theorem’s body.
+
+### Types that refer to each other
+
+Type definitions in a module or signature can refer to one another in either order.
+
+```hazel
+module M = {
+  type Tree = + Node(Int, Forest);
+  type Forest = + Nil + Cons(Tree, Forest)
+} in
+let leaf : M.Tree = Node(1, Nil) in
+case leaf | Node(n, _) => n end
+```
+
+This returns `1`. The two types mean the same as the entries of this recursive tuple.
+
+```hazel
+type Both = (tree = + Node(Int, Both..forest),
+             forest = + Nil + Cons(Both..tree, Both..forest)) in
+let leaf : Both..tree = Node(1, Nil) in
+case leaf | Node(n, _) => n end
+```
+
+Following a cycle must reveal a type form. For example,
+`{ type A = B; type B = [A] }` works because following the definitions
+reaches a list. `{ type A = B; type B = A }` gives one error.
+Nested modules have their own declarations. Values and modules become
+available in order. A type alias can itself introduce constructors. In
+`{type A=B; let x=X; type B=+ X}`, A brings X into scope before x.
+
+In a type definition, if no preceding local type supplies a name, the
+first local definition further down wins over an outer one. Write
+`nonrec` to use only preceding items and outer names. A nonrec definition
+cannot participate in a cycle.
+
+```hazel
+type T = Int in
+module M = {
+  type A = T;
+  type nonrec B = T;
+  let x : T = 1;
+  type T = Bool
+} in
+((true : M.A), (M.x : M.B))
+```
+
+Here `M.A` is `Bool`, while `M.B` and `M.x` use the outer `Int`.
+A literal re-export `type T = T` also uses the previous `T`. So does
+`type T(a, b) = T(a, b)` with exactly the same parameters in order.
+Without an earlier binding, that `T` is unbound. A re-export leaves
+constructors unchanged. Like a nonrec definition, it cannot be part of
+a cycle. For example, `{type T=[A]; type T=T; type A=T}` gets an error
+because A names the re-export. Without the middle line A refers directly
+to the list type and the cycle is legal.
+
+The preceding-scope rule for a literal re-export also holds for
+`type … in` outside modules. Other definitions such as `type T = [T]`
+remain recursive. The word `nonrec` is reserved in type patterns, including a `typfun`
+parameter. If a program used `type nonrec = Int in (1 : nonrec)`, rename
+the type, for example to `N`. The word can still name a value, module or field.
 
 ### Using constructors outside a module
 
@@ -87,7 +147,7 @@ let y : M.Box(Int) = Box@<Int>(5) in
 
 The items of a signature are `let x : typ`, `type T`, `type T = typ` and
 `module M : typ`. The latter accepts any type, including a signature.
-An item may mention the types and modules before it. A value member without
+The same scope rules apply as in a module. A value member without
 an annotation has type `?`. A signature declares a name once. Values and modules
 share their names, and types have names of their own.
 
@@ -168,9 +228,10 @@ line's own binder, and closing never sees it as a free name:
 module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)
 ```
 
-`M.id` has the type `poly a -> a -> a`. A `module` quantifies nothing, neither
-an item nor a line `module N : S(a)`: there `a` is not found, and a polymorphic
-module is written `module N : poly a -> S(a)`. A free name in a `type` line is
+`M.id` has the type `poly a -> a -> a`. In a declaration or definition
+`module N : S(a)`, an unbound `a` is an error. Write
+`module N : poly a -> S(a)` to give `N` a type parameter.
+A free name in a `type` line is
 unbound too, and an item cannot name the type variables of its line (see *Implicit
 quantification* in `parameterized-types.md`).
 
@@ -264,12 +325,15 @@ parameters in parentheses, including on items of another module.
 
 ```hazel
 type Source(a) = { let value : a } in
-module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) } in
+module Twice(X : Source(a)) = { let pair = (X.value, X.value) } in
 module One = { let value = 1 } in
 Twice@<Int>(One).pair
 ```
 
-The result is `(1, 1)`. Each group supplies one `typfun` or `fun`.
+The result is `(1, 1)`. A module function quantifies the same names as a
+`let`, including when it is a member. Here `Source(a)` supplies the first use
+of `a`, so the definition means `module Twice@<a>(X : Source(a)) = …`.
+Each group supplies one `typfun` or `fun`.
 A capitalized name such as `X` binds a parameter on a `module` header.
 In an ordinary `fun` pattern a capitalized name means a constructor,
 so use a lowercase name for the same binding when expanding the definition.
@@ -309,6 +373,9 @@ checker marks `t`. A ticket from Red belongs to Red even though the desks
 start at the same number. A second name for `tickets` works too. If the
 function has type parameters, the type arguments also count. For instance,
 when `type N = Int`, `make@<N>(Red).T` and `make@<Int>(Alias).T` agree.
+
+For several arguments, `F(One, Two).T` is the same type whenever each argument
+has the same path in parameter order, including through labels or a name for the tuple.
 
 A path may contain further calls, selections from modules and constants.
 A signature view such as `(Big : Desk)` can explicitly drop extra members.
@@ -394,7 +461,7 @@ change the result.
 
 Two rules hold across the code:
 
-- **In a signature that has been read, an item names an earlier member by where it
+- **In a signature that has been read, an item names a sibling by where it
   is**, not by its name (`Grammar.member_ref`). So a signature can be copied, compared
   and substituted into, and no name is captured. `Sig.t` is `Open` as written and
   `Closed` once read; `ClosedSig.t` is abstract, and everything that needs a member's
@@ -411,6 +478,12 @@ definition of `x`. In `{ let x = 10 let y = 3 }`, completion recognizes
 both definitions and keeps the missing separator visible as a gap.
 `CanonicalCompletion.module_items` recognizes the openers and
 `CompositionGo.normalize_runs` handles whitespace between items.
+
+`TypeDecl` uses `Question.groups` to read mutually dependent equations together.
+Each group has one closed signature. A local type is a projection of it,
+so `Definition` can follow sibling references on demand and detect a cycle
+at the head. The exported signature keeps the individual equations.
+`Sig.read_in_order` leaves a recursive selection folded on a repeated lookup.
 
 Start with `Sig.re` for the members of a signature. `TypeDecl.close` reads a written
 one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `ModuleExp`

@@ -189,6 +189,8 @@ let class_of: t => string;
 let cls_of: t => Cls.t;
 let is_type_variable: (typ, TyVar.t) => bool;
 let is_type_parameter: tpat => bool;
+let builtin_function_type:
+  (~ctx: Ctx.t, ~syn_ty: Typ.t, Exp.term) => option(Typ.t);
 let cls_label: t => string;
 let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;
@@ -220,7 +222,9 @@ let map_ctx:
    type variables are quantified implicitly: they have no syntax to go to. */
 let ancestors_of: t => ancestors;
 let all_ancestors_of: t => ancestors;
-let find_ancestor: (~f: Util.Id.t => bool, t) => option(Util.Id.t);
+/* The first match among at most [within] written ancestors. */
+let find_ancestor:
+  (~within: int=?, ~f: Util.Id.t => bool, t) => option(Util.Id.t);
 let parent_id_of: t => option(Util.Id.t);
 let id_of: t => Util.Id.t;
 let marks_of: t => list(Mark.t);
