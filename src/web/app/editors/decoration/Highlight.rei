@@ -37,6 +37,7 @@ let of_segment:
     ~shape_init: ShardDec.tip,
     ~clss: list(string),
     ~sweep: bool=?,
+    ~path_attrs: list(Virtual_dom.Vdom.Attr.t)=?,
     Haz3lcore.Segment.t
   ) =>
   list(Util.WebUtil.Node.t);
@@ -75,6 +76,16 @@ let color:
     Haz3lcore.Id.t
   ) =>
   list(Util.WebUtil.Node.t);
+/* Use the segment being painted to supply its color and path attributes. */
+let colors_with_attrs:
+  (
+    ~font_metrics: FontMetrics.t,
+    ~syntax: Haz3lcore.CachedSyntax.t,
+    ~style:
+      ('a, Haz3lcore.Segment.t) => (string, list(Virtual_dom.Vdom.Attr.t)),
+    list((Haz3lcore.Id.t, 'a))
+  ) =>
+  Util.WebUtil.Node.t;
 let colors:
   (
     ~font_metrics: FontMetrics.t,
