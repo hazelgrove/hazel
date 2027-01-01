@@ -930,13 +930,7 @@ let sample_menu = (probe: Id.t, sample: Sample.t): OpenMenu.owner => {
 
 let step_into_sample =
     (~id: Id.t, ~parent, ~sample: Sample.t, ~ap_id: Id.t): Ui_effect.t(unit) => {
-  /* ap_id (from statics) enriched with the sample's recorded fn_name/def_id. */
-  let dyn = sample.frame;
-  let frame: CallStack.frame = {
-    id: ap_id,
-    name: Option.bind(dyn, ~f=(f: CallStack.frame) => f.name),
-    fn_def_id: Option.bind(dyn, ~f=(f: CallStack.frame) => f.fn_def_id),
-  };
+  let frame = CallStack.frame_at(ap_id, sample.frame);
   Effect.Many([
     OpenMenu.close(sample_menu(id, sample)),
     parent(Probe(StepInto(sample.call_stack, frame))),

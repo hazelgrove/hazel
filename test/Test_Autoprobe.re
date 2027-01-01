@@ -398,7 +398,15 @@ let check_breadcrumb = (~measured, ~info_map, refractors, expected) => {
     Option.is_some(expected),
     Option.is_some(button),
   );
-  Option.iter(button, ~f=b => H.trigger(~event_name="onpointerdown", b));
+  let scheduled = FocusEffect.scheduled^;
+  Exn.protect(
+    ~finally=() => FocusEffect.scheduled := scheduled,
+    ~f=
+      () =>
+        Option.iter(button, ~f=b =>
+          H.trigger(~event_name="onpointerdown", b)
+        ),
+  );
   check(
     bool,
     "breadcrumb destination",
@@ -554,6 +562,39 @@ let step_into_resolution =
            && String.equal(render(id), source)
          );
     let button = Option.value_map(destination, ~default=body_id, ~f=pattern);
+    /* Selecting a sample already shows its breadcrumb, before Step Into.
+       A fresh recording must also replace an id-only preview. */
+    Option.iter(
+      sample.frame,
+      ~f=_ => {
+        let select = (z, sample) =>
+          SampleFocusPerform.capture(
+            z,
+            Sample.capture_of_sample(sample),
+            Some(id),
+          );
+        let preview =
+          select(
+            zipper,
+            {
+              ...sample,
+              frame: None,
+            },
+          );
+        List.iter(
+          [zipper, preview],
+          ~f=z => {
+            let focused = select(z, sample);
+            check_breadcrumb(
+              ~measured=syntax.measured,
+              ~info_map,
+              focused.refractors,
+              Option.some_if(reachable, button),
+            );
+          },
+        );
+      },
+    );
     let jump =
       Option.value_map(List.hd(written), ~default=button, ~f=pattern);
     check_step(

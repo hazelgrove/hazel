@@ -888,6 +888,7 @@ module Capture = {
     probe_id: Id.t, /* the clicked sample's identity (with call_stack) */
     time: float,
     seq: int,
+    frame: option(CallStack.frame),
     call_stack: CallStack.t,
     step_start: int,
     step_end: int,
@@ -898,6 +899,7 @@ let capture_of_sample = (sample: t): Capture.t => {
   probe_id: sample.syntax_id,
   time: sample.time,
   seq: sample.seq,
+  frame: sample.frame,
   call_stack: sample.call_stack,
   step_start: sample.step_start,
   step_end: sample.step_end,

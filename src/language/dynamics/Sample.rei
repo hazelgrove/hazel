@@ -190,6 +190,7 @@ module Capture: {
     probe_id: Util.Id.t,
     time: float,
     seq: int,
+    frame: option(CallStack.frame),
     call_stack: CallStack.t,
     step_start: int,
     step_end: int,

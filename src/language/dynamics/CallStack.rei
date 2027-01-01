@@ -9,6 +9,7 @@ let equal_frame: (frame, frame) => bool;
 type t = list(frame);
 let equal: (t, t) => bool;
 let ids_of_stack: t => list(Util.Id.t);
+let frame_at: (Util.Id.t, option(frame)) => frame;
 let extend: (Util.Id.t, t) => t;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type elided_value =
