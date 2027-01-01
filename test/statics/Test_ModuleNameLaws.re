@@ -4764,7 +4764,10 @@ module Abstract = {
         ),
         ("labels", e => e.d.shadow),
         ("nested tuple parameters", e => e.d.other_first),
-        ("mixed projection call", e => e.d.other_first && fst(e.table)),
+        (
+          "mixed projection call",
+          e => e.d.other_first && e.d.shadow && fst(e.table),
+        ),
       ],
       "curried and uncurried calls agree exactly on the same arguments",
       e =>
