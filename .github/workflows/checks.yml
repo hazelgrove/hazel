@@ -30,9 +30,8 @@ on:
         default: true
       runs-on:
         description: >
-          JSON array of runner labels for Static checks and Fast checks.
-          Defaults to GitHub's ubuntu-24.04-arm so fork-ci.yml and
-          pre-land-full-tests.yml never run on self-hosted runners. Coverage and
+          JSON array of runner labels for Static checks and Fast checks on
+          the first attempt of a push. Defaults to ubuntu-24.04-arm. Coverage and
           Full tests always run on ubuntu-24.04-arm: the former leaves the
           self-hosted runners to the required checks, the latter keeps the
           hosted fallback switch cache warm on dev.
@@ -50,7 +49,11 @@ jobs:
   Static:
     name: Static checks
     if: ${{ inputs.run-static }}
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    # Check again here: a single-job re-run can reuse the original choice.
+    # Never accept self-hosted labels for a PR or a merge group.
+    runs-on: &check-runner >-
+      ${{ github.event_name == 'push' && github.run_attempt == 1
+          && fromJSON(inputs.runs-on) || 'ubuntu-24.04-arm' }}
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
@@ -97,7 +100,7 @@ jobs:
   Fast:
     name: Fast checks
     if: ${{ inputs.run-fast }}
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    runs-on: *check-runner
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
