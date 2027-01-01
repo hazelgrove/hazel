@@ -424,6 +424,16 @@ Wrapping or quoting a link preserves its target and the line of the opener.
   > done
   $ mv README.bak README.md
 
+Only whole keywords introduce the graph. Nodes can share their prefixes.
+
+  $ mkdir -p names/src/libs names/docs
+  $ echo '(library (name graph_utils)) (library (name flowchart_view) (libraries graph_utils))' > names/src/libs/dune
+  $ printf '%s\n' '`src/libs`' '```mermaid' 'graph LR' 'graph_utils --> flowchart_view' 'flowchart_ghost' '```' > names/docs/overview.md
+  $ ./check_docs.exe names
+  docs/overview.md:5: unknown library `flowchart_ghost` in dependency diagram
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+
 A virtual library is a dependency of its implementation, even without a
 libraries field. Both ends of the arrow already occur in the diagram.
 

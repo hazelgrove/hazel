@@ -885,6 +885,8 @@ let split_arrow line =
   in
   find 0
 
+let diagram_header = Str.regexp "\\(flowchart\\|graph\\)\\([ \t]\\|$\\)"
+
 let extract_first_mermaid_diagram lines =
   let start_line = ref 0 in
   let raw_lines = ref [] in
@@ -905,8 +907,7 @@ let extract_first_mermaid_diagram lines =
         if
           trimmed <> ""
           && (not (starts_with ~prefix:"%%" trimmed))
-          && (not (starts_with ~prefix:"flowchart" trimmed))
-          && not (starts_with ~prefix:"graph" trimmed)
+          && not (Str.string_match diagram_header trimmed 0)
         then
           match split_arrow trimmed with
           | Some (lhs, rhs) ->
