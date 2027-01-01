@@ -62,12 +62,16 @@ let historic = (before, key) =>
   | PasteClipboard => true
   };
 
-let start = () => {
+let start = (~can_restore=(_, _) => true, ()) => {
   let past = ref([]);
   let future = ref([]);
   let restore = (which, from, dest, before, after) =>
     switch (from^) {
     | [] => expect(which ++ " at the end", before, after)
+    | [saved, ..._] when !can_restore(before, saved) =>
+      if (!phys_equal(before, after)) {
+        wrong("history", which, "blocked action changed history");
+      }
     | [saved, ...rest] =>
       expect(which, saved, after);
       from := rest;
@@ -302,6 +306,87 @@ let formatted_selection =
     },
   );
 
+module TutorialHistory = {
+  open Test_SaveLeft;
+
+  let histories = {
+    open QCheck.Gen;
+    QCheck.make(
+      ~print=QCheck.Print.list(Law.show_step),
+      ~shrink=QCheck.Shrink.list,
+      {
+        let* last = int_range(1, 2);
+        list_size(int_range(4, 25), oneof_weighted(Law.editing(last)));
+      },
+    );
+  };
+
+  let slides = (m: History.Model.t) =>
+    switch (m.current.editors) {
+    | Tutorial(t) => t
+    | _ => QCheck.Test.fail_report("history left Tutorial")
+    };
+
+  /* Navigation may change only the lesson in view, including its caret. */
+  let only_current = (before, after) => {
+    let (a, b) = (slides(before), slides(after));
+    if (a.current != b.current) {
+      QCheck.Test.fail_report("undo or redo switched lessons");
+    };
+    List.iteri(a.exercises, ~f=(i, e) =>
+      if (i != a.current && !phys_equal(e, List.nth_exn(b.exercises, i))) {
+        QCheck.Test.fail_reportf("undo or redo changed hidden lesson %d", i);
+      }
+    );
+  };
+
+  /* A successful undo followed by redo gives back the same lesson. */
+  let round_trip = (before, undone) => {
+    let redone = run(undone, redo);
+    only_current(undone, redone);
+    expect("undo then redo", before, redone);
+    if (!Poly.equal(before.current.selection, redone.current.selection)) {
+      QCheck.Test.fail_report("undo then redo changed the active cell");
+    };
+  };
+
+  let holds = steps => TestStore.with_clean_store(() => {
+    let observe = start(~can_restore=(a,b) => slides(a).current == slides(b).current, ());
+    let take = (m, step: Law.step) => {
+      let play = (key, action) => {
+        let after = run(m, action);
+        observe(m, key, "", after);
+        after;
+      };
+      switch (step) {
+      | Edit =>
+        let edited = play(Edit(Paste(mark)), paste);
+        if (String.equal(Test_Undo.text_of(m), Test_Undo.text_of(edited))) {
+          QCheck.Test.fail_report("paste did not change the lesson");
+        };
+        edited;
+      | GoTo(i) => run(m, lesson(i))
+      | Undo =>
+        let after = play(Undo, undo);
+        only_current(m, after);
+        if (!phys_equal(m, after)) {round_trip(m, after)};
+        after;
+      | Redo =>
+        let after = play(Redo, redo);
+        only_current(m, after);
+        after;
+      | Save | Add(_) | GoToMode(_) => assert(false)
+      };
+    };
+    ignore(List.fold(steps, ~init=run(open_in(Tutorial), lesson_cell), ~f=take));
+    true;
+  }, ());
+
+  let tests = QuickAndSlow.law(~quick=8, ~count=200, ~parts=4,
+    "Undo and redo affect only the shown lesson and undo then redo restores it",
+    histories, holds);
+};
+
 let tests = (
   "History Law",
   [
@@ -309,10 +394,10 @@ let tests = (
     restored_offer,
     probe_cursor,
     ...law(
-         ~start,
+         ~start=() => start(),
          ~kinds=["history"],
          "Undo and redo restore every editor state",
        ),
   ]
-  @ [formatted_selection],
+  @ [formatted_selection] @ TutorialHistory.tests,
 );

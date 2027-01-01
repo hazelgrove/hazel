@@ -37,8 +37,24 @@ module Model = {
 module Update = {
   open Updated;
 
+  /* Only a move between two tutorial lessons is blocked. Undo can
+     still reach another mode or undo adding or deleting a scratchpad. */
+  let other_lesson = (from: Model.state, state: Model.state) =>
+    switch (from.editors, state.editors) {
+    | (Tutorial(a), Tutorial(b)) => a.current != b.current
+    | (Tutorial(_) | Scratch(_) | Documentation(_) | Config(_) | Exercises(_), _) => false
+    };
+
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
+    /* The page snapshot predates work on other lessons, including
+       caret moves and test results. Save only after putting them back. */
+    let state = switch (from.editors, state.editors) {
+    | (Tutorial(live), Tutorial(saved)) =>
+      let lesson = TutorialsMode.Model.get_current(saved);
+      {...state, editors: Tutorial(TutorialsMode.Model.put_current(live, lesson))};
+    | (Tutorial(_) | Scratch(_) | Documentation(_) | Config(_) | Exercises(_), _) => state
+    };
     SampleAnchor.restore_focus();
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
@@ -61,9 +77,8 @@ module Update = {
     switch (action) {
     | Globals(Undo) =>
       switch (model.undo_stack) {
-      | [] =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
+      | [] => model |> return_quiet
+      | [x, ..._] when other_lesson(model.current, x.model.state) => model |> return_quiet
       | [x, ...rest] =>
         Haz3lcore.FocusEffect.restore(x.model.focus);
         {
@@ -87,9 +102,8 @@ module Update = {
       }
     | Globals(Redo) =>
       switch (model.redo_stack) {
-      | [] =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
+      | [] => model |> return_quiet
+      | [x, ..._] when other_lesson(model.current, x.model.state) => model |> return_quiet
       | [x, ...rest] =>
         Haz3lcore.FocusEffect.restore(x.model.focus);
         {

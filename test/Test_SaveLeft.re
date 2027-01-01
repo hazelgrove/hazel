@@ -841,14 +841,20 @@ module Law = {
     | GoToMode(EditorMode.t);
 
   /* The slides are few, so that steps often come back to one. */
+  let editing = last => {
+    open QCheck.Gen;
+    [
+      (6, return(Edit)),
+      (6, map(i => GoTo(i), int_bound(last))),
+      (6, return(Undo)),
+      (4, return(Redo)),
+    ];
+  };
+
   let steps = {
     open QCheck.Gen;
     let step =
-      oneof_weighted([
-        (6, return(Edit)),
-        (6, map(i => GoTo(i), int_bound(2))),
-        (6, return(Undo)),
-        (4, return(Redo)),
+      oneof_weighted(editing(2) @ [
         (1, return(Save)),
         (
           2,
@@ -1060,8 +1066,10 @@ module Law = {
     | Undo =>
       switch (t.undo) {
       | [] => t
-      | [seen, ...rest] => {
-          page: run(t.page, undo),
+      | [seen, ...rest] =>
+        let page = run(t.page, undo);
+        phys_equal(page, t.page) ? t : {
+          page,
           seen,
           undo: rest,
           redo: [t.seen, ...t.redo],
@@ -1070,8 +1078,10 @@ module Law = {
     | Redo =>
       switch (t.redo) {
       | [] => t
-      | [seen, ...rest] => {
-          page: run(t.page, redo),
+      | [seen, ...rest] =>
+        let page = run(t.page, redo);
+        phys_equal(page, t.page) ? t : {
+          page,
           seen,
           undo: [t.seen, ...t.undo],
           redo: rest,

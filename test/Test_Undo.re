@@ -275,10 +275,7 @@ let tests = (
       `Quick,
       () => {
         let m0 = mk_model();
-        switch (apply(m0, undo)) {
-        | _ => fail("undo on an empty stack should raise InvalidAction")
-        | exception Updated.InvalidAction => ()
-        };
+        check(bool, "empty history", true, phys_equal(m0, apply(m0, undo)));
       },
     ),
     test_case(
@@ -299,10 +296,7 @@ let tests = (
         );
         check(int, "redo moved the entry back to undo", 1, undo_len(m3));
         check(int, "redo stack is empty again", 0, redo_len(m3));
-        switch (apply(m3, redo)) {
-        | _ => fail("redo with nothing to redo should raise InvalidAction")
-        | exception Updated.InvalidAction => ()
-        };
+        check(bool, "empty history", true, phys_equal(m3, apply(m3, redo)));
       },
     ),
     test_case(
