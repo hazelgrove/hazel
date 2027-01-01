@@ -447,22 +447,37 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
+  /* A chain of nested triggers needs the matching close at every level.
+     Index those followed by another close once, only for a file with
+     nested refractors whose original positions we are measuring. */
+  let closes_together =
+    lazy({
+      let paired = Array.create(~len=Array.length(toks), false);
+      let opens = ref([]);
+      Array.iteri(toks, ~f=(i, tok) =>
+        if (String.equal(tok.text, "(")) {
+          opens := [i, ...opens^];
+        } else if (String.equal(tok.text, ")")) {
+          switch (opens^) {
+          | [] => ()
+          | [start, ...rest] =>
+            opens := rest;
+            paired[start] =
+              i
+              + 1 < Array.length(toks)
+              && String.equal(toks[i + 1].text, ")");
+          };
+        }
+      );
+      paired;
+    });
   /* Only the inner pin survives when its invocation fills the entire
      outer operand. In ^^probe(^^probe(x) + 1) both pins survive. */
-  let shares_target = () => {
-    let rec closes_together = (i, depth) =>
-      switch (peek(i)) {
-      | None => false
-      | Some(")") when depth == 1 => peek(i + 1) == Some(")")
-      | Some(")") => closes_together(i + 1, depth - 1)
-      | Some("(") => closes_together(i + 1, depth + 1)
-      | Some(_) => closes_together(i + 1, depth)
-      };
+  let shares_target = () =>
     trigger_is_refractor(toks[idx^].text)
     && Option.exists(peek(2), ~f=trigger_is_refractor)
     && peek(3) == Some("(")
-    && closes_together(4, 1);
-  };
+    && Lazy.force(closes_together)[idx^ + 3];
   /* At file load the outer segment is remolded already. Inside a child,
      a type sum or tuple extension can straddle an ascription, as in
      (1 : A + B) and (a:A ... b). Paste settles children later. */
