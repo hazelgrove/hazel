@@ -313,7 +313,7 @@ let fold_spans_are_written = (text, spans, z) => {
         | Grout(_) => false
         }
       )
-    /* Each generated level contains exactly one fold or one integer. */
+    /* Each generated level contains exactly one fold or one atom. */
     | []
     | [_, _, ..._] => false
     };
@@ -324,11 +324,15 @@ let fold_spans_are_written = (text, spans, z) => {
 let folded_values = {
   open QCheck.Gen;
   let* depth = int_range(1, 3);
-  let* operand = int_bound(999);
+  /* A name may be an opening keyword until its next character is read. */
+  let* operand =
+    oneof([
+      map(Int.to_string, int_bound(999)),
+      oneof_list(["letter", "functor", "iffy", "testset"]),
+    ]);
   let+ probe = bool;
   let text =
-    List.fold(
-      List.init(depth, ~f=Fn.id), ~init=Int.to_string(operand), ~f=(s, _) =>
+    List.fold(List.init(depth, ~f=Fn.id), ~init=operand, ~f=(s, _) =>
       "^^fold(" ++ s ++ ")"
     );
   probe ? "^^probe(" ++ text ++ ")" : text;
@@ -802,6 +806,29 @@ let tests = (
           );
           check(bool, "under 250ms", true, ms < 250.);
         };
+      },
+    ),
+    test_case(
+      "a recovered name includes its keyword prefix",
+      `Quick,
+      () => {
+        let spans = ref(SourceSpans.empty);
+        let z =
+          MarkerParse.of_text(~spans, ~root=Exp, "letter;#")
+          |> Option.value_exn;
+        let name = List.hd_exn(Zipper.zip(z));
+        check(
+          bool,
+          "all of letter",
+          true,
+          SourceSpans.find(Piece.id(name), spans^)
+          == Some(
+               Measured.{
+                 origin: Util.Point.zero,
+                 last: Util.Point.mk(~row=0, ~col=6),
+               },
+             ),
+        );
       },
     ),
     test_case(

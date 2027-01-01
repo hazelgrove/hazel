@@ -630,6 +630,15 @@ let read =
     Option.map(record, ~f=(_, trigger, wrapper) =>
       projector := Some((trigger, wrapper))
     );
+  /* A word can change IDs as it grows, for instance when "let" becomes
+     "letter". Commit the token once, under the ID of its final spelling. */
+  let pending = ref(None);
+  let flush = () => {
+    Option.iter(Option.both(record, pending^), ~f=((write, (id, text))) =>
+      write(~id, text)
+    );
+    pending := None;
+  };
   /* A refractor's ')' belongs to no adjacent piece. A hole inserted just
      before a token has a position but consumes no input. */
   let record_keys = (~closes_trigger, keys, next: Zipper.t) =>
@@ -641,19 +650,30 @@ let read =
           | Outer => Left
           | Inner(_) => Right
           };
-        let id =
-          if (closes_trigger) {
-            Option.map(projector^, ~f=fst);
-          } else {
-            let+ (piece, before) = Relatives.pop(side, next.relatives);
-            switch (Siblings.neighbor(Left, before.siblings)) {
-            | Some(Grout(g)) => write(~id=g.id, "")
-            | Some(Tile(_) | Secondary(_) | Projector(_))
-            | None => ()
+        let text = String.concat(keys);
+        let landed =
+          closes_trigger ? None : Relatives.pop(side, next.relatives);
+        switch (landed) {
+        | None =>
+          flush();
+          let id = Option.map(projector^, ~f=fst);
+          write(~id?, text);
+        | Some((piece, before)) =>
+          let token =
+            switch (pending^, Piece.token_of(piece)) {
+            | (Some((_, prefix)), Some(token))
+                when String.equal(token, prefix ++ text) => token
+            | (None | Some(_), None | Some(_)) =>
+              flush();
+              text;
             };
-            Piece.id(piece);
+          switch (Siblings.neighbor(Left, before.siblings)) {
+          | Some(Grout(g)) => write(~id=g.id, "")
+          | Some(Tile(_) | Secondary(_) | Projector(_))
+          | None => ()
           };
-        write(~id?, String.concat(keys));
+          pending := Some((Piece.id(piece), token));
+        };
         Option.iter(
           Option.both(spans, projector^), ~f=((spans, (trigger, wrapper))) =>
           SourceSpans.materialize(spans, trigger, wrapper)
@@ -663,7 +683,9 @@ let read =
   let rec go = (~last, settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | _ when !within_budget() => Error(Budget_exceeded)
-    | [] => Ok((settled, put_back(z, cuts)))
+    | [] =>
+      flush();
+      Ok((settled, put_back(z, cuts)));
     | [_, ..._] =>
       projector := None;
       switch (type_keys(~on_projector?, ~loading, ~name, ~root, ~last, z, cs)) {
