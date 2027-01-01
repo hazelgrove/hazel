@@ -644,7 +644,6 @@ let edited_grout_cases = [
   ),
   edited_grout_fast_case(
     ~name="typ: in an unparenthesized tuple alias",
-    ~keyword_sorts=false,
     "type t = Int, Bool String in 1",
   ),
   edited_grout_fast_case(~name="tpat: alias binder", "type a b = Int in 1"),
@@ -657,9 +656,10 @@ let edited_grout_cases = [
 /* Fast and slow loads agree on everything the editor writes: programs
    typed through the simulated-typing parser (operator holes in every
    sort), saved as text, then loaded both ways. Require the fast path for
-   bare tuples. Some ascriptions still need recovery. Unlike EditedGrout, molds are not compared: after a type
-   hole the editor can mold an `->` as Any (`let x : Int Bool -> Int`),
-   which the reload reads as the type arrow it is. */
+   bare tuples. Some ascriptions still need recovery. Unlike EditedGrout,
+   molds are not compared: after a type hole the editor can mold an `->` as
+   Any (`let x : Int Bool -> Int`), which the reload reads as the type arrow
+   it is. */
 let fast_slow_case = (~require_fast, typed) =>
   test_case(
     typed,
