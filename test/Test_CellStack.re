@@ -2577,6 +2577,48 @@ let pending_panes = () =>
     check_waiting(only, [(true, false)]);
   });
 
+let probe_overlays = () =>
+  with_slide("let x = 1 in\nlet y = 2 in\n^^fold(x + y)", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let result = List.last_exn(rows).id;
+    let place = (m, id) =>
+      key(click(show(m, id), id, 0, 9), Probe(ToggleManual));
+    let both = place(place(m, x), y);
+    let opened = show(step(both, act(Close(x))), result);
+    check(
+      int,
+      "both probes still placed",
+      2,
+      List.length(zipper(opened).refractors.manuals),
+    );
+    let before = ProjectorView.ViewCache.candidates^;
+    let page =
+      draw_stack(
+        ~globals=opened.current.globals,
+        stack(opened),
+        code(opened).editor,
+      );
+    let has = (node, selector) => !List.is_empty(H.select(node, ~selector));
+    check(
+      list(pair(bool, bool)),
+      "a probe on y and a fold on the result",
+      [(true, false), (false, true)],
+      List.map(H.select(page, ~selector=".program-cell"), ~f=node =>
+        (
+          has(node, ".refractors .projector"),
+          has(node, ".projectors .projector"),
+        )
+      ),
+    );
+    check(
+      int,
+      "only the two visible candidates",
+      2,
+      ProjectorView.ViewCache.candidates^ - before,
+    );
+  });
+
 /* Draw two tests, leaving another closed. Count lookups in the overlay
    itself so a scan of the whole result in each pane fails this check. */
 let test_overlays = () =>
@@ -2823,6 +2865,11 @@ let tests = (
       "only the first waiting expression is active",
       `Quick,
       pending_panes,
+    ),
+    test_case(
+      "draw only local probes and projectors",
+      `Quick,
+      probe_overlays,
     ),
     test_case("pane buttons from the evaluation", `Quick, from_evaluation),
     test_case("zoom then jump between members", `Quick, jump_member),

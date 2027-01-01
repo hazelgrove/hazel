@@ -46,10 +46,12 @@ module ViewCache = {
   let last: ref(frame) = ref(mk_frame());
   let current: ref(frame) = ref(mk_frame());
 
+  let candidates = ref(0);
   let hits = ref(0);
   let misses = ref(0);
 
   let new_frame = () => {
+    candidates := 0;
     last := current^;
     current := mk_frame();
     hits := 0;
@@ -190,9 +192,9 @@ module Model = {
     let warnings_shown_at = shown_at(warning_ids);
     List.filter_map(
       ~f=
-        ((id, _)) => {
-          let* p = Id.Map.find(projectors, id);
-          let+ measurement = Measured.find_pr_opt(p, measured);
+        ((id, measurement)) => {
+          incr(ViewCache.candidates);
+          let+ p = Id.Map.find(projectors, id);
           let info =
             /* as the shapes were computed */
             ProjectorInfo.mk_info(
@@ -227,7 +229,8 @@ module Model = {
             elaborated,
           };
         },
-      Id.Map.to_alist(projectors),
+      /* Only the measurements are local to this pane. */
+      Id.Map.to_alist(measured.projectors),
     );
   };
 };

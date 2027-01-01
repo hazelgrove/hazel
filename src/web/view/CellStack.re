@@ -9,6 +9,7 @@ type t = {
   zoom: option(Id.t),
   ids: list(Id.t),
   panes: list((Id.t, CodeEditable.Model.t)),
+  probes: Id.Map.t(Refractors.Map.t),
   waiting: Id.Map.t(Language.EvalWorklist.t),
   running: option(Id.t),
   reports:
@@ -31,6 +32,7 @@ let restore = (~zoom=?, ids) => {
   ids,
   panes: [],
   reports: Id.Map.empty,
+  probes: Id.Map.empty,
   waiting: Id.Map.empty,
   running: None,
   layout: Measured.empty,
@@ -105,11 +107,11 @@ let layout =
 /* Resolve a hidden term against the whole slide, then send the mark
    to the pane that draws that piece. A pane cannot supply its own
    ancestors and must not look up every problem in the slide. */
-let owners = views => {
+let owners = (~segment, views) => {
   let index =
     lazy(
-      List.fold(views, ~init=Id.Map.empty, ~f=(map, (id, (_, seg, _))) =>
-        List.fold(Segment.ids(seg), ~init=map, ~f=(map, key) =>
+      List.fold(views, ~init=Id.Map.empty, ~f=(map, (id, view)) =>
+        List.fold(Segment.ids(segment(view)), ~init=map, ~f=(map, key) =>
           Id.Map.set(map, ~key, ~data=id)
         )
       )
@@ -370,7 +372,7 @@ let refresh = (s, whole: CellEditor.Model.t) => {
     let ordered = List.filter(wanted.ids, ~f=Id.Set.mem(displayed));
     let extra = List.filter(present, ~f=id => !Id.Set.mem(known, id));
     let views = List.map(cells, ~f=c => (c.id, Program.editor(p, c)));
-    let owner = owners(views);
+    let owner = owners(~segment=((_, seg, _)) => seg, views);
     let marks = distribute(w.editor.syntax, w.statics, owner);
     /* Only the overlays are local. The footer still uses the slide result. */
     let reports =
@@ -385,6 +387,11 @@ let refresh = (s, whole: CellEditor.Model.t) => {
       List.map(views, ~f=project(w, root, wanted, previous, marks));
     {
       reports,
+      probes:
+        terms_by_pane(
+          pane,
+          Refractors.entries(w.editor.state.zipper.refractors),
+        ),
       waiting,
       running,
       layout: w.editor.syntax.measured,
@@ -991,6 +998,30 @@ module View = {
     switch (s.panes) {
     | [] => [draw(~inject, ~selected, whole)]
     | panes =>
+      /* Actions index the slide's probes, including ones in closed panes. */
+      let probe_ids =
+        ProjectorPerform.refractor_list(whole.editor.editor.state.zipper);
+      let frozen =
+        switch (
+          CodeEditable.View.frozen_ids(
+            ~globals,
+            EvalResult.Model.latest_incr_eval(whole.result),
+          )
+        ) {
+        | [] => Id.Map.empty
+        | ids =>
+          let owner =
+            owners(
+              ~segment=
+                (local: CodeEditable.Model.t) => local.editor.syntax.segment,
+              panes,
+            );
+          by_pane(
+            term_owner(owner, whole.editor.editor.syntax.term_data),
+            id => Some(id),
+            ids,
+          );
+        };
       let count = List.length(panes);
       let toolbar =
         Node.div(
@@ -1036,6 +1067,15 @@ module View = {
                 /* Only Paste carries raw clipboard text to prepare at the live caret.
                    Every other key already carries its complete editor action. */
                 | a => stack_action(Here(a)),
+              ~decorations={
+                probes:
+                  Option.value(
+                    Id.Map.find(s.probes, id),
+                    ~default=Id.Map.empty,
+                  ),
+                probe_ids,
+                frozen: Id.Map.find_multi(frozen, id),
+              },
               ~pending=(
                 Option.value(
                   Id.Map.find(s.waiting, id),

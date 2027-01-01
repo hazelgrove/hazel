@@ -822,6 +822,17 @@ module View = {
     Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
   };
 
+  /* Candidates for one pane, with the slide-wide order used for focus. */
+  type decorations = {
+    probes: Haz3lcore.Refractors.Map.t,
+    probe_ids: list(Util.Id.t),
+    frozen: list(Util.Id.t),
+  };
+
+  let frozen_ids = (~globals: Globals.t, incr_eval) =>
+    globals.settings.show_incremental_deco
+      ? Language.IncrEval.frozen_ids(incr_eval) : [];
+
   let view =
       (
         ~globals: Globals.t,
@@ -833,6 +844,7 @@ module View = {
            An inline editor, e.g. a case pattern, has its own padding. */
         ~gutter: bool=false,
         ~cull: bool=false,
+        ~decorations=?,
         ~stack_key=?,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
@@ -965,15 +977,17 @@ module View = {
     /* never cull a cell that opted out: the range is measured on another
        cell */
     let visible = cull ? globals.live.visible_rows : None;
+    let (refractors, probe_ids) =
+      switch (decorations) {
+      | Some(d) => (d.probes, d.probe_ids)
+      | None => (
+          Refractors.entries(zipper.refractors),
+          ProjectorPerform.refractor_list(zipper),
+        )
+      };
     let refractor_data =
       RefractorView.mk_data(
-        ~refractors=
-          Id.Map.merge_skewed(
-            zipper.refractors.manuals |> Id.Map.of_list,
-            zipper.refractors.multis.ephemerals,
-            ~combine=(~key as _, _, b) =>
-            b
-          ),
+        ~refractors,
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
         ~statics=model.statics.info_map,
@@ -992,11 +1006,7 @@ module View = {
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
-        List.map(~f=fst, zipper.refractors.manuals)
-        @ List.map(
-            ~f=fst,
-            Id.Map.to_alist(zipper.refractors.multis.ephemerals),
-          ),
+        probe_ids,
       );
     let projectors =
       ProjectorView.all(
@@ -1033,8 +1043,10 @@ module View = {
           ~pending_eval_ids,
           ~visible?,
           ~show_active_eval,
-          ~show_frozen=globals.settings.show_incremental_deco,
-          incr_eval,
+          switch (decorations) {
+          | Some(d) => d.frozen
+          | None => frozen_ids(~globals, incr_eval)
+          },
         )
       );
     let overlays =

@@ -5,6 +5,7 @@ type t = {
   zoom: option(Id.t),
   ids: list(Id.t),
   panes: list((Id.t, CodeEditable.Model.t)),
+  probes: Id.Map.t(Refractors.Map.t),
   waiting: Id.Map.t(Language.EvalWorklist.t),
   running: option(Id.t),
   reports:

@@ -151,6 +151,16 @@ module View: {
   let at_edge: (Util.Direction.t, Haz3lcore.Zipper.t) => bool;
   let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
   let copy_selection: (~shown: bool, Haz3lcore.Zipper.t) => Ui_effect.t(unit);
+  /* Candidates for one pane, with the slide-wide order used for focus. */
+  type decorations = {
+    probes: Haz3lcore.Refractors.Map.t,
+    probe_ids: list(Util.Id.t),
+    frozen: list(Util.Id.t),
+  };
+
+  let frozen_ids:
+    (~globals: Globals.t, Language.EvaluatorState.incr_eval) =>
+    list(Util.Id.t);
   let view:
     (
       ~globals: Globals.t,
@@ -160,6 +170,7 @@ module View: {
       ~lines: bool,
       ~gutter: bool=?,
       ~cull: bool=?,
+      ~decorations: decorations=?,
       ~stack_key: Update.t => Ui_effect.t(unit)=?,
       ~read_only: bool=?,
       ~dynamics: Language.Dynamics.Map.t,

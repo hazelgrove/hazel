@@ -80,13 +80,7 @@ let mk_refractor_rows =
       ~elaborated: option(Language.Exp.t),
     )
     : Id.Map.t(int) => {
-  let entries =
-    Id.Map.merge_skewed(
-      z.refractors.manuals |> Id.Map.of_list,
-      z.refractors.multis.ephemerals,
-      ~combine=(~key as _, _, b) =>
-      b
-    );
+  let entries = Refractors.entries(z.refractors);
   Id.Map.filter_mapi(
     entries,
     ~f=(~key as id, ~data as entry: Refractors.entry) => {

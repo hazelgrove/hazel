@@ -58,10 +58,11 @@ let mk_data =
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
-  |> List.filter_map(~f=((id, entry)) =>
+  |> List.filter_map(~f=((id, entry)) => {
+       incr(ProjectorView.ViewCache.candidates);
        measurement_of_term(id, term_data, measured)
-       |> Option.map(~f=measurement => (id, entry, measurement))
-     )
+       |> Option.map(~f=measurement => (id, entry, measurement));
+     })
   |> Globals.VisibleRows.filter(visible, _, ((id, _, measurement)) =>
        row_range(~refractor_rows, id, measurement)
      )
