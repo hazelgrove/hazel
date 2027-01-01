@@ -743,6 +743,12 @@ module Update = {
             ~settings,
             ~info_map=Calc.get_value(statics).info_map,
             ~samples=present_samples,
+            ~pending=
+              switch (Calc.get_value(result)) {
+              | ResultPending(_) => true
+              | ResultOk(_)
+              | ResultFail(_) => false
+              },
             ~stepping,
             probe_steps,
           ),

@@ -97,6 +97,7 @@ let calculate =
       ~settings: Calc.t(CoreSettings.t),
       ~info_map: Statics.Map.t,
       ~samples: Id.t => option(list(Sample.t)),
+      ~pending: bool,
       ~stepping: option(Sample.span_ref),
       prev: option(t),
     )
@@ -111,7 +112,6 @@ let calculate =
             phys_equal(ps.span, span) || Sample.equal_span_ref(ps.span, span) => ps
       | _ => init(span)
       };
-    /* Keep the previous expression through gaps in a streaming run. */
     let source = source(~info_map, ~samples, span);
     let same_source =
       Option.equal(
@@ -121,14 +121,16 @@ let calculate =
         ps.source,
       );
     let exp =
-      same_source
-        ? ps.exp
-        : (
-          switch (Option.bind(source, ~f=close)) {
-          | Some(_) as exp => exp
-          | None => ps.exp
-          }
-        );
+      switch (source) {
+      | Some(_) when same_source => ps.exp
+      | _ =>
+        switch (Option.bind(source, ~f=close)) {
+        | Some(_) as exp => exp
+        /* A run under way may not have come to the sample yet. Once it is
+           over without one, there is nothing to step. */
+        | None => pending ? ps.exp : None
+        }
+      };
     let same_exp =
       switch (exp, ps.exp) {
       | (Some(a), Some(b)) => phys_equal(a, b) || Exp.fast_equal(a, b)
@@ -152,6 +154,7 @@ let calculate =
       | (None, _) =>
         Some({
           ...ps,
+          exp: None,
           source,
           dirty: false,
         })

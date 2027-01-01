@@ -1497,6 +1497,49 @@ module Replay = {
       );
     });
 
+  /* The steps stay while the same program runs again, and give way to
+     the error of a run that fails. */
+  let steps_after_failure = () =>
+    with_worker((calc, complete, receive) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let start =
+        calc(~edited=false, two(bare("let x = 2 in\nx + 1"), bare("2")));
+      let ready = next(start, complete());
+      let tail =
+        Option.value_exn(
+          cell(ready).editor.editor.state.zipper.refractors.tail_target,
+        );
+      let span = Option.value_exn(Drawn.sample(cell(ready), tail));
+      let opened = next(ready, Test_Undo.edit(Probe(ShowSteps(span))));
+      let shown = next(opened, complete());
+      let steps = (label, n, m) =>
+        Alcotest.(check(int, label, n, drawn(m, ".steps-drawer")));
+      steps("open", 1, shown);
+      let z = cell(shown).editor.editor.state.zipper;
+      let x =
+        List.find_exn(Fuzz.drawer_sites(z), ~f=id => !Id.equal(id, tail));
+      let again =
+        next(
+          next(shown, Test_Undo.edit(Move(Goal(TileId(x))))),
+          Test_Undo.edit(Probe(ToggleManual)),
+        );
+      require(
+        "another probe needs another run",
+        EvalResult.Model.eval_is_pending(cell(again).result),
+      );
+      steps("open while it runs", 1, again);
+      let failed = next(again, List.hd_exn(receive(~timeout=true, false)));
+      steps("closed by the failure", 0, failed);
+      Alcotest.(
+        check(
+          int,
+          "the error is there",
+          1,
+          drawn(failed, ".program-value .value-stopped-error"),
+        )
+      );
+    });
+
   let proof_count = (label, expected, m) => {
     let html =
       CellEditor.View.dynamics(~tail=true, cell(m))
@@ -2391,6 +2434,11 @@ let tests = (
       "steps opened on the value of 2 + 1 wait for the run of 2 + 10",
       `Quick,
       Replay.steps_after_edit,
+    ),
+    Alcotest.test_case(
+      "a run that fails replaces open steps with its error",
+      `Quick,
+      Replay.steps_after_failure,
     ),
     Alcotest.test_case(
       "turning evaluation off hides steps and keeps them",

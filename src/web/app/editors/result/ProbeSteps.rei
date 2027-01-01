@@ -29,6 +29,8 @@ let calculate:
     ~info_map: Language.Statics.Map.t,
     /* of the program that [info_map] describes */
     ~samples: Util.Id.t => option(list(Language.Sample.t)),
+    /* whether its run is still under way */
+    ~pending: bool,
     ~stepping: option(Language.Sample.span_ref),
     option(t)
   ) =>
