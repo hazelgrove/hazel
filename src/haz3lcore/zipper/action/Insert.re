@@ -516,7 +516,7 @@ let separate_probes = (z: t) =>
   switch (z.refractors.manuals) {
   | []
   | [_] => false
-  | _ =>
+  | [_, _, ..._] =>
     switch (Zipper.generalized_neighbors(z)) {
     | (Some(a), Some(b)) =>
       Piece.id(a) != Piece.id(b)
