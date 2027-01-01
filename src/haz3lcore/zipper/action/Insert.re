@@ -254,7 +254,9 @@ let sibling_appendability = (~apart, char: string, z: t): appendability =>
     Some((Left, Token.append(t, char)))
   | (_, Some(t))
       when
-        Form.is_potential_token(Token.append(char, t))
+        Form.is_potential_token(
+          Token.append(char, Token.operand_edge(Left, t)),
+        )
         && !parens_edge_case(char, z)
         && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
@@ -765,7 +767,11 @@ let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
   let (before, after) = Token.split_nth(t, idx);
   let prefix = before ++ text;
   let new_token = prefix ++ after;
-  if (Form.is_potential_token(new_token)) {
+  /* read_on recuts a broken number from the start, keeping its id.
+     Splitting at the caret first would give its suffix another id. */
+  if (Form.is_potential_token(new_token)
+      || Token.has_negative_exponent(t)
+      && Token.is_potential_operand(text)) {
     /* A leading combining mark merges into the preceding cluster. */
     z
     |> Caret.set(Inner(max(0, Token.length(prefix) - 1)))
