@@ -375,8 +375,21 @@ let iter_markdown ?(prose = fun _ _ -> ()) ?(opening = fun _ _ -> ())
           opening lineno info
       | None ->
           let text = without_comments in_comment line in
-          paragraph := String.trim text <> "";
-          prose lineno text
+          (* A heading ends its block even without a blank line. Ask the
+             heading parser about ATX markers and possible underlines. *)
+          let trimmed = String.trim text in
+          let heading =
+            if starts_with ~prefix:"#" trimmed then
+              Omd.headers (Omd.of_string trimmed) <> []
+            else
+              !paragraph
+              && (starts_with ~prefix:"=" trimmed
+                 || starts_with ~prefix:"-" trimmed)
+              && Omd.headers (Omd.of_string ("x\n" ^ trimmed)) <> []
+          in
+          paragraph := trimmed <> "" && not heading;
+          prose lineno text;
+          if heading then boundary ()
   in
   List.iteri
     (fun idx line ->
