@@ -464,6 +464,8 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
         ...x,
         term: Path(Select(argument(owner), ModuleStep, label)),
       }
+    /* Only tuple entries and owners of hidden selections need the
+       argument rule. Other paths use the ordinary spelling. */
     | _ => go(x)
     };
   let structure = (): Typ.t =>
