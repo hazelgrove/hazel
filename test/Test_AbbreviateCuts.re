@@ -177,6 +177,7 @@ let comparable = (text: string): string => {
   let is_spelled_out = token =>
     String.is_prefix(token, ~prefix="\"")
     || is_label(token)
+    || Token.is_ctr(token)
     || Token.is_var(token)
     && !is_exponent(token);
   let replace = (pattern, by) =>
@@ -1007,6 +1008,7 @@ let projection_test =
         ({|"the quic k…"|}, {|"the quick brown fox"|}),
         ("(`ab…`=1)", "(`a bc`=1)"),
         ("x1e4", "x1e3"),
+        ("C1e4", "C1e3"),
       ],
       ~f=((shown, whole)) =>
       Alcotest.check(Alcotest.bool, whole, false, is_a_cut_of(~shown, whole))
