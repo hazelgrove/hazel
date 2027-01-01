@@ -842,11 +842,6 @@ let operator_cast_preserves_failure = ((expr, target)) => {
 };
 
 let non_functions = [
-  ("", "1"),
-  ("", "true"),
-  ("", {|"hi"|}),
-  ("", "(1, 2)"),
-  ("", "[1, 2]"),
   ("", "1 :: ?"),
   ("", "? @ [1]"),
   ("", "typfun a -> 1"),
@@ -893,6 +888,10 @@ let every = (name, cases, ~print, holds) =>
     List.iter(cases, ~f=case => check(bool, print(case), true, holds(case)))
   );
 
+/* A call cannot move a failed function cast off a data value. */
+let data_keeps_failed_cast = (program: Programs.typed) =>
+  non_function_arrow_cast_stays_on_callee(("", "(" ++ program.alone ++ ")"));
+
 let cast_laws =
   QuickAndSlow.law(
     ~quick=20,
@@ -901,6 +900,19 @@ let cast_laws =
     QCheck.make(~print=((e, t)) => e ++ " : " ++ t, plain_data),
     same_object_when_already_typed,
   )
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=150,
+      "data_keeps_failed_cast",
+      QCheck.make(
+        ~print=(p: Programs.typed) => p.alone,
+        Programs.gen_typed({
+          ...Programs.running,
+          size: 2,
+        }),
+      ),
+      data_keeps_failed_cast,
+    )
   @ [
     every(
       "a cast waiting on a label hole keeps a later conflict",
