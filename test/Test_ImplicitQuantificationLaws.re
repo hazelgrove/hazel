@@ -296,9 +296,10 @@ let print_typ_args = (args: list((string, typ))): string =>
   String.concat(List.map(args, ~f=((_, t)) => print(t)), ~sep=", ");
 
 /* [ill]: some literals have the wrong type, the same ones on both sides. */
-let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
+let rec gen_exp =
+        (~arguments=false, ~ill, counter, env, fuel, t: typ, rs): src => {
   let gen = (~env=env, t, rs) =>
-    gen_exp(~ill, counter, env, fuel / 2, t, rs);
+    gen_exp(~arguments, ~ill, counter, env, fuel / 2, t, rs);
   let literal = text =>
     same(ill && Gen.int_bound(4, rs) == 0 ? "\"ill\"" : text);
   let variables =
@@ -321,15 +322,17 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
       | None => failf("no value of type %s", a)
       }
     | List(t) =>
-      switch (fuel <= 1 ? 0 : Gen.int_bound(2, rs)) {
+      switch (arguments ? 1 : fuel <= 1 ? 0 : Gen.int_bound(2, rs)) {
       | 0 => same("[]")
       | 1 => cat([same("["), gen(t, rs), same("]")])
       /* 2 */
       | _ => cat([same("("), gen(t, rs), same(" :: [])")])
       }
     | Option(t) =>
-      fuel <= 1 || Gen.bool(rs)
-        ? same("None") : cat([same("Some("), gen(t, rs), same(")")])
+      let arg = arguments ? "@<" ++ print(t) ++ ">" : "";
+      !arguments && fuel <= 1 || Gen.bool(rs)
+        ? same("None" ++ arg)
+        : cat([same("Some" ++ arg ++ "("), gen(t, rs), same(")")]);
     | Pair(t1, t2) =>
       let e1 = gen(t1, rs);
       cat([same("("), e1, same(", "), gen(t2, rs), same(")")]);

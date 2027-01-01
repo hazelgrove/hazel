@@ -525,7 +525,7 @@ type demands = {
   types: list(string),
   values: list(string),
 };
-let demands = {
+let generate_demands = (~arguments=false, ()) => {
   let gen = rs => {
     open Written;
     let draw = () =>
@@ -533,7 +533,7 @@ let demands = {
     let first = draw();
     let ts = List.init(3, ~f=i => i == 0 || Gen.bool(rs) ? first : draw());
     let value = t => {
-      let e = gen_exp(~ill=false, ref(0), empty_env, 1, t, rs);
+      let e = gen_exp(~arguments, ~ill=false, ref(0), empty_env, 1, t, rs);
       "(" ++ e.implicit ++ " : " ++ print(t) ++ ")";
     };
     {
@@ -543,6 +543,8 @@ let demands = {
   };
   QCheck.make(gen, ~print=d => String.concat(d.values, ~sep=", "));
 };
+
+let demands = generate_demands();
 
 let holes = QuickAndSlow.aim("inference holes");
 let conflicts = QuickAndSlow.aim("conflicting holes");
@@ -600,9 +602,55 @@ let acceptance = d => {
   switch (at_use(map)) {
   | [a] when Option.is_none(a.conflict) && !Typ.is_open(a.ty) =>
     let ty = spell(Written.ctx, a.ty);
-    same_observations(before, observe(pick("@<" ++ ty ++ ">", same)));
+    let (m, _, _) as after = observe(pick("@<" ++ ty ++ ">", same));
+    List.is_empty(messages(map))
+    && List.is_empty(messages(m))
+    && same_observations(before, after);
   | _ => QCheck.Test.fail_reportf("no unique answer: %s", answers(map))
   };
+};
+
+/* Keep both the multi-binder and nested forms of a fully written
+   application. Constructor uses inside the arguments are written too. */
+let explicit_programs = {
+  let gen = rs => {
+    let d = QCheck.gen(generate_demands(~arguments=true, ()), rs);
+    let nested = QCheck.Gen.bool(rs);
+    let poly = nested ? "poly a -> poly b" : "poly a,b";
+    let binder = nested ? "typfun a -> typfun b" : "typfun a,b";
+    let name = QCheck.Gen.bool(rs) ? "(pair)" : "pair";
+    let args =
+      String.concat(~sep=nested ? ">@<" : ",", List.take(d.types, 2));
+    let values =
+      "(" ++ String.concat(~sep=",", List.take(d.values, 2)) ++ ")";
+    let source =
+      "let pair : "
+      ++ poly
+      ++ " -> (a,b) -> (a,b) = "
+      ++ binder
+      ++ " -> fun (x:a,y:b) -> (x,y) in "
+      ++ name
+      ++ "@<"
+      ++ args
+      ++ ">"
+      ++ values;
+    (source, values);
+  };
+  QCheck.make(~print=fst, gen);
+};
+
+/* Fully explicit programs acquire neither binders nor arguments, and
+   the written application returns the two supplied values. */
+let fully_explicit = ((source, values)) => {
+  let (m, e, top) = observe(source);
+  let (v, pair, expected) = observe(values);
+  List.is_empty(messages(m))
+  && List.is_empty(messages(v))
+  && String.equal(answers(m), "-")
+  && !Written.inserts(e)
+  && Id.Map.is_empty(inserted(e))
+  && Typ.equal_up_to_aliases(top.typ_ctx, top.syn_ty, expected.syn_ty)
+  && Written.same_result(Written.result(e), Written.result(pair));
 };
 
 let same_answer = (a: Solver.answer, b: Solver.answer) =>
@@ -1698,6 +1746,13 @@ let tests = (
   "Inference",
   List.map(rows, ~f=row(~ordered=true))
   @ law("acceptance", acceptance)
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      "fully explicit input",
+      explicit_programs,
+      fully_explicit,
+    )
   @ law(~aims=[holes, conflicts], "omission", omission)
   @ law("a missing member preserves evidence", sibling_evidence)
   @ law("permutation", permutation)
