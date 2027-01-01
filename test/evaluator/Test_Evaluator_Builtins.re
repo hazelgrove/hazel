@@ -24,6 +24,36 @@ let call_of_builtin = (name: string): string =>
 let tests = (
   "Evaluator.Builtins",
   [
+    test_case(
+      "a local shadows a builtin before and after another binding",
+      `Quick,
+      () => {
+        let base = Builtins.env_init;
+        let local = int(7);
+        let env = Environment.extend(base, ("string_of_int", local));
+        let nested = Environment.extend(env, ("x", int(8)));
+        List.iter([env, nested], ~f=ctx =>
+          check(
+            Alcotest.bool,
+            "local binding",
+            true,
+            Option.exists(
+              Environment.lookup(ctx, "string_of_int"),
+              ~f=phys_equal(local),
+            ),
+          )
+        );
+        check(
+          Alcotest.bool,
+          "outer environment unchanged",
+          false,
+          Option.exists(
+            Environment.lookup(base, "string_of_int"),
+            ~f=phys_equal(local),
+          ),
+        );
+      },
+    ),
     /* A builtin that refers to one declared after it fails here: its closure
        binds only builtins before it. One closed over more than it refers to
        fails too: printing it could then take exponential space. */

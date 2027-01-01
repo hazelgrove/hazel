@@ -17,6 +17,7 @@ type kind =
   | T
   | TP
   | MP
+  | H
   | M
   | S
   | DE
@@ -59,8 +60,9 @@ let leaves = {
   | T => ["Int", "a", "?", "??", "_", "`a-b`", "()", "{}"]
   | TP => ["t", "?", "??"]
   | MP => ["M", "?", "??", "_"]
-  | M => ["1", "let x = 1"]
-  | S => ["let x : Int", "type t = Int"]
+  | H => ["t", "?", "??"]
+  | M => ["1", "let x = 1", "?", "module ? = {}"]
+  | S => ["let x : Int", "type t = Int", "?", "module ? : {}"]
   | DE => ["a", "1", "true", "_", "[]", "()"]
   | DT => ["a", "1", "?"]
   | DP => ["x"];
@@ -73,6 +75,7 @@ let kinds: list((kind, Sort.t, string)) = [
   (T, Typ, "%t"),
   (TP, TPat, "%q"),
   (MP, MPat, "%n"),
+  (H, Hyp, "%h"),
   (M, Mod, "%m"),
   (S, Sig, "%s"),
   (DE, Drv(Exp), "%d"),
@@ -418,7 +421,7 @@ let pieces = ({ tree, cuts, ranks, _ }: case): list((int, string)) => {
 };
 
 /* The text that was entered, and what is there. */
-let entered = (~enter=enter, case: case): (string, Zipper.t) => {
+let entered = (case: case): (string, Zipper.t) => {
   let pieces = pieces(case);
   /* The pieces that are there, by rank, as they were entered */
   let there = (ranks, done_) =>
@@ -468,14 +471,7 @@ let show_case = (case: case): string => {
    aside. Keep the whole program at the caret for every key here. The keys of a
    name before existing code are one there too, those of a string are not. */
 let typed_zipper =
-    (
-      ~keys_at=Parser.keys_at,
-      ~loading=false,
-      ~was=?,
-      ~zipper_init=Zipper.init(),
-      text,
-      ~root,
-    ) => {
+    (~loading=false, ~was=?, ~zipper_init=Zipper.init(), text, ~root) => {
   let go_on_from = z =>
     Option.value_map(was, ~default=z, ~f=was => Settle.step(~was, z, ~root));
   let rec type_keys = (~last, z: Zipper.t, keys) =>
@@ -497,8 +493,8 @@ let typed_zipper =
       )
       |> Option.bind(~f=z => type_keys(~last=List.last_exn(run), z, rest));
     };
-  let (z, keys) = keys_at(go_on_from(zipper_init), text);
-  type_keys(~last="", z, keys)
+  Token.to_list(Util.StringUtil.unix_linebreaks(text))
+  |> type_keys(~last="", go_on_from(zipper_init))
   |> Option.map(~f=z =>
        Option.value_map(was, ~default=z, ~f=was => Settle.go(~was, z, ~root))
      );
@@ -606,13 +602,7 @@ let retype = (side: Util.Direction.t, text, i, z) =>
     : z
       |> move_to(~side, Poly.equal(side, Left) ? i + 1 : i)
       |> perform(_, Destruct(Local(side, ByChar)))
-      /* Here we need exactly the removed character. A keyboard #
-         can supply a pair or step over an existing close. */
-      |> perform(
-           _,
-           Char.equal(text.[i], '#')
-             ? Paste("#") : Insert(String.of_char(text.[i])),
-         );
+      |> perform(_, Insert(String.of_char(text.[i])));
 
 /* What follows from an edit that raises names the edit, as any other fault. */
 let raising = (what, f) =>
@@ -674,12 +664,12 @@ let example =
 /* --- The check --- */
 
 /* Nine in ten are of more than one leaf, and not entered from left to right. */
-let gen_case = (~size, tree): QCheck.Gen.t(case) => {
+let gen_case = (~size): QCheck.Gen.t(case) => {
   open QCheck.Gen;
   let mostly = (often, seldom) =>
     oneof_weighted([(9, often), (1, seldom)]);
   let* n = mostly(int_range(Int.min(2, size), size), return(0));
-  let* tree = tree(n);
+  let* tree = gen_tree(E, n);
   let* two = bool;
   let length = String.length(text_of(tree));
   let+ cuts =
@@ -743,8 +733,7 @@ let rec shrink_tree = (Node(kind, parts): tree): list(tree) => {
 };
 
 let arb_case = (~size) =>
-  QCheck.make(
-    gen_case(~size, gen_tree(E)), ~print=show_case, ~shrink=(case, yield) =>
+  QCheck.make(gen_case(~size), ~print=show_case, ~shrink=(case, yield) =>
     List.iter(shrink_tree(case.tree), ~f=tree =>
       yield({
         ...case,
@@ -1298,9 +1287,9 @@ let finished_as_printed = (~root: Sort.t=Exp, text, read) => {
 
 /* Both laws for what is there: it is the program of its text, or it differs from it
    by hysteresis alone; and it is settled. */
-let obeys_its_text = (~pieces=holes_first, ~tally, ~property, text, z) => {
+let obeys_its_text = (~tally, ~property, text, z) => {
   let fail = QCheck.Test.fail_reportf("%s: %s in %S", property);
-  let verdict = against_whole(~pieces, text, read_whole(text), z);
+  let verdict = against_whole(text, read_whole(text), z);
   count(tally, text, verdict);
   switch (verdict) {
   | Alike => true
@@ -1325,9 +1314,9 @@ let out_of_order =
 
 /* However its pieces arrived, the program reads whole, and does so after a
    character of it is retyped. */
-let typed_in_any_order = (~enter=enter, ~normalize=holes_first, ~tally, case) => {
+let typed_in_any_order = (~tally, case) => {
   let property = "typed_in_any_order";
-  let (text, z) = entered(~enter, case);
+  let (text, z) = entered(case);
   let ranks =
     List.filter_map(pieces(case), ~f=((rank, piece)) =>
       String.is_empty(piece) ? None : Some(rank)
@@ -1336,48 +1325,13 @@ let typed_in_any_order = (~enter=enter, ~normalize=holes_first, ~tally, case) =>
       && List.length(tokens_in(Zipper.unselect_and_zip(z))) > 3) {
     QuickAndSlow.reach(out_of_order);
   };
-  obeys_its_text(~pieces=normalize, ~tally, ~property, text, z)
+  obeys_its_text(~tally, ~property, text, z)
   && obeys_its_text(
-       ~pieces=normalize,
        ~tally,
        ~property=property ++ ", retyped",
        text,
        retype(case.side, text, at(text, case.retyped), z),
      );
-};
-
-let hashes = {
-  /* A cut can leave an odd number of hashes. The keyboard pairs
-     a new opener, so use literal insertion for each standalone
-     hash in a character-by-character entry. Check keyboard pairs
-     independently against the plain field. */
-  let enter = (entry, z, text) =>
-    switch (entry) {
-    | Pasted => enter(Pasted, z, text)
-    | Typed =>
-      String.fold(text, ~init=z, ~f=(z, c) =>
-        perform(
-          z,
-          Char.equal(c, '#') ? Paste("#") : Insert(String.of_char(c)),
-        )
-      )
-    };
-  let tree = _ =>
-    QCheck.Gen.map(
-      leaf(E),
-      CommentExamples.fragments_with([" ", " + ", "(a)", "1,2", "[1]"]),
-    );
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=200,
-    "Hashes entered in any order pair as in the text",
-    QCheck.make(~print=show_case, gen_case(~size=3, tree)),
-    typed_in_any_order(
-      ~enter,
-      ~normalize=EditingPrelude.holes_before_layout,
-      ~tally=tally(),
-    ),
-  );
 };
 
 let any_order = {
@@ -1830,7 +1784,7 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
     oneof_list([
       "Int",
       "Int -> Int",
-      "1 : proof_of",
+      "1 : poly",
       "1 : Int",
       "(1 : A + B)",
       "1 : {let x : Int; type t = Int}",
@@ -1928,6 +1882,11 @@ let gen_edit = (~size) => {
 
 /* A later edit can change a tile before the caret. Start some runs
    beside such a tile, then allow further edits on the same zipper. */
+let finish_let = (
+  Sort.Exp,
+  "module M : { module N : { type T; let x : T le } }",
+  [Action.Move(Point(Util.Point.mk(~row=0, ~col=47), None)), Insert("t")],
+);
 let before_caret: list((Sort.t, string, list(Action.t))) = {
   let point = (row, col) =>
     Action.Move(Point(Util.Point.mk(~row, ~col), None));
@@ -1970,11 +1929,7 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
       "x\nth 2",
       [point(1, 0), Insert("#"), Insert("c"), Insert("#")],
     ),
-    (
-      Exp,
-      "module M : { module N : { type T; let x : T le } }",
-      [point(0, 47), Insert("t")],
-    ),
+    finish_let,
     (
       Mod,
       "let f = 1 in f(2)",
@@ -2517,6 +2472,13 @@ let check_no_fault = (text, edit) =>
     Option.map(fault_after(text, edit), ~f=show_fault),
   );
 
+/* A dot typed between the two texts, and taken out again. */
+let dot_settles = ((left, right)) => {
+  let i = String.length(left);
+  check_no_fault(left ++ right, Type(i, "."));
+  check_no_fault(left ++ "." ++ right, Key(i, Right));
+};
+
 let no_fault_case = (~speed=`Slow, text, edit) =>
   Alcotest.test_case(show_edit((text, edit)), speed, () =>
     check_no_fault(text, edit)
@@ -2616,6 +2578,7 @@ let members_with_in = {
     | DE
     | DT
     | MP
+    | H
     | DP => [];
   let gen = size => {
     let* tree = gen_tree(~forms, M, size) >|= text_of;
@@ -3306,11 +3269,11 @@ let edits_out_of_order = [
 let edits_around = [
   ("use module M={let x=1} in x", Cut(4, 13)),
   ("{module M:a={let x=1}}", Key(4, Right)),
-  /* And so can one before it: the `test` is the `hint`'s, `proof_of` is a
+  /* And so can one before it: the `test` is the `hint`'s, `poly` is a
      type's, and `|` is a `case`'s. */
   ("1 test 2 end", Type(0, "hint ")),
   ("hint a test true end", Cut(0, 7)),
-  ("= proof_of", Type(0, "type t ")),
+  ("= poly", Type(0, "type t ")),
   ("cas a | b => c", Type(3, "e")),
   ("{modulemodule M : a={let x=1}}", Over(Pasted, 1, 19, "x")),
   ("{type t = {let x : Int; type u}; let y = 1}", Cut(1, 10)),
@@ -3741,6 +3704,14 @@ let in_any_order = [
   entered_case(~retyped=9, ["", "f @< Int > > a"], [1, 2]),
   entered_case(["f @< a -", "> a >"], [2, 1]),
   entered_case(~speed=`Quick, ~retyped=2, ["(())"], [1]),
+  /* The name stands before the word `theorem` does. */
+  entered_case(~speed=`Quick, ["t", "heor", "em t = [] in {}"], [3, 2, 1]),
+  entered_case(
+    ~speed=`Quick,
+    ~entry=Pasted,
+    ["th", "eorem t=1 in ", "??"],
+    [3, 1, 2],
+  ),
   entered_case(~speed=`Quick, ["((", ")", ")"], [1, 3, 2]),
   entered_case(~speed=`Quick, [">= ", "="], [2, 1]),
   entered_case(~speed=`Quick, [">. ", "."], [2, 1]),
@@ -3777,8 +3748,8 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["of_ctx ", "a end"], [2, 1]),
   entered_case(~entry=Pasted, ["of_jdmt ", "a end"], [2, 1]),
   /* 2888/F42: and one that is a type's. */
-  entered_case(~entry=Pasted, ["", "1 : proof_of"], [1, 2]),
-  entered_case(~entry=Pasted, ["", "type t = proof_of in 1"], [1, 2]),
+  entered_case(~entry=Pasted, ["", "1 : poly"], [1, 2]),
+  entered_case(~entry=Pasted, ["", "type t = poly in 1"], [1, 2]),
   /* A sort that the fast parser gives an operator, and typing does not. */
   entered_case(~entry=Pasted, ["", "(1 : A + B)"], [1, 2]),
   /* 2888/F43 */
@@ -4030,7 +4001,7 @@ let touching_symbols = [
   ("let f=fun x->-x in f(-1)", "1"),
   ("case 1|a=>-a end", "-1"),
   ("type T=+A+B in (A:T)", "A"),
-  ("let x:+A+B=B in x", "B"),
+  ("let x:+A+Other=Other in x", "Other"),
   ("let f:Int->+A+B=fun x->A in f(-1)", "A"),
   ("let (x,y):(Int,+A)=(1,A) in x", "1"),
   /* No operator: one token, which is marked. */
@@ -4237,19 +4208,14 @@ let pasted_strings = {
   ];
 };
 
-/* Reading whole batches comments and the insides of strings and
-   quoted labels. Compare with individual keys, using the same input
-   line ending convention (CRLF or CR is a single newline). */
+/* Read whole, the inside of a string, a comment or a quoted label is typed at
+   once (Parser.next_keys); so also one never closed, with all that follows. */
 let read_at_once = text =>
   Alcotest.test_case(
     "read at once, as key by key: " ++ String.escaped(text),
     `Quick,
     () => {
-      let chars = (z, s) => (
-        z,
-        Token.to_list(Util.StringUtil.unix_linebreaks(s)),
-      );
-      let z = typed_zipper(~keys_at=chars, text, ~root=Exp);
+      let z = typed_zipper(text, ~root=Exp);
       Alcotest.(check(EditingPrelude.segment))(
         text,
         holes_first(
@@ -4550,6 +4516,8 @@ let cached_copy = {
 };
 
 let retyped = [
+  "let m : {type t; type u(a) = (a,t); let x:u(t)} = c in m",
+  "1 : {type T(a); module M : {type U = T(Int)}}",
   "let m = {let a = 1; case a | b => c end; let d = 2} in m",
   "let m = {let f = if a then b else c; type t = Int} in m",
   "let m = {let f = fun x -> x; test f end; let d = 2} in m",
@@ -4573,6 +4541,9 @@ let typed_last = [
   ["", "1 : { x >", " y }"],
   ["{ ", "let ", "x = 1; x }"],
   ["1 : { ", "type ", "T = Int; type U = Int }"],
+  ["1 : { ", "type ", "T(a); let x : T(Int) }"],
+  ["1 : { type T(a)", " = a", "; let x : T(Int) }"],
+  ["1 : { type T(a)", " = ", "a; let x : T(Int) }"],
   ["case 1 ", "| ", "x => f(x) end"],
   ["", "let ", "x = f(1) in x"],
   ["(1 : a", ")", " -> (b)"],
@@ -5100,6 +5071,10 @@ let tests = [
     probe_edits
     @ [
       Alcotest.test_case(
+        "a stray let stays a keyword in a signature", `Quick, () =>
+        ignore(action_sequence(finish_let))
+      ),
+      Alcotest.test_case(
         "a symbol before a type application keeps its delimiters and probe",
         `Quick,
         () => {
@@ -5290,6 +5265,29 @@ let tests = [
   (
     "Typing Order: Edits",
     [
+      Alcotest.test_case(
+        "a pattern dot settles its receiver on both insertion and deletion",
+        `Quick,
+        () => {
+          List.iter(
+            [
+              ("let (x)", ""),
+              ("let (a=undefined ", ""),
+              ("let m(x)", "C(v)=A in v"),
+            ],
+            ~f=dot_settles,
+          );
+          check_no_fault("fun (() . a)->_ @ 1", Wrap(7, 9, "("));
+          check_no_fault(
+            "let (a = undefined=)(?) . a ? (a=?in,b=??)",
+            Over(Pasted, 15, 17, "1"),
+          );
+          check_no_fault(
+            "let -1  of_alfa_typ 1 end  (true).theorems",
+            Folded(28, 37, Key_beside(Right, Right)),
+          );
+        },
+      ),
       /* Inserting the first rec leaves an unfinished one in its binder.
          Pasting the arrow can temporarily end the enclosing type at `-`. */
       Alcotest.test_case(
@@ -5608,7 +5606,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "test (_proof_object undefined end,eval {} in {}) end",
+        "test (_of_alfa_tpat undefined end,eval {} in {}) end",
         Folded(9, 25, Unfold),
       ),
       no_fault_case(
@@ -5664,7 +5662,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "module M : end [ proof_of = {??} in ?||a",
+        "module M : end [ poly = {??} in ?||a",
         Folded(11, 12, Key_beside(Left, Left)),
       ),
       no_fault_case(
@@ -5749,7 +5747,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "let 1.2::^x = proof_object () end in  ?? -> c",
+        "let 1.2::^x = of_alfa_tpat () end in  ?? -> c",
         Copied(3, 33, 9),
       ),
       no_fault_case(
@@ -5787,6 +5785,26 @@ let tests = [
     @ rules_outlive_their_case
     @ [
       Alcotest.test_case(
+        "a missing operator beside a line break starts an item on that edit",
+        `Quick,
+        () => {
+          let check = (root, text, actions) =>
+            ignore(action_sequence((root, text, actions)));
+          check(Mod, "type (T(?)) = ?...{}", [Insert("\n"), Insert("x")]);
+          check(Sig, "let x : Int", [Insert("\n"), Insert("x")]);
+          check(
+            Mod,
+            "type T = Int x",
+            [
+              Move(Local(Left, ByChar)),
+              Insert("\n"),
+              Destruct(Local(Left, ByChar)),
+            ],
+          );
+          check(Mod, "type T = Int", [Insert("\n"), Paste("A(x)")]);
+        },
+      ),
+      Alcotest.test_case(
         "a kept `in` leaves the same operand gap across a line break or comment",
         `Quick,
         () => {
@@ -5819,13 +5837,12 @@ let tests = [
         },
       ),
       Alcotest.test_case(
-        "a selected closing hash is quoted and can be deleted again",
+        "a comment cut apart by a selection closes again around the caret",
         `Quick,
         () => {
           let back = Action.Destruct(Local(Left, ByChar));
-          let check = (root, text, edits, left, right, comment) => {
-            /* The first quote now belongs to the comment. The selected
-               hash closes it. No additional hash is inserted. */
+          let check = (root, text, edits, left, right) => {
+            /* Quoting the last # leaves two loose hashes around the code. */
             let actions =
               Test_Editing.string_to_ltr_actions(text)
               @ [
@@ -5844,19 +5861,10 @@ let tests = [
               print(Zipper.zip(z)),
             );
             Alcotest.(check(int))("caret", String.length(left), offset(z));
-            Alcotest.(check(list(string)))(
-              "the remaining comment",
-              [comment],
-              List.filter_map(Zipper.zip(z), ~f=(p: Piece.t) =>
-                switch (p) {
-                | Secondary({ content: Comment(s) | UnclosedComment(s), _ }) =>
-                  Some(s)
-                | Secondary({ content: Whitespace(_), _ })
-                | Tile(_)
-                | Projector(_)
-                | Grout(_) => None
-                }
-              ),
+            Alcotest.(check(bool))(
+              "only comments and layout remain",
+              true,
+              List.is_empty(Segment.tiles(Zipper.zip(z))),
             );
           };
           check(
@@ -5868,17 +5876,15 @@ let tests = [
               Insert("["),
               back,
             ],
-            "#f()\"#[",
-            "]",
-            "#f()\"#",
+            "#[",
+            "]#",
           );
           check(
             Mod,
             "(??=of_alfa_typ (? -> 1) end)",
             [Move(Local(Left, ByChar)), back, Insert("\n")],
-            "#(??=of_alfa_typ (? -> 1) end)\"\n",
-            "\"",
-            "#(??=of_alfa_typ (? -> 1) end)\"",
+            "#(??=of_alfa_typ (? -> 1) end)#\n",
+            "##",
           );
         },
       ),
@@ -5896,7 +5902,7 @@ let tests = [
             [Select(Resize(Local(Right, ByChar))), Insert("=")],
           );
           edit(
-            "module M : ((a = {}, `a-b` = _)).a = {f()}",
+            "module M : ((a = {}, `a-b` = _))..a = {f()}",
             32,
             [Insert("|"), Move(Local(Left, ByChar)), Insert("=")],
           );
@@ -5909,12 +5915,30 @@ let tests = [
       ),
       wrapped_blank,
     ]
-    @ digit_edits,
+    @ digit_edits
+    @ [
+      Alcotest.test_case(
+        "a dot in the pattern of a rule or function settles its receiver",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            ("fun ((M)", "C(y)) -> y"),
+            ("case x | make(A)", "C(i) => i end"),
+            ("case x | M.A", "C(y) => y end"),
+            ("case x | m", "N.C(y) => y end"),
+          ],
+          ~f=dot_settles,
+        )
+      ),
+    ],
   ),
   (
     "Typing Order: Changed Words",
     [
       changed_case(`Quick, ("type t = Int in 1", "type", "types")),
+      changed_case(`Quick, ("1 : {module M : Int}", "{", "[")),
+      changed_case(`Quick, ("1 : {module ? : {}; module ? : {}}", "{", "[")),
       changed_case(~side=Right, `Quick, ("fun x->1.2", "1.2", "letter")),
       changed_case(~side=Right, `Quick, ("{let x=1.2}", "1.2", "iffy")),
       changed_case(~side=Right, `Quick, ("let x = 1 in x", "let", "le")),
@@ -6064,12 +6088,7 @@ let tests = [
     @ [combining_in_text]
     @ List.map(
         ~f=agent_wrote,
-        [
-          "(1 : A + B)",
-          {|"a\"b"|},
-          "1 : proof_of",
-          "let s = \"a\r\nb\" in s",
-        ],
+        ["(1 : A + B)", {|"a\"b"|}, "1 : poly", "let s = \"a\r\nb\" in s"],
       ),
   ),
   ("Typing Order: Agent", agent_members @ agent_expressions @ agent_previews),
@@ -6113,7 +6132,6 @@ let tests = [
   (
     "Typing Order: Any Order",
     any_order
-    @ hashes
     @ any_order_of_symbols
     @ [
       Alcotest.test_case("a leaf for every atomic form", `Quick, check_atoms),

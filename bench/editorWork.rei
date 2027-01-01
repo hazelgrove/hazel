@@ -8,6 +8,12 @@ let nested_functions: (~name: int => string, int) => string;
 let poly_placement: (~leaves: int, int) => string;
 let check_poly_placement: (int, Language.Exp.t) => unit;
 let graph_module: string;
+
+let edit_literal: int => string;
+let sum_type: int => string;
+let labeled_records: int => string;
+let module_uses: (~members: int, ~uses: int) => string;
+let annotated_nest: (~functions: int, ~depth: int) => string;
 let zipper_of: string => Zipper.t;
 let fresh_copy:
   (

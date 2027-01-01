@@ -23,6 +23,10 @@ const STAND_IN = `
   const env = process.env;
   const [i, n] = (env.HAZEL_TEST_SHARD || '0/1').split('/').map(Number);
   console.log('args', JSON.stringify(process.argv.slice(2)), 'shard', i, n);
+  if (env.SHOW_STACK) {
+    const soft = require('child_process').execFileSync('bash', ['-c', 'ulimit -Ss']).toString().trim();
+    console.log('limit', soft, process.execArgv.find(a => a.startsWith('--stack-size=')));
+  }
   if (env.CRASH === String(i) || env.CRASH === 'all') process.exit(7);
   if (env.KILLED === String(i)) {
     if (env.PARTIAL) {
@@ -484,6 +488,19 @@ test('quick runs are split, runs of named tests are not', () => {
   assert.ok(stdout.startsWith('args [] shard 1 5'));
 });
 
+test('a named group has room for skipped cases within the native stack', t => {
+  const { status, stdout, stderr } = run({ SHOW_STACK: '1' }, ['test', 'A'], {
+    command: ['bash', '-c', `
+      ulimit -Ss 8192 && ulimit -Hs 32768 || exit 77
+      exec bash "$@"
+    `, 'limit', RUN_NODE],
+  });
+  if (status === 77) return t.skip('The host cannot offer a 32 MiB stack');
+  assert.equal(status, 0, stderr);
+  const [, soft, v8] = stdout.match(/limit (\d+) --stack-size=(\d+)/);
+  assert.ok(8192 < Number(v8) && Number(v8) < Number(soft) && Number(soft) <= 32768, stdout);
+});
+
 test('runs that are not split ignore HAZEL_TEST_SHARDS', () => {
   const HAZEL_TEST_SHARDS = '0';
   assert.equal(processes(run({ HAZEL_TEST_SHARDS }, ['--help'])), 1);
@@ -909,11 +926,21 @@ test('an empty HAZEL_LAW_REPORT counts as unset', runner, () => {
   assert.match(stdout, /^Law: a law: /m);
 });
 
-test('a case\'s time is written beside the report, one line per case', runner, () => {
-  const { times } = expectStatus(0, ['test', '^Passes$']);
+test('the report and the timings list each case in execution order', runner, () => {
+  const { times, xml } = expectStatus(0, ['test', '^Passes$']);
+  const names = Array.from(xml.matchAll(/<testcase name="([^"]+)"/g), (m) => m[1]);
+  assert.deepEqual(names, ['quick', 'slow']);
   assert.match(times, /^Passes\tquick\t\d+\.\d{4}\nPasses\tslow\t\d+\.\d{4}\n$/);
   const failed = expectStatus(1, ['test', '^Fails$']);
   assert.match(failed.times, /^Fails\talways\t\d+\.\d{4}\n$/);
+});
+
+test('the Actions group includes the cases and their summary', runner, () => {
+  const env = { CI: 'true', GITHUB_ACTIONS: 'true' };
+  for (const [group, status] of [['Passes', 0], ['Fails', 1]]) {
+    const { stdout } = expectStatus(status, ['test', '^' + group + '$'], env);
+    assert.match(stdout, /^::group::.*\[(OK|FAIL)\].*tests? run\.\n::endgroup::$/ms);
+  }
 });
 
 // merge_junit.js passes reports that count failures, so CI depends on this.

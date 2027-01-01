@@ -61,7 +61,7 @@
      that is known has another order, and says so. Of a value of unknown type
      only the names say where each entry goes.
    - Filling: `let x : O((?=Int)) = N in let y : O((?=Int)) = (x : ?) in y`, with
-     `type O(t) = + N + S(t)`, gives N, and is stuck once the two holes are filled
+     `type O(t) = + N + Got(t)`, gives N, and is stuck once the two holes are filled
      with different labels. A type does not say which hole of the program it has.
      So two that are written alike are taken to have the same one, as a type has
      where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
@@ -161,6 +161,7 @@ let show = (d: Exp.t): string =>
   Haz3lcore.(
     Printer.of_segment(
       ExpToSegment.exp_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
         ~settings={
           ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
           show_ascriptions: true,
@@ -180,9 +181,17 @@ let statics = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
   Statics.mk(CoreSettings.on, Lazy.force(ctx), exp);
 
 /* Whether there are marks other than Redundant, which stops no program */
-let has_errors = (map: Statics.Map.t): bool =>
+/* With [~missing=true], also beside a case that is missing: the program runs. */
+let has_errors = (~missing=false, map: Statics.Map.t): bool =>
   List.exists(errors(map), ~f=((_, marks)) =>
-    !List.for_all(marks, ~f=Mark.is_redundant)
+    !
+      List.for_all(marks, ~f=mark =>
+        switch (mark) {
+        | InexhaustiveMatch([], _) => missing
+        /* Any other mark is an error or is not, whatever is asked. */
+        | mark => Mark.is_redundant(mark)
+        }
+      )
   );
 
 /* Whether a finished value, without labels that are holes unless `holes`, is
@@ -417,7 +426,7 @@ let coverage = (arms: list(string), arg: string, ty: string): verdict => {
     );
   let exp = parse_exp(src);
   let (map, elab) = statics(exp);
-  if (has_errors(map)) {
+  if (has_errors(~missing=true, map)) {
     SaysNothing;
   } else {
     let result = evaluate(elab);
@@ -474,36 +483,45 @@ let result = (src: string): option(Exp.t) => {
   has_errors(map) ? None : Some(evaluate(elab));
 };
 
+/* Whether the second program gives the same value as the first gave, if it has
+   no errors. */
+let compared_with =
+    (~holes, ~except=_ => false, v: Exp.t, src: string, src': string): verdict =>
+  switch (result(src')) {
+  | None => SaysNothing
+  | Some(v') =>
+    switch (same_value(~holes, v, v')) {
+    | None =>
+      Fails(
+        "lost the finished value of " ++ src ++ " when comparing with " ++ src',
+      )
+    | Some(true) => Holds
+    | Some(false) when except(v') => SaysNothing
+    | Some(false) =>
+      Fails(
+        Printf.sprintf(
+          "`%s` gives %s, but `%s` gives %s",
+          src,
+          show(v),
+          src',
+          show(v'),
+        ),
+      )
+    }
+  };
+
+/* The value of a program without errors, if it is finished */
+let finished_result = (~holes, src: string): option(Exp.t) =>
+  result(src)
+  |> Option.filter(~f=v => Option.is_some(same_value(~holes, v, v)));
+
 /* If the first program gives a finished value, so does the second, and the
    same one. */
 let gives_the_same =
     (~holes=false, ~except=_ => false, src: string, src': string): verdict =>
-  switch (result(src)) {
+  switch (finished_result(~holes, src)) {
   | None => SaysNothing
-  | Some(v) =>
-    switch (same_value(~holes, v, v)) {
-    | None => SaysNothing
-    | Some(_) =>
-      switch (result(src')) {
-      | None => SaysNothing
-      | Some(v') =>
-        switch (same_value(~holes, v, v')) {
-        | None
-        | Some(true) => Holds
-        | Some(false) when except(v') => SaysNothing
-        | Some(false) =>
-          Fails(
-            Printf.sprintf(
-              "`%s` gives %s, but `%s` gives %s",
-              src,
-              show(v),
-              src',
-              show(v'),
-            ),
-          )
-        }
-      }
-    }
+  | Some(v) => compared_with(~holes, ~except, v, src, src')
   };
 
 /* Types are generated with what is not known of them in braces, as {Int}: a
@@ -525,13 +543,7 @@ let parse_failed = (map: Statics.Map.t): bool =>
 let precision = (~as_typed=?, ~stops=false, raw: string): verdict => {
   let more = without_unknowns(raw);
   let less = with_unknowns(Option.value(as_typed, ~default=raw));
-  let finished = src =>
-    switch (result(src)) {
-    | None => None
-    | Some(v) =>
-      Option.is_some(same_value(~holes=false, v, v)) ? Some(v) : None
-    };
-  switch (finished(more)) {
+  switch (finished_result(~holes=false, more)) {
   | None => SaysNothing
   | Some(v) =>
     let fails = why =>
@@ -675,14 +687,18 @@ let filling = (~one_hole=false, src: string): verdict => {
       )
     };
   let verdicts =
-    switch (result(src)) {
-    | Some(v) when Option.is_some(same_value(~holes=true, v, v)) =>
+    switch (finished_result(~holes=true, src)) {
+    | Some(v) =>
       List.map(
         fills(src),
         ~f=
-          gives_the_same(~holes=true, ~except=known_filling_fault(src), src),
+          compared_with(
+            ~holes=true,
+            ~except=known_filling_fault(src),
+            v,
+            src,
+          ),
       )
-    | Some(_)
     | None => []
     };
   List.fold(verdicts, ~init=SaysNothing, ~f=(acc, verdict) =>
@@ -1613,6 +1629,18 @@ let label_operation_type = ({ bind, call, _ }): verdict => {
   };
 };
 
+/* A program after those of the declarations that it needs, each with what the
+   program has in it if it does: to check them all takes longer than the program. */
+let declaring =
+    (declarations: list((string, string)), program: string): string =>
+  String.concat(
+    List.filter_map(declarations, ~f=((name, declaration)) =>
+      String.is_substring(program, ~substring=name)
+        ? Some(declaration) : None
+    ),
+  )
+  ++ program;
+
 /* A value cast from type to type, of which some are recursive, and what is taken
    out of it */
 let cast_chain: Gen.t(string) = {
@@ -1635,19 +1663,40 @@ let cast_chain: Gen.t(string) = {
       "(a=(Int, W))",
       "(a=(?, (a=(Bool, ?))))",
     ]);
-  let* v =
-    pick([
-      "1",
-      "true",
-      "(1, ?)",
-      "(a=1)",
-      "(a=(1, ?))",
-      "(a=(true, ?))",
-      "(b=(1, ?))",
-      "(a=(1, (a=(true, ?))))",
-      "(a=(true, (a=(1, ?))))",
-    ]);
-  let* first = ty;
+  /* What the law is most about, which a chain of any types seldom has: a value,
+     then a recursive type that takes it whatever its entries are, then a tuple
+     type that is wrong of one of them. */
+  let through_recursive = {
+    let* (v, wrong) =
+      pick([
+        ("(a=(1, ?))", "(a=(Bool, ?))"),
+        ("(a=(true, ?))", "(a=(Int, ?))"),
+        ("(a=(1, (a=(true, ?))))", "(a=(Bool, ?))"),
+        ("(a=(1, (a=(true, ?))))", "(a=(?, (a=(Int, ?))))"),
+        ("(a=(true, (a=(1, ?))))", "(a=(?, (a=(Bool, ?))))"),
+      ]);
+    let* recursive = pick(["R", "F(?)", "G(?, ?)"]);
+    Gen.return((v, "?", [recursive, wrong]));
+  };
+  let through_any = {
+    let* v =
+      pick([
+        "1",
+        "true",
+        "(1, ?)",
+        "(a=1)",
+        "(a=(1, ?))",
+        "(a=(true, ?))",
+        "(b=(1, ?))",
+        "(a=(1, (a=(true, ?))))",
+        "(a=(true, (a=(1, ?))))",
+      ]);
+    let* first = ty;
+    let* types = Gen.list_size(Gen.int_range(1, 3), ty);
+    Gen.return((v, first, types));
+  };
+  let* (v, first, types) =
+    Gen.oneof_weighted([(2, through_recursive), (1, through_any)]);
   /* a call is no value yet when it is cast */
   let* start =
     pick([
@@ -1656,9 +1705,12 @@ let cast_chain: Gen.t(string) = {
       Printf.sprintf("(f(0) : %s)", first),
       Printf.sprintf("(w : %s)", first),
     ]);
-  let* n = Gen.int_range(1, 3);
   let* casts =
-    Gen.list_size(Gen.return(n), Gen.pair(ty, pick([" : ?) : ", " : "])));
+    Gen.flatten_list(
+      List.map(types, ~f=ty =>
+        Gen.pair(Gen.return(ty), pick([" : ?) : ", " : "]))
+      ),
+    );
   let e =
     List.fold(casts, ~init=start, ~f=(e, (ty, between)) =>
       (String.is_substring(between, ~substring="?") ? "((" : "(")
@@ -1677,10 +1729,16 @@ let cast_chain: Gen.t(string) = {
       Printf.sprintf("case %s | (a=(b, _)) => b end", e),
     ]);
   Gen.return(
-    Printf.sprintf(
-      "type R = (a=(?, R)) in type S = (a=(Bool, S)) in type W = (a=(Int, W)) in type F(t) = (a=(t, F(t))) in type G(s, t) = (a=(s, G(t, s))) in let w : ? = %s in let f = fun (_ : Int) -> (%s : ?) in %s",
-      v,
-      v,
+    declaring(
+      [
+        ("R", "type R = (a=(?, R)) in "),
+        ("S", "type S = (a=(Bool, S)) in "),
+        ("W", "type W = (a=(Int, W)) in "),
+        ("F(", "type F(t) = (a=(t, F(t))) in "),
+        ("G(", "type G(s, t) = (a=(s, G(t, s))) in "),
+        ("(w ", Printf.sprintf("let w : ? = %s in ", v)),
+        ("f(0)", Printf.sprintf("let f = fun (_ : Int) -> (%s : ?) in ", v)),
+      ],
       use,
     ),
   );
@@ -1689,15 +1747,12 @@ let cast_chain: Gen.t(string) = {
 /* Whether a part of a result is a value of another type than it says: one with
    a cast on it is not, as that shows. */
 let rec is_of_another_type = (v: Exp.t, ty: Typ.t): bool =>
-  switch (
-    Exp.strip_wrappers(v).term,
-    Option.map(Typ.unfold_recursive(Ctx.empty, ty), ~f=Typ.term_of),
-  ) {
-  | (_, Some(Parens(ty))) => is_of_another_type(v, ty)
-  | (Atom(_), Some(Atom(_))) => !has_type(v, ty)
-  | (Atom(_), Some(Prod(_)))
-  | (Tuple(_), Some(Atom(_))) => true
-  | (Tuple(es), Some(Prod(tys))) =>
+  switch (Exp.strip_wrappers(v).term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
+  | (_, Parens(ty)) => is_of_another_type(v, ty)
+  | (Atom(_), Atom(_)) => !has_type(v, ty)
+  | (Atom(_), Prod(_))
+  | (Tuple(_), Atom(_)) => true
+  | (Tuple(es), Prod(tys)) =>
     List.length(es) != List.length(tys)
     || List.exists2_exn(es, tys, ~f=(e, ty) =>
          is_of_another_type(TupleEntry.value(e), TupleEntry.value(ty))
@@ -2093,7 +2148,7 @@ let errors_beside_labels =
 let label_inferences = (map: Statics.Map.t): list(string) => {
   let of_: 'a. option(Info.label_inference('a)) => list(string) =
     fun
-    | Some(MultiLabelInference({ reordered, introduced_labels })) => [
+    | Some(MultiLabelInference({ reordered, introduced_labels, _ })) => [
         Printf.sprintf(
           "adds (%s)%s",
           String.concat(~sep=", ", introduced_labels),
@@ -2111,6 +2166,7 @@ let label_inferences = (map: Statics.Map.t): list(string) => {
        | InfoTPat(_)
        | InfoMod(_)
        | InfoSig(_)
+       | InfoHyp(_)
        | InfoMPat(_)
        | InfoLabel(_)
        | InfoDrv(_)
@@ -2179,6 +2235,7 @@ let labeled_tuples = (map: Statics.Map.t): list(list(labeled_entry)) => {
       | InfoTPat(_)
       | InfoMod(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | InfoLabel(_)
       | InfoDrv(_)
@@ -2231,6 +2288,9 @@ let repeated_say_nothing = (marked: string): verdict => {
          repeats ? Some((id, id')) : None
        )
     |> List.unzip;
+  if (List.is_empty(repeating)) {
+    fail("no repeated label in " ++ src);
+  };
   let look = (exp, ~repeating) => {
     let (map, elab) = statics(exp);
     (
@@ -2563,10 +2623,17 @@ let program_with_repeated: Gen.t(string) = {
         value,
       ),
     ]);
-  pick([
+  /* The type and the value can each draw distinct labels. Only choose
+     programs that repeat one. Include binders that fit the value so we
+     also compare finished results when annotations often disagree. */
+  let matching = tuple(repeated, names);
+  let args = tuple(repeated, ints);
+  [
+    Printf.sprintf("let %s = %s in %s", matching, args, results),
+    Printf.sprintf("let f = fun %s -> %s in f%s", matching, results, args),
     Printf.sprintf("%s in v", by_name),
     Printf.sprintf("%s in v.y", by_name),
-    Printf.sprintf("type T = %s in (? : T.y)", ty),
+    Printf.sprintf("type T = %s in (? : T..y)", ty),
     Printf.sprintf(
       "type T = + C%s in case C%s | C%s => %s end",
       ty,
@@ -2579,8 +2646,8 @@ let program_with_repeated: Gen.t(string) = {
       ty,
       value,
     ),
-    Printf.sprintf("%s%s", tuple(repeated, ints), of_ints),
-    Printf.sprintf("let v%s = %s in v", of_ints, tuple(repeated, ints)),
+    Printf.sprintf("%s%s", args, of_ints),
+    Printf.sprintf("let v%s = %s in v", of_ints, args),
     Printf.sprintf("let %s%s = %s in %s", binder, of_ints, value, results),
     Printf.sprintf(
       "case %s%s | %s => %s end",
@@ -2613,7 +2680,9 @@ let program_with_repeated: Gen.t(string) = {
       tuple(repeated, first),
       left_out + 1,
     ),
-  ]);
+  ]
+  |> List.filter(~f=String.is_substring(~substring="@y="))
+  |> pick;
 };
 
 /* Where nothing is known of the partial application's type, it gives the same, or
@@ -2887,7 +2956,7 @@ let plain_program: Gen.t(string) = {
   );
 };
 
-let sums = "type O(t) = + N + S(t) in type E(s, t) = + L(s) + R(t) + Z in type M(t) = + Nil + C(hd=t, tl=M(t)) in ";
+let sums = "type O(t) = + N + Got(t) in type E(s, t) = + L(s) + R(t) + Z in type M(t) = + Nil + C(hd=t, tl=M(t)) in ";
 
 /* `c` says less than `a` and `b`, which do not fit each other. */
 let lists =
@@ -2945,7 +3014,7 @@ let sums_with_hole: Gen.t((bool, string)) = {
   };
   let* (one_hole, from, to_, payload, labeled) =
     Gen.oneof_weighted([(1, one_entry), (1, beside_a_hole)]);
-  let s = "S(" ++ payload ++ ")";
+  let s = "Got(" ++ payload ++ ")";
   let sum = {
     let* (type_, values, first) =
       pick([
@@ -2961,7 +3030,7 @@ let sums_with_hole: Gen.t((bool, string)) = {
           ["Nil", "C((" ++ payload ++ ", Nil))"],
           "Nil",
         ),
-        (ty => "O(M(" ++ ty ++ "))", ["N", "S(Nil)"], "N"),
+        (ty => "O(M(" ++ ty ++ "))", ["N", "Got(Nil)"], "N"),
         (
           ty => "(O(" ++ ty ++ "), Int)",
           ["(N, 1)", "(" ++ s ++ ", 1)"],
@@ -2999,7 +3068,7 @@ let sums_with_hole: Gen.t((bool, string)) = {
   let constructor =
     pick([
       Printf.sprintf(
-        "let f : %s -> O(%s) = S in let u : ? = f in let g : %s -> O(%s) = u in let w : ? = g in w(%s)",
+        "let f : %s -> O(%s) = Got in let u : ? = f in let g : %s -> O(%s) = u in let w : ? = g in w(%s)",
         from,
         from,
         to_,
@@ -3090,6 +3159,20 @@ let stops = (name, src) =>
     | None => fail("the program has marks")
     | Some(v) => check(bool, show(v), true, stops_at_a_pattern(v))
     }
+  );
+
+/* The same, but the one mark, on its `case`, is that a case is missing. */
+let stops_at_a_missing_case = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (map, elab) = statics(parse_exp(src));
+      check(bool, "a case is missing", true, has_errors(map));
+      check(bool, "other marks", false, has_errors(~missing=true, map));
+      let v = evaluate(elab);
+      check(bool, show(v), true, stops_at_a_pattern(v));
+    },
   );
 
 /* A program without marks whose value is not finished */
@@ -3541,6 +3624,7 @@ let tests = (
       matches_as_checked,
     ),
     law(
+      ~tries=2,
       "A program without labels shows none",
       ~count=160,
       ~enough=160,
@@ -4068,14 +4152,11 @@ let tests = (
       "A case whose rules ascribe other labels",
       "let v : (?, Bool) = (b=1, true) in case v | ((a=x, true) : (a=Int, Bool)) => x | ((b=x, false) : (b=Int, Bool)) => x end",
     ),
-    /* A number alone cannot cover the second field of (Bool, ?).
-       The unit arm in the two examples with numbers covers another
-       possible type without matching the value or asking for labels. */
-    stops(
+    stops_at_a_missing_case(
       "A case of a tuple rule and a rule for a number",
-      "let v : (Bool, ?) = (true, 42) in case v | (true, (a=x, b=_)) => x | (false, 42) => 0 | (_, ()) => 0 end",
+      "let v : (Bool, ?) = (true, 42) in case v | (true, (a=x, b=_)) => x | (false, 42) => 0 end",
     ),
-    stops(
+    stops_at_a_missing_case(
       "A case of tuples of two sizes",
       "let v : (Bool, ?) = (true, (c=1, d=2, e=3)) in case v | (true, (a=x, b=_)) => x | (false, (c=x, d=_, e=_)) => x end",
     ),
@@ -4083,11 +4164,11 @@ let tests = (
       "A case of a label in a pattern and one in its type",
       "let v : (?, Bool) = (b=1, true) in case v | (a=x, true) => x | ((x : (b=Int)), false) => 0 end",
     ),
-    stops(
+    stops_at_a_missing_case(
       "No rule is blamed that is not for the value",
-      "let v : (Bool, ?) = (true, 2) in case v | (false, (a=x, b=_)) => x | (true, 3) => 3 | (_, ()) => 0 end",
+      "let v : (Bool, ?) = (true, 2) in case v | (false, (a=x, b=_)) => x | (true, 3) => 3 end",
     ),
-    stops(
+    stops_at_a_missing_case(
       "Nor the first of two that miss it",
       "let v : ? = (c=1, d=2) in case v | (a=x, b=y) => x | (e=x, f=y) => x end",
     ),
@@ -4231,7 +4312,7 @@ let tests = (
     waits(
       "A constructor function waits for the label it is cast to",
       sums
-      ++ "let f : (a=Int) -> O((a=Int)) = S in let u : ? = f in let g : (?=Int) -> O((?=Int)) = u in let v : ? = g in v((a=1))",
+      ++ "let f : (a=Int) -> O((a=Int)) = Got in let u : ? = f in let g : (?=Int) -> O((?=Int)) = u in let v : ? = g in v((a=1))",
     ),
     waits(
       "And one that takes a type",
@@ -4243,14 +4324,14 @@ let tests = (
     gives(
       "1",
       sums
-      ++ "let f : O((?=Int)) -> Int = fun o -> case o | N => 1 | S(_) => 2 end in f(N)",
+      ++ "let f : O((?=Int)) -> Int = fun o -> case o | N => 1 | Got(_) => 2 end in f(N)",
     ),
     gives(
       "1",
       sums
       ++ "let e : E(Int, (?=Bool)) = L(1) in case e | L(n) => n | _ => 0 end",
     ),
-    gives("S", sums ++ "let g : (?=Int) -> O((?=Int)) = S in g"),
+    gives("Got", sums ++ "let g : (?=Int) -> O((?=Int)) = Got in g"),
     gives(
       "Z",
       "type H = (?=Int) in "
@@ -4299,7 +4380,7 @@ let tests = (
     ),
     filling_fault(
       "equality with a constructor whose argument gains a label",
-      "type O(t) = + N + S(t) in let x : O((?=Int, ?, ?)) = S((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == S((1, 2, true)))",
+      "type O(t) = + N + Got(t) in let x : O((?=Int, ?, ?)) = Got((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == Got((1, 2, true)))",
     ),
     /* The exception to filling */
     gives(

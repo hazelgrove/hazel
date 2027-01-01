@@ -34,8 +34,6 @@ let merge_or_noop: (Zipper.t, ~root: Sort.t) => Zipper.t;
  * boundary pieces in `selection.content`, so trim their unselected parts.
  * As it goes between the given quotes. */
 let selected_text: (string, ZipperBase.t) => string;
-/* Also take out the manual probes now written into a comment. */
-let quote_selection: (string, Zipper.t) => (string, Zipper.t);
 let is_valid_quote_content: (string, string) => bool;
 let try_wrap_selection:
   (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
@@ -44,5 +42,3 @@ let try_wrap_selection:
 let go:
   (~auto_indent: bool=?, ~apart: bool=?, string, Zipper.t, ~root: Sort.t) =>
   option(Zipper.t);
-/* Only the keyboard pairs a new # or steps over a closing one. */
-let key: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);

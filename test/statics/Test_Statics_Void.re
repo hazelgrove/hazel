@@ -41,6 +41,7 @@ absurd(diverge())
                           ana: sum([]),
                           syn: int(),
                           written_size: None,
+                          is_undecided: false,
                         }),
                       ])
                     ),
