@@ -55,7 +55,7 @@ let tests = (
         "names",
         Builtins.ctx_init(None)
         |> Ctx.get_var_entries
-        |> List.map(~f=(e: Ctx.var_entry) => e.name)
+        |> List.map(~f=(e: Ctx.var_entry) => TyVar.written(e.name))
         |> List.sort(~compare=String.compare),
         Builtins.env_init
         |> Environment.to_list

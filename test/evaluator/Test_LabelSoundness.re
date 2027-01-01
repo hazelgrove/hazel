@@ -3457,7 +3457,10 @@ let to_lvs_undoes_from_lvs = ({ labels, pairs }: label_value_pairs): verdict =>
   if (List.contains_dup(labels, ~compare=String.compare)) {
     switch (result("from_lvs(" ++ pairs ++ ")"), result(pairs)) {
     | (
-        Some({ term: Ap(_, { term: BuiltinFun("from_lvs"), _ }, arg), _ }),
+        Some({
+          term: Ap(_, { term: BuiltinFun(Labels(FromLvs)), _ }, arg),
+          _,
+        }),
         Some(input),
       )
         when

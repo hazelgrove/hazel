@@ -929,7 +929,7 @@ let apart =
         };
       /* Like a builtin function, NaN only has a name. */
       | Atom(Float(f)) when Float.is_nan(f) => builtin("nan")
-      | BuiltinFun(x) => builtin(x)
+      | BuiltinFun(f) => builtin(BuiltinFun.to_string(f))
       | Fun(p, body, ty, n) =>
         let (inside, p) = pattern(~ordinary=true, scope, p);
         wrap(

@@ -334,7 +334,7 @@ let tests = (
                   Pat.var("s"),
                   Exp.ap(
                     Forward,
-                    Exp.builtin_fun("string_length"),
+                    Exp.builtin_fun(String(Length)),
                     Exp.var("s"),
                   ),
                   None,
@@ -359,7 +359,7 @@ let tests = (
                   Pat.var("s"),
                   Exp.ap(
                     Forward,
-                    Exp.builtin_fun("string_length"),
+                    Exp.builtin_fun(String(Length)),
                     Exp.var("s"),
                   ),
                   None,
