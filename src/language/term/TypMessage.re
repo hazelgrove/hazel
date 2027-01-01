@@ -77,6 +77,8 @@ let rec print_written = (ty: t): string =>
       switch (written_term(t2)) {
       | Prod([_, ..._] as entries) =>
         String.concat(~sep=", ", List.map(entries, ~f=print_written_entry))
+      /* Only a nonempty product supplies entries to the call's parentheses.
+         Every other argument keeps its own spelling, including () in f(()). */
       | _ => print_written(t2)
       };
     print_head(t1) ++ "(" ++ args ++ ")";
