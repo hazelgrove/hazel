@@ -372,7 +372,7 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
-  /* At file load the outer segment is remolded already. Inside a child,
+  /* At file load, at the top or inside a child,
      a type sum or tuple extension can straddle an ascription, as in
      (1 : A + B) and (a:A ... b). A token with no mold at the requested
      sort also needs remolding. Paste settles children later. */
@@ -381,7 +381,7 @@ let weave =
     if (molding^ == `After_colon) {
       molding := `Remold;
     };
-  let weave_child = (sort, read) => {
+  let weave_level = (sort, read) => {
     let outer = molding^;
     molding := `Plain;
     let (child, rest) = read();
@@ -525,7 +525,7 @@ let weave =
               /* each child sits between consecutive shards; the gap
                  before the closing token belongs inside the child */
               let (child, (gap, tok)) =
-                weave_child(
+                weave_level(
                   () =>
                     Mold.child_sort(
                       Tile.mold(t),
@@ -605,7 +605,10 @@ let weave =
     let (close_gap, _) = expect(")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };
-  let woven = weave_seg(seg);
+  /* The grammar reads an expression, including the braces used for a
+     module fragment. A caller can inspect this segment before loading. */
+  let (woven, ()) =
+    weave_level(() => Sort.Exp, () => (weave_seg(seg), ()));
   if (idx^ != Array.length(toks)) {
     note(
       "segment ended with "

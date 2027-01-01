@@ -86,6 +86,10 @@ let is_symbol = (t: Token.t): bool =>
 let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
   switch (Relatives.pop(d, z.relatives)) {
   | None => []
+  /* As in Reassociate.cut_runs, a probe separates its argument even
+     after its parentheses disappear. Otherwise the dot in ^^probe(1).2
+     would turn the argument into a decimal and discard its probe. */
+  | Some((p, _)) when Zipper.has_manual(z, Piece.id(p)) => []
   | Some((p, relatives)) =>
     let rest = () =>
       touching(
@@ -99,8 +103,7 @@ let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
     | Some(t) when is_symbol(t) =>
       Insert.symbolic_edge(d, t, z) ? [] : [t, ...rest()]
     | Some(t) when Token.is_potential_operand(t) => [t]
-    | None when Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p)) =>
-      rest()
+    | None when Piece.is_gap(p) => rest()
     | Some(_)
     | None => []
     };
