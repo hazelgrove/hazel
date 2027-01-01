@@ -26,6 +26,24 @@ let all_syntax = (~quick, ~count, ~aims=[], name, holds) =>
     holds,
   );
 
+/* Statics terminates without raising an exception over every AST constructor,
+   including loose rules and module/signature items. */
+let statics_does_not_crash_full =
+  QuickAndSlow.law(
+    ~quick=30,
+    ~count=2000,
+    "Statics does not crash (all forms, loose rules)",
+    QCheck_Util.arb_exp_full(~fuel=3, ~loose_rules=true, ()),
+    statics_finishes,
+  )
+  @ QuickAndSlow.law(
+      ~quick=25,
+      ~count=1000,
+      "Statics does not crash (module and signature items)",
+      QCheck_Util.arb_exp_full(~fuel=3, ~items=true, ()),
+      statics_finishes,
+    );
+
 /* Statics closes every signature where the type it is part of is well
    formed (see open_signatures_of): checked here on generated programs, which
    write signatures in annotations, ascriptions and aliases. */
@@ -216,7 +234,7 @@ let elaboration_laws =
       ~count=2000,
       ~slow_cases=any_programs(),
       "any expressions",
-      QCheck_Util.arb_exp_full(~fuel=2, ()),
+      QCheck_Util.arb_exp_full(~fuel=3, ()),
     );
 
 /* The info records the wrapper's type but stores only its body in
@@ -1166,6 +1184,31 @@ f|},
         check_subexp_synthesis_agrees(parse_exp("(- B) : Float"));
       },
     ),
+    Alcotest.test_case(
+      "`use` accepts number types and a hole, also in parentheses",
+      `Quick,
+      () => {
+        let allowed = ["Int", "Nat", "SInt", "Float", "?"];
+        let refused = ["Bool", "String", "[Int]", "(Int, Int)", "Int -> Int"];
+        List.iter(allowed @ refused, ~f=ty =>
+          List.iter(
+            [ty, "(" ++ ty ++ ")"],
+            ~f=written => {
+              let src = "use " ++ written ++ " in 1";
+              let marks =
+                marked(statics(AtOnce.exp(src)))
+                |> List.concat_map(~f=Info.marks_of);
+              Alcotest.(check(list(string)))(
+                src,
+                List.mem(allowed, ty, ~equal=String.equal)
+                  ? [] : ["InvalidUseMode"],
+                List.map(marks, ~f=Mark.Variants.to_name),
+              );
+            },
+          )
+        );
+      },
+    ),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
     member_types(
@@ -1264,6 +1307,7 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
       "Statics does not crash",
       statics_finishes,
     )
+  /* Complete clients must check. */
   @ Programs.hidden_law(
       ~quick=2,
       ~count=100,
@@ -1276,6 +1320,7 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
         };
       },
     )
+  @ statics_does_not_crash_full
   @ subexp_synthesis_laws
   @ path_types_resolved
   @ Programs.hidden_law(
@@ -1294,6 +1339,17 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
       },
     )
   @ [
+    /* V is T of make(A.i), a path that nobody wrote, with a dot in it. */
+    Alcotest.test_case(
+      "A type of a module made from a member is the same when checked again",
+      `Quick,
+      () =>
+      check_subexp_synthesis_agrees(
+        Programs.parse(
+          "let make(n : Int) : {type T; type V = T} = {type T = Int; type V = Int} in module A = {let i = 1} in (? : make(A.i).V)",
+        ),
+      )
+    ),
     /* Found at seed 101 of qcheck_types_resolved: without the mark that y is
        not bound, it looks like the inner alias. */
     Alcotest.test_case(

@@ -3837,5 +3837,27 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a signature declares a module, not a function that gives one",
+      `Quick,
+      () => {
+        let name =
+          find(
+            infos("? : { module F(X) : { let x : Int } }"),
+            ~f=Info.is_error,
+          );
+        check(
+          pair(string, string),
+          "printed, and at the cursor",
+          ("Expected a variable name in a signature", "Invalid module name"),
+          (
+            Haz3lcore.ErrorPrint.string_of_marks(name, Info.marks_of(name)),
+            view_of(~inject_global=_ => Ui_effect.Ignore, name)
+            |> H.inner_text
+            |> String.strip,
+          ),
+        );
+      },
+    ),
   ],
 );
