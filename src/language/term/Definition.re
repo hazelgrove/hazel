@@ -1245,6 +1245,23 @@ and path_of_part = (s, part, env) =>
   }
 /* A member of a module, or an entry of a tuple by its label. */
 and field = (s, p: path, name) => {
+  let selected =
+    switch (p.root, p.steps) {
+    | (Tuple(entries), []) =>
+      TupleEntry.find(name, TupleEntry.without_repeated_labels(entries))
+    /* Only a tuple literal carries its entries directly at the root. */
+    | _ => None
+    };
+  switch (selected) {
+  | Some(entry) => {
+      ...entry,
+      called: Field_of(p.called, name),
+      in_scope: p.in_scope && entry.in_scope,
+    }
+  | None => field_by_type(s, p, name)
+  };
+}
+and field_by_type = (s, p: path, name) => {
   let typ =
     lazy(
       switch (signature_at(s, p)) {
