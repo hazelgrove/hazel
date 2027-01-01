@@ -37,6 +37,9 @@ let elements: t => t;
 
 /* What is known of a part. */
 let entry: (t, int) => t;
+/* Pair each entry with what is known at its position, as [entry] does,
+   in a single pass even when only some parts are known. */
+let map_entries: (t, list('a), ~f: ('a, t) => 'b) => list('b);
 let member: (t, string) => t;
 let result_of: t => t;
 let element_of: t => t;

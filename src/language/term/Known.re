@@ -52,17 +52,24 @@ let part_of = (k, part) =>
     }
     : part;
 let any_name = "";
+let entry_parts = (k: t) =>
+  switch (k.parts) {
+  | Entries(ks) => ks
+  | Nothing
+  | Members(_)
+  | Result(_)
+  | Elements(_) => []
+  };
 let entry = (k: t, i) =>
-  part_of(
-    k,
-    switch (k.parts) {
-    | Entries(ks) => Option.value(List.nth(ks, i), ~default=nothing)
-    | Nothing
-    | Members(_)
-    | Result(_)
-    | Elements(_) => nothing
-    },
-  );
+  part_of(k, Option.value(List.nth(entry_parts(k), i), ~default=nothing));
+let map_entries = (k, entries, ~f) =>
+  List.fold_map(entries, ~init=entry_parts(k), ~f=(parts, entry) =>
+    switch (parts) {
+    | [part, ...rest] => (rest, f(entry, part_of(k, part)))
+    | [] => ([], f(entry, part_of(k, nothing)))
+    }
+  )
+  |> snd;
 let member = (k: t, name) =>
   part_of(
     k,
