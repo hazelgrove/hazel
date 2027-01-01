@@ -1281,6 +1281,16 @@ let sorts_of_holes = (sort: Sort.t, seg: Segment.t): Id.Map.t(Sort.t) => {
      );
 };
 
+/* Only these bare variable names turn an application into another form.
+   A parenthesized variable, like any other head, is an ordinary callee. */
+let drv_special_call: Drv.Exp.term => option(Drv.Exp.t => Drv.Exp.term) =
+  fun
+  | Var("L") => Some(r => InjL(r))
+  | Var("R") => Some(r => InjR(r))
+  | Var("roll") => Some(r => Roll(r))
+  | Var("unroll") => Some(r => Unroll(r))
+  | _ => None;
+
 /* [holes]: sorts_of_holes of the level */
 let rec go_s =
         (
@@ -1512,12 +1522,9 @@ and drv_exp_term:
         IdTagged.ids(l),
         Some((fst(l.annotation.secondary), snd(get_secondary(ids(tm))))),
       );
-      switch (l.term) {
-      | Var("L") => head_ap(InjL(r))
-      | Var("R") => head_ap(InjR(r))
-      | Var("roll") => head_ap(Roll(r))
-      | Var("unroll") => head_ap(Unroll(r))
-      | _ => ret(Ap(l, r))
+      switch (drv_special_call(l.term)) {
+      | Some(build) => head_ap(build(r))
+      | None => ret(Ap(l, r))
       };
     | _ => ret(hole(tm))
     }

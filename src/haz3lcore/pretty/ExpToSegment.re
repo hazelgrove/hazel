@@ -3440,6 +3440,16 @@ let drv_bin_form = (op: DrvGrammar.op_bin): Form.family =>
   | Lt => Lt
   };
 
+let drv_parens = (~secondary, ~sort, id, printed) => [
+  mk_form(
+    ~secondary,
+    ~sort,
+    Parens,
+    Id.derive(~salt="drv-parens", id),
+    [printed],
+  ),
+];
+
 /* Once evaluation has removed source parentheses, an operand needs
    a new pair if it would bind differently beside its parent. Check the
    printed form because an implication can also print as a prefix `!`. */
@@ -3464,18 +3474,7 @@ let drv_group =
       && facing == Some(Precedence.type_plus);
     reads_bare(outer, side, facing) && !chain
       ? bare
-      : (
-        [
-          mk_form(
-            ~secondary=settings.secondary,
-            ~sort,
-            Parens,
-            Id.derive(~salt="drv-parens", id),
-            [printed],
-          ),
-        ],
-        None,
-      );
+      : (drv_parens(~secondary=settings.secondary, ~sort, id, printed), None);
   /* The other modes keep source grouping regardless of the parent. */
   | (Defensive, None)
   | (Structural, _)
@@ -3718,9 +3717,20 @@ and drv_exp_operand =
       group(~tail, prefix(Precedence.fun_), [mk_form(Fun, id, [p])] @ e),
     );
   | Ap(l, r) =>
-    let+ l = go(~sort=Exp, ~beside=(Precedence.ap, Left), l)
+    let+ head = go(~sort=Exp, ~beside=(Precedence.ap, Left), l)
     and+ r = go(r, ~sort=Exp);
-    wrap_outer(l @ [mk_form(Ap, id, [r])]);
+    /* Without its group, the variable in (L)(x) becomes an injection. */
+    let head =
+      settings.parenthesization == Defensive
+      && Option.is_some(MakeTerm.drv_special_call(l.term))
+        ? drv_parens(
+            ~secondary=settings.secondary,
+            ~sort=Drv(Exp),
+            Drv.Exp.rep_id(l),
+            head,
+          )
+        : head;
+    wrap_outer(head @ [mk_form(Ap, id, [r])]);
   | Pair(l, r) =>
     let+ l = comma_operand(~sort=Exp, Left, l)
     and+ r = comma_operand(~sort=Exp, Right, r);
