@@ -564,8 +564,8 @@ let interrupted_edits =
   QCheck.(
     triple(
       Programs.arb({
-        ...programs,
-        size: QuickAndSlow.is_quick_run ? 2 : programs.size,
+        ...Programs.running,
+        size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
       }),
       make(Gen.pair(ProgramEdits.gen, ProgramEdits.gen)),
       pair(int_range(1, 300), make(ProgramEdits.gen_probing)),
