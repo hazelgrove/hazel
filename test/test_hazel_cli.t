@@ -122,12 +122,12 @@ Syntax errors, with no tests run:
 
 An unterminated comment would hide the tests after it.
 
-  $ run test 'test 1 == 1 end;\n  # note\ntest 1 == 2 end'
-  hazel: p.hz:2:3: error: Incomplete: missing #
+  $ run test 'test 1 == 1 end;\n  #( note\ntest 1 == 2 end'
+  hazel: p.hz:2:3: error: Incomplete: missing )#
   [1]
 
-  $ run test 'test true end; "\\"; # test false end'
-  hazel: p.hz:1:21: error: Incomplete: missing #
+  $ run test 'test true end; "\\"; #( test false end'
+  hazel: p.hz:1:21: error: Incomplete: missing )#
   [1]
 
 So would an unterminated string.

@@ -9,6 +9,7 @@ let programs = [|
   "^^fold(tu) + 25",
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
+  "x #abc# + #a #3#b\ny",
   "let y = ^^fold(ab) in\n(y, 12)",
   "fun xy -> [xy, 10]",
 |];
@@ -27,11 +28,12 @@ let caret_is_in_a_token = z =>
   | (Some(_), None) => false
   };
 
-let print = Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
+let print = (~refractors=[], seg) =>
+  Printer.of_segment(~holes="", ~concave_holes="", ~refractors, seg);
 let text = z => print(Zipper.zip(z));
 
 /* Splice the unselected characters into the original text. A partially
-   selected string or comment keeps its enclosing delimiters. */
+   selected string or quoted label keeps its enclosing delimiters. */
 let without_selection = (z: Zipper.t) => {
   let (left, right) = Zipper.char_selection_offsets(z);
   let content = z.selection.content;
@@ -41,8 +43,7 @@ let without_selection = (z: Zipper.t) => {
     switch (token, offset) {
     | (Some(tok), Some(i)) =>
       let chars = keep(Token.split_nth(tok, i + 1));
-      Token.is_string_or_comment(tok)
-        ? close(chars, Token.delims(tok)) : chars;
+      Token.is_quoted(tok) ? close(chars, Token.delims(tok)) : chars;
     | _ => ""
     };
   };
@@ -55,8 +56,10 @@ let without_selection = (z: Zipper.t) => {
     outside(List.last, Piece.r_shard_of, right, snd, (s, (start, _)) =>
       shared && Option.is_some(left) ? s : start ++ s
     );
-  let sel = [Piece.mk_tile((Tok(head ++ tail), Exp), [])];
-  print(Relatives.zip(~sel, z.relatives));
+  /* The remaining characters are text. A dummy operand here would
+     change the term that the neighbouring probe belongs to. */
+  let sel = [Piece.secondary(Secondary.mk(Id.mk(), head ++ tail))];
+  Relatives.zip(~sel, z.relatives);
 };
 
 let deletions = [
@@ -71,9 +74,33 @@ let unselecting: list(Action.t) = [
   Probe(ToggleManual),
 ];
 
+/* A comment can cover a live probe or release a written one. Write
+   those invocations on both sides. A probe that stays live on the
+   same operator can have a new extent when an operand changes. */
+let deletion_texts = (before: Zipper.t, remaining) => {
+  let comment =
+    Segment.exists_deep(
+      before.selection.content,
+      ~f=
+        fun
+        | Secondary(s) => Secondary.is_comment(s)
+        | _ => false,
+    );
+  let changed = (z: Zipper.t, other) =>
+    comment
+      ? List.filter(z.refractors.manuals, ~f=((id, _)) =>
+          !Zipper.has_manual(other, id)
+        )
+      : [];
+  after => (
+    print(~refractors=changed(before, after), remaining),
+    print(~refractors=changed(after, before), Zipper.zip(after)),
+  );
+};
+
 /* Each deletion must leave exactly the text outside the selected range. */
-let deletes_the_selection = (expected, z) =>
-  String.equal(text(z), expected);
+let deletes_the_selection = ((expected, actual)) =>
+  String.equal(actual, expected);
 
 let complete_cases = z =>
   EditingPrelude.find_tiles(
@@ -84,10 +111,10 @@ let complete_cases = z =>
 
 /* The one exception: a deletion that completes a `case` (the last `d` of
    `endd`) indents the lines in it, as typing its `end` does. */
-let indents_the_completed_case = (before, expected, after) => {
+let indents_the_completed_case = (before, (expected, actual), after) => {
   let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
   complete_cases(after) > complete_cases(before)
-  && String.equal(flush(text(after)), flush(expected));
+  && String.equal(flush(actual), flush(expected));
 };
 let completed_case =
   QuickAndSlow.aim("deletions that completed and indented a case");
@@ -115,7 +142,8 @@ let preceding_projector = (z: Zipper.t, a) =>
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
   let apply = Test_RoundtripFuzz.apply_from(z);
-  let expected = selected ? Some(without_selection(z)) : None;
+  let compare =
+    selected ? Some(deletion_texts(z, without_selection(z))) : None;
   let keys = selected ? selection_deletions : deletions;
   let check = a => {
     let after = apply(a);
@@ -129,17 +157,17 @@ let faults = (z: Zipper.t) => {
                )) {
       fault("projector_is_kept");
     } else {
-      switch (expected) {
-      | Some(t) when deletes_the_selection(t, after) => None
+      switch (Option.map(compare, ~f=f => f(after))) {
+      | Some(t) when deletes_the_selection(t) => None
       | Some(t) when indents_the_completed_case(z, t, after) =>
         QuickAndSlow.reach(completed_case);
         None;
-      | Some(t) =>
+      | Some((expected, actual)) =>
         fault(
           Printf.sprintf(
             "deletes_the_selection: expected %S, got %S",
-            t,
-            text(after),
+            expected,
+            actual,
           ),
         )
       | None => None
@@ -255,6 +283,69 @@ let tests = (
       probe_follows_projector,
     ),
     delete_suffix,
+    Alcotest.test_case(
+      "a selected hash beside a probe",
+      `Quick,
+      () => {
+        let left = Action.Move(Local(Left, ByChar));
+        let right = Action.Move(Local(Right, ByChar));
+        let probe = Action.Probe(ToggleManual);
+        let extend = (d, unit) => Action.Select(Resize(Local(d, unit)));
+        let check = (input, actions, selection, expected, live) => {
+          let z = Test_Editing.perform(AtOnce.zipper(input), actions);
+          Alcotest.(check(string))(
+            "selection",
+            selection,
+            Printer.copied(~shown=false, z).text,
+          );
+          let (id, _) = List.hd_exn(z.refractors.manuals);
+          let after = Test_RoundtripFuzz.apply(z, Cut);
+          Alcotest.(check(string))(
+            "invocation",
+            expected,
+            print(~refractors=after.refractors.manuals, Zipper.zip(after)),
+          );
+          Alcotest.(check(bool))(
+            "same live probe",
+            live,
+            Zipper.has_manual(after, id),
+          );
+          Alcotest.(check(int))(
+            "live probes",
+            live ? 1 : 0,
+            List.length(after.refractors.manuals),
+          );
+          Alcotest.(check(list(string)))("all deletions", [], faults(z));
+        };
+        check(
+          "#(a)#l",
+          [
+            Move(End),
+            probe,
+            left,
+            extend(Left, ByToken),
+            extend(Right, ByChar),
+          ],
+          "(a)#",
+          "#^^probe(l)",
+          false,
+        );
+        check(
+          "3#b",
+          [Move(Start), right, probe, extend(Right, ByChar)],
+          "#",
+          "^^probe(3)b",
+          true,
+        );
+        check(
+          "a#(b)#3",
+          [Move(End), probe, left, left, extend(Left, ByToken)],
+          "#(b)#",
+          "a^^probe(3)",
+          true,
+        );
+      },
+    ),
     ...law,
   ]
   @ [
@@ -316,14 +407,14 @@ let tests = (
       `Quick,
       () => {
         let z =
-          Test_Editing.parse_zipper("#ab¦c§#")
+          Test_Editing.parse_zipper("#(ab¦c§)#")
           |> Test_Editing.perform(
                _,
                [Select(Resize(Local(Left, ByToken)))],
              );
         Alcotest.(check(string))(
           "range",
-          "#abc",
+          "#(abc",
           Printer.copied(~shown=false, z).text,
         );
         Alcotest.(check(list(string)))("caret", [], faults(z));

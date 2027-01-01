@@ -61,7 +61,7 @@ float_of_int(1)
 
 ### Function Definition
 ```hazel
-fun n -> n + 1 # Increments n by 1 #
+fun n -> n + 1 # Increments n by 1 
 ```
 
 ### Binding and Calling a Function

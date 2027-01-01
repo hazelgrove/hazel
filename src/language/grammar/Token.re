@@ -42,12 +42,37 @@ let of_list = Unicode.of_list;
 let empty = ""; /* This is invalid for view */
 let space = " ";
 let linebreak = "\n";
-let comment_regexp = regexp("^#[^#]*#$");
-/* JS regex `$` also matches before a final newline. Do not absorb the
-   newline typed AFTER a closed comment into that comment. */
-let is_comment = t =>
-  String.is_suffix(~suffix="#", t) && match(comment_regexp, t);
-let is_comment_delim = t => String.equal(t, "#");
+let comment_delim = "#";
+let is_comment_delim = t => String.equal(t, comment_delim);
+/* Both kinds store exactly what is in the source, including delimiters.
+   A final newline belongs to neither. */
+let comment = (t: t): option(Secondary.secondary_content) =>
+  if (!String.is_prefix(t, ~prefix=comment_delim)) {
+    None;
+  } else {
+    let rest = String.drop_prefix(t, 1);
+    let (body, missing) = QuotedText.after_hash(Lexing.from_string(rest));
+    if (!String.equal(rest, body)) {
+      None;
+    } else if (missing == 0) {
+      Some(Comment(t));
+    } else {
+      Some(UnclosedComment(t));
+    };
+  };
+let is_block = t => String.is_prefix(t, ~prefix="#(");
+let ends_line: Secondary.secondary_content => bool =
+  fun
+  | Comment(t) => !is_block(t)
+  | UnclosedComment(_) => true
+  | Whitespace(_) => false;
+let comment_close = t => {
+  let (_, missing) =
+    QuotedText.after_hash(Lexing.from_string(String.drop_prefix(t, 1)));
+  String.concat(List.init(missing, ~f=_ => ")#"));
+};
+let is_comment_close = t => String.is_prefix(t, ~prefix=")#");
+let is_comment = t => Option.is_some(comment(t));
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
 
@@ -107,11 +132,10 @@ let label_delim = "`";
 let is_quoted_label_delim = y => String.equal(label_delim, y);
 let label_quote = s => label_delim ++ s ++ label_delim;
 
-let closing_stringlit_or_comment = (char, t: t): bool =>
+let is_quoted = t => is_string(t) || is_quoted_label(t);
+let closing_quote = (char, t: t): bool =>
   is_string(t)
   && is_string_delim(char)
-  || is_comment(t)
-  && is_comment_delim(char)
   || is_quoted_label(t)
   && is_quoted_label_delim(char);
 
@@ -128,8 +152,18 @@ let is_string_or_comment = t =>
     | _ => false
     }
   );
+/* This text of the program's as code: a tab is a space there, and stays what it
+   is in a string or a comment. */
+let in_code = t =>
+  if (String.length(t) == 1) {
+    Char.equal(t.[0], '\t') ? space : t;
+  } else {
+    is_string_or_comment(t)
+      ? t : String.tr(t, ~target='\t', ~replacement=' ');
+  };
+let is_quote_delim = t => is_string_delim(t) || is_quoted_label_delim(t);
 let is_string_or_comment_delim = t =>
-  is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
+  is_quote_delim(t) || is_comment_delim(t);
 
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces = (line: string): int => {
@@ -192,20 +226,28 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
-/* Remember the byte position or indentation at the opening delimiter.
-   Hashes in strings and quoted labels do not open comments. A backslash
-   is an ordinary character, as in is_string. */
-let scan_delimiters = (at, quote, c) =>
-  switch (quote) {
-  | Some((delimiter, _)) => Char.equal(c, delimiter) ? None : quote
-  | None =>
-    Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`')
-      ? Some((c, at)) : None
-  };
-
-let unclosed_at_end = (s: string): option((string, char)) =>
-  String.foldi(s, ~init=None, ~f=scan_delimiters)
-  |> Option.map(~f=((c, pos)) => (String.prefix(s, pos), c));
+/* The same spans as loading. A line comment is complete at a newline.
+   A block can still need more than one close there. */
+let unclosed_at_end = s => {
+  let rec first = (offset, parts) =>
+    switch (parts) {
+    | [] => None
+    | [piece, ...rest] =>
+      switch (comment(piece)) {
+      | Some(UnclosedComment(_)) =>
+        Some((String.prefix(s, offset), comment_close(piece)))
+      | None
+          when
+            (Char.equal(piece.[0], '"') || Char.equal(piece.[0], '`'))
+            && !is_delimited_by(piece.[0], piece) =>
+        Some((String.prefix(s, offset), String.prefix(piece, 1)))
+      | None
+      | Some(Comment(_) | Whitespace(_)) =>
+        first(offset + String.length(piece), rest)
+      }
+    };
+  first(0, QuotedText.split(s));
+};
 
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
@@ -216,33 +258,34 @@ let unclosed_at_end = (s: string): option((string, char)) =>
 let trim_leading_code_whitespace = (s: string): string => {
   let s = StringUtil.unix_linebreaks(s);
   let result = Buffer.create(String.length(s));
-  let quote = ref(None);
   let line_start = ref(true);
-  /* Columns dropped from the current line. */
   let line_cut = ref(0);
-  String.iter(
-    ~f=
-      c =>
+  List.iter(
+    QuotedText.split(s),
+    ~f=part => {
+      let cut =
+        if (is_comment(part)) {
+          line_cut^;
+        } else if (String.equal(part, " ") || String.equal(part, "\t")) {
+          Int.max_value;
+        } else {
+          0;
+        };
+      String.iter(part, ~f=c =>
         if (Char.equal(c, '\n')) {
           Buffer.add_char(result, c);
           line_start := true;
           line_cut := 0;
         } else if (line_start^
-                   && (Char.equal(c, ' ') || Char.equal(c, '\t'))
-                   && (
-                     switch (quote^) {
-                     | None => true
-                     | Some(('#', comment_cut)) => line_cut^ < comment_cut
-                     | Some(_) => false
-                     }
-                   )) {
+                   && line_cut^ < cut
+                   && (Char.equal(c, ' ') || Char.equal(c, '\t'))) {
           incr(line_cut);
         } else {
           Buffer.add_char(result, c);
           line_start := false;
-          quote := scan_delimiters(line_cut^, quote^, c);
-        },
-    s,
+        }
+      );
+    },
   );
   Buffer.contents(result);
 };

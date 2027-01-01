@@ -127,23 +127,23 @@ let indentation_tests = [
   ),
   test_indent_after_format(
     ~name="trailing comment after fun arrow still indents body",
-    ~init="fun x -> # c #\nx + 1",
-    ~goal="fun x -> # c #\n  x + 1",
+    ~init="fun x -> #( c )#\nx + 1",
+    ~goal="fun x -> #( c )#\n  x + 1",
   ),
   test_indent_after_format(
     ~name="standalone comment after fun arrow does not staircase",
-    ~init="fun x ->\n# c #\nx + 1",
-    ~goal="fun x ->\n  # c #\n  x + 1",
+    ~init="fun x ->\n#( c )#\nx + 1",
+    ~goal="fun x ->\n  #( c )#\n  x + 1",
   ),
   test_indent_after_format(
     ~name="trailing comment after else still indents branch",
-    ~init="if true then 1 else # c #\n2",
-    ~goal="if true then 1 else # c #\n  2",
+    ~init="if true then 1 else #( c )#\n2",
+    ~goal="if true then 1 else #( c )#\n  2",
   ),
   test_indent_after_format(
     ~name="trailing comment after comma still resets tuple indent",
-    ~init="(\na = fun x ->\nx, # c #\nb = 2\n)",
-    ~goal="(\n  a = fun x ->\n    x, # c #\n  b = 2\n)",
+    ~init="(\na = fun x ->\nx, #( c )#\nb = 2\n)",
+    ~goal="(\n  a = fun x ->\n    x, #( c )#\n  b = 2\n)",
   ),
   /* INDENTATION OF COMPLETE SYNTAX */
   test_indent(

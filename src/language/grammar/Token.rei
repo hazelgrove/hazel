@@ -21,6 +21,13 @@ let of_list: list(string) => string;
 let empty: string;
 let space: string;
 let linebreak: string;
+let comment_delim: string;
+let comment: t => option(Secondary.secondary_content);
+let is_block: t => bool;
+/* Only a matched block lets code follow on the same line. */
+let ends_line: Secondary.secondary_content => bool;
+let comment_close: t => string;
+let is_comment_close: t => bool;
 let is_comment: string => bool;
 let is_comment_delim: string => bool;
 let is_secondary: string => bool;
@@ -38,8 +45,11 @@ let is_quoted_label: string => bool;
 let label_delim: string;
 let is_quoted_label_delim: string => bool;
 let label_quote: string => string;
-let closing_stringlit_or_comment: (string, t) => bool;
+let is_quoted: t => bool;
+let closing_quote: (string, t) => bool;
 let is_string_or_comment: string => bool;
+let in_code: string => string;
+let is_quote_delim: string => bool;
 let is_string_or_comment_delim: string => bool;
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces: t => int;
@@ -53,9 +63,9 @@ let shift_continuation_rows: (int, t) => t;
 /* Where grapheme offset k of `before` lands in `after`, when the two
    differ only in the leading spaces of their lines. */
 let realign_offset: (~before: t, ~after: t, int) => int;
-/* If the parser had to close a string, quoted label or comment at EOF,
+/* If the parser had to close a string, quoted label or block comment,
    return the text before its opener and the missing delimiter. */
-let unclosed_at_end: t => option((t, char));
+let unclosed_at_end: t => option((t, string));
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
    its comment opened on, so it keeps its place relative to the `#`. Scan

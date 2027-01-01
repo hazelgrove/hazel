@@ -172,7 +172,7 @@ let syntax_errors = (~lines, ~path, ~unclosed, spans, segment) => {
         error(
           ~lines,
           ~path,
-          ~message="Incomplete: missing " ++ String.make(1, delimiter),
+          ~message="Incomplete: missing " ++ delimiter,
           Some({
             origin: {
               row,

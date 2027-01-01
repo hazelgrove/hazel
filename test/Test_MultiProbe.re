@@ -4,9 +4,9 @@
  * Tests are written in concrete syntax with trailing comments indicating expected probe results:
  *
  * Example:
- * let a = 1 + 2 in # 1 + 2 #
- * let (x, y) = 1 in # 1 #
- * a # no probe #
+ * let a = 1 + 2 in # 1 + 2
+ * let (x, y) = 1 in # 1
+ * a # no probe
  *
  * The test harness extracts comments and compares them to actual probe placements.
  */
@@ -21,29 +21,16 @@ let extract_line_comments = (code: string): (string, list(option(string))) => {
   let lines = String.split(code, ~on='\n');
 
   let process_line = (line: string): (string, option(string)) => {
-    /* Find the position of "#" comment delimiters */
-    switch (String.index(line, '#')) {
-    | Some(first_hash) =>
-      /* Look for the closing # after the first one */
-      let after_first = first_hash + 1;
-      switch (String.index_from(line, after_first, '#')) {
-      | Some(second_hash) =>
-        let clean_line =
-          String.sub(line, ~pos=0, ~len=first_hash) |> String.strip;
-        let comment_part =
-          String.sub(line, ~pos=after_first, ~len=second_hash - after_first)
-          |> String.strip;
-
-        let expected =
-          if (String.equal(comment_part, "no probe")) {
-            None;
-          } else {
-            Some(comment_part);
-          };
-        (clean_line, expected);
-      | None => (line, None)
-      };
-    | None => (line, None)
+    /* The last line note is the expectation. Hashes in literal
+       strings, labels or block comments stay part of the input. */
+    switch (List.rev(QuotedText.split(line))) {
+    | [note, ...before] when Token.is_comment(note) && !Token.is_block(note) =>
+      let expected = String.drop_prefix(note, 1) |> String.strip;
+      (
+        String.concat(List.rev(before)) |> String.strip,
+        String.equal(expected, "no probe") ? None : Some(expected),
+      );
+    | _ => (line, None)
     };
   };
 
@@ -222,14 +209,14 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
 
 /* Basic test cases */
 let basic_tests = [
-  test_probe_placement(~name="Probe atomic literal", ~code={|1 # 1 #|}),
+  test_probe_placement(~name="Probe atomic literal", ~code={|1 # 1 |}),
   test_probe_placement(
     ~name="Probe largest rightmost term",
-    ~code={|2 + 1 # 2 + 1 #|},
+    ~code={|2 + 1 # 2 + 1 |},
   ),
   test_probe_placement(
     ~name="Single-line function application",
-    ~code={|get_fn(true) # get_fn(true) #|},
+    ~code={|get_fn(true) # get_fn(true) |},
   ),
 ];
 
@@ -238,19 +225,19 @@ let nested_multiline_tests = [
   test_probe_placement(
     ~name="Multi-line parens - don't redundatly probe parens",
     ~code=
-      {|
-let x = (    # x #
-  1 + 1      # 1 + 1 #
+      "
+let x = (    # x\x20
+  1 + 1      # 1 + 1\x20
 ) in
-1 + 1        # no probe #|},
+1 + 1        # no probe ",
   ),
   test_probe_placement(
     ~name="Multi-line function application - probe ap not last arg",
     ~code=
-      {|
-let x = f(1 + 1,  # 1 + 1 #
-  2) in           # f(1 + 1, 2) #
-1 + 1             # no probe #|},
+      "
+let x = f(1 + 1,  # 1 + 1\x20
+  2) in           # f(1 + 1, 2)\x20
+1 + 1             # no probe ",
   ),
 ];
 
@@ -259,13 +246,13 @@ let hole_avoidance_tests = [
   test_probe_placement(
     ~name="Avoid hole if there's an alternative",
     ~code=
-      {|
-let incomplete = ? in  # incomplete #
-1 + 1                  # no probe #|},
+      "
+let incomplete = ? in  # incomplete\x20
+1 + 1                  # no probe ",
   ),
   test_probe_placement(
     ~name="Probe hole if there's no alternative",
-    ~code={|? # ? #|},
+    ~code={|? # ? |},
   ),
 ];
 
@@ -274,53 +261,53 @@ let container_tests = [
   test_probe_placement(
     //TODO: consider probing parens instead of tuple
     ~name="Single-line tuple - normal behavior",
-    ~code={|let pair = (a, b) in # a, b #
-pair # no probe #|},
+    ~code="let pair = (a, b) in # a, b\x20
+pair # no probe ",
   ),
   test_probe_placement(
     ~name="Single-line list - normal behavior",
-    ~code={|let list = [1, 2, 3 + 1] in # [1, 2, 3 + 1] #
-list # no probe #|},
+    ~code="let list = [1, 2, 3 + 1] in # [1, 2, 3 + 1]\x20
+list # no probe ",
   ),
   /* Note: Multi-line containers probe the trailing elements on each line,
      but not the cotainer itself */
   test_probe_placement(
     ~name="Multi-line tuple - probe elements but not container",
     ~code=
-      {|let triple = ( # triple #
-  a, # a #
-  b, # b #
-  c # c #
+      "let triple = ( # triple\x20
+  a, # a\x20
+  b, # b\x20
+  c # c\x20
 ) in
-1 + 1 # no probe #|},
+1 + 1 # no probe ",
   ),
   test_probe_placement(
     ~name="Multi-line tuple - probe trailing elements on each line 1",
     ~code=
-      {|let triple = ( # triple #
-  a, # a #
-  b, c + d # c + d #
+      "let triple = ( # triple\x20
+  a, # a\x20
+  b, c + d # c + d\x20
 ) in
-1 + 1 # no probe #|},
+1 + 1 # no probe ",
   ),
   test_probe_placement(
     ~name="Multi-line tuple - probe trailing elements on each line 2",
     ~code=
-      {|let triple = ( # triple #
-  a, b + c, # b + c #
-  d # d #
+      "let triple = ( # triple\x20
+  a, b + c, # b + c\x20
+  d # d\x20
 ) in
-1 + 1 # no probe #|},
+1 + 1 # no probe ",
   ),
   test_probe_placement(
     ~name="Multi-line list - probe elements but not container",
     ~code=
-      {|let items = [ # items #
-  a, # a #
-  b, # b #
-  c # c #
+      "let items = [ # items\x20
+  a, # a\x20
+  b, # b\x20
+  c # c\x20
 ] in
-1 + 1 # no probe #|},
+1 + 1 # no probe ",
   ),
 ];
 
@@ -328,29 +315,29 @@ list # no probe #|},
 let tuplabel_tests = [
   test_probe_placement(
     ~name="Infix minus - a real operator, not a pending -> prefix",
-    ~code={|let x = 1 - 2 in # 1 - 2 #
-x # no probe #|},
+    ~code="let x = 1 - 2 in # 1 - 2\x20
+x # no probe ",
   ),
   test_probe_placement(
     ~name="Multi-line record - probe values not tuplabels",
     ~code=
-      {|let x = ( # x #
-  brush = "a", # "a" #
-  palette = 1 + 2 # 1 + 2 #
+      "let x = ( # x\x20
+  brush = \"a\", # \"a\"\x20
+  palette = 1 + 2 # 1 + 2\x20
 ) in
-x # no probe #|},
+x # no probe ",
   ),
   test_probe_placement(
     ~name="Multi-line record of one field - probe its value",
-    ~code={|let x = ( # x #
-  brush = "a" # "a" #
+    ~code="let x = ( # x\x20
+  brush = \"a\" # \"a\"\x20
 ) in
-x # no probe #|},
+x # no probe ",
   ),
   test_probe_placement(
     ~name="Single-line record - probe values not tuplabels",
-    ~code={|let x = (a = 1, b = 2) in # a = 1, b = 2 #
-x # no probe #|},
+    ~code="let x = (a = 1, b = 2) in # a = 1, b = 2\x20
+x # no probe ",
   ),
 ];
 
@@ -358,27 +345,27 @@ x # no probe #|},
 let let_expression_tests = [
   test_probe_placement(
     ~name="Only one term at rightmost position",
-    ~code={|let (x, y) = 1 in # 1 #
-1 + 1 # no probe #|},
+    ~code="let (x, y) = 1 in # 1\x20
+1 + 1 # no probe ",
   ),
   test_probe_placement(
     ~name="Multiple terms at rightmost - largest wins",
-    ~code={|let (x, y) = 2 + 1 in # 2 + 1 #
-1 + 1 # no probe #|},
+    ~code="let (x, y) = 2 + 1 in # 2 + 1\x20
+1 + 1 # no probe ",
   ),
   test_probe_placement(
     ~name="Let with hole body ending on same line - don't probe let or hole",
-    ~code={|let x = 2 + 1 in ? # 2 + 1 #|},
+    ~code={|let x = 2 + 1 in ? # 2 + 1 |},
   ),
   test_probe_placement(
     ~name="Let with hole body plus hole avoidance",
-    ~code={|let x = ? in ? # x #|},
+    ~code={|let x = ? in ? # x |},
   ),
   test_probe_placement(
     /* Probing whole let vs body is semantically equivalent (same value).
      * Current implementation keeps it simpler by using default behavior. */
     ~name="Normal single line let (no hole body)",
-    ~code={|let x = 2 + 1 in x # let x = 2 + 1 in x #|},
+    ~code={|let x = 2 + 1 in x # let x = 2 + 1 in x |},
   ),
 ];
 
@@ -387,37 +374,37 @@ let if_expression_tests = [
   test_probe_placement(
     ~name="Single-line if - default behavior",
     ~code=
-      {|let result = if c then a else b in # if c then a else b #
-1 + 1 # no probe #|},
+      "let result = if c then a else b in # if c then a else b\x20
+1 + 1 # no probe ",
   ),
   test_probe_placement(
     ~name="Multi-line if - probe branches",
     ~code=
-      {|let result =  # no probe #
-  if condition then   # condition #
-  branch1             # branch1 #
-  else branch2 in     # branch2 #
-1 + 1                 # no probe #|},
+      "let result =  # no probe\x20
+  if condition then   # condition\x20
+  branch1             # branch1\x20
+  else branch2 in     # branch2\x20
+1 + 1                 # no probe ",
   ),
   test_probe_placement(
     ~name="Nested if - probe branches",
     ~code=
-      {|let complex =   # no probe #
-  if outer_cond then    # outer_cond #
-    if inner_cond then  # inner_cond #
-    val1                # val1 #
-    else val2           # val2 #
-  else val3 in          # val3 #
-1 + 1                   # no probe #|},
+      "let complex =   # no probe\x20
+  if outer_cond then    # outer_cond\x20
+    if inner_cond then  # inner_cond\x20
+    val1                # val1\x20
+    else val2           # val2\x20
+  else val3 in          # val3\x20
+1 + 1                   # no probe ",
   ),
   test_probe_placement(
     ~name="Multi-line if with hole else - probe hole for branch frequency",
     ~code=
-      {|let result =  # no probe #
-  if condition then   # condition #
-  branch1             # branch1 #
-  else ? in           # ? #
-1 + 1                 # no probe #|},
+      "let result =  # no probe\x20
+  if condition then   # condition\x20
+  branch1             # branch1\x20
+  else ? in           # ?\x20
+1 + 1                 # no probe ",
   ),
 ];
 
@@ -427,10 +414,10 @@ let function_type_tests = [
     ~name=
       "Function literal - probe body, fallback to function-typed var if no alternative",
     ~code=
-      {|
-let adder =              # no probe #
-  fun x -> x + 1 in      # x + 1 #
-adder                    # no probe #|},
+      "
+let adder =              # no probe\x20
+  fun x -> x + 1 in      # x + 1\x20
+adder                    # no probe ",
   ),
 ];
 
@@ -438,23 +425,23 @@ adder                    # no probe #|},
 let case_expression_tests = [
   test_probe_placement(
     ~name="Single-line case - probe scrutinee and case expression",
-    ~code={|case 0      # 0 #
-| _ => 1 end # case 0 | _ => 1 end #|},
+    ~code="case 0      # 0\x20
+| _ => 1 end # case 0 | _ => 1 end ",
   ),
   test_probe_placement(
     ~name="Multi-line case - end on own line",
     ~code=
-      {|case 0      # 0 #
-| _ => 1    # 1 #
-end         # case 0 | _ => 1 end #|},
+      "case 0      # 0\x20
+| _ => 1    # 1\x20
+end         # case 0 | _ => 1 end ",
   ),
   test_probe_placement(
     ~name="Case with multiple branches",
     ~code=
-      {|case x        # x #
-| 0 => a      # a #
-| _ => b      # b #
-end           # case x | 0 => a | _ => b end #|},
+      "case x        # x\x20
+| 0 => a      # a\x20
+| _ => b      # b\x20
+end           # case x | 0 => a | _ => b end ",
   ),
 ];
 
@@ -463,12 +450,12 @@ end           # case x | 0 => a | _ => b end #|},
 let incomplete_binding_tests = [
   test_probe_placement(
     ~name="Incomplete if (just if keyword) - probe hole not incomplete tile",
-    ~code={|if ? # ? #|},
+    ~code={|if ? # ? |},
   ),
   test_probe_placement(
     ~name="Incomplete if-then (missing else) - probe hole not incomplete tile",
-    ~code={|if cond  # cond #
-then ?   # ? #|},
+    ~code="if cond  # cond\x20
+then ?   # ? ",
   ),
 ];
 
@@ -479,8 +466,8 @@ let delimiter_prefix_tests = [
   test_probe_placement(
     ~name=
       "Delimiter prefix after if condition - probe hole not partial keyword",
-    ~code={|if cond  # cond #
-th ?     # ? #|},
+    ~code="if cond  # cond\x20
+th ?     # ? ",
   ),
 ];
 
@@ -542,48 +529,48 @@ let module_tests = [
   ),
   test_probe_placement(
     ~name="A module before a hole probes the value bound",
-    ~code={|module M = { let x = 1 + 2 } in ? # { let x = 1 + 2 } #|},
+    ~code={|module M = { let x = 1 + 2 } in ? # { let x = 1 + 2 } |},
   ),
   test_probe_placement(
     ~name="Single-line module - probe module expression",
-    ~code={|let m = { let x = 1 } in # { let x = 1 } #
-m.x # no probe #|},
+    ~code="let m = { let x = 1 } in # { let x = 1 }\x20
+m.x # no probe ",
   ),
   test_probe_placement(
     ~name="Multi-line module - probe definition expressions, not items",
     ~code=
-      {|let m = { # m #
-  let x = 1 + 2; # 1 + 2 #
-  let y = 3 + 4 # 3 + 4 #
-} in              # { let x = 1 + 2; let y = 3 + 4 } #
-m.x + m.y # no probe #|},
+      "let m = { # m\x20
+  let x = 1 + 2; # 1 + 2\x20
+  let y = 3 + 4 # 3 + 4\x20
+} in              # { let x = 1 + 2; let y = 3 + 4 }\x20
+m.x + m.y # no probe ",
   ),
   test_probe_placement(
     ~name="Module keyword - probe definition expression",
     ~code=
-      {|module m = { # m #
-  let x = 1 + 2 # 1 + 2 #
-} in              # { let x = 1 + 2 } #
-m.x # no probe #|},
+      "module m = { # m\x20
+  let x = 1 + 2 # 1 + 2\x20
+} in              # { let x = 1 + 2 }\x20
+m.x # no probe ",
   ),
   test_probe_placement(
     ~name="Module with type definition - probe definition expression",
     ~code=
-      {|let m = { # m #
+      "let m = { # m\x20
   type T = Int;
-  let x : T = 42 # 42 #
-} in              # { type T = Int; let x : T = 42 } #
-m.x # no probe #|},
+  let x : T = 42 # 42\x20
+} in              # { type T = Int; let x : T = 42 }\x20
+m.x # no probe ",
   ),
   test_probe_placement(
     ~name=
       "Module with bare expression - probe definitions and bare expression",
     ~code=
-      {|let m = { # m #
-  let x = 1; # 1 #
-  1 + 3 # 1 + 3 #
-} in              # { let x = 1; 1 + 3 } #
-m.x # no probe #|},
+      "let m = { # m\x20
+  let x = 1; # 1\x20
+  1 + 3 # 1 + 3\x20
+} in              # { let x = 1; 1 + 3 }\x20
+m.x # no probe ",
   ),
 ];
 
@@ -694,34 +681,34 @@ let module_sig_tests = [
   test_probe_placement(
     ~name="Type members do not supply value probes",
     ~code=
-      {|{
+      "{
   type S = {
-    let x : Int # no probe #
+    let x : Int # no probe\x20
   };
-  let x = 1 # 1 #
-} # { type S = { let x : Int }; let x = 1 } #|},
+  let x = 1 # 1\x20
+} # { type S = { let x : Int }; let x = 1 } ",
   ),
   test_probe_placement(
     ~name="Module keyword with sig - no probe on sig items or body",
     ~code=
-      {|module M : {
-let x : Int # no probe #
+      "module M : {
+let x : Int # no probe\x20
 } = {
-let x = 1 # 1 #
-} in              # { let x = 1 } #
-1 # no probe #|},
+let x = 1 # 1\x20
+} in              # { let x = 1 }\x20
+1 # no probe ",
   ),
   test_probe_placement(
     ~name="Module keyword with sig - multi member",
     ~code=
-      {|module M : {
-let x : Int; # no probe #
-let y : Bool # no probe #
+      "module M : {
+let x : Int; # no probe\x20
+let y : Bool # no probe\x20
 } = {
-let x = 1; # 1 #
-let y = true # true #
-} in              # { let x = 1; let y = true } #
-M.x # no probe #|},
+let x = 1; # 1\x20
+let y = true # true\x20
+} in              # { let x = 1; let y = true }\x20
+M.x # no probe ",
   ),
 ];
 
@@ -733,34 +720,34 @@ let function_sugar_tests = [
   test_probe_placement(
     ~name="Sugar one-line params - probe whole param tuple + body",
     ~code=
-      {|let f(x: Int, y: Int): Int = # x: Int, y: Int #
-  x + y                          # x + y #
-in f(1, 2)                       # no probe #|},
+      "let f(x: Int, y: Int): Int = # x: Int, y: Int\x20
+  x + y                          # x + y\x20
+in f(1, 2)                       # no probe ",
   ),
   test_probe_placement(
     ~name="Sugar multi-line params - probe each param + body",
     ~code=
-      {|let f(             # no probe #
-  x: Int,          # x: Int #
-  y: Int           # y: Int #
-): Int =           # no probe #
-  x + y            # x + y #
-in f(1, 2)         # no probe #|},
+      "let f(             # no probe\x20
+  x: Int,          # x: Int\x20
+  y: Int           # y: Int\x20
+): Int =           # no probe\x20
+  x + y            # x + y\x20
+in f(1, 2)         # no probe ",
   ),
   test_probe_placement(
     ~name="Sugar mixed line breaks - trailing param on each line + body",
     ~code=
-      {|let f(x: Int,      # x: Int #
-  y: Int): Int =   # y: Int #
-  x + y            # x + y #
-in f(1, 2)         # no probe #|},
+      "let f(x: Int,      # x: Int\x20
+  y: Int): Int =   # y: Int\x20
+  x + y            # x + y\x20
+in f(1, 2)         # no probe ",
   ),
   test_probe_placement(
     ~name="Sugar no return type - probe param + body",
     ~code=
-      {|let f(x: Int) =    # x: Int #
-  x + 1            # x + 1 #
-in f(1)            # no probe #|},
+      "let f(x: Int) =    # x: Int\x20
+  x + 1            # x + 1\x20
+in f(1)            # no probe ",
   ),
   /* Repro: slide-11 shape — sugar definition whose body is a
    * multi-line let chain ending in a binop tail. The tail line
@@ -768,17 +755,17 @@ in f(1)            # no probe #|},
   test_probe_placement(
     ~name="Sugar with let-chain body - probe chain tail",
     ~code=
-      {|let f(             # no probe #
-  base: Int,       # base: Int #
-  phase: Bool): Int =  # phase: Bool #
-  let adjust =     # adjust #
-    case phase     # phase #
-    | true => 50   # 50 #
-    | false => 0   # 0 #
-    end            # case phase | true => 50 | false => 0 end #
+      "let f(             # no probe\x20
+  base: Int,       # base: Int\x20
+  phase: Bool): Int =  # phase: Bool\x20
+  let adjust =     # adjust\x20
+    case phase     # phase\x20
+    | true => 50   # 50\x20
+    | false => 0   # 0\x20
+    end            # case phase | true => 50 | false => 0 end\x20
   in
-  base + adjust    # base + adjust #
-in f(1, true)      # no probe #|},
+  base + adjust    # base + adjust\x20
+in f(1, true)      # no probe ",
   ),
 ];
 

@@ -187,8 +187,8 @@ let paste_tests = [
     check(
       string,
       "both rows at column twelve",
-      "let x = (1) # foo\n            bar # in x",
-      run([Paste("let x = (1"), Paste(") # foo\n  bar # in x")]),
+      "let x = (1) #( foo\n            bar )# in x",
+      run([Paste("let x = (1"), Paste(") #( foo\n  bar )# in x")]),
     )
   ),
   test_case(
@@ -196,13 +196,13 @@ let paste_tests = [
     `Quick,
     () => {
       let start = "let x = ((\"界\"";
-      let finish = ")) # foo\n   bar # in x";
+      let finish = ")) #( foo\n   bar )# in x";
       let prefix = start ++ ")) ";
       let expected =
         prefix
-        ++ "# foo\n"
+        ++ "#( foo\n"
         ++ String.make(Token.columns(prefix), ' ')
-        ++ "bar # in x";
+        ++ "bar )# in x";
       check(
         string,
         "two shards after wide text, reindent off",

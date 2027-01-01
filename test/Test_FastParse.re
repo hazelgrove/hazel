@@ -232,7 +232,7 @@ let wrapped_tests = (~gap, wrapper) => {
   open QCheck.Gen;
   let gen = {
     let* depth = int_range(1, 3);
-    let* prefix = oneof_list(["", "#日本#"]);
+    let* prefix = oneof_list(["", "#(日本)#"]);
     let+ choices = array_size(pure(2 * depth + 2), int_bound(5));
     let text =
       String.concat(List.init(depth, ~f=_ => wrapper ++ "(" ++ gap))
@@ -468,9 +468,9 @@ let tests = (
         [
           ("^^probe(1, 2)", "^^probe(1, 2)"),
           ("^^probe(1,2) ", "^^probe(1,2) "),
-          (" #c# ^^probe(1,2)", " #c# ^^probe(1,2)"),
-          ("^^probe(1,2)#c#", "^^probe(1,2)#c#"),
-          ("^^probe(1,2)#c#+3", "^^probe((1,2))#c#+3"),
+          (" #(c)# ^^probe(1,2)", " #(c)# ^^probe(1,2)"),
+          ("^^probe(1,2)#(c)#", "^^probe(1,2)#(c)#"),
+          ("^^probe(1,2)#(c)#+3", "^^probe((1,2))#(c)#+3"),
           ("[^^probe(1, 2), (3, 4)]", "[^^probe((1, 2)), (3, 4)]"),
           ("(^^probe(a = 1, b = 2), 3)", "(^^probe((a = 1, b = 2)), 3)"),
           (
@@ -501,7 +501,7 @@ let tests = (
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",
-      "let x = 1 in # a comment #\nlet y = 2 in\n\nx + y",
+      "let x = 1 in # a comment \nlet y = 2 in\n\nx + y",
     ),
     verbatim(
       "module with members",

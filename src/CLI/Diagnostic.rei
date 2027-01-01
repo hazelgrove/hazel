@@ -23,7 +23,7 @@ let errors:
   (
     ~lines: array(string),
     ~path: string,
-    ~unclosed: option((string, char)),
+    ~unclosed: option((string, string)),
     ~info_map: Language.Statics.Map.t,
     Haz3lcore.SourceSpans.t,
     Haz3lcore.Segment.t

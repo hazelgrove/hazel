@@ -50,7 +50,7 @@ type Action =
   + Uproot(Row, Col)
   + ClearGrove
   + PlantRow(Row)
-  # TODO: Add PlantCol(Col) here #
+  # TODO: Add PlantCol(Col) here 
 in
 
 let init: Model = (
@@ -77,7 +77,7 @@ let setRow(grove: Grove, targetRow: Row, plant: Plant): Grove =
     else row)
 in
 
-# TODO: Complete setCol helper here, AFTER calling it in update below #
+# TODO: Complete setCol helper here, AFTER calling it in update below 
 let setCol(grove: Grove, col: Col, plant: Plant): Grove =
 ¿
 
@@ -112,7 +112,7 @@ let update(m: Model, action: Action): Model =
       updateGrove(m, fun g -> setAll(g, ""))
   | PlantRow(row) =>
       updateGrove(m, fun g -> setRow(g, row, m.currentSeed))
-  # TODO: Add PlantCol case here #
+  # TODO: Add PlantCol case here 
   end
 in
 
@@ -120,13 +120,13 @@ let run(init: Model, actions: [Action]): Model =
   fold_left(actions, fun (m, a) -> update(m, a), init)
 in
 
-# Existing tests #
+# Existing tests 
 test
   let m = update(init, PlantRow(1)) in
   m.grove == [["", "", ""], ["🌱", "🌱", "🌱"], ["", "", ""]]
 end;
 
-# New tests for PlantCol #
+# New tests for PlantCol 
 test
   let m = update(init, PlantCol(0)) in
   m.grove == [["🌱", "", ""], ["🌱", "", ""], ["🌱", "", ""]]
@@ -237,13 +237,13 @@ let run(init: Model, actions: [Action]): Model =
   fold_left(actions, fun (m, a) -> update(m, a), init)
 in
 
-# Existing tests #
+# Existing tests 
 test
   let m = update(init, PlantRow(1)) in
   m.grove == [["", "", ""], ["🌱", "🌱", "🌱"], ["", "", ""]]
 end;
 
-# New tests for PlantCol #
+# New tests for PlantCol 
 test
   let m = update(init, PlantCol(0)) in
   m.grove == [["🌱", "", ""], ["🌱", "", ""], ["🌱", "", ""]]

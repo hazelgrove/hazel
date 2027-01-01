@@ -28,6 +28,8 @@ let suites =
       Test_FastParse.tests,
       Test_SignatureTyping.tests,
       Test_MultilineComments.tests,
+      Test_CommentAgreement.tests,
+      Test_CommentEdits.tests,
       Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,

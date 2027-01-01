@@ -884,7 +884,7 @@ let after_edit = (z, edit) => {
 /* A comment has a measured position but no term. A saved probe on that
    piece still belongs to the program. */
 let measured_probe = () => {
-  let z = Test_Editing.parse_zipper("# comment #¦");
+  let z = Test_Editing.parse_zipper("#( comment )#¦");
   let id = Piece.id(List.hd_exn(Zipper.unselect_and_zip(z)));
   let z = Zipper.add_manual(id, Probe, z);
   let syntax = CachedSyntax.init(z);
