@@ -526,7 +526,11 @@ let rec head: typ => typ =
   fun
   | TypAbs(_, t)
   | Rec(_, t) => head(t)
-  | t => t;
+  | (
+      Int | Bool | Var(_) | Path(_) | Signature(_) | Arrow(_) | Poly(_) |
+      TypParamAp(_) |
+      Sum(_)
+    ) as t => t;
 
 let ctrs_of = t =>
   switch (head(t)) {
