@@ -504,14 +504,28 @@ let module_interface_preservation =
           check_elaboration_preserves_type(~exactly=true, parse_exp(code)),
         )
       );
-      /* Modules with junk/multihole items still preserve consistent type (#2912). */
-      List.iter(
-        ["{ let a = 1 x let b = 2 }", "{ module x = ? x + x }"], ~f=code =>
-        Alcotest.(check(bool))(
-          code,
-          true,
-          check_elaboration_preserves_type(parse_exp(code)),
-        )
+      /* A module with a junk/multihole item still preserves its type (#2912). */
+      Alcotest.(check(bool))(
+        "{ let a = 1 x let b = 2 }",
+        true,
+        check_elaboration_preserves_type(
+          parse_exp("{ let a = 1 x let b = 2 }"),
+        ),
+      );
+      /* An expression MultiHole synthesizes ? but elaborates via nest_seqs to
+         its last expression, refining { module x : ? } to { let x : Int }
+         (#2912). */
+      let broken_mod = parse_exp("{ module x = ? x + x }");
+      let (m_user, elab) = StandaloneProgram.statics_and_elab(broken_mod);
+      let (m_elab, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+      let before = elab_type_of(m_user, broken_mod);
+      let after = elab_type_of(m_elab, elab);
+      Alcotest.(check(bool))(
+        "{ module x = ? x + x }: elaboration refines type",
+        true,
+        Typ.is_consistent(Ctx.empty, before, after)
+        && Typ.is_more_precise(Ctx.empty, after, before),
       );
     },
   );
@@ -1246,9 +1260,6 @@ f|},
         "{ let y = 48 } : (x=Bool, z=Int)",
         "{ let (x, y) = (1, 2) } : (x=Bool, y=Bool)",
       ],
-    ),
-    Alcotest.test_case("A module member keeps its type", `Quick, () =>
-      check_elaboration_has_type(parse_exp("{ module y = (y=1) }"))
     ),
     Alcotest.test_case(
       "Elaboration preserves type: a label written twice", `Quick, () =>

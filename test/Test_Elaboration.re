@@ -2233,7 +2233,6 @@ module RuntimeSafeElaboration = {
       "type S = { type U; let opt : Option(U) } in module F(X : S) : S = X in (F : S -> S)",
     ),
     names_no_alias(
-      ~elaborates_to_itself=false,
       "a fixpoint of a function",
       "type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)",
     ),
