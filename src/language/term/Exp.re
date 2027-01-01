@@ -723,13 +723,14 @@ let (replace_all_ids, replace_all_ids_typ) = {
      parameter. A cast can likewise rely on two holes being copies
      of one written item. As for an inserted binder, keep that
      place beside the new occurrence id. */
-  let at_place = (continue, original) => {
+  let at_place = (continue, original: IdTagged.t(_)) => {
     let ids =
-      switch (IdTagged.place(original)) {
-      | None => [new_id(original.annotation)]
-      | Some(place) => [Id.mk_implicit(), place]
-      };
-    let ids = MPat.renamed_ids(IdTagged.ids(original), ids);
+      MPat.renamed_ids(
+        ~occurrence=
+          (~implicit) =>
+            implicit ? Id.mk_implicit() : new_id(original.annotation),
+        original,
+      );
     continue({
       ...original,
       annotation: copy(original.annotation, ids),
