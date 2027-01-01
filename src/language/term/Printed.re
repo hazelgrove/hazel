@@ -303,23 +303,33 @@ let form = (any: Any.t): Any.t => {
         ConstructorMap.Variant(c, ann, Option.map(~f=typ(continue), t))
       /* A sum's entry reads as a constructor if it is a name, alone or
          applied, and as a bad entry whatever else it is. */
-      | BadEntry({ term: Var(name), _ }) =>
-        Variant(TyVar.written(name), ConstructorMap.empty_variant_ann, None)
-      | BadEntry({ term: TypParamAp({ term: Var(name), _ }, arg), _ }) =>
-        Variant(
-          TyVar.written(name),
-          ConstructorMap.empty_variant_ann,
-          Some(typ(continue, payload(arg))),
-        )
       | BadEntry(t) =>
-        switch (typ(continue, t)) {
-        /* A name in parentheses, alone or applied, is something else, so these
-           stay. */
-        | { term: Var(_) | TypParamAp({ term: Var(_), _ }, _), _ } as name =>
-          BadEntry(rewrap(Parens(name)))
-        /* Whatever else it is, its parentheses tell nothing. */
-        | t => BadEntry(t)
-        }
+        let as_constructor = (t: Typ.t) => {
+          let (head, arg) =
+            switch (t.term) {
+            | TypParamAp(head, arg) => (head, Some(arg))
+            /* Without an application the whole entry must be a name. */
+            | _ => (t, None)
+            };
+          Option.map(Typ.name_token(head.term), ~f=name =>
+            (TyVar.written(name), arg)
+          );
+        };
+        switch (as_constructor(t)) {
+        | Some((name, arg)) =>
+          Variant(
+            name,
+            ConstructorMap.empty_variant_ann,
+            Option.map(arg, ~f=a => typ(continue, payload(a))),
+          )
+        | None =>
+          let normalized = typ(continue, t);
+          /* Parentheses that prevent a constructor reading are significant. */
+          switch (as_constructor(normalized)) {
+          | Some(_) => BadEntry(rewrap(Parens(normalized)))
+          | None => BadEntry(normalized)
+          };
+        };
       };
     switch (t.term) {
     | Parens(x)

@@ -1163,10 +1163,10 @@ let tests = (
     ),
     marks_by_sort(
       "A sum with an entry that is not a constructor is marked whole",
-      "let x : (A + B(Int)) = (? : (A + B(String) + Int)) in x",
+      "let x : (A + B(Int)) = (? : (A + B(String) + [Int])) in x",
       [
-        "Typ: Expected a constructor, found type Int",
-        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String) + Int",
+        "Typ: Expected a constructor, found type [Int]",
+        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String) + [Int]",
       ],
     ),
     marks_by_sort(
@@ -2175,12 +2175,12 @@ let tests = (
              ],
            ),
            (
-             "(+ A + Int)",
-             "(+ A(Int) + Int)",
+             "(+ A + [Int])",
+             "(+ A(Int) + [Int])",
              [
-               "Typ: Expected a constructor, found type Int",
-               "Typ: Expected a constructor, found type Int",
-               "Typ: Expecting type + A + Int but got inconsistent type + A(Int) + Int",
+               "Typ: Expected a constructor, found type [Int]",
+               "Typ: Expected a constructor, found type [Int]",
+               "Typ: Expecting type + A + [Int] but got inconsistent type + A(Int) + [Int]",
              ],
            ),
            (

@@ -45,6 +45,9 @@ include (module type of {
 
 let term_of: t => term;
 
+/* The name of a single token, including a built-in type spelling. */
+let name_token: term => option(TyVar.t);
+
 let unwrap: t => (term, term => t);
 
 /* Walk the value occurrences of a type. In addition to expressions a
