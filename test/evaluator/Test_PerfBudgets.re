@@ -1230,7 +1230,7 @@ let cold_editor_tests = {
         within_budget(name, ~what=Calls, ~budget, calls);
       },
     );
-  let nested = (name, kind, operand, budget) =>
+  let nested = (~inside=Fn.id, name, kind, operand, budget) =>
     test_case(
       "Print nested " ++ name,
       `Quick,
@@ -1248,7 +1248,7 @@ let cold_editor_tests = {
                       kind,
                       model,
                     },
-                    e,
+                    inside(e),
                   ),
                 ),
               );
@@ -1277,8 +1277,9 @@ let cold_editor_tests = {
           c64,
           c128,
         );
-        /* Both kinds previously reparsed every layer, costing over
-           five million calls at depth 128. */
+        /* Each previously reparsed every layer, costing over five million
+           calls at depth 128. A livelit in another's model still has one
+           application to check at each layer (684,195 on 2027-01-01). */
         within_budget(
           "Print 128 nested " ++ name,
           ~what=Calls,
@@ -1336,6 +1337,15 @@ let cold_editor_tests = {
       Livelit,
       () => Option.value_exn(Parser.to_term("^slider(3)", ~root=Exp)),
       90_000,
+    ),
+    nested(
+      "livelit models",
+      Livelit,
+      () => Option.value_exn(Parser.to_term("^slider(3)", ~root=Exp)),
+      ~inside=
+        model =>
+          Exp.fresh(Ap(Forward, Exp.fresh(LivelitName("slider")), model)),
+      790_000,
     ),
   ];
 };

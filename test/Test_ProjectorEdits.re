@@ -487,7 +487,7 @@ let on_any_term =
 
 let nested_livelit =
   test_case(
-    "a livelit looks through a fold and parentheses",
+    "what a livelit accepts as its printed operand",
     `Quick,
     () => {
       let (module P) = ProjectorInit.to_module(Livelit);
@@ -523,6 +523,21 @@ let nested_livelit =
         "a folded number is still just a number",
         ["fold"],
         layers("^^fold((3))"),
+      );
+      let inner = "^^livelit(^slider(3))";
+      List.iter(
+        [
+          ("a livelit in a model", "^slider(" ++ inner ++ ")", 2),
+          ("a deferred argument", "^slider(_, " ++ inner ++ ")", 1),
+          ("a livelit as the function", inner ++ "(4)", 1),
+        ],
+        ~f=((name, text, livelits)) =>
+        check(
+          int,
+          name,
+          livelits,
+          List.count(layers(text), ~f=String.equal("livelit")),
+        )
       );
     },
   );

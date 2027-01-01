@@ -3221,6 +3221,24 @@ let rec checked_livelit = (seg: Segment.t) =>
   | _ => false
   };
 
+/* What the check of a livelit application needs to read: its name and
+   whether an argument is deferred. A livelit in its model is neither and
+   has passed its own check, so a hole stands for it. Reading the nested
+   models again at each layer is quadratic. */
+let rec abridge_models = (piece: Piece.t): Piece.t =>
+  switch (piece) {
+  | Projector(p) =>
+    ProjectorCore.Kind.equal(p.kind, Livelit)
+      ? Piece.mk_grout(~id=p.id, Convex)
+      : Projector({
+          ...p,
+          syntax: abridge_models(p.syntax),
+        })
+  | Tile(t) => Tile(Tile.map_children(List.map(~f=abridge_models), t))
+  | Grout(_)
+  | Secondary(_) => piece
+  };
+
 /* Elaboration can change the operand. Beside `-.` a slider's integer
    becomes a float. Check the syntax the projector will actually read. */
 let project =
@@ -3229,6 +3247,10 @@ let project =
   let syntax = Segment.parenthesize(inner);
   let keep = () =>
     Some(Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model)));
+  let check = read => {
+    let any = Option.value(MakeTerm.for_projection(read), ~default=Any());
+    ProjectorInit.init_from_str(~id, kind, syntax, any, model);
+  };
   let piece =
     switch (kind) {
     /* Tables can show an error. CSV starts on [] but then loads rows.
@@ -3245,12 +3267,10 @@ let project =
     | Slider
     | SliderF
     | Card
-    | Livelit
     | TextArea
     | Keybinding
-    | Color =>
-      let any = Option.value(MakeTerm.for_projection(inner), ~default=Any());
-      ProjectorInit.init_from_str(~id, kind, syntax, any, model);
+    | Color => check(inner)
+    | Livelit => check(List.map(inner, ~f=abridge_models))
     };
   switch (piece) {
   | Some(p) => [p]
