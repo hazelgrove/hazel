@@ -2303,6 +2303,7 @@ let funap_let_and_pat_explanations = () => {
     text(
       fun
       | InfoPat({ user_term: { term: Ap(_), _ }, _ }) => true
+      /* Only the application pattern explains the argument list. */
       | _ => false,
     ),
   );
