@@ -225,8 +225,18 @@ let reads_what_is_written =
 let tests = (
   "FastParse",
   [
+    semantic("nullary module parameter", "module M () = x in x"),
+    semantic("last module parameter is empty", "module M(X)() = x in x"),
+    semantic("nullary module item", "{ module M() = x }"),
+    semantic("nullary signature item", "x : { module M() : S }"),
+    semantic("explicit unit parameter", "module M(()) = x in x"),
+    semantic("nullary binding and call", "let f() = 1 in f()"),
     semantic("capitalized label", "x.A"),
     semantic("ascribed module item", "{ x : Int }"),
+    verbatim(
+      "interleaved parameters",
+      "module F@<a>(X : S(a)) = { let k(x:a)@<b>(y:b) = x } in F",
+    ),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",
@@ -256,6 +266,14 @@ let tests = (
       )
     ),
     verbatim("hole", "let x = ? in x"),
+    semantic("whole signature item hole", "{} : { ? }"),
+    semantic(
+      "item and name holes",
+      "type S = { let ?; ?; type T = Int; module ? } in 1",
+    ),
+    hole_pieces("a signature item hole keeps its spelling", hole =>
+      "type S = { let x : Int; " ++ hole ++ " } in 1"
+    ),
     test_case(
       "float spellings match by the float they spell",
       `Quick,
@@ -302,6 +320,46 @@ let tests = (
       "type alias keeps aliased-type parens",
       "type Model = ([Int], [(Int, Int)]) in 1",
     ),
+    verbatim(
+      "type alias of an unparenthesized tuple",
+      "type t = Int, Bool in 1",
+    ),
+    semantic(
+      "type alias of an unparenthesized tuple",
+      "type t = Int, Bool in let x : t = (1, true) in x",
+    ),
+    semantic(
+      "list of an unparenthesized tuple type",
+      "type t = [Int, Bool] in 1",
+    ),
+    semantic("type application to an unparenthesized tuple", "f@<Int, Bool>"),
+    verbatim(
+      "type alias of an unparenthesized labeled tuple",
+      "type t = x=Int, y=Bool in 1",
+    ),
+    semantic(
+      "type alias of an unparenthesized labeled tuple",
+      "type t = x=Int, y=Bool in let v : t = (x=1, y=true) in v",
+    ),
+    semantic(
+      "list of an unparenthesized labeled tuple type",
+      "type t = [x=Int, y=Bool] in 1",
+    ),
+    verbatim(
+      "arrow binds tighter than the tuple comma",
+      "type t = Int -> Bool, String in 1",
+    ),
+    semantic(
+      "arrow binds tighter than the tuple comma",
+      "type t = Int -> Bool, String in 1",
+    ),
+    verbatim("use of an unparenthesized tuple type", "use Int, Bool in 1"),
+    semantic("use of an unparenthesized tuple type", "use Int, Bool in 1"),
+    verbatim(
+      "list of an unparenthesized tuple type",
+      "type t = [Int, Bool] in 1",
+    ),
+    verbatim("type application to an unparenthesized tuple", "f@<Int, Bool>"),
     semantic("simple binding", "let x = 1 in x + 1"),
     semantic(
       "type alias with paren tuple type",
@@ -605,6 +663,24 @@ let tests = (
           );
         let (before_caret, _) = z.relatives.siblings;
         check(bool, "nothing precedes the caret", true, before_caret == []);
+      },
+    ),
+    test_case(
+      "A long list is one flat segment, including in a module",
+      `Slow,
+      () => {
+        let entries = List.init(6001, ~f=i => Int.to_string(- i - 100));
+        let list = "[" ++ String.concat(~sep=", ", entries) ++ "]";
+        List.iter(
+          [(Language.Sort.Exp, list), (Mod, "let xs = " ++ list)],
+          ~f=((root, text)) =>
+          check(
+            option(string),
+            Language.Sort.show(root),
+            Some(text),
+            FastParse.of_text(~root, text) |> Option.map(~f=print_seg),
+          )
+        );
       },
     ),
     test_case("mod root wraps and unwraps", `Quick, () => {

@@ -9,7 +9,12 @@ on:
 jobs:
   dispatch:
     name: Start preview for working branches
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    # Same coarse filter as ci.yml. The planner checks the exact name.
+    if: >-
+      ${{ github.event.pull_request.head.repo.full_name == github.repository &&
+          (startsWith(github.head_ref, 'finish/') || contains(github.head_ref, '.partial-') ||
+           startsWith(github.head_ref, 'mm/suggested/') || startsWith(github.head_ref, 'tyvars') ||
+           startsWith(github.head_ref, 'small-merge-')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

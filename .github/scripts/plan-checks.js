@@ -23,10 +23,10 @@
 // an open pull request into dev (assumed if that cannot be looked up).
 //
 // A pull request can be opened after its last push, which then ran without
-// Coverage. So coverage-pr.yml asks here when one is opened or reopened, or its
-// base becomes dev. Working branches get CI on open and reopen, so only need
-// coverage-pr.yml on a change of base. Coverage runs unless the commit
-// has a Coverage run already. Opened within seconds of the push, it may get two:
+// Coverage. On open or reopen, coverage-pr.yml fills that gap for ordinary
+// branches. CI covers working branches. After a change of base to dev, both
+// wait for the next push. The gap only needs filling if the commit
+// has no Coverage run yet. Opened within seconds of the push, it may get two:
 // the push's run then finds the pull request too, and one more costs less than
 // waiting for it. Not for forks, whose checks are fork-ci.yml's.
 //
@@ -160,16 +160,14 @@ async function wantsCoverage({ github, context, core }) {
 
 // Should the pull request event at hand run Coverage?
 async function prWantsCoverage({ github, context, core, attempt }) {
-  const { action, changes, pull_request: pr } = context.payload;
-  const cameIntoDev =
-    action === 'opened' || action === 'reopened' || (action === 'edited' && Boolean(changes?.base));
+  const { action, pull_request: pr } = context.payload;
+  const opened = action === 'opened' || action === 'reopened';
   const { owner, repo } = context.repo;
-  if (!cameIntoDev || pr.base.ref !== 'dev' || pr.head.repo?.full_name !== `${owner}/${repo}`) {
+  if (!opened || pr.base.ref !== 'dev' || pr.head.repo?.full_name !== `${owner}/${repo}`) {
     return false;
   }
-  // Opening or reopening runs CI for a working branch. Retargeting
-  // does not, so coverage-pr.yml still needs to handle that case.
-  if (action !== 'edited' && isWorkingBranch(pr.head.ref)) return false;
+  // CI covers working branches on both events.
+  if (isWorkingBranch(pr.head.ref)) return false;
   const sha = pr.head.sha;
   // A branch from before coverage.yml cannot run it, and its pushes measure
   // coverage in Fast checks.

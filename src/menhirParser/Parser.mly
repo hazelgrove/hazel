@@ -27,18 +27,42 @@ let typ_label = function
    holds the two parsers to this on random texts. *)
 let give_up () = raise Stdlib.Parsing.Parse_error
 
+(* Before a pattern's dot the editor has an expression. The common
+   prefix is read as a pattern until the dot decides its sort. *)
+let rec qualifier = function
+  | VarPat x -> Var x
+  | ConstructorPat (c, None) -> Constructor (c, None)
+  | ParenPat p -> ParenExp (qualifier p)
+  | AscPat (p,t) -> Asc (qualifier p,t)
+  | AtomPat a -> Atom a
+  | EmptyHolePat -> EmptyHole
+  | TuplePat [] -> TupleExp []
+  | ApPat (fn,arg) -> ApExp (qualifier fn,qualifier arg)
+  | QualifiedPat (e, LabelPat l) -> Dot(e,Label l)
+  | TypeParamsPat (f, VarTPat t) -> TypAp (qualifier f, TypVar t)
+  | IndicationPat p -> IndicationExp (qualifier p)
+  | _ -> give_up ()
+
+(* A single label still makes a tuple. Several arguments of the
+   call itself make a TypTuple, as in typArgs below. *)
+let with_literal many = function
+  | [TupLabelType _] as ts -> TupleType ts
+  | [t] -> t
+  | ts -> many ts
+
 (* Match MakeTerm.parse_sum_term: a name in sum position is a Variant, applied
    or not, every other typ a BadEntry. The arguments are then the entries of a
    tuple. (Header must be OCaml.) *)
 let sumterm_of_typ (t : typ) : sumterm =
-  (* The lexer gives derivation type names the token of a constructor. *)
-  let is_free name = Option.is_none (Language.BaseAtom.typ_term_of name) in
+  let entry head arg =
+    match name_of_typ head with
+    | Some name -> Variant (name, arg)
+    | None -> BadEntry t
+  in
   match t with
-  | TypVar name when is_free name -> Variant (name, None)
-  | TypParamAp (TypVar name, TypTuple ts) when is_free name ->
-      Variant (name, Some (TupleType ts))
-  | TypParamAp (TypVar name, t) when is_free name -> Variant (name, Some t)
-  | t -> BadEntry t
+  | TypParamAp (head, TypTuple ts) -> entry head (Some (TupleType ts))
+  | TypParamAp (head, arg) -> entry head (Some arg)
+  | head -> entry head None
 
 (* A sum with a leading plus, from what follows the plus: one entry, or a sum
    without the plus, which this then is. A parenthesized sum is a ParenTyp, so
@@ -61,7 +85,10 @@ let rec open_for_colon = function
   | BinHoleTyp (_, _) -> true
   | ArrowType (t1, t2)
   | ProdExtension (t1, t2)
+  | ModuleProjection (t1, t2)
   | ProdProjection (t1, t2) -> open_for_colon t1 || open_for_colon t2
+  | PathLiteral _ | PathAsc _ -> false
+  | PathInst (t, _)
   | TypParamAp (t, _) -> open_for_colon t
   | TypTuple _
   | ParenTyp _
@@ -91,7 +118,7 @@ type typ_end =
 
 let rec typ_end = function
   | InvalidTyp _ -> InvalidToken
-  | ArrowType (_, t) | ProdExtension (_, t) | ProdProjection (_, t)
+  | ArrowType (_, t) | ProdExtension (_, t) | ProdProjection (_, t) | ModuleProjection (_, t)
   | BinHoleTyp (_, t) | PolyType (_, t) | TypAbsType (_, t) | RecType (_, t) ->
       typ_end t
   | SumTyp entries -> (
@@ -100,6 +127,7 @@ let rec typ_end = function
       | Some (Variant _) | None -> OtherTyp)
   | ParenTyp _ | IntType | SIntType | StringType | FloatType | BoolType
   | NatType | VoidType | UnknownType _ | TupleType _ | ArrayType _ | TypVar _
+  | PathLiteral _ | PathInst _ | PathAsc _
   | TypParamAp (_, _) | TypTuple _ | LabelType _ | ExplicitNonlabelType | TupLabelType (_, _)
   | IndicationTyp _ | Sig _ -> OtherTyp
 
@@ -122,9 +150,10 @@ let rec typ_proj_rhs = function
   | ( ParenTyp _ | IntType | SIntType | StringType | FloatType | BoolType
     | NatType | VoidType | SumTyp _ | UnknownType EmptyHole | TupleType _
     | ArrayType _ | ArrowType (_, _) | BinHoleTyp (_, _) | TypVar _
+    | PathLiteral _ | PathInst _ | PathAsc _
     | InvalidTyp _ | TypParamAp (_, _) | TypTuple _ | PolyType (_, _)
     | TypAbsType (_, _) | RecType (_, _) | LabelType _
-    | ExplicitNonlabelType | TupLabelType (_, _) | ProdProjection (_, _)
+    | ExplicitNonlabelType | TupLabelType (_, _) | ProdProjection (_, _) | ModuleProjection (_, _)
     | ProdExtension (_, _) | Sig _ ) as t -> t
 
 (* A sum with no leading `+`. *)
@@ -144,13 +173,13 @@ let rec has_invalid = function
      build a hole directly, with an unchecked ascription and a literal. *)
   | BinHolePat ((AscPat _ as p), AtomPat _) -> has_invalid p
   | BinHolePat _ -> false
-  | ApPat (p, _) -> has_invalid p
+  | TypeParamsPat (p, _) | ApPat (p, _) -> has_invalid p
   | AscPat (p, t) -> (
       match typ_end t with
       | InvalidToken -> true
       | OtherTyp -> has_invalid p)
   | ParenPat _ | EmptyHolePat | WildPat | AtomPat _ | VarPat _
-  | ConstructorPat (_, _) | TuplePat _ | ListPat _ | TupLabelPat (_, _)
+  | QualifiedPat _ | ConstructorPat (_, _) | TuplePat _ | ListPat _ | TupLabelPat (_, _)
   | LabelPat _ | IndicationPat _ | ExplicitNonlabelPat -> false
 
 (* Patterns around a `⧖`. The editor reads an invalid token next to one as an
@@ -174,9 +203,9 @@ let hole_tpat t1 t2 =
    than those, the editor reads them inside the type: `x : rec t -> t :: y`. *)
 let left_pat = function
   | AscPat (_, t) as p -> if open_for_colon t then give_up () else p
-  | ( ConsPat (_, _) | ApPat (_, _) | BinHolePat (_, _) | InvalidPat _
+  | ( ConsPat (_, _) | TypeParamsPat (_, _) | ApPat (_, _) | BinHolePat (_, _) | InvalidPat _
     | ParenPat _ | EmptyHolePat | WildPat | AtomPat _ | VarPat _
-    | ConstructorPat (_, _) | TuplePat _ | ListPat _ | TupLabelPat (_, _)
+    | QualifiedPat _ | ConstructorPat (_, _) | TuplePat _ | ListPat _ | TupLabelPat (_, _)
     | LabelPat _ | IndicationPat _ | ExplicitNonlabelPat ) as p -> p
 
 (* What stands at an expression's right end, likewise. *)
@@ -307,7 +336,7 @@ let mod_exp e =
 %token SINGLE_EQUAL
 %token TURNSTILE
 %token TUPLE_EXTENSION
-%token DOT
+%token DOT DOUBLE_DOT
 
 (* Poly ops *)
 %token DOUBLE_EQUAL
@@ -503,15 +532,7 @@ expIdent:
    `Internal`. As in the editor, each is an ordinary name where an
    expression, pattern or module binder stands. *)
 %inline baseTypName:
-    | INT_TYPE { "Int" }
-    | SINT_TYPE { "SInt" }
-    | NAT_TYPE { "Nat" }
-    | FLOAT_TYPE { "Float" }
-    | BOOL_TYPE { "Bool" }
-    | STRING_TYPE { "String" }
-    | VOID_TYPE { "Void" }
-    | UNKNOWN { "Unknown" }
-    | INTERNAL { "Internal" }
+    | t = baseTyp { Option.value_exn (name_of_typ t) }
 
 (* The same keywords as types. The editor has no base type called `Unknown`
    or `Internal`, so alone each is a type variable. *)
@@ -551,8 +572,16 @@ tupTypeEntry:
     | t = typ {t}
     | l = label; SINGLE_EQUAL; t = typ { TupLabelType(typ_label(l), t) }
 
+%inline tupleEntries:
+    | hd = tupTypeEntry; COMMA; ts = separated_nonempty_list(COMMA, tupTypeEntry) { hd :: ts }
+
 %inline tupleType:
-    | OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_nonempty_list(COMMA, tupTypeEntry); CLOSE_PAREN { ParenTyp(TupleType(hd :: types)) }
+    | OPEN_PAREN; ts = tupleEntries; CLOSE_PAREN { ParenTyp(TupleType(ts)) }
+
+(* Brackets, member boundaries and the in of type and use delimit a type comma. *)
+%inline delimitedTyp:
+    | t = typ { t }
+    | ts = tupleEntries { TupleType(ts) }
 
 
 (* What a type function is applied to between the parentheses, as
@@ -561,7 +590,7 @@ tupTypeEntry:
 %inline typArgs:
     | t = typ { t }
     | l = label; SINGLE_EQUAL; t = typ { TupleType([TupLabelType(typ_label(l), t)]) }
-    | hd = tupTypeEntry; COMMA; ts = separated_nonempty_list(COMMA, tupTypeEntry) { TypTuple(hd :: ts) }
+    | ts = tupleEntries { TypTuple(ts) }
 
 (* A labeled one-field tuple type, `(l=t)` or `(_=t)`. Every position that
    reads a parenthesized type reads this too; a constructor's argument takes
@@ -574,8 +603,7 @@ tupTypeEntry:
    (`[Int, String]` is a list of pairs) and a labeled entry a one-field one
    (`[a=Int]`). MakeTerm reads them so, and the printer writes them so. *)
 %inline listTyp:
-    | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
-    | OPEN_SQUARE_BRACKET; hd = tupTypeEntry; COMMA; types = separated_nonempty_list(COMMA, tupTypeEntry); CLOSE_SQUARE_BRACKET { ArrayType(TupleType(hd :: types)) }
+    | OPEN_SQUARE_BRACKET; t = delimitedTyp; CLOSE_SQUARE_BRACKET { ArrayType(t) }
     | OPEN_SQUARE_BRACKET; l = label; SINGLE_EQUAL; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(TupleType([TupLabelType(typ_label(l), t)])) }
 
 (* Atomic types: the same as a type, as the head of a sum with no leading plus,
@@ -592,6 +620,7 @@ typAtom:
     | l = QUOTED_LABEL { LabelType(l) }
     | UNIT { TupleType([]) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
+    | OPEN_PAREN; p = typ; COLON; s = typ; CLOSE_PAREN { PathAsc(p,s) }
     | t = labeledSingletonTyp { ParenTyp(t) }
     | t = listTyp { t }
 
@@ -617,13 +646,53 @@ typ_no_hole:
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
 
-(* A field of a type, and a type function applied. The editor's `.` is the
-   tightest type operator, and then the application: `A -> M.T(Int)` is
-   `A -> ((M.T)(Int))`. *)
+(* Module paths and type projections bind more tightly than application.
+   `A -> M.T(Int)` is `A -> ((M.T)(Int))`. *)
 typ_proj:
     | t = typ_operand { t }
-    | t1 = typ_proj; DOT; t2 = typ_operand { ProdProjection(left_typ t1, typ_proj_rhs t2) }
-    | t = typ_proj; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(left_typ t, arg) }
+    | t1 = typ_proj; DOT; t2 = typ_operand { ModuleProjection(left_typ t1, typ_proj_rhs t2) }
+    | t1 = typ_proj; DOUBLE_DOT; t2 = typ_operand { ProdProjection(left_typ t1, typ_proj_rhs t2) }
+    | t = typ_proj; OPEN_PAREN; arg = pathOrType; CLOSE_PAREN { TypParamAp(left_typ t, arg) }
+    | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN { PathInst(left_typ p, a) }
+    (* At the close of @<...> the token >. ends the instantiation and
+       projects. In an expression inside the argument it still compares. *)
+    | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN_FLOAT; t = typ_operand
+        { ModuleProjection(PathInst(left_typ p, a), typ_proj_rhs t) }
+    (* In F@<A>..x the lexer has taken the first projection dot into >. *)
+    | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; _gt = GREATER_THAN_FLOAT; _dot = DOT; t = typ_operand
+        { if $endofs(_gt) <> $startofs(_dot) then give_up ();
+          ProdProjection(PathInst(left_typ p, a), typ_proj_rhs t) }
+
+(* A value call in a module path and a type application share parentheses.
+   Only a value path can include constants and explicit signature views. *)
+%inline pathOrType:
+    | a = typArgs { a }
+    | ts = literalEntries { with_literal (fun ts -> TypTuple ts) ts }
+
+(* The first literal distinguishes these entries from ordinary tuple types.
+   Only a call can contain one, including inside a nested pair. *)
+literalEntries:
+    | t = literalEntry { [t] }
+    | t = literalEntry; COMMA; ts = separated_nonempty_list(COMMA, pathEntry) { t :: ts }
+    | t = tupTypeEntry; COMMA; ts = literalEntries { t :: ts }
+
+pathEntry:
+    | t = tupTypeEntry { t }
+    | t = literalEntry { t }
+
+literalEntry:
+    | l = pathLiteral { l }
+    | l = label; SINGLE_EQUAL; t = pathLiteral { TupLabelType(typ_label(l), t) }
+
+pathLiteral:
+    | OPEN_PAREN; ts = literalEntries; CLOSE_PAREN {
+        ParenTyp (with_literal (fun ts -> TupleType ts) ts)
+      }
+    | i = INT { PathLiteral (Int i) }
+    | f = FLOAT { PathLiteral (Float f) }
+    | s = STRING { PathLiteral (String s) }
+    | TRUE { PathLiteral (Bool true) }
+    | FALSE { PathLiteral (Bool false) }
 
 (* A binder type. `body` is the type sort its body is of. *)
 %inline binderTyp(body):
@@ -719,13 +788,18 @@ nonAscriptingPat:
    the argument as more of the type, so there is no reading of `x : T(y)`. *)
 appliedPat:
     | p = nonAscriptingPat { p }
-    | f = appliedPat; OPEN_PAREN; a = pat; CLOSE_PAREN { ApPat(f, a) }
-    | f = appliedPat; UNIT { ApPat(f, TuplePat([])) }
+    | f = appliedPat; p = patArgs { ApPat(f, p) }
+    | p = appliedPat; DOT; name = expLabel { QualifiedPat(qualifier p, pat_label name) }
+    | f = appliedPat; TYP_AP_SYMBOL; tp = polyTpat; GREATER_THAN { TypeParamsPat(f, tp) }
+
+%inline patArgs:
+    | OPEN_PAREN; a = pat; CLOSE_PAREN { a }
+    | UNIT { TuplePat([]) }
     (* Several arguments, labels allowed: `Down(x, y)`, `Some(value=v, count=c)`,
        as for expressions. *)
-    | f = appliedPat; OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ApPat(f, TuplePat(a :: tl)) }
+    | OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { TuplePat(a :: tl) }
     (* One labeled argument, as the printer writes it: `A(x=p)`, `A(_=p)`. *)
-    | f = appliedPat; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(pat_label(l), a)])) }
+    | OPEN_PAREN; l = expLabel; SINGLE_EQUAL; a = pat; CLOSE_PAREN { TuplePat([TupLabelPat(pat_label(l), a)]) }
 
 (* Patterns have no operators: a minus is part of the literal, as in the editor
    (MakeTerm.pat_term). No argument can follow: the editor reads `-5(x)` as a
@@ -895,7 +969,7 @@ exp:
     | f = exp; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; e = exp; CLOSE_PAREN { ApExp(after_asc f, TupleExp([TupLabel(exp_label(l), e)])) }
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
     | THEOREM; i = pat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Theorem(i, e1, e2) } %prec LET_EXP
-    | USE; t = typ; IN; e = exp { Use(t, e) } %prec LET_EXP
+    | USE; t = delimitedTyp; IN; e = exp { Use(t, e) } %prec LET_EXP
     (* Bare tuples at a let: `let a, b = e in` / `let x = e1, e2 in` *)
     | LET; p = bareTuplePat; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (p, e1, e2) } %prec LET_EXP
     | LET; i = pat; SINGLE_EQUAL; e1 = bareTupleExp; IN; e2 = exp { Let (i, e1, e2) } %prec LET_EXP
@@ -919,7 +993,9 @@ exp:
     | s = INVALID { InvalidExp(s) }
     |  WILD {Deferral}
     | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN; { TypAp(after_asc e, ty) }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
+    | e = exp; TYP_AP_SYMBOL; ty = typArgs; GREATER_THAN_FLOAT; label = exp
+        { Dot(TypAp(after_asc e, ty), label) } %prec DOT
+    | TYP; tp = tpat; SINGLE_EQUAL; ty = delimitedTyp; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
     | ERROR_HOLE; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {
         (* Conversion runs after the parser's fallback handler. Only pass it
            names that decode to an error. *)
@@ -944,19 +1020,25 @@ exp:
 (* A module binder, MakeTerm's MPat sort: a name of either case (base-type
    keywords included), a hole, or an ascription. MakeTerm reads `_` there as
    an invalid token. *)
-mpat:
+appliedMPat:
     | i = expIdent { VarMPat(i) }
     | c = CONSTRUCTOR_IDENT { VarMPat(c) }
     | n = baseTypName { VarMPat(n) }
     | QUESTION { EmptyHoleMPat }
     | WILD { InvalidMPat("_") }
     | s = INVALID { InvalidMPat(s) }
+    | mp = appliedMPat; p = patArgs { ArgumentsMPat(mp, p) }
+    | mp = appliedMPat; TYP_AP_SYMBOL; tp = polyTpat; GREATER_THAN { TypeParamsMPat(mp, tp) }
+
+mpat:
+    | mp = appliedMPat { mp }
     /* Left-recursive on purpose: `M : A : B` is Asc(Asc(M, A), B), as in
        MakeTerm. Reject a second `:` after a type with an unparenthesized
        form looser than `:` in the editor. */
     | mp = mpat; COLON; t = typ {
         match mp with
         | AscMPat (_, t1) when open_for_colon t1 -> give_up ()
+        | ArgumentsMPat _ | TypeParamsMPat _
         | AscMPat _ | VarMPat _ | InvalidMPat _ | EmptyHoleMPat -> AscMPat(mp, t)
       }
 
@@ -967,11 +1049,19 @@ modItem:
     | LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(i, e) }
     | LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(p, e) }
     | MODULE; mp = mpat; SINGLE_EQUAL; e = exp { ModItemModule(mp, e) }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
+    | TYP; tp = tpat; SINGLE_EQUAL; ty = delimitedTyp { ModItemType(tp, ty) }
     | e = exp { mod_exp e }
 
 sigItem:
+    | QUESTION { SigItemHole }
     | LET; p = pat { SigItemLet p }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
-    | MODULE; mp = mpat { SigItemModule(mp) }
+    | TYP; tp = tpat; SINGLE_EQUAL; ty = delimitedTyp { SigItemType(tp, ty) }
+    | TYP; tp = tpat { SigItemTypeAbstract(tp) }
+    | MODULE; mp = mpat {
+        (* Here a gap can separate signature items, as in {module M:A ⧖ ()}.
+           Leave the next item to the editor. *)
+        match mp with
+        | AscMPat (_, BinHoleTyp _) -> give_up ()
+        | _ -> SigItemModule(mp)
+      }
 

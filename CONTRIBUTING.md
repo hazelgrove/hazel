@@ -191,7 +191,9 @@ GitHub](https://github.com/hazelgrove/hazel/actions).
 this repository. Opening, reopening or pushing to the PR runs CI on its head
 commit, including for drafts and PRs into branches other than `dev`.
 `working-branch.yml` separately starts Deploy under the branch name.
-Both jobs ignore events for a closed PR or an outdated head.
+Both jobs ignore events for a closed PR or an outdated head. Only after
+**Plan checks** accepts the head can its checks and coverage cancel older
+jobs for the same PR. Re-runs have their own groups.
 
 For an ordinary branch the PR event skips the call to `checks.yml`. GitHub
 then shows only `checks` as skipped. Skipping the jobs inside that workflow
@@ -218,12 +220,15 @@ run in parallel:
   the coverage artifact (see the
   [test README](test/README.md#continuous-integration)). Optional. CI requests it
   on `dev` and branches with an open PR into `dev`, including working branches.
-  `coverage-pr.yml` fills gaps on opening or reopening other same-repository
-  PRs into `dev` and on retargeting any same-repository PR to `dev` unless
-  the head already has a Coverage run.
+  On open or reopen, `coverage-pr.yml` fills gaps for ordinary same-repository
+  PRs into `dev` unless the head already has a Coverage run. A change of base
+  to `dev` waits for the next push.
 - **Full tests** — the [whole suite on four machines](test/README.md#3-running-in-parallel),
   with one report. It runs in the merge queue, on `dev` if the queue didn't
   already pass the commit, and on demand via `.github/workflows/pre-land-full-tests.yml`.
+  When several pull requests land in a row, the run in progress on `dev`
+  finishes, then the newest commit's run starts; runs waiting in between are
+  dropped.
   A new push to the PR branch cancels the pre-land runs of its older commits.
   Use `make test` to run the suite locally.
 
@@ -240,7 +245,14 @@ rules are in `.github/scripts/plan-checks.js`, tested by
 `node --test .github/scripts/plan-checks.test.js` (part of Static checks). Test
 results are in each job's summary.
 
-On the first run of a push, **Choose runner** in `ci.yml` gives GitHub's runner
+Trial merges of the landing queue (`mm/queue/**`) skip **Plan checks**: no check
+can have passed on such a commit before, so both required checks start at once.
+While the repository variable `LANDING_RUNNER` is set (a JSON array of labels,
+set only while enough of our runners are idle), they use those machines for
+`mm/queue/own-*`. A trial merge gets that name only if none of its pull requests
+comes from a fork. All others, and every re-run, use GitHub's machines.
+
+On the first run of a push, the same job's **Choose runner** step gives GitHub's runner
 API five seconds to list our machines. It picks the first pool with enough
 online, idle runners for the planned Static and Fast checks, preferring
 `batcat` (ARM64) over `fplab` (X64). If neither pool qualifies or the lookup

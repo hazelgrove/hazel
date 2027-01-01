@@ -59,8 +59,11 @@ let is_length: (int, list('a)) => bool;
 let insert: ('a, list('a), int) => list('a);
 let remove: (list('a), int) => list('a);
 let remove_nth: (int, list('a)) => option(list('a));
-/** Stops at the first call that isn't `Some(true)` and returns it;
-    `Some(false)` if the lengths differ. */
+/** Three-valued conjunction: `Some(false)` as soon as any call returns
+    `Some(false)` (even after a `None`), `None` if no call returns
+    `Some(false)` and at least one returns `None`, `Some(true)` otherwise. */
+let forall_opt: ('a => option(bool), list('a)) => option(bool);
+/** Two-list `forall_opt`; `Some(false)` if the lengths differ. */
 let forall2_opt:
   (('a, 'b) => option(bool), list('a), list('b)) => option(bool);
 let assoc_opt_by: (('a, 'b) => bool, 'a, list(('b, 'c))) => option('c);

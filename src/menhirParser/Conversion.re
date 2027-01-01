@@ -830,14 +830,28 @@ module rec Exp: {
           if (indicated) {
             Dynarray.add_last(indicated_ids, id);
           };
-          {
-            ids: [id],
-            secondary: IdTagged.IdTag.empty_secondary,
-            incomplete: [],
-            lexeme: None,
-          };
+          IdTagged.IdTag.mk_internal([id]);
         },
         indicated_exp,
+      );
+    let e =
+      Exp.map_term(
+        ~f_mod=
+          (cont, item) => {
+            let item = cont(item);
+            switch (item.term) {
+            | ModExp(e) => Mod.of_exp(e)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | ModLet(_)
+            | ModRenamed(_)
+            | ModType(_)
+            | ModuleMod(_)
+            | ModVal(_) => item
+            };
+          },
+        e,
       );
     let ids = Dynarray.to_list(indicated_ids);
     (e, ids);
@@ -886,10 +900,30 @@ and Typ: {
     | TupLabelType(_) => prod_entries([entry_of_menhir_ast(typ)])
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
+    | PathLiteral(a) => {
+        term: Path(Literal(a)),
+        annotation: false,
+      }
+    | PathInst(p, t) => {
+        term: Path(Instantiate(of_menhir_ast(p), of_menhir_ast(t))),
+        annotation: false,
+      }
+    | PathAsc(p, t) =>
+      parens({
+        term: Path(Narrow(of_menhir_ast(p), of_menhir_ast(t))),
+        annotation: false,
+      })
     | TypParamAp(t1, t2) =>
       typ_param_ap(of_menhir_ast(t1), typ_args(~slot=param_slot, t2))
     | TypTuple(_) => typ_args(~slot=of_menhir_ast, typ)
     | BinHoleTyp(_) => unknown(Hole(MultiHole(bin_hole_items(typ))))
+    | ModuleProjection(t1, t2) => {
+        term:
+          Path(
+            Select(of_menhir_ast(t1), TypeStep, label_of_menhir_ast(t2)),
+          ),
+        annotation: false,
+      }
     | ProdProjection(t1, t2) =>
       prod_projection(of_menhir_ast(t1), label_of_menhir_ast(t2))
     | ProdExtension(t1, t2) =>
@@ -918,7 +952,7 @@ and Typ: {
     | RecType(tp, t) => rec_(TPat.of_menhir_ast(tp), of_menhir_ast(t))
     | Sig(items) => {
         annotation: false,
-        term: Sig(List.map(~f=SigItem.of_menhir_ast, items)),
+        term: Sig(Open(List.map(~f=SigItem.of_menhir_ast, items))),
       }
     | IndicationTyp(t) => {
         annotation: true,
@@ -978,6 +1012,9 @@ and Typ: {
     | BinHoleTyp(_)
     | TypVar(_)
     | InvalidTyp(_)
+    | PathLiteral(_)
+    | PathAsc(_)
+    | PathInst(_)
     | TypParamAp(_)
     | TypTuple(_)
     | PolyType(_)
@@ -985,6 +1022,7 @@ and Typ: {
     | RecType(_)
     | LabelType(_)
     | ExplicitNonlabelType
+    | ModuleProjection(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => Unlabeled(of_menhir_ast(typ))
@@ -1002,16 +1040,16 @@ and Typ: {
   /* As MakeTerm reads the token in label position */
   and label_of_menhir_ast = (typ: AST.typ): Language.Grammar.label_t(bool) =>
     switch (typ) {
-    | TypVar(s)
     | LabelType(s) => IndicatedG.Label.label(s)
-    /* base type names lex as types, but MakeTerm reads them as names */
-    | IntType => IndicatedG.Label.label("Int")
-    | SIntType => IndicatedG.Label.label("SInt")
-    | StringType => IndicatedG.Label.label("String")
-    | FloatType => IndicatedG.Label.label("Float")
-    | BoolType => IndicatedG.Label.label("Bool")
-    | NatType => IndicatedG.Label.label("Nat")
-    | VoidType => IndicatedG.Label.label("Void")
+    | TypVar(_)
+    | IntType
+    | SIntType
+    | StringType
+    | FloatType
+    | BoolType
+    | NatType
+    | VoidType =>
+      IndicatedG.Label.label(Option.value_exn(AST.name_of_typ(typ)))
     | ExplicitNonlabelType => IndicatedG.Label.explicit_non_label()
     | UnknownType(EmptyHole) => IndicatedG.Label.empty_hole()
     | InvalidTyp(s) => IndicatedG.Label.invalid(s)
@@ -1029,12 +1067,16 @@ and Typ: {
     | TupleType(_)
     | ArrayType(_)
     | ArrowType(_)
+    | PathLiteral(_)
+    | PathAsc(_)
+    | PathInst(_)
     | TypParamAp(_)
     | TypTuple(_)
     | PolyType(_)
     | TypAbsType(_)
     | RecType(_)
     | TupLabelType(_)
+    | ModuleProjection(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => IndicatedG.Label.multi_hole([Typ(of_menhir_ast(typ))])
@@ -1044,6 +1086,14 @@ and Typ: {
 
   let rec of_core = (typ: IndicatedG.typ): AST.typ => {
     switch (typ.term) {
+    | Path(Literal(a)) => PathLiteral(a)
+    /* Neither is written. */
+    | Path(Hidden({ name, _ })) => TypVar(Language.TyVar.written(name))
+    | Path(This) => raise(Failure("no type is written so"))
+    | Path(Instantiate(p, t)) => PathInst(of_core(p), of_core(t))
+    /* PathAsc supplies its own parentheses. Keep any further grouping. */
+    | Parens({ term: Path(Narrow(p, t)), _ })
+    | Path(Narrow(p, t)) => PathAsc(of_core(p), of_core(t))
     | Atom(Int) => IntType
     | Atom(SInt) => SIntType
     | Atom(Float) => FloatType
@@ -1052,9 +1102,13 @@ and Typ: {
     | Atom(Nat) => NatType
     | Deferral => ExplicitNonlabelType
     | Var(x) => TypVar(Language.TyVar.written(x))
+    /* The syntax has no form for it: it reads as in the signature. */
+    | TypeMember({ root: ValueRoot(root) | TypeRoot(root), _ }) =>
+      AST.TypVar(root)
     | Prod(ts) => TupleType(List.map(~f=entry_of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
+    | Path(Call(t1, t2))
     | TypParamAp(t1, t2) => TypParamAp(of_core(t1), of_core(t2))
     /* `TypTuple` is the multi-argument bundle in a type-level
        application like `Either(a, b)`; round-trip it as the matching
@@ -1071,13 +1125,15 @@ and Typ: {
     /* Otherwise Menhir's AST has only Internal and EmptyHole unknowns (both
        print as `?`), plus InvalidTyp for invalid tokens. */
     | Unknown(Hole(Invalid(s))) => InvalidTyp(s)
-    | Unknown(Internal) => UnknownType(Internal)
+    | Unknown(Erased(_) | Internal) => UnknownType(Internal)
     | Unknown(Hole(EmptyHole) | SynSwitch) => UnknownType(EmptyHole)
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | TypAbs(tp, t) => TypAbsType(TPat.of_core(tp), of_core(t))
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
     | Parens(t) => ParenTyp(of_core(t))
     | Label(s) => LabelType(s)
+    | Path(Select(t, _, l)) =>
+      ModuleProjection(of_core(t), label_of_core(l))
     | ProdProjection(t, l) => ProdProjection(of_core(t), label_of_core(l))
     | ProdExtension(t1, t2) => ProdExtension(of_core(t1), of_core(t2))
     | Sum([]) => VoidType
@@ -1098,7 +1154,9 @@ and Typ: {
       SumTyp(sumterms);
     | DrvQuoteTy(sort) => TypVar(Language.DrvSort.to_string(sort))
     | Projector(_, t) => of_core(t)
-    | Sig(items) => Sig(List.map(~f=SigItem.of_core, items))
+    | Sig(Open(items)) => Sig(List.map(~f=SigItem.of_core, items))
+    | Sig(Closed(items)) =>
+      Sig(List.map(~f=SigItem.of_core, Language.ClosedSig.items(items)))
     };
   }
   and entry_of_core =
@@ -1197,7 +1255,24 @@ and MPat: {
     | InvalidMPat(s) => invalid(s)
     | EmptyHoleMPat => empty_hole()
     | VarMPat(x) => var(x)
-    | AscMPat(mp, t) => asc(of_menhir_ast(mp), Typ.of_menhir_ast(t))
+    | ArgumentsMPat(mp, p) => {
+        annotation: false,
+        term: Arguments(of_menhir_ast(mp), Pat.of_menhir_ast(p)),
+      }
+    | TypeParamsMPat(mp, tp) => {
+        annotation: false,
+        term: TypeParams(of_menhir_ast(mp), TPat.of_menhir_ast(tp)),
+      }
+    | AscMPat(mp, t) =>
+      let mp = of_menhir_ast(mp);
+      let t = Typ.of_menhir_ast(t);
+      /* The editor molds the operands after a gap as types, but the
+         colon binds first. M : T ⧖ y is a hole holding M : T and y. */
+      switch (t.term) {
+      | Unknown(Hole(MultiHole([Typ(head), ...rest]))) =>
+        multi_hole([MPat(asc(mp, head)), ...rest])
+      | _ => asc(mp, t)
+      };
     };
   };
 
@@ -1206,7 +1281,13 @@ and MPat: {
     | Invalid(s) => InvalidMPat(s)
     | EmptyHole => EmptyHoleMPat
     | Var(x) => VarMPat(x)
+    | Arguments(mp, p) => ArgumentsMPat(of_core(mp), Pat.of_core(p))
+    | TypeParams(mp, tp) => TypeParamsMPat(of_core(mp), TPat.of_core(tp))
     | Asc(mp, t) => AscMPat(of_core(mp), Typ.of_core(t))
+    | MultiHole([MPat({ term: Asc(mp, head), _ }), ...rest]) =>
+      let t =
+        IndicatedG.Typ.unknown(Hole(MultiHole([Typ(head), ...rest])));
+      AscMPat(of_core(mp), Typ.of_core(t));
     | MultiHole(_) => raise(Failure("MultiHole not supported"))
     };
   };
@@ -1223,11 +1304,19 @@ and Pat: {
     | AtomPat(c) => basic(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
     | VarPat(x) => var(x)
+    | QualifiedPat(e, l) => {
+        annotation: false,
+        term: Qualified(Exp.of_menhir_ast(e), label_of_menhir_ast(l)),
+      }
     | ConstructorPat(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
     | TuplePat(pats) =>
       tuple_entries(List.map(~f=entry_of_menhir_ast, pats))
     | ParenPat(p) => parens(of_menhir_ast(p))
+    | TypeParamsPat(p, tp) => {
+        annotation: false,
+        term: TypeParams(of_menhir_ast(p), TPat.of_menhir_ast(tp)),
+      }
     | ApPat(pat1, pat2) => ap(of_menhir_ast(pat1), of_menhir_ast(pat2))
     | ConsPat(p1, p2) => cons(of_menhir_ast(p1), of_menhir_ast(p2))
     | EmptyHolePat => empty_hole()
@@ -1265,10 +1354,12 @@ and Pat: {
     | WildPat
     | AtomPat(_)
     | VarPat(_)
+    | QualifiedPat(_)
     | ConstructorPat(_)
     | TuplePat(_)
     | ConsPat(_)
     | ListPat(_)
+    | TypeParamsPat(_)
     | ApPat(_)
     | InvalidPat(_)
     | LabelPat(_)
@@ -1302,10 +1393,12 @@ and Pat: {
     | AtomPat(c) => IndicatedG.Label.invalid(Language.Atom.to_literal(c))
     | ParenPat(_)
     | AscPat(_)
+    | QualifiedPat(_)
     | ConstructorPat(_, Some(_))
     | TuplePat(_)
     | ConsPat(_)
     | ListPat(_)
+    | TypeParamsPat(_)
     | ApPat(_)
     | TupLabelPat(_) =>
       IndicatedG.Label.multi_hole([Pat(of_menhir_ast(pat))])
@@ -1318,11 +1411,13 @@ and Pat: {
     | Invalid(s) => InvalidPat(s)
     | Atom(c) => AtomPat(c)
     | Var(x) => VarPat(x)
+    | Qualified(e, l) => QualifiedPat(Exp.of_core(e), label_of_core(l))
     | Constructor(x, ty) =>
       ConstructorPat(x, Option.map(~f=Option.map(~f=Typ.of_core), ty))
     | Tuple(l) => TuplePat(List.map(~f=entry_of_core, l))
     | Cons(p1, p2) => ConsPat(of_core(p1), of_core(p2))
     | ListLit(l) => ListPat(List.map(~f=of_core, l))
+    | TypeParams(p, tp) => TypeParamsPat(of_core(p), TPat.of_core(tp))
     | Ap(p1, p2) => ApPat(of_core(p1), of_core(p2))
     | EmptyHole => EmptyHolePat
     | Wild => WildPat
@@ -1390,6 +1485,8 @@ and Hyp: {
     | ConsPat(_)
     | ListPat(_)
     | ApPat(_)
+    | TypeParamsPat(_)
+    | QualifiedPat(_)
     | TupLabelPat(_)
     | LabelPat(_)
     | ExplicitNonlabelPat => multi_hole([Pat(Pat.of_menhir_ast(pat))])
@@ -1439,10 +1536,13 @@ and ModItem: {
 
   let of_core = (mod_: IndicatedG.mod_): AST.mod_item => {
     switch (mod_.term) {
-    | ModLet(p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
+    | ModLet(p, e)
+    | ModRenamed(_, p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
     | ModType(tp, t) => ModItemType(TPat.of_core(tp), Typ.of_core(t))
     | ModExp(e) => ModItemExp(Exp.of_core(e))
     | ModuleMod(mp, e) => ModItemModule(MPat.of_core(mp), Exp.of_core(e))
+    | ModVal(x, e) =>
+      ModItemLet(Pat.of_core(IndicatedG.Pat.var(x)), Exp.of_core(e))
     | Invalid(s) => ModItemExp(InvalidExp(s))
     | EmptyHole
     | MultiHole(_) => ModItemExp(EmptyHole)
@@ -1456,7 +1556,12 @@ and SigItem: {
   open IndicatedG.Sig;
   let of_menhir_ast = (item: AST.sig_item): Language.Grammar.sig_t(bool) => {
     switch (item) {
+    | SigItemHole => empty_hole()
     | SigItemLet(p) => sig_let(Pat.of_menhir_ast(p))
+    | SigItemTypeAbstract(tp) => {
+        term: SigType(TPat.of_menhir_ast(tp), None),
+        annotation: false,
+      }
     | SigItemType(tp, t) =>
       sig_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
     | SigItemModule(mp) => sig_module(MPat.of_menhir_ast(mp))
@@ -1466,11 +1571,13 @@ and SigItem: {
   let of_core = (sig_: Language.Grammar.sig_t(bool)): AST.sig_item => {
     switch (sig_.term) {
     | SigLet(p) => SigItemLet(Pat.of_core(p))
-    | SigType(tp, t) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
+    | SigType(tp, None) => SigItemTypeAbstract(TPat.of_core(tp))
+    | SigType(tp, Some(t)) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
     | SigModule(mp) => SigItemModule(MPat.of_core(mp))
     | Invalid(_)
     | EmptyHole
-    | MultiHole(_) => SigItemLet(EmptyHolePat)
+    | SigHole(_)
+    | MultiHole(_) => SigItemHole
     };
   };
 };

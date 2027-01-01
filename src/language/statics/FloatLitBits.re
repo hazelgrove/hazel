@@ -161,7 +161,9 @@ and pat = (acc, p: TermBase.pat_t) =>
   | MultiHole(l) => list(any, acc, l)
   | ListLit(l) => list(pat, acc, l)
   | Tuple(l) => list(tuple_entry(pat), acc, l)
+  | Qualified(e, l) => label(exp(acc, e), l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
+  | TypeParams(p, tp) => tpat(pat(acc, p), tp)
   | Cons(p1, p2)
   | Ap(p1, p2) => pat(pat(acc, p1), p2)
   | Parens(p)
@@ -198,6 +200,7 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | DrvQuoteTy(_)
   | Var(_)
   | Deferral
+  | TypeMember(_)
   | Label(_) => acc
   | List(t)
   | Parens(t)
@@ -205,14 +208,21 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | Arrow(t1, t2)
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2) => typ(typ(acc, t1), t2)
+  | Path(Select(t, _, l))
   | ProdProjection(t, l) => label(typ(acc, t), l)
+  | Path(Literal(a)) => atom(acc, a)
+  | Path(This) => acc
+  | Path(Hidden({ typ: t, known, _ })) =>
+    list(typ, typ(acc, t), Known.paths(known))
+  | Path(Call(p, t) | Instantiate(p, t) | Narrow(p, t)) =>
+    typ(typ(acc, p), t)
   | Sum(m) => list(variant, acc, m)
   | Prod(l) => list(tuple_entry(typ), acc, l)
   | TypTuple(l) => list(typ, acc, l)
   | TypAbs(tp, t)
   | Rec(tp, t)
   | Poly(tp, t) => typ(tpat(acc, tp), t)
-  | Sig(l) => list(sig_, acc, l)
+  | Sig(s) => list(sig_, acc, Sig.items(s))
   }
 and variant = (acc, v: ConstructorMap.variant(TermBase.typ_t)) =>
   switch (v) {
@@ -234,18 +244,22 @@ and mod_ = (acc, m: TermBase.mod_t) =>
   | Invalid(_)
   | EmptyHole => acc
   | MultiHole(l) => list(any, acc, l)
-  | ModLet(p, e) => exp(pat(acc, p), e)
+  | ModLet(p, e)
+  | ModRenamed(_, p, e) => exp(pat(acc, p), e)
   | ModType(tp, t) => typ(tpat(acc, tp), t)
   | ModExp(e) => exp(acc, e)
   | ModuleMod(mp, e) => exp(mpat(acc, mp), e)
+  | ModVal(_, e) => exp(acc, e)
   }
 and sig_ = (acc, s: TermBase.sig_t) =>
   switch (s.term) {
   | Invalid(_)
   | EmptyHole => acc
   | MultiHole(l) => list(any, acc, l)
+  | SigHole(xs, args) => typ(list(any, acc, xs), args)
   | SigLet(p) => pat(acc, p)
-  | SigType(tp, t) => typ(tpat(acc, tp), t)
+  | SigType(tp, None) => tpat(acc, tp)
+  | SigType(tp, Some(t)) => typ(tpat(acc, tp), t)
   | SigModule(mp) => mpat(acc, mp)
   }
 and mpat = (acc, mp: TermBase.mpat_t) =>
@@ -254,6 +268,8 @@ and mpat = (acc, mp: TermBase.mpat_t) =>
   | EmptyHole
   | Var(_) => acc
   | MultiHole(l) => list(any, acc, l)
+  | Arguments(mp, p) => pat(mpat(acc, mp), p)
+  | TypeParams(mp, tp) => tpat(mpat(acc, mp), tp)
   | Asc(mp, t) => typ(mpat(acc, mp), t)
   }
 and hyp = (acc, h: TermBase.hyp_t) =>
@@ -292,16 +308,28 @@ and stepper_filter_kind = (acc, k: TermBase.stepper_filter_kind_t) =>
   }
 and type_provenance = (acc, prov: TermBase.type_provenance) =>
   switch (prov) {
+  | Erased(t) => typ(acc, t)
   | SynSwitch
   | Internal => acc
   | Hole(Invalid(_) | EmptyHole) => acc
   | Hole(MultiHole(l)) => list(any, acc, l)
   };
 
+let rec known = (acc, { at, parts }: Known.t) => {
+  let acc = Option.fold(at, ~init=acc, ~f=typ);
+  switch (parts) {
+  | Nothing => acc
+  | Entries(ks) => list(known, acc, ks)
+  | Members(ks) => list(known, acc, List.map(ks, ~f=snd))
+  | Result(k)
+  | Elements(k) => known(acc, k)
+  };
+};
+
 let ctx_entry = (acc, entry: Ctx.entry) =>
   switch (entry) {
   | TheoremEntry({ prop, _ }) => exp(acc, prop)
-  | VarEntry({ typ: t, _ })
+  | VarEntry({ typ: t, known: k, _ }) => known(typ(acc, t), k)
   | ConstructorEntry({ typ: t, _ }) => typ(acc, t)
   | TVarEntry({ kind: Singleton(t), _ }) => typ(acc, t)
   | TVarEntry({ kind: Abstract | Called(_), _ }) => acc

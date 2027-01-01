@@ -18,8 +18,8 @@ type reason =
   | Undefined_operation;
 
 type evidence =
-  | Rejected(Exp.t)
-  | Failed_ascription;
+  | Rejected(Id.t, Exp.t)
+  | Failed_ascription(Typ.t);
 
 exception Not_final(Exp.t);
 
@@ -27,7 +27,8 @@ exception Not_final(Exp.t);
    the parent only once both children have been checked. */
 let both = (left, right) =>
   switch (left) {
-  /* A partial operation must never hide a failed cast in a sibling. */
+  /* An undefined operation must never hide a failed demand in a
+     strict sibling. */
   | Some(Undefined_operation) => Option.first_some(right, left)
   | Some(Hole | Failed_cast | Marked | Unbound)
   | None => Option.first_some(left, right)
@@ -120,6 +121,20 @@ let rec parameters = (v: Exp.t) =>
   | _ => None
   };
 
+/* Sealing checks names and type evidence, then casts the value members.
+   A retained guard remembers which members a hole may have supplied. */
+let guard = (t: Typ.t) =>
+  switch (t.term) {
+  | Sig(Closed(s)) =>
+    Option.first_some(
+      ClosedSig.guard(s),
+      Option.some_if(Typ.is_any_module(t), []),
+    )
+  /* Both an explicit guard and the unknown module view are encoded
+     only by a closed signature. No other type can carry that evidence. */
+  | _ => None
+  };
+
 /* A cast can put a value into one named field. An existing singleton
    with the wrong label can only be the field when that field may itself
    be a tuple. A recursive chain of labels with no end cannot be built. */
@@ -130,9 +145,9 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
   let rec finite = (seen, t) =>
     switch (Types.head(t)) {
     | Prod([Labeled(_, { term: Label(_), _ }, child)]) =>
-      switch (Typ.recursive_head(Typ.weak_head_normalize(Ctx.empty, t))) {
+      switch (Typ.recursive_site(Ctx.empty, t)) {
       | Some(h) =>
-        List.count(seen, ~f=Typ.fast_equal(h)) < 16
+        List.count(seen, ~f=Id.equal(h)) < 16
         && finite([h, ...seen], child)
       | None => finite(seen, child)
       }
@@ -148,6 +163,7 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
       /* A tuple cannot provide this field. */
       | _ => false
       }
+    | Module(items) => Option.is_some(Mod.value_bindings(items))
     | Atom(_)
     | DrvQuote(_)
     | LabelLit(_)
@@ -160,6 +176,8 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
     | Cons(_)
     | Constructor(_, Some(Some(_))) => true
     | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => arrow(t)
+    | Asc({ term: Module(_), _ }, ty) when Option.is_some(guard(ty)) =>
+      true
     | Asc(_) => callable(v) || Option.is_some(parameters(v))
     /* An indeterminate term may still turn out to have the label. */
     | _ => false
@@ -173,7 +191,9 @@ let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
   switch (v.term, ty) {
   | (_, Unknown(_))
   | (Fun(_), Arrow(_))
-  | (ListLit(_) | Cons(_) | ListConcat(_), List(_)) => true
+  | (Cons(_) | ListConcat(_), List(_)) => true
+  | (ListLit((_, own)), List(written)) =>
+    Typ.is_consistent(Ctx.empty, own, written)
   | (BuiltinFun(_) | DeferredAp(_), Arrow(a, b)) =>
     Typ.is_unknown(a) && Typ.is_unknown(b)
   | (TypFun(p, _, _), Poly(q, _)) => accepts_binders(p, q)
@@ -217,46 +237,8 @@ let variables = (a, b) =>
     Typ.bind_apart(ctx, Var(x) |> TPat.temp)
   );
 
-/* A list remembers the last element type it was given. Combining casts
-   is sound only if that type still says all the first one did. Check
-   inputs in reverse order, since a function takes its argument through
-   the outer cast first. A sum retains its combined constructor type. */
-let keeps_lists = (ctx, first, last) => {
-  let lists =
-    Typ.somewhere(
-      fun
-      | { term: List(_), _ } => true
-      | _ => false,
-    );
-  let rec keeps = (a: Typ.t, b: Typ.t) =>
-    Typ.fast_equal(a, b)
-    || !(lists(a) || lists(b))
-    || (
-      switch (a.term, b.term) {
-      | (Unknown(_), _)
-      | (_, Unknown(_)) => true
-      | (List(x), List(y)) => Typ.is_more_precise(ctx, y, x) && keeps(x, y)
-      | (Arrow(x, u), Arrow(y, v)) => keeps(y, x) && keeps(u, v)
-      | (Prod(xs), Prod(ys)) =>
-        List.for_all2_exn(xs, ys, ~f=(x, y) =>
-          !TupleEntry.label_unknown(x)
-          && !TupleEntry.label_unknown(y)
-          && keeps(TupleEntry.value(x), TupleEntry.value(y))
-        )
-      | (Poly(_, x), Poly(_, y)) => keeps(x, y)
-      /* Do not chase two different recursive families through their lists. */
-      | _ =>
-        switch (Types.head(a), Types.head(b)) {
-        | (Sum(_), Sum(_)) => true
-        | _ => false
-        }
-      }
-    );
-  keeps(first, last);
-};
-
-/* Once a cast is known to have failed there will be no list to store
-   an element type. A hole or a suspended check can still receive one. */
+/* A return to a failed demand can drop the intervening casts.
+   A hole or a suspended label check may still receive a value. */
 let rec settled = (v: Exp.t) => {
   let known = t =>
     !
@@ -291,14 +273,122 @@ let composes = (v, first, last) => {
     | Asc(x, t) => Typ.fast_equal(t, last) || earlier(x)
     | _ => false
     };
-  Option.is_some(Typ.unfold_recursive(ctx, last))
-  && (
-    switch (Typ.meet(~labels_known=true, ctx, last, first)) {
-    | Some(_) => settled(v) || keeps_lists(ctx, first, last)
-    /* A return to an earlier failed demand drops the intervening casts. */
-    | None => settled(v) && earlier(v)
-    }
+  switch (Typ.meet(~labels_known=true, ctx, last, first)) {
+  | Some(_) => true
+  /* A return to an earlier failed demand drops the intervening casts. */
+  | None => settled(v) && earlier(v)
+  };
+};
+
+/* A member is available when the last item of that name has run. A
+   hole can conceal a binding when we have gone through an unknown type. */
+let available = (~through_unknown=false, items, name) =>
+  List.find(List.rev(items), ~f=item =>
+    through_unknown
+    && Mod.is_value_hole(item)
+    || List.mem(Mod.labels(item), name, ~equal=String.equal)
+  )
+  |> Option.exists(~f=Mod.has_run);
+
+let missing = (items, s) => {
+  let holes = Mod.holes(items);
+  let names = List.concat_map(items, ~f=Mod.labels);
+  let types = Mod.type_bindings(items);
+  List.filter(Typ.sig_members(s), ~f=(m: Sig.member) =>
+    !Sig.covers_member(holes, m)
+    && (
+      switch (m) {
+      | Val(x, _) => !List.mem(names, x, ~equal=String.equal)
+      | TypeAbstract(x, _)
+      | TypeManifest(x, _) => !Map.mem(types, x)
+      }
+    )
   );
+};
+
+let fits_signature = (~known=?, ~assumed=[], items, s) => {
+  let types = Mod.type_bindings(items);
+  let after = (is_hole, binds) =>
+    List.rev(items)
+    |> List.take_while(~f=item => !is_hole(item))
+    |> List.exists(~f=binds);
+  let available_type = (known, x) =>
+    known
+    || after(Mod.is_type_hole, item =>
+         Option.exists(Mod.type_name(item), ~f=String.equal(x))
+       );
+  /* A signature equation can use an abstract member. Recover the
+     implementation from the actual items, including nested modules. */
+  let rec definition = (items, path) =>
+    switch (path) {
+    | [] => None
+    | [name] =>
+      Option.map(Map.find(Mod.type_bindings(items), name), ~f=snd)
+    | [first, ...rest] =>
+      Option.bind(Mod.member(items, first), ~f=v =>
+        switch (v.term) {
+        | Module(inner)
+        | Closure(_, { term: Module(inner), _ }) => definition(inner, rest)
+        | _ => None
+        }
+      )
+    };
+  /* A seal erases the representation, but the signature retained on the
+     erased member still gives the kind a later seal must respect. */
+  let member_kind = (name, own: Typ.t) =>
+    switch (own.term) {
+    | Unknown(Erased({ term: Sig(view), _ })) =>
+      switch (Sig.lookup(Typ.sig_members(view), TypeRoot(name))) {
+      | Abstract(_, _, params) => Sig.hidden_kind(params)
+      | Missing
+      | Manifest(_) => TypKind.Unknown
+      }
+    | _ => Kinding.kind_of_typ(Ctx.empty, own)
+    };
+  let instance = Types.instance(definition(items));
+  List.is_empty(missing(items, s))
+  && List.for_all(
+       Typ.sig_members(s),
+       ~f=(m: Sig.member) => {
+         let known =
+           Option.for_all(known, ~f=List.exists(~f=Sig.same_kind(m)));
+         switch (m) {
+         | Val(x, _) =>
+           known
+           || after(Mod.is_value_hole, item =>
+                List.mem(Mod.labels(item), x, ~equal=String.equal)
+              )
+         | TypeAbstract(x, params) =>
+           available_type(known, x)
+           && Option.for_all(Map.find(types, x), ~f=((_, own)) =>
+                TypKind.consistent(
+                  member_kind(x, own),
+                  Sig.hidden_kind(params),
+                )
+              )
+         | TypeManifest(x, ty) =>
+           let ty = instance(ty);
+           available_type(known, x)
+           && Option.for_all(
+                Map.find(types, x),
+                ~f=((_, own)) => {
+                  let ctx = variables(own, ty);
+                  TypKind.consistent(
+                    member_kind(x, own),
+                    Kinding.kind_of_typ(ctx, ty),
+                  )
+                  && Option.is_some(
+                       Typ.meet(~labels_known=true, ctx, own, ty),
+                     )
+                  && (
+                    !List.mem(assumed, x, ~equal=String.equal)
+                    || Typ.is_more_precise(ctx, own, ty)
+                  );
+                },
+              );
+         };
+       },
+     );
 };
 
 /* A cast on a primitive, a partial application or a constructor can
@@ -314,13 +404,35 @@ let cast = (~require_mark, e, v: Exp.t, t, reason) => {
     | (_, Tuple(_)) =>
       /* The operand can itself be a function under casts. The mark
          must be on the value that is shown when those are hidden. */
-      require_mark(List.last_exn(Exp.value_path(v)), Failed_ascription)
+      require_mark(List.last_exn(Exp.value_path(v)), Failed_ascription(t))
     | (Some(_), _) => ()
     };
     Option.first_some(reason, failed);
   };
   switch (v.term, Types.head(t)) {
-  | (Asc(_, first), _) when composes(v, first, t) => steps()
+  | (Module(items), Sig(s)) =>
+    switch (guard(t)) {
+    | Some([]) when !Mod.has_hole_item(items) => steps()
+    | Some(_) => Some(Hole)
+    | None
+        when
+          Option.is_some(Mod.value_bindings(items))
+          && fits_signature(items, s) =>
+      steps()
+    | None => blocked()
+    }
+  | (
+      Asc({ term: Module(items), _ }, { term: Sig(first), _ } as ty),
+      Sig(s),
+    )
+      when Option.is_some(guard(ty)) =>
+    let assumed = Option.value_exn(guard(ty));
+    let known = Typ.sig_members(first);
+    Typ.is_any_module(t) || fits_signature(~known, ~assumed, items, s)
+      ? steps() : blocked();
+  | (Asc(_, first), _)
+      when !Typ.has_hole_item(first) && composes(v, first, t) =>
+    steps()
   | (If(_) | Match(_) | Let(_), _) => steps()
   | (_, Prod(ts)) =>
     switch (
@@ -372,7 +484,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       );
     List.exists(entries, ~f=TupleEntry.label_unknown) ? Some(Hole) : why;
   };
-  let patterns = (~site=e, ps, v, why) =>
+  let patterns = (~site=Exp.rep_id(e), ps, v, why) =>
     switch (
       List.find_map(ps, ~f=p =>
         switch (pattern(p, v)) {
@@ -392,7 +504,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       | None =>
         /* Every alternative was positively ruled out on a value.
            The displayed result must identify this very failure. */
-        require_mark(site, Rejected(v));
+        require_mark(e, Rejected(site, v));
         Some(Marked);
       }
     };
@@ -479,6 +591,33 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     callable(f) ? why : Option.first_some(why, failed);
   /* Check the operand first, then the cast rules above. */
   | Asc(v, t) => cast(~require_mark, e, v, t, go(v))
+  /* A module runs in order. All the values already bound, and the
+     first pending definition, must be final. A later definition still
+     waits for the pattern, even if it could step on its own. */
+  | Module(items) =>
+    let rec check_items = (items: list(Mod.t)) =>
+      switch (items) {
+      | [] => None
+      | [item, ...rest] =>
+        switch (item.term) {
+        | ModVal(_, v) => both(go(v), check_items(rest))
+        | ModType(_) when !Mod.is_type_hole(item) => check_items(rest)
+        | ModType(_)
+        | EmptyHole
+        | MultiHole(_) => both(Some(Hole), check_items(rest))
+        | ModLet(p, v)
+        | ModRenamed(_, p, v) =>
+          let why = go(v);
+          Pat.has_hole_binder(p)
+            ? Some(Hole) : patterns(~site=Mod.rep_id(item), [p], v, why);
+        /* An expression or an invalid item can be discarded. A
+           submodule binding should have elaborated to ModLet. */
+        | ModExp(_)
+        | Invalid(_)
+        | ModuleMod(_) => stuck()
+        }
+      };
+    check_items(items);
   /* Only the guard or left operand is strict. A Bool selects
      the next step. Any other value fails the Boolean demand. */
   | If(v, _, _)
@@ -498,7 +637,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     let why = both(go(f), go(v));
     switch (f.term) {
     | Constructor(_) => callable(f) ? why : Option.first_some(why, failed)
-    | Fun(p, _, _, _) => patterns(~site=f, [p], v, why)
+    | Fun(p, _, _, _) => patterns(~site=Exp.rep_id(f), [p], v, why)
     | BuiltinFun(name) =>
       if (!FinalOps.builtin(name, v)) {
         Option.first_some(why, failed);
@@ -548,7 +687,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
                    info,
                    fun
                    | DuplicateLabel(l, _)
-                   | LabelNotFound(_, l, _) => String.equal(l, name)
+                   | LabelNotFound(l, _) => String.equal(l, name)
                    /* Only these marks explain a missing or repeated field. */
                    | _ => false,
                  )) {
@@ -556,6 +695,33 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       } else {
         Option.first_some(why, failed);
       };
+    | (Label(name), Module(items)) =>
+      if (available(items, name)) {
+        stuck();
+      } else if (has_mark(
+                   info,
+                   fun
+                   | ModuleMemberNotFound({ name: x, _ })
+                   | ModuleMemberIsType(x) => String.equal(name, x)
+                   | _ => false,
+                 )) {
+        Some(Marked);
+      } else {
+        Option.first_some(why, failed);
+      }
+    | (
+        Label(name),
+        Asc({ term: Module(items), _ }, { term: Sig(s), _ } as t),
+      ) =>
+      let declared =
+        Option.is_some(Sig.find_value(Typ.sig_members(s), name));
+      let selects =
+        switch (guard(t)) {
+        | Some(_) => available(~through_unknown=!declared, items, name)
+        | None =>
+          declared && fits_signature(items, s) && available(items, name)
+        };
+      selects ? stuck() : Option.first_some(why, failed);
     | (Label(_), ListLit(_)) => stuck()
     /* No other value supports projection. */
     | (Label(name), _) =>
@@ -607,7 +773,6 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | TyAlias(_)
   | Test(_)
   | HintedTest(_)
-  | Module(_)
   | ModuleExp(_)
   | Deferral(_) => stuck()
   };
@@ -671,19 +836,32 @@ let classify = (~shown=Statics.Map.empty, { status, required }) => {
     | _ => false
     };
   let covered = ((site, evidence)) => {
-    let here = at(Exp.rep_id(site));
     switch (evidence) {
-    | Rejected(v) =>
-      here(
+    | Rejected(id, v) =>
+      at(
+        id,
         fun
-        | InexhaustiveMatch(_, _, Exp(w)) => Exp.fast_equal(v, w)
-        | InexhaustiveMatch(_, _, Pat(_)) => true
+        | InexhaustiveMatch(_, Exp(w)) => Exp.fast_equal(v, w)
+        | InexhaustiveMatch(_, Pat(_)) => true
         | _ => false,
       )
-    | Failed_ascription =>
-      here(
+    | Failed_ascription(t) =>
+      at(
+        Exp.rep_id(site),
         fun
         | ExpectationMismatch(_) => true
+        | ModuleMissingMembers(names) =>
+          switch (site.term, Types.head(t)) {
+          | (Module(items), Sig(s)) =>
+            let ms = missing(items, s);
+            !List.is_empty(ms)
+            && List.equal(
+                 String.equal,
+                 names,
+                 Sig.value_names(ms) @ Sig.type_names(ms),
+               );
+          | _ => false
+          }
         | _ => false,
       )
       || wrong_label(site)
