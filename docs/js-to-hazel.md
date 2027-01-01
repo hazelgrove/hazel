@@ -1258,6 +1258,19 @@ redrew thousands of overlapping rows before the browser could show the
 tree. Follow the declaration to the executable expressions in its body
 when choosing what to highlight. Keep the named types in the lesson.
 
+A pending expression can survive several progress updates. In a Firefox
+trace the same 122 terms appeared in three consecutive frames. Their row
+positions stayed fixed even as font metrics changed. Keep the rows only
+while the segment, measurements, shapes and term mapping are unchanged.
+Draw with current font metrics and active status on every update. Test
+this by opening a drawer above a pending term, resizing the text and
+letting the term become active.
+
+A module name in a type does not guarantee a module value at runtime.
+For example, `M.Point` may expand to an ordinary tuple. When profiling
+casts through `?`, count how often normalization leaves a module in
+the source type before paying to normalize the expected type too.
+
 Measure worker traffic in both directions. A small `foreign_query` result
 can ride alongside megabytes of incremental evaluation state. A store
 write invalidates the previous query answer. For a cheap store refresh,

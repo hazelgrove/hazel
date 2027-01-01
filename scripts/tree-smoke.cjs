@@ -254,11 +254,12 @@ async function smoke(browser) {
   await click("Trunk base");
   let before = await frame();
   assert.ok(before.equals(await frame()), "camera still moving while paused");
+  const settled = () => panel.locator('svg[aria-label="Tree navigation"]:not([data-moving])').waitFor();
   const focus = async id => {
+    await settled();
     await panel.locator('[data-id="' + id + '"]').click();
     await panel.locator('[data-id="' + id + '"][aria-pressed="true"]').waitFor({timeout: 6000});
   };
-  const settled = () => panel.locator('svg[aria-label="Tree navigation"]:not([data-moving])').waitFor();
   await settled();
   for (const hover of [
     () => canvas.hover({position:{x:width * .495, y:height * .112}}),
@@ -318,6 +319,8 @@ async function smoke(browser) {
   await panel.getByText("Down 1", {exact: true}).waitFor();
   assert.equal(await panel.locator('[aria-pressed="true"]').getAttribute("data-id"), "N1");
   await click("Trunk base");
+  // Wait for the new selection before checking whether its animation has settled.
+  await panel.locator('[data-id="base"][aria-pressed="true"]').waitFor({timeout: 6000});
   await focus("B48");
   await focus("N48");
   await click("Trunk base");

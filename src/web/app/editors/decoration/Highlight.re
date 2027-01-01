@@ -815,6 +815,11 @@ let selection_rows =
 
 /* --- Public API --- */
 
+let groups_of_segment = (~measured, ~shape_map, ~shape_init, segment) =>
+  rows_of_segment(~measured, ~shape_map, ~shape_init, segment)
+  |> List.map(~f=((m, tips)) => row_data_of(m, tips))
+  |> group_consecutive;
+
 let of_segment =
     (
       ~measured: Measured.t,
@@ -826,10 +831,7 @@ let of_segment =
       segment: Segment.t,
     )
     : list(Node.t) => {
-  let rows =
-    rows_of_segment(~measured, ~shape_map, ~shape_init, segment)
-    |> List.map(~f=((m, tips)) => row_data_of(m, tips));
-  let groups = group_consecutive(rows);
+  let groups = groups_of_segment(~measured, ~shape_map, ~shape_init, segment);
   List.filter_map(~f=svg_of_group(~font_metrics, ~clss, ~sweep), groups);
 };
 
@@ -956,6 +958,76 @@ let colors =
     ),
   );
 
+/* Evaluator updates often leave most pending terms in place. Reuse only
+   their row geometry from the last update for this segment. Font metrics,
+   sweep and active status are applied afresh when drawing the SVG. */
+module Progress =
+  Stdlib.Ephemeron.K1.Make({
+    type t = Segment.t;
+    let equal = phys_equal;
+    let hash = Stdlib.Hashtbl.hash;
+  });
+
+type progress = {
+  positions: Measured.t,
+  shapes: ProjectorCore.Shape.Map.t,
+  terms: TermData.t,
+  groups: Id.Map.t(list(list(row_data))),
+};
+let progress: Progress.t(progress) = Progress.create(4);
+
+let pending_groups = (syntax: CachedSyntax.t, ranges) =>
+  switch (ranges) {
+  | [] =>
+    Progress.remove(progress, syntax.segment);
+    Id.Map.empty;
+  | _ =>
+    let previous =
+      switch (Progress.find_opt(progress, syntax.segment)) {
+      | Some(old)
+          when
+            phys_equal(syntax.measured, old.positions)
+            && phys_equal(syntax.shape_map, old.shapes)
+            && phys_equal(syntax.term_data, old.terms) =>
+        old.groups
+      | _ => Id.Map.empty
+      };
+    let groups =
+      List.fold(
+        ranges,
+        ~init=Id.Map.empty,
+        ~f=(acc, (id, _)) => {
+          let data =
+            switch (Id.Map.find(previous, id)) {
+            | Some(rows) => rows
+            | None =>
+              switch (TermData.segment(id, syntax.term_data)) {
+              | None => []
+              | Some(segment) =>
+                groups_of_segment(
+                  ~measured=syntax.measured,
+                  ~shape_map=syntax.shape_map,
+                  ~shape_init=Some(Convex),
+                  segment,
+                )
+              }
+            };
+          Id.Map.set(acc, ~key=id, ~data);
+        },
+      );
+    Progress.replace(
+      progress,
+      syntax.segment,
+      {
+        positions: syntax.measured,
+        shapes: syntax.shape_map,
+        terms: syntax.term_data,
+        groups,
+      },
+    );
+    groups;
+  };
+
 let incr_eval =
     (
       ~font_metrics: FontMetrics.t,
@@ -1000,6 +1072,15 @@ let incr_eval =
   let frozen_ids = show_frozen ? Language.IncrEval.frozen_ids(incr_eval) : [];
   let pending_eval_ranges =
     pending_eval_ids |> ranged_ids_of |> List.sort(~compare=range_compare);
+  let groups = pending_groups(syntax, pending_eval_ranges);
+  let pending = (~sweep, (id, _)) => {
+    let clss =
+      sweep
+        ? ["incremental-pending", "incremental-active"]
+        : ["incremental-pending"];
+    Id.Map.find_exn(groups, id)
+    |> List.filter_map(~f=svg_of_group(~font_metrics, ~clss, ~sweep));
+  };
   let active_ids =
     if (show_active_eval) {
       List.hd(pending_eval_ranges) |> Option.to_list;
@@ -1024,23 +1105,7 @@ let incr_eval =
           color(~syntax, ~font_metrics, ["incremental-frozen"], id),
       frozen_outermost,
     )
-    @ List.concat_map(
-        ~f=
-          ((id, _)) =>
-            color(~syntax, ~font_metrics, ["incremental-pending"], id),
-        pending_inactive_ranges,
-      )
-    @ List.concat_map(
-        ~f=
-          ((id, _)) =>
-            color(
-              ~syntax,
-              ~font_metrics,
-              ~sweep=true,
-              ["incremental-pending", "incremental-active"],
-              id,
-            ),
-        active_ids,
-      ),
+    @ List.concat_map(pending_inactive_ranges, ~f=pending(~sweep=false))
+    @ List.concat_map(active_ids, ~f=pending(~sweep=true)),
   );
 };

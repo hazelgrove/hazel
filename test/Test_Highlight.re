@@ -37,6 +37,101 @@ let parse = (s: string): Segment.t =>
 let tests = (
   "Highlight",
   [
+    test_case(
+      "Pending rows follow remeasurement and active progress",
+      `Quick,
+      () => {
+        module H = Virtual_dom_test_helpers.Node_helpers;
+        let syntax =
+          Parser.to_zipper(~root=Exp, "1 +\n2")
+          |> Option.value_exn
+          |> CachedSyntax.init;
+        let token = name =>
+          List.find_map_exn(syntax.segment, ~f=(p: Piece.t) =>
+            switch (p) {
+            | Tile(t) when String.equal(Tile.token(t, 0), name) =>
+              Some(t.id)
+            | _ => None
+            }
+          );
+        let first = token("1");
+        let last = token("2");
+        let draw =
+            (~active=false, ~font_metrics=Web.FontMetrics.init, syntax, ids) =>
+          Web.Highlight.incr_eval(
+            ~font_metrics,
+            ~syntax,
+            ~pending_eval_ids=ids,
+            ~show_active_eval=active,
+            Language.IncrEval.empty,
+          )
+          |> H.unsafe_convert_exn;
+        let markup = node => H.to_string_html(node);
+        let count = (node, selector) =>
+          H.select(node, ~selector) |> List.length;
+        let initial = draw(syntax, [first, last]);
+        check(
+          int,
+          "two pending terms",
+          2,
+          count(initial, ".incremental-pending"),
+        );
+        let plain = draw(syntax, [last]);
+        check(int, "no sweep", 0, count(plain, ".incremental-sweep"));
+        let active = draw(~active=true, syntax, [last]);
+        check(
+          int,
+          "remaining term becomes active",
+          1,
+          count(active, ".incremental-sweep"),
+        );
+        let larger =
+          draw(
+            ~font_metrics={
+              row_height: 18.,
+              col_width: 12.,
+            },
+            syntax,
+            [last],
+          );
+        check(
+          bool,
+          "resize uses new metrics",
+          false,
+          String.equal(markup(plain), markup(larger)),
+        );
+        let refractor_rows = Id.Map.singleton(first, 3);
+        let shifted = {
+          ...syntax,
+          refractor_rows,
+          measured:
+            Measured.of_program_segment(
+              syntax.segment,
+              syntax.shape_map,
+              refractor_rows,
+            ),
+        };
+        let moved = markup(draw(shifted, [last]));
+        check(
+          bool,
+          "a drawer above moves the highlight",
+          false,
+          String.equal(markup(plain), moved),
+        );
+        check(
+          int,
+          "progress complete",
+          0,
+          count(draw(shifted, []), ".incremental-pending"),
+        );
+        check(
+          string,
+          "matches a fresh draw",
+          markup(draw(shifted, [last])),
+          moved,
+        );
+      },
+    ),
     test_case("Indented rows start at their first token", `Quick, () =>
       check(
         list(string),

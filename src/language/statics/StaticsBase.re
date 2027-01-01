@@ -1407,15 +1407,8 @@ let without_modules = (): ((~level: int, Typ.t) => Typ.t) => {
   go;
 };
 
-/* An expression [d] of type [ty] where [ana] is expected, if that leaves unknown
-   what the members of a module are: with `{ ? }` for each module where [ana] has
-   `?`, the type it has there, and [d] cast to it. Whether such a module has a hole
-   item is not in its type, and evaluation has to know which of those went through
-   `?` (Ascriptions.through_unknown); of any other module it drops the cast. A
-   module in another is cast first, as the cast to `{ ? }` says nothing of it. The
-   cast is not one that `ascribe` inserted, as a written `: ?` does not repeat it. */
-let at_unknown =
-    (ctx: Ctx.t, ~ana: Typ.t, d: Exp.t, ty: Typ.t): option((Typ.t, Exp.t)) => {
+/* Both types are normalized. Cast nested modules before their containers. */
+let cast_modules = (ctx, ~ana, d, ty, depth) => {
   let without_modules = without_modules();
   let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
   /* Both normalized. None if it stays as it is. [visits]: those of this level. */
@@ -1522,35 +1515,50 @@ let at_unknown =
     | _ => None
     };
   };
+  List.range(0, depth)
+  |> List.rev
+  |> List.filter_map(~f=level =>
+       go(~visits=TypWalk.visits(), ~level, ~ana, ty)
+     )
+  |> List.fold(
+       ~init=None,
+       ~f=(cast, ty) => {
+         let d = Option.value_map(cast, ~default=d, ~f=snd);
+         Some((
+           ty,
+           IdTagged.derived(
+             ~salt="went-through-unknown",
+             Exp.rep_id(d),
+             Asc(d, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Exp.term,
+           ),
+         ));
+       },
+     );
+};
+
+/* An expression [d] of type [ty] where [ana] is expected, if that leaves unknown
+   what the members of a module are: with `{ ? }` for each module where [ana] has
+   `?`, the type it has there, and [d] cast to it. Whether such a module has a hole
+   item is not in its type, and evaluation has to know which of those went through
+   `?` (Ascriptions.through_unknown); of any other module it drops the cast. A
+   module in another is cast first, as the cast to `{ ? }` says nothing of it. The
+   cast is not one that `ascribe` inserted, as a written `: ?` does not repeat it. */
+let at_unknown =
+    (ctx: Ctx.t, ~ana: Typ.t, d: Exp.t, ty: Typ.t): option((Typ.t, Exp.t)) =>
   /* Most programs have no such module, and are not normalized for this. */
   if (Typ.is_syn_switch(ana)
       || !holds_of_definitions(ctx, ~holds=Typ.knows_a_module, ty)
       || !holds_of_definitions(ctx, ~holds=Typ.has_unknown, ana)) {
     None;
   } else {
-    let ana = Typ.normalize(ctx, ana);
+    /* A reference such as M.T mentions a module, but its normal form
+       may have no module values at all. Only a positive depth needs a
+       normalized expectation and the tables for the paired walk. */
     let ty = Typ.normalize(ctx, ty);
-    List.range(0, module_depth(ty))
-    |> List.rev
-    |> List.filter_map(~f=level =>
-         go(~visits=TypWalk.visits(), ~level, ~ana, ty)
-       )
-    |> List.fold(
-         ~init=None,
-         ~f=(cast, ty) => {
-           let d = Option.value_map(cast, ~default=d, ~f=snd);
-           Some((
-             ty,
-             IdTagged.derived(
-               ~salt="went-through-unknown",
-               Exp.rep_id(d),
-               Asc(d, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Exp.term,
-             ),
-           ));
-         },
-       );
+    let depth = module_depth(ty);
+    depth == 0
+      ? None : cast_modules(ctx, ~ana=Typ.normalize(ctx, ana), d, ty, depth);
   };
-};
 
 /* Casts to `ty` as ascribe does, for what is passed on: `d`, of type `t`, unless
    `fits(t, ty)`. Of a tuple that is written out only the entries that do not fit
