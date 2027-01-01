@@ -346,6 +346,16 @@ let developer = (~globals: Globals.t): section => {
           ("Types", globals.settings.core.statics),
           ("Evaluation", globals.settings.core.dynamics),
         ],
+        "Incremental evaluation",
+        globals.settings.core.incremental_eval,
+        IncrementalEval,
+        "Turn off to evaluate from scratch",
+      ),
+      toggle(
+        ~needs=[
+          ("Types", globals.settings.core.statics),
+          ("Evaluation", globals.settings.core.dynamics),
+        ],
         "Probe all",
         globals.settings.core.probe_all,
         ProbeAll,

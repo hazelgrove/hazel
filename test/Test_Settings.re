@@ -114,7 +114,8 @@ let click_changes_only_choice_and_prerequisites =
   let expected =
     if (chosen) {
       toggled;
-    } else if (String.equal(row.name, "Probe all")) {
+    } else if (String.equal(row.name, "Probe all")
+               || String.equal(row.name, "Incremental evaluation")) {
       {
         ...toggled,
         statics: true,
@@ -199,6 +200,15 @@ let check_rows = (core: CoreSettings.t) => {
     },
   );
   verify(
+    "Incremental evaluation",
+    core.incremental_eval,
+    CoreSettings.evaluating(core) && core.incremental_eval,
+    {
+      ...core,
+      incremental_eval: !core.incremental_eval,
+    },
+  );
+  verify(
     "Probe all",
     core.probe_all,
     CoreSettings.probing_all(core),
@@ -226,11 +236,12 @@ let toggle_waiting_state = () => {
   let types_off = update(Statics, Settings.Model.init);
   check(
     list(pair),
-    "Types off: Warnings, Code completion, Evaluation wait for Types",
+    "Types off: warnings, completion and both evaluation switches wait",
     [
       ("Warnings", ["Types"]),
       ("Code completion", ["Types"]),
       ("Evaluation", ["Types"]),
+      ("Incremental evaluation", ["Types"]),
     ],
     waiting_rows(types_off),
   );
@@ -238,18 +249,22 @@ let toggle_waiting_state = () => {
   let dev_eval_off = update(Dynamics, dev);
   check(
     list(pair),
-    "Evaluation off with Probe all on: only Probe all waits for Evaluation",
-    [("Probe all", ["Evaluation"])],
+    "Evaluation off: incremental evaluation and Probe all wait",
+    [
+      ("Incremental evaluation", ["Evaluation"]),
+      ("Probe all", ["Evaluation"]),
+    ],
     waiting_rows(dev_eval_off),
   );
   let dev_both_off = update(Statics, dev_eval_off);
   check(
     list(pair),
-    "Types and Evaluation off: Probe all waits for both",
+    "Types and Evaluation off: incremental evaluation and Probe all wait for both",
     [
       ("Warnings", ["Types"]),
       ("Code completion", ["Types"]),
       ("Elaboration", ["Types"]),
+      ("Incremental evaluation", ["Types", "Evaluation"]),
       ("Probe all", ["Types", "Evaluation"]),
     ],
     waiting_rows(dev_both_off),
@@ -441,9 +456,9 @@ let waiting_note_text = () => {
   );
 };
 
-/* All combinations of Types and the five choices that depend on it. */
+/* All combinations of Types and the six choices that depend on it. */
 let all_choices = () =>
-  for (mask in 0 to 63) {
+  for (mask in 0 to 127) {
     let bit = n => mask land 1 lsl n != 0;
     check_rows({
       ...Settings.Model.init.core,
@@ -453,6 +468,7 @@ let all_choices = () =>
       display_warnings: bit(3),
       elaborate: bit(4),
       probe_all: bit(5),
+      incremental_eval: bit(6),
     });
   };
 

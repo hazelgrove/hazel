@@ -488,7 +488,16 @@ let pending = () =>
   with_slide("let x = 1 + 2 in x", (m, rows) => {
     let x = List.hd_exn(rows).id;
     let opened = click(show(m, x), x, 0, 9);
-    let settings = opened.current.globals.settings;
+    /* Frames calculates with evaluation off. Keep that setting here so
+       resuming evaluation does not force a synchronous check. */
+    let stored = opened.current.globals.settings;
+    let settings = {
+      ...stored,
+      core: {
+        ...stored.core,
+        dynamics: false,
+      },
+    };
     let edit =
       Frames.update(opened, Globals(ActiveEditor(Insert("0")))).model;
     let whole =

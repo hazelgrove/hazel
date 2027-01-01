@@ -296,27 +296,6 @@ module Update = {
     switch (action) {
     | Globals(Undo) => navigate(~focus, ~undo=true, model)
     | Globals(Redo) => navigate(~focus, ~undo=false, model)
-    /* An undo entry holds the page, not what the store has for the other
-       modes and the slides not opened, all of which an import replaces. So
-       what came before it cannot be brought back. */
-    | Globals(FinishImportAll(Some(_))) =>
-      let current =
-        Page.Update.update(
-          ~import_log,
-          ~get_log_and,
-          ~schedule_action,
-          action,
-          model.current,
-        );
-      print_endline("Import All cannot be undone: undo history cleared");
-      {
-        ...current,
-        model: {
-          current: current.model,
-          undo_stack: [],
-          redo_stack: [],
-        },
-      };
     | action =>
       let current =
         Page.Update.update(
@@ -326,36 +305,50 @@ module Update = {
           action,
           model.current,
         );
-      if (current.historic) {
-        let undo_stack =
-          push_entry(
-            {
-              ...current,
-              model:
-                Model.{
-                  state: slim(model.current),
-                  focus,
-                },
-            },
-            model.undo_stack,
-          );
+      /* Only a successful import replaces stored pages outside the snapshot. */
+      switch (action) {
+      | Globals(FinishImportAll(Some(_))) when current.is_edit =>
+        print_endline("Import All cannot be undone: undo history cleared");
         {
           ...current,
           model: {
             current: current.model,
-            undo_stack,
+            undo_stack: [],
             redo_stack: [],
           },
         };
-      } else {
-        {
-          ...current,
-          model: {
-            current: current.model,
-            undo_stack: model.undo_stack,
-            redo_stack: model.redo_stack,
-          },
-        };
+      | _ =>
+        if (current.historic) {
+          let undo_stack =
+            push_entry(
+              {
+                ...current,
+                model:
+                  Model.{
+                    state: slim(model.current),
+                    focus,
+                  },
+              },
+              model.undo_stack,
+            );
+          {
+            ...current,
+            model: {
+              current: current.model,
+              undo_stack,
+              redo_stack: [],
+            },
+          };
+        } else {
+          {
+            ...current,
+            model: {
+              current: current.model,
+              undo_stack: model.undo_stack,
+              redo_stack: model.redo_stack,
+            },
+          };
+        }
       };
     };
   };
