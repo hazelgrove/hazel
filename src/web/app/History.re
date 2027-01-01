@@ -47,6 +47,43 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
+  let navigate = (~focus, ~undo, model: Model.t) => {
+    let (source, destination) =
+      undo
+        ? (model.undo_stack, model.redo_stack)
+        : (model.redo_stack, model.undo_stack);
+    switch (source) {
+    | [] =>
+      print_endline(undo ? "Cannot undo" : "Cannot redo");
+      model |> Updated.raise_invalid_action;
+    | [{ model: entry, _ } as x, ...rest] =>
+      WorkerClient.cancel();
+      Haz3lcore.FocusEffect.restore(entry.focus);
+      let current = restore(~from=model.current, entry.state);
+      let left =
+        Model.{
+          state: model.current,
+          focus,
+        };
+      let destination = [
+        {
+          ...x,
+          model: left,
+        },
+        ...destination,
+      ];
+      {
+        ...x,
+        model:
+          Model.{
+            current,
+            undo_stack: undo ? rest : destination,
+            redo_stack: undo ? destination : rest,
+          },
+      };
+    };
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
@@ -59,58 +96,8 @@ module Update = {
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
-    | Globals(Undo) =>
-      switch (model.undo_stack) {
-      | [] =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: restore(~from=model.current, x.model.state),
-            undo_stack: rest,
-            redo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.redo_stack,
-            ],
-          },
-        };
-      }
-    | Globals(Redo) =>
-      switch (model.redo_stack) {
-      | [] =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: restore(~from=model.current, x.model.state),
-            undo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.undo_stack,
-            ],
-            redo_stack: rest,
-          },
-        };
-      }
+    | Globals(Undo) => navigate(~focus, ~undo=true, model)
+    | Globals(Redo) => navigate(~focus, ~undo=false, model)
     /* Undo and redo restore snapshots. All other actions go through Page,
        which tells us whether to record the previous state. */
     | action =>
