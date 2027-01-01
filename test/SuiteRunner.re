@@ -146,8 +146,37 @@ let name = "HazelTests";
 
 type t = list((string, list(Alcotest.test_case(unit))));
 
+/* Study only, at this revision's original indices. One JS process runs
+   these cases alongside the Wasm shards. With no partition selected every
+   case still runs, including the ones that fail in a pure Wasm run. */
+let needs_js = (title, index) =>
+  switch (title) {
+  /* Test_TypWalk.t installs a getter on an OCaml record. */
+  | "TypWalk" => index >= 21 && index <= 341
+  | "Map term" => index == 44
+  | "Abbreviate" => index == 219
+  /* A direct structuredClone of an OCaml block. */
+  | "WorkerServer encodings" => index == 4
+  /* The grading form's upper limit is a JS machine int. */
+  | "GradingReport" => index == 0 || index == 1
+  | _ => false
+  };
+
+let select_part = suites =>
+  switch (Stdlib.Sys.getenv_opt("HAZEL_STUDY_PART")) {
+  | None
+  | Some("") => suites
+  | Some(("js" | "portable") as part) =>
+    let js = String.equal(part, "js");
+    List.map(suites, ~f=((title, cases)) =>
+      (title, List.filter(cases, ~f=((i, _)) => Bool.equal(needs_js(title, i), js)))
+    )
+  | Some(_) => failwith("unknown HAZEL_STUDY_PART")
+  };
+
 let prepare = suites =>
   keep_shard(suites)
+  |> select_part
   |> List.map(~f=((title, cases)) =>
        (
          title,
