@@ -714,9 +714,165 @@ let binder_repaired_everywhere_inside = (name, code, kinds) =>
 
 let fact = {|let fact = fun n -> if n == 0 then 1 else n * fact(n - 1) in fact(5)|};
 
+/* Nest a partly annotated pattern inside pairs and singleton lists. */
+let sibling_program = {
+  open QCheck.Gen;
+  let* layers = list_size(int_range(0, 4), int_range(0, 2));
+  let* inner = bool;
+  let+ shape = int_range(0, 5);
+  let pair =
+    switch (shape) {
+    | 0 => ("(? : T)", "(a : String, b)")
+    | 1 => ("(y=1, x=true)", "(x=a : String, y=b)")
+    | 2 => ("(true, 1)", "(a : String, ?=b)")
+    | 3 => ("(true, ?=(1, 2))", "(a : String, (b, _))")
+    | 4 => ("(true, ?=[1])", "(a : String, [b])")
+    | _ =>
+      inner
+        ? ("(true, [1])", "(a : String, [b])")
+        : ("(true, 1)", "(a : String, b)")
+    };
+  let (value, pat) =
+    List.fold(
+      layers,
+      ~init=pair,
+      ~f=((v, p), layer) => {
+        let wrap = (s, other) =>
+          switch (layer) {
+          | 0 => "[" ++ s ++ "]"
+          | 1 => "(" ++ s ++ ", " ++ other ++ ")"
+          | _ => "(" ++ other ++ ", " ++ s ++ ")"
+          };
+        (wrap(v, "1"), wrap(p, "_"));
+      },
+    );
+  Printf.sprintf(
+    "type T = (Bool, Int) in let t = %s in let %s = t in (a,b)",
+    value,
+    pat,
+  );
+};
+
+/* A mismatch keeps the annotation on a and the corresponding inferred type on b. */
+let sibling_keeps_type = code => {
+  let e = AtOnce.exp(code);
+  let s = statics(e);
+  Option.exists(
+    synthesized_type(s, e),
+    ~f=Language.Typ.fast_equal(prod([string(), int()])),
+  );
+};
+
+let sibling_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=80,
+    "an unannotated sibling keeps its type on mismatch (#2742)",
+    QCheck.make(~print=Fn.id, sibling_program),
+    sibling_keeps_type,
+  );
+
 let tests = (
   "Statics.Let",
-  [
+  sibling_law
+  @ [
+    Alcotest.test_case(
+      "a written poly with an open tuple entry keeps its body",
+      `Quick,
+      () => {
+        let written = parse_typ("poly c -> (?, Int)");
+        let inferred = parse_typ("poly b -> Bool");
+        Alcotest.check(
+          testable_typ,
+          "written poly",
+          written,
+          Language.Typ.match_synswitch(written, inferred),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "a wrapped synthesis request takes the inferred poly",
+      `Quick,
+      () => {
+        let request = poly(TPat.var("c"), parens(unknown(SynSwitch)));
+        let inferred = parse_typ("poly b -> Bool");
+        Alcotest.check(
+          testable_typ,
+          "inferred poly",
+          inferred,
+          Language.Typ.match_synswitch(request, inferred),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "the definition and the use of b both mismatch (#2742)",
+      `Quick,
+      () => {
+        let s =
+          statics(
+            AtOnce.exp(
+              "let t = (true, 1) in let (a : Int, b) = t in (b : String)",
+            ),
+          );
+        let mismatches =
+          marked(s)
+          |> List.map(
+               ~f=
+                 fun
+                 | Language.Info.InfoExp({
+                     user_term: { term: Var(name), _ },
+                     marks: [ExpectationMismatch(_) as m],
+                     _,
+                   }) => {
+                     if (String.equal(name, "b")) {
+                       Alcotest.(
+                         check(
+                           bool,
+                           "b is Int against String",
+                           true,
+                           Test_Statics_Modules.is_atom_vs(String, Int, m),
+                         )
+                       );
+                     };
+                     name;
+                   }
+                 | _ => Alcotest.fail("unexpected mark"),
+             );
+        Alcotest.(
+          check(
+            list(string),
+            "mismatches",
+            ["b", "t"],
+            List.sort(mismatches, ~compare=String.compare),
+          )
+        );
+      },
+    ),
+    reports_errors(
+      2,
+      "a label hole keeps the type of an unlabeled sibling",
+      "let t=(true,1) in let (a:String,?=b)=t in b&&true",
+    ),
+    reports_errors(
+      2,
+      "a label hole in the value keeps the types of nested siblings",
+      "let t = (true, ?=(1, 2)) in let (a:String, (b, c)) = t in b && true",
+    ),
+    reports_errors(
+      1,
+      "an unrelated label gives no type to b",
+      "let t=(x=1,z=true) in let (x=a:Int,y=b)=t in b+1",
+    ),
+    reports_errors(
+      1,
+      "a reordered label does not give b the type of x",
+      "let t=(y=1,x=true) in let (x=a:Bool,y=b)=t in b+1",
+    ),
+    reports_errors(
+      2,
+      "the inferred component is visible through a type alias",
+      "type T=(Bool,Int) in let (a:Int,b)=(?:T) in b&&true",
+    ),
     synthesizes(
       "inexhaustive let synthesizes its body type (#1671)",
       {|let [x] = [1] in 1|},
