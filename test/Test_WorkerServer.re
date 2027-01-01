@@ -642,6 +642,142 @@ let test_refresh_reuse = () =>
     },
   );
 
+let test_report_replay = () =>
+  test_case(
+    "A result can reuse only the exact test instances sent to this worker client",
+    `Quick,
+    () => {
+      module Wire = WorkerServer.Active;
+      let sent = Wire.reports();
+      let received = Wire.reports();
+      let (_, input) =
+        request(parse("test 1 == 1 end; test 2 == 3 end; 4"));
+      let tests =
+        switch (WorkerServer.evaluate_sync(input)) {
+        | Ok((_, state)) => state.tests
+        | Error(_) => fail("test fixture failed")
+        };
+      let reports = TestMap.to_list(tests);
+      check(int, "two distinct reports", 2, List.length(reports));
+      let message = (request_id, tests): WorkerServer.ServerMessage.t => {
+        let expr = IdTagged.FreshGrammar.Exp.int(request_id);
+        let state = {
+          ...EvaluatorState.empty,
+          tests,
+          step_count: request_id,
+        };
+        Result({
+          request_id,
+          response: [("cell", Ok((expr, state)))],
+          eval_time,
+        });
+      };
+      let run = (id, tests) => {
+        let msg = message(id, tests);
+        let encoded = Wire.encode_response(~reports=sent, msg);
+        let decoded =
+          Wire.decode_response(~reports=received, structured_clone(encoded));
+        check(bool, "same full result", true, Poly.equal(msg, decoded));
+        encoded;
+      };
+      let size = bytes =>
+        Core.Byte_units.bytes_int_exn(Wire.size_response(bytes));
+      let first = run(1, tests);
+      /* An ack can arrive between the original and its reuse. */
+      ignore(
+        Wire.decode_response(
+          ~reports=received,
+          Wire.encode_response(Ack({ request_id: 2 })),
+        ),
+      );
+      let second = run(2, TestMap.append(TestMap.empty, tests));
+      check(bool, "reports omitted", true, size(second) < size(first));
+      check_raises(
+        "fresh worker has no test history",
+        Invalid_argument("worker test report base mismatch"),
+        () =>
+        ignore(Wire.decode_response(~reports=Wire.reports(), second))
+      );
+      let changed =
+        List.fold(
+          List.rev(reports), ~init=TestMap.empty, ~f=(map, (id, instances)) =>
+          List.fold(instances, ~init=map, ~f=(m, report) =>
+            TestMap.extend((id, report), m)
+          )
+        );
+      check(
+        bool,
+        "order change sent",
+        true,
+        size(run(3, changed)) > size(second),
+      );
+      check_raises(
+        "an old base cannot supply reports",
+        Invalid_argument("worker test report base mismatch"),
+        () =>
+        ignore(Wire.decode_response(~reports=received, second))
+      );
+      ignore(run(4, changed));
+      let with_hint =
+        List.fold(
+          List.rev(reports), ~init=TestMap.empty, ~f=(map, (id, instances)) =>
+          List.fold(instances, ~init=map, ~f=(m, report) =>
+            TestMap.extend(
+              (
+                id,
+                {
+                  ...report,
+                  hint: Some("new hint"),
+                },
+              ),
+              m,
+            )
+          )
+        );
+      check(
+        bool,
+        "same ids and statuses with new hints sent",
+        true,
+        size(run(5, with_hint)) > size(second),
+      );
+      let batch =
+        Wire.encode_response(
+          ~reports=sent,
+          Result({
+            request_id: 6,
+            response: [],
+            eval_time,
+          }),
+        );
+      ignore(Wire.decode_response(~reports=received, batch));
+      check(
+        bool,
+        "batch breaks reuse",
+        true,
+        size(run(7, with_hint)) > size(second),
+      );
+      ignore(run(8, TestMap.empty));
+      let other =
+        switch (WorkerServer.evaluate_sync(input)) {
+        | Ok((_, state)) => state
+        | Error(_) => fail("second test fixture failed")
+        };
+      let together = TestMap.append(tests, other.tests);
+      check(
+        bool,
+        "reassembled in order",
+        true,
+        TestMap.same_instances(together, TestMap.append(tests, other.tests)),
+      );
+      check(
+        bool,
+        "same instances in a new order",
+        false,
+        TestMap.same_instances(together, TestMap.append(other.tests, tests)),
+      );
+    },
+  );
+
 let test_decoded_refresh = () =>
   test_case(
     "A worker receives only changed stores until a restart or edit",
@@ -927,6 +1063,7 @@ let tests = [
     [
       test_foreign_refresh(),
       test_decoded_refresh(),
+      test_report_replay(),
       test_refresh_reuse(),
       test_store_progress(),
       test_marshal_depth_proof(),

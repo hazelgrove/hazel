@@ -190,17 +190,26 @@ module Update = {
     };
     switch (action) {
     | Perform(action) =>
+      /* The model changes before the DOM patch. A store-only write can
+         return the same zipper, so avoid measuring an unmoved caret
+         (and forcing layout of the new projector contents). */
+      let next = perform(action, model);
       /* Rapid input snaps instead of gliding: every qualifying action
          starts a fresh 125ms caret translate, so under key repeat the
          caret is perpetually mid-glide, visibly trailing the text.
          Animate only when the previous glide has had time to finish —
          discrete jumps keep the animation, bursts stay tight. */
       settings.core.flip_animations
+      && !
+           phys_equal(
+             model.editor.state.zipper,
+             next.model.editor.state.zipper,
+           )
       && Action.should_animate(action)
       && Animation.caret_glide_available()
         ? Animation.request([Animation.Actions.move("caret")]) : ();
 
-      perform(action, model);
+      next;
     | DebugConsole(key) =>
       DebugConsole.print(~settings, model, key);
       model |> Updated.return_quiet;

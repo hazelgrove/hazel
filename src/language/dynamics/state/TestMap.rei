@@ -28,5 +28,8 @@ let extend: ((Util.Id.t, instance_report), t) => t;
    `last`, in order, but in time proportional to the smaller of the two. */
 let append: (t, t) => t;
 
+/* Every (test id, instance) pair reused by identity, in the same order. */
+let same_instances: (t, t) => bool;
+
 /* Goes through all of the reports. */
 let to_list: t => list(report);

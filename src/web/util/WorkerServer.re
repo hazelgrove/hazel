@@ -220,10 +220,115 @@ module Active = {
   type request =
     | Full(MarshalEncoding.request)
     | Store(string);
-  type response = MarshalEncoding.response;
-  let encode_response = MarshalEncoding.encode_response;
-  let decode_response = MarshalEncoding.decode_response;
-  let size_response = MarshalEncoding.size_response;
+  /* A store refresh often replays every test. Keep one immutable set of
+     reports at each endpoint, identified by the result that sent it.
+     Compare the actual recorded instances, never just the test ids or
+     statuses. The expression, probes and all other fields still travel. */
+  type reports = ref(option((int, Language.TestMap.t)));
+  let reports = (): reports => ref(None);
+  type response =
+    | Plain(MarshalEncoding.response)
+    | Remember(MarshalEncoding.response)
+    | SameTests(int, MarshalEncoding.response);
+
+  let size_response = w =>
+    switch (w) {
+    | Plain(bytes)
+    | Remember(bytes)
+    | SameTests(_, bytes) => MarshalEncoding.size_response(bytes)
+    };
+
+  let encode_response = (~reports: option(reports)=?, msg: ServerMessage.t) =>
+    switch (reports, msg) {
+    | (
+        Some(cache),
+        Result({ response: [(key, Ok((expr, state)))], _ } as result),
+      ) =>
+      switch (cache^) {
+      | Some((base, tests))
+          when Language.TestMap.same_instances(tests, state.tests) =>
+        let response = [
+          (
+            key,
+            Ok((
+              expr,
+              {
+                ...state,
+                tests: Language.TestMap.empty,
+              },
+            )),
+          ),
+        ];
+        SameTests(
+          base,
+          MarshalEncoding.encode_response(
+            Result({
+              ...result,
+              response,
+            }),
+          ),
+        );
+      | Some(_)
+      | None =>
+        let bytes = MarshalEncoding.encode_response(msg);
+        cache := Some((result.request_id, state.tests));
+        Remember(bytes);
+      }
+    /* A failed or multi-cell result also clears the receiving end. */
+    | (Some(cache), Result(_)) =>
+      cache := None;
+      Plain(MarshalEncoding.encode_response(msg));
+    | (None, _)
+    | (Some(_), Ack(_) | Stream(_) | Coverage(_)) =>
+      Plain(MarshalEncoding.encode_response(msg))
+    };
+
+  let decode_response = (~reports: option(reports)=?, w) =>
+    switch (w) {
+    | Plain(bytes) =>
+      let msg = MarshalEncoding.decode_response(bytes);
+      switch (msg) {
+      | Result(_) => Option.iter(reports, ~f=cache => cache := None)
+      | Ack(_)
+      | Stream(_)
+      | Coverage(_) => ()
+      };
+      msg;
+    | Remember(bytes)
+    | SameTests(_, bytes) =>
+      switch (reports, MarshalEncoding.decode_response(bytes)) {
+      | (
+          Some(cache),
+          Result({ response: [(key, Ok((expr, state)))], _ } as result) as msg,
+        ) =>
+        switch (w, cache^) {
+        | (Remember(_), _) =>
+          cache := Some((result.request_id, state.tests));
+          msg;
+        | (SameTests(base, _), Some((id, tests))) when Int.equal(base, id) =>
+          ServerMessage.Result({
+            ...result,
+            response: [
+              (
+                key,
+                Ok((
+                  expr,
+                  {
+                    ...state,
+                    tests,
+                  },
+                )),
+              ),
+            ],
+          })
+        | (SameTests(_, _) | Plain(_), _) =>
+          invalid_arg("worker test report base mismatch")
+        }
+      | _ =>
+        invalid_arg("worker test reports require a single result and a cache")
+      }
+    };
+
   let size_request = w =>
     switch (w) {
     | Full(bytes) => MarshalEncoding.size_request(bytes)
@@ -417,14 +522,24 @@ let is_latest = (model, request_id) =>
 let post_message = (msg: ServerMessage.t): unit =>
   Js_of_ocaml.Worker.post_message(Active.encode_response(msg));
 
+let sent_reports = Active.reports();
 let post_batch_result = (model, request_id, completed) =>
   if (is_latest(model, request_id)) {
-    post_message(
-      ServerMessage.Result({
-        request_id,
-        response: List.rev(completed),
-        eval_time: eval_total^,
-      }),
+    let reports =
+      Language.IncrEval.is_empty(model.refresh_cache)
+        ? None : Some(sent_reports);
+    if (Option.is_none(reports)) {
+      sent_reports := None;
+    };
+    Js_of_ocaml.Worker.post_message(
+      Active.encode_response(
+        ~reports?,
+        ServerMessage.Result({
+          request_id,
+          response: List.rev(completed),
+          eval_time: eval_total^,
+        }),
+      ),
     );
     switch (Option.bind(CoverageHook.snapshot, ~f=snapshot => snapshot())) {
     | Some(coverage) => post_message(ServerMessage.Coverage(coverage))
@@ -740,7 +855,9 @@ let install_message_handler = () => {
       refresh_cache:
         switch (req) {
         | Store(_) => model^.refresh_cache
-        | Full(_) => Language.IncrEval.empty
+        | Full(_) =>
+          sent_reports := None;
+          Language.IncrEval.empty;
         },
       runtime: Starting,
     });

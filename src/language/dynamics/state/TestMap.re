@@ -48,6 +48,11 @@ let append = (first: t, last: t): t =>
     ? Fdeque.Back_to_front.fold(first, ~init=last, ~f=Fdeque.enqueue_front)
     : Fdeque.fold(last, ~init=first, ~f=Fdeque.enqueue_back);
 
+let same_instances = (a: t, b: t) =>
+  phys_equal(a, b)
+  || Fdeque.length(a) == Fdeque.length(b)
+  && List.equal(phys_equal, Fdeque.to_list(a), Fdeque.to_list(b));
+
 let to_list = (map: t): list(report) => {
   /* From the end, where the first report met of a test is its last. */
   let (order, instances) =

@@ -29,7 +29,12 @@ async function measure(browser) {
           super(url, ...args);
           if (new URL(url, document.baseURI).pathname.endsWith("/worker.js")) {
             evaluator.add(this);
-            this.addEventListener("message", () => window.treeMessage?.("receive"));
+            this.addEventListener("message", ({data}) => {
+              // Both the original string and the tagged response carry
+              // one marshaled byte string. Exclude the envelope overhead.
+              const payload = Array.isArray(data) ? data.at(-1) : data;
+              window.treeMessage?.("receive", typeof payload === "string" ? payload.length : null);
+            });
           }
         }
         postMessage(...args) {
@@ -74,13 +79,13 @@ async function measure(browser) {
       button("Pause orbit").click();
       await until(() => /moving\s*=\s*false/.test(result.textContent));
       const diagram = panel.querySelector("section");
+      // Offscreen canvases suspend their animation clock in both modes.
+      canvas.scrollIntoView({block:"center"});
+      await frame();
+      await frame();
       // Widen through real controls so this exercises all intermediate
       // diagrams and their transitions before timing the largest fan.
       if (wide) {
-        // Offscreen canvases suspend their animation clock.
-        canvas.scrollIntoView({block:"center"});
-        await frame();
-        await frame();
         for (const side of ["up", "down"]) {
           for (const level of [3, 4]) {
             panel.querySelector(`button[title="More levels ${side}"]`).click();
@@ -102,13 +107,14 @@ async function measure(browser) {
         observe.observe(result, opts);
         const start = performance.now();
         const elapsed = () => Math.round(performance.now() - start);
-        window.treeMessage = direction => {
+        window.treeMessage = (direction, bytes) => {
           if (row.result != null) return;
           if (direction === "send") {
             row.send ??= elapsed();
             row.requests = (row.requests ?? 0) + 1;
           } else if (row.send != null) {
             row.lastMessage = elapsed();
+            (row.replyBytes ??= []).push(bytes);
             row.messages = (row.messages ?? 0) + 1;
           }
         };
@@ -136,8 +142,8 @@ async function measure(browser) {
       }
       diagram.focus();
       for (let i = 0; i < n; i++) {
-        // Wait out the 360 ms animation so each move starts from a resting pose.
-        await wait(430);
+        // Slow frames can outlast the nominal animation duration.
+        await until(() => diagram.querySelector("svg:not([data-moving])"));
         const next = i % 2 ? "base" : "B1";
         const key = i % 2 ? "ArrowDown" : "ArrowUp";
         navigation.push(await measureChange(() => {

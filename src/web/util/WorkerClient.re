@@ -152,11 +152,14 @@ let cancel = (): unit => {
 };
 
 let setup_worker_message_handler = worker => {
+  /* Messages are ordered per worker. Decode even superseded results
+     before with_latest filters callbacks. A restart gets a fresh cache. */
+  let reports = Active.reports();
   worker##.onmessage :=
     Dom.handler(evt => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
       let now = Util.JsUtil.precise_timestamp();
-      switch (Active.decode_response(evt##.data)) {
+      switch (Active.decode_response(~reports, evt##.data)) {
       | ServerMessage.Ack({ request_id }) =>
         with_latest(
           request_id,

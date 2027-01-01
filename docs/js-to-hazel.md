@@ -1191,15 +1191,18 @@ alternates Faster and Slower. Each click reports elapsed milliseconds
 until the handler returns, the control label changes, the result changes
 and a frame after the label update. The last measurement bounds a paint
 opportunity. It cannot tell when pixels reached the screen. The benchmark
-fails on surface errors or a replaced canvas. Append `--wide` to scroll
-the Tree into view and raise both extents to four before timing clicks
-and navigation. This also checks that each resize animation finishes.
+fails on surface errors or a replaced canvas. Both modes scroll the Tree
+into view and wait for each previous move to finish before navigating.
+Append `--wide` to raise both extents to four before timing clicks and
+navigation. This also checks that each resize animation finishes.
 Use `tree-smoke.cjs` for visible geometry, picking and live edits.
 
 For each action, `send` measures time to the first evaluator request.
 `lastMessage` measures time from the same click or key to the last worker
 message observed before the result changes. Check `requests` and
-`messages` first. One request can yield several progress updates. The
+`messages` first. One request can yield several progress updates.
+`replyBytes` lists marshaled payload sizes in arrival order, excluding
+the envelope. An unrecognized format gives `null` for that message. The
 interval from `send` to `lastMessage` includes queueing, transfer and
 main-thread delays. It does not measure evaluator CPU time.
 
@@ -1244,12 +1247,24 @@ write invalidates the previous query answer. For a cheap store refresh,
 omitting its new replay cache saves transfer time at the cost of starting
 the next source edit cold. Preserve observations and test that edit too.
 
+Inspect the test reports too. In Tree, 56 unchanged tests accounted for
+98,773 bytes of a 99,511-byte RPM reply. Reusing the last full set of
+reports brought that reply down to 773 bytes. Compare the recorded
+instances in order. Matching IDs and statuses alone can hide a new hint
+or expression. Decode each reply before filtering superseded results so
+the next update can use its reports. Start fresh when the worker restarts.
+
 Run the same experiment on keyboard navigation. The benchmark alternates
 ArrowUp and ArrowDown between the trunk base and B1, letting each movement
 settle. For these rows, `label` means the new object has become selected in
 the diagram. Compare that with `result`, when the new focus ID appears in
 the live query. A different selection changes many SVG elements even if
 the editor text and the WebGL canvas stay the same.
+
+During a cursor animation, keep each symbol’s static SVG children in
+one immutable list. The renderer can then reuse the converted children
+while changing the group’s transform. Charge reused children against
+the frame limit on every use, even if they are only converted once.
 
 Keep instrumentation cheap by default. On a large closed definition,
 walking every syntax node just to report the size can cost more than

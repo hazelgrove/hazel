@@ -9,12 +9,13 @@ module Js = Js_of_ocaml.Js;
 let invalid = () => invalid_arg("invalid inert SVG frame");
 let get = (v: Js.Unsafe.any, k: string): Js.Unsafe.any =>
   Js.Unsafe.get(v, k);
-let string = v => {
+let js_string = v => {
   if (!String.equal(Js.to_string(Js.typeof(Js.Unsafe.coerce(v))), "string")) {
     invalid();
   };
-  Js.to_string(Js.Unsafe.coerce(v));
+  Js.Unsafe.coerce(v);
 };
+let string = v => Js.to_string(js_string(v));
 let name = v => string(get(v, "c"));
 let payload = v => get(v, "v");
 
@@ -33,21 +34,22 @@ let paint = value =>
 let attr = (key, a) => {
   let pair = payload(a);
   let k = string(get(pair, "0"));
-  let v = string(get(pair, "1"));
+  let v = js_string(get(pair, "1"));
   switch (name(a), k) {
   | ("Data", "key") =>
     if (Option.is_some(key^)) {
       invalid();
     };
-    key := Some("k:" ++ v);
+    key := Some("k:" ++ Js.to_string(v));
     Attr.empty;
   | ("Data", suffix)
       when
         String.for_all(suffix, ~f=c =>
           Char.is_alphanum(c) || Char.equal(c, '-')
         ) =>
-    Attr.create("data-" ++ suffix, v)
-  | ("Create", "fill" | "stroke") when paint(v) => Attr.create(k, v)
+    Attr.create_js_string("data-" ++ suffix, v)
+  | ("Create", "fill" | "stroke") when paint(Js.to_string(v)) =>
+    Attr.create_js_string(k, v)
   | (
       "Create",
       "x" | "y" | "r" | "rx" | "ry" | "x1" | "x2" | "width" | "height" |
@@ -67,15 +69,18 @@ let attr = (key, a) => {
       "d" |
       "opacity",
     ) =>
-    Attr.create(k, v)
+    Attr.create_js_string(k, v)
   | _ => invalid()
   };
 };
 
 let bind = (element: Js.t(Js_of_ocaml.Dom_html.element)) => {
   let previous = ref(Node.create_svg("svg", []));
-  /* Reuse the actual Vdom child nodes in unchanged immutable HTML lists.
-     Cache their cost too so sharing cannot bypass the frame limit. */
+  /* Keep the converted children of an immutable HTML list. A moving
+     group changes its outer attributes every frame, but its title,
+     drawing and label share the same virtual nodes throughout the move.
+     Count them on every use so sharing cannot bypass the frame limit. */
+  let empty = Js.array([||]);
   let children = Array.init(65, ~f=_ => Util.PhysMemo.create());
   /* The outer wrap_callback already wraps its function result.
      Returning a second JS wrapper here would discard the frame. */
@@ -127,7 +132,7 @@ let bind = (element: Js.t(Js_of_ocaml.Dom_html.element)) => {
         let xs = get(args, "2");
         let body =
           if (Js.Unsafe.equals(xs, Js.null)) {
-            [];
+            empty;
           } else {
             let before = remaining^;
             let (result, cost) =
@@ -154,20 +159,17 @@ let bind = (element: Js.t(Js_of_ocaml.Dom_html.element)) => {
                           )
                         | _ => ()
                         };
-                        v;
+                        Node.to_raw(v);
                       },
                     );
-                  (result, before - remaining^);
+                  (Js.array(Array.of_list(result)), before - remaining^);
                 },
               );
             remaining := before;
             spend(cost);
             result;
           };
-        switch (key^) {
-        | Some(k) => Node.create_svg(tag, ~key=k, ~attrs, body)
-        | None => Node.create_svg(tag, ~attrs, body)
-        };
+        Node.Expert.create_svg(~key=?key^, tag, Attr.many(attrs), body);
       | _ => invalid()
       };
     };
