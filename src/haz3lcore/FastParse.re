@@ -415,9 +415,12 @@ let weave =
           /* the mirror case: the source spells the optional leading + on a
              sum the printer omitted (menhir terms lose the leading-plus id
              evidence this branch's printer reads) — land the prefix tile
-             the typing parser would make */
+             the typing parser would make. An inserted prefix may follow
+             another plus. Let the same remolding as typing settle it. */
           let (gap, _) = expect("+");
-          operator();
+          if (loading) {
+            annotation := `Ambiguous;
+          };
           let plus =
             Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
           loop([plus, ...List.rev_append(gap_pieces(gap), acc)], seg);
@@ -464,6 +467,22 @@ let weave =
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
+      /* Turning a type hole into grout removes its sort. A projector
+         built from grout alone would wrap an expression hole. Let the
+         editor mold the hole in its enclosing type before folding it. */
+      if (switch (seg) {
+          | [Tile(t), ..._] =>
+            t.sort == Sort.Typ
+            && Tile.is_explicit_hole(t)
+            && List.for_all(inner, ~f=p =>
+                 Piece.is_grout(p) || Piece.is_secondary(p)
+               )
+          | []
+          | [_, ..._] => false
+          }) {
+        note("a projected type hole needs its enclosing sort");
+        raise(Mismatch);
+      };
       switch (materialize(trigger, inner)) {
       | Some(proj) => Some((gap_pieces(trig_gap) @ [proj], rest))
       | None =>
@@ -606,7 +625,9 @@ let weave =
     );
     raise(Mismatch);
   };
-  (woven, refractors^);
+  /* Apply pins as their closing parentheses were read, just as in the
+     editor. When two target the same id the last one replaces the first. */
+  (woven, List.rev(refractors^));
 };
 
 /* After expanding pins, the tokens have their original IDs but a gap
