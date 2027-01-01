@@ -128,7 +128,9 @@ let mk_diff =
         },
       );
     };
-  | _ => None
+  | LanguageServerAction(_)
+  | WorkbenchAction(_)
+  | AgentContextAction(_) => None
   };
 };
 
