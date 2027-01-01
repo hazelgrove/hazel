@@ -85,6 +85,9 @@ let temp: term => t = term => {
 let place_of_name = (tp: t): option(Id.t) =>
   IdTagged.place(unwrap_parens(tp));
 
+let declared_name = (tp, x) =>
+  TyVar.named_at(x, Option.value(place_of_name(tp), ~default=rep_id(tp)));
+
 let binds_any_number = (tpat: t): bool =>
   switch (binders_of(tpat)) {
   | [tpat] => Option.is_none(tyvar_of_utpat(tpat))

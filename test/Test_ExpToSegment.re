@@ -603,7 +603,7 @@ let tests = (
       check(
         string,
         "the type declaration and the let",
-        "fun y:? -> { type T = Int; let x:Int = y }",
+        "fun y:? -> { type T = Int; let x:T = y }",
         shown_result("fun y -> { type T = Int; let x : T = y }"),
       )
     ),
