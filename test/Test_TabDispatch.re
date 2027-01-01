@@ -50,10 +50,7 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
   };
 
 let type_string = (z: Zipper.t, s: string): Zipper.t =>
-  s
-  |> Token.to_list
-  |> List.map(~f=c => Action.Insert(c))
-  |> List.fold_left(~f=apply, ~init=z);
+  List.fold_left(EditorKeys.typed(s), ~f=apply, ~init=z);
 
 let state_string = (z: Zipper.t): string =>
   Printer.of_zipper(~holes="?", ~caret="|", z);

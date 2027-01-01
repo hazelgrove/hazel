@@ -436,11 +436,7 @@ let actions_case = (name, actions: list(Action.t)) =>
 let beside_implied_hole = (name, text) =>
   actions_case(
     name,
-    [
-      Move(Local(Right, ByChar)),
-      ...String.to_list(text)
-         |> List.map(~f=c => Action.Insert(String.make(1, c))),
-    ],
+    [Move(Local(Right, ByChar)), ...EditorKeys.typed(text)],
   );
 
 /* A text whose characters are typed in the order given by their places in it,
@@ -475,11 +471,7 @@ let hole_between_delimiters =
     `Slow,
     () => {
       let type_ = (s, z) =>
-        String.to_list(s)
-        |> List.fold_left(
-             ~f=(z, c) => apply(z, Insert(String.make(1, c))),
-             ~init=z,
-           );
+        List.fold_left(EditorKeys.typed(s), ~f=apply, ~init=z);
       let times = (n, a, z) =>
         List.fold_left(
           ~f=(z, _) => apply(z, a),
@@ -687,10 +679,7 @@ let replay_regressions = (
        spaces around it, where an expression belongs. */
     actions_case(
       "projected type at exp",
-      List.map(
-        ~f=c => Action.Insert(String.make(1, c)),
-        String.to_list(": ^^fold(Int -> Int) "),
-      )
+      EditorKeys.typed(": ^^fold(Int -> Int) ")
       @ [
         /* past the space, the projector and the other space */
         Move(Local(Left, ByChar)),

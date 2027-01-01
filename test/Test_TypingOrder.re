@@ -366,10 +366,7 @@ let enter = (entry, z, piece) =>
   switch (entry) {
   | _ when String.is_empty(piece) => z
   | Pasted => perform(z, Paste(piece))
-  | Typed =>
-    String.fold(piece, ~init=z, ~f=(z, c) =>
-      perform(z, Insert(String.of_char(c)))
-    )
+  | Typed => List.fold(EditorKeys.typed(piece), ~init=z, ~f=perform)
   };
 
 /* --- Cases --- */
@@ -2071,10 +2068,7 @@ let action_sequence = ((root, text, actions)) => {
         Test_EditSequence.stack(e),
       )
     };
-  let z =
-    String.fold(text, ~init=Zipper.init(), ~f=(z, c) =>
-      step(z, Insert(String.of_char(c)))
-    );
+  let z = List.fold(EditorKeys.typed(text), ~init=Zipper.init(), ~f=step);
   let printed = z => print(Zipper.unselect_and_zip(z));
   let edit = (before, a) => {
     let z = step(before, a);
