@@ -356,3 +356,33 @@ let () = {
     - Base (`3f2e3abd53`): `edit=21,146,445`, `reeval=2,306,601`, `total=23,453,046` (identical across both runs).
     - Head (`90d81eb61a`): `edit=21,146,445`, `reeval=2,306,601`, `total=23,453,046` (identical across both runs; `0.0%`).
 - **Could not measure**: The PR's own `unequal_context_work` in `scaling.re` cannot run on the merge base because `Ctx.same_entries` did not exist there and `Poly.equal` on `LivelitEntry` raises `Invalid_argument("compare: functional value")`. In real Hazel programs, `onto` and `probe_ctx` never share an identical prefix of unequal length because each pattern binder carries a fresh `Id.t`.
+
+---
+
+## PR #4041 — Use a read-only term fold for incremental cache entries and visible IDs
+
+- **Claim**: Replaces `Exp.map_term` (which allocates rebuilt term nodes) in `IncrEval.copy_descendant_entries` and `visible_ids` with a shared read-only `TermFold` traversal (also used by `FloatLitBits`), eliminating term-node allocation during incremental cache reuse after an edit and cutting re-evaluation block counts across `let100`/`let500`.
+- **Commits**:
+  - Merge base with `origin/dev`: `3f2e3abd536a9f3b49b07cca5365ecef1ccbcf82`
+  - PR head: `664f910553891ffbc24d94a5c1abf87067018bed`
+- **Commands**:
+  - `opam exec --switch=hazel-js-upgrade -- dune build --profile release ./bench/hazel_bench.bc.js ./test/perf_budgets.bc.js ./bench_ord/ord400.bc.js`
+  - `node --stack-size=8192 _build/default/test/perf_budgets.bc.js test -v PerfBudgets 14` (twice on base, twice on head)
+  - `node --expose-gc --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench/hazel_bench.bc.js --filter let100 --out ...` (twice on base, twice on head; same for `--filter let500`)
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_ord/ord400.bc.js` (twice on base, twice on head)
+- **Results** (run 1 == run 2 on every measurement):
+  - `PerfBudgets 14` (`IdTagged.built` term nodes):
+    - `nodes: cold run`: `15,421 -> 15,421` (`0.0%`)
+    - `nodes: re-run after an edit`: `204 -> 66` (`-67.6%`)
+  - `hazel_bench` (`let100` / `let500`, V8 blocks):
+    - `let100/edit/re-eval`: `486,822 -> 463,778` (`-23,044`, `-4.73%`)
+    - `let500/edit/re-eval`: `2,787,176 -> 2,665,890` (`-121,286`, `-4.35%`)
+    - `let100/cold/statics`: `439,880 -> 447,921` (`+8,041`, `+1.83%`)
+    - `let100/edit/statics`: `2,101,363 -> 2,109,408` (`+8,045`, `+0.38%`)
+    - `let500/cold/statics`: `2,348,373 -> 2,362,014` (`+13,641`, `+0.58%`)
+    - `let500/edit/statics`: `11,075,324 -> 11,088,969` (`+13,645`, `+0.12%`)
+    - All other `let100`/`let500` stages (`read`, `makeTerm`, `syntax`, `move/*`, `edit/eval`, `edit/delete`, `edit/insert`): `0` change.
+  - Ordinary 400-line key (`ord400`):
+    - Base (`3f2e3abd53`): `edit=21,146,445`, `reeval=2,306,601`, `total=23,453,046` (identical across both runs).
+    - Head (`664f910553`): `edit=21,169,342` (`+22,897`, `+0.11%`), `reeval=2,218,118` (`-88,483`, `-3.84%`), `total=23,387,460` (`-65,586`, `-0.28%`, identical across both runs).
+- **Could not measure**: Nothing left unmeasured for #4041.
