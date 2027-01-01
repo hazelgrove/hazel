@@ -1325,12 +1325,18 @@ let tests = (
       },
     ),
     test_case(
-      "quiver selects the implied hole in the rendered bar",
+      "the editable implied hole takes precedence over missing delimiters",
       `Quick,
       () => {
         let input = "let x : Int =¦ \nlet y = 2 in y";
         let hole = bar_text(input);
         let ordinary = bar_text(~quiver=false, input);
+        check(
+          bool,
+          hole,
+          false,
+          String.is_substring(hole, ~substring="Missing"),
+        );
         check(
           bool,
           hole,
@@ -1354,9 +1360,6 @@ let tests = (
     syntax_error_case("if¦ true then 1", Some("Missing else")),
     syntax_error_case("fun¦ x", Some("Missing ->")),
     syntax_error_case("l¦et x", Some("Missing = and in")),
-    /* An implied hole outranks a syntax error, unless the editor is
-       read-only. */
-    syntax_error_case("let x : Int =¦ \nlet y = 2 in y", None),
     syntax_error_case(
       ~read_only=true,
       "let x : Int =¦ \nlet y = 2 in y",
