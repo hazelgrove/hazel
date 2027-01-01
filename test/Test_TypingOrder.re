@@ -960,7 +960,7 @@ let completed = (~all: bool, text, z): string => {
 /* `text` with its lines indented as the editor did. */
 let indented = (text, z): string => {
   let after = print(Zipper.unselect_and_zip(~erase_buffer=true, z));
-  let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+  let flush = EditingPrelude.unindent;
   String.equal(flush(text), flush(after)) ? after : text;
 };
 

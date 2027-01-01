@@ -137,12 +137,8 @@ let keeps_typing = (text, z) => {
       ~concave_holes="",
       Zipper.unselect_and_zip(~erase_buffer=true, z),
     );
-  let unindent = s =>
-    String.split(s, ~on='\n')
-    |> List.mapi(~f=(i, line) =>
-         i == 0 ? line : String.lstrip(line, ~drop=Char.equal(' '))
-       );
-  List.equal(String.equal, unindent(text), unindent(got))
+  let flush = EditingPrelude.unindent;
+  String.equal(flush(text), flush(got))
   || QCheck.Test.fail_reportf("keeps_typing: %S became %S", text, got);
 };
 

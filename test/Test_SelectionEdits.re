@@ -84,7 +84,7 @@ let complete_cases = z =>
 /* The one exception: a deletion that completes a `case` (the last `d` of
    `endd`) indents the lines in it, as typing its `end` does. */
 let indents_the_completed_case = (before, expected, after) => {
-  let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+  let flush = EditingPrelude.unindent;
   complete_cases(after) > complete_cases(before)
   && String.equal(flush(text(after)), flush(expected));
 };
