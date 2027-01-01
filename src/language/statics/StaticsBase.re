@@ -78,15 +78,22 @@ module Map = {
     | None => None
     };
 
-  /* Type and value projections name the same field. A label synthesized
-     for an unannotated tuple has no source id. */
-  let tuple_field_site = (head, name) =>
+  let is_product_field = (m, id) =>
+    switch (parent_ci_of(m, id)) {
+    | Some(InfoTyp({ user_term: { term: Prod(_), _ }, _ })) => true
+    /* Only a label directly in a written product declares a field. */
+    | _ => false
+    };
+
+  /* Builtins can synthesize labels with fresh ids. Only a field in the
+     source map gives a projection somewhere to jump. */
+  let tuple_field_site = (m, head, name) =>
     switch (Typ.tuple_type(head)) {
     | Entries(ts) =>
       switch (Typ.project_entry(ts, name)) {
       | Some(Labeled(_, label, _)) =>
         let* id = List.hd(Label.ids(label));
-        Id.equal(id, Id.invalid) ? None : Some(id);
+        Option.some_if(is_product_field(m, id), id);
       | Some(Unlabeled(_))
       | None => None
       }
@@ -154,7 +161,7 @@ module Map = {
           ~default=head,
           ~f=MatchedTyp.head(ctx),
         );
-      tuple_field_site(row, name);
+      tuple_field_site(m, row, name);
     /* Only checked projections and qualified constructors select members. */
     | _ => None
     };
@@ -218,7 +225,7 @@ module Map = {
       | None =>
         let head =
           MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, carrier));
-        tuple_field_site(head, name);
+        tuple_field_site(m, head, name);
       };
     Id.equal(id, Id.invalid) ? None : Some(id);
   };
@@ -282,13 +289,6 @@ module Map = {
       | _ => acc
       }
     );
-
-  let is_product_field = (m, id) =>
-    switch (parent_ci_of(m, id)) {
-    | Some(InfoTyp({ user_term: { term: Prod(_), _ }, _ })) => true
-    /* Only a label directly in a written product declares a field. */
-    | _ => false
-    };
 
   /* IDs to highlight for a variable/type/constructor reference:
    * all infos that resolve to the same binding site id, plus the binding id. */

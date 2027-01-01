@@ -1436,6 +1436,7 @@ let value_projection = {
       check_site(true, "type P = (a=Int) in let p : P = (a=1) in p.a");
       check_site(true, "let xs : [(a=Int)] = [(a=1)] in xs.a");
       check_site(false, "(a=1).a");
+      check_site(false, "to_lvs((a=1)).value");
       check_site(false, "(a=1).missing");
       check_site(false, "let xs : [?] = [] in xs.a");
       check_site(false, "let x : Int..a = 1 in x");
