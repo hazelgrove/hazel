@@ -417,6 +417,42 @@ module Update = {
     };
   };
 
+  /* Student tests extend the scope of implementation bindings. Reuse the
+     check of that scope at each warned binder, by id so shadowing counts.
+     Keep the implementation's own term, elaboration and probe targets. */
+  let implementation_warnings =
+      (impl: CachedStatics.t, tests: CachedStatics.t) => {
+    open Language;
+    let (info_map, warning_ids) =
+      List.fold_right(
+        impl.warning_ids, ~init=(impl.info_map, []), ~f=(id, (map, ids)) =>
+        switch (
+          Statics.Map.lookup_pat(id, map),
+          Statics.Map.lookup_pat(id, tests.info_map),
+        ) {
+        | (Some(binding), Some({ warnings: [], co_ctx, _ })) =>
+          let info =
+            Info.InfoPat({
+              ...binding,
+              co_ctx,
+              warnings: [],
+            });
+          (
+            Statics.Map.add_info(Pat.info_ids(binding.user_term), info, map),
+            ids,
+          );
+        | (Some(_), Some(_))
+        | (None, _)
+        | (Some(_), None) => (map, [id, ...ids])
+        }
+      );
+    {
+      ...impl,
+      info_map,
+      warning_ids,
+    };
+  };
+
   let calculate =
       (
         ~use_worker=true,
@@ -479,6 +515,11 @@ module Update = {
         YourTestsTesting,
         stitched_elabs.user_tests,
         model.cells.user_tests,
+      );
+    let impl_statics =
+      implementation_warnings(
+        user_impl.editor.statics,
+        user_tests.editor.statics,
       );
     let cells =
       CodeExercise.map2_stitched(
@@ -563,7 +604,7 @@ module Update = {
         },
         your_impl:
           calculate(
-            cells.user_impl.editor.statics,
+            impl_statics,
             user_tests.editor.dynamics,
             model.editors.your_impl,
           ),
@@ -604,6 +645,7 @@ module Update = {
       editor: {
         ...user_impl.editor,
         editor: editors.your_impl,
+        statics: impl_statics,
         dynamics: user_tests.editor.dynamics,
       },
     };

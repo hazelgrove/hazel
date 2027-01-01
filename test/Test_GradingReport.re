@@ -374,6 +374,57 @@ let implementation_result = () => {
   );
 };
 
+/* A test call uses the implementation binding until a test shadows it. */
+let implementation_warnings = () => {
+  let check_warnings = (model: Web.CodeExerciseMode.Model.t, expected) => {
+    let statics = model.cells.user_impl.editor.statics;
+    check(
+      list(string),
+      "unused implementation bindings",
+      expected,
+      Test_UnusedWarnings.unused_warnings(statics.info_map),
+    );
+    check(
+      bool,
+      "warning locations match the inspector",
+      true,
+      List.equal(
+        Id.equal,
+        Language.Statics.Map.warning_ids(statics.info_map),
+        statics.warning_ids,
+      ),
+    );
+  };
+  let used = implementation_cells("f(3)");
+  check_warnings(used, []);
+  let tests = "let unused = 1 in let f = fun y -> y in f(3)";
+  let editor =
+    Editor.Model.mk(
+      PersistentZipper.from_backup_text(tests, ~root=Exp),
+      ~root=Exp,
+    );
+  let editors =
+    Web.CodeExercise.put_main_editor(
+      ~selection=YourTestsTesting,
+      used.editors,
+      editor,
+    );
+  Web.CodeWithStatics.StaticsDebounce.force_on_next := true;
+  let edited =
+    recalculate(
+      ~is_edited=true,
+      {
+        ...used,
+        editors,
+      },
+    );
+  check_warnings(edited, ["f"]);
+  let value = (cell: Web.CellEditor.Model.t) =>
+    number(Web.EvalResult.Model.get_value(cell.result));
+  check(int, "test called its local f", 3, value(edited.cells.user_tests));
+  check(int, "implementation value", 42, value(edited.cells.user_impl));
+};
+
 let add_probe = model => {
   Web.(
     CodeExerciseMode.Update.update(
@@ -453,6 +504,11 @@ let automatic_probes = () => {
 let tests = (
   "GradingReport",
   [
+    test_case(
+      "student uses in implementation warnings",
+      `Quick,
+      implementation_warnings,
+    ),
     test_case("a probe added after evaluation", `Quick, added_probe),
     test_case("automatic exercise probes", `Quick, automatic_probes),
     test_case(
