@@ -4727,6 +4727,41 @@ let pad_ids_tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "commas in a derivation list keep their ids and reserve the list id",
+      `Quick,
+      () => {
+        let list_id = Id.mk();
+        let comma_ids = [Id.mk(), Id.mk()];
+        let prop = name => Drv.Exp.fresh(Var(name));
+        let make = ids => {
+          let ctx: Drv.Exp.t = {
+            term: Ctx([prop("x"), prop("y"), prop("z")]),
+            annotation: {
+              ...IdTagged.IdTag.fresh(),
+              ids,
+            },
+          };
+          tile_ids(exp_to_segment(Exp.fresh(DrvQuote(Exp(ctx), Ctx))));
+        };
+        let printed = make([list_id, ...comma_ids]);
+        Alcotest.(check(list(string)))(
+          "each comma's own id",
+          List.map(comma_ids, ~f=id => ",:" ++ Id.to_string(id)),
+          List.filter(printed, ~f=String.is_prefix(~prefix=",:")),
+        );
+        let collided = make([list_id, list_id]);
+        Alcotest.(check(bool))(
+          "list id is not reused on a comma",
+          false,
+          List.mem(
+            List.filter(collided, ~f=String.is_prefix(~prefix=",:")),
+            ",:" ++ Id.to_string(list_id),
+            ~equal=String.equal,
+          ),
+        );
+      },
+    ),
   ],
 );
 
