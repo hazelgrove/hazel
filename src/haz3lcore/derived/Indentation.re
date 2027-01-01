@@ -178,8 +178,8 @@ let first_row_limit = (part: Segment.t): int => {
    which lines belong to an unclosed construct. Lines with content
    partition by their actual layout. At the top a fresh empty line stays
    inside the open construct, where typing will land. At the end of a
-   child the next shard is already there. Let a flush break before it
-   end an unfinished form, as it does for completion. Within a partition the
+   child the next shard is already there. Its old indentation is no
+   evidence that it belongs to an unfinished form. Within a partition the
    walk keeps its shallow absorb-reading rather than the completed
    geometry: an owed closer's position is flexible, so it is not a
    wall for next-line typing. */
@@ -196,6 +196,11 @@ let rec go =
           seg: Segment.t,
         )
         : Id.Map.t(int) => {
+  /* Read the closing line as flush even if Enter left spaces on it.
+     Only the partitioner sees this view. The break keeps its ID. */
+  let seg =
+    not_top && Option.exists(List.last(seg), ~f=Piece.is_space)
+      ? List.rev(seg) |> List.drop_while(~f=Piece.is_space) |> List.rev : seg;
   CanonicalCompletion.partition_segment(~absorb_empty_lines=!not_top, seg)
   |> List.fold_left(
        ~init=(into, None),

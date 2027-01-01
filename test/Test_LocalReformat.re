@@ -275,6 +275,23 @@ let paste_tests = [
       );
     },
   ),
+  test_case(
+    "a pasted closer replaces the suggested indentation",
+    `Quick,
+    () => {
+      let z = Test_Editing.parse_text("(\n  (\n    let y = 1\n      ");
+      let pasted =
+        Test_Editing.perform(~settings, z, [Move(End), Paste(")\n)")]);
+      let expected = "(\n  (\n    let y = 1\n  )\n)";
+      check(string, "closer under opener", expected, text_of(pasted));
+      check(
+        string,
+        "Indent leaves it there",
+        expected,
+        Test_Editing.perform(~settings, pasted, [Format(Indent)]) |> text_of,
+      );
+    },
+  ),
   test_case("an inner zero shift cancels the outer shift", `Quick, () =>
     check(
       string,
