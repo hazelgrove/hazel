@@ -243,11 +243,17 @@ class PerfWork(unittest.TestCase):
             rich, error = perf_report.run_json(cmd + ["--filter", "rich"], out, timeout)
             self.assertIsNone(error)
             self.assertEqual(rich["blocks"], {k: v for k, v in first.items() if k.startswith("rich/")})
-        for name in ["rich/cold/statics", "rich/tydi/completion", "let100/cold/read",
-                     "let100/cold/makeTerm", "let100/cold/syntax", "let100/move/action",
-                     "let100/edit/delete", "let100/edit/insert",
-                     "let100/edit/eval", "let100/edit/re-eval"]:
+        for name in ["rich/cold/statics", "rich/tydi/completion"]:
             self.assertGreater(first[name], 100, name)
+
+        # Each editor example must exercise the full pipeline and both actions.
+        for label in ("let100", "let500", "labeled-records", "module", "sum-type", "nested-functions"):
+            for stage in ("cold/read", "cold/makeTerm", "cold/statics", "cold/syntax",
+                          "move/action", "move/statics", "move/syntax",
+                          "edit/delete", "edit/insert", "edit/statics", "edit/syntax",
+                          "edit/eval", "edit/re-eval"):
+                with self.subTest(label=label, stage=stage):
+                    self.assertGreater(first[f"{label}/{stage}"], 100)
 
     @unittest.skipUnless(REQUIRED or WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
     def test_static_errors(self):
