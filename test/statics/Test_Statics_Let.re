@@ -3,41 +3,40 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
-let checks_bounded_work =
-    (
-      ~well_typed=true,
-      ~speed=`Quick,
-      ~depth=5,
-      ~growth=5,
-      name,
-      program: int => Exp.t,
-    ) =>
-  Alcotest.test_case(name, speed, () =>
-    WorkCount.check_growth(
-      ~n=depth,
-      ~growth,
-      ~what="nodes",
-      d => {
-        let exp = program(d);
-        let (s, nodes) = WorkCount.nodes_built(() => statics_unchecked(exp));
-        if (d == 2 * depth) {
-          Alcotest.check(
-            Alcotest.bool,
-            "no static errors",
-            well_typed,
-            List.is_empty(errors(s)),
-          );
-          Alcotest.check(
-            Alcotest.option(testable_typ),
-            "type",
-            Some(int()),
-            synthesized_type(s, exp),
-          );
-        };
-        nodes;
-      },
-    )
-  );
+let nested_tests =
+    (~well_typed=true, ~speed=`Quick, ~depth=12, what, program: int => Exp.t) => {
+  let check = d => {
+    let exp = program(d);
+    let (s, nodes) = WorkCount.nodes_built(() => statics_unchecked(exp));
+    Alcotest.check(
+      Alcotest.bool,
+      Printf.sprintf("no static errors at depth %d", d),
+      well_typed,
+      List.is_empty(errors(s)),
+    );
+    Alcotest.check(
+      Alcotest.option(testable_typ),
+      Printf.sprintf("type at depth %d", d),
+      Some(int()),
+      synthesized_type(s, exp),
+    );
+    nodes;
+  };
+  [
+    Alcotest.test_case(
+      Printf.sprintf("nested %s stay within node growth limit", what),
+      speed,
+      () =>
+      WorkCount.check_growth(~n=5, ~what="nodes", check)
+    ),
+    Alcotest.test_case(
+      Printf.sprintf("type and marks for %d nested %s", depth, what),
+      speed,
+      () =>
+      ignore(check(depth))
+    ),
+  ];
+};
 
 /* Nested let-bound functions, each holding the next
    (EditorWork.nested_functions, which the scaling check in bench/scaling
@@ -46,10 +45,7 @@ let checks_bounded_work =
    helpers that all shadow one another (`go`) or a builtin (`length`) must
    avoid exponential blowup too. */
 let nested_lets = (~name=Printf.sprintf("f%d"), what) =>
-  checks_bounded_work(
-    Printf.sprintf("nested %s stay within node growth limit", what), d =>
-    AtOnce.exp(EditorWork.nested_functions(~name, d))
-  );
+  nested_tests(what, d => AtOnce.exp(EditorWork.nested_functions(~name, d)));
 
 /* LEVEL(i, inner) is the i-th let of DEPTH, holding INNER, and the last holds
    `x`. Each is read alone and then put into the one around it: read as one text,
@@ -89,13 +85,8 @@ let nested = (~depth, level): Exp.t => {
    Under ~only_type, nested recursive lets take at most quadratic work (<= 4x
    when depth doubles), whereas 2^n multiplies nodes by 2^depth (32x from 5
    to 10). The most expensive shapes to parse are left to the full run. */
-let nested_recursive_lets = (~well_typed=?, ~speed=?, ~depth=5, what, level) =>
-  checks_bounded_work(
-    ~well_typed?,
-    ~speed?,
-    ~depth,
-    Printf.sprintf("nested %s stay within node growth limit", what),
-    d =>
+let nested_recursive_lets = (~well_typed=?, ~speed=?, ~depth=?, what, level) =>
+  nested_tests(~well_typed?, ~speed?, ~depth?, what, d =>
     nested(~depth=d, level)
   );
 
@@ -689,61 +680,8 @@ let binder_repaired_everywhere_inside = (name, code, kinds) =>
 
 let fact = {|let fact = fun n -> if n == 0 then 1 else n * fact(n - 1) in fact(5)|};
 
-let tests = (
-  "Statics.Let",
+let nested_cases =
   [
-    synthesizes(
-      "inexhaustive let synthesizes its body type (#1671)",
-      {|let [x] = [1] in 1|},
-      Some(int()),
-    ),
-    fully_consistent_typecheck(
-      "exhaustive let synthesizes its body type",
-      {|let x = [1] in 1|},
-      Some(int()),
-    ),
-    fully_consistent_typecheck(
-      "a let-bound function",
-      {|let f = fun x -> x + 1 in f(2)|},
-      Some(int()),
-    ),
-    Alcotest.test_case(
-      "a let-bound function that calls itself is still recursive",
-      `Quick,
-      () => {
-        let exp = parse_exp(fact);
-        let (s, elab) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-        Alcotest.check(
-          Alcotest.int,
-          "no static errors",
-          0,
-          List.length(errors(s)),
-        );
-        Alcotest.check(
-          Alcotest.option(testable_typ),
-          "type",
-          Some(int()),
-          synthesized_type(s, exp),
-        );
-        Alcotest.check(
-          Alcotest.bool,
-          "elaborates to a fixpoint",
-          true,
-          String.is_substring(Language.Exp.show(elab), ~substring="FixF"),
-        );
-        Test_Evaluator_Prelude.evaluation_test(
-          "fact(5)",
-          parse_exp("120"),
-          elab,
-        );
-      },
-    ),
-    fully_consistent_typecheck(
-      "a let-bound function shadowing an earlier one",
-      {|let f = fun x -> x in let f = fun y -> y + 1 in f(2)|},
-      Some(int()),
-    ),
     nested_lets("let-bound functions"),
     nested_lets(~name=_ => "go", "helpers all named go"),
     nested_lets(~name=_ => "length", "helpers all named length, a builtin"),
@@ -814,7 +752,7 @@ let tests = (
        there is asked for first. */
   ]
   @ List.map(
-      ~f=((what, level)) => nested_recursive_lets(what, level),
+      ~f=((what, level)) => nested_recursive_lets(~depth=20, what, level),
       [
         (
           "functions annotated to return a labeled tuple",
@@ -894,6 +832,7 @@ let tests = (
       )
     ),
     nested_recursive_lets(
+      ~depth=16,
       "recursive functions whose name is also a helper's parameter",
       (i, inner) =>
       Printf.sprintf(
@@ -951,6 +890,7 @@ let tests = (
       )
     ),
     nested_recursive_lets(
+      ~depth=16,
       ~speed=`Slow,
       "recursive functions in a proof type under unary negation",
       (i, inner) =>
@@ -963,6 +903,7 @@ let tests = (
       )
     ),
     nested_recursive_lets(
+      ~depth=20,
       ~well_typed=false,
       "functions annotated with a type that is not a function's",
       (i, inner) =>
@@ -975,6 +916,7 @@ let tests = (
       )
     ),
     nested_recursive_lets(
+      ~depth=20,
       ~well_typed=false,
       "functions ascribed a type that is not a function's",
       (i, inner) =>
@@ -986,6 +928,83 @@ let tests = (
         i,
       )
     ),
+    nested_recursive_lets(
+      ~depth=20,
+      ~well_typed=false,
+      "functions with a derivation, annotated with a type that is not a function's",
+      (_, inner) =>
+      Printf.sprintf(
+        "let f : Int = fun x -> let d = of_alfa_exp 1 end in (%s) in 1",
+        inner,
+      )
+    ),
+    nested_recursive_lets(
+      ~depth=20, ~speed=`Slow, "functions with a derivation", (_, inner) =>
+      Printf.sprintf(
+        "let f = fun x : Int -> let d = of_alfa_exp 1 end in (%s) in f(1)",
+        inner,
+      )
+    ),
+  ];
+
+let tests = (
+  "Statics.Let",
+  [
+    synthesizes(
+      "inexhaustive let synthesizes its body type (#1671)",
+      {|let [x] = [1] in 1|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "exhaustive let synthesizes its body type",
+      {|let x = [1] in 1|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "a let-bound function",
+      {|let f = fun x -> x + 1 in f(2)|},
+      Some(int()),
+    ),
+    Alcotest.test_case(
+      "a let-bound function that calls itself is still recursive",
+      `Quick,
+      () => {
+        let exp = parse_exp(fact);
+        let (s, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        Alcotest.check(
+          Alcotest.int,
+          "no static errors",
+          0,
+          List.length(errors(s)),
+        );
+        Alcotest.check(
+          Alcotest.option(testable_typ),
+          "type",
+          Some(int()),
+          synthesized_type(s, exp),
+        );
+        Alcotest.check(
+          Alcotest.bool,
+          "elaborates to a fixpoint",
+          true,
+          String.is_substring(Language.Exp.show(elab), ~substring="FixF"),
+        );
+        Test_Evaluator_Prelude.evaluation_test(
+          "fact(5)",
+          parse_exp("120"),
+          elab,
+        );
+      },
+    ),
+    fully_consistent_typecheck(
+      "a let-bound function shadowing an earlier one",
+      {|let f = fun x -> x in let f = fun y -> y + 1 in f(2)|},
+      Some(int()),
+    ),
+  ]
+  @ List.concat(nested_cases)
+  @ [
     ascription_decides("Int", ~recursive=false),
     ascription_decides("N", ~recursive=false),
     ascription_decides("(F, F)", ~recursive=false),
@@ -1015,22 +1034,6 @@ let tests = (
       ~write=Printf.sprintf("(%s : F)"),
       "Int",
       ~recursive=true,
-    ),
-    nested_recursive_lets(
-      ~well_typed=false,
-      "functions with a derivation, annotated with a type that is not a function's",
-      (_, inner) =>
-      Printf.sprintf(
-        "let f : Int = fun x -> let d = of_alfa_exp 1 end in (%s) in 1",
-        inner,
-      )
-    ),
-    nested_recursive_lets(
-      ~speed=`Slow, "functions with a derivation", (_, inner) =>
-      Printf.sprintf(
-        "let f = fun x : Int -> let d = of_alfa_exp 1 end in (%s) in f(1)",
-        inner,
-      )
     ),
   ]
   @ List.map(
