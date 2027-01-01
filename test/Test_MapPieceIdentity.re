@@ -722,7 +722,7 @@ let reuses_grouted_child = case => {
   let before = TypingWork.total^;
   let again = inside(child);
   let work = TypingWork.total^ - before;
-  let fresh = inside(Old.map_deep(List.map(~f=Fn.id), child));
+  let fresh = inside(Old.map_deep(Fn.id, child));
   (
     Poly.equal(again, fresh)
     || QCheck.Test.fail_report("reuses_grouted_child: different pieces")
