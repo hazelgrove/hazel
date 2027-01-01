@@ -3,7 +3,7 @@ let snapshot: (~enabled: bool, Zipper.t) => option(Id.Map.t(unit));
 let keep_inner_caret: (~before: ZipperBase.t, ZipperBase.t) => ZipperBase.t;
 /* Re-indenting moves rows: carry each multiline comment's continuation
    rows along with the row its `#` is on (Indentation.follow_comments) */
-let follow_comments: (~before: ZipperBase.t, ZipperBase.t) => ZipperBase.t;
+let follow_comments: (~before: Segment.t, ZipperBase.t) => ZipperBase.t;
 let snapshot_pieces: (~enabled: bool, Zipper.t) => option(Id.Map.t(unit));
 /* Pasted text holds its comments' continuation rows in the clipboard's
    frame, where the first pasted row starts at column 0: a new comment

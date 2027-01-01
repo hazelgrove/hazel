@@ -7,8 +7,13 @@ type state = {
   col_target: option(int),
 };
 
-/* Only a deletion can pass an identity to the new hole at the caret. */
-let edited = z => (z, None);
+/* What settling and layout still need from the edit. */
+type edit_origin =
+  | Ordinary
+  | Deletion(option(Id.t))
+  | CachedPaste(Segment.t);
+
+let edited = z => (z, Ordinary);
 let ok = z => Ok(edited(z));
 let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
   switch (z) {
@@ -326,12 +331,13 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
  * Indentation.re: PrettySegment depends on Indentation, and Zipper's
  * dependency cone reaches PrettySegment through ProbeProj. */
 let reindent_zipper = (z: Zipper.t): Zipper.t => {
-  let indent_map = Indentation.level_map(Zipper.unselect_and_zip(z));
+  let before = Zipper.unselect_and_zip(z);
+  let indent_map = Indentation.level_map(before);
   ZipperBase.MapSegment.go(
     Indentation.fix_indentation_in_segment(indent_map),
     z,
   )
-  |> LocalReformat.follow_comments(~before=z);
+  |> LocalReformat.follow_comments(~before);
 };
 
 /* The action that `a` stands for where the caret is, and what it acts on */
@@ -404,9 +410,10 @@ let act =
       a: Action.t,
       { zipper: z, col_target }: state,
     )
-    : Action.Result.t((Zipper.t, option(Id.t))) => {
+    : Action.Result.t((Zipper.t, edit_origin)) => {
   let destruct = d =>
     Destruct.go(d, z, ~root)
+    |> Option.map(~f=((z, id)) => (z, Deletion(id)))
     |> Result.of_option(~error=Action.Failure.Cant_destruct);
   switch (a) {
   | Introduce =>
@@ -434,7 +441,7 @@ let act =
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
     switch (Parser.try_segment_paste(clipboard, z, ~root)) {
-    | Some(z) => ok(z)
+    | Some((z, segment)) => Ok((z, CachedPaste(segment)))
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
@@ -817,7 +824,7 @@ let act =
 /* The indentation to give what `a` completed or put in, from what the code is
    before. That changes only whitespace, in which no form or sort can change. */
 let reformat =
-    (~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
+    (~settings: Language.CoreSettings.t, ~origin, a: Action.t, z: Zipper.t)
     : (Zipper.t => Zipper.t) => {
   let pieces_before = () =>
     LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
@@ -844,7 +851,14 @@ let reformat =
       String.contains(clipboard, '#')
       && String.contains(clipboard, '\n')
       && Zipper.equal_caret(z.caret, Outer)
-        ? LocalReformat.follow_pasted_comments(~before=z) : Fn.id;
+        ? switch (origin) {
+          /* A copied hole already occupied one display column when
+             Printer.copied aligned the comment on the clipboard. */
+          | CachedPaste(before) => LocalReformat.follow_comments(~before)
+          | Ordinary
+          | Deletion(_) => LocalReformat.follow_pasted_comments(~before=z)
+          }
+        : Fn.id;
     (z => z |> comments |> LocalReformat.go(~before, ~before_pieces));
   /* agent edits funnel pasted code through introduce with indentation
      stripped; re-indent new lines like user Paste */
@@ -990,7 +1004,6 @@ let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, ~root, a, state.zipper);
-  let reformat = reformat(~settings, a, z);
   act(
     ~settings,
     ~statics,
@@ -1002,8 +1015,14 @@ let go =
       zipper: z,
     },
   )
-  |> Result.map(~f=((z', grout_id)) =>
+  |> Result.map(~f=((z', origin)) => {
+       let grout_id =
+         switch (origin) {
+         | Deletion(id) => id
+         | Ordinary
+         | CachedPaste(_) => None
+         };
        settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
-       |> reformat
-     );
+       |> reformat(~settings, ~origin, a, z);
+     });
 };

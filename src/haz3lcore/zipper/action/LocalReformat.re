@@ -96,8 +96,8 @@ let keep_inner_caret = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
 
 /* Re-indenting moves rows: carry each multiline comment's continuation
    rows along with the row its `#` is on (Indentation.follow_comments) */
-let follow_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
-  let cols = Indentation.comment_columns(Zipper.unselect_and_zip(before));
+let follow_comments = (~before: Segment.t, z: Zipper.t): Zipper.t => {
+  let cols = Indentation.comment_columns(before);
   let texts =
     Id.Map.is_empty(cols)
       ? Id.Map.empty
@@ -222,7 +222,7 @@ let apply_targets = (z, targets) =>
   Id.Map.is_empty(targets)
     ? z
     : ZipperBase.map_segments(set_lb_indents(targets), z)
-      |> follow_comments(~before=z);
+      |> follow_comments(~before=Zipper.unselect_and_zip(z));
 
 let region_targets = (~skip, ~levels, ~before_pieces, full, targets) =>
   switch (before_pieces) {

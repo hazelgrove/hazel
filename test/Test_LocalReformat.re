@@ -221,6 +221,36 @@ let nested_closers_law =
   );
 
 let paste_tests = [
+  test_case(
+    "copying a hole preserves the next comment's relative indentation",
+    `Quick,
+    () => {
+      let cache = Parser.segment_cache^;
+      Exn.protect(
+        ~finally=() => Parser.segment_cache := cache,
+        ~f=
+          () => {
+            let z = Test_Editing.parse_text("(1+) # foo\n      bar #");
+            let selected =
+              Test_Editing.perform(~settings, z, [Select(All)]);
+            let Printer.{ segment, text, is_whole } =
+              Printer.copied(~shown=false, selected);
+            check(bool, "whole segment", true, is_whole);
+            Parser.set_segment_cache(Some(segment), text);
+            let prepared = Parser.prepare_clipboard(Zipper.init(), text);
+            check(
+              bool,
+              "cache hit",
+              true,
+              Option.is_some(
+                Parser.try_segment_paste(prepared, Zipper.init(), ~root=Exp),
+              ),
+            );
+            check(string, "unchanged", text_of(z), run([Paste(prepared)]));
+          },
+      );
+    },
+  ),
   test_case("a pasted closing row belongs to the outer delimiter", `Quick, () =>
     check(
       string,
