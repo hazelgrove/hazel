@@ -464,6 +464,8 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
         ...x,
         term: Path(Select(argument(owner), ModuleStep, label)),
       }
+    /* Delegate ordinary names to the general naming rule after exposing tuple
+       entries and hidden receivers. */
     | _ => go(x)
     };
   let structure = (): Typ.t =>
