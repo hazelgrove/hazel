@@ -482,19 +482,22 @@ let bound_types =
           let typ = Typ.temp(Var(internal));
           let fits =
             type_fits(~scope, ~is_ap_head, ~kind=typ_kind, expects, typ);
-          switch (expects, typ_kind) {
-          | _ when !fits => None
-          | (AnyKindExpected, Unknown | Type | Arrow(_))
-          | (TypeExpected | ProductExpected | EntryExpected, Unknown | Type) =>
-            suggest(name)
-          | (TypeExpected | ProductExpected | EntryExpected, Arrow(_)) =>
-            suggest(name ++ "(")
-          /* A constructor goes here, and not a type. */
-          | (
-              ConstructorExpected(_) | VariantExpected(_) | ProjectionExpected,
-              Unknown | Type | Arrow(_),
-            ) =>
-            None
+          if (!fits) {
+            None;
+          } else {
+            switch (expects, typ_kind) {
+            | (AnyKindExpected, Unknown | Type | Arrow(_))
+            | (TypeExpected | ProductExpected | EntryExpected, Unknown | Type) =>
+              suggest(name)
+            | (TypeExpected | ProductExpected | EntryExpected, Arrow(_)) =>
+              suggest(name ++ "(")
+            /* A constructor goes here, and not a type. */
+            | (
+                ConstructorExpected(_) | VariantExpected(_) | ProjectionExpected,
+                Unknown | Type | Arrow(_),
+              ) =>
+              None
+            };
           };
         }
       | VarEntry({ name, typ, _ })
