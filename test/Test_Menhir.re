@@ -427,7 +427,9 @@ let base_constructor = {
 
 /* A base name in a sum reads back as a constructor with its original payload. */
 let constructor_reads_back = program =>
-  has_the_print_properties(print_and_read(QCheck_Util.for_printing(program)));
+  has_the_print_properties(
+    print_and_read(QCheck_Util.for_printing(program)),
+  );
 
 let base_constructors_read_back =
   QuickAndSlow.law(
