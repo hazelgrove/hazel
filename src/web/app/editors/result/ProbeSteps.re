@@ -223,7 +223,10 @@ let title = (seg: Haz3lcore.Segment.t): string => {
         | [p, ..._] when Piece.is_space(p) => rest
         | _ => [Piece.Secondary(Secondary.mk_space(id)), ...rest]
         }
-      | _ => [piece, ...rest]
+      | Secondary({ content: Comment(_), _ })
+      | Grout({ shape: Convex, _ })
+      | Tile(_)
+      | Projector(_) => [piece, ...rest]
       };
     (rs, List.fold_right(pieces, ~init=[], ~f=add));
   };

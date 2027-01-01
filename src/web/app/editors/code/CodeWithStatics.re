@@ -296,7 +296,13 @@ module Update = {
      * state after the refresh had run (a pin made while it was waiting). */
     let refresh_missed =
       Option.is_some(statics.catch_up)
-      && statics_mode == StaticsMode.Normal
+      && (
+        switch (statics_mode) {
+        | StaticsMode.Normal => true
+        | Force
+        | Defer => false
+        }
+      )
       && !StaticsDebounce.pending();
     let needs_refresh =
       statics_mode == StaticsMode.Force

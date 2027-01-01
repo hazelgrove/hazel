@@ -141,7 +141,17 @@ module Update = {
           switch (action, model.editor.editor.syntax.drawers.steps) {
           | (ProbeStepperAction(a), Some(d)) when ProbeSteps.steps(a) =>
             NewStep(d.owner)
-          | _ => updated.scroll
+          | (ProbeStepperAction(_), Some(_) | None)
+          | (
+              ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+              UpdateResult(_) |
+              Answer(_, _) |
+              StartStreamingEval |
+              MergeStreamingEval(_) |
+              TheoremsAction(_),
+              _,
+            ) =>
+            updated.scroll
           },
         recalculate: updated.recalculate || needs_recalc,
         model: {

@@ -301,7 +301,12 @@ module Update = {
     switch (action) {
     | Scratch(CellAction(ResultAction(Answer(id, UpdateResult(_))))) =>
       WorkerClient.consumed(id)
-    | _ => ()
+    | Scratch(_)
+    | SwitchMode(_)
+    | ShowConfig(_)
+    | Configuration(_)
+    | Tutorial(_)
+    | Exercises(_) => ()
     };
     switch (action, model) {
     | (Scratch(action), Scratch(m)) =>

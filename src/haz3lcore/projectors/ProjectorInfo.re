@@ -106,8 +106,8 @@ let is_program_value =
       model: string,
     )
     : bool =>
-  Poly.equal(tail, Some(id))
-  && Poly.equal(kind, Probe)
+  Option.equal(Id.equal, tail, Some(id))
+  && ProjectorCore.Kind.equal(kind, Probe)
   && ProbeProj.is_bare(model);
 
 let mk_info =
