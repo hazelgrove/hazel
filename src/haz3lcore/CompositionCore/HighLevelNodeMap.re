@@ -204,7 +204,7 @@ let rec nearest_form =
         (z: Zipper.t, info_map: Id.Map.t(Info.t), d: Direction.t)
         : option(Info.t) => {
   let has_parts = (p: Piece.t): bool =>
-    !Piece.is_secondary(p) && !Piece.is_grout(p) && !Piece.is_convex(p);
+    Piece.is_content(p) && !Piece.is_convex(p);
   let indicated =
     Indicated.for_index(z)
     |> Option.map(~f=(i: Indicated.piece) => i.piece)

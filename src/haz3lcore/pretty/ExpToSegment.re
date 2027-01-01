@@ -7033,9 +7033,7 @@ let rec strip_synthesized_shards =
             | [prefix, ...earlier] when is_compound_prefix(prefix) =>
               let earlier = List.drop_while(earlier, ~f=Piece.is_secondary);
               let earlier =
-                List.exists(earlier, ~f=p =>
-                  !Segment.skip_secondary_and_grout(p)
-                )
+                List.exists(earlier, ~f=Piece.is_content)
                   ? newlines(~blank=false, ()) @ earlier : earlier;
               on_next_line([prefix, ...earlier]);
             /* A pending operator or a junction at the end of a type

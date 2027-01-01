@@ -127,14 +127,13 @@ let at_caret =
            && List.mem(sides, ins.side, ~equal=Direction.equal)
            && (adjacent || !has_witness(id))
          );
-    let is_content = p => !Segment.skip_secondary_and_grout(p);
     /* adjacent = this piece touches the caret (first step of the left
        walk only: witnesses anchor on their token's right side) */
     let rec probe = (ps: list(Piece.t), ~facing: Direction.t, ~adjacent) =>
       switch (ps) {
       | [] => []
       | [p, ...rest] =>
-        is_content(p)
+        Piece.is_content(p)
           ? matching(~adjacent, Piece.id(p), [facing])
           : matching(
               ~adjacent,
@@ -182,7 +181,7 @@ let at_caret =
             j == k
             || j < k
             && List.for_all(
-                 ~f=i => !List.exists(~f=is_content, parts[i]),
+                 ~f=i => !List.exists(~f=Piece.is_content, parts[i]),
                  List.init(k - j, ~f=i => j + 1 + i),
                )
           | _ => false
@@ -193,7 +192,7 @@ let at_caret =
        turning it into an expression would take the semicolon into
        the list. Wait for the closer to land at the planned spot. */
     let moves_closer = () =>
-      switch (List.find(r, ~f=is_content)) {
+      switch (List.find(r, ~f=Piece.is_content)) {
       | Some(Tile(t))
           when
             !Tile.has_end(Right, t)
@@ -203,7 +202,7 @@ let at_caret =
         | Some((seg, i, Tile(u))) =>
           let slot = Mold.child_sort(Tile.mold(u), 0);
           !CanonicalCompletion.clippable_sort(slot)
-          && List.exists(List.drop(seg, i + 1), ~f=is_content);
+          && List.exists(List.drop(seg, i + 1), ~f=Piece.is_content);
         | Some((_, _, Grout(_) | Secondary(_) | Projector(_)))
         | None => false
         }
@@ -222,7 +221,11 @@ let at_caret =
     let stable = (t: Tile.t) => {
       (
         Tile.has_end(Right, t)
-        || !Option.exists(List.find(reversed_left, ~f=is_content), ~f=loose)
+        || !
+             Option.exists(
+               List.find(reversed_left, ~f=Piece.is_content),
+               ~f=loose,
+             )
       )
       && (
         switch (caret.relatives.ancestors) {
@@ -243,7 +246,7 @@ let at_caret =
           when
             List.exists(r, ~f=loose)
             || stacked
-            && List.exists(r, ~f=is_content) =>
+            && List.exists(r, ~f=Piece.is_content) =>
         let sort = Ancestors.sort(Exp, caret.relatives.ancestors);
         let plan = seg =>
           CanonicalCompletion.complete_segment_deep(~sort, seg).completed_seg

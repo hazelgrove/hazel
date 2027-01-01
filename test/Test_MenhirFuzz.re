@@ -84,7 +84,7 @@ let arb_menhir_fuzzed = (~fuel=?, ~size=?, ()) =>
         ),
         (1, make(bare_tuple)),
       ]);
-    pair(programs, make(Gen.(array_size(int_bound(24), int_bound(5)))))
+    pair(programs, make(QCheck_Util.gen_whitespace))
     |> set_print((((text, _), choices)) =>
          QCheck_Util.fuzz_whitespace(choices, text)
        )

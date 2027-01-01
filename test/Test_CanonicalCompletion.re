@@ -1106,6 +1106,12 @@ let frontier_tests = [
    sort-legal junctions; closers excluded; ambiguity falls back) === */
 let trailing_junction_tests = [
   test_sep(
+    ~name="semicolon on the outside of an unfinished test",
+    ~input="test 1 == 1 ;\n2",
+    ~expected="test 1 == 1 end ;\n2",
+    ~expected_no_sep="test 1 == 1end ;\n2",
+  ),
+  test_sep(
     ~name="deleted else restored at junction",
     ~input="if true then 1 2",
     ~expected="if true then 1 else 2",
@@ -2605,7 +2611,86 @@ let depth_count_tests = [
   ),
 ];
 
+/* === Projected content ===
+   A projector piece (a slider on a literal, say) is an operand like any
+   tile, so it counts as content on either side of a junction. Each test
+   parses `input`, then replaces every tile spelled `projected` with a
+   slider projector over it before completing. */
+let project_token = (token: string, seg: Segment.t): Segment.t => {
+  let (module S) = ProjectorInit.to_module(Slider);
+  let model =
+    switch (S.init(Exp(Language.IdTagged.FreshGrammar.Exp.int(1)))) {
+    | Some(m) => m
+    | None => fail("slider should init on an int")
+    };
+  List.map(
+    ~f=
+      Base.map_piece(~f_piece=(rec_call, p: Piece.t) =>
+        switch (p) {
+        | Tile(t) when List.equal(String.equal, Tile.label(t), [token]) =>
+          Piece.Projector(ProjectorCore.mk(Slider, p, model))
+        | _ => rec_call(p)
+        }
+      ),
+    seg,
+  );
+};
+
+let projected_junctions = {
+  let inputs =
+    List.map(junction_tests @ trailing_junction_tests, ~f=t => t.input);
+  let gen = rs => {
+    let input = Programs.pick(inputs, rs);
+    let token =
+      String.contains(input, '2') && QCheck.Gen.bool(rs) ? "2" : "1";
+    (
+      token,
+      QCheck_Util.fuzz_whitespace(QCheck_Util.gen_whitespace(rs), input),
+    );
+  };
+  QCheck.make(~print=QCheck.Print.(pair(string, string)), gen);
+};
+
+/* Putting a slider on an operand commutes with completing the delimiters. */
+let projection_commutes_with_completion = ((token, input)) => {
+  let seg = must_parse(input);
+  let project = project_token(token);
+  let complete = seg =>
+    CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg).
+      completed_seg;
+  let projected = project(seg);
+  let observe = seg => (print_seg(seg), count_incomplete_deep(seg));
+  print_seg(projected) != print_seg(seg)
+  && observe(complete(projected)) == observe(project(complete(seg)));
+};
+
+let projected_content_tests =
+  [
+    edit_case(
+      ~name="deleted first bar follows a projected scrutinee",
+      ~acts=Test_Editing.mk("case ^^slider(1) |¦ 2 => 3 end") @ [destruct_l],
+      ~expected="case ^^slider(1) | 2 => 3 end",
+    ),
+    test_case(
+      "a projected next line keeps the semicolon outside the test", `Quick, () =>
+      check(
+        bool,
+        "the slider follows the semicolon",
+        true,
+        projection_commutes_with_completion(("2", "test 1 == 1 ;\n2")),
+      )
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=20,
+      ~count=1000,
+      "projecting an operand commutes with completion",
+      projected_junctions,
+      projection_commutes_with_completion,
+    );
+
 let tests: list((string, list(Alcotest.test_case(unit)))) = [
+  ("CanonicalCompletion: projected-content", projected_content_tests),
   (
     "CanonicalCompletion: depth",
     run_completion_tests(depth_tests) @ depth_count_tests,

@@ -353,27 +353,24 @@ let map_item_lines = (seg: t, ~f) =>
     f(false, seg);
   };
 
+let skip_secondary_and_grout = (p: Piece.t): bool => !Piece.is_content(p);
+
 /* A dot in a pattern changes the preceding application into an
    expression. In make(A).N.C(x) this includes A and the earlier dot,
    but not (x). Stop at the preceding dot, whose receiver is already an
    expression. The same boundary applies when an edit takes a dot away. */
 let qualifier = (pre: t) => {
-  let gap = (p: Piece.t) =>
-    switch (p) {
-    | Secondary(_)
-    | Grout(_) => true
-    | _ => false
-    };
   let rec take = (pre: t, tail: t) =>
     switch (pre) {
-    | [(Secondary(_) | Grout(_)) as p, ...rest] => take(rest, [p, ...tail])
+    | [p, ...rest] when skip_secondary_and_grout(p) =>
+      take(rest, [p, ...tail])
     | [
         Tile({ form: Compound(Ap | ApEmpty | ApExpTyp), sort: Pat | Exp, _ }) as p,
         ...rest,
       ] =>
       take(rest, [p, ...tail])
     | [Tile({ sort: Label, _ }) as p, ...rest] =>
-      switch (List.split_while(rest, ~f=gap)) {
+      switch (List.split_while(rest, ~f=skip_secondary_and_grout)) {
       | (
           spaces,
           [
@@ -397,14 +394,6 @@ let qualifier = (pre: t) => {
     };
   take(pre, []);
 };
-
-let skip_secondary_and_grout = (p: Piece.t): bool =>
-  switch (p) {
-  | Secondary(_)
-  | Grout(_) => true
-  | Tile(_)
-  | Projector(_) => false
-  };
 
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
@@ -442,7 +431,7 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
        the name can be left over from the edit, as in typing `theorem` before
        a name; see remold_operand. */
     let (name, _, rest) = remold_one(Hyp, acc, shape, seg);
-    List.for_all(rest, ~f=p => Piece.is_secondary(p) || Piece.is_grout(p))
+    List.for_all(rest, ~f=skip_secondary_and_grout)
       ? List.rev_append(rest, name) : remold_pat(acc, shape, seg);
   | Label =>
     let (acc, _, rest) = remold_one(s, acc, shape, seg);
@@ -512,19 +501,12 @@ and remold_one = (sort: Sort.t, acc: t, shape, seg: t): (t, Nib.Shape.t, t) =>
 and remold_tighter =
     (~left: Precedence.t, sort: Sort.t, acc: t, shape, seg: t)
     : (t, Nib.Shape.t, t) => {
-  let is_between = (p: Piece.t) =>
-    switch (p) {
-    | Secondary(_)
-    | Grout(_) => true
-    | Tile(_)
-    | Projector(_) => false
-    };
   let takes_operand = (t: Tile.t) =>
     switch (fst(Tile.shapes(t))) {
     | Concave(right) => Precedence.right_takes_operand(~left, ~right)
     | Convex => false
     };
-  switch (List.split_while(seg, ~f=is_between)) {
+  switch (List.split_while(seg, ~f=skip_secondary_and_grout)) {
   | (between, [Tile(t), ...tl]) =>
     switch (remold_tile(sort, shape, t)) {
     | Some(t) when takes_operand(t) =>
@@ -2679,7 +2661,7 @@ let settle_reading =
           ~keep_forms,
           ~in_case,
           [],
-          List.filter(before, ~f=p => !skip_secondary_and_grout(p)),
+          List.filter(before, ~f=Piece.is_content),
           seg,
           s,
         )

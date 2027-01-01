@@ -308,6 +308,10 @@ let scan_frontier =
   go(0, [start], pieces);
 };
 
+/* Does the span hold anything the user wrote? A projector counts: it is
+ * an operand standing in for its syntax, as in operand_to_left below. */
+let has_content: Segment.t => bool = List.exists(~f=Piece.is_content);
+
 /* Does an operand sit to the left of index j? If so the index is in
  * OPERATOR position, where a convex-left (prefix) mold cannot serve.
  * Secondary AND grout are transparent: grout is derived from the
@@ -618,13 +622,6 @@ let middle_split_plan = (~completed, ~around, t: Tile.t): middle_plan => {
     | None => None
     | Some(child) =>
       let (l_nib, r_nib) = Mold.nibs(~index=m, Tile.mold(t));
-      let has_content =
-        List.exists(
-          ~f=
-            fun
-            | Piece.Tile(_) => true
-            | _ => false,
-        );
       let legal = (j: int): option((Segment.t, Segment.t)) => {
         let (left, rest) = ListUtil.split_n(j, child);
         let right = List.tl_exn(rest);
@@ -1108,13 +1105,6 @@ let opener_schedule =
         | Concave(_) =>
           let slice = (a, b) =>
             ListUtil.split_n(b, subseg) |> fst |> ListUtil.split_n(a) |> snd;
-          let has_content =
-            List.exists(
-              ~f=
-                fun
-                | Piece.Tile(_) => true
-                | _ => false,
-            );
           let candidates =
             List.init(max(idx - at, 0), ~f=k => at + k)
             |> List.filter(~f=j =>
@@ -1515,7 +1505,10 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
 /* Does this line (the pieces up to its linebreak) carry any user
    content? Spaces and grout are not content; comments are. Used by
    ~absorb_empty_lines: a contentless line is no evidence of intent,
-   so the relative-indent heuristic has nothing to read there. */
+   so the relative-indent heuristic has nothing to read there.
+   Deliberately not `has_content` above: that one asks whether a span holds
+   an operand, so comments do not count there; here they do. Tiles and
+   projectors count in both. */
 let line_has_content = (rest: Segment.t): bool => {
   let rec scan = (sg: Segment.t) =>
     switch (sg) {
@@ -1923,13 +1916,6 @@ let find_trailing_site =
     );
   let slice = (a, b, sg) =>
     ListUtil.split_n(b, sg) |> fst |> ListUtil.split_n(a) |> snd;
-  let has_content =
-    List.exists(
-      ~f=
-        fun
-        | Piece.Tile(_) => true
-        | _ => false,
-    );
   let shard_text = Tile.token(t, i);
   /* region includes the frontier piece: an eligible symbolic token
      fires the frontier at its own position */
@@ -3087,7 +3073,7 @@ let rec complete_segment =
      * tiles complete in later passes against the materialized result */
     let last_content =
       List.foldi(partitioned, ~init=-1, ~f=(i, last, (sg, _, _)) =>
-        List.exists(sg, ~f=p => Option.is_some(Piece.is_tile(p))) ? i : last
+        has_content(sg) ? i : last
       );
     let (_, completed_parts) =
       partitioned
