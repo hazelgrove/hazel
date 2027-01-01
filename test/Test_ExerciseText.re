@@ -681,6 +681,7 @@ let edit_tests = {
       `Quick,
       () => {
         let z = edit("[1]", 2, Insert("["), ());
+        check(string, "edited text", "[[1]", text(z));
         for (i in 0 to last_field) {
           ignore(warns_iff_lossy(in_cell(i, z)));
         };
