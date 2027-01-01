@@ -2077,6 +2077,11 @@ let observations = () => {
       Alcotest.(check(bool))(src, true, Poly.equal(expected, actual));
     | _ => Alcotest.fail(src)
     };
+  expect_stop(
+    "a later arm ruled out by the prefix cannot block a choice",
+    false,
+    Test_Evaluator_Prelude.parse_exp("case 1::? | ? => 1 | [2] => 2 end"),
+  );
   raw_match("case (a=1,b=2) | (a=x,a=y) => x end", FinalPattern.Next);
   raw_match("case (a=1,a=2) | (a=x,a=y) => x end", Select);
   raw_match("case (a=1,?=2) | (a=x,a=y) => x end", Next);
@@ -2324,6 +2329,7 @@ let undefined_marks = {
 let tests = (
   "TypeSafety",
   [
+    holds_of(~speed=`Quick, "case 1 | ? => 1 | _ => 2 end"),
     Alcotest.test_case(
       "A hole can name a field in from_lvs but cannot supply a string",
       `Quick,
