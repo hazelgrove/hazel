@@ -651,7 +651,10 @@ let labeled_with = (label: Label.t, v: 'e): t('e) => {
         [Id.mk_implicit(), IdTagged.hole_site(label)],
         label.term,
       )
-    | _ => IdTagged.fresh(label.term)
+    | Label(_)
+    | Invalid(_)
+    | MultiHole(_)
+    | ExplicitNonlabel => IdTagged.fresh(label.term)
     };
   Labeled(IdTagged.IdTag.fresh(), l, v);
 };
