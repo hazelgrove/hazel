@@ -4166,6 +4166,8 @@ let normalize_tests = (
             true,
             phys_equal(tail, original),
           );
+        /* Tail identity is meaningful only for two names against one. Any
+           other shape fails the premise. */
         | _ => fail("expected Y = X and X = Int to have names")
         };
       },
