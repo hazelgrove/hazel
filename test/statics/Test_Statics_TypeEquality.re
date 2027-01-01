@@ -1863,7 +1863,9 @@ let check_precision = (~compatible, source) => {
   switch (Typ.meet(ctx, left, right)) {
   | None when compatible =>
     QCheck.Test.fail_report("no meet for compatible types")
-  | None => true
+  | None =>
+    String.equal(agreement(ctx, left, right), "no")
+    || QCheck.Test.fail_reportf("no meet despite agreement in %s", source)
   | Some(met) =>
     meet_refines_both(ctx, left, right, met)
     || QCheck.Test.fail_reportf(

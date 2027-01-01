@@ -1466,10 +1466,7 @@ let same_result = (cached, fresh) => {
         when
           Test_Evaluator_Prelude.value_comparison().equal(a.result, b.result) =>
       ()
-    | (ResultFail(Timeout), ResultFail(Timeout)) => ()
-    /* Only equal values or exhaustion of both step budgets establish
-       agreement. Any other outcome, even a shared evaluator error, must
-       fail so a new result form cannot pass without a comparison. */
+    /* Two timeouts leave no values to compare. */
     | _ =>
       wrong("fresh", "evaluation", "the cell and a new evaluation disagree")
     }
