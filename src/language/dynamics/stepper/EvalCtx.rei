@@ -2,7 +2,6 @@
    binder needs a transition and a test of the scope at the hole. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type term =
-  | Closure([@show.opaque] Environment.t(Exp.t), t)
   | Filter(TermBase.StepperFilterKind.t, t)
   | Seq1(t, DHExp.t)
   | Let1(Pat.t, t, DHExp.t)
