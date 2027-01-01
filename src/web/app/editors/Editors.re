@@ -572,9 +572,16 @@ module Selection = {
       Tutorial(TutorialsMode.Selection.clamp(~selection=s, m))
     | (Configuration(s), Config(m)) =>
       Configuration(ConfigurationMode.Selection.clamp(~selection=s, m))
+    | (Scratch(_), Config(_) | Tutorial(_) | Exercises(_))
+    | (Exercises(_), Scratch(_) | Documentation(_) | Config(_) | Tutorial(_))
+    | (Tutorial(_), Scratch(_) | Documentation(_) | Config(_) | Exercises(_))
     | (
-        Scratch(_) | Exercises(_) | Tutorial(_) | Configuration(_) | Assistant,
-        _,
+        Configuration(_),
+        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_),
+      )
+    | (
+        Assistant,
+        Scratch(_) | Documentation(_) | Config(_) | Tutorial(_) | Exercises(_),
       ) => selection
     };
 
