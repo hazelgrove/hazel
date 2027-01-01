@@ -193,13 +193,13 @@ let undo_past_opening =
     check(bool, "the undone edit is gone from the store", false, stored());
   });
 
-/* Undoing the switch takes the second mode off the screen. */
-let undo_of_a_mode_switch =
+/* Undoing the earlier edit takes the second mode off the screen. */
+let undo_across_modes =
   with_clean_store(() => {
     let m =
       run_all(
         open_in(Documentation),
-        [switch_mode(Tutorial), lesson_cell, paste, Save],
+        [paste, switch_mode(Tutorial), lesson_cell, paste, Save],
       );
     check(bool, "saved", true, in_store(Lessons));
     let _: History.Model.t = run_all(m, [undo, undo]);
@@ -804,7 +804,7 @@ let mode_menu_value = (m: History.Model.t): option(string) => {
 
 let mode_menu_follows_undo =
   with_clean_store(() => {
-    let m = run(open_in(Scratch), switch_mode(Documentation));
+    let m = run_all(open_in(Scratch), [paste, switch_mode(Documentation)]);
     check(
       option(string),
       "after the switch",
@@ -816,6 +816,13 @@ let mode_menu_follows_undo =
       "after undo",
       Some("Scratch"),
       mode_menu_value(run(m, undo)),
+    );
+    let restored = run_all(m, [undo, redo]);
+    check(
+      bool,
+      "redo restores the Scratch edit",
+      true,
+      marked(Test_Undo.text_of(restored)),
     );
   });
 
@@ -884,11 +891,18 @@ module Law = {
       ]
       @ after;
     };
+    /* Cross the mode boundary in both directions, including the return
+       to an edit covered by another mode's edit. */
+    let across_modes = {
+      let+ mode = oneof_list(EditorMode.[Scratch, Tutorial, Exercises]);
+      [Edit, GoToMode(mode), Edit, Undo, Undo, Redo, Redo, Undo];
+    };
     QCheck.make(
       ~print=QCheck.Print.list(show_step),
       ~shrink=QCheck.Shrink.list,
       oneof_weighted([
         (2, redo_elsewhere),
+        (1, across_modes),
         (1, list_size(int_range(1, 25), step)),
       ]),
     );
@@ -1045,7 +1059,10 @@ module Law = {
     let page = run(t.page, action);
     let (place, text) = on_screen(page);
     let seen = List.Assoc.add(t.seen, place, text, ~equal=Poly.equal);
-    let historic = !phys_equal(page.undo_stack, t.page.undo_stack);
+    /* A departure can complete the snapshot of an existing edit. The
+       traces here are shorter than the history cap. */
+    let historic =
+      List.length(page.undo_stack) > List.length(t.page.undo_stack);
     {
       page,
       seen,
@@ -1362,7 +1379,7 @@ let tests = (
     ),
     quick("redo elsewhere saves what it redoes", redo_elsewhere),
     quick("undo past a slide's first opening", undo_past_opening),
-    quick("undo of a mode switch", undo_of_a_mode_switch),
+    quick("undo across modes", undo_across_modes),
     quick("an edit alone does not save", editing_does_not_save),
     quick("an export saves the page first", export_saves_the_page),
     quick("an export takes what is stored", export_takes_what_is_stored),

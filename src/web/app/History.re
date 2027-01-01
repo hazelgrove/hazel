@@ -7,9 +7,15 @@ module Model = {
   type state = Page.Model.t;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type entry = {
+  type snapshot = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
+  };
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type entry = {
+    target: snapshot,
+    departed: option(snapshot),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -37,11 +43,63 @@ module Model = {
 module Update = {
   open Updated;
 
-  /* Undo and redo replace the page without Editors.Update.update. */
-  let restore = (~from: Model.state, state: Model.state): Model.state => {
+  let same_mode = (a: Model.state, b: Model.state) =>
+    EditorMode.equal(
+      Editors.Model.mode_of(a.editors),
+      Editors.Model.mode_of(b.editors),
+    );
+
+  /* Normally the live page is the other end of the top edit. Once we
+     leave its mode that page is no longer available. Remember it on
+     the edit itself, even if we visit several modes before returning. */
+  let other_end = (here: Model.snapshot, edit: Model.entry) =>
+    switch (edit.departed) {
+    | Some(saved) when !same_mode(saved.state, here.state) => saved
+    | Some(_)
+    | None => here
+    };
+
+  let leave =
+      (here: Model.snapshot, next, stack: list(Updated.t(Model.entry))) =>
+    switch (stack) {
+    | [x, ...rest] when !same_mode(here.state, next) =>
+      let departed = Some(other_end(here, x.model));
+      [
+        {
+          ...x,
+          model: {
+            ...x.model,
+            departed,
+          },
+        },
+        ...rest,
+      ];
+    | []
+    | [_, ..._] => stack
+    };
+
+  /* Undo and redo bypass Editors.Update. Save the mode we leave, then
+     account for any off-screen slides changed in the mode we restore.
+     Protect the next opposite edit before covering it with this one. */
+  let restore = (here: Model.snapshot, x: Updated.t(Model.entry), stack) => {
+    let state = x.model.target.state;
+    let target = other_end(here, x.model);
+    Haz3lcore.FocusEffect.restore(x.model.target.focus);
     SampleAnchor.restore_focus();
-    Editors.Store.save_left(~from=from.editors, state.editors);
-    Page.Model.keep_environment(~from, state);
+    Editors.Store.save_left(~from=here.state.editors, state.editors);
+    if (!phys_equal(here, target)) {
+      Editors.Store.save_left(~from=target.state.editors, state.editors);
+    };
+    let current = Page.Model.keep_environment(~from=here.state, state);
+    let reverse = {
+      ...x,
+      model:
+        Model.{
+          target,
+          departed: None,
+        },
+    };
+    (current, [reverse, ...leave(here, state, stack)]);
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -57,7 +115,11 @@ module Update = {
         model: Model.t,
       )
       : Updated.t(Model.t) => {
-    let focus = Haz3lcore.FocusEffect.capture();
+    let here =
+      Model.{
+        state: model.current,
+        focus: Haz3lcore.FocusEffect.capture(),
+      };
     switch (action) {
     | Globals(Undo) =>
       switch (model.undo_stack) {
@@ -65,23 +127,13 @@ module Update = {
         print_endline("Cannot undo");
         model |> Updated.raise_invalid_action;
       | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
+        let (current, redo_stack) = restore(here, x, model.redo_stack);
         {
           ...x,
           model: {
-            current: restore(~from=model.current, x.model.state),
+            current,
             undo_stack: rest,
-            redo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.redo_stack,
-            ],
+            redo_stack,
           },
         };
       }
@@ -91,22 +143,12 @@ module Update = {
         print_endline("Cannot redo");
         model |> Updated.raise_invalid_action;
       | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
+        let (current, undo_stack) = restore(here, x, model.undo_stack);
         {
           ...x,
           model: {
-            current: restore(~from=model.current, x.model.state),
-            undo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.undo_stack,
-            ],
+            current,
+            undo_stack,
             redo_stack: rest,
           },
         };
@@ -147,8 +189,8 @@ module Update = {
             ...current,
             model:
               Model.{
-                state: model.current,
-                focus,
+                target: here,
+                departed: None,
               },
           },
           ...model.undo_stack,
@@ -172,8 +214,8 @@ module Update = {
           ...current,
           model: {
             current: current.model,
-            undo_stack: model.undo_stack,
-            redo_stack: model.redo_stack,
+            undo_stack: leave(here, current.model, model.undo_stack),
+            redo_stack: leave(here, current.model, model.redo_stack),
           },
         };
       };

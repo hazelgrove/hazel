@@ -625,59 +625,83 @@ let tests = (
     test_case(
       "opening a documentation slide is not undoable",
       `Quick,
-      () => {
-        /* Switching modes is navigation, like switching slides: Cmd+Z
-           right after opening a docs slide must not restore the previous
-           mode's (here, empty scratch) editor */
+      TestStore.with_clean_store(() => {
+        let docs = snd(Editors.Store.doc_defaults());
+        List.iteri(List.take(docs, 2), ~f=(i, name) =>
+          TestStore.save_code_slide("doc", name, Int.to_string(i))
+        );
         let m0 = mk_model();
         let m1 = apply(m0, Editors(SwitchMode(Documentation)));
         let m2 = apply(m1, Editors(Scratch(SwitchSlide(1))));
-        let t2 = text_of(m2);
-        check(
-          bool,
-          "a documentation slide is open",
-          true,
-          !String.equal(t2, text_of(m0)),
-        );
+        check(string, "second documentation slide", "1", text_of(m2));
         check(int, "opening it pushed no undo entry", 0, undo_len(m2));
         switch (apply(m2, undo)) {
         | m3 => fail("undo restored another editor: " ++ text_of(m3))
         | exception Updated.InvalidAction => ()
         };
-      },
+      }),
     ),
     test_case(
-      "undo after an edit and a mode switch undoes the edit",
-      `Quick,
-      () => {
-        /* Navigation (mode switches, ShowConfig) pushes no undo entry, so
-           the only entry is the edit; undo from the new mode restores the
-           pre-edit state */
-        let m0 = mk_model();
-        let m1 = apply(m0, insert("x"));
-        let n1 = undo_len(m1);
-        List.iter(
-          [
-            ("Documentation", Editors.Update.SwitchMode(Documentation)),
-            ("Tutorial", SwitchMode(Tutorial)),
-            ("Exercises", SwitchMode(Exercises)),
-            ("Config", SwitchMode(Config)),
-            ("ShowConfig", ShowConfig(ColorScheme)),
-          ],
-          ~f=((name, action: Editors.Update.t)) => {
-            let m2 = apply(m1, Editors(action));
-            check(int, name ++ ": no undo entry pushed", n1, undo_len(m2));
-            let m3 = apply(m2, undo);
+      "mode navigation preserves undo and redo in both directions",
+      `Slow,
+      TestStore.with_clean_store(() => {
+        let initial = mk_model();
+        let first = apply(initial, insert("1"));
+        let second = apply(first, insert("2"));
+        let before = apply(second, undo);
+        check(string, "one edit remains", text_of(first), text_of(before));
+
+        /* Navigation leaves the same edits reachable in both directions. */
+        let navigate = (from: History.Model.t, action) => {
+          let after = apply(from, Editors(action));
+          let key = (m: History.Model.t) =>
+            Editors.Model.editor_key(m.current.editors);
+          let name = key(from) ++ " to " ++ key(after);
+          check(
+            bool,
+            name ++ " changed editor",
+            false,
+            String.equal(key(from), key(after)),
+          );
+          check(int, name ++ " undo depth", 1, undo_len(after));
+          check(int, name ++ " redo depth", 1, redo_len(after));
+          let check_page = (direction, expected, actual) => {
             check(
               string,
-              name ++ ": undo reverted the edit",
-              text_of(m0),
-              text_of(m3),
+              name ++ direction ++ " editor",
+              key(expected),
+              key(actual),
             );
-            check(int, name ++ ": undo stack drained", n1 - 1, undo_len(m3));
-          },
-        );
-      },
+            check(
+              string,
+              name ++ direction ++ " text",
+              text_of(expected),
+              text_of(actual),
+            );
+          };
+          let undone = apply(after, undo);
+          let redone = apply(after, redo);
+          check_page(" undo", initial, undone);
+          check_page(" redo", second, redone);
+          check_page(" undo then redo", first, apply(undone, redo));
+          check_page(" redo then undo", first, apply(redone, undo));
+          after;
+        };
+        List.fold(
+          [
+            Editors.Update.SwitchMode(Documentation),
+            SwitchMode(Tutorial),
+            SwitchMode(Exercises),
+            SwitchMode(Config),
+            SwitchMode(Scratch),
+            ShowConfig(ColorScheme),
+            ShowConfig(Shortcuts),
+          ],
+          ~init=before,
+          ~f=navigate,
+        )
+        |> ignore;
+      }),
     ),
   ],
 );
