@@ -160,7 +160,8 @@ module Model = {
 module Store = {
   exception Unsupported_format(string);
 
-  let version = "2";
+  /* Collapsed Problems sections can now name the Runtime category. */
+  let version = "3";
   let reject = () =>
     raise(
       Unsupported_format(
