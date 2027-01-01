@@ -1155,6 +1155,20 @@ let tests = [
           "Expecting type Int -> Bool but got inconsistent type a -> a",
         )
       ),
+      test_case(
+        "duplicate sum constructors do not crash or block hints",
+        `Quick,
+        () => {
+          check_has(
+            "let f : poly a -> (+ A((a, a)) + A((a, a, a))) = ? in (f : (+ A((Int, Int))))",
+            "needs a type argument, e.g. f@<Int>",
+          );
+          check_has(
+            "type S = + A((Int, Bool)) in let f : poly a -> (+ A(a) + A((a, a))) = ? in (f : S)",
+            "needs a type argument, e.g. f@<Int>",
+          );
+        },
+      ),
       ...type_argument_suggestion_law,
     ],
   ),

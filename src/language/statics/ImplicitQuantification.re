@@ -890,21 +890,34 @@ let example_instantiation =
             parts(arg, ana_arg);
             parts(result, ana_result);
           | (Prod(entries), Prod(ana_entries)) =>
-            List.iter2_exn(entries, ana_entries, ~f=(entry, ana_entry) =>
-              parts(TupleEntry.value(entry), TupleEntry.value(ana_entry))
-            )
+            switch (
+              List.iter2(entries, ana_entries, ~f=(entry, ana_entry) =>
+                parts(TupleEntry.value(entry), TupleEntry.value(ana_entry))
+              )
+            ) {
+            | Ok ()
+            | Unequal_lengths => ()
+            }
           | (Sum(ctrs), Sum(ana_ctrs)) =>
+            /* Match Compare.by_name: only the first variant of each name counts. */
+            let seen_ctrs = ref(String.Set.empty);
             List.iter(
               ctrs,
               ~f=
                 fun
-                | Variant(name, _, Some(arg)) =>
-                  ConstructorMap.get_entry(name, ana_ctrs)
-                  |> Option.join
-                  |> Option.iter(~f=parts(arg))
-                | Variant(_, _, None)
+                | Variant(name, _, payload) when !Set.mem(seen_ctrs^, name) => {
+                    seen_ctrs := Set.add(seen_ctrs^, name);
+                    switch (payload) {
+                    | Some(arg) =>
+                      ConstructorMap.get_entry(name, ana_ctrs)
+                      |> Option.join
+                      |> Option.iter(~f=parts(arg))
+                    | None => ()
+                    };
+                  }
+                | Variant(_)
                 | BadEntry(_) => (),
-            )
+            );
           /* Two consistent forms share parts only above or under a binder,
              in a signature or in an application with unknown head. */
           | _ => ()
