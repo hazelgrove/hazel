@@ -9059,7 +9059,7 @@ and utpat_to_info_map =
     (
       ~only_type,
       ~pending: Written.t=ref(None),
-      ~at_alias_head=false,
+      ~position=`Parameter,
       ~alias_kind: option(TypKind.t)=?,
       ~ctx,
       ~ancestors,
@@ -9069,8 +9069,8 @@ and utpat_to_info_map =
       m: Map.t,
     )
     : (Info.tpat, Map.t) => {
-  /* `at_alias_head`: this is the tpat of a `type … = …` declaration,
-     the only place the `T(a, b)` form (`TPat.Param`) is allowed.
+  /* Only a declaration can take a parameter list. Its head still names
+     the alias even when another parameter list intervenes.
      `alias_kind`: the alias's kind, as computed by `TyAlias`, or that of a
      `rec`, whose variable names it as an alias does.
      `duplicate_binders`: names bound more than once by the enclosing
@@ -9106,7 +9106,7 @@ and utpat_to_info_map =
       (
         [],
         Some(
-          at_alias_head
+          Poly.(position != `Parameter)
             ? Message.TypeAlias({
                 name,
                 kind: Option.value(alias_kind, ~default=TypKind.Type),
@@ -9117,7 +9117,7 @@ and utpat_to_info_map =
               }),
         ),
       );
-    | Param(head, _params) when !at_alias_head =>
+    | Param(head, _params) when Poly.(position != `Declaration) =>
       let name =
         TPat.head_name_of(head)
         |> Option.map(~f=TyVar.written)
@@ -9162,7 +9162,7 @@ and utpat_to_info_map =
       }
     | Tuple(_) => ([], Some(Message.Default))
     | Invalid(_)
-    | MultiHole(_) when !at_alias_head => (
+    | MultiHole(_) when Poly.(position == `Parameter) => (
         [TPatNotAVar(NotAParameter)],
         None,
       )
@@ -9206,19 +9206,13 @@ and utpat_to_info_map =
   | EmptyHole
   | Var(_) => leaf(m)
   | Param(head, params) =>
-    /* The head is a sibling AST node with its own tile id, and names the
-       alias, so it is an alias head too, of the alias's kind. Not a head that
-       has parameters itself: `type T(a)(b) = …` binds only `b`, so the inner
-       list is marked. Only `abs` writes a curried type function. */
-    let head_is_name =
-      switch (TPat.unwrap_parens(head).term) {
-      | Param(_) => false
-      | Var(_)
-      | Tuple(_)
-      | Parens(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => true
+    /* `type T(a)(b) = …` binds only b. Reject the inner list without
+       treating T as a parameter. */
+    let head_position =
+      switch (position) {
+      | `Declaration
+      | `AliasName => `AliasName
+      | `Parameter => `Parameter
       };
     let head_kind =
       switch (alias_kind) {
@@ -9229,7 +9223,7 @@ and utpat_to_info_map =
       utpat_to_info_map(
         ~pending,
         ~only_type,
-        ~at_alias_head=at_alias_head && head_is_name,
+        ~position=head_position,
         ~alias_kind=head_kind,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -9326,14 +9320,14 @@ and utpat_to_info_map =
       );
     add(~co_ctx=CoCtx.union(co_ctxs), m);
   | Parens(inner) =>
-    /* `Parens` is transparent — propagate `at_alias_head` and `alias_kind`
+    /* `Parens` is transparent — propagate `position` and `alias_kind`
        so e.g. `type (T(a)) = …` recognizes the inner `T(a)` as an alias
        head with the right kind. */
     let (inner, m) =
       utpat_to_info_map(
         ~pending,
         ~only_type,
-        ~at_alias_head,
+        ~position,
         ~alias_kind?,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -9525,7 +9519,7 @@ and type_decl_to_info_map =
   let head = (~alias_kind, ~definition_marks=?, m) =>
     utpat_to_info_map(
       ~only_type,
-      ~at_alias_head=true,
+      ~position=`Declaration,
       ~alias_kind,
       ~ctx,
       ~ancestors,
@@ -9715,7 +9709,7 @@ and sig_to_info_map =
         ~only_type,
         ~ctx,
         ~ancestors,
-        ~at_alias_head=true,
+        ~position=`Declaration,
         ~alias_kind=Sig.hidden_kind(snd(Typ.head_and_params(tp))),
         TPat.to_written(tp),
         m,

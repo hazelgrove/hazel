@@ -691,5 +691,26 @@ let theorem_name_marks = {
 
 let tests = (
   "Statics.Marks",
-  type_marks @ token_marks @ signature_name_marks @ theorem_name_marks,
+  type_marks
+  @ token_marks
+  @ [
+    Alcotest.test_case(
+      "An extra parameter list leaves the invalid alias name at the head",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        let src = "type 1(a)(b) = Int in 1";
+        let z = Parser.to_zipper(~root=Exp, src) |> Option.value_exn;
+        let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+        let infos = statics_unchecked(parsed.term);
+        Alcotest.(check(bool))(
+          src,
+          true,
+          every_invalid_name_has_an_error(parsed, infos),
+        );
+      },
+    ),
+  ]
+  @ signature_name_marks
+  @ theorem_name_marks,
 );
