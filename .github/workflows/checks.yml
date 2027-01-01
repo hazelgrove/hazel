@@ -232,6 +232,10 @@ jobs:
           extra=()
           if [ "$PART" = 0 ]; then
             extra+=(@test/test-support @scripts/runtest)
+            if [ "$COVERAGE" = true ]; then
+              # A cached small-stack report has no coverage file.
+              export HAZEL_TEST_RERUN="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            fi
           fi
           if [ "$COVERAGE" = true ]; then
             extra+=(--instrument-with bisect_ppx)
@@ -257,7 +261,15 @@ jobs:
           # Each shard writes one file, also an empty one.
           shopt -s nullglob
           files=(bisect*.coverage)
-          test "${#files[@]}" -eq $((FULL_TEST_SHARDS / PARTS))
+          expected=$((FULL_TEST_SHARDS / PARTS))
+          if [ "$PART" = 0 ]; then
+            # The small-stack suite runs under Dune, beside its JUnit report.
+            small=(_build/default/test/bisect*.coverage)
+            test "${#small[@]}" -eq 1
+            files+=("${small[@]}")
+            expected=$((expected + 1))
+          fi
+          test "${#files[@]}" -eq "$expected"
           mkdir "full-reports/coverage-$PART"
           mv "${files[@]}" "full-reports/coverage-$PART/"
           if [ "$PART" = 0 ]; then
@@ -325,7 +337,7 @@ jobs:
         run: |
           shopt -s nullglob
           files=(_build/full-reports/coverage-*/bisect*.coverage)
-          test "${#files[@]}" -eq "$FULL_TEST_SHARDS"
+          test "${#files[@]}" -eq $((FULL_TEST_SHARDS + 1))
           tar -xf _build/full-reports/sources.tar.zst
 
       # Informational, as in coverage.yml: a Codecov outage must not fail the run.
