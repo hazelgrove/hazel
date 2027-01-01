@@ -2809,12 +2809,7 @@ let rec definition_operand = (seg: t) =>
       | Secondary(_) => false
       | Projector({ syntax, _ }) =>
         definition_operand(Piece.unparenthesize(syntax))
-      | Tile({ form: Tok(word), _ })
-          when
-            Token.is_explicit_hole(word)
-            || Token.is_llm_hole(word)
-            || Token.is_implicit_hole_marker(word) =>
-        false
+      | Tile({ form: Tok(word), _ }) when Token.is_hole(word) => false
       | Tile(_) => Piece.is_convex(p)
       };
     operand || definition_operand(rest);
