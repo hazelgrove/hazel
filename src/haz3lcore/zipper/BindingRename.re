@@ -37,7 +37,6 @@ let variable_bindings = variables =>
   );
 
 let binding_slots = (info: Info.t) => {
-  let named = p => List.map(Pat.bindings(p), ~f=Option.some);
   let annotation = t =>
     variable_bindings(ImplicitQuantification.annotation_variables(t));
   let annotations = p => annotation(ImplicitQuantification.written_type(p));
@@ -49,17 +48,17 @@ let binding_slots = (info: Info.t) => {
       let (_, def) = SugaredLet.desugar(p, Exp.temp(EmptyHole));
       let (head, own) =
         ImplicitQuantification.quantify_pat(~ctx=Info.ctx_of(info), ~def, f);
-      named(f)
+      Pat.binding_slots(f)
       @ List.concat_map(args, ~f=param =>
           switch (param) {
-          | SugaredLet.Values(p) => named(p)
+          | SugaredLet.Values(p) => Pat.binding_slots(p)
           | Types(tp) => type_bindings(TPat.binders_of(tp))
           }
         )
       @ variable_bindings(own)
       @ annotations(head)
       @ Option.value_map(ret, ~default=[], ~f=annotation);
-    | None => named(p) @ annotations(p)
+    | None => Pat.binding_slots(p) @ annotations(p)
     };
   switch (info) {
   | InfoPat({ user_term, _ }) => values(user_term)
@@ -94,7 +93,7 @@ let changes = (before, after): result(list(change), string) => {
     );
   } else if (List.length(old_bindings) == List.length(new_bindings)) {
     Error(
-      "Cannot rewrite use sites: keep type parameter holes in the same positions.",
+      "Cannot rewrite use sites: keep type parameter holes, pattern holes and wildcards in the same positions.",
     );
   } else {
     let describe = bindings => {

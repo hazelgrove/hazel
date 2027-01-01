@@ -3,7 +3,7 @@ open Language;
 /* The old binder, if any, and its replacement. */
 type change = (option(Binding.t), Binding.t);
 /* Pair names by position, refusing edits that would shift uses across
-   a hole in a type parameter list. */
+   a hole or wildcard. */
 let changes: (Info.t, Info.t) => result(list(change), string);
 
 /* Supply a zipper with the replacement pattern, or use the same binder

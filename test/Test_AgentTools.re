@@ -4544,6 +4544,28 @@ let rename_and_path_safety_tests = (
         );
       },
     ),
+    test_case("a wildcard or hole keeps its argument position", `Quick, () =>
+      List.iter(
+        ["_", "?"],
+        ~f=slot => {
+          let code = "let f(x, y, " ++ slot ++ ") = y in f(1, 2, 3)";
+          expect_failure_mentioning(
+            code,
+            Update(Pattern, "f", "f(" ++ slot ++ ", a, b)"),
+            ["same positions"],
+            "moving " ++ slot,
+          );
+          check_rendered(
+            "keeping " ++ slot,
+            "let f(a, b, " ++ slot ++ ") = b in f(1, 2, 3)",
+            apply_and_render(
+              code,
+              Update(Pattern, "f", "f(a, b, " ++ slot ++ ")"),
+            ),
+          );
+        },
+      )
+    ),
     test_case("a function type parameter shadows an alias", `Quick, () =>
       check_rendered(
         "type parameter in the body",

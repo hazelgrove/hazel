@@ -292,11 +292,11 @@ let info_ids = (p: t): list(Id.t) =>
   | Asc(_) => IdTagged.ids(p)
   };
 
-let rec map_bindings = (dp: t, ~f: (Var.t, t) => 'a): list('a) =>
+let rec map_slots = (~unnamed, ~f, dp: t) =>
   switch (dp |> term_of) {
   | EmptyHole
   | MultiHole(_)
-  | Wild
+  | Wild => unnamed
   | Invalid(_)
   | Atom(_)
   | LabelLit(_)
@@ -305,24 +305,34 @@ let rec map_bindings = (dp: t, ~f: (Var.t, t) => 'a): list('a) =>
   | Asc(y, _)
   | Parens(y)
   | Projector(_, y)
-  | Ap(_, y) => map_bindings(y, ~f)
+  | Ap(_, y) => map_slots(~unnamed, ~f, y)
   | Var(name) => [f(name, dp)]
   | Tuple(dps) =>
     List.concat_map(
-      ~f=entry => map_bindings(TupleEntry.value(entry), ~f),
+      ~f=entry => map_slots(~unnamed, ~f, TupleEntry.value(entry)),
       dps,
     )
-  | Cons(dp1, dp2) => map_bindings(dp1, ~f) @ map_bindings(dp2, ~f)
-  | ListLit(dps) => List.concat_map(~f=map_bindings(~f), dps)
+  | Cons(dp1, dp2) =>
+    map_slots(~unnamed, ~f, dp1) @ map_slots(~unnamed, ~f, dp2)
+  | ListLit(dps) => List.concat_map(~f=map_slots(~unnamed, ~f), dps)
   | TypeParams(_) => []
   };
 
-let bindings = (dp: t): Binding.s =>
-  map_bindings(dp, ~f=(name, pat) =>
-    Binding.{
-      name,
-      id: rep_id(pat),
-    }
+let map_bindings = (dp, ~f) => map_slots(~unnamed=[], ~f, dp);
+
+let binding = (name, pat) =>
+  Binding.{
+    name,
+    id: rep_id(pat),
+  };
+
+let bindings = dp => map_bindings(dp, ~f=binding);
+
+let binding_slots = dp =>
+  map_slots(
+    ~unnamed=[None],
+    ~f=(name, pat) => Some(binding(name, pat)),
+    dp,
   );
 
 let bound_vars = (dp: t): list(Var.t) =>
