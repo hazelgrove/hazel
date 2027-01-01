@@ -966,6 +966,8 @@ let labeled_call_input = (infos: Statics.Map.t) =>
                  Option.is_some(TupleEntry.known_label_name(e))
                ) =>
            Some(Typ.has_unknown(Typ.head(ctx, ana)))
+         /* This aim needs both a surviving written tuple label and
+            the argument expression's expected type as evidence. */
          | _ => None
          }
        | _ => None
