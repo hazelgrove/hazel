@@ -10,16 +10,17 @@ open Language;
 
 let bits_testable = testable(Fmt.int64, Int64.equal);
 
+let hole_with = (~ann=?, e) =>
+  IdTagged.FreshGrammar.Typ.unknown(~ann?, Hole(MultiHole([Exp(e)])));
+
 /* `type_hole(x)`, with the same ids for every `x`. */
 let type_hole: float => Typ.t = {
   let typ_tag = IdTagged.IdTag.fresh();
   let exp_tag = IdTagged.IdTag.fresh();
   x =>
-    IdTagged.FreshGrammar.(
-      Typ.unknown(
-        ~ann=typ_tag,
-        Hole(MultiHole([Exp(Exp.float(~ann=exp_tag, x))])),
-      )
+    hole_with(
+      ~ann=typ_tag,
+      IdTagged.FreshGrammar.Exp.float(~ann=exp_tag, x),
     );
 };
 
@@ -73,8 +74,6 @@ let ana_signed_zero = (~from, ~to_) =>
 
 let context_of = ty =>
   Ctx.extend_alias(Ctx.empty, TyVar.of_written("T"), Id.mk(), ty);
-let hole_with = e =>
-  IdTagged.FreshGrammar.Typ.unknown(Hole(MultiHole([Exp(e)])));
 
 /* A context must still contribute its literal after a walk where the
    expected type already supplied that same object. */
