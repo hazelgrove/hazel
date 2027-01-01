@@ -1085,7 +1085,23 @@ let check_selection = (before: Zipper.t, a: Action.t, after) => {
   | AdjustIndent(_, AtBoundary) => check(Fn.id, "")
   | AdjustIndent(_, Always)
   | Format(_) => check(words, selected(before))
-  | _ => ()
+  | Insert(_)
+  | Reparse
+  | Buffer(_)
+  | Paste(_)
+  | Copy
+  | Cut
+  | Project(_)
+  | Move(_)
+  | Select(_)
+  | Unselect
+  | Destruct(_)
+  | Put_down
+  | ApplyCompletion(_)
+  | Introduce
+  | Probe(_)
+  | ToggleLineComment
+  | Structural(_) => ()
   };
 };
 
