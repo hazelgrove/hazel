@@ -208,28 +208,79 @@ let extract_entry =
   | Unlabeled(_) => None
   };
 
-/* Close any open signatures inside a row before running Ascriptions, which
- * reads closed signatures only. */
-let close_open_sigs = (e: Exp.t): Exp.t =>
-  Exp.map_term(
-    ~f_typ=
-      (continue, ty) =>
-        Typ.has_open_sig(ty) ? TypeDecl.close(Ctx.empty, ty) : continue(ty),
-    e,
-  );
+/* Close open signatures only in outer row ascriptions, leaving cell
+ * expressions untouched so scoped type names inside cells are not rewritten
+ * against an incomplete context. */
+let rec close_outer_ascs = (~ctx: Ctx.t, e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Parens(inner) => {
+      ...e,
+      term: Parens(close_outer_ascs(~ctx, inner)),
+    }
+  | Asc(inner, ty) =>
+    let ty = Typ.has_open_sig(ty) ? TypeDecl.close(ctx, ty) : ty;
+    {
+      ...e,
+      term: Asc(close_outer_ascs(~ctx, inner), ty),
+    };
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => e
+  };
 
-/* Peel Parens and push outer Asc wrappers into the tuple so labeled
- * entries surface in their normal shape. Revisit if elaboration changes
- * how it adds ascriptions to list rows. The rows are as written, and evaluation
- * reads closed signatures only. */
-let normalize_row = (e: Exp.t): Exp.t => {
-  let rec go = (~closed, e: Exp.t): Exp.t =>
+/* Peel Parens and push outer Asc wrappers one level into the tuple so labeled
+ * entries surface in their normal shape without descending into cell
+ * expressions. Revisit if elaboration changes how it adds ascriptions to list
+ * rows. */
+let normalize_row = (~ctx: Ctx.t, e: Exp.t): Exp.t => {
+  let rec go = (e: Exp.t): Exp.t =>
     switch (e.term) {
-    | Parens(inner) => go(~closed, inner)
+    | Parens(inner) => go(inner)
     | Asc(_, _) =>
-      let e = closed ? e : close_open_sigs(e);
-      let stepped = Ascriptions.transition_multiple(e);
-      phys_equal(stepped, e) ? e : go(~closed=true, stepped);
+      switch (Ascriptions.transition(~recursive=false, e)) {
+      | Some(stepped) when !phys_equal(stepped, e) => go(stepped)
+      | Some(_)
+      | None => e
+      }
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -273,25 +324,26 @@ let normalize_row = (e: Exp.t): Exp.t => {
     | Module(_)
     | ModuleExp(_) => e
     };
-  go(~closed=false, e);
+  go(close_outer_ascs(~ctx, e));
 };
 
-let parse_row = (e: Exp.t): option((list(option(string)), list(Exp.t))) =>
-  switch (normalize_row(e).term) {
+let parse_row =
+    (~ctx, e: Exp.t): option((list(option(string)), list(Exp.t))) =>
+  switch (normalize_row(~ctx, e).term) {
   | Tuple(ds) =>
     OptUtil.traverse(extract_entry, ds) |> Option.map(~f=List.unzip)
   | _ => None
   };
 
-let parse_table = (exp: Exp.t): option(table_data) =>
+let parse_table = (~ctx: Ctx.t=Ctx.empty, exp: Exp.t): option(table_data) =>
   switch (exp.term) {
   | ListLit(([first, ...rest], _)) =>
     open OptUtil.Syntax;
-    let* (header, first_row) = parse_row(first);
+    let* (header, first_row) = parse_row(~ctx, first);
     let* rest_rows =
       OptUtil.traverse(
         e => {
-          let* (h, row) = parse_row(e);
+          let* (h, row) = parse_row(~ctx, e);
           List.equal(Option.equal(String.equal), header, h)
             ? Some(row) : None;
         },

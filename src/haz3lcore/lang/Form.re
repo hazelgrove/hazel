@@ -385,13 +385,15 @@ let forms: list((family, def)) =
   );
 
 /* Prefixes of the grammar's operator delimiters, the operators included */
-let is_operator_prefix: Token.t => bool = {
-  let tbl =
+let (is_operator_prefix, max_op_prefix_bytes): (Token.t => bool, int) = {
+  let prefixes =
     delims
     |> List.filter(~f=Token.is_potential_operator)
-    |> List.concat_map(~f=Token.prefixes)
-    |> Hash_set.of_list((module String));
-  t => Hash_set.mem(tbl, t);
+    |> List.concat_map(~f=Token.prefixes);
+  let max_bytes =
+    List.fold(prefixes, ~init=0, ~f=(acc, t) => max(acc, String.length(t)));
+  let tbl = Hash_set.of_list((module String), prefixes);
+  (t => Hash_set.mem(tbl, t), max_bytes);
 };
 
 /* The symbols that can begin an operand: `-` of a negative number, `!`, `+` of
@@ -408,6 +410,81 @@ let prefix_operators: list(Token.t) =
      )
   |> Token.sort_uniq;
 
+let max_prefix_op_bytes: int =
+  List.fold(prefix_operators, ~init=0, ~f=(acc, op) =>
+    max(acc, String.length(op))
+  );
+
+let at_lt_prefix_after_first: bool =
+  List.exists(prefix_operators, ~f=op =>
+    String.is_substring("<", ~substring=op)
+  );
+
+let ascii_table = (f: string => bool): array(bool) =>
+  Array.init(128, ~f=i => f(String.of_char(Char.of_int_exn(i))));
+
+let ascii_is_op = ascii_table(Token.is_potential_operator);
+let ascii_is_name_start = ascii_table(Token.is_potential_operand);
+let ascii_is_name_cont =
+  ascii_table(s => Token.is_potential_operand("a" ++ s));
+let ascii_is_dot_cont =
+  ascii_table(s => Token.is_potential_operand("0." ++ s));
+
+let is_ascii_byte = (s: string): bool =>
+  String.length(s) == 1 && Char.to_int(s.[0]) < 128;
+
+let grapheme_is_op = (c: string): bool =>
+  is_ascii_byte(c)
+    ? ascii_is_op[Char.to_int(c.[0])] : Token.is_potential_operator(c);
+
+let grapheme_is_name_start = (c: string): bool =>
+  is_ascii_byte(c)
+    ? ascii_is_name_start[Char.to_int(c.[0])] : Token.is_potential_operand(c);
+
+let grapheme_is_name_cont = (c: string): bool =>
+  is_ascii_byte(c)
+    ? ascii_is_name_cont[Char.to_int(c.[0])]
+    : Token.is_potential_operand("a" ++ c);
+
+let grapheme_is_dot_cont = (c: string): bool =>
+  is_ascii_byte(c)
+    ? ascii_is_dot_cont[Char.to_int(c.[0])]
+    : Token.is_potential_operand("0." ++ c);
+
+let grapheme_is_digit = (c: string): bool =>
+  String.length(c) == 1 && Char.is_digit(c.[0]);
+
+let grapheme_is_digit_or_us = (c: string): bool =>
+  String.length(c) == 1 && (Char.is_digit(c.[0]) || Char.equal(c.[0], '_'));
+
+let grapheme_starts_dot_number = (c: string): bool =>
+  String.length(c) >= 1
+  && Char.equal(c.[0], '.')
+  && (String.length(c) == 1 || Token.is_potential_operand("0" ++ c));
+
+let keep_tail = (max_len: int, s: string): string => {
+  let len = String.length(s);
+  len <= max_len ? s : String.sub(s, ~pos=len - max_len, ~len=max_len);
+};
+
+type op_run_state = {
+  starts_gt: bool,
+  has_sep: bool,
+  has_at_lt: bool,
+  has_prefix_after_first: bool,
+  rest_tail: string,
+  last_is_at: bool,
+};
+
+type run_state =
+  | Empty
+  | Op(op_run_state)
+  | Digits
+  | DotNumber
+  | Name
+  | SinglePair(string)
+  | Closed;
+
 /* Could this string be one token? Character classes decide, except for a
  * run of two or more operator characters, which is one token iff:
  * - it contains no separator (`,` `;` join nothing), and
@@ -419,7 +496,23 @@ let prefix_operators: list(Token.t) =
  *   brackets).
  * Read from left to right, except that a negative exponent needs
  * the complete word on each side of the minus. See tokens_of_run. */
-let is_potential_token = (t: Token.t): bool =>
+let token_work = ref(0);
+
+let with_tokens_of_run_work = (f: unit => 'a): ('a, int) => {
+  let saved = token_work^;
+  token_work := 0;
+  Exn.protect(
+    ~f=
+      () => {
+        let res = f();
+        (res, token_work^);
+      },
+    ~finally=() => token_work := saved,
+  );
+};
+
+let is_potential_token = (t: Token.t): bool => {
+  token_work := token_work^ + String.length(t);
   if (Token.is_potential_operator(t)) {
     let operand_may_start_after_first = () => {
       let (_, rest) = Token.split_nth(t, 1);
@@ -448,6 +541,7 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_potential_operand(t)
     || Token.is_string_or_comment(t);
   };
+};
 
 /* Wait for the whole word after the minus. In 1e-5a the 5 belongs
    to 5a, so the minus remains subtraction. */
@@ -467,30 +561,204 @@ let join_exponents = reversed => {
 
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
- * another order, Settle cuts them like this too. */
-let tokens_of_run = (run: string): list(Token.t) =>
-  Token.to_list(run)
-  |> List.fold(~init=[], ~f=(tokens, char) =>
-       switch (tokens) {
-       /* The opening bracket of a type application stays whole even
-          when its first character had joined the preceding operator. */
-       | [last, ...before]
-           when
-             String.equal(char, "<")
-             && String.length(last) > 1
-             && String.is_suffix(last, ~suffix="@") => [
-           "@<",
-           String.drop_suffix(last, 1),
-           ...before,
-         ]
-       | [last, ...before] when is_potential_token(Token.append(last, char)) => [
-           Token.append(last, char),
-           ...before,
-         ]
-       | _ => [char, ...tokens]
-       }
-     )
-  |> join_exponents;
+ * another order, Settle cuts them like this too.
+ *
+ * Uses a single-pass state machine matching [is_potential_token] so long runs
+ * take linear time rather than re-scanning each prefix. */
+let is_ascii_name_run = (s: string, len: int): bool => {
+  let rec go = i =>
+    i >= len
+    || {
+      let b = Char.to_int(String.unsafe_get(s, i));
+      b < 128 && ascii_is_name_cont[b] && go(i + 1);
+    };
+  go(0);
+};
+
+let code_tokens = (run: string): list(Token.t) => {
+  let len = String.length(run);
+  if (len == 0) {
+    [];
+  } else if (len == 1 || is_ascii_name_run(run, len)) {
+    token_work := token_work^ + len;
+    [run];
+  } else {
+    let buf = Stdlib.Buffer.create(min(len, 64));
+    let tokens = ref([]);
+    let state = ref(Empty);
+    let flush = () =>
+      if (Stdlib.Buffer.length(buf) > 0) {
+        tokens := [Stdlib.Buffer.contents(buf), ...tokens^];
+        Stdlib.Buffer.clear(buf);
+      };
+    let start = (c: string) => {
+      Stdlib.Buffer.add_string(buf, c);
+      state :=
+        (
+          if (grapheme_is_op(c)) {
+            Op({
+              starts_gt: String.equal(c, ">"),
+              has_sep: String.equal(c, ",") || String.equal(c, ";"),
+              has_at_lt: false,
+              has_prefix_after_first: false,
+              rest_tail: "",
+              last_is_at: String.equal(c, "@"),
+            });
+          } else if (grapheme_is_digit(c)) {
+            Digits;
+          } else if (grapheme_is_name_start(c)) {
+            Name;
+          } else if (String.equal(c, "(")) {
+            SinglePair(")");
+          } else if (String.equal(c, "[")) {
+            SinglePair("]");
+          } else if (String.equal(c, "{")) {
+            SinglePair("}");
+          } else if (String.length(c) >= 1
+                     && (
+                       Char.equal(c.[0], '"')
+                       || Char.equal(c.[0], '#')
+                       || Char.equal(c.[0], '`')
+                     )) {
+            SinglePair(String.of_char(c.[0]));
+          } else {
+            Closed;
+          }
+        );
+    };
+    let restart = (c: string) => {
+      flush();
+      start(c);
+    };
+    List.iter(
+      Token.to_list(run),
+      ~f=c => {
+        token_work := token_work^ + String.length(c);
+        switch (state^) {
+        | Empty => start(c)
+        | Op(st) =>
+          /* The opening bracket of a type application stays whole even
+             when its first character had joined the preceding operator. */
+          if (String.equal(c, "<")
+              && Stdlib.Buffer.length(buf) > 1
+              && st.last_is_at) {
+            tokens :=
+              [
+                Stdlib.Buffer.sub(buf, 0, Stdlib.Buffer.length(buf) - 1),
+                ...tokens^,
+              ];
+            Stdlib.Buffer.clear(buf);
+            Stdlib.Buffer.add_string(buf, "@<");
+            state :=
+              Op({
+                starts_gt: false,
+                has_sep: false,
+                has_at_lt: true,
+                has_prefix_after_first: at_lt_prefix_after_first,
+                rest_tail: keep_tail(max_prefix_op_bytes, "<"),
+                last_is_at: false,
+              });
+          } else if (grapheme_is_op(c)) {
+            let has_sep =
+              st.has_sep || String.equal(c, ",") || String.equal(c, ";");
+            let has_at_lt =
+              st.has_at_lt || st.last_is_at && String.equal(c, "<");
+            let rest_tail_full = st.rest_tail ++ c;
+            let has_prefix_after_first =
+              st.has_prefix_after_first
+              || List.exists(prefix_operators, ~f=op =>
+                   String.is_suffix(rest_tail_full, ~suffix=op)
+                 );
+            let can_extend =
+              !has_sep
+              && (
+                Stdlib.Buffer.length(buf)
+                + String.length(c) <= max_op_prefix_bytes
+                && is_operator_prefix(Stdlib.Buffer.contents(buf) ++ c)
+                || !st.starts_gt
+                && !has_at_lt
+                && !has_prefix_after_first
+              );
+            if (can_extend) {
+              Stdlib.Buffer.add_string(buf, c);
+              state :=
+                Op({
+                  starts_gt: st.starts_gt,
+                  has_sep,
+                  has_at_lt,
+                  has_prefix_after_first,
+                  rest_tail: keep_tail(max_prefix_op_bytes, rest_tail_full),
+                  last_is_at: String.equal(c, "@"),
+                });
+            } else {
+              restart(c);
+            };
+          } else {
+            restart(c);
+          }
+        | Digits =>
+          if (grapheme_is_digit_or_us(c)) {
+            Stdlib.Buffer.add_string(buf, c);
+          } else if (grapheme_starts_dot_number(c)) {
+            Stdlib.Buffer.add_string(buf, c);
+            state := DotNumber;
+          } else if (grapheme_is_name_cont(c)) {
+            Stdlib.Buffer.add_string(buf, c);
+            state := Name;
+          } else {
+            restart(c);
+          }
+        | DotNumber =>
+          if (grapheme_is_dot_cont(c)) {
+            Stdlib.Buffer.add_string(buf, c);
+          } else {
+            restart(c);
+          }
+        | Name =>
+          if (grapheme_is_name_cont(c)) {
+            Stdlib.Buffer.add_string(buf, c);
+          } else {
+            restart(c);
+          }
+        | SinglePair(expected) =>
+          if (String.equal(c, expected)) {
+            Stdlib.Buffer.add_string(buf, c);
+            state := Closed;
+          } else {
+            restart(c);
+          }
+        | Closed => restart(c)
+        };
+      },
+    );
+    flush();
+    join_exponents(tokens^);
+  };
+};
+
+/* A hash starts a line or a nested block. Let the reader decide how
+   much it consumes, even when deleting a quote exposes a new hash. */
+let tokens_of_run = run =>
+  if (!Language.QuotedText.has_hash(run)) {
+    code_tokens(run);
+  } else {
+    let buf = Lexing.from_string(run);
+    let rec split = (start, rev) =>
+      switch (Stdlib.String.index_from_opt(run, start, '#')) {
+      | None =>
+        List.rev_append(rev, code_tokens(String.drop_prefix(run, start)))
+      | Some(pos) =>
+        let code = String.sub(run, ~pos=start, ~len=pos - start);
+        buf.lex_curr_pos = pos;
+        let comment = Language.QuotedText.next(buf);
+        token_work := token_work^ + String.length(comment);
+        split(
+          buf.lex_curr_pos,
+          [comment, ...List.rev_append(code_tokens(code), rev)],
+        );
+      };
+    split(0, []);
+  };
 
 /* Text exposed by cutting a comment can contain any number of tokens.
    Keep the same quoted texts whole as the file reader does. */

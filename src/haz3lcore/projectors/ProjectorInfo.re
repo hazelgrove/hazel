@@ -129,11 +129,12 @@ let mk_info =
     program_value: is_program_value(~tail, p.id, p.kind, p.model),
     syntax: Piece.unparenthesize(p.syntax),
     statics: info,
-    dynamics:
-      Dynamics.Map.lookup(p.id, dynamics)
+    dynamics: {
+      let id = FunctionSugar.sample_id(p.id, statics);
+      Dynamics.Map.lookup(id, dynamics)
       |> Option.bind(~f=samples => {
            let shown = Shown.of_run(sample_focus, dynamics);
-           Shown.line(p.id, shown)
+           Shown.line(id, shown)
            |> Option.map(~f=(line): Dynamics.Info.t =>
                 {
                   samples,
@@ -141,7 +142,8 @@ let mk_info =
                   shown,
                 }
               );
-         }),
+         });
+    },
     elaborated: {
       let (module P) = ProjectorInit.to_module(p.kind);
       if (P.elaborate_syntax) {

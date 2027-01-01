@@ -421,31 +421,38 @@ let tests = (
   "Statics.FunctionSugar",
   [
     test_case(
-      "a probe on a written header is visible to its enclosing expression",
+      "a probe on a written header targets the name and delivers samples",
       `Quick,
       () =>
       List.iter(
         [
-          "let f(x) = x in f",
-          "let f@<a> = 1 in f",
-          "module F@<a>(x:a) : a = x in F",
+          "let f(x) = x in f(1)",
+          "let f(x) : Int = x in f(1)",
+          "let f@<a> = 1 in f@<Int>",
+          "module F@<a>(x:a) : a = x in F@<Int>(1)",
           "{ let f@<a>(x:a) = x }",
           "{ module F(x:Int) = { let n = x } }",
         ],
         ~f=src => {
           open Language;
           let e = AtOnce.exp(src);
-          let id =
+          let (header_id, name_id) =
             switch (e.term) {
             | Let(p, _, _)
-            | Module([{ term: ModLet(p, _), _ }]) => Pat.rep_id(p)
+            | Module([{ term: ModLet(p, _), _ }]) => (
+                Pat.rep_id(p),
+                Pat.rep_id(SugaredLet.binder(p)),
+              )
             | ModuleExp(mp, _, _)
-            | Module([{ term: ModuleMod(mp, _), _ }]) => MPat.rep_id(mp)
+            | Module([{ term: ModuleMod(mp, _), _ }]) => (
+                MPat.rep_id(mp),
+                Pat.rep_id(SugaredLet.binder(MPat.to_pat(mp))),
+              )
             | _ => Alcotest.fail(src)
             };
-          let (m, _) =
+          let (m, elab) =
             Statics.mk(
-              ~probe_ids=Id.Map.singleton(id, ()),
+              ~probe_ids=Id.Map.singleton(header_id, ()),
               CoreSettings.on,
               Builtins.ctx_init(Some(Int)),
               e,
@@ -453,7 +460,7 @@ let tests = (
           switch (Id.Map.find_exn(m, Exp.rep_id(e))) {
           | InfoExp(info) =>
             Alcotest.(check(bool))(
-              src,
+              src ++ ": probe_targets non-empty",
               false,
               SubexpProbeTargets.equal(
                 info.probe_targets,
@@ -462,6 +469,47 @@ let tests = (
             )
           | _ => Alcotest.fail(src)
           };
+          /* Targeting the header resolves to the function name. */
+          Alcotest.(check(list(string)))(
+            src ++ ": target_subterm_ids resolves header to name",
+            [Id.to_string(name_id)],
+            Haz3lcore.ProbeTargets.target_subterm_ids(header_id, m)
+            |> List.map(~f=Id.to_string),
+          );
+          /* Evaluating with a probe on either header_id or target_subterm_ids
+             delivers the samples of the name. */
+          let run_samples = probe_id => {
+            let targets =
+              Haz3lcore.CachedStatics.compute_targets(
+                ~settings=CoreSettings.on,
+                ~term=e,
+                ~info_map=m,
+                ~probe_ids=Id.Map.singleton(probe_id, ()),
+              );
+            let (_, state) =
+              Evaluator.evaluate(
+                ~eval_info=EvalInfo.of_targets(targets),
+                ~env=Builtins.env_init,
+                elab,
+              );
+            let probe_map =
+              EvaluatorState.get_probes(state) |> Sample.Map.finalize;
+            Dynamics.Map.lookup(
+              FunctionSugar.sample_id(probe_id, m),
+              probe_map,
+            )
+            |> Option.value(~default=[]);
+          };
+          Alcotest.(check(bool))(
+            src ++ ": probing target_subterm_ids delivers samples",
+            true,
+            !List.is_empty(run_samples(name_id)),
+          );
+          Alcotest.(check(bool))(
+            src ++ ": probing header_id directly delivers samples",
+            true,
+            !List.is_empty(run_samples(header_id)),
+          );
         },
       )
     ),
