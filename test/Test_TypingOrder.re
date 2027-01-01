@@ -3871,6 +3871,7 @@ let annotated_child = {
       ),
     );
   let payload = "A(" ++ literal ++ ")";
+  let* prefix = oneof_list(["+ ", "+ + ", "+ + + "]);
   let* (annotation, rest) =
     oneof_list([
       ("A", " + B"),
@@ -3882,6 +3883,7 @@ let annotated_child = {
       ("+A + B", ""),
       ("+ A(Int) + B + C", ""),
       ("+A + B", " :: []"),
+      (prefix ++ "A", " :: []"),
       ("+ A", " - 2"),
       ("+ A(Int) + B", " == a"),
       ("+ A + B", " : ?"),
@@ -3952,6 +3954,7 @@ let annotation_groups_as_written = (text, control) => {
 /* Each generated annotation has a fast reading. */
 let annotated_child_reads_as_typed = ((text, control)) => {
   annotation_groups_as_written(text, control)
+  && tokens_read_as_typed(text)
   && reads_as_typed(text)
   && (
     fast_reader_accepts(text)
@@ -6087,13 +6090,25 @@ let tests = [
   ),
   (
     "Typing Order: Pieces In Any Order",
-    QuickAndSlow.law(
-      ~quick=4,
-      ~count=200,
-      "an annotation groups as written and loads and pastes as typed",
-      QCheck.make(~print=fst, annotated_child),
-      annotated_child_reads_as_typed,
-    )
+    [
+      Alcotest.test_case("consecutive leading pluses before cons", `Quick, () =>
+        Alcotest.(check(bool))(
+          "annotation_groups_as_written",
+          true,
+          annotation_groups_as_written(
+            "A : + + A :: []",
+            "(A : + + A) :: []",
+          ),
+        )
+      ),
+    ]
+    @ QuickAndSlow.law(
+        ~quick=4,
+        ~count=200,
+        "an annotation groups as written and loads and pastes as typed",
+        QCheck.make(~print=fst, annotated_child),
+        annotated_child_reads_as_typed,
+      )
     @ List.map(
         [
           "x:+A(1)",

@@ -215,11 +215,10 @@ let skip_secondary_and_grout = (p: Piece.t): bool =>
 let rec starts_sum = (seg: t) =>
   switch (seg) {
   | [Grout({ written: true, shape: Convex, _ }), ..._] => false
-  | [p, ...tl] when skip_secondary_and_grout(p) => starts_sum(tl)
+  | [Secondary(_) | Grout(_), ...tl] => starts_sum(tl)
   | [Tile(t), ..._] => Tile.has_label_of(t, Plus)
-  /* Only a tile can spell the leading plus. After skipping gaps, any
-     other piece blocks it, as does reaching the end of the segment. */
-  | _ => false
+  | [Projector(_), ..._]
+  | [] => false
   };
 
 let ends_a_type = (~in_exp, ~leading_plus, t: Tile.t) =>
