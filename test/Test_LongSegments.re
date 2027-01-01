@@ -1,29 +1,7 @@
 open Haz3lcore;
 
-/* A paste can make a segment of tens of thousands of pieces, and a browser's
-   stack has room for a few thousand frames. So no function that a paste goes
-   through may recurse along a segment. The tests run with eight times that
-   stack (run_node.sh), so leave about 1 MB for the test. Each of 28 calls
-   takes about a quarter MB. Allow for native frames and apply's temporary
-   stack too: filling more can crash Node before it calls f.
-
-   We test that Hazel finishes. Stack capacity varies even between runs:
-   with 28 calls on arm64, one frame per piece overflowed by 10,644 pieces
-   on Node 24 and by 13,000 on 27.0.0-alpha.0.6.0, even with compilation.
-   To recount, vary the depth of nested [list] around 0 under this filler
-   in fresh node --stack-size=8192 runs of len = l => l ? 1 + len(l[0]) : 0. */
+/* small_stack sets a limit independently of the rest of the suite. */
 let n = 17_000;
-let on_limited_stack: (unit => unit) => unit =
-  Js_of_ocaml.Js.Unsafe.js_expr(
-    {|(function (f) {
-        const args = new Array(32500).fill(0);
-        const go = (calls) =>
-          calls === 0
-            ? f(0)
-            : (function () { return go(calls - 1); }).apply(null, args);
-        return go(28);
-      })|},
-  );
 
 let tile = (~sort=Sort.Exp, label) =>
   Piece.mk_tile(Form.classify_label(sort, label), []);
@@ -51,13 +29,7 @@ let open_definitions = count =>
   );
 let unfinished = lazy(open_definitions(n));
 
-let safe = (~speed=`Quick, name, f) =>
-  Alcotest.test_case(name, speed, () =>
-    switch (on_limited_stack(f)) {
-    | () => ()
-    | exception Stack_overflow => Alcotest.fail("stack overflow")
-    }
-  );
+let safe = (~speed=`Quick, name, f) => Alcotest.test_case(name, speed, f);
 let on_each = (segs: list(Lazy.t(Segment.t)), f, ()) =>
   List.iter(~f=seg => ignore(f(Lazy.force(seg))), segs);
 
@@ -297,7 +269,8 @@ let tests = (
     safe(
       "re-indent a new line, as after a paste",
       on_each([lazy([linebreak(), ...Lazy.force(words)])], seg =>
-        LocalReformat.go_region(
+        LocalReformat.go(
+          ~before=None,
           ~before_pieces=Some(Id.Map.empty),
           Zipper.unzip(seg),
         )

@@ -53,6 +53,9 @@ let shift_continuation_rows: (int, t) => t;
 /* Where grapheme offset k of `before` lands in `after`, when the two
    differ only in the leading spaces of their lines. */
 let realign_offset: (~before: t, ~after: t, int) => int;
+/* If the parser had to close a string, quoted label or comment at EOF,
+   return the text before its opener and the missing delimiter. */
+let unclosed_at_end: t => option((t, char));
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
    its comment opened on, so it keeps its place relative to the `#`. Scan
@@ -77,8 +80,11 @@ let is_potential_operand: string => bool;
 let is_potential_operator: string => bool;
 let operator_extends: (~delimiter: t, t) => bool;
 let begins_with_potential_operator: string => bool;
+let int_value: string => option(Util.Bigint.t);
 let is_int: string => bool;
 let is_float: string => bool;
+let has_negative_exponent: t => bool;
+let operand_edge: (Util.Direction.t, t) => t;
 let is_livelit: string => bool;
 let parse_livelit: string => string;
 let is_var: string => bool;
@@ -93,6 +99,7 @@ let quote_label_when_necessary: string => string;
 let base_typs: list(string);
 let is_base_typ: string => bool;
 let is_typ_var: string => bool;
+let is_tpat_var: string => bool;
 let listlit_lbl: list(string);
 let empty_list: string;
 let is_empty_list: string => bool;

@@ -54,6 +54,11 @@ type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
+let is_dynamic: type_provenance => bool;
+
+let module_equations: list(mod_t) => list((tpat_t, typ_t));
+let signature_heads: list(sig_t) => list(tpat_t);
+
 /* The type a signature's item is written with: a type member's definition, or
    what a `let` or `module` item is ascribed. None if it is written without. */
 let typ_of_sig_item: sig_t => option(typ_t);
@@ -95,6 +100,29 @@ and Exp: {
   type t = exp_t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type deferral_position = deferral_position_t;
+  /* For passes over a program. [enter] can change scope for a line's body
+     and supply its rebuilding function. Otherwise [f_exp] must map
+     the line through its continuation, with the body already mapped. */
+  let program:
+    (
+      ~enter: ('s, t) => option(('s, t => t))=?,
+      ~f_exp: ('s, t => t, t) => t,
+      ~f_typ: ('s, Typ.t => Typ.t, Typ.t) => Typ.t,
+      ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+      ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
+      ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
+      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
+      ~f_rul: ('s, Rul.t => Rul.t, Rul.t) => Rul.t=?,
+      ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
+      ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      's,
+      t => t,
+      t
+    ) =>
+    t;
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
@@ -144,6 +172,17 @@ and Typ: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
   type sum_map = ConstructorMap.t(t);
+  /* Parens and Projector are transparent: code that inspects the head or
+     shape of a type without normalizing it must look through them. */
+  let strip_wrappers: t => t;
+
+  /* Only syntax and annotations. For the shape a type stands for use Typ.view. */
+  let written_term: t => term;
+  let with_term: (t, term) => t;
+  let unwrap_written: t => (term, term => t);
+  let ids: t => list(Util.Id.t);
+  let rep_id: t => Util.Id.t;
+  let fresh: term => t;
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
@@ -207,6 +246,13 @@ and TPat: {
      binds it, and the parameters, for `T`, `T(a, b)` and either in parentheses.
      None when it names no alias. */
   let alias_head: t => option((TyVar.t, t, list(t)));
+  let alias_names: list(t) => list(TyVar.t);
+
+  /* A literal re-export: T = T or T(a,b) = T(a,b). Its right hand side
+     sees the previous binding, as in an ordinary use of T here. */
+  let reexports: (t, typ_t) => bool;
+  let explicit_nonrec: t => bool;
+  let in_previous_scope: (t, typ_t) => bool;
 }
 
 and Rul: {
@@ -375,3 +421,21 @@ and StepperFilterKind: {
     t;
   let map: (Exp.t => Exp.t, t) => t;
 };
+
+let map_program:
+  (
+    ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
+    ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+    ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+    ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
+    ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
+    ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
+    ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
+    ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
+    ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+    ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+    ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
+    ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+    Any.t
+  ) =>
+  Any.t;

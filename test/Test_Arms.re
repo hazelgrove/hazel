@@ -181,32 +181,24 @@ let label_error_ids = (label: Language.Label.t): list(Id.t) =>
 let measured_projections = (editor: Editor.Model.t): list(projection) => {
   let { term_data, terms, measured, _ }: CachedSyntax.t = editor.syntax;
   Id.Map.to_alist(terms)
-  |> List.filter_map(~f=((id, any: Language.Any.t)) =>
-       switch (any) {
-       | Language.Grammar.Exp({ term: Dot(_, label), _ })
-       | Typ({
-           term: ProdProjection(_, label) | Path(Select(_, _, label)),
-           _,
-         })
-           when Id.equal(id, Language.Any.rep_id(any)) =>
-         let is_typ =
-           switch (any) {
-           | Typ(_) => true
-           | Exp(_)
-           | Pat(_)
-           | TPat(_)
-           | Rul(_)
-           | Drv(_)
-           | Mod(_)
-           | Sig(_)
-           | Hyp(_)
-           | MPat(_)
-           | Label(_)
-           | Any () => false
-           };
+  |> List.filter_map(~f=((id, any: Language.Any.t)) => {
+       let projection =
+         switch (any) {
+         | Language.Grammar.Exp({ term: Dot(_, label), _ }) =>
+           Some((false, label))
+         | Typ(ty) =>
+           switch (Language.Typ.written_term(ty)) {
+           | ProdProjection(_, label)
+           | Path(Select(_, _, label)) => Some((true, label))
+           | _ => None
+           }
+         | _ => None
+         };
+       switch (projection) {
+       | Some((is_typ, label)) when Id.equal(id, Language.Any.rep_id(any)) =>
          switch (
            TermData.root_tile(id, term_data),
-           Id.Map.find(measured.tiles, id),
+           Measured.shards(id, measured),
            TermData.extreme_measures(id, term_data, measured),
          ) {
          | (Some(dot_tile), Some([(0, dot_m)]), Some((term_l, term_r))) =>
@@ -220,21 +212,10 @@ let measured_projections = (editor: Editor.Model.t): list(projection) => {
              is_typ,
            })
          | _ => None
-         };
-       | Exp(_)
-       | Pat(_)
-       | Typ(_)
-       | TPat(_)
-       | Rul(_)
-       | Drv(_)
-       | Mod(_)
-       | Sig(_)
-       | Hyp(_)
-       | MPat(_)
-       | Label(_)
-       | Any () => None
-       }
-     );
+         }
+       | _ => None
+       };
+     });
 };
 
 let editor_of_src = (src: string): Editor.Model.t =>
@@ -403,6 +384,15 @@ let multiline_projection_draws_positive_shards =
       fail_prop(
         "multiline_projection_draws_positive_shards",
         "multiline projection drew no shards",
+      );
+    };
+    if (!
+          List.exists(shards, ~f=((_, m: Measured.measurement)) =>
+            m.last.row == proj.term_r.row
+          )) {
+      fail_prop(
+        "multiline_projection_draws_positive_shards",
+        "no shard reaches the label's row",
       );
     };
     List.iter(shards, ~f=((_, m: Measured.measurement)) =>
@@ -605,6 +595,54 @@ let projection_drawing_law = {
   );
 };
 
+/* Hold the dot and label fixed and change the receiver. Both the backing
+   and the arm must stay put. Moving the dot or growing the label must
+   change each of them. Compare the rendered shapes without relying on
+   a particular font or on the SVG path notation. */
+let simple_projection_error = () => {
+  let drawing = src => {
+    let editor = editor_of_src(src);
+    let syntax = editor.syntax;
+    let statics = Test_ProblemCollection.statics_of_editor(editor);
+    let info_map = statics.info_map;
+    let error_ids = statics.error_ids;
+    let drawn =
+      ErrorSites.drawn(~info_map, ~measured=syntax.measured, error_ids);
+    let proj =
+      List.find_exn(measured_projections(editor), ~f=p =>
+        mem_id(drawn, p.dot_id)
+      );
+    let nodes =
+      Web.Arms.Errors.nodes_of_id(
+        ~simple_indication=true,
+        ~font_metrics=Web.FontMetrics.init,
+        ~syntax,
+        ~completion=Web.Arms.lazy_completion(editor.state.zipper),
+        proj.dot_id,
+      );
+    check(int, src, 2, List.length(nodes));
+    List.map(nodes, ~f=n => H.to_string_html(H.unsafe_convert_exn(n)));
+  };
+  let compare = (before, long, short, after) => {
+    let draw = body => drawing(before ++ body ++ after);
+    check(
+      list(string),
+      "same dot and label on separate rows",
+      draw(long ++ ".\n  c"),
+      draw("  " ++ short ++ ".\n  c"),
+    );
+    let expected = draw(long ++ ".c");
+    check(list(string), "same .c", expected, draw("  " ++ short ++ ".c"));
+    List.iter([" " ++ short ++ ". c", long ++ ".cc"], ~f=body =>
+      List.iter2_exn(expected, draw(body), ~f=(a, b) =>
+        check(bool, "different postfix: " ++ body, false, String.equal(a, b))
+      )
+    );
+  };
+  compare("let t = (a=(b=1)) in ", "t.a", "t", "");
+  compare("type A = (a=Int, b=Int) in let x : ", "(A)", "A", " = ? in x");
+};
+
 let test_issue_3709_examples = () =>
   List.iter(
     [
@@ -660,6 +698,54 @@ let test_issue_3709_examples = () =>
 let tests = (
   "Arms",
   [
+    test_case(
+      "A simple projection error covers just the postfix",
+      `Quick,
+      simple_projection_error,
+    ),
+    test_case(
+      "a multiline error follows the selected literal",
+      `Quick,
+      () => {
+        let editor = editor_of_src("let a = 1 + \"red\nblue\" in a");
+        let syntax = editor.syntax;
+        let font_metrics = Web.FontMetrics.init;
+        let tile =
+          EditingPrelude.find_tiles(
+            t => String.contains(Tile.token(t, 0), '\n'),
+            syntax.segment,
+          )
+          |> List.hd_exn;
+        let outline = nodes =>
+          Virtual_dom.Vdom.Node.div(nodes)
+          |> H.unsafe_convert_exn
+          |> H.select(~selector="svg.shard path")
+          |> List.hd_exn
+          |> H.to_string_html;
+        check(
+          string,
+          "same outline in both indication styles",
+          outline(
+            Web.Highlight.of_segment(
+              ~measured=syntax.measured,
+              ~shape_map=syntax.shape_map,
+              ~font_metrics,
+              ~shape_init=Some(Convex),
+              ~clss=[],
+              [Tile(tile)],
+            ),
+          ),
+          outline(
+            Web.Arms.Errors.nodes_of_id(
+              ~font_metrics,
+              ~syntax,
+              ~completion=Web.Arms.lazy_completion(editor.state.zipper),
+              tile.id,
+            ),
+          ),
+        );
+      },
+    ),
     test_case("connectors at every small position", `Quick, test_connectors),
     test_case(
       "issue 3709 projection examples",
