@@ -1440,7 +1440,8 @@ module Law = {
       slide(i % List.length(scratchpads))
     | Tutorial(_) => lesson(i)
     | Exercises(_) => exercise(List.nth_exn(Lazy.force(exercises), i))
-    | Config(_) => assert(false)
+    | Config(m) =>
+      Editors(Configuration(SwitchConfig(i % List.length(m.configs))))
     };
 
   let take = (t: t, step): t =>

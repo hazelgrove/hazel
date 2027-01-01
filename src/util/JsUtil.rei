@@ -37,6 +37,7 @@ let focus_active_editor: unit => unit;
 let copy_text: string => unit;
 let show_copy_toast: unit => unit;
 let show_history_toast: string => unit;
+let hide_history_toast: unit => unit;
 let write_clipboard: string => Ui_effect.t(unit);
 let read_clipboard: unit => Ui_effect.t(string);
 let find_ancestor_with_class:

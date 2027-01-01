@@ -772,7 +772,7 @@ let with_notice = f => {
   module Js = Js_of_ocaml.Js;
   let el =
     Js.Unsafe.eval_string(
-      {|({textContent: "", classList: {add(){}, remove(){}}})|},
+      {|({textContent: "", classList: {visible:false,add(){this.visible=true}, remove(){this.visible=false}}})|},
     );
   let get = id =>
     String.equal(Js.to_string(id), "history-toast") ? Js.some(el) : Js.null;
@@ -780,7 +780,10 @@ let with_notice = f => {
     FakePage.document(),
     [("getElementById", Js.Unsafe.inject(Js.wrap_callback(get)))],
     () =>
-    f(() => Js.to_string(Js.Unsafe.get(el, "textContent")))
+    f(() =>
+      Js.to_bool(Js.Unsafe.get(Js.Unsafe.get(el, "classList"), "visible"))
+        ? Js.to_string(Js.Unsafe.get(el, "textContent")) : ""
+    )
   );
 };
 
@@ -805,6 +808,13 @@ let history_notice =
         refused(other, undo, "Nothing to undo");
         refused(redo_elsewhere, redo, "Nothing to redo");
         refused(empty, redo, "Nothing to redo");
+        let _ = apply(edited, undo);
+        check(
+          string,
+          "successful undo dismisses the empty redo notice",
+          "",
+          message(),
+        );
       });
     }),
   );

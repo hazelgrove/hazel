@@ -115,8 +115,8 @@ let with_clean_tutorial_state = f => {
 /* Switching to Config opens both editors. For the sidebar checks only
    their mode matters, so give them short saved programs. The full run
    also exercises the built-in slides. */
-let small_config = () =>
-  if (QuickAndSlow.is_quick_run) {
+let small_config = (~always=false, ()) =>
+  if (always || QuickAndSlow.is_quick_run) {
     let slides =
       List.map(ConfigurationMode.Model.all_of_config_type, ~f=kind =>
         (

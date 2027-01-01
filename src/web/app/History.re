@@ -380,8 +380,13 @@ module Update = {
       JsUtil.show_history_toast(undo ? "Nothing to undo" : "Nothing to redo");
       return_quiet(model);
     | Some(({ model: entry, _ } as x, rest)) =>
+      JsUtil.hide_history_toast();
       Haz3lcore.FocusEffect.restore(entry.focus);
-      WorkerClient.cancel();
+      /* A rename leaves the live editor and its pending work in place. */
+      switch (entry.scope) {
+      | Layout({ change: Renamed, _ }) => ()
+      | _ => WorkerClient.cancel()
+      };
       SampleAnchor.restore_focus();
       let editors = restore_editors(from, entry);
       let current =
@@ -439,6 +444,9 @@ module Update = {
           action,
           model.current,
         );
+      if (current.historic) {
+        JsUtil.hide_history_toast();
+      };
       let editors = model.current.editors;
       let update = (undo_stack, redo_stack) => {
         ...current,

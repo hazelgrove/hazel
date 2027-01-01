@@ -6,8 +6,19 @@ open Haz3lcore;
 open Web;
 open Test_EditSequence;
 
-let state = (m: History.Model.t) =>
-  Page.Update.get_editor(m.current).editor.state;
+let state = (m: History.Model.t) => {
+  let main = () => Page.Update.get_editor(m.current).editor.state;
+  /* The theorem is read-only. Law.cell edits the lemmas beside it. */
+  switch (m.current.editors) {
+  | Exercises(exercises) =>
+    switch (ExercisesMode.Model.get_current(exercises)) {
+    | Theorem(e) => e.cells.lemmas.editor.editor.state
+    | Code(_)
+    | Derivation(_) => main()
+    }
+  | _ => main()
+  };
+};
 
 /* The inline suggestion is a comment with a generated id. Compare the
    text a Tab would take. Recalculation can allocate a fresh id. */
@@ -338,13 +349,9 @@ module SlideHistory = {
         ~shrink=QCheck.Shrink.list,
         {
           let* last = int_range(1, 2);
-          let mode =
-            oneof_list(
-              quick
-                ? EditorMode.[Documentation, Scratch]
-                : EditorMode.[Tutorial, Documentation, Exercises, Scratch],
-            );
-          let change = map(m => Law.GoToMode(m), mode);
+          let modes =
+            quick ? EditorMode.[Documentation, Scratch] : EditorMode.all;
+          let change = map(m => Law.GoToMode(m), oneof_list(modes));
           let* suffix =
             list_size(
               int_range(4, 25),
@@ -354,7 +361,10 @@ module SlideHistory = {
             quick
               ? return(EditorMode.Documentation)
               : oneof_list(EditorMode.[Tutorial, Documentation]);
-          let+ elsewhere = change;
+          let+ elsewhere =
+            oneof_list(
+              List.filter(modes, ~f=m => !EditorMode.equal(m, first)),
+            );
           /* Guarantee edits on both sides of a visit and a return with redo. */
           Law.[
             GoToMode(first),
@@ -364,7 +374,8 @@ module SlideHistory = {
             Edit(2),
             GoTo(0),
             Undo,
-            elsewhere,
+            GoToMode(elsewhere),
+            Edit(3),
             GoToMode(first),
             GoTo(0),
             Redo,
@@ -392,6 +403,7 @@ module SlideHistory = {
       QCheck.Test.fail_report("undo or redo switched slides");
     };
     switch (a, b) {
+    | (Config(x), Config(y)) => unchanged(x.current, x.configs, y.configs)
     | (Tutorial(x), Tutorial(y)) =>
       unchanged(x.current, x.exercises, y.exercises)
     | (Exercises(x), Exercises(y)) =>
@@ -413,6 +425,32 @@ module SlideHistory = {
     };
   };
 
+  /* A missing navigation step must not turn a multi-slide test into a
+     test of one slide. */
+  let visit = (m, action: Page.Update.t) => {
+    let next = run(m, action);
+    let editors = next.current.editors;
+    let reached =
+      switch (action) {
+      | Editors(SwitchMode(mode)) =>
+        EditorMode.equal(mode, Editors.Model.mode_of(editors))
+      | Editors(
+          Scratch(SwitchSlide(i)) | Configuration(SwitchConfig(i)) |
+          Tutorial(SwitchExercise(i)) |
+          Exercises(SwitchExercise(i)),
+        ) =>
+        i == Editors.Model.current_index(editors)
+      | _ => assert(false)
+      };
+    if (!reached) {
+      QCheck.Test.fail_reportf(
+        "navigation failed: %s",
+        Page.Update.show(action),
+      );
+    };
+    next;
+  };
+
   let take = (observe, m, step: Law.step) => {
     let m = run(m, Law.cell(m));
     let play = (key: Test_EditSequence.key, action) => {
@@ -425,14 +463,16 @@ module SlideHistory = {
       let text = Int.to_string(n);
       let edited =
         play(Edit(Paste(text)), Globals(ActiveEditor(Paste(text))));
-      if (String.equal(Test_Undo.text_of(m), Test_Undo.text_of(edited))) {
+      let text_of = m =>
+        Printer.of_zipper(~holes="", ~concave_holes="", state(m).zipper);
+      if (String.equal(text_of(m), text_of(edited))) {
         QCheck.Test.fail_report("paste did not change the slide");
       };
       edited;
-    | GoTo(i) => run(m, Law.go_to(m, i))
+    | GoTo(i) => visit(m, Law.go_to(m, i))
     | GoToMode(mode) =>
       EditorMode.equal(mode, Editors.Model.mode_of(m.current.editors))
-        ? m : run(m, switch_mode(mode))
+        ? m : visit(m, switch_mode(mode))
     | Undo =>
       let after = play(Undo, undo);
       only_current(m, after);
@@ -455,9 +495,11 @@ module SlideHistory = {
   let holds = steps =>
     TestStore.with_clean_store(
       () => {
-        ignore(
-          List.fold(steps, ~init=Law.start(steps).page, ~f=take(start())),
-        );
+        let initial = Law.start(steps).page;
+        if (List.mem(steps, Law.GoToMode(Config), ~equal=Poly.equal)) {
+          Test_SidebarDefaults.small_config(~always=true, ());
+        };
+        ignore(List.fold(steps, ~init=initial, ~f=take(start())));
         true;
       },
       (),
