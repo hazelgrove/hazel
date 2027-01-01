@@ -329,19 +329,20 @@ module Store = {
     | Config(_) => None
     };
 
-  /* A slide kept in memory shares the outgoing agent even across a rename. */
-  let replace_agent = (~old, agent, next: Model.t) => {
+  /* Restoring a timeline preview can copy the agent. Its conversation
+     stays shared, even across a rename. Keep the restored preview. */
+  let replace_agent = (~old: Agent.Model.t, agent, next: Model.t) => {
     let replace = (m: ScratchMode.Model.t) => {
       ...m,
       scratchpads:
         List.map(m.scratchpads, ~f=s =>
           switch (s.kind) {
-          | Code(c) when phys_equal(c.agent, old) => {
+          | Code(c) when phys_equal(c.agent.chat_system, old.chat_system) => {
               ...s,
               kind:
                 Code({
                   ...c,
-                  agent,
+                  agent: ScratchMode.Model.with_preview(~from=c.agent, agent),
                 }),
             }
           | Code(_)

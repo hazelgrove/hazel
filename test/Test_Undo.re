@@ -1289,6 +1289,40 @@ let tests = (
       }),
     ),
     test_case(
+      "redo to another slide retires the request but keeps the preview",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let two = apply(mk_model(), Editors(Scratch(AddSlide)));
+        let original = apply(two, insert("1"));
+        let viewing = apply(original, preview(0, "2"));
+        let elsewhere = apply(viewing, Test_SaveLeft.slide(0));
+        let waiting = Test_SaveLeft.busy(apply(elsewhere, undo));
+        let id = chat_id(waiting);
+        let back = apply(apply(waiting, redo), Test_SaveLeft.slide(1));
+        check(
+          bool,
+          "request retired",
+          true,
+          Option.is_none(scratchpad_of(back).agent.awaiting_response),
+        );
+        let late = apply(back, assistant(llm_reply("late", id)));
+        check(bool, "reply dropped", false, says(late, id, "late"));
+        check(string, "preview", "2", text_of(late));
+        check(
+          option(int),
+          "active node",
+          Some(0),
+          scratchpad_of(late).agent.active_timeline_node,
+        );
+        check(
+          string,
+          "restore original",
+          "1",
+          text_of(apply(late, assistant(RestoreOriginal))),
+        );
+      }),
+    ),
+    test_case(
       "undo and redo restore the timeline preview with the program",
       `Quick,
       () => {
