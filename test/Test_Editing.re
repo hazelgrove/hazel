@@ -5388,6 +5388,57 @@ let char_selection_tests = [
     },
   ),
   test_case(
+    "Cmd+D checks visible boundaries across multi-token and smart-rounded selections",
+    `Quick,
+    () => {
+      let expand = z => perform(z, [Select(Term(Current))]);
+      let z = parse_with_caret("(¦abc+def)");
+      /* Multi-token partial selections whose pieces already match abc+def
+         must round up to abc+def first, then escalate to (abc+def). */
+      List.iter(
+        [
+          ("bc+de", mv_r(1) @ sel_r(5)),
+          ("bc+de", mv_r(6) @ sel_l(5)),
+          ("bc+def", mv_r(1) @ sel_r(6)),
+          ("abc+de", sel_r(6)),
+        ],
+        ~f=((expected, steps)) => {
+          let part = perform(z, steps);
+          check(string, "initial selection", expected, copied_text(part));
+          let whole = expand(part);
+          check(string, "enclosing sum", "(§abc+def¦)", printer(whole));
+          check(
+            string,
+            "enclosing parens",
+            "§(abc+def)¦",
+            printer(expand(whole)),
+          );
+        },
+      );
+      /* A smart-rounded selection starts at an inner anchor but renders at
+         the outer token edge, so Cmd+D escalates straight to the parent. */
+      let smart_steps = (d, n) =>
+        List.init(n, ~f=_ => Action.Select(Resize(Local(d, BySmart))));
+      List.iter(
+        [
+          ("(a¦bc+def)", Direction.Right, 4),
+          ("(abc+de¦f)", Direction.Left, 4),
+        ],
+        ~f=((src, dir, n)) => {
+          let smart = perform(parse_with_caret(src), smart_steps(dir, n));
+          check(bool, "smart_rounded", true, smart.selection.smart_rounded);
+          check(string, "visible sum", "abc+def", copied_text(smart));
+          check(
+            string,
+            "smart-rounded escalates to parens",
+            "§(abc+def)¦",
+            printer(expand(smart)),
+          );
+        },
+      );
+    },
+  ),
+  test_case(
     "Word, line and document selection start inside a token",
     `Quick,
     () => {
