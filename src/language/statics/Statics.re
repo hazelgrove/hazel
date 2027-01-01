@@ -1320,13 +1320,14 @@ and uexp_to_info_map_core =
     };
     (ended, m);
   };
-  /* The type of a pattern outside of it. What it asks of its own names nothing
-     there can say. */
+  /* Only the pattern's own names end here. Hidden names already present
+     in its type or context still distinguish earlier modules. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
     Path.result(
       ~ctx,
+      ~inner,
       ~only_type,
-      ~ana=syn,
+      ~ana=ty,
       ~expected=syn,
       ~typ=ty,
       Known.nothing,
