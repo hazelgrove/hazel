@@ -1692,6 +1692,10 @@ let separate_lines =
           holds(term_of(Order.read_whole(expected)), z),
         );
       };
+      /* A quick run types every other text, and pastes the rest. */
+      let in_turn = (entry, i, _) =>
+        !QuickAndSlow.is_quick_run
+        || Bool.equal(Poly.(entry == Order.Typed), i % 2 == 0);
       List.iter(
         [Order.Typed, Pasted],
         ~f=entry => {
@@ -1704,7 +1708,8 @@ let separate_lines =
               ("module M = {", "let x = 1", "let y = 2 in y } in M"),
               ("1:{", "let x", "let y}"),
               ("1:{", "type T=Int", "let y:T}"),
-            ],
+            ]
+            |> List.filteri(~f=in_turn(entry)),
             ~f=((prefix, first, last)) => {
               let z =
                 Order.enter(entry, Zipper.init(), first ++ "\n" ++ last);
@@ -1715,7 +1720,8 @@ let separate_lines =
             },
           );
           List.iter(
-            [("(2)", "1(2)"), ("-2", "1-2")],
+            [("(2)", "1(2)"), ("-2", "1-2")]
+            |> List.filteri(~f=in_turn(entry)),
             ~f=((suffix, body)) => {
               let z =
                 Order.enter(
@@ -1730,7 +1736,8 @@ let separate_lines =
             },
           );
           List.iter(
-            ["{1;\n  2}", "{1;#c#\n  2}", "1:{let x;\n  let y}"],
+            ["{1;\n  2}", "{1;#c#\n  2}", "1:{let x;\n  let y}"]
+            |> List.filteri(~f=in_turn(entry)),
             ~f=text => {
               let z = Order.enter(entry, Zipper.init(), text);
               let at = String.index_exn(text, ';');
