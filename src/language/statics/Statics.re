@@ -5354,6 +5354,8 @@ and uexp_to_info_map_core =
               ty_p: ty,
               own_ty: ty,
             }
+          /* Restoring this spelling needs a checked type and a single name for
+             that exact export. */
           | _ => b
           };
         let (f, m) =
