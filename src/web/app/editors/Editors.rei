@@ -38,6 +38,7 @@ module Store: {
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
+  let link_followed: Model.t => unit;
   /* Retires work on the departing slide and saves what left the screen. */
   let leave: (~from: Model.t, Model.t) => Model.t;
   let reset:
