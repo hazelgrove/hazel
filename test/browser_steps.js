@@ -1,12 +1,13 @@
 "use strict";
 const {execFileSync} = require("node:child_process");
-const {launchBrowser, shortcut} = require("./run_browser");
+const {launchBrowser, shortcut, primaryModifier} = require("./run_browser");
 const {laws, noError, caret, afterKey, nearestClick, pointerLaws,
   shown, undoRedo, cutPaste, emptySelection, layout} = require("./browser_laws");
 const shrink = require("./browser_shrink");
 const url = process.argv[2];
 const seed = Number(process.env.BROWSER_SEED ?? 4197);
 const count = Number(process.env.BROWSER_COUNT ?? 48);
+const first = Number(process.env.BROWSER_FIRST ?? 1);
 
 // One stream of gestures independent of the QCheck program stream.
 function random(seed) {
@@ -49,18 +50,22 @@ function sequence([source, name, item, proof], below) {
     case 1: return {viewport, documentation: below(12),
       steps: times(() => below(3) ? view() : {slide: below(12)})};
   }
+  // An undo before the first edit could undo setup and expose the previous case.
   const keys = ["1", "x", "Space", "Enter", "Backspace", "Delete", "ArrowLeft", "ArrowDown",
-    "Shift+ArrowLeft", "Shift+ArrowRight", "Alt+f", ...["z","Shift+z","x","c","v"].map(shortcut)];
-  const step = () => ({...pick([view(), {drag: [below(30), below(30)]},
-    {key: pick(keys)}, {key: pick(keys)}, {key: pick(keys)}]), pause: below(4) === 0});
-  return {viewport, source, steps: times(step)};
+    "Shift+ArrowLeft", "Shift+ArrowRight", "Alt+f", ...["x", "c", "v"].map(shortcut)];
+  const steps = times(() => ({...pick([view(), {drag: [below(30), below(30)]},
+    {key: pick(keys)}, {key: pick(keys)}, {key: pick(keys)}]), pause: below(4) === 0}));
+  return {viewport, source, steps: steps.flatMap(step =>
+    ["x", "1"].includes(step.key) && !below(3)
+      ? [step, {key: shortcut("z")}, {key: shortcut("Shift+z")}] : [step])};
 }
 
 const frames = page => page.evaluate(() => new Promise(done =>
   requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
 async function settle(page) {
-  await page.evaluate(async () => {
+  // Playwright's action timeout is only a guard against a hung page.
+  await page.waitForFunction(async () => {
     await document.fonts.ready;
     // Bonsai queues layout during rAF. Read after ResizeObserver has drained
     // it, in the task immediately following each paint.
@@ -69,19 +74,21 @@ async function settle(page) {
       channel.port1.onmessage = done;
       requestAnimationFrame(() => channel.port2.postMessage(null));
     });
-    const deadline = performance.now() + 30000;
     for (let quiet = 0; quiet < 2;) {
       await painted();
-      if (performance.now() > deadline) throw Error("Page did not settle");
       const moving = document.getAnimations().some(a =>
         a.playState === "running" && Number.isFinite(a.effect.getComputedTiming().endTime));
       quiet = window.hazelBusy() || moving ? 0 : quiet + 1;
     }
     channel.port1.close();
     channel.port2.close();
+    return true;
+  });
+  const message = await page.evaluate(() => {
     return document.querySelector(".hsod,.error-msg")?.innerText ??
       (document.querySelector("#main") ? null : document.querySelector("#page")?.innerText);
-  }).then(message => { if (message != null) page.errors.push(message); });
+  });
+  if (message != null) page.errors.push(message);
   noError(page.errors);
 }
 
@@ -173,7 +180,7 @@ async function hover(page, {hover, name, side}) {
   const r = await ref.boundingBox();
   const x = r.x + r.width * side, y = r.y + r.height / 2;
   await page.mouse.move(0, 0);
-  const modifier = shortcut("").slice(0, -1);
+  const modifier = primaryModifier;
   await page.keyboard.down(modifier);
   try {
     await page.mouse.move(x, y);
@@ -235,7 +242,7 @@ async function display(page, kind) {
       await token.scrollIntoViewIfNeeded();
       await settle(page);
       const r = await token.boundingBox();
-      await page.mouse.click(r.x + r.width/2, r.y + r.height/2);
+      await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
       await settle(page);
       await page.locator(".proof-button", {hasText: "Cases/Induction"}).click();
       break;
@@ -306,7 +313,8 @@ async function run(page, example) {
   try {
     await start(page, example);
     for (const [i, step] of example.steps.entries()) {
-      const check = step.key && !step.key.includes("+") && (step.pause || !example.steps[i+1]?.key);
+      const check = step.key && (!step.key.includes("+") || step.key.startsWith("Shift+Arrow"))
+        && (step.pause || !example.steps[i + 1]?.key);
       const before = check && await page.evaluate(caret);
       await perform(page, step);
       if (check) {
@@ -352,14 +360,16 @@ function examples() {
   if (!Number.isSafeInteger(seed) || !Number.isSafeInteger(count) || count < 1)
     throw Error("Expected integer BROWSER_SEED and positive BROWSER_COUNT");
   if (process.env.BROWSER_REPLAY) return [JSON.parse(process.env.BROWSER_REPLAY)];
+  if (!Number.isSafeInteger(first) || first < 1) throw Error("Expected positive BROWSER_FIRST");
+  const end = first + count - 1;
   const sources = execFileSync(process.execPath, ["--require", "./test/idb_stub.js",
-      "_build/default/test/browser_programs.bc.js", seed, count], {
-        encoding: "utf8", env: {...process.env, QCHECK_SEED: String(seed)}, maxBuffer: 64e6,
+      "_build/default/test/browser_programs.bc.js", seed | 0, end], {
+        encoding: "utf8", env: {...process.env, QCHECK_SEED: String(seed | 0)}, maxBuffer: 64e6,
       })
     .trim().split("\n").filter(s => s.startsWith('['));
-  if (sources.length !== count) throw Error("Missing generated programs");
+  if (sources.length !== end) throw Error("Missing generated programs");
   const below = random(seed);
-  return sources.map(s => sequence(JSON.parse(s), below));
+  return sources.map(s => sequence(JSON.parse(s), below)).slice(first - 1);
 }
 
 async function main() {
@@ -374,16 +384,17 @@ async function main() {
     };
     const page = await open(browser);
     for (const [i, example] of cases.entries()) {
-      if (process.env.BROWSER_TRACE) console.log(i+1, JSON.stringify(example));
+      if (process.env.BROWSER_TRACE) console.log(first + i, JSON.stringify(example));
       const error = await run(page, example);
       if (!error) continue;
       if (process.env.BROWSER_TRACE) console.log("observed", JSON.stringify(error.actual)?.slice(0,500));
-      console.error("FAIL", error.property, "sequence", i+1, JSON.stringify(example));
+      console.error("FAIL", error.property, "sequence", first + i, JSON.stringify(example));
       await page.context().close();
       const {example:small, failure, unstable} = process.env.BROWSER_REPLAY || error.property === "driver"
         ? {example, failure:error} : await shrink(example, error, replay);
       if (unstable) console.error("Did not reproduce in a new page");
-      console.error((process.env.BROWSER_KNOWN ? "BROWSER_KNOWN=1 " : "") + "BROWSER_REPLAY='" + JSON.stringify(small).replaceAll("'", "'\\''") +
+      const flags = process.env.BROWSER_KNOWN ? "BROWSER_KNOWN=1 " : "";
+      console.error(flags + "BROWSER_REPLAY='" + JSON.stringify(small).replaceAll("'", "'\\''") +
         "' node test/run_browser.js random");
       console.error(failure.property, JSON.stringify({actual:failure.actual, expected:failure.expected}));
       process.exitCode = 1;

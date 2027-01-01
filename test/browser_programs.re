@@ -15,7 +15,14 @@ let draw = (seed, index) => {
   let source =
     switch (QCheck.Gen.int_bound(2, state)) {
     | 0 =>
-      Programs.gen(~one_result=true, {...Programs.running, size}, state)
+      Programs.gen(
+        ~one_result=true,
+        {
+          ...Programs.running,
+          size,
+        },
+        state,
+      )
     | 1 =>
       QCheck_Util.arb_exp_full(~size, ~fuel=1, ()).gen(state)
       |> QCheck_Util.show_core_exp
@@ -28,7 +35,12 @@ let draw = (seed, index) => {
   let (name, item) = Test_Evaluator_ModuleLaws.gen_literal_item(state);
   print_endline(
     Yojson.Safe.to_string(
-      `List([`String(source), `String(name), `String(item), `String(proof)]),
+      `List([
+        `String(source),
+        `String(name),
+        `String(item),
+        `String(proof),
+      ]),
     ),
   );
 };

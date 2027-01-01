@@ -202,7 +202,7 @@ async function main() {
   }
 }
 
-module.exports = { launchBrowser, serveDir, shortcut };
+module.exports = { launchBrowser, serveDir, shortcut, primaryModifier };
 
 if (require.main === module) {
   main().catch(e => { console.error(e); process.exitCode = 1; });

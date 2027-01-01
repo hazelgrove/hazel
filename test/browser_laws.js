@@ -84,8 +84,10 @@ function shown() {
     if (!code) throw new Error("Missing editor code");
     const text = code.cloneNode(true);
     for (const hole of text.querySelectorAll(".empty-hole")) hole.replaceWith("⬡");
+    // The same outlines can be appended in a different order on reload.
+    // Compare their locations, keeping repeated outlines at the same spot.
     const marks = kind => all(e, "." + kind + " .shard", m =>
-      [m.style.left, m.style.top, m.style.width, m.style.height, m.getAttribute("viewBox")]);
+      [m.style.left, m.style.top, m.style.width, m.style.height, m.getAttribute("viewBox")]).sort();
     return {text: text.textContent, errors: marks("errors"), warnings: marks("warnings")};
   };
   return {
@@ -114,7 +116,6 @@ async function laws(page, probe, reload) {
   finished(await page.evaluate(pending));
   freshLoad(edited, await page.evaluate(shown));
 }
-
 
 // A click selects the closest character boundary on the pointed row.
 function nearestClick(point, caret) {
@@ -171,7 +172,6 @@ const deletedDigit4187 = (key, first, last, after) =>
   key === "cut" && cleared4187(after) && /^\d{3}\u200b$/.test(first) &&
   last === first.slice(0, 2) + "\u200b";
 
-
 // Rows contain their contents. Wide code can scroll inside a narrower box.
 function fitsRow(boxes) {
   requireThat("fitsRow", boxes.filter(b => b.overflow > 1), []);
@@ -192,13 +192,13 @@ function boxes() {
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height) continue;
       const row = parent ? el.closest(parent).getBoundingClientRect() : screen;
-      const overflow = Math.max(0, row.left-r.left, r.right-row.right, row.top-r.top, r.bottom-row.bottom,
-        el.closest(".induction-scrut") ? r.right-pane.right : 0);
-      const x = r.left + r.width/2, y = r.top + r.height/2;
+      const overflow = Math.max(0, row.left - r.left, r.right - row.right, row.top - r.top, r.bottom - row.bottom,
+        el.closest(".induction-scrut") ? r.right - pane.right : 0);
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
       const visible = x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom;
-      const hit = visible && document.elementFromPoint(x,y);
+      const hit = visible && document.elementFromPoint(x, y);
       const wideProof = !!el.closest(".induction-scrut") && !el.querySelector(".code-scroll");
-      result.push({selector, overflow, wideProof, cover: hit && !el.contains(hit) && hit.outerHTML.slice(0,80)});
+      result.push({selector, overflow, wideProof, cover: hit && !el.contains(hit) && hit.outerHTML.slice(0, 80)});
     }
   }
   // The context menu deliberately covers the code until dismissed.
@@ -219,7 +219,6 @@ async function layout(page, required) {
   const seen = await page.evaluate(boxes);
   if (required && !seen.some(b => b.selector.includes(required)))
     requireThat("displayed", seen.map(b => b.selector), required);
-  if (process.env.BROWSER_TRACE && required) console.log(JSON.stringify(seen));
   // #4186: the induction input lacks its own horizontal scroll box.
   fitsRow(seen.filter(b => !omitKnown || !b.wideProof));
   uncovered(seen);

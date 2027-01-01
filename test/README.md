@@ -124,11 +124,30 @@ Only returned results count as compared.
     make test-perf
     ```
 
-- **Run the browser tests (`test/layout_browser.js` and `test/fold_browser.js`):**
+- **Run the browser tests**
     ```sh
     make test-browser
+    make test-browser BROWSER_PARTS=random BROWSER_SEED=4197 BROWSER_COUNT=48
     ```
-    Builds the release web app, serves it on a free loopback port, and runs both suites in headless Chromium (`$CHROMIUM`, or the pinned browser installed by `npx playwright-core install chromium`). Pass a part name on the command line (such as `node test/layout_browser.js URL undoDrawer` or `node test/run_browser.js undoDrawer`) to run one part alone.
+    This builds the release app, serves it on loopback and runs layout, fold and
+    random tests in headless Chromium. Install the pinned browser with
+    `npx playwright-core install chromium` or set `CHROMIUM` to an executable.
+    After building, use `node test/run_browser.js --list` to see the parts
+    or `node test/run_browser.js random` to run just the browser laws.
+
+    A settled editor should look like a fresh load. The other checks cover
+    errors and continued input, caret and scrolling, pointing and definitions,
+    history and clipboard, and row bounds and hit targets. The default seed is
+    4197. Set `BROWSER_TRACE=1` to print each starting program and its gestures.
+    To repeat case 12 alone, set `BROWSER_FIRST=12 BROWSER_COUNT=1` with the
+    same seed. A failure prints a shortened `BROWSER_REPLAY` command. Run it
+    from the repo root. Coordinates and window sizes are CSS pixels. Token
+    and documentation indices start at zero, exercise numbers at one.
+
+    Use `BROWSER_KNOWN=1` to include the scroll to the old typing margin
+    (#4182), missing definition underlines (#3184), empty copy and cut
+    (#4187), and the overflowing induction input (#4186).
+    These exceptions apply only to the affected observations.
 
 ### 2. Using the run_tests Script
 
