@@ -342,14 +342,10 @@ let step_target = (~measured, ~info_map, app_id, fn_def_id) => {
   };
   let* (body_id, param_anchors, literal_param) =
     switch (binding) {
-    /* A binding without parameters can select a library function.
-       Its reference is no substitute for an inaccessible recording. */
+    /* An indirect binding can select any function or none at all.
+       Only a local recording identifies a body to enter. */
     | None
-    | Some((_, [], None)) =>
-      switch (fn_def_id) {
-      | Some(id) => definition(id)
-      | None => binding
-      }
+    | Some((_, [], None)) => Option.bind(fn_def_id, ~f=definition)
     | Some((_, [_, ..._], _))
     | Some((_, [], Some(_))) => binding
     };

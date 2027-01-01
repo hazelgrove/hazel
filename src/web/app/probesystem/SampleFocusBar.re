@@ -35,6 +35,14 @@ let body_target = (~measured, ~info_map, frame: CallStack.frame) => {
       let* head = Sample.Focus.call_head(info);
       let id = Exp.rep_id(head);
       switch (head.term) {
+      /* A parameter has no defining expression. A let whose definition
+         failed resolution above must not send us back to its binder. */
+      | Var(_)
+          when
+            Option.is_some(
+              ProbeTargets.static_callee_body_id(info_map, info),
+            ) =>
+        None
       | Var(_)
       | Constructor(_, _) =>
         Statics.Map.lookup(id, info_map)

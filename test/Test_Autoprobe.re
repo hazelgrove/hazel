@@ -689,25 +689,40 @@ let recorded_calls =
     )
   );
 
-let step_into_tests = [
+let no_definition = (~name, ~program, ~recording, ()) =>
   test_case(
-    "a wrapped alias cannot enter a recorded library body",
+    name,
     `Quick,
     () => {
       open Test_Evaluator_ProbeFocus;
-      let ed = load("let g = map in\n(g)([1], fun x -> x)");
+      let ed = load(program);
       let id = probe_on_row(ed, 1);
-      let sample = List.hd_exn(samples_of(ed, id));
-      let frame = Option.value_exn(sample.frame);
+      let sample =
+        List.find_exn(samples_of(ed, id), ~f=s => s.origin == Probe);
+      let sample =
+        switch (recording) {
+        | `BeforeEval => {
+            ...sample,
+            frame: None,
+          }
+        | `Library
+        | `NoDefinition => sample
+        };
+      let frame = CallStack.frame_at(id, sample.frame);
       check(
         bool,
-        "library recording",
-        true,
+        "recorded definition",
+        recording == `Library,
         Option.is_some(frame.fn_def_id),
       );
       let { syntax, info_map, z, _ } = ed;
       check_menu(~syntax, ~info_map, sample, None);
-      let selected = click(ed, z, 1, 0);
+      let selected =
+        SampleFocusPerform.capture(
+          z,
+          Sample.capture_of_sample(sample),
+          ap_id_of(ed, id),
+        );
       check_breadcrumb(
         ~measured=syntax.measured,
         ~info_map,
@@ -716,6 +731,32 @@ let step_into_tests = [
       );
       check_step(~syntax, ~info_map, z, frame, None, None);
     },
+  );
+
+let step_into_tests = [
+  no_definition(
+    ~recording=`NoDefinition,
+    ~name="an unresolved conditional has no function to enter",
+    ~program="let g = if ? then (fun x -> x) else (fun y -> y) in\n(g)(1)",
+    (),
+  ),
+  no_definition(
+    ~recording=`NoDefinition,
+    ~name="a builtin alias without a definition has no local body",
+    ~program="let g = print in\n(g)(1)",
+    (),
+  ),
+  no_definition(
+    ~name="a module alias before evaluation has no recorded target",
+    ~program="module M = { let f = fun x -> x; let g = f } in\nM.g(1)",
+    ~recording=`BeforeEval,
+    (),
+  ),
+  no_definition(
+    ~name="a wrapped alias cannot enter a recorded library body",
+    ~program="let g = map in\n(g)([1], fun x -> x)",
+    ~recording=`Library,
+    (),
   ),
   step_into(
     ~name="the call returning a literal enters its own written parameter",
