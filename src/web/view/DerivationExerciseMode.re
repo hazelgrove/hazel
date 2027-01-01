@@ -230,13 +230,14 @@ module Update = {
         },
       })
     | UpdateTitle(title) =>
-      Updated.return_quiet(
+      Updated.return(
+        ~scroll=Never,
         {
           ...model,
           editors: DerivationExercise.update_title(model.editors, title),
         },
-        ~is_edit=true,
       )
+      |> Updated.step_if_changed(String.equal, model.editors.title, title)
     | UpdateModuleName(module_name) =>
       Updated.return(
         {
@@ -246,6 +247,11 @@ module Update = {
         },
         ~is_edit=true,
       )
+      |> Updated.step_if_changed(
+           String.equal,
+           model.editors.module_name,
+           module_name,
+         )
     | UpdatePrompt(prompt) =>
       Updated.return(
         {
@@ -254,6 +260,7 @@ module Update = {
         },
         ~is_edit=true,
       )
+      |> Updated.step_if_changed(String.equal, model.editors.prompt, prompt)
     };
   };
 

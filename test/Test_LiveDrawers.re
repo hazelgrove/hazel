@@ -1032,37 +1032,34 @@ module Replay = {
     Drawn.C.Model.mk(
       Editor.Model.mk(Test_TailProbe.zipper(src), ~root=Exp),
     );
-  /* Run the actual worker handler with slices delivered immediately. */
+  /* Run the actual worker, whose slices take so long that each can stream. */
   let through_worker = (~on_stream=(_, _) => (), request) => {
-    open FakePage;
-    open WorkerServer;
-    let answers = ref([]);
-    let post = data =>
-      switch (Active.decode_response(data)) {
-      | Stream({ key, update, _ }) => on_stream(key, update)
-      | Result({ response, _ }) => answers := response @ answers^
-      | _ => ()
-      };
-    with_props(
-      window,
-      [
-        ("onmessage", Js.Unsafe.inject(Js.null)),
-        ("postMessage", Js.Unsafe.inject(Js.wrap_callback(post))),
-        ("setTimeout", Js.Unsafe.eval_string("(f => f())")),
-      ],
-      () => {
-        install_message_handler();
-        let data = Active.encode_request(Evaluate(request));
-        let event = Js.Unsafe.obj([|("data", Js.Unsafe.inject(data))|]);
-        let () =
-          Js.Unsafe.meth_call(
-            window,
-            "onmessage",
-            [|Js.Unsafe.inject(event)|],
+    module Loop = Test_WorkerServer.Loop;
+    Loop.with_worker((~send, ~take_posted) => {
+      send(request);
+      let rec go = () => {
+        let answers =
+          List.concat_map(take_posted(), ~f=message =>
+            switch (message) {
+            | WorkerServer.ServerMessage.Stream({ key, update, _ }) =>
+              on_stream(key, update);
+              [];
+            | Result({ response, _ }) => response
+            | Ack(_)
+            | Coverage(_) => []
+            }
           );
-        answers^;
-      },
-    );
+        if (Loop.queued^ == 0) {
+          answers;
+        } else {
+          /* in ms, as much as the worker ever waits before it streams */
+          Loop.now := Loop.now^ +. 1000.;
+          Loop.run_slice();
+          answers @ go();
+        };
+      };
+      go();
+    });
   };
 
   let with_worker = f => {
@@ -1336,13 +1333,6 @@ module Replay = {
         require(
           "one request for the whole run",
           Option.is_none(WorkerClient.latest_request^),
-        );
-        /* Undo can restore the same pending page after that result
-           has already been consumed. Now it needs another request. */
-        ignore(calc(start));
-        require(
-          "a consumed result is no longer queued",
-          Option.is_some(WorkerClient.latest_request^),
         );
       | _ =>
         Alcotest.fail("expected exactly one acknowledgement and one answer")

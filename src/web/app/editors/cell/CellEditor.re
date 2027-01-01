@@ -113,10 +113,27 @@ module Update = {
         ...model,
         editor,
       };
-    | ResultAction(Answer(_, _))
+    | ResultAction(Answer(request_id, answer))
         when Option.is_some(model.editor.statics.catch_up) =>
-      /* During deferred checking the old request id still matches. */
-      Updated.return_quiet(model)
+      /* During deferred checking the old request id still matches. If the
+         program turns out to be the same, it has to be asked for again. */
+      Updated.return_quiet(
+        switch (answer) {
+        | UpdateResult(_) => {
+            ...model,
+            result: EvalResult.Model.drop_answer(request_id, model.result),
+          }
+        | StartStreamingEval
+        | MergeStreamingEval(_)
+        /* An answer is one of these three (EvalRequest.send). */
+        | Answer(_)
+        | ToggleStepper
+        | StepperAction(_)
+        | ProbeStepperAction(_)
+        | EvalEditorAction(_)
+        | TheoremsAction(_) => model
+        },
+      )
     | ResultAction(action) =>
       let updated =
         EvalResult.Update.update(

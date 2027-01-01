@@ -76,7 +76,11 @@ module Model: {
   /* The run that `dynamics` come from. */
   let run: t => Language.Dynamics.run;
   let pending_eval_ids: t => Language.EvalWorklist.t;
+  /* Whether this is the request that the model waits for. */
   let takes_answer: (int, t) => bool;
+  /* The model does without the answer to this request: once its program is
+     checked it asks again. */
+  let drop_answer: (int, t) => t;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
 };
@@ -88,9 +92,11 @@ module Update: {
     | ProbeStepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
+    /* The worker has taken the request. */
     | StartStreamingEval
     | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
-    /* Each worker action carries the number of the request it answers. */
+    /* What the worker says to the request of this number: one of the three
+       above. Ignored by a model that did not ask it. */
     | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
   let applies_to_read_only: t => bool;

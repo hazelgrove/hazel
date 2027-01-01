@@ -29,17 +29,9 @@ module Update = {
       (before: Model.t, u: Updated.t(Model.t)): Updated.t(Model.t) => {
     let pin = (m: Model.t) =>
       m.editor.state.zipper.refractors.sample_focus.pinned;
-    let changed =
-      !
-        Option.equal(
-          List.equal(Language.Id.equal),
-          pin(u.model),
-          pin(before),
-        );
-    {
-      ...u,
-      historic: u.historic || changed,
-    };
+    let equal = Option.equal(List.equal(Language.Id.equal));
+    u.historic
+      ? u : Updated.step_if_changed(equal, pin(before), pin(u.model), u);
   };
 
   /* A SetModel is an undo step only if undo would visibly restore
@@ -58,12 +50,8 @@ module Update = {
           idx,
         );
       switch (old_model) {
-      | Some(old_model) when String.equal(old_model, new_model) => {
-          ...u,
-          historic: false,
-        }
       | Some(old_model) => {
-          ...u,
+          ...Updated.step_if_changed(String.equal, old_model, new_model, u),
           drag:
             Option.map(drag, ~f=id =>
               Updated.{

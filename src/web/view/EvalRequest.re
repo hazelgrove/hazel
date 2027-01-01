@@ -27,10 +27,8 @@ let send = (t: t, ~pos_of_key, ~dispatch) =>
         EvalResult.Update.Answer(request_id, action),
       );
     WorkerClient.request(
-      {
-        request_id,
-        batch: List.rev(batch),
-      },
+      ~request_id,
+      List.rev(batch),
       ~on_result=
         List.iter(~f=((key, result)) =>
           answer(

@@ -1,6 +1,294 @@
 open Alcotest;
 open Web;
 open Test_Undo;
+module SlicedWorker = {
+  open PlayedWorker;
+  /* Use the same page and cells as Late results, but run the actual
+     worker one slice at a time, with delivery and application separate. */
+  let with_page = f =>
+    PlayedWorker.with_page((page, ~run as _, ~finish as _) =>
+      Test_WorkerServer.Loop.with_client((~receive) => {
+        let run = n => {
+          for (_ in 1 to n) {
+            if (Test_WorkerServer.Loop.queued^ > 0) {
+              Test_WorkerServer.Loop.run_slice();
+            };
+          };
+          receive();
+          settle(page);
+        };
+        let drain = () => {
+          ignore(Test_WorkerServer.Loop.drain());
+          receive();
+          settle(page);
+        };
+        let finish = () => {
+          drain();
+          refresh(page);
+          drain();
+        };
+        f(page, ~run, ~finish, ~receive);
+      })
+    );
+
+  /* What a user and the worker do, in any order. The page applies an answer only
+   * at an `Apply`, so that one can wait while the user undoes. */
+  type step =
+    | Digit(int)
+    | Refresh /* the statics debounce fires */
+    | Slice /* the worker runs one */
+    | Receive /* the page gets what the worker has posted */
+    | Apply /* the page applies the first action that waits */
+    | Undo
+    | Redo
+    | Pin
+    | Evaluation /* turned on or off */
+    | Slide(int)
+    | New_slide
+    | Mode(EditorMode.t)
+    | Finish;
+
+  let show_step =
+    fun
+    | Digit(n) => Printf.sprintf("Digit(%d)", n)
+    | Refresh => "Refresh"
+    | Slice => "Slice"
+    | Receive => "Receive"
+    | Apply => "Apply"
+    | Undo => "Undo"
+    | Redo => "Redo"
+    | Pin => "Pin"
+    | Evaluation => "Evaluation"
+    | Slide(n) => Printf.sprintf("Slide(%d)", n)
+    | New_slide => "New_slide"
+    | Mode(mode) => Printf.sprintf("Mode(%s)", EditorMode.show(mode))
+    | Finish => "Finish";
+
+  /* The digits typed go to a number at the end, which is the program's value. */
+  let programs = [
+    "",
+    "let f(n) = n * 2 in f(3); ",
+    /* The worker takes several slices for it. */
+    "let fib(n) = if n < 2 then n else fib(n - 1) + fib(n - 2) in fib(9); ",
+    "test 1 == 1 end; ",
+  ];
+
+  let sessions = {
+    open QCheck.Gen;
+    let step =
+      oneof_weighted([
+        (18, map(n => Digit(n), int_range(1, 9))),
+        (18, return(Refresh)),
+        (12, return(Slice)),
+        (12, return(Receive)),
+        (12, return(Apply)),
+        (18, return(Undo)),
+        (8, return(Redo)),
+        (2, return(Pin)),
+        (4, return(Evaluation)),
+        (8, map(n => Slide(n), int_bound(2))),
+        (4, return(New_slide)),
+        /* rare, as an exercise's cells take long */
+        (
+          1,
+          map(m => Mode(m), oneof_list([EditorMode.Scratch, Exercises])),
+        ),
+        (6, return(Finish)),
+      ]);
+    QCheck.make(
+      ~print=
+        ((program, steps)) =>
+          Printf.sprintf(
+            "%S, then %s",
+            program,
+            String.concat(~sep=", ", List.map(steps, ~f=show_step)),
+          ),
+      ~shrink=
+        ((program, steps), yield) =>
+          QCheck.Shrink.list(steps, steps => yield((program, steps))),
+      pair(oneof_list(programs), list_size(int_range(4, 20), step)),
+    );
+  };
+
+  /* A cell never shows the value of another program than its own, and once
+   * everything has run it shows a value. `seen` has the programs and values that
+   * were found right. */
+  let check_cells = (page, ~seen, ~settled) => {
+    let evaluates = history(page).current.globals.settings.core.dynamics;
+    List.iter(
+      cells(page),
+      ~f=((key, { editor, result, _ }: CellEditor.Model.t)) => {
+        let { elaborated, info_map, targets, catch_up, _ }: Haz3lcore.CachedStatics.t =
+          editor.statics;
+        switch (EvalResult.Model.get_value(result)) {
+        /* the statics' debounce holds back the run as well */
+        | Some(_) when Option.is_some(catch_up) => ()
+        | Some(_) when !evaluates =>
+          fail(key ++ " has a value, but evaluation is off")
+        | Some(value)
+            when
+              List.exists(seen^, ~f=((e, v)) =>
+                phys_equal(e, elaborated) && phys_equal(v, value)
+              ) =>
+          ()
+        | Some(value) =>
+          let own =
+            WorkerServer.evaluate_sync({
+              expr: elaborated,
+              eval_info_map:
+                Language.EvalInfo.of_info_map(
+                  ~probe_all=false,
+                  ~targets,
+                  ~pinned=None,
+                  info_map,
+                ),
+              prev: Language.IncrEval.empty,
+            });
+          switch (own) {
+          | Ok((own, _)) when Language.Exp.fast_equal(value, own) =>
+            seen := [(elaborated, value), ...seen^]
+          | Ok(_)
+          | Error(_) => fail(key ++ " has the value of another program")
+          };
+        | None =>
+          if (settled && evaluates) {
+            fail(key ++ " waits for ever");
+          }
+        };
+      },
+    );
+  };
+
+  let ends_with_its_own_result = ((program, steps)) => {
+    with_page((page, ~run as _, ~finish, ~receive) => {
+      let seen = ref([]);
+      let apply_next = () =>
+        Option.iter(Queue.dequeue(page.scheduled), ~f=apply_one(page));
+      /* An answer can have a cell ask again: see that all is said. */
+      let rec finish_all = () => {
+        finish();
+        if (Test_WorkerServer.Loop.queued^ > 0) {
+          finish_all();
+        };
+      };
+      let settle_all = () => {
+        refresh(page);
+        finish_all();
+        check_cells(page, ~seen, ~settled=true);
+      };
+      let take =
+        fun
+        | Digit(n) => apply_one(page, insert(Int.to_string(n)))
+        | Refresh => apply_one(page, refresh_statics(page))
+        | Slice =>
+          if (Test_WorkerServer.Loop.queued^ > 0) {
+            Test_WorkerServer.Loop.run_slice();
+          }
+        | Receive => receive()
+        | Apply => apply_next()
+        | Undo => apply_one(page, undo)
+        | Redo => apply_one(page, redo)
+        | Pin => apply_one(page, pin)
+        | Evaluation => apply_one(page, Globals(Set(Dynamics)))
+        | Slide(n) =>
+          switch (history(page).current.editors) {
+          | Scratch({ scratchpads, _ }) when n < List.length(scratchpads) =>
+            apply_one(page, Editors(Scratch(SwitchSlide(n))))
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_)
+          | Config(_) => ()
+          }
+        | New_slide => apply_one(page, Editors(Scratch(AddSlide)))
+        | Mode(mode) => apply_one(page, Editors(SwitchMode(mode)))
+        | Finish => settle_all();
+      act(page, Globals(ActiveEditor(Paste(program))));
+      type_(page, "1");
+      List.iter(
+        steps,
+        ~f=step => {
+          take(step);
+          check_cells(page, ~seen, ~settled=false);
+        },
+      );
+      settle_all();
+      /* and so with the states that undo brings back from while they ran */
+      for (_ in 1 to 3) {
+        apply_one(page, undo);
+        settle_all();
+      };
+    });
+    true;
+  };
+
+  let tests =
+    [
+      test_case("A fold during a run, undone and redone", `Quick, () =>
+        with_page((page, ~run, ~finish, ~receive as _) => {
+          let local = a => act(page, probe_local(history(page), a));
+          let (open_, folds) = (
+            () => probe(history(page)).drawer_mode,
+            () => List.length(probe(history(page)).folds),
+          );
+          type_(page, "1");
+          refresh(page);
+          act(page, Globals(ActiveEditor(Probe(ToggleManual))));
+          finish();
+          type_(page, "2");
+          refresh(page);
+          run(1);
+          check_shown("the edit runs", ("12", "pending"), page);
+          let asked = () =>
+            Option.map(WorkerClient.latest_request^, ~f=latest =>
+              latest.request.request_id
+            );
+          let before = asked();
+          local(SetDrawerMode(true));
+          local(
+            SetFold(
+              {
+                up: [],
+                part: Some(List),
+              },
+              true,
+            ),
+          );
+          check(pair(bool, int), "opened", (true, 1), (open_(), folds()));
+          check(option(int), "no run for it", before, asked());
+          finish();
+          check_shown("the same run's result", ("12", "12"), page);
+          act(page, undo);
+          check(pair(bool, int), "undone", (true, 0), (open_(), folds()));
+          finish();
+          check_shown("after undo", ("12", "12"), page);
+          act(page, undo);
+          check(pair(bool, int), "closed", (false, 0), (open_(), folds()));
+          finish();
+          check_shown("after both", ("12", "12"), page);
+          act(page, undo);
+          refresh(page);
+          finish();
+          check_shown("after the edit's", ("1", "1"), page);
+          for (_ in 1 to 3) {
+            act(page, redo);
+          };
+          refresh(page);
+          finish();
+          check(pair(bool, int), "redone", (true, 1), (open_(), folds()));
+          check_shown("after redo", ("12", "12"), page);
+        })
+      ),
+    ]
+    @ QuickAndSlow.law(
+        ~quick=10,
+        ~count=500,
+        "However runs are overtaken and undone, a cell gets its own result",
+        sessions,
+        ends_with_its_own_result,
+      );
+};
+
 open PlayedWorker;
 
 /* Cells that go for good while they run are not evaluated on: else the page
@@ -417,5 +705,6 @@ let tests = (
       })
     ),
   ]
-  @ cells_that_go,
+  @ cells_that_go
+  @ SlicedWorker.tests,
 );

@@ -223,15 +223,16 @@ module Update = {
         },
       })
     | UpdateTitle(title) =>
-      Updated.return_quiet(
+      Updated.return(
+        ~scroll=Never,
         {
           ...model,
           editors:
             CodeExercise.update_exercise_title({ eds: model.editors }, title).
               eds,
         },
-        ~is_edit=true,
       )
+      |> Updated.step_if_changed(String.equal, model.editors.title, title)
     | AddBuggyImplementation =>
       Updated.return({
         ...model,
@@ -269,6 +270,7 @@ module Update = {
           CodeExercise.update_exercise_prompt({ eds: model.editors }, prompt).
             eds,
       })
+      |> Updated.step_if_changed(String.equal, model.editors.prompt, prompt)
     | UpdateTestValRep(test_num, dist) =>
       Updated.return({
         ...model,
@@ -319,6 +321,11 @@ module Update = {
           ).
             eds,
       })
+      |> Updated.step_if_changed(
+           String.equal,
+           model.editors.module_name,
+           module_name,
+         )
     };
 
   let instructor_update =

@@ -40,7 +40,7 @@ module Model = {
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: EvalWorklist.t,
-    /* The request still owed to this cell, including in undo history. */
+    /* the number of the request (EvalRequest) that the result waits for */
     asked: option(int),
     settled: option(settled),
     display,
@@ -281,15 +281,19 @@ module Model = {
   let takes_answer = (request_id: int, model: t): bool =>
     Option.equal(Int.equal, Some(request_id), model.asked);
 
-  /* A deferred edit revoked its run, or undo brought back a state waiting
-     on a cancelled one. The checked program can be unchanged in both cases. */
+  let drop_answer = (request_id: int, model: t): t =>
+    takes_answer(request_id, model)
+      ? {
+        ...model,
+        asked: None,
+      }
+      : model;
+
+  /* It waits for an answer that will not come: a state that undo restores can
+     wait for a cancelled request, and drop_answer leaves none to wait for. */
   let must_ask_again = (model: t): bool =>
     eval_is_pending(model)
-    && Option.value_map(
-         model.asked,
-         ~default=true,
-         ~f=WorkerClient.is_abandoned,
-       );
+    && Option.for_all(model.asked, ~f=WorkerClient.is_abandoned);
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;

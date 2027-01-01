@@ -329,7 +329,10 @@ module Update = {
           },
         },
       }
-      |> Updated.return(~scroll=Never);
+      /* Agent settings are not program edits, and a fetched model list can
+         arrive between Undo and Redo. Still an edit, so that the autosave
+         persists them. */
+      |> Updated.return(~scroll=Never, ~historic=false);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
@@ -408,6 +411,9 @@ module Update = {
       let imported = Store.load();
       /* Only a successful import replaces the page. */
       WorkerClient.cancel();
+      TutorialSlideInit.set_user_autoprobe(
+        imported.globals.settings.autoprobe_mode,
+      );
       imported
       |> Model.keep_environment(~live_rows=false, ~from=model)
       |> return;
@@ -562,6 +568,24 @@ module Update = {
     };
   };
 
+  /* History restores whole pages without going through update_model. Both
+     paths must observe lesson changes, including leaving the Probes folder. */
+  let sync_tutorial_settings = (~schedule_action: t => unit, model: Model.t) => {
+    let lesson =
+      switch (model.editors) {
+      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_) => None
+      };
+    TutorialSlideInit.maybe_apply_on_change(
+      ~autoprobe=model.globals.settings.autoprobe_mode,
+      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
+      lesson,
+    );
+  };
+
   /* A change of slide can remove the focused drawer during update,
      a new result during calculate. In either case the browser loses
      its focus when the drawer goes. Give it to the new editor. */
@@ -590,18 +614,7 @@ module Update = {
       ...model,
       selection: clamp_selection(model.selection, model.editors),
     };
-    /* Synchronize after every update, including startup and mode changes.
-       Only Probes lessons apply overrides; leaving restores user settings. */
-    let lesson =
-      switch (model.editors) {
-      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | _ => None
-      };
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-      lesson,
-    );
+    sync_tutorial_settings(~schedule_action, model);
     model;
   };
 
