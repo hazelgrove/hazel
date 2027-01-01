@@ -2158,7 +2158,16 @@ and parenthesize_typ =
   | Label(_) => typ
   | Path(Literal(_) | Hidden(_) | This) => typ
   | Path(Call(f, x)) =>
-    Path(Call(callee(f), parenthesize_typ(x))) |> rewrap
+    Path(
+      Call(
+        callee(f),
+        parenthesize_typ(
+          ~already_paren=Option.is_some(Typ.tuple_elements(x)),
+          x,
+        ),
+      ),
+    )
+    |> rewrap
   | Path(Instantiate(p, t)) =>
     Path(Instantiate(callee(p), parenthesize_typ(t))) |> rewrap
   | Path(Narrow(p, t)) =>
@@ -6881,64 +6890,85 @@ and piece_with_operand_holes = (p: Piece.t): Piece.t =>
   | Secondary(_) => p
   };
 
-/* A single evaluation of `let x = [1] in ^^probe((x,x))` already
-   shares tile ids between the two copies in the sample. Both copies
-   need their own tiles even when the answer is current. Reassembly
-   groups pieces by id. Keep the first occurrence for links to source,
-   and freshen a later tile only if a shard would be printed twice.
-   Distinct shards of a split tile must still share its id. A hole shares its id with no tile or other hole. */
-let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
-  /* Most tiles are complete. Hash the id just once for all their shards.
-     A hole has none. */
+/* No id may stand twice in a displayed segment. Reassembly groups the pieces
+   of a tile by id, and decorations and the cursor look up holes and projectors
+   by id, too. A single evaluation of `let x = [1] in ^^probe((x,x))` already
+   shares ids between the two copies in the sample, and a recursive function
+   can be shown inside itself: every copy needs ids of its own even when the
+   answer is current. So freshen every piece whose id was already emitted, and
+   keep the first occurrence's id for links to source and for marks.
+
+   Two things may share an id. A logical tile can be split across pieces with
+   distinct shard indices: only a repeated (id, shard) is a repeat. And a
+   function's fold has the id of the `fun` that it hides (fold_fun_if): the two
+   are renewed together, so that the one still leads to the other. */
+let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
+  /* Only tiles have shards.
+     Most tiles are complete. Hash the id just once for all their shards. */
   let seen = Hashtbl.create((module Id.Key));
-  let rec go_seg = (seg: Segment.t): Segment.t => List.map(~f=go_piece, seg)
-  and go_piece = (p: Piece.t): Piece.t =>
+  let renew = (~is_folded=false, ~shards, id) =>
+    switch (Hashtbl.add(seen, ~key=id, ~data=shards)) {
+    | `Ok => id
+    | `Duplicate =>
+      let previous = Hashtbl.find_exn(seen, id);
+      let is_apart =
+        switch (previous, shards) {
+        | ([], _) => is_folded
+        | (_, []) => false
+        | ([_, ..._], [_, ..._]) =>
+          !List.exists(shards, ~f=List.mem(previous, ~equal=Int.equal))
+        };
+      if (is_apart) {
+        Hashtbl.set(seen, ~key=id, ~data=List.append(shards, previous));
+        id;
+      } else {
+        let id = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
+        Hashtbl.set(seen, ~key=id, ~data=shards);
+        id;
+      };
+    };
+  /* ~fold: the id of the projector around the piece, before and now */
+  let rec go_seg = (~fold, seg: Segment.t): Segment.t =>
+    List.map(~f=go_piece(~fold), seg)
+  and go_piece = (~fold, p: Piece.t): Piece.t =>
     switch (p) {
     | Tile(t) =>
-      let id =
-        switch (Hashtbl.add(seen, ~key=t.id, ~data=t.shards)) {
-        | `Ok => t.id
-        | `Duplicate =>
-          let previous = Hashtbl.find_exn(seen, t.id);
-          if (List.is_empty(previous)
-              || List.exists(
-                   t.shards,
-                   ~f=List.mem(previous, ~equal=Int.equal),
-                 )) {
-            let id = Id.is_implicit(t.id) ? Id.mk_implicit() : Id.mk();
-            Hashtbl.set(seen, ~key=id, ~data=t.shards);
-            id;
-          } else {
-            Hashtbl.set(
-              seen,
-              ~key=t.id,
-              ~data=List.append(t.shards, previous),
-            );
-            t.id;
-          };
+      let (is_folded, id) =
+        switch (fold) {
+        | Some((before, now)) when Id.equal(t.id, before) => (true, now)
+        | Some(_)
+        | None => (false, t.id)
         };
       Tile({
         ...t,
-        id,
-        children: List.map(~f=go_seg, t.children),
+        id: renew(~is_folded, ~shards=t.shards, id),
+        children: List.map(~f=go_seg(~fold), t.children),
       });
     | Projector(pr) =>
+      let id = renew(~shards=[], pr.id);
       Projector({
         ...pr,
-        syntax: go_piece(pr.syntax),
-      })
+        id,
+        syntax:
+          go_piece(
+            ~fold=
+              ProjectorCore.Kind.equal(pr.kind, Fold)
+                ? Some((pr.id, id)) : fold,
+            pr.syntax,
+          ),
+      });
     | Grout(g) =>
-      switch (Hashtbl.add(seen, ~key=g.id, ~data=[])) {
-      | `Ok => p
-      | `Duplicate =>
-        Grout({
-          ...g,
-          id: Id.mk(),
-        })
-      }
-    | Secondary(_) => p
+      Grout({
+        ...g,
+        id: renew(~shards=[], g.id),
+      })
+    | Secondary(w) =>
+      Secondary({
+        ...w,
+        id: renew(~shards=[], w.id),
+      })
     };
-  go_seg(seg);
+  go_seg(~fold=None, seg);
 };
 
 let in_scope_everywhere = Builtins.ctx_init(Some(Int));
@@ -7239,7 +7269,7 @@ let segment_of_any =
       written,
     );
   let seg = any_to_pretty(~settings, any) |> PrettySegment.select;
-  uniquify_repeated_tiles(
+  uniquify_repeated_pieces(
     ready ? seg : finish(~settings, ~written, any, seg),
   );
 };
