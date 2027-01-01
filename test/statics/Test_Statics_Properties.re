@@ -148,10 +148,11 @@ let for_a_label_builtin = (aim, exp, before, after) => {
 };
 
 /* Rechecking the elaboration, with its numeric kinds already chosen,
-   must give the original type. Fixed examples can forbid even slot closure. */
+   must give the original type. Intact module interfaces require equality.
+   Broken items can gain information, so check their consistency. */
 let check_elaboration_preserves_type =
     (
-      ~exactly=false,
+      ~relation=`CloseSlots,
       ~on_closed_hole=() => (),
       ~on_elab=_ => (),
       ~excused=(_, _, _) => false,
@@ -165,9 +166,11 @@ let check_elaboration_preserves_type =
   let before = elab_type_of(m_user, exp);
   let after = elab_type_of(m_elab, elab);
   let holds =
-    exactly
-      ? Typ.equal_up_to_aliases(Ctx.empty, before, after)
-      : same_type(~on_closed_hole, Ctx.empty, before, after);
+    switch (relation) {
+    | `Equal => Typ.equal_up_to_aliases(Ctx.empty, before, after)
+    | `Consistent => Typ.is_consistent(Ctx.empty, before, after)
+    | `CloseSlots => same_type(~on_closed_hole, Ctx.empty, before, after)
+    };
   holds
   || excused(exp, before, after)
   || Alcotest.failf(
@@ -483,23 +486,44 @@ let path_types_resolved =
 /* Manifest type members remain in the stepped term. */
 let module_interface_preservation =
   Alcotest.test_case(
-    "module elaboration retains the full manifest interface", `Quick, () => {
-    List.iter(
-      [
-        "{type T = Int}",
-        "{type T = Int; let x : T = 1}",
-        "type A = Int in {type T = A; let x : T = 1}",
-        "{type T = Int; type U = T; type T = Bool; let x : U = 1}",
-        "{module N = {type T = Int; let x : T = 1}}",
-      ],
-      ~f=code =>
-      Alcotest.(check(bool))(
-        code,
-        true,
-        check_elaboration_preserves_type(~exactly=true, parse_exp(code)),
-      )
-    )
-  });
+    "module elaboration retains the full manifest interface",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          "{type T = Int}",
+          "{type T = Int; let x : T = 1}",
+          "type A = Int in {type T = A; let x : T = 1}",
+          "{type T = Int; type U = T; type T = Bool; let x : U = 1}",
+          "{module N = {type T = Int; let x : T = 1}}",
+          "{ module N : { let x : Int } = ? }",
+          "{ module y = (y=1) }",
+          "{ let y = (y=1) }",
+        ],
+        ~f=code =>
+        Alcotest.(check(bool))(
+          code,
+          true,
+          check_elaboration_preserves_type(
+            ~relation=`Equal,
+            parse_exp(code),
+          ),
+        )
+      );
+      /* Modules with junk/multihole items still preserve consistent type (#2912). */
+      List.iter(
+        ["{ let a = 1 x let b = 2 }", "{ module x = ? x + x }"], ~f=code =>
+        Alcotest.(check(bool))(
+          code,
+          true,
+          check_elaboration_preserves_type(
+            ~relation=`Consistent,
+            parse_exp(code),
+          ),
+        )
+      );
+    },
+  );
 
 let multihole_recheck =
   Alcotest.test_case("Recheck expressions in broken fields too", `Quick, () => {
@@ -811,7 +835,7 @@ let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
   Alcotest.(check(bool))(
     "the elaboration has the recorded type",
     true,
-    check_elaboration_preserves_type(~exactly=true, exp),
+    check_elaboration_preserves_type(~relation=`Equal, exp),
   );
 
 /* Statics says more of these calls than of their elaborations. The first is so
@@ -892,7 +916,7 @@ let tests = (
             program,
             true,
             check_elaboration_preserves_type(
-              ~exactly=true,
+              ~relation=`Equal,
               parse_exp(program),
             ),
           )
