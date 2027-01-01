@@ -207,6 +207,11 @@ let quote_case = (name, text, expected) =>
   test_case(name, `Quick, () => check(string, name, expected, loaded(text)));
 
 let quote_cases = [
+  quote_case(
+    "empty string before newline",
+    "let s = \"\nin s",
+    "let s = \"\"\nin s",
+  ),
   quote_case("unclosed label", "`abc\n1", "`abc`\n⧖1"),
   quote_case(
     "unclosed comment leaves the next binding outside",
