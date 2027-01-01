@@ -77,7 +77,7 @@ let insert_shard =
 
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);
- * used by merge_or_noop to keep a tile's id through a shard merge. */
+ * used by merge to keep a tile's id through a shard merge. */
 let replace_shard =
     (~auto_indent: bool=true, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
     : option(t) => {
@@ -519,8 +519,19 @@ let split =
  * A form to the right is not taken apart for a word that is only typed before
  * its first delimiter, as `ty` before `fun`: a space may follow. But `typfun`
  * opens a form itself, and takes over what the `fun` had. */
-let will_merge = (z: t): option((Token.t, Token.t)) =>
-  switch (Zipper.neighbor_tokens(z)) {
+let merge = (z: t, ~root): option(t) => {
+  let (left, right) = Zipper.generalized_neighbors(z);
+  /* The invocation keeps the probed word separate when a deletion
+     exposes its neighbour. Merging here would discard the boundary
+     before Reassociate.cut_runs can see it. Two shards of the same
+     tile can still collapse into one and keep their id. */
+  let probed =
+    fun
+    | Some(Piece.Tile(t)) =>
+      Tile.arity(t) == 1 && Zipper.has_manual(z, t.id)
+    | _ => false;
+  let token = Option.bind(~f=Piece.token_of);
+  switch (token(left), token(right)) {
   | (Some(l), Some(r))
       when
         Form.is_potential_token(Token.append(l, r))
@@ -528,21 +539,14 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
            one adjacent tile here would drop its probe first. */
         && !Token.is_comment(l)
         && z.caret == Outer
+        && !probed(left)
+        && !probed(right)
         && !symbolic_edge(Left, l, z)
         && !symbolic_edge(Right, r, z)
         && (
           !has_multishard_right_sibling(z)
           || Form.Expansion.is_leading(Token.append(l, r))
         ) =>
-    Some((l, r))
-  | _ => None
-  };
-
-/* If the caret is precisely between two tokens, which
- * can become a valid token if merged, merge those tokens */
-let merge_or_noop = (z: t, ~root): t =>
-  switch (will_merge(z)) {
-  | Some((l, r)) =>
     /* The merged token takes the place of both neighbors. When they are the
      * two shards of one tile (e.g. the `(` and `)` of an ap collapsing into
      * the nullary-ap token `()` when its argument is deleted), it keeps that
@@ -551,26 +555,21 @@ let merge_or_noop = (z: t, ~root): t =>
      * merging into `ifthen` leave `else`), and reassembly would take two
      * pieces sharing an id for one tile, so there replace_shard picks. */
     let id =
-      switch (Zipper.generalized_neighbors(z)) {
+      switch (left, right) {
       | (Some(Tile(lt)), Some(Tile(rt)))
           when lt.id == rt.id && Tile.arity(lt) == 2 =>
         Some(lt.id)
-      | (Some(Tile(_)), Some(Tile(_))) => None
-      | (
-          None | Some(Grout(_) | Secondary(_) | Projector(_)),
-          None | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)),
-        )
-      | (Some(Tile(_)), None | Some(Grout(_) | Secondary(_) | Projector(_))) =>
-        None
+      | _ => None
       };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
     let z =
       replace_shard(~id?, Right, Token.append(l, r), z, ~root)
       |> Option.value_exn;
-    Caret.set(Inner(Token.length(l) - 1), z);
-  | None => z
+    Some(Caret.set(Inner(Token.length(l) - 1), z));
+  | _ => None
   };
+};
 
 /* Append char to a neighboring token if possible (biasing left, see
  * sibling_appendability), else insert it as a new token. */
@@ -610,7 +609,7 @@ let insert_or_append =
       | Some((d, t)) => replace_shard(~auto_indent, d, t, z, ~root)
       };
     let z = Option.is_none(appendability) ? move_into_quote(char, z) : z;
-    merge_or_noop(z, ~root);
+    Option.value(merge(z, ~root), ~default=z);
   };
 };
 
@@ -700,12 +699,13 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
         fun
         /* A wrap that includes the opening hash puts its new closer
            in code. Close the comment too if no text separates them. */
-        | Piece.Secondary({ id, content: UnclosedComment(text) }) as p
+        | Piece.Secondary({ id, content: Comment(text) }) as p
             when
-              Option.exists(
-                List.find(List.rev(content), ~f=q => !Piece.is_gap(q)),
-                ~f=phys_equal(p),
-              ) =>
+              Piece.is_unclosed_comment(p)
+              && Option.exists(
+                   List.find(List.rev(content), ~f=q => !Piece.is_gap(q)),
+                   ~f=phys_equal(p),
+                 ) =>
           Piece.mk_secondary(id, text ++ Token.comment_delim)
         | Piece.Tile(t)
             when
@@ -855,22 +855,32 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
 let wrap_brackets = (char, z: t, ~root) =>
   switch (z.selection.content, Zipper.char_selection_offsets(z)) {
   | (
-      [Secondary({ id, content: UnclosedComment(text) })],
+      [Secondary({ id, content: Comment(text) }) as p],
       (Some(left), right),
-    ) =>
+    )
+      when Piece.is_unclosed_comment(p) =>
     let lo = left + 1;
     let hi =
       Option.value_map(right, ~default=Token.length(text), ~f=i => i + 1);
     let (before, rest) = Token.split_nth(text, lo);
     let (body, after) = Token.split_nth(rest, hi - lo);
     let close = List.last_exn(delimiter_label(char));
-    let wrapped =
-      Piece.mk_secondary(id, before ++ char ++ body ++ close ++ after);
+    let opened = before ++ char;
+    let end_ = Token.length(opened ++ body);
+    let wrapped = Piece.mk_secondary(id, opened ++ body ++ close ++ after);
+    /* A combining mark that begins the body is one character with the
+       bracket now, which is selected with it. */
+    let is_joined = end_ < Token.length(opened) + Token.length(body);
+    let start = Token.length(is_joined ? before : opened);
     {
       ...z,
       selection:
-        Selection.mk(~focus=Right, ~anchor_caret=Inner(lo), [wrapped]),
-      caret: Inner(hi),
+        Selection.mk(
+          ~focus=Right,
+          ~anchor_caret=Inner(start - 1),
+          [wrapped],
+        ),
+      caret: Inner(end_ - 1),
     };
   | _ => wrap_balanced(char, z, ~root) /* A selection of code wraps as a form. */
   };
@@ -887,12 +897,7 @@ let try_wrap_selection =
     None;
   };
 
-let closed_comment = t =>
-  switch (Token.comment(t)) {
-  | Some(Comment(_)) => true
-  | Some(UnclosedComment(_) | Whitespace(_))
-  | None => false
-  };
+let closed_comment = t => Token.has_comment_close(t) && Token.is_comment(t);
 
 let rec go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
   /* If there's a selection, try wrapping before falling through */
@@ -983,8 +988,7 @@ let insert = (~keyboard, ~auto_indent=true, ~apart=false, char, z: t, ~root) => 
     | ("\t", Inner(_), Some(t)) when Token.is_string_or_comment(t) => char
     /* The end of an unfinished comment is still in its text. */
     | ("\t", Outer, _) when Option.is_some(Zipper.in_comment(z)) => char
-    /* A tab in the code is a space, as FastParse has it. */
-    | ("\t", _, _) => Token.space
+    | ("\t", _, _) => Token.in_code(char)
     | _ => char
     };
   go(~auto_indent, ~apart, ~keyboard, char, z, ~root);

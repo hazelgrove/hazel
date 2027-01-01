@@ -657,7 +657,7 @@ let normalize_char_selection = (z: t, ~root): t =>
         };
       } else {
         /* Multi-piece: separate remainders. Callers (Destruct.go) run
-         * merge_or_noop which will merge adjacent compatible tokens. */
+         * Insert.merge to join compatible adjacent tokens. */
         let left =
           Option.to_list(left_remainder)
           |> List.concat_map(~f=tok => remainder(List.hd(content), tok, z));
@@ -1199,8 +1199,11 @@ let caret_token = (z: t): option(Token.t) =>
    them for a comment edge before deciding what a hash does. */
 let rec beside_comment = (~closed, d, z: t) =>
   switch (Siblings.neighbor(d, z.relatives.siblings)) {
-  | Some(Secondary({ content: Comment(_), _ })) when closed => Some(z)
-  | Some(p) when !closed && Piece.is_unclosed_comment(p) => Some(z)
+  | Some(Secondary({ content: Comment(text), _ }))
+      when
+        String.is_prefix(text, ~prefix=Token.comment_delim)
+        && closed == Token.has_comment_close(text) =>
+    Some(z)
   | Some(p) when Piece.is_gap(p) && Selection.is_empty(z.selection) =>
     Option.bind(move(d, z), ~f=beside_comment(~closed, d))
   | Some(_) /* An actual character intervenes. */

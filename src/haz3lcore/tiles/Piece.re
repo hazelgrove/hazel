@@ -134,15 +134,18 @@ let is_whitespace = (p: t): bool => is_space(p) || is_linebreak(p);
 let is_multiline_comment: t => bool =
   fun
   | Secondary({ content: Comment(text), _ }) => String.contains(text, '\n')
-  | Secondary({ content: UnclosedComment(_) | Whitespace(_), _ })
+  | Secondary({ content: Whitespace(_), _ })
   | Grout(_)
   | Tile(_)
   | Projector(_) => false;
 
 let is_unclosed_comment: t => bool =
   fun
-  | Secondary({ content: UnclosedComment(_), _ }) => true
-  | Secondary({ content: Comment(_) | Whitespace(_), _ })
+  | Secondary({ content: Comment(text), _ }) =>
+    /* TyDi also uses Comment for its unparsed suggestion buffer. */
+    String.is_prefix(text, ~prefix=Token.comment_delim)
+    && !Token.has_comment_close(text)
+  | Secondary({ content: Whitespace(_), _ })
   | Grout(_)
   | Tile(_)
   | Projector(_) => false;

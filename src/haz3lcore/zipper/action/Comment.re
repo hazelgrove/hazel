@@ -46,15 +46,16 @@ let uncommented_text = (seg: Segment.t) => {
   let (_, parts) =
     List.fold_map(seg, ~init=false, ~f=(row_start, p: Piece.t) =>
       switch (p) {
+      | Secondary({ content: Language.Secondary.Comment(text), _ })
+          when Piece.is_unclosed_comment(p) => (
+          false,
+          String.drop_prefix(text, 1),
+        )
       | Secondary({ content: Language.Secondary.Comment(text), _ }) => (
           false,
           dedent_rows(
             String.sub(text, ~pos=1, ~len=String.length(text) - 2),
           ),
-        )
-      | Secondary({ content: UnclosedComment(text), _ }) => (
-          false,
-          String.drop_prefix(text, 1),
         )
       | Secondary({ content: Whitespace(ws), _ })
           when String.equal(ws, Token.linebreak) => (

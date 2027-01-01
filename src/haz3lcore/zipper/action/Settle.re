@@ -216,10 +216,9 @@ let merging =
     : Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
   (
-    switch (Insert.will_merge(seam)) {
-    | Some(_) =>
-      seam
-      |> Insert.merge_or_noop(~root)
+    switch (Insert.merge(seam, ~root)) {
+    | Some(merged) =>
+      merged
       |> Insert.read_on(~root)
       |> around_caret(~deleted, ~was, ~settled, ~d=Left, ~root)
     | None =>
@@ -411,10 +410,12 @@ let type_text =
              let z' = step(~was=z, z', ~root);
              let z' =
                switch (Token.comment(c)) {
-               | Some(UnclosedComment(_))
-                   when Option.is_some(Zipper.in_comment(z')) =>
+               | Some(Comment(text))
+                   when
+                     !Token.has_comment_close(text)
+                     && Option.is_some(Zipper.in_comment(z')) =>
                  Reassociate.comments(~root, z')
-               | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))
+               | Some(Comment(_) | Whitespace(_))
                | None => z'
                };
              defer_triggers ? z' : trigger(~loading, z', ~root);

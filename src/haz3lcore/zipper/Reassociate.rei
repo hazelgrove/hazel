@@ -5,6 +5,7 @@ let comment_pieces: ref(int);
 let comment_bytes: ref(int);
 type t = ZipperBase.t;
 
+let before_hash: (~writes_hash: bool, Action.t, t) => t;
 /* Read a literal opener without reassociating a partial program. */
 let comments: (~root: Sort.t, t) => t;
 let join_run: (~is_probed: Util.Id.t => bool, Segment.t) => Segment.t;

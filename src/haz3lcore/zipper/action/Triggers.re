@@ -330,6 +330,7 @@ let destruct = (z: t): option(t) =>
 /* Parameterized version: takes a wrapper function for customizing output */
 let rec refractor_seg_to_seg_with =
         (
+          ~include_term=_ => true,
           ~wrapper: (Refractor.entry, Segment.t) => Segment.t,
           refractors: Zipper.Refractor.RefractorList.t,
           seg: Segment.t,
@@ -345,6 +346,8 @@ let rec refractor_seg_to_seg_with =
    * The Aba structure for a compound operator like `let x = 1 in`:
    *   ([let_idx, eq_idx, in_idx], [pat_skel, def_skel])
    * The children between delimiters must be recursively processed. */
+  let seg =
+    List.is_empty(refractors) ? seg : Segment.holes_before_comments(seg);
 
   /* Process an Aba root, returning segment from first_a to last_a (inclusive).
    * Recursively processes all child skeletons in the Aba. */
@@ -445,10 +448,11 @@ let rec refractor_seg_to_seg_with =
     /* Check if this term needs to be wrapped with a refractor invocation */
     let root_id = Segment.root_id(skel, seg);
     switch (List.Assoc.find(map, root_id, ~equal=Id.equal)) {
-    | Some(entry) => (
+    | Some(entry) when include_term(result) => (
         List.Assoc.remove(map, root_id, ~equal=Id.equal),
         wrapper(entry, result),
       )
+    | Some(_)
     | None => (map, result)
     };
   };
@@ -490,6 +494,7 @@ let rec refractor_seg_to_seg_with =
         let seg = right ? Segment.snoc(seg, pad) : seg;
         let (map, printed) =
           refractor_seg_to_seg_with(
+            ~include_term,
             ~wrapper=
               (entry, body) =>
                 List.exists(body, ~f=outside) ? body : wrapper(entry, body),
@@ -503,10 +508,16 @@ let rec refractor_seg_to_seg_with =
 };
 
 /* Standard version using ^^probe(...) syntax */
-let refractor_seg_to_seg_recording =
-    (~on_entry, refractors: Refractor.RefractorList.t, seg: Segment.t)
+let write_invocations =
+    (
+      ~include_term=?,
+      ~on_entry,
+      refractors: Refractor.RefractorList.t,
+      seg: Segment.t,
+    )
     : (Refractor.RefractorList.t, Segment.t) =>
   refractor_seg_to_seg_with(
+    ~include_term?,
     ~wrapper=
       (entry: Refractor.entry, seg) => {
         on_entry(entry);
@@ -516,7 +527,17 @@ let refractor_seg_to_seg_recording =
     seg,
   );
 
+let refractor_seg_to_seg_recording = (~on_entry, manuals, seg) =>
+  write_invocations(~on_entry, manuals, seg);
 let refractor_seg_to_seg = refractor_seg_to_seg_recording(~on_entry=_ => ());
+let invocations_at = (~id, manuals, seg) =>
+  write_invocations(
+    ~on_entry=_ => (),
+    ~include_term=
+      body => List.mem(Segment.IDs.all(body), id, ~equal=Id.equal),
+    manuals,
+    seg,
+  );
 
 /* For a selection that starts or ends inside the pieces [cut]: an invocation
    is of a whole term, so a term with a part of one of them has none. */

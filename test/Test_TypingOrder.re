@@ -5849,8 +5849,7 @@ let tests = [
               [comment],
               List.filter_map(Zipper.zip(z), ~f=(p: Piece.t) =>
                 switch (p) {
-                | Secondary({ content: Comment(s) | UnclosedComment(s), _ }) =>
-                  Some(s)
+                | Secondary({ content: Comment(s), _ }) => Some(s)
                 | Secondary({ content: Whitespace(_), _ })
                 | Tile(_)
                 | Projector(_)

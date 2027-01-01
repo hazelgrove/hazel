@@ -202,8 +202,7 @@ let view =
     | Whitespace(str) when String.equal(str, Token.space) =>
       Node.text(ws_icon)
     | Whitespace(_) => failwith("Code: Unrecognized Secondary")
-    | Comment(str)
-    | UnclosedComment(str) =>
+    | Comment(str) =>
       let cls =
         List.mem(buffer_ids, secondary.id, ~equal=Id.equal)
           ? "in-unparsed-buffer" : "comment";

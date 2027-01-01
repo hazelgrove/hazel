@@ -23,6 +23,8 @@ let space: string;
 let linebreak: string;
 let comment_delim: string;
 let comment: t => option(Secondary.secondary_content);
+/* On the text of a comment token, including its opener. */
+let has_comment_close: string => bool;
 let is_comment: string => bool;
 let is_comment_delim: string => bool;
 let is_secondary: string => bool;
@@ -43,6 +45,7 @@ let label_quote: string => string;
 let is_quoted: t => bool;
 let closing_quote: (string, t) => bool;
 let is_string_or_comment: string => bool;
+let in_code: string => string;
 let is_quote_delim: string => bool;
 let is_string_or_comment_delim: string => bool;
 /* Number of leading ASCII spaces in one line of a token's text. */

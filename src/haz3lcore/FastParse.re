@@ -122,26 +122,28 @@ let float_equal_toks = (a: string, b: string): bool => {
 
 /* A gap string becomes Secondary pieces: comments whole, whitespace
    char-by-char (matching what typing produces). */
+let gap_piece = text =>
+  switch (Token.in_code(text)) {
+  | " " => Piece.Secondary(Secondary.mk_space(Id.mk()))
+  | "\n" => Piece.Secondary(Secondary.mk_newline(Id.mk()))
+  | text =>
+    switch (Token.comment(text)) {
+    | Some(content) =>
+      Piece.Secondary({
+        id: Id.mk(),
+        content,
+      })
+    | None => raise(Mismatch) /* Only whitespace and comments belong in a gap. */
+    }
+  };
+
+/* Most gaps are one space. Avoid building an intermediate list. */
 let gap_pieces = (gap: string): list(Piece.t) =>
-  String.is_empty(gap)
-    ? []
-    : Language.QuotedText.split(gap)
-      |> List.map(~f=text =>
-           switch (text) {
-           | " "
-           | "\t" => Piece.Secondary(Secondary.mk_space(Id.mk()))
-           | "\n" => Piece.Secondary(Secondary.mk_newline(Id.mk()))
-           | text =>
-             switch (Token.comment(text)) {
-             | Some(content) =>
-               Piece.Secondary({
-                 id: Id.mk(),
-                 content,
-               })
-             | None => raise(Mismatch) /* Only whitespace and comments belong in a gap. */
-             }
-           }
-         );
+  switch (String.length(gap)) {
+  | 0 => []
+  | 1 => [gap_piece(gap)]
+  | _ => List.map(Language.QuotedText.split(gap), ~f=gap_piece)
+  };
 
 /* Materializes a projector trigger: gets the full trigger token
    ("^^livelit") and the zipped syntax it wraps, returns the projector

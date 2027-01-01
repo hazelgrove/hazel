@@ -54,12 +54,14 @@ let comment = (t: t): option(Secondary.secondary_content) =>
     let body = QuotedText.after_hash(Lexing.from_string(rest));
     if (!String.equal(rest, body)) {
       None;
-    } else if (String.is_suffix(body, ~suffix=comment_delim)) {
-      Some(Comment(t));
     } else {
-      Some(UnclosedComment(t));
+      Some(Comment(t));
     };
   };
+/* Comment tokens include the opening hash. A lone hash has no closer.
+   Keep this fact in the spelling instead of storing it a second time. */
+let has_comment_close = text =>
+  String.length(text) > 1 && String.is_suffix(text, ~suffix=comment_delim);
 let is_comment = t => Option.is_some(comment(t));
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
@@ -140,6 +142,15 @@ let is_string_or_comment = t =>
     | _ => false
     }
   );
+/* This text of the program's as code: a tab is a space there, and stays what it
+   is in a string or a comment. */
+let in_code = t =>
+  if (String.length(t) == 1) {
+    Char.equal(t.[0], '\t') ? space : t;
+  } else {
+    is_string_or_comment(t)
+      ? t : String.tr(t, ~target='\t', ~replacement=' ');
+  };
 let is_quote_delim = t => is_string_delim(t) || is_quoted_label_delim(t);
 let is_string_or_comment_delim = t =>
   is_quote_delim(t) || is_comment_delim(t);

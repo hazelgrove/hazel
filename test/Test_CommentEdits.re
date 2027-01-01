@@ -26,6 +26,22 @@ let same = (s, z) => {
   );
 };
 
+/* Which terms have a probe, by their places among the pieces */
+let probes = z => {
+  let ids = Segment.IDs.all(reading(z));
+  List.map(z.refractors.manuals, ~f=((id, entry: Refractors.entry)) =>
+    switch (List.findi(ids, ~f=(_, id') => Id.equal(id, id'))) {
+    | Some((place, _)) => (place, entry.kind)
+    | None => fail("probe target is absent from the program")
+    }
+  )
+  |> List.sort(~compare=Poly.compare);
+};
+let check_probes = (label, expected, z) =>
+  check(bool, label, true, Poly.equal(expected, probes(z)));
+let fold = Project(SetIndicated(Specific(Fold)));
+let probe = Probe(ToggleManual);
+
 let typed_pair = () => {
   let z = perform(Zipper.init(), [Insert("#")]);
   check(string, "paired", "##", source(z));
@@ -309,12 +325,11 @@ let open_keys = () => {
 let probe_cycles = () => {
   let toggle = z => perform(z, [ToggleLineComment]);
   List.iter(
-    [
-      "^^probe(1)",
-      "^^probe(1) + ^^fold(2)",
-      "(^^probe(1))",
-      "^^fold(1) + ^^probe(2)",
-    ],
+    ["^^probe(1)", "^^probe(1) + ^^fold(2)"]
+    @ (
+      QuickAndSlow.is_quick_run
+        ? [] : ["(^^probe(1))", "^^fold(1) + ^^probe(2)"]
+    ),
     ~f=text => {
       let rec cycle = (n, z) => {
         same(text, z);
@@ -385,12 +400,14 @@ let trigger_caret = () =>
   List.iter(["^^probe", "^^fold", "^^statics"], ~f=name =>
     List.iter(["(1)", "(12345)"], ~f=arg =>
       List.iter(
-        [1, 2, 4],
+        [1, 2, 4, Token.length(name)],
         ~f=i => {
           let (first, rest) = Token.split_nth(name, i);
           let z = at("#" ++ rest ++ arg ++ "#", 0, 1);
           let z = perform(z, [Paste("#" ++ first)]);
-          same("##" ++ name ++ arg ++ "#", z);
+          let text = "##" ++ name ++ arg ++ "#";
+          same(text, z);
+          check_probes("probes", probes(load(text)), z);
           check_point(0, 2, z);
         },
       )
@@ -508,20 +525,243 @@ let released_forms = () =>
     },
   );
 
-let check_saved = z => {
+/* Unfinished forms may retain their old delimiters. The source,
+   including invocations and all other pieces, must still agree. */
+let saved_reading = (~unfinished, z, loaded) => {
+  let read = Test_TypingOrder.reading;
+  let (expected, actual) = (reading(loaded), reading(z));
+  check(string, "saved text", source(z), source(loaded));
+  if (!EditingPrelude.equal_segment(expected, actual)) {
+    switch (Reading.reads_alike(read(expected), read(actual))) {
+    | Hysteresis when unfinished =>
+      /* A different root can hold the same invocation in an unfinished form. */
+      let kinds = z => List.map(probes(z), ~f=snd);
+      check(
+        bool,
+        "live probe kinds",
+        true,
+        Poly.equal(kinds(loaded), kinds(z)),
+      );
+    | Hysteresis
+    | Alike
+    | Otherwise(_) =>
+      check(EditingPrelude.segment, "saved pieces", expected, actual)
+    };
+  } else {
+    check_probes("saved probes", probes(loaded), z);
+  };
+};
+
+let check_saved = (~unfinished=false, z) => {
   let saved = PersistentZipper.persist(z);
   let shared = PersistentZipper.to_string(z);
   check(string, "share and backup", shared ++ "\n", saved.backup_text);
   if (!Test_ParserAgreement.quote_left_open(source(z))) {
     let loaded =
       PersistentZipper.from_backup_text(saved.backup_text, ~root=Exp);
-    check(
-      EditingPrelude.segment,
-      "saved pieces",
-      reading(z),
-      reading(loaded),
-    );
+    saved_reading(~unfinished, z, loaded);
   };
+};
+
+/* A later hash would take in the end of a fold's invocation. */
+let no_open_fold = () => {
+  List.iter(
+    ["1#\n+2", "1+#", "1 + (2#a\n)"],
+    ~f=text => {
+      let z = perform(Zipper.init(), [Paste(text), Select(All)]);
+      check(
+        bool,
+        text,
+        true,
+        Poly.equal(Test_Editing.perform_one(fold, z), Error(Cant_project)),
+      );
+    },
+  );
+  let text = "^^fold(1#\n+2)";
+  let z = perform(load(text), [Move(End)]);
+  check_saved(z);
+  let z = perform(z, [Paste("#")]);
+  same(text ++ "#", z);
+  check_saved(z);
+  same(text, perform(z, [back]));
+  let folded = at(text, 0, String.length("^^fold(1#"));
+  let folded = perform(folded, [Paste("#")]);
+  same("^^fold(1##\n+2)", folded);
+};
+
+let copied_probe = () => {
+  let z = perform(Zipper.init(), [Paste("1+#"), Select(All), probe]);
+  check_saved(z);
+  check(int, "probed", 1, List.length(z.refractors.manuals));
+  let text = Test_Editing.copy_selection(perform(z, [Select(All)]));
+  let pasted =
+    perform(
+      Zipper.init(),
+      [Paste(Parser.prepare_clipboard(Zipper.init(), text))],
+    );
+  check(string, "copied", "^^probe(1+ )#", text);
+  check_probes(text, probes(z), pasted);
+};
+
+/* A hash can temporarily put part of the probe into a comment. */
+let restore_probe = (body, key, ()) => {
+  let z = load("#\n^^probe(" ++ body ++ ")");
+  check(int, "loaded probe", 1, List.length(z.refractors.manuals));
+  let after = perform(z, [Move(End), Move(Local(Left, ByChar)), key]);
+  check_saved(after);
+  let restored = perform(after, [back]);
+  check(string, "text restored", source(z), source(restored));
+  check_probes("probe restored before reload", probes(z), restored);
+  check_saved(restored);
+};
+
+let tabs = () => {
+  let z = perform(load("#\t1#"), [Move(Start), del]);
+  same(" 1#", z);
+  check_saved(z);
+  let z = perform(load("#\t\"\t\"#"), [Move(Start), del]);
+  same(" \"\t\"#", z);
+};
+
+let hash_in_a_key = () => {
+  let key = "#\239\184\143\226\131\163";
+  let z = at("#\n\"\"", 1, 1);
+  let typed = perform(z, [Insert(key)]);
+  check(string, "text", "#\n\"" ++ key ++ "\"", source(typed));
+  check(
+    EditingPrelude.segment,
+    "typed as pasted",
+    reading(perform(z, [Paste(key)])),
+    reading(typed),
+  );
+  check(
+    bool,
+    "the comment is closed",
+    false,
+    Segment.exists_deep(~f=Piece.is_unclosed_comment, Zipper.zip(typed)),
+  );
+};
+
+/* The bracket and the mark after it are one character then. */
+let bracket_before_a_mark = () =>
+  List.iter(
+    [(2, 4), (4, 2)],
+    ~f=((i, j)) => {
+      let mark = "\204\128";
+      let z = perform(load("#\t" ++ mark ++ "ab\n1"), [Move(Start)]);
+      let moves = (n, a) => List.init(n, ~f=_ => a);
+      let (d, n): (Direction.t, int) =
+        i < j ? (Right, j - i) : (Left, i - j);
+      let z =
+        perform(
+          z,
+          moves(i, Move(Local(Right, ByChar)))
+          @ moves(n, Select(Resize(Local(d, ByChar)))),
+        );
+      check(string, "chosen", mark ++ "a", Test_Editing.copy_selection(z));
+      let z = perform(z, [Insert("(")]);
+      same("#\t(" ++ mark ++ "a)b\n1", z);
+      check(
+        string,
+        "the bracket is chosen too",
+        "(" ++ mark ++ "a",
+        Test_Editing.copy_selection(z),
+      );
+    },
+  );
+
+/* A pair can be split between two comments with an implicit operand
+   between them. Walk over the hole to delete the actual character. */
+let rec past_hole = (d, z: Zipper.t) =>
+  switch (z.caret, Siblings.neighbor(d, z.relatives.siblings)) {
+  | (Outer, Some(p)) when Piece.is_gap(p) =>
+    past_hole(d, Option.value_exn(Zipper.move(d, z)))
+  | _ => z
+  };
+
+let hashes = z => String.count(source(z), ~f=Char.equal('#'));
+
+let inverse_step = (z, action) => {
+  let z =
+    switch (action) {
+    | Destruct(Local(d, ByChar))
+    | Move(Local(d, ByChar)) => past_hole(d, z)
+    | _ => z
+    };
+  let next = perform(z, [action]);
+  check_saved(~unfinished=true, next);
+  next;
+};
+
+/* Removing the inserted hashes, or restoring a deleted one, restores
+   the original text, pieces and probe positions. */
+let check_inverse = (z, after, backwards) => {
+  let actions =
+    switch (hashes(after) - hashes(z)) {
+    | 1 => backwards ? [back] : [Move(Local(Left, ByChar)), del]
+    | 2 => backwards ? [back, del] : [del, back]
+    | (-1) => [Paste("#")]
+    | _ => [] /* It stepped over a hash, or deleted code. */
+    };
+  QCheck.assume(!List.is_empty(actions));
+  check_saved(~unfinished=true, after);
+  let restored = List.fold(actions, ~init=after, ~f=inverse_step);
+  check(string, "text", source(z), source(restored));
+  check(EditingPrelude.segment, "pieces", reading(z), reading(restored));
+  check_probes("probes", probes(z), restored);
+};
+
+let try_hash = (text, right, key, backwards, ()) => {
+  let z =
+    List.fold(
+      List.init(right, ~f=Fn.id),
+      ~init=perform(load(text), [Move(Start)]),
+      ~f=(z, _) =>
+      Option.value(Move.by_char(Right, z), ~default=z)
+    );
+  switch (Test_Editing.perform_one(key, z)) {
+  | Error(Cant_destruct) when Poly.equal(key, del) => QCheck.assume(false)
+  | Error(_) => fail("hash edit refused")
+  | Ok(after) =>
+    switch (key) {
+    | Paste(_) =>
+      check(int, "pasted one hash", hashes(z) + 1, hashes(after))
+    | Insert(_) =>
+      check(bool, "typed or stepped", true, hashes(after) >= hashes(z))
+    | _ => ()
+    };
+    check_inverse(z, after, backwards);
+  };
+};
+
+let hash_and_back = {
+  open QCheck.Gen;
+  let* head = oneof_list(["", "#\n", "#a\n", "1 #b\n+ ", "#x#\n"]);
+  let* code =
+    oneof_list([
+      /* The parentheses of an invocation do not group. */
+      "(^^probe(1+2))",
+      "(^^probe(1 + 2)) * 3",
+      "f(^^probe(1 + 2))",
+      "(^^probe(^^probe(1) + 2))",
+      "^^fold(1) + (^^probe(2 * 3))",
+      "(^^probe(^^fold(1) + 2))",
+      "^^probe(\"\")",
+      "(^^probe(1 #y# + 2))",
+      "(^^probe(let x = 1 in x))",
+      "#^^probe(1)#",
+      "#(1)#",
+    ]);
+  let* tail = oneof_list(["", " #z#", "\n+ 4"]);
+  let* right = int_range(0, 16);
+  let* key = oneof_list([Insert("#"), Paste("#"), del]);
+  let+ backwards = bool;
+  let text = head ++ code ++ tail;
+  let show = Action.show(key);
+  (
+    Printf.sprintf("%S, %d to the right, %s %b", text, right, show, backwards),
+    try_hash(text, right, key, backwards),
+  );
 };
 
 /* A hash in a literal on a later line can first close a comment
@@ -1003,6 +1243,30 @@ let tests = (
     run("a hash pasted in a literal closes an earlier comment", later_close),
     run("a paste ending in a newly exposed trigger name", trigger_caret),
     run("typing a hash below an open comment", caret_past_probes),
+    run(
+      "paste a hash inside a probe and delete it",
+      restore_probe("1+2", Paste("#")),
+    ),
+    run(
+      "type a hash in a probed string and delete it",
+      restore_probe("\"\"", Insert("#")),
+    ),
+    run("an unfinished comment is not folded", no_open_fold),
+    run("a probe before an unfinished comment is copied", copied_probe),
+    run("a hash through a probed term and back", () => {
+      let term = "(^^probe(let x = 1 in x))";
+      try_hash(term, 7, Paste("#"), false, ());
+      try_hash(term, 2, Insert("#"), false, ());
+      let inside = "(^^probe(1 #y# + 2))";
+      try_hash(inside, 4, Paste("#"), false, ());
+      try_hash(inside, 3, del, true, ());
+    }),
+    run("a comment can temporarily hide a closing parenthesis", () =>
+      try_hash("(^^probe(let x = 1 in x)) #z#", 15, Paste("#"), false, ())
+    ),
+    run("a tab let out of a comment is a space", tabs),
+    run("a key with a hash in it closes a comment", hash_in_a_key),
+    run("a bracket before a combining mark", bracket_before_a_mark),
     run("pairing uses only the current text", after_delete),
     run("a comment at either side and a selected delimiter", edges),
   ]
@@ -1022,5 +1286,9 @@ let tests = (
   @ law(
       "After each edit saved and shared text reads as the same pieces",
       releases,
+    )
+  @ law(
+      "A hash and its inverse leave probes, folds and their text",
+      hash_and_back,
     ),
 );

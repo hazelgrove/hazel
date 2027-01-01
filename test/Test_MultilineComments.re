@@ -96,9 +96,11 @@ let tests = (
         );
       };
       example("let y = 1 in ", "\ny");
-      example("fun ", "\nx -> x");
-      example("(1 : ", "\nInt)");
-      example("type ", "\nT = Int in 1");
+      if (!QuickAndSlow.is_quick_run) {
+        example("fun ", "\nx -> x");
+        example("(1 : ", "\nInt)");
+        example("type ", "\nT = Int in 1");
+      };
       example("module ", "\nM = {} in 1");
       example("case x ", "\n| A => 1 end");
       example("[", "\n1, # c #2# d #\n]");

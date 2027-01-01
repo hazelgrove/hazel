@@ -2651,8 +2651,10 @@ let close_comments = (~only=?, seg) =>
   Segment.map_deep(
     List.map(~f=(p: Piece.t) =>
       switch (p) {
-      | Secondary({ content: UnclosedComment(text), id })
-          when Option.for_all(only, ~f=Id.equal(id)) =>
+      | Secondary({ content: Comment(text), id })
+          when
+            Piece.is_unclosed_comment(p)
+            && Option.for_all(only, ~f=Id.equal(id)) =>
         Piece.mk_secondary(id, text ++ Token.comment_delim)
       | p => p /* Code, whitespace and all untargeted comments stay as written. */
       }
