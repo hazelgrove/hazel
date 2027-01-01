@@ -14,8 +14,7 @@ type reason =
   | Disagreement
   | Cycle
   | Escape
-  | ComparisonLimit
-  | DiscoveryLimit;
+  | ComparisonLimit;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type answer = {
@@ -831,8 +830,6 @@ let reason = (a, b) =>
   | (_, Some(Escape)) => Some(Escape)
   | (Some(ComparisonLimit), _)
   | (_, Some(ComparisonLimit)) => Some(ComparisonLimit)
-  | (Some(DiscoveryLimit), _)
-  | (_, Some(DiscoveryLimit)) => Some(DiscoveryLimit)
   | (Some(Disagreement), _)
   | (_, Some(Disagreement)) => Some(Disagreement)
   | (None, None) => None

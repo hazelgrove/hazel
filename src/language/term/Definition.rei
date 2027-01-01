@@ -109,11 +109,15 @@ and path = {
   known_as: option(Typ.t),
   mutable needed_by: option((int, list(need))),
   /* Whether it is `•` ([is_open]). */
-  mutable open_: option(bool),
+  mutable open_: openness,
   /* The same with the types that it is made with ([path_speaks_of]). */
   mutable speaks_of_vectors: option(bool),
   mutable path_key: option((int, key)),
 }
+and openness =
+  | Unchecked
+  | Last_step(step)
+  | Checked(bool)
 and called =
   | Itself(root)
   | Field_of(called, string)

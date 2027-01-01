@@ -1157,6 +1157,18 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Each call gives the next call a polymorphic function. */
+    name: "polymorphic call results",
+    text: n =>
+      "let id : a -> a = fun x -> x in id"
+      ++ repeat(n, _ => "(id)")
+      ++ "(1000)",
+    edit_after: _ => "1000",
+    largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
     /* Many holes describe the same open structure in a function. */
     name: "shared list demands",
     text: n =>

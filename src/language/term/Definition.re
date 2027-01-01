@@ -66,10 +66,14 @@ and path = {
   called,
   known_as: option(Typ.t),
   mutable needed_by: option((int, list(need))),
-  mutable open_: option(bool),
+  mutable open_: openness,
   mutable speaks_of_vectors: option(bool),
   mutable path_key: option((int, key)),
 }
+and openness =
+  | Unchecked
+  | Last_step(step)
+  | Checked(bool)
 and called =
   | Itself(root)
   | Field_of(called, string)
@@ -211,6 +215,24 @@ let found_in: (scope, list(TyVar.t)) => found = {
       ObjectTable.find_or_add(of_entries, entries, make)
     };
   };
+};
+
+/* At the outer level a path has the same bindings as every other
+   part read in [s]. Under a binder its meaning depends on [env] too,
+   so only share within one read there. As for [facts], the keys are
+   weak and statics and dynamics have separate tables. */
+let paths_in = {
+  let scopes = ObjectTable.create();
+  (s, env) =>
+    switch (env) {
+    | [] =>
+      ObjectTable.find_or_add(
+        scopes,
+        Lazy.force(s.known),
+        ObjectTable.create,
+      )
+    | [_, ..._] => ObjectTable.create()
+    };
 };
 
 let first_names = (s, path) =>
@@ -359,7 +381,7 @@ let at_root = (~in_scope=true, root, typ) => {
   called: Itself(root),
   known_as: None,
   needed_by: None,
-  open_: None,
+  open_: Unchecked,
   speaks_of_vectors: None,
   path_key: None,
 };
@@ -433,7 +455,13 @@ let step_into = (p: path, step, ~about, typ) => {
     ),
   known_as: None,
   needed_by: None,
-  open_: None,
+  open_:
+    switch (p.open_) {
+    | Checked(false) => Last_step(step)
+    | Checked(true) => Checked(true)
+    | Unchecked
+    | Last_step(_) => Unchecked
+    },
   speaks_of_vectors: None,
   path_key: None,
 };
@@ -1060,6 +1088,7 @@ and path = (s, p: Part.path, env: env): path => {
   let part = part => value(s, part, env);
   let seen = lazy(ObjectTable.create());
   let named = lazy(ObjectTable.create());
+  let read_paths = lazy(paths_in(s, env));
   /* Distinct written arguments can lead to the same named tuple. */
   let rec expand = (p: path) =>
     switch (p.about.parts) {
@@ -1072,6 +1101,8 @@ and path = (s, p: Part.path, env: env): path => {
   and argument = p =>
     ObjectTable.find_or_add(Lazy.force(seen), p, () => expand(read(p)))
   and read = (p: Part.path) =>
+    ObjectTable.find_or_add(Lazy.force(read_paths), p, () => read_step(p))
+  and read_step = (p: Part.path) =>
     switch (p) {
     | Root(x) => module_named(s, x)
     | Ended(entry) => ended(s, entry)
@@ -1764,6 +1795,13 @@ let under = (s, ~at, body: Part.t, env) => {
 /* The types that a path is made with, those of its arguments, too, and a `?` for each
    module in it that is a hole. An argument can be one object in many places, and is
    gone into once. */
+let types_in_step = (go, step) =>
+  switch (step) {
+  | Field(_) => []
+  | Argument(p, _) => go(p)
+  | Types(args) => args
+  };
+
 let types_in_path = (p: path): list(value) => {
   let seen = ObjectTable.create();
   let rec go = p =>
@@ -1781,15 +1819,7 @@ let types_in_path = (p: path): list(value) => {
         | Literal(_)
         | Nobody => []
         };
-      root
-      @ List.concat_map(
-          p.steps,
-          ~f=
-            fun
-            | Field(_) => []
-            | Argument(p, _) => go(p)
-            | Types(args) => args,
-        );
+      root @ List.concat_map(p.steps, ~f=types_in_step(go, _));
     };
   go(p);
 };
@@ -1857,9 +1887,6 @@ let has_a_hole =
     ~in_paths=true,
     ~is_here=is_a_hole,
   );
-let path_has_a_hole = (s, p) =>
-  List.exists(types_in_path(p), ~f=has_a_hole(s));
-
 /* Whether [f], which holds of vectors only, holds of one that a path is made of, or its
    arguments, but for those that the types in it speak of. */
 let is_made_of = (~f, p: path) => {
@@ -1940,14 +1967,20 @@ let has_a_hole_or_gap =
    still a type of P@<D>: such a type can be in the tree of D itself. There a `?` is
    in the tree of `P@<?>.T` as one is in what the path is made with, so the answer is
    the same. All others ask for a head by the [look] that is below. */
-let is_open = (s, p) =>
-  switch (p.open_) {
-  | Some(is) => is
-  | None =>
-    let is = path_has_a_hole(s, p);
-    p.open_ = Some(is);
+let is_open = (s, p) => {
+  let check = types => {
+    let is = List.exists(types, ~f=has_a_hole(s));
+    p.open_ = Checked(is);
     is;
   };
+  switch (p.open_) {
+  | Checked(is) => is
+  /* Each checked application hands the next one a closed prefix.
+     The only types still to inspect are those of the added step. */
+  | Last_step(step) => check(types_in_step(types_in_path, step))
+  | Unchecked => check(types_in_path(p))
+  };
+};
 let rec is_of_open_path = (s, head) =>
   switch (head) {
   | Hidden(p, _) => is_open(s, p)

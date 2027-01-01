@@ -4241,7 +4241,18 @@ and uexp_to_info_map_core =
                 ~probe_targets=probe_targets_ap,
                 m,
               )
-            : add(
+            : {
+              if (Inference.active(inference) && List.is_empty(arg.marks)) {
+                Inference.result_head(
+                  inference,
+                  ctx,
+                  fn.user_term,
+                  ty_in,
+                  arg,
+                  ty_out,
+                );
+              };
+              add(
                 ~elab_term,
                 ~elab_syn_ty=ty_out,
                 ~known=Path.call(ctx, fn.known, arg.elab_syn_ty, arg.known),
@@ -4250,6 +4261,7 @@ and uexp_to_info_map_core =
                 ~probe_targets=probe_targets_ap,
                 m,
               );
+            };
         };
       }
     | TypAp(fn, utyp) =>
@@ -4261,8 +4273,14 @@ and uexp_to_info_map_core =
           fn,
           m,
         );
+      let (option_name, ty_body) =
+        MatchedTyp.poly_pair_tolerant(
+          ctx,
+          Inference.callable(inference, ctx, fn.elab_syn_ty),
+        );
       let (arg, arg_ty, m) =
         utyp_to_ty_and_info_map(
+          ~waiting=Option.is_none(option_name),
           ~inference,
           ~only_type,
           ~ctx,
@@ -4274,8 +4292,6 @@ and uexp_to_info_map_core =
       let own_cast = add_cast(ascribe_constructor, _, []);
       let casts = d => directly_applied(ap_head) ? [] : own_cast(d);
       let unknown = Unknown(Internal) |> Typ.temp;
-      let (option_name, ty_body) =
-        MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
       /* `e@<T1, T2>` (a `TypTuple`) instantiates every binder of a
          multi-binder `poly a, b -> …` at once. On an arity mismatch the
          result is unknown, so the body's binders don't leak out. */
@@ -7893,7 +7909,16 @@ and utyp_to_info_map =
    capture it. The type that elaboration puts in the term is this one too
    (embedded_typ). */
 and utyp_to_ty_and_info_map =
-    (~inference, ~seen=?, ~only_type, ~ctx, ~ancestors, utyp: Typ.t, m: Map.t)
+    (
+      ~waiting=false,
+      ~inference,
+      ~seen=?,
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      utyp: Typ.t,
+      m: Map.t,
+    )
     : (Info.typ, Typ.t, Map.t) => {
   let (info, m) =
     utyp_to_info_map(
@@ -7912,7 +7937,7 @@ and utyp_to_ty_and_info_map =
     |> Typ.forget_projectors
     |> Kinding.erase_kind_errors(~known=Map.kind_of(m), ctx)
     |> Typ.unbound_to_unknown(ctx);
-  (info, Inference.annotation(~map=m, inference, ctx, ty), m);
+  (info, Inference.annotation(~waiting, ~map=m, inference, ctx, ty), m);
 }
 and mark_own_entries = (m, def, operands) =>
   List.fold(

@@ -293,7 +293,6 @@ let answer = (info, a: Solver.answer) => {
         | Cycle => ["cycle"]
         | Escape => ["scope"]
         | ComparisonLimit => ["comparison"]
-        | DiscoveryLimit => ["limit"]
         | Disagreement => []
         };
       "!"
@@ -1115,6 +1114,44 @@ let replace_definition = (p: Programs.typed) => {
 };
 
 let id = "let id : a -> a = fun x -> x in ";
+let call_chains = {
+  let gen = rs => {
+    let d = QCheck.gen(generate_demands(~arguments=true, ()), rs);
+    let n = 8 + QCheck.Gen.int_bound(4, rs);
+    let pair = QCheck.Gen.bool(rs);
+    let def = pair ? "let id : (a,Int) -> a = fun (v,_) -> v in " : id;
+    let name = () => QCheck.Gen.bool(rs) ? "(id)" : "id";
+    let call = v =>
+      (QCheck.Gen.bool(rs) ? "@<?>" : "") ++ "(" ++ v ++ (pair ? ",0)" : ")");
+    let value = List.hd_exn(d.values);
+    let first = name() ++ call(name());
+    let rest =
+      String.concat(List.init(n - 1, ~f=_ => call(name()))) ++ call(value);
+    let calls =
+      QCheck.Gen.bool(rs)
+        ? "(fun () -> let f = " ++ first ++ " in f" ++ rest ++ ")()"
+        : first ++ rest;
+    (n + 1, def ++ calls, value);
+  };
+  QCheck.make(gen, ~print=((_, text, _)) => text);
+};
+
+/* Each polymorphic result can be applied again. All of its slots
+   are filled and evaluating the chain returns the final argument. */
+let call_results = ((n, calls, value)) => {
+  let (m, e, top) = observe(calls);
+  let (v, last, expected) = observe(value);
+  let slots = solutions(m);
+  List.is_empty(messages(m))
+  && List.is_empty(messages(v))
+  && List.length(slots) == n
+  && List.for_all(slots, ~f=(a: Solver.answer) =>
+       Option.is_none(a.conflict) && !Typ.is_open(a.ty)
+     )
+  && Typ.equal_up_to_aliases(top.typ_ctx, top.syn_ty, expected.syn_ty)
+  && Written.same_result(Written.result(e), Written.result(last));
+};
+
 let ap = "let ap : (a -> b, a) -> b = fun (f, x) -> f(x) in ";
 let mk = "let mk : a -> [b] = fun _ -> [] in ";
 
@@ -1431,7 +1468,72 @@ let extra = [
   (
     "ninth instance",
     "let id : a -> a = fun x -> x in id(id)(id)(id)(id)(id)(id)(id)(id)(1)",
-    "a!limit a=a->a a=a->a a=a->a a=a->a a=a->a a=a->a a=a->a a=a->a",
+    "a=Int a=a->a a=a->a a=a->a a=a->a a=a->a a=a->a a=a->a a=a->a",
+    "",
+    "1",
+  ),
+  ("unresolved type application", "fun (f:Any) -> f@<?>(1)", "t=?", "", "fn"),
+  (
+    "a disproved application gives no type to its argument",
+    id ++ "fun (x:?) -> let f = id(id) in (f(x)+1,f+1)",
+    "a!Int/a->a t=?",
+    "",
+    "fn",
+  ),
+  (
+    "local call alongside a conflicting result demand",
+    id ++ "fun () -> let f = id(id) in (f(1), f+1)",
+    "a!Int/a->a",
+    "",
+    "fn",
+  ),
+  (
+    "later use of a projected result",
+    id ++ "fun () -> let f = (id(id),1) in let (g,n) = f in g@<?>(1)",
+    "a=a->a t=Int",
+    "",
+    "fn",
+  ),
+  (
+    "applying local result",
+    id ++ "fun () -> let f = id(id) in f@<?>(1)",
+    "a=a->a t=Int",
+    "",
+    "fn",
+  ),
+  (
+    "applying local result without a slot",
+    id ++ "fun () -> let f = id(id) in f(1)",
+    "a=Int a=a->a",
+    "",
+    "fn",
+  ),
+  (
+    "applying projected result",
+    id ++ "let first : (a,Int) -> a = fun (f,n) -> f in first@<?>(id,0)@<?>(1)",
+    "t=Int t=a->a",
+    "",
+    "1",
+  ),
+  (
+    "after an application through a wrapper",
+    id ++ "(id@<?>(id))@<?>(1)",
+    "t=Int t=a->a",
+    "",
+    "1",
+  ),
+  ("written calls", id ++ "id@<?>(id)@<?>(1)", "t=Int t=a->a", "", "1"),
+  (
+    "written argument of a result",
+    id ++ "id(id)@<?>(1)",
+    "a=a->a t=Int",
+    "",
+    "1",
+  ),
+  (
+    "omitted argument of a result",
+    id ++ "id@<?>(id)(1)",
+    "a=Int t=a->a",
     "",
     "1",
   ),
@@ -1903,6 +2005,13 @@ let tests = (
   "Inference",
   List.map(rows, ~f=row(~ordered=true))
   @ law("acceptance", acceptance)
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      "applying another result",
+      call_chains,
+      call_results,
+    )
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=100,

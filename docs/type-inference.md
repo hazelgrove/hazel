@@ -28,11 +28,18 @@ type error at the argument.
    The earlier provisional marks do not survive.
 
 A solution can reveal a second application. In `id(id)(1)`, the first
-instance returns a polymorphic function. The next pass can instantiate
-that function at `Int`. Discovery stops as soon as a pass finds no new
-sites. There are at most eight discovery passes for the whole program.
-If the final check still finds a new site, it uses a gradual argument
-and reports `DiscoveryLimit` there.
+instance returns a polymorphic function. Its use at the next call
+needs an instance at `Int`. Discovery ends when a check adds no new
+slot at an application, hole or label request. A recursive universal
+type unfolds only once at its binder in one application.
+
+For a result that is itself a fresh argument, another call can already
+ask what the input forces. The same solver answers this question using
+only the closed input. The original result variable still collects all
+other demands. If they disprove a head used for an application, discard
+the pass and wait for the full solve at that site from then on. A written
+argument whose binder is still unknown waits too. Its hole stays open
+if the binder never appears.
 
 Comparisons use the checked type view. An inferred type must be expressible
 where the checker inserts it. Expanding an alias can let it leave a local

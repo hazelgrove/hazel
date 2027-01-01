@@ -54,8 +54,19 @@ let given = (ctx, fn, path): Known.t => {
     : {
       ...result,
       at:
-        Option.map(path, ~f=by_first_name(ctx))
-        |> Option.exists(~f=Known.is_a_hole)
+        Option.exists(
+          path,
+          ~f=path => {
+            /* We keep the spelling here. Ask the same question as
+               canonical_path without writing all its prefixes back. */
+            let s = Definition.scope(ctx);
+            !TypWalk.holds_this(path)
+            && Option.exists(
+                 Definition.path_of_typ(s, path),
+                 ~f=Definition.is_open(s),
+               );
+          },
+        )
           ? Known.hole.at : path,
     };
 };

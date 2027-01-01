@@ -6,6 +6,7 @@ open Util;
 type unit_ = {
   mutable roots: Id.Map.t(Solver.root),
   mutable literals: Id.Set.t,
+  mutable heads: Id.Map.t(lazy_t(option(Typ.t))),
   mutable facts: list(Solver.comparison),
 };
 type book = {
@@ -18,9 +19,12 @@ type book = {
   mutable captured: list(unit_),
   mutable neighbors: Id.Map.t(Typ.t),
   mutable labels: Id.Map.t(TupleEntry.slot),
+  /* Written slots whose binder has not been exposed yet. */
+  mutable waiting: Id.Map.t(Solver.root),
+  /* Do not anticipate a head again after other demands disproved it. */
+  mutable postponed: Id.Set.t,
   mutable answers: Id.Map.t(Solver.answer),
   mutable replay: bool,
-  mutable last: bool,
   detached: bool,
   mutable active: bool,
   mutable named_holes: bool,
@@ -40,11 +44,14 @@ type t = {
 let empty = () => {
   roots: Id.Map.empty,
   literals: Id.Set.empty,
+  heads: Id.Map.empty,
   facts: [],
 };
-let create = (~lexical=Id.Map.empty, ()) => {
+let create = (~lexical=Id.Map.empty, ~postponed=Id.Set.empty, ()) => {
   book: {
     answers: Id.Map.empty,
+    postponed,
+    waiting: Id.Map.empty,
     lexical,
     joined: Id.Map.empty,
     continued: Ctx.TyVarMap.empty,
@@ -53,7 +60,6 @@ let create = (~lexical=Id.Map.empty, ()) => {
     neighbors: Id.Map.empty,
     labels: Id.Map.empty,
     replay: false,
-    last: false,
     detached: false,
     active: false,
     named_holes: false,
@@ -81,8 +87,10 @@ let detached = () => {
 let replaying = t => t.book.replay;
 
 let checkpoint = t => {
-  let { roots, facts, literals } = t.unit_;
+  let { roots, facts, literals, heads } = t.unit_;
   let answers = t.book.answers;
+  let waiting = t.book.waiting;
+  let postponed = t.book.postponed;
   let active = t.book.active;
   let named_holes = t.book.named_holes;
   let binders = t.book.binders;
@@ -97,7 +105,10 @@ let checkpoint = t => {
     t.unit_.roots = roots;
     t.unit_.facts = facts;
     t.unit_.literals = literals;
+    t.unit_.heads = heads;
     t.book.answers = answers;
+    t.book.waiting = waiting;
+    t.book.postponed = postponed;
     t.book.active = active;
     t.book.named_holes = named_holes;
     t.book.binders = binders;
@@ -151,22 +162,6 @@ let root = (t, ctx, site, place) => {
   switch (Id.Map.find(t.book.answers, id)) {
   | Some(answer) => Solver.argument(answer)
   | None when t.book.detached => Typ.temp(Unknown(Internal))
-  | None when t.book.last =>
-    let ty = Typ.temp(Unknown(Internal));
-    t.book.answers =
-      Id.Map.set(
-        t.book.answers,
-        ~key=id,
-        ~data={
-          site,
-          place,
-          ty,
-          sources: lazy([]),
-          choices: lazy([]),
-          conflict: Some(DiscoveryLimit),
-        },
-      );
-    ty;
   | None =>
     let instances = t.instances && Poly.equal(place, Solver.Expression);
     if (instances && !Id.Map.mem(t.book.uses, id)) {
@@ -298,7 +293,7 @@ let has_written_hole = {
 
 /* Keep ids and annotations on the user's type. Change only what the
    annotation denotes, after resolving names and erasing kind errors. */
-let annotation = (~map=StaticsBase.Map.empty, t, ctx, ty) =>
+let annotation = (~waiting=false, ~map=StaticsBase.Map.empty, t, ctx, ty) =>
   t.book.detached || !has_written_hole(ty)
     ? ty
     : Typ.map_term(
@@ -315,7 +310,27 @@ let annotation = (~map=StaticsBase.Map.empty, t, ctx, ty) =>
                 | Some(info) => info.ctx
                 | None => ctx
                 };
-              let answer = root(t, ctx, site, Written);
+              /* The application checked its head before these slots.
+                 Without a binder no evidence reaches them yet. Keep
+                 their sites for this pass, leaving them free to learn
+                 a type when e.g. a local let acquires a poly. */
+              let answer =
+                if (waiting) {
+                  t.book.waiting =
+                    Id.Map.set(
+                      t.book.waiting,
+                      ~key=site,
+                      ~data={
+                        ctx,
+                        site,
+                        place: Written,
+                        instances: false,
+                      },
+                    );
+                  ty;
+                } else {
+                  root(t, ctx, site, Written);
+                };
               /* Keep the written ? and its identity where it stays open. */
               switch (Typ.view(ctx, answer)) {
               | Unknown(Internal) => ty
@@ -447,7 +462,7 @@ let meet = (~joining=?, ~empty, t, ctx, sites, ids, tys) =>
   | Some(_) as met =>
     join(t, ctx, ids, tys);
     met;
-  | None when t.book.detached || t.book.last => None
+  | None when t.book.detached => None
   | None =>
     switch (by_neighbors(~joining?, ~empty, t, ctx, sites)) {
     | None => None
@@ -620,6 +635,22 @@ let close = (parent, t) => {
   if (!phys_equal(parent.unit_, u)
       && (!Id.Map.is_empty(u.roots) || !List.is_empty(u.facts))) {
     let answers = solve(t.book, t.inside ? t.book.lexical : Id.Map.empty, u);
+    /* A later non-call use can invalidate an application. Discard
+       its comparisons as well as its inserted slots. */
+    Id.Map.iteri(u.heads, ~f=(~key, ~data as head) =>
+      if (Lazy.is_val(head)) {
+        Option.iter(
+          Lazy.force(head),
+          ~f=predicted => {
+            let a = Id.Map.find_exn(answers, key);
+            let ctx = Id.Map.find_exn(u.roots, key).ctx;
+            if (!Typ.equal_up_to_aliases(ctx, predicted, Solver.argument(a))) {
+              t.book.postponed = Id.Set.add(t.book.postponed, key);
+            };
+          },
+        );
+      }
+    );
     t.book.answers = install(t.book.answers, answers);
     let before = parent.unit_.facts;
     List.iter(u.facts, ~f=({ at, ctx, left, right }) =>
@@ -654,6 +685,81 @@ let export_type = (parent, t, ctx, ty) =>
       ty;
     };
   };
+
+/* Only arguments introduced by the head of this very call are
+   fresh here. An application can have several groups of slots. */
+let rec local_argument = (fn, { site, place, _ } as root: Solver.root) => {
+  let head = Exp.strip_wrappers(fn);
+  switch (place, head.term) {
+  | (Argument(_), _) => Id.equal(site, Exp.rep_id(head))
+  | (Written, TypAp(e, args)) =>
+    List.exists(TypDeferral.slots(args), ~f=ty =>
+      Id.equal(site, Typ.rep_id(Typ.strip_wrappers(ty)))
+    )
+    || local_argument(e, root)
+  /* The other sites can be shared by several uses. */
+  | _ => false
+  };
+};
+
+/* A closed argument may already supply a polymorphic head for
+   the next application, possibly through a local name. Store that
+   head for calls only. Keep the link to the result in the original
+   type so that other demands can still disagree with it. */
+let result_head = (t, ctx, fn, input, arg: Info.exp, result) =>
+  switch (Typ.view(ctx, result)) {
+  | Unknown(Infer(id, [])) =>
+    switch (Id.Map.find(t.unit_.roots, id)) {
+    | Some(root)
+        when
+          local_argument(fn, root)
+          && !Id.Set.mem(t.book.postponed, id)
+          && !open_in(t, ctx, arg.elab_syn_ty) =>
+      let input_type =
+        lazy({
+          let unit_ = {
+            ...empty(),
+            roots: Id.Map.singleton(id, root),
+            literals: t.unit_.literals,
+          };
+          fits(
+            {
+              ...t,
+              unit_,
+            },
+            ctx,
+            Exp.rep_id(arg.user_term),
+            input,
+            arg.elab_syn_ty,
+          );
+          let answers = solve(t.book, Id.Map.empty, unit_);
+          let ty = Solver.argument(Id.Map.find_exn(answers, id));
+          switch (Typ.view(ctx, ty)) {
+          | Poly(_) => Some(ty)
+          /* The next application only needs to know about polymorphism. */
+          | _ => None
+          };
+        });
+      t.unit_.heads = Id.Map.set(t.unit_.heads, ~key=id, ~data=input_type);
+    /* A slot from elsewhere might have received other arguments. */
+    | _ => ()
+    }
+  /* Every other result already has its head or needs a solve. */
+  | _ => ()
+  };
+
+let callable = (t, ctx, ty) =>
+  Id.Map.is_empty(t.unit_.heads)
+    ? ty
+    : (
+      switch (Typ.view(ctx, ty)) {
+      | Unknown(Infer(id, [])) =>
+        Option.bind(Id.Map.find(t.unit_.heads, id), ~f=Lazy.force)
+        |> Option.value(~default=ty)
+      /* Only a fresh result variable can have a saved application head. */
+      | _ => ty
+      }
+    );
 
 /* For a fresh implicit instance, keep exactly the prefix of binders
    needed for its expected type. This is the head rule of #3804. */
@@ -744,6 +850,7 @@ let instantiate = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) => 
          )) {
     t.unit_.literals = Id.Set.add(t.unit_.literals, Exp.rep_id(e));
   };
+  let syn = applied ? callable(t, ctx, syn) : syn;
   implicit(t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch);
 };
 /* The outermost application has the id of the expression, so that a probe there
@@ -876,18 +983,22 @@ let lexical_context = book =>
       ? lexical : install(lexical, solve(book, lexical, u))
   );
 
-/* A solved result can expose another polymorphic head, e.g. id(id)(1).
-   All definitions share the same pass. Revisit only when new sites have
-   appeared, with a single bound for the whole nest. At the bound a
-   newly exposed application is gradual and marked at the site. */
+/* A solved result can expose another polymorphic head. A disproved
+   prediction permanently postpones that site to the ordinary solve.
+   Between such restarts, after the one lexical recollection, each
+   replay must install a new answer or a label request. The keys are
+   sites of the program, with the finite prefix of binders instantiated
+   there. MatchedTyp.instantiate_polys
+   stops at a recursive binder. Checkpoints undo speculative keys. */
 let run = (parent, walk) =>
   switch (parent) {
   | Some(t) => walk(t)
   | None =>
-    let rec pass = (t, remaining) => {
+    let rec pass = t => {
       let book = t.book;
-      book.last = remaining == 0;
       book.active = false;
+      book.waiting = Id.Map.empty;
+      let postponed = book.postponed;
       let neighbors = book.neighbors;
       let before = book.answers;
       let current = {
@@ -896,24 +1007,36 @@ let run = (parent, walk) =>
       };
       let result = walk(current);
       close(t, current);
-      if (book.last
-          || phys_equal(before, book.answers)
-          && phys_equal(neighbors, book.neighbors)) {
+      if (!phys_equal(postponed, book.postponed)) {
+        pass(create(~postponed=book.postponed, ()));
+      } else if (Id.Map.length(before) == Id.Map.length(book.answers)
+                 && Id.Map.length(neighbors) == Id.Map.length(book.neighbors)) {
+        /* A slot that still has no binder is unconstrained. Publish
+           the same open answer as for any other unused variable. */
+        if (!Id.Map.is_empty(book.waiting)) {
+          let pending = {
+            ...empty(),
+            roots: book.waiting,
+          };
+          let answers = solve(book, Id.Map.empty, pending);
+          book.answers = install(answers, book.answers);
+        };
         (book, result);
-      } else if (!List.is_empty(book.captured)) {
+      } else if (!book.replay
+                 && !List.is_empty(book.captured)
+                 && !Id.Map.is_empty(book.answers)) {
         /* The first collection closed a named function before its
            lexical inputs were available. Its clients may now learn a
            different type, so collect once with those inputs in place. */
         pass(
-          create(~lexical=lexical_context(book), ()),
-          remaining - 1,
+          create(~lexical=lexical_context(book), ~postponed, ()),
         );
       } else {
         book.replay = true;
-        pass(t, remaining - 1);
+        pass(t);
       };
     };
-    let (book, (info: Info.exp, elab, m)) = pass(create(), 8);
+    let (book, (info: Info.exp, elab, m)) = pass(create());
     if (Id.Map.is_empty(book.answers)) {
       (info, elab, m);
     } else {

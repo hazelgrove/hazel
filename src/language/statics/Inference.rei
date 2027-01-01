@@ -15,7 +15,8 @@ let selects: (t, Id.t, list(Grammar.type_part)) => unit;
 let parameter: (t, Ctx.t, Id.t, Typ.t) => Typ.t;
 let declaration: (t, Ctx.t, Typ.t) => Typ.t;
 let has_written_hole: Typ.t => bool;
-let annotation: (~map: StaticsBase.Map.t=?, t, Ctx.t, Typ.t) => Typ.t;
+let annotation:
+  (~waiting: bool=?, ~map: StaticsBase.Map.t=?, t, Ctx.t, Typ.t) => Typ.t;
 let fits: (~met: option(Typ.t)=?, t, Ctx.t, Id.t, Typ.t, Typ.t) => unit;
 let join: (t, Ctx.t, list(Id.t), list(Typ.t)) => unit;
 /* Already matched fields, even if another label is missing. */
@@ -49,6 +50,8 @@ let close: (t, t) => unit;
 let export_type: (t, t, Ctx.t, Typ.t) => Typ.t;
 /* Reading a missing definition is independent of inserting arguments. */
 let instance: (t, Ctx.t, Exp.t, Typ.t) => option(Typ.t);
+let result_head: (t, Ctx.t, Exp.t, Typ.t, Info.exp, Typ.t) => unit;
+let callable: (t, Ctx.t, Typ.t) => Typ.t;
 let instantiate:
   (
     t,
