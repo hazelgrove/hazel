@@ -460,9 +460,9 @@ let step_into_tests = [
   ),
 ];
 
-/* Collect evaluator stacks for all probed expressions and keep the syntax
+/* Collect evaluator samples for all probed expressions and keep the syntax
    and statics needed to step through the same frames. */
-let evaluated_calls = (program: string) => {
+let evaluated_probes = (program: string) => {
   let zipper =
     switch (Parser.to_zipper(~root=Exp, program)) {
     | Some(z) => z
@@ -495,11 +495,13 @@ let evaluated_calls = (program: string) => {
       ~env=Builtins.env_init,
       elaborated,
     );
+  (zipper, syntax, info_map, EvaluatorState.get_probes(state));
+};
+
+let evaluated_calls = program => {
+  let (zipper, syntax, info_map, probes) = evaluated_probes(program);
   let stacks =
-    Id.Map.fold(
-      EvaluatorState.get_probes(state),
-      ~init=[],
-      ~f=(~key as _, ~data as samples, stacks) =>
+    Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as samples, stacks) =>
       List.map(samples, ~f=(sample: Sample.t) => sample.call_stack) @ stacks
     );
   (zipper, syntax, info_map, stacks);

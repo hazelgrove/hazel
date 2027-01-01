@@ -938,23 +938,40 @@ let tests = (
       "Step into follows the local binding of a builtin name",
       `Quick,
       () => {
-        let offered = code => {
+        let offered = (~recorded=true, code) => {
+          let (_, _, info_map, probes) =
+            Test_Autoprobe.evaluated_probes(code);
           let call =
-            Test_Statics_Prelude.(
-              info_where(
-                statics(parse_exp(code)),
-                fun
-                | Ap(_) => true
-                /* Only the application's sample has a Step into action. */
-                | _ => false,
-              )
+            Test_Statics_Prelude.info_where(
+              info_map,
+              fun
+              | Ap(_) => true
+              /* Only the application's sample has a Step into action. */
+              | _ => false,
             );
+          let id = Exp.rep_id(call.user_term);
+          let samples = Id.Map.find_exn(probes, id);
+          let samples =
+            recorded
+              ? samples
+              : List.map(samples, ~f=(s: Sample.t) =>
+                  {
+                    ...s,
+                    frame: None,
+                  }
+                );
+          let sample = List.hd_exn(samples);
           let info = {
-            ...probe([G.int(1)]),
+            ...probe([]),
+            id,
             statics: Some(Info.InfoExp(call)),
+            dynamics:
+              Some({
+                samples,
+                sample_focus: Sample.Focus.init,
+                pinned_interval: None,
+              }),
           };
-          let sample =
-            (info.dynamics |> Option.value_exn).samples |> List.hd_exn;
           with_menu(
             ProbeProj.sample_menu(info.id, sample),
             () => {
@@ -967,8 +984,36 @@ let tests = (
             },
           );
         };
-        check(int, "local", 1, offered("let drop(x) = x in (drop)(1)"));
-        check(int, "builtin", 0, offered("(drop)([1], 1)"));
+        List.iter(
+          [false, true],
+          ~f=recorded => {
+            check(
+              int,
+              "local",
+              1,
+              offered(~recorded, "let drop(x) = x in (drop)(1)"),
+            );
+            check(int, "builtin", 0, offered(~recorded, "(drop)([1], 1)"));
+          },
+        );
+        check(
+          int,
+          "local alias",
+          1,
+          offered("let f(x) = x in let g = f in (g)(1)"),
+        );
+        check(
+          int,
+          "library alias",
+          0,
+          offered("let g = drop in (g)([1], 1)"),
+        );
+        check(
+          int,
+          "primitive alias",
+          0,
+          offered("let g = sqrt in (g)(4.0)"),
+        );
       },
     ),
     test_case(

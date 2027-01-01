@@ -943,16 +943,18 @@ let step_into_sample =
   ]);
 };
 
-/* Step-into possible when: (static) the call is a named non-builtin var, or
- * (dynamic) the sample recorded a navigable fn_def_id from user code — the
- * latter covers higher-order and partial-application calls. */
-let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool => {
-  switch (Info.var_callee(statics)) {
-  | Some((_, name)) =>
-    Option.is_some(Info.var_binding_site(Info.ctx_of(statics), name))
-  | None => Option.exists(sample.frame, ~f=f => Option.is_some(f.fn_def_id))
+/* Primitives have no definition id. Hazel-defined builtins have one,
+   even through aliases, but their source is outside the editor. Only
+   without a recorded call do we have to rely on the written binding. */
+let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool =>
+  switch (sample.frame) {
+  | Some({ fn_def_id, _ }) =>
+    Option.exists(fn_def_id, ~f=id => !Builtins.contains_id(id))
+  | None =>
+    Option.exists(Info.var_callee(statics), ~f=((_, name)) =>
+      Option.is_some(Info.var_binding_site(Info.ctx_of(statics), name))
+    )
   };
-};
 
 let pin_action = (ctx: probe_ctx, sample: Sample.t) => {
   let is_pinned = show_pin(ctx, sample);
@@ -1802,7 +1804,7 @@ let key_handler =
   | D("Enter") =>
     /* Step into the indicated sample */
     switch (indicated_sample(ctx), ap_id) {
-    | (Some(sample), Some(ap_id)) =>
+    | (Some(sample), Some(ap_id)) when can_step_into(ctx.statics, sample) =>
       Many([
         Stop_propagation,
         Prevent_default,
