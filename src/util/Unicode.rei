@@ -27,6 +27,7 @@ let append: (string, string) => string;
 let to_array: string => array(string);
 let to_list: string => list(string);
 let of_list: list(string) => string;
+let has_zwj: string => bool;
 let is_invisible_cluster: string => bool;
 let normalize_nfc: string => string;
 let nfc_outside_strings: string => string;

@@ -34,23 +34,21 @@ let segments_for_token = (token: string): list(segment) => {
                Invisible(cluster, Unicode.Width.classify_cluster(cluster)),
                ...acc,
              ];
-           } else if (Unicode.Width.is_wide_cluster(cluster)
-                      /* A join can start with a narrow character, e.g. a text heart. */
-                      || String.is_substring(
-                           cluster,
-                           ~substring="\xe2\x80\x8d",
-                         )) {
-             [
-               Grapheme(cluster, Unicode.Width.classify_cluster(cluster)),
-               ...acc,
-             ];
            } else {
-             switch (acc) {
-             | [Text(existing), ...rest] => [
-                 Text(existing ++ cluster),
-                 ...rest,
-               ]
-             | _ => [Text(cluster), ...acc]
+             let width = Unicode.Width.classify_cluster(cluster);
+             switch (width) {
+             | Two => [Grapheme(cluster, width), ...acc]
+             | One when Unicode.has_zwj(cluster) =>
+               /* A join can start with a narrow character, e.g. a text heart. */
+               [Grapheme(cluster, width), ...acc]
+             | One =>
+               switch (acc) {
+               | [Text(existing), ...rest] => [
+                   Text(existing ++ cluster),
+                   ...rest,
+                 ]
+               | _ => [Text(cluster), ...acc]
+               }
              };
            },
        ~init=[],

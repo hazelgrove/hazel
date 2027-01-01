@@ -167,6 +167,16 @@ let invisible_ranges =
     "00A0,00AD,034F,061C,115F-1160,17B4-17B5,180B-180F,2000-200F,2028-202E,205F-2064,2066-206F,3000,3164,FE00-FE0F,FEFF,FFA0,FFF9-FFFB,1D173-1D17A,E0000-E007F,E0100-E01EF",
   );
 
+let rec has_codepoint = (target: int, cluster: string, i: int): bool =>
+  i >= String.length(cluster)
+    ? false
+    : codepoint_at(cluster, i) == target
+        ? true : has_codepoint(target, cluster, next_offset(cluster, i));
+
+let zwj = 0x200D;
+
+let has_zwj = (cluster: string): bool => has_codepoint(zwj, cluster, 0);
+
 let is_invisible_cluster = (cluster: string): bool => {
   let n = String.length(cluster);
   n > 0
@@ -455,18 +465,16 @@ module Width = {
   let is_wide_cp = (cp: int): bool =>
     in_ranges(wide_ranges, cp) || regional_indicator(cp);
 
-  let rec has_vs16 = (cluster: string, i: int): bool =>
-    i >= String.length(cluster)
-      ? false
-      : codepoint_at(cluster, i) == emoji_presentation_selector
-          ? true : has_vs16(cluster, next_offset(cluster, i));
-
   let classify_cluster = (cluster: string): t =>
     if (String.equal(cluster, "") || is_simple_ascii(cluster)) {
       One;
     } else if (is_wide_cp(codepoint_at(cluster, 0))) {
       Two;
-    } else if (has_vs16(cluster, next_offset(cluster, 0))) {
+    } else if (has_codepoint(
+                 emoji_presentation_selector,
+                 cluster,
+                 next_offset(cluster, 0),
+               )) {
       Two;
     } else {
       One;
