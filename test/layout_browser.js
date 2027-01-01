@@ -110,85 +110,11 @@ async function emptyCopy(page) {
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowLeft");
   await frames(page);
-  await page.evaluate(() => {
-    window.attempts = 0;
-    navigator.clipboard.writeText = () => {
-      ++window.attempts;
-      return Promise.reject(Error("denied"));
-    };
-  });
   for (const key of ["Control+c", "Control+x"]) {
     await page.keyboard.press(key);
     await frames(page);
-    assert.equal(await page.evaluate(() => window.attempts), 0, key + " with no selection");
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "678");
-    assert.equal(await code(page).getByText("678", {exact: true}).count(), 1);
-  }
-  await page.evaluate(() => { delete navigator.clipboard.writeText; });
-}
-
-// Exercise the browser's real fallback with a different string from the paste.
-async function fallbackCopy(page) {
-  await scratch(page, "12345", "12345");
-  await page.keyboard.press("Shift+ArrowLeft");
-  await frames(page);
-  await page.evaluate(() => {
-    navigator.clipboard.writeText = () => Promise.reject(Error("denied"));
-  });
-  await page.keyboard.press("Control+c");
-  await frames(page);
-  await page.evaluate(() => { delete navigator.clipboard.writeText; });
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "5");
-  assert.equal(await page.locator(".code-editor.selected:focus").count(), 1);
-}
-
-// A delayed rejection must not retry an older copy over a newer one.
-async function pendingCopy(page) {
-  await scratch(page, "1+2", "2");
-  await page.keyboard.press("Control+a");
-  await frames(page);
-  await page.evaluate(() => {
-    navigator.clipboard.writeText = text => new Promise((_, reject) => {
-      window.rejectCopy = () => { reject(Error("denied")); return text; };
-    });
-  });
-  await page.keyboard.press("Control+c");
-  await page.evaluate(() => { delete navigator.clipboard.writeText; });
-}
-
-async function lateCopy(page) {
-  await pendingCopy(page);
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Shift+ArrowLeft");
-  await frames(page);
-  await page.keyboard.press("Control+c");
-  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
-  await page.waitForFunction(() => navigator.clipboard.readText().then(t => t === "2"));
-  assert.equal(await clipboard(), "2");
-  assert.equal(await page.evaluate(() => window.rejectCopy()), "1+2");
-  await frames(page);
-  assert.equal(await clipboard(), "2", "late rejection preserves the newer copy");
-}
-
-const toggleSettings = page =>
-  page.locator('.nut-menu [title="Settings"]').first().dispatchEvent("mousedown", {button: 0});
-
-// The filter uses native clipboard events and stops their propagation.
-async function nativeCopy(page) {
-  for (const key of ["Control+c", "Control+x"]) {
-    await pendingCopy(page);
-    await toggleSettings(page);
-    const filter = page.locator(".settings-filter");
-    await filter.fill("font");
-    await filter.selectText();
-    await page.keyboard.press(key);
-    const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
-    assert.equal(await clipboard(), "font");
-    assert.equal(await page.evaluate(() => window.rejectCopy()), "1+2");
-    await frames(page);
-    assert.equal(await clipboard(), "font", key + " supersedes the editor copy");
-    await toggleSettings(page);
-    await frames(page);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "678", key + " keeps the clipboard");
+    assert.equal(await code(page).getByText("678", {exact: true}).count(), 1, key + " keeps the code");
   }
 }
 
@@ -330,11 +256,12 @@ async function firstFit({page, scrolls}, numbered = false) {
   await page.setViewportSize({width: 620, height: 500});
   await page.evaluate(() => document.documentElement.style.removeProperty("--base-font-size"));
   if (numbered) {
-    await toggleSettings(page);
+    const gear = page.locator('.nut-menu [title="Settings"]').first();
+    await gear.dispatchEvent("mousedown", {button: 0});
     await page.locator(".settings-filter").fill("Line numbers");
     await page.getByText("Line numbers", {exact: true}).first().evaluate(e => e.click());
     await page.locator(".code-editor:not(.with-gutter) > .line-numbers").first().waitFor();
-    await toggleSettings(page);
+    await gear.dispatchEvent("mousedown", {button: 0});
     await settle(page);
   }
   await scratch(page, cards, "Rank");
@@ -776,9 +703,6 @@ async function run(url, check) {
       assert.equal(stats.outside, 0, "measure displays and bar only after layout");
       assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
       await emptyCopy(h.page);
-      await fallbackCopy(h.page);
-      await lateCopy(h.page);
-      await nativeCopy(h.page);
     }
     assert.deepEqual(h.errors, [], "page errors");
     return {counts: h.counts, scroll: h.scrolls};

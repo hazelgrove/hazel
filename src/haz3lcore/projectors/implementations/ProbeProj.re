@@ -1837,7 +1837,9 @@ let key_handler =
       let seg =
         ctx.utility.exp_to_seg(~inline=true, sample.value) |> CutTypes.to_copy;
       let str = ctx.utility.seg_to_string(seg);
-      Many([JsUtil.write_clipboard(str), Stop_propagation, Prevent_default]);
+      let _ =
+        Js.Unsafe.global##.navigator##.clipboard##writeText(Js.string(str));
+      Many([Stop_propagation, Prevent_default]);
     | None => Many([Stop_propagation, Prevent_default])
     }
   | D("z" | "Z") when Key.ctrl_held(evt) || Key.meta_held(evt) => Ignore // Defer to parent editor undo for now
