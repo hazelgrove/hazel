@@ -414,16 +414,18 @@ let repeated_error_tests = (
   ),
 );
 
-/* Dropping one letter from a fresh binding suggests precisely that binding. */
-let a_missing_letter_finds_the_binding = ((stem, pos)) => {
-  let name = "student_" ++ stem;
-  let misspelled = Token.rm_nth(name, pos);
-  let messages = errors_of("let " ++ name ++ " = 1 in " ++ misspelled);
-  switch (messages) {
+let suggests_only = (name, code) =>
+  switch (errors_of(code)) {
   | [message] => contains("Did you mean " ++ name ++ "?", message)
   | []
   | [_, _, ..._] => false
   };
+
+/* Dropping one letter from a fresh binding suggests precisely that binding. */
+let a_missing_letter_finds_the_binding = ((stem, pos)) => {
+  let name = "student_" ++ stem;
+  let misspelled = Token.rm_nth(name, pos);
+  suggests_only(name, "let " ++ name ++ " = 1 in " ++ misspelled);
 };
 
 /* The prefix and the generated grapheme give nine possible deletions. */
@@ -460,12 +462,44 @@ let an_applied_pattern_finds_the_constructor = ((stem, pos)) => {
     ++ "(1) | "
     ++ typo
     ++ "(x) => x end";
-  switch (errors_of(code)) {
-  | [message] => contains("Did you mean " ++ name ++ "?", message)
-  | []
-  | [_, _, ..._] => false
-  };
+  suggests_only(name, code);
 };
+
+/* An equally close alternative returns Bool instead of Int, or still
+   takes a type argument after the deferred slot has been filled. */
+let an_application_finds_the_only_fit = ((stem, pos)) => {
+  let name = "StudentX_" ++ stem;
+  let typo = Token.rm_nth(name, pos + 1);
+  let fn = String.uncapitalize(name);
+  let call = String.uncapitalize(typo);
+  suggests_only(
+    fn,
+    Printf.sprintf(
+      "let %s(x) = 1 in let %sQ(x) = true in let y : Int = %s(1) in y",
+      fn,
+      call,
+      call,
+    ),
+  )
+  && suggests_only(
+       name,
+       Printf.sprintf(
+         "type %s(a) = [a] in type %sQ(a) = abs b -> (a, b) in let y : %s(_)(Int) = ? in y",
+         name,
+         typo,
+         typo,
+       ),
+     );
+};
+
+let application_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=60,
+    "an_application_finds_the_only_fit",
+    omitted_letter,
+    an_application_finds_the_only_fit,
+  );
 
 let applied_pattern_law =
   QuickAndSlow.law(
@@ -484,6 +518,7 @@ let tests = [
     "ErrorPrint.TypeNames",
     missing_letter_law
     @ applied_pattern_law
+    @ application_law
     @ [
       test_case("livelits have their own names", `Quick, () =>
         says("let foo = 1 in ^fo(2)", "Variable fo is not bound")
