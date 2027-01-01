@@ -4685,6 +4685,7 @@ let id_refresh_tests = {
               Id.equal(IdTagged.rep_id(p), IdTagged.rep_id(e)),
             );
             check(int, "only one id replaced", 1, Id.Map.length(repeats));
+          /* Fixture embeds a let with two tuples in a hole; renaming preserves its constructors. */
           | _ => fail("expected an expression with two tuples")
           };
         },
@@ -5494,6 +5495,7 @@ let temp_ids_tests = {
           let marked = (t: Typ.t) =>
             switch (t.term) {
             | Unknown(Hole(MultiHole([Pat(p)]))) => MPat.names_module(p)
+            /* Fixture wraps one pattern in a type hole; renaming preserves that shape. */
             | _ => fail("lost pattern")
             };
           let temp = Typ.all_ids_temp(ty);
@@ -5505,6 +5507,7 @@ let temp_ids_tests = {
           ) {
           | Arrow(a, b) =>
             check(bool, "both occurrences", true, marked(a) && marked(b))
+          /* Input is an Arrow directly; uniquify_ids must preserve the outer constructor. */
           | _ => fail("lost arrow")
           };
         },
@@ -5545,6 +5548,7 @@ let temp_ids_tests = {
                 ),
               );
               Sig.rep_id(hole);
+            /* sig_ is an open signature with one hole; every ID operation must preserve it. */
             | _ => fail("lost signature hole")
             };
           let temp = Typ.all_ids_temp(sig_);
@@ -5563,6 +5567,7 @@ let temp_ids_tests = {
               true,
               Id.equal(first, a) || Id.equal(first, b),
             );
+          /* pair is an Arrow directly; uniquify_ids must preserve the outer constructor. */
           | _ => fail("lost arrow")
           };
         },

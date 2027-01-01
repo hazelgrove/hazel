@@ -2592,9 +2592,34 @@ let check_mask_owners = term => {
               fun
               | Variant(_, { ids: [_, ap, ..._], _ }, Some(_)) =>
                 owners := Id.Map.set(owners^, ~key=ap, ~data=ty.annotation)
-              | _ => (),
+              /* Only applied variants carry an application tile whose mask
+                 lives on the enclosing sum. */
+              | Variant(_, { ids: [] | [_], _ }, Some(_))
+              | Variant(_, _, None)
+              | BadEntry(_) => (),
           )
-        | _ => ()
+        /* Listed so a new type form that owns child masks updates this check. */
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
+        | Prod(_)
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_)
+        | TypeMember(_)
+        | Path(_) => ()
         };
         continue(ty);
       };

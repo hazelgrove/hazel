@@ -506,6 +506,7 @@ let shared_environments = (~fix=false, functions) => {
     switch (e.term) {
     | Closure(env, _)
     | FixF(_, _, Some(env)) => env
+    /* close constructs only Closure or FixF(_, _, Some _), which copying preserves. */
     | _ => Alcotest.fail("lost a closure")
     };
   let env =
@@ -748,6 +749,7 @@ let captured = (n, value) => {
 let environment = (e: Exp.t) =>
   switch (e.term) {
   | FixF(_, _, Some(env)) => env
+  /* captured constructs only FixF(_, _, Some _), which copying preserves. */
   | _ => Alcotest.fail("lost fixpoint environment")
   };
 
@@ -801,6 +803,7 @@ let serialized_copy = () => {
       true,
       same(original, a) && same(fresh, b),
     );
+  /* pair is a two-element unlabeled tuple, which serialization must preserve. */
   | _ => Alcotest.fail("lost pair")
   };
 };
@@ -871,6 +874,7 @@ let sum_layout = () => {
     switch (e.term) {
     | TyAlias(_, { term: Sum([Variant("A", ann, _), ..._]), _ }, _) =>
       ann.secondary
+    /* Fixed input declares a sum starting with A, which copying must preserve. */
     | _ => Alcotest.fail("expected a sum with a comment")
     };
   let original = layout(e);

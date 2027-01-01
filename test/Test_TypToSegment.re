@@ -944,6 +944,7 @@ let unfinished_types = {
 let unfinished = text =>
   switch (AtOnce.exp("1 : " ++ text).term) {
   | Asc(_, t) => t
+  /* Input wraps text in `1 : …`; any other outer form means parsing failed to expose the type. */
   | _ => QCheck.Test.fail_report("expected an ascription")
   };
 
