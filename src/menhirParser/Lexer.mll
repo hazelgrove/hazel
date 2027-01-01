@@ -378,6 +378,8 @@ let token ~is_potential_token lexbuf =
       if Option.exists kind ~f:Language.ProjectorKind.is_refractor then fact_name
       else raise (Failure "Lex error: projector in place of a name")
     | OPEN_PAREN when fact_name -> Option.is_some (Language.Token.of_projector_invoke last)
+    (* Only a theorem introduces a fact name. Apart from transparent wrappers,
+       the next token consumes that position. *)
     | _ -> false in
   last_token := (text, lexeme_end lexbuf, fact_name, projects ~label token);
   token
