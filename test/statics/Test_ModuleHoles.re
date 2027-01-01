@@ -970,6 +970,8 @@ let labeled_call_input = (infos: Statics.Map.t) =>
             the argument expression's expected type as evidence. */
          | _ => None
          }
+       /* Only a direct call of f identifies the generated call site.
+          Other syntax cannot witness that this call survived erasure. */
        | _ => None
        }
      );
