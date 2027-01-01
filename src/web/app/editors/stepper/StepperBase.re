@@ -642,7 +642,7 @@ and Stepper: {
           ...model,
           step_kind: MissingStep(MissingStep.Model.init),
         }
-        |> return
+        |> return(~history_label="Remove stepper step")
       | (StepForward(idx), MissingStep(ms), _) =>
         let msns =
           ms.next_steps
@@ -663,7 +663,7 @@ and Stepper: {
                 next_exp: Calc.Pending,
               }),
           }
-          |> return
+          |> return(~history_label="Step forward")
         | None => model |> raise_invalid_action
         };
       | (StepForward(_), _, _) => model |> raise_invalid_action
@@ -672,14 +672,14 @@ and Stepper: {
           ...model,
           step_kind: InductionStep(InductionStep.init(~exp?, ())),
         }
-        |> return
+        |> return(~history_label="Add induction step")
       | (AddInduction(_), _, _) => model |> raise_invalid_action
       | (AddForall, MissingStep(_), _) =>
         {
           ...model,
           step_kind: ForallStep(ForallStep.init(init)),
         }
-        |> return
+        |> return(~history_label="Add universal quantifier step")
       | (AddForall, _, _) => model |> raise_invalid_action
       | (
           AddAxiomStep(name, at_idx, at_exp, direction, equality),
@@ -698,7 +698,7 @@ and Stepper: {
               next_exp: Calc.Pending,
             }),
         }
-        |> return
+        |> return(~history_label="Apply axiom")
       | (AddAxiomStep(_, _, _, _, _), _, _) => model |> raise_invalid_action
       | (AddAlgebriteStep(at_idx, at_exp, with_exp), MissingStep(_), _) =>
         {
@@ -711,7 +711,7 @@ and Stepper: {
               next_exp: Calc.Pending,
             }),
         }
-        |> return
+        |> return(~history_label="Apply algebra step")
       | (AddAlgebriteStep(_, _, _), _, _) => model |> raise_invalid_action
       | (StepKindAction(sk_action), _, _) =>
         let* new_step_kind =

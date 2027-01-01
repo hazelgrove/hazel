@@ -52,6 +52,8 @@ module Action: {
     | ActiveEditor(Haz3lcore.Action.t)
     | Undo
     | Redo
+    | UndoSteps(int)
+    | RedoSteps(int)
     | Log(log)
     | SetMetaDown(bool)
     | SetSettingsFilter(string)

@@ -12,6 +12,8 @@ type t('a) = {
   scroll,
   logged: bool,
   historic: bool,
+  history_label: option(string),
+  typed_text: option(string),
 };
 let ( let* ): (t('a), 'a => 'b) => t('b);
 let return:
@@ -21,6 +23,8 @@ let return:
     ~scroll: scroll=?,
     ~logged: bool=?,
     ~historic: bool=?,
+    ~history_label: string=?,
+    ~typed_text: string=?,
     'a
   ) =>
   t('a);
@@ -31,6 +35,7 @@ let return_quiet:
     ~scroll: scroll=?,
     ~logged: bool=?,
     ~historic: bool=?,
+    ~history_label: string=?,
     'a
   ) =>
   t('a);

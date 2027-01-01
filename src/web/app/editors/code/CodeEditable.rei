@@ -11,6 +11,8 @@ module Update: {
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   /* A SetModel is an undo step only if undo would visibly restore
    * something. */
+  let history_metadata: Haz3lcore.Action.t => (option(string), option(string));
+  let keyboard_cut_action: Haz3lcore.Selection.t => Haz3lcore.Action.t;
   let model_step:
     (Haz3lcore.Action.t, Model.t, Updated.t(Model.t)) => Updated.t(Model.t);
   let calculate:

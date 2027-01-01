@@ -189,6 +189,10 @@ let undo_past_opening =
     let m =
       run_all(open_in(Documentation), [paste, slide(1), paste, Save]);
     check(bool, "saved", true, stored());
+    check_raises("oversized jump", Updated.InvalidAction, () =>
+      ignore(run(m, Globals(UndoSteps(3))))
+    );
+    check(bool, "rejected jump preserves the saved edit", true, stored());
     let _: History.Model.t = run_all(m, [undo, undo]);
     check(bool, "the undone edit is gone from the store", false, stored());
   });
@@ -1361,6 +1365,27 @@ let tests = (
       ),
     ),
     quick("redo elsewhere saves what it redoes", redo_elsewhere),
+    quick(
+      "derivation labels distinguish documentation from scratchpads",
+      with_clean_store(() => {
+        let label = mode => {
+          let m = run(open_in(mode), Editors(Scratch(AddDrvSlide)));
+          List.hd_exn(m.undo_stack).history_label;
+        };
+        check(
+          option(string),
+          "scratch",
+          Some("Add derivation scratchpad"),
+          label(Scratch),
+        );
+        check(
+          option(string),
+          "documentation",
+          Some("Add documentation derivation slide"),
+          answering(["New derivation"], () => label(Documentation)),
+        );
+      }),
+    ),
     quick("undo past a slide's first opening", undo_past_opening),
     quick("undo of a mode switch", undo_of_a_mode_switch),
     quick("an edit alone does not save", editing_does_not_save),

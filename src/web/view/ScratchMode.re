@@ -845,6 +845,8 @@ module Update = {
     | AddSlide =>
       WorkerClient.cancel();
       Updated.return(
+        ~history_label=
+          is_documentation ? "Add documentation slide" : "Add scratchpad",
         add_new_slide(
           ~kind=NewCode,
           ~settings=settings.core,
@@ -855,6 +857,10 @@ module Update = {
     | AddDrvSlide =>
       WorkerClient.cancel();
       Updated.return(
+        ~history_label=
+          is_documentation
+            ? "Add documentation derivation slide"
+            : "Add derivation scratchpad",
         add_new_slide(
           ~kind=NewDrv,
           ~settings=settings.core,
@@ -890,10 +896,15 @@ module Update = {
             },
             model.scratchpads,
           );
-        Updated.return({
-          ...model,
-          scratchpads: new_sp,
-        });
+        Updated.return(
+          ~history_label=
+            is_documentation
+              ? "Rename documentation slide" : "Rename scratchpad",
+          {
+            ...model,
+            scratchpads: new_sp,
+          },
+        );
       };
     | DeleteSlide =>
       let confirmed =
@@ -925,12 +936,19 @@ module Update = {
                   current: max(model.current - 1, 0),
                 },
               );
-        Updated.return(m);
+        Updated.return(
+          ~history_label=
+            is_documentation
+              ? "Delete documentation slide" : "Delete scratchpad",
+          m,
+        );
       } else {
         model |> return_quiet;
       };
 
     | ResetCurrent =>
+      let history_label =
+        is_documentation ? "Reset documentation slide" : "Reset scratchpad";
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code({ agent, _ }) =>
@@ -941,7 +959,10 @@ module Update = {
             |> CellEditor.Model.persist
           | true => Init.default_documentation_slide_name(scratchpad.name)
           };
-        let* data = source |> CellEditor.Model.unpersist |> Updated.return;
+        let* data =
+          source
+          |> CellEditor.Model.unpersist
+          |> Updated.return(~history_label);
         {
           ...model,
           scratchpads:
@@ -974,7 +995,7 @@ module Update = {
           scratchpads:
             ListUtil.put_nth(model.current, new_sp, model.scratchpads),
         }
-        |> Updated.return;
+        |> Updated.return(~history_label);
       };
     | InitImportScratchpad(file) =>
       JsUtil.read_file(file, data =>
@@ -1013,7 +1034,7 @@ module Update = {
             ...model,
             scratchpads,
           }
-          |> Updated.return;
+          |> Updated.return(~history_label="Import scratchpad");
         | Drv(_) => model |> return_quiet
         };
       };

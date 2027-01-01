@@ -28,7 +28,11 @@ type t('a) = {
   recalculate: bool, // Should the editor recalculate after this action?
   scroll, // When should the editor scroll to the cursor after this action?
   logged: bool, // Should this action be logged?
-  historic: bool // Should this action be undoable? (consumed by History.re to gate undo-stack pushes)
+  historic: bool, // Should this action be undoable? (consumed by History.re to gate undo-stack pushes)
+  [@default None]
+  history_label: option(string),
+  [@default None]
+  typed_text: option(string),
 };
 
 let ( let* ) = (updated: t('a), f) => {
@@ -45,6 +49,8 @@ let return =
       ~scroll=Always,
       ~logged=true,
       ~historic=true,
+      ~history_label=?,
+      ~typed_text=?,
       model: 'a,
     ) => {
   {
@@ -54,6 +60,8 @@ let return =
     scroll,
     logged,
     historic,
+    history_label,
+    typed_text,
   };
 };
 
@@ -64,6 +72,7 @@ let return_quiet =
       ~scroll=Never,
       ~logged=false,
       ~historic=false,
+      ~history_label=?,
       model: 'a,
     ) => {
   {
@@ -73,6 +82,8 @@ let return_quiet =
     scroll,
     logged,
     historic,
+    history_label,
+    typed_text: None,
   };
 };
 

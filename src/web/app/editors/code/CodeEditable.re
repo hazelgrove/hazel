@@ -22,6 +22,55 @@ module Update = {
 
   exception CantReset;
 
+  let history_metadata =
+      (action: Action.t): (option(string), option(string)) =>
+    switch (action) {
+    | Insert(text) => (Some("Insert text"), Some(text))
+    | Destruct(_) => (Some("Delete"), None)
+    | Cut => (Some("Cut"), None)
+    | Paste(_) => (Some("Paste"), None)
+    | Reparse => (Some("Reparse"), None)
+    | Put_down => (Some("Put down selection"), None)
+    | Buffer(Accept)
+    | ApplyCompletion(_) => (Some("Apply completion"), None)
+    | Buffer(Set(_)) => (Some("Show completion"), None)
+    | Buffer(Clear) => (Some("Clear completion"), None)
+    | Introduce => (Some("Introduce binding"), None)
+    | Format(_) => (Some("Format code"), None)
+    | AdjustIndent(Left, _) => (Some("Decrease indentation"), None)
+    | AdjustIndent(Right, _) => (Some("Increase indentation"), None)
+    | ToggleLineComment => (Some("Toggle line comment"), None)
+    | Project(SetIndicated(_)) => (Some("Add projector"), None)
+    | Project(RemoveIndicated) => (Some("Remove projector"), None)
+    | Project(NewlineInString | JoinTextLines(_) | SetSyntax(_) | SetModel(_)) => (
+        Some("Edit projector"),
+        None,
+      )
+    | Probe(ToggleManual) => (Some("Toggle manual probe"), None)
+    | Probe(ToggleAuto) => (Some("Toggle automatic probe"), None)
+    | Probe(ToggleStatics) => (Some("Toggle statics probe"), None)
+    | Probe(StepInto(_)) => (Some("Step into probe"), None)
+    | Probe(Pin(_)) => (Some("Toggle pinned probe sample"), None)
+    | Probe(RemoveAll) => (Some("Remove all probes"), None)
+    | Structural(Update(_)) => (Some("Update binding"), None)
+    | Structural(Delete(_)) => (Some("Delete binding"), None)
+    | Structural(Insert(_)) => (Some("Insert binding"), None)
+    | Copy
+    | Move(_)
+    | Select(_)
+    | Unselect
+    | Project(Focus(_) | SampleFocus(_) | Escape(_) | EscapeToLineEnd(_)) => (
+        None,
+        None,
+      )
+    };
+
+  /* Keep the shortcut's forward-delete behavior with no selection.
+     A selected range uses the same Cut action as the menu. */
+  let keyboard_cut_action = (selection: Haz3lcore.Selection.t): Action.t =>
+    Haz3lcore.Selection.is_empty(selection)
+      ? Destruct(Local(Right, ByChar)) : Cut;
+
   /* Setting, changing or clearing a pin is an undo step, whichever action
    * did it. Other focus moves stay out of history, as Action.is_historic
    * says: this deliberately overrides it for SampleFocus. */
@@ -39,6 +88,13 @@ module Update = {
     {
       ...u,
       historic: u.historic || changed,
+      history_label:
+        switch (u.history_label, changed) {
+        | (None, true) =>
+          Option.is_some(stack_a) || Option.is_some(span_a)
+            ? Some("Pin sample") : Some("Unpin sample")
+        | (label, _) => label
+        },
     };
   };
 
@@ -118,6 +174,7 @@ module Update = {
     let perform = (action: Action.t, model: Model.t) => {
       let model =
         reads_term_info(action) ? with_current_statics(model) : model;
+      let (history_label, typed_text) = history_metadata(action);
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
           ~settings=settings.core,
@@ -140,6 +197,8 @@ module Update = {
       )
       |> Updated.return(
            ~historic=Action.is_historic(action),
+           ~history_label?,
+           ~typed_text?,
            /* With probe_all on, a placed probe's samples already exist
             * (they show instantly), but ambient samples carry no env
             * (CachedStatics.compute_targets), so re-evaluate to give the
@@ -1249,11 +1308,13 @@ module View = {
               Effect.Stop_propagation,
             ])
           | Cut =>
+            let action =
+              Update.keyboard_cut_action(model.editor.state.zipper.selection);
             Effect.Many([
               copy_selection(),
               Effect.Prevent_default,
               Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
+              inject(Perform(action)),
             ])
           | Paste =>
             Effect.Many([

@@ -10,6 +10,7 @@ let wrap = (page: Page.Model.t): CrashHandling.Model.t => {
       current: page,
       undo_stack: [],
       redo_stack: [],
+      typing_group: 0,
     },
     future_log: [],
     past_log: [],

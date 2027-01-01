@@ -101,7 +101,8 @@ module View: {
     (
       ~globals: Globals.t,
       ~inject: Update.t => Ui_effect.t(unit),
-      ~editors: Editors.Model.t
+      ~editors: Editors.Model.t,
+      ~edit_history: Virtual_dom.Vdom.Node.t
     ) =>
     Virtual_dom.Vdom.Node.t;
   /* The action that brings the visible rows up to date, if they are tracked
@@ -111,6 +112,7 @@ module View: {
     (
       ~get_log_and: (string => unit) => unit,
       ~log_model: LogSidebar.Model.t,
+      ~edit_history: Virtual_dom.Vdom.Node.t,
       ~inject: Update.t => Ui_effect.t(unit),
       ~cursor: Cursor.cursor(Editors.Update.t),
       Model.t
@@ -119,6 +121,7 @@ module View: {
   let view:
     (
       ~log_model: LogSidebar.Model.t,
+      ~edit_history: Virtual_dom.Vdom.Node.t,
       ~get_log_and: (string => unit) => unit,
       ~inject: Update.t => Ui_effect.t(unit),
       Model.t

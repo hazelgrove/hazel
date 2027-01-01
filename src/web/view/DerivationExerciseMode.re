@@ -274,6 +274,7 @@ module Update = {
       )
     | UpdateModuleName(module_name) =>
       Updated.return(
+        ~history_label="Rename derivation module",
         {
           ...model,
           editors:
@@ -283,6 +284,7 @@ module Update = {
       )
     | UpdatePrompt(prompt) =>
       Updated.return(
+        ~history_label="Edit derivation prompt",
         {
           ...model,
           editors: DerivationExercise.update_prompt(model.editors, prompt),
@@ -423,7 +425,7 @@ module Update = {
                CellEditor.Model.mk(item.editor)
              ),
       }
-      |> Updated.return;
+      |> Updated.return(~history_label="Edit derivation");
     | Instructor(action) => instructor_update(~settings, action, model)
     | Refresh => Updated.return(~historic=false, model)
     };

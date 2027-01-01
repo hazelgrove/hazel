@@ -189,14 +189,14 @@ module Update = {
         ...model,
         display: Evaluation(Calc.Pending),
       }
-      |> Updated.return
-    | (ToggleStepper, { display: Evaluation(_), _ }) =>
+      |> Updated.return(~history_label="Close stepper")
+    | (ToggleStepper, {display: Evaluation(_), _}) =>
       {
         ...model,
         display: Stepper(StepperView.Model.init),
       }
-      |> Updated.return
-    | (StepperAction(a), { display: Stepper(stepper), _ }) =>
+      |> Updated.return(~history_label="Open stepper")
+    | (StepperAction(a), {display: Stepper(stepper), _}) =>
       let* stepper = StepperView.Update.update(~settings, a, stepper);
       {
         ...model,
