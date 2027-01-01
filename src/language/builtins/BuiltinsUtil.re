@@ -240,3 +240,15 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
     })
   };
 };
+
+let constructor_type = ty => {
+  let variants = Typ.get_sum_constructors(Ctx.empty, ty) |> Option.value_exn;
+  name =>
+    Option.map(
+      ConstructorMap.get_entry(name, variants),
+      ~f=
+        fun
+        | None => ty
+        | Some(arg) => Fresh.Typ.arrow(arg, ty),
+    );
+};

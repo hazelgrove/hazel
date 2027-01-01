@@ -40,6 +40,7 @@ type info = {
   statics: option(Language.Statics.Info.t),
   dynamics: option(Language.Dynamics.Info.t),
   elaborated: option(Language.Exp.t),
+  hidden_probes: list(Id.t),
   utility,
 };
 type error = {message: string};

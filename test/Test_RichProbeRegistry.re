@@ -216,6 +216,7 @@ let registry_tests = [
         statics: None,
         dynamics: None,
         elaborated: None,
+        hidden_probes: [],
         utility: ProjectorInfo.utility_shown,
       };
       let after_closing = (rid: string): option(string) => {

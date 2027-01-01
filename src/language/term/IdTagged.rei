@@ -230,13 +230,11 @@ module FreshGrammar: {
     let theorem:
       (
         ~ann: IdTag.t=?,
-        Grammar.pat_t(IdTag.t),
+        Grammar.hyp_t(IdTag.t),
         Grammar.exp_t(IdTag.t),
         Grammar.exp_t(IdTag.t)
       ) =>
       Grammar.exp_t(IdTag.t);
-    let proof_object:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.exp_t(IdTag.t);
     let forall:
       (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
       Grammar.exp_t(IdTag.t);
@@ -488,8 +486,6 @@ module FreshGrammar: {
     let poly:
       (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
-    let proof_of:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.typ_t(IdTag.t);
     let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
   };
   module TPat: {
@@ -567,6 +563,14 @@ module FreshGrammar: {
     let asc:
       (~ann: IdTag.t=?, Grammar.mpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.mpat_t(IdTag.t);
+  };
+  module Hyp: {
+    let invalid: (~ann: IdTag.t=?, string) => Grammar.hyp_t(IdTag.t);
+    let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.hyp_t(IdTag.t);
+    let multi_hole:
+      (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
+      Grammar.hyp_t(IdTag.t);
+    let var: (~ann: IdTag.t=?, Var.t) => Grammar.hyp_t(IdTag.t);
   };
   module StepperFilter: {
     let filter:

@@ -16,6 +16,7 @@ type lexed = {
 /* A program's tokens as Menhir's lexer cuts them, each with the space and
    comments before it, and what follows the last. None if it can't lex it. */
 let lex_with_gaps: string => option(lexed);
+let with_source_gaps: (string, Segment.t) => Segment.t;
 type materialize = (string, Segment.t) => option(Piece.t);
 /* Whether two float tokens spell the same float */
 let float_equal_toks: (string, string) => bool;

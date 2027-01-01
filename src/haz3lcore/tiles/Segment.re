@@ -218,7 +218,8 @@ let label_on_right = (t: Tile.t): option(Nib.Shape.t) =>
   | (
       _,
       {
-        sort: Drv(_) | Any | Pat | Typ | TPat | Rul | Exp | Mod | Sig | MPat,
+        sort:
+          Drv(_) | Any | Pat | Typ | TPat | Rul | Exp | Mod | Sig | Hyp | MPat,
         _,
       },
     ) =>
@@ -311,8 +312,16 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
   | Mod => remold_mod(acc, shape, seg)
   | Sig => remold_sig(acc, shape, seg)
   | MPat => remold_mpat(acc, shape, seg)
+  | Hyp =>
+    /* A fact name is one token. Keep a larger form together inside
+       the hole, as the grammar does with a misplaced pattern. A hole after
+       the name can be left over from the edit, as in typing `theorem` before
+       a name; see remold_operand. */
+    let (name, _, rest) = remold_one(Hyp, acc, shape, seg);
+    List.for_all(rest, ~f=p => Piece.is_secondary(p) || Piece.is_grout(p))
+      ? List.rev_append(rest, name) : remold_pat(acc, shape, seg);
   | Label =>
-    let (acc, _, rest) = remold_one(Label, acc, shape, seg);
+    let (acc, _, rest) = remold_one(s, acc, shape, seg);
     List.rev_append(rest, acc);
   }
 /* Remolding runs left to right, but a tuple label is only known to be one
@@ -910,7 +919,7 @@ and remold_exp_uni =
             remold_one(Label, [Tile(t), ...acc], shape, tl);
           remold_exp_uni(acc, shape, rest, parent_sorts);
         | (_, { shape: Convex, sort: Label })
-        | (_, { sort: Exp | TPat | Mod | Sig | MPat | Any, _ }) =>
+        | (_, { sort: Exp | TPat | Mod | Sig | Hyp | MPat | Any, _ }) =>
           remold_exp_uni(
             [Tile(t), ...acc],
             snd(Tile.shapes(t)),
@@ -995,7 +1004,7 @@ and remold_exp = (acc: t, shape, seg: t): t =>
             remold_one(Label, [Tile(t), ...acc], shape, tl);
           remold_exp(acc, shape, rest);
         | (_, { shape: Convex, sort: Label })
-        | (_, { sort: Exp | TPat | Mod | Sig | MPat | Any, _ }) =>
+        | (_, { sort: Exp | TPat | Mod | Sig | Hyp | MPat | Any, _ }) =>
           remold_exp([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
       }
@@ -1044,7 +1053,10 @@ and remold_mod = (acc: t, shape, seg: t): t =>
           remold_mod(acc, shape, rest);
         | (
             _,
-            { sort: Drv(_) | Rul | TPat | Mod | Sig | MPat | Label | Any, _ },
+            {
+              sort: Drv(_) | Rul | TPat | Mod | Sig | Hyp | MPat | Label | Any,
+              _,
+            },
           ) =>
           remold_mod([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
@@ -1084,7 +1096,10 @@ and remold_sig = (acc: t, shape, seg: t): t =>
           remold_sig(acc, shape, rest);
         | (
             _,
-            { sort: Drv(_) | Any | Rul | Exp | TPat | Mod | Sig | Label, _ },
+            {
+              sort: Drv(_) | Any | Rul | Exp | TPat | Mod | Sig | Hyp | Label,
+              _,
+            },
           ) =>
           remold_sig([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
@@ -1135,7 +1150,7 @@ and remold_mpat_uni =
             _,
             {
               sort:
-                Drv(_) | Any | Pat | TPat | Rul | Exp | Mod | Sig | MPat |
+                Drv(_) | Any | Pat | TPat | Rul | Exp | Mod | Sig | Hyp | MPat |
                 Label,
               _,
             },
@@ -1251,6 +1266,7 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
       | TPat
       | Mod
       | Sig
+      | Hyp
       | MPat
       | Label
       | Any => restart(i + 1, found, ps)
@@ -1507,6 +1523,7 @@ let in_item = (sort: Sort.t): Sort.t =>
   | TPat
   | Rul
   | Exp
+  | Hyp
   | MPat
   | Label => sort
   };
@@ -2170,7 +2187,7 @@ let settle_reading =
     }
   /* `pre` is what stands before, reversed, molded as it was. What a token opens
      depends on the sort where it stands, so on what is around it and on what is
-     before it: `proof_of` after `type t =`, `|` after `case x`. So from the
+     before it: `poly` after `type t =`, `|` after `case x`. So from the
      first change on the tokens are read again, but for the first `from`. */
   and settle_from =
       (
@@ -2549,6 +2566,16 @@ and ids_of_piece = (p: Piece.t): list(Id.t) =>
   | Secondary(_)
   | Projector(_) => [Piece.id(p)]
   };
+
+let rec all_ids = (s: t): list(Id.t) =>
+  List.concat_map(s, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => [t.id, ...List.concat_map(t.children, ~f=all_ids)]
+    | Projector(pr) => [pr.id, ...all_ids(Piece.unparenthesize(pr.syntax))]
+    | Grout(g) => [g.id]
+    | Secondary(_) => []
+    }
+  );
 
 let first_string =
   fun

@@ -121,7 +121,6 @@ type typ =
   | PolyType(tpat, typ)
   | TypAbsType(tpat, typ)
   | RecType(tpat, typ)
-  | ProofOfType(exp)
   | LabelType(string)
   | ExplicitNonlabelType
   | TupLabelType(typ, typ)
@@ -163,7 +162,6 @@ and exp =
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)
-  | ProofObject(exp)
   | Fun(pat, exp, option(string))
   | ForallExp(pat, exp)
   | CaseExp(exp, list((pat, exp)))

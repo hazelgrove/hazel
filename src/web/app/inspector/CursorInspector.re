@@ -183,7 +183,7 @@ let ctx_toggle = (~globals: Globals.t): Node.t =>
     //[text("Γ")],
   );
 
-let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
+let term_view = (~globals: Globals.t, ~status, ci) => {
   /* Drv(_) sorts have verbose type-level names like "DrvJdmt"/"DrvProp"
      via Sort.to_string (needed for pretty-printing `DrvQuoteTy`). For the
      inspector header we prefer the terse form ("Jdmt", "Prop", ...),
@@ -199,17 +199,7 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
       );
   let sort_class = Info.is_label(ci) ? "Label" : ci |> Info.class_of;
   div(
-    ~attrs=[
-      clss(
-        ["ci-header", sort_class]
-        @ (
-          force_error || Info.is_error(ci)
-            ? [errc]
-            : Info.is_warning(ci) && globals.settings.core.display_warnings
-                ? [warnc] : [okc]
-        ),
-      ),
-    ],
+    ~attrs=[clss(["ci-header", sort_class, status])],
     [
       ctx_toggle(~globals),
       div_c("term-tag", [text(sort_text)]),
@@ -524,6 +514,7 @@ let core_mark_err_view =
     | ExpectedSignatureName => [
         text("Expected a variable name in a signature"),
       ]
+    | ExpectedTheoremName => [text("Not a valid theorem name")]
     | Free(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
@@ -537,7 +528,6 @@ let core_mark_err_view =
     | LabelNotFound(_)
     | BadOperator(_)
     | BadLivelitModel(_)
-    | BadTheorem(_)
     | Redundant
     | ExpectedConstructor
     | ExpectedStringLiteral
@@ -828,6 +818,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
           | TVarEntry({ kind: Singleton(_) | Abstract, _ })
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           };
         let meant =
@@ -841,6 +832,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
                | TVarEntry(_)
                | VarEntry(_)
                | ConstructorEntry(_)
+               | TheoremEntry(_)
                | LivelitEntry(_) => None
                }
              );
@@ -928,7 +920,6 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
   | TPatShadowsType(_)
@@ -942,6 +933,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateVar(_) => [text("Type error")]
@@ -993,6 +985,7 @@ let exp_mark_err_view =
       | Drv(_)
       | Mod(_)
       | Sig(_)
+      | Hyp(_)
       | MPat(_)
       | Label(_)
       | Any(_) =>
@@ -1013,7 +1006,6 @@ let exp_mark_err_view =
           LabelNotFound(_) |
           BadOperator(_) |
           BadLivelitModel(_) |
-          BadTheorem(_) |
           IsLivelitName(_) |
           ExpectationMismatch(_) |
           BadToken(_) |
@@ -1043,6 +1035,7 @@ let exp_mark_err_view =
           Redundant |
           ExpectedConstructor |
           ExpectedSignatureName |
+          ExpectedTheoremName |
           ExpectedStringLiteral |
           IsMulti |
           DuplicateLabel(_) |
@@ -1155,11 +1148,6 @@ let exp_mark_err_view =
   | LabelNotFound(holder, name, labels) =>
     label_not_found_view(holder, name, labels)
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
-  | BadTheorem(typ) =>
-    div_err([
-      text("Theorem pattern is not of the form p : t, got "),
-      view_type(typ),
-    ])
   | TypFreeTypeVariable(_)
   | TypVariableCalled(_)
   | TypKindMismatch(_)
@@ -1186,6 +1174,7 @@ let exp_mark_err_view =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
@@ -1413,7 +1402,6 @@ let tpat_view =
       | LabelNotFound(_)
       | BadOperator(_)
       | BadLivelitModel(_)
-      | BadTheorem(_)
       | IsLivelitName(_)
       | ExpectationMismatch(_)
       | BadToken(_)
@@ -1441,6 +1429,7 @@ let tpat_view =
       | Redundant
       | ExpectedConstructor
       | ExpectedSignatureName
+      | ExpectedTheoremName
       | ExpectedStringLiteral
       | IsMulti
       | DuplicateLabel(_) => div_err([text("Type pattern error")])
@@ -1488,7 +1477,6 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       TupleExtensionRequiresTuples |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       UnexpectedLabelSort(_) |
@@ -1516,6 +1504,7 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       Redundant |
       ExpectedConstructor |
       ExpectedSignatureName |
+      ExpectedTheoremName |
       ExpectedStringLiteral |
       DuplicateVar(_),
     ) =>
@@ -1552,6 +1541,7 @@ let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) =>
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => None
@@ -1564,9 +1554,9 @@ let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) =>
 };
 
 let view_of_info =
-    (~globals, ~entry_value: option(Info.t), ci): list(Node.t) => {
+    (~globals: Globals.t, ~entry_value: option(Info.t), ci): list(Node.t) => {
   let wrapper = status_view =>
-    [term_view(~globals, ci), status_view]
+    [status_view]
     @ (
       switch (Info.warnings_of(ci)) {
       | [_, ..._] as warnings
@@ -1581,6 +1571,7 @@ let view_of_info =
   | Secondary(_) => wrapper(div([]))
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_) => wrapper(item_view(ci))
   | InfoLabel(info) =>
     wrapper(
@@ -1596,35 +1587,6 @@ let view_of_info =
   };
 };
 
-let inspector_view =
-    (~globals: Globals.t, ~entry_value: option(Info.t), ci): Node.t =>
-  div(
-    ~attrs=[
-      Attr.id("cursor-inspector"),
-      clss([
-        Info.is_error(ci)
-          ? errc
-          : Info.is_warning(ci) && globals.settings.core.display_warnings
-              ? warnc : okc,
-      ]),
-    ],
-    view_of_info(~globals, ~entry_value, ci),
-  );
-
-let projector_error_inspector =
-    (
-      ~globals: Globals.t,
-      ci: Language.Info.t,
-      err: Haz3lcore.ProjectorBase.error,
-    ) =>
-  div(
-    ~attrs=[Attr.id("cursor-inspector"), clss([errc])],
-    [
-      term_view(~globals, ~force_error=true, ci),
-      div_err([text(err.message)]),
-    ],
-  );
-
 let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   switch (
     quiver && !cursor.editor_read_only
@@ -1633,6 +1595,52 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   | Some(_) as info => info
   | None => cursor.inspected
   };
+
+let hidden_errors_message = n =>
+  Printf.sprintf("%d hidden error%s", n, n == 1 ? "" : "s");
+
+let hidden_errors_view = (~own_error, folded_error_ids) =>
+  switch (folded_error_ids) {
+  | [] => []
+  | [_, ..._] =>
+    let message = hidden_errors_message(List.length(folded_error_ids));
+    [
+      div(
+        ~attrs=[clss(["status", errc, "hidden-errors"])],
+        [text(own_error ? "(+" ++ message ++ ")" : message)],
+      ),
+    ];
+  };
+
+let inspector_view =
+    (
+      ~globals: Globals.t,
+      ~entry_value,
+      ~projector_error: option(Haz3lcore.ProjectorBase.error),
+      ~folded_error_ids,
+      ci,
+    ) => {
+  let statics_error = Info.is_error(ci);
+  let own_error = statics_error || Option.is_some(projector_error);
+  /* A statics error takes precedence over the projector's own message. */
+  let contents =
+    switch (statics_error, projector_error, folded_error_ids) {
+    | (true, _, _)
+    | (false, None, []) => view_of_info(~globals, ~entry_value, ci)
+    | (false, Some(err), _) => [div_err([text(err.message)])]
+    | (false, None, [_, ..._]) => []
+    };
+  let status =
+    own_error || !List.is_empty(folded_error_ids)
+      ? errc
+      : Info.is_warning(ci) && globals.settings.core.display_warnings
+          ? warnc : okc;
+  div(
+    ~attrs=[Attr.id("cursor-inspector"), clss([status])],
+    [term_view(~globals, ~status, ci), ...contents]
+    @ hidden_errors_view(~own_error, folded_error_ids),
+  );
+};
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let bar_view = nodes =>
@@ -1650,25 +1658,26 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   /* Look up projector error for the indicated piece */
   let projector_err =
     switch (cursor.indicated_piece, cursor.editor) {
-    | (Some(Projector({ id, kind, _ })), Some(editor)) =>
+    | (Some(Projector({ id, _ })), Some(editor)) =>
       Id.Map.find(editor.syntax.projector_errors, id)
-      |> Option.map(~f=err => (kind, err))
-    | _ => None
+    | (Some(Projector(_)), None)
+    | (Some(Tile(_) | Grout(_) | Secondary(_)) | None, _) => None
     };
-  switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
-  | _ when !globals.settings.core.statics => div_empty
-  | None => err_view("Whitespace or Comment")
-  | Some(ci) =>
-    /* Show projector error instead of normal status,
-     * unless there's a statics error (which takes priority) */
-    switch (projector_err) {
-    | Some((_, err)) when !Info.is_error(ci) =>
-      bar_view([projector_error_inspector(~globals, ci, err)])
-    | Some(_)
-    | None =>
+  if (!globals.settings.core.statics) {
+    div_empty;
+  } else {
+    switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+    | None => err_view("Whitespace or Comment")
+    | Some(ci) =>
       bar_view([
-        inspector_view(~globals, ~entry_value=cursor.entry_value, ci),
+        inspector_view(
+          ~globals,
+          ~entry_value=cursor.entry_value,
+          ~projector_error=projector_err,
+          ~folded_error_ids=cursor.folded_error_ids,
+          ci,
+        ),
       ])
-    }
+    };
   };
 };

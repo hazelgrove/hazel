@@ -27,6 +27,7 @@ let typ_of = (entry: Language.Ctx.entry): option(CodeViewable.own_typ) =>
       typ,
       of_constructor: true,
     })
+  | TheoremEntry(_)
   | TVarEntry({ kind: Abstract | Called(_), _ }) => None
   };
 
@@ -163,6 +164,18 @@ let context_entry_view =
         div_name([text("^" ++ name)]),
         div_c("seperator", [text(":")]),
         ...own_type(),
+      ],
+    )
+  | TheoremEntry({ name, _ }) =>
+    div(
+      ~attrs=[
+        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        clss(["context-entry", "code"]),
+      ],
+      [
+        div_name([text(name)]),
+        div(~attrs=[clss(["seperator"])], [text(":")]),
+        text("theorem"),
       ],
     )
   };

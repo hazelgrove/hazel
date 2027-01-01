@@ -968,15 +968,16 @@ module View = {
     /* never cull a cell that opted out: the range is measured on another
        cell */
     let visible = cull ? globals.live.visible_rows : None;
+    let refractors =
+      Id.Map.merge_skewed(
+        zipper.refractors.manuals |> Id.Map.of_list,
+        zipper.refractors.multis.ephemerals,
+        ~combine=(~key as _, _, b) =>
+        b
+      );
     let refractor_data =
       RefractorView.mk_data(
-        ~refractors=
-          Id.Map.merge_skewed(
-            zipper.refractors.manuals |> Id.Map.of_list,
-            zipper.refractors.multis.ephemerals,
-            ~combine=(~key as _, _, b) =>
-            b
-          ),
+        ~refractors,
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
         ~statics=model.statics.info_map,
@@ -1008,6 +1009,7 @@ module View = {
         ~globals,
         ~visible?,
         ProjectorView.Model.mk(
+          ~refractors,
           ~syntax=model.editor.syntax,
           ~indicated=Indicated.for_decoration(zipper),
           ~statics=model.statics.info_map,

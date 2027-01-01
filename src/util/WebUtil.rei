@@ -2,6 +2,8 @@
 
 module Node = Virtual_dom.Vdom.Node;
 module Attr = Virtual_dom.Vdom.Attr;
+/* Reapply a controlled boolean even when the model has not changed. */
+let bool_property: (string, bool) => Attr.t;
 let clss: list(string) => Attr.t;
 let div_c: (string, ~key: string=?, list(Node.t)) => Node.t;
 let span_c: (string, ~key: string=?, list(Node.t)) => Node.t;

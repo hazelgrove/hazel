@@ -1637,6 +1637,7 @@ let many_samples_tests = {
           })
         : None,
     elaborated: None,
+    hidden_probes: [],
     utility: Haz3lcore.ProjectorInfo.utility_shown,
   };
   let many = {

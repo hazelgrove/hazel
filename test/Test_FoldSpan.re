@@ -323,6 +323,124 @@ let edit_tests = [
   ),
 ];
 
+let probe_tests = {
+  let id_of = (z: Zipper.t, name: string): Id.t => {
+    let (info_map, _) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Int)),
+        MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+      );
+    Id.Map.to_alist(info_map)
+    |> List.find_map(~f=((id, info)) =>
+         switch (info) {
+         | Info.InfoExp({ user_term: { term: Var(x), _ }, _ })
+             when String.equal(x, name) =>
+           Some(id)
+         | _ => None
+         }
+       )
+    |> Option.value_exn;
+  };
+  let probed = (names, z) =>
+    List.fold(names, ~init=z, ~f=(z, name) =>
+      ZipperBase.add_manual(id_of(z, name), Probe, z)
+    );
+  let only_fold = (z: Zipper.t): Base.projector =>
+    Id.Map.data(CachedSyntax.init(z).projectors)
+    |> List.find_exn(~f=(pr: Base.projector) =>
+         ProjectorCore.Kind.equal(pr.kind, Fold)
+       );
+  let hidden = (z: Zipper.t): int =>
+    List.length(
+      ProjectorInfo.hidden_probes(
+        ~refractors=Id.Map.of_list(z.refractors.manuals),
+        only_fold(z),
+      ),
+    );
+  let placed = (z: Zipper.t): list(bool) => {
+    let syntax = CachedSyntax.init(z);
+    List.map(z.refractors.manuals, ~f=((id, _)) =>
+      Option.is_some(Web.RefractorView.measurement_of_term(id, syntax))
+    );
+  };
+  let fold = act(SetIndicated(Specific(Fold)));
+  let at = (name, z: Zipper.t) =>
+    Move.jump_to_side_of_id(Left, z, id_of(z, name)) |> Option.value_exn;
+  [
+    test_case(
+      "folding a probed term folds the term and keeps its probe",
+      `Quick,
+      () => {
+        let z = parse("let a = 1 in a") |> probed(["a"]);
+        let z = fold(at("a", z));
+        check(int, "hidden", 0, hidden(z));
+        check(list(bool), "placed", [true], placed(z));
+        check(
+          bool,
+          "on the fold",
+          true,
+          List.Assoc.mem(
+            z.refractors.manuals,
+            only_fold(z).id,
+            ~equal=Id.equal,
+          ),
+        );
+        let z = act(RemoveIndicated, z);
+        check(list(bool), "placed again", [true], placed(z));
+        check(
+          bool,
+          "on the term",
+          true,
+          List.Assoc.mem(
+            z.refractors.manuals,
+            id_of(z, "a"),
+            ~equal=Id.equal,
+          ),
+        );
+      },
+    ),
+    test_case("a fold counts the probes inside it", `Quick, () =>
+      List.iter(
+        [
+          ("let a = 1 in let b = 2 in §(a, b)¦", 2),
+          ("let a = 1 in let b = 2 in §(a, 3)¦ ; b", 1),
+          ("let a = 1 in §let b = a in¦ b", 1),
+          ("let a = 1 in let b = 2 in §(3, 4)¦ ; a + b", 0),
+        ],
+        ~f=((src, expected)) => {
+          let z = folded(src);
+          check(int, src, expected, hidden(probed(["a", "b"], z)));
+        },
+      )
+    ),
+    test_case(
+      "a probe in a fold within a fold is counted",
+      `Quick,
+      () => {
+        let z =
+          parse("let a = 1 in (2, ^^fold((3, ^^fold((a)))))")
+          |> probed(["a"]);
+        check(
+          int,
+          "outer",
+          1,
+          Id.Map.data(CachedSyntax.init(z).projectors)
+          |> List.map(~f=pr =>
+               List.length(
+                 ProjectorInfo.hidden_probes(
+                   ~refractors=Id.Map.of_list(z.refractors.manuals),
+                   pr,
+                 ),
+               )
+             )
+          |> List.reduce_exn(~f=max),
+        );
+      },
+    ),
+  ];
+};
+
 let tests = (
   "FoldSpan",
   [
@@ -426,5 +544,6 @@ let tests = (
   ]
   @ term_tests
   @ span_tests
-  @ edit_tests,
+  @ edit_tests
+  @ probe_tests,
 );

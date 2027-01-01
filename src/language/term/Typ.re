@@ -26,7 +26,6 @@ type cls =
   | TypAbs
   | TypParamAp
   | TypTuple
-  | ProofOf
   | ProdProjection
   | ProdExtension
   | Sig;
@@ -119,6 +118,7 @@ let all_ids_temp = {
       ~f_typ,
       ~f_tpat=f,
       ~f_rul=f,
+      ~f_hyp=f,
       ~f_label=f,
       ~f_eq=_ => IdTagged.IdTag.temp(),
       ty,
@@ -141,6 +141,7 @@ let replace_temp = {
       ~f_typ=TypWalk.once(f),
       ~f_tpat=f,
       ~f_rul=f,
+      ~f_hyp=f,
       ~f_label=f,
       ~f_eq=IdTagged.IdTag.replace_temp,
       ty,
@@ -206,7 +207,6 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     | Projector(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => cont(node')
@@ -255,7 +255,6 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | TypParamAp(_) => TypParamAp
   | TypTuple(_) => TypTuple
   | Deferral => Deferral
-  | ProofOf(_) => ProofOf
   | ProdProjection(_) => ProdProjection
   | ProdExtension(_) => ProdExtension
   | Sig(_) => Sig;
@@ -284,7 +283,6 @@ let show_cls: cls => string =
   | TypAbs => "Type-level function"
   | TypParamAp => "Type parameter application"
   | TypTuple => "Type parameter argument tuple"
-  | ProofOf => "Proof type"
   | ProdProjection => "Tuple projection"
   | ProdExtension => "Tuple extension"
   | Sig => "Signature type";
@@ -307,7 +305,6 @@ let rec is_arrow = (~under_polys=false, typ: t) => {
   | TypParamAp(_)
   | TypTuple(_)
   | Sum(_)
-  | ProofOf(_)
   | Rec(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -329,7 +326,6 @@ let is_sig = (typ: t): bool =>
   | Var(_)
   | Sum(_)
   | Poly(_)
-  | ProofOf(_)
   | Rec(_)
   | TypAbs(_)
   | TypParamAp(_)
@@ -413,7 +409,6 @@ let rec strip_wrappers = (ty: t): t =>
   | Label(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypAbs(_)
@@ -482,7 +477,6 @@ let tuple_type = (ty: t): tuple_type =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypAbs(_)
@@ -555,7 +549,6 @@ let info_ids = (ty: t): list(Id.t) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => IdTagged.ids(ty)
@@ -711,7 +704,6 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
       | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
-      | ProofOf(e) => ProofOf(e) |> rewrap
       | Sig(_) => ty
       | DrvQuoteTy(_) => ty
       };
@@ -796,8 +788,7 @@ let forget_tokens = (ty: t): t =>
             term: Unknown(Internal),
           }
         /* Terms as the user wrote them, tokens included */
-        | Unknown(Hole(MultiHole(_)))
-        | ProofOf(_) => ty
+        | Unknown(Hole(MultiHole(_))) => ty
         | Unknown(Hole(EmptyHole) | SynSwitch | Internal)
         | Atom(_)
         | DrvQuoteTy(_)
@@ -1218,7 +1209,6 @@ let rec is_syn = (ty: t): bool =>
   | TypAbs(_)
   | TypParamAp(_)
   | TypTuple(_)
-  | ProofOf(_)
   | List(_)
   | Arrow(_)
   | Prod(_)
@@ -1279,6 +1269,7 @@ let rec module_types =
             | TVarEntry(_)
             | VarEntry(_)
             | ConstructorEntry(_)
+            | TheoremEntry(_)
             | LivelitEntry(_) => None,
         )
       }
@@ -1313,7 +1304,6 @@ let rec module_types =
   | LivelitName(_)
   | Dot(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | Use(_)
@@ -1385,7 +1375,6 @@ let rec polytype = (~in_term=true, ctx: Ctx.t, ty: t): option(t) =>
   | TypAbs(_)
   | TypParamAp(_)
   | TypTuple(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => None
@@ -1513,6 +1502,7 @@ let rec below_constructors = (ctx: Ctx.t, tp: TPat.t, def: t): Ctx.t =>
         | ConstructorEntry(_)
         | VarEntry(_)
         | TVarEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => ctx
         }
       )
@@ -1524,7 +1514,6 @@ let rec below_constructors = (ctx: Ctx.t, tp: TPat.t, def: t): Ctx.t =>
       Label(_) |
       Poly(_) |
       TypTuple(_) |
-      ProofOf(_) |
       ProdProjection(_) |
       ProdExtension(_) |
       Sig(_),
@@ -1636,7 +1625,6 @@ let map_types_in_exp =
     | LivelitName(_)
     | Dot(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | Use(_)
@@ -1705,7 +1693,7 @@ let rec resolve_vars =
     (tp, resolve_vars(~on_line, ~quantify, ctx, body));
   };
   map_term(
-    /* An expression in a type hole: it binds names, as a proof type's does. */
+    /* An expression in a type hole may bind names of its own. */
     ~f_exp=(_, e) => resolve_vars_in_exp(~quantify, ctx, e),
     ~f_typ=
       TypWalk.once((continue, ty) => {
@@ -1727,8 +1715,6 @@ let rec resolve_vars =
           Rec(tp, body) |> rewrap;
         | Sig(items) =>
           Sig(resolve_vars_in_sig(~on_line, ~quantify, ctx, items)) |> rewrap
-        | ProofOf(e) =>
-          ProofOf(resolve_vars_in_exp(~quantify, ctx, e)) |> rewrap
         /* Leaves: no type variables in them. */
         | Deferral
         | Atom(_)
@@ -1926,6 +1912,7 @@ let occurrences_among =
           | TVarEntry(_)
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => None,
       );
     /* What the name means there, or, if it means nothing, as that of an
@@ -2007,7 +1994,6 @@ let occurrences_among =
     | DrvQuoteTy(_)
     | Deferral
     | Label(_) => []
-    | ProofOf(e) => occurrences_in_exp(ctx, e)
     | Poly(tp, body) =>
       quantified(tp, binders(tp) @ occurrences(bind(ctx, tp), body))
     | Rec(tp, body)
@@ -2242,6 +2228,7 @@ let names_of_occurrences =
             | Ctx.TVarEntry({ name, _ }) => Some(TyVar.written(name))
             | VarEntry(_)
             | ConstructorEntry(_)
+            | TheoremEntry(_)
             | LivelitEntry(_) => None,
         );
       let of_types =
@@ -2375,6 +2362,7 @@ let show_vars_in_displayed =
         ~f_typ=f,
         ~f_tpat=f,
         ~f_rul=f,
+        ~f_hyp=f,
         ~f_label=f,
         ~f_eq=IdTagged.IdTag.replace_temp,
         ty,
@@ -2398,7 +2386,6 @@ let var_of = (ty: t): option(TyVar.t) =>
   | DrvQuoteTy(_)
   | Deferral
   | Label(_)
-  | ProofOf(_)
   | Rec(_)
   | Poly(_)
   | TypAbs(_)
@@ -2448,7 +2435,6 @@ let rec past_ctrs =
       | DrvQuoteTy(_)
       | Deferral
       | Label(_)
-      | ProofOf(_)
       | Rec(_)
       | Poly(_)
       | TypAbs(_)
@@ -2567,7 +2553,6 @@ let written_apart_by =
     | DrvQuoteTy(_)
     | Deferral
     | Label(_)
-    | ProofOf(_)
     | Parens(_)
     | Projector(_)
     | List(_)
@@ -2742,6 +2727,7 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
     | Ctx.TVarEntry(e) => mentions(e.kind)
     | VarEntry(_)
     | ConstructorEntry(_)
+    | TheoremEntry(_)
     | LivelitEntry(_) => false;
   let shadowed = Ctx.lookup_tvar(ctx, entry.name);
   let shadows_alias =
@@ -2783,6 +2769,7 @@ let extend_tvar = (ctx: Ctx.t, entry: Ctx.tvar_entry): Ctx.t => {
             since_shadowed,
             since_shadowed ? refreshed(typ) : None,
           )
+        | TheoremEntry(_)
         | LivelitEntry(_) => (since_shadowed, None)
         }
       );
@@ -2864,7 +2851,6 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | Label(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => TypDeferral.expand(~annotation=IdTagged.IdTag.temp(), fn, arg)
@@ -2890,7 +2876,6 @@ let rec headed_by_abs = (ty: t): bool =>
   | Label(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => false
@@ -2930,8 +2915,7 @@ let rec apply_written_abs = (ty: t): t =>
           | NoTuple => done_
           };
         /* Terms as the user wrote them */
-        | Unknown(Hole(MultiHole(_)))
-        | ProofOf(_) => ty
+        | Unknown(Hole(MultiHole(_))) => ty
         | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
         | Atom(_)
         | DrvQuoteTy(_)
@@ -2971,7 +2955,6 @@ let is_arg_bundle = (ty: t): bool =>
   | DrvQuoteTy(_)
   | Label(_)
   | Deferral
-  | ProofOf(_)
   | Sig(_)
   | Var(_)
   | Parens(_)
@@ -3093,7 +3076,7 @@ let cut_outer = (~among: list(t)): (t => t) => {
     };
 };
 
-/* Types nested inside non-type terms (Sig, ProofOf, MultiHole) are skipped by
+/* Types nested inside non-type terms (Sig, MultiHole) are skipped by
    parts/cut_below; cut them too once the outer type itself is small. */
 let cut_nested_terms = (ty: t): t =>
   TermBase.holds_other_terms(ty)
@@ -3134,7 +3117,6 @@ let head_and_args = (ty: t): (t, list(t)) => {
     | Label(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypAbs(_)
@@ -3169,7 +3151,6 @@ let operand_and_path = (ty: t): (t, list(step)) => {
     | Label(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
     | ProdExtension(_)
     | TypAbs(_)
     | TypParamAp(_)
@@ -3321,7 +3302,6 @@ let holds_sig =
     | Var(_)
     | Deferral
     | Label(_)
-    | ProofOf(_)
     | Parens(_)
     | Arrow(_)
     | TypParamAp(_)
@@ -3377,8 +3357,7 @@ and desugar_within = (visits, ctx, ty) => {
   | DrvQuoteTy(_)
   | Var(_)
   | Deferral
-  | Label(_)
-  | ProofOf(_) => ty
+  | Label(_) => ty
   | TypTuple(ts) =>
     TypTuple(List.map(~f=desugar_sig_in(visits, ctx), ts)) |> rewrap
   };
@@ -3646,7 +3625,6 @@ let may_project: t => bool =
     | Poly(_)
     | TypAbs(_)
     | TypTuple(_)
-    | ProofOf(_)
     | Sig(_) => false
     }
   );
@@ -3754,7 +3732,6 @@ let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
   | TypAbs(_)
   | TypParamAp(_)
   | TypTuple(_)
-  | ProofOf(_)
   | Sig(_) => NoEntries
   };
 };
@@ -3852,7 +3829,6 @@ let rests_on_application = (ty: t): bool => {
   | Poly(_)
   | TypAbs(_)
   | TypTuple(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | Sig(_) => false
   };
@@ -3977,7 +3953,6 @@ let rec weak_head_normalize =
       | Projector(_)
       | Rec(_)
       | Poly(_)
-      | ProofOf(_)
       | ProdProjection(_)
       | ProdExtension(_)
       | Sig(_) => TypDeferral.expand(~annotation=ty.annotation, fn, arg)
@@ -4169,8 +4144,7 @@ let rec weak_head_normalize =
   | Deferral
   | Label(_)
   | Poly(_)
-  | TypTuple(_)
-  | ProofOf(_) => ty
+  | TypTuple(_) => ty
   };
 }
 /* The entries of [ty] for an extension, and the definition that has them.
@@ -4642,7 +4616,6 @@ and normalize =
   | Label(_)
   | Parens(_)
   | Projector(_)
-  | ProofOf(_)
   | Sig(_) => normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
   }
 /* The normal form of [ty], or what the limit leaves of it, found once. */
@@ -4712,7 +4685,6 @@ and normalize_used = (~normalize_arg: t => t, fn: t, arg: t): t => {
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => normalize_arg(arg)
@@ -4890,7 +4862,6 @@ and normalize_term =
   | TypAbs(tpat, ty) =>
     let (tpat, ty) = under(ctx, tpat, ty);
     TypAbs(tpat, ty) |> rewrap;
-  | ProofOf(_) => ty // Todo: should we normalize this?
   | Sig(_) => normalize(ctx, desugar_sig(ctx, ty))
   };
 };
@@ -5000,7 +4971,6 @@ let map_reductions = (contains, at_head, ctx: Ctx.t, ty: t): t => {
             | Parens(_)
             | Projector(_)
             | TypTuple(_)
-            | ProofOf(_)
             | Sig(_) => TypWalk.map_parts(go, ty)
             };
           },
@@ -5155,7 +5125,6 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
     | Label(_)
     | Poly(_)
     | TypTuple(_)
-    | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => None
@@ -5326,8 +5295,7 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
     | Projector(_, t)
     | List(t) => visit(t)
     | Arrow(_)
-    | Poly(_)
-    | ProofOf(_) => true
+    | Poly(_) => true
     | Rec(tp, t)
     | TypAbs(tp, t) =>
       let (ctx, tp, t) = under_binder(ctx, tp, t);
@@ -5400,7 +5368,6 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
       | Projector(_)
       | Rec(_)
       | Poly(_)
-      | ProofOf(_)
       | ProdExtension(_)
       | TypAbs(_)
       | TypTuple(_)
@@ -5674,8 +5641,6 @@ let usage = (ctx: Ctx.t, spine: recursive_spine): usage => {
             | BadEntry(ty) => Some(ty),
         ),
       )
-    /* Substitution leaves a proof's expression alone. */
-    | ProofOf(_)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -5949,7 +5914,6 @@ let with_unknown =
     | Poly(_)
     | TypAbs(_)
     | TypTuple(_)
-    | ProofOf(_)
     | Sig(_) => no
     };
   let variables = among(bound, ty);
@@ -7033,8 +6997,7 @@ and meet_terms =
     | Rec(_)
     | Poly(_)
     | TypAbs(_)
-    | TypTuple(_)
-    | ProofOf(_) => (ty, false)
+    | TypTuple(_) => (ty, false)
     };
   /* [ty] without what only wraps a type. */
   let rec unwrapped = ty =>
@@ -7270,9 +7233,6 @@ and meet_terms =
       let+ ty = part(ty1, ty2);
       whole(List(ty) |> temp);
     | (List(_), _) => None
-    | (ProofOf(e1), ProofOf(e2)) =>
-      Equality.semantic.exp(e1, e2) ? first : None
-    | (ProofOf(_), _) => None
     /* An application with a deferred slot is met as the type function it is
        (TypDeferral.expand), so no slot comes here. */
     | (Deferral, _) => None
@@ -7502,8 +7462,7 @@ let with_sources_below = (other: t, ty: t): t => {
     | (Var(x), Var(y)) => TyVar.equal(x, y) ? below(ty) : ty
     | (Atom(_), Atom(_))
     | (DrvQuoteTy(_), DrvQuoteTy(_))
-    | (Label(_), Label(_))
-    | (ProofOf(_), ProofOf(_)) => below(ty)
+    | (Label(_), Label(_)) => below(ty)
     | _ => ty
     };
   };
@@ -7596,7 +7555,6 @@ and match_within = (~filled, t1, t2) => {
   | (Var(_), _)
   | (Rec(_), _)
   | (TypAbs(_), _)
-  | (ProofOf(_), _)
   | (ProdProjection(_), _)
   | (ProdExtension(_), _) => t1
   // These might
@@ -7712,8 +7670,7 @@ let is_own_head = (ty: t): bool =>
   | Deferral
   | Label(_)
   | Poly(_)
-  | TypAbs(_)
-  | ProofOf(_) => true
+  | TypAbs(_) => true
   | Var(_)
   | Prod(_)
   | Parens(_)
@@ -7780,7 +7737,6 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
-    | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => None
@@ -7802,7 +7758,6 @@ let is_syn_switch = (ty: t): bool =>
   | Var(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | List(_)
   | Arrow(_)
   | TypAbs(_)
@@ -7823,7 +7778,6 @@ let rec is_syn_plus = (ty: t): bool =>
   | Arrow(t1, t2) => is_syn(t1) && is_syn_plus(t2)
   | Poly(_, t) => is_syn(t)
   | TypAbs(_, t) => is_syn(t)
-  | ProofOf(_)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -7874,7 +7828,6 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => None
@@ -7908,7 +7861,6 @@ let rec needs_parens = (ty: t): bool =>
   | Label(_)
   | DrvQuoteTy(_)
   | List(_) /* is already wrapped in [] */
-  | ProofOf(_)
   | Var(_) => false
   | ProdProjection(_, _)
   | ProdExtension(_, _)
@@ -7992,7 +7944,6 @@ let rec print_written = (ty: t): string =>
     "rec " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
   | Poly(tv, t) =>
     "poly " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
-  | ProofOf(_e) => "yes <e> indeed"
   | Sig(items) =>
     let sig_item_str = (item: Sig.t) =>
       switch (item.term) {
@@ -8053,7 +8004,6 @@ and print_head = (ty: t): string =>
   | Label(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdExtension(_)
   | TypAbs(_)
   | TypTuple(_)
@@ -8108,7 +8058,7 @@ let all_ids = (ty: t): list(Id.t) => {
       ty: t,
     );
   /* The annotations of a sum's variants are not terms', wherever the sum is:
-     also inside a malformed label, a hole, a proposition or a signature. */
+     also inside a malformed label, a hole or a signature. */
   let _: t =
     map_term(
       ~f_typ=
@@ -8175,7 +8125,6 @@ let rec diff =
     | DrvQuoteTy(_)
     | Label(_)
     | Deferral
-    | ProofOf(_)
     | Sig(_) => false
     | List(_)
     | Arrow(_)
@@ -8275,9 +8224,6 @@ let rec diff =
     List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
   /* A type of another form, or a tuple of another width, differs as a whole. */
   | (TypTuple(_), _) => get_ids()
-  | (ProofOf(e1), ProofOf(e2)) =>
-    Equality.syntactic.exp(e1, e2) ? [] : get_ids()
-  | (ProofOf(_), _) => get_ids()
   | (Arrow(t1a, t1b), Arrow(t2a, t2b)) =>
     diff(~ctx?, t1a, t2a) @ diff(~ctx?, t1b, t2b)
   | (Arrow(_), _) => get_ids()

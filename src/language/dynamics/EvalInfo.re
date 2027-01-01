@@ -77,6 +77,7 @@ let of_info_map =
       | InfoSig(_)
       | InfoMPat(_)
       | InfoLabel(_)
+      | InfoHyp(_)
       | Secondary(_) => None
       }
     );

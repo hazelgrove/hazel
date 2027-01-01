@@ -13,6 +13,9 @@ type cursor('update) = {
   undo_action: option('update),
   redo_action: option('update),
   error_ids: list(Util.Id.t),
+  /* Errors in syntax the indicated projector folds away, which its own
+     info does not show. */
+  folded_error_ids: list(Util.Id.t),
   contextual_actions: list(ContextualAction.t),
 };
 let map: ('a => 'b, cursor('a)) => cursor('b);

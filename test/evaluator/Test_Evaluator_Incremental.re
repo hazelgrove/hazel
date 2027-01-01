@@ -2590,6 +2590,7 @@ let qcheck_remembering_equality_agrees = {
         ~f_mod=of_kind(`Mod),
         ~f_sig=of_kind(`Sig),
         ~f_mpat=of_kind(`MPat),
+        ~f_hyp=of_kind(`Hyp),
         ~f_label=of_kind(`Label),
         e,
       );
@@ -2614,6 +2615,7 @@ let qcheck_remembering_equality_agrees = {
             `Mod,
             `Sig,
             `MPat,
+            `Hyp,
             `Label,
           ],
           ~f=kind =>
@@ -3960,10 +3962,9 @@ let test_rename_invalidates_reuse = () =>
     ~f=check_renamed,
   );
 
-/* A proof object records its theorem with the values of the variables that it
- * reads. */
+/* A theorem records the values of the variables its statement reads. */
 let test_theorem_after_edit = () => {
-  let exp = parse_exp("let y = 1 in proof_object y == 3 end");
+  let exp = parse_exp("let y = 1 in theorem t = y == 3 in ()");
   let edited = replace_int_lit(~from=1, ~to_=2, exp);
   let goals = state =>
     EvaluatorState.get_theorems(state)
@@ -4108,6 +4109,21 @@ let test_list_annotation_edit = () => {
 let tests = (
   "Evaluator.Incremental",
   [
+    test_case(
+      "only the same environment shares its clean bindings",
+      `Quick,
+      () => {
+        let clean = IncrEval.clean_reuse_map_of_env;
+        let base = Builtins.env_init;
+        let original = clean(base);
+        let more = Environment.extend(base, ("local", parse_exp("1")));
+        let has_local = env => Util.Maps.StringMap.mem(clean(env), "local");
+        check(bool, "extended", true, has_local(more));
+        check(bool, "original", false, has_local(base));
+        check(bool, "empty", false, has_local(Environment.empty));
+        check(bool, "shared", true, phys_equal(original, clean(base)));
+      },
+    ),
     test_case(
       "Editing a type application preserves specialization",
       `Quick,

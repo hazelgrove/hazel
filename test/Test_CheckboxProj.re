@@ -18,6 +18,7 @@ let info = (b: bool): ProjectorBase.info => {
   statics: None,
   dynamics: None,
   elaborated: None,
+  hidden_probes: [],
   utility: ProjectorInfo.utility_shown,
 };
 

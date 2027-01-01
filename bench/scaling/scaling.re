@@ -140,12 +140,6 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* Two proof types are compared by the whole expressions in them, at each
-       level again: Equality remembers no type that holds an expression. */
-    hold(1.5, Statics, ["nested proof types"]),
-    /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
-       resolve the inner expressions in each enclosing scope. */
-    hold(2., Statics, ["nested proof types with types"]),
     /* Each enclosing let visits a growing list of uses in CoCtx.union
        and of names in CoCtx.program_names, quadratic over the module. */
     hold(2., Statics, ["module members", "module shadowing"]),
@@ -178,7 +172,6 @@ let known: list(exception_) = {
    goes into a type hole. And those that are one type, and a use of it. */
 let statics_only = [
   "nested type holes",
-  "nested proof types with types",
   "doubled entries",
   "doubled entries, of a hole",
   "doubled entries, of a variable",
@@ -202,11 +195,36 @@ let eval_only = ["growing list", "growing tree"];
    Work that does not grow over the last doubling fits as 0. */
 let exponent = (works: list(float)): option(float) =>
   switch (List.rev(works)) {
-  | [w4, w2, w1, ..._] =>
-    let (late, early) = (w4 -. w2, w2 -. w1);
-    Some(
-      late <= 0.01 *. w2 ? 0. : Float.log2(late /. Float.max(early, 1.)),
-    );
+  | [w4, w2, w1, ...smaller] =>
+    let flat = (a, b) => b -. a <= 0.01 *. a;
+    let fit = (a, b, c) =>
+      Float.log2(Float.max(c -. b, 1.) /. Float.max(b -. a, 1.));
+    if (flat(w2, w4)) {
+      Some(0.);
+    } else {
+      switch (smaller) {
+      /* A flat preceding doubling makes the denominator unreliable.
+         Fit the same curve at 4x spacing, keeping the last doubling
+         as a lower bound in case growth only just started. Work does not
+         fall as the program grows, so where a count does, it says how
+         unsteady the counts are. An earlier rise within that says nothing
+         either, and the last doubling is all there is to go by. */
+      | [_, quarter, ..._] when flat(w1, w2) =>
+        let last = Float.log2(w4 /. w2);
+        let (_, unsteady) =
+          List.fold_left(
+            ((before, most), w) => (w, Float.max(most, before -. w)),
+            (0., 0.),
+            works,
+          );
+        Some(
+          unsteady > 0. && w1 -. quarter <= unsteady
+            ? last : Float.max(last, fit(quarter, w1, w4) /. 2.),
+        );
+      /* With a clear increase or fewer than five points use 2x spacing. */
+      | _ => Some(fit(w1, w2, w4))
+      };
+    };
   | [_, _]
   | [_]
   | [] => None
@@ -751,6 +769,24 @@ let self_test = () => {
   if (List.length(jump.points) != 2 || Option.is_none(problem(jump))) {
     prerr_endline("scaling: probe row missed a runaway doubling");
     exit(2);
+  };
+  /* A map lookup can vary by a few comparisons. A flat doubling
+     between two small increases is no evidence of superlinear work. */
+  List.iter(
+    smallest => {
+      let steady = exponent([smallest, 3840., 3950., 3948., 4024.]);
+      if (!near(0., steady)) {
+        failwith(
+          "scaling: nearly constant work fitted as " ++ show_exponent(steady),
+        );
+      };
+    },
+    [3876., 3950., 3940.],
+  );
+  /* A fixed setup cost can also hide the first few doublings of n².
+     The last doubling is above the noise band, the preceding one below. */
+  if (!near(2., exponent([10001., 10004., 10016., 10064., 10256.]))) {
+    failwith("scaling: lost quadratic growth under fixed work");
   };
   /* The last difference exceeds a signed JS integer in js_of_ocaml. */
   if (!near(2., exponent([250000000., 1000000000., 4000000000.]))) {

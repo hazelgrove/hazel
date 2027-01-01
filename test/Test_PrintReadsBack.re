@@ -53,6 +53,7 @@ module OfForms = {
     | Pat
     | Typ
     | TPat => Written.atoms(sort)
+    | Hyp => [|"t", "lemma", "?"|]
     | MPat => [|"M", "m", "?"|]
     | Label => [|"a", "`a b`", "_", "?"|]
     | Drv(Typ) => [|"Num", "Bool", "Unit", "a", "$t", "?"|]
@@ -140,6 +141,7 @@ module OfForms = {
     switch (sort) {
     /* These have no parentheses. */
     | Label
+    | Hyp
     | MPat
     | Drv(TPat) => atom(sort)
     | Exp
@@ -350,6 +352,8 @@ let place_tests = {
       [
         "?",
         "fun ? -> (? : ?)",
+        "theorem ? = true in 1",
+        "theorem x = true in x",
         "(? = 1, _ = 2)",
         "{ let ? = ?; module ? = 1 }",
         "of_alfa_exp fun x -> _ end",
@@ -377,6 +381,7 @@ let place_tests = {
           "1 +\n" ++ mark,
           "1 :\n" ++ mark,
           "type\n" ++ mark ++ " = Int in 1",
+          "theorem\n" ++ mark ++ " = true in 1",
           "module\n" ++ mark ++ " = 1 in 1",
           "(\n" ++ mark ++ "=1)",
           "x.\n" ++ mark,
@@ -404,6 +409,7 @@ let place_tests = {
         "let = 1 in 2",
         "1 : (Int -> )",
         "type = Int in 1",
+        "theorem = true in 1",
         "{ }",
         "1 : { }",
         "{ module = 1 }",
@@ -422,6 +428,7 @@ let place_tests = {
         "1 : (Int == Bool)",
         "1 : (Int, let y = 1 in 1)",
         "type Int Int = Int in 1",
+        "theorem (x, y) = true in x",
         "module M N = 1 in 1",
         "{ let a = 1 2 }",
         "1 : { let x : Int Int }",

@@ -649,6 +649,7 @@ module ProbesInLabels = {
             | InfoTPat(_)
             | InfoMod(_)
             | InfoSig(_)
+            | InfoHyp(_)
             | InfoMPat(_)
             | InfoLabel(_)
             | Secondary(_) => acc
@@ -906,6 +907,7 @@ module InferredLabels = {
           | InfoTPat(_)
           | InfoMod(_)
           | InfoSig(_)
+          | InfoHyp(_)
           | InfoMPat(_)
           | Secondary(_) => found
           }

@@ -238,6 +238,7 @@ let recorded_types: Info.t => list(Typ.t) =
   | InfoSig(_)
   | InfoMPat(_)
   | InfoLabel(_)
+  | InfoHyp(_)
   | InfoDrv(_)
   | Secondary(_) => [];
 

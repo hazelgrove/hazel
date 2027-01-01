@@ -275,6 +275,7 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: Some(exp),
+          hidden_probes: [],
           utility: ProjectorInfo.utility_shown,
         };
         let table =
@@ -324,6 +325,7 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: Some(exp),
+          hidden_probes: [],
           utility: ProjectorInfo.utility_shown,
         };
         let model = TableProj.M.init(Exp(exp)) |> Option.value_exn;

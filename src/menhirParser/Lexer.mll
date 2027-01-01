@@ -25,10 +25,11 @@ let hint_token () = Int.incr open_hints; HINT
 let test_token () =
   if !open_hints > 0 then (Int.decr open_hints; HINT_TEST) else TEST
 
-(* The token before, and where it ended. *)
-let last_token = ref ("", 0)
+(* The token before, where it ended, and whether the next token
+   still starts a fact name. *)
+let last_token = ref ("", 0, false)
 
-let reset () = delim_stack := []; open_hints := 0; last_token := ("", 0)
+let reset () = delim_stack := []; open_hints := 0; last_token := ("", 0, false)
 
 (* Whether the editor reads two tokens otherwise for the gap between them.
    Without one, it goes on with a token as long as it can: `a|=>b` has the
@@ -60,8 +61,6 @@ let ident_or_keyword = function
   | "undefined" -> UNDEF
   | "theorem" -> THEOREM
   | "forall" -> FORALL
-  | "proof_object" -> PROOF_OBJECT
-  | "proof_of" -> PROOF_OF
   (* Menhir has no derivation syntax, and the editor expands these words as
      form openers rather than names or labels. *)
   | "of_prop" | "of_ctx" | "of_jdmt"
@@ -332,11 +331,24 @@ let spelling_lost text = function
 let token ~is_potential_token lexbuf =
   let token = raw_token lexbuf in
   let text = lexeme lexbuf in
-  let last, last_end = !last_token in
+  let last, last_end, fact_name = !last_token in
   if gap_matters ~is_potential_token ~gap:(lexeme_start lexbuf > last_end) last text then
     raise (Failure ("Lex error: the editor reads '" ^ last ^ "' and '" ^ text ^ "' otherwise here"));
   if String.equal last "." && spelling_lost text token then
     raise (Failure ("Lex error: the editor keeps the spelling of the label '" ^ text ^ "'"));
-  last_token := (text, lexeme_end lexbuf);
+  (* A projector stands for a pattern here. Dropping the wrapper in the
+     grammar would turn a misplaced pattern into a fact name. A refractor
+     such as a probe only decorates the token and leaves the name bare. *)
+  let fact_name =
+    match token with
+    | THEOREM -> true
+    | PROJECTOR_INVOKE trigger when fact_name ->
+      let kind = Option.bind (Language.Token.of_projector_invoke_base trigger)
+        ~f:Language.ProjectorKind.of_name_opt in
+      if Option.exists kind ~f:Language.ProjectorKind.is_refractor then true
+      else raise (Failure "Lex error: projector in place of a theorem name")
+    | OPEN_PAREN when fact_name -> Option.is_some (Language.Token.of_projector_invoke last)
+    | _ -> false in
+  last_token := (text, lexeme_end lexbuf, fact_name);
   token
 }

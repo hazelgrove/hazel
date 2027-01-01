@@ -100,11 +100,11 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     && List.equal(String.equal, ls1, ls2)
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
-  | (BadTheorem(t1), BadTheorem(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedSignatureName, ExpectedSignatureName) => true
+  | (ExpectedTheoremName, ExpectedTheoremName) => true
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (
@@ -166,7 +166,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       LabelNotFound(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       BadToken(_) |
@@ -197,6 +196,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       Redundant |
       ExpectedConstructor |
       ExpectedSignatureName |
+      ExpectedTheoremName |
       ExpectedStringLiteral |
       IsMulti |
       DuplicateLabel(_) |
@@ -227,7 +227,6 @@ let has_names: Typ.t => bool =
     | TypAbs(_)
     | Rec(_)
     | Sig(_)
-    | ProofOf(_)
     /* A hole can hold types. */
     | Unknown(_) => true
     | Atom(_)
@@ -259,26 +258,12 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
     Option.exists(Ctx.lookup_tvar_id(ctx, x), ~f=id =>
       Option.is_some(Statics.Map.lookup_pat(id, map))
     );
-  /* In the proposition of a proof type, a name with an error that nothing binds
-     it is left as written. That matches no binder, but resolving it again below
-     a binder of its name, as is done here, would. */
-  let without_exceptions = (~include_proof_errors, ty) => {
+  let without_modules = ty => {
     let f_typ = (continue, ty: Typ.t) =>
       switch (ty.term) {
       | Var(x) =>
-        /* Only excuse this occurrence. Another name in the same proof
-           might really have been captured. A bound name before a dot can
-           also have TypWantProduct, so check the original scope. */
         switch (Statics.Map.lookup_typ(Typ.rep_id(ty), map)) {
         | Some({ ctx, _ }) when module_in(ctx, x) =>
-          Typ.temp(Unknown(Internal))
-        | Some({
-            marks: [TypFreeTypeVariable(_) | TypWantProduct(_), ..._],
-            ctx,
-            _,
-          })
-            when
-              include_proof_errors && Option.is_none(Ctx.lookup_tvar(ctx, x)) =>
           Typ.temp(Unknown(Internal))
         | Some(_)
         | None => ty
@@ -296,17 +281,12 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
          ObjectTable.find_or_add(in_ctx, ctx.entries, ObjectTable.create),
          ty,
          () => {
-           let missing = ty =>
+           let fails = ty =>
              List.exists(Typ.free_vars(ty), ~f=x =>
                Option.is_none(Ctx.lookup_tvar(ctx, x))
-             );
-           missing(ty)
-           && missing(without_exceptions(~include_proof_errors=false, ty))
-           || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
-           && {
-             let checked = without_exceptions(~include_proof_errors=true, ty);
-             !Typ.fast_equal(Typ.resolve_vars(ctx, checked), checked);
-           };
+             )
+             || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty);
+           fails(ty) && fails(without_modules(ty));
          },
        );
   Id.Map.fold(
@@ -349,6 +329,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       | InfoMod(_)
       | InfoSig(_)
       | InfoMPat(_)
+      | InfoHyp(_)
       | InfoLabel(_)
       | Secondary(_) => acc
       };
@@ -444,6 +425,7 @@ let parse_typ = (s: string): Typ.t =>
   | Some(Typ(ty)) => ty
   | Some(
       Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+      Hyp(_) |
       Label(_) |
       Any(_),
     )

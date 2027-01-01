@@ -579,8 +579,23 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
       | `Projector => Printf.sprintf("^^fold(%s)", exp(t))
       | `Use => Printf.sprintf("(use Int in\n%s)", exp(t))
       | `Test =>
-        let test = gen_test(exp(Bool), st);
-        Printf.sprintf("(%s;\n%s)", test, exp(t));
+        /* State and test the same proposition. The theorem does not
+           displace a test, and a variable in the proposition must mean
+           the same thing on both sides of the fact binding. */
+        let fact =
+          switch (variables(scope, ~quotable=false)) {
+          | [(x, _), ..._] when scope.options.shadows => x
+          | _ => "t" ++ Int.to_string(scope.count)
+          };
+        let statement = exp(Bool);
+        let test = gen_test(statement, st);
+        Printf.sprintf(
+          "(theorem %s = %s in %s;\n%s)",
+          fact,
+          statement,
+          test,
+          exp(t),
+        );
       }
     | `Field =>
       let other = exp(gen_ty(scope, 0, st));
@@ -1902,6 +1917,13 @@ let has_empty_case =
     fun
     | Match(_, []) => true
     /* No other form is a `case`. */
+    | _ => false,
+  );
+let has_theorem =
+  has(
+    fun
+    | Theorem(_) => true
+    /* Only a theorem names a fact. */
     | _ => false,
   );
 let has_test =

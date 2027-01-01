@@ -43,6 +43,7 @@ module M: Projector = {
     | Sig(_)
     | MPat(_)
     | Any(_) => Some(default)
+    | Hyp(_)
     | Label(_) => None
     };
 
@@ -80,6 +81,26 @@ module M: Projector = {
     );
   };
 
+  let hidden_probes = (info: info): list(Node.t) =>
+    switch (List.length(info.hidden_probes)) {
+    | 0 => []
+    | n => [
+        div(
+          ~attrs=[
+            Attr.classes(["fold-probes"]),
+            Attr.title(
+              Printf.sprintf(
+                "%d probe%s folded away here",
+                n,
+                n == 1 ? "" : "s",
+              ),
+            ),
+          ],
+          [text(Int.to_string(n))],
+        ),
+      ]
+    };
+
   let view =
       (
         { model, info, local, view_seg, status, _ }: View.args(model, action),
@@ -105,7 +126,8 @@ module M: Projector = {
             ),
             text(model.text),
             hover_view(view_seg, model, info),
-          ],
+          ]
+          @ hidden_probes(info),
         );
       } else {
         div(
@@ -116,7 +138,8 @@ module M: Projector = {
             ),
           ],
           [text(model.text)]
-          @ (model.expanded ? [hover_view(view_seg, model, info)] : []),
+          @ (model.expanded ? [hover_view(view_seg, model, info)] : [])
+          @ hidden_probes(info),
         );
       },
     );

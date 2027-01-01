@@ -1,3 +1,6 @@
+let measurement_of_term:
+  (Util.Id.t, Haz3lcore.CachedSyntax.t) =>
+  option(Haz3lcore.Measured.measurement);
 let mk_data:
   (
     ~refractors: Haz3lcore.Zipper.Refractor.Map.t,

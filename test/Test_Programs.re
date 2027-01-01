@@ -139,8 +139,9 @@ let test_spell_out = () => {
     ++ ty
     ++ " } in module N = { type U = String } in (1 : M.T)";
   edits_reach(modules("N.U"), spell, [modules("Int")]);
-  let proof = "module M = { let x = 1; type T = proof_of x == 1 end } in (? : M.T)";
-  edits_reach(proof, spell, [proof]);
+  let first = "module M = { type T = Int } in theorem t = (1 : ";
+  let theorem = ty => first ++ ty ++ ") == 1 in ()";
+  edits_reach(theorem("M.T"), spell, [theorem("Int")]);
   let parens = "module M = { type (T) = Int } in ";
   edits_reach(parens ++ "(1 : M.T)", spell, [parens ++ "(1 : Int)"]);
 };

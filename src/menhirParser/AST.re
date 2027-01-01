@@ -106,6 +106,11 @@ let nonascii_name_suffix: QCheck.Gen.t(string) =
     oneof_weighted([(4, pure("")), (1, oneof_list(nonascii_name_chars))])
   );
 
+/* Repeat two short names so declarations and uses often meet, without
+   the prelude already supplying a definition. B now names an HTML
+   element, making even a lone B elaborate to the whole Html family. */
+let (first_ctor, second_ctor) = ("A", "C");
+
 /**
  * Generates a random CONSTRUCTOR_IDENT string. Used for CONSTRUCTOR_IDENT in the lexer.
  *
@@ -118,7 +123,7 @@ let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
     (~minimal_idents) =>
   QCheck.Gen.(
     if (minimal_idents) {
-      oneof([pure("A"), pure("B")]);
+      oneof([pure(first_ctor), pure(second_ctor)]);
     } else {
       let* leading = char_range('A', 'Z');
       let* tail = string_size(~gen=char_range('a', 'z'), int_range(1, 4));
@@ -203,8 +208,8 @@ module Var = {
 module Constructor = {
   let gen =
     gen_name(
-      ~first="A",
-      ~second="B",
+      ~first=first_ctor,
+      ~second=second_ctor,
       gen_constructor_ident(~minimal_idents=false),
     );
 };
@@ -476,11 +481,6 @@ type typ =
   | PolyType([@gen gen_ppx_binders] tpat, typ)
   | TypAbsType([@gen gen_ppx_binders] tpat, typ)
   | RecType(tpat, typ)
-  /* Not generated: a `proof_of` type quoting a term exposes term-level
-     differences no other type can (an inserted cast re-read as an
-     ascription turns `0` into `0.0` inside it).
-     TODO: generate once proofs are separate from expressions (#2753). */
-  | [@weight 0] ProofOfType([@gen not_generated] exp)
   /* Also injected as tuple fields via TupleType above. */
   | LabelType([@gen Label.gen] string)
   | ExplicitNonlabelType
@@ -579,8 +579,6 @@ and exp =
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)
-  /* Not generated, for the same reason as `ProofOfType`. */
-  | [@weight 0] ProofObject([@gen not_generated] exp)
   /* No name, as in a program a user types: `fun` has no syntax for one, and
      elaboration names a function after its `let` binder. */
   | Fun(pat, exp, [@gen QCheck.Gen.pure(None)] option(string))
@@ -1609,7 +1607,6 @@ let rec standalone_typs = (t: typ): list(typ) =>
   | PolyType(_)
   | TypAbsType(_)
   | RecType(_)
-  | ProofOfType(_)
   | LabelType(_)
   | IndicationTyp(_)
   | ProdProjection(_)
@@ -1763,9 +1760,6 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_pat(p);
             return(Theorem(shrunk, e1, e2));
           }
-        | ProofObject(t) =>
-          let* shrunk = shrink_exp(t);
-          return(ProofObject(shrunk));
         | ForallExp(pat, e) =>
           return(e)
           <+> (
@@ -2354,9 +2348,6 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(RecType(tpat, shrunk));
           }
         | ExplicitNonlabelType => Iter.empty
-        | ProofOfType(e) =>
-          let* shrunk = shrink_exp(e);
-          return(ProofOfType(shrunk));
         | LabelType(x) => shrink_ident(x) >|= ((x: string) => LabelType(x))
         | TupLabelType(t1, t2) =>
           return(t2)

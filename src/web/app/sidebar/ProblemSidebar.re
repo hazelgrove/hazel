@@ -69,6 +69,7 @@ let problem_status_view = (~globals: Globals.t, ci: Language.Info.t): Node.t => 
   | InfoLabel(info) => CursorInspector.label_info_view(info)
   | InfoMPat(_)
   | InfoSig(_) => CursorInspector.item_view(ci)
+  | InfoHyp({ cls, _ })
   | InfoMod({ cls, _ }) =>
     span_c("problem-description", [text(Language.Cls.show(cls))])
   | Secondary(_) => div([])

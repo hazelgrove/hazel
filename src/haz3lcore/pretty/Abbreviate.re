@@ -115,6 +115,7 @@ let hole = (x: Any.t): Any.t =>
   /* As the item that stands for the rest of them: see [sequence]. */
   | Mod(_) => Mod(IdTagged.fresh(Invalid(flat_ellipses): Mod.term))
   | Sig(_) => Sig(IdTagged.fresh(Invalid(flat_ellipses): Sig.term))
+  | Hyp(_) => Hyp(IdTagged.fresh(Var(flat_ellipses): Hyp.term))
   | MPat(_) => MPat(IdTagged.fresh(Var(flat_ellipses): MPat.term))
   | Rul(_) => Rul(IdTagged.fresh(Invalid(flat_ellipses): Rul.term))
   | Drv(_)
@@ -151,6 +152,7 @@ let layer = (root, f: Any.t => Any.t) => {
     ~f_tpat=visit(x => TPat(x), x => Option.value_exn(Any.is_tpat(x))),
     ~f_mod=visit(x => Mod(x), x => Option.value_exn(Any.is_mod(x))),
     ~f_sig=visit(x => Sig(x), x => Option.value_exn(Any.is_sig(x))),
+    ~f_hyp=visit(x => Hyp(x), x => Option.value_exn(Any.is_hyp(x))),
     ~f_mpat=visit(x => MPat(x), x => Option.value_exn(Any.is_mpat(x))),
     ~f_rul=visit(x => Rul(x), x => Option.value_exn(Any.is_rul(x))),
     ~f_label=visit(x => Label(x), x => Option.value_exn(Any.is_label(x))),
@@ -220,7 +222,6 @@ and visible = (cleanup, e: Exp.t): Exp.t =>
   | TypFun(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -312,6 +313,7 @@ let prepare = (~cleanup, ~check, ~syntax, node) => {
     ~f_tpat=step,
     ~f_mod=step,
     ~f_mpat=step,
+    ~f_hyp=step,
     ~f_sig=step,
     ~f_rul=step,
     ~f_label=
@@ -957,6 +959,7 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
       | Drv(_)
       | Mod(_)
       | Sig(_)
+      | Hyp(_)
       | MPat(_)
       | Label(_)
       | Any(_) => (cleanup, original)

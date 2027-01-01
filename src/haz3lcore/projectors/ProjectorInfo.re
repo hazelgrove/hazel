@@ -86,8 +86,24 @@ let pinned_interval =
     |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
   };
 
+let hidden_probes =
+    (~refractors: Id.Map.t('a), p: Piece.projector): list(Id.t) =>
+  if (Id.Map.is_empty(refractors)) {
+    [];
+  } else {
+    let seg = FoldRegion.contents(p);
+    let shown =
+      FoldRegion.is_open(p) ? FoldRegion.head(p) : Segment.root_id_opt(seg);
+    Segment.all_ids(seg)
+    |> List.filter(~f=id =>
+         Id.Map.mem(refractors, id)
+         && !Option.exists(shown, ~f=Id.equal(id))
+       );
+  };
+
 let mk_info =
     (
+      ~refractors: Id.Map.t('a)=Id.Map.empty,
       ~show_implicit_quantifiers: bool,
       p: Piece.projector,
       ~sample_focus: Sample.Focus.t,
@@ -124,6 +140,7 @@ let mk_info =
       None;
     };
   },
+  hidden_probes: hidden_probes(~refractors, p),
   utility: show_implicit_quantifiers ? utility_shown : utility_hidden,
 };
 

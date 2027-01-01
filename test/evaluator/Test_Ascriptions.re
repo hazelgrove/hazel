@@ -751,6 +751,52 @@ let tests = (
       },
     ),
     test_case(
+      "what is stuck is not finished",
+      `Quick,
+      () => {
+        let finished = src =>
+          Ascriptions.is_finished(parse_and_evaluate(src));
+        let both = "type T = + None_ + One(Int) in let f : ? = ";
+        let apply = "let f : ? = fun (x : Int, y : Int) -> x in ";
+        List.iter(
+          ~f=
+            ((src, expected)) => check(bool, src, expected, finished(src)),
+          [
+            (both ++ "One in f(1)", true),
+            (both ++ "None_ in f", true),
+            /* None_ takes no argument */
+            (both ++ "None_ in f(1)", false),
+            (both ++ "None_ in [(f(1), 2)]", false),
+            (apply ++ "f(1, _)", true),
+            /* the label is still to be filled in */
+            (apply ++ "f(?=1, _)", false),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "what is stuck is not put into a tuple of one label",
+      `Quick,
+      () => {
+        let lifted = ctr =>
+          switch (
+            DHExp.term_of(
+              parse_and_evaluate(
+                "type T = + None_ + One(Int) in let f : ? = "
+                ++ ctr
+                ++ " in (f(1) : (a=?))",
+              ),
+            )
+          ) {
+          | Tuple([_]) => true
+          /* A tuple of one entry is what is asked for. */
+          | _ => false
+          };
+        check(bool, "a value", true, lifted("One"));
+        check(bool, "None_ takes no argument", false, lifted("None_"));
+      },
+    ),
+    test_case(
       "a value with a function in it is still wrapped",
       `Quick,
       () => {
