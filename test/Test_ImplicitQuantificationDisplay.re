@@ -374,7 +374,7 @@ let tests = (
             (
               "L",
               "type L = + Nope + More(Int, L) in 1",
-              "is equal to rec L -> ( + Nope + More ( Int , L ) )",
+              "is equal to + Nope + More ( Int , L )",
             ),
             ("Int", "let x : [Int] = [1] in x", "is a type"),
           ],

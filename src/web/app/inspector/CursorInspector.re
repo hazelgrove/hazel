@@ -474,6 +474,37 @@ let warning_view = (~in_sidebar, warnings) => {
   div(~attrs=[clss(["status", warnc]), ...tooltip], nodes);
 };
 
+let view_definition = (~globals, ~ctx, name, ty) => {
+  let body =
+    Ctx.lookup_tvar_id(ctx, name)
+    |> Option.value_map(~default=ty, ~f=id =>
+         ContextInspector.alias_body(name, id, ty)
+       );
+  view_type(~globals, ~ctx=Naming.defining(ctx, name), body);
+};
+
+/* Use the name actually printed, and open just that binding once. */
+let hole_alias = (~globals, ~ctx, ty) => {
+  let shown = Naming.called_applied(ctx, ty);
+  switch (Typ.var_of(shown)) {
+  | Some(name) =>
+    switch (Ctx.lookup_tvar(ctx, name)) {
+    | Some(Singleton(body))
+        when Option.is_none(Typ.recursive_site(ctx, shown)) => [
+        /* This explains the one expected type. Keep it together when
+           space runs out, leaving the linked name in view. */
+        div_c(
+          "alias-definition",
+          [text(" = "), view_definition(~globals, ~ctx, name, body)],
+        ),
+      ]
+    | Some(Singleton(_) | Abstract | Called(_))
+    | None => []
+    }
+  | None => []
+  };
+};
+
 let common_ok_view =
     (
       ~globals,
@@ -501,10 +532,12 @@ let common_ok_view =
     | (Exp(EmptyHole), Expected(ana)) => [
         text("Fillable by any expression of type"),
         view_type(ana),
+        ...hole_alias(~globals, ~ctx, ana),
       ]
     | (Pat(EmptyHole), Expected(ana)) => [
         text("Fillable by any pattern of type"),
         view_type(ana),
+        ...hole_alias(~globals, ~ctx, ana),
       ]
     | (_, Self({ typ, of_constructor })) =>
       switch (typ.term) {
@@ -634,8 +667,7 @@ let underdetermined_typ_view =
 
 let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
   let { ctx, cls, _ }: Info.typ = info;
-  let view_definition = (name, ty) =>
-    view_type(~globals, ~ctx=Naming.defining(ctx, name), ty);
+  let view_definition = view_definition(~globals, ~ctx);
   let view_type = view_type(~globals, ~ctx);
   switch (ok) {
   | Default => []
