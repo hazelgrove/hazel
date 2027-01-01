@@ -5408,10 +5408,8 @@ test next_year == 42 end;
 
 # 13. UNFINISHED MODULES #
 
-# A module can have holes and still run. After Hazel infers labels, #
-# making a hole in a correct program adds no type error. Filling a #
-# parameter type can make Hazel infer new labels in a call. That #
-# gives a different program. #
+# A module can have holes, and it still runs. A hole never causes a #
+# type error. #
 module Unfinished
   : Counter = {
   type T = Int;
