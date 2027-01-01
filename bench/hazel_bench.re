@@ -32,28 +32,31 @@ type sample = {
   heap: float,
 };
 
-let stage = (samples, label, run) => {
-  if (!counting) {
-    gc();
-  };
-  let start = counting ? take_work() : now();
-  let result = run();
-  let value = counting ? take_work() : now() -. start;
-  let heap =
-    if (counting) {
+let stage = (samples, label, run) =>
+  switch (samples) {
+  | None => run() /* warm-up needs neither coverage snapshots nor heap samples */
+  | Some(samples) =>
+    if (!counting) {
       gc();
-      Js_of_ocaml.Js.Unsafe.js_expr("process.memoryUsage().heapUsed");
-    } else {
-      0.;
     };
-  let sample = {
-    label,
-    value,
-    heap,
+    let start = counting ? take_work() : now();
+    let result = run();
+    let value = counting ? take_work() : now() -. start;
+    let heap =
+      if (counting) {
+        gc();
+        Js_of_ocaml.Js.Unsafe.js_expr("process.memoryUsage().heapUsed");
+      } else {
+        0.;
+      };
+    let sample = {
+      label,
+      value,
+      heap,
+    };
+    samples := [sample, ...samples^];
+    result;
   };
-  samples := [sample, ...samples^];
-  result;
-};
 
 /* --- Statistics --- */
 
@@ -68,13 +71,22 @@ let median = (xs: list(float)): float => {
 
 type bench = {
   name: string,
-  run: ref(list(sample)) => unit,
+  run: option(ref(list(sample))) => unit,
 };
 
 let statics = z => EditorWork.statics(~is_dynamic_term=false, z);
 
+/* A recovered program is a different workload. Check outside the count,
+   only on complete programs (not between deletion and insertion). */
+let check_program = (st: CachedStatics.t) =>
+  switch (List.length(st.error_ids)) {
+  | 0 => ()
+  | n => failwith(Printf.sprintf("%d static error(s)", n))
+  };
+
 let pipeline = (samples, z) => {
   let st = stage(samples, "statics", () => statics(z));
+  check_program(st);
   ignore(stage(samples, "syntax", () => syntax(z, st)));
   st;
 };
@@ -133,13 +145,13 @@ let perform = (samples, label, zipper, statics, syntax, action) => {
   );
 };
 
-let program_benches = (label, n) => {
-  let text = let_chain(n);
+let program_benches = (label, text) => {
   let action = (name, ~edited) => {
     name: label ++ "/" ++ name,
     run: samples => {
       let z = zipper_of(text);
       let st = statics(z);
+      check_program(st);
       let syn = syntax(z, st);
       let prev = edited ? evaluate(samples, "eval", st) : IncrEval.empty;
       let changed =
@@ -286,13 +298,13 @@ let eval_benchmark = (path: string): bench => {
 let run_bench = (~reps, b: bench) => {
   let once = () => {
     let samples = ref([]);
-    b.run(samples);
+    b.run(Some(samples));
     List.rev_map(s => (b.name ++ "/" ++ s.label, s), samples^);
   };
   if (counting) {
     once();
   } else {
-    ignore(once());
+    b.run(None);
     let runs = List.init(reps, _ => once());
     List.map(
       ((name, s)) => {
@@ -354,12 +366,22 @@ let () = {
     };
   let selected = name =>
     Option.fold(~none=true, ~some=sub => contains(~sub, name), filter);
+  let programs =
+    /* End with a zero for the replacement in the edit scenario. */
+    [
+      ("let100", () => let_chain(100)),
+      ("let500", () => let_chain(500)),
+      ("labeled-records", () => labeled_records(25)),
+      ("module", () => module_uses(~members=50, ~uses=10)),
+      ("sum-type", () => sum_type(25) ++ " + 0"),
+      ("nested-functions", () => annotated_nest(~functions=7, ~depth=6)),
+    ];
   /* Preparing eval-bench allocates ids, so only do it if selected. */
   let benches =
     List.concat_map(
-      ((label, n)) =>
-        guard(label, () => program_benches(label, n), ~default=[]),
-      [("let100", 100), ("let500", 500)],
+      ((label, text)) =>
+        guard(label, () => program_benches(label, text()), ~default=[]),
+      programs,
     )
     @ guard("rich", rich_benches, ~default=[])
     @ List.map(
@@ -389,7 +411,7 @@ let () = {
     guard(
       ~record=false,
       "warmup",
-      () => cold("warmup", let_chain(2)).run(ref([])),
+      () => cold("warmup", let_chain(2)).run(None),
       ~default=(),
     );
   };
@@ -405,6 +427,10 @@ let () = {
     Yojson.Safe.pretty_to_string(
       `Assoc([
         ("reps", `Int(counting ? 1 : reps)),
+        (
+          "editor_programs",
+          `List(List.map(((name, _)) => `String(name), programs)),
+        ),
         (
           counting ? "blocks" : "results",
           `Assoc(
