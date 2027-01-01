@@ -4559,18 +4559,7 @@ let tests = (
             {|module Stack : { let default : Int; let x : Int } = {let default = 0; let x = 1} in Stack.default|},
           );
         let after =
-          TermBase.Exp.map_term(
-            ~f_typ=
-              (continue, t) =>
-                switch (t.term) {
-                | Sig(Open([_, x])) => {
-                    ...t,
-                    term: Sig(Open([x])),
-                  }
-                | _ => continue(t)
-                },
-            before,
-          );
+          without_items(~signatures_only=true, ["default"], before);
         incremental_matches_fresh(~before, ~after);
         incremental_matches_fresh(~before=after, ~after=before);
       },
