@@ -1481,10 +1481,7 @@ let same_result = (cached, fresh) => {
   Language.ProgramResult.(
     switch (cached, fresh) {
     | (ResultOk(a), ResultOk(b)) when same_value(a.result, b.result) => ()
-    | (ResultFail(Timeout), ResultFail(Timeout)) => ()
-    /* Only equal values or exhaustion of both step budgets establish
-       agreement. Any other outcome, even a shared evaluator error, must
-       fail so a new result form cannot pass without a comparison. */
+    /* Two timeouts leave no values to compare. */
     | _ =>
       wrong("fresh", "evaluation", "the cell and a new evaluation disagree")
     }
