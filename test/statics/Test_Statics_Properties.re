@@ -45,6 +45,9 @@ let qcheck_statics_outputs_closed_signatures =
     }
   });
 
+let statics_of = (~ana=?, exp) =>
+  Statics.mk(~ana?, CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+
 /* Assert that `violations` finds nothing in the info map `exp` produces. */
 let check_no_violations =
     (
@@ -294,6 +297,7 @@ let is_label_argument = (sub: Exp.t, recorded: Typ.t) =>
 /* Every part must synthesize the type recorded for it in the whole program. */
 let differing_subs =
     (
+      ~only=_ => true,
       ~on_closed_hole=() => (),
       ~on_implicit_poly=() => (),
       info_map: Statics.Map.t,
@@ -301,13 +305,17 @@ let differing_subs =
     )
     : list(syn_disagreement) => {
   let results = ref([]);
+  let seen = ref(0);
   let check = (cont, sub) => {
+    let i = seen^;
+    incr(seen);
     switch (Statics.Map.lookup_exp(Exp.rep_id(sub), info_map)) {
     | None =>
       Alcotest.failf(
         "missing sub-expression info for %s",
         QCheck_Util.show_core_exp(sub),
       )
+    | Some(_) when !only(i) => ()
     | Some({ elab_syn_ty, ctx, typ_ctx, elab_term, _ }) =>
       let recorded = without_implicit_polys(ctx, typ_ctx, elab_syn_ty);
       if (!phys_equal(recorded, elab_syn_ty)) {
@@ -334,8 +342,10 @@ let differing_subs =
   results^;
 };
 
+/* Of the sub-expressions, by their number, those for which [only] holds. */
 let check_subexp_synthesis_agrees =
     (
+      ~only=?,
       ~on_closed_hole=?,
       ~on_implicit_poly=?,
       ~excuse=Fn.id,
@@ -344,7 +354,13 @@ let check_subexp_synthesis_agrees =
     : unit => {
   let info_map = statics_unchecked(exp);
   let found =
-    differing_subs(~on_closed_hole?, ~on_implicit_poly?, info_map, exp);
+    differing_subs(
+      ~only?,
+      ~on_closed_hole?,
+      ~on_implicit_poly?,
+      info_map,
+      exp,
+    );
   Alcotest.(
     check(
       list(string),
@@ -439,12 +455,7 @@ let qcheck_types_resolved = (~name, ~count) =>
           alias("A", Exp.fresh(Theorem(Hyp.fresh(Var("t")), prop, exp))),
         );
       let (info_map, _) =
-        Statics.mk(
-          ~ana=Typ.fresh(Var(TyVar.of_written("JSON"))),
-          CoreSettings.on,
-          Builtins.ctx_init(Some(Int)),
-          program,
-        );
+        statics_of(~ana=Typ.fresh(Var(TyVar.of_written("JSON"))), program);
       switch (unresolved_types(info_map)) {
       | [] => true
       | unresolved =>
@@ -1242,11 +1253,17 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
   @ subexp_synthesis_laws
   @ path_types_resolved
   @ Programs.hidden_law(
-      ~quick=1,
+      ~quick=2,
+      ~parts=8,
       ~count=120,
       "Sub-expression synthesis agrees under abstract declarations",
       src => {
-        check_subexp_synthesis_agrees(Programs.parse(src));
+        /* Each is checked as a program of its own. A quick run takes every third. */
+        let from = String.hash(src) % 3;
+        check_subexp_synthesis_agrees(
+          ~only=i => !QuickAndSlow.is_quick_run || i % 3 == from,
+          Programs.parse(src),
+        );
         true;
       },
     )

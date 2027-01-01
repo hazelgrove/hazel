@@ -296,15 +296,12 @@ let tests = (
       `Quick,
       () => {
         let pairs = in_two_orders(["a", "c", "b"]);
-        check_all([pairs(3), pairs(4), pairs(7)]);
+        check_all(
+          [pairs(3), pairs(4)] @ QuickAndSlow.in_full_run([pairs(7)]),
+        );
         List.iter(
-          [
-            (3, "yes"),
-            (4, "yes"),
-            (5, "stopped"),
-            (6, "stopped"),
-            (7, "stopped"),
-          ],
+          [(3, "yes"), (4, "yes"), (5, "stopped")]
+          @ QuickAndSlow.in_full_run([(6, "stopped"), (7, "stopped")]),
           ~f=((n, answer)) => {
             let (a, b) = pairs(n);
             let before = TypWalk.work^;
