@@ -947,17 +947,15 @@ let step_into_sample =
  * (dynamic) the sample recorded a navigable fn_def_id from user code — the
  * latter covers higher-order and partial-application calls. */
 let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool => {
-  let fn_var_name = Option.map(Info.var_callee(statics), ~f=snd);
-  let is_builtin = name =>
-    Option.is_some(Environment.lookup(Builtins.env_init, name));
-  let static_ok = Option.exists(fn_var_name, ~f=name => !is_builtin(name));
-  /* Suppress the dynamic offer for direct builtin call sites: their fn_def_id
-     points to library code with nowhere to step. */
-  let static_fn_is_builtin = Option.exists(fn_var_name, ~f=is_builtin);
-  let dynamic_ok =
-    !static_fn_is_builtin
-    && Option.exists(sample.frame, ~f=f => Option.is_some(f.fn_def_id));
-  static_ok || dynamic_ok;
+  switch (Info.var_callee(statics)) {
+  | Some((_, name)) =>
+    /* The spelling can belong to a local binding. Only the builtin
+       itself lacks a source location in the editor. */
+    Option.exists(Ctx.lookup_var(Info.ctx_of(statics), name), ~f=v =>
+      !Id.equal(v.id, Id.invalid)
+    )
+  | None => Option.exists(sample.frame, ~f=f => Option.is_some(f.fn_def_id))
+  };
 };
 
 let pin_action = (ctx: probe_ctx, sample: Sample.t) => {

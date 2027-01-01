@@ -935,6 +935,43 @@ let tests = (
       },
     ),
     test_case(
+      "Step into follows the local binding of a builtin name",
+      `Quick,
+      () => {
+        let offered = code => {
+          let call =
+            Test_Statics_Prelude.(
+              info_where(
+                statics(parse_exp(code)),
+                fun
+                | Ap(_) => true
+                /* Only the application's sample has a Step into action. */
+                | _ => false,
+              )
+            );
+          let info = {
+            ...probe([G.int(1)]),
+            statics: Some(Info.InfoExp(call)),
+          };
+          let sample =
+            (info.dynamics |> Option.value_exn).samples |> List.hd_exn;
+          with_menu(
+            ProbeProj.sample_menu(info.id, sample),
+            () => {
+              let menu =
+                view(info, plain).offside
+                |> Option.value_exn
+                |> H.unsafe_convert_exn
+                |> H.select_first_exn(~selector=".sample-context-menu");
+              count(menu, ".step-into-action");
+            },
+          );
+        };
+        check(int, "local", 1, offered("let drop(x) = x in (drop)(1)"));
+        check(int, "builtin", 0, offered("(drop)([1], 1)"));
+      },
+    ),
+    test_case(
       "a sample's menu floats, and flips where it has no room",
       `Quick,
       () => {
