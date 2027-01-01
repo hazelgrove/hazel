@@ -7237,7 +7237,12 @@ let as_shown = (ty: t): t =>
       TypWalk.once((continue, ty) => {
         let ty = continue(ty);
         switch (term_of(ty)) {
-        | Parens(inner) when Option.is_some(TupleEntry.type_unknown(inner)) => inner
+        /* Only a complete (?) can be a marker for a closed entry.
+           An unfinished opening parenthesis belongs to the writer. */
+        | Parens(inner)
+            when
+              List.is_empty(ty.annotation.incomplete)
+              && Option.is_some(TupleEntry.type_unknown(inner)) => inner
         | _ => ty
         };
       }),

@@ -1028,6 +1028,14 @@ let unfinished_examples =
 
 let shown_var_tests = [
   test_case(
+    "An open parenthesis around a hole is not a closed tuple entry",
+    `Quick,
+    () => {
+      let ty = unfinished("[(?]");
+      check(string, "both openings", "([(?], [(?])", pair_text(ty, ty));
+    },
+  ),
+  test_case(
     "An open outer list keeps its line break in a pair",
     `Quick,
     () => {
