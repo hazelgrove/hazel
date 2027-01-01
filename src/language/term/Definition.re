@@ -1245,6 +1245,8 @@ let argument = (ctx, ty, k: Known.t) =>
         entries,
         k,
       )
+    /* The known entries alone cannot supply labels. Only a product type gives
+       their fields. */
     | _ => None
     };
   | _ => k.at
