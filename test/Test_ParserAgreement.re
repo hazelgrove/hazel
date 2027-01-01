@@ -403,7 +403,16 @@ let rec same_words = (parsed, edited) =>
 
 /* A trigger has its own pair of parentheses. Match just that pair,
    keeping parentheses in its argument and in neighbouring expressions. */
-let probe_parts = (~grouped=false, text) => {
+let probe_parts = (~mode, text) => {
+  /* A trigger separates tokens even without a gap, as in in^^probe(x).
+     Preserve that boundary when reparsing, but never invent spaces
+     when comparing the characters the editor kept. */
+  let (grouped, replacement) =
+    switch (mode) {
+    | `Grouped => (true, "^^fold")
+    | `Bare => (false, Token.space)
+    | `Characters => (false, "")
+    };
   let rec scan = (stack, probes, omit, tokens) =>
     switch (tokens) {
     | [(_, t) as trigger, (_, "(") as left, ...rest]
@@ -429,7 +438,7 @@ let probe_parts = (~grouped=false, text) => {
   let bare =
     List.fold(omit, ~init=text, ~f=(s, (at, token)) =>
       String.prefix(s, at)
-      ++ (grouped ? "^^fold" : "")
+      ++ replacement
       ++ String.drop_prefix(s, at + String.length(token))
     );
   (probes, bare);
@@ -439,9 +448,9 @@ let probe_parts = (~grouped=false, text) => {
    wrapper, leaving ordinary parentheses visible. Typing expands the
    probe before its neighbours arrive, so check that reading bare. */
 let only_probe_grouping = (text, typed, ~agrees) => {
-  let reread = grouped => editor_zipper(snd(probe_parts(~grouped, text)));
-  Option.exists(reread(false), ~f=z => same_term(typed, read(segment(z))))
-  && Option.exists(reread(true), ~f=agrees);
+  let reread = mode => editor_zipper(snd(probe_parts(~mode, text)));
+  Option.exists(reread(`Bare), ~f=z => same_term(typed, read(segment(z))))
+  && Option.exists(reread(`Grouped), ~f=agrees);
 };
 
 /* The grammar sees a bare token even for a malformed label such as
@@ -487,8 +496,8 @@ let local_disagreement = (text, term, editor) => {
 /* Moving a probe can move its parentheses and its trigger. It must keep
    the same triggers and the same words, including quoted contents. */
 let same_through_probe = (written, printed) => {
-  let (before, text) = probe_parts(written);
-  let (after, output) = probe_parts(printed);
+  let (before, text) = probe_parts(~mode=`Characters, written);
+  let (after, output) = probe_parts(~mode=`Characters, printed);
   List.equal(String.equal, before, after) && keeps_characters(text, output);
 };
 
@@ -1413,6 +1422,14 @@ let probe_neighbours =
     () => {
       let grouped = "^^probe(x + 1) * (2)";
       check_disagreement(~allowed=true, grouped, grouped);
+      List.iter(
+        ["", " "],
+        ~f=gap => {
+          let text = "let x = 1 in" ++ gap ++ "^^probe(x + 1) * 2";
+          check_disagreement(~allowed=true, text, text);
+          Alcotest.(check(list(string)))(text, [], outcome(text).broken);
+        },
+      );
       List.iter(
         [
           "fun x : A ⧖ B -> ^^probe(x + 1) * 2",
