@@ -587,6 +587,19 @@ let id_of: t => Id.t =
   | InfoLabel(i) => Label.rep_id(i.user_term)
   | Secondary(s) => s.id;
 
+let var_callee = (info: t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Ap(_, head, _), _ }, _ }) =>
+    let head = Exp.strip_wrappers(head);
+    switch (head.term) {
+    | Var(name) => Some((Exp.rep_id(head), name))
+    /* Only a variable has a name and a variable use site to resolve. */
+    | _ => None
+    };
+  /* Only a value application has a callee for a call sample. */
+  | _ => None
+  };
+
 let marks_of: t => list(Mark.t) =
   fun
   | InfoExp({ marks, _ })

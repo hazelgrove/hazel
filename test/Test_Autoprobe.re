@@ -597,6 +597,13 @@ let step_through_alias = (definition, head) => {
         ...CachedStatics.empty,
         info_map,
       };
+      let info = Option.value_exn(Statics.Map.lookup(frame.id, info_map));
+      check(
+        bool,
+        "the probe can dispatch Step Into for this call",
+        true,
+        Option.exists(Sample.Focus.cur_var_ap(info), ~f=Id.equal(frame.id)),
+      );
       let jumped =
         ProbePerform.go(~syntax, ~statics, StepInto(rest, frame), z);
       let id = Option.value_exn(Indicated.index(jumped));

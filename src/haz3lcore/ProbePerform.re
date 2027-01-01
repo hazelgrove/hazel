@@ -559,17 +559,9 @@ let function_sugar_param_anchors =
 
 let static_callee = (info_map: Statics.Map.t, ap_id) => {
   let* ci_ap = Statics.Map.lookup(ap_id, info_map);
-  let* binding_id =
-    switch (ci_ap) {
-    | InfoExp({ user_term: { term: Ap(_, head, _), _ }, _ }) =>
-      switch (Exp.strip_wrappers(head)) {
-      | { term: Var(_), _ } as fn =>
-        let* ci_var = Statics.Map.lookup(Exp.rep_id(fn), info_map);
-        Info.get_binding_site(ci_var);
-      | _ => None
-      }
-    | _ => None
-    };
+  let* (fn_id, _) = Info.var_callee(ci_ap);
+  let* ci_var = Statics.Map.lookup(fn_id, info_map);
+  let* binding_id = Info.get_binding_site(ci_var);
   let* id =
     Statics.Map.enclosing_let_of_binding(~statics=info_map, ~binding_id);
   /* Only a function definition supplies a static step target. An alias

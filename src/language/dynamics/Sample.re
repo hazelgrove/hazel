@@ -426,14 +426,7 @@ module Focus = {
      in function position (enabling step-into and pinning). Excludes constructor
      applications and applications with non-variable functions (e.g. lambdas). */
   let cur_var_ap = (info: Info.t): option(Id.t) =>
-    switch (info) {
-    | InfoExp({
-        user_term: { term: Ap(_, { term: Var(_), _ }, _), _ } as ap,
-        _,
-      }) =>
-      Some(Exp.rep_id(ap))
-    | _ => None
-    };
+    Option.map(Info.var_callee(info), ~f=_ => Info.id_of(info));
 
   let relation =
       (~trimmed: bool, ~ap_id: option(Id.t), cursor: t, sample: sample)

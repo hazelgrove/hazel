@@ -947,15 +947,7 @@ let step_into_sample =
  * (dynamic) the sample recorded a navigable fn_def_id from user code — the
  * latter covers higher-order and partial-application calls. */
 let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool => {
-  let fn_var_name =
-    switch (statics) {
-    | InfoExp({
-        user_term: { term: Ap(_, { term: Var(name), _ }, _), _ },
-        _,
-      }) =>
-      Some(name)
-    | _ => None
-    };
+  let fn_var_name = Option.map(Info.var_callee(statics), ~f=snd);
   let is_builtin = name =>
     Option.is_some(Environment.lookup(Builtins.env_init, name));
   let static_ok = Option.exists(fn_var_name, ~f=name => !is_builtin(name));
@@ -1080,7 +1072,7 @@ let get_fn_name_from_statics =
     (statics: Language.Statics.Info.t): option(string) =>
   switch (statics) {
   | InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ }) =>
-    switch (fn_exp.term) {
+    switch (Exp.strip_wrappers(fn_exp).term) {
     | Var(name) => Some(name)
     | Constructor(name, _) => Some(name)
     | Fun(_) => Some({js|λ|js})
