@@ -42,12 +42,19 @@ module Update = {
     SampleAnchor.restore_focus();
     /* The page snapshot predates work on other lessons, including
        caret moves and test results. Save only after putting them back. */
-    let state = switch (from.editors, state.editors) {
-    | (Tutorial(live), Tutorial(saved)) =>
-      let lesson = TutorialsMode.Model.get_current(saved);
-      {...state, editors: Tutorial(TutorialsMode.Model.put_current(live, lesson))};
-    | (Tutorial(_) | Scratch(_) | Documentation(_) | Config(_) | Exercises(_), _) => state
-    };
+    let state =
+      switch (from.editors, state.editors) {
+      | (Tutorial(live), Tutorial(saved)) =>
+        let lesson = TutorialsMode.Model.get_current(saved);
+        {
+          ...state,
+          editors: Tutorial(TutorialsMode.Model.put_current(live, lesson)),
+        };
+      | (
+          Tutorial(_) | Scratch(_) | Documentation(_) | Config(_) | Exercises(_),
+          _,
+        ) => state
+      };
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
   };
@@ -62,7 +69,11 @@ module Update = {
   let other_lesson = (from: Model.state, state: Model.state) =>
     switch (from.editors, state.editors) {
     | (Tutorial(a), Tutorial(b)) => a.current != b.current
-    | (Tutorial(_) | Scratch(_) | Documentation(_) | Config(_) | Exercises(_), _) => false
+    | (
+        Tutorial(_) | Scratch(_) | Documentation(_) | Config(_) | Exercises(_),
+        _,
+      ) =>
+      false
     };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]

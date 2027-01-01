@@ -94,21 +94,57 @@ let tests = (
     ),
     test_case("page startup initializes a saved Probes lesson", `Quick, () =>
       with_settings((autoprobe, _enter) => {
-        let settings = {...Settings.Model.init, autoprobe_mode: autoprobe^};
-        let model = OneLessonPage.of_lesson(~settings, lesson("Probes / Arithmetic and Holes"));
+        let settings = {
+          ...Settings.Model.init,
+          autoprobe_mode: autoprobe^,
+        };
+        let model =
+          OneLessonPage.of_lesson(
+            ~settings,
+            lesson("Probes / Arithmetic and Holes"),
+          );
         let requested = ref([]);
-        let _ =
-          Page.Update.update(
+        let initial: History.Model.t = {
+          current: model,
+          undo_stack: [],
+          redo_stack: [],
+        };
+        let update = (page, action) =>
+          History.Update.update(
             ~import_log=_ => (),
             ~get_log_and=_ => (),
             ~schedule_action=a => requested := [a, ...requested^],
-            Start,
-            model,
+            action,
+            page,
           );
-        let initial: History.Model.t = {current: model, undo_stack: [], redo_stack: []};
-        let ready = List.fold(List.rev(requested^), ~init=initial, ~f=Test_Undo.apply);
-        check(bool, "startup sets auto-probe Off", true, AutoProbe.equal(ready.current.globals.settings.autoprobe_mode, Off));
-        check(int, "startup adds no undo step", 0, Test_Undo.undo_len(ready));
+        let started = update(initial, Start);
+        let ready =
+          List.fold(
+            List.rev(requested^),
+            ~init=started.model,
+            ~f=(page, action) => {
+              let result = update(page, action);
+              check(
+                bool,
+                "the log already has the arrival",
+                false,
+                result.logged,
+              );
+              result.model;
+            },
+          );
+        check(
+          bool,
+          "startup sets auto-probe Off",
+          true,
+          AutoProbe.equal(ready.current.globals.settings.autoprobe_mode, Off),
+        );
+        check(
+          int,
+          "startup adds no undo step",
+          0,
+          Test_Undo.undo_len(ready),
+        );
         check(
           bool,
           "startup resets samples",

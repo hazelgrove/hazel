@@ -842,8 +842,7 @@ module Law = {
 
   /* The slides are few, so that steps often come back to one. */
   let editing = last => {
-    open QCheck.Gen;
-    [
+    QCheck.Gen.[
       (6, return(Edit)),
       (6, map(i => GoTo(i), int_bound(last))),
       (6, return(Undo)),
@@ -854,25 +853,28 @@ module Law = {
   let steps = {
     open QCheck.Gen;
     let step =
-      oneof_weighted(editing(2) @ [
-        (1, return(Save)),
-        (
-          2,
-          map(
-            kind => Add(kind),
-            oneof_list(ScratchMode.Update.[NewCode, NewDrv]),
-          ),
-        ),
-        (
-          2,
-          map(
-            (mode: EditorMode.t) => GoToMode(mode),
-            oneof_list(
-              EditorMode.[Scratch, Documentation, Tutorial, Exercises],
+      oneof_weighted(
+        editing(2)
+        @ [
+          (1, return(Save)),
+          (
+            2,
+            map(
+              kind => Add(kind),
+              oneof_list(ScratchMode.Update.[NewCode, NewDrv]),
             ),
           ),
-        ),
-      ]);
+          (
+            2,
+            map(
+              (mode: EditorMode.t) => GoToMode(mode),
+              oneof_list(
+                EditorMode.[Scratch, Documentation, Tutorial, Exercises],
+              ),
+            ),
+          ),
+        ],
+      );
     /* What the law is most about, which few steps drawn one by one have: a redo
        elsewhere than the undo, of an edit to a third place. */
     let redo_elsewhere = {
@@ -1068,24 +1070,28 @@ module Law = {
       | [] => t
       | [seen, ...rest] =>
         let page = run(t.page, undo);
-        phys_equal(page, t.page) ? t : {
-          page,
-          seen,
-          undo: rest,
-          redo: [t.seen, ...t.redo],
-        }
+        phys_equal(page, t.page)
+          ? t
+          : {
+            page,
+            seen,
+            undo: rest,
+            redo: [t.seen, ...t.redo],
+          };
       }
     | Redo =>
       switch (t.redo) {
       | [] => t
       | [seen, ...rest] =>
         let page = run(t.page, redo);
-        phys_equal(page, t.page) ? t : {
-          page,
-          seen,
-          undo: [t.seen, ...t.undo],
-          redo: rest,
-        }
+        phys_equal(page, t.page)
+          ? t
+          : {
+            page,
+            seen,
+            undo: [t.seen, ...t.undo],
+            redo: rest,
+          };
       }
     | Save => act(t, Save)
     | GoTo(i) =>

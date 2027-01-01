@@ -229,6 +229,20 @@ module Update = {
         ~settings: Model.t,
       )
       : Updated.t(Model.t) => {
+    /* Replaying the slide change schedules its defaults again. */
+    let finish = settings =>
+      switch (action) {
+      | SetAutoprobeQuiet(_) =>
+        Updated.return(
+          ~scroll=Never,
+          ~historic=false,
+          ~logged=false,
+          settings,
+        )
+      | Evaluation(ShowSettings) =>
+        Updated.return(~scroll=Never, ~historic=false, settings)
+      | _ => Updated.return(~scroll=Never, settings)
+      };
     (
       switch (action) {
       | Statics => {
@@ -631,15 +645,7 @@ module Update = {
         }
       }
     )
-    |> Updated.return(
-         ~scroll=Never,
-         ~historic=
-           switch (action) {
-           | Evaluation(ShowSettings)
-           | SetAutoprobeQuiet(_) => false
-           | _ => true
-           },
-       );
+    |> finish;
   };
 };
 

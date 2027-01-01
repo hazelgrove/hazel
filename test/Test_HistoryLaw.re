@@ -66,7 +66,8 @@ let start = () => {
   let past = ref([]);
   let future = ref([]);
   /* These histories visit one scratchpad or several tutorial lessons. */
-  let editor = (m: History.Model.t) => Editors.Model.editor_key(m.current.editors);
+  let editor = (m: History.Model.t) =>
+    Editors.Model.editor_key(m.current.editors);
   let restore = (which, from, dest, before, after) =>
     switch (from^) {
     | [] => expect(which ++ " at the end", before, after)
@@ -312,14 +313,15 @@ module TutorialHistory = {
   open Test_SaveLeft;
 
   let histories = {
-    open QCheck.Gen;
-    QCheck.make(
-      ~print=QCheck.Print.list(Law.show_step),
-      ~shrink=QCheck.Shrink.list,
-      {
-        let* last = int_range(1, 2);
-        list_size(int_range(4, 25), oneof_weighted(Law.editing(last)));
-      },
+    QCheck.Gen.(
+      QCheck.make(
+        ~print=QCheck.Print.list(Law.show_step),
+        ~shrink=QCheck.Shrink.list,
+        {
+          let* last = int_range(1, 2);
+          list_size(int_range(4, 25), oneof_weighted(Law.editing(last)));
+        },
+      )
     );
   };
 
@@ -353,40 +355,60 @@ module TutorialHistory = {
   };
 
   let take = (observe, m, step: Law.step) => {
-      let play = (key: Test_EditSequence.key, action) => {
-        let after = run(m, action);
-        observe(m, key, "", after);
-        after;
-      };
-      switch (step) {
-      | Edit =>
-        let edited = play(Edit(Paste(mark)), paste);
-        if (String.equal(Test_Undo.text_of(m), Test_Undo.text_of(edited))) {
-          QCheck.Test.fail_report("paste did not change the lesson");
-        };
-        edited;
-      | GoTo(i) => run(m, lesson(i))
-      | Undo =>
-        let after = play(Undo, undo);
-        only_current(m, after);
-        if (!phys_equal(m, after)) {round_trip(m, after)};
-        after;
-      | Redo =>
-        let after = play(Redo, redo);
-        only_current(m, after);
-        after;
-      | Save | Add(_) | GoToMode(_) => assert(false)
-      };
+    let play = (key: Test_EditSequence.key, action) => {
+      let after = run(m, action);
+      observe(m, key, "", after);
+      after;
     };
-  let holds = steps => TestStore.with_clean_store(() => {
-    ignore(List.fold(steps, ~init=open_in(Tutorial), ~f=take(start())));
+    switch (step) {
+    | Edit =>
+      let edited = play(Edit(Paste(mark)), paste);
+      if (String.equal(Test_Undo.text_of(m), Test_Undo.text_of(edited))) {
+        QCheck.Test.fail_report("paste did not change the lesson");
+      };
+      edited;
+    | GoTo(i) =>
+      let next = run(m, lesson(i));
+      if (slides(next).current != i) {
+        QCheck.Test.fail_report("did not reach the requested lesson");
+      };
+      next;
+    | Undo =>
+      let after = play(Undo, undo);
+      only_current(m, after);
+      if (!phys_equal(m, after)) {
+        round_trip(m, after);
+      };
+      after;
+    | Redo =>
+      let after = play(Redo, redo);
+      only_current(m, after);
+      after;
+    | Save
+    | Add(_)
+    | GoToMode(_) => assert(false)
+    };
+  };
+  let holds = steps =>
+    TestStore.with_clean_store(
+      () => {
+        ignore(
+          List.fold(steps, ~init=open_in(Tutorial), ~f=take(start())),
+        );
+        true;
+      },
+      (),
+    );
 
-    true;
-  }, ());
-
-  let tests = QuickAndSlow.law(~quick=8, ~count=200, ~parts=4,
-    "Undo and redo affect only the shown lesson and undo then redo restores it",
-    histories, holds);
+  let tests =
+    QuickAndSlow.law(
+      ~quick=8,
+      ~count=200,
+      ~parts=4,
+      "Undo and redo affect only the shown lesson and undo then redo restores it",
+      histories,
+      holds,
+    );
 };
 
 let tests = (
@@ -401,5 +423,6 @@ let tests = (
          "Undo and redo restore every editor state",
        ),
   ]
-  @ [formatted_selection] @ TutorialHistory.tests,
+  @ [formatted_selection]
+  @ TutorialHistory.tests,
 );

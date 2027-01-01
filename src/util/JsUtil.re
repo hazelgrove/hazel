@@ -225,18 +225,26 @@ let copy_text = (str: string): unit =>
 let toast = id => {
   let timer = ref(None);
   message =>
-    Option.iter(get_elem_by_id_opt(id), ~f=el => {
-      Option.iter(timer^, ~f=t => Dom_html.window##clearTimeout(t));
-      Option.iter(message, ~f=text => el##.textContent := Js.some(Js.string(text)));
-      el##.classList##add(Js.string("show"));
-      timer := Some(Dom_html.window##setTimeout(
-        Js.wrap_callback(() => {
-          timer := None;
-          el##.classList##remove(Js.string("show"));
-        }),
-        Js.float(2000.0),
-      ));
-    });
+    Option.iter(
+      get_elem_by_id_opt(id),
+      ~f=el => {
+        Option.iter(timer^, ~f=t => Dom_html.window##clearTimeout(t));
+        Option.iter(message, ~f=text =>
+          el##.textContent := Js.some(Js.string(text))
+        );
+        el##.classList##add(Js.string("show"));
+        timer :=
+          Some(
+            Dom_html.window##setTimeout(
+              Js.wrap_callback(() => {
+                timer := None;
+                el##.classList##remove(Js.string("show"));
+              }),
+              Js.float(2000.0),
+            ),
+          );
+      },
+    );
 };
 
 let show_copy_toast = {
