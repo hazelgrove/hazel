@@ -3,42 +3,86 @@ open FTemp;
 open Alcotest;
 open Typ;
 
-/* For compatible elements, splitting the list preserves the type of x. */
-let same_head_type = ((whole, split)) => {
+let var_use_type = (map, name) =>
+  Language.Id.Map.fold(
+    map, ~init=None, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+    switch (info) {
+    | InfoExp({ user_term: { term: Var(v), _ }, elab_syn_ty, _ })
+        when String.equal(v, name) =>
+      Some(elab_syn_ty)
+    | _ => acc
+    }
+  )
+  |> Option.value_exn;
+
+/* For compatible elements, splitting the list preserves the type of x
+   inside the arm, and non-wildcard constraints refine x beyond ?. */
+let same_head_type = ((whole, split, must_refine)) => {
   let program = pat => "case ? | " ++ pat ++ " => x | _ => ? end";
-  let exp = parse_exp(program(whole));
-  let map = statics(exp);
-  check(
-    Alcotest.list(testable_issue),
-    whole,
-    [],
-    List.map(errors(map), ~f=((_, ms)) => Marks(ms)),
-  );
-  let expected = synthesized_type(map, exp) |> Option.value_exn;
-  check_fully_consistent(program(split), Some(expected));
+  let check_pat = pat => {
+    let exp = parse_exp(program(pat));
+    let map = statics(exp);
+    check(
+      Alcotest.list(testable_issue),
+      pat,
+      [],
+      List.map(errors(map), ~f=((_, ms)) => Marks(ms)),
+    );
+    var_use_type(map, "x");
+  };
+  let expected = check_pat(whole);
+  if (must_refine) {
+    check(
+      Alcotest.bool,
+      whole ++ " refines x beyond ?",
+      false,
+      Language.Typ.is_unknown(expected),
+    );
+  };
+  let actual = check_pat(split);
+  check(testable_typ, split, expected, actual);
   true;
 };
 
 let list_patterns = rs => {
   open Test_Evaluator_ListTypes;
   let part = () => fst(literal(random_ty(rs)));
-  let (head, rest) =
+  let (head, rest, must_refine) =
     switch (below(3, rs)) {
     | 0 =>
       let t = below(2, rs) == 0 ? "Int" : "Bool";
-      ("((m : { type T = " ++ t ++ " }), x)", ["(_, (_ : m.T))"]);
-    | 1 => ("x", ["(" ++ part() ++ ", _)", "(_, " ++ part() ++ ")"])
-    | _ => ("x", [part()])
+      let (h, r) =
+        switch (below(3, rs)) {
+        | 0 => ("((m : { type T = " ++ t ++ " }), x)", ["(_, (_ : m.T))"])
+        | 1 => ("(x, (m : { type T = " ++ t ++ " }))", ["((_ : m.T), _)"])
+        | _ => ("(_, x)", ["((m : { type T = " ++ t ++ " }), (_ : m.T))"])
+        };
+      (h, r, true);
+    | 1 => ("x", ["(" ++ part() ++ ", _)", "(_, " ++ part() ++ ")"], true)
+    | _ =>
+      let ty = random_ty(rs);
+      (
+        "x",
+        [fst(literal(ty))],
+        switch (ty) {
+        | Hole => false
+        | Int
+        | String
+        | List(_)
+        | Pair(_, _) => true
+        },
+      );
     };
+  let leading = below(2, rs) == 0 ? ["_"] : [];
   let middle = List.init(below(4, rs), ~f=_ => "_");
-  let elems = [head, ...middle @ rest];
+  let elems = leading @ [head, ...middle @ rest];
   let split =
     List.fold_right(elems, ~init="[]", ~f=(p, tail) =>
       String.equal(tail, "[]") && below(2, rs) == 0
         ? "[" ++ p ++ "]"
         : p ++ " :: " ++ (below(2, rs) == 0 ? "(" ++ tail ++ ")" : tail)
     );
-  ("[" ++ String.concat(~sep=", ", elems) ++ "]", split);
+  ("[" ++ String.concat(~sep=", ", elems) ++ "]", split, must_refine);
 };
 
 /* Doubling a chain should not recheck every suffix. Count constructed
@@ -81,6 +125,37 @@ let tests = (
       "The head and tail each supply one component of the element type",
       "case ? | (x, 1) :: [(true, y)] => (x, y) | _ => ? end",
       Some(prod([bool(), int()])),
+    ),
+    fully_consistent_typecheck(
+      "A cons tail type alias bound in the head refines the head",
+      "case ? | ((m : { type L = [({ type L = ? }, Int)] }), x) :: (_ : m.L) => x | _ => ? end",
+      Some(int()),
+    ),
+    test_case(
+      "A conflict with a head-bound type member does not refine sibling variables",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp(
+            {|case ? | ((m : { type T = Bool }), 1, x) :: [(_, (_ : m.T), "hi")] => x + 1 | _ => ? end|},
+          );
+        let map = statics(exp);
+        check(
+          Alcotest.int,
+          "only the type-member conflict is marked",
+          1,
+          List.length(errors(map)),
+        );
+      },
+    ),
+    fully_consistent_typecheck(
+      "A leading wildcard preserves dependent cons refinement",
+      "case ? | _ :: ((m : { type T = Int }), x) :: [(_, (_ : m.T))] => x | _ => ? end",
+      Some(int()),
+    ),
+    inconsistent_typecheck(
+      "An abstract type member bound in the head stays in scope in the tail",
+      "case ? | ((m : { type T }), (y : m.T)) :: [(_, x)] => (x : Bool) | _ => ? end",
     ),
     test_case(
       "Wrapped cons chains check their tails once",
@@ -371,11 +446,16 @@ let tests = (
       },
     ),
     ...QuickAndSlow.law(
-         ~quick=2,
+         ~quick=6,
          ~count=100,
          "Compatible list patterns give x the same type in brackets and with ::",
          QCheck.make(
-           ~print=QCheck.Print.pair(QCheck.Print.string, QCheck.Print.string),
+           ~print=
+             QCheck.Print.triple(
+               QCheck.Print.string,
+               QCheck.Print.string,
+               QCheck.Print.bool,
+             ),
            list_patterns,
          ),
          same_head_type,

@@ -533,6 +533,13 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   inferred_label: None,
 };
 
+/* The type of a pattern outside of it. What it asks of its own names nothing
+   there can say. */
+let outside_pattern = (~ctx, ~inner, ty) =>
+  Path.result(~ctx, ~ana=syn, ~expected=syn, ~typ=ty, Known.nothing).typ(
+    Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
+  );
+
 /* only_type is set when the caller reads nothing but the type of the
    expression it is working out. An expression inside a type, or inside a hole
    of any sort but expressions, has no part in that type, so the functions below
@@ -1304,9 +1311,7 @@ and uexp_to_info_map_core =
   /* The type of a pattern outside of it. What it asks of its own names nothing
      there can say. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
-    Path.result(~ctx, ~ana=syn, ~expected=syn, ~typ=ty, Known.nothing).typ(
-      Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
-    );
+    outside_pattern(~ctx, ~inner, ty);
   /* Both a function and a fixpoint bind a pattern. Check what
      leaves it in the body even if the pattern said nothing about
      that type. A dependent annotation already marks the escape. */
@@ -6776,7 +6781,7 @@ and upat_to_info_map =
          elements can contribute to the refined element type via meet. The
          constraints are its: a label that only a sibling says is not known to
          be the value's. */
-      let (_, tys_first, _, _, _, _) as first =
+      let (_, _, _, _, infos_first, _) as first =
         analyze_at(~only_type=true, mode);
       /* Second pass: re-analyze each element against the refined element
          type so that pattern-variable bindings in sibling positions (e.g.
@@ -6788,8 +6793,14 @@ and upat_to_info_map =
          runs: work up to the square of the depth of nested list patterns. */
       let refined_mode =
         refine_lists
-          ? Typ.meet_all(~empty=unknown, ctx, tys_first)
-            |> Option.value(~default=mode)
+          ? {
+            let tys_first =
+              List.map(infos_first, ~f=(info: Info.pat) =>
+                fst(outside_pattern(~ctx, ~inner=info.ctx, info.ty))
+              );
+            Typ.meet_all(~empty=unknown, ctx, tys_first)
+            |> Option.value(~default=mode);
+          }
           : mode;
       let refines = !Typ.is_more_precise(ctx, mode, refined_mode);
       let (ctx', tys, cons, m, infos, ps_elabs) =
@@ -6874,7 +6885,7 @@ and upat_to_info_map =
          The tail synthesizes the meet down the whole chain even with
          refinement off. Read it once at the outermost ::, so a chain
          of variables does not check every suffix again. */
-      let refined =
+      let refined_in_hd =
         if (!refine_lists) {
           inner_ty;
         } else if (in_cons_tail) {
@@ -6889,14 +6900,31 @@ and upat_to_info_map =
               tl,
               m_first,
             );
+          /* Move tail's synthesized type into hd_first.ctx so tail bindings
+             cannot escape into hd, while head-bound modules remain in scope
+             for list alias expansion and conflict checking. */
+          let tail_ty =
+            fst(
+              outside_pattern(
+                ~ctx=hd_first.ctx,
+                ~inner=tail.ctx,
+                tail.syn_ty,
+              ),
+            );
           fixed_typ(
-            ctx,
+            hd_first.ctx,
             hd_first.ty,
-            MatchedTyp.list_tolerant(ctx, tail.syn_ty),
+            MatchedTyp.list_tolerant(hd_first.ctx, tail_ty),
           );
         };
-      let refines = !Typ.is_more_precise(ctx, inner_ty, refined);
-      let refined_inner = refines ? refined : inner_ty;
+      /* Pass 2 analyzes hd in ctx before hd's own bindings are in scope,
+         so resolve or erase paths rooted in hd before refining hd. */
+      let refined_hd =
+        refine_lists
+          ? fst(outside_pattern(~ctx, ~inner=hd_first.ctx, refined_in_hd))
+          : inner_ty;
+      let refines_hd = !Typ.is_more_precise(ctx, inner_ty, refined_hd);
+      let refined_inner = refines_hd ? refined_hd : inner_ty;
       /* Second pass: re-analyze with the refined element type so that
          pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
          pick up the refined type in their context. Mirrors the re-analysis
@@ -6904,11 +6932,13 @@ and upat_to_info_map =
          list literal, the first pass can stand in for it only under only_type,
          and both head and tail take `inner_ty` itself if nothing was
          refined. */
-      let cast_variables = cast_variables || refines;
+      let cast_variables = cast_variables || refines_hd;
       let (hd, hd_elab, m) =
-        only_type && !refines
+        only_type && !refines_hd
           ? first : go(~ctx, ~ana=refined_inner, ~cast_variables, hd, m);
-      let refined_tail = List(refined_inner) |> Typ.fresh;
+      let refines_tl = !Typ.is_more_precise(hd.ctx, inner_ty, refined_in_hd);
+      let refined_tail =
+        List(refines_tl ? refined_in_hd : inner_ty) |> Typ.fresh;
       /* What is matched need not be known to be a list; its rest is one. */
       let is_list = Option.is_some(MatchedTyp.list_strict(ctx, ana));
       let (tl, tl_elab, m) =
@@ -6916,27 +6946,30 @@ and upat_to_info_map =
           ~ctx=hd.ctx,
           ~in_cons_tail=true,
           ~ana=refined_tail,
-          ~cast_variables=cast_variables || !is_list,
+          ~cast_variables=cast_variables || refines_tl || !is_list,
           tl,
           m,
         );
-      let constraint_of = (info: Info.pat, elab, ~refined, ~known) =>
+      let constraint_of =
+          (~refines, ~ctx, info: Info.pat, elab, ~refined, ~known) =>
         refines
           ? constraint_of_elab(~refined, ~known, ~ctx, info, elab)
           : info.constraint_;
       let (free, m) = in_pattern(ctx, hd.ctx, tl.typ_co_ctx, m);
+      let tl_syn =
+        fst(outside_pattern(~ctx=hd.ctx, ~inner=tl.ctx, tl.syn_ty));
+      let elem_syn =
+        meet_syn_types(
+          hd.ctx,
+          ~settled=hd.ty,
+          [hd.syn_ty, MatchedTyp.list_tolerant(hd.ctx, tl_syn)],
+        );
       add(
         ~typ_co_ctx=CoCtx.union([hd.typ_co_ctx, free]),
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~rule_ty=List(hd.ty) |> Typ.temp,
         ~syn_ty=
-          List(
-            meet_syn_types(
-              ctx,
-              ~settled=hd.ty,
-              [hd.syn_ty, MatchedTyp.list_tolerant(ctx, tl.syn_ty)],
-            ),
-          )
+          List(fst(outside_pattern(~ctx, ~inner=hd.ctx, elem_syn)))
           |> Typ.temp,
         ~marks=[],
         ~ctx=tl.ctx,
@@ -6945,12 +6978,16 @@ and upat_to_info_map =
         ~constraint_=
           Coverage.Constraint.cons(
             constraint_of(
+              ~refines=refines_hd,
+              ~ctx,
               hd,
               hd_elab,
               ~refined=refined_inner,
               ~known=inner_ty,
             ),
             constraint_of(
+              ~refines=refines_tl,
+              ~ctx=hd.ctx,
               tl,
               tl_elab,
               ~refined=refined_tail,
