@@ -30,6 +30,7 @@ let traversal =
       ~value=false,
       ~syntax_only=false,
       ~on_any=_ => (),
+      ~observe=false,
       change,
     ) => {
   /* A singleton tuple may be drawn by its only `=`. In that case the
@@ -328,6 +329,9 @@ let traversal =
       switch (p.term) {
       | Tuple([Labeled(eq, _, _)]) => visit(continue, p, owns(p, eq))
       /* Only a singleton tuple can own its `=`. All forms are checked below. */
+      /* Observers see the whole tag. Only a rewrite needs to protect
+         the module marker from being renamed along with the occurrence. */
+      | Var(_) when observe => f(continue, p)
       | Var(_) => MPat.map_name(value ? at_place(continue) : f(continue), p)
       | _ =>
         let copy = f(continue, p);
@@ -377,7 +381,7 @@ let iter = (~types, ~syntax_only=?, ~on_any=?, note, any) => {
     tag;
   };
   ignore(
-    traversal(~types, ~syntax_only?, ~on_any?, keep).any(any): TermBase.Any.t,
+    traversal(~types, ~syntax_only?, ~on_any?, ~observe=true, keep).any(any): TermBase.Any.t,
   );
 };
 
