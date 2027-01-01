@@ -776,6 +776,14 @@ let test_contexts_with_holes = () => {
     true,
     and_step(fixed(), fixed(), [hole(), ...partial]) == `Partial,
   );
+  /* The final conjunction must use the extra slot in both fixed contexts. */
+  check(
+    bool,
+    "only the last conjunction requires a new slot",
+    true,
+    and_step(fixed(), fixed(), partial @ [conj(v("Z"), hole())])
+    == `Partial,
+  );
 };
 
 let test_s_if_gt = () => {

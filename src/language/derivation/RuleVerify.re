@@ -175,10 +175,13 @@ let common_slots = (contexts, required) => {
   /* The matching precheck already covers every required hypothesis.
      If the remaining entries can all duplicate one of them, no new
      slot is needed and there is no reason to enumerate assignments. */
-  List.for_all(partial, ~f=((_, p)) =>
-    List.exists(required, ~f=Drv.Exp.eq(~skip_hole=true, p))
-  )
-  || place(slots, partial);
+  let (flexible, extra) =
+    List.partition_tf(partial, ~f=((_, p)) =>
+      List.exists(required, ~f=Drv.Exp.eq(~skip_hole=true, p))
+    );
+  /* Reserve space for entries that cannot fit any required hypothesis
+     before trying permutations of those that can. */
+  List.is_empty(extra) || place(slots, extra @ flexible);
 };
 
 /* With three or more incomplete occurrences, different pairs can use
