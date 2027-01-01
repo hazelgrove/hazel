@@ -203,11 +203,15 @@ run in parallel:
   the coverage artifact (see the
   [test README](test/README.md#continuous-integration)). Not required. On pushes
   to `dev` and to branches with an open PR into `dev`, and when a PR into `dev`
-  is opened, reopened or retargeted to it (`coverage-pr.yml`), unless its head
-  commit has a Coverage run already; not for fork PRs.
+  is opened or reopened (`coverage-pr.yml`), unless its head commit has a
+  Coverage run already; a PR whose base changes to `dev` gets one at its next
+  push. Not for fork PRs.
 - **Full tests** — the [whole suite on four machines](test/README.md#3-running-in-parallel),
   with one report. It runs in the merge queue, on `dev` if the queue didn't
   already pass the commit, and on demand via `.github/workflows/pre-land-full-tests.yml`.
+  When several pull requests land in a row, the run in progress on `dev`
+  finishes, then the newest commit's run starts; runs waiting in between are
+  dropped.
   A new push to the PR branch cancels the pre-land runs of its older commits.
   Use `make test` to run the suite locally.
 
@@ -224,7 +228,14 @@ rules are in `.github/scripts/plan-checks.js`, tested by
 `node --test .github/scripts/plan-checks.test.js` (part of Static checks). Test
 results are in each job's summary.
 
-On the first run of a push, **Choose runner** in `ci.yml` gives GitHub's runner
+Trial merges of the landing queue (`mm/queue/**`) skip **Plan checks**: no check
+can have passed on such a commit before, so both required checks start at once.
+While the repository variable `LANDING_RUNNER` is set (a JSON array of labels,
+set only while enough of our runners are idle), they use those machines for
+`mm/queue/own-*`. A trial merge gets that name only if none of its pull requests
+comes from a fork. All others, and every re-run, use GitHub's machines.
+
+On the first run of a push, the same job's **Choose runner** step gives GitHub's runner
 API five seconds to list our machines. It picks the first pool with enough
 online, idle runners for the planned Static and Fast checks, preferring
 `batcat` (ARM64) over `fplab` (X64). If neither pool qualifies or the lookup
