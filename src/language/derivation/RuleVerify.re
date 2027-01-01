@@ -137,19 +137,20 @@ let common_slots = (contexts, required) => {
         is_complete(p) || blank(p) ? None : Some((i, p))
       )
     );
-  /* Once we have assigned all structured entries of a context, only its
-     whole blanks can supply further slots. Prune impossible assignments. */
-  let covered = (slots, through) =>
+  /* Each remaining entry, including a whole blank, can supply at most
+     one missing slot. Check the current context before trying another
+     assignment, even if it still has structured entries left. */
+  let covered = (slots, remaining) =>
     List.for_alli(blanks, ~f=(i, n) =>
-      i >= through
-      || List.count(slots, ~f=((_, seen)) =>
-           !List.mem(seen, i, ~equal=Int.equal)
-         )
+      List.count(slots, ~f=((_, seen)) =>
+        !List.mem(seen, i, ~equal=Int.equal)
+      )
       <= n
+      + List.count(remaining, ~f=((j, _)) => Int.equal(i, j))
     );
   let rec place = (slots, remaining) =>
     switch (remaining) {
-    | [] => covered(slots, List.length(contexts))
+    | [] => covered(slots, [])
     | [(i, p), ...rest] =>
       let rec choose = (before, after) =>
         switch (after) {
@@ -169,9 +170,15 @@ let common_slots = (contexts, required) => {
              )
           || choose([slot, ...before], others)
         };
-      covered(slots, i) && choose([], slots);
+      covered(slots, remaining) && choose([], slots);
     };
-  place(slots, partial);
+  /* The matching precheck already covers every required hypothesis.
+     If the remaining entries can all duplicate one of them, no new
+     slot is needed and there is no reason to enumerate assignments. */
+  List.for_all(partial, ~f=((_, p)) =>
+    List.exists(required, ~f=Drv.Exp.eq(~skip_hole=true, p))
+  )
+  || place(slots, partial);
 };
 
 /* With three or more incomplete occurrences, different pairs can use

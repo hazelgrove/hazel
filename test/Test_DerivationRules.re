@@ -704,6 +704,15 @@ let test_contexts_with_holes = () => {
   let holes = n => List.init(n, ~f=_ => hole());
   is_partial(false, "30 hypotheses, 29 holes", many, holes(29));
   is_partial(true, "30 hypotheses, 30 holes", many, holes(30));
+  /* Every unfinished conjunction can supply any required one. */
+  let fixed = () => [hole(), ...List.map(many, ~f=p => conj(p, a))];
+  let partial = List.init(30, ~f=_ => conj(hole(), hole()));
+  check(
+    bool,
+    "conjunctions can fill the fixed set",
+    true,
+    and_step(fixed(), fixed(), [hole(), ...partial]) == `Partial,
+  );
 };
 
 let test_s_if_gt = () => {
