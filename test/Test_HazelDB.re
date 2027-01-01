@@ -873,7 +873,15 @@ let import_order = () =>
     Log.get_and(text => log := text);
     finish();
     let decode = s => Sexplib.Sexp.of_string(s) |> Log.Entry.s_of_sexp;
-    let replay = Log.flatten_imports(~of_data=decode, decode(log^));
+    let stored = decode(log^);
+    /* Flattening replaces the prefix with the marker's embedded log. */
+    check(
+      string,
+      "stored actions followed by the import marker",
+      encode(entries @ [marker]),
+      encode(stored),
+    );
+    let replay = Log.flatten_imports(~of_data=decode, stored);
     check(string, "replayed once", data, encode(replay));
   });
 
