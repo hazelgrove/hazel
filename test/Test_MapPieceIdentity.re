@@ -762,6 +762,8 @@ let tests = (
             )
           ) {
           | [Tile({ children: [child], _ })] => child
+          /* Regrouting preserves the enclosing tile and its arity, so
+             no other kind of piece can replace it here. */
           | _ => fail("expected parentheses")
           };
         let hole = child => List.hd_exn(Segment.convex_grout(child)).id;
