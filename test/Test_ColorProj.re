@@ -156,6 +156,36 @@ let read_after_pick = text => {
      );
 };
 
+/* The picker is only offered on expressions, even when a pattern
+   can be written with the same constructors. */
+let rejects_other_sorts = (term: Language.Any.t) =>
+  switch (term) {
+  | Exp(_) => QCheck.assume_fail()
+  | _ => Option.is_none(ColorProj.M.init(term))
+  };
+
+/* A stale picker cannot overwrite syntax that has stopped being a color. */
+let reject_non_colors = () =>
+  List.iter(
+    [
+      "1",
+      "Rgb(1, 2)",
+      "Other(1, 2, 3)",
+      "Rgb(1, 2, 3.0)",
+      "Rgb(1, 2, 999999999999999999999999999999)",
+    ],
+    ~f=text => {
+      let info = info_of_text(text);
+      check(option(literal), text, None, read(info.syntax));
+      check(
+        string,
+        "unchanged " ++ text,
+        Printer.of_segment(info.syntax),
+        Printer.of_segment(L.put(info, LRgb(4, 5, 6))),
+      );
+    },
+  );
+
 let tests = [
   (
     "ColorProj.Literal",
@@ -176,9 +206,20 @@ let tests = [
         `Quick,
         writes_through("Rgb((1), 2, 3)"),
       ),
+      test_case("reject non-colors", `Quick, reject_non_colors),
       test_case("slider on a component", `Quick, slider_component),
       test_case("conversion drops channel wrappers", `Quick, convert_slider),
     ]
+    @ QuickAndSlow.law(
+        ~quick=100,
+        ~count=300,
+        "the color picker rejects non-expression sorts",
+        QCheck.make(
+          ~print=x => Language.Any.show(x),
+          QCheck_Util.Terms.any(0),
+        ),
+        rejects_other_sorts,
+      )
     @ QuickAndSlow.law(
         ~quick=8,
         ~count=80,
