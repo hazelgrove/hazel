@@ -2439,6 +2439,7 @@ let markdown_prose = () => {
     "type T(1a) = Int in 1",
     fun
     | Info.InfoTPat({ user_term: { term: Invalid(_), _ }, _ }) => true
+    /* Only the invalid type pattern carries this diagnostic. */
     | _ => false,
     "parameter",
   );
