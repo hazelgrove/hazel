@@ -144,7 +144,7 @@ let suites =
     @ Test_TypingJudge.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
-    @ [Test_ProofHacks.tests, Test_ProofCtx.tests]
+    @ [Test_ProofHacks.tests, Test_ProofCtx.tests, Test_AlgebraCheck.tests]
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,
@@ -157,7 +157,7 @@ let suites =
     ]
     @ Test_PrettyPrint.tests
     @ Test_TyDi.tests
-    @ [Test_Move.tests]
+    @ [Test_Move.tests, Test_Move.point_tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
     @ [Test_Arms.tests]
