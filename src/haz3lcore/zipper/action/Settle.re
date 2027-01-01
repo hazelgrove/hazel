@@ -370,11 +370,19 @@ let go = settle(~is_step=false);
 let step = (~was, z, ~root) => settle(~is_step=true, ~was, z, ~root);
 
 let trigger =
-    (~on_projector=?, ~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
+    (
+      ~file_end=() => false,
+      ~on_projector=?,
+      ~loading=false,
+      ~ci=None,
+      z: Zipper.t,
+      ~root,
+    )
+    : Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let expanded = Triggers.insert(~on_projector?, ~ci, z);
+    let expanded = Triggers.insert(~file_end, ~on_projector?, ~ci, z);
     loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
   };
 
@@ -397,6 +405,7 @@ let ended_operand = (~last: string, z: Zipper.t): bool =>
 
 let type_text =
     (
+      ~file_end=() => false,
       ~loading=false,
       ~was: option(Zipper.t)=?,
       ~auto_indent=true,
@@ -420,7 +429,7 @@ let type_text =
         let next = step(~was=z, next, ~root);
         let next =
           defer_triggers
-            ? next : trigger(~on_projector?, ~loading, next, ~root);
+            ? next : trigger(~file_end, ~on_projector?, ~loading, next, ~root);
         /* Text restored from a comment or a quote has the same word
            boundaries as text pasted key by key. */
         let apart = !List.is_empty(rest) && ended_operand(~last=c, next);

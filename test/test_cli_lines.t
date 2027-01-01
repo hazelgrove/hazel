@@ -58,6 +58,7 @@ the unbound variable named in the diagnostic.
   > EOF
   $ node -e '
   > const forms = ["^^fold(1)", "^^probe(1)", "^^table([(a=1)])", "^^fold(1 +\n2)"];
+  > forms.push("^^probe(1,2)", "^^probe((1,2))", "^^probe((1,2),3)", "^^statics(1,2)");
   > let n = 0;
   > for (const form of forms)
   >   for (const gap of [" ", "\n  ", "\n\n"])
@@ -147,6 +148,15 @@ other. The caret belongs under x in both files.
     --> -:2:9
   2 | ^^probe(x)
     |         ^
+
+Grouping a tuple in the editor adds no columns to the file, either
+inside the probe or after it.
+
+  $ printf '(^^probe(1,x), y)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [1]
+  $ grep ' --> ' errors
+    --> -:1:12
+    --> -:1:16
 
 A mark on a projector spans the invocation itself.
 

@@ -216,11 +216,42 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
   && z.caret == Outer
   && starts_trigger(cs);
 
+/* Only the first trigger in a file, and only one wrapping a comma,
+   needs to look ahead. Use the fast reader's lexer for comments. */
+let only_trivia = keys =>
+  switch (
+    List.drop_while(keys, ~f=k =>
+      Token.is_secondary(k) || String.equal(k, "\t")
+    )
+  ) {
+  | [] => true
+  | [key, ..._] as suffix when Token.is_comment_delim(key) =>
+    switch (FastParse.lex_with_gaps(String.concat(suffix))) {
+    | Some({ toks: [], _ }) => true
+    | Some({ toks: [_, ..._], _ })
+    | None => false
+    }
+  | [_, ..._] => false
+  };
+let type_run =
+    (~on_projector=?, ~uncut, ~loading, ~last, z, keys, (run, rest), ~root) =>
+  Settle.type_text(
+    ~on_projector?,
+    ~file_end=() => loading && uncut() && only_trivia(rest),
+    ~loading,
+    ~auto_indent=false,
+    ~apart=is_apart(~loading, ~last, z, keys),
+    [String.concat(run)],
+    z,
+    ~root,
+  );
+
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
    left. */
 let type_keys =
     (
+      ~uncut,
       ~on_projector=?,
       ~keys_of_run,
       ~loading,
@@ -233,13 +264,14 @@ let type_keys =
   let (keys, rest) = keys_of_run(z, cs);
   let z =
     try(
-      Settle.type_text(
+      type_run(
         ~on_projector?,
+        ~uncut,
         ~loading,
-        ~auto_indent=false,
-        ~apart=is_apart(~loading, ~last, z, cs),
-        [String.concat(keys)],
+        ~last,
         z,
+        cs,
+        (keys, rest),
         ~root,
       )
     ) {
@@ -726,6 +758,13 @@ let read =
       projector := None;
       switch (
         type_keys(
+          ~uncut=
+            () =>
+              List.is_empty(cuts)
+              && List.for_all(
+                   settled,
+                   ~f=List.for_all(~f=Piece.is_secondary),
+                 ),
           ~on_projector?,
           ~keys_of_run,
           ~loading,

@@ -12,6 +12,7 @@ let refractor_to_invoke_text: (ProjectorCore.Kind.t, Segment.t) => Segment.t;
 let projector_to_invoke: Base.projector => Segment.t;
 let insert:
   (
+    ~file_end: unit => bool,
     ~on_projector: (Util.Id.t, Util.Id.t) => unit=?,
     ~ci: option(Language.Info.t),
     Zipper.t

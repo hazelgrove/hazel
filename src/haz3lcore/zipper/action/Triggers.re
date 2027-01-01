@@ -135,7 +135,7 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
     seg,
   );
 
-let expand_projector = (~on_projector=?, z: t): option(t) => {
+let expand_projector = (~file_end, ~on_projector=?, z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Tile(arg), Tile(nt), ...rest]
       when
@@ -162,14 +162,18 @@ let expand_projector = (~on_projector=?, z: t): option(t) => {
     };
     switch (refractor_of_invoke_token(trigger)) {
     | Some((kind, model)) =>
-      Some(
-        Zipper.add_manual(
-          ~model?,
-          Segment.root_id(Segment.skel(syntax), syntax),
-          kind,
-          replace(syntax),
-        ),
-      )
+      let (syntax, id) =
+        Segment.refractor_target(
+          ~first=
+            List.is_empty(z.relatives.ancestors)
+            && List.for_all(rest, ~f=Piece.is_secondary),
+          ~file_end=
+            () =>
+              List.for_all(snd(z.relatives.siblings), ~f=Piece.is_secondary)
+              && file_end(),
+          syntax,
+        );
+      Some(Zipper.add_manual(~model?, id, kind, replace(syntax)));
     | None =>
       let+ piece = invoked_projector(trigger, syntax);
       Option.iter(on_projector, ~f=f => f(nt.id, Piece.id(piece)));
@@ -272,14 +276,18 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * conditionally perform a syntax operation which may (or may not) take caret
  * position into account. Morally these should be mutually exclusive;
  * otherwise the order below is load-bearing. */
-let insert = (~on_projector=?, ~ci: option(Language.Info.t), z: t): t => {
+let insert =
+    (~file_end, ~on_projector=?, ~ci: option(Language.Info.t), z: t): t => {
   let ctx =
     Option.value_map(
       ci,
       ~default=Language.Ctx.empty,
       ~f=Language.Info.ctx_of,
     );
-  let triggers = [expand_projector(~on_projector?), expand_livelit(~ctx)];
+  let triggers = [
+    expand_projector(~file_end, ~on_projector?),
+    expand_livelit(~ctx),
+  ];
   List.fold_left(
     ~f=(z, f) => Option.value(f(z), ~default=z),
     ~init=z,

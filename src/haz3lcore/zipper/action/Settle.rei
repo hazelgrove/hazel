@@ -28,9 +28,11 @@ let go:
 let step: (~was: Zipper.t, Zipper.t, ~root: Sort.t) => Zipper.t;
 /* What a key that was typed and settled sets off: a projector or a probe that is
  * now written out. That reads the terms in the code it takes, so it comes when
- * they are settled, and is settled itself. */
+ * they are settled, and is settled itself. Only a leading tuple trigger
+ * asks whether anything else in the file is outside this run. */
 let trigger:
   (
+    ~file_end: unit => bool=?,
     ~on_projector: (Util.Id.t, Util.Id.t) => unit=?,
     ~loading: bool=?,
     ~ci: option(Language.Info.t)=?,
@@ -45,6 +47,7 @@ let ended_operand: (~last: string, Zipper.t) => bool;
  * code before, if some of it is gone since. */
 let type_text:
   (
+    ~file_end: unit => bool=?,
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~auto_indent: bool=?,
