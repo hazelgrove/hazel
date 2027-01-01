@@ -3584,7 +3584,7 @@ let sig_abstract_tests = [
     ~kinds=[SigTypeAbstract, MultiHole],
   ),
   test_complete(
-    ~name="Sig abstract: deleting = and the space before it",
+    ~name="Sig abstract: deleting the space after = and then =",
     ~acts=
       mk({|let m : { type T = ¦Int } = 1 in m|})
       @ [Destruct(Local(Left, ByChar)), Destruct(Local(Left, ByChar))],
