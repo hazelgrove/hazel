@@ -202,6 +202,7 @@ let grading_boxes_have_distinct_ids = () => {
       ~signal_update_test_val=(_, _) => ignore,
       ~signal_textbox_active=ignore,
       ~editing_test_val_rep=true,
+      ~eval_error=None,
       {
         test_results: None,
         required: 0,
@@ -228,6 +229,7 @@ let grading_boxes_have_distinct_ids = () => {
       ~inject_update_impl_grd_rep=(_, _) => ignore,
       ~select_textbox=ignore,
       ~eval_pending=false,
+      ~eval_error=None,
       ~report={
         hints: [],
         test_results: None,

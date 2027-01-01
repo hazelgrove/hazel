@@ -23,6 +23,7 @@ module TestValidationReport: {
       ~signal_textbox_active: Virtual_dom__.Effect.t(unit),
       ~editing_test_val_rep: bool,
       ~eval_pending: bool=?,
+      ~eval_error: option(Language.ProgramResult.error),
       t,
       int,
       int
@@ -101,6 +102,7 @@ module MutationTestingReport: {
         (int, list('a)) => Virtual_dom.Vdom.Effect.t(unit),
       ~select_textbox: Virtual_dom__.Effect.t(unit),
       ~eval_pending: bool=?,
+      ~eval_error: option(Language.ProgramResult.error),
       t,
       int
     ) =>
@@ -190,6 +192,7 @@ module ImplGradingReport: {
         (int, list('a)) => Virtual_dom.Vdom.Effect.t(unit),
       ~select_textbox: Virtual_dom__.Effect.t(unit),
       ~eval_pending: bool,
+      ~eval_error: option(Language.ProgramResult.error),
       ~report: t,
       ~syntax_report: SyntaxReport.t,
       ~max_points: int
