@@ -766,6 +766,20 @@ p|},
     (),
   ),
   test_format_seg(
+    ~name="A label before an if leaves the comma in the else binding",
+    ~input="(a = if true then 1 else let x = 2 in x, 3)",
+    ~expected=
+      {|(
+  a =
+  if true
+  then 1
+  else
+    let x = 2 in
+    x, 3
+)|},
+    (),
+  ),
+  test_format_seg(
     ~name="Tuple of ifs breaks symmetrically",
     ~width=25,
     ~input="(if true then 1 else 2, if false then 3 else 4)",

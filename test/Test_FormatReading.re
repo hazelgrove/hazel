@@ -257,6 +257,18 @@ let boundaries = {
   left ++ opener ++ String.concat(atom) ++ nested ++ tail ++ right;
 };
 
+/* A label sends the same conditional through the infix layout. Put the
+   comma both outside the conditional and inside an else binding. */
+let conditional_item = {
+  open QCheck.Gen;
+  let atom = map(String.concat, Test_Printed.Law.exp(0));
+  let* first = atom;
+  let* last = atom;
+  let* binding = oneof_list(["", "let x = " ++ first ++ " in "]);
+  let+ tail = atom;
+  "if true then " ++ first ++ " else " ++ binding ++ last ++ ", " ++ tail;
+};
+
 /* Keep the smaller malformed programs from the printing law, including
    two expressions side by side. A lost final delimiter matters especially
    when there is another line for the unfinished form to swallow. */
@@ -381,6 +393,7 @@ let programs = (~size, ~fuel) => {
       (5, broken),
       (2, unfinished),
       (2, boundaries),
+      (1, map(item => "(a = " ++ item ++ ")", conditional_item)),
     ]);
   QCheck.make(
     ~print=
@@ -487,6 +500,31 @@ let caret_law =
     "formatting leaves the caret at its character",
     with_caret(~size=1, ~fuel=1),
     keeps_caret,
+  );
+
+/* With room for either header, adding a label leaves the layout from
+   the conditional onward unchanged. */
+let same_item_layout = item => {
+  let layout = label => {
+    let input = "(" ++ label ++ item ++ ")";
+    let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
+    let out = text(Option.value_exn(at_width(80, z)));
+    let start = String.substr_index_exn(out, ~pattern="if ");
+    String.drop_prefix(out, start);
+  };
+  let plain = layout("");
+  let labeled = layout("a = ");
+  String.equal(plain, labeled)
+  || QCheck.Test.fail_reportf("label changes item layout: %S vs %S", plain, labeled);
+};
+
+let label_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=80,
+    "a label leaves a wide conditional's layout unchanged",
+    QCheck.make(~print=Fn.id, conditional_item),
+    same_item_layout,
   );
 
 /* Spread a pattern across both the rule and a nested delimiter. */
@@ -961,6 +999,7 @@ let tests = [
     @ items_without_semicolons
     @ keeps_law
     @ caret_law
+    @ label_law
     @ spaces_law
     @ [test_case("the layout of the real programs", `Slow, corpus_layout)],
   ),

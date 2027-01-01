@@ -684,12 +684,13 @@ let is_unclosed = (p: Piece.t): bool =>
 let takes_comma = (p: Piece.t) =>
   switch (p) {
   | Tile(t) =>
-    switch (snd(Tile.shapes(t))) {
-    | Concave(left) =>
-      Precedence.right_takes_operand(~left, ~right=Precedence.comma)
-    | Convex => false
-    }
-  | _ => false
+    Nib.Shape.right_takes_operand(
+      ~right=Precedence.comma,
+      snd(Tile.shapes(t)),
+    )
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => false
   };
 
 let split_at_comma =
@@ -1425,9 +1426,12 @@ and seg_loop =
      Find the loosest operator, split the whole expression there,
      and wrap each operand in a Group so tight sub-expressions stay flat. */
   | [p, op, ...rest] when is_infix(op) && Piece.is_complete(p) =>
-    /* In `xs |> map(a, b`, keep the comma with the unfinished call.
-       Only operators before it can split the outer chain. */
-    let (chain, tail) = List.split_while(pieces, ~f=Piece.is_complete);
+    /* Neither an unfinished call nor a looser binding lets its commas
+       split the surrounding chain, even after a label's equals sign. */
+    let (chain, tail) =
+      List.split_while(pieces, ~f=p =>
+        Piece.is_complete(p) && (Piece.is_comma(p) || !takes_comma(p))
+      );
     let chain_doc =
       switch (find_loosest_prec(chain)) {
       | Some(prec) =>
