@@ -114,15 +114,13 @@ type row =
  * its last drawn row keep their tips. */
 let segment_rows =
     (
-      ~on_projector=ignore,
+      ~on_projector=_ => (),
       ~measured: Measured.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
       ~shape_init: ShardDec.tip,
       segment: Segment.t,
     )
     : list(row) => {
-  let find_g = Measured.find_g(~msg="Highlight.of_piece", _, measured);
-  let find_w = Measured.find_w(~msg="Highlight.of_piece", _, measured);
   let rec of_piece =
           (start_shape: ShardDec.tip, p: Piece.t)
           : (
@@ -141,11 +139,12 @@ let segment_rows =
       switch (p) {
       | Tile(t) => of_tile(~start_shape, t)
       | Projector(p) => of_projector(~start_shape, p)
-      | Grout(g) => [
-          Some(shard_svg(~start_shape, find_g(g), p)) |> tag(Content),
-        ]
+      | Grout(g) =>
+        Option.value_map(Measured.find_g_opt(g, measured), ~default=[], ~f=m =>
+          [Some(shard_svg(~start_shape, m, p)) |> tag(Content)]
+        )
       | Secondary(w) when Secondary.is_linebreak(w) =>
-        switch (Id.Map.find(measured.secondary, w.id)) {
+        switch (Measured.find_w_opt(w, measured)) {
         | Some({ origin, _ }) => [
             Some((
               (
@@ -163,23 +162,25 @@ let segment_rows =
         }
       | Secondary(w)
           when String.contains(Secondary.get_string(w.content), '\n') =>
-        multiline(
-          ~comment=true,
-          Secondary.get_string(w.content),
-          (find_w(w), (None, None)),
+        let token = Secondary.get_string(w.content);
+        Option.value_map(Measured.find_w_opt(w, measured), ~default=[], ~f=m => {
+          multiline(~comment=true, token, (m, (None, None)))
+        });
+      | Secondary(w) =>
+        Option.value_map(Measured.find_w_opt(w, measured), ~default=[], ~f=m =>
+          [
+            Some((
+              m,
+              (start_shape |> Option.map(~f=Nib.Shape.flip), start_shape),
+            ))
+            |> tag(
+                 switch (w.content) {
+                 | Whitespace(_) => Space
+                 | Comment(_) => Content
+                 },
+               ),
+          ]
         )
-      | Secondary(w) => [
-          Some((
-            find_w(w),
-            (start_shape |> Option.map(~f=Nib.Shape.flip), start_shape),
-          ))
-          |> tag(
-               switch (w.content) {
-               | Whitespace(_) => Space
-               | Comment(_) => Content
-               },
-             ),
-        ]
       };
     let next_start_shape =
       switch (Piece.nibs(p)) {
@@ -189,12 +190,10 @@ let segment_rows =
     (next_start_shape, shard_data);
   }
   and of_tile = (~start_shape, t: Tile.t): list(option(_)) => {
-    let shards = Measured.find_shards(~msg="sel_of_tile", t, measured);
+    let shards =
+      Measured.find_shards_opt(t, measured) |> Option.value(~default=[]);
     let tile_shards =
       shards
-      |> List.filter_map(~f=((i, m)) =>
-           List.mem(t.shards, i, ~equal=Int.equal) ? Some((i, m)) : None
-         )
       |> List.map(~f=((index, m)) => {
            let token = Tile.token(t, index);
            let shard =
@@ -205,24 +204,17 @@ let segment_rows =
          });
     let shape_at = index =>
       Some(snd(Mold.nibs(~index, Tile.mold(t))).shape);
-    let children_shards =
-      t.children |> List.mapi(~f=index => of_segment(shape_at(index)));
-    if (List.length(tile_shards) != List.length(children_shards) + 1) {
-      failwith(
-        "Highlight.of_tile: shard mismatch:"
-        ++ "tile: "
-        ++ Tile.show(t)
-        ++ "tile_Shards:"
-        ++ string_of_int(List.length(tile_shards))
-        ++ ", children_Shards:"
-        ++ string_of_int(List.length(children_shards)),
-      );
+    if (List.length(tile_shards) != List.length(t.children) + 1) {
+      [];
+    } else {
+      let children_shards =
+        t.children |> List.mapi(~f=index => of_segment(shape_at(index)));
+      ListUtil.interleave(tile_shards, children_shards) |> List.concat;
     };
-    ListUtil.interleave(tile_shards, children_shards) |> List.concat;
   }
   and of_projector = (~start_shape, p: Base.projector): list(option(_)) =>
     switch (Measured.find_pr_opt(p, measured)) {
-    | None => failwith("Highlight.of_projector: missing measurement")
+    | None => []
     | Some(m) =>
       let shape = ProjectorCore.Shape.Map.lookup(p.id, shape_map);
       /* Tab rows are deferred until the next newline in the text, but
@@ -261,6 +253,18 @@ let segment_rows =
   let rows =
     of_segment(shape_init, segment)
     |> ListUtil.split_at_nones
+    /* An omitted tile or comment may have contained the newline.
+       Keep explicit empty rows for trimming at a leading line break. */
+    |> List.concat_map(
+         ~f=
+           fun
+           | [] => [[]]
+           | items =>
+             Measured.Shards.split_by_row(
+               ~measurement=(((m, _), _)) => m,
+               items,
+             ),
+       )
     |> List.map(~f=row =>
          (
            row,
@@ -380,7 +384,8 @@ let bridged_rows =
   segment_rows(~on_projector, ~measured, ~shape_map, ~shape_init, segment)
   |> bridge;
 
-let rows_of_segment = bridged_rows(~on_projector=ignore);
+[@for_tests]
+let rows_of_segment = bridged_rows(~on_projector=_ => ());
 
 /* --- Unified outline path construction ---
  *
@@ -451,6 +456,7 @@ let outline_path =
   | [] => []
   | [first, ..._] =>
     let last = List.last_exn(rows);
+    let n = List.length(rows);
 
     let lx = (row: row_data) => left_x(row) -. origin_col;
     let rx = (row: row_data) => right_x(row) -. origin_col;
@@ -465,27 +471,50 @@ let outline_path =
         H({ x: rx(first) }),
       ];
 
-    /* Each edge starts where the previous row left off. */
-    let side = (direction, x, tip, start, rows) =>
-      List.folding_map(
-        rows,
-        ~init=x(start),
-        ~f=(previous, row) => {
-          let current = x(row);
-          let edge = ShardDec.chevron(tip(row), direction);
-          (
-            current,
-            Float.equal(previous, current)
-              ? edge : [SvgUtil.Path.H({ x: current }), ...edge],
-          );
-        },
-      )
+    let right_side =
+      rows
+      |> List.mapi(~f=(i, row) => {
+           let chevron = ShardDec.chevron(row.right_tip, Right);
+           let step =
+             if (i < n - 1) {
+               let next = List.nth_exn(rows, i + 1);
+               let rx_cur = rx(row);
+               let rx_next = rx(next);
+               if (Float.equal(rx_cur, rx_next)) {
+                 [];
+               } else {
+                 [SvgUtil.Path.H({ x: rx_next })];
+               };
+             } else {
+               [];
+             };
+           chevron @ step;
+         })
       |> List.concat;
 
-    let right_side = side(Right, rx, row => row.right_tip, first, rows);
     let bottom = [SvgUtil.Path.H({ x: lx(last) })];
+
+    let rows_rev = List.rev(rows);
     let left_side =
-      side(Left, lx, row => row.left_tip, last, List.rev(rows));
+      rows_rev
+      |> List.mapi(~f=(i, row) => {
+           let chevron = ShardDec.chevron(row.left_tip, Left);
+           let step =
+             if (i < n - 1) {
+               let next_up = List.nth_exn(rows_rev, i + 1);
+               let lx_cur = lx(row);
+               let lx_next = lx(next_up);
+               if (Float.equal(lx_cur, lx_next)) {
+                 [];
+               } else {
+                 [SvgUtil.Path.H({ x: lx_next })];
+               };
+             } else {
+               [];
+             };
+           chevron @ step;
+         })
+      |> List.concat;
 
     top @ right_side @ bottom @ left_side @ [SvgUtil.Path.Z];
   };
@@ -503,11 +532,13 @@ let bbox_of = (rows: list(row_data)): option(bbox) =>
   | [] => None
   | [first, ...rest] =>
     let row_bounds = (row: row_data) => {
-      let l_tip_x =
-        left_x(row) -. Float.abs(ShardDec.caret_run(row.left_tip));
-      let r_tip_x =
-        right_x(row) +. Float.abs(ShardDec.caret_run(row.right_tip));
-      (Float.min(left_x(row), l_tip_x), Float.max(right_x(row), r_tip_x));
+      /* The ends can arrive in reverse column order. Include the
+         extent of each tip whichever end is further left. */
+      let l = left_x(row);
+      let r = right_x(row);
+      let dl = Float.abs(ShardDec.caret_run(row.left_tip));
+      let dr = Float.abs(ShardDec.caret_run(row.right_tip));
+      (Float.min(l -. dl, r -. dr), Float.max(l +. dl, r +. dr));
     };
     let (l0, r0) = row_bounds(first);
     Some(
@@ -538,10 +569,11 @@ let sweep_width_ratio = 0.45;
 
 let svg_of_group =
     (
-      ~attr=[],
       ~font_metrics: FontMetrics.t,
       ~clss: list(string),
       ~sweep: bool=false,
+      ~attr=[],
+      ~path_attrs: list(Attr.t)=[],
       rows: list(row_data),
     )
     : option(Node.t) =>
@@ -623,7 +655,7 @@ let svg_of_group =
             Attr.create("preserveAspectRatio", "none"),
           ]
           @ attr,
-        [SvgUtil.Path.view(~attrs=[], path_cmds)] @ active_sweep,
+        [SvgUtil.Path.view(~attrs=path_attrs, path_cmds)] @ active_sweep,
       ),
     );
   };
@@ -641,137 +673,121 @@ let clip_char_selection =
   | ([], _)
   | (_, []) => rows
   | ([_, ..._], [_, ..._]) =>
-    /* Determine left/right inner offsets based on focus direction.
-     * Content is always left-to-right spatially.
-     * focus=Right: anchor at left, focus at right.
-     * focus=Left: focus at left, anchor at right.
-     *
-     * When smart_rounded is set, the anchor end displays at the outer
-     * boundary of its piece (even if anchor_caret is Inner) — the
-     * selection has been rounded up beyond the starting token. */
-    let anchor_inner: option(int) =
-      z.selection.smart_rounded
-        ? None
-        : (
-          switch (z.selection.anchor_caret) {
-          | CaretBase.Inner(n) => Some(n)
-          | CaretBase.Outer => None
-          }
-        );
-    let focus_inner: option(int) =
-      switch (z.caret) {
-      | Inner(n) => Some(n)
-      | Outer => None
-      };
-    let (left_inner, right_inner) =
-      switch (z.selection.focus) {
-      | Right => (anchor_inner, focus_inner)
-      | Left => (focus_inner, anchor_inner)
-      };
+    let (left_inner, right_inner) = Zipper.char_selection_offsets(z);
 
     /* The boundary point, and the column where the token's line through
      * it ends on the selected side: its end for the left boundary, its
      * start for the right one */
     let boundary = (inner, piece, d) => {
-      let shards = Piece.disassemble(piece);
-      let shard =
-        Direction.equal(d, Left)
-          ? List.hd_exn(shards) : List.last_exn(shards);
-      let m = Measured.find_p(shard, measured);
-      switch (inner, Piece.token_of(shard)) {
-      | (Some(n), Some(tok)) =>
-        let p = Measured.point_in_token(m, tok, n + 1);
-        let (before, after) = Token.split_nth(tok, n + 1);
-        let lines = String.split(~on='\n');
-        (
-          p,
+      open OptUtil.Syntax;
+      /* Hit testing requires both ends of each boundary piece. Only
+         a character offset needs the individual shard's origin. */
+      let* whole = Measured.find_p_opt(piece, measured);
+      let edge = Direction.equal(d, Left) ? whole.origin : whole.last;
+      switch (inner) {
+      | None => Some((edge, edge.col))
+      | Some(n) =>
+        let shard =
           Direction.equal(d, Left)
-            ? p.col + Token.columns(List.hd_exn(lines(after)))
-            : p.col - Token.columns(List.last_exn(lines(before))),
-        );
-      | (None, _)
-      | (Some(_), None) =>
-        let p = Direction.equal(d, Left) ? m.origin : m.last;
-        (p, p.col);
+            ? Piece.l_shard_of(piece) : Piece.r_shard_of(piece);
+        switch (Piece.token_of(shard)) {
+        | None => Some((edge, edge.col))
+        | Some(tok) =>
+          let+ m = Measured.find_p_opt(shard, measured);
+          let p = Measured.point_in_token(m, tok, n + 1);
+          let (before, after) = Token.split_nth(tok, n + 1);
+          let lines = String.split(~on='\n');
+          (
+            p,
+            Direction.equal(d, Left)
+              ? p.col + Token.columns(List.hd_exn(lines(after)))
+              : p.col - Token.columns(List.last_exn(lines(before))),
+          );
+        };
       };
     };
-    let (left, left_edge) =
-      boundary(left_inner, List.hd_exn(content), Left);
-    let (right, right_edge) =
-      boundary(right_inner, List.last_exn(content), Right);
-    let on_left = row => row == left.row && Option.is_some(left_inner);
-    let on_right = row => row == right.row && Option.is_some(right_inner);
-    /* A boundary inside whitespace the backing skips (a comment line's
-     * indentation) lies at or past the row's other edge, and one on a
-     * blank row starts it at zero width; the selected part of that row is
-     * then whitespace, drawn out to the token line's edge as code rows
-     * draw selected whitespace. Blank rows between the boundaries are
-     * bridged afterwards, from the clipped rows around them. */
-    let clip = (m: Measured.measurement, (l_tip, r_tip)) => {
-      let row = m.origin.row;
-      let left_col =
-        if (on_left(row)) {
-          Some(left.col);
-        } else if (on_right(row) && right.col <= m.origin.col) {
-          Some(right_edge);
-        } else {
-          None;
-        };
-      let right_col =
-        if (on_right(row)) {
-          Some(right.col);
-        } else if (on_left(row) && left.col >= m.last.col) {
-          Some(left_edge);
-        } else {
-          None;
-        };
-      Drawn(
-        Measured.{
-          origin: {
-            row,
-            col: Option.value(left_col, ~default=m.origin.col),
+    switch (
+      boundary(left_inner, List.hd_exn(content), Left),
+      boundary(right_inner, List.last_exn(content), Right),
+    ) {
+    | (None, Some(_))
+    | (Some(_), None)
+    | (None, None) => []
+    | (Some((left, left_edge)), Some((right, right_edge))) =>
+      let on_left = row => row == left.row && Option.is_some(left_inner);
+      let on_right = row => row == right.row && Option.is_some(right_inner);
+      /* A boundary inside whitespace the backing skips (a comment line's
+       * indentation) lies at or past the row's other edge, and one on a
+       * blank row starts it at zero width; the selected part of that row is
+       * then whitespace, drawn out to the token line's edge as code rows
+       * draw selected whitespace. Blank rows between the boundaries are
+       * bridged afterwards, from the clipped rows around them. */
+      let clip = (m: Measured.measurement, (l_tip, r_tip)) => {
+        let row = m.origin.row;
+        let left_col =
+          if (on_left(row)) {
+            Some(left.col);
+          } else if (on_right(row) && right.col <= m.origin.col) {
+            Some(right_edge);
+          } else {
+            None;
+          };
+        let right_col =
+          if (on_right(row)) {
+            Some(right.col);
+          } else if (on_left(row) && left.col >= m.last.col) {
+            Some(left_edge);
+          } else {
+            None;
+          };
+        Drawn(
+          Measured.{
+            origin: {
+              row,
+              col: Option.value(left_col, ~default=m.origin.col),
+            },
+            last: {
+              row,
+              col: Option.value(right_col, ~default=m.last.col),
+            },
           },
-          last: {
-            row,
-            col: Option.value(right_col, ~default=m.last.col),
-          },
-        },
-        (
-          Option.is_some(left_col) ? None : l_tip,
-          Option.is_some(right_col) ? None : r_tip,
-        ),
-      );
+          (
+            Option.is_some(left_col) ? None : l_tip,
+            Option.is_some(right_col) ? None : r_tip,
+          ),
+        );
+      };
+      rows
+      |> List.filter(~f=row => {
+           let n =
+             switch (row) {
+             | Drawn(m, _) => m.origin.row
+             | Blank(n) => n
+             };
+           n >= left.row && n <= right.row;
+         })
+      |> List.map(
+           ~f=
+             fun
+             | Drawn(m, tips) => clip(m, tips)
+             | Blank(n) when on_left(n) || on_right(n) => {
+                 let col = on_left(n) ? left.col : right.col;
+                 let p =
+                   Point.{
+                     row: n,
+                     col,
+                   };
+                 clip(
+                   {
+                     origin: p,
+                     last: p,
+                   },
+                   (None, None),
+                 );
+               }
+             | Blank(_) as blank => blank,
+         );
     };
-    rows
-    |> List.filter(~f=row => {
-         let n =
-           switch (row) {
-           | Drawn(m, _) => m.origin.row
-           | Blank(n) => n
-           };
-         n >= left.row && n <= right.row;
-       })
-    |> List.map(
-         ~f=
-           fun
-           | Drawn(m, tips) => clip(m, tips)
-           | Blank(n) when on_left(n) || on_right(n) => {
-               let col = on_left(n) ? left.col : right.col;
-               let p =
-                 Point.{
-                   row: n,
-                   col,
-                 };
-               clip(
-                 {
-                   origin: p,
-                   last: p,
-                 },
-                 (None, None),
-               );
-             }
-           | Blank(_) as blank => blank,
-       );
   };
 };
 
@@ -798,28 +814,25 @@ let selection_rows =
 
 let draw_segment =
     (
-      ~attr=[],
       ~on_projector,
-      ~measured: Measured.t,
-      ~shape_map: ProjectorCore.Shape.Map.t,
-      ~font_metrics: FontMetrics.t,
-      ~shape_init: ShardDec.tip,
-      ~clss: list(string),
-      ~sweep: bool=false,
-      segment: Segment.t,
-    )
-    : list(Node.t) => {
-  let rows =
-    bridged_rows(~on_projector, ~measured, ~shape_map, ~shape_init, segment)
-    |> List.map(~f=((m, tips)) => row_data_of(m, tips));
-  let groups = group_consecutive(rows);
-  List.filter_map(
-    ~f=svg_of_group(~attr, ~font_metrics, ~clss, ~sweep),
-    groups,
-  );
-};
+      ~attr=[],
+      ~measured,
+      ~shape_map,
+      ~font_metrics,
+      ~shape_init,
+      ~clss,
+      ~sweep=false,
+      ~path_attrs=[],
+      segment,
+    ) =>
+  bridged_rows(~on_projector, ~measured, ~shape_map, ~shape_init, segment)
+  |> List.map(~f=((m, tips)) => row_data_of(m, tips))
+  |> group_consecutive
+  |> List.filter_map(
+       ~f=svg_of_group(~attr, ~font_metrics, ~clss, ~sweep, ~path_attrs),
+     );
 
-let of_segment = draw_segment(~on_projector=ignore);
+let of_segment = draw_segment(~on_projector=_ => ());
 
 let selection =
     (
@@ -903,24 +916,26 @@ let indicated_refractor =
   );
 };
 
-let color_term =
+let color_with_style =
     (
       ~mark_projectors,
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
       ~sweep: bool=false,
-      clss: list(string),
+      ~style,
       id: Id.t,
     ) =>
   switch (TermData.segment(id, syntax.term_data)) {
   /* A term inside a projector is not on screen, but the explainer may still
-     ask to color it: with the caret on a fold it colors the parts of the
-     folded term. A segment is laid out whole or not at all, so its first
-     piece answers for it. */
+     ask to color it: a folded type pattern looks like any other to the form
+     around it (MakeTerm keeps no Projector term for it), so with the caret on
+     the `typfun` of `typfun ^^fold((a, b)) -> e` it links `a` and `b`. A
+     segment is laid out whole or not at all, so its first piece answers for
+     it. */
   | Some([first, ..._] as segment)
       when Measured.is_laid_out(first, syntax.measured) =>
-    /* A projector paints over ordinary backings. Use the same shape as
-       its own backing, including the full height of a block. */
+    let (clss, path_attrs) = style(segment);
+    /* Use the path from ProjectorView.backing_deco above the opaque card. */
     let overlays = ref([]);
     let on_projector = ((measurement, tips)) =>
       if (mark_projectors) {
@@ -932,12 +947,13 @@ let color_term =
                 measurement,
                 tips,
               },
+              ~path_attrs,
               ["projector-highlight", ...clss],
             ),
             ...overlays^,
           ];
       };
-    let rows =
+    let text =
       draw_segment(
         ~on_projector,
         ~measured=syntax.measured,
@@ -946,32 +962,54 @@ let color_term =
         ~shape_init=Some(Convex),
         ~clss,
         ~sweep,
+        ~path_attrs,
         segment,
       );
-    List.rev_append(overlays^, rows);
+    List.is_empty(overlays^) ? text : text @ List.rev(overlays^);
   | Some(_)
   | None => []
   };
 
+let color_term =
+    (~mark_projectors, ~syntax, ~font_metrics, ~sweep=false, clss, id) =>
+  color_with_style(
+    ~mark_projectors,
+    ~syntax,
+    ~font_metrics,
+    ~sweep,
+    ~style=_ => (clss, []),
+    id,
+  );
+
 let color = color_term(~mark_projectors=true);
 
-let colors =
-    (
-      ~font_metrics: FontMetrics.t,
-      ~syntax: CachedSyntax.t,
-      color_highlights: option(ColorSteps.colorMap),
-    ) =>
+let colors_with_attrs = (~font_metrics, ~syntax, ~style, pieces) =>
   div_c(
     "color-highlights",
-    List.concat_map(
-      ~f=
-        ((id, c)) =>
-          color(~syntax, ~font_metrics, ["highlight-code-" ++ c], id),
-      switch (color_highlights) {
-      | Some(colorMap) => ColorSteps.to_list(colorMap)
-      | _ => []
-      },
+    List.concat_map(pieces, ~f=((id, piece)) =>
+      color_with_style(
+        ~mark_projectors=true,
+        ~syntax,
+        ~font_metrics,
+        ~style=
+          segment => {
+            let (c, attrs) = style(piece, segment);
+            (["highlight-code-" ++ c], attrs);
+          },
+        id,
+      )
     ),
+  );
+
+let colors = (~font_metrics, ~syntax, color_highlights) =>
+  colors_with_attrs(
+    ~font_metrics,
+    ~syntax,
+    ~style=(c, _) => (c, []),
+    switch (color_highlights) {
+    | Some(map) => ColorSteps.to_list(map)
+    | None => []
+    },
   );
 
 let range_eq = ((o1, l1), (o2, l2)) =>
@@ -1028,9 +1066,9 @@ let incr_eval =
       ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
       ~visible: option(Globals.VisibleRows.t)=?,
       ~show_active_eval: bool=false,
-      ~show_frozen: bool=true,
-      incr_eval: Language.EvaluatorState.incr_eval,
+      frozen_ids: list(Id.t),
     ) => {
+  let color = color_term(~mark_projectors=false);
   let range_contains = ((o1, l1), (o2, l2)) =>
     Point.compare(o1, o2) <= 0 && Point.compare(l2, l1) <= 0;
   let outermost = ranged_ids =>
@@ -1049,7 +1087,6 @@ let incr_eval =
       ~init=[],
       ranged_ids,
     );
-  let frozen_ids = show_frozen ? Language.IncrEval.frozen_ids(incr_eval) : [];
   let frozen_outermost =
     frozen_ids
     |> List.dedup_and_sort(~compare=Id.compare)
@@ -1062,7 +1099,6 @@ let incr_eval =
       ~show_active=show_active_eval,
       pending_eval_ids,
     );
-  let color = color_term(~mark_projectors=false);
   div_c(
     "incremental-highlights",
     List.concat_map(

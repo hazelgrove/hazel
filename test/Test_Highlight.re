@@ -34,6 +34,102 @@ let parse = (s: string): Segment.t =>
   | None => fail("Failed to parse: " ++ s)
   };
 
+let draw = (seg, measured) =>
+  Web.Highlight.rows_of_segment(
+    ~measured,
+    ~shape_map=ProjectorCore.Shape.Map.empty,
+    ~shape_init=Some(Convex),
+    seg,
+  );
+
+/* A visible expression loses its highlight when its measurements go away. */
+let unmeasured_draws_nothing = exp => {
+  let seg = parse("1 + " ++ ReadBack.defensive_print(exp));
+  let measured =
+    Measured.of_segment(seg, ProjectorCore.Shape.Map.empty, Id.Map.empty);
+  (
+    !List.is_empty(draw(seg, measured))
+    || QCheck.Test.fail_report("missing control highlight")
+  )
+  && (
+    List.is_empty(draw(seg, Measured.empty))
+    || QCheck.Test.fail_report("unmeasured_draws_nothing")
+  );
+};
+
+let highlight_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    "unmeasured expressions draw nothing",
+    QCheck_Util.arb_exp_full(~size=2, ~fuel=2, ()),
+    unmeasured_draws_nothing,
+  );
+
+/* The third piece in both fixtures contains the newline. */
+let without_middle = seg => {
+  /* Lay out the same text under a different id, so that its rows
+     still count but the original piece has no measurement. */
+  let measured =
+    List.mapi(seg, ~f=(i, p) =>
+      if (i != 2) {
+        p;
+      } else {
+        switch (p) {
+        | Piece.Secondary(w) =>
+          Piece.Secondary({
+            ...w,
+            id: Id.mk(),
+          })
+        | Tile(t) =>
+          Tile({
+            ...t,
+            id: Id.mk(),
+          })
+        | Grout(_)
+        | Projector(_) => fail("expected comment or parentheses")
+        };
+      }
+    );
+  Measured.of_segment(measured, Id.Map.empty, Id.Map.empty);
+};
+
+/* Losing a multiline piece leaves each surviving span on its physical row. */
+let surviving_rows = ((a, b)) => {
+  let a = Int.to_string(a);
+  let b = Int.to_string(b);
+  List.for_all(
+    [("#\n#", 1, 1), ("(\n2)+", 2, 3)],
+    ~f=((middle, start, suffix)) => {
+      let text = a ++ "+" ++ middle ++ b;
+      let seg = parse(text);
+      let spans =
+        draw(seg, without_middle(seg))
+        |> List.map(~f=((m: Measured.measurement, _)) =>
+             ((m.origin.row, m.origin.col), (m.last.row, m.last.col))
+           );
+      let finish = suffix + String.length(b);
+      Poly.equal(
+        spans,
+        [
+          ((0, 0), (0, String.length(a) + 1)),
+          ((1, start), (1, finish)),
+        ],
+      )
+      || QCheck.Test.fail_reportf("surviving_rows: %s", text);
+    },
+  );
+};
+
+let partial_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=80,
+    "missing multiline pieces preserve surviving row coordinates",
+    QCheck.pair(QCheck.int_bound(999), QCheck.int_bound(999)),
+    surviving_rows,
+  );
+
 /* Selecting a literal covers exactly the columns occupied by its text. */
 let literal_columns = lines => {
   let literal = "\"" ++ String.concat(~sep="\n", lines) ++ "\"";
@@ -80,6 +176,22 @@ let tests = (
         "rows",
         ["0 0-12 convex/none", "1 0-10 none/convex"],
         rows(parse("let b = \"red\nblue\" in b")),
+      )
+    ),
+    test_case("Unmeasured pieces draw no rows", `Quick, () =>
+      List.iter(["1", "^^fold(1)", " ", "1 +", "# a\nb #"], ~f=text =>
+        check(
+          int,
+          text,
+          0,
+          Web.Highlight.rows_of_segment(
+            ~measured=Measured.empty,
+            ~shape_map=ProjectorCore.Shape.Map.empty,
+            ~shape_init=Some(Convex),
+            parse(text),
+          )
+          |> List.length,
+        )
       )
     ),
     test_case("Indented rows start at their first token", `Quick, () =>
@@ -217,5 +329,40 @@ let tests = (
         rows(parse("\n  1 + 2")),
       )
     ),
-  ],
+    test_case(
+      "Inline projector uses its measured span",
+      `Quick,
+      () => {
+        let syntax =
+          Test_ProblemCollection.editor_of_src("^^fold(1 + 2)").syntax;
+        let row_spans =
+          Web.Highlight.rows_of_segment(
+            ~measured=syntax.measured,
+            ~shape_map=syntax.shape_map,
+            ~shape_init=Some(Convex),
+            syntax.segment,
+          )
+          |> List.map(~f=((m: Measured.measurement, _)) =>
+               (m.origin.row, m.origin.col, m.last.col)
+             );
+        let projector =
+          switch (syntax.segment) {
+          | [Projector(p)] => p
+          /* Fixture parses a single fold projector, so any other segment shape
+             or piece constructor (including any added later) must fail. */
+          | _ => fail("expected a single fold projector")
+          };
+        let m =
+          Measured.find_pr_opt(projector, syntax.measured) |> Option.value_exn;
+        check(
+          list(triple(int, int, int)),
+          "projector highlight matches measured span",
+          [(m.origin.row, m.origin.col, m.last.col)],
+          row_spans,
+        );
+      },
+    ),
+  ]
+  @ highlight_law
+  @ partial_law,
 );

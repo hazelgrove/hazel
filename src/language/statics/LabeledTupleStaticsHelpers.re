@@ -50,7 +50,7 @@ let check_label =
 /* The known labels of the product [ana], if it is one, and how many of
    its entries are open (Typ.is_open_entry) */
 let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
-  switch (MatchedTyp.head(ctx, ana).term) {
+  switch (Typ.view(ctx, ana)) {
   | Prod(ts) =>
     let names =
       List.filter_map(
@@ -62,23 +62,15 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | Var(_)
+  | TypTuple(_)
+  | Variable(_)
   | List(_)
   | Arrow(_)
   | Sum(_)
   | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Deferral
   | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
   | Poly(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypeMember(_)
+  | Hidden(_)
   | Sig(_) => None
   };
 
@@ -133,7 +125,7 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
       let (ctx, _, body) = Typ.under_binder(ctx, tpat, body);
       go_in(ctx, body);
     };
-    switch (Typ.head(ctx, ty).term) {
+    switch (Typ.view(ctx, ty)) {
     | Prod(entries) =>
       List.exists(entries, ~f=entry =>
         !Typ.is_open_entry(entry) || go(TupleEntry.value(entry))
@@ -151,24 +143,17 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
           | Variant(_, _, None)
           | BadEntry(_) => false,
       )
-    /* Of a type variable, or of an abstract type */
-    | TypParamAp(_, arg) => List.exists(TypDeferral.slots(arg), ~f=go)
+    | TypTuple(args) => List.exists(args, ~f=go)
+    | Variable(_, args)
+    | Hidden(_, args) =>
+      Option.exists(List.last(args), ~f=arg =>
+        List.exists(TypDeferral.slots(arg), ~f=go)
+      )
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | Var(_)
     | Label(_)
-    | Path(_)
-    | TypeMember(_)
-    | Sig(_)
-    /* These are no heads. */
-    | Rec(_)
-    | ProdProjection(_)
-    | TypTuple(_)
-    | Parens(_)
-    | Projector(_)
-    | Deferral
-    | ProdExtension(_) => false
+    | Sig(_) => false
     };
   };
   go_in(ctx, ana);
@@ -177,31 +162,22 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
 /* Whether no tuple is of type `ty`. A type not known yet may still turn out
    to be a tuple type. */
 let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
-  let head = MatchedTyp.head(ctx, ty);
-  switch (head.term) {
+  switch (Typ.view(ctx, ty)) {
   | Atom(_)
   | DrvQuoteTy(_)
-  | Var(_)
+  | TypTuple(_)
+  | Variable(_)
   | List(_)
   | Arrow(_)
   | Sum(_)
   | TypAbs(_)
-  | TypTuple(_)
-  | Deferral
   | Label(_)
   | Poly(_)
   | Sig(_) => true
-  /* An application that is still one is of a type variable. */
-  | TypParamAp(_) => true
+  | Hidden(_, [_, ..._]) => true
   | Prod(_)
   | Unknown(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypeMember(_) => false
+  | Hidden(_, []) => false
   };
 };
 
@@ -209,30 +185,22 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
    entry's label: the field of a tuple type of one field, or [ana] itself
    where no tuple is expected, as (1) is just 1. */
 let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
-  switch (MatchedTyp.head(ctx, ana).term) {
+  switch (Typ.view(ctx, ana)) {
   | Prod([field]) => Some(TupleEntry.value(field))
   | Prod([])
   | Prod([_, _, ..._]) => None
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | Var(_)
+  | TypTuple(_)
+  | Variable(_)
   | List(_)
   | Arrow(_)
   | Sum(_)
   | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Deferral
   | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
   | Poly(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypeMember(_)
+  | Hidden(_)
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
   };
 
@@ -243,7 +211,7 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
 let sole_labeled_field =
     (ctx: Ctx.t, ana: Typ.t)
     : option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t)) =>
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, ana))) {
+  switch (Typ.tuple_type(ctx, ana)) {
   | Entries([entry]) =>
     Typ.match_tup_label(entry)
     |> Option.filter(~f=((_, ty)) => Typ.labels_end(ctx, ty))
@@ -268,47 +236,17 @@ let value_positions = (e: Exp.t): list(Exp.t) =>
   | If(_, e1, e2) => [e1, e2]
   | Match(_, rules) => List.map(~f=snd, rules)
   | Parens(e)
-  | Projector(_, e)
-  | Let(_, _, e)
-  | Theorem(_, _, e)
-  | TyAlias(_, _, e)
-  | Use(_, e)
-  | Seq(_, e)
-  | Filter(_, e)
-  | ModuleExp(_, _, e) => [e]
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Forall(_)
-  | FixF(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | Test(_)
-  | HintedTest(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Module(_) => []
+  | Projector(_, e) => [e]
+  | _ => Option.to_list(Exp.value_rest(e))
+  };
+
+/* A program has one value position per line. Keep the search through
+   those positions in tail position, branching only at an if or case. */
+let rec exists_in_value_positions = (~f, e) =>
+  switch (value_positions(e)) {
+  | [body] => f(body) || exists_in_value_positions(~f, body)
+  | branches =>
+    List.exists(branches, ~f=b => f(b) || exists_in_value_positions(~f, b))
   };
 
 /* The entries of a tuple literal */
@@ -511,9 +449,10 @@ let type_of_unlabeled =
 
 /* A literal in a branch is as much written where the type is expected as one
    that is the whole expression. */
-let rec gives_labeled_literal = (e: Exp.t): bool =>
-  Option.is_some(labeled_literal(e))
-  || List.exists(value_positions(e), ~f=gives_labeled_literal);
+let gives_labeled_literal = (e: Exp.t): bool => {
+  let literal = e => Option.is_some(labeled_literal(e));
+  literal(e) || exists_in_value_positions(~f=literal, e);
+};
 
 /* The labels that are missing around a literal with these entries for it to be
    of type `ana`, outermost first, and the type expected within them: `c` and `d`
@@ -542,7 +481,7 @@ let rec labels_missing_around =
     |> Option.map(~f=((labels, ty)) => ([label, ...labels], ty))
   | None =>
     let may_be_read =
-      switch (Typ.tuple_type(MatchedTyp.head(ctx, ana)), entries) {
+      switch (Typ.tuple_type(ctx, ana), entries) {
       | (NoTuple, _) => false
       | (MayBeTuple, _) => true
       | (Entries(fields), [_]) => List.exists(fields, ~f=is_only_entry_for)
@@ -582,18 +521,80 @@ let named_labels_parts =
      ),
 ];
 
+/* Read each name before the type of its entry, in written order. */
+let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
+  let names = ref([]);
+  let before_entry = entry =>
+    Option.iter(TupleEntry.known_label_name(entry), ~f=name =>
+      names := [name, ...names^]
+    );
+  TypWalk.each(~before_entry, ignore, ty);
+  List.rev(names^);
+};
+
+let hidden_label_parts =
+    (
+      ~missing,
+      ~unexpected,
+      ctx: Ctx.t,
+      ~ana: option(Typ.t)=?,
+      tys: list(Typ.t),
+    )
+    : option(list(Message.part)) => {
+  /* Normalize once so the comparison and the names both see through aliases. */
+  let norm = Typ.normalize(ctx);
+  let ana = Option.map(ana, ~f=norm);
+  let tys = List.map(tys, ~f=norm);
+  let (left, right) = Typ.mismatched_labels(ctx, Option.to_list(ana) @ tys);
+  /* Give the names in the order they occur in the types, even if the meet
+     looked at the constructors of a sum in another order. */
+  let names = (tys, refused) =>
+    List.concat_map(tys, ~f=labels_in)
+    |> List.filter(~f=Set.mem(refused))
+    |> List.stable_dedup(~compare=String.compare);
+  if (Set.is_empty(left) && Set.is_empty(right)) {
+    None;
+  } else {
+    Some(
+      switch (ana) {
+      | Some(ty) when Set.is_empty(left) =>
+        [
+          Message.Text(unexpected),
+          ...named_labels_parts(names(tys, right)),
+        ]
+        @ [
+          Message.Text(
+            List.is_empty(labels_in(ty))
+              ? "; no labels were expected" : "; no label was expected there",
+          ),
+        ]
+      | Some(ty) => missing(names([ty], left))
+      /* With no expected type a name on either side is missing on the other. */
+      | None => missing(names(tys, Set.union(left, right)))
+      },
+    );
+  };
+};
+
+let hidden_label_message =
+  hidden_label_parts(
+    ~missing=
+      names => [Message.Text("missing "), ...named_labels_parts(names)],
+    ~unexpected="unexpected ",
+  );
+
 /* Why a tuple of type `syn` does not fit the tuple type `ana`, when their
    shapes differ: their sizes and, if the tuple has labels, the labels it is
-   missing. A label it should not have is not said here: it is marked on its
-   own label. None when either is not a tuple, or is the empty one, or their
-   sizes agree and no label is missing: the types say more. No label is
-   missing when either has a label hole, as it could be any of them. The
-   tuple's size is `written_size` if it is given. */
+   missing. A hidden conflict at a corresponding entry takes precedence
+   over a name absent from the tuple as a whole. None when either is not a
+   tuple, either is empty, or their sizes agree and no label is missing.
+   A label hole could supply any missing name. The tuple's size is
+   `written_size` if given. */
 let shape_mismatch_message =
     (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t)
     : option(list(Message.part)) => {
   let labels = (ty: Typ.t) =>
-    switch (MatchedTyp.head(ctx, ty).term) {
+    switch (Typ.view(ctx, ty)) {
     | Prod([_, ..._] as tys) =>
       Some((
         List.map(tys, ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst)),
@@ -603,24 +604,16 @@ let shape_mismatch_message =
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | Var(_)
+    | TypTuple(_)
+    | Variable(_)
     | List(_)
     | Arrow(_)
     | Sum(_)
-    | Deferral
     | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
     | Poly(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
     | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
     | Sig(_)
-    | TypeMember(_) => None
+    | Hidden(_) => None
     };
   switch (labels(ana), labels(syn)) {
   | (Some((expected, ana_has_hole)), Some((actual, syn_has_hole))) =>
@@ -654,98 +647,32 @@ let shape_mismatch_message =
         ...named_labels_parts(missing),
       ])
     | (None, [_, ..._]) =>
-      Some(
-        [Message.Text("Missing "), ...named_labels_parts(missing)]
-        @ [
-          Message.Text("; expecting "),
-          ...named_labels_parts(expected_names),
-        ],
-      )
+      let report = names => {
+        let main = [Message.Text("Missing "), ...named_labels_parts(names)];
+        /* The outer labels describe the missing names only when the
+           positional comparison agrees with the shape. */
+        List.equal(String.equal, names, missing)
+          ? main
+            @ [
+              Message.Text("; expecting "),
+              ...named_labels_parts(expected_names),
+            ]
+          : main;
+      };
+      switch (
+        hidden_label_parts(
+          ~missing=report,
+          ~unexpected="Unexpected ",
+          ctx,
+          ~ana,
+          [syn],
+        )
+      ) {
+      | Some(_) as hint => hint
+      | None => Some(report(missing))
+      };
     };
   | _ => None
-  };
-};
-
-/* The labels written anywhere in a type */
-let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
-  let names = ref([]);
-  TypWalk.each(
-    ty =>
-      switch (Typ.term_of(ty)) {
-      | Prod(entries) =>
-        List.iter(entries, ~f=entry =>
-          switch (TupleEntry.known_label_name(entry)) {
-          | Some(name) when !List.mem(names^, name, ~equal=String.equal) =>
-            names := [name, ...names^]
-          | Some(_)
-          | None => ()
-          }
-        )
-      | _ => ()
-      },
-    ty,
-  );
-  List.rev(names^);
-};
-
-let hidden_label_message =
-    (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t))
-    : option(list(Message.part)) => {
-  let all = Option.to_list(ana) @ tys;
-  /* Normalized, so that an alias is read as what it stands for. */
-  let shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
-  if (Typ.all_consistent(ctx, all)
-      || !Typ.all_consistent(ctx, List.map(all, ~f=shown))) {
-    None;
-  } else {
-    let labels = ty => labels_in(Typ.normalize(ctx, ty));
-    let diff = (xs, ys) =>
-      List.filter(xs, ~f=x => !List.mem(ys, x, ~equal=String.equal));
-    let in_any = tys =>
-      List.stable_dedup(
-        List.concat_map(tys, ~f=labels),
-        ~compare=String.compare,
-      );
-    let expected = Option.value_map(ana, ~default=[], ~f=labels);
-    let actual = in_any(tys);
-    let missing =
-      switch (ana) {
-      | Some(_) => diff(expected, actual)
-      /* No type is the expected one: a label that only some have */
-      | None =>
-        diff(
-          actual,
-          List.filter(actual, ~f=name =>
-            List.for_all(tys, ~f=ty =>
-              List.mem(labels(ty), name, ~equal=String.equal)
-            )
-          ),
-        )
-      };
-    let unexpected = Option.is_some(ana) ? diff(actual, expected) : [];
-    Some(
-      switch (missing, unexpected) {
-      | ([_, ..._], _) => [
-          Message.Text("missing "),
-          ...named_labels_parts(missing),
-        ]
-      | ([], [_, ..._]) =>
-        [Message.Text("unexpected "), ...named_labels_parts(unexpected)]
-        @ (
-          List.is_empty(expected)
-            ? [Message.Text("; no labels were expected")]
-            : [
-              Message.Text("; expecting "),
-              ...named_labels_parts(expected),
-            ]
-        )
-      /* The same labels, at different places */
-      | ([], []) => [
-          Message.Text("missing "),
-          ...named_labels_parts(in_any(all)),
-        ]
-      },
-    );
   };
 };
 
@@ -758,30 +685,22 @@ let repeats_explain_misfit =
     (ctx: Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int): bool =>
   distinct < written
   && (
-    switch (MatchedTyp.head(ctx, ana).term) {
+    switch (Typ.view(ctx, ana)) {
     | Prod(tys) =>
       let expected = List.length(tys);
       distinct <= expected && expected <= written;
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | Var(_)
+    | TypTuple(_)
+    | Variable(_)
     | List(_)
     | Arrow(_)
     | Sum(_)
     | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Deferral
     | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
     | Poly(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypeMember(_)
+    | Hidden(_)
     | Sig(_) => false
     }
   );
@@ -796,7 +715,7 @@ type partial_application = {
    without labels. An open entry may have one. */
 let expects_no_labels = (ctx: Ctx.t, ~ana: Typ.t, ~is_only: bool): bool => {
   let (input, _) = MatchedTyp.arrow_tolerant(ctx, ana);
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, input))) {
+  switch (Typ.tuple_type(ctx, input)) {
   | NoTuple => true
   | MayBeTuple => false
   | Entries([] | [_, _, ..._]) when is_only => true
