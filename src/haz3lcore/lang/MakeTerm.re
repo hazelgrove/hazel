@@ -679,112 +679,116 @@ let closed_later =
     },
   });
 
-let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) = ty =>
-  switch (Grammar.written(ty)) {
-  | { term: Var(ctr), annotation: { ids, secondary, _ } } =>
-    Variant(
-      TyVar.written(ctr),
-      {
-        ids,
-        secondary: to_variant_secondary(secondary),
-      },
-      None,
-    )
-  | {
-      term: TypParamAp(fn, u),
-      annotation:
-        { ids: ids_ap, secondary: (_, outer_after), incomplete, _ },
-    } =>
-    switch (Grammar.written(fn)) {
-    | {
-        term: Var(ctr),
-        annotation: { ids: ids_ctr, secondary: (inner_before, _), _ },
-      } =>
-      /* `Cons(a, b)` in a sum-type position is a *constructor variant* with
-         a tuple payload, not a type-level multi-argument application. The
-         outer parser produces `TypParamAp(Cons, TypTuple([a, b]))` because the
-         comma-list looked like a multi-arg apply syntactically; here we
-         unwrap the TypTuple back to a `Prod` so the payload is a regular
-         tuple type, with its labeled entries. A payload defers nothing, so
-         a `_` in it is an invalid type again. */
-      let rec undefer_slot = (slot: Typ.t): Typ.t =>
-        switch (Typ.written_term(slot)) {
-        | Deferral =>
-          let slot: Typ.t =
-            Typ.with_term(slot, Unknown(Hole(Invalid(Token.wild))));
-          map := TermMap.set_all(Typ.ids(slot), Typ(slot), map^);
-          slot;
-        | Projector(pr, inner) =>
-          let inner = undefer_slot(inner);
-          let slot: Typ.t = Typ.with_term(slot, Projector(pr, inner));
-          map := TermMap.set_all(Typ.ids(slot), Typ(slot), map^);
-          slot;
-        /* Only a deferral (possibly folded) is reverted in a constructor payload. */
-        | _ => slot
-        };
-      let u = TypDeferral.map_slots(u, ~f=undefer_slot);
-      let payload: Typ.t =
-        switch (TypDeferral.group(u)) {
-        | Some(ts) =>
-          let entries = List.map(~f=Typ.entry_of_arg, ts);
-          let payload: Typ.t =
-            Grammar.typ({
-              term: Prod(entries),
-              annotation: Grammar.written(u).annotation,
-            });
-          map := TermMap.set_all(Typ.ids(payload), Typ(payload), map^);
-          own_eq_tiles(entries, Typ(payload));
-          payload;
-        | None => u
-        };
-      Variant(
+let parse_sum_term = (t: Typ.t): ConstructorMap.variant(Typ.t) => {
+  /* Check the head before changing any payload tiles in the term map. */
+  let applied = (head: Typ.t, incomplete, payload) =>
+    switch (Typ.name_token(Typ.written_term(head))) {
+    | None => ConstructorMap.BadEntry(t)
+    | Some(ctr) =>
+      let head_ann = Grammar.written(head).annotation;
+      let t_ann = Grammar.written(t).annotation;
+      ConstructorMap.Variant(
         TyVar.written(ctr),
         {
-          ids: ids_ctr @ ids_ap,
-          secondary: (inner_before, outer_after),
+          ids: head_ann.ids @ t_ann.ids,
+          secondary: (fst(head_ann.secondary), snd(t_ann.secondary)),
         },
-        Some(closed_later(payload, incomplete)),
+        Some(closed_later(payload(), incomplete)),
       );
-    /* A constructor application needs a name at its head. */
-    | _ => BadEntry(ty)
-    }
-  /* Constructor applications in sum type definitions are implemented as having type sort;
-     until they are reimplemented as their own sort, we must prevent these from being parsed
-     into types, where they can go on to mess with statics. So typ_term reads one as a hole
-     of the constructor and its parenthesized argument (its Post case), and it is recognized
-     here, when a sum type definition is parsed. */
+    };
+  switch (Grammar.written(t)) {
+  | { term: TypParamAp(head, u), annotation: { incomplete, _ } } =>
+    applied(
+      head,
+      incomplete,
+      () => {
+        /* `Cons(a, b)` in a sum-type position is a *constructor variant* with
+           a tuple payload, not a type-level multi-argument application. The
+           outer parser produces `TypParamAp(Cons, TypTuple([a, b]))` because the
+           comma-list looked like a multi-arg apply syntactically; here we
+           unwrap the TypTuple back to a `Prod` so the payload is a regular
+           tuple type, with its labeled entries. A payload defers nothing, so
+           a `_` in it is an invalid type again. */
+        let rec undefer_slot = (slot: Typ.t): Typ.t =>
+          switch (Typ.written_term(slot)) {
+          | Deferral =>
+            let slot: Typ.t =
+              Typ.with_term(slot, Unknown(Hole(Invalid(Token.wild))));
+            map := TermMap.set_all(Typ.ids(slot), Typ(slot), map^);
+            slot;
+          | Projector(pr, inner) =>
+            let inner = undefer_slot(inner);
+            let slot: Typ.t = Typ.with_term(slot, Projector(pr, inner));
+            map := TermMap.set_all(Typ.ids(slot), Typ(slot), map^);
+            slot;
+          /* Only a deferral (possibly folded) is reverted in a constructor payload. */
+          | _ => slot
+          };
+        let u = TypDeferral.map_slots(u, ~f=undefer_slot);
+        let payload: Typ.t =
+          switch (TypDeferral.group(u)) {
+          | Some(ts) =>
+            let entries = List.map(~f=Typ.entry_of_arg, ts);
+            let payload: Typ.t =
+              Grammar.typ({
+                term: Prod(entries),
+                annotation: Grammar.written(u).annotation,
+              });
+            map := TermMap.set_all(Typ.ids(payload), Typ(payload), map^);
+            own_eq_tiles(entries, Typ(payload));
+            payload;
+          | None => u
+          };
+        payload;
+      },
+    )
+  /* A stranded argument is a hole with its opening token. In
+     `A === (Int)` the parens belong to the right operand instead. */
   | {
-      term: Unknown(Hole(MultiHole([Typ(fn), Typ(arg)]))),
-      annotation: { ids: [ap_id], secondary: (_, outer_after), _ },
+      term: Unknown(Hole(MultiHole([Typ(head), Typ(arg)]))),
+      annotation: { ids: [_], _ },
     } =>
-    switch (Grammar.written(fn), Grammar.written(arg)) {
-    | (
-        {
-          term: Var(ctr),
-          annotation: { ids: ids_ctr, secondary: (inner_before, _), _ },
-        },
-        { term: Parens(u), annotation: { incomplete, _ } as parens },
-      )
-        /* Only a postfix keeps the opening token. In `A === (Int)` the parens
-           belong to the right operand and the operator must survive. */
+    switch (Grammar.written(arg)) {
+    | { term: Parens(u), annotation: parens }
         when IdTagged.IdTag.is_hole_parens(parens) =>
-      /* For constructor applications, use the inner before (constructor's leading space)
-         and outer after (trailing space on the whole application) for round-tripping. */
+      applied(head, parens.incomplete, () => u)
+    /* Recover only a name followed by postfix parentheses. */
+    | _ => BadEntry(t)
+    }
+  | {
+      term:
+        Var(_) | Atom(_) | DrvQuoteTy(_) | Sum(_) | TypeMember(_) | Unknown(_) |
+        Deferral |
+        Label(_) |
+        Rec(_) |
+        Poly(_) |
+        TypAbs(_) |
+        TypTuple(_) |
+        Parens(_) |
+        Projector(_) |
+        List(_) |
+        Path(_) |
+        ProdProjection(_) |
+        ProdExtension(_) |
+        Arrow(_) |
+        Prod(_) |
+        Sig(_),
+      annotation: { ids, secondary, _ },
+    } =>
+    switch (Typ.name_token(Typ.written_term(t))) {
+    | Some(ctr) =>
       Variant(
         TyVar.written(ctr),
         {
-          ids: ids_ctr @ [ap_id],
-          secondary: (inner_before, outer_after),
+          ids,
+          secondary: to_variant_secondary(secondary),
         },
-        Some(closed_later(u, incomplete)),
+        None,
       )
-    /* Recover only a name followed by postfix parentheses. */
-    | _ => BadEntry(ty)
+    | None => BadEntry(t)
     }
-  /* Only a name or its application declares a constructor. Keep any
-     other entry intact for the diagnostic and for printing. */
-  | _ => BadEntry(ty)
   };
+};
 
 /* Normalize the tpat kid of a `poly` / `abs` / `typfun` binder: a
    comma-separated binder list `a, b, …` arrives as a
@@ -2374,7 +2378,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Pre(([(_id, (F(Compound(Rec)), [TPat(tpat)]))], []), Typ(t)) =>
     ret(Rec(tpat, t))
   /* `Void` is the empty sum as an atom, not a `+ A + B` tail to splice:
-     `+ Void` is one bad entry, as Menhir reads it. */
+     `+ Void` names a single constructor. */
   | Pre(tiles, Typ(t)) as tm =>
     switch (tiles) {
     | ([(_, (F(Compound(SumSingle)), []))], []) =>

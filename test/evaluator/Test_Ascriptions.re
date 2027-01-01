@@ -113,6 +113,18 @@ y|},
    value's fails, as one of another size does. An entry without a label
    gets none from the type (2782/F108). */
 let label_tests = [
+  test_case(
+    "lifting each element keeps its type under the new labels", `Quick, () =>
+    parse_and_evaluate_test(
+      "[(a=(b=1))]:[(a=(b=Bool))]",
+      "let xs : ? = [1] in let ys : ? = xs : [(a=(b=?))] in ys : [(a=(b=Bool))]",
+    )
+  ),
+  cast_case(
+    "a field cannot be added by lifting an absent element",
+    ~expect="[]:[(a=?)]",
+    "let xs : ? = ([] : [Int]) in xs : [(a=?)]",
+  ),
   cast_case(
     "a cast to a tuple type with a different label fails",
     ~expect="(a=2):(b=Int)",
@@ -252,7 +264,7 @@ let row_tests = [
   ),
   cast_case(
     "a list type that says less, on a hole",
-    ~expect="?:[Int]:[?]",
+    ~expect="?:[Int]",
     "(? : [Int]) : [?]",
   ),
   cast_case(
@@ -351,9 +363,9 @@ let f5 : ? = f4 : (? -> Int) in
 f5(1)|},
   ),
   cast_case(
-    "two recursive types with the same binder name keep an overriding outer cast",
+    "two recursive types with the same binder name keep the more precise cast",
     ~expect=
-      "^^fold(fun _:Int:Int -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (?, [A])))",
+      "^^fold(fun _:Int:Int -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])))",
     {|type A = (Int, [A]) in
 let f = (fun _ -> (1, [] : [A])) : (Int -> A) in
 type A = (?, [A]) in
@@ -361,7 +373,7 @@ let g = f : (Int -> A) in
 g|},
   ),
   test_case(
-    "casting a list of a recursive type to a less precise one with the same binder name updates inner list types",
+    "casting a list of a recursive type to a less precise one with the same binder name preserves both list types",
     `Quick,
     () => {
       let value =
@@ -382,12 +394,16 @@ ys|},
           ],
           outer,
         )) =>
-        check(
-          bool,
-          "inner list carries the outer recursive type",
-          true,
-          Typ.fast_equal(inner, outer),
-        )
+        let precise = typ("rec A -> (Int, [A])");
+        List.iter([inner, outer], ~f=t =>
+          check(
+            bool,
+            "the list still carries the original recursive type: "
+            ++ Typ.pretty_print(t),
+            true,
+            Typ.equal_up_to_aliases(Ctx.empty, t, precise),
+          )
+        );
       /* Anything else is the wrong value shape and fails the test. */
       | _ => failf("unexpected value: %s", Exp.show(value))
       };
@@ -564,8 +580,7 @@ type S = + N + C(S) + D(T([Int])) in let v : ? = C(?) in (v : T(Bool))|},
   ),
   cast_case(
     "a tuple between recursive types, one of a growing argument",
-    ~expect=
-      "?:(rec S -> (S, [Int])):(rec T -> abs a -> (T(T(a)), [Int]))(Bool)",
+    ~expect="?:(rec T -> abs a -> (T(T(a)), [Int]))(Bool)",
     {|type T(a) = (T(T(a)), [Int]) in type S = (S, [Int]) in
 let v : S = ? in let u : ? = v in (u : T(Bool))|},
   ),

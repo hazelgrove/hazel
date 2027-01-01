@@ -43,6 +43,8 @@ include (module type of {
   include TermBase.Typ;
 });
 
+/* The name of a single token, including a built-in type spelling. */
+let name_token: term => option(TyVar.t);
 /* Walk the value occurrences of a type. In addition to expressions a
    written module path has a value for its root. An earlier signature
    member can bind a root. Resolved names are already bound by site. */
@@ -660,6 +662,9 @@ let written_head: (Ctx.t, t) => option(t);
    it comes to, if it is written, and as the operand that it is. */
 let operands_of_variable: (Ctx.t, TyVar.t, t) => (list(list(t)), t);
 
+/* How many normal forms this scope keeps by name or by hash, in tables that let go
+   of nothing. For the test that they do not grow with each type that comes by. */
+let forms_held: Ctx.t => int;
 /* The members of a closed signature, each read on its own: a reference to a
    sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
    given the module path [self] the signature is read through, by the member of
@@ -890,15 +895,19 @@ let meet:
    instance. The definition keeps its own abstract sibling references. */
 let refine_member: (Ctx.t, t, t) => t;
 
+/* A checked payload type with the requested signature restored at
+   each signature hole. Other parts keep their refinements. */
+let guarded_payload: (Ctx.t, t, t) => option(t);
+
 /* As TypHash.hash, distinguishing signature holes by site as a cast does. */
 let hash_for_cast: t => option(TypHash.t);
 
 /* Each `?` that asks for synthesis made one that is not known */
 let synswitch_to_internal: t => t;
 
-/* REQUIRES NORMALIZED TYPES
-   Remove synswitches from t1 by matching against t2 */
-let match_synswitch: (t, t) => t;
+/* Fill synthesis requests from corresponding parts of the second type.
+   Supply ctx when its structure can be hidden by a name. */
+let match_synswitch: (~ctx: Ctx.t=?, t, t) => t;
 
 /* [met], the meet of the two, by the names that both were written by, or by those
    of the one that has any, at each place; the order of the two does not matter. */

@@ -300,6 +300,11 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
   };
 };
 
+type meet_purpose =
+  | Common
+  | Refine_member
+  | Guard_payload;
+
 /* RULE. `σ ⊓ τ`, for types that are consistent, stands for the trees that both
    stand for. It is the one that says more, if one does, by the names it has.
    Otherwise it is made of the meets of the parts: of the arguments, if both are
@@ -313,7 +318,7 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
    more types than there is room for. So None after [max_orders] uses of two
    definitions inside a use of the same two at other arguments.
 
-   With [keep_members], [a] is a definition in a signature and [b] what a module
+   With [Refine_member], [a] is a definition in a signature and [b] what a module
    has for it: each `?` of the first is filled from the second, and a type that
    the signature hides stays hidden.
 
@@ -322,7 +327,7 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
 let meet_of =
     (
       ~labels_known,
-      ~keep_members,
+      ~purpose,
       ~joining,
       ~beside_a_hole: t => t=Fn.id,
       ctx: Ctx.t,
@@ -389,20 +394,24 @@ let meet_of =
       | Stopped => false
       };
     let (a, b) = (without_parens(a), without_parens(b));
-    switch (written_term(a), written_term(b)) {
-    | (Unknown(p1), Unknown(p2)) =>
+    switch (purpose, written_term(a), written_term(b)) {
+    | (_, Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       equal(ty, a) ? a : equal(ty, b) ? b : ty;
-    | (Unknown(_), _) => beside_a_hole(b)
-    | (_, Unknown(_)) => beside_a_hole(a)
-    | _ when keep_members =>
+    | (_, Unknown(_), _) => beside_a_hole(b)
+    | (_, _, Unknown(_)) => beside_a_hole(a)
+    /* The payload has already been checked. Keep that meet except
+       where the requested signature itself must still guard a hole. */
+    | (Guard_payload, _, _) =>
+      has_hole_item(a) ? by_parts(~making, ~bound, ~depth, ctx, a, b) : b
+    | (Refine_member, _, _) =>
       member_application(a) || !has_unknown(a)
         ? a : by_parts(~making, ~bound, ~depth, ctx, a, b)
-    | _ when says_all(a, b) =>
+    | (Common, _, _) when says_all(a, b) =>
       /* What an expression still has to synthesize is not forgotten. */
       has_synswitch(b) && !has_synswitch(a) && says_all(b, a) ? b : a
-    | _ when says_all(b, a) => b
-    | _ =>
+    | (Common, _, _) when says_all(b, a) => b
+    | (Common, _, _) =>
       switch (by_arguments(~making, ~bound, ~depth, ctx, a, b)) {
       | Some(ty) => ty
       | None => by_parts(~making, ~bound, ~depth, ctx, a, b)
@@ -688,8 +697,12 @@ let meet_of =
       made(TypTuple(List.map2_exn(xs, ys, ~f=part)))
     /* `h.T, k.T` give `z.T`. */
     | (Path(_), Path(_)) =>
-      !keep_members && is(Consistent, ctx, a, b)
+      Poly.equal(purpose, Common) && is(Consistent, ctx, a, b)
         ? join_paths(~part, ~joining, ctx, a, b) : a
+    | (Sig(s), _)
+        when
+          Poly.equal(purpose, Guard_payload)
+          && Sig.has_hole_item(Sig.items(s)) => a
     | (Sig(Closed(xs)), Sig(Closed(ys))) =>
       let part = meet(~making, ~bound, ~depth=depth + 1, ctx);
       items(~part, ~same=is(Equal, ctx), ctx, xs, ys);
@@ -714,8 +727,9 @@ let meet_of =
     | Fit(slots)
     | MayFit(slots) =>
       let entry = (slot, x, y) =>
-        TupleEntry.(with_slot(slot, part(value(x), value(y))))
-        |> closed_if(is_closed(x) || is_closed(y));
+        TupleEntry.(
+          combined_type_entry(slot, x, y, part(value(x), value(y)))
+        );
       Prod(List.map3_exn(slots, xs, ys, ~f=entry)) |> temp;
     };
   }
@@ -815,7 +829,7 @@ let rec compare_and_meet =
     switch (
       meet_of(
         ~labels_known,
-        ~keep_members=false,
+        ~purpose=Common,
         ~joining,
         ~beside_a_hole?,
         ctx,
@@ -878,13 +892,23 @@ let meet = (~labels_known=?, ~joining=?, ~beside_a_hole=?, ctx, a, b) =>
 let refine_member = (ctx, declared, checked) =>
   meet_of(
     ~labels_known=true,
-    ~keep_members=true,
+    ~purpose=Refine_member,
     ~joining=joining(ctx),
     ctx,
     declared,
     checked,
   )
   |> Option.value(~default=declared);
+
+let guarded_payload = (ctx, written, stored) =>
+  meet_of(
+    ~labels_known=true,
+    ~purpose=Guard_payload,
+    ~joining=joining(ctx),
+    ctx,
+    written,
+    stored,
+  );
 
 /* Two types that are written alike need no reduction. */
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
@@ -927,14 +951,24 @@ let is_to_fill =
 /* [filled]: what each object was found to become with another beside it, so that
    each pair is matched once. */
 let rec match_with =
-        (~filled: TypWalk.visits(list((t, t))), t1: t, t2: t): t =>
+        (~ctx, ~filled: TypWalk.visits(list((t, t))), t1: t, t2: t): t =>
   if (!is_to_fill(t1)) {
     t1;
   } else {
-    TypWalk.visit_pair(filled, t1, t2, () => match_within(~filled, t1, t2));
+    TypWalk.visit_pair(filled, t1, t2, () =>
+      match_within(~ctx, ~filled, t1, t2)
+    );
   }
-and match_within = (~filled, t1, t2) => {
-  let match_synswitch = match_with(~filled);
+and match_within = (~ctx, ~filled, t1, t2) => {
+  let match_synswitch = match_with(~ctx, ~filled);
+  /* Expose only the structure needed to match a pattern. A synthesis
+     request takes the original type, including its name. */
+  let t2 =
+    switch (ctx) {
+    | Some(ctx) when !is_syn(t1) && !is_own_head(t2) => head(ctx, t2)
+    | Some(_)
+    | None => t2
+    };
   let (term1, rewrap1) = unwrap_written(t1);
   switch (term1, written_term(t2)) {
   | (Parens(t1), _) => Parens(match_synswitch(t1, t2)) |> rewrap1
@@ -949,6 +983,7 @@ and match_within = (~filled, t1, t2) => {
   | (Deferral, _)
   | (Var(_), _)
   | (Rec(_), _)
+  | (TypeMember(_), _)
   | (TypAbs(_), _)
   | (Path(_), _)
   | (ProdProjection(_), _)
@@ -993,9 +1028,16 @@ and match_within = (~filled, t1, t2) => {
           is_closed(e1) || is_closed(e2),
           Unlabeled(match_synswitch(ty1, ty2)),
         )
-      /* an explicit _ lines up with an unlabeled entry */
+      /* A label hole can also stand for no label. */
       | (
-          Labeled(eq, { term: ExplicitNonlabel, _ } as l1, ty1),
+          Labeled(
+            eq,
+            {
+              term: ExplicitNonlabel | Invalid(_) | EmptyHole | MultiHole(_),
+              _,
+            } as l1,
+            ty1,
+          ),
           Unlabeled(ty2),
         ) =>
         Labeled(eq, l1, match_synswitch(ty1, ty2))
@@ -1011,34 +1053,53 @@ and match_within = (~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Erased(_) | Hole(_))
-        | None => e1
+        | Some(Internal | Erased(_) | Hole(_)) => e1
+        /* Only a label hole lines up with it, and stands for no label. */
+        | None => Unlabeled(match_synswitch(ty1, ty2))
         }
-      | (
-          Labeled(
-            _,
-            { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
-            _,
-          ),
-          Unlabeled(_),
-        ) => e1
+      | (Labeled(_, { term: Label(_), _ }, _), Unlabeled(_)) => e1
       };
-    Prod(List.map2_exn(tys1, tys2, ~f=match_entry)) |> rewrap1;
+    let aligned =
+      TupleEntry.arrange(~place=label_claim, ~entry=label_claim, tys1, tys2);
+    Prod(
+      List.map2_exn(tys1, aligned, ~f=(e1, e2) =>
+        may_line_up(e1, e2) ? match_entry(e1, e2) : e1
+      ),
+    )
+    |> rewrap1;
   | (Prod(_), _) => t1
   | (Sum(sm1), Sum(sm2)) =>
     let sm' =
       ConstructorMap.match_synswitch(match_synswitch, equal, sm1, sm2);
     Sum(sm') |> rewrap1;
   | (Sum(_), _) => t1
-  // HACK[Matt]: The only possible poly is `Poly Syn -> Syn`
-  | (Poly(_), Poly(_)) => t2
-  | (Poly(_), _) => t1
-  | (TypeMember(_), _)
-  | (Sig(_), _) => t1
+  /* A written poly can leave a tuple label open. Only a synthetic
+     body asks for the whole poly, including its binder. */
+  | (Poly(_, body), Poly(_)) => is_syn(body) ? t2 : t1
+  | (Sig(_), Poly(_))
+  | (
+      Poly(_) | Sig(_),
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Deferral | Label(_) | Var(_) |
+      Rec(_) |
+      TypAbs(_) |
+      Path(_) |
+      ProdProjection(_) |
+      ProdExtension(_) |
+      List(_) |
+      TypParamAp(_) |
+      TypTuple(_) |
+      Arrow(_) |
+      Prod(_) |
+      Sum(_) |
+      TypeMember(_) |
+      Sig(_) |
+      Parens(_) |
+      Projector(_),
+    ) => t1
   };
 };
-let match_synswitch = (t1: t, t2: t): t =>
-  match_with(~filled=TypWalk.visits(), t1, t2);
+let match_synswitch = (~ctx=?, t1: t, t2: t): t =>
+  match_with(~ctx, ~filled=TypWalk.visits(), t1, t2);
 
 let all_consistent = (ctx: Ctx.t, tys: list(t)): bool =>
   List.fold(tys, ~init=Some(temp(Unknown(Internal))), ~f=(met, ty) =>

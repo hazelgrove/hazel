@@ -339,6 +339,7 @@ let core_mark_err_view =
         code(name),
         text("needs an argument in a pattern"),
       ]
+    | CtrExtraArg(name) => [code(name), text("takes no argument")]
 
     | InvalidLabel(name, expected_labels) =>
       invalid_label_view(name, expected_labels)
@@ -883,6 +884,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
@@ -994,6 +996,7 @@ let exp_mark_err_view =
           IsDeferral(_) |
           FreeConstructor(_) |
           CtrPatMissingArg(_) |
+          CtrExtraArg(_) |
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
@@ -1186,6 +1189,7 @@ let exp_mark_err_view =
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
+  | CtrExtraArg(_)
   | BadToken(_)
   | BadLabel(_)
   | UnexpectedLabelSort(_)
@@ -1420,6 +1424,7 @@ let mod_view =
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -1573,6 +1578,7 @@ let tpat_view =
       | IsDeferral(_)
       | FreeConstructor(_)
       | CtrPatMissingArg(_)
+      | CtrExtraArg(_)
       | CompareFun(_)
       | NoMeet(_)
       | Redundant
@@ -1721,6 +1727,7 @@ let label_info_view =
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -1815,6 +1822,7 @@ let sig_view =
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -1886,6 +1894,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
