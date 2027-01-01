@@ -1169,17 +1169,18 @@ module Local = {
           switch (acc) {
           | Error(e) => Error(e)
           | Ok(z) =>
-            /* Neither the separator nor the closing brace may become
-               part of an inserted member's final note. */
+            /* End the submitted text before adding a separator. Otherwise
+               recovery can put the separator inside the final literal. */
             let m =
-              switch (
-                Option.bind(
-                  List.last(Language.QuotedText.split(m)),
-                  ~f=Token.comment,
-                )
-              ) {
-              | Some(content) => Token.ends_line(content) ? m ++ "\n" : m
+              switch (List.last(Language.QuotedText.split(m))) {
               | None => m
+              | Some(part) =>
+                switch (Token.comment(part)) {
+                | Some(content) => Token.ends_line(content) ? m ++ "\n" : m
+                | None =>
+                  opaque_part(part) && !Token.is_quoted(part)
+                    ? m ++ String.prefix(part, 1) : m
+                }
               };
             introduce(
               ~root,

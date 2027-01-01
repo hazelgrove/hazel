@@ -5436,17 +5436,33 @@ let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
     test_case(
-      "an unfinished string stays in one member",
+      "a recovered string keeps its text on either side of a member",
       `Quick,
-      () => {
-        let code = "let msg = \"a; let z = 2";
-        let result =
-          apply_and_render(
-            "module M = { let x = 1 } in M.x",
-            Insert(After, "M/x", code),
+      () =>
+      List.iter(
+        [Action.Structural.Before, After],
+        ~f=side => {
+          let insert = code =>
+            apply_and_render(
+              "module M = { let x = 1 } in M.x",
+              Insert(side, "M/x", code),
+            );
+          List.iter(
+            ["a; let z = 2", "a;"],
+            ~f=text => {
+              let code = "let msg = \"" ++ text;
+              let closed = code ++ "\"";
+              let result = insert(code);
+              check(bool, result, true, contains_sub(result, closed));
+              check_rendered(
+                "same member and separator",
+                insert(closed),
+                result,
+              );
+            },
           );
-        check(bool, result, true, contains_sub(result, code ++ "\""));
-      },
+        },
+      )
     ),
     test_case(
       "semicolons and keywords in notes stay inert",
