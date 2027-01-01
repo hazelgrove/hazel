@@ -23,17 +23,6 @@ module Local: {
     ) =>
     option((Segment.t, option(Segment.t)));
   module PerformUtils: {
-    let edit_action_to_static_error_scrutiny:
-      (~edit_action: Action.Structural.t) => (bool, bool, bool);
-    let static_error_check:
-      (
-        ~edit_action: Action.Structural.t,
-        ~initial_node: option(node),
-        ~initial_info_map: Language.Id.Map.t(Language.Info.t),
-        ~new_node: node,
-        ~new_info_map: Language.Id.Map.t(Language.Info.t)
-      ) =>
-      option(string);
     let pad_fusing_edges: (Zipper.t, Segment.t) => Segment.t;
     let is_linebreak: Piece.t => bool;
     let is_binding_tile: Piece.t => bool;

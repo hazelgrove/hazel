@@ -153,83 +153,27 @@ module Local = {
   };
 
   module PerformUtils = {
-    let edit_action_to_static_error_scrutiny =
-        (~edit_action: Action.Structural.t): (bool, bool, bool) => {
-      // Returns (of_pat, of_def, of_body), i.e. which parts of the program to check for static errors.
-      switch (edit_action) {
-      | Update(Definition, _, _) => (true, true, false)
-      | Update(Body, _, _) => (true, true, true)
-      | Update(Pattern, _, _) => (true, false, false)
-      | Update(BindingClause, _, _) => (false, true, false)
-      | Insert(_, _, _) => (false, false, false)
-      | Delete(BindingClause, _) => (false, true, false)
-      | Delete(Body, _) => (false, false, true)
-      | Delete(Definition | Pattern, _) => (false, false, false)
-      };
-    };
-
     let static_error_check =
         (
-          ~edit_action: Action.Structural.t,
-          ~initial_node: option(node),
+          ~target: Action.Structural.target,
+          ~initial_node: node,
           ~initial_info_map: Id.Map.t(Info.t),
           ~new_node: node,
           ~new_info_map: Id.Map.t(Info.t),
         )
         : option(string) => {
-      /*
-       A localized static error check to ensure that newly inserted segments do not introduce any errors.
-
-       This is a localized check, as obligations occuring elsewhere in the program are inevitable for
-       many types of edits.
-
-       of_pat, of_def, and of_body are used to specify which parts of the program to check for errors.
-       */
-      let (of_pat, of_def, of_body) =
-        edit_action_to_static_error_scrutiny(~edit_action);
-      let initial_errors =
-        switch (initial_node) {
-        | None => []
-        | Some(initial_node) =>
-          let initial_subtree =
-            GeneralTreeUtils.subtree_of(
-              ~info=initial_node.info,
-              ~orig_info_map=initial_info_map,
-              ~of_pat,
-              ~of_def,
-              ~other_defs=[],
-              ~of_body,
-            );
-          ErrorPrint.all(initial_subtree);
-        };
-      /* Replacing one header can insert a chain of clauses. Each earlier
-         clause encloses the last, up to the original surrounding scope.
-         Check their definitions without checking the untouched continuation. */
-      let other_defs =
-        switch (edit_action, initial_node) {
-        | (Update(BindingClause, _, _), Some(before)) =>
-          let outside = Id.Set.of_list(Info.ancestors_of(before.info));
-          Info.ancestors_of(new_node.info)
-          |> List.take_while(~f=id => !Id.Set.mem(outside, id))
-          |> List.filter_map(~f=id => {
-               let* exp = Statics.Map.lookup_exp(id, new_info_map);
-               let+ b = DefForm.binding(exp.user_term);
-               Any.rep_id(b.def);
-             });
-        /* Only a clause replacement can replace the binding itself
-           with several headers sharing the old continuation. */
-        | _ => []
-        };
-      let new_subtree =
+      /* Edits may leave obligations elsewhere in the program. Compare
+         only the affected parts, in their respective typing contexts. */
+      let errors = (node: node, orig_info_map) =>
         GeneralTreeUtils.subtree_of(
-          ~info=new_node.info,
-          ~orig_info_map=new_info_map,
-          ~of_pat,
-          ~of_def,
-          ~other_defs,
-          ~of_body,
-        );
-      let new_errors = ErrorPrint.all(new_subtree);
+          ~target,
+          ~before=initial_node.info,
+          ~info=node.info,
+          ~orig_info_map,
+        )
+        |> ErrorPrint.all;
+      let initial_errors = errors(initial_node, initial_info_map);
+      let new_errors = errors(new_node, new_info_map);
       if (List.length(new_errors) > List.length(initial_errors)) {
         Some(
           "Not applying the action you requested as it would have the following static error(s): "
@@ -1252,8 +1196,8 @@ module Local = {
           let binding_node = path_to_node(new_node_map, path);
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
-              ~initial_node=Some(initial_node),
+              ~target=Definition,
+              ~initial_node,
               ~initial_info_map,
               ~new_node=binding_node,
               ~new_info_map,
@@ -1320,8 +1264,8 @@ module Local = {
         | Some(new_node_map) =>
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
-              ~initial_node=Some(initial_node),
+              ~target=Body,
+              ~initial_node,
               ~initial_info_map,
               /* Replacing the body preserves the binding tile. The new
                  body may shadow its name or end at a different binding. */
@@ -1362,9 +1306,9 @@ module Local = {
           let new_node = node_of_cursor(new_node_map, new_z, new_info_map);
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
+              ~target=Pattern,
               ~initial_info_map,
-              ~initial_node=Some(initial_node),
+              ~initial_node,
               ~new_info_map,
               ~new_node,
             )
@@ -1488,9 +1432,9 @@ module Local = {
         | Some(new_node_map) =>
           switch (
             PerformUtils.static_error_check(
-              ~edit_action=e,
+              ~target=BindingClause,
               ~initial_info_map,
-              ~initial_node=Some(initial_node),
+              ~initial_node,
               ~new_info_map,
               ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
             )

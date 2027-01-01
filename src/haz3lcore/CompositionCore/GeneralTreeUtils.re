@@ -10,10 +10,8 @@ let subtree_of =
     (
       ~info: Info.t,
       ~orig_info_map: Id.Map.t(Info.t),
-      ~of_pat: bool,
-      ~of_def: bool,
-      ~other_defs: list(Id.t),
-      ~of_body: bool,
+      ~target: Action.Structural.target,
+      ~before: Info.t,
     )
     : Statics.Map.t => {
   let no_binding = () =>
@@ -44,13 +42,47 @@ let subtree_of =
     | InfoDrv(_)
     | Secondary(_) => raise(Failure("Current node is not an expression"))
     };
-  let roots =
-    (of_pat ? [pat] : [])
-    @ (of_def ? [def, ...other_defs] : [])
-    @ (of_body ? [body] : []);
+  let (roots, stop) =
+    switch (target) {
+    | Pattern => ([pat], None)
+    | Definition => ([pat, def], None)
+    | Body => ([pat, def, body], None)
+    | BindingClause =>
+      /* The original continuation and surrounding scope bound the entire
+         replacement, even when the first or last header has no name.
+         Include marks on the headers themselves (e.g. an invalid use). */
+      let continuation =
+        Info.any_of(before)
+        |> Option.bind(~f=Any.is_exp)
+        |> Option.bind(~f=DefForm.body)
+        |> Option.map(~f=Exp.rep_id);
+      let outside = Id.Set.of_list(Info.ancestors_of(before));
+      let ancestors =
+        switch (
+          Option.bind(continuation, ~f=id =>
+            Statics.Map.lookup(id, orig_info_map)
+          )
+        ) {
+        | Some(ci) => Info.ancestors_of(ci)
+        /* A member has no continuation, and a hole can acquire a fresh id. */
+        | None => Info.ancestors_of(info)
+        };
+      let root =
+        List.take_while(ancestors, ~f=id => !Id.Set.mem(outside, id))
+        |> List.last
+        |> Option.value(~default=Info.id_of(info));
+      ([root], continuation);
+    };
   let is_root = Id.Set.mem(Id.Set.of_list(roots));
-  Id.Map.filteri(orig_info_map, ~f=(~key as id, ~data as part) =>
-    is_root(id) || List.exists(Info.ancestors_of(part), ~f=is_root)
+  let rec inside = ids =>
+    switch (ids) {
+    | [] => false
+    | [id, ...rest] =>
+      !Option.exists(stop, ~f=Id.equal(id))
+      && (is_root(id) || inside(rest))
+    };
+  Id.Map.filter(orig_info_map, ~f=part =>
+    inside([Info.id_of(part), ...Info.ancestors_of(part)])
   );
 };
 

@@ -2,10 +2,8 @@ let subtree_of:
   (
     ~info: Language.Statics.Info.t,
     ~orig_info_map: Language.Id.Map.t(Language.Statics.Info.t),
-    ~of_pat: bool,
-    ~of_def: bool,
-    ~other_defs: list(Language.Id.t),
-    ~of_body: bool
+    ~target: Action.Structural.target,
+    ~before: Language.Statics.Info.t
   ) =>
   Language.Statics.Map.t;
 let pattern_bindings: Language.Statics.Info.t => Language.Binding.s;

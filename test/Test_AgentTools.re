@@ -1260,6 +1260,19 @@ let delete_tests = (
    9. STATIC ERROR REJECTION — edits that introduce type errors
    ============================================================ */
 
+let expect_static_error = (code, action) =>
+  switch (run_agent_action(code, action)) {
+  | Error(Action.Failure.Composition_action_failure(message)) =>
+    check(
+      bool,
+      "static error",
+      true,
+      String.is_substring(message, ~substring="static error"),
+    )
+  | Error(e) => fail(Action.Failure.show(e))
+  | Ok(z) => fail("accepted " ++ render_zipper(z))
+  };
+
 /* Inserting a definition checks its continuation even when the caret
    lands inside a nested binding. */
 let checks_continuation = ((family, header)) =>
@@ -1278,17 +1291,7 @@ let checks_continuation = ((family, header)) =>
         tokens("let a = " ++ header ++ "1 + 1 in a"),
         tokens(apply_and_render(code, replace("1 + 1"))),
       );
-      switch (run_agent_action(code, replace("true + 1"))) {
-      | Error(Action.Failure.Composition_action_failure(message)) =>
-        check(
-          bool,
-          "static error",
-          true,
-          String.is_substring(message, ~substring="static error"),
-        )
-      | Error(e) => fail(Action.Failure.show(e))
-      | Ok(z) => fail("accepted " ++ render_zipper(z))
-      };
+      expect_static_error(code, replace("true + 1"));
     },
   );
 
@@ -1310,6 +1313,33 @@ let static_error_tests = (
           code,
           Update(Body, "a", "true + 1; theorem t = true in a"),
           "ill-typed first expression",
+        );
+      },
+    ),
+    test_case(
+      "a clause checks every header up to the preserved continuation",
+      `Quick,
+      () => {
+        let replace = (header): Action.Structural.t =>
+          Update(BindingClause, "a", header);
+        check_rendered(
+          "keep errors in the continuation out of the check",
+          "use Float in theorem t = true in use Bool in 1",
+          apply_and_render(
+            "let a = 1 in use Bool in 1",
+            replace("use Float in theorem t = true in"),
+          ),
+        );
+        List.iter(
+          [
+            "use Bool in theorem t = true in",
+            "theorem t = true in use Bool in",
+            "hide true + 1 in theorem t = true in",
+            "theorem t = true in hide true + 1 in",
+            "let a : Missing = 1 in theorem t = true in",
+          ],
+          ~f=header =>
+          expect_static_error("let a = 1 in 1", replace(header))
         );
       },
     ),
