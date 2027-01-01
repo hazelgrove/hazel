@@ -401,6 +401,29 @@ An escaped backtick cannot open a span. Two backslashes escape each other.
   [1]
   $ mv README.bak README.md
 
+Wrapping or quoting a link preserves its target and the line of the opener.
+
+  $ cp README.md README.bak
+  $ for prefix in '' '> '; do
+  >   for wrap in '' yes; do
+  >     for start in '[x](' '[x]:'; do
+  >       case "$start" in
+  >         '[x](') end=')' ;;
+  >         '[x]:') end='' ;;
+  >       esac
+  >       {
+  >         printf '%s%s\n%s\n' "$prefix" '[x]' "$prefix"
+  >         printf '%s%s' "$prefix" "$start"
+  >         if test -n "$wrap"; then printf '\n%s' "$prefix"; fi
+  >         printf 'missing.md%s\n' "$end"
+  >       } > README.md
+  >       if ./check_docs.exe . > diagnostics 2>&1; then exit 1; fi
+  >       grep -Fq 'README.md:3: broken link `missing.md`' diagnostics || exit 1
+  >     done
+  >   done
+  > done
+  $ mv README.bak README.md
+
 A virtual library is a dependency of its implementation, even without a
 libraries field. Both ends of the arrow already occur in the diagram.
 
