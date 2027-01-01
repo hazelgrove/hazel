@@ -357,6 +357,8 @@ let inspector_text = node => {
   |> String.concat(~sep=" ");
 };
 
+let words_of = view => view |> H.unsafe_convert_exn |> inspector_text;
+
 let editor_statics =
     (~settings=CoreSettings.on, ~is_dynamic_term=false, ~stitch=Fn.id, z) =>
   Haz3lcore.CachedStatics.init(

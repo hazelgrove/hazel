@@ -124,11 +124,12 @@ let introduced_labels_parts =
     ]
   };
 
-let cls_view = (ci: Info.t): Node.t => {
+let cls_view =
+    (~projector: option(Haz3lcore.Base.projector), ci: Info.t): Node.t => {
   let cls = ci |> Info.cls_of;
   let cls_text =
-    switch (Info.projector_kind_of(ci)) {
-    | Some(kind) => "Projector (" ++ ProjectorKind.show(kind) ++ ")"
+    switch (projector) {
+    | Some({ kind, _ }) => ProjectorKind.label(kind)
     | None =>
       switch (cls) {
       | Typ(EmptyHole)
@@ -157,7 +158,7 @@ let ctx_toggle = (~globals: Globals.t): Node.t =>
     //[text("Γ")],
   );
 
-let term_view = (~globals: Globals.t, ~status, ci) => {
+let term_view = (~globals: Globals.t, ~status, ~projector, ci) => {
   /* Drv(_) sorts have verbose type-level names like "DrvJdmt"/"DrvProp"
      via Sort.to_string (needed for pretty-printing `DrvQuoteTy`). For the
      inspector header we prefer the terse form ("Jdmt", "Prop", ...),
@@ -178,7 +179,7 @@ let term_view = (~globals: Globals.t, ~status, ci) => {
       ctx_toggle(~globals),
       div_c("term-tag", [text(sort_text)]),
       div_c("divider", [text("/")]),
-      cls_view(ci),
+      cls_view(~projector, ci),
     ],
   );
 };
@@ -2018,6 +2019,7 @@ let inspector_view =
     (
       ~globals: Globals.t,
       ~entry_value,
+      ~projector,
       ~projector_error: option(Haz3lcore.ProjectorBase.error),
       ~folded_error_ids,
       ~syntax_err,
@@ -2043,7 +2045,7 @@ let inspector_view =
           ? warnc : okc;
   div(
     ~attrs=[Attr.id("cursor-inspector"), clss([status])],
-    [term_view(~globals, ~status, ci)]
+    [term_view(~globals, ~status, ~projector, ci)]
     @ Option.to_list(syntax_err)
     @ contents
     @ hidden_errors_view(~own_error, folded_error_ids),
@@ -2061,25 +2063,29 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
         [div_c("icon", [Icons.magnify]), text(err)],
       ),
     ]);
-  /* Look up projector error for the indicated piece */
+  let (info, projector, syntax_err): (
+    _,
+    option(Haz3lcore.Base.projector),
+    option(Node.t),
+  ) =
+    switch (implied_hole(~quiver=globals.settings.quiver, cursor)) {
+    | Some(_) as hole => (hole, None, None)
+    | None => (
+        cursor.inspected,
+        Cursor.indicated_projector(cursor),
+        Option.bind(cursor.indicated_piece, ~f=syntax_error),
+      )
+    };
   let projector_err =
-    switch (cursor.indicated_piece, cursor.editor) {
-    | (Some(Projector({ id, _ })), Some(editor)) =>
+    switch (projector, cursor.editor) {
+    | (Some({ id, _ }), Some(editor)) =>
       Id.Map.find(editor.syntax.projector_errors, id)
-    | (Some(Projector(_)), None)
-    | (Some(Tile(_) | Grout(_) | Secondary(_)) | None, _) => None
+    | (None, _)
+    | (_, None) => None
     };
   if (!globals.settings.core.statics) {
     div_empty;
   } else {
-    let (info, syntax_err): (_, option(Node.t)) =
-      switch (implied_hole(~quiver=globals.settings.quiver, cursor)) {
-      | Some(_) as hole => (hole, None)
-      | None => (
-          cursor.inspected,
-          Option.bind(cursor.indicated_piece, ~f=syntax_error),
-        )
-      };
     switch (info) {
     | None => err_view("Whitespace or Comment")
     | Some(ci) =>
@@ -2087,8 +2093,10 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
         inspector_view(
           ~globals,
           ~entry_value=cursor.entry_value,
+          ~projector,
           ~projector_error=projector_err,
-          ~folded_error_ids=cursor.folded_error_ids,
+          ~folded_error_ids=
+            Option.is_some(projector) ? cursor.folded_error_ids : [],
           ~syntax_err,
           ci,
         ),
