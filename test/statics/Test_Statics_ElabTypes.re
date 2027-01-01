@@ -1263,7 +1263,20 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
     let rest = () => sub(like(ty, rs));
     let any = () =>
       pick([ty, Int, Bool, ...List.map(scope.vars, ~f=v => v.ty)], rs);
-    switch (Option.value_or_thunk(form, ~default=() => below(38, rs))) {
+    switch (Option.value_or_thunk(form, ~default=() => below(39, rs))) {
+    /* A function can return a local abstract type under either order
+       of the member that owns it and the value that uses it. */
+    | 38 =>
+      let owner = "module M = A";
+      let value = "let v = A.x";
+      let (first, last) =
+        below(2, rs) == 0 ? (owner, value) : (value, owner);
+      sp(
+        "(let f = fun (n : Int) -> module A : {type T; let x:T; let read:T -> Int} = {type T=Int; let x=n; let read(t)=t} in {%s; %s} in let p=f(%s) in p.M.read(p.v))",
+        first,
+        last,
+        sub(Int),
+      );
     /* A recursive function, or two that call each other. The first argument
        counts the calls down, so that each comes to an end. */
     | n when List.mem(recursive_forms, n, ~equal=Int.equal) =>
@@ -2489,6 +2502,13 @@ let tests = (
       "a module exports its owner and value together", `Quick, () =>
       List.iter(
         [
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let f3 = fun (n : Int) ->
+  module Local : Key = A in
+  {module M = Local; let key = Local.make(n)} in
+let p = f3(1) in
+p.M.read(p.key)|},
           {|type C = { type T; let v : T; let read : T -> Int } in
 let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
 let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
