@@ -1663,9 +1663,9 @@ let label_info_view =
         ),
       )
     | (EmptyHole, _) => div_ok([text("Fillable by any label")])
-    | (Many(_), _) => div_ok([text("Projection labels")])
     | (ExplicitNonlabel, _) => div_ok([text("Explicitly unlabeled entry")])
-    | (Invalid(_) | MultiHole(_), _) => div_ok([text(Cls.show(cls))])
+    | (Many(_) | Invalid(_) | MultiHole(_), _) =>
+      div_ok([text(Cls.show(cls))])
     }
   | Some(BadToken(token)) =>
     div_err([code(token), text("is not a valid label")])
