@@ -701,6 +701,28 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
         {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|},
       )
     ),
+    test_case(
+      "Definition-side tuple ascription orders recursive names",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "7",
+          "let x = 7 in let (f,x) = ((b=9,a=fun n -> x) : (a=Int -> Int,b=Int)) in f(0)",
+        );
+        parse_and_evaluate_test(
+          "(7, 9)",
+          "let x = 7 in let (f,x) = ((b=9,a=fun n -> if n < 1 then x else f(n - 1)) : (a=Int -> Int,b=Int)) in (f(2), x)",
+        );
+        parse_and_evaluate_test(
+          "(7, 9)",
+          "type T = (a=Int -> Int,b=Int) in let x = 7 in let (f,x) = ((b=9,a=fun n -> x) : T) in (f(0), x)",
+        );
+        parse_and_evaluate_test(
+          "(7, 9, 1)",
+          "let x = 7 in let ((f,x),y) = (((b=9,a=fun n -> x),1) : ((a=Int -> Int,b=Int),Int)) in (f(0), x, y)",
+        );
+      },
+    ),
     ...stops_at_the_cast
        @ whole_has_the_outer_type
        @ waits_where_the_label_is_hidden,

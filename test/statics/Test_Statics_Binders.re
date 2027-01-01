@@ -607,6 +607,27 @@ let tests = (
         | _ => Alcotest.fail("expected let")
         }
       ),
+      Alcotest.test_case(
+        "Source grouping follows definition-side type labels", `Quick, () =>
+        switch (
+          AtOnce.exp(
+            "let (f,x) = ((b=9,a=fun n -> x) : (a=Int -> Int,b=Int)) in f",
+          ).
+            term
+        ) {
+        | Let(p, d, _) =>
+          Alcotest.(
+            check(
+              list(string),
+              "recursive names",
+              ["f"],
+              List.map(RecursiveBinding.group(p, d).functions, ~f=fst),
+            )
+          )
+        /* Only the source let exposes both inputs to grouping. */
+        | _ => Alcotest.fail("expected let")
+        }
+      ),
     ],
     group_law(
       "A plain edit preserves the functions and their marks",
