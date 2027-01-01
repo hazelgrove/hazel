@@ -11,6 +11,7 @@ let literal = testable(L.pp_literal, L.equal_literal);
 
 let info_of_seg = (syntax: Segment.t): ProjectorBase.info => {
   id: Id.invalid,
+  program_value: false,
   syntax,
   statics: None,
   dynamics: None,
