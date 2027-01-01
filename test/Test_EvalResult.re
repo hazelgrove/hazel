@@ -178,13 +178,13 @@ let check_result_hidden_by_settings = () => {
   );
 };
 
-let calculate = (~queue_worker=None, model, term) => {
+let calculate = (~queue_worker=None, ~dynamics=true, model, term) => {
   open Language;
   let settings = {
     ...CoreSettings.off,
     statics: true,
     elaborate: true,
-    dynamics: true,
+    dynamics,
   };
   Web.EvalResult.Update.calculate(
     ~settings,
@@ -312,6 +312,40 @@ let test_unmatched_literal = () => {
       "let y = 5 in let f = fun 3 -> y in f(2)",
     ],
   );
+};
+
+/* The errors kept from before evaluation was switched off can be of a program
+   that has changed since. */
+let test_errors_without_evaluation = () => {
+  let count = model =>
+    Language.Id.Map.length(Web.EvalResult.Model.runtime_errors(model));
+  let program = Test_Evaluator_Prelude.parse_exp("1 / 0");
+  let on = calculate(Web.EvalResult.Model.init, program);
+  check(int, "with evaluation", 1, count(on));
+  let edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=0, ~to_=1, program);
+  let pending = calculate(~queue_worker=Some(_ => ()), on, edited);
+  let timed_out =
+    Web.EvalResult.Update.update(
+      ~settings=Web.Settings.Model.init,
+      UpdateResult(ResultFail(Timeout)),
+      pending,
+    ).
+      model;
+  let failed = calculate(~queue_worker=Some(_ => ()), timed_out, edited);
+  let successful = calculate(on, edited);
+  check(
+    list(int),
+    "edit, timeout, successful edit and undo",
+    [0, 0, 0, 1],
+    List.map(
+      [pending, failed, successful, calculate(successful, program)],
+      ~f=count,
+    ),
+  );
+  let off = calculate(~dynamics=false, on, program);
+  check(int, "without", 0, count(off));
+  check(int, "and with it again", 1, count(calculate(off, program)));
 };
 
 /* A result still knows which value was missed when the coverage
@@ -506,6 +540,22 @@ let tests = (
       check_message_alone(UnknownException("boom"), "boom")
     ),
     test_case(
+      "a program nested too deeply to check shows only a message", `Quick, () =>
+      check_message_alone(
+        NestedTooDeeply(Checking),
+        "This program is nested too deeply to be checked",
+      )
+    ),
+    test_case(
+      "a program nested too deeply to evaluate shows only a message",
+      `Quick,
+      () =>
+      check_message_alone(
+        NestedTooDeeply(Evaluation),
+        "This program is nested too deeply to be evaluated",
+      )
+    ),
+    test_case(
       "an evaluator error shows only its message",
       `Quick,
       () => {
@@ -570,6 +620,11 @@ let tests = (
       constructor_collisions,
     ),
     test_case(
+      "no runtime errors while evaluation is off",
+      `Quick,
+      test_errors_without_evaluation,
+    ),
+    test_case(
       "unmatched values are identified at the result, including inside a tuple",
       `Quick,
       test_unmatched,
@@ -588,6 +643,92 @@ let tests = (
       "an edit during an evaluation: marks and cache",
       `Quick,
       test_superseded_evaluation,
+    ),
+    test_case(
+      "a program too deep to check says so until another one can be",
+      `Quick,
+      () => {
+        open Language;
+        let asked = ref(0);
+        let calculate = (statics, model) =>
+          Web.EvalResult.Update.calculate(
+            ~settings=CoreSettings.on,
+            ~queue_worker=Some(_ => incr(asked)),
+            ~is_edited=true,
+            statics,
+            model,
+          );
+        let update = (action, model) =>
+          Web.EvalResult.Update.update(
+            ~settings=Web.Settings.Model.init,
+            action,
+            model,
+          ).
+            model;
+        let checked = text =>
+          Haz3lcore.CachedStatics.init_from_term(
+            ~settings=CoreSettings.on,
+            ~is_dynamic_term=false,
+            Exp.fresh(Atom(String(text))),
+          );
+        let shows = (what, expected, model: Web.EvalResult.Model.t) =>
+          check(
+            string,
+            what,
+            expected,
+            switch (Util.Calc.get_value(model.result)) {
+            | ResultFail(error) => Web.EvalResult.View.error_msg(error)
+            | ResultPending(_) => "pending"
+            | ResultOk(_) => "a result"
+            },
+          );
+        let too_deep = "This program is nested too deeply to be checked";
+        let first = checked("one");
+        let model = calculate(first, Web.EvalResult.Model.init);
+        shows("a program that can be checked", "pending", model);
+        check(int, "asked for its result", 1, asked^);
+        let model = calculate(Haz3lcore.CachedStatics.too_deep, model);
+        shows("one that is too deep", too_deep, model);
+        /* Late messages for the first program must not overwrite the message. */
+        let answer =
+          ProgramResult.ResultOk(
+            ProgramResult.{
+              result: Exp.fresh(EmptyHole),
+              state: EvaluatorState.empty,
+            },
+          );
+        let batch: IncrEval.outbox(EvaluatorState.t) = {
+          ...IncrEval.empty_outbox,
+          current:
+            Some({
+              id: Exp.rep_id(first.term),
+              state: EvaluatorState.empty,
+            }),
+        };
+        let model = update(StartStreamingEval, model);
+        shows("after a late start", too_deep, model);
+        let model = update(MergeStreamingEval(batch), model);
+        check(
+          bool,
+          "no late batch",
+          true,
+          Option.is_none(Util.Calc.get_saved(None, model.streaming_outbox)),
+        );
+        let model =
+          model
+          |> update(UpdateResult(answer))
+          |> calculate(Haz3lcore.CachedStatics.too_deep);
+        shows("after late messages for another program", too_deep, model);
+        check(int, "nothing more was asked", 1, asked^);
+        let model = calculate(checked("two"), model);
+        shows("the next program", "pending", model);
+        check(int, "asked for that one's result", 2, asked^);
+        shows(
+          "its result",
+          "a result",
+          update(UpdateResult(answer), model),
+        );
+      },
     ),
   ],
 );

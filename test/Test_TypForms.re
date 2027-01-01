@@ -36,6 +36,7 @@ let variant = (c, arg) =>
    function, so each use has ids of its own. */
 let forms = (): list((string, Typ.t)) => [
   ("unknown", unknown()),
+  ("dynamic", t(Unknown(Dynamic))),
   ("synswitch", t(Unknown(SynSwitch))),
   ("hole", t(Unknown(Hole(EmptyHole)))),
   ("invalid", t(Unknown(Hole(Invalid("Nope"))))),
@@ -251,9 +252,9 @@ let classification_tests = [
     "which forms each predicate accepts",
     `Quick,
     () => {
-      check_holding("is_arrow", ["arrow"], Typ.is_arrow);
-      check_holding("is_sig", ["signature"], Typ.is_sig);
-      check_holding("is_void", ["bad sum", "void"], Typ.is_void);
+      check_holding("is_arrow", ["arrow"], Typ.written_arrow);
+      check_holding("is_sig", ["signature"], Typ.written_sig);
+      check_holding("is_void", ["bad sum", "void"], Typ.written_void);
       check_holding("is_syn", ["synswitch"], Typ.is_syn);
       check_holding("is_syn_switch", ["synswitch"], Typ.is_syn_switch);
       check_holding("is_syn_plus", ["synswitch"], Typ.is_syn_plus);
@@ -278,8 +279,13 @@ let classification_tests = [
         !List.is_empty(Typ.free_vars(ty))
       );
       check_holding(
-        "has an unknown",
+        "has a type hole",
         ["unknown", "synswitch", "hole", "invalid", "signature"],
+        Typ.has_hole,
+      );
+      check_holding(
+        "has an unknown",
+        ["unknown", "dynamic", "synswitch", "hole", "invalid", "signature"],
         Typ.has_unknown,
       );
     },
@@ -290,13 +296,93 @@ let classification_tests = [
         bool,
         n,
         true,
-        String.length(Typ.show_cls(Typ.cls_of_term(ty.term))) > 0,
+        String.length(Typ.show_cls(Typ.cls_of_term(Typ.written_term(ty))))
+        > 0,
       )
     )
   ),
 ];
 
 let law_tests = [
+  test_case(
+    "a type argument group is neither a hole nor a product",
+    `Quick,
+    () => {
+      let args = [int_(), bool_()];
+      let group = t(TypTuple(args));
+      let (ctx, alias) = through_alias(group);
+      check(
+        bool,
+        "known arguments",
+        false,
+        Typ.is_unknown(Ctx.empty, group),
+      );
+      check(
+        bool,
+        "product classification",
+        true,
+        Poly.equal(Typ.tuple_type(Ctx.empty, group), Typ.NoTuple),
+      );
+      check(
+        bool,
+        "arguments and their annotations through a name",
+        true,
+        Poly.equal(Typ.view(ctx, alias), Typ.View.TypTuple(args)),
+      );
+    },
+  ),
+  test_case("an unbound name remains a variable", `Quick, () =>
+    switch (Typ.view(Ctx.empty, var("free"))) {
+    | Variable(x, []) =>
+      check(string, "free name", "free", TyVar.written(x))
+    | _ => fail("expected the free variable without arguments")
+    }
+  ),
+  test_case(
+    "a variable keeps each argument group in application order",
+    `Quick,
+    () => {
+      let (ctx, h, _) =
+        Typ.bind_tvar(
+          Ctx.empty,
+          ~name=name("H"),
+          ~typ_kind=Arrow([Type, Type], Arrow([Type], Type)),
+          tvar("H"),
+          Abstract,
+        );
+      let fn = t(TypParamAp(t(Var(h)), pair()));
+      switch (Typ.view(ctx, t(TypParamAp(fn, bool_())))) {
+      | Variable(x, [first, second]) =>
+        check(bool, "callee", true, TyVar.equal(h, x));
+        same("first group", pair(), first);
+        same("second group", bool_(), second);
+      | _ => fail("expected H(Int, Bool)(Bool) with two argument groups")
+      };
+    },
+  ),
+  test_case(
+    "a lone deferral has the empty hole as its head",
+    `Quick,
+    () => {
+      let ty = deferred();
+      let hole = t(Unknown(Hole(EmptyHole)));
+      let empty = head =>
+        Poly.equal(Typ.written_term(hole), Typ.written_term(head));
+      check(bool, "head", true, empty(Typ.head(Ctx.empty, ty)));
+      check(
+        bool,
+        "matched head",
+        true,
+        empty(MatchedTyp.head(Ctx.empty, ty)),
+      );
+      check(
+        bool,
+        "view",
+        true,
+        Poly.equal(Typ.view(Ctx.empty, ty), Typ.view(Ctx.empty, hole)),
+      );
+    },
+  ),
   test_case(
     "each form equals, meets and differs from itself not at all", `Quick, () =>
     each((n, ty) => {
@@ -415,6 +501,35 @@ let law_tests = [
         check(bool, n, false, Option.is_some(Typ.folded(ctx(), ty)));
       }
     )
+  ),
+  test_case("an alias preserves the view, including its parts", `Quick, () =>
+    each((n, ty) => {
+      let (ctx, alias) = through_alias(ty);
+      check(
+        bool,
+        n,
+        true,
+        Poly.equal(Typ.view(ctx, ty), Typ.view(ctx, alias)),
+      );
+    })
+  ),
+  test_case(
+    "a hidden type function keeps its path and its arguments",
+    `Quick,
+    () => {
+      let member = tp(Param(tvar("F"), [tvar("a")]));
+      let typ = signature([sig_item(SigType(member, None))]);
+      let (ctx, m) =
+        Typ.bind_var(Ctx.empty, ~name="m", ~id=Id.mk(), ~typ, ());
+      let path = Typ.project(t(Var(m)), ["F"]);
+      let ctx = Ctx.extend_alias(ctx, name("A"), Id.mk(), path);
+      switch (Typ.view(ctx, t(TypParamAp(var("A"), int_())))) {
+      | Hidden(owner, [arg]) =>
+        same("member", path, owner);
+        same("argument", int_(), arg);
+      | _ => fail("expected m.F applied to Int")
+      };
+    },
   ),
   test_case("reducing is stable on its own result", `Quick, () =>
     each((n, ty) => {
@@ -589,8 +704,8 @@ let constructor_tests = [
       let trees = "type T(a) = + E + N(a, T(a)) in type A = T(Int) in type B = A in type R = + Z + S(R) in type Q = R in type P = Q";
       let payload = (ctr, name) => {
         let ctx = ctx_in(trees);
-        switch (Typ.head(ctx, Typ.resolve_vars(ctx, var(name)))) {
-        | { term: Sum(sm), _ } =>
+        switch (Typ.view(ctx, Typ.resolve_vars(ctx, var(name)))) {
+        | Sum(sm) =>
           Option.join(ConstructorMap.get_entry(ctr, sm))
           |> Option.value_map(~default="none", ~f=Typ.pretty_print)
         /* Each of these is a sum. */
@@ -715,7 +830,12 @@ let constructor_tests = [
         ConstructorStaticsHelpers.wrap_typ_param_aps(ctor, args).term;
       check(bool, "none", true, Stdlib.(wrap([]) == ctor.term));
       switch (wrap([int_()]), wrap([int_(), bool_()])) {
-      | (TypAp(_, one), TypAp(_, { term: TypTuple(two), _ })) =>
+      | (TypAp(_, one), TypAp(_, args)) =>
+        let two =
+          switch (Typ.written_term(args)) {
+          | TypTuple(ts) => ts
+          | _ => fail("expected a type tuple")
+          };
         same("one", int_(), one);
         check(int, "two", 2, List.length(two));
       /* A wildcard on purpose: any shape but the two applications means the
@@ -765,7 +885,11 @@ let shape_tests = [
       each((n, ty) => {
         let expands = arg =>
           Option.is_some(
-            TypDeferral.expand(~annotation=ty.annotation, var("F"), arg),
+            TypDeferral.expand(
+              ~annotation=Grammar.written(ty).annotation,
+              var("F"),
+              arg,
+            ),
           );
         check(bool, n, TypDeferral.has_deferral(ty), expands(ty));
         /* A group with one deferred slot binds one argument. */
@@ -780,7 +904,11 @@ let shape_tests = [
         ignore(TypDeferral.expand_ap(t(TypParamAp(ty, deferred()))));
         /* The binder is named apart from whatever the type mentions. */
         ignore(
-          TypDeferral.expand(~annotation=ty.annotation, ty, deferred()),
+          TypDeferral.expand(
+            ~annotation=Grammar.written(ty).annotation,
+            ty,
+            deferred(),
+          ),
         );
       });
     },
@@ -1020,26 +1148,19 @@ let abbreviate_tests =
         );
       },
     ),
-    test_case(
-      "a cut still names an outer type apart",
-      `Quick,
-      () => {
-        let member = (x, ty) => sig_item(SigType(tvar(x), Some(ty)));
-        /* In a closed signature only a TypeMember can name a sibling. */
-        let inner =
-          t(
-            Sig(
-              Closed(
-                ClosedSig.of_items([
-                  member("T", int_()),
-                  member("U", var("T")),
-                ]),
-              ),
-            ),
-          );
-        abbreviated_typ(t(Sig(Open([member("T", inner)]))));
-      },
-    ),
+  ]
+  @ at_budgets("a cut still names an outer type apart", (~every) => {
+      let member = (x, ty) => sig_item(SigType(tvar(x), Some(ty)));
+      /* In a closed signature only a TypeMember can name a sibling. */
+      let check = items => {
+        let inner = t(Sig(Closed(ClosedSig.of_items(items))));
+        abbreviated_typ(~every, t(Sig(Open([member("T", inner)]))));
+      };
+      let items = [member("T", int_()), member("U", var("T"))];
+      check(items);
+      check(List.rev(items));
+    })
+  @ [
     test_case(
       "a list type applied to unit needs a space",
       `Quick,
@@ -1067,8 +1188,9 @@ let qcheck_room_enough =
   QuickAndSlow.law(
     ~quick=80,
     ~count=1000,
+    ~slow_cases=QCheck_Util.arb_typ_full(),
     "With room enough, a type is kept as it is",
-    QCheck_Util.arb_typ(~minimal_idents=true, 12),
+    QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
     ty =>
     String.equal(
       show_typ(ty),

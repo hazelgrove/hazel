@@ -111,8 +111,24 @@ let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
 };
 
 /* What the probe draws, inline and in its drawer. Embedded code is its text. */
+let text_seg: ProjectorBase.View.seg =
+    (
+      ~background as _=?,
+      ~classes as _=?,
+      ~text_only as _=?,
+      ~bare as _=?,
+      _,
+      seg,
+    ) =>
+  Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg));
 let view =
-    (~parent=_ => Ui_effect.Ignore, ~indication=None, info, model)
+    (
+      ~parent=_ => Ui_effect.Ignore,
+      ~indication=None,
+      ~view_seg=text_seg,
+      info,
+      model,
+    )
     : ProjectorBase.View.t =>
   ProbeProj.M.view({
     model,
@@ -120,16 +136,7 @@ let view =
     local: _ => Ui_effect.Ignore,
     parent,
     view_typ: ProjectorStubs.view_typ,
-    view_seg:
-      (
-        ~background as _=?,
-        ~classes as _=?,
-        ~text_only as _=?,
-        ~bare as _=?,
-        _,
-        seg,
-      ) =>
-      Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg)),
+    view_seg,
     status: {
       kind: Probe,
       sort: Exp,
@@ -253,9 +260,162 @@ let with_keyboard = (f: keyboard => unit): unit => {
   );
 };
 
+/* Code as the page draws it, with its classes */
+let drawn_seg: ProjectorBase.View.seg =
+    (
+      ~background as _=?,
+      ~classes=?,
+      ~text_only as _=?,
+      ~bare as _=?,
+      sort,
+      seg,
+    ) =>
+  Web.ProjectorView.simple_code(~classes?, Web.FontMetrics.init, sort, seg);
+
+let result_of = (src: string): Exp.t => {
+  let (_, elab) =
+    StandaloneProgram.statics_and_elab(
+      Test_Evaluator_Prelude.parse_exp(src),
+    );
+  Test_Evaluator_Prelude.evaluate(elab);
+};
+
+let text_of = (nodes: list(H.t)): string =>
+  nodes
+  |> List.map(~f=H.inner_text)
+  |> String.concat
+  /* the zero-width space after a line of code */
+  |> String.substr_replace_all(~pattern="\xE2\x80\x8B", ~with_="")
+  |> String.filter(~f=c => !Char.is_whitespace(c));
+
+/* A sample's text, and what of it is drawn as an error, without the spaces */
+let marked = (node: H.t): (string, string) => (
+  text_of([node]),
+  text_of(H.select(node, ~selector=".runtime-error > .token")),
+);
+let sample = pair(string, string);
+
+let failed_operations = [
+  test_case(
+    "a failed operation in a sample is shown and marked, or says why",
+    `Quick,
+    () => {
+      let at = (width, src, expected) => {
+        let (seg, w, classes) =
+          ProbeUtil.marked_seg_of(
+            ProjectorInfo.utility_shown,
+            width,
+            result_of(src),
+          );
+        let msg = Printf.sprintf("%s in %d columns", src, width);
+        let node = H.unsafe_convert_exn(drawn_seg(~classes, Exp, seg));
+        check(sample, msg, expected, marked(node));
+        check(bool, msg ++ " fits", true, w <= width);
+      };
+      at(12, "10 / 0", ("10/0", "10/0"));
+      at(6, "10 / 0", ("10/0", "10/0"));
+      at(5, "10 / 0", ("divi…", "divi…"));
+      /* The words are shorter than the call. */
+      let call = {|string_sub("a long text", 5, 99)|};
+      at(
+        50,
+        call,
+        ({|string_sub("alongtext",5,99)|}, {|string_sub("alongtext",5,99)|}),
+      );
+      at(12, call, ("outofrange", "outofrange"));
+      /* Nothing else is marked, also not the same 0 before it. */
+      at(12, "let n = 0 in (n, 1 / n)", ("(0,1/0)", "1/0"));
+      at(12, "[1 / 0]", ("[1/0]", "1/0"));
+      at(12, "10 / 2", ("5", ""));
+      /* Its labels and = signs too. The parentheses are the printer's own, and
+         get their color with the sample. */
+      let compared = "(a=1,b=2)==(a=1,c=2)";
+      at(50, compared, (compared, "a=1,b=2==a=1,c=2"));
+    },
+  ),
+  test_case(
+    "among the samples of a call the failed one is marked",
+    `Quick,
+    () => {
+      let info = probe([result_of("10 / 2"), result_of("10 / 0")]);
+      let samples = node =>
+        H.select(H.unsafe_convert_exn(node), ~selector=".value")
+        |> List.map(~f=marked);
+      let expected = [("5", ""), ("10/0", "10/0")];
+      let failed = node =>
+        List.length(
+          H.select(H.unsafe_convert_exn(node), ~selector=".value.failed"),
+        );
+      in_window(
+        Many,
+        () => {
+          let view = model => view(~view_seg=drawn_seg, info, model);
+          check(
+            list(sample),
+            "beside the code",
+            expected,
+            samples(Option.value_exn(view(plain).offside)),
+          );
+          check(
+            list(string),
+            "the failed sample explains itself on hover",
+            ["Division by zero has no result"],
+            H.select(
+              H.unsafe_convert_exn(Option.value_exn(view(plain).offside)),
+              ~selector=".value",
+            )
+            |> List.filter_map(~f=attribute(_, "title")),
+          );
+          check(
+            int,
+            "one failed",
+            1,
+            failed(Option.value_exn(view(plain).offside)),
+          );
+          check(
+            list(sample),
+            "in the drawer",
+            expected,
+            samples(
+              Option.value_exn(
+                view(update(info, SetDrawerMode(true), plain)).below,
+              ),
+            ),
+          );
+        },
+      );
+      /* A failed value stays so under a cast. */
+      let cast = G.asc(result_of("10 / 0"), IdTagged.FreshGrammar.Typ.int());
+      let chips =
+        Option.value_exn(
+          view(~view_seg=drawn_seg, probe([cast]), plain).offside,
+        );
+      check(
+        int,
+        "a failed value under a cast",
+        1,
+        List.length(
+          H.select(H.unsafe_convert_exn(chips), ~selector=".value.failed"),
+        ),
+      );
+      in_window(Single, () =>
+        check(
+          list(sample),
+          "the first alone",
+          [("5", "")],
+          samples(
+            Option.value_exn(view(~view_seg=drawn_seg, info, plain).offside),
+          ),
+        )
+      );
+    },
+  ),
+];
+
 let tests = (
   "ProbeDrawer",
-  [
+  failed_operations
+  @ [
     test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,
@@ -328,7 +488,13 @@ let tests = (
            which may drop focus. */
         let info = probe([table(2)]);
         let focus_after =
-            (~in_other_cell=false, ~indication, ~dropped, focused: string)
+            (
+              ~in_other_cell=false,
+              ~moved_to=?,
+              ~indication,
+              ~dropped,
+              focused: string,
+            )
             : string => {
           open Js_of_ocaml;
           let page =
@@ -336,7 +502,7 @@ let tests = (
               Js.Unsafe.eval_string(
                 {|((focused, probe, in_other_cell) => {
                   const page = {};
-                  const el = id => ({id, isConnected: true,
+                  const el = id => ({id, tagName: "DIV", isConnected: true,
                     focus() { page.active = this; }});
                   const all = {};
                   const get = id => all[id] ??= el(id);
@@ -347,7 +513,7 @@ let tests = (
                   page.active = get(focused);
                   /* the probe's double, in another cell; the render replaces it */
                   if (in_other_cell) {
-                    page.active = {id: probe, isConnected: false};
+                    page.active = {id: probe, tagName: "DIV", isConnected: false};
                     page.chevron = {closest: () => ({contains: () => false})};
                   }
                   return page;
@@ -376,21 +542,30 @@ let tests = (
               |> H.unsafe_convert_exn
               |> H.select_first_exn(~selector=".drawer-mode-toggle");
             let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
-            let press =
-              H.trigger(
-                chevron,
-                ~extra_fields=[
-                  ("preventDefault", nothing),
-                  ("stopPropagation", nothing),
-                  ("target", Js.Unsafe.get(page, "chevron")),
-                ],
-              );
-            press(~event_name="onmousedown");
-            press(~event_name="onpointerdown");
+            FakePage.check_mousedown_keeps_focus(chevron);
+            H.trigger(
+              chevron,
+              ~event_name="onpointerdown",
+              ~extra_fields=[
+                ("preventDefault", nothing),
+                ("stopPropagation", nothing),
+                ("target", Js.Unsafe.get(page, "chevron")),
+              ],
+            );
           });
           if (dropped) {
             Js.Unsafe.set(page, "active", Js.null);
           };
+          Option.iter(moved_to, ~f=((tag, id)) =>
+            Js.Unsafe.set(
+              page,
+              "active",
+              Js.Unsafe.obj([|
+                ("tagName", Js.Unsafe.inject(Js.string(tag))),
+                ("id", Js.Unsafe.inject(Js.string(id))),
+              |]),
+            )
+          );
           show_focus(() => ignore(FocusEffect.execute(): bool));
           Js.to_string(Js.Unsafe.get(active(), "id"));
         };
@@ -421,6 +596,28 @@ let tests = (
               focus_after(~indication, ~dropped=true, focused),
             );
           },
+        );
+        /* The next frame can find a new owner or just the page background. */
+        List.iter(["active-code-editor", Id.cls(info.id)], ~f=focused =>
+          List.iter(
+            [
+              ("INPUT", "other-input", "other-input"),
+              ("BODY", "", focused),
+              ("DIV", "page", focused),
+            ],
+            ~f=((tag, id, expected)) =>
+            check(
+              string,
+              focused ++ " moved to " ++ tag ++ " #" ++ id,
+              expected,
+              focus_after(
+                ~moved_to=(tag, id),
+                ~indication=None,
+                ~dropped=false,
+                focused,
+              ),
+            )
+          )
         );
         check(
           string,
