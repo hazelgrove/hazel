@@ -626,6 +626,26 @@ let examples = {
         },
       )
     }),
+    test("A type label never binds the root of a module path", () => {
+      let check = (source, free, deps) => {
+        let ty = parse_typ(source);
+        let names = vars => List.map(vars, ~f=TyVar.written);
+        Alcotest.(check(list(string)))(
+          source,
+          free,
+          names(Typ.free_vars(ty)),
+        );
+        Alcotest.(check(list(string)))(
+          source,
+          deps,
+          names(TypWalk.type_dependencies(ty)),
+        );
+      };
+      check("{type A=M.T; type M=Int}", ["M"], []);
+      check("{type A=(M,N,M.T); type M=Int}", ["N", "M"], ["N"]);
+      check("{module M:{type T}; type A=M.T; type M=Int}", [], []);
+      check("{module M:{type T}; type A=(M.T,M)}", ["M"], ["M"]);
+    }),
     test("Checking and naming choose the same first later T", () => {
       switch (
         Test_Statics_ParameterizedTypes.parse_menhir_exp(
