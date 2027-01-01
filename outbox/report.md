@@ -282,3 +282,77 @@ let () = {
     - Base: `edit=21,146,445`, `reeval=2,306,601`, `total=23,453,046` (identical across both runs).
     - Head: `edit=21,144,919`, `reeval=2,306,601`, `total=23,451,520` (identical across both runs; `-0.01%`).
 - **Could not measure**: Nothing left unmeasured for #3991.
+
+---
+
+## PR #3746 — Compare livelits by identity in probe binding contexts
+
+- **Claim**: Extracts probe-context comparison from `Statics.re` into `Ctx.same_entries`, checking `a.size == b.size` before walking entries (claimed constant-time rejection for unequal-size contexts) and comparing `LivelitEntry` by `phys_equal` instead of `Poly.equal` (avoiding an exception on functional values).
+- **Commits**:
+  - Merge base with `origin/dev`: `3f2e3abd536a9f3b49b07cca5365ecef1ccbcf82`
+  - PR head: `90d81eb61a6befa79eece54e80028a48051a9da2`
+- **Scratch benchmark (`bench_3746/bench3746.re`)**:
+```reason
+open Haz3lcore;
+
+let take_work = (): float =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
+
+let statics_of = (z: Zipper.t): CachedStatics.t =>
+  CachedStatics.init(
+    ~settings=EditorWork.settings,
+    ~is_dynamic_term=false,
+    ~stitch=Fun.id,
+    ~root=Exp,
+    z,
+  );
+
+let ann_rec_program = (n: int): string => {
+  let buf = Stdlib.Buffer.create(n * 64);
+  for (i in 0 to n - 1) {
+    Stdlib.Buffer.add_string(
+      buf,
+      Printf.sprintf(
+        "let f%d : Int -> Int = fun x -> if x == 0 then 0 else f%d(x - 1) in\n",
+        i, i,
+      ),
+    );
+  };
+  Stdlib.Buffer.add_string(buf, Printf.sprintf("f%d(1)", n - 1));
+  Stdlib.Buffer.contents(buf);
+};
+
+let measure_statics = (label, text) => {
+  let z = EditorWork.zipper_of(text);
+  ignore(take_work());
+  let st = statics_of(z);
+  let blocks = take_work();
+  Printf.printf("%s blocks=%.0f errors=%d\n", label, blocks, List.length(st.error_ids));
+};
+
+let () = {
+  ignore(statics_of(EditorWork.zipper_of("let w = 1 in w + 1")));
+  List.iter(
+    n => measure_statics(Printf.sprintf("ann_rec_%d", n), ann_rec_program(n)),
+    [50, 100],
+  );
+};
+```
+  (Also tested unannotated recursive `rec_50`/`rec_100`, `?`-annotated `same_50`/`same_100`, and shadowed `shadow_50`/`shadow_100`.)
+- **Commands**:
+  - `opam exec --switch=hazel-js-upgrade -- dune build --profile release ./bench_3746/bench3746.bc.js ./bench_ord/ord400.bc.js ./bench/scaling/scaling.bc.js`
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_3746/bench3746.bc.js` (twice on base, twice on head)
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_ord/ord400.bc.js` (twice on base, twice on head)
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench/scaling/scaling.bc.js --list` (on head: passed `Comparing unequal context sizes`)
+- **Results** (run 1 == run 2 on every measurement):
+  - Annotated recursive functions forcing `Ctx.same_entries` (`ann_rec`):
+    - `n=50`: `4,900,723 -> 4,900,723` (`0.0%`)
+    - `n=100`: `10,059,501 -> 10,059,501` (`0.0%`)
+  - Unannotated recursive (`rec`), `?`-annotated (`same`), shadowed (`shadow`) at `n=50` / `n=100`:
+    - `rec_50`: `5,343,426 -> 5,343,426`; `rec_100`: `10,902,949 -> 10,902,949` (`0.0%`)
+    - `same_50`: `3,957,550 -> 3,957,550`; `same_100`: `7,882,161 -> 7,882,161` (`0.0%`)
+    - `shadow_50`: `3,449,156 -> 3,449,156`; `shadow_100`: `6,945,545 -> 6,945,545` (`0.0%`)
+  - Ordinary 400-line key (`ord400`):
+    - Base (`3f2e3abd53`): `edit=21,146,445`, `reeval=2,306,601`, `total=23,453,046` (identical across both runs).
+    - Head (`90d81eb61a`): `edit=21,146,445`, `reeval=2,306,601`, `total=23,453,046` (identical across both runs; `0.0%`).
+- **Could not measure**: The PR's own `unequal_context_work` in `scaling.re` cannot run on the merge base because `Ctx.same_entries` did not exist there and `Poly.equal` on `LivelitEntry` raises `Invalid_argument("compare: functional value")`. In real Hazel programs, `onto` and `probe_ctx` never share an identical prefix of unequal length because each pattern binder carries a fresh `Id.t`.
