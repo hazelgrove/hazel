@@ -1208,26 +1208,36 @@ let module_self_reference = () => {
     ("N", false, "{ module N = { module X = { let x = N } } }"),
     ("A", false, "module A : { let x : Int } = { let x = A.x } in A"),
   ];
-  List.iter(
-    cases,
-    ~f=((name, call, code)) => {
-      let expected =
-        [name, "own definition"]
-        @ (call ? ["For example", "f(n)", name ++ ".f(n)"] : []);
-      let marked = find(infos(code), ~f=Info.is_error);
-      let text =
-        Haz3lcore.ErrorPrint.string_of_marks(marked, Info.marks_of(marked));
-      let shown =
-        H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, marked));
-      List.iter([text, shown], ~f=message =>
-        check(
-          bool,
-          code ++ " — " ++ message,
-          true,
-          in_order(expected, message),
-        )
-      );
-    },
+  let check_case = (~syntax_errors=0, (name, call, code)) => {
+    let expected =
+      [name, "own definition"]
+      @ (call ? ["For example", "f(n)", name ++ ".f(n)"] : []);
+    let (syntax, rest) =
+      List.partition_tf(infos(code), ~f=Info.is_syntax_error);
+    check(int, code, syntax_errors, List.length(syntax));
+    let marked = find(rest, ~f=Info.is_error);
+    let text =
+      Haz3lcore.ErrorPrint.string_of_marks(marked, Info.marks_of(marked));
+    let shown =
+      H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, marked));
+    List.iter([text, shown], ~f=message =>
+      check(
+        bool,
+        code ++ " — " ++ message,
+        true,
+        in_order(expected, message),
+      )
+    );
+  };
+  List.iter(cases, ~f=case => check_case(case));
+  /* The stray x breaks the pattern, but M still has its own diagnostic. */
+  check_case(
+    ~syntax_errors=1,
+    (
+      "M",
+      false,
+      "module M = { let f = fun n -> case n | M.A x => 1 end } in M",
+    ),
   );
   let outer = "module M = { let x = 1 } in module M = { let x = M.x } in M";
   check(bool, outer, false, List.exists(infos(outer), ~f=Info.is_error));

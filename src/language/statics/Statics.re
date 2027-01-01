@@ -547,6 +547,7 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
    exponential in the nesting of recursive lets (see Let). */
 let rec any_to_info_map =
         (
+          ~defining,
           ~only_type: bool,
           ~ctx: Ctx.t,
           ~ancestors,
@@ -560,11 +561,12 @@ let rec any_to_info_map =
   | _ when only_type => (CoCtx.empty, any, m)
   | Exp(e) =>
     let ({ co_ctx, _ }: Info.exp, elab, m) =
-      uexp_to_info_map(~ctx, ~ancestors, ~probe_ids, e, m);
+      uexp_to_info_map(~defining, ~ctx, ~ancestors, ~probe_ids, e, m);
     (co_ctx, Exp(elab), m);
   | Pat(p) =>
     let (info, elab, m) =
       upat_to_info_map(
+        ~defining,
         /* A pattern in a hole has no body in which to use its names. */
         ~warn_unused=false,
         ~only_type,
@@ -586,9 +588,18 @@ let rec any_to_info_map =
   | Drv(drv) =>
     let (co_ctx, m) = drv_to_info_map(drv, m, ~ctx, ~ancestors, ~sort=Jdmt);
     (co_ctx, Drv(drv), m);
-  | Rul(r) => rul_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, r, m)
+  | Rul(r) =>
+    rul_to_info_map(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids, r, m)
   | Mod(m_term) =>
-    mod_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, m_term, m)
+    mod_to_info_map(
+      ~defining,
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      ~probe_ids,
+      m_term,
+      m,
+    )
   | Sig(s_term) =>
     sig_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, s_term, m)
   | MPat(mp_term) =>
@@ -605,6 +616,7 @@ let rec any_to_info_map =
   }
 and multi =
     (
+      ~defining=[],
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -613,13 +625,14 @@ and multi =
       tms,
     )
     : (list(CoCtx.t), list(Any.t), Map.t) => {
+  let part =
+    any_to_info_map(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids);
   let (m, results) =
     List.fold_map(
       tms,
       ~init=m,
       ~f=(m, any) => {
-        let (co_ctx, any_elab, m) =
-          any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, any, m);
+        let (co_ctx, any_elab, m) = part(any, m);
         (m, (co_ctx, any_elab));
       },
     );
@@ -2321,6 +2334,8 @@ and uexp_to_info_map_core =
   /* Only expressions in a multi-hole survive elaboration. Their probes
      are still live, whether the hole is an expression or a module item. */
   let hole_parts = (~ctx, ~ancestors, m, tms) => {
+    let part =
+      any_to_info_map(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids);
     let (m, results) =
       List.fold_map(tms, ~init=m, ~f=(m, any: Any.t) =>
         switch (any) {
@@ -2338,8 +2353,7 @@ and uexp_to_info_map_core =
         | MPat(_)
         | Label(_)
         | Any(_) =>
-          let (co_ctx, _any_elab, m) =
-            any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, any, m);
+          let (co_ctx, _any_elab, m) = part(any, m);
           (m, (co_ctx, None));
         }
       );
@@ -6689,6 +6703,7 @@ and upat_to_info_map =
     | MultiHole(tms) =>
       let (co_ctxs, tms_elab, m) =
         multi(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -9421,6 +9436,7 @@ and variant_to_info_map =
 }
 and rul_to_info_map =
     (
+      ~defining,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9428,23 +9444,21 @@ and rul_to_info_map =
       r: Rul.t,
       m: Map.t,
     )
-    : (CoCtx.t, Any.t, Map.t) =>
+    : (CoCtx.t, Any.t, Map.t) => {
+  let part =
+    any_to_info_map(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids);
   /* These are stranded rules. MakeTerm absorbs the others into Match. */
   switch (r.term) {
   | Rules(scrut, []) =>
     /* With no rule delimiters, only the scrutinee has syntax and an id.
        A synthetic multihole here would have no representative. */
-    any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(scrut), m)
+    part(Exp(scrut), m)
   | Rules(scrut, rules) =>
     let tms =
       List.concat_map(rules, ~f=((p, e)) =>
         [Grammar.Pat(p), Grammar.Exp(e)]
       );
-    any_to_info_map(
-      ~only_type,
-      ~ctx,
-      ~ancestors,
-      ~probe_ids,
+    part(
       Exp({
         term: MultiHole([Exp(scrut), ...tms]),
         annotation: r.annotation,
@@ -9453,12 +9467,14 @@ and rul_to_info_map =
     );
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+      multi(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Rul(r), m);
   | Invalid(_) => (CoCtx.empty, Rul(r), m)
-  }
+  };
+}
 and mod_to_info_map =
     (
+      ~defining,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9488,19 +9504,19 @@ and mod_to_info_map =
       }),
       m,
     );
+  let part =
+    any_to_info_map(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids);
   switch (m_term.term) {
   | Invalid(_)
   | EmptyHole => (CoCtx.empty, Mod(m_term), add_mod_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+      multi(~defining, ~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Mod(m_term), add_mod_info(m));
   | ModLet(p, e)
   | ModRenamed(_, p, e) =>
-    let (co_ctx_e, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
-    let (co_ctx_p, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Pat(p), m);
+    let (co_ctx_e, _, m) = part(Exp(e), m);
+    let (co_ctx_p, _, m) = part(Pat(p), m);
     (CoCtx.union([co_ctx_e, co_ctx_p]), Mod(m_term), add_mod_info(m));
   | ModType(tp, t) =>
     let (d, m) =
@@ -9516,18 +9532,14 @@ and mod_to_info_map =
     (d.co_ctx, Mod(m_term), add_mod_info(m));
   | ModExp(e) =>
     /* Its expression's info is the item's: they share ids. */
-    let (co_ctx, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+    let (co_ctx, _, m) = part(Exp(e), m);
     (co_ctx, Mod(m_term), m);
   | ModuleMod(mp, e) =>
-    let (co_ctx_mp, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, MPat(mp), m);
-    let (co_ctx_e, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+    let (co_ctx_mp, _, m) = part(MPat(mp), m);
+    let (co_ctx_e, _, m) = part(Exp(e), m);
     (CoCtx.union([co_ctx_mp, co_ctx_e]), Mod(m_term), add_mod_info(m));
   | ModVal(_, e) =>
-    let (co_ctx, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+    let (co_ctx, _, m) = part(Exp(e), m);
     (co_ctx, Mod(m_term), add_mod_info(m));
   };
 }
