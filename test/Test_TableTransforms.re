@@ -64,18 +64,11 @@ let parse_table_tests = {
             [Some("x"), Some("y")],
             headers,
           );
-          check(int, "row count", 2, List.length(rows));
           check(
-            int,
-            "col count row 0",
-            2,
-            List.length(List.nth_exn(rows, 0)),
-          );
-          check(
-            int,
-            "col count row 1",
-            2,
-            List.length(List.nth_exn(rows, 1)),
+            list(list(testable_exp)),
+            "each cell stays in its row and column",
+            [[G.int(1), G.int(2)], [G.int(3), G.int(4)]],
+            rows,
           );
         | None => fail("Expected Some table data")
         };

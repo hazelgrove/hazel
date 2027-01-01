@@ -85,6 +85,7 @@ let suites =
       Test_LiveDrawers.tests,
       Test_ExerciseDrawers.tests,
       Test_ProjectorEdits.tests,
+      Test_ProjectorLaws.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
