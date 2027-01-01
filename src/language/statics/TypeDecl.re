@@ -439,12 +439,13 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               let t = walk(continue, t);
               let p = walk(continue, argument(ctx, t, p));
               let parts =
-                switch (Typ.strip_wrappers(p).term) {
-                | Prod(es) =>
+                switch (Typ.tuple_type(Typ.strip_wrappers(p))) {
+                | Entries(es) =>
                   Known.entries(
                     List.map(es, ~f=e => Known.at(TupleEntry.value(e))),
                   )
-                | _ => Known.nothing
+                | MayBeTuple
+                | NoTuple => Known.nothing
                 };
               Definition.argument(ctx, t, Path.ascribed(ctx, t, parts))
               |> Option.value_or_thunk(~default=() =>
