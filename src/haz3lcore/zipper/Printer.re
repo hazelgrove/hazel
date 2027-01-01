@@ -4,22 +4,11 @@ open Poly;
 let remove_projector: Piece.t => Segment.t =
   fun
   | Projector(pr) => Triggers.projector_to_invoke(pr)
-  | x => [x];
+  | (Tile(_) | Grout(_) | Secondary(_)) as p => [p];
 
-/* Restore the invocation text with the original term IDs. As in
-   Base.segment_to_string, restore manual triggers before descending
-   into children. Each pin wraps its target only once. */
-let invocations = (~refractors=[], segment: Segment.t) => {
-  let pending = ref(refractors);
-  segment
-  |> Segment.map_deep(seg => {
-       let (rest, seg) = Triggers.refractor_seg_to_seg(pending^, seg);
-       pending := rest;
-       List.concat_map(seg, ~f=remove_projector);
-     });
-};
+let invocations = ZipperBase.MapPiece.of_segment(remove_projector);
 
-let measured_no_projectors = segment =>
+let measured_no_projectors = (segment: Segment.t) =>
   invocations(segment)
   |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 

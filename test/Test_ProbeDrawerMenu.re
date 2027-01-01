@@ -115,6 +115,7 @@ let mk_info = (~statics, ~samples): ProjectorBase.info => {
         pinned_interval: None,
       }),
     elaborated: None,
+    program_value: false,
     utility: ProjectorInfo.utility_shown,
   };
 };
@@ -658,6 +659,7 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: None,
+          program_value: false,
           utility: ProjectorInfo.utility_shown,
         };
         let table_model = model_of_renderer("table");
@@ -674,16 +676,21 @@ let tests = (
             active_renderer: None,
             drawer_mode: true,
             auto_rich: true,
+            bare: false,
             rich_off: false,
           })
           |> ProbeProj.M.model_of_sexp;
-        List.iter([info, empty_info], ~f=i =>
-          check(
-            int,
-            "no automatic renderer uses ordinary height",
-            ProbeProj.DrawerHeight.compute(i),
-            Test_ProbeDrawer.drawer_rows(i, auto_rich_model),
-          )
+        check(
+          int,
+          "no automatic renderer uses ordinary height",
+          ProbeProj.DrawerHeight.compute(info),
+          Test_ProbeDrawer.drawer_rows(info, auto_rich_model),
+        );
+        check(
+          int,
+          "no row without dynamics and statics",
+          0,
+          Test_ProbeDrawer.drawer_rows(empty_info, auto_rich_model),
         );
       },
     ),

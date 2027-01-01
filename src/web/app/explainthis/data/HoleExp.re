@@ -9,7 +9,7 @@ let empty_hole_exps = {
 };
 
 let multi_hole_exp: form =
-  HoleTemplate.multi_hole_template(exp, MultiHoleExp);
+  HoleTemplate.multi_hole_template(exp, "expression", MultiHoleExp);
 
 let multi_hole_exps = {
   id: MultiHoleExp,
