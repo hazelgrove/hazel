@@ -8,15 +8,15 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 
 let with_clean_store = TestStore.with_clean_store;
 
-let run = (m: History.Model.t, action: Page.Update.t): History.Model.t =>
+let update = (m: History.Model.t, action: Page.Update.t) =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,
     m,
-  ).
-    model;
+  );
+let run = (m, action) => update(m, action).model;
 let run_all = (m, actions) => List.fold(actions, ~init=m, ~f=run);
 
 /* As on a page load: the slide each mode opens at first, unless stored. */
@@ -699,6 +699,15 @@ let share_link_keeps_the_text_at_its_conversation_key =
     );
   });
 
+let confirming = f => {
+  let yes = Js_of_ocaml.Js.(wrap_callback(_ => _true));
+  FakePage.with_props(
+    FakePage.window,
+    [("confirm", Js_of_ocaml.Js.Unsafe.inject(yes))],
+    f,
+  );
+};
+
 /* Answers the browser's prompts in turn. */
 let answering = (answers: list(string), f) => {
   let left = ref(answers);
@@ -743,7 +752,7 @@ let named = (m: History.Model.t, i: int, name: string): History.Model.t => {
 
 /* An undo entry holds no conversation. While another mode is on screen, a
    slide's is stored under the name it had last. */
-let undo_of_a_rename_after_a_mode_switch =
+let rename_after_a_mode_switch =
   with_clean_store(() => {
     let m = run_all(open_in(Scratch), [paste, Save]);
     let m =
@@ -759,7 +768,7 @@ let undo_of_a_rename_after_a_mode_switch =
     let back =
       run_all(m, [switch_mode(Documentation), undo, switch_mode(Scratch)]);
     check("return to Scratch", "Renamed", back);
-    check("and of the rename", "Scratchpad 1", run(back, undo));
+    check("undo leaves the new name", "Renamed", run(back, undo));
   });
 
 /* A new name must not only differ from the others: the slide list, and each
@@ -808,8 +817,7 @@ let conversation_after_reload = (m: History.Model.t) => {
 /* A slide called "<name>:agent" would have its text stored under the key of
    the conversation of "<name>", which is not written again after an undo, as
    it has not changed. The second name is for when the first is refused. */
-let renamed_and_undone = (~renames: list(string), ()) => {
-  let name = "Scratchpad 1";
+let renamed_and_undone = (~renames: list(string), ~expected, ()) => {
   let m = say(open_in(Scratch));
   Page.Store.save(m.current);
   let rename = (m, to_) => {
@@ -833,8 +841,8 @@ let renamed_and_undone = (~renames: list(string), ()) => {
     );
   check(
     list(string),
-    "the name is back",
-    [name],
+    "only the last rename is undone",
+    [expected],
     ScratchMode.Model.scratchpad_names(scratchpads(m)),
   );
   check(
@@ -1057,8 +1065,63 @@ module Law = {
       let+ change = edit;
       [GoToMode(Scratch), change, Reply, Delete, Reply, Undo, Redo, Undo];
     };
-    /* Restore an edit through deletion. Then interleave a derivation
-       addition and an edit to a surviving slide before undoing both. */
+    /* An intervening edit leaves the deletion available and the addition final. */
+    let interrupted = {
+      let* change = edit;
+      let+ other = edit;
+      [
+        GoTo(1),
+        change,
+        Delete,
+        other,
+        Undo,
+        Undo,
+        GoTo(0),
+        Undo,
+        Add(NewCode),
+        GoTo(0),
+        change,
+        Undo,
+        GoTo(3),
+        Undo,
+      ];
+    };
+    /* Restore from a different position, with the old name already in use. */
+    let reused = {
+      let* change = edit;
+      let+ other = edit;
+      [
+        GoTo(1),
+        change,
+        Delete,
+        GoTo(1),
+        Rename("Two"),
+        other,
+        Undo,
+        Redo,
+        Undo,
+        Undo,
+        GoTo(2),
+        Undo,
+        Redo,
+      ];
+    };
+    /* Switching away ends an addition or rename, even on returning. */
+    let visit = {
+      let+ change = oneof_list([Add(NewCode), Add(NewDrv), Rename("New")]);
+      [
+        GoTo(1),
+        change,
+        Undo,
+        Redo,
+        GoTo(0),
+        GoTo(1),
+        Undo,
+        GoTo(3),
+        Undo,
+      ];
+    };
+    /* Restore an edit through deletion, then visit a new derivation. */
     let layout = {
       let* change = edit;
       let+ other = edit;
@@ -1095,8 +1158,11 @@ module Law = {
       ~print=QCheck.Print.list(show_step),
       ~shrink=QCheck.Shrink.list,
       quick
-        ? oneof([across_reply, replace_only])
+        ? oneof([interrupted, across_reply, replace_only])
         : oneof_weighted([
+            (1, interrupted),
+            (1, reused),
+            (1, visit),
             (1, layout),
             (1, replace_only),
             (1, across_reply),
@@ -1235,7 +1301,9 @@ module Law = {
      independent of names, shifting positions and the page's history. */
   type subject =
     | Program(int)
-    | Names(string);
+    | Names(string)
+    | Removal(string)
+    | Replacement(string);
   type revision = {
     subject,
     destination: int,
@@ -1307,21 +1375,52 @@ module Law = {
     | Exercise(_) => false
     };
 
+  /* An addition or rename lives for one turn. A replacement that has
+     since been used is a slide in its own right. */
+  let advance = t => {
+    let keep = r =>
+      switch (r.subject) {
+      | Names(_) => false
+      | _ => true
+      };
+    let remember = r =>
+      switch (r.subject) {
+      | Replacement(p) => {
+          ...r,
+          subject: Removal(p),
+        }
+      | _ => r
+      };
+    {
+      ...t,
+      undo: List.filter(t.undo, ~f=keep) |> List.map(~f=remember),
+      redo: List.filter(t.redo, ~f=keep),
+    };
+  };
+
   let record = (t, subject, now) => {
     let revision = {
       subject,
       destination: current(now).number,
       previous: t.now,
     };
-    (
-      [revision, ...t.undo],
-      List.filter(t.redo, ~f=r => !Poly.equal(r.subject, subject)),
-    );
+    let branches = r =>
+      switch (subject, r.subject) {
+      | (Program(i), Program(j)) => i == j
+      | (
+          Names(p) | Removal(p) | Replacement(p),
+          Names(q) | Removal(q) | Replacement(q),
+        ) =>
+        String.equal(p, q)
+      | _ => false
+      };
+    ([revision, ...t.undo], List.filter(t.redo, ~f=r => !branches(r)));
   };
 
   /* `known` tells what becomes of what was seen before by the action itself. */
   let act = (~known=Fn.id, ~step=?, t: t, action): t => {
-    let page = run(t.page, action);
+    let result = update(t.page, action);
+    let page = result.model;
     let (here, text) = on_screen(page);
     let before = known(t.now.seen);
     let seen =
@@ -1342,7 +1441,8 @@ module Law = {
               text,
             },
           ];
-    let historic = !phys_equal(page.undo_stack, t.page.undo_stack);
+    let historic = result.historic;
+    let t = historic || !Poly.equal(here, t.now.here) ? advance(t) : t;
     if (Option.exists(step, ~f=expected => !Bool.equal(expected, historic))) {
       QCheck.Test.fail_reportf(
         "wrong history step for %s",
@@ -1358,12 +1458,13 @@ module Law = {
         let subject =
           switch (action, here) {
           | (
-              Editors(
-                Scratch(AddSlide | AddDrvSlide | RenameSlide | DeleteSlide),
-              ),
+              Editors(Scratch(AddSlide | AddDrvSlide | RenameSlide)),
               Slide(prefix, _),
             ) =>
             Names(prefix)
+          | (Editors(Scratch(DeleteSlide)), Slide(prefix, _)) =>
+            List.count(t.now.seen, ~f=belongs(prefix)) == 1
+              ? Replacement(prefix) : Removal(prefix)
           | _ => Program(current(now).number)
           };
         record(t, subject, now);
@@ -1382,7 +1483,7 @@ module Law = {
 
   /* An edit restores text by number. A layout step restores names and
      membership, with today's programs for every surviving slide. */
-  let restore = (now, { subject, previous, _ }) => {
+  let restore = (~back, ~on_page, now, { subject, previous, _ }) => {
     let by_number = (v, s) => List.find(v.seen, ~f=x => x.number == s.number);
     switch (subject) {
     | Program(n) =>
@@ -1399,6 +1500,39 @@ module Law = {
               : s
           ),
       };
+    | Removal(prefix) when back =>
+      let removed = current(previous);
+      let old = List.filter(previous.seen, ~f=belongs(prefix));
+      let i =
+        List.findi_exn(old, ~f=(_, s) => s.number == removed.number) |> fst;
+      let others = List.filter(now.seen, ~f=belongs(prefix));
+      /* Only a collision permits a new name. Its spelling is immaterial,
+         but the survivor and the restored slide must be distinct. */
+      let here =
+        if (List.exists(others, ~f=is_at(removed.place))) {
+          if (List.exists(others, ~f=is_at(on_page))) {
+            QCheck.Test.fail_report("restored slide reused a live name");
+          };
+          on_page;
+        } else {
+          removed.place;
+        };
+      let (left, right) = List.split_n(others, i);
+      {
+        here,
+        seen:
+          left
+          @ [
+            {
+              ...removed,
+              place: here,
+            },
+            ...right,
+          ]
+          @ List.filter(now.seen, ~f=s => !belongs(prefix, s)),
+      };
+    | Removal(prefix)
+    | Replacement(prefix)
     | Names(prefix) =>
       let slides =
         List.filter(previous.seen, ~f=belongs(prefix))
@@ -1418,8 +1552,9 @@ module Law = {
     };
   };
 
-  /* A layout step wins only if it was last in the mode and landed here. */
-  let choice = (v, stack) => {
+  /* Recover the latest deletion from anywhere in the mode. A redo that
+     removes a slide must be on that slide. */
+  let choice = (~back, v, stack) => {
     let here = current(v).number;
     let program = () =>
       List.find(stack, ~f=r => Poly.equal(r.subject, Program(here)));
@@ -1429,13 +1564,20 @@ module Law = {
     | Slide(prefix, _) =>
       let in_mode = r =>
         switch (r.subject) {
-        | Names(p) => String.equal(p, prefix)
+        | Names(p)
+        | Removal(p)
+        | Replacement(p) => String.equal(p, prefix)
         | Program(n) =>
-          List.exists(v.seen, ~f=s => s.number == n && belongs(prefix, s))
+          !back
+          && List.exists(v.seen, ~f=s => s.number == n && belongs(prefix, s))
         };
       switch (List.find(stack, ~f=in_mode)) {
-      | Some({ subject: Names(_), destination, _ }) as r
-          when destination == here => r
+      | Some({
+          subject: Names(_) | Removal(_) | Replacement(_),
+          destination,
+          _,
+        }) as r
+          when back || destination == here => r
       | _ => program()
       };
     };
@@ -1448,14 +1590,16 @@ module Law = {
     if (!String.equal(settings(page), settings(t.page))) {
       QCheck.Test.fail_report("a panel changed");
     };
-    let (source, target) = back ? (t.undo, t.redo) : (t.redo, t.undo);
-    switch (choice(t.now, source)) {
+    let source = back ? t.undo : t.redo;
+    switch (choice(~back, t.now, source)) {
     | None => {
         ...t,
         page,
       }
     | Some(r) =>
-      let now = restore(t.now, r);
+      let expired = advance(t);
+      let target = back ? expired.redo : expired.undo;
+      let now = restore(~back, ~on_page=fst(on_screen(page)), t.now, r);
       let rest = List.filter(source, ~f=e => !phys_equal(e, r));
       let moved = [
         {
@@ -1475,7 +1619,7 @@ module Law = {
     };
   };
 
-  /* Panels and replies leave both histories untouched. */
+  /* Panels leave both histories untouched. */
   let outside_history = (t, action) => {
     let after = act(~step=false, t, action);
     if (!phys_equal(t.page.redo_stack, after.page.redo_stack)) {
@@ -1574,7 +1718,7 @@ module Law = {
             | Code(_) => true
             | Drv(_) => false
             } => {
-          ...outside_history(t, saying(t.page, reply)),
+          ...act(~step=false, advance(t), saying(t.page, reply)),
           replies: [(slide.number, reply), ...t.replies],
         }
       | Slide(_)
@@ -1676,30 +1820,29 @@ module Law = {
 
   let check = (t: t) => {
     let (place, text) = on_screen(t.page);
+    if (List.length(t.page.undo_stack) != List.length(t.undo)
+        || List.length(t.page.redo_stack) != List.length(t.redo)) {
+      QCheck.Test.fail_report("wrong number of remaining undo or redo steps");
+    };
     same_place(t, place);
     same_text(t, text);
     same_replies(t);
   };
 
   let holds = steps => {
-    let yes = Js_of_ocaml.Js.(wrap_callback(_ => _true));
-    FakePage.with_props(
-      FakePage.window,
-      [("confirm", Js_of_ocaml.Js.Unsafe.inject(yes))],
-      () => {
-        let _: t =
-          List.fold(
-            steps,
-            ~init=start(steps),
-            ~f=(t, step) => {
-              let t = take(t, step);
-              check(t);
-              t;
-            },
-          );
-        ();
-      },
-    );
+    confirming(() => {
+      let _: t =
+        List.fold(
+          steps,
+          ~init=start(steps),
+          ~f=(t, step) => {
+            let t = take(t, step);
+            check(t);
+            t;
+          },
+        );
+      ();
+    });
     HazelDB.kv_clear();
     true;
   };
@@ -1923,20 +2066,28 @@ let tests = (
     quick("undo leaves the previous slide saved", undo_after_leaving),
     quick("mode switch after undo", switch_after_undo),
     quick(
-      "undo of a rename after a mode switch",
-      undo_of_a_rename_after_a_mode_switch,
+      "a rename survives undo after a mode switch",
+      rename_after_a_mode_switch,
     ),
     quick("an edit alone does not save", editing_does_not_save),
     quick("an export saves the page first", export_saves_the_page),
     quick("an export takes what is stored", export_takes_what_is_stored),
     quick(
       "a slide renamed to its conversation's key, and back",
-      with_clean_store(renamed_and_undone(~renames=["Scratchpad 1:agent"])),
+      with_clean_store(
+        renamed_and_undone(
+          ~renames=["Scratchpad 1:agent"],
+          ~expected="Scratchpad 1",
+        ),
+      ),
     ),
     quick(
       "the same by way of another name",
       with_clean_store(
-        renamed_and_undone(~renames=["Mine", "Scratchpad 1:agent"]),
+        renamed_and_undone(
+          ~renames=["Mine", "Scratchpad 1:agent"],
+          ~expected="Mine",
+        ),
       ),
     ),
     quick(

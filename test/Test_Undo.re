@@ -905,6 +905,73 @@ let tests = (
     undo_space,
     history_notice,
     test_case(
+      "only the immediate undo can remove a newly added slide",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let names = m =>
+          ScratchMode.Model.scratchpad_names(Test_SaveLeft.scratchpads(m));
+        let a = mk_model();
+        let b = apply(a, Editors(Scratch(AddSlide)));
+        let back = apply(b, undo);
+        check(list(string), "B gone", names(a), names(back));
+        check(
+          list(string),
+          "immediate redo",
+          names(b),
+          names(apply(back, redo)),
+        );
+        let edited = apply(apply(b, Test_SaveLeft.slide(0)), insert("5"));
+        let on_b = m => {
+          let b = apply(m, Test_SaveLeft.slide(1));
+          with_notice(message => {
+            check(bool, "B stays", true, phys_equal(b, apply(b, undo)));
+            check(string, "notice", "Nothing to undo", message());
+          });
+        };
+        on_b(edited);
+        on_b(apply(edited, undo));
+        let later = apply(apply(back, insert("5")), undo);
+        check(
+          list(string),
+          "addition redo expired",
+          names(a),
+          names(apply(apply(later, redo), redo)),
+        );
+      }),
+    ),
+    test_case(
+      "undo of deletion restores B and its steps before undoing an edit to A",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let initial = mk_model();
+        let b = apply(initial, Editors(Scratch(AddSlide)));
+        let written = apply(b, insert("7"));
+        let a =
+          Test_SaveLeft.confirming(() =>
+            apply(written, Editors(Scratch(DeleteSlide)))
+          );
+        let edited = apply(a, insert("5"));
+        let restored = apply(edited, undo);
+        check(
+          int,
+          "B is back in place",
+          1,
+          Test_SaveLeft.scratchpads(restored).current,
+        );
+        check(string, "B's text", "7", text_of(restored));
+        let earlier = apply(restored, undo);
+        check(string, "B's own undo", text_of(b), text_of(earlier));
+        let a = apply(earlier, Test_SaveLeft.slide(0));
+        check(string, "A's edit", "5", text_of(a));
+        check(
+          string,
+          "A's own undo",
+          text_of(initial),
+          text_of(apply(a, undo)),
+        );
+      }),
+    ),
+    test_case(
       "undo entries don't keep syntax; it is rebuilt on restore",
       `Quick,
       () => {

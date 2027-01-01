@@ -229,6 +229,20 @@ module Persist = {
     && !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
   };
 
+  /* A deleted slide's name may have been taken while it was away. */
+  let restored_name = (prefix, model, name) => {
+    let is_free =
+      keys_are_free(prefix, ~names=Model.scratchpad_names(model));
+    if (is_free(name)) {
+      name;
+    } else {
+      Sequence.unfold(~init=1, ~f=i =>
+        Some((name ++ " (restored " ++ Int.to_string(i) ++ ")", i + 1))
+      )
+      |> Sequence.find_exn(~f=is_free);
+    };
+  };
+
   let save_meta = (prefix: string, m: slide_meta): unit => {
     let key = meta_key(prefix);
     let serialized = m |> sexp_of_slide_meta |> Sexplib.Sexp.to_string;

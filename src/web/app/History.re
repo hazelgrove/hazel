@@ -125,38 +125,65 @@ module Update = {
       Editors.Model.mode_of(e.model.state.editors),
     );
 
-  /* Only the last action in this mode can be a layout action. Else
-     find the latest edit of this slide, leaving the rest in order. */
-  let take = (editors, stack) => {
+  /* Only the top entry can be a fresh addition or rename. Forget it for
+     good on the next step or departure, even if that step is later undone.
+     A used replacement for the last slide must survive its return. */
+  let advance = (~undo, stack: list(Updated.t(entry))) =>
+    switch (stack) {
+    | [e, ...rest] =>
+      switch (e.model.scope) {
+      | Layout({ change: Renamed, _ }) => rest
+      | Layout({ change: Added, _ }) when undo => rest
+      | Layout({ change: Deleted, _ }) when !undo => rest
+      | Layout({ change: Replaced, before, after, id }) when undo =>
+        let scope =
+          Layout({
+            change: Deleted,
+            before,
+            after,
+            id,
+          });
+        [
+          {
+            ...e,
+            model: {
+              ...e.model,
+              scope,
+            },
+          },
+          ...rest,
+        ];
+      | _ => stack
+      }
+    | [] => stack
+    };
+
+  /* Recover a deletion before undoing edits anywhere in the mode. Redo
+     can remove a restored slide only on that slide, in layout order. */
+  let take = (~undo, editors, stack) => {
     let here = index(editors);
     let latest =
       List.find(stack, ~f=e =>
         same_mode(editors, e)
         && (
           switch (e.model.scope) {
-          | Hidden(_) => false
-          | Slide(_)
           | Layout(_) => true
+          | Slide(_) => !undo
+          | Hidden(_) => false
           }
         )
       );
-    ListUtil.find_with_rest(
-      e =>
-        if (!same_mode(editors, e)) {
-          None;
-        } else {
-          switch (e.model.scope) {
-          | Layout({ after, _ }) =>
-            Option.some_if(
-              after == here && Option.exists(latest, ~f=phys_equal(e)),
-              e,
-            )
-          | Slide(i) => Option.some_if(i == here, e)
-          | Hidden(_) => None
-          };
-        },
-      stack,
-    );
+    let wanted =
+      switch (latest) {
+      | Some({ model: { scope: Layout({ after, _ }), _ }, _ } as e)
+          when undo || after == here =>
+        phys_equal(e)
+      | _ => (
+          e =>
+            same_mode(editors, e) && Poly.equal(e.model.scope, Slide(here))
+        )
+      };
+    ListUtil.find_with_rest(e => Option.some_if(wanted(e), e), stack);
   };
 
   let scope = (action: t, from: Editors.Model.t, next) => {
@@ -177,9 +204,9 @@ module Update = {
     };
   };
 
-  let inverse = scope =>
+  let inverse = (~from, scope) =>
     switch (scope) {
-    | Layout({ change, before, after, id }) =>
+    | Layout({ change, before, id, _ }) =>
       let change =
         switch (change) {
         | Added => Deleted
@@ -189,7 +216,7 @@ module Update = {
         };
       Layout({
         change,
-        before: after,
+        before: index(from),
         after: before,
         id,
       });
@@ -298,10 +325,20 @@ module Update = {
         name: slide.name,
       })
     | Layout({ change: Replaced, _ }) => put(slide)
-    | Layout({ change: Deleted, before, _ }) => {
+    | Layout({ change: Deleted, before, _ }) =>
+      let name = ScratchMode.Persist.restored_name(prefix, live, slide.name);
+      {
         current: before,
-        scratchpads: ListUtil.insert(slide, slides, before),
-      }
+        scratchpads:
+          ListUtil.insert(
+            {
+              ...slide,
+              name,
+            },
+            slides,
+            before,
+          ),
+      };
     | Layout({ change: Added, before, _ }) =>
       ScratchMode.Persist.hydrate_current(
         ~settings,
@@ -377,7 +414,7 @@ module Update = {
         ? (model.undo_stack, model.redo_stack)
         : (model.redo_stack, model.undo_stack);
     let from = model.current;
-    switch (take(from.editors, source)) {
+    switch (take(~undo, from.editors, source)) {
     | None =>
       JsUtil.show_history_toast(undo ? "Nothing to undo" : "Nothing to redo");
       return_quiet(model);
@@ -400,7 +437,8 @@ module Update = {
             editors,
           },
         );
-      let scope = inverse(entry.scope);
+      let scope = inverse(~from=from.editors, entry.scope);
+      let destination = advance(~undo=!undo, destination);
       let left = snapshot(~scope, ~focus, from);
       let rest = move(editors, scope, rest);
       let destination =
@@ -450,6 +488,30 @@ module Update = {
         JsUtil.hide_history_toast();
       };
       let editors = model.current.editors;
+      let next = current.model.editors;
+      /* A conversation can be the only work on a new slide. Quiet
+         background actions, including rejected replies, do not count. */
+      let used =
+        switch (action) {
+        | Editors(Scratch(AgentAction(_))) => current.is_edit
+        | _ => false
+        };
+      let (undo, redo) =
+        if (current.historic
+            || used
+            || !phys_equal(editors, next)
+            && !
+                 String.equal(
+                   Editors.Model.editor_key(editors),
+                   Editors.Model.editor_key(next),
+                 )) {
+          (
+            advance(~undo=true, model.undo_stack),
+            advance(~undo=false, model.redo_stack),
+          );
+        } else {
+          (model.undo_stack, model.redo_stack);
+        };
       let update = (undo_stack, redo_stack) => {
         ...current,
         model:
@@ -462,16 +524,16 @@ module Update = {
       switch (action) {
       | Globals(FinishImportAll(Some(_))) when current.is_edit =>
         update([], [])
-      | _ when !current.historic => update(model.undo_stack, model.redo_stack)
+      | _ when !current.historic => update(undo, redo)
       | Editors(Scratch(FinishImportScratchpad(Some(_)))) =>
         let keep =
           List.filter(~f=e =>
             !same_mode(editors, e)
             || !Poly.equal(e.model.scope, Slide(index(editors)))
           );
-        update(keep(model.undo_stack), keep(model.redo_stack));
+        update(keep(undo), keep(redo));
       | _ =>
-        let scope = scope(action, editors, current.model.editors);
+        let scope = scope(action, editors, next);
         /* An edit branches only its slide. A layout change branches only
            the mode's layout. The two directions share the same budget. */
         let branches = e =>
@@ -483,8 +545,7 @@ module Update = {
             | _ => false
             }
           );
-        let (branched, redo) =
-          List.partition_tf(model.redo_stack, ~f=branches);
+        let (branched, redo) = List.partition_tf(redo, ~f=branches);
         let left = snapshot(~scope, ~focus, model.current);
         let undo =
           push_entry(
@@ -492,7 +553,7 @@ module Update = {
               ...current,
               model: left,
             },
-            model.undo_stack,
+            undo,
           );
         let (undo, redo, dropped) = cap(undo, redo);
         let (undo, redo) = forget(dropped @ branched, undo, redo);
