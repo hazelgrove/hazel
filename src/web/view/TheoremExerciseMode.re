@@ -339,24 +339,18 @@ module Update = {
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Prelude(action) when settings.instructor_mode =>
+    | Prelude(action)
+        when
+          settings.instructor_mode
+          || (
+            switch (action) {
+            | MainEditor(a) =>
+              Option.is_some(CodeSelectable.Update.convert_action(a))
+            | ResultAction(a) => EvalResult.Update.applies_to_read_only(a)
+            }
+          ) =>
       let* new_cell =
         CellEditor.Update.update(~settings, action, model.cells.prelude);
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          prelude: new_cell,
-        },
-      };
-    | Prelude(MainEditor(action))
-        when Option.is_some(CodeSelectable.Update.convert_action(action)) =>
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          MainEditor(action),
-          model.cells.prelude,
-        );
       {
         ...model,
         cells: {
@@ -467,11 +461,7 @@ module Update = {
       );
 
     // Worker Setup
-    let worker_request: ref(list((string, WorkerServer.Request.value))) =
-      ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request := worker_request^ @ [(pos, req_value)];
-    };
+    let requests = EvalRequest.mk();
 
     // Calculate each cell
     let prelude =
@@ -481,7 +471,7 @@ module Update = {
            ~autoprobe_mode,
            ~is_edited,
            ~statics_mode,
-           ~queue_worker=Some(queue_worker("prelude")),
+           ~queue_worker=Some(EvalRequest.queue(requests, "prelude")),
            ~stitch=_ =>
            just_prelude_term
          );
@@ -492,7 +482,7 @@ module Update = {
            ~autoprobe_mode,
            ~is_edited,
            ~statics_mode,
-           ~queue_worker=Some(queue_worker("lemmas")),
+           ~queue_worker=Some(EvalRequest.queue(requests, "lemmas")),
            ~stitch=_ =>
            stitched_scratch
          );
@@ -513,7 +503,7 @@ module Update = {
              ~autoprobe_mode,
              ~is_edited,
              ~statics_mode,
-             ~queue_worker=Some(queue_worker("theorem")),
+             ~queue_worker=Some(EvalRequest.queue(requests, "theorem")),
              ~stitch=_ =>
              stitched_theorem
            )
@@ -535,7 +525,13 @@ module Update = {
               ~is_dynamic_term=false,
               editor,
             ),
-          result,
+          /* No result calculation here to revoke a reply for the old goal.
+             When the goal returns a pending run will ask again. */
+          result: {
+            ...result,
+            asked: None,
+            pending_eval_ids: Id.Map.empty,
+          },
         };
       };
 
@@ -543,21 +539,12 @@ module Update = {
 
     let dispatch = (key, action) =>
       switch (key) {
-      | "lemmas" =>
-        schedule_action(Prelude(ResultAction(action)));
-        schedule_action(Lemmas(ResultAction(action)));
+      | "prelude" => schedule_action(Prelude(ResultAction(action)))
+      | "lemmas" => schedule_action(Lemmas(ResultAction(action)))
       | "theorem" => schedule_action(Theorem(ResultAction(action)))
-      | _ => ()
+      | _ => failwith("invalid key")
       };
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=Fn.id,
-      ~dispatch,
-      ~on_timeout=
-        List.iter(~f=((key, _)) =>
-          dispatch(key, UpdateResult(ResultFail(Timeout)))
-        ),
-    );
+    EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
 
     {
       ...model,

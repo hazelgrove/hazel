@@ -205,6 +205,7 @@ let has_leading_plus = (t: Typ.t): bool =>
 /* With `memory`, each pair of expressions, types or module tails is compared once. */
 let equality_with =
     (
+      ~evaluation=false,
       memory: option(memory),
       {
         type_alpha,
@@ -314,6 +315,18 @@ let equality_with =
     let any' = any(alphas_exp, alphas_typ);
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
     | _ when differs(e1, e2) => false
+    /* EvaluatorState records tests and theorems at their own tile,
+       and call frames at the application and definition. Repasting the
+       same text moves those observations. Comparing every id would also
+       invalidate unchanged modules on the fresh ids in their lowering. */
+    | (
+        Test(_) | HintedTest(_) | Theorem(_) | Ap(_) | TypAp(_) | Fun(_) |
+        TypFun(_),
+        _,
+      )
+        when
+          evaluation && !Id.equal(IdTagged.rep_id(e1), IdTagged.rep_id(e2)) =>
+      false
     // Wrappers when ignored: unwrap. These cases must come first.
     | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)
     | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors => exp'(e1, x)
@@ -1953,13 +1966,18 @@ let syntactic_with_annotations_settings = {
 };
 let syntactic_with_annotations =
   equality(syntactic_with_annotations_settings);
+let memory = () =>
+  Some({
+    exps: PhysMemo.create(),
+    typs: PhysMemo.create(),
+    suffixes: PhysMemo.create(),
+  });
 let syntactic_with_annotations_remembering = (): equality =>
+  equality_with(memory(), syntactic_with_annotations_settings);
+let for_evaluation = (~remember): equality =>
   equality_with(
-    Some({
-      exps: PhysMemo.create(),
-      typs: PhysMemo.create(),
-      suffixes: PhysMemo.create(),
-    }),
+    ~evaluation=true,
+    remember ? memory() : None,
     syntactic_with_annotations_settings,
   );
 let semantic_with_annotations = with_annotations(semantic);
