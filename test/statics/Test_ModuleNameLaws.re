@@ -2392,7 +2392,12 @@ let annotation_program = (d: draw) => {
     switch (d.head) {
     | Simple when d.other_first => "type T"
     | Apply when d.other_first => "type T(b)"
-    | _ => def
+    | Simple
+    | Apply
+    | Field
+    | Family
+    | Member
+    | Both => def
     };
   let sig_ = wrap(d, ~declared=true, fmt("{%s; let x:%s}", declaration, ty));
   let local = d.shadow ? "type T=" ++ opposite(d) ++ "; " : "";
