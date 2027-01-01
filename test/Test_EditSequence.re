@@ -1400,10 +1400,11 @@ let put_down_over_partial_string =
     },
   );
 
+let visible_ids = source => Util.Id.Set.of_list(Segment.IDs.all(source));
+
 /* Each annotation must still refer to the same visible pieces.
    Two independently completed holes may have different synthetic ids. */
-let same_sites = (source, a, b) => {
-  let visible = Util.Id.Set.of_list(Segment.IDs.all(source));
+let same_sites = (visible, a, b) => {
   let sites = (ann: Language.IdTagged.IdTag.t) =>
     List.map(ann.ids, ~f=id =>
       Option.some_if(Util.Id.Set.mem(visible, id), id)
@@ -1415,15 +1416,14 @@ let same_sites = (source, a, b) => {
   );
 };
 
+let same_program = (visible, a, b) =>
+  same_sites(visible, a, b)
+  && Language.Equality.syntactic_with_annotations.exp(a, b);
+
 /* Rebuild from the visible pieces, bypassing both semantic parse caches. */
-let same_term = (z, cached: CachedStatics.t) => {
-  let source = MakeTerm.semantic_source(z);
+let rebuild = source => {
   let (masks, completed) = Test_RoundtripFuzz.complete(source);
-  let fresh = MakeTerm.go_impl(~masks, completed).term;
-  if (!same_sites(source, cached.term, fresh)
-      || !Language.Equality.syntactic_with_annotations.exp(cached.term, fresh)) {
-    wrong("fresh", "semantic term", Test_Editing.printer(z));
-  };
+  MakeTerm.go_impl(~masks, completed).term;
 };
 
 /* Recheck the verified term with its own ids. A second completion of
@@ -1448,19 +1448,43 @@ let same_marks = (cached: CachedStatics.t, fresh: CachedStatics.t) => {
   );
 };
 
-/* A fresh check produces the same marks at each site and the same elaboration. */
-let same_statics = (cached: CachedStatics.t, fresh: CachedStatics.t) => {
+/* Even a site with no marks supplies types to the inspector. Only compare
+   entries for written pieces, since statics also creates its own sites. */
+let same_source_info = (visible, cached, fresh) => {
+  open Language;
+  let types = (info: Info.t) =>
+    switch (info) {
+    | InfoExp({ syn_ty, elab_syn_ty, _ }) => [syn_ty, elab_syn_ty]
+    | InfoPat({ syn_ty, ty, _ }) => [syn_ty, ty]
+    | InfoTyp({ ty, _ }) => [ty]
+    | InfoMod({ ty, _ }) => Option.to_list(ty)
+    | InfoTPat(_)
+    | InfoSig(_)
+    | InfoHyp(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | InfoDrv(_)
+    | Secondary(_) => []
+    };
+  let same = (a, b) =>
+    Sort.equal(Info.sort_of(a), Info.sort_of(b))
+    && List.equal(Typ.equal, types(a), types(b));
+  List.for_all(Util.Id.Set.to_list(visible), ~f=id =>
+    Option.equal(same, Id.Map.find(cached, id), Id.Map.find(fresh, id))
+  );
+};
+
+let same_statics = (~visible, cached: CachedStatics.t, fresh: CachedStatics.t) => {
+  if (!same_source_info(visible, cached.info_map, fresh.info_map)) {
+    wrong("fresh", "source info", "different entries or inferred types");
+  };
   if (!same_marks(cached, fresh)) {
     wrong("fresh", "marks", "different marks or sites");
   };
   if (!List.equal(Util.Id.equal, cached.warning_ids, fresh.warning_ids)) {
     wrong("fresh", "warnings", "different warning sites");
   };
-  if (!
-        Language.Equality.syntactic_with_annotations.exp(
-          cached.elaborated,
-          fresh.elaborated,
-        )) {
+  if (!same_program(visible, cached.elaborated, fresh.elaborated)) {
     wrong("fresh", "elaboration", "different from fresh statics");
   };
 };
@@ -1530,9 +1554,13 @@ let agrees_after_key = (m: History.Model.t) => {
     wrong("fresh", "syntax", Test_Editing.printer(z));
   };
   let cached = CodeEditable.Model.get_statics(cell.editor);
-  same_term(z, cached);
+  let source = MakeTerm.semantic_source(z);
+  let visible = visible_ids(source);
+  if (!same_program(visible, cached.term, rebuild(source))) {
+    wrong("fresh", "semantic term", Test_Editing.printer(z));
+  };
   let fresh = recheck(~settings, z, cached.term);
-  same_statics(cached, fresh);
+  same_statics(~visible, cached, fresh);
   same_result(
     Util.Calc.get_value(cell.result.result),
     evaluate_program(~settings, ~prev=Language.IncrEval.empty, fresh),
@@ -1577,7 +1605,7 @@ let different_observations =
       Alcotest.(check(bool))(
         "different ids",
         false,
-        same_sites(source, term, other),
+        same_sites(visible_ids(source), term, other),
       );
       let folded =
         Option.value_exn(Parser.to_zipper(~root=Exp, "^^fold((1, 2))"));
@@ -1598,7 +1626,7 @@ let different_observations =
       Alcotest.(check(bool))(
         "different inner projector id",
         false,
-        same_sites(folded_source, folded_term, stale_inner),
+        same_sites(visible_ids(folded_source), folded_term, stale_inner),
       );
       Alcotest.(check(bool))(
         "missing marks",
@@ -1611,6 +1639,53 @@ let different_observations =
           },
         ),
       );
+    },
+  );
+
+let different_source_info =
+  Alcotest.test_case(
+    "a correct value can hide stale statics at a source site",
+    `Quick,
+    () => {
+      open Language;
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, "1 + 2"));
+      let visible = visible_ids(MakeTerm.semantic_source(z));
+      let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      let fresh = recheck(~settings=CoreSettings.on, z, term);
+      let rejects =
+          (~info_map=fresh.info_map, ~elaborated=fresh.elaborated, what) => {
+        let cached = {
+          ...fresh,
+          info_map,
+          elaborated,
+        };
+        switch (same_statics(~visible, cached, fresh)) {
+        | exception (Mismatch("fresh", part, _)) =>
+          Alcotest.(check(string))("detected difference", what, part)
+        | () => Alcotest.fail("missed stale " ++ what)
+        };
+      };
+      rejects(~info_map=Statics.Map.empty, "source info");
+      let info_map =
+        Statics.Map.update_exp(
+          Exp.rep_id(term),
+          info =>
+            {
+              ...info,
+              syn_ty: IdTagged.FreshGrammar.Typ.bool(),
+            },
+          fresh.info_map,
+        );
+      rejects(~info_map, "source info");
+      let e = fresh.elaborated;
+      let elaborated = {
+        ...e,
+        annotation: {
+          ...e.annotation,
+          ids: [Id.mk()],
+        },
+      };
+      rejects(~elaborated, "elaboration");
     },
   );
 
@@ -1819,6 +1894,7 @@ let tests = (
     evaluates,
     timeout_agreement,
     different_observations,
+    different_source_info,
     point_before_function,
     shown_twice,
     recut_caret,
