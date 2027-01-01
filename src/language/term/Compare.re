@@ -89,7 +89,19 @@ let argument_slots = (s, ~used, types, n) => {
     List.filter_map(types, ~f=v =>
       switch (head_of(s, v)) {
       | Prod({ entries, _ }) => Some(Lazy.force(entries))
-      | _ => None
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Label(_)
+      | Variable(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Abs(_)
+      | Poly(_)
+      | Sig(_)
+      | Hidden(_)
+      | Applied(_) => None
       }
     );
   if (List.exists(products, ~f=List.exists(~f=Part.is_open))) {
