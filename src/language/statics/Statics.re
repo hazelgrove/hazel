@@ -533,15 +533,15 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   inferred_label: None,
 };
 
-/* The type of a part of a list pattern outside of it. What it asks of its own
-   names nothing there can say. A name that had ended before is not its own: it
-   stays, as it is what tells two hidden types apart. */
-let outside_part = (~ctx, ~only_type, ~inner, ty) =>
+/* First name what leaves the pattern. Of the hidden names in the result,
+   preserve those already known from the given scope and type. */
+let project_pattern_type = (~ctx, ~only_type, ~inner, ~preserve, ty) => {
+  let (scope, ana) = preserve;
   Path.result(
     ~ctx,
-    ~inner,
+    ~inner=scope,
     ~only_type,
-    ~ana=ty,
+    ~ana,
     ~expected=syn,
     ~typ=ty,
     Known.nothing,
@@ -549,6 +549,13 @@ let outside_part = (~ctx, ~only_type, ~inner, ty) =>
     typ(
     Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
   );
+};
+
+/* The type of a part of a list pattern outside of it. What it asks of its own
+   names nothing there can say. A name that had ended before is not its own: it
+   stays, as it is what tells two hidden types apart. */
+let outside_part = (~ctx, ~only_type, ~inner, ty) =>
+  project_pattern_type(~ctx, ~only_type, ~inner, ~preserve=(inner, ty), ty);
 
 /* only_type is set when the caller reads nothing but the type of the
    expression it is working out. An expression inside a type, or inside a hole
@@ -1340,17 +1347,7 @@ and uexp_to_info_map_core =
   /* The type of a pattern outside of it. What it asks of its own names nothing
      there can say. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
-    Path.result(
-      ~ctx,
-      ~only_type,
-      ~ana=syn,
-      ~expected=syn,
-      ~typ=ty,
-      Known.nothing,
-    ).
-      typ(
-      Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
-    );
+    project_pattern_type(~ctx, ~only_type, ~inner, ~preserve=(ctx, syn), ty);
   /* Both a function and a fixpoint bind a pattern. Check what
      leaves it in the body even if the pattern said nothing about
      that type. A dependent annotation already marks the escape. */
