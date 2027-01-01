@@ -2141,10 +2141,10 @@ and uexp_to_info_map_core =
       m,
     );
   };
-  /* A value where a tuple of one label is expected is lifted into it:
+  /* Only a literal eligible for label inference can supply a missing field.
 
-       e <= ty  ~>  d
-       ---------------------
+       may_add_labels(label_source(ctx, e))    e <= ty  ~>  d
+       ------------------------------------------------------
        e <= (l=ty)  ~>  (l=d)
 
      The premise is the only analysis of [e] at [ty], and all that is known of

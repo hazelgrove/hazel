@@ -27,7 +27,7 @@ let expected_labels_of_ana:
   (Ctx.t, Typ.t, list(TupleEntry.t('e))) => option(expected_labels);
 
 /* The field of a tuple type with one labeled field, and its label and type:
-   what a lone value is lifted into. A recursive type is what it unrolls to. None
+   what an eligible literal is lifted into. A recursive type is what it unrolls to. None
    for any other type, and for one that is nothing but labels, as
    `type R = (x=R)`. */
 let sole_labeled_field:
