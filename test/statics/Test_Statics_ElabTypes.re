@@ -497,6 +497,8 @@ let rec type_of =
     | Elaboration(_) => false
     };
   let go = type_of(~at, env);
+  let close_returned = ty =>
+    Lazy.is_val(exports) ? returned(Lazy.force(exports), env, ty) : ty;
   /* At elaboration, every argument must supply the input type. A step
      can reveal two *incompatible* types on either side of an application
      checked at ?. For example, ((let z=1 in fun x:Bool -> x):?)(3).
@@ -651,10 +653,14 @@ let rec type_of =
       Prod(List.map(entries, ~f=TupleEntry.close_type_if(true))) |> temp;
     /* It carries the type its elements were cast to. */
     | ListLit((es, ty)) =>
-      let+ ty = one([Some(ty), ...List.map(es, ~f=go)]);
+      let+ ty =
+        one([
+          Some(ty),
+          ...List.map(es, ~f=e => Option.map(go(e), ~f=close_returned)),
+        ]);
       List(ty) |> temp;
     | Cons(e1, e2, ty) =>
-      let hd = go(e1);
+      let hd = Option.map(go(e1), ~f=close_returned);
       let tl = go(e2);
       let list = Option.map(hd, ~f=ty => List(ty) |> temp);
       one([Some(List(ty) |> temp), list, tl]);
@@ -692,7 +698,8 @@ let rec type_of =
         };
       let written = Some(whole);
       let names = bound(unpack, written);
-      let def = type_of(~at, names @ env, def);
+      let def =
+        Option.map(type_of(~at, names @ env, def), ~f=close_returned);
       /* Where it gives no name to itself, only its body says what it is. */
       List.is_empty(names) ? def : one([written, def]);
     /* It says what its parameter is, and has to cast its argument to that if
@@ -711,10 +718,7 @@ let rec type_of =
       /* Compare the body in its own scope. Close only the signatures
          in this function's result, where each call gets its own owners. */
       let+ out = type_of(~at, bound(p, Some(ty)) @ env, body);
-      let out =
-        Lazy.is_val(exports)
-          ? returned(Lazy.force(exports), env, out) : out;
-      Arrow(ty, out) |> temp;
+      Arrow(ty, close_returned(out)) |> temp;
     | TypFun(tp, body, _) =>
       /* One that implicit quantification put around a term is part of what
          statics records of that term (Statics.uexp_to_info_map), as is each of
@@ -733,14 +737,14 @@ let rec type_of =
             when
               phys_equal(e, wrapped(body))
               && ImplicitQuantification.is_implicit_tpat(tp) =>
-          at(e, Type(Poly(tp, ty) |> temp))
+          at(e, Type(Poly(tp, close_returned(ty)) |> temp))
         | Missing
         | Type(_)
         | Types(_)
         | Cast(_) => at(e, said)
         };
       let+ ty = type_of(~at, env, body);
-      Poly(tp, ty) |> temp;
+      Poly(tp, close_returned(ty)) |> temp;
     | TypAp(fn, arg) =>
       let* fn = go(fn);
       switch (head(fn)) {
@@ -2606,6 +2610,27 @@ let f3 = fun (n : Int) ->
   module Local : Key = A in
   {module M = Local; let key = Local.make(n)} in
 let p = f3(1) in
+p.M.read(p.key)|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let f3 = typfun a ->
+  module Local : Key = A in
+  {module M = Local; let key = Local.make(1)} in
+let p = f3@<Int> in
+p.M.read(p.key)|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let xs = [module Local : Key = A in {module M = Local; let key = Local.make(1)}] in
+case xs | p :: _ => p.M.read(p.key) | _ => 0 end|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let xs = (module Local : Key = A in {module M = Local; let key = Local.make(1)}) :: [] in
+case xs | p :: _ => p.M.read(p.key) | _ => 0 end|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let p = fix _ ->
+  module Local : Key = A in
+  {module M = Local; let key = Local.make(1)} in
 p.M.read(p.key)|},
           {|type C = { type T; let v : T; let read : T -> Int } in
 let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
