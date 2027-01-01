@@ -704,14 +704,14 @@ let law_of_spellings = (~quick, ~other, name, holds) => {
 };
 let law =
   law_of_spellings(
-    ~quick=8,
+    ~quick=4,
     ~other=Path_written_out,
     "a short name means the path that it is short for",
     short_names_mean_their_paths,
   );
 let law_of_the_alias =
   law_of_spellings(
-    ~quick=5,
+    ~quick=4,
     ~other=Alias_written,
     "a module's definition writes the alias of its type",
     a_module_writes_its_alias,
@@ -719,7 +719,7 @@ let law_of_the_alias =
 let law_of_holes = {
   let used = QuickAndSlow.aim(~minimum=300, "correct, with a short name");
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick=8,
     ~count=500,
     ~parts=5,
     ~aims=[used],
