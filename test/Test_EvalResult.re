@@ -486,7 +486,24 @@ let test_superseded_evaluation = () => {
   check(int, "their cost", stream.completed.steps, sent.steps);
   check(int, "and no marks yet", 0, reused(superseding));
 
+  /* The worker never sends an empty update. A nonempty one would replace
+     the cache if accepted while waiting for an ack or after a result. */
+  let check_late = (msg, model: Web.EvalResult.Model.t) => {
+    let late =
+      Web.EvalResult.Update.update(
+        ~settings=Web.Settings.Model.init,
+        MergeStreamingEval(stream),
+        model,
+      ).
+        model;
+    check(bool, msg, true, phys_equal(model, late));
+  };
+  check_late("ignores a stream before acknowledgement", superseding);
+  let failed =
+    update(model, edited(101), UpdateResult(ResultFail(Timeout)));
+  check_late("ignores a stream after failure", failed);
   let model = update(model, edited(101), finish(evaluation));
+  check_late("ignores a stream after success", model);
   check(bool, "all marks at the end", true, reused(model) >= 2);
 };
 

@@ -1051,7 +1051,7 @@ let test_edit_while_running_keeps_what_finished = (): test_case(_) =>
         has_a(page) ? page : drive(page, model);
       };
       let page = drive(page, slice(start_batch([("cell", first)])));
-      let (page, next) = calculate(edited, page);
+      let (_, next) = calculate(edited, page);
       let next = Option.value_exn(next);
       let rerun = run_request(WorkerServer.without_unused_cache(next));
       check(bool, "steps are counted", true, next.prev.steps > 100_000);
@@ -1079,21 +1079,6 @@ let test_edit_while_running_keeps_what_finished = (): test_case(_) =>
       | (Error(_), _)
       | (_, Error(_)) => fail("evaluation failed")
       };
-      /* An update of the evaluation before the edit, on its way since then */
-      let late =
-        update(
-          MergeStreamingEval({
-            completed: IncrEval.empty,
-            current: None,
-          }),
-          page,
-        );
-      check(
-        bool,
-        "a late update leaves the cache alone",
-        true,
-        phys_equal(late.incr_eval, page.incr_eval),
-      );
     },
   );
 
