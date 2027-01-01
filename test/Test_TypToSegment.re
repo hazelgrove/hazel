@@ -600,7 +600,7 @@ let runtime_colours = dynamic_typ => {
       ~static_typ=Typ.fresh(Unknown(Internal)),
       ~dynamic_typ,
     );
-  Typ.is_unknown(Typ.strip_wrappers(dynamic_typ))
+  Typ.is_unknown(Typ.strip_wrappers(Typ.as_displayed(dynamic_typ)))
     ? Id.Set.is_empty(dynamic_ids)
     : Id.Set.is_subset(tiles, ~of_=dynamic_ids);
 };
@@ -613,6 +613,20 @@ let qcheck_runtime_colours =
     "runtime_colours: only new type information is green",
     quick_types,
     runtime_colours,
+  );
+
+let runtime_colours_reduced_apps_test =
+  test_case("applications that display as unknown colour nothing", `Quick, () =>
+    List.iter(
+      [
+        "(abs a -> ?)(Int)",
+        "(abs a -> ^w^)(Int)",
+        "(abs a -> a)(^w^)",
+        "?(Void)",
+      ],
+      ~f=src =>
+      check(bool, src, true, runtime_colours(typ(src)))
+    )
   );
 
 /* A type runtime merely confirmed has nothing to colour. */
@@ -1363,6 +1377,7 @@ let tests = [
       labeled_singleton_sum_entry_ids_emitted,
       repeated_written_parens_kept,
       repeated_incomplete_type_keeps_masks,
+      runtime_colours_reduced_apps_test,
     ]
     @ qcheck_dynamic_ids_are_emitted
     @ qcheck_runtime_colours
