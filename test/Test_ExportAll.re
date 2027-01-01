@@ -314,10 +314,9 @@ let untouched_configuration_stays_untouched = () => {
 /* An export missing a required field must fail before any store is touched. */
 let incomplete_export_is_rejected = field => {
   let fields =
-    switch (Export.yojson_of_all(Test_LivePage.small_export(Off))) {
-    | `Assoc(fields) => fields
-    | _ => fail("export is not a JSON object")
-    };
+    Test_LivePage.small_export(Off)
+    |> Export.yojson_of_all
+    |> Yojson.Safe.Util.to_assoc;
   let incomplete =
     `Assoc(List.Assoc.remove(fields, field, ~equal=String.equal));
   switch (Export.all_of_yojson(incomplete)) {
