@@ -385,7 +385,28 @@ module ValueGroups =
     let hash = Stdlib.Hashtbl.hash_param(10, 20);
   });
 
-let ty_comparable = (~on_group=() => (), d1: t, d2: t): bool => {
+/* The same list can occur many times in a shared value. Two copies
+   suffice for the checks that distinguish a lone hole or constructor
+   argument from one with peers. All stored types are checked separately. */
+let observed_elements = rows =>
+  switch (rows) {
+  | []
+  | [_]
+  | [_, _] => List.concat(rows)
+  | [_, _, _, ..._] =>
+    let seen = ObjectTable.create();
+    List.concat_map(rows, ~f=row =>
+      switch (row) {
+      | [] => []
+      | [_, ..._] =>
+        let count = ObjectTable.find_or_add(seen, row, () => ref(0));
+        incr(count);
+        count^ <= 2 ? row : [];
+      }
+    );
+  };
+
+let ty_comparable = (~on_group=?, d1: t, d2: t): bool => {
   let completed = lazy(ValueGroups.create(16));
   /* Return the common type to the enclosing list. Even a single
      observed element can contradict a different list's stored type. */
@@ -400,7 +421,7 @@ let ty_comparable = (~on_group=() => (), d1: t, d2: t): bool => {
     };
   }
   and compute = (values: list(t)): option(Typ.t) => {
-    on_group();
+    Option.iter(on_group, ~f=visit => visit(List.length(values)));
     switch (values) {
     | [] => Some(Typ.temp(Unknown(Internal)))
     /* A lone hole needs only its type. Read a direct annotation before
@@ -447,7 +468,7 @@ let ty_comparable = (~on_group=() => (), d1: t, d2: t): bool => {
           );
         let (elements, types) = List.unzip([(xs, ty), ...lists]);
         let* stored = comparable_type(types);
-        let* observed = common(List.concat(elements));
+        let* observed = common(observed_elements(elements));
         let+ ty = common_type([stored, observed]);
         Typ.temp(List(ty));
       | Tuple(xs) =>

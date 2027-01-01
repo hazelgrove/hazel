@@ -1189,7 +1189,7 @@ let tests = (
             bool,
             "comparable",
             true,
-            DHExp.ty_comparable(~on_group=() => incr(calls), tree, tree),
+            DHExp.ty_comparable(~on_group=_ => incr(calls), tree, tree),
           )
         );
         /* Each level contributes a constructor and its argument pair.
@@ -1197,7 +1197,7 @@ let tests = (
         Alcotest.(check(int, "constructor tree", 2 * depth + 1, calls^));
         let rec pairs = (n, x) =>
           n == 0 ? x : pairs(n - 1, IdTagged.FreshGrammar.Exp.tuple([x, x]));
-        let tuple_list = xs =>
+        let make_list = xs =>
           IdTagged.FreshGrammar.Exp.list_lit(
             ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
             xs,
@@ -1210,14 +1210,45 @@ let tests = (
             "tuple list",
             true,
             DHExp.ty_comparable(
-              ~on_group=() => incr(calls),
-              tuple_list([x]),
-              tuple_list([]),
+              ~on_group=_ => incr(calls),
+              make_list([x]),
+              make_list([]),
             ),
           )
         );
         /* The lists themselves, one pair per level and the integer. */
         Alcotest.(check(int, "tuple tree", depth + 2, calls^));
+        let rec lists = (n, x) =>
+          n == 0 ? x : lists(n - 1, make_list([x, x]));
+        let x = lists(depth, IdTagged.FreshGrammar.Exp.int(0));
+        let largest = ref(0);
+        Alcotest.(
+          check(
+            bool,
+            "nested lists",
+            true,
+            DHExp.ty_comparable(
+              ~on_group=size => largest := max(largest^, size),
+              make_list([x]),
+              make_list([]),
+            ),
+          )
+        );
+        /* Each level has one shared row of two elements. Even when
+           counted twice it contributes at most four values. */
+        Alcotest.(check(bool, "bounded group size", true, largest^ <= 4));
+        let hole = Test_Evaluator_Prelude.parse_and_evaluate("[? : Int]");
+        Alcotest.(
+          check(
+            bool,
+            "a repeated hole still has peers",
+            false,
+            DHExp.ty_comparable(
+              make_list([hole, hole, hole]),
+              make_list([]),
+            ),
+          )
+        );
         let src =
           prefix
           ++ String.concat(List.init(16, ~f=_ => "let x = Node(x,x) in "))
