@@ -286,9 +286,57 @@ let act_reprint = (name, txt) =>
     },
   );
 
+/* Fresh parser output has no evaluation artifacts to remove. Compare the
+   entire scaffold, including molds and grout, before source gaps are woven. */
+let source_scaffold =
+  test_case(
+    "fresh source matches the editable printer",
+    `Quick,
+    () => {
+      let settings =
+        ExpToSegment.Settings.{
+          ...ExpToSegment.Settings.editable(~inline=true),
+          secondary: PreserveExact,
+          parenthesization: Structural,
+          hole_tiles: true,
+        };
+      List.iter(
+        [
+          graph_module,
+          "let id = typfun a -> fun x : a -> x in id@<Int>(42)",
+          "let ^tree = { let x = 1 } in ^tree(1)",
+          "let x = 400.000 in (x : Float)",
+          "type Choice = + Left(Int) + Right in (Left(2) : Choice)",
+          "fun x -> (x + 1) * 2",
+        ],
+        ~f=source => {
+          let raw =
+            MenhirParser.Interface.parse_program(source)
+            |> MenhirParser.Conversion.Exp.of_menhir_ast;
+          let term =
+            Language.Grammar.map_exp_annotation(
+              _ => Language.IdTagged.IdTag.fresh(),
+              raw,
+            );
+          check(
+            EditingPrelude.segment,
+            source,
+            ExpToSegment.exp_to_segment(~settings, term),
+            ExpToSegment.of_parsed_source(raw),
+          );
+        },
+      );
+    },
+  );
+
 let tests = (
   "FastParse",
   [
+    source_scaffold,
+    verbatim(
+      "leading and trailing gaps around a float",
+      "  # a #\nlet n = 400.000 in n\n# tail #\n",
+    ),
     verbatim("livelit binder", "let ^tree = { let x = 1 } in ^tree(1)"),
     semantic("livelit binder", "let ^tree = { let x = 1 } in ^tree(1)"),
     verbatim(

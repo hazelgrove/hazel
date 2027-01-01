@@ -9,10 +9,10 @@ let string_of_pos = (pos: position) => {
   "line " ++ l ++ ", column " ++ c;
 };
 
-let parse = (f, s) => {
+let parse_program_with_lexer = (lexer, s) => {
   Lexer.reset();
   let lexbuf = Lexing.from_string(s);
-  try(f(Lexer.token, lexbuf)) {
+  try(Parser.program(lexer, lexbuf)) {
   | Parser.Error
   | Stdlib.Parsing.Parse_error =>
     raise(
@@ -26,4 +26,4 @@ let parse = (f, s) => {
   };
 };
 
-let parse_program = s => parse(Parser.program, s);
+let parse_program = s => parse_program_with_lexer(Lexer.token, s);

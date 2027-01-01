@@ -109,6 +109,8 @@ let finish:
   ) =>
   Segment.t;
 let uniquify_repeated_tiles: Segment.t => Segment.t;
+/* Scaffold for FastParse to weave source lexemes and spacing into. */
+let of_parsed_source: Language.Grammar.exp_t(bool) => Segment.t;
 let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
 let any_to_segment:

@@ -5624,6 +5624,19 @@ let sort_of_any: Any.t => Sort.t =
   | Drv(_)
   | Any(_) => Any;
 
+let finish_complete = (any, sort, seg) => {
+  /* An operator that does not fit where it stands, such as one that is a
+     whole term, needs grout for MakeTerm to read it. Run regrout inside
+     heeding_grout so printed (concave, convex) grout pairs in a hole
+     holding an empty hole or unknown type are not cancelled out. */
+  heeding_grout(
+    seg =>
+      (has_pieces(any) ? remold_printed(sort, seg) : seg)
+      |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
+    seg,
+  );
+};
+
 /* What printing decides last, from the text as a whole. Without [written] all
    parentheses count as the term's own. */
 let finish =
@@ -5658,16 +5671,7 @@ let finish =
     };
   let sort = sort_of_any(any);
   if (Id.Map.is_empty(masks)) {
-    /* An operator that does not fit where it stands, such as one that is a
-       whole term, needs grout for MakeTerm to read it. Run regrout inside
-       heeding_grout so printed (concave, convex) grout pairs in a hole
-       holding an empty hole or unknown type are not cancelled out. */
-    heeding_grout(
-      seg =>
-        (has_pieces(any) ? remold_printed(sort, seg) : seg)
-        |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
-      seg,
-    );
+    finish_complete(any, sort, seg);
   } else {
     /* CanonicalCompletion reads such a text, and adds that itself. */
     heeding_grout(
@@ -5877,6 +5881,25 @@ let any_to_segment =
   p
   |> PrettySegment.select
   |> finish(~settings, ~written, any)
+  |> uniquify_repeated_tiles;
+};
+
+/* The parser gives us source spellings and written type variables.
+   There are no runtime wrappers, inserted casts or missing-shard masks.
+   Keep the program's own parentheses and the usual grout and ID rules. */
+let of_parsed_source = (source: Grammar.exp_t(bool)): Segment.t => {
+  let settings =
+    Settings.{
+      ...editable(~inline=true),
+      secondary: PreserveExact,
+      parenthesization: Structural,
+      hole_tiles: true,
+    };
+  let term = Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), source);
+  let any: Any.t = Exp(term);
+  any_to_pretty(~settings, any)
+  |> PrettySegment.select
+  |> finish_complete(any, Sort.Exp)
   |> uniquify_repeated_tiles;
 };
 

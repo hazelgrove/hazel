@@ -1206,6 +1206,23 @@ the envelope. An unrecognized format gives `null` for that message. The
 interval from `send` to `lastMessage` includes queueing, transfer and
 main-thread delays. It does not measure evaluator CPU time.
 
+When a move stalls, compare the time before `send` with the rest of
+that move. In a 130-move Firefox trace on Linux, the slowest move took
+1,299 ms, including 338 ms before the first request. Sampling the change
+in the CPU pressure counter (`some total` in `/proc/pressure/cpu`) over
+each move showed that slower moves tended to coincide with more tasks
+waiting for CPU time. This counter covers the whole machine. Repeat under
+lighter load before attributing the delay to a particular function.
+
+Separate parsing from startup by measuring the same source in both
+parsers, checking that both accept it on the fast path. Compare the
+first parse separately from repeated parses in a warm browser. Preserve
+the editor's contract when combining passes. For example, the lexer can
+record the gaps between tokens as the parser requests them. Check that
+comments after the final token and spellings like `400.000` survive.
+Compare the editor's tile shapes and molds too. Two programs can print
+identically and behave differently when edited.
+
 For startup, time fresh contexts on alternating builds after compilation
 finishes. Check the work before the panel mounts. On Tree the JIT spent
 time checking the same shared type annotations for holes. A successful

@@ -36,23 +36,21 @@ type tok = {
   text: string,
 };
 
-/* Tokenize with the SAME lexer the Menhir parse uses, so tokenization
-   can not disagree with the parse. */
-let lex_with_gaps = (src: string): option((list(tok), string)) => {
-  MenhirParser.Lexer.reset();
-  let lexbuf = Lexing.from_string(src);
+/* Record the gaps as Menhir asks for tokens. The program grammar
+   consumes EOF, so the final gap includes all trailing comments. */
+let with_gaps = (src, run) => {
   let toks = ref([]);
   let prev_end = ref(0);
-  let rec go = () => {
+  let phase = ref("menhir: ");
+  let next = lexbuf =>
     switch (MenhirParser.Lexer.token(lexbuf)) {
-    | MenhirParser.Parser.EOF =>
-      Some((
-        List.rev(toks^),
-        String.sub(src, ~pos=prev_end^, ~len=String.length(src) - prev_end^),
-      ))
-    | _ =>
+    | exception e =>
+      phase := "lex: ";
+      raise(e);
+    | MenhirParser.Parser.EOF as token => token
+    /* Record every non-EOF token, including delimiters. */
+    | token =>
       let start = Lexing.lexeme_start(lexbuf);
-      let stop = Lexing.lexeme_end(lexbuf);
       let gap = String.sub(src, ~pos=prev_end^, ~len=start - prev_end^);
       toks :=
         [
@@ -62,14 +60,29 @@ let lex_with_gaps = (src: string): option((list(tok), string)) => {
           },
           ...toks^,
         ];
-      prev_end := stop;
-      go();
-    | exception e =>
-      note("lex: " ++ Exn.to_string(e));
-      None;
+      prev_end := Lexing.lexeme_end(lexbuf);
+      token;
+    };
+  switch (run(next, src)) {
+  | exception e =>
+    note(phase^ ++ Exn.to_string(e));
+    None;
+  | result =>
+    let trailing =
+      String.sub(src, ~pos=prev_end^, ~len=String.length(src) - prev_end^);
+    Some((result, (List.rev(toks^), trailing)));
+  };
+};
+
+let lex_with_gaps = src => {
+  let scan = (next, src) => {
+    MenhirParser.Lexer.reset();
+    let lexbuf = Lexing.from_string(src);
+    while (next(lexbuf) != MenhirParser.Parser.EOF) {
+      ();
     };
   };
-  go();
+  Option.map(with_gaps(src, scan), ~f=snd);
 };
 
 /* Float literals lose their source spelling through the menhir AST (the
@@ -483,42 +496,22 @@ type parsed = {
 let attempt =
     (~materialize: materialize, ~collect_refractors: bool, text: string)
     : option(parsed) =>
-  switch (lex_with_gaps(text)) {
+  switch (with_gaps(text, MenhirParser.Interface.parse_program_with_lexer)) {
   | None => None
-  | Some((tokens, trailing_gap)) =>
-    switch (MenhirParser.Interface.parse_program(text)) {
-    | exception e =>
-      note("menhir: " ++ Exn.to_string(e));
-      None;
-    | ast =>
-      let term =
-        Language.Grammar.map_exp_annotation(
-          _ => Language.IdTagged.IdTag.fresh(),
-          MenhirParser.Conversion.Exp.of_menhir_ast(ast),
-        );
-      let settings =
-        ExpToSegment.Settings.{
-          ...ExpToSegment.Settings.editable(~inline=true),
-          secondary: PreserveExact,
-          parenthesization: Structural,
-          /* a source `?` lands as the explicit hole TILE; `¿` (the
-             MarkerParse marker, lexed like ?) becomes Grout in zip */
-          hole_tiles: true,
-          show_implicit_quantifiers: true,
-        };
-      switch (ExpToSegment.exp_to_segment(~settings, term)) {
+  | Some((ast, (tokens, trailing_gap))) =>
+    let term = MenhirParser.Conversion.Exp.of_menhir_ast(ast);
+    switch (ExpToSegment.of_parsed_source(term)) {
+    | exception _ => None
+    | seg =>
+      switch (weave(~materialize, ~collect_refractors, tokens, seg)) {
       | exception _ => None
-      | seg =>
-        switch (weave(~materialize, ~collect_refractors, tokens, seg)) {
-        | exception _ => None
-        | (woven, refractors) =>
-          Some({
-            segment: woven @ gap_pieces(trailing_gap),
-            refractors,
-          })
-        }
-      };
-    }
+      | (woven, refractors) =>
+        Some({
+          segment: woven @ gap_pieces(trailing_gap),
+          refractors,
+        })
+      }
+    };
   };
 
 /* `seg` as typing its text at `place`, from left to right, would give it, or
