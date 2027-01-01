@@ -583,6 +583,7 @@ let edit_tests = {
           model,
         }),
       ]);
+    /* Only a lone projector supplies the fold model this fixture edits. */
     | _ => fail("expected fold")
     };
   };
