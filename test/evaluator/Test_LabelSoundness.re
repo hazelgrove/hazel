@@ -641,7 +641,10 @@ let map_holes = (exp, f) =>
             ...l,
             term: f(IdTagged.hole_site(l)),
           }
-        | _ => continue(l)
+        | Invalid(_)
+        | MultiHole(_)
+        | Label(_)
+        | ExplicitNonlabel => continue(l)
         },
     exp,
   );
