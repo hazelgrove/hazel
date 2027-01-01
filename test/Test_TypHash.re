@@ -314,12 +314,13 @@ let family = arg => {
    name tables turn over, including at cast sites. */
 let same_after_release = steps => {
   let site = Sig.fresh(EmptyHole);
-  let copy = () =>
-    arrow(
-      QCheck_Util.shared_typ(steps),
-      t(Sig(Closed(ClosedSig.of_items([site])))),
-    );
-  let live = copy();
+  let drawn = QCheck_Util.shared_typ(steps);
+  let with_site = ty =>
+    arrow(ty, t(Sig(Closed(ClosedSig.of_items([site])))));
+  let live = with_site(drawn);
+  /* A second draw would mint independent holes in tuple labels.
+     Copy the type at the same written sites, as for the signature. */
+  let copy = () => with_site(twin(drawn));
   let keys = ty => (hash(ty), Option.value_exn(Typ.hash_for_cast(ty)));
   ignore(keys(live));
   () => Poly.equal(keys(live), keys(copy()));
