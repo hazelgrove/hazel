@@ -1264,16 +1264,14 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
     let tok = Tile.token(t, 0);
     incomplete_acc
     |> List.exists(~f=(it: Tile.t) => {
-         let missing =
-           Tile.missing_shard_indices(it) |> List.map(~f=Tile.token(it));
-         missing
+         Tile.missing_tokens(it)
          |> List.exists(~f=dt =>
               Token.length(tok) < Token.length(dt)
               && String.equal(
                    String.sub(dt, ~pos=0, ~len=Token.length(tok)),
                    tok,
                  )
-            );
+            )
        });
   | _ => false
   };
