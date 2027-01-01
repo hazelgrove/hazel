@@ -83,17 +83,12 @@ let parenthesize_typ:
   ) =>
   Language.Typ.t;
 let (@): (Segment.t, Segment.t) => Segment.t;
-let drv_exp_to_pretty:
-  (~settings: Settings.t, Language.Drv.Exp.t, ~sort: Language.DrvSort.t) =>
-  PrettySegment.pretty;
-let drv_pat_to_pretty:
-  (~settings: Settings.t, Language.Drv.Pat.t) => PrettySegment.pretty;
-let drv_typ_to_pretty:
-  (~settings: Settings.t, Language.Drv.Typ.t) => PrettySegment.pretty;
-let drv_tpat_to_pretty:
-  (~settings: Settings.t, Language.Drv.TPat.t) => PrettySegment.pretty;
-let drv_formula_to_pretty:
-  (Language.RuleFormula.t('a), Language.DrvSort.t) => PrettySegment.pretty;
+/* Complete derivation displays, with distinct ids for repeated pieces. */
+let drv_to_segment:
+  (~settings: Settings.t, Language.Drv.Any.t, ~sort: Language.DrvSort.t) =>
+  Segment.t;
+let drv_formula_to_segment:
+  (Language.RuleFormula.t('a), Language.DrvSort.t) => Segment.t;
 let exp_to_pretty:
   (~settings: Settings.t, Language.Exp.t) => PrettySegment.pretty;
 let pat_to_pretty:

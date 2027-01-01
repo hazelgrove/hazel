@@ -6,7 +6,33 @@ let view =
       ~inject: Settings.Update.t => Ui_effect.t(unit),
       settings: Language.CoreSettings.Evaluation.t,
     ) => {
-  let modal = div(~attrs=[Attr.class_("settings-modal")]);
+  let close = _ => {
+    Haz3lcore.FocusEffect.schedule_editor();
+    inject(Evaluation(ShowSettings));
+  };
+  /* The modal is inside the code editor. Keep keys here, including
+     after clicking a toggle, until the user dismisses it. */
+  let modal =
+    div(
+      ~attrs=[
+        Attr.class_("settings-modal"),
+        Attr.tabindex(0),
+        Attr.Always_focus_hook.attr(
+          `Read_the_docs__this_hook_is_unpredictable,
+        ),
+        Attr.on_mousedown(e => {
+          e##preventDefault;
+          Effect.Ignore;
+        }),
+        Attr.on_keydown_js_of_ocaml(e => {
+          e##stopPropagation;
+          switch (Util.Key.mk(KeyDown, e).key) {
+          | D("Escape") => close(e)
+          | _ => Effect.Ignore
+          };
+        }),
+      ],
+    );
   let setting = (icon, name, current, action: Settings.Update.t) =>
     div(
       ~attrs=[Attr.class_("settings-toggle")],
@@ -19,9 +45,7 @@ let view =
     modal([
       div(
         ~attrs=[Attr.class_("settings-modal-top")],
-        [
-          Widgets.button(Icons.thin_x, _ => inject(Evaluation(ShowSettings))),
-        ],
+        [Widgets.button(Icons.thin_x, close)],
       ),
       setting(
         "h",
@@ -94,7 +118,7 @@ let view =
     div(
       ~attrs=[
         Attr.class_("modal-back"),
-        Attr.on_mousedown_js_of_ocaml(_ => inject(Evaluation(ShowSettings))),
+        Attr.on_mousedown_js_of_ocaml(close),
       ],
       [],
     ),

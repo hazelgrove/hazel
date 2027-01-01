@@ -13,7 +13,9 @@
    bottom rather than its top, `data-float-anchor-edge-x="right"` to measure
    from its right edge rather than its left, `data-float-flip` to open up or
    left when it doesn't fit down or right, `data-float-local-height` to hang
-   from a line of this height at the offset, rather than from a point, and inline `position: fixed;
+   from a line of this height at the offset, rather than from a point, or use
+   `data-float-pointer` with the open menu's element id in place of local
+   offsets to follow the point clicked in its first layout. Set inline `position: fixed;
    visibility: hidden`. It stays hidden until positioned, so nothing
    flashes at 0,0, and while what it hangs from is clipped by an ancestor of
    its anchor (scrolled out of a code box or the pane). One that hangs from

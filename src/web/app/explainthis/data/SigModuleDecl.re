@@ -24,7 +24,7 @@ let single: Simple.t = {
         mk_example(
           "module Outer : {\nmodule Inner : { type T = Int; let x : T }\n} = {\nmodule Inner = { type T = Int; let x = 1 }\n} in\nlet y : Outer.Inner.T = Outer.Inner.x in y",
         ),
-      message: "Outer's signature declares a sub-module Inner. The path Outer.Inner.T reaches its type member T.",
+      message: "`Outer`'s signature declares a sub-module `Inner`. The path `Outer.Inner.T` reaches its type member `T`.",
     },
   ],
 };

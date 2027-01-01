@@ -9,7 +9,7 @@ let empty_hole_tpats = {
 };
 
 let multi_hole_tpat: form =
-  HoleTemplate.multi_hole_template(tpat, MultiHoleTPat);
+  HoleTemplate.multi_hole_template(tpat, "type pattern", MultiHoleTPat);
 
 let multi_hole_tpats = {
   id: MultiHoleTPat,

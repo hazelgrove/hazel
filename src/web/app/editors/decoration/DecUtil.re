@@ -52,6 +52,7 @@ let code_svg_sized =
       ~measurement: Haz3lcore.Measured.measurement,
       ~base_cls=[],
       ~path_cls=[],
+      ~path_attrs=[],
       ~attr=[],
       ~fudge: fdims=fzero,
       paths: list(SvgUtil.Path.cmd),
@@ -76,7 +77,12 @@ let code_svg_sized =
         Attr.create("preserveAspectRatio", "none"),
       ]
       @ attr,
-    [SvgUtil.Path.view(~attrs=[Attr.classes(path_cls)], paths)],
+    [
+      SvgUtil.Path.view(
+        ~attrs=[Attr.classes(path_cls), ...path_attrs],
+        paths,
+      ),
+    ],
   );
 };
 
