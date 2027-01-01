@@ -1931,89 +1931,128 @@ let applied_member_tests = (
     /* For a single visible type candidate before complete arguments, grouping
        or qualifying the head preserves whether Tab offers a statically valid
        application and never duplicates the opening parenthesis. */
-    test_case(
-      "Grouping or qualifying an applied type preserves valid offers",
-      `Quick,
-      () => {
-        let decls = [
-          ("plain tuple", "type Candy = (b=Int)"),
-          ("unary tuple fn", "type Candy(a) = (b=a)"),
-          ("binary tuple fn", "type Candy(a, b) = (b=a, c=b)"),
-          ("unary sum fn", "type Candy(a) = + One(a)"),
-          ("curried tuple fn", "type Candy(a) = abs b -> (b=a)"),
-        ];
-        let contexts = [
-          ("plain unary", head => "let x : " ++ head ++ "(Int) = ? in x"),
-          (
-            "plain binary",
-            head => "let x : " ++ head ++ "(Int, Bool) = ? in x",
-          ),
-          (
-            "splice unary",
-            head => "type T = (a=Int, ..." ++ head ++ "(Int)) in 1",
-          ),
-          (
-            "projection unary",
-            head => "type T = " ++ head ++ "(Int)..b in 1",
-          ),
-          ("alias unary", head => "type T = " ++ head ++ "(Int) in 1"),
-        ];
-        let forms = [
-          ("bare", decl => decl ++ " in ", "Can¦", "Candy"),
-          ("grouped", decl => decl ++ " in ", "(Can¦)", "(Candy)"),
-          (
-            "qualified",
-            decl => "module M = { " ++ decl ++ " } in ",
-            "M.Can¦",
-            "M.Candy",
-          ),
-          (
-            "grouped qualified",
-            decl => "module M = { " ++ decl ++ " } in ",
-            "(M.Can¦)",
-            "(M.Candy)",
-          ),
-        ];
-        let is_valid = code => {
-          let z = Test_Editing.parse_text(code);
-          List.is_empty(
-            Statics.Map.error_ids(
-              Test_Editing.statics_of(~settings=CoreSettings.on, z).info_map,
-            ),
-          );
-        };
-        List.iter(decls, ~f=((dname, decl)) =>
-          List.iter(
-            contexts,
-            ~f=((cname, ctx_code)) => {
-              let valid = is_valid(decl ++ " in " ++ ctx_code("Candy"));
-              let expect = valid ? Some("dy") : None;
-              List.iter(
-                forms,
-                ~f=((fname, wrap, head, filled)) => {
-                  let label = dname ++ " / " ++ cname ++ " / " ++ fname;
-                  check(
-                    bool,
-                    label ++ " validity matches bare",
-                    valid,
-                    is_valid(wrap(decl) ++ ctx_code(filled)),
-                  );
-                  check(
-                    option(string),
-                    label,
-                    expect,
-                    tydi_suggest(
-                      ~with_ci=loaded_with_ci,
-                      wrap(decl) ++ ctx_code(head),
-                    ),
-                  );
-                },
-              );
-            },
-          )
-        );
-      },
-    ),
+    ...{
+         let forms = [
+           ("bare", decl => decl ++ " in ", "Can¦", "Candy"),
+           ("grouped", decl => decl ++ " in ", "(Can¦)", "(Candy)"),
+           (
+             "qualified",
+             decl => "module M = { " ++ decl ++ " } in ",
+             "M.Can¦",
+             "M.Candy",
+           ),
+           (
+             "grouped qualified",
+             decl => "module M = { " ++ decl ++ " } in ",
+             "(M.Can¦)",
+             "(M.Candy)",
+           ),
+         ];
+         let is_valid = code => {
+           let z = Test_Editing.parse_text(code);
+           List.is_empty(
+             Statics.Map.error_ids(
+               Test_Editing.statics_of(~settings=CoreSettings.on, z).info_map,
+             ),
+           );
+         };
+         let check_matrix = (~check_every_validity, decls, contexts) =>
+           List.iter(decls, ~f=((dname, decl)) =>
+             List.iter(
+               contexts,
+               ~f=((cname, ctx_code)) => {
+                 let valid = is_valid(decl ++ " in " ++ ctx_code("Candy"));
+                 let expect = valid ? Some("dy") : None;
+                 List.iter(
+                   forms,
+                   ~f=((fname, wrap, head, filled)) => {
+                     let label = dname ++ " / " ++ cname ++ " / " ++ fname;
+                     if (check_every_validity) {
+                       check(
+                         bool,
+                         label ++ " validity matches bare",
+                         valid,
+                         is_valid(wrap(decl) ++ ctx_code(filled)),
+                       );
+                     };
+                     check(
+                       option(string),
+                       label,
+                       expect,
+                       tydi_suggest(
+                         ~with_ci=loaded_with_ci,
+                         wrap(decl) ++ ctx_code(head),
+                       ),
+                     );
+                   },
+                 );
+               },
+             )
+           );
+         let quick_decls = [
+           ("unary tuple fn", "type Candy(a) = (b=a)"),
+           ("binary tuple fn", "type Candy(a, b) = (b=a, c=b)"),
+           ("unary sum fn", "type Candy(a) = + One(a)"),
+         ];
+         let full_decls = [
+           ("plain tuple", "type Candy = (b=Int)"),
+           ...quick_decls
+              @ [("curried tuple fn", "type Candy(a) = abs b -> (b=a)")],
+         ];
+         let plain_unary = (
+           "plain unary",
+           head => "let x : " ++ head ++ "(Int) = ? in x",
+         );
+         let splice_unary = (
+           "splice unary",
+           head => "type T = (a=Int, ..." ++ head ++ "(Int)) in 1",
+         );
+         let full_contexts = [
+           plain_unary,
+           (
+             "plain binary",
+             head => "let x : " ++ head ++ "(Int, Bool) = ? in x",
+           ),
+           splice_unary,
+           (
+             "projection unary",
+             head => "type T = " ++ head ++ "(Int)..b in 1",
+           ),
+           ("alias unary", head => "type T = " ++ head ++ "(Int) in 1"),
+         ];
+         [
+           test_case(
+             "Grouping or qualifying an applied type preserves valid offers (plain)",
+             `Quick,
+             () =>
+             check_matrix(
+               ~check_every_validity=false,
+               quick_decls,
+               [plain_unary],
+             )
+           ),
+           test_case(
+             "Grouping or qualifying an applied type preserves valid offers (splice)",
+             `Quick,
+             () =>
+             check_matrix(
+               ~check_every_validity=false,
+               quick_decls,
+               [splice_unary],
+             )
+           ),
+           test_case(
+             "Grouping or qualifying an applied type preserves valid offers (full matrix)",
+             `Slow,
+             () =>
+             check_matrix(
+               ~check_every_validity=true,
+               full_decls,
+               full_contexts,
+             )
+           ),
+         ];
+       },
   ],
 );
 
