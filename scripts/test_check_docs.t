@@ -391,6 +391,16 @@ Spaces and tabs both separate a reference destination from its title.
   $ ./check_docs.exe .
   $ mv README.bak README.md
 
+An escaped backtick cannot open a span. Two backslashes escape each other.
+
+  $ cp README.md README.bak
+  $ printf '%s\n' '\` [live](bad.md) \`' '' '\\`[example](hidden.md)`' > README.md
+  $ ./check_docs.exe .
+  README.md:1: broken link `bad.md` (`bad.md` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
 A virtual library is a dependency of its implementation, even without a
 libraries field. Both ends of the arrow already occur in the diagram.
 

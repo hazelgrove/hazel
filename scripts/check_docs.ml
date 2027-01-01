@@ -256,6 +256,16 @@ let is_closing_fence fence line =
     j - i >= fence.len && String.trim (String.sub line j (n - j)) = ""
   else false
 
+(* A Markdown escape quotes one ASCII punctuation character. Find
+   delimiters before removing the escapes, so e.g. \) stays in the path. *)
+let escaped s i =
+  s.[i] = '\\'
+  && i + 1 < String.length s
+  &&
+  match s.[i + 1] with
+  | '!' .. '/' | ':' .. '@' | '[' .. '`' | '{' .. '~' -> true
+  | _ -> false
+
 (* Blank inline code spans (`...`) with spaces so links inside code examples are
    ignored while link syntax around backticked text, e.g. [`foo`](bar), stays
    intact. Also returns the extracted single-backtick spans. *)
@@ -275,7 +285,8 @@ let scan_inline_code line =
   in
   let rec loop i =
     if i < n then
-      if line.[i] = '`' then
+      if escaped line i then loop (i + 2)
+      else if line.[i] = '`' then
         let j = count_bt i in
         let k = j - i in
         match find_close k j with
@@ -485,16 +496,6 @@ let extract_anchors root rel =
           (fun id -> anchors := StringSet.add id !anchors)
           (extract_html_ids (fst (scan_inline_code line))));
   StringSet.union !headings !anchors
-
-(* A Markdown escape quotes one ASCII punctuation character. Find
-   delimiters before removing the escapes, so e.g. \) stays in the path. *)
-let escaped s i =
-  s.[i] = '\\'
-  && i + 1 < String.length s
-  &&
-  match s.[i + 1] with
-  | '!' .. '/' | ':' .. '@' | '[' .. '`' | '{' .. '~' -> true
-  | _ -> false
 
 let rec angle_end s i =
   if i >= String.length s then None
