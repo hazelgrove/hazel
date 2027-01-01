@@ -417,6 +417,7 @@ type stage =
 let owner = (env, e) =>
   switch (Exp.strip_wrappers(e).term) {
   | Var(x) => Option.map(binding(env, x), ~f=fst)
+  /* Only a variable names an existing owner; other forms create fresh values. */
   | _ => None
   };
 
@@ -438,7 +439,8 @@ let export_owner = (siblings, name, label) =>
       fun
       | Some(Grammar.ValueRoot(old) as root)
           when Known.compare_places([old], [label]) <= 0 => root
-      | _ => Grammar.ValueRoot(label),
+      | Some(Grammar.ValueRoot(_) | TypeRoot(_))
+      | None => Grammar.ValueRoot(label),
   );
 
 /* Only a signature that reaches the result can bind its siblings.
@@ -467,6 +469,7 @@ let returned = (exports, outside, ty) => {
         switch (t.term) {
         | Unknown(Erased(path))
             when Option.exists(Typ.long_path_root(path), ~f=leaves) => path
+        /* Only an erased unknown holds a retained owner path. */
         | _ => go(t)
         }
       );
@@ -954,7 +957,8 @@ let rec type_of =
                 switch (binding(vars, x)) {
                 | Some((name, Some(t))) when Typ.is_module(Ctx.empty, t) =>
                   siblings := export_owner(siblings^, name, label)
-                | _ => ()
+                | Some((_, Some(_) | None))
+                | None => ()
                 }
               );
             };
