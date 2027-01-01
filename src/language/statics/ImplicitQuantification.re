@@ -192,8 +192,10 @@ let mk_tpat = (~seed: Id.t, variables: list(variable)): TPat.t => {
 type annotated =
   | By(Typ.t)
   | Not
-  /* It takes the value apart, which a value of a `poly` type can't be; or it
-     names a module. */
+  /* A module function quantifies its header, but an annotation on the
+     module name itself cannot turn a module into a type function. */
+  | ModuleName
+  /* It takes the value apart, which a value of a `poly` type can't be. */
   | Never;
 
 /* `x`, `_`, or either annotated, looking through parentheses and projectors:
@@ -203,12 +205,13 @@ type annotated =
 let rec annotated = (p: Pat.t): annotated =>
   switch (p.term) {
   | Var(_)
-  | Wild => MPat.names_module(p) ? Never : Not
+  | Wild => MPat.names_module(p) ? ModuleName : Not
   | Parens(p)
   | Projector(_, p) => annotated(p)
   | Asc(inner, t) =>
     switch (annotated(inner)) {
     | Not => By(t)
+    | ModuleName
     | By(_)
     | Never => Never
     }
@@ -345,6 +348,7 @@ let bound_here = (~ctx: Ctx.t, ~def: option(Exp.t), p: Pat.t): quantified => {
     | [] => Nothing
     | [_, ..._] as variables => Annotation(variables)
     }
+  | ModuleName
   | Not =>
     switch (Option.bind(def, ~f=fun_of)) {
     | Some((p, body)) =>
