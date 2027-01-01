@@ -18,3 +18,10 @@ let id_of = (e: t): Haz3lcore.Id.t =>
   | Derivation(s) => s.id
   | Theorem(s) => s.id
   };
+
+let title_of = (e: t): string =>
+  switch (e) {
+  | Code(s) => s.title
+  | Derivation(s) => s.title
+  | Theorem(s) => s.title
+  };

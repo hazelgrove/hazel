@@ -33,47 +33,34 @@ module Model = {
     module_name: string,
     prompt: string,
     max_points: int,
+    original_lemmas: Zipper.t,
     cells,
     editing_flags,
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
-    lemmas: CellEditor.Model.persistent,
+    [@sexp.option]
+    lemmas: option(PersistentZipper.t),
+    lemmas_result: EvalResult.Model.persistent,
     theorem: EvalResult.Model.persistent,
   };
 
   let persist = (model: t): persistent => {
-    lemmas: model.cells.lemmas |> CellEditor.Model.persist,
+    lemmas:
+      PersistentZipper.persist_changed(
+        ~text_only=true,
+        ~original=model.original_lemmas,
+        model.cells.lemmas.editor.editor.state.zipper,
+      ),
+    lemmas_result: EvalResult.Model.persist(model.cells.lemmas.result),
     theorem: model.cells.theorem.result |> EvalResult.Model.persist,
-  };
-
-  let unpersist =
-      (~settings, spec: TheoremExercise.spec, persistent: persistent): t => {
-    {
-      id: spec.id,
-      title: spec.title,
-      module_name: spec.module_name,
-      prompt: spec.prompt,
-      max_points: spec.max_points,
-      cells: {
-        prelude:
-          CellEditor.Model.mk(Editor.Model.mk(spec.prelude, ~root=Exp)),
-        lemmas: persistent.lemmas |> CellEditor.Model.unpersist(~settings),
-        theorem: {
-          editor:
-            CellEditor.Model.mk(Editor.Model.mk(spec.theorem, ~root=Exp)).
-              editor,
-          result: persistent.theorem |> EvalResult.Model.unpersist,
-        },
-      },
-      editing_flags: editing_flags_false,
-    };
   };
 
   let of_spec = (spec: TheoremExercise.spec): t => {
     {
       id: spec.id,
+      original_lemmas: spec.lemmas,
       title: spec.title,
       module_name: spec.module_name,
       prompt: spec.prompt,
@@ -86,6 +73,35 @@ module Model = {
           CellEditor.Model.mk(Editor.Model.mk(spec.theorem, ~root=Exp)),
       },
       editing_flags: editing_flags_false,
+    };
+  };
+
+  let unpersist = (spec: TheoremExercise.spec, persistent: persistent): t => {
+    let lemmas =
+      Option.value_map(
+        persistent.lemmas,
+        ~default=spec.lemmas,
+        ~f=PersistentZipper.unpersist(~root=Exp),
+      );
+    let model =
+      of_spec({
+        ...spec,
+        lemmas,
+      });
+    {
+      ...model,
+      original_lemmas: spec.lemmas,
+      cells: {
+        ...model.cells,
+        lemmas: {
+          ...model.cells.lemmas,
+          result: EvalResult.Model.unpersist(persistent.lemmas_result),
+        },
+        theorem: {
+          ...model.cells.theorem,
+          result: EvalResult.Model.unpersist(persistent.theorem),
+        },
+      },
     };
   };
 
@@ -115,17 +131,12 @@ module Model = {
 
   let map_editors =
       (~cell: CellEditor.Model.t => CellEditor.Model.t, model: t): t => {
-    id: model.id,
-    title: model.title,
-    module_name: model.module_name,
-    prompt: model.prompt,
-    max_points: model.max_points,
+    ...model,
     cells: {
       prelude: cell(model.cells.prelude),
       lemmas: cell(model.cells.lemmas),
       theorem: cell(model.cells.theorem),
     },
-    editing_flags: model.editing_flags,
   };
 
   /* Editors whose problems should appear in the Problems sidebar. All three

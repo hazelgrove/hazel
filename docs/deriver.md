@@ -289,11 +289,10 @@ Everything else inside a `DrvQuote` is carried through evaluation as-is. The res
 
 ### Persistence
 
-A derivation exercise's persistent form (`DerivationExercise.persistent_state = p(PersistentZipper.t)`) stores:
+A derivation has two persistent forms, both in `src/web/derivation/DerivationExercise.re`:
 
-- Title, module name, prompt, max points, rule-set selection.
-- Prelude and setup zippers.
-- Trees: nested `abbr_trees(deduction(PersistentZipper.t))`, i.e. per-node judgement zippers plus the rule choice.
+- `persistent_state` holds everything. It is for derivation slides and the shipped examples, which no exercise is behind.
+- `Saved.t` is a student's or instructor's work on an exercise. It records changes to cells, title, module name, prompt and rule set. In the current `Saved.t` format, untouched cells follow corrections to the exercise. A starter premise carries its original position through edits to the proof. New and copied cells are saved in full. Hazel refuses submissions in other formats. A student export omits instructor changes. The grader uses the assigned prelude, goal, rule set and maximum points.
 
 The `.ml` example files in `src/web/derivation/examples/` and `src/web/exercises/examples/` are the serialized form (one giant OCaml-literal record). They are loaded on app start by `Init.re`.
 

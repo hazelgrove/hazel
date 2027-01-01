@@ -202,8 +202,12 @@ module Store = {
     let default = () => Model.init;
   });
 
-  /* An unreadable import must leave the user's current preferences intact. */
-  let import = data => save(deserialize(data, reject));
+  /* Validate the settings before Import All saves even the outgoing page. */
+  let import = (~before=() => (), data) => {
+    let settings = deserialize(data, reject);
+    before();
+    save(settings);
+  };
   let export = () => serialize(load());
 };
 

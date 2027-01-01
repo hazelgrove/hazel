@@ -984,7 +984,7 @@ let import_log_from =
     |> source_sidebar
     |> Page.Model.with_live(live);
   let data =
-    Export.yojson_of_all({
+    Export.to_json({
       settings: "",
       explainThisModel: "",
       scratch: "",

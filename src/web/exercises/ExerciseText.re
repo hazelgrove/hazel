@@ -405,7 +405,7 @@ let reloads = (e, rel, src) =>
   | loaded =>
     List.equal(
       (a, b) =>
-        !PersistentZipper.changed_from_zipper(~original=a, b)
+        PersistentZipper.same_content(a, b)
         && HztText.equal_segment(
              Zipper.unselect_and_zip(a),
              Zipper.unselect_and_zip(b),
