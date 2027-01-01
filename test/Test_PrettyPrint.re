@@ -162,6 +162,82 @@ let format_at = (width, text) =>
 let format_keeps_the_program = (~text, ~once) =>
   Language.Printed.equal.exp(read_program(text), read_program(once));
 
+/* Only comment continuation rows can move, by the opening hash's shift
+   and stopping at column zero. The comment starts the first line. */
+let format_keeps_token_text = (~text, ~once) => {
+  let tokens = source =>
+    AtOnce.zipper(source)
+    |> Zipper.unselect_and_zip
+    |> Test_CompletionScoreboard.tokens_with_ids(
+         ~include_comments_and_projectors=true,
+       )
+    |> List.map(~f=snd);
+  let shift = Token.leading_spaces(once) - Token.leading_spaces(text);
+  let expected = token =>
+    Token.is_comment(token)
+      ? Token.shift_continuation_rows(shift, token) : token;
+  List.equal(
+    String.equal,
+    List.map(tokens(text), ~f=expected),
+    tokens(once),
+  );
+};
+
+/* CLI format prints exactly what the editor's Pretty action prints. */
+let format_matches_editor = (~text, ~once) => {
+  let formatted =
+    Test_Editing.perform(AtOnce.zipper(text), [Format(Pretty)]);
+  String.equal(Printer.of_zipper(~holes="?", formatted), once);
+};
+
+let gen_multiline_program = {
+  open QCheck.Gen;
+  let body = {
+    let* tail = oneof_list([" ", "\t", " \t "]);
+    let* blank = oneof_list(["", "    ", "\t"]);
+    let+ indent = oneof_list(["", " ", "    ", "\t"]);
+    "a" ++ tail ++ "\n" ++ blank ++ "\n" ++ indent ++ "b";
+  };
+  let* margin = oneof_list([" ", "  ", "      "]);
+  let* comment = body;
+  let* label = body;
+  let+ value = body;
+  margin
+  ++ "#"
+  ++ comment
+  ++ "#  \n("
+  ++ Token.label_quote(label)
+  ++ "="
+  ++ Token.string_quote(value)
+  ++ ")";
+};
+
+let formatting_multiline =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "formatting preserves multiline tokens and their program",
+    QCheck.make(~print=String.escaped, gen_multiline_program),
+    text => {
+      let once =
+        FormatSource.format(~implicit_hole="?", ~width=80, text)
+        |> Option.value_exn;
+      let fails = property =>
+        QCheck.Test.fail_reportf("%s: %S became %S", property, text, once);
+      (
+        format_keeps_token_text(~text, ~once)
+        || fails("format_keeps_token_text")
+      )
+      && (
+        format_keeps_the_program(~text, ~once)
+        || fails("format_keeps_the_program")
+      )
+      && (
+        format_matches_editor(~text, ~once) || fails("format_matches_editor")
+      );
+    },
+  );
+
 /* After Format, every minus of a number stands against its digits. */
 let format_puts_each_minus_on_its_digits = formatted =>
   !loose_sign(formatted);
@@ -1747,6 +1823,7 @@ f(2)",
 ];
 
 let tests = [
+  ("PrettyPrint.Multiline", formatting_multiline),
   ("PrettyPrint.Signs", formatting_signs @ known_faults),
   ("PrettyPrint.TrailingHoles", trailing_hole_tests),
   ("PrettyPrint.BlockFormBody", block_form_body_tests),
