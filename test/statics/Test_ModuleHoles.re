@@ -886,6 +886,7 @@ let tuple_calls = {
   let* (ty, x, y) =
     oneof_list([
       ("()", "p", "()"),
+      ("((),())", "p", "(),()"),
       ("(a=Int)", "p", "a=p.a"),
       ("(a=Int,b=Int)", "p", "a=p.a,b=p.b"),
       ("(a=Int,b=Int)", "a=p.a,b=p.b", "a=p.a,b=p.b"),
@@ -1016,21 +1017,24 @@ let law = {
           ),
       gen,
     ),
-    draw => {
-      Option.iter(
-        hole_adds_no_error(draw),
-        ~f=((infos, gone)) => {
-          QuickAndSlow.reach(holds);
-          Option.iter(labeled_call_input(infos), ~f=hole =>
-            QuickAndSlow.reach(hole ? unknown : known)
-          );
-          if (counts_as_several(gone)) {
-            QuickAndSlow.reach(several);
-          };
-        },
-      );
-      true;
-    },
+    QuickAndSlow.count_applicable(
+      (checked, draw) => {
+        Option.iter(
+          hole_adds_no_error(draw),
+          ~f=((infos, gone)) => {
+            QuickAndSlow.reach(checked);
+            Option.iter(labeled_call_input(infos), ~f=hole =>
+              QuickAndSlow.reach(hole ? unknown : known)
+            );
+            if (counts_as_several(gone)) {
+              QuickAndSlow.reach(several);
+            };
+          },
+        );
+        true;
+      },
+      holds,
+    ),
   );
 };
 
