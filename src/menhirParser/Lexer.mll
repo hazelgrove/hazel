@@ -47,6 +47,8 @@ let projects ~label = function
   | TYP_AP_SYMBOL -> push_delim '<'; false
   | GREATER_THAN -> ignore (close_args ()); false
   | GREATER_THAN_FLOAT -> close_args ()
+  (* Only a dot or a selection delimiter starts a label, apart from the
+     transparent decorations handled above. *)
   | _ -> false
 
 (* The token before, where it ended, and whether the next token
