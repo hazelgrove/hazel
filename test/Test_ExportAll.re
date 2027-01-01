@@ -319,13 +319,10 @@ let incompatible_import =
       Sexplib.Sexp.of_string(all.exercise)
       |> ExportFormat.read_sexp(Fn.id)
       |> Sexplib.Sexp.to_string;
-    let current = Export.to_json(all);
     let old =
-      switch (current) {
-      | `Assoc(fields) =>
-        List.Assoc.find_exn(fields, "data", ~equal=String.equal)
-      | _ => fail("expected an export envelope")
-      };
+      Export.to_json(all)
+      |> Yojson.Safe.Util.to_assoc
+      |> List.Assoc.find_exn(_, "data", ~equal=String.equal);
     let files = [
       old,
       `Assoc([("format", `Int(0)), ("data", old)]),
