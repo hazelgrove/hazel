@@ -63,7 +63,7 @@ let gap_matters ~is_potential_token ~gap last next =
         else fst (Language.Token.split_nth next 1) in
       (* A trigger separates its argument from its neighbours, even in
          `in^^probe((x))`. Check here, before the weave removes the trigger. *)
-      is_potential_token (last ^ first)
+      is_potential_token (Language.Token.operand_edge Util.Direction.Right last ^ first)
       && Option.is_none (Language.Token.of_projector_invoke next)
 
 (* Keywords matched after lexing an identifier rather than as rules of their
@@ -136,11 +136,10 @@ let parse_float_string s =
 
 }
 (* TODO We don't yet support negative floats in MakeTerm *)
-(* Require leading digits before dot or exponent; no sign in the exponent
-   because the editor splits `-` as an operator token. *)
+let exponent = ['e' 'E'] '-'? ['0'-'9']+
 let float =
-  ['0'-'9']+ '.' ['0'-'9']* (['e' 'E'] ['0'-'9']+)?
-  | ['0'-'9']+ ['e' 'E'] ['0'-'9']+
+  ['0'-'9']+ '.' ['0'-'9']* exponent?
+  | ['0'-'9']+ exponent
 (* negative ints are done through unop *)
 let int = ['0'-'9'] ['0'-'9']*
 
