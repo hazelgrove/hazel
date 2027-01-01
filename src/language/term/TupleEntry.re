@@ -329,7 +329,8 @@ let line_up_all =
     shared_holes
     && (
       switch (c1, c2) {
-      | (Written(_, l1), Written(_, l2)) => Label.equal(l1, l2)
+      | (Written(_, l1), Written(_, l2)) =>
+        Label.equal(l1, l2) && Id.equal(Label.site(l1), Label.site(l2))
       | (Open | Closed | Written(_), _) => false
       }
     );
@@ -571,16 +572,28 @@ let in_order_of_names =
     )
     : option(list('e)) => {
   open Util.OptUtil.Syntax;
-  let named = (claim, xs) =>
-    Util.OptUtil.traverse(
-      x => claimed_name(claim(x)) |> Option.map(~f=name => (name, x)),
+  /* A positional entry is identified by its index on both sides.
+     Neither a hole nor an open claim fixes a position. */
+  let keyed = (claim, xs) =>
+    List.mapi(
       xs,
-    );
-  let* places = named(place, places);
-  let* entries = named(entry, entries);
+      ~f=(i, x) => {
+        let c = claim(x);
+        switch (freedom(c)) {
+        | OneName =>
+          Option.map(claimed_name(c), ~f=name => (`Name(name), x))
+        | NoName => Some((`Position(i), x))
+        | AnyLabel
+        | AnyLabelYet => None
+        };
+      },
+    )
+    |> Option.all;
+  let* places = keyed(place, places);
+  let* entries = keyed(entry, entries);
   switch (
-    String.Map.of_alist(entries),
-    String.Set.of_list(List.map(places, ~f=fst)),
+    Map.Poly.of_alist(entries),
+    Set.Poly.of_list(List.map(places, ~f=fst)),
   ) {
   | (`Ok(by_name), names)
       when
@@ -590,6 +603,18 @@ let in_order_of_names =
   | (`Ok(_) | `Duplicate_key(_), _) => None
   };
 };
+
+let in_cast_order = (~entry, fields, entries) =>
+  switch (
+    line_up_all(
+      List.map(fields, ~f=type_claim),
+      List.map(entries, ~f=entry),
+    )
+  ) {
+  | Fit(_) => Some(entries)
+  | MayFit(_) => None
+  | Misfit => in_order_of_names(~place=type_claim, ~entry, fields, entries)
+  };
 
 let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) =>
   switch (line_up(value_claim(e1), value_claim(e2))) {

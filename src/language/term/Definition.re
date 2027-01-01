@@ -25,6 +25,8 @@ and seen = {
   at: value,
   calls: list(closure),
   stuck: option(stuck),
+  /* The extension whose labels may collide, if that is why the head is unknown. */
+  pending_extension: option(closure),
 }
 and stuck =
   | Needs_itself(need_of_itself)
@@ -464,6 +466,7 @@ let made = head => {
   at: Made(head),
   calls: [],
   stuck: None,
+  pending_extension: None,
 };
 /* An error on the way, or a hole. */
 let nothing = Done(made(unknown));
@@ -581,6 +584,7 @@ let rec look = (s, v: value): seen =>
       at: v,
       calls: [],
       stuck: None,
+      pending_extension: None,
     }
   | Closure({ found: Some(seen), _ }) => seen
   | Closure(c) =>
@@ -705,6 +709,7 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
       at: Closure(c),
       calls: [],
       stuck: None,
+      pending_extension: None,
     });
   /* What it is reduced to. */
   let then_ = outcome =>
@@ -829,6 +834,13 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
     };
   | Extend(a, b) =>
     let (left, right) = (operand(a), operand(b));
+    let pending = () =>
+      then_(
+        Done({
+          ...made(unknown),
+          pending_extension: Some(c),
+        }),
+      );
     switch (left.head, right.head) {
     | (Prod(l), Prod(r)) =>
       let product =
@@ -846,8 +858,17 @@ and reduce = (s, { part, env, _ } as c: closure): outcome => {
       switch (product) {
       | Some(tuple) => give(Prod(tuple))
       /* A label that is a hole could be one of the other's. */
-      | None => nothing
+      | None => pending()
       };
+    | (Unknown(_), Prod(_)) when Option.is_some(left.pending_extension) =>
+      pending()
+    | (Prod(_), Unknown(_)) when Option.is_some(right.pending_extension) =>
+      pending()
+    | (Unknown(_), Unknown(_))
+        when
+          Option.is_some(left.pending_extension)
+          && Option.is_some(right.pending_extension) =>
+      pending()
     /* Only tuples extend each other: an error where it is written
        (Mark.TypWantProduct). */
     | _ => nothing_of([left, right])
@@ -959,6 +980,7 @@ and member = (s, { env, _ } as c: closure, p: path, name): outcome => {
       at: Closure(c),
       calls: [],
       stuck: None,
+      pending_extension: None,
     });
   let nothing = then_(nothing);
   switch (signature_at(s, p)) {
@@ -1461,7 +1483,8 @@ let rec parts_of = (~casts, head: head): (string, list(child)) =>
         | Named(name) => quoted(name)
         | NoLabel => ","
         /* When it runs, one that is written at one place is one label. */
-        | UnknownLabel => casts ? "=" ++ quoted(Label.show(l)) : "="
+        | UnknownLabel =>
+          casts ? "=" ++ quoted(Id.to_string(Label.site(l))) : "="
         }
       };
     (

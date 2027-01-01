@@ -925,11 +925,20 @@ let gen = (~original, st): case => {
      mutually recursive functions. Only Programs ensures calls terminate. */
   let labeled = !original && (quick || Programs.percent(10, st));
   let src =
-    labeled
-      ? Test_Statics_Let.gen_labeled(quick ? 1 : 2, st)
-      : quick
-          ? Programs.gen_typed(options, st).alone
-          : Programs.gen(~one_result=!wide, options, st);
+    labeled && Programs.percent(25, st)
+      ? {
+        let (_, cast, pending) =
+          Test_Evaluator_Casts.mixed_tuple(
+            ~in_list=Programs.percent(50, st),
+            st,
+          );
+        Programs.pick([cast, pending], st);
+      }
+      : labeled
+          ? Test_Statics_Let.gen_labeled(quick ? 1 : 2, st)
+          : quick
+              ? Programs.gen_typed(options, st).alone
+              : Programs.gen(~one_result=!wide, options, st);
   {
     exp: Programs.parse(src),
     edits: List.init(original && !quick ? 20 : 1, ~f=edit),
@@ -2016,10 +2025,10 @@ let nested_casts = () => {
   check_cast(~steps=false, twice(one, "Bool", "Int"));
   check_cast(~steps=true, twice(one, "(Int, ?)", "(?, Bool)"));
   check_cast(~steps=true, twice(one, "[Int]", "[?]"));
-  check_cast(~steps=false, twice(hole, "[Int]", "[?]"));
+  check_cast(~steps=true, twice(hole, "[Int]", "[?]"));
   check_cast(~steps=true, twice(hole, "[?]", "[Int]"));
   check_cast(~steps=true, twice(hole, "[Int] -> Int", "[?] -> Int"));
-  check_cast(~steps=false, twice(hole, "[?] -> Int", "[Int] -> Int"));
+  check_cast(~steps=true, twice(hole, "[?] -> Int", "[Int] -> Int"));
   check_cast(~steps=false, twice(hole, "(a=Int)", "(?=Int)"));
   check_cast(~steps=true, cast(twice(one, "Bool", "Int"), "Bool"));
   check_cast(~steps=false, cast(twice(hole, "Bool", "Int"), "Bool"));
@@ -2478,6 +2487,18 @@ let tests = (
       ~speed=`Quick,
       ~require_complete=true,
       "let f : Int -> () = fun n -> test if n / 0 == 0 then n == 0 else n == 1 end in f(1)",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      "let x : (a=Int, ?) = (a=1, b=true) in ([x] : ?) : [(b=Bool, a=Int)]",
+    ),
+    Alcotest.test_case(
+      "a failed cast marks the empty list with its stored type", `Quick, () =>
+      cast_mark(
+        ~expected="[Bool]",
+        ~actual="[Int]",
+        "let xs : [?] = ([] : [Int]) in xs : [Bool]",
+      )
     ),
     Alcotest.test_case(
       "a failed label cast marks the displayed tuple",

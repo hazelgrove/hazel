@@ -299,6 +299,17 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
   };
 };
 
+/* A module may become visible only when a type argument is supplied.
+   Its declared members then need the same guard at an unknown as
+   they would have received during elaboration. */
+let needs_payload_guard = (written, stored) =>
+  has_hole_item(written) || has_unknown(written) && has_hole_item(stored);
+
+type meet_purpose =
+  | Common
+  | Refine_member
+  | Guard_payload;
+
 /* RULE. `σ ⊓ τ`, for types that are consistent, stands for the trees that both
    stand for. It is the one that says more, if one does, by the names it has.
    Otherwise it is made of the meets of the parts: of the arguments, if both are
@@ -312,7 +323,7 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
    more types than there is room for. So None after [max_orders] uses of two
    definitions inside a use of the same two at other arguments.
 
-   With [keep_members], [a] is a definition in a signature and [b] what a module
+   With [Refine_member], [a] is a definition in a signature and [b] what a module
    has for it: each `?` of the first is filled from the second, and a type that
    the signature hides stays hidden.
 
@@ -322,7 +333,7 @@ let meet_of =
     (
       ~on_misfit=?,
       ~labels_known,
-      ~keep_members,
+      ~purpose,
       ~joining,
       ~beside_a_hole: t => t=Fn.id,
       ctx: Ctx.t,
@@ -397,20 +408,25 @@ let meet_of =
       | Stopped => false
       };
     let (a, b) = (without_parens(a), without_parens(b));
-    switch (written_term(a), written_term(b)) {
-    | (Unknown(p1), Unknown(p2)) =>
+    switch (purpose, written_term(a), written_term(b)) {
+    | (_, Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       equal(ty, a) ? a : equal(ty, b) ? b : ty;
-    | (Unknown(p), _) => with_unknown(ctx, p, a, b)
-    | (_, Unknown(p)) => with_unknown(ctx, p, b, a)
-    | _ when keep_members =>
+    | (_, Unknown(p), _) => with_unknown(ctx, p, a, b)
+    | (_, _, Unknown(p)) => with_unknown(ctx, p, b, a)
+    /* A checked payload only needs a new meet where the requested
+       signature or the stored module still has a hole. */
+    | (Guard_payload, _, _) =>
+      needs_payload_guard(a, b)
+        ? by_parts(~making, ~bound, ~depth, ctx, a, b) : b
+    | (Refine_member, _, _) =>
       member_application(a) || !has_unknown(a)
         ? a : by_parts(~making, ~bound, ~depth, ctx, a, b)
-    | _ when says_all(a, b) =>
+    | (Common, _, _) when says_all(a, b) =>
       /* What an expression still has to synthesize is not forgotten. */
       has_synswitch(b) && !has_synswitch(a) && says_all(b, a) ? b : a
-    | _ when says_all(b, a) => b
-    | _ =>
+    | (Common, _, _) when says_all(b, a) => b
+    | (Common, _, _) =>
       switch (by_arguments(~making, ~bound, ~depth, ctx, a, b)) {
       | Some(ty) => ty
       | None => by_parts(~making, ~bound, ~depth, ctx, a, b)
@@ -697,8 +713,17 @@ let meet_of =
       made(TypTuple(List.map2_exn(xs, ys, ~f=part)))
     /* `h.T, k.T` give `z.T`. */
     | (Path(_), Path(_)) =>
-      !keep_members && is(Consistent, ctx, a, b)
-        ? join_paths(~part, ~joining, ctx, a, b) : a
+      switch (purpose) {
+      | Common when is(Consistent, ctx, a, b) =>
+        join_paths(~part, ~joining, ctx, a, b)
+      | Common
+      | Refine_member
+      | Guard_payload => a
+      }
+    | (Sig(s), _)
+        when
+          Poly.equal(purpose, Guard_payload)
+          && Sig.has_hole_item(Sig.items(s)) => a
     | (Sig(Closed(xs)), Sig(Closed(ys))) =>
       let part = meet(~making, ~bound, ~depth=depth + 1, ctx);
       items(~part, ~same=is(Equal, ctx), ctx, xs, ys);
@@ -795,6 +820,17 @@ let meet_of =
   };
 };
 
+/* A normalized extension retaining a label hole can still change arity
+   when the label is filled. A cast or equality cannot rely on the static
+   unknown head in its place, even inside a constructor with no payload. */
+let pending_extension =
+  somewhere(ty =>
+    switch (written_term(ty)) {
+    | ProdExtension(_) => has_label_hole(ty)
+    | _ => false
+    }
+  );
+
 /* Whether two types are consistent, and their meet if they are. One without the
    other is of no use, so where the meet is stopped the answer is too. */
 let rec compare_and_meet =
@@ -812,34 +848,41 @@ let rec compare_and_meet =
     | Some(joining) => joining
     | None => joining_of(ctx)
     };
-  switch (
-    Compare.types(
-      ~on_misfit?,
-      ~casts=labels_known,
-      ~branching=?joining.branching,
-      Consistent,
-      ctx,
-      a,
-      b,
-    )
-  ) {
-  | Yes(_) as yes =>
+  if (labels_known
+      && !written_unknown(a)
+      && !written_unknown(b)
+      && (pending_extension(a) || pending_extension(b))) {
+    (Compare.Stopped, None);
+  } else {
     switch (
-      meet_of(
+      Compare.types(
         ~on_misfit?,
-        ~labels_known,
-        ~keep_members=false,
-        ~joining,
-        ~beside_a_hole?,
+        ~casts=labels_known,
+        ~branching=?joining.branching,
+        Consistent,
         ctx,
         a,
         b,
       )
     ) {
-    | Some(_) as met => (yes, met)
-    | None => (Compare.Stopped, None)
-    }
-  | (No | Stopped) as answer => (answer, None)
+    | Yes(_) as yes =>
+      switch (
+        meet_of(
+          ~on_misfit?,
+          ~labels_known,
+          ~purpose=Common,
+          ~joining,
+          ~beside_a_hole?,
+          ctx,
+          a,
+          b,
+        )
+      ) {
+      | Some(_) as met => (yes, met)
+      | None => (Compare.Stopped, None)
+      }
+    | (No | Stopped) as answer => (answer, None)
+    };
   };
 }
 /* RULE (the page, §6, branches). The entry of a vector has the join of the two.
@@ -891,13 +934,27 @@ let meet = (~labels_known=?, ~joining=?, ~beside_a_hole=?, ctx, a, b) =>
 let refine_member = (ctx, declared, checked) =>
   meet_of(
     ~labels_known=true,
-    ~keep_members=true,
+    ~purpose=Refine_member,
     ~joining=joining(ctx),
     ctx,
     declared,
     checked,
   )
   |> Option.value(~default=declared);
+
+let guarded_payload = (ctx, written, stored) =>
+  needs_payload_guard(written, stored)
+    ? meet_of(
+        ~labels_known=true,
+        ~purpose=Guard_payload,
+        ~joining=joining(ctx),
+        ~beside_a_hole=
+          ty => has_hole_item(ty) && is_module(ctx, ty) ? any_module : ty,
+        ctx,
+        written,
+        stored,
+      )
+    : Some(stored);
 
 /* Two types that are written alike need no reduction. */
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>

@@ -1367,6 +1367,22 @@ let test_nested_modules_through_unknown =
     () => {
       let waits = keeps_its_guard;
       waits(
+        ~x="1",
+        {|let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in case forget@<{ let x : Int; ? }>([{ let x = 1; ? }]) | [m] => (m : { let x : Int }).x | _ => 0 end|},
+      );
+      waits(
+        ~x="1",
+        {|type T = {let x : Int; ?} in let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in case forget@<T>([{ let x = 1; ? }]) | [m] => (m : { let x : Int }).x | _ => 0 end|},
+      );
+      waits(
+        ~x="1",
+        {|let forget = typfun a -> fun (xs : [(v=a)]) -> (xs : [(v=?)]) in case forget@<{ let x : Int; ? }>([(v={ let x = 1; ? })]) | [(v=m)] => (m : { let x : Int }).x | _ => 0 end|},
+      );
+      waits(
+        ~x="1",
+        {|let forget = typfun a -> fun (xs : [[a]]) -> (xs : [[?]]) in case forget@<{ let x : Int; ? }>([[{ let x = 1; ? }]]) | [[m]] => (m : { let x : Int }).x | _ => 0 end|},
+      );
+      waits(
         ~x="2",
         ~casts=":{ let x:Int; ? }",
         {|type Box = + B({ let x : Int; ? }) in let b : { let x : Int; ? } -> ? = B in case (b({ let x = 2; ? }) : Box) | B(p) => (p : { let x : Int }).x end|},

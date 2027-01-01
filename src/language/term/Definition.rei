@@ -46,6 +46,8 @@ and seen = {
   /* Why it has no head but `?`, if that is by one of these errors in it or in
      what it was reduced to. */
   stuck: option(stuck),
+  /* The extension whose labels may collide, if that is why the head is unknown. */
+  pending_extension: option(closure),
 }
 and stuck =
   /* It is needed for its own head. */

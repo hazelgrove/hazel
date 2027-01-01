@@ -295,6 +295,11 @@ let have_common_type = (~labels_known, types) =>
     ),
   );
 
+/* A hole in one stored type must not hide a function in another. */
+let comparable_types = (~labels_known, types) =>
+  !List.exists(types, ~f=Typ.has_fun)
+  && have_common_type(~labels_known, types);
+
 /* A module retains type evidence, which can be observed by a cast
    after going through ?. Check it here, before comparing values. */
 let common_types = (~labels_known, items, others) => {
@@ -314,35 +319,25 @@ let common_types = (~labels_known, items, others) => {
      );
 };
 
-/* A comparison needs one common type for every set of values in the
-   same position. For lists all the elements share one position. For a
-   sum each tag has its own argument position, even across a list. */
-let rec comparison_term = (d: t): term =>
-  switch (d.term) {
-  | Parens(d)
-  | Projector(_, d) => comparison_term(d)
-  /* A successful seal has already yielded a module. A remaining cast
-     has not supplied a value of its signature. */
-  | Asc(d, ty) when !Typ.is_module(Ctx.empty_post_elaboration, ty) =>
-    comparison_term(d)
-  | term => term
-  };
+/* A cast still present on data has not succeeded. In particular a
+   label hole can change the value that would be compared. */
+let comparison_term = d => term_of(strip_wrappers(d));
 
-/* The stored sum already supplies its argument types. Only a module
-   carries a signature that can be missing there. Leave ordinary values
-   to poly_equal, which can decide unequal list lengths or tags without
-   comparing the payloads. */
-let carries_signature = {
+/* A constructor argument can carry type evidence the sum leaves
+   unknown. Leave ordinary values to poly_equal, which can decide
+   unequal list lengths or tags without comparing the payloads. */
+let carries_evidence = {
   let seen = ObjectTable.create();
   let rec has = (d: t) =>
     ObjectTable.find_or_add(seen, d, () =>
       switch (comparison_term(d)) {
       | Module(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Ap(_, { term: Constructor(_), _ }, _)
       | Asc(_) => true
       | Tuple(entries) =>
         List.exists(entries, ~f=e => has(TupleEntry.value(e)))
-      | ListLit((ds, _)) => List.exists(ds, ~f=has)
-      | Ap(_, { term: Constructor(_), _ }, arg) => has(arg)
       /* Only the parts of data values can be compared. */
       | _ => false
       }
@@ -350,6 +345,9 @@ let carries_signature = {
   has;
 };
 
+/* A comparison needs one common type for every set of values in the
+   same position. For lists all the elements share one position. For a
+   sum each tag has its own argument position, even across a list. */
 let rec comparable = (~labels_known, values: list(t)): bool =>
   switch (values) {
   | []
@@ -379,15 +377,18 @@ let rec comparable = (~labels_known, values: list(t)): bool =>
         | LabelLit(y) => String.equal(x, y)
         | _ => false,
       )
-    | ListLit((xs, _)) =>
+    | ListLit((xs, ty)) =>
       together(
         (
           fun
-          | ListLit((ys, _)) => Some(ys)
+          | ListLit((ys, other)) => Some((ys, other))
           | _ => None
         ),
-        ys =>
-        comparable(~labels_known, List.concat([xs, ...ys]))
+        lists => {
+          let (elements, types) = List.unzip([(xs, ty), ...lists]);
+          comparable_types(~labels_known, types)
+          && comparable(~labels_known, List.concat(elements));
+        },
       )
     | Tuple(xs) =>
       together(
@@ -432,14 +433,11 @@ let rec comparable = (~labels_known, values: list(t)): bool =>
         Option.all(List.map([first, ...others], ~f=read)),
         ~f=sums => {
           let (types, args) = List.unzip(sums);
-          /* Inspect each stored type, since consistency with an unknown
-             on the other side can hide a function. */
-          !List.exists(types, ~f=Typ.has_fun)
-          && have_common_type(~labels_known, types)
+          comparable_types(~labels_known, types)
           && List.filter_map(args, ~f=Fn.id)
           |> String.Map.of_alist_multi
           |> Map.for_all(~f=ds =>
-               !List.exists(ds, ~f=carries_signature)
+               !List.exists(ds, ~f=carries_evidence)
                || comparable(~labels_known, ds)
              );
         },
@@ -479,7 +477,7 @@ let ty_comparable = (~labels_known=true, d1: t, d2: t): bool =>
 /* Returns Some(true) if they are definitely equal, Some(false) if they are definitely not equal, and None if either d1 or d2 is indet or incomparable.*/
 let rec poly_equal = (d1, d2): option(bool) => {
   // With assumption that the types are consistent and have no arrow type
-  switch (term_of(d1), term_of(d2)) {
+  switch (comparison_term(d1), comparison_term(d2)) {
   // If either is indet or incomparable, return None
   | (Invalid(_), _)
   | (EmptyHole, _)
@@ -514,14 +512,9 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Use(_), _)
   | (BuiltinFun(_), _) => None
 
-  // Wrapping forms: just look through them, on either side. The wildcards are
-  // safe: whatever the other operand is, the recursive call classifies it.
-  | (Parens(d1), _) => poly_equal(d1, d2)
-  | (_, Parens(d2)) => poly_equal(d1, d2)
-  | (Projector(_, d1), _) => poly_equal(d1, d2)
-  | (_, Projector(_, d2)) => poly_equal(d1, d2)
-  | (Asc(d1, _), _) => poly_equal(d1, d2)
-  | (_, Asc(d2, _)) => poly_equal(d1, d2)
+  | (Asc(_), _)
+  /* Already stripped by comparison_term. */
+  | (Parens(_) | Projector(_), _) => None
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>

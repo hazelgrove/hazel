@@ -296,9 +296,7 @@ let near_miss = (n: int, ty: Typ.t): option(Typ.t) => {
   places == 0 ? None : Some(fst(change(1 + n % places)));
 };
 
-/* consistent_by_hash's question, asked with no memo */
-let consistent_directly = (x, y) =>
-  Ascriptions.unrolled_consistent(x, Ascriptions.head_of(y));
+let consistent_directly = Ascriptions.consistent_directly;
 
 /* An open signature, a projector, an expression literal or unparsed
    binder or label anywhere in the type rules out a structural key.
@@ -433,12 +431,13 @@ let family = arg => {
    name tables turn over, including at cast sites. */
 let same_after_release = steps => {
   let site = Sig.fresh(EmptyHole);
-  let copy = () =>
-    arrow(
-      QCheck_Util.shared_typ(steps),
-      t(Sig(Closed(ClosedSig.of_items([site])))),
-    );
-  let live = copy();
+  let drawn = QCheck_Util.shared_typ(steps);
+  let with_site = ty =>
+    arrow(ty, t(Sig(Closed(ClosedSig.of_items([site])))));
+  let live = with_site(drawn);
+  /* A second draw would mint independent holes in tuple labels.
+     Copy the type at the same written sites, as for the signature. */
+  let copy = () => with_site(twin(drawn));
   let keys = ty => (hash(ty), Option.value_exn(Typ.hash_for_cast(ty)));
   ignore(keys(live));
   () => Poly.equal(keys(live), keys(copy()));
@@ -586,8 +585,18 @@ let tests = (
               ty_int(),
             ),
           ]);
+        /* Even if a pending extension has an unknown head, filling its
+           label hole can still change the fields. */
+        let pending = t(ProdExtension(named, hole));
         List.iter(
-          [(named, hole), (hole, named), (hole, hole)], ~f=((a, b)) =>
+          [
+            (named, hole),
+            (hole, named),
+            (hole, hole),
+            (pending, named),
+            (named, pending),
+          ],
+          ~f=((a, b)) =>
           check(
             bool,
             Typ.pretty_print(a) ++ " and " ++ Typ.pretty_print(b),

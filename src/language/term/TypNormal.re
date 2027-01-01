@@ -248,6 +248,9 @@ let normalize = (scope: Ctx.t, ty: t): t => {
   open Trampoline.Syntax;
   let return = Trampoline.return;
   let typ = (ty: t) => return(ty);
+  /* A pending extension has no product head to tell recursive_call
+     which fields lead back to it. Keep the outer constraint once. */
+  let extending = ref([]);
   let rec out = (forms, ctx, ty: t): Trampoline.t(t) =>
     switch (written_term(ty)) {
     | Parens(ty)
@@ -304,7 +307,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     | TypParamAp(_)
     | Path(_)
     | ProdProjection(_) =>
-      switch (TypHash.hash(ty)) {
+      switch (hash_for_cast(ty)) {
       | Some(hash) =>
         let has_own =
           !List.is_empty(forms.own)
@@ -344,7 +347,19 @@ let normalize = (scope: Ctx.t, ty: t): t => {
       | (None, None) =>
         /* One object, whatever led to it. */
         let head = head(ctx, ty);
-        visit_in_steps(forms.made, head, () => parts(forms, ctx, head));
+        /* An extension waiting for a label still constrains a cast. Keep
+           the two operands with their names resolved. An ordinary hole
+           or an ill-formed extension still normalizes to an unknown. */
+        switch (seen.pending_extension) {
+        | Some(c) when !List.mem(extending^, c.part, ~equal=phys_equal) =>
+          let outer = extending^;
+          extending := [c.part, ...outer];
+          let.trampoline pending =
+            out_parts(forms, ctx, typ_of(s, Closure(c)));
+          extending := outer;
+          return(has_label_hole(pending) ? pending : head);
+        | _ => visit_in_steps(forms.made, head, () => parts(forms, ctx, head))
+        };
       };
     let.trampoline names =
       concat_in_steps(called(forms, ctx, s), seen.calls);
