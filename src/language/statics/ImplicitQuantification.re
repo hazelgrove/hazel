@@ -487,6 +487,13 @@ let rec written_type = (p: Pat.t): Typ.t =>
 let rec annotated_parts =
         (ty: Typ.t, def: Exp.t): list((Exp.t, list((TyVar.t, Id.t)))) =>
   switch (Typ.strip_wrappers(ty).term, Exp.strip_wrappers(def).term) {
+  /* The product annotates the tuple in the body. The condition can
+     mention outer type names, but no entry's binder scopes over it. */
+  | (Prod(_), Filter(Unresolved(cond) | Filter({ pat: cond, _ }), body)) => [
+      (cond, []),
+      ...annotated_parts(ty, body),
+    ]
+  | (Prod(_), Filter(Residue(_), body)) => annotated_parts(ty, body)
   | (Prod(tys), Tuple(es)) when List.length(tys) <= List.length(es) =>
     /* Those too many, by their labels if they have any, come last. */
     let too_many = List.length(es) - List.length(tys);

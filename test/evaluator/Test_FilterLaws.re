@@ -735,6 +735,13 @@ let source_binding = ((action, n)) => {
   let arg = Int.to_string(n);
   let check = preserves_binding(prefix, Programs.parse(arg));
   check(w => "let f = " ++ w ++ "fun (x : a) -> x in f@<Int>(" ++ arg ++ ")");
+  check(w =>
+    "let (f, n) : (poly a -> a -> a, Int) = "
+    ++ w
+    ++ "(fun (x : a) -> x, "
+    ++ arg
+    ++ ") in f@<Int>(n)"
+  );
   check(w => "let f = fun x -> " ++ w ++ "(x : a) in f@<Int>(" ++ arg ++ ")");
   check(w =>
     "let f = "
