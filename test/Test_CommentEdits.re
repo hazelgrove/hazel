@@ -190,13 +190,23 @@ let cases = [
     );
   }),
   example("undoing a distant close restores a hidden list hole", () => {
-    let text = "#(\n[¿]\n)";
-    let before = perform(load(text), [Move(End)]);
-    check(string, "live hole", text, PersistentZipper.to_string(before));
-    let hidden = perform(before, [Insert("#")]);
-    check(string, "covered source", "#(\n[]\n)#", source(hidden));
-    let z = perform(hidden, [back]);
-    check(bool, "same list and caret", true, Zipper.equal(before, z));
+    List.iter(
+      ["", "\n"],
+      ~f=gap => {
+        let text = "#(\n[¿]" ++ gap ++ ")";
+        let before = perform(load(text), [Move(End)]);
+        check(string, "live hole", text, PersistentZipper.to_string(before));
+        let hidden = perform(before, [Insert("#")]);
+        check(
+          string,
+          "covered source",
+          "#(\n[]" ++ gap ++ ")#",
+          source(hidden),
+        );
+        let z = perform(hidden, [back]);
+        check(bool, "same list and caret", true, Zipper.equal(before, z));
+      },
+    )
   }),
   example("a pre-change four-field zipper falls back to backup_text", () => {
     let z = load("#(a)#1");

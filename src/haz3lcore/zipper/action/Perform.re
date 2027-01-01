@@ -1153,17 +1153,10 @@ let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
            };
            /* Deleting a different copy of the same character after moving
               can also reproduce the old text. The seam must agree too. */
-           let point = z =>
-             Zipper.Caret.point(
-               Measured.of_segment(
-                 Zipper.unselect_and_zip(z),
-                 Id.Map.empty,
-                 Id.Map.empty,
-               ),
-               z,
-             );
            let restore = z =>
-             String.equal(source(was), written) || point(z) != point(after)
+             String.equal(source(was), written)
+             || Reassociate.source_offset(z)
+             != Reassociate.source_offset(after)
                ? forget : z;
            if (String.equal(previous, written)) {
              restore(original);
