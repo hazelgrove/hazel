@@ -49,7 +49,8 @@ let read_probe_model = sexp =>
     | exception (Sexplib.Conv.Of_sexp_error(_)) =>
       reject_model("Malformed probe model")
     }
-  | _ => reject_model("Unsupported probe format")
+  | Sexp.Atom(_)
+  | Sexp.List(_) => reject_model("Unsupported probe format")
   };
 
 let probe_model_of_sexp = sexp =>

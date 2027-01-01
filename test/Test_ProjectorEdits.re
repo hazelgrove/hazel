@@ -307,7 +307,8 @@ let rejected_probe_is_fresh = (z: Zipper.t, parsed, index) => {
     switch (Sexplib.Sexp.of_string(entry.model)) {
     | List([Atom(_), payload]) =>
       Sexplib.Sexp.to_string(List([Atom("999"), payload]))
-    | _ => fail("expected a versioned probe")
+    | Atom(_)
+    | List(_) => fail("expected a versioned probe")
     };
   let set = set_model(parsed, Probe, index, z);
   let stored = set(model);

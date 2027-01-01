@@ -284,7 +284,8 @@ let tests = (
             Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain)),
             Sexplib.Sexp.to_string(load(List([Atom("999"), payload]))),
           )
-        | _ => fail("missing probe format number")
+        | Atom(_)
+        | List(_) => fail("missing probe format number")
         };
       },
     ),
