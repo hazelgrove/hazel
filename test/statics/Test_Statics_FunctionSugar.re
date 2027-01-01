@@ -291,11 +291,25 @@ let roundtrip =
     },
   );
 
+/* The two headers place the same marks at different sites. */
+let same_marks = (ms, ns) => {
+  let count = (xs, m) => List.count(xs, ~f=equal_mark(m));
+  List.for_all(ms @ ns, ~f=m => count(ms, m) == count(ns, m))
+  || QCheck.Test.fail_reportf(
+       "marks differ: %s vs %s",
+       show_issue(Marks(ms)),
+       show_issue(Marks(ns)),
+     );
+};
+
+let marks_of = m => List.concat_map(marked(m), ~f=Info.marks_of);
+
 /* What follows the binding structure of a term that is not elaborated sees
    the sugar as the `fun` it stands for. */
 let sugar_binds_as_fun =
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick=5,
+    ~parts=2,
     ~count=100,
     "function sugar binds as the fun it stands for",
     QCheck.make(
@@ -315,6 +329,8 @@ let sugar_binds_as_fun =
         );
       let law = (what, holds) =>
         holds || QCheck.Test.fail_reportf("not the same: %s", what);
+      let m_sugar = statics(sugar);
+      let m_fn = statics(fn);
       law(
         "free_vars",
         List.equal(
@@ -327,7 +343,16 @@ let sugar_binds_as_fun =
       && law(
            "substitution",
            Equality.semantic.exp(substitute(sugar), substitute(fn)),
-         );
+         )
+      && law(
+           "statics warnings",
+           List.equal(
+             String.equal,
+             Test_UnusedWarnings.unused_warnings(m_sugar),
+             Test_UnusedWarnings.unused_warnings(m_fn),
+           ),
+         )
+      && same_marks(marks_of(m_sugar), marks_of(m_fn));
     },
   );
 
@@ -347,12 +372,11 @@ let same_statement = (name, ~equal, theirs, ours) =>
     },
   );
 
-/* Compare marks as a multiset. The two headers put them in different places. */
 let meaning = src => {
   let term = AtOnce.exp(src);
   let (m, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let marks = List.concat_map(errors(m), ~f=snd);
+  let marks = marks_of(m);
   (synthesized_type(m, term), marks, elab);
 };
 
@@ -366,14 +390,7 @@ let parity =
       let (t, ms, e) = meaning(s);
       let (u, ns, d) = meaning(l);
       Alcotest.check(Alcotest.option(testable_typ), "type", u, t);
-      let count = (xs, m) => List.count(xs, ~f=equal_mark(m));
-      if (!List.for_all(ms @ ns, ~f=m => count(ms, m) == count(ns, m))) {
-        QCheck.Test.fail_reportf(
-          "marks differ: %s vs %s",
-          show_issue(Marks(ms)),
-          show_issue(Marks(ns)),
-        );
-      };
+      ignore(same_marks(ms, ns));
       if (List.is_empty(ns)) {
         Test_Evaluator_Prelude.(
           Alcotest.check(dhexp_typ, "value", evaluate(d), evaluate(e))
@@ -404,31 +421,40 @@ let tests = (
   "Statics.FunctionSugar",
   [
     test_case(
-      "a probe on a written header is visible to its enclosing expression",
+      "a probe on a written header targets the name and delivers samples",
       `Quick,
       () =>
       List.iter(
         [
-          "let f(x) = x in f",
-          "let f@<a> = 1 in f",
-          "module F@<a>(x:a) : a = x in F",
+          "let f(x) = x in f(1)",
+          "let f(x) : Int = x in f(1)",
+          "let f@<a> = 1 in f@<Int>",
+          "module F@<a>(x:a) : a = x in F@<Int>(1)",
           "{ let f@<a>(x:a) = x }",
           "{ module F(x:Int) = { let n = x } }",
         ],
         ~f=src => {
           open Language;
           let e = AtOnce.exp(src);
-          let id =
+          let (header_id, name_id) =
             switch (e.term) {
             | Let(p, _, _)
-            | Module([{ term: ModLet(p, _), _ }]) => Pat.rep_id(p)
+            | Module([{ term: ModLet(p, _), _ }]) => (
+                Pat.rep_id(p),
+                Pat.rep_id(SugaredLet.binder(p)),
+              )
             | ModuleExp(mp, _, _)
-            | Module([{ term: ModuleMod(mp, _), _ }]) => MPat.rep_id(mp)
+            | Module([{ term: ModuleMod(mp, _), _ }]) => (
+                MPat.rep_id(mp),
+                Pat.rep_id(SugaredLet.binder(MPat.to_pat(mp))),
+              )
+            /* Each fixture has one header at the root or as the only
+               module item. Any other parse would test a different site. */
             | _ => Alcotest.fail(src)
             };
-          let (m, _) =
+          let (m, elab) =
             Statics.mk(
-              ~probe_ids=Id.Map.singleton(id, ()),
+              ~probe_ids=Id.Map.singleton(header_id, ()),
               CoreSettings.on,
               Builtins.ctx_init(Some(Int)),
               e,
@@ -436,7 +462,7 @@ let tests = (
           switch (Id.Map.find_exn(m, Exp.rep_id(e))) {
           | InfoExp(info) =>
             Alcotest.(check(bool))(
-              src,
+              src ++ ": probe_targets non-empty",
               false,
               SubexpProbeTargets.equal(
                 info.probe_targets,
@@ -445,6 +471,47 @@ let tests = (
             )
           | _ => Alcotest.fail(src)
           };
+          /* Targeting the header resolves to the function name. */
+          Alcotest.(check(list(string)))(
+            src ++ ": target_subterm_ids resolves header to name",
+            [Id.to_string(name_id)],
+            Haz3lcore.ProbeTargets.target_subterm_ids(header_id, m)
+            |> List.map(~f=Id.to_string),
+          );
+          /* Evaluating with a probe on either header_id or target_subterm_ids
+             delivers the samples of the name. */
+          let run_samples = probe_id => {
+            let targets =
+              Haz3lcore.CachedStatics.compute_targets(
+                ~probe_all=CoreSettings.probing_all(CoreSettings.on),
+                ~term=e,
+                ~info_map=m,
+                ~probe_ids=Id.Map.singleton(probe_id, ()),
+              );
+            let (_, state) =
+              Evaluator.evaluate(
+                ~eval_info=EvalInfo.of_targets(targets),
+                ~env=Builtins.env_init,
+                elab,
+              );
+            let probe_map =
+              EvaluatorState.get_probes(state) |> Sample.Map.finalize;
+            Dynamics.Map.lookup(
+              FunctionSugar.sample_id(probe_id, m),
+              probe_map,
+            )
+            |> Option.value(~default=[]);
+          };
+          Alcotest.(check(bool))(
+            src ++ ": probing target_subterm_ids delivers samples",
+            true,
+            !List.is_empty(run_samples(name_id)),
+          );
+          Alcotest.(check(bool))(
+            src ++ ": probing header_id directly delivers samples",
+            true,
+            !List.is_empty(run_samples(header_id)),
+          );
         },
       )
     ),
@@ -673,6 +740,55 @@ let tests = (
       Some(int()),
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=50,
+      "All header prefixes capture the name even alongside ambient probes",
+      QCheck.make(
+        ~print=fst,
+        QCheck.Gen.(
+          let* n = int_range(1, 4);
+          let+ annotate = bool;
+          let args =
+            List.init(n, ~f=i => Printf.sprintf("(x%d : a)", i))
+            |> String.concat(~sep="");
+          let src =
+            "let f@<a>" ++ args ++ (annotate ? " : a" : "") ++ " = x0 in f";
+          (src, n + 1 + (annotate ? 1 : 0))
+        ),
+      ),
+      ((src, count)) => {
+        open Language;
+        let term = AtOnce.exp(src);
+        let info_map = statics(term);
+        let targets = (id, probe_all) =>
+          Haz3lcore.CachedStatics.compute_targets(
+            ~probe_all,
+            ~term,
+            ~info_map,
+            ~probe_ids=Id.Map.singleton(id, ()),
+          );
+        let prefixes =
+          collect_ids(term)
+          |> List.filter_map(~f=id =>
+               Statics.Map.lookup_pat(id, info_map)
+               |> Option.bind(~f=(info: Language.Info.pat) =>
+                    Id.equal(id, Pat.rep_id(info.user_term))
+                      ? SugaredLet.detect(info.user_term) : None
+                  )
+               |> Option.map(~f=((name, _, _)) =>
+                    (id, Language.Pat.rep_id(name))
+                  )
+             );
+        List.length(prefixes) == count
+        && List.for_all(prefixes, ~f=((id, name)) =>
+             Id.equal(FunctionSugar.sample_id(id, info_map), name)
+             && List.for_all([false, true], ~f=all =>
+                  Sample.equal_targets(targets(id, all), targets(name, all))
+                )
+           );
+      },
+    )
   @ binding_tests
   @ roundtrip
   @ parity,

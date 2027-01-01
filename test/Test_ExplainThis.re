@@ -22,33 +22,29 @@ let statics = term =>
     ),
   );
 
+/* Every node with static information has an explanation that renders. */
+let explains_every_node = exp => {
+  let map = statics(exp);
+  Id.Map.iter(map, ~f=(info: Info.t) =>
+    ignore(
+      ET.color_map_of(
+        ~globals,
+        ET.decide(~docs, ~indicated=None, Some(info)),
+      ),
+    )
+  );
+  Id.Map.mem(map, Exp.rep_id(exp));
+};
+
 let qcheck_explainthis_does_not_crash =
-  QCheck.Test.make(
-    ~name="ExplainThis.decide does not crash",
+  QuickAndSlow.law(
+    ~quick=10,
     ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 12),
-    exp => {
-    /* Statics failures are out of scope; we only assert that ExplainThis
-       itself does not raise for any sub-term it is asked to document. The
-       color map is harvested too, since that is where the explanation's
-       markdown is parsed. */
-    switch (statics(exp)) {
-    | exception _ => true
-    | info_map =>
-      Id.Map.iter(
-        info_map,
-        ~f=(info: Info.t) => {
-          let _ =
-            ET.color_map_of(
-              ~globals,
-              ET.decide(~docs, ~indicated=None, Some(info)),
-            );
-          ();
-        },
-      );
-      true;
-    }
-  });
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    "ExplainThis.decide does not crash",
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+    explains_every_node,
+  );
 
 /* The ExplainThis section title and the cursor inspector label both come
    from Info.cls_label, which must reflect the statics-re-kinded negation
@@ -255,8 +251,7 @@ let doc_fingerprint = (src: string): string => {
 };
 
 /* Each entry is chosen so that its root, plus the sub-terms it contains,
-   exercise a doc form the refactor touches. Hand-written because
-   AST.gen_exp_sized cannot produce Asc, SInt/Nat, module forms or pipelines. */
+   exercise a doc form the refactor touches. */
 let corpus = [
   ("fun-var", "fun x -> x"),
   ("fun-parens-var", "fun (x) -> x"),
@@ -1056,23 +1051,28 @@ x => Label colorings=[]|},
    and where they are used. */
 let texts_of_type_names = (src: string): list(string) =>
   Id.Map.data(info_map_of(src))
-  |> List.filter_map(~f=(info: Info.t) =>
-       switch (info) {
-       /* a constructor of a sum */
-       | InfoTyp(typ) when Info.typ_is_constructor_expected(typ) => None
-       | InfoTPat({ user_term: { term: Var(_), _ }, _ })
-       | InfoTyp({ user_term: { term: Var(_), _ }, _ }) =>
+  |> List.filter_map(~f=(info: Info.t) => {
+       let name =
+         switch (info) {
+         /* a constructor of a sum */
+         | InfoTyp(typ) when Info.typ_is_constructor_expected(typ) => false
+         | InfoTPat({ user_term: { term: Var(_), _ }, _ }) => true
+         | InfoTyp({ user_term, _ }) =>
+           Option.is_some(Typ.var_of(user_term))
+         | _ => false
+         };
+       if (name) {
          switch (ET.decide(~docs, ~indicated=None, Some(info))) {
          | Doc(d) => Some(d.explanation)
          | Prose(_)
          | Markdown(_)
          | NoDoc
          | DrvSyntax(_) => None
-         }
-       /* Only names of types are of interest. */
-       | _ => None
-       }
-     )
+         };
+       } else {
+         None;
+       };
+     })
   |> List.dedup_and_sort(~compare=String.compare);
 
 let alias_texts = ["`T` is the name of a type.", "`T` names a type."];
@@ -1461,9 +1461,12 @@ let syntactic_form_ids_are_distinct = (_info_map, d: ET.doc): list(string) => {
 /* Every user-term ID in a form's colorings is linked in its explanation so the
    syntactic form and explanation highlight the same subterms. */
 let every_colored_term_is_linked = (info_map, d: ET.doc): list(string) => {
-  let (color_map, _) = ET.color_map_of(~globals, Doc(d));
+  /* The links of the text alone: the editor's colors can have terms that the
+     explanation does not link. */
+  let (_, (linked, _)) =
+    ET.mk_translation(~globals, ~inject=_ => Ui_effect.Ignore, d.explanation);
   d.colorings
-  |> List.filter(~f=((_sf_id, code_id)) => !Id.Map.mem(color_map, code_id))
+  |> List.filter(~f=((_sf_id, code_id)) => !Id.Map.mem(linked, code_id))
   |> List.map(~f=((_sf_id, code_id)) =>
        Web.ExplainThisForm.show_form_id(d.form.id)
        ++ " colors "
@@ -1507,11 +1510,16 @@ let form_integrity_cases = [
   ),
 ];
 
-/* A label in either role displays as one label tile, even for an operator. */
+/* A label in either role keeps its quoted spelling on one label tile. */
 let label_tile = name => {
   let displays = (g: Web.ExplainThisForm.group) =>
     switch (List.hd_exn(g.forms).syntactic_form) {
-    | [Tile(t)] => Sort.equal(Tile.mold(t).out, Label)
+    | [Tile(t)] =>
+      Sort.equal(Tile.mold(t).out, Label)
+      && String.equal(
+           Printer.of_segment(~holes="?", [Tile(t)]),
+           Token.quote_label_when_necessary(Web.Example.abbreviate(name)),
+         )
     | _ => false
     };
   displays(Web.LabelTerm.labels(name))
@@ -1523,7 +1531,7 @@ let string_pattern = s => {
   let id = Id.mk_str("q");
   let shows = (g: Web.ExplainThisForm.group) => {
     let form = List.hd_exn(g.forms);
-    let text =
+    let rendered =
       ET.mk_explanation(
         ~globals,
         ~inject=_ => Ui_effect.Ignore,
@@ -1533,9 +1541,24 @@ let string_pattern = s => {
         docs,
       )
       |> fst
-      |> H.unsafe_convert_exn
-      |> H.inner_text;
-    String.is_substring(text, ~substring=Token.string_quote(s));
+      |> H.unsafe_convert_exn;
+    List.exists(
+      H.select(rendered, ~selector=".code"),
+      ~f=
+        fun
+        | H.Element({ children: [H.Text(text)], styles, _ }) =>
+          String.equal(text, Token.string_quote(s))
+          && (
+            !String.mem(s, '\n')
+            || List.mem(
+                 styles,
+                 ("white-space", "pre-wrap"),
+                 ~equal=Poly.equal,
+               )
+          )
+        /* A literal must occupy one uninterrupted code span. */
+        | _ => false,
+    );
   };
   shows(Web.TerminalPat.strlit(s))
   && shows(Web.FunctionExp.functions_str(~pat_id=id, ~body_id=id, ~s))
@@ -1548,7 +1571,7 @@ let literal_laws = {
     ~quick=60,
     ~count=500,
     "Labels display as one label tile",
-    tokens(MenhirParser.AST.gen_label(~minimal_idents=false)),
+    tokens(MenhirParser.AST.Label.gen),
     label_tile,
   )
   @ QuickAndSlow.law(
@@ -1587,7 +1610,7 @@ let let_programs = {
   open QCheck.Gen;
   /* General patterns only apply constructors. A let header can also
      introduce a function with type or value parameters. */
-  let pat = gen_pat_sized(~minimal_idents=true, 4);
+  let pat = with_minimal_names(gen_pat_full(~size=4, ~fuel=4, ()));
   let typed = TypeParamsPat(VarPat("f"), VarTPat("a"));
   let header =
     oneof([
@@ -1732,6 +1755,42 @@ let find_info = (src: string, pred: Info.t => bool): Info.t => {
     )
   };
 };
+
+let rendered_pattern_heading = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  List.iter(
+    ["1", String.make(33, '1')],
+    ~f=n => {
+      let cursor =
+        find_info(
+          "fun " ++ n ++ " -> ?",
+          fun
+          | InfoPat({ user_term: { term: Atom(_), _ }, _ }) => true
+          /* Only the argument atom selects the numeric pattern heading. */
+          | _ => false,
+        );
+      let view =
+        ET.view(
+          ~globals,
+          ~inject=_ => Ui_effect.Ignore,
+          ~explainThisModel=docs,
+          {
+            cursor: Some(cursor),
+            indicated: None,
+            deduction: None,
+          },
+        )
+        |> H.unsafe_convert_exn;
+      let tokens = H.select(view, ~selector=".syntactic-form .token.Pat");
+      Alcotest.(check(int))(
+        "pattern color for " ++ n,
+        1,
+        List.length(tokens),
+      );
+    },
+  );
+};
+
 let parameterized_types_vdom_case =
   Alcotest.test_case(
     "ExplainThis Vdom renders typfun, abs, and poly entries cleanly",
@@ -1759,7 +1818,11 @@ let parameterized_types_vdom_case =
           find_info(
             "type F = abs a -> [a] in let x : F(Int) = [1] in x",
             fun
-            | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | TypAbs(_) => true
+              | _ => false
+              }
             /* Only the `abs` type is sought. */
             | _ => false,
           ),
@@ -1778,11 +1841,15 @@ let parameterized_types_vdom_case =
           find_info(
             "type Res = abs e -> abs o -> + Err(e) + Ok(o) in 1",
             fun
-            | InfoTyp({
-                user_term: { term: TypAbs(_, { term: TypAbs(_), _ }), _ },
-                _,
-              }) =>
-              true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | TypAbs(_, body) =>
+                switch (Typ.written_term(body)) {
+                | TypAbs(_) => true
+                | _ => false
+                }
+              | _ => false
+              }
             /* Only the outer `abs` is sought. */
             | _ => false,
           ),
@@ -1800,7 +1867,11 @@ let parameterized_types_vdom_case =
           find_info(
             "type T = rec R -> abs a -> + Leaf + Branch(R(a)) in 1",
             fun
-            | InfoTyp({ user_term: { term: Rec(_), _ }, _ }) => true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | Rec(_) => true
+              | _ => false
+              }
             /* Only the `rec` type is sought. */
             | _ => false,
           ),
@@ -1820,7 +1891,11 @@ let parameterized_types_vdom_case =
           find_info(
             "type F = abs a, b -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
             fun
-            | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | TypAbs(_) => true
+              | _ => false
+              }
             /* Only the `abs` type is sought. */
             | _ => false,
           ),
@@ -1858,7 +1933,11 @@ let parameterized_types_vdom_case =
           find_info(
             "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
             fun
-            | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | TypParamAp(_) => true
+              | _ => false
+              }
             /* Only the type application is sought. */
             | _ => false,
           ),
@@ -1884,8 +1963,11 @@ let parameterized_types_vdom_case =
           find_info(
             deferred_src,
             fun
-            | InfoTyp({ user_term: { term: TypParamAp(_, arg), _ }, _ }) =>
-              TypDeferral.has_deferral(arg)
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | TypParamAp(_, arg) => TypDeferral.has_deferral(arg)
+              | _ => false
+              }
             /* Only the application with a deferred argument is sought. */
             | _ => false,
           ),
@@ -1913,7 +1995,11 @@ let parameterized_types_vdom_case =
           find_info(
             deferred_src,
             fun
-            | InfoTyp({ user_term: { term: Deferral, _ }, _ }) => true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | Deferral => true
+              | _ => false
+              }
             /* Only the `_` argument is sought. */
             | _ => false,
           ),
@@ -1931,8 +2017,11 @@ let parameterized_types_vdom_case =
           find_info(
             "type F(a) = [a] in type B = F(_) in 1",
             fun
-            | InfoTyp({ user_term: { term: TypParamAp(_, arg), _ }, _ }) =>
-              TypDeferral.has_deferral(arg)
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | TypParamAp(_, arg) => TypDeferral.has_deferral(arg)
+              | _ => false
+              }
             /* Only the application with a deferred argument is sought. */
             | _ => false,
           ),
@@ -1950,7 +2039,11 @@ let parameterized_types_vdom_case =
           find_info(
             "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
             fun
-            | InfoTyp({ user_term: { term: Poly(_), _ }, _ }) => true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Typ.written_term(user_term)) {
+              | Poly(_) => true
+              | _ => false
+              }
             /* Only the `poly` type is sought. */
             | _ => false,
           ),
@@ -2021,7 +2114,11 @@ let parameterized_types_vdom_case =
       check_examples(
         "type F = abs a -> [a] in 1",
         fun
-        | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
+        | InfoTyp({ user_term, _ }) =>
+          switch (Typ.written_term(user_term)) {
+          | TypAbs(_) => true
+          | _ => false
+          }
         /* Only the `abs` type is sought. */
         | _ => false,
       );
@@ -2037,14 +2134,22 @@ let parameterized_types_vdom_case =
         check_examples(
           src,
           fun
-          | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+          | InfoTyp({ user_term, _ }) =>
+            switch (Typ.written_term(user_term)) {
+            | TypParamAp(_) => true
+            | _ => false
+            }
           /* Only the type application is sought. */
           | _ => false,
         )
       );
       let is_rec: Info.t => bool =
         fun
-        | InfoTyp({ user_term: { term: Rec(_), _ }, _ }) => true
+        | InfoTyp({ user_term, _ }) =>
+          switch (Typ.written_term(user_term)) {
+          | Rec(_) => true
+          | _ => false
+          }
         /* Only the `rec` type is sought. */
         | _ => false;
       let rec_type = "type P = rec P -> + Z + S(P) in 1";
@@ -2072,7 +2177,11 @@ let parameterized_types_vdom_case =
       check_examples(
         "type T(a, b) = (a, b) in type U = T(Int, _) in 1",
         fun
-        | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+        | InfoTyp({ user_term, _ }) =>
+          switch (Typ.written_term(user_term)) {
+          | TypParamAp(_) => true
+          | _ => false
+          }
         /* Only the application with a deferred argument is sought. */
         | _ => false,
       );
@@ -2105,6 +2214,562 @@ let capitalized_reference_case =
       ],
     )
   );
+
+/* Example messages are markdown, like explanations (issue #2302): a code span
+   renders as code rather than showing its backticks, and a message is one
+   unbroken paragraph, so a multi-line literal cannot turn into a code block or
+   gain line breaks mid-sentence. */
+
+let rendered_message = (message: string) =>
+  ET.mk_translation(~globals, ~inject=_ => Ui_effect.Ignore, message)
+  |> fst
+  |> Util.WebUtil.div_c("explanation-contents", _)
+  |> H.unsafe_convert_exn;
+
+let malformed_caption = (ex: Web.ExplainThisForm.example): option(string) => {
+  let contents = rendered_message(ex.message);
+  let one_paragraph =
+    !
+      List.is_empty(
+        H.select(contents, ~selector=".explanation-contents > p:only-child"),
+      );
+  let breaks = List.length(H.select(contents, ~selector="br"));
+  let raw_code = String.mem(H.inner_text(contents), '`');
+  one_paragraph && breaks == 0 && !raw_code
+    ? None
+    : Some(
+        Web.ExplainThisForm.show_example_id(ex.sub_id)
+        ++ sprintf(
+             ": one paragraph %b, %d line breaks, raw backticks %b",
+             one_paragraph,
+             breaks,
+             raw_code,
+           ),
+      );
+};
+
+/* English prose has no use for a number standing alone ("2-tuple" is a word),
+   a boolean or these symbols, so outside a code span they are code that lost
+   its backticks. Names and keywords are also English words: not checked. */
+let code_outside_spans = (ex: Web.ExplainThisForm.example): option(string) => {
+  let code =
+    Str.regexp(
+      {|\(^\|[ (]\)[0-9]+\(\.[0-9]*\)?\($\|[] ,.:;)]\)\|\btrue\b\|\bfalse\b\|["$_=<>+*|]\|\[\|->\|()\|'[A-Za-z]'|},
+    );
+  let has_code = prose =>
+    switch (Str.search_forward(code, prose, 0)) {
+    | _ => true
+    | exception Stdlib.Not_found => false
+    };
+  let rec exposed = (node: H.t) =>
+    switch (node) {
+    | Text(text) => has_code(text)
+    | Element({ children, _ }) =>
+      !H.has_class(node, ~cls="code") && List.exists(children, ~f=exposed)
+    | Widget => false
+    };
+  exposed(rendered_message(ex.message))
+    ? Some(
+        Web.ExplainThisForm.show_example_id(ex.sub_id) ++ ": " ++ ex.message,
+      )
+    : None;
+};
+
+/* Programs for docs the corpus does not reach, so that their captions are
+   checked too. Float operators are here because a caption that opens with a
+   float literal reads as a list unless the literal is in a code span. */
+let message_programs = [
+  "(x=1) ... (y=2)",
+  "use SInt in 1 + 2",
+  "fix f -> f",
+  "1. +. 2.",
+  "1. -. 2.",
+  "1. *. 2.",
+  "1. **. 2.",
+  "1. /. 2.",
+  "1. <. 2.",
+  "1. <=. 2.",
+  "1. >. 2.",
+  "1. >=. 2.",
+  "1. ==. 2.",
+  "fun true -> 1",
+  "fun 1.1 -> 1",
+  {|fun "a" -> 1|},
+  "fun () -> 1",
+  "fun [] -> 1",
+  "fun [x] -> 1",
+  "type T = A + B(Int) in fun A -> B(1)",
+  "type T = A + B(Int) in fun B(x) -> x",
+  "use SInt in fun 1 -> 1",
+  "let _ = 1 in 2",
+  "let 1 = 1 in 2",
+  "use SInt in let 1 = 1 in 2",
+  "let 1.1 = 1.1 in 2",
+  "let true = true in 2",
+  {|let "a" = "a" in 2|},
+  "let () = () in 2",
+  "let [] = [] in 2",
+  "let [x] = [1] in x",
+  "type T = A in let A = A in 2",
+  "type T = A + B(Int) in let B(x) = B(1) in x",
+  "let add(x)(y) = x + y in add(3)(4)",
+  "-1",
+  "1 - 2",
+  "1 / 2",
+  "1 < 2",
+  "1 <= 2",
+  "1 > 2",
+  "1 >= 2",
+  "true && false",
+  "true || false",
+  "1 != 2",
+  {|hint "h" test true end|},
+  "pause $e in 1",
+  "eval $e in 1",
+  "debug $e in 1",
+  "hide $e in 1",
+  "let m = { let x = 1 } in m.x",
+  "let m = { type T = Int } in m",
+  "module M = { let x = 1 } in M.x",
+  "let m = { module N = { let x = 1 } } in m",
+  "let m : { let x : Int } = { let x = 1 } in m",
+  "let m : { type T = Int } = { type T = Int } in m",
+  "let x : M.T = 1 in x",
+  "type F = rec R -> abs a -> + Leaf + Branch(R(a)) in 1",
+  "type S = { type T } in 1",
+  "type P = rec P -> Z + S(P) in Z",
+  "undefined",
+  "^slider(50)",
+  "typfun a -> 1",
+  "f@<Int>",
+  "(x=1) : (x=Int)",
+  "let (x=a) = (x=1) in a",
+  "fun (v : Void) -> case v end",
+];
+
+let examples_documenting =
+    (info_map: Id.Map.t(Info.t)): list(Web.ExplainThisForm.example) =>
+  Id.Map.data(info_map)
+  |> List.concat_map(~f=swept_docs)
+  |> List.concat_map(~f=(d: ET.doc) => d.group.forms)
+  |> List.concat_map(~f=(form: Web.ExplainThisForm.form) => form.examples);
+
+let program_text = (ex: Web.ExplainThisForm.example): string =>
+  Printer.of_segment(~holes="?", ~concave_holes="?", Lazy.force(ex.term));
+
+let dedup_examples =
+  List.dedup_and_sort(
+    ~compare=(a: Web.ExplainThisForm.example, b: Web.ExplainThisForm.example) =>
+    Poly.compare(
+      (a.sub_id, a.message, program_text(a)),
+      (b.sub_id, b.message, program_text(b)),
+    )
+  );
+
+/* The captions the programs above lead to, and those that their examples' own
+   programs lead to, which covers most docs that no program here names. */
+let captioned_examples =
+  lazy({
+    let first =
+      over_corpus_docs((_, d: ET.doc) => d.form.examples)
+      @ List.concat_map(message_programs, ~f=src =>
+          examples_documenting(statics(AtOnce.exp(src)))
+        )
+      |> dedup_examples;
+    let second =
+      List.concat_map(first, ~f=ex =>
+        examples_documenting(
+          statics(MakeTerm.go(Lazy.force(ex.term)).term),
+        )
+      );
+    dedup_examples(first @ second);
+  });
+
+/* What a caption says about its program, in the caption's own words:
+   - "error": the program has a static error, and otherwise it has none;
+   - "evaluates to `v`", "evaluated to `v`" or "which is `v`" (the last one):
+     the program's result, after applying it to `a` if the caption speaks of
+     "given the argument `a`" or "given an argument, such as `a`,";
+   - "passing test" or "failing test": how its tests turn out;
+   - "stops first at `e`": the first expression at which the stepper waits. */
+let captured = (~pattern: string, ~group=1, message: string): option(string) => {
+  let regexp = Str.regexp(pattern);
+  switch (Str.search_backward(regexp, message, String.length(message))) {
+  | _ => Some(Str.matched_group(group, message))
+  | exception Stdlib.Not_found => None
+  };
+};
+
+let named_result =
+  captured(
+    ~pattern={|\(evaluates to\|evaluated to\|which is\) `\([^`]*\)`|},
+    ~group=2,
+  );
+let named_argument =
+  captured(
+    ~pattern={|given \(the argument\|an argument, such as\) `\([^`]*\)`|},
+    ~group=2,
+  );
+let named_stop = captured(~pattern={|stops first at `\([^`]*\)`|});
+
+let same_exp = (a, b) =>
+  Alcotest.equal(
+    Test_Evaluator_Prelude.testable_exp(~ignore_constructor_types=true, ()),
+    a,
+    b,
+  );
+
+let value_of = exp => Test_Evaluator_Prelude.(evaluate(elaborate(exp)));
+
+/* Takes the steps the filters hide, as the stepper does by itself, up to the
+   first expression at which it waits for the user. */
+let rec first_stop = (exp: Exp.t): Exp.t =>
+  switch (
+    EvaluatorStep.get_status(
+      ~settings=CoreSettings.on,
+      exp,
+      Environment.empty,
+    )
+  ) {
+  | AutoStep(step) =>
+    first_stop(Option.value_exn(EvaluatorStep.take_step(step)))
+  | AvailableSteps(_) => exp
+  };
+
+/* A caption naming an inexhaustive match cannot stand in for another error. */
+let only_inexhaustive = (info_map, error_ids) => {
+  let marks =
+    List.concat_map(error_ids, ~f=id =>
+      Id.Map.find(info_map, id)
+      |> Option.value_map(~default=[], ~f=Info.marks_of)
+    );
+  !List.is_empty(marks)
+  && List.for_all(
+       marks,
+       ~f=
+         fun
+         | Language.Mark.InexhaustiveMatch(_) => true
+         /* This asks for one constructor: no other one, present or future,
+            is it. */
+         | _ => false,
+     );
+};
+let static_faults = (says, fault, program) => {
+  let info_map = statics(program);
+  let error_ids = Statics.Map.error_ids(info_map);
+  let has_error = !List.is_empty(error_ids);
+  let error =
+    Bool.equal(has_error, says("error"))
+      ? []
+      : [
+        fault(
+          has_error
+            ? "has a static error its caption does not mention"
+            : "has no static error, but its caption mentions one",
+        ),
+      ];
+  let inexhaustive = only_inexhaustive(info_map, error_ids);
+  let kind =
+    Bool.equal(inexhaustive, says("inexhaustive match error"))
+      ? []
+      : [
+        fault(
+          "does not have an inexhaustive match as its only error, or does not say so",
+        ),
+      ];
+  error @ kind;
+};
+let result_faults = (message, fault, program) =>
+  switch (named_result(message)) {
+  | None => []
+  | Some(expected) =>
+    let applied =
+      switch (named_argument(message)) {
+      | None => program
+      | Some(argument) =>
+        IdTagged.FreshGrammar.Exp.ap(
+          Forward,
+          program,
+          Test_Evaluator_Prelude.parse_exp(argument),
+        )
+      };
+    let actual = value_of(applied);
+    same_exp(value_of(Test_Evaluator_Prelude.parse_exp(expected)), actual)
+      ? []
+      : [
+        fault(
+          "evaluates to " ++ print_any(Exp(actual)) ++ ", not " ++ expected,
+        ),
+      ];
+  };
+let test_faults = (says, fault, program) => {
+  let expected =
+    says("passing test")
+      ? Some(TestStatus.Pass)
+      : says("failing test") ? Some(TestStatus.Fail) : None;
+  switch (expected) {
+  | None => []
+  | Some(expected) =>
+    let (_, state) =
+      Evaluator.evaluate(
+        ~env=Builtins.env_init,
+        Test_Evaluator_Prelude.elaborate(program),
+      );
+    let statuses =
+      EvaluatorState.get_tests(state)
+      |> TestMap.to_list
+      |> List.map(~f=((_, reports)) => TestMap.joint_status(reports));
+    List.equal(Poly.equal, statuses, [expected])
+      ? [] : [fault("does not have the test result its caption says")];
+  };
+};
+let stop_faults = (message, fault, program) =>
+  switch (named_stop(message)) {
+  | None => []
+  | Some(expected) =>
+    let actual = first_stop(Test_Evaluator_Prelude.elaborate(program));
+    /* The stepper's expression is still inside its filters. */
+    Equality.semantic.exp(Test_Evaluator_Prelude.parse_exp(expected), actual)
+      ? []
+      : [
+        fault(
+          "first stops at " ++ print_any(Exp(actual)) ++ ", not " ++ expected,
+        ),
+      ];
+  };
+let program_faults = (ex: Web.ExplainThisForm.example): list(string) => {
+  let says = substring => String.is_substring(ex.message, ~substring);
+  let text = program_text(ex);
+  let program = MakeTerm.go(Lazy.force(ex.term)).term;
+  let fault = what =>
+    Web.ExplainThisForm.show_example_id(ex.sub_id)
+    ++ " "
+    ++ what
+    ++ ": "
+    ++ text;
+  let holes =
+    String.is_empty(text) || String.mem(text, '?')
+      ? [fault("has a hole or does not parse")] : [];
+  holes
+  @ static_faults(says, fault, program)
+  @ result_faults(ex.message, fault, program)
+  @ test_faults(says, fault, program)
+  @ stop_faults(ex.message, fault, program);
+};
+
+/* Ids that no checked example has: most have no example at all, and no
+   program leads to the SInt literal's, which is the Int one. Every other id must
+   be checked, so that an example no program here reaches is noticed. */
+let unchecked_ids: list(Web.ExplainThisForm.example_id) = [
+  Fun(SIntLit),
+  Let(TupLabel),
+  Theorem,
+  Forall,
+  Yes,
+  FilterSelector,
+];
+
+let ids_not_reached = () => {
+  let reached = List.map(Lazy.force(captioned_examples), ~f=ex => ex.sub_id);
+  Web.ExplainThisForm.all_of_example_id
+  |> List.filter(~f=id => !List.mem(reached, id, ~equal=Poly.equal))
+  |> List.map(~f=Web.ExplainThisForm.show_example_id);
+};
+
+let extension_info = () =>
+  find_info(
+    "(x=1) ... (y=2)",
+    fun
+    | InfoExp({ user_term: { term: TupleExtension(_), _ }, _ }) => true
+    /* Only the extension itself is the sidebar target, so skip all other cursor entries. */
+    | _ => false,
+  );
+
+let extension_panel = show_feedback => {
+  let settings = globals.settings;
+  let explainThis = {
+    ...settings.explainThis,
+    show_feedback,
+  };
+  ET.view(
+    ~globals={
+      ...globals,
+      settings: {
+        ...settings,
+        explainThis,
+      },
+    },
+    ~inject=_ => Ui_effect.Ignore,
+    ~explainThisModel=docs,
+    {
+      cursor: Some(extension_info()),
+      indicated: None,
+      deduction: None,
+    },
+  )
+  |> H.unsafe_convert_exn;
+};
+
+let caption_nodes = panel =>
+  H.select(
+    panel,
+    ~selector=".example > .explanation > .explanation-contents:first-child",
+  );
+
+let check_feedback = () => {
+  let off = extension_panel(false);
+  let on = extension_panel(true);
+  let captions = panel =>
+    List.map(caption_nodes(panel), ~f=n => H.to_string_html(n));
+  Alcotest.(check(int))(
+    "tuple captions",
+    3,
+    List.length(caption_nodes(off)),
+  );
+  Alcotest.(check(list(string)))(
+    "unchanged captions",
+    captions(off),
+    captions(on),
+  );
+  Alcotest.(check(int))(
+    "disabled",
+    0,
+    List.length(H.select(off, ~selector=".example .feedback")),
+  );
+  Alcotest.(check(int))(
+    "one final widget per caption",
+    3,
+    List.length(
+      H.select(
+        on,
+        ~selector=".example .explanation-contents + .feedback:last-child",
+      ),
+    ),
+  );
+  let second = List.nth_exn(caption_nodes(on), 1);
+  Alcotest.(check(list(string)))(
+    "tuple update",
+    ["(x=1, y=2)", "(x=3, z=4)", "x", "3", "z", "4"],
+    List.map(H.select(second, ~selector=".code"), ~f=H.inner_text),
+  );
+};
+
+let caption_links = () => {
+  let d = Option.value_exn(doc_of(~docs, extension_info()));
+  let extra = Id.mk();
+  let ex = List.hd_exn(d.form.examples);
+  let message =
+    "Apply `f` to *each* [element](" ++ Id.to_string(extra) ++ ")";
+  let example = {
+    ...ex,
+    message,
+  };
+  let form = {
+    ...d.form,
+    examples: [example],
+  };
+  let original = ET.color_map_of(~globals, Doc(d));
+  let colors =
+    fst(
+      ET.color_map_of(
+        ~globals,
+        Doc({
+          ...d,
+          form,
+        }),
+      ),
+    );
+  Alcotest.(check(bool))("extra link", true, Id.Map.mem(colors, extra));
+  Alcotest.(check(option(string)))(
+    "valid markup",
+    None,
+    code_outside_spans(example),
+  );
+  Alcotest.(check(string))(
+    "continues explanation colors",
+    fst(Web.ColorSteps.get_color(extra, original)),
+    Id.Map.find_exn(colors, extra),
+  );
+  Id.Map.iteri(fst(original), ~f=(~key, ~data) =>
+    Alcotest.(check(string))(
+      "same color",
+      data,
+      Id.Map.find_exn(colors, key),
+    )
+  );
+};
+
+let example_markdown_cases = [
+  Alcotest.test_case(
+    "tuple captions and optional feedback",
+    `Slow,
+    check_feedback,
+  ),
+  Alcotest.test_case("caption markup and term links", `Quick, caption_links),
+  Alcotest.test_case("example messages render as markdown", `Slow, () =>
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "example messages not rendered as a single markdown paragraph",
+      [],
+      List.filter_map(~f=malformed_caption, Lazy.force(captioned_examples)),
+    )
+  ),
+  Alcotest.test_case("example messages keep code in backticks", `Slow, () =>
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "example messages with code outside backticks",
+      [],
+      List.filter_map(~f=code_outside_spans, Lazy.force(captioned_examples)),
+    )
+  ),
+  Alcotest.test_case("every example is checked", `Slow, () =>
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "ids of examples that no program leads to",
+      List.map(~f=Web.ExplainThisForm.show_example_id, unchecked_ids),
+      ids_not_reached(),
+    )
+  ),
+  Alcotest.test_case("example programs do what their captions say", `Slow, () =>
+    Alcotest.check(
+      Alcotest.list(Alcotest.string),
+      "example programs at odds with their captions",
+      [],
+      List.concat_map(~f=program_faults, Lazy.force(captioned_examples)),
+    )
+  ),
+  Alcotest.test_case(
+    "example code spans render as code",
+    `Quick,
+    () => {
+      let contents =
+        rendered_message(
+          "Applies `f` to *each* [element](" ++ Id.to_string(Id.mk()) ++ ")",
+        );
+      let texts = selector =>
+        H.select(contents, ~selector) |> List.map(~f=H.inner_text);
+      Alcotest.(check(list(string)))(
+        "emphasis",
+        ["each"],
+        texts("p > span:not(.code):not(.clickable)"),
+      );
+      Alcotest.(check(list(string)))(
+        "link",
+        ["element"],
+        texts(".clickable"),
+      );
+      Alcotest.check(
+        Alcotest.(pair(list(string), string)),
+        "code spans and text",
+        (["f"], "Applies f to each element"),
+        (
+          H.select(contents, ~selector=".code") |> List.map(~f=H.inner_text),
+          H.inner_text(contents),
+        ),
+      );
+    },
+  ),
+];
 
 /* `narrow_color_map` keeps one id's entry (or none, for an absent id) when
    the highlight setting names one, and harvests nothing when highlighting is
@@ -2392,8 +3057,11 @@ let labeled_pat_and_typ_docs = () => {
     ("LabeledTyp", "Tuple2Typ"),
     eq_docs(~src="let x : (a=Int, b=Int) = ? in x", ~entries_of=info =>
       switch (info) {
-      | InfoTyp({ user_term: { term: Prod(entries), _ }, _ }) =>
-        Some((TupleEntry.eq_ids(entries), info))
+      | InfoTyp({ user_term, _ }) =>
+        switch (Typ.written_term(user_term)) {
+        | Prod(entries) => Some((TupleEntry.eq_ids(entries), info))
+        | _ => None
+        }
       | _ => None
       }
     ),
@@ -2471,6 +3139,64 @@ let labeled_entry_docs = () => {
     singleton_ap(~indicate=_ => None),
   );
 };
+
+/* Read the actual expander under the let pattern at the current font size. */
+let arrow_style = (col_width, row_height) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let exp = AtOnce.exp("let x = 1 in x");
+  let cursor = Some(Id.Map.find_exn(statics(exp), Exp.rep_id(exp)));
+  let live = {
+    ...globals.live,
+    font_metrics: {
+      col_width,
+      row_height,
+    },
+  };
+  let sidebar =
+    ET.view(
+      ~globals={
+        ...globals,
+        live,
+      },
+      ~inject=_ => Ui_effect.Ignore,
+      ~explainThisModel=docs,
+      {
+        cursor,
+        deduction: None,
+        indicated: None,
+      },
+    );
+  switch (
+    sidebar
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector=".expandable-target .arrow")
+  ) {
+  | Element({ attributes, _ }) =>
+    List.Assoc.find_exn(attributes, "style", ~equal=String.equal)
+  | Text(_)
+  | Widget => Alcotest.fail("expected the expand arrow")
+  };
+};
+
+let expand_arrow_fits_one_column = () => {
+  let check = (width, height, half) => {
+    let style = arrow_style(width, height);
+    let has = declaration =>
+      Alcotest.(check(bool))(
+        declaration ++ " in " ++ style,
+        true,
+        String.is_substring(style, ~substring=declaration),
+      );
+    has("border-style: solid solid none;");
+    has(Printf.sprintf("top: %fpx;", height));
+    List.iter(["left", "right", "top"], ~f=side =>
+      has(Printf.sprintf("border-%s-width: %fpx;", side, half))
+    );
+  };
+  check(9., 20., 4.5);
+  check(12., 24., 6.);
+};
+
 /* An explanation spells a float as the editor does, so a small one isn't
    rounded to another float. */
 let float_spelling = () =>
@@ -2598,7 +3324,7 @@ let filter_examples = () => {
     Alcotest.(check(bool))(
       src,
       true,
-      String.is_prefix(src, ~prefix=keyword),
+      String.is_substring(src, ~substring=keyword ++ " "),
     );
     Alcotest.(check(bool))(
       ex.message,
@@ -2619,7 +3345,7 @@ let filter_examples = () => {
   check_filter(
     Web.FilterExp.filter_eval(~p_id=id, ~body_id=id),
     "eval",
-    "21",
+    "20",
   );
 };
 
@@ -2634,7 +3360,12 @@ let folded_types = () =>
         |> List.filter_map(
              ~f=
                fun
-               | Info.InfoTyp({ user_term: { term: Projector(_), _ }, _ }) as info =>
+               | Info.InfoTyp({ user_term, _ }) as info
+                   when
+                     switch (Typ.written_term(user_term)) {
+                     | Projector(_) => true
+                     | _ => false
+                     } =>
                  doc_of(~docs, info)
                  |> Option.map(~f=(d: ET.doc) =>
                       Web.ExplainThisForm.show_form_id(d.form.id)
@@ -2720,7 +3451,9 @@ let let_str_example_message = () => {
     );
   Alcotest.(check(list(string)))(
     "let string example refers to \"abc\", not true",
-    ["The \"abc\" is thrown away, so the expression evaluates to 2."],
+    [
+      "The `\"abc\"` is thrown away, so the expression evaluates to `2`. The pattern does not match every `String`, so this is marked with an inexhaustive match error.",
+    ],
     msgs,
   );
 };
@@ -2755,7 +3488,7 @@ let let_expanders = () => {
     "let sint menu option says SIntLit",
     ["p", "SIntLit"],
     option_strs(
-      Web.LetExp.lets_sint(~def_id=id, ~pat_id=id, ~i=1, ~body_id=id),
+      Web.LetExp.lets_sint(~def_id=id, ~pat_id=id, ~i="1", ~body_id=id),
     ),
   );
 };
@@ -2791,7 +3524,7 @@ let plain_captions = () => {
     ~f=(g: Web.ExplainThisForm.group) =>
     List.iter(
       List.hd_exn(g.forms).examples, ~f=(ex: Web.ExplainThisForm.example) =>
-      plain(ex.message)
+      plain(H.inner_text(rendered_message(ex.message)))
     )
   );
 };
@@ -2812,7 +3545,11 @@ let markdown_prose = () => {
   rendered(
     "let x : DrvJdmt = ? in x",
     fun
-    | Info.InfoTyp({ user_term: { term: DrvQuoteTy(_), _ }, _ }) => true
+    | Info.InfoTyp({ user_term, _ }) =>
+      switch (Typ.written_term(user_term)) {
+      | DrvQuoteTy(_) => true
+      | _ => false
+      }
     | _ => false,
     "judgements",
   );
@@ -2894,7 +3631,7 @@ let drvdoc_matched_arrow_and_let = () => {
     String.is_substring(
       let_msg,
       ~substring=
-        "binding of the variable x to the expression e_def in the expression e_body",
+        "binding of the variable `x` to the expression `e_def` in the expression `e_body`",
     ),
   );
 };
@@ -2958,7 +3695,8 @@ let fun_and_let_invalid_pat = () =>
   );
 
 let string_pattern_markdown = () =>
-  List.iter(["", "a`b", "a``b"], ~f=s =>
+  List.iter(
+    ["", "a`b", "a``b", "a\nb", "a\n\nb", "\n`\n", "a\\nb", "%0A\n\\n"], ~f=s =>
     Alcotest.(check(bool))(s, true, string_pattern(s))
   );
 
@@ -2983,9 +3721,369 @@ let op_comparison_example_messages = () => {
   );
 };
 
+/* Each primitive function has the same label, name and type before and
+   after lookup. Its written name can still be rebound locally. */
+let builtin_explanations = () => {
+  let describe = term => {
+    let info = Id.Map.find_exn(statics(term), Exp.rep_id(term));
+    (
+      Info.cls_label(info),
+      (doc_of(~docs, info) |> Option.value_exn).explanation,
+    );
+  };
+  let primitives =
+    List.filter_map(Builtins.builtins, ~f=BuiltinsUtil.form_of_builtin);
+  Alcotest.(check(bool))(
+    "string_compare covered",
+    true,
+    List.Assoc.mem(primitives, "string_compare", ~equal=String.equal),
+  );
+  List.iter(
+    primitives,
+    ~f=((name, _)) => {
+      let source = describe(Exp.fresh(Var(name)));
+      Alcotest.(check(string))(name, "Built-in Function", fst(source));
+      Alcotest.(check(pair(string, string)))(
+        name,
+        source,
+        describe(Exp.fresh(BuiltinFun(name))),
+      );
+      let entry =
+        Ctx.lookup_var(Builtins.ctx_init(None), name) |> Option.value_exn;
+      List.iter([name, Typ.pretty_print(entry.typ)], ~f=substring =>
+        Alcotest.(check(bool))(
+          substring,
+          true,
+          String.is_substring(snd(source), ~substring),
+        )
+      );
+    },
+  );
+};
+
+/* Each example has one source use of the requested name. Neither its binder
+   nor a variable in the definition is the reference being explained. */
+let reference = (~name="string_compare", src) =>
+  info_map_of(src)
+  |> Id.Map.data
+  |> List.find_exn(
+       ~f=
+         fun
+         | Info.InfoExp({ user_term: { term: Var(n), _ }, _ }) =>
+           String.equal(name, n)
+         | _ => false,
+     );
+
+/* The name of a primitive is ordinary inside a local definition. */
+let shadowed_builtin = () => {
+  let source = reference("string_compare(\"a\", \"b\")");
+  Alcotest.(check(string))(
+    "builtin",
+    "Built-in Function",
+    Info.cls_label(source),
+  );
+  let explanation = info =>
+    Option.value_exn(doc_of(~docs, info)).explanation;
+  let ordinary = explanation(reference(~name="f", "let f = 4 in f"));
+  List.iter(
+    ["4", "fun x -> x"],
+    ~f=definition => {
+      let local =
+        reference(
+          "let string_compare = " ++ definition ++ " in string_compare",
+        );
+      Alcotest.(check(string))(
+        definition,
+        "Variable reference",
+        Info.cls_label(local),
+      );
+      Alcotest.(check(bool))(
+        "local binding",
+        true,
+        Option.is_some(Info.get_binding_site(local)),
+      );
+      Alcotest.(check(string))(
+        "ordinary variable explanation",
+        ordinary,
+        explanation(local),
+      );
+    },
+  );
+};
+
+/* Parenthesizing a primitive's type preserves its classification and spelling. */
+let wrapped_arrow = () => {
+  let name = "string_compare";
+  let entry =
+    Ctx.lookup_var(Builtins.ctx_init(None), name) |> Option.value_exn;
+  let typ = Typ.fresh(Parens(entry.typ));
+  let ctx =
+    Ctx.of_entries([
+      VarEntry({
+        ...entry,
+        typ,
+      }),
+    ]);
+  let check = (label, ctx, syn_ty, term) =>
+    Alcotest.(check(bool))(
+      label,
+      true,
+      Info.builtin_function_type(~ctx, ~syn_ty, term)
+      |> Option.exists(~f=Typ.equal(typ)),
+    );
+  check("source binding", ctx, Typ.fresh(Unknown(Internal)), Var(name));
+  check("evaluated primitive", Ctx.empty, typ, BuiltinFun(name));
+};
+
+/* A recovered term names the expected sort and offers both syntax checks. */
+let has_guidance = (sort, info) => {
+  let message =
+    switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+    | Doc(d) => d.explanation
+    | Prose(s) => s
+    | Markdown(_)
+    | DrvSyntax(_)
+    | NoDoc => Alcotest.fail("Missing guidance for " ++ sort)
+    };
+  List.iter(["one " ++ sort ++ ".", "operator", "delimiter"], ~f=substring =>
+    Alcotest.(check(bool))(
+      sort ++ ": " ++ message,
+      true,
+      String.is_substring(message, ~substring),
+    )
+  );
+};
+
+let broken_expression = () =>
+  info_map_of("let x = 1 2 in x")
+  |> Id.Map.data
+  |> List.find_exn(~f=i => Cls.equal(Info.cls_of(i), Exp(MultiHole)))
+  |> has_guidance("expression");
+
+/* Give every sort its own id, distinct from the enclosing recovery hole
+   and its parts. A stranded rule has no Info of its own. */
+let broken_terms = {
+  let parts = (): list(Any.t) => [
+    Exp(Exp.fresh(EmptyHole)),
+    Exp(Exp.fresh(EmptyHole)),
+  ];
+  let cases: list((string, Any.t)) = [
+    ("signature item", Sig(Sig.fresh(Sig.hole(parts())))),
+    ("module item", Mod(Mod.fresh(Mod.hole(parts())))),
+    ("module name", MPat(MPat.fresh(MPat.hole(parts())))),
+    ("theorem name", Hyp(Hyp.fresh(Hyp.hole(parts())))),
+    ("label", Label(IdTagged.fresh(Label.hole(parts())))),
+    ("type pattern", TPat(TPat.fresh(TPat.hole(parts())))),
+    ("pattern", Pat(Pat.fresh(Pat.hole(parts())))),
+    ("type", Typ(Typ.fresh(Typ.hole(parts())))),
+  ];
+  List.map(cases, ~f=((sort, term)) =>
+    Alcotest.test_case(
+      "broken " ++ sort ++ " guidance",
+      `Quick,
+      () => {
+        let infos = statics(Exp.fresh(MultiHole([term])));
+        has_guidance(sort, Id.Map.find_exn(infos, Any.rep_id(term)));
+      },
+    )
+  );
+};
+
+module Number = {
+  let number_info = src => statics(AtOnce.exp(src));
+  let doc = (sort, info_map): ET.doc =>
+    info_map
+    |> Id.Map.data
+    |> List.concat_map(~f=swept_docs)
+    |> List.find_exn(~f=(d: ET.doc) =>
+         switch (sort, d.form.id) {
+         | (`Exp, Web.ExplainThisForm.IntExp | SIntExp | NatExp | FloatExp)
+         | (`Pat, Web.ExplainThisForm.IntPat | SIntPat | FloatPat) => true
+         /* Only the requested numeric sort counts. A case also has a numeric scrutinee and branch bodies. */
+         | _ => false
+         }
+       );
+  let pat_doc = number =>
+    doc(`Pat, number_info("case 1 | " ++ number ++ " => 1 | _ => 2 end"));
+
+  let fun_or_let_explanation = (src: string): string =>
+    number_info(src)
+    |> Id.Map.data
+    |> List.concat_map(~f=swept_docs)
+    |> List.find_map_exn(~f=(d: ET.doc) =>
+         switch (d.form.id) {
+         | Web.ExplainThisForm.FunctionExp(Int | SInt | Float)
+         | Web.ExplainThisForm.LetExp(Int | SInt | Float) =>
+           Some(d.explanation)
+         /* The surrounding binder must name the value independently of its subterms. */
+         | _ => None
+         }
+       );
+  let form_text = (d: ET.doc) =>
+    Printer.of_segment(~holes="?", d.form.syntactic_form);
+  let check_heading = (label, sort: Haz3lcore.Sort.t, d: ET.doc) =>
+    switch (d.form.syntactic_form) {
+    | [Tile(t)] =>
+      Alcotest.(check(bool))(
+        label ++ " sort",
+        true,
+        Haz3lcore.Sort.equal(t.sort, sort)
+        && Haz3lcore.Sort.equal(Haz3lcore.Tile.mold(t).out, sort),
+      )
+    /* A literal must have one tile carrying the sort of the entire heading. */
+    | _ => Alcotest.fail(label ++ ": heading is not one tile")
+    };
+  let check_number = (number, expected) => {
+    let e_doc = doc(`Exp, number_info(number));
+    check_heading(number ++ " exp heading", Exp, e_doc);
+    Alcotest.(check(string))(
+      number ++ " exp heading",
+      expected,
+      form_text(e_doc),
+    );
+    Alcotest.(check(bool))(
+      "expression prose names " ++ number,
+      true,
+      String.is_substring(e_doc.explanation, ~substring="`" ++ number ++ "`"),
+    );
+    let p_doc = pat_doc(number);
+    check_heading(number ++ " pat heading", Pat, p_doc);
+    Alcotest.(check(string))(
+      number ++ " pat heading",
+      expected,
+      form_text(p_doc),
+    );
+    Alcotest.(check(bool))(
+      number ++ " pat explanation names " ++ number,
+      true,
+      String.is_substring(p_doc.explanation, ~substring="`" ++ number ++ "`"),
+    );
+    let f_exp = fun_or_let_explanation("fun " ++ number ++ " -> 1");
+    Alcotest.(check(bool))(
+      number ++ " fun explanation names " ++ number,
+      true,
+      String.is_substring(f_exp, ~substring="`" ++ number ++ "`"),
+    );
+    let l_exp = fun_or_let_explanation("let " ++ number ++ " = 1 in 1");
+    Alcotest.(check(bool))(
+      number ++ " let explanation names " ++ number,
+      true,
+      String.is_substring(l_exp, ~substring="`" ++ number ++ "`"),
+    );
+  };
+  /* A decimal pattern that fits keeps every digit in its heading. */
+  let pattern_keeps_spelling = number => {
+    let heading = form_text(pat_doc(number));
+    Alcotest.(check(string))(
+      "pattern heading for " ++ number,
+      number,
+      heading,
+    );
+  };
+  /* Selecting parentheses preserves the inner decimal’s trailing zero. */
+  let wrapper_keeps_spelling = number => {
+    let wrapped = "(" ++ number ++ "0)";
+    let outer =
+      find_info(
+        wrapped,
+        fun
+        | InfoExp({ user_term: { term: Parens(_), _ }, _ }) => true
+        /* Selecting the atom instead would bypass the wrapper. */
+        | _ => false,
+      );
+    switch (doc_of(~docs, outer)) {
+    | Some(d) =>
+      Alcotest.(check(string))(
+        "wrapped heading for " ++ wrapped,
+        number ++ "0",
+        form_text(d),
+      )
+    | None => Alcotest.fail("missing heading for " ++ wrapped)
+    };
+  };
+  let decimal_headings = ((zeros, digit)) => {
+    let number = "0." ++ String.make(zeros, '0') ++ string_of_int(digit);
+    pattern_keeps_spelling(number);
+    wrapper_keeps_spelling(number);
+    true;
+  };
+
+  let spelling = () => {
+    check_number("0.00000000000000000001", "0.00000000000000000001");
+    check_number("0.00000000000000000002", "0.00000000000000000002");
+    check_number("0.10", "0.10");
+    let first = String.make(16, '1');
+    let last = String.make(15, '1');
+    List.iter(["00", "01"], ~f=middle =>
+      check_number(first ++ middle ++ last, first ++ "…" ++ last)
+    );
+
+    check_number("100000000000000000000", "100000000000000000000");
+    let long_int = "1234567890" ++ String.make(40, '0') ++ "9876543210";
+    check_number(long_int, "1234567890000000…000009876543210");
+    let long_float = "0." ++ String.make(57, '0') ++ "1";
+    check_number(long_float, "0.00000000000000…000000000000001");
+    check_number(String.make(32, '1'), String.make(32, '1'));
+    check_number(
+      String.make(33, '1'),
+      String.make(16, '1') ++ "…" ++ String.make(15, '1'),
+    );
+    /* Without a lexeme (synthetic terms), canonical spelling (never scientific
+       notation) is used for int, sint, nat, and float, in both exp and pat. */
+    let check_synthetic_exp = (label, atom, expected) => {
+      let e: Exp.t = IdTagged.fresh(Atom(atom): Exp.term);
+      let d = doc(`Exp, statics(e));
+      Alcotest.(check(string))(label, expected, form_text(d));
+    };
+    let check_synthetic_pat = (label, atom, expected) => {
+      let p: Pat.t = IdTagged.fresh(Atom(atom): Pat.term);
+      let e: Exp.t =
+        IdTagged.fresh(
+          Fun(
+            p,
+            IdTagged.fresh(Atom(Int(Bigint.one)): Exp.term),
+            None,
+            None,
+          ): Exp.term,
+        );
+      let d = doc(`Pat, statics(e));
+      Alcotest.(check(string))(label ++ " heading", expected, form_text(d));
+      Alcotest.(check(bool))(
+        label ++ " explanation",
+        true,
+        String.is_substring(d.explanation, ~substring="`" ++ expected ++ "`"),
+      );
+    };
+    check_synthetic_exp(
+      "synthetic float exp 1e-20",
+      Float(1e-20),
+      "0.00000000000000000001",
+    );
+    check_synthetic_pat(
+      "synthetic float pat 1e-20",
+      Float(1e-20),
+      "0.00000000000000000001",
+    );
+    check_synthetic_exp("synthetic sint exp", SInt(42), "42");
+    check_synthetic_pat("synthetic sint pat", SInt(42), "42");
+    check_synthetic_exp(
+      "synthetic nat exp",
+      Nat(Bigint.of_string("100000000000000000000")),
+      "100000000000000000000",
+    );
+    check_synthetic_pat(
+      "synthetic nat pat",
+      Nat(Bigint.of_string("100000000000000000000")),
+      "100000000000000000000",
+    );
+  };
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
+  @ example_markdown_cases
+  @ broken_terms
   @ [
     Alcotest.test_case(
       "comparison operator example captions do not say 'is less not less'",
@@ -2993,7 +4091,7 @@ let tests = (
       op_comparison_example_messages,
     ),
     Alcotest.test_case(
-      "string patterns quote empty strings and backticks safely in Markdown",
+      "string patterns preserve empty strings, backticks and line breaks in Markdown",
       `Quick,
       string_pattern_markdown,
     ),
@@ -3018,7 +4116,7 @@ let tests = (
       deduction_partial_correct_no_stray_paren,
     ),
     Alcotest.test_case(
-      "example captions use plain text",
+      "rendered captions have no raw backticks",
       `Quick,
       plain_captions,
     ),
@@ -3083,6 +4181,18 @@ let tests = (
       quoted_labels,
     ),
     Alcotest.test_case(
+      "broken expression guidance",
+      `Quick,
+      broken_expression,
+    ),
+    Alcotest.test_case("parenthesized primitive type", `Quick, wrapped_arrow),
+    Alcotest.test_case("a shadowed string_compare", `Quick, shadowed_builtin),
+    Alcotest.test_case(
+      "primitive functions before and after lookup",
+      `Quick,
+      builtin_explanations,
+    ),
+    Alcotest.test_case(
       "member explanations cover a projection from a signature",
       `Quick,
       () => {
@@ -3124,7 +4234,9 @@ let tests = (
         )
       )
     ),
-    QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
+  ]
+  @ qcheck_explainthis_does_not_crash
+  @ [
     Alcotest.test_case(
       "a parenthesized binder is explained as what it holds",
       `Quick,
@@ -3153,8 +4265,22 @@ let tests = (
       `Quick,
       labeled_pat_and_typ_docs,
     ),
+    Alcotest.test_case(
+      "expand arrow fits one column",
+      `Quick,
+      expand_arrow_fits_one_column,
+    ),
     Alcotest.test_case("explanations spell floats in full", `Quick, () =>
       float_spelling()
+    ),
+    Alcotest.test_case(
+      "number literals show as written and shorten in the middle", `Quick, () =>
+      Number.spelling()
+    ),
+    Alcotest.test_case(
+      "numeric pattern headings render as patterns",
+      `Quick,
+      rendered_pattern_heading,
     ),
     coverage_case,
     pairing_case,
@@ -3173,5 +4299,12 @@ let tests = (
        ]
        @ type_name_cases
        @ List.map(~f=golden_case, corpus),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=40,
+      "Decimal patterns and parenthesized decimals keep their spelling",
+      QCheck.make(QCheck.Gen.(pair(int_range(19, 28), int_range(1, 9)))),
+      Number.decimal_headings,
+    ),
 );

@@ -17,11 +17,11 @@ let rec_binder_ids = (name: string, code: string): list((Id.t, Id.t)) => {
       let x =
         Ctx.lookup_in_term(ctx, TyVar.of_written(name))
         |> Option.value(~default=TyVar.of_written(name));
-      switch (Ctx.lookup_alias(ctx, x), Ctx.lookup_tvar_id(ctx, x)) {
-      | (Some({ term: Rec(tp, _), _ }), Some(id)) => [
-          (TPat.rep_id(tp), id),
-          ...pairs,
-        ]
+      switch (
+        Option.map(Ctx.lookup_alias(ctx, x), ~f=Typ.written_term),
+        Ctx.lookup_tvar_id(ctx, x),
+      ) {
+      | (Some(Rec(tp, _)), Some(id)) => [(TPat.rep_id(tp), id), ...pairs]
       | _ => pairs
       };
     },
@@ -129,10 +129,10 @@ let names_in = (exp: Exp.t): names_found => {
   /* Typ.map_term goes to a constructor of a sum as to a type of its name. */
   let constructors = ref([]);
   let f_typ = (continue, ty: Typ.t) => {
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Path(Select(base, _, _)) =>
       let root = Typ.strip_wrappers(base);
-      switch (root.term) {
+      switch (Typ.written_term(root)) {
       | Var(_) => roots := [Typ.rep_id(root), ...roots^]
       | _ => ()
       };
@@ -172,7 +172,7 @@ let misread_in_holes = (map: Statics.Map.t): list(string) =>
         ctx: outside,
         _,
       }) =>
-      switch (annotation.term, ty.term) {
+      switch (Typ.written_term(annotation), Typ.written_term(ty)) {
       | (
           Unknown(Hole(MultiHole([Exp(written)]))),
           Unknown(Hole(MultiHole([Exp(resolved)]))),

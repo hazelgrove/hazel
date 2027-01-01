@@ -9,7 +9,8 @@ let refresh_ids: t => t;
 let hole_markers:
   (~protect: Util.Id.t => bool, ~added: Util.Id.t => bool=?, unit) =>
   (Piece.t => Piece.t, t => t);
-let has_manual: (t, Util.Id.t) => bool;
+let restore_pinned_hole: (t, Util.Id.t, Segment.t) => Segment.t;
+let regrout_segment: (Refractors.t, Segment.t) => Segment.t;
 let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
@@ -37,14 +38,19 @@ let normalize_char_selection: (t, ~root: Sort.t) => t;
 let normalize_and_destroy_selection: (t, ~root: Sort.t) => t;
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;
 let replace_selection: (Util.Direction.t, Segment.t, t) => t;
-let grow_selection: t => option(t);
-let grow_selection_raw: t => option(t);
-let shrink_selection: t => option(t);
+/* Moves the focus one token in a direction */
+type step = (Util.Direction.t, t) => option(t);
+/* Extends the selection by a walk of any number of steps, and joins the forms
+   it took apart once at its end. This is the only way to get a step. Inside
+   the walk forms may be loose: look only at the tokens next to the caret
+   (generalized_neighbors), not at the pieces around it. */
+let extend: ((step, t) => option(t), t) => option(t);
 let toggle_focus: t => t;
-let set_focus: (t, Util.Direction.t) => t;
+let focus_on: (Util.Direction.t, t) => t;
 let directional_unselect: (Util.Direction.t, t) => t;
 let unselect: t => t;
 let move: (Util.Direction.t, t) => option(t);
+/* extend by one step */
 let select: (Util.Direction.t, t) => option(t);
 let generalized_neighbor: (Util.Direction.t, t) => option(Piece.t);
 type neighbors = (option(Piece.t), option(Piece.t));
@@ -73,6 +79,7 @@ let put_down_no_reassemble: (Segment.t, t) => t;
 let put_down_seg: (Util.Direction.t, Segment.t, t) => t;
 let can_put_down: t => bool;
 let delete: (Util.Direction.t, t) => option(t);
+let adjacent_monotile: (Util.Direction.t, t) => option(Tile.t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);
 let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
 let representative_piece: t => option((Piece.t, Util.Direction.t));
@@ -81,6 +88,9 @@ let caret_token: t => option(string);
 /* Caret (and any selection) within one string or quoted label, where an
    Enter makes a text box or does nothing. */
 let within_string_or_label: t => bool;
+/* Whether the caret's row ends (Right) or starts (Left) at the caret, which
+   can be inside a token, with or without a selection */
+let text_linebreak_on: (Util.Direction.t, t) => bool;
 /* Token-wise Home/End remains cheap on code; within multiline tokens
    the caller steps by grapheme so internal line boundaries are reachable. */
 let do_until_text_linebreak:

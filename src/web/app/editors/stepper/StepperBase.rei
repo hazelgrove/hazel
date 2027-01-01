@@ -7,6 +7,7 @@ type step_kind_model =
   | AlgebriteStep(AlgebriteStep.model'(step_model))
 [@deriving (show({ with_path: false }), sexp, yojson)]
 and step_model = {
+  width: int,
   expr: Util.Calc.saved(Language.Exp.t),
   editor: Util.Calc.saved(CodeSelectable.Model.t),
   step_kind: step_kind_model,
@@ -37,6 +38,7 @@ type step_kind_action =
   | AlgebriteStep(AlgebriteStep.action'(step_action))
 [@deriving (show({ with_path: false }), sexp, yojson)]
 and step_action =
+  | Resize(int)
   | StepKindAction(step_kind_action)
   | EditorAction(CodeSelectable.Update.t)
   | NextStep(step_action)
@@ -69,6 +71,7 @@ module rec StepKind: {
   type focus = step_kind_focus;
   let persist: model => persistent;
   let unpersist: persistent => model;
+  let drop_caches: model => model;
   let update: (~settings: Settings.t, action, model) => Updated.t(model);
   let calculate:
     (
@@ -131,6 +134,7 @@ and Stepper: {
   let init: model;
   let persist: model => persistent;
   let unpersist: persistent => model;
+  let drop_caches: model => model;
   let update: (~settings: Settings.t, action, model) => Updated.t(model);
   let calculate:
     (
@@ -155,5 +159,7 @@ and Stepper: {
       model
     ) =>
     list(Util.WebUtil.Node.t);
+  let this_step_shown:
+    (~settings: Language.CoreSettings.t, step_model) => bool;
   let get_validity: step_model => option(bool);
 };

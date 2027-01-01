@@ -119,13 +119,21 @@ let mk_example = str =>
 /* Int param below should be ~ width of sidebar */
 let abbreviate = Token.abbreviate(20);
 
+/* Omd folds newlines in code spans and splits paragraphs at blank lines.
+   Mark percent-encoded literals for ExplainThis to decode after parsing. */
+let multiline_class = "hazel-multiline";
+
 /* Formats a string literal as an inline Markdown code span, picking a
    backtick fence longer than any run of backticks inside [s]. */
 let code_string_lit = (s: string): string => {
   let quoted = Token.string_quote(s);
-  let ticks = String.count(quoted, ~f=Char.equal('`'));
-  let fence = String.make(ticks + 1, '`');
-  fence ++ quoted ++ fence;
+  if (String.mem(quoted, '\n')) {
+    "`" ++ Util.StringUtil.compress(quoted) ++ "`{." ++ multiline_class ++ "}";
+  } else {
+    let ticks = String.count(quoted, ~f=Char.equal('`'));
+    let fence = String.make(ticks + 1, '`');
+    fence ++ quoted ++ fence;
+  };
 };
 
 /* [n] placeholder pieces named after [name] (`a`, or `a1`, `a2`, … for
@@ -186,3 +194,21 @@ let links = (label: string, ids: list(Id.t)): string =>
       ),
     )
   };
+
+/* Only headings have a width limit. Keep both ends of long spellings
+   and supply the sort directly since the ellipsis is not a numeric token. */
+let number = (sort, s) => {
+  let text =
+    String.length(s) <= 32
+      ? s : String.prefix(s, 16) ++ Token.ellipsis ++ String.suffix(s, 15);
+  Piece.mk_tile((Form.Tok(text), sort), []);
+};
+
+/* The prose needs the full value, including digits omitted in the heading. */
+let literal_text = (~ctx, any: Language.Any.t): string =>
+  any
+  |> ExpToSegment.any_to_segment(
+       ~ctx,
+       ~settings=ExpToSegment.Settings.editable(~inline=true),
+     )
+  |> Printer.of_segment(~holes="?", _);

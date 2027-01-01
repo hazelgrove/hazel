@@ -16,7 +16,7 @@ let open_command_palette = (): unit => {
 };
 
 let of_contextual_action =
-    (action: ContextualAction.t)
+    (~overrides, action: ContextualAction.t)
     : {
         .
         "handler": Js.readonly_prop(unit => unit),
@@ -26,12 +26,13 @@ let of_contextual_action =
         "title": Js.readonly_prop(string),
         "section": Js.readonly_prop(Js.optdef(string)),
       } => {
+  let binding = ShortcutAction.hotkey(~overrides, action.id);
   [%js
    {
      val id = action.label;
      val title = action.label;
      val mdIcon = Js.Optdef.option(action.mdIcon);
-     val hotkey = Js.Optdef.option(action.hotkey);
+     val hotkey = Js.Optdef.option(binding);
      val section = Js.Optdef.option(action.section);
      val handler =
        () => {
@@ -45,36 +46,14 @@ let of_contextual_action =
   ];
 };
 
-/* The Shortcuts config slide wins over the
-   ShortcutAction registry defaults. An action the config leaves Unbound maps to
-   None here, which CLEARS the default rather than falling back to it.
-
-   Overrides are applied on the way in rather than mutated afterwards: this
-   function is called from Page.View.view on every cursor change, so any
-   post-hoc mutation of `data` would be overwritten on the next keystroke. */
-let apply_override =
-    (
-      ~overrides: list((string, option(string))),
-      action: ContextualAction.t,
-    )
-    : ContextualAction.t =>
-  switch (List.Assoc.find(overrides, action.label, ~equal=String.equal)) {
-  | Some(hotkey) => {
-      ...action,
-      hotkey,
-    }
-  | None => action
-  };
-
+/* The page refreshes the palette on every cursor change. Resolve
+   shortcuts on the way in so the next keystroke keeps the override. */
 let initialize =
     (
       ~overrides: list((string, option(string)))=[],
       actions: list(ContextualAction.t),
     ) => {
   let opts =
-    actions
-    |> List.map(~f=apply_override(~overrides))
-    |> List.map(~f=of_contextual_action)
-    |> Array.of_list;
+    actions |> List.map(~f=of_contextual_action(~overrides)) |> Array.of_list;
   Js.Unsafe.set(elem(), "data", Js.array(opts));
 };

@@ -85,6 +85,7 @@ let space: unit => Haz3lcore.Piece.piece;
 let mk_example: string => lazy_t(Haz3lcore.Segment.t);
 let abbreviate: string => string;
 let code_string_lit: string => string;
+let multiline_class: string;
 
 /* [n] placeholder type patterns (`tpat_list`) or types (`typ_list`) named
    after [name] (`a`, or `a1`, `a2`, … for more than one), separated by
@@ -106,3 +107,6 @@ let named_links: list((string, Haz3lcore.Id.t)) => string;
 /* `[*label*](id)` for one item, or `[*label 1*](id1) and
    [*label 2*](id2)` for several. */
 let links: (string, list(Haz3lcore.Id.t)) => string;
+
+let number: (Haz3lcore.Sort.t, string) => Haz3lcore.Piece.piece;
+let literal_text: (~ctx: Language.Ctx.t, Language.Any.t) => string;
