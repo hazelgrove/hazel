@@ -44,6 +44,8 @@ let utyp_to_info_map:
     Map.t
   ) =>
   (Info.typ, Map.t);
+/* The label-dependent rule used for an application in this scope. */
+let custom_statics_of_head: (Ctx.t, Exp.t) => option(Ctx.custom_statics);
 let mk:
   (
     ~ana: Typ.t=?,

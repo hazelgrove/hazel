@@ -115,14 +115,9 @@ let same_type = (~on_closed_hole, ctx, before, after) =>
 let loses_label_information = (exp, before, after) => {
   let found = ref(false);
   let reads_labels = fn =>
-    switch (Exp.strip_wrappers(fn).term) {
-    | Var(name)
-    | BuiltinFun(name) =>
-      Option.exists(Ctx.lookup_var(Builtins.ctx_init(None), name), ~f=entry =>
-        Option.is_some(entry.custom_statics)
-      )
-    | _ => false
-    };
+    Option.is_some(
+      Statics.custom_statics_of_head(Builtins.ctx_init(None), fn),
+    );
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
     | Ap(_, fn, _)
