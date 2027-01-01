@@ -80,6 +80,49 @@ let derivation_doc_slides_round_trip = () => {
   );
 };
 
+let invalid_slide_selection = () => {
+  HazelDB.kv_clear();
+  let invalid = current =>
+    SlideStore.export_all(
+      Scratch,
+      ~default_names=["Other"],
+      ~default_current=current,
+    );
+  let files = ["(0 ())", invalid(-1), invalid(1)];
+  SlideStore.save_meta(
+    Scratch,
+    {
+      current: 0,
+      names: ["Mine"],
+    },
+  );
+  let selected = () =>
+    SlideDeck.current(Editors.Store.load_scratch(~settings)).name;
+  List.iter(
+    files,
+    ~f=data => {
+      SlideStore.import_all(Scratch, data);
+      check(string, "kept the stored deck", "Mine", selected());
+    },
+  );
+  /* A bad roster may already be in the store. */
+  SlideStore.save_meta(
+    Scratch,
+    {
+      current: 0,
+      names: [],
+    },
+  );
+  let (current, names) = Editors.Store.scratch_defaults();
+  check(
+    string,
+    "opened the default slide",
+    List.nth_exn(names, current),
+    selected(),
+  );
+  HazelDB.kv_clear();
+};
+
 let lesson_code = (model: TutorialsMode.Model.t): string =>
   Haz3lcore.MarkerParse.to_text(
     TutorialsMode.Model.get_current(model).editors.your_impl.state.zipper,
@@ -355,6 +398,11 @@ let tests = (
       "derivation doc slides survive export + import",
       `Quick,
       derivation_doc_slides_round_trip,
+    ),
+    test_case(
+      "a deck must have a selected slide",
+      `Quick,
+      invalid_slide_selection,
     ),
     test_case(
       "tutorial work survives export + import before Tutorial is opened",
