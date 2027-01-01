@@ -285,7 +285,8 @@ let reshaped = () => {
     )
     |> Option.value_exn;
   let s = CachedSyntax.init(z);
-  let tile = Test_HighlightProjector.tile("b", s.segment) |> Option.value_exn;
+  let tile =
+    Test_HighlightProjector.tile_id("b", s.segment) |> Option.value_exn;
   Alcotest.(check(int, "one fold", 1, Id.Map.length(s.projectors)));
   let previous = ref(s.measured);
   /* Walk the heights in alternating directions so only the fold
@@ -401,7 +402,7 @@ let page = (member, spec) => {
     PersistentZipper.parse_text(~source="draw", ~root=Exp, text)
     |> Option.value_exn;
   let id =
-    Test_HighlightProjector.tile("1", Zipper.zip(z)) |> Option.value_exn;
+    Test_HighlightProjector.tile_id("1", Zipper.zip(z)) |> Option.value_exn;
   let z = {
     ...z,
     refractors: {
@@ -518,7 +519,8 @@ let pictures = (what, s: CachedSyntax.t, states, draw) => {
 
 let recolour = () => {
   let s = CachedSyntax.init(AtOnce.zipper("let x = 0 in\n1 +\nx"));
-  let id = Test_HighlightProjector.tile("1", s.segment) |> Option.value_exn;
+  let id =
+    Test_HighlightProjector.tile_id("1", s.segment) |> Option.value_exn;
   let node = () => List.find_exn(draw_code(s, s.measured), ~f=span);
   let saved = node();
   require("one cached span", phys_equal(saved, node()));
@@ -583,7 +585,8 @@ let separator = () => {
     CachedSyntax.init(
       AtOnce.zipper("module A = {\n  let a = 1;\n  let b = 2\n} in\nA.b"),
     );
-  let id = Test_HighlightProjector.tile(";", s.segment) |> Option.value_exn;
+  let id =
+    Test_HighlightProjector.tile_id(";", s.segment) |> Option.value_exn;
   let old = Id.Map.find_exn(s.term_data, id);
   let changed =
     Id.Map.set(

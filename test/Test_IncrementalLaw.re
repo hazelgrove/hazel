@@ -169,7 +169,7 @@ let after_result = (text, expected) => {
   let at = perform(~root=Exp, z, Move(Point(before_token(z, "3"), None)));
   let syntax = CachedSyntax.init(at);
   let one =
-    Test_HighlightProjector.tile("1", syntax.segment) |> Option.value_exn;
+    Test_HighlightProjector.tile_id("1", syntax.segment) |> Option.value_exn;
   let grouping = (s: CachedSyntax.t) =>
     Id.Map.find_exn(s.term_data, one).skel;
   let next = perform(~root=Exp, ~syntax, at, Insert("2"));

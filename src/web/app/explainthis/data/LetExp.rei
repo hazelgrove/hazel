@@ -22,6 +22,13 @@ let lets_emptyhole:
     ~body_id: Haz3lcore.Id.t
   ) =>
   ExplainThisForm.group;
+let lets_base:
+  (
+    ~def_id: Haz3lcore.Id.t,
+    ~pat_id: Haz3lcore.Id.t,
+    ~body_id: Haz3lcore.Id.t
+  ) =>
+  ExplainThisForm.group;
 let lets_multihole:
   (
     ~def_id: Haz3lcore.Id.t,

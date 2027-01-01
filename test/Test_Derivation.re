@@ -406,6 +406,7 @@ let mismatch_feedback = (rule, concl, prems, required, advice) => {
       {
         cursor: None,
         indicated: None,
+        projector: None,
         deduction:
           Some({
             rule:

@@ -378,6 +378,7 @@ let view =
               {
                 cursor: cursor.info,
                 indicated: Cursor.indicated_id(cursor),
+                projector: Cursor.indicated_projector(cursor),
                 deduction: derivation_info,
               },
             )

@@ -26,7 +26,7 @@ let from_zipper = z => {
 
 let model = (z, token) => {
   let open_tile =
-    Test_HighlightProjector.tile(token, Zipper.zip(z)) |> Option.value_exn;
+    Test_HighlightProjector.tile_id(token, Zipper.zip(z)) |> Option.value_exn;
   let z = Move.jump_to_side_of_id(Right, z, open_tile) |> Option.value_exn;
   from_zipper(z);
 };
@@ -277,7 +277,8 @@ let decorated = (shape, n) => {
   let (target, text) = EditorWork.drawing_program(~brackets=true, shape, n);
   let z = EditorWork.zipper_of(text);
   let id =
-    Test_HighlightProjector.tile("10001", Zipper.zip(z)) |> Option.value_exn;
+    Test_HighlightProjector.tile_id("10001", Zipper.zip(z))
+    |> Option.value_exn;
   let z = {
     ...z,
     refractors: {

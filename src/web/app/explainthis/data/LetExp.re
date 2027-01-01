@@ -922,6 +922,9 @@ let lets_curried_funap =
   ],
 };
 
+/* A folded pattern hides its shape, but its body still has a link. */
+let lets_base = (~def_id, ~pat_id, ~body_id) =>
+  singleton(let_base_exp(~def_id, ~pat_id, ~body_id));
 let lets_emptyhole = (~def_id: Id.t, ~pat_id: Id.t, ~body_id: Id.t): group => {
   id: LetExp(EmptyHole),
   forms: [

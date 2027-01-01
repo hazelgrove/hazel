@@ -563,6 +563,15 @@ let definition_header = (written: Pat.t) =>
     }
   };
 
+/* Pat.strip_wrappers looks through projectors. The sidebar stops at
+   what is visible, including a fold in an annotated binding. */
+let rec visible_pattern = (~binding, pat: Pat.t) =>
+  switch (pat.term) {
+  | Parens(inner) => visible_pattern(~binding, inner)
+  | Asc(inner, _) when binding => visible_pattern(~binding, inner)
+  | _ => pat
+  };
+
 /* Representative id of the nth element of a tuple/list child sequence. */
 let nth_rep_id = (elements, n) =>
   IdTagged.rep_id(List.nth_exn(elements, n));
@@ -612,6 +621,9 @@ type decision =
   /* Derivation terms document themselves: DrvDoc supplies both the abstract
      syntax to show and the markdown describing it. */
   | DrvSyntax(Segment.t, string)
+  /* A projector that covers its code, and the markdown describing it. It has
+     no links, as the code is not on screen to be colored. */
+  | Projected(ProjectorKind.t, string)
   | Doc(doc);
 
 /* The deduction sidebar picks a message rather than a form; its one group is a
@@ -870,7 +882,10 @@ let indicated_labeled_entry =
   | [_, _, ..._] => entry_at_eq(~indicated, entries)
   };
 
-let decide =
+let projected = (kind: ProjectorKind.t, code: option(Any.t)): decision =>
+  Projected(kind, ProjectorDoc.explanation(~code, kind));
+
+let decide_code =
     (
       ~docs: ExplainThisModel.t,
       ~indicated: option(Id.t),
@@ -1104,7 +1119,7 @@ let decide =
             group,
           );
         };
-        let pat = Pat.unannotated(pat);
+        let pat = visible_pattern(~binding=true, pat);
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(body);
         switch (pat.term) {
@@ -1243,11 +1258,12 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_ctr(~pat_id, ~body_id, ~name=v),
           )
-        | Parens(_)
+        /* Use the general form when no specific pattern applies. */
         | Projector(_)
         | Qualified(_)
         | TypeParams(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Parens(_)
+        | Asc(_) => basic(FunctionExp.functions_base(~pat_id, ~body_id))
         };
       | LabelLit(name) => get_message(LabelTerm.labels(name))
       | Dot(left, lab) =>
@@ -1324,7 +1340,7 @@ let decide =
           }
         }
       | Let(written, def, body) =>
-        let pat = Pat.unannotated(written);
+        let pat = visible_pattern(~binding=true, written);
         let pat_id = IdTagged.rep_id(pat);
         let def_id = IdTagged.rep_id(def);
         let body_id = IdTagged.rep_id(body);
@@ -1443,7 +1459,7 @@ let decide =
           get_message(LetExp.lets_multihole(~def_id, ~pat_id, ~body_id))
         | Parens(_)
         | Projector(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Asc(_) => get_message(LetExp.lets_base(~def_id, ~pat_id, ~body_id))
         };
       | Theorem(name, thm, body) =>
         let name_id = IdTagged.rep_id(name);
@@ -1669,12 +1685,16 @@ let decide =
           : get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
-      | Projector(_, e) => get_message_exp(e)
+      /* Refractors leave the operand visible even when represented by a
+         projector term. Triggers.expand_projector now pins empty holes. */
+      | Projector({ kind, _ }, e) =>
+        ProjectorKind.is_refractor(kind)
+          ? get_message_exp(e) : projected(kind, Some(Exp(e)))
       };
     get_message_exp(term);
   | Some(InfoPat({ user_term: term, ctx, _ })) =>
     let lit = Example.literal_text(~ctx);
-    let pat = Pat.strip_wrappers(term);
+    let pat = visible_pattern(~binding=false, term);
     switch (pat.term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
@@ -1774,13 +1794,22 @@ let decide =
         );
       get_message(TypAnnPat.typann(~pat_id, ~typ_id));
     | Invalid(_) => Prose("Not a valid pattern")
-    | Parens(_)
-    | Projector(_) =>
-      /* Already stripped. */
+    | Projector({ kind, _ }, p) => projected(kind, Some(Pat(p)))
+    | Parens(_) =>
+      // Shouldn't be hit?
       NoDoc
     };
   | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
-    let typ = Typ.strip_wrappers(term);
+    /* A direct query describes the underlying type. At a written delimiter
+       the first visible form may itself be a covering projector. */
+    let rec visible_type = typ =>
+      switch (Typ.written_term(typ)) {
+      | Parens(inner) => visible_type(inner)
+      | _ => typ
+      };
+    let typ =
+      Option.is_some(indicated)
+        ? visible_type(term) : Typ.strip_wrappers(term);
     switch (Typ.written_term(typ)) {
     | _ when Typ.written_void(typ) => get_message(TerminalTyp.void)
     | Unknown(Dynamic) =>
@@ -1936,9 +1965,8 @@ let decide =
     | Deferral => get_message(TypParamApTyp.deferral_typs)
     | ProdExtension(_) =>
       Prose("A product type with the entries of another product type added")
-    /* Stripped by Typ.strip_wrappers above. */
-    | Parens(_)
-    | Projector(_) => NoDoc
+    | Projector({ kind, _ }, t) => projected(kind, Some(Typ(t)))
+    | Parens(_) => NoDoc
     | Sig(_) => message_single(SigTyp.single)
     | DrvQuoteTy(Jdmt) =>
       Markdown(
@@ -2028,6 +2056,23 @@ let decide =
   };
 };
 
+/* The terms of some sorts do not say that they are projected (see the
+   projector case of MakeTerm.unsorted), so the caret's own piece decides. */
+let decide =
+    (
+      ~docs: ExplainThisModel.t,
+      ~indicated: option(Id.t),
+      ~projector: option(Base.projector),
+      info: option(Statics.Info.t),
+    )
+    : decision =>
+  switch (projector) {
+  | Some({ kind, syntax, _ }) when !ProjectorKind.is_refractor(kind) =>
+    projected(kind, MakeTerm.for_projection(Piece.unparenthesize(syntax)))
+  | Some(_)
+  | None => decide_code(~docs, ~indicated, info)
+  };
+
 let view_doc =
     (
       ~globals: Globals.t,
@@ -2040,7 +2085,8 @@ let view_doc =
   switch (decision) {
   | NoDoc => ([], ([text("No docs available")], ColorSteps.empty), [])
   | Prose(msg) => ([], ([text(msg)], ColorSteps.empty), [])
-  | Markdown(msg) =>
+  | Markdown(msg)
+  | Projected(_, msg) =>
     let (nodes, color_map) = mk_translation(~globals, ~inject=_ => (), msg);
     ([], ([div_c("explanation-contents", nodes)], color_map), []);
   | DrvSyntax(syntax, msg) => (
@@ -2134,12 +2180,13 @@ let view_doc =
 
 /* The code editor highlights user terms with the colors the sidebar's
    explanation assigns them, so it needs the color map without any of the view.
-   `Prose`/`NoDoc`/`DrvSyntax` carry no links, hence no colors. */
+   `Prose`/`NoDoc`/`DrvSyntax`/`Projected` carry no links, hence no colors. */
 let color_map_of = (~globals: Globals.t, decision: decision): ColorSteps.t =>
   switch (decision) {
   | NoDoc
   | Prose(_)
-  | DrvSyntax(_) => ColorSteps.empty
+  | DrvSyntax(_)
+  | Projected(_) => ColorSteps.empty
   | Markdown(msg) => snd(mk_translation(~globals, ~inject=_ => (), msg))
   | Doc({ form, explanation, color_map, _ }) =>
     let inject = _ => ();
@@ -2163,13 +2210,14 @@ let get_color_map =
       ~tutorial_reference_available: bool,
       ~explainThisModel: ExplainThisModel.t,
       ~indicated: option(Id.t),
+      ~projector: option(Base.projector),
       info,
     ) =>
   narrow_color_map(~globals, ~mode, ~tutorial_reference_available, () =>
     fst(
       color_map_of(
         ~globals,
-        decide(~docs=explainThisModel, ~indicated, info),
+        decide(~docs=explainThisModel, ~indicated, ~projector, info),
       ),
     )
   );
@@ -2178,6 +2226,8 @@ type info = {
   cursor: option(Statics.Info.t),
   /* The indicated tile, which picks a labeled entry out of its tuple */
   indicated: option(Id.t),
+  /* The projector that the caret is on */
+  projector: option(Base.projector),
   deduction: info_deduction,
 };
 
@@ -2212,13 +2262,20 @@ let view =
     ) => {
   // This gets the info from the infomap before singleton autolabelling
   let info_cursor = Option.map(~f=Info.pre_labeled_info, info.cursor);
+  let decision =
+    decide(
+      ~docs=explainThisModel,
+      ~indicated=info.indicated,
+      ~projector=info.projector,
+      info_cursor,
+    );
   let (syn_form, (explanation, _), example) =
     view_doc(
       ~globals,
       ~inject,
       ~docs=explainThisModel,
       ~info=info_cursor,
-      decide(~docs=explainThisModel, ~indicated=info.indicated, info_cursor),
+      decision,
     );
   let (syn_form_Drv, (explanation_Drv, _), _) =
     view_deduction(
@@ -2251,9 +2308,14 @@ let view =
       section(
         ~section_clss="syntactic-form",
         ~title=
-          switch (info_cursor) {
-          | None => "Whitespace or Comment"
-          | Some(info) => Info.cls_label(info)
+          switch (decision, info_cursor) {
+          | (Projected(kind, _), _) => ProjectorKind.label(kind)
+          | (
+              NoDoc | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_),
+              Some(info),
+            ) =>
+            Info.cls_label(info)
+          | (NoDoc | Prose(_) | Markdown(_) | DrvSyntax(_) | Doc(_), None) => "Whitespace or Comment"
           },
         syn_form @ explanation,
       ),
