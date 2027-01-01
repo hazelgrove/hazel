@@ -519,6 +519,18 @@ textarea {
   filter: brightness(1.2);
 }
 
+/* When the pinned call is outside the visible breadcrumb window, the pin
+   renders inside .title (which has overflow: hidden); keep it in normal flow
+   so it stays inside the badge with its full click target. */
+#sample-focus-bar .title .pin-icon {
+  position: static;
+  top: auto;
+  right: auto;
+  scale: none;
+  margin-right: 0.35em;
+  vertical-align: -0.15em;
+}
+
 #sample-focus-bar .breadcrumb-body {
   cursor: pointer;
   padding: 0 0.4em;
