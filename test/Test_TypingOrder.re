@@ -4759,6 +4759,43 @@ let delimiter_probes =
     probe_follows_join,
   );
 
+/* The open parenthesis leaves the two definitions to the repair scan.
+   Joining le and t lets the inner one take the first in. */
+let unfinished_probe = () =>
+  List.iter(
+    Util.Direction.[Left, Right],
+    ~f=side => {
+      let z =
+        Option.value_exn(
+          MarkerParse.of_text(
+            ~root=Exp,
+            "(let b = le t a = 1 in a ^^probe(in) b",
+          ),
+        );
+      let tokens = reading(Zipper.zip(z)).tokens;
+      let word = name =>
+        List.find_exn(tokens, ~f=t => String.equal(t.word, name));
+      let outer = word("let").tile;
+      let last_in =
+        List.find_exn(List.rev(tokens), ~f=t => String.equal(t.word, "in"));
+      Alcotest.(check(bool))(
+        "the loose in has its own probe",
+        true,
+        !Id.equal(last_in.tile, outer) && Zipper.has_manual(z, last_in.tile),
+      );
+      let z = Zipper.add_manual(~model="last", last_in.tile, Probe, z);
+      let z =
+        move_to(~side, word("t").at - (Poly.equal(side, Left) ? 0 : 1), z);
+      let after = perform(z, Destruct(Local(side, ByChar)));
+      Alcotest.(check(bool))(
+        key_name(side),
+        true,
+        Zipper.has_manual(after, outer)
+        && joined_manual(["let", "=", "in"], ["last"], after),
+      );
+    },
+  );
+
 /* A standalone = inserted inside an incomplete let belongs to that ancestor. */
 let ancestor_probe = () => {
   let z = Test_Editing.parse_zipper("let a ¦1 in a");
@@ -5184,6 +5221,11 @@ let tests = [
     probe_edits
     @ delimiter_probes
     @ [
+      Alcotest.test_case(
+        "an outer let takes a probed in during repair",
+        `Quick,
+        unfinished_probe,
+      ),
       Alcotest.test_case(
         "an ancestor takes a probed middle delimiter",
         `Quick,
