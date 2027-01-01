@@ -323,19 +323,23 @@ let step_target = (~measured, ~info_map, app_id, fn_def_id) => {
     |> Option.bind(~f=static_callee_body_id(info_map));
   let definition = id => {
     let* { user_term, _ } = Statics.Map.lookup_exp(id, info_map);
-    let params = function_sugar_param_anchors(info_map, id);
-    /* Wrappers are transparent around literals. Written parameters
-       instead belong to the outer defining expression. */
-    let def =
-      List.is_empty(params) ? Exp.strip_wrappers(user_term) : user_term;
+    let def = Exp.strip_wrappers(user_term);
     switch (def.term) {
     | Fun(pat, _, _, _) =>
-      Some((Exp.rep_id(def), params, Some(Pat.rep_id(pat))))
+      Some((Exp.rep_id(def), [], Some(Pat.rep_id(pat))))
     /* Only a literal supplies a parameter inside the expression. */
-    | _ => Some((id, params, None))
+    | _ => Some((id, [], None))
     };
   };
-  let binding = Option.bind(static_id, ~f=definition);
+  /* Written parameters belong to the named binding. A recording of
+     the literal returned by let make(x) = fun y -> ... binds only y. */
+  let binding = {
+    let* id = static_id;
+    switch (function_sugar_param_anchors(info_map, id)) {
+    | [] => definition(id)
+    | [_, ..._] as params => Some((id, params, None))
+    };
+  };
   let* (body_id, param_anchors, literal_param) =
     switch (binding) {
     /* A binding without parameters may select a function by any

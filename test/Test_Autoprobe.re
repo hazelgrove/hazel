@@ -612,6 +612,12 @@ let recorded_calls =
         "fun y -> y",
       ),
       (
+        "let make(x) = fun y -> x + y in let g = make(1)",
+        "g",
+        "make(1)",
+        "fun y -> x + y",
+      ),
+      (
         "let make = fun x -> fun y -> x + y in let g = make(1)",
         "g",
         "make(1)",
@@ -643,6 +649,14 @@ let recorded_calls =
   );
 
 let step_into_tests = [
+  step_into(
+    ~name="the call returning a literal enters its own written parameter",
+    ~fn="make",
+    ~program="let make(x) = fun y -> x + y in make(1)",
+    ~body="fun y -> x + y",
+    ~written=["x"],
+    (),
+  ),
   step_into(
     ~name="a module alias with a recorded literal",
     ~fn="g",
