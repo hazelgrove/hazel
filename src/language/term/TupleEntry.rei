@@ -127,6 +127,13 @@ let in_order_of_names:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) =>
   option(list('e));
 
+/* A module guard and the cast it protects must pick the same fields.
+   Keep a definite fit in place, wait on a possible fit, and only try
+   reordering if the entries cannot fit in place. */
+let in_cast_order:
+  (~entry: 'e => claim, list(t(TermBase.Typ.t)), list('e)) =>
+  option(list('e));
+
 /* Whether two finished values' labels agree, by line_up; None if it is not
    known yet */
 let labels_agree: (t('e1), t('e2)) => option(bool);

@@ -969,25 +969,6 @@ let same_cast = (a, b) =>
     || Option.is_some(meet_for_good(a, b))
   );
 
-/* Use the same field order for a value and its stored constraints. */
-let field_order = (entry, fields, entries) =>
-  switch (
-    TupleEntry.line_up_all(
-      List.map(entries, ~f=entry),
-      List.map(fields, ~f=Typ.label_claim),
-    )
-  ) {
-  | Fit(_) => Some(entries)
-  | MayFit(_) => None
-  | Misfit =>
-    TupleEntry.in_order_of_names(
-      ~place=Typ.label_claim,
-      ~entry,
-      fields,
-      entries,
-    )
-  };
-
 /* A record cast can move fields or wrap an element in a field.
    Refine the old constraints at their new positions. With no values
    to transform, a conflict in the stored type stops the cast. */
@@ -1034,7 +1015,10 @@ let rec list_element_type = (ds, from, ty) => {
               List.map2_exn(es, entries, ~f=(e, own) =>
                 TupleEntry.map(v => (v, own), e)
               )
-              |> field_order(TupleEntry.value_claim, fields)
+              |> TupleEntry.in_cast_order(
+                   ~entry=TupleEntry.value_claim,
+                   fields,
+                 )
             /* Only finished tuples of the expected arity can reorder here. */
             | _ => None
             },
@@ -1404,7 +1388,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          gives its labels only to a tuple that is written out, in statics.
          Entries whose names are those of the type in another order are put
          in its order. */
-      let* arranged = field_order(TupleEntry.value_claim, tys, es);
+      let* arranged =
+        TupleEntry.in_cast_order(~entry=TupleEntry.value_claim, tys, es);
       let es' =
         List.map2_exn(arranged, tys, ~f=(entry, ty) =>
           TupleEntry.map(cast_part(_, TupleEntry.value(ty)), entry)
