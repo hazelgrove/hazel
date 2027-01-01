@@ -375,6 +375,13 @@ let step_into_tests = [
     ~param="x",
   ),
   step_into(
+    ~name="a module item in a module resolves the definition and parameter",
+    ~fn="f",
+    ~program="{ module f(x: Int) = x + 1; let y = f(2) }",
+    ~body="x + 1",
+    ~param="x: Int",
+  ),
+  step_into(
     ~name="sugar: resolves body + params",
     ~fn="f",
     ~program="let f(x: Int, y: Int): Int = x + y in f(1, 2)",

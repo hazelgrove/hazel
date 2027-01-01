@@ -68,7 +68,7 @@ let page: Js.Unsafe.any =
       box.shown=0;
       const drawer = {querySelectorAll:s => s === ".step-display"
         ? {length:2, item:i => i === 1 ? step : null} : {length:0}};
-      box.ruler = {isConnected:true, closest:s => s === ".steps-drawer" ? drawer : null};
+      box.ruler = {isConnected:true, closest:s => s.includes(".steps-drawer") ? drawer : null};
       const query = s => {
         if (s.includes("indicated-sample"))
           return !s.includes(":focus") || box.focused ? sample : null;
@@ -99,7 +99,7 @@ let page: Js.Unsafe.any =
           ++caret.plays;
         };
       }
-      const all = s => s === ".steps-drawer > .drawer-height" ? {length:1, item:()=>box.ruler} : {length:0};
+      const all = s => s.includes(".steps-drawer") && s.includes(".drawer-height") ? {length:1, item:()=>box.ruler} : {length:0};
       return {main, box, caret, query, all};
     })|},
   );
@@ -755,6 +755,180 @@ module Breadcrumbs = {
         },
       )
     );
+
+  /* Keyboard navigation clamps to [bar_from, max_index] and Enter jumps to the
+     focused call site; clicking an entry below bar_from jumps without moving
+     focus while clicking at or above bar_from both moves focus and jumps. */
+  let nav_and_click_gating =
+    with_bar((page, resize) => {
+      open Virtual_dom_test_helpers.Node_helpers;
+      resize(900);
+      let z =
+        Test_TailProbe.zipper(
+          "let h(z) = z in let g(y) = h(y) in let f(x) = g(x) in f(1)",
+        );
+      let st =
+        Haz3lcore.CachedStatics.init(
+          ~settings=Language.CoreSettings.on,
+          ~stitch=x => x,
+          ~root=Exp,
+          ~is_dynamic_term=false,
+          z,
+        );
+      /* Collect the three application ids in source order (h(y), g(x), f(1)). */
+      let app_ids =
+        Haz3lcore.Id.Map.to_alist(st.info_map)
+        |> List.filter_map(~f=((id, info: Language.Info.t)) =>
+             switch (info) {
+             | InfoExp({
+                 user_term: { term: Ap(_, { term: Var(name), _ }, _), _ },
+                 _,
+               }) =>
+               Some((name, id))
+             | _ => None
+             }
+           );
+      let id_of = name =>
+        List.Assoc.find_exn(app_ids, name, ~equal=String.equal);
+      let id_f = id_of("f");
+      let id_g = id_of("g");
+      let id_h = id_of("h");
+      /* Innermost-first call stack: h inside g inside f. */
+      let stack: Language.CallStack.t = [
+        {
+          id: id_h,
+          name: Some("h"),
+          fn_def_id: None,
+        },
+        {
+          id: id_g,
+          name: Some("g"),
+          fn_def_id: None,
+        },
+        {
+          id: id_f,
+          name: Some("f"),
+          fn_def_id: None,
+        },
+      ];
+      let render_with = (~index, ~bar_from) => {
+        let dispatched = ref([]);
+        let globals = {
+          ...page.globals,
+          inject_global: a => {
+            dispatched := dispatched^ @ [a];
+            Ui_effect.Ignore;
+          },
+        };
+        let ids_inner = Language.CallStack.ids_of_stack(stack);
+        let here = List.drop(ids_inner, List.length(ids_inner) - index - 1);
+        let shown: Language.Shown.t = {
+          ...
+            Language.(
+              Shown.of_run(Sample.Focus.init, Haz3lcore.Id.Map.empty)
+            ),
+          bar: stack,
+          here,
+          bar_from,
+        };
+        let node =
+          Web.SampleFocusBar.view(~globals, ~shown, ~info_map=st.info_map)
+          |> unsafe_convert_exn;
+        (node, dispatched);
+      };
+      let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+      let held = b => Js.Unsafe.inject(Js.bool(b));
+      let press = (node, key) =>
+        trigger(
+          node,
+          ~event_name="onkeydown",
+          ~extra_fields=[
+            ("key", Js.Unsafe.inject(Js.string(key))),
+            ("code", Js.Unsafe.inject(Js.string(key))),
+            ("ctrlKey", held(false)),
+            ("metaKey", held(false)),
+            ("altKey", held(false)),
+            ("shiftKey", held(false)),
+            ("preventDefault", nothing),
+            ("stopPropagation", nothing),
+          ],
+        );
+      let pointerdown = el =>
+        trigger(
+          el,
+          ~event_name="onpointerdown",
+          ~extra_fields=[
+            ("preventDefault", nothing),
+            ("stopPropagation", nothing),
+          ],
+        );
+      let has_move = actions =>
+        List.exists(
+          actions,
+          ~f=
+            fun
+            | Web.Globals.Action.ActiveEditor(Project(SampleFocus(_))) =>
+              true
+            | _ => false,
+        );
+      let jumped_to = actions =>
+        List.find_map(
+          actions,
+          ~f=
+            fun
+            | Web.Globals.Action.ActiveEditor(Move(Goal(TileId(id)))) =>
+              Some(id)
+            | _ => None,
+        );
+      /* At index = bar_from = 1 (g): ArrowLeft clamps (no move), ArrowRight moves to 2 (h),
+         Enter jumps to g's call site. */
+      let (bar_at_1, d1) = render_with(~index=1, ~bar_from=1);
+      press(bar_at_1, "ArrowLeft");
+      check(bool, "ArrowLeft clamped at bar_from", false, has_move(d1^));
+      press(bar_at_1, "ArrowRight");
+      check(bool, "ArrowRight moves deeper", true, has_move(d1^));
+      d1 := [];
+      press(bar_at_1, "Enter");
+      check(
+        bool,
+        "Enter jumps to focused call site",
+        true,
+        Option.equal(Haz3lcore.Id.equal, jumped_to(d1^), Some(id_g)),
+      );
+      /* At index = max_index = 2 (h): ArrowRight clamps (no move), ArrowLeft moves to 1. */
+      let (bar_at_2, d2) = render_with(~index=2, ~bar_from=1);
+      press(bar_at_2, "ArrowRight");
+      check(bool, "ArrowRight clamped at max_index", false, has_move(d2^));
+      press(bar_at_2, "ArrowLeft");
+      check(bool, "ArrowLeft moves shallower", true, has_move(d2^));
+      /* Click gating: entry 0 (f, below bar_from=1) jumps without moving focus;
+         entry 1 (g, at bar_from=1) both moves focus and jumps. */
+      let (bar_click, dc) = render_with(~index=2, ~bar_from=1);
+      let entries = select(bar_click, ~selector=".breadcrumb-entry");
+      check(int, "three breadcrumb entries", 3, List.length(entries));
+      pointerdown(List.nth_exn(entries, 0));
+      check(
+        bool,
+        "click below bar_from does not move focus",
+        false,
+        has_move(dc^),
+      );
+      check(
+        bool,
+        "click below bar_from still jumps to f",
+        true,
+        Option.equal(Haz3lcore.Id.equal, jumped_to(dc^), Some(id_f)),
+      );
+      dc := [];
+      pointerdown(List.nth_exn(entries, 1));
+      check(bool, "click at bar_from moves focus", true, has_move(dc^));
+      check(
+        bool,
+        "click at bar_from jumps to g",
+        true,
+        Option.equal(Haz3lcore.Id.equal, jumped_to(dc^), Some(id_g)),
+      );
+    });
 };
 
 let tests = (
@@ -769,6 +943,11 @@ let tests = (
       "keep the chosen call in each window",
       `Quick,
       Breadcrumbs.windows,
+    ),
+    test_case(
+      "focus bar keyboard navigation and click gating",
+      `Quick,
+      Breadcrumbs.nav_and_click_gating,
     ),
     test_case("the margin band", `Quick, band),
     test_case(

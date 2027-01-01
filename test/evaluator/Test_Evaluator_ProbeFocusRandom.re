@@ -28,6 +28,9 @@ type outlook = {
   /* the pin was taken away, with no request since: a lost focus must be put
      right by the next run, also by one that stopped */
   unpinned: bool,
+  /* ids of the current pin that were present in info_map while this pin was
+     active, so only retypes after pinning can excuse a missing call site */
+  pinned_known: list(Id.t),
 };
 
 /* Everything undo restores. (The app gives the answer of a run that was under
@@ -44,8 +47,9 @@ type session = {
   mutable undo: list((state, bool)),
   mutable redo: list((state, bool)),
   mutable steps: list(string),
-  /* the ids of all programs so far */
-  mutable known: Id.Map.t(unit),
+  /* whether Law.check_lines ran vs skipped a large trace in this session */
+  mutable law_checked: bool,
+  mutable law_skipped: bool,
   /* the probes that a request of the user's waits for, before the pass */
   mutable requested: list(Id.t),
   /* a setting of the page, so undo leaves it */
@@ -66,12 +70,14 @@ type step =
   | Toggle_probe
   | Other;
 
-/* What was deleted and typed again has other ids, but a result kept from before
-   (IncrEval compares without them) has samples of the call as it was. */
-let is_retyped = (s: session, call: list(Id.t)): bool =>
+/* What was deleted and typed again while pinned has other ids, but a result
+   kept from before (IncrEval compares without them) has samples of the call
+   as it was. Only ids that were in info_map while this pin was active count. */
+let is_retyped_while_pinned =
+    (pinned_known: list(Id.t), info_map: Statics.Map.t, call: list(Id.t))
+    : bool =>
   List.exists(call, ~f=id =>
-    Id.Map.mem(s.known, id)
-    && !Id.Map.mem(s.now.cell.editor.statics.info_map, id)
+    List.mem(pinned_known, id, ~equal=Id.equal) && !Id.Map.mem(info_map, id)
   );
 
 let live = (s: session): Live.t => {
@@ -592,8 +598,15 @@ module Law = {
   };
 
   /* The whole answer, for every line. */
-  let check_lines = (ed: editor, focus: Sample.Focus.t, lines: list(Id.t)) =>
+  let check_lines =
+      (
+        ~on_size=_ => (),
+        ed: editor,
+        focus: Sample.Focus.t,
+        lines: list(Id.t),
+      ) =>
     if (is_small(ed)) {
+      on_size(true);
       let (read, bar) = read(ed, focus);
       let show = (depth, step) => sprintf("step %d, %d deep", step, depth);
       let law = Option.map(~f=s => show(s.call.depth, s.first));
@@ -644,6 +657,8 @@ module Law = {
           );
         },
       );
+    } else {
+      on_size(false);
     };
 
   /* One call is one frame: a frame that is no application of the program's
@@ -684,10 +699,21 @@ let check_step = (s: session, step: step, before: state) => {
   let focus = Live.focus(t);
   let request = Live.request(t);
   let run = run(s.now.cell);
-  s.known =
-    Id.Map.fold(ed.info_map, ~init=s.known, ~f=(~key, ~data as _, known) =>
-      Id.Map.set(known, ~key, ~data=())
-    );
+  let pinned_known =
+    switch (focus.pinned) {
+    | None => []
+    | Some(pinned) =>
+      let same_pin =
+        Option.equal(
+          List.equal(Id.equal),
+          cell_zipper(before.cell).refractors.sample_focus.pinned,
+          Some(pinned),
+        );
+      let prev = same_pin ? before.outlook.pinned_known : [];
+      List.filter(pinned, ~f=id =>
+        mem(prev, id) || Id.Map.mem(ed.info_map, id)
+      );
+    };
   let promise = (msg, ok) => check(bool, msg, true, ok);
 
   let live_probes = probes(s.now.cell);
@@ -718,6 +744,7 @@ let check_step = (s: session, step: step, before: state) => {
     met: false,
     must_fill: None,
     unpinned: false,
+    pinned_known,
   };
   let was =
     switch (step) {
@@ -920,7 +947,7 @@ let check_step = (s: session, step: step, before: state) => {
     promise(
       "the program makes the pinned call",
       makes(program(s.now.cell), pinned)
-      || is_retyped(s, pinned)
+      || is_retyped_while_pinned(pinned_known, ed.info_map, pinned)
       && has_sample(ed.dynamics, pinned),
     );
     promise("and the run says so", ran(ed, pinned));
@@ -941,7 +968,18 @@ let check_step = (s: session, step: step, before: state) => {
   | _ => ()
   };
 
-  Law.check_lines(ed, focus, live_probes);
+  Law.check_lines(
+    ~on_size=
+      small =>
+        if (small) {
+          s.law_checked = true;
+        } else {
+          s.law_skipped = true;
+        },
+    ed,
+    focus,
+    live_probes,
+  );
   switch (run) {
   | Finished(_) => Law.check_frames(ed)
   | Stopped
@@ -1194,7 +1232,10 @@ let check_step = (s: session, step: step, before: state) => {
   } else {
     s.now = {
       ...s.now,
-      outlook,
+      outlook: {
+        ...outlook,
+        pinned_known,
+      },
     };
   };
 };
@@ -2084,7 +2125,7 @@ let step = (s: session) => {
   };
 };
 
-let session = (~seed, ~steps, ~extended=true, code) => {
+let session = (~on_done=(_, _) => (), ~seed, ~steps, ~extended=true, code) => {
   let { cell, _ }: Live.t = Live.load(~probe_all=seed mod 4 == 0, code);
   let s = {
     now: {
@@ -2098,12 +2139,14 @@ let session = (~seed, ~steps, ~extended=true, code) => {
         met: false,
         must_fill: None,
         unpinned: false,
+        pinned_known: [],
       },
     },
     undo: [],
     redo: [],
     steps: [],
-    known: Id.Map.empty,
+    law_checked: false,
+    law_skipped: false,
     requested: [],
     mode: All,
     rng: Random.State.make([|seed|]),
@@ -2138,6 +2181,7 @@ let session = (~seed, ~steps, ~extended=true, code) => {
       };
       refresh(s);
       answer(s, `Finish);
+      on_done(s.law_checked, s.law_skipped);
     }
   ) {
   | exn =>
@@ -2359,10 +2403,14 @@ let print_drawn = ((n, seed)) => {
 };
 
 /* New sessions, by QCHECK_SEED; the nightly run has many more of them. */
-let drawn =
+let drawn = {
+  let law_checked = QuickAndSlow.aim(~minimum=10, "checked full line law");
+  let law_skipped =
+    QuickAndSlow.aim(~maximum=2, "skipped large trace in Law.is_small");
   QuickAndSlow.law(
     ~quick=1,
     ~count=10,
+    ~aims=[law_checked, law_skipped],
     "sessions with new seeds",
     QCheck.make(
       ~print=print_drawn,
@@ -2378,6 +2426,15 @@ let drawn =
     ((n, seed)) => {
       let (_, code, _) = List.nth_exn(programs, n);
       session(
+        ~on_done=
+          (checked, skipped) => {
+            if (checked) {
+              QuickAndSlow.reach(law_checked);
+            };
+            if (skipped) {
+              QuickAndSlow.reach(law_skipped);
+            };
+          },
         ~seed,
         ~steps=QuickAndSlow.is_quick_run ? 3 : 40,
         ~extended=!QuickAndSlow.is_quick_run,
@@ -2386,6 +2443,7 @@ let drawn =
       true;
     },
   );
+};
 
 /* HAZEL_FOCUS_SEED=1000 HAZEL_FOCUS_SESSIONS=500 runs these seeds instead */
 let tests = (

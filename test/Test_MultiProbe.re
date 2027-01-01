@@ -814,8 +814,55 @@ let module_item_type_probe_tests = [
   module_item_probe("value", ProbePerform.can_probe),
 ];
 
+let move_probes_to_values_dedup_test =
+  test_case(
+    "move_probes_to_values drops entry probe when value already has a manual probe",
+    `Quick,
+    () => {
+      let zipper = Option.value_exn(Parser.to_zipper(~root=Exp, "(a = 1)"));
+      let MakeTerm.{ term, _ } =
+        MakeTerm.go(Zipper.unselect_and_zip(zipper));
+      let (info_map, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+      let (entry_id, value_id) =
+        Id.Map.keys(info_map)
+        |> List.find_map(~f=id => {
+             let v = ProbeTargets.entry_to_value(id, info_map);
+             Id.equal(id, v) ? None : Some((id, v));
+           })
+        |> Option.value_exn;
+      let entry_probe = Refractors.mk_entry(~model="entry-model", Probe);
+      let value_probe = Refractors.mk_entry(~model="value-model", Probe);
+      let z =
+        Zipper.update_refractors(zipper, r =>
+          {
+            ...r,
+            manuals: [(entry_id, entry_probe), (value_id, value_probe)],
+          }
+        );
+      let moved = ProbePerform.move_probes_to_values(~info_map, z);
+      check(
+        int,
+        "only one manual probe remains",
+        1,
+        List.length(moved.refractors.manuals),
+      );
+      let (kept_id, kept_entry) = List.hd_exn(moved.refractors.manuals);
+      check(bool, "kept on value", true, Id.equal(kept_id, value_id));
+      check(
+        string,
+        "kept value's manual probe model",
+        "value-model",
+        kept_entry.model,
+      );
+    },
+  );
+
 let tests = [
-  ("MultiProbe.ModuleItemTypes", module_item_type_probe_tests),
+  (
+    "MultiProbe.ModuleItemTypes",
+    module_item_type_probe_tests @ [move_probes_to_values_dedup_test],
+  ),
   ("MultiProbe.Basic", basic_tests),
   ("MultiProbe.FunctionSugar", function_sugar_tests),
   ("MultiProbe.DefaultSelection", nested_multiline_tests),

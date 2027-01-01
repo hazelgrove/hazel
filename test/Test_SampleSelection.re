@@ -396,6 +396,262 @@ let many_samples_tests = {
   ];
 };
 
+let cursor_clss_tests = {
+  module S = Haz3lcore.ProbeProj.Settings;
+  let base_settings: S.settings = {
+    ...S.init,
+    sample_base: Calls,
+    before_cutoff: Some(1),
+    after_cutoff: Some(1),
+    caller_cutoff: Some(0),
+    callee_cutoff: Some(0),
+  };
+  let mk_shown = (~here=[], ~clicked=None, ~steps=None, ()): Shown.t => {
+    ...Shown.of_run(Sample.Focus.init, Id.Map.empty),
+    here,
+    clicked,
+    steps,
+  };
+  let mk_s = (~step_start=0, ~step_end=0, ~frame=None, stack): Sample.t => {
+    ...mk_sample(~step_start, ~step_end, stack),
+    frame,
+  };
+  [
+    test_case(
+      "cursor_clss: depth classes and cutoffs",
+      `Quick,
+      () => {
+        let shown = mk_shown(~here=[id_b, id_a], ());
+        let clss = stack =>
+          Haz3lcore.ProbeProj.cursor_clss(
+            ~settings={
+              ...base_settings,
+              sample_base: Simple,
+            },
+            shown,
+            mk_s(stack),
+          );
+        check(
+          list(string),
+          "same call",
+          ["focus", "depth-same"],
+          clss([frame(id_b), frame(id_a)]),
+        );
+        check(
+          list(string),
+          "below within before_cutoff",
+          ["off-focus", "depth-below", "depth-1"],
+          clss([frame(id_c), frame(id_b), frame(id_a)]),
+        );
+        check(
+          list(string),
+          "below beyond before_cutoff",
+          ["off-focus"],
+          clss([frame(id_d), frame(id_c), frame(id_b), frame(id_a)]),
+        );
+        check(
+          list(string),
+          "above within after_cutoff",
+          ["off-focus", "depth-above", "depth-1"],
+          clss([frame(id_a)]),
+        );
+        check(
+          list(string),
+          "above beyond after_cutoff",
+          ["off-focus"],
+          clss([]),
+        );
+        check(
+          list(string),
+          "unrelated call",
+          ["off-focus"],
+          clss([frame(id_e), frame(id_a)]),
+        );
+      },
+    ),
+    test_case(
+      "cursor_clss: Calls mode colors with cutoffs",
+      `Quick,
+      () => {
+        let shown =
+          mk_shown(
+            ~here=[id_c, id_b, id_a],
+            ~clicked=Some([id_b, id_a]),
+            (),
+          );
+        let color = (~settings=base_settings, sample) =>
+          List.hd_exn(
+            Haz3lcore.ProbeProj.cursor_clss(~settings, shown, sample),
+          );
+        /* is_here -> focus */
+        check(
+          string,
+          "here",
+          "focus",
+          color(mk_s([frame(id_c), frame(id_b), frame(id_a)])),
+        );
+        /* above = Some(0): sample is result of here ([id_c, id_b, id_a]) */
+        check(
+          string,
+          "result of here",
+          "related-before",
+          color(
+            mk_s(~frame=Some(frame(id_c)), [frame(id_b), frame(id_a)]),
+          ),
+        );
+        /* above = Some(1): result of caller ([id_b, id_a]); gated by caller_cutoff */
+        let caller_sample = mk_s(~frame=Some(frame(id_b)), [frame(id_a)]);
+        check(
+          string,
+          "caller with caller_cutoff=Some(0) falls through",
+          "unrelated",
+          color(caller_sample),
+        );
+        check(
+          string,
+          "caller with caller_cutoff=None",
+          "related-before",
+          color(
+            ~settings={
+              ...base_settings,
+              caller_cutoff: None,
+            },
+            caller_sample,
+          ),
+        );
+        /* below = Some(0) and Some(1) relative to clicked ([id_b, id_a]) */
+        check(
+          string,
+          "in clicked call",
+          "related-after",
+          color(mk_s([frame(id_b), frame(id_a)])),
+        );
+        let deeper_in_clicked =
+          mk_s([frame(id_d), frame(id_b), frame(id_a)]);
+        check(
+          string,
+          "callee with callee_cutoff=Some(0) falls through",
+          "unrelated",
+          color(deeper_in_clicked),
+        );
+        check(
+          string,
+          "callee with callee_cutoff=None",
+          "related-after",
+          color(
+            ~settings={
+              ...base_settings,
+              callee_cutoff: None,
+            },
+            deeper_in_clicked,
+          ),
+        );
+        /* fallback tangent-before (Above within after_cutoff) and tangent-after (Below within before_cutoff) */
+        let shown_no_click = mk_shown(~here=[id_b, id_a], ());
+        let color_nc = sample =>
+          List.hd_exn(
+            Haz3lcore.ProbeProj.cursor_clss(
+              ~settings=base_settings,
+              shown_no_click,
+              sample,
+            ),
+          );
+        check(
+          string,
+          "tangent-before",
+          "tangent-before",
+          color_nc(mk_s([frame(id_a)])),
+        );
+        check(
+          string,
+          "tangent-after",
+          "tangent-after",
+          color_nc(mk_s([frame(id_c), frame(id_b), frame(id_a)])),
+        );
+      },
+    ),
+    test_case(
+      "cursor_clss: StepRange and Hybrid modes",
+      `Quick,
+      () => {
+        let shown = mk_shown(~here=[id_a], ~steps=Some((10, 20)), ());
+        let color = (~mode, ~shown=shown, sample) =>
+          List.hd_exn(
+            Haz3lcore.ProbeProj.cursor_clss(
+              ~settings={
+                ...base_settings,
+                sample_base: mode,
+              },
+              shown,
+              sample,
+            ),
+          );
+        check(
+          string,
+          "StepEqual",
+          "focus",
+          color(~mode=StepRange, mk_s(~step_start=10, ~step_end=20, [])),
+        );
+        check(
+          string,
+          "StepContains",
+          "related-before",
+          color(~mode=StepRange, mk_s(~step_start=5, ~step_end=25, [])),
+        );
+        check(
+          string,
+          "StepContainedWithin",
+          "related-after",
+          color(~mode=StepRange, mk_s(~step_start=12, ~step_end=18, [])),
+        );
+        check(
+          string,
+          "StepDisjointBefore",
+          "tangent-before",
+          color(~mode=StepRange, mk_s(~step_start=1, ~step_end=5, [])),
+        );
+        check(
+          string,
+          "StepDisjointAfter",
+          "tangent-after",
+          color(~mode=StepRange, mk_s(~step_start=25, ~step_end=30, [])),
+        );
+        check(
+          string,
+          "StepNoFocus",
+          "unrelated",
+          color(
+            ~mode=StepRange,
+            ~shown=mk_shown(~here=[id_a], ~steps=None, ()),
+            mk_s(~step_start=1, ~step_end=5, []),
+          ),
+        );
+        /* Hybrid: non-empty here -> focus even with disjoint steps;
+           top-level empty call falls back to step range. */
+        check(
+          string,
+          "Hybrid non-empty here",
+          "focus",
+          color(
+            ~mode=Hybrid,
+            mk_s(~step_start=1, ~step_end=5, [frame(id_a)]),
+          ),
+        );
+        check(
+          string,
+          "Hybrid top-level falls back to StepRange",
+          "tangent-before",
+          color(
+            ~mode=Hybrid,
+            ~shown=mk_shown(~here=[], ~steps=Some((10, 20)), ()),
+            mk_s(~step_start=1, ~step_end=5, []),
+          ),
+        );
+      },
+    ),
+  ];
+};
+
 let tests = (
   "SampleSelection",
   List.concat([
@@ -405,5 +661,6 @@ let tests = (
     empty_status_tests,
     many_samples_tests,
     mk_id_stability_tests,
+    cursor_clss_tests,
   ]),
 );

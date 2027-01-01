@@ -1132,34 +1132,54 @@ let calls_made = (exp: Exp.t) => {
   };
 };
 
-let after_pin_step = ((exp, pinned), step) => {
+let after_pin_step = (~on_pin, ~on_retype, (exp, pinned), step) => {
   let next =
     switch (step) {
     | Pin(n) =>
       let calls = calls_made(exp);
-      (exp, List.nth(calls, n mod max(1, List.length(calls))));
+      let picked = List.nth(calls, n mod max(1, List.length(calls)));
+      if (Option.is_some(picked)) {
+        on_pin();
+      };
+      (exp, picked);
     | Unpin => (exp, None)
     | Edit_number(n) => (ProgramEdits.apply(Number(n, false), exp), pinned)
-    | Retype_call(index) => (
-        Option.value(
-          ProgramEdits.retype_pinned(~index, ~pinned, exp),
-          ~default=exp,
-        ),
-        pinned,
-      )
+    | Retype_call(index) =>
+      switch (ProgramEdits.retype_pinned(~index, ~pinned, exp)) {
+      | Some(exp') =>
+        on_retype();
+        (exp', pinned);
+      | None => (exp, pinned)
+      }
     };
   (next, next);
 };
 
 /* Each edit or change of pin preserves agreement on the result, reports and samples. */
-let agreement_under_pins = (~probe_all, exp, steps) => {
+let agreement_under_pins = (~on_pin, ~on_retype, ~probe_all, exp, steps) => {
   let probes = {
     ...no_probes,
     all: probe_all,
   };
+  let did_pin = ref(false);
+  let did_retype = ref(false);
   let runs =
-    List.folding_map(steps, ~init=(exp, None), ~f=after_pin_step)
+    List.folding_map(
+      steps,
+      ~init=(exp, None),
+      ~f=
+        after_pin_step(
+          ~on_pin=() => did_pin := true,
+          ~on_retype=() => did_retype := true,
+        ),
+    )
     |> List.map(~f=((e, pin)) => (probes, pin, e));
+  if (did_pin^) {
+    on_pin();
+  };
+  if (did_retype^) {
+    on_retype();
+  };
   check_incremental_runs(
     ~msg="agreement under pins",
     ~require_comparison=true,
@@ -1171,6 +1191,8 @@ let agreement_under_pins = (~probe_all, exp, steps) => {
 
 let incremental_matches_fresh_under_a_pin = {
   open QCheck.Gen;
+  let pinned_aim = QuickAndSlow.aim(~minimum=250, "pinned a call");
+  let retyped_aim = QuickAndSlow.aim(~minimum=50, "retyped a pinned call");
   let index = int_range(0, 999);
   let pin = map(n => Pin(n), index);
   let step =
@@ -1227,11 +1249,18 @@ let incremental_matches_fresh_under_a_pin = {
   QuickAndSlow.law(
     ~quick=2,
     ~count=500,
+    ~aims=[pinned_aim, retyped_aim],
     ~slow_cases=cases(program),
     "Incremental eval has the samples of fresh eval, whatever is pinned",
     cases(template),
     ((src, probe_all, steps)) =>
-    agreement_under_pins(~probe_all, Programs.parse(src), steps)
+    agreement_under_pins(
+      ~on_pin=() => QuickAndSlow.reach(pinned_aim),
+      ~on_retype=() => QuickAndSlow.reach(retyped_aim),
+      ~probe_all,
+      Programs.parse(src),
+      steps,
+    )
   );
 };
 

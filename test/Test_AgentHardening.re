@@ -411,5 +411,102 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "agent probe removal drops dead focus and pin",
+      `Quick,
+      () => {
+        let settings = {
+          ...Settings.Model.init,
+          core: CoreSettings.on,
+        };
+        let ce =
+          CellEditor.Model.mk(
+            Editor.Model.mk(
+              ~root=Exp,
+              mk_zipper("let f(x) = x + 1 in let y = f(2) in y"),
+            ),
+          )
+          |> CellEditor.Update.calculate(
+               ~settings=CoreSettings.on,
+               ~is_edited=true,
+               ~statics_mode=Force,
+               ~queue_worker=None,
+               ~stitch=x =>
+               x
+             );
+        let agent = Agent.Utils.init();
+        let run_tool = (action, editor) =>
+          switch (
+            AgentToolCallHandler.update(
+              ~settings,
+              action,
+              agent,
+              editor,
+              agent.chat_system.current,
+            )
+          ) {
+          | Ok((_, editor)) => editor
+          | Error(_) => fail("probe tool failed")
+          };
+        /* Place a manual probe on y's definition (`f(2)`), then focus & pin it. */
+        let placed = run_tool(ProbeAction(PlaceProbe(["y"])), ce.editor);
+        let manuals = placed.editor.state.zipper.refractors.manuals;
+        check(int, "one manual probe placed", 1, List.length(manuals));
+        let (probe_id, _) = List.hd_exn(manuals);
+        let focused = {
+          ...placed,
+          editor: {
+            ...placed.editor,
+            state: {
+              ...placed.editor.state,
+              zipper:
+                Zipper.update_refractors(placed.editor.state.zipper, r =>
+                  {
+                    ...r,
+                    sample_focus: {
+                      probe: Some(probe_id),
+                      calls: [probe_id],
+                      index: 0,
+                      pinned: Some([probe_id]),
+                    },
+                  }
+                ),
+            },
+          },
+        };
+        /* RemoveProbe clears both the probe and its dead focus/pin. */
+        let removed = run_tool(ProbeAction(RemoveProbe(["y"])), focused);
+        let r = removed.editor.state.zipper.refractors;
+        check(int, "probe removed", 0, List.length(r.manuals));
+        check(
+          bool,
+          "dead focus cleared",
+          true,
+          Option.is_none(r.sample_focus.probe),
+        );
+        check(
+          bool,
+          "dead pin cleared",
+          true,
+          Option.is_none(r.sample_focus.pinned),
+        );
+        /* ToggleProbe places a probe, and toggling again removes it cleanly. */
+        let toggled_on = run_tool(ProbeAction(ToggleProbe(["y"])), removed);
+        check(
+          int,
+          "toggled probe on",
+          1,
+          List.length(toggled_on.editor.state.zipper.refractors.manuals),
+        );
+        let toggled_off =
+          run_tool(ProbeAction(ToggleProbe(["y"])), toggled_on);
+        check(
+          int,
+          "toggled probe off",
+          0,
+          List.length(toggled_off.editor.state.zipper.refractors.manuals),
+        );
+      },
+    ),
   ],
 );
