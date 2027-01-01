@@ -203,9 +203,13 @@ E_Plus => {
 Verification walks a spec term and the user's concrete derivation term **in lockstep**, binding each spec-side `Var(s)` to whatever subterm it matched against, then runs the side-condition tests against that binding:
 
 1. `go_spec` recurses structurally; constructors must match, and `Var(s)` calls `register(s)`.
-2. `register(s)` binds `s` to the matched `specced = (spec_term, user_term)` on first sight, and on subsequent sights requires the `user_term` to be `Drv.Any.eq` to the previously-bound term (producing `NotEqual(...)` otherwise).
+2. `register(s)` keeps incomplete matches for `s` until a complete occurrence fixes its value and reports `NotEqual` when matches disagree. Contexts must have the same hypotheses in any order (`Drv.Exp.eq_ctx`). Other terms use `Drv.Any.eq`, which allows consistent renaming of bound variables.
 3. Structural mismatches produce `FailMatch(specced)` (via `failunbox`). Arity mismatches in premise counts produce `Mismatch(expected, actual)`.
-4. Once `go_spec` is done, `go_test` evaluates each `RuleFormula.t(bool)` against the binding map and produces `FailTest(map, test)` on failure.
+4. After a partial match, `go_test` still checks side conditions whose inputs are known. A failed `EqCtx` can earn partial credit if filling blanks makes the extended context agree with the premise.
+
+`Subst` and `SubstPair` replace only free occurrences and rename binders to prevent capture. Pair substitution is simultaneous. Each branch of a case has its own scope.
+
+`Binds` adds a hypothesis for a variable. The body context must agree with the extended context, including when a variable shadows an older assumption. `T_Fun`, `T_Let` and `T_Fix` require a plain variable so an annotated binder goes through the annotated rule, including the type-validity premise in RecursiveALFA. Other binding checks compare any annotation with the type of the hypothesis. Evaluation ignores annotations.
 
 The final `res = list(failure)` is then classified:
 
@@ -213,7 +217,7 @@ The final `res = list(failure)` is then classified:
 - All failures are "hole-in-the-right-place" → `PartialCorrect(specced)` (the user's tree is consistent with the rule modulo one or more `?` holes)
 - Otherwise → `Incorrect(first_failure)`
 
-"Partial correct" detection lives in `RuleVerify.partial_correct_specced`; it essentially asks "is every failure just a `FailMatch`/`FailUnbox`/`NotEqual` where the user-side term is a hole?" — if so, filling the hole could plausibly finish the proof.
+`RuleVerify.partial_correct_specced` locates the incomplete match for the editor. Repeated contexts and context extensions both use `fillable_ctx` to check whether the hypotheses can agree.
 
 ### Grading (`DrvGrading.re`)
 
