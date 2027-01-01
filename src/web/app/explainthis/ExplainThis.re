@@ -1430,6 +1430,9 @@ let decide =
         | (_, _, Some(v)) => basic(AppExp.conaps(~name=v, ~x_id, ~arg_id))
         | (_, LivelitName(_), None) =>
           basic(AppExp.livelitaps(~x_id, ~arg_id))
+        /* Once actions, constructors and livelits are accounted for,
+           application evaluates any other head as a function, whatever
+           expression computes it. */
         | (_, _, None) => basic(AppExp.funaps(~x_id, ~arg_id))
         };
       | DeferredAp(x, args) =>
