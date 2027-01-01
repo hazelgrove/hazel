@@ -157,8 +157,9 @@ let hole_after_a_type_or_in_braces = (text: string): bool => {
 };
 
 /* `parses_the_program`, at a `^^fold(...)` that is an entry of a sum, a label
-   after `.` or `..`, or beside a `⧖`: the projector makes another term of a
-   bare name there, and the grammar drops the trigger. FastParse puts it back. */
+   after `.`, `..` or a `>.` closing `@<...>`, or beside a `⧖`: the projector
+   makes another term of a bare name there, and the grammar drops the trigger.
+   FastParse puts it back. */
 let folded_entry_or_label = (text: string): bool => {
   /* What follows the trigger's parentheses, and those of its arguments */
   let rec after = (depth, tokens) =>
@@ -177,24 +178,60 @@ let folded_entry_or_label = (text: string): bool => {
     | [_, ...rest] => after(depth, rest)
     | [] => []
     };
-  let rec go = (before, tokens) =>
+  /* Track open delimiters as Lexer.close_args does, so `>.` counts as a
+     projection only when it closes `@<...>` and not as float `>.`. */
+  let close_args = (delims, projects_on_close) =>
+    switch (delims) {
+    | ["@<", ...rest] => (rest, projects_on_close)
+    /* delims holds raw token strings; only an open `@<` closes here. */
+    | _ => (delims, false)
+    };
+  let rec go = (delims, projects_before, tokens) =>
     switch (tokens) {
     | [token, ...rest]
         when
           Token.is_projector_invoke(token)
           && !Triggers.is_refractor_trigger(token) =>
-      List.mem([".", "..", "+", "⧖"], before, ~equal=String.equal)
+      projects_before
       || (
         switch (after(0, rest)) {
         | ["+" | "⧖", ..._] => true
         | _ => false
         }
       )
-      || go(token, rest)
-    | [token, ...rest] => go(token, rest)
+      || go(delims, false, rest)
+    | [token, ...rest] =>
+      let (delims, projects) =
+        switch (token) {
+        | "("
+        | "["
+        | "{"
+        | "{{{" => ([token, ...delims], false)
+        | ")"
+        | "]"
+        | "}"
+        | "}}}" => (
+            switch (delims) {
+            | [_, ...rest] => rest
+            | [] => []
+            },
+            false,
+          )
+        | "@<" => (["@<", ...delims], false)
+        | ">" => close_args(delims, false)
+        | ">." => close_args(delims, true)
+        | "."
+        | ".."
+        | "+"
+        | "⧖" => (delims, true)
+        /* Other tokens are strings rather than a closed variant, and neither
+           open a delimiter nor introduce a folded label or sum entry. */
+        | _ => (delims, false)
+        };
+      go(delims, projects, rest);
     | [] => false
     };
-  go("", tokens_of(text));
+  go([], false, tokens_of(text));
 };
 
 /* `editor_keeps_the_text`, where the last quote is not closed, as in `"a\"b"`:
@@ -1573,6 +1610,13 @@ let tests = (
         check_disagreement(~allowed=true, "x.^^fold(1)", "x.^^fold(1)");
         check_disagreement("x.^^fold(`a`)", "x.^^fold(`b`)");
         check_disagreement("x : A..^^fold(a)", "x : A..^^fold(b)");
+        check_disagreement("x : F@<A>.^^fold(a)", "x : F@<A>.^^fold(b)");
+        check_disagreement("x@<A>.^^fold(a)", "x@<A>.^^fold(b)");
+        Alcotest.(check(bool))(
+          "float >. is not a projection before a fold",
+          false,
+          folded_entry_or_label("x@<A> >. ^^fold(a)"),
+        );
         check_disagreement(~allowed=true, entry, entry);
         List.iter(
           [
@@ -1581,6 +1625,11 @@ let tests = (
             "x : A.^^fold(`a`)",
             "x : A..^^fold(a)",
             "x : A..^^fold(`a`)",
+            "x : F@<A>.^^fold(a)",
+            "x : F@<A>.^^fold(`a`)",
+            "x@<A>.^^fold(a)",
+            "x@<A>.^^fold(`a`)",
+            "x : F@<A, G@<B>>.^^fold(a)",
             "^^probe(x + 1) * x.^^fold(`a`)",
             "let x = y.^^fold(a) in x",
             "type t = A + ^^fold(B)in 1",
