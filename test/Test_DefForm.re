@@ -177,6 +177,8 @@ let append_exp_tests = {
         | Seq(left, right) =>
           check(bool, "first module intact", true, Exp.equal(first, left));
           check(bool, "next cell intact", true, Exp.equal(next, right));
+        /* Only Seq places the next cell beside the intact module.
+           Any other constructor fails this scope check. */
         | _ => fail("expected a sequence of the two cells")
         };
       },
