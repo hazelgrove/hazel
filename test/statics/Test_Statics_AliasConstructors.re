@@ -31,9 +31,47 @@ let undefined = (program: string): list(string) =>
   |> List.sort(~compare=String.compare);
 
 /* Uses of `+ A + B(Int)` in expressions and in patterns. */
-let uses = "case B(3) | A => 0 | B(n) => n end";
+let uses = "case (B(3) : T) | A => 0 | B(n) => n end";
+
+let shadow = "type T = + A(Int) in type V = + A(Bool) in ";
+let exported = "module M = { type O = + N + S(Int) } in ";
 
 let rows: list((string, string, expected)) = [
+  (
+    "an expected alias selects the earlier constructor and pattern",
+    shadow ++ "type U = T in let x : U = A(1) in case x | A(n) => n end",
+    Fits,
+  ),
+  (
+    "a module's own sum is visible to later items",
+    "module M = { type T(a) = (+ MadeHere(a) + Empty); let x = MadeHere(1) } in M.x",
+    Fits,
+  ),
+  (
+    "a module's alias introduces no constructors to later items",
+    "module M = { type O = + Fresh(Int) } in module P = { type U = M.O; let x = Fresh(1) } in P.x",
+    Undefined(["Fresh"]),
+  ),
+  (
+    "an alias member still exports constructors through the module",
+    exported ++ "module P = { type U = M.O } in P.S(1)",
+    Fits,
+  ),
+  (
+    "an alias outside a module introduces no constructors",
+    "module M = { type O = + Fresh(Int) } in type O = M.O in Fresh(1)",
+    Undefined(["Fresh"]),
+  ),
+  (
+    "an alias with parameters leaves the later constructor visible",
+    "type T(a) = + Build(a) in type V = + Build(Bool) in type U(a) = T(a) in (Build(true) : V)",
+    Fits,
+  ),
+  (
+    "a written recursive sum",
+    "type T = rec X -> (+ StopHere + Again(X)) in Again(StopHere)",
+    Fits,
+  ),
   (
     "a module's sum",
     "module M = { type T = + A + B(Int) } in type T = M.T in " ++ uses,
@@ -69,12 +107,12 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "a recursive sum",
-    "module M = { type T = + Z + S(T) } in type N = M.T in case S(S(Z)) | S(S(_)) => 1 | _ => 0 end",
+    "module M = { type T = + Z + S(T) } in type N = M.T in case (S(S(Z)) : N) | S(S(_)) => 1 | _ => 0 end",
     Fits,
   ),
   (
     "a recursive sum in parentheses, projected from a tuple",
-    "type T = ((t = (+ A + B(T))))..t in case B(A) | A => 0 | B(_) => 1 end",
+    "type T = ((t = (+ A + B(T))))..t in case (B(A) : T) | A => 0 | B(_) => 1 end",
     Fits,
   ),
   (
@@ -107,7 +145,7 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "an application of the module's own family",
-    "module M = { type F(a) = + C(a); type I = F(Int) } in type F = M.F in type T = M.I in C(true)",
+    "module M = { type F(a) = + C(a); type I = F(Int) } in type F = M.F in type T = M.I in M.C(true)",
     Fits,
   ),
   (
@@ -134,13 +172,13 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "a module's family",
-    "module M = { type L(a) = + E + C(a, L(a)) } in type L = M.L in (C(1, E), C(true, E), case C(1, E) | C(n, _) => n | E => 0 end)",
+    "module M = { type L(a) = + E + C(a, L(a)) } in type L = M.L in (M.C(1, M.E), M.C(true, M.E), case (C(1, E) : L(Int)) | C(n, _) => n | E => 0 end)",
     Fits,
   ),
   /* The parameter `a` of the family must not capture the alias. */
   (
     "a module's family under its parameter's name",
-    "module M = { type L(a) = + E + C(a, L(a)) } in type a = M.L in let x : a(Int) = C(1, E) in C(true, E)",
+    "module M = { type L(a) = + E + C(a, L(a)) } in type a = M.L in let x : a(Int) = C(1, E) in M.C(true, M.E)",
     Fits,
   ),
   ("a loop", "type T = T in A", Undefined(["A"])),
@@ -270,9 +308,37 @@ let unused_alias = c => {
   true;
 };
 
+let examples = [
+  test_case("only the later sum supplies the unqualified constructor", `Quick, () =>
+    List.iter([(shadow, "type U = T in ", "A(1)"), (exported, "type O = M.O in ", "S(1)")],
+      ~f=((prefix, alias, use)) => {
+        /* S already belongs to Html. Both programs have a payload mismatch. */
+        let expected = messages(prefix ++ use);
+        check(int, use, 1, List.length(expected));
+        check(list(string), use, expected, messages(prefix ++ alias ++ use));
+      })
+  ),
+  test_case("holes introduce no constructors", `Quick, () =>
+    List.iter(["?", ""], ~f=rhs =>
+      check(list(string), rhs, messages("Fresh(1)"), messages("type U = " ++ rhs ++ " in Fresh(1)"))
+    )
+  ),
+  test_case("only a signature's own sum binds constructors for later items", `Quick, () => {
+    let source = "module M = { type T = + Outside } in type P = { type U = M.T; type V = + Inside; let x : V } in 0";
+    let infos = info_map(source);
+    check(list(string), source, [], Haz3lcore.ErrorPrint.all(infos));
+    let ctx = Id.Map.data(infos) |> List.find_map(~f=fun
+      | Info.InfoSig({user_term: {term: SigLet(_), _}, ctx, _}) => Some(ctx)
+      | _ => None
+    ) |> Option.value_exn;
+    check(bool, "Inside", true, Option.is_some(Ctx.lookup_ctr(ctx, "Inside")));
+    check(bool, "Outside", false, Option.is_some(Ctx.lookup_ctr(ctx, "Outside")));
+  }),
+];
+
 let tests = (
   "Statics.AliasConstructors",
-  List.map(rows, ~f=row)
+  List.map(rows, ~f=row) @ examples
   @ QuickAndSlow.law(
       ~quick=6, ~count=30, "unused_alias", chain(~apply=false), unused_alias,
     )

@@ -809,6 +809,10 @@ let equal_up_to_aliases: (Ctx.t, t, t) => bool;
    without parameters. */
 let type_function: (list(TPat.t), t) => t;
 
+/* Only a sum written under the declaration's own parameters, rec,
+   parentheses or projectors introduces constructors. */
+let bind_constructors: (~in_hole: bool=?, Ctx.t, TyVar.t, t) => Ctx.t;
+
 /* Whether a type alias bound by [tpat] is recursive, given its definition
    [def]: Recursive(`rec x -> def`) when [def] mentions the alias's name,
    and Plain, with [def] standing as written, otherwise. The `rec` binds the
