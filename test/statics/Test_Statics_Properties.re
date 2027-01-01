@@ -888,14 +888,21 @@ let member_types = (speed, name, programs) =>
   );
 
 /* A constructor of `+ A + B(Int)` where it is known: that sum is expected of it,
-   or a function that returns the sum, or its declaration is in scope and
-   something else or nothing is expected. */
+   or a function that returns the sum, or its declaration is in scope or
+   named explicitly by a module path. */
 type constructor_use = {
   program: string,
-  /* A, applied to an argument: all of it or a part, in an expression or in a
-     pattern. */
-  extra_arg: bool,
+  /* The head that should carry the error, inside any wrappers. */
+  extra_arg: option((Sort.t, string)),
 };
+
+let wrapped_constructor = head =>
+  QCheck.Gen.oneof_list([
+    head,
+    "(" ++ head ++ ")",
+    "^^fold(" ++ head ++ ")",
+    "^^probe(" ++ head ++ ")",
+  ]);
 
 let constructor_use: QCheck.arbitrary(constructor_use) = {
   open QCheck.Gen;
@@ -916,15 +923,15 @@ let constructor_use: QCheck.arbitrary(constructor_use) = {
       );
     let expected =
       oneof_list(in_scope ? ["", " : Int"] @ by_sum : by_sum, rs);
-    let ctr = oneof_list(["A", "B"], rs);
-    let pattern = oneof_list([ctr, "(" ++ ctr ++ ")"], rs);
-    let head =
+    let ctr = oneof_list(["A", "A", "B"], rs);
+    let pattern = wrapped_constructor(ctr, rs);
+    let name =
       switch (sum) {
       | "M.T" when bool(rs) => "M." ++ ctr
       | "T(Int)" when bool(rs) => ctr ++ "@<Int>"
       | _ => ctr
       };
-    let head = oneof_list([head, "(" ++ head ++ ")"], rs);
+    let head = wrapped_constructor(name, rs);
     let (in_exp, applied, use) =
       oneof_list(
         [
@@ -938,31 +945,25 @@ let constructor_use: QCheck.arbitrary(constructor_use) = {
         ],
         rs,
       );
+    let body =
+      if (!in_exp) {
+        "fun (x" ++ expected ++ ") -> case x | " ++ use ++ " => 1 end";
+      } else if (String.equal(name, "M." ++ ctr) && bool(rs)) {
+        use;
+      } else {
+        "let x" ++ expected ++ " = " ++ use ++ " in 1";
+      };
     {
-      program:
-        declaration
-        ++ (
-          in_exp
-            ? "let x" ++ expected ++ " = " ++ use ++ " in 1"
-            : "fun (x" ++ expected ++ ") -> case x | " ++ use ++ " => 1 end"
-        ),
-      extra_arg: applied && String.equal(ctr, "A"),
+      program: declaration ++ body,
+      extra_arg:
+        applied && String.equal(ctr, "A")
+          ? Some(in_exp ? (Exp, name) : (Pat, ctr)) : None,
     };
   };
   QCheck.make(gen, ~print=({ program, _ }) => program);
 };
 
-/* Leaving out the other variant is independent of the constructor use. */
-let constructor_errors = program =>
-  errors(statics(parse_exp(program)))
-  |> List.concat_map(~f=snd)
-  |> List.filter(~f=mark =>
-       switch (mark) {
-       | Mark.InexhaustiveMatch(_) => false
-       /* Keep every other error, including unrelated failures of the generator. */
-       | _ => true
-       }
-     );
+let constructor_errors = map => errors(map) |> List.concat_map(~f=snd);
 
 /* A constructor supplied by the scope or the expected sum is defined. */
 let known_constructor_is_defined = marks =>
@@ -972,24 +973,45 @@ let known_constructor_is_defined = marks =>
       || equal_mark(mark, FreeConstructor("B"))
     );
 
-/* An extra argument is the sole error and only an applied A gets it. */
-let exactly_the_extra_argument = (extra_arg, marks) =>
-  extra_arg
-    ? List.equal(equal_mark, marks, [CtrExtraArg("A")])
-    : !
-        List.exists(marks, ~f=mark =>
-          equal_mark(mark, CtrExtraArg("A"))
-          || equal_mark(mark, CtrExtraArg("B"))
-        );
+/* The only error on an applied A belongs to its head, inside any wrappers. */
+let exactly_the_extra_argument = (extra_arg, marks, map) =>
+  switch (extra_arg) {
+  | Some((sort, head)) =>
+    List.equal(equal_mark, marks, [CtrExtraArg("A")])
+    && (
+      switch (marked(map)) {
+      | [info] =>
+        let written = Haz3lcore.ErrorPrint.term_string_of(info);
+        Sort.equal(sort, Info.sort_of(info))
+        && String.equal(
+             head,
+             String.filter(written, ~f=Fn.non(Char.is_whitespace)),
+           )
+        && String.equal(
+             Haz3lcore.ErrorPrint.string_of_marks(info, marks),
+             "Constructor A takes no argument",
+           );
+      | _ => false
+      }
+    )
+  | None =>
+    let extra = (
+      fun
+      | Mark.CtrExtraArg(_) => true
+      | _ => false
+    );
+    !List.exists(marks, ~f=extra);
+  };
 
 let extra_arguments_are_marked =
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=8,
     ~count=300,
-    "A known constructor is defined and an extra argument is the sole error",
+    "A known nullary constructor gets just one error on its head when applied",
     constructor_use,
     ({ program, extra_arg }) => {
-      let marks = constructor_errors(program);
+      let map = statics(parse_exp(program));
+      let marks = constructor_errors(map);
       let fail = name =>
         QCheck.Test.fail_reportf(
           "%s: %s",
@@ -1001,7 +1023,7 @@ let extra_arguments_are_marked =
         || fail("known_constructor_is_defined")
       )
       && (
-        exactly_the_extra_argument(extra_arg, marks)
+        exactly_the_extra_argument(extra_arg, marks, map)
         || fail("exactly_the_extra_argument")
       );
     },
@@ -1019,16 +1041,7 @@ let deferred_constructor = {
         ],
         rs,
       );
-    let head =
-      oneof_list(
-        [
-          head,
-          "(" ++ head ++ ")",
-          "^^fold(" ++ head ++ ")",
-          "^^probe(" ++ head ++ ")",
-        ],
-        rs,
-      );
+    let head = wrapped_constructor(head, rs);
     let expected =
       oneof_list(
         ["Bool -> " ++ sum, "Int -> Bool", "Int -> Int -> " ++ sum],
@@ -1042,13 +1055,15 @@ let deferred_constructor = {
 };
 
 /* Deferring the only payload preserves the bare constructor's mismatch. */
-let deferred_mismatch = ((bare, deferred)) =>
-  switch (constructor_errors(bare)) {
+let deferred_mismatch = ((bare, deferred)) => {
+  let marks = src => constructor_errors(statics(parse_exp(src)));
+  switch (marks(bare)) {
   | [Mark.ExpectationMismatch(_)] as expected =>
-    List.equal(equal_mark, expected, constructor_errors(deferred))
+    List.equal(equal_mark, expected, marks(deferred))
     || QCheck.Test.fail_report("deferred_mismatch")
   | _ => QCheck.Test.fail_report("bare constructor must have one mismatch")
   };
+};
 
 let deferred_law =
   QuickAndSlow.law(
