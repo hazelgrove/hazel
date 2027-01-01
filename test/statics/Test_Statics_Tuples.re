@@ -172,6 +172,13 @@ module LetPatternLabels = {
       "fun (((x, (x, z))) : (Int, (a=(Int, Int)))) -> x + z",
       ["Duplicate variable", "Duplicate variable"],
     ),
+    marks(
+      "A missing pattern preserves nested tuple grouping",
+      "fun ((true, false), true) -> 1",
+      [
+        "Function literal is inexhaustive. An example of a missing pattern is ((true, false), false)",
+      ],
+    ),
     /* Issue 3412: only one that stood in a tuple itself was marked. */
     marks(
       "A repeated variable is marked under ascriptions",
@@ -212,7 +219,7 @@ module LetPatternLabels = {
       [
         "Duplicate variable",
         "Duplicate variable",
-        "Function literal is inexhaustive. An example of a missing pattern is _, _, _:: _:: _",
+        "Function literal is inexhaustive. An example of a missing pattern is (_, (_, _):: _:: _)",
       ],
     ),
     marks(
@@ -635,7 +642,7 @@ module ExplicitNonlabelSlots = {
       [
         "Expecting type Int but got inconsistent type String",
         "Expecting type Int but got inconsistent type String",
-        "Let expression is inexhaustive. An example of a missing pattern is _, _:: _:: _",
+        "Let expression is inexhaustive. An example of a missing pattern is (_, _):: _:: _",
       ],
     ),
     LetPatternLabels.marks(
@@ -656,7 +663,7 @@ module ExplicitNonlabelSlots = {
       [
         "Expecting type Int but got inconsistent type String",
         "Expecting type Int but got inconsistent type String",
-        "Let expression is inexhaustive. An example of a missing pattern is _, _:: _:: _",
+        "Let expression is inexhaustive. An example of a missing pattern is (_, _):: _:: _",
       ],
     ),
   ];

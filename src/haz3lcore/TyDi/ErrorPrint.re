@@ -37,17 +37,14 @@ module Print = {
     show_implicit_quantifiers: true,
   };
 
-  /* A diagnostic quotes the user's term: with its annotations, even when
-     evaluation hides them, and with no parentheses but the user's. Empty
-     holes are shown as nothing. */
-  let term = (term: Any.t): string => {
+  let render = (~parenthesization, term: Any.t): string => {
     let settings = {
       ...settings,
       show_ascriptions: true,
       show_filters: true,
       hide_fixpoints: false,
       fold_fn_bodies: `NoFold,
-      parenthesization: Structural,
+      parenthesization,
     };
     term
     |> ExpToSegment.any_to_segment(
@@ -56,6 +53,15 @@ module Print = {
        )
     |> seg(~holes="");
   };
+
+  /* A diagnostic quotes the user's term: with its annotations, even when
+     evaluation hides them, and with no parentheses but the user's. Empty
+     holes are shown as nothing. */
+  let term = term => render(~parenthesization=Structural, term);
+
+  /* Coverage generates patterns without surface parentheses. Preserve the
+     grouping of nested tuples and list patterns when they are read back. */
+  let witness = example => render(~parenthesization=Defensive, example);
 
   /* [ty], shown among other types as [show] says (see Naming.show): a
      type variable's tag follows its name, as `T~3f2` or `T'`. Types in
@@ -663,7 +669,7 @@ let exp_mark_to_string =
   | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_, example) =>
-    inexhaustive(Cls.show(cls), example) ++ Print.term(example)
+    inexhaustive(Cls.show(cls), example) ++ Print.witness(example)
   | IsDeferral(InAp | InApNth(_)) => "(internal)"
   | IsDeferral(OutsideAp) => "Unused deferral"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
