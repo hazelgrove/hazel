@@ -971,23 +971,30 @@ let many_members =
       let types = "module M = { " ++ items("type T# = Int") ++ " } in ";
       List.iter(
         [
-          (values ++ "M.v7", at_label("v7")),
-          (values ++ "M.none", at_label("none")),
-          (types ++ "(? : M)", at_type),
+          (
+            values ++ "M.v7",
+            at_label("v7"),
+            "Module member v7 of a module with members: v1 , v2 , v3 , v4 , v5 and 195 more",
+          ),
+          (
+            values ++ "M.none",
+            at_label("none"),
+            "Module has no member none ; its members are v1 , v2 , v3 , v4 , v5 and 195 more",
+          ),
+          (
+            types ++ "(? : M)",
+            at_type,
+            "M is a module, not a type ; its types are M.T1 , M.T2 , M.T3 , M.T4 , M.T5 and 195 more",
+          ),
         ],
-        ~f=((program, is_at)) => {
-          let shown = shown(program, ~is_at);
-          check(
-            pair(bool, bool),
-            "the fifth and the number of others, and not the sixth: " ++ shown,
-            (true, false),
-            (
-              in_order(["5", "and 195 more"], shown),
-              String.is_substring(shown, ~substring="6"),
-            ),
-          );
-        },
-      );
+        ~f=((program, is_at, expected)) => {
+        check(
+          string,
+          "five members and the rest",
+          expected,
+          shown(program, ~is_at),
+        )
+      });
     },
   );
 
@@ -1292,6 +1299,7 @@ let tests = (
     expected_member_labels,
     path_signature_spellings,
     left_out_names,
+    many_members,
     broken_signature_items,
     ...module_diagnostic_tests,
   ]
@@ -1469,11 +1477,16 @@ let tests = (
       },
     ),
     test_case(
-      "a projection shows its type at its label, and an entry's label its value's",
+      "a projection shows its type at its label, an entry's label its value's, and a constructor its error",
       `Quick,
       () =>
       List.iter(
         [
+          ("let x : + U = U¦(3) in 1", "U takes no argument"),
+          (
+            "let x : + A = A in case x | A¦(n) => 1 end",
+            "A takes no argument",
+          ),
           ("let p = (a=1, b=(c=\"s\")) in p.a¦", ": Int"),
           ("let p = (a=1, b=(c=\"s\")) in p.b¦.c", ": (c=String)"),
           ("let p = (a=1, b=(c=\"s\")) in p.b.¦c", ": String"),
