@@ -411,21 +411,20 @@ module Update = {
 
     // Send to worker
 
-    let dispatch = (key, action) =>
-      switch (key) {
-      | "prelude" => schedule_action(Prelude(ResultAction(action)))
-      | "lemmas" => schedule_action(Lemmas(ResultAction(action)))
-      | "theorem" => schedule_action(Theorem(ResultAction(action)))
-      | _ => failwith("invalid key")
-      };
-    let asked =
-      fun
-      | "prelude" => prelude.result.asked
-      | "lemmas" => lemmas.result.asked
-      | "theorem" => theorem.result.asked
-      /* Worker keys are open strings; only these three cells exist here. */
-      | _ => None;
-    EvalRequest.send(requests, ~pos_of_key=Fn.id, ~asked, ~dispatch);
+    /* Keep the request number and the reply route together. Capture
+       just that number in the callbacks, leaving the cells free. */
+    let routes = [
+      ("prelude", (prelude.result.asked, a => Prelude(a))),
+      ("lemmas", (lemmas.result.asked, a => Lemmas(a))),
+      ("theorem", (theorem.result.asked, a => Theorem(a))),
+    ];
+    let pos_of_key = key =>
+      List.Assoc.find(routes, key, ~equal=String.equal)
+      |> Option.value(~default=(None, _ => failwith("invalid key")));
+    EvalRequest.send(
+      requests, ~pos_of_key, ~asked=fst, ~dispatch=((_, wrap), action) =>
+      schedule_action(wrap(ResultAction(action)))
+    );
 
     {
       ...model,
