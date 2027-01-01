@@ -7,11 +7,10 @@ let qcheck_statics_does_not_crash =
     ~count=10000,
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
-    switch (statics(exp)) {
-    | _m => true
-    | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
-    }
-  });
+      ignore(statics(exp): Statics.Map.t);
+      true;
+    },
+  );
 
 /* Statics closes every signature where the type it is part of is well
    formed (see open_signatures_of): checked here on generated programs, which
@@ -29,19 +28,13 @@ let qcheck_statics_outputs_closed_signatures =
         "open signatures in: %s",
         String.concat(~sep=", ", found),
       )
-    | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
     }
   });
 
-let safe_statics = (~ana=?, ~ctx=Builtins.ctx_init(Some(Int)), exp) => {
-  switch (Statics.mk(~ana?, CoreSettings.on, ctx, exp)) {
-  | result => `Ok(result)
-  | exception Stack_overflow => `Skip
-  };
-};
+let statics_of = (~ana=?, exp) =>
+  Statics.mk(~ana?, CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
 
-/* Assert that `violations` finds nothing in the info map `exp` produces.
-   Programs statics cannot process are skipped, as in `safe_statics`. */
+/* Assert that `violations` finds nothing in the info map `exp` produces. */
 let check_no_violations =
     (
       ~violations: (Statics.Map.t, Language.Exp.t) => list('a),
@@ -49,19 +42,17 @@ let check_no_violations =
       ~msg: string,
       exp: Language.Exp.t,
     )
-    : unit =>
-  switch (safe_statics(exp)) {
-  | `Skip => ()
-  | `Ok(info_map, _elab) =>
-    Alcotest.(
-      check(
-        list(string),
-        msg,
-        [],
-        List.map(~f=show, violations(info_map, exp)),
-      )
+    : unit => {
+  let (info_map, _) = statics_of(exp);
+  Alcotest.(
+    check(
+      list(string),
+      msg,
+      [],
+      List.map(~f=show, violations(info_map, exp)),
     )
-  };
+  );
+};
 
 let elab_type_of =
     (info_map: Statics.Map.t, exp: Language.Exp.t): option(Typ.t) =>
@@ -497,19 +488,12 @@ let qcheck_types_resolved = (~name, ~count) =>
           "x",
           alias("A", Exp.fresh(Theorem(Hyp.fresh(Var("t")), prop, exp))),
         );
-      switch (
-        safe_statics(
-          ~ana=Typ.fresh(Var(TyVar.of_written("JSON"))),
-          program,
-        )
-      ) {
-      | `Skip => true
-      | `Ok(info_map, _) =>
-        switch (unresolved_types(info_map)) {
-        | [] => true
-        | unresolved =>
-          QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
-        }
+      let (info_map, _) =
+        statics_of(~ana=Typ.fresh(Var(TyVar.of_written("JSON"))), program);
+      switch (unresolved_types(info_map)) {
+      | [] => true
+      | unresolved =>
+        QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
       };
     },
   );
