@@ -18,6 +18,7 @@ type lexed = {
 let lex_with_gaps: string => option(lexed);
 /* Convert Menhir's parse directly, retaining the source's hole tokens. */
 let term_of_lexed: lexed => option(Language.Exp.t);
+let with_source_gaps: (string, Segment.t) => Segment.t;
 type materialize = (string, Segment.t) => option(Piece.t);
 /* Whether the source integer has this canonical decimal print. */
 let int_matches_print: (string, string) => bool;
