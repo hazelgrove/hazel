@@ -500,11 +500,17 @@ let groups = rs => {
     | 1 => ("((x, f), g)", (v => pair(pair(v, f), g)))
     | 2 => (
         "(f, x, g)",
-        (v =>
-          wrap(
-            "((b=" ++ v ++ ", c=" ++ g ++ ", a=" ++ f
-            ++ ") : (a=Int -> Int,b=Int,c=Int -> Int))",
-          )
+        (
+          v =>
+            wrap(
+              "((b="
+              ++ v
+              ++ ", c="
+              ++ g
+              ++ ", a="
+              ++ f
+              ++ ") : (a=Int -> Int,b=Int,c=Int -> Int))",
+            )
         ),
       )
     | _ => ("(f, x, g)", (v => "( " ++ f ++ ", " ++ v ++ ", " ++ g ++ ")"))
