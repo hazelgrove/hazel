@@ -5,6 +5,9 @@ type t = {
   zoom: option(Id.t),
   ids: list(Id.t),
   panes: list((Id.t, CodeEditable.Model.t)),
+  reports:
+    [@opaque] [@sexp.opaque] [@yojson.opaque]
+    Id.Map.t(list(Language.TestMap.report)),
   /* Borrow the whole layout from the frame that produced the panes.
      An undo already comes with the layout of the restored program. */
   layout: [@opaque] [@sexp.opaque] [@yojson.opaque] Measured.t,

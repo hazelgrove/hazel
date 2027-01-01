@@ -9,6 +9,9 @@ type t = {
   zoom: option(Id.t),
   ids: list(Id.t),
   panes: list((Id.t, CodeEditable.Model.t)),
+  reports:
+    [@opaque] [@sexp.opaque] [@yojson.opaque]
+    Id.Map.t(list(Language.TestMap.report)),
   /* Borrow the whole layout from the frame that produced the panes.
      An undo already comes with the layout of the restored program. */
   layout: [@opaque] [@sexp.opaque] [@yojson.opaque] Measured.t,
@@ -25,6 +28,7 @@ let restore = (~zoom=?, ids) => {
   zoom,
   ids,
   panes: [],
+  reports: Id.Map.empty,
   layout: Measured.empty,
 };
 let empty = restore([]);
@@ -108,21 +112,22 @@ let owners = views => {
     );
   site => Id.Map.find(Lazy.force(index), site);
 };
+let by_pane = (owner, site, marks) =>
+  List.fold_right(
+    marks,
+    ~init=Id.Map.empty,
+    ~f=(mark, map) => {
+      incr(Work.marks);
+      switch (Option.bind(site(mark), ~f=owner)) {
+      | None => map
+      | Some(key) => Id.Map.add_multi(map, ~key, ~data=mark)
+      };
+    },
+  );
 let distribute = (whole: CachedSyntax.t, st: CachedStatics.t, owner) => {
   let each = (site, marks) => {
-    let by_pane =
-      List.fold_right(
-        marks,
-        ~init=Id.Map.empty,
-        ~f=(mark, map) => {
-          incr(Work.marks);
-          switch (Option.bind(site(mark), ~f=owner)) {
-          | None => map
-          | Some(key) => Id.Map.add_multi(map, ~key, ~data=mark)
-          };
-        },
-      );
-    id => Id.Map.find_multi(by_pane, id);
+    let grouped = by_pane(owner, site, marks);
+    id => Id.Map.find_multi(grouped, id);
   };
   let located =
     ErrorSites.located(~info_map=st.info_map, ~measured=whole.measured);
@@ -325,11 +330,19 @@ let refresh = (s, whole: CellEditor.Model.t) => {
     let ordered = List.filter(wanted.ids, ~f=Id.Set.mem(displayed));
     let extra = List.filter(present, ~f=id => !Id.Set.mem(known, id));
     let views = List.map(cells, ~f=c => (c.id, Program.editor(p, c)));
-    let marks = distribute(w.editor.syntax, w.statics, owners(views));
+    let owner = owners(views);
+    let marks = distribute(w.editor.syntax, w.statics, owner);
+    /* Only the overlays are local. The footer still uses the slide result. */
+    let reports =
+      switch (EvalResult.Model.test_results(whole.result)) {
+      | None => Id.Map.empty
+      | Some(r) => by_pane(owner, ((id, _)) => Some(id), r.test_map)
+      };
     let previous = Id.Map.of_list(s.panes);
     let panes =
       List.map(views, ~f=project(w, root, wanted, previous, marks));
     {
+      reports,
       layout: w.editor.syntax.measured,
       zoom: s.zoom,
       ids: ordered @ extra,
@@ -979,6 +992,7 @@ module View = {
                 /* Only Paste carries raw clipboard text to prepare at the live caret.
                    Every other key already carries its complete editor action. */
                 | a => stack_action(Here(a)),
+              ~test_reports=Id.Map.find_multi(s.reports, id),
               ~result_kind=last ? `EvalResults : `TestSigilsOnly,
               {
                 ...whole,

@@ -225,6 +225,7 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected: option(Selection.t),
         ~caption: option(Node.t)=?,
+        ~test_reports=?,
         ~result_kind=?,
         ~locked=false,
         ~lines: bool,
@@ -263,6 +264,7 @@ module View = {
           | _ => None
           };
         },
+        ~test_reports?,
         ~result_kind?,
         ~locked,
         model.result,

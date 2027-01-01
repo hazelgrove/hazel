@@ -2528,6 +2528,57 @@ let zoom_button = () =>
     ignore(selected_pane(outline(m, [zoom_m]), "let a = 1"))
   );
 
+/* Draw two tests, leaving another closed. Count lookups in the overlay
+   itself so a scan of the whole result in each pane fails this check. */
+let test_overlays = () =>
+  with_slide("test true end;test false end;test true end;42", (m, rows) => {
+    let first = List.hd_exn(rows).id;
+    let second = List.nth_exn(rows, 1).id;
+    let opened = show(show(m, first), second);
+    let globals = opened.current.globals;
+    let whole =
+      CellEditor.Update.calculate(
+        ~settings=Language.CoreSettings.on,
+        ~is_edited=true,
+        ~queue_worker=None,
+        ~stitch=Fn.id,
+        CellEditor.Model.mk(editor(opened).editor),
+      );
+    let results =
+      Option.value_exn(EvalResult.Model.test_results(whole.result));
+    check(int, "all tests ran", 3, results.total);
+    let panes = CellStack.refresh(stack(opened), whole);
+    let before = EvalResult.View.report_visits^;
+    let page =
+      CellStack.View.view(
+        ~globals,
+        ~signal=_ => Ui_effect.Ignore,
+        ~stack_action=_ => Ui_effect.Ignore,
+        ~inject=_ => Ui_effect.Ignore,
+        ~selected=None,
+        panes,
+        whole,
+      )
+      |> Virtual_dom.Vdom.Node.div
+      |> H.unsafe_convert_exn;
+    let count = (node, selector) => List.length(H.select(node, ~selector));
+    check(
+      list(pair(int, int)),
+      "one mark in each open pane",
+      [(1, 0), (0, 1)],
+      List.map(H.select(page, ~selector=".program-cell"), ~f=node =>
+        (count(node, ".test-result.Pass"), count(node, ".test-result.Fail"))
+      ),
+    );
+    check(int, "one footer", 1, count(page, ".cell-result"));
+    check(
+      int,
+      "one tile lookup per visible test",
+      2,
+      EvalResult.View.report_visits^ - before,
+    );
+  });
+
 let from_evaluation = () =>
   List.iter(
     [
@@ -2724,6 +2775,11 @@ let tests = (
       "jump to a test in a module",
       `Quick,
       jump_test(~zoom=true, ~open_cell=false),
+    ),
+    test_case(
+      "test overlays visit only local reports",
+      `Quick,
+      test_overlays,
     ),
     test_case("pane buttons from the evaluation", `Quick, from_evaluation),
     test_case("zoom then jump between members", `Quick, jump_member),
