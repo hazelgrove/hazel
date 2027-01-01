@@ -1299,6 +1299,7 @@ let tests = (
             Path(
               Hidden({
                 name: outer,
+                thing: One(outer),
                 typ:
                   Language.Typ.fresh(
                     Sig(
