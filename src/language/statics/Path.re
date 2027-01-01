@@ -1226,6 +1226,8 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 List.exists(xs, ~f=Known.is_a_hole)
                   ? hole : Typ.temp(Prod(TupleEntry.with_values(es, xs))),
               );
+            /* Only product entries add indices. Every other argument is
+               checked as a whole against the parameter at this position. */
             | _ => go(~takes=Some(takes_argument(f, indices)), x)
             };
           let (near_x, x) = argument([], x);
