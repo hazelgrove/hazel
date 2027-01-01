@@ -169,11 +169,31 @@ module VerifiedTree = {
   };
 
   let verify: (RuleImage.rule_set, ProofTree.t) => t = (rule_set, ts) => {
+    /* References can justify premises, but the final root must itself
+       deduce the assigned goal. A saved submission can bypass the menu. */
+    let last = List.length(ts) - 1;
     let folded =
-      List.fold_left(
+      List.foldi(
         ~f=
-          (acc, tree) =>
-            acc @ [Tree.fold_deep(verify_single(rule_set, acc), tree)],
+          (i, acc, tree) => {
+            let verified =
+              switch (Tree.value(tree)) {
+              | Abbr(_) when i == last => (
+                  Tree.map(
+                    _ =>
+                      {
+                        rule: None,
+                        res: Pending(NotAJudgment),
+                      },
+                    tree,
+                  ),
+                  None,
+                )
+              | Just(_)
+              | Abbr(_) => Tree.fold_deep(verify_single(rule_set, acc), tree)
+              };
+            acc @ [verified];
+          },
         ~init=[],
         ts,
       );

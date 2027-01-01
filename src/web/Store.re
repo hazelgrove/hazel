@@ -78,6 +78,9 @@ module F =
      when there is nothing else to return. */
   let deserialize = (data: string, default: unit => t) =>
     try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
+    | ExportFormat.Refused =>
+      print_endline(ExportFormat.message);
+      default();
     /* Exceptions are an open type, and whichever one decoding raises, the
        data is unreadable and only the default is left. */
     | _ =>

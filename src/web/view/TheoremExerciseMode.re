@@ -28,56 +28,153 @@ module Model = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
-    id: Id.t,
     title: string,
     module_name: string,
     prompt: string,
-    max_points: int,
+    spec: TheoremExercise.spec,
     cells,
     editing_flags,
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
-    lemmas: CellEditor.Model.persistent,
+    [@sexp.option]
+    title: option(string),
+    [@sexp.option]
+    module_name: option(string),
+    [@sexp.option]
+    prompt: option(string),
+    [@sexp.option]
+    prelude: option(PersistentZipper.t),
+    [@sexp.option]
+    statement: option(PersistentZipper.t),
+    [@sexp.option]
+    lemmas: option(PersistentZipper.t),
+    lemmas_result: EvalResult.Model.persistent,
     theorem: EvalResult.Model.persistent,
   };
 
-  let persist = (model: t): persistent => {
-    lemmas: model.cells.lemmas |> CellEditor.Model.persist,
-    theorem: model.cells.theorem.result |> EvalResult.Model.persist,
+  let spec_of_t = (model: t): TheoremExercise.spec => {
+    {
+      ...model.spec,
+      title: model.title,
+      module_name: model.module_name,
+      prompt: model.prompt,
+      prelude: model.cells.prelude.editor.editor.state.zipper,
+      lemmas: model.cells.lemmas.editor.editor.state.zipper,
+      theorem: model.cells.theorem.editor.editor.state.zipper,
+    };
   };
 
-  let unpersist =
-      (~settings, spec: TheoremExercise.spec, persistent: persistent): t => {
-    {
-      id: spec.id,
-      title: spec.title,
-      module_name: spec.module_name,
-      prompt: spec.prompt,
-      max_points: spec.max_points,
-      cells: {
-        prelude:
-          CellEditor.Model.mk(Editor.Model.mk(spec.prelude, ~root=Exp)),
-        lemmas: persistent.lemmas |> CellEditor.Model.unpersist(~settings),
-        theorem: {
-          editor:
-            CellEditor.Model.mk(Editor.Model.mk(spec.theorem, ~root=Exp)).
-              editor,
-          result: persistent.theorem |> EvalResult.Model.unpersist,
+  /* A theorem tile contains the name and goal, but not its continuation.
+     A paste or a fresh parse can change its ID without changing either.
+     Count declarations in source order to distinguish repeated goals. */
+  let proof_keys = (cell, zipper) => {
+    let { term_data, _ }: MakeTerm.t =
+      MakeTerm.from_zip_for_sem(zipper, ~root=Exp);
+    Zipper.unselect_and_zip(~erase_buffer=true, zipper)
+    |> Segment.IDs.all
+    |> List.filter_map(~f=id =>
+         switch (TermData.root_tile(id, term_data)) {
+         | Some(tile) when Tile.has_label_of(tile, Theorem) => Some(tile)
+         | _ => None
+         }
+       )
+    |> List.mapi(~f=(index, tile: Tile.t) => {
+         let key =
+           cell
+           ++ Int.to_string(index)
+           ++ ":"
+           ++ MarkerParse.seg_to_text([Tile(tile)]);
+         (tile.id, Id.mk_str(key));
+       });
+  };
+
+  /* Theorems looks up steps by live ID. Only the saved map uses stable keys. */
+  let rekey = (~saving, keys, result: EvalResult.Model.persistent) => {
+    let thm_map = result.theorems.thm_map;
+    if (Id.Map.is_empty(thm_map)) {
+      result;
+    } else {
+      let thm_map =
+        List.fold(
+          Lazy.force(keys),
+          ~init=thm_map,
+          ~f=(map, (live, saved)) => {
+            let (from, dest) = saving ? (live, saved) : (saved, live);
+            switch (Id.Map.find(map, from)) {
+            | None => map
+            | Some(data) =>
+              Id.Map.set(Id.Map.remove(map, from), ~key=dest, ~data)
+            };
+          },
+        );
+      {
+        ...result,
+        theorems: {
+          thm_map: thm_map,
         },
-      },
-      editing_flags: editing_flags_false,
+      };
     };
+  };
+
+  let keys = (s: TheoremExercise.spec) =>
+    lazy(
+      proof_keys("prelude", s.prelude)
+      @ proof_keys("lemmas", s.lemmas)
+      @ proof_keys("statement", s.theorem)
+    );
+
+  let persist = (model: t): persistent => {
+    let spec = model.spec;
+    let current = spec_of_t(model);
+    let ids = keys(current);
+    let save = result =>
+      EvalResult.Model.persist(result) |> rekey(~saving=true, ids);
+    let changed = PersistentZipper.if_changed(~equal=String.equal);
+    {
+      title: changed(~original=spec.title, current.title),
+      module_name: changed(~original=spec.module_name, current.module_name),
+      prompt: changed(~original=spec.prompt, current.prompt),
+      prelude:
+        PersistentZipper.persist_changed(
+          ~original=spec.prelude,
+          current.prelude,
+        ),
+      statement:
+        PersistentZipper.persist_changed(
+          ~original=spec.theorem,
+          current.theorem,
+        ),
+      lemmas:
+        PersistentZipper.persist_changed(
+          ~text_only=true,
+          ~original=spec.lemmas,
+          current.lemmas,
+        ),
+      lemmas_result: save(model.cells.lemmas.result),
+      theorem: save(model.cells.theorem.result),
+    };
+  };
+
+  /* The student can edit the lemmas and prove the assigned statement. */
+  let students_part = (saved: persistent): persistent => {
+    title: None,
+    module_name: None,
+    prompt: None,
+    prelude: None,
+    statement: None,
+    lemmas: saved.lemmas,
+    lemmas_result: saved.lemmas_result,
+    theorem: saved.theorem,
   };
 
   let of_spec = (spec: TheoremExercise.spec): t => {
     {
-      id: spec.id,
+      spec,
       title: spec.title,
       module_name: spec.module_name,
       prompt: spec.prompt,
-      max_points: spec.max_points,
       cells: {
         prelude:
           CellEditor.Model.mk(Editor.Model.mk(spec.prelude, ~root=Exp)),
@@ -89,16 +186,42 @@ module Model = {
     };
   };
 
-  let spec_of_t = (model: t): TheoremExercise.spec => {
+  let unpersist = (spec: TheoremExercise.spec, persistent: persistent): t => {
+    let restore = (saved, default) =>
+      Option.value_map(
+        saved,
+        ~default,
+        ~f=PersistentZipper.unpersist(~root=Exp),
+      );
+    let model =
+      of_spec({
+        ...spec,
+        title: Option.value(persistent.title, ~default=spec.title),
+        module_name:
+          Option.value(persistent.module_name, ~default=spec.module_name),
+        prompt: Option.value(persistent.prompt, ~default=spec.prompt),
+        prelude: restore(persistent.prelude, spec.prelude),
+        lemmas: restore(persistent.lemmas, spec.lemmas),
+        theorem: restore(persistent.statement, spec.theorem),
+      });
+    let ids = keys(model.spec);
+    let result = saved =>
+      rekey(~saving=false, ids, saved) |> EvalResult.Model.unpersist;
     {
-      id: model.id,
-      title: model.title,
-      module_name: model.module_name,
-      prompt: model.prompt,
-      max_points: model.max_points,
-      prelude: model.cells.prelude.editor.editor.state.zipper,
-      lemmas: model.cells.lemmas.editor.editor.state.zipper,
-      theorem: model.cells.theorem.editor.editor.state.zipper,
+      ...model,
+      /* Compare the next save with the assignment, even after a reload. */
+      spec,
+      cells: {
+        ...model.cells,
+        lemmas: {
+          ...model.cells.lemmas,
+          result: result(persistent.lemmas_result),
+        },
+        theorem: {
+          ...model.cells.theorem,
+          result: result(persistent.theorem),
+        },
+      },
     };
   };
 
