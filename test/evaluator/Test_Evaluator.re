@@ -32,6 +32,7 @@ let tests =
     Test_Evaluator_Casts.tests,
     Test_DHExp.tests,
     Test_EvalCtx.tests,
+    Test_ValueChecker.tests,
     Test_Stepper.tests,
     Test_StepSubstitution.tests,
     Test_Stepper_TypeNames.tests,
@@ -46,4 +47,5 @@ let tests =
     Test_Evaluator_IncrCorpus.tests,
     Test_Evaluator_IncrTypes.tests,
     Test_Evaluator_ProgramEntries.tests,
+    Test_OffDomain.tests,
   ];

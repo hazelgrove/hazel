@@ -48,7 +48,11 @@ type edit =
   | Apply(int)
   /* an expression replaced by a literal, mostly of another type, and often
      the body of a function or an entry without a label */
-  | Misplace(int);
+  | Misplace(int)
+  /* Change only a module boundary or the identity used by a call. */
+  | Reseal(int)
+  | Move_member(int)
+  | Redirect(int);
 
 let gen: QCheck.Gen.t(edit);
 let show: edit => string;

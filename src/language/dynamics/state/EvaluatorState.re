@@ -23,6 +23,9 @@ type t = {
   initial_step_count: int,
   theorems: list((Id.t, string, Environment.t(Exp.t), Exp.t)),
   tests: TestMap.t,
+  /* The expressions of the program at which an operation without a result was
+     tried, each with its first error. They need not reach the result. */
+  errors: Id.Map.t(InvalidOperationError.t),
   probes: Sample.Map.t,
   /* In-flight observation spans (the trace fold's bracket stack).
    * Pushed at SpanOpen, enriched by CallEnter, popped+minted into
@@ -59,11 +62,16 @@ type effect =
       samples: PatternMatch.sample_closures,
     })
   | RecordTheorem(Id.t, string, Environment.t(Exp.t), Exp.t)
-  | RecordPrint(DHExp.t); /* Println for probes study */
+  | RecordError(InvalidOperationError.t)
+  | RecordPrint(DHExp.t) /* Println for probes study */
+  /* Scope of the next expression. RecordPatMatch supplies the bindings
+     for the incremental reuse map. */
+  | SetEnv(Environment.t(Exp.t));
 
 let empty: t = {
   initial_step_count: 0,
   tests: TestMap.empty,
+  errors: Id.Map.empty,
   probes: Sample.Map.empty,
   obs_opens: [],
   obs_trace: [],
@@ -100,6 +108,14 @@ let append = (base: t, ext: t): t => {
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
     probes,
     tests: TestMap.append(base.tests, ext.tests),
+    /* Nearly always the same empty map, and this runs at every level. */
+    errors:
+      phys_equal(ext.errors, base.errors)
+        ? base.errors
+        : Id.Map.merge_skewed(
+            base.errors, ext.errors, ~combine=(~key as _, first, _) =>
+            first
+          ),
     theorems: ext.theorems @ base.theorems,
     /* ext's spans are balanced by the time it is appended (spans never
      * cross top-level segment boundaries); the base's in-flight opens
@@ -162,6 +178,8 @@ let record_event = (state: t, ev: ObsTrace.event): t => {
 
 let get_tests = ({ tests, _ }) => tests;
 
+let get_errors = ({ errors, _ }) => errors;
+
 let get_probes = ({ probes, _ }) => probes;
 
 let get_theorems = ({ theorems, _ }) => theorems;
@@ -177,7 +195,7 @@ let update =
       init: DHExp.t,
       side_effects: list(effect),
     )
-    : (CallStack.t, t) => {
+    : (CallStack.t, t, Environment.t(Exp.t)) => {
   /* Elide arg value for storage (handles closures, etc.) */
   let elide_arg =
       (env: Environment.t(Exp.t), d: DHExp.t): Sample.Env.elided_value =>
@@ -205,9 +223,11 @@ let update =
     step_count: state.step_count + 1,
   };
 
+  /* Record observations in the scope of the redex. Only its continuation
+     runs in next_env, including when SetEnv precedes RecordStackFrame. */
   List.fold_left(
     ~f=
-      ((call_stack: CallStack.t, state: t), effect: effect) =>
+      ((call_stack: CallStack.t, state: t, next_env), effect: effect) =>
         switch (effect) {
         | RecordStackFrame(fn_name, arg_opt, fn_def_id) =>
           let app_id = DHExp.rep_id(init);
@@ -232,10 +252,11 @@ let update =
             | Some(_)
             | None => state
             };
-          (CallStack.add_entry(call_stack, frame), state);
+          (CallStack.add_entry(call_stack, frame), state, next_env);
         | RecordTest(instance_report) => (
             call_stack,
             add_test(state, instance_report),
+            next_env,
           )
         | RecordPatMatch({ samples: sample_closures, _ }) =>
           /* Pattern probes are recorded at the current step, then we
@@ -262,7 +283,38 @@ let update =
             ...state,
             step_count: state.step_count + 1,
           };
-          (call_stack, state);
+          (call_stack, state, next_env);
+        | RecordError(err) =>
+          /* The code of the library is not shown. What fails in it is an error
+             of the call in the program. */
+          let in_program = id =>
+            Option.is_some(EvalInfo.find_opt(id, eval_info));
+          let here = DHExp.rep_id(init);
+          let site =
+            in_program(here)
+              ? Some(here)
+              : List.find(call_stack, ~f=(frame: CallStack.frame) =>
+                  in_program(frame.id)
+                )
+                |> Option.map(~f=(frame: CallStack.frame) => frame.id);
+          let errors =
+            switch (site) {
+            | Some(site) =>
+              Id.Map.update(
+                state.errors,
+                site,
+                ~f=Option.value(~default=err),
+              )
+            | None => state.errors
+            };
+          (
+            call_stack,
+            {
+              ...state,
+              errors,
+            },
+            next_env,
+          );
         | RecordPrint(value) =>
           /* Print happens in a single step */
           let step = state.step_count;
@@ -277,13 +329,19 @@ let update =
               call_stack,
               Sample.empty_capture_spec,
             );
-          (call_stack, record_event(state, ObsTrace.Minted(sample)));
+          (
+            call_stack,
+            record_event(state, ObsTrace.Minted(sample)),
+            next_env,
+          );
         | RecordTheorem(id, name, env, goal) => (
             call_stack,
             add_theorem(state, id, name, env, goal),
+            next_env,
           )
+        | SetEnv(scope) => (call_stack, state, scope)
         },
-    ~init=(call_stack, state),
+    ~init=(call_stack, state, env),
     side_effects,
   );
 };
@@ -310,9 +368,13 @@ let update_reuse_map_after_effects =
             pat,
             ~reuse_map,
           );
+        /* The bindings a step makes come as its pattern matches; the
+           environment it sets holds the same ones. */
+        | SetEnv(_)
         | RecordTest(_)
         | RecordStackFrame(_)
         | RecordTheorem(_)
+        | RecordError(_)
         | RecordPrint(_) => reuse_map
         },
     ~init=reuse_map,

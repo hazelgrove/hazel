@@ -147,6 +147,55 @@ let tests = (
   "ContextInspector",
   [
     test_case(
+      "only the stepper's dollar names stay hidden",
+      `Quick,
+      () => {
+        List.iter(
+          ["$foo", "$e", "$v", "$Meta"],
+          ~f=name => {
+            let code = "let " ++ name ++ " = 1 in " ++ name ++ " + 1";
+            check(
+              list(string),
+              code,
+              [name ++ ":Int"],
+              types_at(code, ~at=name, [name ++ ":"]),
+            );
+          },
+        );
+        let builtins = Builtins.ctx_init(Some(Int));
+        let filtered = Ctx.filter_stepper_filter_variables(builtins);
+        check(
+          bool,
+          "stepper type present",
+          true,
+          Option.is_some(Ctx.lookup_tvar_as_written(builtins, "$Meta")),
+        );
+        check(
+          bool,
+          "stepper type",
+          true,
+          Option.is_none(Ctx.lookup_tvar_as_written(filtered, "$Meta")),
+        );
+        List.iter(
+          ["$e", "$v"],
+          ~f=name => {
+            check(
+              bool,
+              name,
+              true,
+              Option.is_some(Ctx.lookup_ctr(builtins, name)),
+            );
+            check(
+              bool,
+              name,
+              true,
+              Option.is_none(Ctx.lookup_ctr(filtered, name)),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "a multi-binder recursive alias shows its head and its self-reference",
       `Quick,
       () => {
