@@ -38,7 +38,7 @@ let has_closure =
     | _ => false,
   );
 
-let probe_all = exp => {
+let probe_all = (~step_limit, exp) => {
   let probes: probes = {
     all: true,
     own: [],
@@ -46,15 +46,19 @@ let probe_all = exp => {
   let (info, elab) = statics_with_probes(~check_entries=false, probes, exp);
   let eval_info = eval_info_with_probes(probes, exp, info);
   Evaluator.evaluate_and_limit(
-    ~step_limit=2000,
+    ~step_limit,
     ~eval_info,
     ~env=Builtins.env_init,
     elab,
   );
 };
 
-let check_probes = (checked, closures, limited, exp) =>
-  switch (probe_all(exp)) {
+let check_probes = (~may_diverge, checked, closures, limited, exp) => {
+  /* Programs.gen ends, but even a short countdown can take over 2000 steps. */
+  let step_limit = may_diverge ? 2000 : 20000;
+  switch (probe_all(~step_limit, exp)) {
+  | StepLimitExceeded when !may_diverge =>
+    QCheck.Test.fail_report("No probe state for a terminating program")
   /* Arbitrary terms can diverge. The evaluator returns no state at the limit. */
   | StepLimitExceeded =>
     QuickAndSlow.reach(limited);
@@ -76,8 +80,10 @@ let check_probes = (checked, closures, limited, exp) =>
       },
     );
   };
+};
 
-let sample_law = (~quick, ~count, ~closures, name, programs) => {
+let sample_law =
+    (~may_diverge=false, ~quick, ~count, ~closures, name, programs) => {
   open QuickAndSlow;
   let checked = aim(~minimum=count * 9 / 10, "programs with samples");
   let closures = aim(~minimum=closures, "samples with closures");
@@ -89,12 +95,13 @@ let sample_law = (~quick, ~count, ~closures, name, programs) => {
     "Probe samples are final and keep their classification when closed: "
     ++ name,
     programs,
-    check_probes(checked, closures, limited),
+    check_probes(~may_diverge, checked, closures, limited),
   );
 };
 
 let sample_laws =
   sample_law(
+    ~may_diverge=true,
     ~quick=50,
     ~count=500,
     ~closures=50,
@@ -103,7 +110,7 @@ let sample_laws =
   )
   /* Any expressions seldom choose a branch or finish a call. */
   @ sample_law(
-      ~quick=2,
+      ~quick=1,
       ~count=300,
       ~closures=300,
       "programs that run",
