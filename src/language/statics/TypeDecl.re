@@ -229,7 +229,29 @@ let rec argument = (ctx: Ctx.t, input, x) => {
       | Prod(es) => TupleEntry.Literal(es)
       | Path(Literal(_)) => Literal([])
       /* Paths to values already have their type. */
-      | _ => Typed
+      | Path(
+          Select(_) | Call(_) | Instantiate(_) | Narrow(_) | Hidden(_) | This,
+        )
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Deferral
+      | Sum(_)
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | TypeMember(_)
+      | Sig(_) => Typed
       };
     let infer = TupleEntry.may_add_labels(source);
     let lift =
