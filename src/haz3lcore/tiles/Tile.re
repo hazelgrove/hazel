@@ -85,11 +85,15 @@ let is_definition_form = (t: t): bool =>
   };
 
 /* binder prefix forms: fun/fix/typfun/poly/forall/rec */
-let is_prefix_arrow_form = (t: t): bool =>
-  switch (label(t)) {
+let is_prefix_arrow_label = (lbl: FormLabel.t): bool =>
+  switch (lbl) {
   | [_, "->"] => true
-  | _ => false
+  | []
+  | [_]
+  | [_, _]
+  | [_, _, _, ..._] => false
   };
+let is_prefix_arrow_form = (t: t): bool => is_prefix_arrow_label(label(t));
 
 /* Shards that introduce the "body" determining a form's value:
  * a tile missing one of these has a hole-like value (body not yet

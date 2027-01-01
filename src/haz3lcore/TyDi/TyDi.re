@@ -258,7 +258,9 @@ let suggest = (~info_map, ~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
             TyDiForms.suggest_leading(site),
             ~f=(s: TyDiSuggestion.t) => {
               let keyword = String.rstrip(s.content);
-              fst(Form.Expansion.get(Typ, keyword)) == [keyword, "->"];
+              Tile.is_prefix_arrow_label(
+                fst(Form.Expansion.get(Typ, keyword)),
+              );
             },
           )
           |> List.sort(~compare=TyDiSuggestion.compare);
