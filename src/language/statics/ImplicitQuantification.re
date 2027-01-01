@@ -48,7 +48,6 @@ let is_implicit_typap = (e: Exp.t): bool =>
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -94,7 +93,6 @@ let is_implicit_typap = (e: Exp.t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -124,6 +122,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
 /* The annotations of a pattern, left to right. */
 let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
   switch (p.term) {
+  | TypeParams(p, _) => pat_annotations(p)
   | Asc(p, t) => pat_annotations(p) @ [t]
   | Parens(p)
   | Projector(_, p) => pat_annotations(p)
@@ -140,6 +139,7 @@ let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
   | Wild
   | Atom(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Var(_) => []
   };
@@ -192,23 +192,26 @@ let mk_tpat = (~seed: Id.t, variables: list(variable)): TPat.t => {
 type annotated =
   | By(Typ.t)
   | Not
-  /* It takes the value apart, which a value of a `poly` type can't be; or it
-     names a module. */
+  /* A module function quantifies its header, but an annotation on the
+     module name itself cannot turn a module into a type function. */
+  | ModuleName
+  /* It takes the value apart, which a value of a `poly` type can't be. */
   | Never;
 
 /* `x`, `_`, or either annotated, looking through parentheses and projectors:
    `let (x : t) = e` is read as `let x : t = e`. The type that the line of a
-   signature gives an item of a module is put on it with an implicit id
-   (ModuleHelpers.modlet_pat), and is no annotation of the item. */
+   signature gives an item of a module is what the item is checked against
+   (ModuleHelpers.expected_pat_type), and no annotation of it. */
 let rec annotated = (p: Pat.t): annotated =>
   switch (p.term) {
   | Var(_)
-  | Wild => MPat.names_module(p) ? Never : Not
+  | Wild => MPat.names_module(p) ? ModuleName : Not
   | Parens(p)
   | Projector(_, p) => annotated(p)
   | Asc(inner, t) =>
     switch (annotated(inner)) {
-    | Not => has_implicit_id(p.annotation.ids) ? Not : By(t)
+    | Not => By(t)
+    | ModuleName
     | By(_)
     | Never => Never
     }
@@ -217,10 +220,12 @@ let rec annotated = (p: Pat.t): annotated =>
   | MultiHole(_)
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => Never
   };
 
@@ -249,7 +254,6 @@ let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -305,7 +309,6 @@ and returned = (body: Exp.t): list(Typ.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -345,6 +348,7 @@ let bound_here = (~ctx: Ctx.t, ~def: option(Exp.t), p: Pat.t): quantified => {
     | [] => Nothing
     | [_, ..._] as variables => Annotation(variables)
     }
+  | ModuleName
   | Not =>
     switch (Option.bind(def, ~f=fun_of)) {
     | Some((p, body)) =>
@@ -386,11 +390,13 @@ let rec quantify_annotation = (variables: list(variable), p: Pat.t): Pat.t =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => p
   };
 
@@ -444,12 +450,10 @@ let rec outermost = (ty: Typ.t): list((TyVar.t, Id.t)) =>
   | _ => []
   };
 
-/* What a pattern annotates its definition with. The type that a signature's
-   line gives an item is not written there (see [annotated]). */
+/* What a pattern annotates its definition with. */
 let rec written_type = (p: Pat.t): Typ.t =>
   switch (p.term) {
-  | Asc(inner, t) =>
-    has_implicit_id(p.annotation.ids) ? written_type(inner) : t
+  | Asc(_, t) => t
   | Parens(p)
   | Projector(_, p) => written_type(p)
   | Tuple(entries) =>
@@ -461,10 +465,12 @@ let rec written_type = (p: Pat.t): Typ.t =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => Unknown(Internal) |> Typ.temp
   };
 
@@ -487,14 +493,14 @@ let rec annotated_parts =
   | _ => [(def, outermost(ty))]
   };
 
-/* Type names, each with whether it stands before a dot, as `a` does in `a.t`. */
+/* A module root never uses an implicit type variable. */
 module Names =
   Stdlib.Set.Make({
-    type t = (TyVar.t, bool);
+    type t = TyVar.t;
     let compare = Poly.compare;
   });
 let except = (names: Names.t, bound: list(TyVar.t)): Names.t =>
-  Names.filter(((x, _)) => !List.mem(bound, x, ~equal=TyVar.equal), names);
+  Names.filter(x => !List.mem(bound, x, ~equal=TyVar.equal), names);
 
 /* The names in an expression, which depend on it alone: it is asked for them
    again for each definition that it is nested in, and for each curried `poly`
@@ -504,41 +510,40 @@ let names_in_parts: ObjectTable.t(Exp.t, Names.t) = ObjectTable.create();
 /* The type names in [body] that neither [tp] nor anything in it binds. */
 let rec names_under = (tp: TPat.t, body: Any.t): Names.t =>
   except(names_in(body), TPat.tyvars_of(tp))
-/* `type tp = def`, with the names in what comes after it */
-and names_from_type = (tp: TPat.t, def: Typ.t, after: Names.t): Names.t =>
-  switch (TPat.head_of(tp)) {
+/* An abstract declaration binds the same head in the following
+   items. Parameters bind only in a definition, if there is one. */
+and names_from_type =
+    (tp: TPat.t, def: option(Typ.t), after: Names.t): Names.t => {
+  let here =
+    Option.value_map(def, ~default=Names.empty, ~f=t => names_in(Typ(t)));
+  switch (TPat.alias_head(tp)) {
   | Some((head, _, params)) =>
-    List.fold(params, ~init=names_in(Typ(def)), ~f=(names, param) =>
+    List.fold(params, ~init=here, ~f=(names, param) =>
       except(names, TPat.tyvars_of(param))
     )
     |> Names.union(after)
     |> except(_, [head])
-  | None => Names.union(names_in(Typ(def)), after)
-  }
-/* [line], which binds [names] and annotates [def] with [ty], and [def], with the
-   names in what comes after them. If one of [names] is `a`, `a.t` is there a type
-   of that module, as a type variable has none. */
+  | None => Names.union(here, after)
+  };
+}
+/* The variables quantified for a definition are scoped over its parts. */
 and names_from_def =
-    (line: Any.t, names: list(string), ty: Typ.t, def: Exp.t, after: Names.t)
-    : Names.t => {
-  let is_module = ((x, before_dot)) =>
-    before_dot && List.mem(names, TyVar.written(x), ~equal=String.equal);
+    (line: Any.t, ty: Typ.t, def: Exp.t, after: Names.t): Names.t => {
   List.fold(
     annotated_parts(ty, def),
-    ~init=Names.(union(names_in(line), filter(x => !is_module(x), after))),
+    ~init=Names.union(names_in(line), after),
     ~f=(names, (part, variables)) =>
     names_in(Exp(part))
     |> except(_, List.map(variables, ~f=fst))
     |> Names.union(names)
   );
 }
-and names_from_let = (p, def, after) =>
-  names_from_def(Pat(p), Pat.bound_vars(p), written_type(p), def, after)
-and names_from_module = (mp: MPat.t, def, after) => {
-  let { name, typ, _ }: MPat.parts = MPat.parts(mp);
-  let ty = Option.value(typ, ~default=Unknown(Internal) |> Typ.temp);
-  names_from_def(MPat(mp), Option.to_list(name), ty, def, after);
+and names_from_let = (p, def, after) => {
+  let (p, def) = SugaredLet.desugar(p, def);
+  names_from_def(Pat(p), written_type(p), def, after);
 }
+and names_from_module = (mp, def, after) =>
+  names_from_let(MPat.to_pat(mp), def, after)
 /* The type names in [part] that nothing in it binds, by rule 3. */
 and names_in = (part: Any.t): Names.t =>
   switch (part) {
@@ -554,23 +559,25 @@ and compute_names_in = (part: Any.t): Names.t => {
     switch (e.term) {
     | TypFun(tp, body, _) => add(names_under(tp, Exp(body)))
     | TyAlias(tp, def, body) =>
-      add(names_from_type(tp, def, names_in(Exp(body))))
+      add(names_from_type(tp, Some(def), names_in(Exp(body))))
     | Let(p, def, body) =>
       add(names_from_let(p, def, names_in(Exp(body))))
     | ModuleExp(mp, def, body) =>
       add(names_from_module(mp, def, names_in(Exp(body))))
-    | Asc(def, t) => add(names_from_def(Typ(t), [], t, def, Names.empty))
+    | Asc(def, t) => add(names_from_def(Typ(t), t, def, Names.empty))
     | Module(items) =>
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
         switch (item.term) {
-        | ModType(tp, def) => names_from_type(tp, def, after)
-        | ModLet(p, def) => names_from_let(p, def, after)
+        | ModType(tp, def) => names_from_type(tp, Some(def), after)
+        | ModLet(p, def)
+        | ModRenamed(_, p, def) => names_from_let(p, def, after)
         | ModuleMod(mp, def) => names_from_module(mp, def, after)
         /* These bind no type name and are not annotated. */
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
         | ModExp(_) => Names.union(names_in(Mod(item)), after)
+        | ModVal(_, value) => Names.union(names_in(Exp(value)), after)
         }
       )
       |> add
@@ -592,7 +599,6 @@ and compute_names_in = (part: Any.t): Names.t => {
     | LivelitName(_)
     | Var(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | Use(_)
@@ -619,15 +625,23 @@ and compute_names_in = (part: Any.t): Names.t => {
   };
   let f_typ = (continue, t: Typ.t) => {
     switch (t.term) {
-    | Var(x) => add(Names.singleton((x, false)))
-    | ProdProjection({ term: Var(x), _ }, _) =>
-      add(Names.singleton((x, true)))
+    | Var(x) => add(Names.singleton(x))
+    | Path(Select(base, _, _)) =>
+      List.iter(TypWalk.path_types(base), ~f=t => add(names_in(Typ(t))))
+    | Path(_)
+    | ProdProjection(_) => ignore(continue(t): Typ.t)
     | Poly(tp, body)
     | TypAbs(tp, body)
     | Rec(tp, body) => add(names_under(tp, Typ(body)))
-    | Sig(items) =>
+    | Sig(s) =>
+      let items =
+        switch (s) {
+        | Open(items) => items
+        | Closed(items) => ClosedSig.items(items)
+        };
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
+        | SigHole(_) => after
         | SigType(tp, def) => names_from_type(tp, def, after)
         /* These bind no type name. */
         | Invalid(_)
@@ -637,7 +651,7 @@ and compute_names_in = (part: Any.t): Names.t => {
         | SigModule(_) => Names.union(names_in(Sig(item)), after)
         }
       )
-      |> add
+      |> add;
     /* These bind no type name. */
     | Unknown(_)
     | Atom(_)
@@ -652,8 +666,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Label(_)
     | Parens(_)
     | Projector(_)
-    | ProofOf(_)
-    | ProdProjection(_)
+    | TypeMember(_)
     | ProdExtension(_) => ignore(continue(t): Typ.t)
     };
     t;
@@ -688,7 +701,6 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | TupleExtension(_)
   | Module(_)
   | DrvQuote(_)
-  | ProofObject(_)
   | Forall(_) => Around
   /* stands for any of them: `let x : a = ?` elaborates as `typfun a -> ?` */
   | EmptyHole => Around
@@ -701,22 +713,15 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   /* Applied, it makes a value of a sum type, also if its type arguments are
      written. A function can return a `poly`. */
   | Ap(_, fn, _) =>
-    let fn =
-      switch (Exp.strip_wrappers(fn).term) {
-      | TypAp(fn, _) => fn
-      /* Any other form, one added later too, is itself what is applied, and
-         ctr_name says of each whether it is a constructor. */
-      | _ => fn
-      };
     switch (Exp.ctr_name(fn)) {
     | Some(ctr) when !is_bound_var(ctx, ctr, None) => Around
     | Some(_)
     | None => Inside([Exp(e)])
-    };
+    }
   /* pass the `poly` on to a part, which is asked in turn */
   | Let(p, def, _) =>
     Inside([Exp(Exp.fresh(Let(p, def, Exp.fresh(EmptyHole))))])
-  | Theorem(p, def, _) => Inside([Pat(p), Exp(def)])
+  | Theorem(h, def, _) => Inside([Hyp(h), Exp(def)])
   | TyAlias(tp, def, _) =>
     Inside([Exp(Exp.fresh(TyAlias(tp, def, Exp.fresh(EmptyHole))))])
   | Use(t, _) => Inside([Typ(t)])
@@ -784,14 +789,6 @@ let empty_chain = {
   unfolded: [],
 };
 
-/* The recursive binder at the head of [ana], through all of its curried
-   argument groups (`R(Int)(Bool)`), not just the last one. */
-let recursive_binder = (ctx, ana) =>
-  Option.map(
-    Typ.recursive_binder(Typ.weak_head_normalize(ctx, ana)),
-    ~f=TPat.rep_id,
-  );
-
 /* Rule 2: the implicit `typfun` that an introduction form checked against
    [ana] gets, as its binders, the type the form is then checked against and
    the chain with it added. The binders are all names, distinct and none of a
@@ -803,16 +800,16 @@ let expected_typfun =
     : option((TPat.t, Typ.t, chain)) =>
   switch (MatchedTyp.poly_pair(ctx, ana)) {
   | Some((Some(tp), body)) =>
-    let binder = recursive_binder(ctx, ana);
+    let site = Typ.recursive_site(ctx, ana);
     let unfolds_again =
-      Option.exists(binder, ~f=List.mem(chain.unfolded, ~equal=Id.equal));
+      Option.exists(site, ~f=List.mem(chain.unfolded, ~equal=Id.equal));
     Typ.puts_under_typfun(tp, body) && !unfolds_again
       ? Some((
           tp,
           body,
           {
             depth: chain.depth + 1,
-            unfolded: Option.to_list(binder) @ chain.unfolded,
+            unfolded: Option.to_list(site) @ chain.unfolded,
           },
         ))
       : None;
@@ -861,7 +858,7 @@ let example_instantiation =
     };
   let rec arguments =
           (~unfolded: list(Id.t)=[], syn: Typ.t): option((int, string)) => {
-    let recursive = Option.to_list(recursive_binder(ctx, syn));
+    let recursive = Option.to_list(Typ.recursive_site(ctx, syn));
     let unfolds_again =
       List.exists(recursive, ~f=List.mem(unfolded, ~equal=Id.equal));
     switch (MatchedTyp.head(ctx, syn).term) {
@@ -921,7 +918,6 @@ let example_instantiation =
     | LivelitName(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -1062,6 +1058,7 @@ let is_left_out = (ctx: Ctx.t, name: string): bool =>
         && String.equal(TyVar.written(in_term), name)
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => false,
   );
 
@@ -1170,8 +1167,7 @@ let wrap_exp =
           && List.exists(
                others,
                ~f=other => {
-                 let is_used = ((x, _)) =>
-                   List.mem(names, x, ~equal=TyVar.equal);
+                 let is_used = x => List.mem(names, x, ~equal=TyVar.equal);
                  Names.exists(is_used, names_in(other));
                },
              );
@@ -1189,18 +1185,6 @@ let wrap_exp =
     | None => None
     }
   };
-
-let quantifies_module = (~ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): bool =>
-  Option.is_some(
-    wrap_exp(
-      ~ctx,
-      ~ana,
-      ~own=[],
-      ~scope=empty_scope,
-      ~chain=empty_chain,
-      Exp.strip_wrappers(def),
-    ),
-  );
 
 /* Looks through parentheses and projectors. */
 let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
@@ -1223,9 +1207,10 @@ let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   | Deferral
   | Label(_)
   | Rec(_)
-  | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | TypeMember(_)
   | Sig(_) => None
   };
 
@@ -1314,7 +1299,6 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -1342,14 +1326,14 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   | ModuleExp(_) => None
   };
 
-let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
+let strip_layer = (~keep=_ => false, recurse, continue, e: Exp.t): Exp.t =>
   switch (e.term) {
   /* What is bound to `f` is called `f` on the outermost abstraction only. */
-  | TypFun(tp, body, name) when is_implicit_tpat(tp) =>
-    let body = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body);
+  | TypFun(tp, body, name) when is_implicit_tpat(tp) && !keep(tp) =>
+    let body = recurse(body);
     Exp.map_fn_name(written => Option.first_some(written, name), body);
   | TypAp(fn, _) when is_implicit_typap(e) =>
-    let fn = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, fn);
+    let fn = recurse(fn);
     {
       ...fn,
       annotation: e.annotation,
@@ -1373,7 +1357,6 @@ let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -1399,12 +1382,53 @@ let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   | Projector(_)
   | Module(_)
   | ModuleExp(_) => continue(e)
-  }
+  };
+
+let rec strip_exp_head = e => strip_layer(strip_exp_head, Fun.id, e);
+
+let rec strip_exp_f = (~keep, continue, e) =>
+  strip_layer(
+    ~keep,
+    Exp.map_term(~f_exp=strip_exp_f(~keep), ~f_typ=strip_typ_f(~keep)),
+    continue,
+    e,
+  )
 /* At the root of a type in a term: its insides are left alone. */
-and strip_typ_f = (_continue, ty: Typ.t): Typ.t => strip_typ(ty);
+and strip_typ_f = (~keep, _continue, ty: Typ.t): Typ.t =>
+  switch (split_implicit_poly(ty)) {
+  | Some((tp, body)) when !keep(tp) => body
+  | _ => ty
+  };
+
+let strip_any = (~keep=_ => false, a: Any.t): Any.t =>
+  Any.map_term(~f_exp=strip_exp_f(~keep), ~f_typ=strip_typ_f(~keep), a);
 
 let strip_exp = (e: Exp.t): Exp.t =>
-  Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, e);
+  strip_any(Exp(e)) |> Any.is_exp |> Option.value_exn;
 
-let strip_any = (a: Any.t): Any.t =>
-  Any.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, a);
+/* Make the choice before taking out any binder. The scope walk
+   reports a binder a declaration would capture, or one exposed
+   outside the let that would quantify its header. */
+let as_written = (~ctx, ~show_ascriptions, ~show_implicit_quantifiers, any) =>
+  if (show_implicit_quantifiers) {
+    WrittenNames.apart(
+      ~ctx,
+      ~same_type=Typ.equal_up_to_aliases(ctx),
+      ~functions=Exp.get_num_of_functions,
+      any,
+    );
+  } else {
+    let needed = ObjectTable.create();
+    let keep = (~exposed, p) =>
+      if ((!exposed || show_ascriptions) && is_implicit_tpat(p)) {
+        ObjectTable.set(needed, p, ());
+      };
+    WrittenNames.apart(
+      ~ctx,
+      ~same_type=Typ.equal_up_to_aliases(ctx),
+      ~functions=Exp.get_num_of_functions,
+      ~keep,
+      any,
+    )
+    |> strip_any(~keep=p => Option.is_some(ObjectTable.find(needed, p)));
+  };

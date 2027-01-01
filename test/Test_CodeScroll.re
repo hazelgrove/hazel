@@ -34,14 +34,40 @@ let edge_speed_tests = [
 ];
 
 let reveal = (el_left, el_right) =>
-  Util.JsUtil.CodeScroll.reveal_delta(
-    ~left=0.,
-    ~right=1000.,
-    ~el_left,
-    ~el_right,
+  Util.JsUtil.reveal_delta(
+    ~viewport=(0., 1000.),
+    ~element=(el_left, el_right),
   );
 
 let reveal_tests = [
+  test_case(
+    "the caret still fits after giving up the margins",
+    `Quick,
+    () => {
+      let pos = (a, b) => {
+        let shift = reveal(a, b);
+        let x = a -. shift;
+        let y = b -. shift;
+        check(
+          bool,
+          "keep both ends on screen",
+          true,
+          Float.(x >= 0. && y <= 1000.),
+        );
+        check(px, "a second reveal stays put", 0., reveal(x, y));
+      };
+      pos(300., 1300.);
+      pos(20., 980.);
+    },
+  ),
+  test_case(
+    "give a target larger than the pane a stable start",
+    `Quick,
+    () => {
+      let shift = reveal(300., 1400.);
+      check(px, "no alternation", 0., reveal(300. -. shift, 1400. -. shift));
+    },
+  ),
   test_case("no scroll inside the margins", `Quick, () =>
     check(px, "inside", 0., reveal(200., 300.))
   ),
@@ -51,9 +77,9 @@ let reveal_tests = [
   test_case("scrolls right past the right margin", `Quick, () =>
     check(px, "right", 60., reveal(900., 960.))
   ),
-  test_case("left edge wins when both are out", `Quick, () =>
-    check(px, "both", -150., reveal(-50., 1100.))
-  ),
+  test_case("left edge wins when both are out", `Quick, ()
+    /* Spend the entire pane on the target when it exceeds the pane. */
+    => check(px, "start flush with the edge", -50., reveal(-50., 1100.))),
 ];
 
 let anchor = (el_left, el_right) =>
