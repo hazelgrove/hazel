@@ -1396,6 +1396,8 @@ let value_projection = {
       switch (List.dedup_and_sort(labels^, ~compare=Id.compare), expected) {
       | ([id], true) => Some(id)
       | ([], false) => None
+      /* More than one declaration would make the expected target
+         ambiguous. Any other count contradicts the example. */
       | _ => fail("unexpected declarations in " ++ source)
       };
     check(
