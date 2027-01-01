@@ -519,7 +519,9 @@ let arb_text = (~fuel=?, ()) => {
 let same_tuple = (bare, grouped) =>
   switch (menhir_term(bare), menhir_term(grouped)) {
   | (Some(a), Some(b)) => Test_MenhirFuzz.equal_terms(a, b)
-  | _ => false
+  | (None, None)
+  | (None, Some(_))
+  | (Some(_), None) => false
   };
 
 /* Removing tuple parentheses preserves fast loading and every reading
