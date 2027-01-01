@@ -325,6 +325,7 @@ for (const { name, eventName, ref, pulls, error, want, asked } of [
 // run() on a pull_request event, which coverage-pr.yml asks about.
 async function onPullRequest({
   action = 'opened',
+  changes,
   base = 'dev',
   head = 'o/r',
   attempt = '1',
@@ -348,6 +349,7 @@ async function onPullRequest({
     eventName: 'pull_request',
     payload: {
       action,
+      changes,
       pull_request: { base: { ref: base }, head: { sha: 'head1', repo: { full_name: head } } },
     },
   };
@@ -360,7 +362,7 @@ async function onPullRequest({
 for (const { name, input, want } of [
   { name: 'opened', input: {}, want: 'true' },
   { name: 'reopened', input: { action: 'reopened' }, want: 'true' },
-  { name: 'base changed to dev', input: { action: 'edited' }, want: 'false' },
+  { name: 'base changed to dev', input: { action: 'edited', changes: { base: {} } }, want: 'false' },
   { name: 'base other than dev', input: { base: 'feature' }, want: 'false' },
   { name: 'fork', input: { head: 'someone/r' }, want: 'false' },
   { name: 'head without coverage.yml', input: { contentError: Object.assign(new Error('nf'), { status: 404 }) }, want: 'false' },
