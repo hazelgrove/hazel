@@ -80,6 +80,7 @@ let empty: t = {
   incr_eval: IncrEval.empty,
 };
 
+[@for_tests]
 let get_step_count = ({ step_count, _ }: t): int => step_count;
 
 /* Merge `ext` into `base`, shifting probe step bounds when the timelines
@@ -177,6 +178,7 @@ let finalized_probes = ({ probes, _ }) => Sample.Log.finalize(probes);
 
 let get_theorems = ({ theorems, _ }) => JoinList.to_list_rev(theorems);
 
+[@for_tests]
 let get_incr_eval = ({ incr_eval, _ }: t) => incr_eval;
 
 let update =

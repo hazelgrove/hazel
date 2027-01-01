@@ -126,6 +126,7 @@ let head_of = (ty: Typ.t): Typ.t => Typ.head(with_variables([ty]), ty);
 
 /* Direct counterpart to the constructor check in [refinement]. A
    signature in a payload can defer a check to that payload's cast. */
+[@for_tests]
 let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
   Option.is_some(meet_with_payload(head_of(ty_rec), ty));
 

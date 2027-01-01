@@ -174,6 +174,7 @@ let gen_float_literal: QCheck.Gen.t(float) =
  * a second (a fresh name can also be one of them), so binders and their uses
  * often meet; the rest are fresh. */
 let minimal_names = ref(false);
+[@for_tests]
 let with_minimal_names = (draw, st) =>
   Core.Ref.set_temporarily(minimal_names, true, ~f=() => draw(st));
 

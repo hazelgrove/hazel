@@ -126,12 +126,6 @@ let read:
   (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
   Typ.t;
 
-/* [read], in the syntax of types that have been read. A signature as written
-   cannot be in the answer, whatever [ty] is. */
-let part:
-  (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
-  Part.t;
-
 type reader = (Ctx.t, TPat.t, Typ.t) => option(t);
 let with_module:
   (Ctx.t, list(Mod.t), (~forward: bool, Ctx.t, reader) => 'a) => 'a;

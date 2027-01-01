@@ -3386,6 +3386,7 @@ let parse =
 
 /* The reference pass collects every level up front and never
    consults or updates the saved operands. */
+[@for_tests]
 let go_impl = (~masks=?, seg) => parse(~reuse=false, ~masks?, seg);
 let read = (~masks=?, seg) => parse(~reuse=true, ~masks?, seg);
 

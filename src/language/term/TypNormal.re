@@ -53,6 +53,7 @@ let normal_forms_in: Ctx.t => normal_forms = {
       ObjectTable.find_or_add(of_scope^, scope, () => new_normal_forms([]))
     };
 };
+[@for_tests]
 let forms_held = (ctx: Ctx.t): int => {
   let held = ({ named, applied, applied_to_own, _ }: normal_forms) =>
     Hashtbl.length(named)

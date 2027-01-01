@@ -10321,6 +10321,7 @@ let uexp_to_info_map = root(~pass=None, ~result=false);
 
 /* Outside of a let's passes, every info is wanted. The other arguments say
    where in a rule a pattern stands: outside, it stands on its own. */
+[@for_tests]
 let upat_to_info_map =
   upat_to_info_map(
     ~only_type=false,
@@ -10338,6 +10339,7 @@ let upat_to_info_map =
     ~refine_lists=true,
     ~seen=None,
   );
+[@for_tests]
 let utyp_to_info_map = utyp_to_info_map(~seen=?None, ~only_type=false);
 
 let check_program = (~pass, (ana, ctx, e, probe_ids)) => {

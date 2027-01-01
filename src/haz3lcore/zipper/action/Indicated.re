@@ -333,6 +333,7 @@ let presented = (info_map, ci) => {
   };
 };
 
+[@for_tests]
 let presented_ci =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
     : option(Language.Statics.Info.t) =>
@@ -348,6 +349,7 @@ let entry_value_of =
   Id.Map.find(info_map, Language.Any.rep_id(value));
 };
 
+[@for_tests]
 let entry_value = (z, map) => entry_value_of(index(z), map);
 
 /* While typing the last label of a type path one can still extend it. Offer

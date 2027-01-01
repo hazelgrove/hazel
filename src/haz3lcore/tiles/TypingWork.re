@@ -14,6 +14,7 @@ let check_cut = () => {
    Nested checks restore their caller's mode even on a refused key. */
 let reuse = ref(true);
 let incremental = () => reuse^;
+[@for_tests]
 let from_scratch = f => {
   let saved = reuse^;
   reuse := false;

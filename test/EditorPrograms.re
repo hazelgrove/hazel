@@ -82,7 +82,6 @@ let histories = (~root, shape, speed) => {
   |> set_print(print);
 };
 let edits = (~root, speed) => histories(~root, Fn.id, speed);
-let in_module = speed => histories(~root=Exp, _ => 2, speed);
 let start = (seg, left) =>
   Fn.apply_n_times(
     ~n=left,

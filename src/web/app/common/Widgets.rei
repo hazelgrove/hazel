@@ -35,16 +35,6 @@ let toggle:
     Virtual_dom__.Effect.t(unit)
   ) =>
   Virtual_dom.Vdom.Node.t;
-let toggle_named:
-  (
-    ~name: string=?,
-    ~tooltip: string=?,
-    string,
-    bool,
-    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.pointerEvent) =>
-    Virtual_dom__.Effect.t(unit)
-  ) =>
-  Virtual_dom.Vdom.Node.t;
 let file_select_button_named:
   (
     ~tooltip: string=?,

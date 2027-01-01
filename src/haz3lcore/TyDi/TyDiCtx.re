@@ -226,7 +226,9 @@ let applied_result = (position: ctr_position, name, ty) => {
 
 /* Expose the filter and the unpruned statics checks to the soundness law. */
 module For_testing = {
+  [@for_tests]
   let possible_constructor = possible_constructor;
+  [@for_tests]
   let accepts = (~pattern, scope, name, ty) => {
     let position = pattern ? pat_position(scope) : exp_position(scope);
     ctr_fits(position, name, ty)

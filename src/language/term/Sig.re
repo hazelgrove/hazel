@@ -15,6 +15,7 @@ include TermBase.Sig;
    that ocamldep could take for Term's Pat or TPat would close a cycle. */
 module Build = TempGrammar;
 
+[@for_tests]
 let fresh: term => t = IdTagged.fresh;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
@@ -541,6 +542,7 @@ let type_names =
 
 /* Whether two members are the same name of the same kind: values and
    modules share a namespace, type members have their own. */
+[@for_tests]
 let same_kind = (a: member, b: member) =>
   switch (a, b) {
   | (Val(x, _), Val(y, _))

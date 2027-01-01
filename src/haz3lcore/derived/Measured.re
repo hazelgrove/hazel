@@ -189,6 +189,7 @@ let empty = plain(empty_local);
 /* Inject a missing or incomplete tile for tests of drawing during an edit.
    The supplied positions are absolute, as returned by shards. Keep the
    shared line and all the other measurements intact. */
+[@for_tests]
 let with_test_shards = (m: t, id, data) => {
   let { index, _ } = m;
   let outside = index.outside;
@@ -335,6 +336,7 @@ let find_shards = (~msg="", t: Tile.t, map): Shards.t =>
   stored_shards(t, map) |> found("find_shards", ~msg, t.id);
 let find_w = (~msg="", w: Secondary.t, map): measurement =>
   find_w_opt(w, map) |> found("find_w", ~msg, w.id);
+[@for_tests]
 let find_g = (~msg="", g: Grout.t, map): measurement =>
   find_g_opt(g, map) |> found("find_g", ~msg, g.id);
 let find_p = (~msg="", p: Piece.t, map): measurement => {

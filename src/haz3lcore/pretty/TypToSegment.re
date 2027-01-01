@@ -74,6 +74,7 @@ let to_segment = ({ typ, written, settings }) =>
 let diff_ids = (~ctx: Ctx.t, ~against: t, t: t) =>
   Typ.diff(~ctx, against.typ, t.typ) |> Id.Set.of_list;
 
+[@for_tests]
 let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let { typ, _ } = prepare(~settings, typ);
   let ok = ref(true);
@@ -145,6 +146,7 @@ let shown_with_diff_ids =
   (to_segment(prepared), shown, ids);
 };
 
+[@for_tests]
 let typ_to_segment_with_diff_ids =
     (
       ~settings: ExpToSegment.Settings.t,

@@ -88,6 +88,7 @@ let rec split =
   };
 };
 
+[@for_tests]
 let combine_opt = (xs, ys) =>
   switch (List.zip(xs, ys)) {
   | Ok(xys) => Some(xys)
@@ -231,13 +232,6 @@ let map_alt: ('a => 'c, 'b => 'c, list('a), list('b)) => list('c) =
 };
 
 let interleave = (xs, ys) => map_alt(Fn.id, Fn.id, xs, ys);
-
-let map2_opt =
-    (f: ('a, 'b) => 'c, xs: list('a), ys: list('b)): option(list('c)) =>
-  switch (List.map2(~f, xs, ys)) {
-  | Ok(b) => Some(b)
-  | Unequal_lengths => None
-  };
 
 let rec zip_defaults =
         (xs: list('a), ys: list('b), default_x: 'a, default_y: 'b)

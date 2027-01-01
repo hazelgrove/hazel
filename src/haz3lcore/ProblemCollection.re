@@ -262,6 +262,7 @@ let collect_category =
 
 let categories = [Syntax, Hole, Static, Runtime, Warning];
 
+[@for_tests]
 let collect_all_problems = (ctx: problem_context): list(problem) => {
   categories
   @ [Projector]
@@ -417,5 +418,6 @@ let prepare = (~display_warnings, inputs) => {
   (counts, collection);
 };
 
+[@for_tests]
 let make = (~display_warnings, inputs) =>
   Lazy.force(snd(prepare(~display_warnings, inputs)));

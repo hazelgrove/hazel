@@ -1574,6 +1574,7 @@ and strip_any = (~keep=_ => false, a: Any.t): Any.t =>
 
 and strip_exp = (~keep, e: Exp.t): Exp.t =>
   strip_any(~keep, Exp(e)) |> Any.is_exp |> Option.value_exn;
+[@for_tests]
 let strip_exp = strip_exp(~keep=_ => false);
 
 /* Make the choice before taking out any binder. The scope walk

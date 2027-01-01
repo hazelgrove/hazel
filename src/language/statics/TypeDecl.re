@@ -1038,9 +1038,6 @@ let annotation = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
 let read = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   annotation(~any_kind?, ~known?, ctx, ty) |> Typ.unbound_to_unknown(ctx);
 
-let part = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Part.t =>
-  Part.of_typ(read(~any_kind?, ~known?, ctx, ty));
-
 let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
   decl.reexport
     ? ctx

@@ -400,6 +400,7 @@ let rows_with_blocks =
   segment_rows(~on_block, ~measured, ~shape_map, ~shape_init, segment)
   |> bridge;
 
+[@for_tests]
 let rows_of_segment = rows_with_blocks(~on_block=_ => ());
 
 /* --- Unified outline path construction ---

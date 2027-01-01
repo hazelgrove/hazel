@@ -1250,11 +1250,13 @@ let abbreviate_exp = (~show_implicit_quantifiers=?, ~render, ~available=12, e) =
     );
   (as_exp(x), seg, w);
 };
+[@for_tests]
 let abbreviate_pat = (~render, ~available=12, p) => {
   let (x, _, w) =
     shorten(~render=x => render(as_pat(x)), available, Pat(p));
   (as_pat(x), w);
 };
+[@for_tests]
 let abbreviate_typ = (~render, ~available=12, t) => {
   let (x, _, w) =
     shorten(~render=x => render(as_typ(x)), available, Typ(t));

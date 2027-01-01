@@ -400,6 +400,7 @@ let tiles_of_term = (~term_data, ~measured, (id, any_term)) => {
   };
 };
 
+[@for_tests]
 let tiles_data = (~term_data, ~terms, ~measured, tile) =>
   tiles_of_term(~term_data, ~measured, representative(~terms, tile));
 

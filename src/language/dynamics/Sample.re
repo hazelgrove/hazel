@@ -162,13 +162,16 @@ module Map = {
 
   let empty = Id.Map.empty;
 
+  [@for_tests]
   let lookup = (id, map) => Id.Map.find(map, id) |> Option.map(~f=List.rev);
 
+  [@for_tests]
   let fold = (f, map: t, init) =>
     Id.Map.fold(map, ~init, ~f=(~key as id, ~data as samples, acc) =>
       f(id, List.rev(samples), acc)
     );
 
+  [@for_tests]
   let finalize = (map: t): t => Id.Map.map(map, ~f=List.rev);
 };
 
@@ -870,6 +873,7 @@ module Selection = {
 
   /* Select samples to display based on cursor position and window mode.
    * Pure function - offset is passed in and new offset returned. */
+  [@for_tests]
   let select =
       (
         ~mode: Window.mode,
