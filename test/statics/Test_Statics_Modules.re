@@ -6608,6 +6608,7 @@ let tests = (
             List.exists(items, ~f=item =>
               List.mem(Language.Mod.labels(item), "x", ~equal=String.equal)
             )
+          /* Only the literal argument defining x carries the view we inspect. */
           | _ => false;
         let is_sealed_a0 =
           fun
