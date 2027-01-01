@@ -34,11 +34,19 @@ let variable_binding = ((x, place)) =>
     }
   );
 
+/* A type parameter cannot replace a value parameter, even when both
+   positions have names and only one is used. */
+[@deriving eq]
+type slot_kind =
+  | Value
+  | Type;
+
 let binding_slots = (info: Info.t) => {
+  let values_of = p => List.map(Pat.binding_slots(p), ~f=b => (Value, b));
+  let types = List.map(~f=b => (Type, b));
   let annotation = t =>
-    List.map(
-      ImplicitQuantification.annotation_slots(t),
-      ~f=Option.bind(~f=variable_binding),
+    List.map(ImplicitQuantification.annotation_slots(t), ~f=v =>
+      (Type, Option.bind(v, ~f=variable_binding))
     );
   let annotations = p => annotation(ImplicitQuantification.written_type(p));
   let values = p =>
@@ -49,22 +57,22 @@ let binding_slots = (info: Info.t) => {
       let (_, def) = SugaredLet.desugar(p, Exp.temp(EmptyHole));
       let (head, own) =
         ImplicitQuantification.quantify_pat(~ctx=Info.ctx_of(info), ~def, f);
-      Pat.binding_slots(f)
+      values_of(f)
       @ List.concat_map(args, ~f=param =>
           switch (param) {
-          | SugaredLet.Values(p) => Pat.binding_slots(p)
-          | Types(tp) => type_bindings(TPat.binders_of(tp))
+          | SugaredLet.Values(p) => values_of(p)
+          | Types(tp) => types(type_bindings(TPat.binders_of(tp)))
           }
         )
-      @ List.map(own, ~f=variable_binding)
+      @ List.map(own, ~f=v => (Type, variable_binding(v)))
       @ annotations(head)
       @ Option.value_map(ret, ~default=[], ~f=annotation);
-    | None => Pat.binding_slots(p) @ annotations(p)
+    | None => values_of(p) @ annotations(p)
     };
   switch (info) {
   | InfoPat({ user_term, _ }) => values(user_term)
   | InfoMPat({ user_term, _ }) => values(MPat.to_pat(user_term))
-  | InfoTPat({ user_term, _ }) => type_names(~params=true, user_term)
+  | InfoTPat({ user_term, _ }) => types(type_names(~params=true, user_term))
   | InfoExp(_)
   | InfoTyp(_)
   | InfoLabel(_)
@@ -79,10 +87,11 @@ let binding_slots = (info: Info.t) => {
 let changes = (before, after): result(list(change), string) => {
   let old_slots = binding_slots(before);
   let new_slots = binding_slots(after);
-  let old_bindings = List.filter_opt(old_slots);
-  let new_bindings = List.filter_opt(new_slots);
-  let same_slot = (a, b) =>
-    Bool.equal(Option.is_some(a), Option.is_some(b));
+  let old_bindings = List.filter_map(old_slots, ~f=snd);
+  let new_bindings = List.filter_map(new_slots, ~f=snd);
+  let same_slot = ((ka, a), (kb, b)) =>
+    equal_slot_kind(ka, kb)
+    && Bool.equal(Option.is_some(a), Option.is_some(b));
   if (List.is_empty(old_bindings)) {
     /* Naming a hole or wildcard has no existing uses to rewrite. */
     Ok(
@@ -94,7 +103,7 @@ let changes = (before, after): result(list(change), string) => {
     );
   } else if (List.length(old_bindings) == List.length(new_bindings)) {
     Error(
-      "Cannot rewrite use sites: keep type parameter holes, pattern holes and wildcards in the same positions.",
+      "Cannot rewrite use sites: keep value and type parameters, type parameter holes, pattern holes and wildcards in the same positions.",
     );
   } else {
     let describe = bindings => {

@@ -4544,6 +4544,14 @@ let rename_and_path_safety_tests = (
         );
       },
     ),
+    test_case("a value parameter cannot replace a type parameter", `Quick, () =>
+      expect_failure_mentioning(
+        "let f@<a>(x) = x in f",
+        Update(Pattern, "f", "f(y, z)"),
+        ["value and type parameters"],
+        "different parameter kinds",
+      )
+    ),
     test_case("a wildcard or hole keeps its argument position", `Quick, () =>
       List.iter(
         ["_", "?"],
