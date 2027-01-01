@@ -140,6 +140,37 @@ let test_populates_entries = () => {
   );
 };
 
+/* The body of a let inherits the changed name that the let's check found,
+   up to the last let that reads it: what follows is reused. */
+let test_reuses_after_the_last_read = () =>
+  List.iter(
+    [
+      "let edit = 1 in let y = 0 in let w = edit in let z = 5 in z + y",
+      "let edit = 1 in let y = 0 in let edit = edit in let z = 5 in z + y",
+      "let edit = 1 in let y = 0 in let (w, edit) = (edit, 2) in let z = 5 in z + y",
+    ],
+    ~f=code => {
+      let exp = parse_exp(code);
+      let edited = replace_int_lit(~from=1, ~to_=7, exp);
+      let rec let_z = (e: Exp.t) =>
+        switch (e.term) {
+        | Let({ term: Var("z"), _ }, _, _) => e
+        | Let(_, _, body) => let_z(body)
+        | _ => fail("no let binds z in " ++ code)
+        };
+      let (_, _, prev) = eval_incr(exp);
+      let (_, _, incr) = eval_incr(~prev, edited);
+      let reused = e => Id.Map.mem(incr.reused, Exp.rep_id(e));
+      check(
+        bool,
+        "the program is not reused: " ++ code,
+        false,
+        reused(edited),
+      );
+      check(bool, "let z is reused: " ++ code, true, reused(let_z(edited)));
+    },
+  );
+
 let eval_info_of_statics = StandaloneProgram.eval_info;
 
 /* What a run reused, as it notes it: an expression reused as a whole is there,
@@ -160,7 +191,7 @@ let test_add_stream_keeps_the_streams_entry = () => {
           prev_program_term: parse_exp("1"),
           prev_ascribed: None,
           prev_dependencies: {
-            scope: empty_reuse_map,
+            scope: empty_scope,
             names: [],
           },
           prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
@@ -2560,7 +2591,7 @@ let agrees_with_filtered_scopes =
   open IncrEval;
   module M = Util.Maps.StringMap;
   let used = ({ scope, names }: dependencies) =>
-    M.filter_keys(scope, ~f=name =>
+    M.filter_keys(scope.bindings, ~f=name =>
       List.Assoc.mem(names, name, ~equal=String.equal)
     );
   let recorded =
@@ -2572,10 +2603,12 @@ let agrees_with_filtered_scopes =
     );
   Bool.equal(
     M.equal(Poly.equal, recorded, used(now)),
-    dependencies_hold(
-      ~same_typ=Equality.syntactic.typ,
-      remember_dependencies(before),
-      now,
+    Option.is_none(
+      changed_dependency(
+        ~same_typ=Equality.syntactic.typ,
+        remember_dependencies(before),
+        now,
+      ),
     ),
   );
 };
@@ -2606,7 +2639,7 @@ let qcheck_dependencies = {
     (((a, b), (xs, ys))) => {
       let scope = apply(empty_reuse_map, a);
       let before = {
-        scope,
+        scope: bind(scope, empty_scope),
         names: names(xs),
       };
       let clean =
@@ -2616,10 +2649,19 @@ let qcheck_dependencies = {
             flag: Clean,
           }
         );
+      /* The same definitions, now bound by other parts of them */
+      let moved =
+        Util.Maps.StringMap.map(clean, ~f=(p: provenance) =>
+          {
+            ...p,
+            path: [ConsHead],
+          }
+        );
       List.for_all(
         [
           scope,
           clean,
+          moved,
           apply(clean, b),
           Util.Maps.StringMap.remove(clean, "0"),
         ],
@@ -2628,7 +2670,7 @@ let qcheck_dependencies = {
           agrees_with_filtered_scopes(
             before,
             {
-              scope,
+              scope: bind(scope, empty_scope),
               names: names(keys),
             },
           )
@@ -4563,6 +4605,11 @@ let tests = (
   module_annotation_edits
   @ [
     test_case(
+      "What follows the last read of an edited name is reused",
+      `Quick,
+      test_reuses_after_the_last_read,
+    ),
+    test_case(
       "only the same environment shares its clean bindings",
       `Quick,
       () => {
@@ -4570,7 +4617,8 @@ let tests = (
         let base = Builtins.env_init;
         let original = clean(base);
         let more = Environment.extend(base, ("local", parse_exp("1")));
-        let has_local = env => Util.Maps.StringMap.mem(clean(env), "local");
+        let has_local = env =>
+          Util.Maps.StringMap.mem(clean(env).bindings, "local");
         check(bool, "extended", true, has_local(more));
         check(bool, "original", false, has_local(base));
         check(bool, "empty", false, has_local(Environment.empty));

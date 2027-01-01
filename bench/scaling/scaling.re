@@ -155,6 +155,10 @@ let known: list(exception_) = {
     /* The fast parser (menhirParser) has no derivations, so these are typed in a
        character at a time. */
     hold(2., Parse, ["nested derivations"]),
+    /* The n names read at the end are free in the body of each let. Statics
+       collects them, with their uses, at every one (CoCtx.union). */
+    hold(2., Statics, ["name read at the end"]),
+    hold(2., Edit, ["name read at the end"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of

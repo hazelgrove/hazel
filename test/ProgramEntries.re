@@ -94,6 +94,8 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
           }
         )
       )
+    /* IncrEval.reuse_check tests the reads of a definition on behalf of a
+       let only. What every entry must have, of any form, check_entry asks. */
     | _ => ()
     };
   let check_entry = (e, probes, reads) => {

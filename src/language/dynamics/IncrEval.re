@@ -29,17 +29,55 @@ type provenance = {
   flag,
 };
 
-/* StringMap rather than VarMap: remove_pat_bindings runs at every binder
- * over a map seeded with the whole builtins env, so lookups/removals must
- * not walk an assoc list. */
+/* StringMap rather than VarMap: every binder adds to a map seeded with
+ * the whole builtins env, so that must not walk an assoc list. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type reuse_map = Maps.StringMap.t(provenance);
 
 let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
+/* The bindings at an expression, and how the last pattern around it made
+   them, so that scopes can move with their entries (rebase). */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type scope = {
+  bindings: reuse_map,
+  /* how many patterns around the expression bind names */
+  depth: int,
+  binder: option(binder),
+}
+and binder = {
+  added: reuse_map,
+  around: scope,
+};
+
+let scope_of = (bindings: reuse_map): scope => {
+  bindings,
+  depth: 0,
+  binder: None,
+};
+let empty_scope = scope_of(empty_reuse_map);
+
+/* The scope inside a pattern that makes these bindings */
+let bind = (added: reuse_map, around: scope): scope =>
+  Maps.StringMap.is_empty(added)
+    ? around
+    : {
+      bindings:
+        Maps.StringMap.merge_skewed(
+          around.bindings, added, ~combine=(~key as _, _outer, inner) =>
+          inner
+        ),
+      depth: around.depth + 1,
+      binder:
+        Some({
+          added,
+          around,
+        }),
+    };
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type dependencies = {
-  scope: reuse_map,
+  scope,
   names: CoCtx.t,
 };
 
@@ -163,22 +201,77 @@ let merge_outbox =
     },
 };
 
-let copy_descendant_entries =
-    (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
+/* Dependencies recorded under an entry in scope `from` that is reused in
+   scope `into`, as if recorded there. The reuse check found that all the
+   entry reads is bound alike in both; what is bound inside is put back.
+   So a cache holds the scopes of one evaluation, however many edits
+   its entries are from, and they share their common parts. */
+let rebase = (~from: scope, ~into: scope): (dependencies => dependencies) => {
+  let moved = ObjectTable.create();
+  let rec move = (inside, scope) => {
+    let put_back = base =>
+      List.fold(
+        inside,
+        ~init=base,
+        ~f=(around, (scope, added)) => {
+          let scope' = bind(added, around);
+          ObjectTable.set(moved, scope, scope');
+          scope';
+        },
+      );
+    switch (ObjectTable.find(moved, scope), scope.binder) {
+    | (Some(scope'), _) => put_back(scope')
+    | (None, Some({ added, around })) when scope.depth > from.depth =>
+      move([(scope, added), ...inside], around)
+    | (None, Some(_) | None) => put_back(into)
+    };
+  };
+  ({ scope, names }) => {
+    scope:
+      switch (names) {
+      /* These hold no more than the bindings read (remember_dependencies). */
+      | []
+      | [_] => {
+          ...scope,
+          depth: scope.depth - from.depth + into.depth,
+        }
+      | [_, _, ..._] => move([], scope)
+      },
+    names,
+  };
+};
+
+/* The entries that a reuse of `entry` keeps: its own and those of all the
+   expressions in it, which are not evaluated. */
+let keep_entries =
+    (
+      ~id as root_id: Id.t,
+      ~scope: scope,
+      ~prev: t('state),
+      entry: entry('state),
+      incr: t('state),
+    )
     : t('state) => {
-  let acc = ref(incr);
+  let rebase = rebase(~from=entry.prev_dependencies.scope, ~into=scope);
+  let rebased = entry => {
+    ...entry,
+    prev_dependencies: rebase(entry.prev_dependencies),
+  };
+  let acc = ref(add_reused(root_id, rebased(entry), incr));
   /* A module item can start a cached suffix. */
   let copy = (continue, e: IdTagged.t(_)) => {
     let sub_id = IdTagged.rep_id(e);
     if (!Id.equal(sub_id, root_id)) {
       switch (Id.Map.find(prev.entries, sub_id)) {
-      | Some(sub_entry) => acc := add_entry(sub_id, sub_entry, acc^)
+      | Some(sub_entry) =>
+        acc := add_entry(sub_id, rebased(sub_entry), acc^)
       | None => ()
       };
     };
     continue(e);
   };
-  let _ = TermBase.Exp.map_term(~f_exp=copy, ~f_mod=copy, root);
+  let _ =
+    TermBase.Exp.map_term(~f_exp=copy, ~f_mod=copy, entry.prev_program_term);
   acc^;
 };
 
@@ -289,53 +382,68 @@ let equal_reuse_map =
    Closed terms and single reads need no whole scope. In particular, a
    module of constants would otherwise send the scope after each member
    and all the builtins back from the worker (PerfBudgets.module_cache_test). */
-let closed = {
-  scope: empty_reuse_map,
-  names: [],
-};
-let remember_dependencies = ({ scope, names } as deps) =>
+let remember_dependencies = ({ scope, names } as deps) => {
+  let only = (bindings, names) => {
+    scope: {
+      bindings,
+      depth: scope.depth,
+      binder: None,
+    },
+    names,
+  };
+  let closed = only(empty_reuse_map, []);
   switch (names) {
   | [] => closed
   | [(name, _)] =>
-    switch (Maps.StringMap.find(scope, name)) {
+    switch (Maps.StringMap.find(scope.bindings, name)) {
     | None => closed
-    | Some(binding) => {
-        scope: Maps.StringMap.set(empty_reuse_map, ~key=name, ~data=binding),
-        names: [(name, [])],
-      }
+    | Some(binding) =>
+      only(
+        Maps.StringMap.set(empty_reuse_map, ~key=name, ~data=binding),
+        [(name, [])],
+      )
     }
   | [_, _, ..._] => deps
   };
+};
 
-/* Only the current dirty flags matter: a binding evaluated afresh when
-   the entry was made can have been reused this time. */
-let dependencies_hold = (~same_typ, before, now) => {
-  let same_binding = name =>
+/* A name whose binding is another one now, or was evaluated again. Only
+   the current dirty flags matter: a binding evaluated afresh when the
+   entry was made can have been reused this time. */
+let changed_dependency = (~same_typ, before, now): option(string) => {
+  let changed = name =>
     switch (
-      Maps.StringMap.find(before.scope, name),
-      Maps.StringMap.find(now.scope, name),
+      Maps.StringMap.find(before.scope.bindings, name),
+      Maps.StringMap.find(now.scope.bindings, name),
     ) {
-    | (None, None) => true
+    | (None, None) => false
     | (Some(old), Some(current)) =>
-      equal_flag(current.flag, Clean) && same_origin(~same_typ, old, current)
+      !equal_flag(current.flag, Clean)
+      || !same_origin(~same_typ, old, current)
     | (Some(_), None)
-    | (None, Some(_)) => false
+    | (None, Some(_)) => true
     };
   /* Info.program can include extra names. When the lists differ, compare
      the sets of bound names, ignoring order, repetitions and missing names
      (including $e and $v in filters). */
   let bound = ({ scope, names }) =>
     List.fold(names, ~init=String.Set.empty, ~f=(set, (name, _)) =>
-      Maps.StringMap.mem(scope, name) ? Set.add(set, name) : set
+      Maps.StringMap.mem(scope.bindings, name) ? Set.add(set, name) : set
     );
   let rec check = (xs, ys) =>
     switch (xs, ys) {
-    | ([], []) => true
+    | ([], []) => None
     | ([(x, _), ...xs], [(y, _), ...ys]) when String.equal(x, y) =>
-      same_binding(x) && check(xs, ys)
+      changed(x) ? Some(x) : check(xs, ys)
     | _ =>
-      let names = bound(before);
-      Set.equal(names, bound(now)) && Set.for_all(names, ~f=same_binding);
+      let (before, now) = (bound(before), bound(now));
+      Option.first_some(
+        Set.choose(Set.diff(before, now)),
+        Option.first_some(
+          Set.choose(Set.diff(now, before)),
+          Set.find(now, ~f=changed),
+        ),
+      );
     };
   check(before.names, now.names);
 };
@@ -363,17 +471,10 @@ let clean_bindings = (env: Environment.t(Exp.t)): reuse_map =>
 let clean_reuse_map_of_env = {
   let maps = ObjectTable.create();
   fun
-  | Environment.Empty => empty_reuse_map
+  | Environment.Empty => empty_scope
   | (E(_) | Fact(_)) as env =>
-    ObjectTable.find_or_add(maps, env, () => clean_bindings(env));
+    ObjectTable.find_or_add(maps, env, () => scope_of(clean_bindings(env)));
 };
-
-let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map =>
-  List.fold_left(
-    ~f=(acc, name) => Maps.StringMap.remove(acc, name),
-    ~init=reuse_map,
-    Pat.bound_vars(pat),
-  );
 
 let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
   let rec go =
@@ -430,50 +531,25 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
   go([], pat) |> Maps.StringMap.of_list;
 };
 
-let with_pat_provenance =
-    (~source_id: Id.t, ~flag: flag, pat: Pat.t, reuse_map: reuse_map)
-    : reuse_map =>
-  /* Domains are disjoint: remove_pat_bindings removes exactly the names
-   * pat_provenance produces. Prefer the pattern's entry regardless. */
-  Maps.StringMap.merge_skewed(
-    remove_pat_bindings(pat, reuse_map),
-    pat_provenance(~source_id, ~flag, pat),
-    ~combine=(~key as _, _outer, from_pat) =>
-    from_pat
-  );
-
 let update_maps_after_binding =
-    (~rhs_reused: bool, ~source_id: Id.t, pat: Pat.t, ~reuse_map: reuse_map)
-    : reuse_map => {
-  let flag = rhs_reused ? Clean : Dirty;
-  with_pat_provenance(~source_id, ~flag, pat, reuse_map);
-};
-
-/* A change can propagate through a chain of definitions. Test the reads
-   of the definition first: finding a dirty one among the reads of the
-   whole remaining body at every let can take quadratic work. let_finish
-   includes these names in the let except for recursive bindings
-   (ProgramEntries checks this). An inserted cast can leave those names
-   in the definition's entry. Leave them to the full comparison. */
-let definition_is_dirty = (eval_info, scope, pat, rhs) =>
-  Option.exists(
-    EvalInfo.find_opt(Exp.rep_id(rhs), eval_info),
-    ~f=def => {
-      let dirty = ((name, _)) =>
-        Option.exists(Maps.StringMap.find(scope, name), ~f=p =>
-          equal_flag(p.flag, Dirty)
-        );
-      Option.exists(List.find(def.co_ctx, ~f=dirty), ~f=((name, _)) =>
-        !List.mem(Pat.bound_vars(pat), name, ~equal=String.equal)
-      );
-    },
+    (~rhs_reused: bool, ~source_id: Id.t, pat: Pat.t, ~reuse_map: scope)
+    : scope =>
+  bind(
+    pat_provenance(~source_id, ~flag=rhs_reused ? Clean : Dirty, pat),
+    reuse_map,
   );
+
+/* Expressions found to read a binding that changed, each with the name,
+   before evaluation reaches them. One table for each evaluation. */
+type stale = Stdlib.Hashtbl.t(Id.t, string);
+let nothing_stale = (): stale => Stdlib.Hashtbl.create(16);
 
 let reuse_check =
     (
       ~same: Equality.equality,
+      ~stale: stale,
       ~prev: t('state),
-      ~scope: reuse_map,
+      ~scope: scope,
       ~eval_info: EvalInfo.t,
       ~program: EvalInfo.entry,
       ~ascribed: option(Typ.t),
@@ -491,8 +567,8 @@ let reuse_check =
          entry.prev_probe_targets,
          program.probe_targets,
        );
-  let same_bindings = () =>
-    dependencies_hold(
+  let changed_dependency = () =>
+    changed_dependency(
       ~same_typ=same.typ,
       entry.prev_dependencies,
       {
@@ -500,16 +576,61 @@ let reuse_check =
         names: program.co_ctx,
       },
     );
-  /* Reject dirty inputs before comparing potentially large annotations
-     (nested modules). At a let check the definition first, leaving the
-     reads of the entire remaining body until the program matches. */
   let holds =
     switch (program.program_term.term) {
-    | Let(pat, rhs, _) =>
-      !definition_is_dirty(eval_info, scope, pat, rhs)
-      && same_program()
-      && same_bindings()
-    | _ => same_bindings() && same_program()
+    /* A change can propagate through a chain of definitions, or be read
+       only at the end of one. Going through the reads of the whole
+       remaining body at every let can take quadratic work. So test the
+       reads of the definition first, and tell the body what the let
+       found in it. */
+    | Let(pat, rhs, body) =>
+      let definition =
+        EvalInfo.find_opt(Exp.rep_id(rhs), eval_info)
+        |> Option.map(~f=(def: EvalInfo.entry) => def.co_ctx);
+      let bound_here = name =>
+        List.mem(Pat.bound_vars(pat), name, ~equal=String.equal);
+      /* let_finish includes the reads of the definition in the let except
+         for recursive bindings (ProgramEntries checks this). An inserted
+         cast can leave those names in the definition's entry. Leave them
+         to the full comparison. */
+      let definition_is_dirty = () =>
+        definition
+        |> Option.bind(
+             ~f=
+               List.find(~f=((name, _)) =>
+                 Option.exists(
+                   Maps.StringMap.find(scope.bindings, name), ~f=p =>
+                   equal_flag(p.flag, Dirty)
+                 )
+               ),
+           )
+        |> Option.exists(~f=((name, _)) => !bound_here(name));
+      /* What the let reads and the definition does not, the body reads. */
+      let pass_on = name =>
+        if (Option.exists(definition, ~f=reads =>
+              !VarMap.contains(reads, name)
+            )
+            && !bound_here(name)) {
+          Stdlib.Hashtbl.replace(stale, Exp.rep_id(body), name);
+        };
+      switch (Stdlib.Hashtbl.find_opt(stale, id)) {
+      | Some(name) =>
+        pass_on(name);
+        false;
+      | None =>
+        !definition_is_dirty()
+        && same_program()
+        && {
+          let changed = changed_dependency();
+          Option.iter(changed, ~f=pass_on);
+          Option.is_none(changed);
+        }
+      };
+    /* Both checks are required of every expression, whatever its form, and
+       their order only saves work: reject changed inputs before comparing
+       potentially large annotations (nested modules). Only a let has reads
+       of its own to test before those of the rest of the program. */
+    | _ => Option.is_none(changed_dependency()) && same_program()
     };
   Option.some_if(holds, entry);
 };

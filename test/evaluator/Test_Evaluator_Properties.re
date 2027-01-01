@@ -892,9 +892,49 @@ let run_of = (ids, (result, state: EvaluatorState.t)): SameResults.run => {
     ),
 };
 
+/* An expression has the same depth, and the names it reads the same
+   bindings, whether its entry is new or was reused. */
+let same_dependencies =
+    (fresh: IncrEval.dependencies, kept: IncrEval.dependencies): bool => {
+  let read = ({ scope, names }: IncrEval.dependencies) =>
+    Util.Maps.StringMap.filteri(scope.bindings, ~f=(~key as name, ~data as _) =>
+      Util.VarMap.contains(names, name)
+    )
+    |> Util.Maps.StringMap.map(~f=(p: IncrEval.provenance) =>
+         {
+           ...p,
+           flag: Clean,
+         }
+       );
+  Int.equal(fresh.scope.depth, kept.scope.depth)
+  && IncrEval.equal_reuse_map(
+       ~same_typ=Equality.syntactic_with_annotations.typ,
+       read(fresh),
+       read(kept),
+     );
+};
+
+/* The entries of two caches for one program */
+let check_same_dependencies =
+    (msg, ~fresh: EvaluatorState.incr_eval, kept: EvaluatorState.incr_eval) =>
+  Id.Map.iteri(kept.entries, ~f=(~key as id, ~data as entry) =>
+    switch (Id.Map.find(fresh.entries, id)) {
+    | Some(now)
+        when
+          !same_dependencies(now.prev_dependencies, entry.prev_dependencies) =>
+      failf(
+        "%s: the kept entry of %s has other dependencies than a new one",
+        msg,
+        QCheck_Util.show_core_exp(entry.prev_program_term),
+      )
+    | Some(_)
+    | None => ()
+    }
+  );
+
 /* Runs the programs in turn, each with the cache of the run before it, and
    checks that each after the first gives what it gives from scratch, its test
-   reports and probe samples included. Skips and `require_comparison` as above. */
+   reports, probe samples and the dependencies in its cache included. Skips and `require_comparison` as above. */
 let check_incremental_runs =
     (
       ~step_limit: int=10000,
@@ -972,6 +1012,11 @@ let check_incremental_runs =
             ids,
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
+          );
+          check_same_dependencies(
+            msg,
+            ~fresh=state_fresh.incr_eval,
+            state_incr.incr_eval,
           );
           on_compared(before, exp, elab, state_incr);
           go(~prev=Some((exp, state_incr.incr_eval)), rest);

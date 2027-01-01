@@ -1547,6 +1547,41 @@ let module_cache_test = () => {
   );
 };
 
+/* However many edits the entries of a cache are from, it keeps the scopes of
+   one evaluation. As between the worker and the page, Marshal copies the
+   cache after each edit, so entries of different runs share nothing of
+   their own: a third allows for that. */
+let edited_cache_test = () => {
+  let n = 16;
+  let exp =
+    List.init(n, ~f=i =>
+      Printf.sprintf("let a%d = x + y + %d in ", i, 1000 + i)
+    )
+    |> String.concat;
+  let exp = AtOnce.exp("let x = 1 in let y = 2 in " ++ exp ++ "0");
+  let size = cache => String.length(Stdlib.Marshal.to_string(cache, []));
+  let copy = (cache: EvaluatorState.incr_eval): EvaluatorState.incr_eval =>
+    Stdlib.Marshal.from_string(Stdlib.Marshal.to_string(cache, []), 0);
+  let (_, cache, _) = work(exp);
+  let (edited, cache) =
+    List.fold(
+      List.init(n, ~f=Fun.id),
+      ~init=(exp, cache),
+      ~f=((exp, prev), i) => {
+        let edited = replace_int_lit(~from=1000 + i, ~to_=2000 + i, exp);
+        let (_, cache, _) = work(~prev=copy(prev), edited);
+        (edited, cache);
+      },
+    );
+  let (_, fresh, _) = work(edited);
+  within_budget(
+    "Cache after 16 edits",
+    ~what=Bytes,
+    ~budget=size(fresh) * 4 / 3,
+    size(cache),
+  );
+};
+
 let tests = (
   "PerfBudgets",
   /* Measure a cold parse before other tests fill MakeTerm's program
@@ -1556,6 +1591,7 @@ let tests = (
   @ [
     test_case("Probe candidates stay small", `Quick, probe_test),
     test_case("Module cache size", `Quick, module_cache_test),
+    test_case("Cache size after edits", `Quick, edited_cache_test),
     test_case("Edit of a shadowed member", `Quick, shadowed_member_test),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",

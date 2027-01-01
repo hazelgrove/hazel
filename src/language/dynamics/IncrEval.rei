@@ -21,9 +21,24 @@ type provenance = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type reuse_map = Util.Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map;
+/* The bindings at an expression, and how they came about. `bind` is the
+   scope inside a pattern that makes the given bindings. */
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type scope = {
+  bindings: reuse_map,
+  depth: int,
+  binder: option(binder),
+}
+and binder = {
+  added: reuse_map,
+  around: scope,
+};
+let empty_scope: scope;
+let bind: (reuse_map, scope) => scope;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type dependencies = {
-  scope: reuse_map,
+  scope,
   names: CoCtx.t,
 };
 
@@ -63,7 +78,6 @@ let empty_outbox: outbox('state);
 let is_empty: t('state) => bool;
 let outbox_is_empty: outbox('state) => bool;
 let add_entry: (Util.Id.t, entry('state), t('state)) => t('state);
-let add_reused: (Util.Id.t, entry('state), t('state)) => t('state);
 let add_outbox_entry:
   (Util.Id.t, entry('state), outbox('state)) => outbox('state);
 let add_outbox_reused:
@@ -72,25 +86,37 @@ let set_outbox_current:
   (~id: Util.Id.t, ~state: 'state, outbox('state)) => outbox('state);
 let add_stream: (t('state), t('state)) => t('state);
 let merge_outbox: (outbox('state), outbox('state)) => outbox('state);
-let copy_descendant_entries:
-  (~root_id: Util.Id.t, ~root: Exp.t, ~prev: t('state), t('state)) =>
+/* Add an entry reused in `scope`, and those of all in it, from `prev`. */
+let keep_entries:
+  (
+    ~id: Util.Id.t,
+    ~scope: scope,
+    ~prev: t('state),
+    entry('state),
+    t('state)
+  ) =>
   t('state);
 let visible_ids: (~finished: t('state), t('state)) => list(Util.Id.t);
 let frozen_ids: t('state) => list(Util.Id.t);
 /* Whether two reuse maps bind the same names in the same way. */
 let equal_reuse_map:
   (~same_typ: (Typ.t, Typ.t) => bool, reuse_map, reuse_map) => bool;
-let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;
+let clean_reuse_map_of_env: Environment.t(Exp.t) => scope;
 let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
-  (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
-  reuse_map;
+  (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: scope) => scope;
 /* Keep just what the next evaluation needs, without walking the names. */
 let remember_dependencies: dependencies => dependencies;
-/* Whether the same names are bound to the same sources and paths,
-   and all those bindings are clean in the current scope. */
-let dependencies_hold:
-  (~same_typ: (Typ.t, Typ.t) => bool, dependencies, dependencies) => bool;
+/* A name read whose binding has another source or path than before, or is
+   dirty in the current scope. None if the dependencies still hold. */
+let changed_dependency:
+  (~same_typ: (Typ.t, Typ.t) => bool, dependencies, dependencies) =>
+  option(string);
+
+/* What the checks of one evaluation tell each other, so that a chain of
+   lets is not searched at each of them for the same changed binding. */
+type stale;
+let nothing_stale: unit => stale;
 
 /* The previous run's entry for an expression, if it still holds. `program` is
    what the program has there now, and `ascribed` the type of the ascription
@@ -110,8 +136,9 @@ let dependencies_hold:
 let reuse_check:
   (
     ~same: Equality.equality,
+    ~stale: stale,
     ~prev: t('state),
-    ~scope: reuse_map,
+    ~scope: scope,
     ~eval_info: EvalInfo.t,
     ~program: EvalInfo.entry,
     ~ascribed: option(Typ.t),
