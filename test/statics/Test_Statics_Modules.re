@@ -4622,10 +4622,20 @@ let test_sig_type_shadows_outer_member =
   );
 
 let test_sig_type_refers_forward =
-  reports_errors(
-    1,
+  Alcotest.test_case(
     "A later type determines the mismatch at a use of the earlier one",
-    {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|},
+    `Quick,
+    () => {
+      let source = {|type S = { type A = B; type B = Int; type C = A; let x : C } in fun (m : S) -> (m.x : Bool)|};
+      let check = (where, marks) =>
+        Alcotest.(check(list(string)))(
+          where,
+          ["ExpectationMismatch"],
+          List.map(marks, ~f=Language.Mark.Variants.to_name),
+        );
+      check("at m.x", marks_at(source, is_dot));
+      check("in the whole program", marks_of(source));
+    },
   );
 
 let test_sig_recursive_sig_member =
