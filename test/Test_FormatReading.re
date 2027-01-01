@@ -790,6 +790,14 @@ let tests = [
           };
         },
       ),
+      test_case("an unfinished case with a binding still formats", `Quick, () => {
+        let z = Test_Editing.parse_text("case let x = 1 in f(x) | ( 1 ,  2 ) => 3");
+        List.iter([20, 80], ~f=width => {
+          let out = Option.value_exn(at_width(width, z));
+          check(bool, "same reading", true, same_reading(z, out));
+          check(string, "normalized pattern", "case let x = 1 in\n  f(x) | (1, 2) => 3", text(out));
+        });
+      }),
       example(
         ~expected="case x\n| 1 => 2 + 3\n 4",
         "missing end",
