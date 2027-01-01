@@ -122,6 +122,8 @@ let argument_label = (arg: Exp.t): option(Label.t) => {
   | LabelLit(name) => label(Label(name))
   | EmptyHole => label(EmptyHole)
   | Invalid("_") => label(ExplicitNonlabel)
+  /* Only a literal name, a hole and the rejected underscore have label
+     syntax. No computed expression can supply a name. */
   | _ => None
   };
 };
