@@ -22,6 +22,13 @@ let rec pos_split_last =
       (i', Children(i, p));
     };
 
+// Inverse of `pos_split_last`: the child `i` of the node at `pos`.
+let rec pos_child = (pos, i) =>
+  switch (pos) {
+  | Value => Children(i, Value)
+  | Children(j, pos) => Children(j, pos_child(pos, i))
+  };
+
 let rec farthest_cond = (f, Node(_, c)) =>
   fun
   | _ when List.is_empty(c) => Value

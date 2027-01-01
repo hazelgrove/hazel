@@ -32,14 +32,15 @@ let default_settings = {
   statics: true,
 };
 
-/* An action reads its pre-state's statics. They are built anew each time:
- * their ids are the state's own, and two parses of one text differ in ids. */
+/* Read the action's own pre-state as source, as in CellEditor. A result
+   has already been elaborated, but source can have open signatures.
+   Build anew because two parses of one text differ in ids. */
 let statics_of =
     (~settings: Language.CoreSettings.t, ~root=Sort.Exp, z: Zipper.t)
     : CachedStatics.t =>
   CachedStatics.init_from_term(
     ~settings,
-    ~is_dynamic_term=true,
+    ~is_dynamic_term=false,
     MakeTerm.from_zip_for_sem(z, ~root).term,
   );
 
@@ -106,8 +107,7 @@ let perform =
     actions,
   );
 
-let string_to_ltr_actions = (s: string): list(Action.t) =>
-  s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
+let string_to_ltr_actions = EditorKeys.typed;
 
 let mv_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
@@ -355,6 +355,21 @@ let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
 
 let basic_tests = [
   test(
+    ~name="Two sum signs leave a space for the missing variant",
+    ~acts=mk({|type  = + +C in ¦|}),
+    ~goal={|type?  = + ?+C in ¦?|},
+  ),
+  test(
+    ~name="Missing variant after an infix sum sign",
+    ~acts=mk({|type T = A + +C in 0¦|}),
+    ~goal={|type T = A + ?+C in 0¦|},
+  ),
+  test(
+    ~name="A comment between sum signs leaves the variant missing",
+    ~acts=mk({|type T = + #gap# +A in 0¦|}),
+    ~goal={|type T = + #gap# ?+A in 0¦|},
+  ),
+  test(
     ~name="Initialize caret position from string",
     ~acts=mk("¦foo"),
     ~goal="¦foo",
@@ -486,13 +501,12 @@ let basic_tests = [
   test(
     ~name="Delete leading constructor in sum type with prefix plus",
     ~acts=mk("1:(+A¦ +A)") @ [Destruct(Local(Left, ByChar))],
-    // suceeds but crashes later with split_kids
-    ~goal={|1:(+¦ +A)|},
+    ~goal={|1:(+¦? +A)|},
   ),
   test(
     ~name="Split ++ op in type sort context",
     ~acts=mk({|1:(++A)¦|}) @ mv_l(3) @ [Insert(" ")],
-    ~goal={|1:(+ ¦+A)|},
+    ~goal={|1:(+?¦+A)|},
   ),
   test(
     ~name="Split !! infix op !s into prefix ops !]",
@@ -505,13 +519,18 @@ let basic_tests = [
     ~acts=mk("! ! X¦") @ mv_l(3) @ [Destruct(Local(Left, ByChar))],
     ~goal={|!¦! X|},
   ),
-  // wrong caret placement (and its in weird escapee mode...)
   test(
     ~name="Merge + + ops in type sort context",
-    ~acts=mk({|1:(+ ¦+A)|}) @ [Destruct(Local(Left, ByChar))],
+    /* Cross the new hole to reach the space. */
+    ~acts=mk({|1:(+ +A)¦|}) @ mv_l(4) @ [Destruct(Local(Left, ByChar))],
     ~goal={|1:(?+¦+A)|},
   ),
 ];
+
+let missing_delimiters = z =>
+  Zipper.zip(z)
+  |> Segment.global_missing_shards
+  |> List.concat_map(~f=Tile.effective_label);
 
 /* Disconnected shards can print just like a complete tile. After retyping
    an opener, only the gaps left deliberately elsewhere should remain. */
@@ -522,11 +541,12 @@ let test_reconnection = (~name, ~acts, ~goal, ~missing): test_case(_) =>
     () => {
       let z = perform(Zipper.init(), acts);
       check(string, "text and caret", goal, printer(z));
-      let remaining =
-        Zipper.zip(z)
-        |> Segment.global_missing_shards
-        |> List.concat_map(~f=Tile.effective_label);
-      check(list(string), "missing delimiters", missing, remaining);
+      check(
+        list(string),
+        "missing delimiters",
+        missing,
+        missing_delimiters(z),
+      );
     },
   );
 
@@ -551,6 +571,82 @@ let insertion_tests = [
     ~name="Insert string after concave grout",
     ~acts=mk({|1 ¦|}) @ [Insert({|"|})],
     ~goal={|1 ~"¦"|},
+  ),
+  /* Negative exponents typed char by char (the editor's Insert/paste path):
+   * the `-` must stay in the number, so no operator grout appears. */
+  test(
+    ~name="Type float with negative exponent",
+    ~acts=string_to_ltr_actions("1e-5"),
+    ~goal={|1e-5¦|},
+  ),
+  test(
+    ~name="Type float with fraction and negative exponent",
+    ~acts=string_to_ltr_actions("1.e-5"),
+    ~goal={|1.e-5¦|},
+  ),
+  /* What follows can rule the number out, and then the `-` is a subtraction
+   * after all: no operator grout between it and what was typed. */
+  test(
+    ~name="Type name after unfinished exponent",
+    ~acts=string_to_ltr_actions("1e-x"),
+    ~goal={|1e-x¦|},
+  ),
+  test(
+    ~name="Type letter after negative exponent",
+    ~acts=string_to_ltr_actions("1e-5a"),
+    ~goal={|1e-5a¦|},
+  ),
+  test(
+    ~name="Type space after unfinished exponent",
+    ~acts=string_to_ltr_actions("1e- x"),
+    ~goal={|1e- x¦|},
+  ),
+  test(
+    ~name="Close parens on unfinished exponent",
+    ~acts=string_to_ltr_actions("(1e-)"),
+    ~goal={|(1e-?)¦|},
+  ),
+  test(
+    ~name="Type name inside negative exponent literal",
+    ~acts=mk({|1e-¦5|}) @ [Insert("x")],
+    ~goal={|1e-x¦5|},
+  ),
+  test(
+    ~name="Paste name after unfinished exponent",
+    ~acts=mk({|1e-¦|}) @ [Paste("x")],
+    ~goal={|1e-x¦|},
+  ),
+  test(
+    ~name="Delete space joining minus to e with a name following",
+    ~acts=
+      mk({|1e -x¦|}) @ mv_l(2) @ [Action.Destruct(Local(Left, ByChar))],
+    ~goal={|1e¦-x|},
+  ),
+  test(
+    ~name="Delete space joining minus to e with digits following",
+    ~acts=
+      mk({|1e -5¦|}) @ mv_l(2) @ [Action.Destruct(Local(Left, ByChar))],
+    ~goal={|1e¦-5|},
+  ),
+  test(
+    ~name="Delete space joining trailing minus to e, then finish the number",
+    ~acts=
+      mk({|1e -¦|})
+      @ mv_l(1)
+      @ [Action.Destruct(Local(Left, ByChar))]
+      @ mv_r(1)
+      @ [Insert("5")],
+    ~goal={|1e-5¦|},
+  ),
+  test(
+    ~name="Finish negative exponent in front of a delimiter",
+    ~acts=mk({|(1¦, 2)|}) @ string_to_ltr_actions("e-5"),
+    ~goal={|(1e-5¦, 2)|},
+  ),
+  test(
+    ~name="Type e before the decimal point of a number",
+    ~acts=mk({|1¦2.5|}) @ [Insert("e")],
+    ~goal={|1e¦2.5|},
   ),
   test(
     ~name="Insert char at end of token",
@@ -880,9 +976,9 @@ let insertion_tests = [
     ~goal={|type T = A  +¦B|},
   ),
   test(
-    ~name="Amphibious Plus - Before - 4",
+    ~name="Inserting a leading plus before another leaves a missing variant",
     ~acts=mk({|type T = ¦ + A + B|}) @ [Insert("+")],
-    ~goal={|type T = +¦ + A + B|},
+    ~goal={|type T = +¦? + A + B|},
   ),
   /* DROPPING */
   test(
@@ -1069,6 +1165,17 @@ let insertion_tests = [
     ~acts=mk({|1 + )¦|}) @ mv_l(1) @ [Insert("(")] @ mv_r(1),
     ~goal={|1 + ()¦|},
   ),
+  test_case(
+    "Glom ) onto orphan (",
+    `Quick,
+    () => {
+      let z = perform(mk_zipper("()¦"), [Destruct(Local(Left, ByChar))]);
+      check(list(string), "orphan opener", [")"], missing_delimiters(z));
+      let z = perform(z, [Insert(")")]);
+      check(string, "text and caret", "()¦", printer(z));
+      check(list(string), "joined", [], missing_delimiters(z));
+    },
+  ),
   /* Regression for #2074. */
   test(
     ~name="Tuple label keyword-expanding to `let` doesn't crash",
@@ -1209,6 +1316,65 @@ let insertion_tests = [
   ),
 ];
 
+/* Removing a whole operand leaves its ID on a hole at exactly that
+   position, with the caret on the same side as the deletion key. */
+let replacement_in_place = ((before, operand, after, offset)) => {
+  let check_key = (operand, d, chunk, pos) => {
+    let (l, r) = Token.split_nth(operand, pos);
+    let start = before ++ l ++ caret_char ++ r ++ after;
+    let z = parse_with_caret(start);
+    let result = perform(z, [Destruct(Local(d, chunk))]);
+    let hole = Poly.(d == Right) ? "?¦" : "¦?";
+    check(string, start, before ++ hole ++ after, printer(result));
+    let ids = z => Segment.IDs.all(Zipper.zip(z));
+    check(
+      bool,
+      "piece ids in order",
+      true,
+      List.equal(Id.equal, ids(z), ids(result)),
+    );
+  };
+  check_key(operand, Right, ByToken, offset);
+  check_key(operand, Left, ByToken, offset);
+  check_key("1", Right, ByChar, 0);
+  check_key("1", Left, ByChar, 1);
+  true;
+};
+
+let replacement_law = {
+  let draws = rs => {
+    open QCheck.Gen;
+    let gap = () => QCheck_Util.fuzz_whitespace([|int_bound(5, rs)|], " ");
+    let (l, r) =
+      oneof_list(
+        [
+          ("", ""),
+          ("(", ")"),
+          ("(1 +", ")"),
+          ("#comment#", "+ 2"),
+          ("let x = 5 in", "+ 2"),
+          ("if true then", "else 3"),
+          ("[1,", ", 3]"),
+        ],
+        rs,
+      );
+    let name =
+      oneof_list(["total", "v" ++ Int.to_string(int_bound(9999, rs))], rs);
+    let suffix = String.equal(r, ")") && bool(rs) ? r : gap() ++ r;
+    (l ++ gap(), name, suffix, int_range(1, String.length(name) - 1, rs));
+  };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=200,
+    "A replacement hole occupies the deleted operand's place and inherits its ID",
+    QCheck.make(
+      ~print=((l, x, r, i)) => Printf.sprintf("%S %s %S at %d", l, x, r, i),
+      draws,
+    ),
+    replacement_in_place,
+  );
+};
+
 let destruct_tests = [
   /* DESTRUCTION: BASIC */
   test(
@@ -1342,10 +1508,9 @@ let destruct_tests = [
     ~goal={|type T = ¦ A + B + C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 8",
+    ~name="Deleting the first variant leaves a hole after the leading plus",
     ~acts=mk({|type T = + A¦ + B + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + ¦ + B + C|},
+    ~goal={|type T = + ¦? + B + C|},
   ),
   test(
     ~name="Amphibious Plus Destruct 9",
@@ -1353,10 +1518,9 @@ let destruct_tests = [
     ~goal={|type T = + A + B ¦~ C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 10",
+    ~name="Deleting a middle variant leaves a hole between the plus signs",
     ~acts=mk({|type T = + A + B¦ + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + A + ¦ + C|},
+    ~goal={|type T = + A + ¦? + C|},
   ),
   /* Regressions */
   test(
@@ -1523,10 +1687,10 @@ let format_tests = [
     ~name="Format removes trailing space at end of line",
     ~acts=
       mk({|let x = 1¦
-  in x|})
+in x|})
       @ [Insert(" "), Move(Local(Right, ByChar)), Format(Indent)],
     ~goal={|let x = 1
-¦  in x|} /* Trailing space removed, cursor moves */
+¦in x|} /* Trailing space removed, cursor moves */
   ),
   test(
     ~name="Format fixes indentation",
@@ -2275,6 +2439,28 @@ else f|});
       @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
   ),
+  test_from_parse(
+    ~name="Triple-click ends at the sequence separator",
+    ~init="test 2 + 2 == 4 end¦;\nlet x = 1 in\nx",
+    ~acts=[Select(Smart(2, Right)), Select(Smart(3, Right))],
+    ~goal="§test 2 + 2 == 4 end;¦\nlet x = 1 in\nx",
+  ),
+  test_from_parse(
+    ~name="Triple-click includes the whole preceding statement",
+    ~init="a; (b +\n c);¦ d",
+    ~acts=[Select(Smart(2, Left)), Select(Smart(3, Left))],
+    ~goal="a; §(b +\n c);¦ d",
+  ),
+  test_from_parse(
+    ~name="Expanding a statement selects its sequence",
+    ~init="a; b¦; c; d",
+    ~acts=[
+      Select(Smart(2, Right)),
+      Select(Smart(3, Right)),
+      Select(Term(Current)),
+    ],
+    ~goal="a; §b; c; d¦",
+  ),
   /* --- Tile edge Smart(2): select indicated child, not delimiter --- */
   test(
     ~name="Double-click at left paren edge: select indicated child",
@@ -2748,6 +2934,71 @@ else f|});
       mk({|¦let x = 1 in x|})
       @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|§let x = 1 in x¦|},
+  ),
+  /* Every definition form (DefForm) escalates from its body to the whole
+     definition, and selects only its header from the keyword, like `let`. */
+  test(
+    ~name="Cmd+D on module body: body then full module",
+    ~acts=
+      mk({|module M = {let a = 1} in ¦x|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|§module M = {let a = 1} in x¦|},
+  ),
+  test(
+    ~name="Cmd+D on theorem body: body then full theorem",
+    ~acts=
+      mk({|theorem t = true in ¦x|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|§theorem t = true in x¦|},
+  ),
+  test(
+    ~name="Cmd+D on use body: body then full use",
+    ~acts=
+      mk({|use Float in ¦x|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|§use Float in x¦|},
+  ),
+  test(
+    ~name="Cmd+D on type alias body: body then full alias",
+    ~acts=
+      mk({|type T = Int in ¦x|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|§type T = Int in x¦|},
+  ),
+  test(
+    ~name="Cmd+D on theorem keyword: select header only",
+    ~acts=mk({|¦theorem t = true in x|}) @ [Select(Term(Current))],
+    ~goal={|§theorem t = true in¦ x|},
+  ),
+  test(
+    ~name="Cmd+D on use keyword: select header only",
+    ~acts=mk({|¦use Float in x|}) @ [Select(Term(Current))],
+    ~goal={|§use Float in¦ x|},
+  ),
+  test(
+    ~name="Cmd+D on hide keyword: select header only",
+    ~acts=mk({|¦hide 1 in x|}) @ [Select(Term(Current))],
+    ~goal={|§hide 1 in¦ x|},
+  ),
+  test(
+    ~name="Cmd+D on eval keyword: select header only",
+    ~acts=mk({|¦eval 1 in x|}) @ [Select(Term(Current))],
+    ~goal={|§eval 1 in¦ x|},
+  ),
+  test(
+    ~name="Cmd+D on pause keyword: select header only",
+    ~acts=mk({|¦pause 1 in x|}) @ [Select(Term(Current))],
+    ~goal={|§pause 1 in¦ x|},
+  ),
+  test(
+    ~name="Cmd+D on debug keyword: select header only",
+    ~acts=mk({|¦debug 1 in x|}) @ [Select(Term(Current))],
+    ~goal={|§debug 1 in¦ x|},
+  ),
+  test(
+    ~name="Cmd+D on module keyword: select header only",
+    ~acts=mk({|¦module M = {let a = 1} in x|}) @ [Select(Term(Current))],
+    ~goal={|§module M = {let a = 1} in¦ x|},
   ),
   test(
     ~name="Cmd+D inside tuple element: select element, then parens",
@@ -3861,49 +4112,49 @@ let break_and_restore_first_delimiter = ((form, _)) =>
     },
   );
 
+let arb_edits = (~show, ~most, ~place, ~shrink, edits, programs) =>
+  QCheck.make(
+    ~print=
+      ((form, n, edits)) =>
+        Printf.sprintf(
+          "`%s`, %d right of its start: %s",
+          form,
+          n,
+          String.concat(~sep=", ", List.map(edits, ~f=show)),
+        ),
+    ~shrink=
+      ((form, n, edits)) =>
+        QCheck.Iter.map(edits => (form, n, edits), shrink(edits)),
+    QCheck.Gen.(
+      oneof_list(programs)
+      >>= (
+        form =>
+          triple(
+            return(form),
+            place(form),
+            list_size(int_range(1, most), edits),
+          )
+      )
+    ),
+  );
+
 let edit_unfinished_form = {
-  let edits = [
-    Insert("x"),
-    Insert("1"),
-    Insert("+"),
-    Insert(" "),
-    Destruct(Local(Left, ByChar)),
-    Destruct(Local(Right, ByChar)),
-    Move(Local(Left, ByChar)),
-    Move(Local(Right, ByChar)),
-  ];
   let cases =
-    QCheck.make(
-      ~print=
-        ((form, n, edits)) =>
-          Printf.sprintf(
-            "`%s`, %d right of its start: %s",
-            form,
-            n,
-            String.concat(~sep=", ", List.map(edits, ~f=Action.show)),
+    arb_edits(
+      ~show=Action.show,
+      ~most=4,
+      ~place=
+        form =>
+          QCheck.Gen.(
+            /* Sample the first delimiter as often as the whole form. */
+            oneof([
+              int_bound(String.length(first_word(form))),
+              int_bound(String.length(form)),
+            ])
           ),
-      ~shrink=
-        ((form, n, edits)) =>
-          QCheck.Iter.map(
-            edits => (form, n, edits),
-            QCheck.Shrink.list(edits),
-          ),
-      QCheck.Gen.(
-        oneof_list(List.map(unfinished_forms, ~f=fst))
-        >>= (
-          form =>
-            triple(
-              return(form),
-              /* Half of the places are at the first delimiter, whose letters
-                 the other pieces depend on. */
-              oneof([
-                int_bound(String.length(first_word(form))),
-                int_bound(String.length(form)),
-              ]),
-              list_size(int_range(1, 4), oneof_list(edits)),
-            )
-        )
-      ),
+      ~shrink=EditorKeys.shrink_actions,
+      EditorKeys.action(),
+      List.map(unfinished_forms, ~f=fst),
     );
   QuickAndSlow.law(
     ~quick=5,
@@ -5341,7 +5592,28 @@ let sel_r = (n: int): list(Action.t) =>
 let sel_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
+let sel_l_token = (n: int): list(Action.t) =>
+  List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByToken))));
+
 let char_selection_tests = [
+  /* The selection takes a comment delimiter and the operand beside it.
+     Retyping # steps over the surviving comment. The operand needs a
+     hole even though no new token was inserted. The hole follows
+     the = before its trailing comment. */
+  test(
+    ~name="Close a comment after selecting through the following hole",
+    ~acts=
+      mk({|x=¦|})
+      @ [Insert("#")]
+      @ sel_r(1)
+      @ [Select(Resize(Line(Right))), Insert("#")],
+    ~goal={|x=?##¦|},
+  ),
+  test(
+    ~name="Close a comment after selecting back through the operand",
+    ~acts=mk({|x=1¦|}) @ [Insert("#")] @ sel_l(2) @ [Insert("#")],
+    ~goal={|x=?##¦|},
+  ),
   test_case(
     "Word, line and document selection start inside a token",
     `Quick,
@@ -5480,6 +5752,148 @@ let char_selection_tests = [
     ~name="Select 1 char left from inner caret",
     ~acts=mk({|hel¦lo|}) @ sel_l(1),
     ~goal={|he¦l§lo|},
+  ),
+  test(
+    ~name="Select by token left extends a selection whose caret is Inner",
+    ~acts=
+      mk({|foo hel¦lo|})
+      @ sel_l(1)
+      @ [Select(Resize(Local(Left, ByToken)))],
+    ~goal={|foo ~¦hel§lo|},
+  ),
+  test(
+    ~name="Select by token left from an Inner caret with empty selection",
+    ~acts=mk({|foo hel¦lo|}) @ [Select(Resize(Local(Left, ByToken)))],
+    ~goal={|foo ~¦hel§lo|},
+  ),
+  /* The line ends past the word the caret is in */
+  test(
+    ~name="Select to line start from inside its first word",
+    ~acts=
+      mk("let x = 1 in\nhel¦lo")
+      @ sel_r(1)
+      @ [Select(Resize(Line(Left)))],
+    ~goal="let x = 1 in\n¦hel§lo",
+  ),
+  test(
+    ~name="Select to line start back to inside its first word",
+    ~acts=
+      mk("let x = 1 in\nhello¦")
+      @ sel_l(2)
+      @ [Select(Resize(Line(Left)))],
+    ~goal="let x = 1 in\n¦hello§",
+  ),
+  test(
+    ~name="Select to line end from inside its last word",
+    ~acts=
+      mk("if hel¦lo\nthen 1 else 2")
+      @ sel_r(1)
+      @ [Select(Resize(Line(Right)))],
+    ~goal="if hel§lo¦\nthen 1 else 2",
+  ),
+  test(
+    ~name="Delete to line start from inside its first word",
+    ~acts=mk("let x = 1 in\nhel¦lo + 1") @ [Destruct(Line(Left))],
+    ~goal="let x = 1 in\n¦lo + 1",
+  ),
+  test(
+    ~name="Delete to line start from inside the program's first word",
+    ~acts=mk("hel¦lo + 1") @ [Destruct(Line(Left))],
+    ~goal="¦lo + 1",
+  ),
+  /* Extending moves only the focus: the starting point stays put, even
+   * when the focus crosses it within one token. */
+  test(
+    ~name="Select by token left across a starting point in the same token",
+    ~acts=mk({|foo hel¦lo|}) @ sel_r(1) @ sel_l_token(1),
+    ~goal={|foo ~¦hel§lo|},
+  ),
+  test(
+    ~name="Select by token right across a starting point in the same token",
+    ~acts=mk({|foo hel¦lo|}) @ sel_l(1) @ sel_r_token(1),
+    ~goal={|foo ~hel§lo¦|},
+  ),
+  test(
+    ~name="Select by token left back over several tokens, then across",
+    ~acts=
+      mk({|let he¦llo = 1 in hello|})
+      @ sel_r(1)
+      @ sel_r_token(3)
+      @ sel_l_token(3),
+    ~goal={|let ¦he§llo = 1 in hello|},
+  ),
+  test(
+    ~name="Select by token right back over several tokens, then across",
+    ~acts=
+      mk({|let hel¦lo = 1 in hello|})
+      @ sel_l(1)
+      @ sel_l_token(3)
+      @ sel_r_token(3),
+    ~goal={|let hel§lo¦ = 1 in hello|},
+  ),
+  /* The selection takes in every delimiter of the let */
+  test(
+    ~name="Select by token left from the end of a let that holds the start",
+    ~acts=
+      mk({|l¦et x = 1 in x|}) @ sel_r(1) @ sel_r_token(9) @ sel_l_token(1),
+    ~goal={|l§et x = 1 ¦in x|},
+  ),
+  test(
+    ~name="Select by token left from inside the last delimiter of a let",
+    ~acts=mk({|let x = 1 i¦n x|}) @ sel_l(1) @ sel_l_token(8),
+    ~goal={|¦let x = 1 i§n x|},
+  ),
+  test(
+    ~name="Toggle focus with the start inside the last delimiter of a let",
+    ~acts=
+      mk({|let x = 1 i¦n x|})
+      @ sel_l(1)
+      @ sel_l_token(8)
+      @ [Select(ToggleFocus)],
+    ~goal={|§let x = 1 i¦n x|},
+  ),
+  test(
+    ~name="Shrink by char after toggling focus on all of a let",
+    ~acts=
+      mk({|l¦et x = 1 in x|})
+      @ sel_r(1)
+      @ sel_r_token(9)
+      @ [Select(ToggleFocus)]
+      @ sel_r(1),
+    ~goal={|le¦t x = 1 in§ x|},
+  ),
+  test(
+    ~name="Deleting from inside a let to its end keeps the unselected letter",
+    ~acts=
+      mk({|l¦et x = 1 in x|})
+      @ sel_r(1)
+      @ sel_r_token(9)
+      @ [Destruct(Local(Left, ByChar))],
+    ~goal={|l¦~ x|},
+  ),
+  test(
+    ~name="Deleting back from inside a let's end keeps the unselected letter",
+    ~acts=
+      mk({|let x = 1 i¦n x|})
+      @ sel_l(1)
+      @ sel_l_token(8)
+      @ [Destruct(Local(Left, ByChar))],
+    ~goal={|¦n~ x|},
+  ),
+  test(
+    ~name="Shrink by char from the end of a let selected whole",
+    ~acts=mk({|¦let x = 1 in x|}) @ sel_r_token(9) @ sel_l(1),
+    ~goal={|§let x = 1 i¦n x|},
+  ),
+  test(
+    ~name="Toggle focus with nothing selected leaves the caret in its token",
+    ~acts=mk({|foo hel¦lo|}) @ [Select(ToggleFocus)] @ sel_r(1),
+    ~goal={|foo ~hel§l¦o|},
+  ),
+  test(
+    ~name="Setting the focus side keeps both ends of a char selection",
+    ~acts=mk({|foo hel¦lo|}) @ sel_r(1) @ [Select(SetFocus(Left))],
+    ~goal={|foo ~hel¦l§o|},
   ),
   /* C. Grow then shrink (round-trip) */
   test(
@@ -6092,6 +6506,13 @@ let paste_over_selection_tests =
       ~acts=mk({|fo¦obar|}) @ sel_r(2),
       ~text="x",
       ~goal={|fox¦ar|},
+    )
+  /* The unfinished let rules out the faster ways to paste */
+  @ paste_both(
+      ~name="Paste text starting with a bracket over a word",
+      ~acts=mk({|let x = ¦12|}) @ sel_r(2),
+      ~text="(1 + zz)",
+      ~goal={|let x = (1 + zz)¦|},
     )
   @ paste_both(
       ~name="Paste over part of a string literal's text",
@@ -7102,6 +7523,88 @@ let smart_selection_tests = [
     ~acts=mk({|he¦llo|}) @ sel_smart_r(2) @ sel_smart_l(2),
     ~goal={|he¦llo|},
   ),
+  test(
+    ~name="smart: shrinking by token to a single piece restores the anchor",
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_l_token(2),
+    ~goal={|let he§llo¦ = 1 in hello|},
+  ),
+  test(
+    ~name="smart: shrinking by token past the starting point keeps it",
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(5) @ sel_l_token(3),
+    ~goal={|let ¦he§llo = 1 in hello|},
+  ),
+  test(
+    ~name="smart: shrinking by token within a let keeps its start rounded",
+    ~acts=
+      mk({|l¦et x = 1 in x|})
+      @ sel_smart_r(3)
+      @ sel_r_token(8)
+      @ sel_l_token(1),
+    ~goal={|§let x = 1 in¦ x|},
+  ),
+  test(
+    ~name="smart: shrinking a form selected whole removes its last delimiter",
+    ~acts=mk({|¦let x = 1 in x|}) @ sel_r_token(9) @ sel_smart_l(1),
+    ~goal={|§let x = 1 ¦in x|},
+  ),
+  test_case(
+    "smart: shrinking after spacing removes the last selected space",
+    `Quick,
+    () => {
+      let spaced = (init, grow) =>
+        perform(mk_zipper(init), grow @ [Format(Spacing)]);
+      let right = spaced("f(he¦llo )", sel_smart_r(4));
+      let left = spaced("f( hel¦lo)", sel_smart_l(4));
+      let shrink = (z, steps) => printer(perform(z, steps));
+      check(string, "right", "f(§hello¦)", printer(right));
+      check(string, "left", "f(¦hello§)", printer(left));
+      check(
+        string,
+        "by token left",
+        "f(¦hello)",
+        shrink(right, sel_l_token(1)),
+      );
+      check(
+        string,
+        "by token right",
+        "f(hello¦)",
+        shrink(left, sel_r_token(1)),
+      );
+      check(string, "by char left", "f(§he¦llo)", shrink(right, sel_l(3)));
+      check(string, "by char right", "f(hel¦lo§)", shrink(left, sel_r(3)));
+    },
+  ),
+  /* Switching ends keeps the range shown, which rounding has widened */
+  test(
+    ~name="smart: toggling focus keeps a rounded selection's range",
+    ~acts=
+      mk({|let he¦llo = 1 in hello|})
+      @ sel_smart_r(4)
+      @ [Select(ToggleFocus)],
+    ~goal={|let ¦hello §= 1 in hello|},
+  ),
+  test(
+    ~name="smart: setting the focus side keeps a rounded selection's range",
+    ~acts=
+      mk({|let he¦llo = 1 in hello|})
+      @ sel_smart_r(4)
+      @ [Select(SetFocus(Left))],
+    ~goal={|let ¦hello §= 1 in hello|},
+  ),
+  test(
+    ~name="smart: toggling focus twice keeps a rounded selection's range",
+    ~acts=
+      mk({|let he¦llo = 1 in hello|})
+      @ sel_smart_r(4)
+      @ [Select(ToggleFocus), Select(ToggleFocus)],
+    ~goal={|let §hello ¦= 1 in hello|},
+  ),
+  /* Moving off a selection goes to an end of the range shown */
+  test(
+    ~name="smart: moving left off a rounded selection goes to its shown start",
+    ~acts=mk({|let he¦llo = 1 in hello|}) @ sel_smart_r(4) @ mv_l(1),
+    ~goal={|let ¦hello = 1 in hello|},
+  ),
   /* E. Left direction: symmetric. */
   test(
     ~name="smart: 1 char left from inner caret",
@@ -7338,7 +7841,7 @@ let drag_to_zero_width_tests = [
    * Without the fix, the stale Inner(0) gets re-interpreted
    * against later focus pieces on each multi-piece smart step,
    * landing the caret at Inner(0) of `in` (between `i` and `n`).
-   * With the fix, local_smart rounds the caret to Outer at entry,
+   * With the fix, a smart step rounds the caret to Outer at entry,
    * and subsequent smart steps grow by whole pieces — the selection
    * extends through `in` to its right edge. */
   test(
@@ -7584,6 +8087,14 @@ let inner_destruct_tests = [
       ],
     ~goal={|abc ++(§ xyz¦)|},
   ),
+  /* The `=` has the rest of its let on both sides, joined around the
+   * selection; it goes inside the parens like everything else selected. */
+  test(
+    ~name="Wrap a selection holding a middle delimiter of the form around it",
+    ~acts=
+      mk({|let ab¦ = (12, 34) in ab|}) @ sel_r_token(5) @ [Insert("(")],
+    ~goal={|let ab(?§ = (12¦), 34) in ab|},
+  ),
   /* Whole-piece selections are untouched by the split. */
   test(
     ~name="Wrap whole-token selection in parens beside an operand",
@@ -7819,7 +8330,12 @@ let grapheme_tests = [
       let cols = (init: string) => {
         let z = mk(init) |> perform(Zipper.init());
         let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-        let m = Printer.measured_no_projectors(seg);
+        let m =
+          Measured.of_segment(
+            seg,
+            ProjectorCore.Shape.Map.empty,
+            Id.Map.empty,
+          );
         (
           Zipper.Caret.point(m, z).col,
           Measured.Rows.find(0, m.rows).max_col,
@@ -8844,7 +9360,380 @@ let has_fold = (z: Zipper.t): bool =>
     Zipper.unselect_and_zip(z),
   );
 
+/* End comes after the whole rendering, including wrappers. */
+let check_printed_end = (~projector_to_segment=?, z) => {
+  let text = Printer.of_zipper(~projector_to_segment?, z);
+  check(
+    string,
+    "caret after rendered text",
+    text ++ caret_char,
+    Printer.of_zipper(~projector_to_segment?, ~caret=caret_char, z),
+  );
+};
+
+/* Stripping markers from Printer.of_zipper equals the marker-free rendering. */
+let stripping_markers_matches_unmarked =
+    (
+      ~holes,
+      ~concave_holes,
+      ~projector_to_segment,
+      ~caret,
+      ~selection_anchor,
+      z,
+    ) => {
+  let plain =
+    Printer.of_zipper(~holes, ~concave_holes, ~projector_to_segment, z);
+  let marked =
+    Printer.of_zipper(
+      ~holes,
+      ~concave_holes,
+      ~projector_to_segment,
+      ~caret?,
+      ~selection_anchor?,
+      z,
+    );
+  let stripped =
+    marked
+    |> String.substr_replace_all(~pattern=caret_char, ~with_="")
+    |> String.substr_replace_all(~pattern=selection_char, ~with_="");
+  String.equal(stripped, plain);
+};
+
+/* An inner-token marker sits at that token's grapheme offset, regardless of
+   the hole strings or projector renderer. */
+let inner_marker_sits_at_token_offset =
+    (~holes, ~concave_holes, ~projector_to_segment, z: Zipper.t) => {
+  let split_once = (marker, s) =>
+    switch (StringUtil.plain_split(s, marker)) {
+    | [before, after] => Some((before, after))
+    | []
+    | [_]
+    | [_, _, _, ..._] => None
+    };
+  let check_piece_offset = (marker, rendered, piece, idx) =>
+    switch (Piece.token_of(piece), split_once(marker, rendered)) {
+    | (Some(tok), Some((before, after))) =>
+      let (prefix, suffix) = Token.split_nth(tok, idx + 1);
+      String.is_suffix(before, ~suffix=prefix)
+      && String.is_prefix(after, ~prefix=suffix);
+    | (None, _)
+    | (_, None) => false
+    };
+  let caret_ok =
+    switch (z.caret, z.selection.content) {
+    | (Outer, _) => true
+    | (Inner(idx), [_, ..._]) =>
+      switch (Selection.focus_piece(z.selection)) {
+      | None => false
+      | Some(piece) =>
+        let rendered =
+          Printer.of_zipper(
+            ~holes,
+            ~concave_holes,
+            ~projector_to_segment,
+            ~caret=caret_char,
+            z,
+          );
+        check_piece_offset(caret_char, rendered, piece, idx);
+      }
+    | (Inner(idx), []) =>
+      switch (Zipper.generalized_neighbor(Right, z)) {
+      | None => true
+      | Some(piece) =>
+        let rendered =
+          Printer.of_zipper(
+            ~holes,
+            ~concave_holes,
+            ~projector_to_segment,
+            ~caret=caret_char,
+            z,
+          );
+        let token_ok = check_piece_offset(caret_char, rendered, piece, idx);
+        let outer_ok =
+          if (List.is_empty(z.refractors.manuals)) {
+            let outer_rendered =
+              Printer.of_zipper(
+                ~holes,
+                ~concave_holes,
+                ~projector_to_segment,
+                ~caret=caret_char,
+                {
+                  ...z,
+                  caret: Outer,
+                },
+              );
+            switch (
+              split_once(caret_char, outer_rendered),
+              split_once(caret_char, rendered),
+            ) {
+            | (Some((outer_before, _)), Some((inner_before, _))) =>
+              Token.length(inner_before) == Token.length(outer_before)
+              + idx
+              + 1
+            | (None, _)
+            | (_, None) => false
+            };
+          } else {
+            true;
+          };
+        token_ok && outer_ok;
+      }
+    };
+  let anchor_ok =
+    switch (
+      Selection.is_empty(z.selection)
+        ? CaretBase.Outer : z.selection.anchor_caret,
+      Selection.anchor_piece(z.selection),
+    ) {
+    | (Inner(idx), Some(piece)) when !z.selection.smart_rounded =>
+      let rendered =
+        Printer.of_zipper(
+          ~holes,
+          ~concave_holes,
+          ~projector_to_segment,
+          ~selection_anchor=selection_char,
+          z,
+        );
+      check_piece_offset(selection_char, rendered, piece, idx);
+    | (Outer, _)
+    | (Inner(_), None)
+    | (Inner(_), Some(_)) => true
+    };
+  caret_ok && anchor_ok;
+};
+
+let number_after_grout = spaces =>
+  Zipper.unzip(
+    ~direction=Left,
+    [
+      Piece.Grout(Grout.mk(~spaces, Convex)),
+      Piece.mk_tile((Tok("234"), Exp), []),
+    ],
+  );
+
+let printer_marker_law = {
+  open QCheck.Gen;
+  let base_zippers = [
+    parse_zipper("1¦ + 234"),
+    parse_zipper("let abc = 123 + ¦ in 456"),
+    parse_zipper("1 + §234¦"),
+    parse_zipper("let x = 1 in\n234 + ¦567"),
+    perform(parse_zipper("1¦ + 234"), [Probe(ToggleManual), Move(End)]),
+    perform(parse_zipper("1 + §2¦ + 345"), [fold, Move(End)]),
+    perform(
+      parse_zipper("1 + §2¦"),
+      [fold, Select(All), fold, Move(End)],
+    ),
+    number_after_grout(0),
+    number_after_grout(2),
+    Zipper.unzip(
+      ~direction=Left,
+      [
+        Piece.mk_tile((Tok("12"), Exp), []),
+        Piece.mk_grout(Concave),
+        Piece.mk_tile((Tok("345"), Exp), []),
+      ],
+    ),
+  ];
+  let step =
+    oneof_list([
+      Action.Move(Local(Left, ByChar)),
+      Move(Local(Right, ByChar)),
+      Move(Local(Left, ByToken)),
+      Move(Local(Right, ByToken)),
+      Select(Resize(Local(Left, ByChar))),
+      Select(Resize(Local(Right, ByChar))),
+      Select(Resize(Local(Left, ByToken))),
+      Select(Resize(Local(Right, ByToken))),
+      Unselect,
+    ]);
+  let hole_str = oneof_list(["", " ", "?", "~", "⟨⟩", "  ", "<hole>"]);
+  let renderers =
+    oneof_list([
+      ("invoke", Triggers.projector_to_invoke),
+      ("unwrap", pr => Piece.unparenthesize(pr.ProjectorCore.syntax)),
+      ("empty", _ => []),
+    ]);
+  let marker_modes =
+    oneof_list([
+      ("caret", Some(caret_char), None),
+      ("anchor", None, Some(selection_char)),
+      ("both", Some(caret_char), Some(selection_char)),
+    ]);
+  let gen = {
+    let* base = oneof_list(base_zippers);
+    let* acts = list_size(int_range(0, 8), step);
+    let* holes = hole_str;
+    let* concave_holes = hole_str;
+    let* renderer = renderers;
+    let+ markers = marker_modes;
+    let z =
+      List.fold(acts, ~init=base, ~f=(z, a) =>
+        switch (perform_one(a, z)) {
+        | Ok(z) => z
+        | Error(_) => z
+        }
+      );
+    (z, holes, concave_holes, renderer, markers);
+  };
+  let cases =
+    QCheck.make(
+      ~print=
+        ((z, holes, concave_holes, (r_name, _), (m_name, _, _))) =>
+          Printf.sprintf(
+            "holes=%S concave=%S renderer=%s mode=%s zipper=%s",
+            holes,
+            concave_holes,
+            r_name,
+            m_name,
+            printer(z),
+          ),
+      gen,
+    );
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=200,
+    "Printer.of_zipper strips cleanly and places inner markers at token offsets",
+    cases,
+    (
+      (
+        z,
+        holes,
+        concave_holes,
+        (_, projector_to_segment),
+        (_, caret, selection_anchor),
+      ),
+    ) => {
+    stripping_markers_matches_unmarked(
+      ~holes,
+      ~concave_holes,
+      ~projector_to_segment,
+      ~caret,
+      ~selection_anchor,
+      z,
+    )
+    && inner_marker_sits_at_token_offset(
+         ~holes,
+         ~concave_holes,
+         ~projector_to_segment,
+         z,
+       )
+  });
+};
+
 let fold_tests = [
+  test_case(
+    "End after a renderer returns another fold",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("1 + §2¦"),
+          [fold, Select(All), fold, Move(End)],
+        );
+      check_printed_end(
+        ~projector_to_segment=pr => Piece.unparenthesize(pr.syntax),
+        z,
+      );
+    },
+  ),
+  test_case(
+    "End after a probe and a fold",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("1¦ + 2"),
+          [Probe(ToggleManual), Move(End), fold, Move(End)],
+        );
+      check_printed_end(z);
+    },
+  ),
+  test_case(
+    "Selection inside a token after a probe",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("1¦ + 234"),
+          [Probe(ToggleManual), Move(End)] @ mv_l(1) @ sel_l(1),
+        );
+      check(string, "inside", "^^probe(1) + 2¦3§4", printer(z));
+    },
+  ),
+  test_case(
+    "Inner caret after a grout matches printed hole width",
+    `Quick,
+    () => {
+      let z_of = spaces =>
+        perform(
+          number_after_grout(spaces),
+          [Move(Local(Right, ByToken)), Move(Local(Right, ByChar))],
+        );
+      check(
+        string,
+        "empty hole string",
+        "2¦34",
+        Printer.of_zipper(~holes="", ~caret=caret_char, z_of(0)),
+      );
+      check(
+        string,
+        "wide hole string",
+        "⟨⟩2¦34",
+        Printer.of_zipper(~holes="⟨⟩", ~caret=caret_char, z_of(0)),
+      );
+      check(
+        string,
+        "multi-space grout",
+        "  2¦34",
+        Printer.of_zipper(~caret=caret_char, z_of(2)),
+      );
+    },
+  ),
+  test_case(
+    "Print the caret and selection around a fold",
+    `Quick,
+    () => {
+      let z = perform(parse_zipper("1 + §2¦"), [fold, Move(End)]);
+      check(
+        string,
+        "anchor only",
+        "1 + ^^fold(2)§",
+        Printer.of_zipper(
+          ~selection_anchor=selection_char,
+          perform(z, sel_l(1)),
+        ),
+      );
+      check(
+        string,
+        "both boundaries of an empty rendering",
+        "1 + ¦§",
+        Printer.of_zipper(
+          ~caret=caret_char,
+          ~selection_anchor=selection_char,
+          ~projector_to_segment=_ => [],
+          perform(z, sel_l(1)),
+        ),
+      );
+      check(string, "after", "1 + ^^fold(2)¦", printer(z));
+      check(
+        string,
+        "selected",
+        "1 + ¦^^fold(2)§",
+        printer(perform(z, sel_l(1))),
+      );
+      check(
+        string,
+        "custom rendering",
+        "1 + 2¦",
+        Printer.of_zipper(
+          ~caret=caret_char,
+          ~projector_to_segment=pr => Piece.unparenthesize(pr.syntax),
+          z,
+        ),
+      );
+    },
+  ),
   /* A projector stands for a whole term, and a header has no body for
      the `in` to take. */
   test_case(
@@ -9048,9 +9937,372 @@ let hole_parens_tests = {
   ];
 };
 
+/* What the laws below are checked on: random steps, of any size and in any
+ * direction, from a random place in one of a few programs */
+module Selecting = {
+  let by_char: list(Action.move) = [
+    Local(Left, ByChar),
+    Local(Right, ByChar),
+    Local(Left, BySmart),
+    Local(Right, BySmart),
+    Vertical(Up, ByChar),
+    Vertical(Down, ByChar),
+    Point(Point.mk(~row=0, ~col=6), Some(ByChar)),
+    Point(Point.mk(~row=1, ~col=1), Some(BySmart)),
+  ];
+  let by_token: list(Action.move) = [
+    Local(Left, ByToken),
+    Local(Right, ByToken),
+    Vertical(Up, ByToken),
+    Vertical(Down, ByToken),
+    Point(Point.mk(~row=0, ~col=6), Some(ByToken)),
+    Line(Left),
+    Line(Right),
+    Start,
+    End,
+  ];
+  let extending: list(Action.select) =
+    List.map(~f=move => Resize(move), by_char @ by_token);
+  let switching_ends: list(Action.select) = [
+    ToggleFocus,
+    SetFocus(Left),
+    SetFocus(Right),
+  ];
+
+  let programs =
+    QCheck.oneof_list(
+      ~print=Fn.id,
+      [
+        "foo hello",
+        "f(fun ab -> ab)",
+        "let ab = (12, 34) in\nab + cd",
+        "if ab then # cd # ef\nelse [gh]",
+        "(let ab = \"c d\" in ab",
+      ],
+    );
+
+  let law = (name, steps, holds) =>
+    QuickAndSlow.law(
+      ~quick=6,
+      ~count=200,
+      name,
+      QCheck.(
+        triple(
+          programs,
+          int_bound(30),
+          list_small(oneof_list(~print=show_select, steps)),
+        )
+      ),
+      ((text, chars_after, steps)) => {
+        let chars_after =
+          min(chars_after, List.length(Token.to_list(text)));
+        holds(perform(parse_text(text), mv_l(chars_after)), steps);
+      },
+    );
+
+  /* Whatever the reason, a refused step leaves the zipper as it was */
+  let step = (z: Zipper.t, step: Action.select): Zipper.t =>
+    perform_one(Select(step), z) |> Result.ok |> Option.value(~default=z);
+
+  /* A law of every selection, whatever steps made it */
+  let law_of_selections = (name, holds) =>
+    law(
+      name,
+      extending @ switching_ends,
+      (z, steps) => {
+        let z = List.fold_left(steps, ~init=z, ~f=step);
+        Selection.is_empty(z.selection) || holds(z);
+      },
+    );
+};
+
+/* Law: extending a selection moves only its focus, so any run of extending
+ * steps leaves the starting point where it was. */
+let extending_keeps_start = {
+  let start = (z: Zipper.t): Point.t =>
+    Zipper.drag_anchor_point(CachedSyntax.init(z).measured, z);
+  let rec holds = (z, steps) =>
+    switch (steps) {
+    | [] => true
+    | [step, ...steps] =>
+      let z' = Selecting.step(z, step);
+      Point.equals(start(z), start(z')) && holds(z', steps);
+    };
+  Selecting.law(
+    "Extending a selection never moves its starting point",
+    Selecting.extending,
+    holds,
+  );
+};
+
+/* The projectors that can be put on the selection */
+let projectors_offered = (z: Zipper.t): list(ProjectorCore.Kind.t) =>
+  List.filter(
+    [ProjectorCore.Kind.Fold, ...ProjectorCore.Kind.livelit_projectors],
+    ~f=kind =>
+    Result.is_ok(perform_one(Project(SetIndicated(Specific(kind))), z))
+  );
+
+let selection_laws = {
+  let copied = copied_text;
+  let ends = (z: Zipper.t): (Point.t, Point.t) => {
+    let measured = CachedSyntax.init(z).measured;
+    (
+      Option.value_exn(Zipper.selection_anchor_point(measured, z)),
+      Zipper.Caret.point(measured, z),
+    );
+  };
+  /* The program before, in and after the range that is shown selected */
+  let shown = (z: Zipper.t): (string, string, string) => {
+    let split = (text, on) =>
+      switch (StringUtil.plain_split(text, on)) {
+      | [before, after] => (before, after)
+      | _ => Alcotest.fail("Expected one " ++ on ++ " in: " ++ text)
+      };
+    let (first, last) =
+      switch (z.selection.focus) {
+      | Right => (selection_char, caret_char)
+      | Left => (caret_char, selection_char)
+      };
+    let (before, rest) =
+      z
+      |> Printer.of_zipper(
+           ~caret=caret_char,
+           ~selection_anchor=selection_char,
+         )
+      |> split(_, first);
+    let (selected, after) = split(rest, last);
+    (before, selected, after);
+  };
+  /* Deleting can change the spaces and holes between what is left */
+  let without_space = String.filter(~f=c => !Char.is_whitespace(c));
+  /* Deleting part of a string or comment has to leave it closed, so it can
+   * keep or add a delimiter */
+  let ends_within_string_or_comment = ({ caret, selection, _ }: Zipper.t) =>
+    List.exists(
+      [
+        (caret, Selection.focus_piece(selection)),
+        (
+          Selection.shown_anchor(selection),
+          Selection.anchor_piece(selection),
+        ),
+      ],
+      ~f=
+        fun
+        | (CaretBase.Inner(_), Some(p)) =>
+          Option.exists(Piece.token_of(p), ~f=Token.is_string_or_comment)
+        | (Inner(_), None)
+        | (Outer, _) => false,
+    );
+  /* Steps rejoin only where they take a form apart, so check it all */
+  let joined = (z: Zipper.t) =>
+    Segment.equal(
+      z.selection.content,
+      Segment.reassemble(z.selection.content),
+    )
+    && Poly.equal(z.relatives, Relatives.reassemble(z.relatives));
+  [
+    extending_keeps_start,
+    Selecting.law_of_selections("Selecting keeps every form joined", joined),
+    /* A walk joins once, at its end, so its steps meet forms that are not
+     * joined yet; one step at a time, they meet only joined ones */
+    Selecting.law_of_selections("A long walk is many short ones", z =>
+      List.for_all(
+        [(Direction.Left, Start), (Right, End)],
+        ~f=((d, extreme: Action.move)) => {
+          let rec one_by_one = (z: Zipper.t): Zipper.t =>
+            switch (perform_one(Select(Resize(Local(d, ByToken))), z)) {
+            | Ok(z) => one_by_one(z)
+            | Error(_) => z
+            };
+          let short: Zipper.t = one_by_one(z);
+          let long: Zipper.t = Selecting.step(z, Resize(extreme));
+          Selection.equal(short.selection, long.selection)
+          && Poly.equal(short.relatives, long.relatives)
+          && Poly.equal(short.caret, long.caret);
+        },
+      )
+    ),
+    /* So a walk can ask for them at every step without joining its forms */
+    Selecting.law_of_selections(
+      "The tokens next to the focus are those next to the caret it leaves", z =>
+      switch (z.caret) {
+      | Inner(_) => true
+      | Outer =>
+        Poly.equal(
+          Zipper.generalized_neighbors(z),
+          Zipper.generalized_neighbors(Zipper.unselect(z)),
+        )
+      }
+    ),
+    Selecting.law_of_selections("Switching ends keeps the selected text", z =>
+      List.for_all(
+        Selecting.switching_ends,
+        ~f=step => {
+          let z' = perform(z, [Select(step)]);
+          let (anchor, focus) = ends(z);
+          let expected =
+            switch (step) {
+            | SetFocus(d) => d
+            | ToggleFocus => Direction.toggle(z.selection.focus)
+            /* Selecting.switching_ends supplies only SetFocus and ToggleFocus.
+               Add an expected direction here before extending that list. */
+            | _ => assert(false)
+            };
+          let switched = !Direction.equal(z.selection.focus, expected);
+          Direction.equal(expected, z'.selection.focus)
+          && String.equal(copied(z), copied(z'))
+          && Poly.equal(
+               ends(z'),
+               switched ? (focus, anchor) : (anchor, focus),
+             );
+        },
+      )
+    ),
+    Selecting.law_of_selections(
+      "Formatting keeps the text selected or selects nothing", z => {
+      let z' = perform(z, [Format(Pretty)]);
+      Selection.is_empty(z'.selection)
+      || String.equal(without_space(copied(z)), without_space(copied(z')));
+    }),
+    Selecting.law_of_selections("Indenting keeps the text selected", z => {
+      let z' = perform(z, [AdjustIndent(Right, Always)]);
+      String.equal(without_space(copied(z)), without_space(copied(z')));
+    }),
+    Selecting.law_of_selections("Copying gives the text shown selected", z => {
+      let (_, selected, _) = shown(z);
+      String.equal(selected, copied(z));
+    }),
+    Selecting.law_of_selections("Deleting removes the text shown selected", z =>
+      ends_within_string_or_comment(z)
+      || {
+        let (before, _, after) = shown(z);
+        let deleted = perform(z, [Destruct(Local(Left, ByChar))]);
+        String.equal(
+          without_space(before ++ after),
+          without_space(Printer.of_zipper(~holes="", deleted)),
+        );
+      }
+    ),
+    Selecting.law_of_selections(
+      "What is offered and restored depends only on the range selected",
+      z => {
+        let (anchor, focus) = ends(z);
+        let select = (anchor, focus) =>
+          perform(
+            z,
+            [
+              Move(Point(anchor, None)),
+              Select(Resize(Point(focus, Some(ByChar)))),
+            ],
+          );
+        let same_offered = z' =>
+          List.equal(
+            ProjectorCore.Kind.equal,
+            projectors_offered(z),
+            projectors_offered(z'),
+          );
+        let indented = z =>
+          printer(perform(z, [AdjustIndent(Right, Always)]));
+        let again = select(anchor, focus);
+        same_offered(again)
+        && same_offered(select(focus, anchor))
+        && String.equal(indented(z), indented(again));
+      },
+    ),
+  ];
+};
+
+/* A selection taking in all of a form is the same however it was made */
+let selection_form_tests = {
+  let offers = (name, acts, expected) =>
+    test_case(name, `Quick, () =>
+      check(
+        bool,
+        name,
+        expected,
+        List.mem(
+          projectors_offered(perform(Zipper.init(), acts)),
+          Fold,
+          ~equal=ProjectorCore.Kind.equal,
+        ),
+      )
+    );
+  /* One of the lines is a comment already, though it is inside the form */
+  let toggles_comments = (how, select) =>
+    test(
+      ~name="Lines of a form, one a comment, are left alone, selected " ++ how,
+      ~acts=mk("¦let x =\n# c #\n1 in x") @ select @ [ToggleLineComment],
+      ~goal="let x =\n  # c #\n  1 in x¦",
+    );
+  [
+    offers(
+      "Fold is offered on a form selected by token",
+      mk({|¦fun x -> x|}) @ sel_r_token(7),
+      true,
+    ),
+    offers(
+      "Fold is offered on a form selected by char, then by token",
+      mk({|f¦un x -> x|}) @ sel_r(1) @ sel_r_token(7),
+      true,
+    ),
+    offers(
+      "Fold is offered on a form selected by char",
+      mk({|¦fun x -> x|}) @ sel_r(10),
+      true,
+    ),
+    offers(
+      "Fold is offered on a form selected by smart steps",
+      mk({|¦fun x -> x|}) @ sel_smart_r(9),
+      true,
+    ),
+    offers(
+      "Fold is not offered on part of a form",
+      mk({|¦fun x -> x|}) @ sel_r_token(5),
+      false,
+    ),
+    test_case(
+      "A comment inside nested forms keeps a mixed selection unchanged",
+      `Quick,
+      () => {
+        let z = parse_zipper("§((1\n# c #\n))¦");
+        let after = perform(z, [ToggleLineComment]);
+        check(string, "mixed lines", "((1\n# c #\n))¦", printer(after));
+      },
+    ),
+    toggles_comments("by token", sel_r_token(12)),
+    toggles_comments("by smart steps", sel_smart_r(14)),
+    test(
+      ~name="Lines are toggled when the selection ends inside a token",
+      ~acts=mk("let x = 1 in¦\nxyz") @ sel_r(3) @ [ToggleLineComment],
+      ~goal="§#let x = 1 in#\n#xyz#?¦",
+    ),
+    test(
+      ~name="Only its own line is toggled when it starts inside a first word",
+      ~acts=mk("let x = 1 in\nxyz¦") @ sel_l(2) @ [ToggleLineComment],
+      ~goal="let x = 1 in\n§#xyz#?¦",
+    ),
+    test(
+      ~name="Indenting keeps a form selected by char, then by token",
+      ~acts=
+        mk({|l¦et x = 1 in x|})
+        @ sel_r(1)
+        @ sel_r_token(9)
+        @ [AdjustIndent(Right, Always)],
+      ~goal={|  l§et x = 1 in¦ x|},
+    ),
+    test(
+      ~name="Indenting keeps a form selected by char",
+      ~acts=
+        mk({|¦let x = 1 in x|}) @ sel_r(12) @ [AdjustIndent(Right, Always)],
+      ~goal={|  §let x = 1 in¦ x|},
+    ),
+  ];
+};
+
 let tests = [
   ("Editing.TokenSplitting", token_splitting_tests),
-  ("Editing.Fold", fold_tests),
+  ("Editing.Fold", fold_tests @ printer_marker_law),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),
   ("Editing.DragToZeroWidth", drag_to_zero_width_tests),
@@ -9058,7 +10310,7 @@ let tests = [
   ("Editing.SmartSelection", smart_selection_tests),
   ("Editing.Basic", basic_tests),
   ("Editing.Insertion", insertion_tests),
-  ("Editing.Destruction", destruct_tests),
+  ("Editing.Destruction", replacement_law @ destruct_tests),
   ("Editing.Format", format_tests),
   ("Editing.CaseIndent", case_indent_tests),
   ("Editing.NestedCase", nested_case_tests),
@@ -9087,6 +10339,8 @@ let tests = [
   ("Editing.IncompleteListDump", incomplete_list_dump_tests),
   ("Editing.CrossBoundaryPaste", cross_boundary_paste_tests),
   ("Editing.CharSelection", char_selection_tests),
+  ("Editing.SelectionForm", selection_form_tests),
+  ("Editing.SelectionLaws", List.concat(selection_laws)),
   ("Editing.PasteOverSelection", paste_over_selection_tests),
   ("Editing.MultiDelimSelectionBugs", multi_delim_selection_bug_tests),
   ("Editing.MultiDelimBackpackBugs", multi_delim_backpack_tests),

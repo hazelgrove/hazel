@@ -57,6 +57,7 @@ type member_not_found = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
+  | DynamicError(InvalidOperationError.t)
   | BuiltinError(error_builtin)
   | Free(Var.t)
   | IsBadPartialAp(error_partial_ap)
@@ -165,6 +166,8 @@ type t =
   | FreeConstructor(Constructor.t)
   /* A constructor that takes an argument, used as a pattern without one */
   | CtrPatMissingArg(Constructor.t)
+  /* A nullary constructor applied to a value or pattern. */
+  | CtrExtraArg(Constructor.t)
   | CompareFun(compare_fun)
   | NoMeet(meet_type, list(Typ.source))
   | Redundant

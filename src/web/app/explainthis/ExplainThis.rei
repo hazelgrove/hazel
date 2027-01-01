@@ -23,13 +23,13 @@ type doc = {
   options: list((ExplainThisForm.form_id, Haz3lcore.Segment.t)),
   explanation: string,
   colorings: list((Language.Id.t, Language.Id.t)),
-  color_map: option(ColorSteps.t),
 };
 type decision =
   | NoDoc
   | Prose(string)
   | Markdown(string)
   | DrvSyntax(Haz3lcore.Segment.t, string)
+  | Projected(Language.ProjectorKind.t, string)
   | Doc(doc);
 type decision_deduction = {
   group: ExplainThisForm.group,
@@ -55,11 +55,14 @@ let get_color_map_deduction:
   ) =>
   option(ColorSteps.colorMap);
 /* ~indicated: the indicated tile, which picks the labeled entry whose `=`
-   it is */
+   it is
+   ~projector: the projector that the caret is on. One that covers code is
+   explained itself, not the code. */
 let decide:
   (
     ~docs: ExplainThisModel.t,
     ~indicated: option(Util.Id.t),
+    ~projector: option(Haz3lcore.Base.projector),
     option(Language.Statics.Info.t)
   ) =>
   decision;
@@ -71,15 +74,19 @@ let get_color_map:
     ~tutorial_reference_available: bool,
     ~explainThisModel: ExplainThisModel.t,
     ~indicated: option(Util.Id.t),
+    ~projector: option(Haz3lcore.Base.projector),
     option(Language.Statics.Info.t)
   ) =>
   option(ColorSteps.colorMap);
 type info = {
   cursor: option(Language.Statics.Info.t),
   /* The indicated tile, which picks a labeled entry out of its tuple */
-  indicated: option(Util.Id.t),
+  indicated: option(Haz3lcore.Piece.t),
+  /* The projector that the caret is on */
+  projector: option(Haz3lcore.Base.projector),
   deduction: info_deduction,
 };
+let view_empty: (~globals: Globals.t) => Virtual_dom.Vdom.Node.t;
 let view:
   (
     ~globals: Globals.t,

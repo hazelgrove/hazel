@@ -126,7 +126,6 @@ let sort_plate(c) =
       `derivation` = wash(p.`success`, 0.82, 0.67),
       `locked-cell` = role.`frame-border`,
       # findable aliases; each defaults to its place in the ramp #
-      `string` = p.`attention-4`,
       `comment` = p.`success-muted`,
       `selection` = p.`attention-2`,
       # the hues a token cycles through while an LLM is filling it, at #
@@ -288,6 +287,7 @@ let light =
         `attention-2` = ^^color(Oklch(91., 0.11, 95.)),
         `attention-3` = ^^color(Oklch(88., 0.2, 95.)),
         `attention-4` = ^^color(Oklch(71., 0.2, 95.)),
+        `string` = ^^color(Oklch(74., 0.18, 72.)),
         `error-1` = ^^color(Oklch(85., 0.1, 30.)),
         `error-2` = ^^color(Oklch(60., 0.3, 30.)),
         `error-3` = ^^color(Oklch(40., 0.3, 30.)),
@@ -372,6 +372,7 @@ let dark = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(32., 0.09, 169.5)),
       `attention-3` = ^^color(Oklch(45., 0.15, 95.)),
       `attention-4` = ^^color(Oklch(65., 0.18, 118.38)),
+      `string` = ^^color(Oklch(78., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(40., 0.1, 30.)),
       `error-2` = ^^color(Oklch(55., 0.25, 30.)),
       `error-3` = ^^color(Oklch(70., 0.3, 30.)),
@@ -422,6 +423,8 @@ let contrast_light = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(90., 0.14, 95.)),
       `attention-3` = ^^color(Oklch(85., 0.2, 95.)),
       `attention-4` = ^^color(Oklch(41.5, 0.2, 95.)),
+      # high contrast: darker than in the other schemes #
+      `string` = ^^color(Oklch(42., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(90., 0.1, 30.)),
       `error-2` = ^^color(Oklch(35.5, 0.28, 30.)),
       `error-3` = ^^color(Oklch(28., 0.28, 30.)),
@@ -475,6 +478,7 @@ let contrast_dark = ^^fold(let p = palette_of(
       `attention-2` = ^^color(Oklch(38., 0.13, 169.5)),
       `attention-3` = ^^color(Oklch(75., 0.16, 95.)),
       `attention-4` = ^^color(Oklch(88., 0.18, 118.38)),
+      `string` = ^^color(Oklch(78., 0.18, 81.38)),
       `error-1` = ^^color(Oklch(30., 0.14, 30.)),
       `error-2` = ^^color(Oklch(70., 0.2, 30.)),
       `error-3` = ^^color(Oklch(80., 0.15, 30.)),
@@ -615,8 +619,7 @@ let build_column
 let incorrect =
   let eat_black_and_white = fun r : JellyAnon -> r.`black and white` == true in
   build_column@<JellyAnon>@<(
-    `eat black and white` =
-    Bool
+    `eat black and white` = Bool
   )>@<(
     get_acne = Bool,
     red = Bool,
@@ -638,8 +641,7 @@ let correct =
   let eat_black_and_white = fun r : JellyAnon ->
     r.black == true && r.white == true in
   build_column@<JellyAnon>@<(
-    `eat black and white` =
-    Bool
+    `eat black and white` = Bool
   )>@<(
     get_acne = Bool,
     red = Bool,
@@ -662,8 +664,8 @@ let correct =
 type Image = ? in
 # Representing column names as projection functions for better error localization since we don't do first-class labels #
 let scatter_plot : poly row -> ([row], row -> Int, row -> Int) -> Image = ? in
-# Using ? for the categorical variables #
-let pie_chart : poly row -> ([row], row -> ?, row -> Int) -> Image = ? in
+# Using Any for the categorical variables #
+let pie_chart : poly row -> ([row], row -> Any, row -> Int) -> Image = ? in
 
 let brown_get_acne =
   type JellyNamed = (
@@ -704,7 +706,7 @@ let brown_get_acne =
           let go = fun (groups : [(value = v, count = Int)], row : row) ->
             case find_opt(groups, fun g -> g.value == proj(row))
             | None => (value = proj(row), count = 1) :: groups
-            | Some(value=v,count=c) =>
+            | Some(value = v, count = c) =>
               (value = proj(row), count = c + 1)
               :: filter(groups, fun g -> g.value != proj(row))
             end in
@@ -998,8 +1000,8 @@ let mid_final =
 ?
 === errors-using-tables-piecount.hz
 type Image = ? in
-# Using ? for the categorical variables #
-let pie_chart : poly row -> ([row], row -> ?, row -> Int) -> Image = ? in
+# Using Any for the categorical variables #
+let pie_chart : poly row -> ([row], row -> Any, row -> Int) -> Image = ? in
 
 type JellyAnon = (
   get_acne = Bool,
@@ -1036,7 +1038,7 @@ let count = typfun row ->
       let go = fun (groups : [(value = v, count = Int)], row : row) ->
         case find_opt(groups, fun g -> g.value == proj(row))
         | None => (value = proj(row), count = 1) :: groups
-        | Some(value=v,count=c) =>
+        | Some(value = v, count = c) =>
           (value = proj(row), count = c + 1)
           :: filter(groups, fun g -> g.value != proj(row))
         end in
@@ -1109,18 +1111,18 @@ let result =
   )>(gradebook, fun e -> e.quiz1, fun e -> e.quiz2) in
 result
 === example-programs-groupbyretentive.hz
-let get_value = fun (r : ?, label : String) ->
+let get_value = fun (r : Any, label : String) ->
   find(to_lvs(r), fun e -> e.label == label).value in
 let add_rows = typfun row -> fun (r : row, rs : [row]) -> rs @ [r] in
-let add_col = fun (t : [?], c : String, vs : [?]) ->
+let add_col = fun (t : [Any], c : String, vs : [Any]) ->
   zip(t, vs) |> map(_, fun (r, v) -> from_lvs(to_lvs(r) @ [(c, v)])) in
-let remove_duplicates = fun (xs : [?]) ->
+let remove_duplicates = fun (xs : [Any]) ->
   fold_left(xs, fun (seen, x) -> if mem(seen, x) then seen else seen @ [x], []) in
-let build_col = fun (t : [?], c : String, f : ? -> ?) ->
+let build_col = fun (t : [Any], c : String, f : Any -> Any) ->
   map(t, fun (r) -> from_lvs(to_lvs(r) @ [(c, f(r))])) in
 let empty_table : [()] = [] in
 let table_of_column = fun c, vs ->
-  let t1 = add_rows@<?>(empty_table, map(vs, fun _ -> ())) in
+  let t1 = add_rows@<Any>(empty_table, map(vs, fun _ -> ())) in
   add_col(t1, c, vs) in
 let get_col = fun (t, c : String) ->
   map(
@@ -1155,25 +1157,25 @@ let gradebook
 
 group_by_retentive(gradebook, "name")
 === example-programs-groupbysubtractive.hz
-let get_value = fun (r : ?, label : String) ->
+let get_value = fun (r : Any, label : String) ->
   find(to_lvs(r), fun e -> e.label == label).value in
 let add_rows = typfun row -> fun (r : row, rs : [row]) -> rs @ [r] in
-let add_col = fun (t : [?], c : String, vs : [?]) ->
+let add_col = fun (t : [Any], c : String, vs : [Any]) ->
   zip(t, vs) |> map(_, fun (r, v) -> from_lvs(to_lvs(r) @ [(c, v)])) in
-let remove_duplicates = fun (xs : [?]) ->
+let remove_duplicates = fun (xs : [Any]) ->
   fold_left(xs, fun (seen, x) -> if mem(seen, x) then seen else seen @ [x], []) in
-let drop_columns = fun (t : [?], c : [String]) ->
+let drop_columns = fun (t : [Any], c : [String]) ->
   map(
     t,
     fun row ->
       to_lvs(row) |> filter(_, fun entry -> ! any(c, fun col -> entry.label == col))
       |> from_lvs
   ) in
-let build_col = fun (t : [?], c : String, f : ? -> ?) ->
+let build_col = fun (t : [Any], c : String, f : Any -> Any) ->
   map(t, fun (r) -> from_lvs(to_lvs(r) @ [(c, f(r))])) in
 let empty_table : [()] = [] in
 let table_of_column = fun c, vs ->
-  let t1 = add_rows@<?>(empty_table, map(vs, fun _ -> ())) in
+  let t1 = add_rows@<Any>(empty_table, map(vs, fun _ -> ())) in
   add_col(t1, c, vs) in
 let get_col = fun (t, c : String) ->
   map(
@@ -1215,11 +1217,7 @@ let fisherTest = (
     let contigencyTable =
       fold_left(
         zipped,
-        fun (
-          ((a, b), (c, d)),
-          e
-          : (Bool, Bool)
-        ) ->
+        fun (((a, b), (c, d)), e : (Bool, Bool)) ->
           case e
           | (false, false) => ((a + 1, b), (c, d))
           | (false, true) => ((a, b + 1), (c, d))
@@ -1296,11 +1294,7 @@ let fisherTest = (
     let contigencyTable =
       fold_left(
         zipped,
-        fun (
-          ((a, b), (c, d)),
-          e
-          : (Bool, Bool)
-        ) ->
+        fun (((a, b), (c, d)), e : (Bool, Bool)) ->
           case e
           | (false, false) => ((a + 1, b), (c, d))
           | (false, true) => ((a, b + 1), (c, d))
@@ -1699,10 +1693,7 @@ let bin_int = fun (is : [Int], bin_size : Int) ->
   let grouped =
     fold_left(
       floored,
-      fun (
-        acc,
-        i
-      ) ->
+      fun (acc, i) ->
         case find_opt(acc, fun (i', count) -> i == i')
         | None => (i, 1) :: acc
         | Some((i, cnt)) => (i, cnt + 1) :: filter(acc, fun (i', count) -> i != i')
@@ -1710,7 +1701,7 @@ let bin_int = fun (is : [Int], bin_size : Int) ->
       []
     ) in
   map(grouped, fun (i, cnt) -> (group = (i, i + bin_size), count = cnt)) in
-let bin = fun (t1 : [?], c : String, n : Int) ->
+let bin = fun (t1 : [Any], c : String, n : Int) ->
   let entries = flat_map(t1, to_lvs) |> filter(_, fun e -> e.label == c) in
   let vals = entries.value in
   let bins = bin_int(vals, n) in
@@ -1749,10 +1740,7 @@ let bin_int = fun (is : [Int], bin_size : Int) ->
   let grouped =
     fold_left(
       floored,
-      fun (
-        acc,
-        i
-      ) ->
+      fun (acc, i) ->
         case find_opt(acc, fun (i', count) -> i == i')
         | None => (i, 1) :: acc
         | Some((i, cnt)) => (i, cnt + 1) :: filter(acc, fun (i', count) -> i != i')
@@ -1804,15 +1792,12 @@ let ensures = [
     "nrows(t2) is equal to length(removeDuplicates(getColumn(t1, c))) — Note: if there are missing values in the input, this constraint requires one row for missing values in the output."
   )
 ] in
-let count = fun (t1 : [?], c : String) ->
+let count = fun (t1 : [Any], c : String) ->
   (
     flat_map(t1, to_lvs) |> filter(_, fun e -> e.label == c)
     |> fold_left(
       _,
-      fun (
-        counts,
-        e
-      ) ->
+      fun (counts, e) ->
         case find_opt(counts, fun entry -> e.value == entry.value)
         | None => counts @ [(value = e.value, count = 1)]
         | Some(_) =>
@@ -1858,9 +1843,8 @@ let count = typfun row ->
         let counts = count@<row>@<key>(tl, c) in
         case find_opt(counts, fun entry -> k == entry.value)
         | None => (value = k, count = 1) :: counts
-        | Some((value=key,count=c)) =>
-          (value = key, count = c + 1)
-          :: filter(counts, fun entry -> k != entry.value)
+        | Some((value = key, count = c)) =>
+          (value = key, count = c + 1) :: filter(counts, fun entry -> k != entry.value)
         end
       end
       : [(value = key, count = Int)] in
@@ -1883,7 +1867,7 @@ let ensures = [
     "nrows(t2) is equal to length(removeDuplicates(getColumn(t1, c))) — Note: if there are missing values in the input, this constraint requires one row for missing values in the output."
   )
 ] in
-let count = fun (t1 : [?], c : String) ->
+let count = fun (t1 : [Any], c : String) ->
   (
     flat_map(t1, to_lvs) |> filter(_, fun e -> e.label == c)
     |> group_by_label(_, `value`) |> to_lvs
@@ -1961,7 +1945,7 @@ test
     then "kid"
     else
       if r.age <= 18 then "teenager" else "adult" in
-  group_by@<GradebookEntry>@<?>@<String>@<Int>(
+  group_by@<GradebookEntry>@<Any>@<String>@<Int>(
     gradebook,
     abstract_age,
     fun r -> r.final,
@@ -1995,7 +1979,7 @@ let ensures = [
   )
 ] in
 let pivot_table =
-  fun (t1 : [?], cs : [String], aggs : [(String, String, ? -> ?)]) ->
+  fun (t1 : [Any], cs : [String], aggs : [(String, String, Any -> Any)]) ->
     let groups =
       fold_left(
         t1,
@@ -2057,7 +2041,7 @@ let ensures = [
   (enforced = ("live"), "schema(t2)[c] is the sort of elements of vs"),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let add_column = fun (t : [?], c : String, vs : [?]) ->
+let add_column = fun (t : [Any], c : String, vs : [Any]) ->
   zip(t, vs) |> map(_, fun (r, v) -> from_lvs(to_lvs(r) @ [(c, v)])) in
 let notes = [
   ("Polymorphic type limitation stops most ensured constraints"),
@@ -2170,7 +2154,7 @@ let ensures = [
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
 #Lack of first class labels requires writing this with from_lvs and to_lvs. With a known column the higher-order version should be used#
-let build_column = fun (t : [?], c : String, f : ? -> ?) ->
+let build_column = fun (t : [Any], c : String, f : Any -> Any) ->
   map(t, fun (r) -> from_lvs(to_lvs(r) @ [(c, f(r))])) in
 # Examples #
 test
@@ -2245,7 +2229,7 @@ let ensures = [
   (enforced = ("live"), "schema(t3) is equal to concat(schema(t1), schema(t2))"),
   (enforced = ("no"), "nrows(t3) is equal to nrows(t1) * nrows(t2)")
 ] in
-let cross_join = fun (t1 : [?], t2 : [?]) ->
+let cross_join = fun (t1 : [Any], t2 : [Any]) ->
   flat_map(t1, fun r1 -> map(t2, fun r2 -> r1 ... r2)) in
 # Examples #
 test
@@ -2373,7 +2357,7 @@ let ensures = [
   (enforced = ("live"), "schema(t3) is equal to concat(schema(t1), schema(t2))"),
   (enforced = ("no"), "nrows(t3) is equal to nrows(t1)")
 ] in
-let hcat = fun (t1 : [?], t2 : [?]) ->
+let hcat = fun (t1 : [Any], t2 : [Any]) ->
   zip(t1, t2) |> map(_, fun (r1, r2) -> r1 ... r2) in
 # Examples #
 test
@@ -2521,7 +2505,7 @@ let left_join =
     to_lvs(v) |> filter(_, fun e -> ! mem(cs, e.label)) |> from_lvs in
   let make_optional = fun (v) ->
     to_lvs(v) |> map(_, fun e -> e ... (value = Some(e.value))) |> from_lvs in
-  fun (t1 : [?], t2 : [?], cs : [String]) ->
+  fun (t1 : [Any], t2 : [Any], cs : [String]) ->
     let right_columns =
       case hd_opt(t2)
       | None => []
@@ -2566,12 +2550,12 @@ test
           name = String,
           age = Int,
           favorite_color = String,
-          quiz1 = Option(?),
-          quiz2 = Option(?),
-          midterm = Option(?),
-          quiz3 = Option(?),
-          quiz4 = Option(?),
-          final = Option(?)
+          quiz1 = Option(Any),
+          quiz2 = Option(Any),
+          midterm = Option(Any),
+          quiz3 = Option(Any),
+          quiz4 = Option(Any),
+          final = Option(Any)
         )
       ]
     )
@@ -2707,8 +2691,8 @@ let vcat = typfun r -> fun (t1 : [r], t2 : [r]) -> t1 @ t2 in
 test
   let update = (
     typfun row ->
-      fun (t1 : [row], f : (row -> ?)) ->
-        map(t1, fun (r : row) -> (r : ?) ... f(r)) : [?]
+      fun (t1 : [row], f : (row -> Any)) ->
+        map(t1, fun (r : row) -> (r : Any) ... f(r)) : [Any]
   ) in
   vcat@<Student>(students, update@<Student>(students, fun r -> (age = r.age + 1)))
   == (
@@ -2766,7 +2750,7 @@ let pivot_longer = fun (t1, cs, c1, c2) ->
           rest ... (from_lvs([(label = c1, value = l), (label = c2, value = v)]))
       )
   )
-  : [?] in
+  : [Any] in
 type GradebookEntry = (
   name = String,
   age = Int,
@@ -2934,8 +2918,7 @@ let pivot_wider = fun (t1, c1, c2) ->
               fun r ->
                 let entries = to_lvs(r) in
                 if (
-                  filter(entries, fun (label = l, value = v) -> ! mem([c1, c2], l))
-                  |> from_lvs
+                  filter(entries, fun (label = l, value = v) -> ! mem([c1, c2], l)) |> from_lvs
                 )
                   == kept
                   && find_map(
@@ -2954,7 +2937,7 @@ let pivot_wider = fun (t1, c1, c2) ->
         |> from_lvs
       )
   )
-  : [?] in
+  : [Any] in
 type Student = (name = String, age = Int, favorite_color = String) in
 let students
   : [
@@ -2992,13 +2975,13 @@ let studentsMissing
 # Unlike the projection version, the requires constraint is not enforced. #
 let requires = [(enforced = ("no"), "c is in header(t)")] in
 let ensures = [(enforced = ("no"), "length(bs) is equal to nrows(t)")] in
-let complete_cases = fun (t : [?], c : String) ->
+let complete_cases = fun (t : [Any], c : String) ->
   map(
     t,
     fun r ->
       # The scrutinee is annotated so Some/None resolve to the builtin Option rather than the OptInt/OptString constructors defined above #
-      case ((to_lvs(r) |> find_opt(_, fun e -> e.label == c)) : Option(?))
-      | Some(e) => ! (e.value == (None : Option(?)))
+      case ((to_lvs(r) |> find_opt(_, fun e -> e.label == c)) : Option(Any))
+      | Some(e) => ! (e.value == (None : Option(Any)))
       | None => false
       end
   )
@@ -3036,7 +3019,7 @@ let dropna = typfun R ->
   fun (t1 : [R]) ->
     filter(
       t1,
-      fun row -> ! any(to_lvs(row), fun e -> e.value == (None : Option(?)))
+      fun row -> ! any(to_lvs(row), fun e -> e.value == (None : Option(Any)))
     )
     : [R] in
 type StudentFullyOptional = (
@@ -3090,7 +3073,7 @@ let ensures = [
   (enforced = ("live"), "schema(t2) is equal to schema(t1)"),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let fillna = fun (t1 : [?], c : String, v) ->
+let fillna = fun (t1 : [Any], c : String, v) ->
   let rows = map(t1, to_lvs) in
   let mapped =
     map(
@@ -3106,7 +3089,7 @@ let fillna = fun (t1 : [?], c : String, v) ->
           ]
         )
     )
-    : [?] in
+    : [Any] in
   mapped in
 test
   fillna(studentsMissing, "favorite_color", "white")
@@ -3169,11 +3152,14 @@ let ensures = [
 # order_by is benchmark-style higher-order: B2T2 itself passes each sort key as #
 # a getKey function paired with a comparator. It uses only `.` projection. #
 let order_by = typfun row ->
-  fun (t1 : [row], comparators : [(get_key = row -> ?, comparator = ? -> Ord)]) ->
+  fun (
+    t1 : [row],
+    comparators : [(get_key = row -> Any, comparator = Any -> Ord)]
+  ) ->
     let compare = fun (a, b, comparators) ->
       case comparators
       | [] => Eq
-      | (hd::tl) =>
+      | (hd :: tl) =>
         case hd.comparator(hd.get_key(a), hd.get_key(b))
         | Eq => compare(a, b, tl)
         | other => other
@@ -3241,7 +3227,7 @@ let lexicographical = typfun t ->
     | ([], []) => Eq
     | ([], _) => Lt
     | (_, []) => Gt
-    | (x::xs, y::ys) =>
+    | (x :: xs, y :: ys) =>
       case comparator(x, y)
       | Eq => lexicographical@<t>(comparator, xs, ys)
       | ord => ord
@@ -3259,7 +3245,7 @@ let sort_by_columns = typfun r ->
       let entries = to_lvs(r) in
       filter_map(c, fun c -> find_opt(entries, fun (label = l, value = v) -> c == l))
     ).value in
-  fun (t : [?], c : [String]) ->
+  fun (t : [Any], c : [String]) ->
     sort(
       (
         fun (f, g) ->
@@ -3314,13 +3300,11 @@ let ensures = [
 let get_value = fun (r, c : String) ->
   (to_lvs(r) |> find(_, fun (label = l, value = v) -> l == c)).value in
 let tsort = typfun r ->
-  fun (t : [?], c : String, b : Bool) ->
+  fun (t : [Any], c : String, b : Bool) ->
     let sorted =
       sort(
-        fun (
-          first,
-          second
-        ) -> if get_value(first, c) < get_value(second, c) then Lt else Gt,
+        fun (first, second) ->
+          if get_value(first, c) < get_value(second, c) then Lt else Gt,
         t
       ) in
     (if b then sorted else reverse(sorted)) : [r] in
@@ -3337,9 +3321,9 @@ test
 let requires = [] in
 let ensures = [(enforced = ("no"), "cs is equal to header(t)")] in
 # Only works for non-empty tables since we don't keep a schema #
-let header = fun (t : [?]) ->
+let header = fun (t : [Any]) ->
   case t
-  | (x::xs) => to_lvs(x) |> map(_, fun x -> x.label)
+  | (x :: xs) => to_lvs(x) |> map(_, fun x -> x.label)
   | _ => []
   end in
 # Examples #
@@ -3350,9 +3334,9 @@ test header([(a = 1, b = 2)]) == ["a", "b"] end
 let requires = [] in
 let ensures = [(enforced = ("no"), "n is equal to ncols(t)")] in
 # Only works for non-empty tables since we don't keep a schema #
-let ncols = fun (t : [?]) ->
+let ncols = fun (t : [Any]) ->
   case t
-  | (x::xs) => to_lvs(x) |> length
+  | (x :: xs) => to_lvs(x) |> length
   | _ => 0
   end in
 # Examples #
@@ -3434,12 +3418,12 @@ let ensures = [
   ), # This is ensured if using omit_labels #
   (enforced = ("live"), "schema(t2) is a subsequence of schema(t1)")
 ] in
-let drop_column = fun (t : [?], c : String) ->
+let drop_column = fun (t : [Any], c : String) ->
   map(
     t,
     fun row -> to_lvs(row) |> filter(_, fun entry -> entry.label != c) |> from_lvs
   )
-  : [?] in
+  : [Any] in
 test
   drop_column(gradebook, "final")
   == [
@@ -3520,14 +3504,14 @@ let ensures = [
   ), # This is ensured if using omit_labels #
   (enforced = ("live"), "schema(t2) is a subsequence of schema(t1)")
 ] in
-let drop_columns = fun (t : [?], cs : [String]) ->
+let drop_columns = fun (t : [Any], cs : [String]) ->
   map(
     t,
     fun row ->
       to_lvs(row) |> filter(_, fun entry -> ! any(cs, fun c -> entry.label == c))
       |> from_lvs
   )
-  : [?] in
+  : [Any] in
 test
   drop_columns(gradebook, ["final", "midterm"])
   == [("Bob", 12, 8, 9, 7, 9), ("Alice", 17, 6, 8, 8, 7), ("Eve", 13, 7, 9, 8, 8)]
@@ -3581,7 +3565,7 @@ let ensures = [
   (enforced = ("live"), "schema(t2) is a subsequence of schema(t1)"),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let select_cols1 = fun (t1 : [?], bs : [Bool]) ->
+let select_cols1 = fun (t1 : [Any], bs : [Bool]) ->
   map(
     t1,
     fun r ->
@@ -3613,7 +3597,7 @@ let ensures = [
   ),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let select_cols2 = fun (t1 : [?], ns : [Int]) ->
+let select_cols2 = fun (t1 : [Any], ns : [Int]) ->
   map(
     t1,
     fun r ->
@@ -3641,7 +3625,7 @@ let ensures = [
   ),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let select_cols3 = fun (t1 : [?], cs : [String]) ->
+let select_cols3 = fun (t1 : [Any], cs : [String]) ->
   map(
     t1,
     fun r ->
@@ -3756,8 +3740,8 @@ let ensures = [
     "if Some(n), then getRow(t, n) matches r on all fields in header(r)"
   )
 ] in
-let find = fun (t : [?], r : ?) ->
-  let is_match = fun (row : ?) ->
+let find = fun (t : [Any], r : Any) ->
+  let is_match = fun (row : Any) ->
     let row_entries = to_lvs(row) in
     let r_entries = to_lvs(r) in
     all(
@@ -3813,19 +3797,16 @@ let ensures = [
     ++ "otherwise, schema(t2)[c] is equal to schema(t1)[c]"
   )
 ] in
-let flatten = fun (t1 : [?], cs : [String]) ->
+let flatten = fun (t1 : [Any], cs : [String]) ->
   flat_map(
     t1,
     fun r ->
       case filter(to_lvs(r), fun e -> mem(cs, e.label))
-      | [] => [r] : [?]
+      | [] => [r] : [Any]
       | e :: es =>
         fold_left(
           es,
-          fun (
-            acc,
-            e2
-          ) ->
+          fun (acc, e2) ->
             zip(acc, e2.value)
             |> map(_, fun (lvs, v) -> lvs @ [(label = e2.label, value = v)]),
           map(e.value, fun v -> [(label = e.label, value = v)])
@@ -3833,7 +3814,7 @@ let flatten = fun (t1 : [?], cs : [String]) ->
         |> map(_, fun rest -> r ... from_lvs(rest))
       end
   )
-  : [?] in
+  : [Any] in
 let expected = (
   [
     (name = "Bob", age = 12, quizzes = 8, midterm = 77, final = 87),
@@ -3890,14 +3871,14 @@ let ensures = [
   ),
   (enforced = ("no"), "nrows(t2) == length(removeDuplicates(getColumn(t1, c)))")
 ] in
-let group_by_retentive = fun (t1 : [?], c : String) ->
-  let get_value = fun (r : ?, label : String) ->
+let group_by_retentive = fun (t1 : [Any], c : String) ->
+  let get_value = fun (r : Any, label : String) ->
     find_opt(to_lvs(r), fun e -> e.label == label)
     |> option_map(_, fun e -> e.value) in
-  let remove_duplicates = fun (xs : [?]) ->
+  let remove_duplicates = fun (xs : [Any]) ->
     fold_left(xs, fun (seen, x) -> if mem(seen, x) then seen else seen @ [x], [])
-    : [?] in
-  let get_key = fun (r : ?) -> get_value(r, c) in
+    : [Any] in
+  let get_key = fun (r : Any) -> get_value(r, c) in
   let keys =
     map(t1, get_key) |> filter_map(_, fun opt -> opt) |> remove_duplicates in
   map(
@@ -3914,7 +3895,7 @@ let group_by_retentive = fun (t1 : [?], c : String) ->
         ) in
       (key = k) ... (groups = rows)
   )
-  : [?] in
+  : [Any] in
 test group_by_retentive(students, "favorite_color") == expected end;
 
 # (idiomatic) This is the more idiomatic way and takes a function to project out the group #
@@ -3942,7 +3923,7 @@ let group_by_retentive
       fun (t1, c) ->
         case t1
         | [] => []
-        | x::xs =>
+        | x :: xs =>
           let key = c(x) in
           let grouped = group_by_retentive@<row>@<key>(xs, c) in
           case find_opt(grouped, fun g -> g.key == key)
@@ -3985,15 +3966,15 @@ let ensures = [
 
 let group_by_subtractive =
   let get_value = (
-    fun (r : ?, label : String) ->
+    fun (r : Any, label : String) ->
       find_opt(to_lvs(r), fun e -> e.label == label)
       |> option_map(_, fun e -> e.value)
   ) in
-  let remove_duplicates = fun (xs : [?]) ->
+  let remove_duplicates = fun (xs : [Any]) ->
     fold_left(xs, fun (seen, x) -> if mem(seen, x) then seen else seen @ [x], [])
-    : [?] in
-  fun (t1 : [?], c : String) ->
-    let get_key = fun (r : ?) -> get_value(r, c) in
+    : [Any] in
+  fun (t1 : [Any], c : String) ->
+    let get_key = fun (r : Any) -> get_value(r, c) in
     let keys =
       map(t1, get_key) |> filter_map(_, fun opt -> opt) |> remove_duplicates in
     map(
@@ -4202,22 +4183,23 @@ let ensures = [
   (enforced = ("no"), "nrows(t2) == nrows(t1)")
 ] in
 
-let rename_columns = fun (t1 : [?], ccs : [(String, String)]) ->
-  map(
-    t1,
-    fun r ->
-      to_lvs(r)
-      |> map(
-        _,
-        fun (label = l, value = v) ->
-          case find_opt(ccs, fun (from, _) -> from == l)
-          | Some((_, to)) => (label = to, value = v)
-          | None => (label = l, value = v)
-          end
-      )
-      |> from_lvs
-  )
-  : [?] in
+let rename_columns =
+  fun (t1 : [Any], ccs : [(String, String)]) ->
+    map(
+      t1,
+      fun r ->
+        to_lvs(r)
+        |> map(
+          _,
+          fun (label = l, value = v) ->
+            case find_opt(ccs, fun (from, _) -> from == l)
+            | Some((_, to)) => (label = to, value = v)
+            | None => (label = l, value = v)
+            end
+        )
+        |> from_lvs
+    )
+    : [Any] in
 let expected = (
   [
     (`first name` = "Bob", age = 12, `preferred color` = "blue"),
@@ -4314,14 +4296,10 @@ let select_many
           ) in
 test
   select_many@<GradebookEntry>@<GradebookEntry>@<(
-    midterm =
-    Int
+    midterm = Int
   )>(
     gradebook,
-    fun (
-      r,
-      i
-    ) ->
+    fun (r, i) ->
       if i == 0
       then [r]
       else
@@ -4351,17 +4329,18 @@ let ensures = [
   ),
   (enforced = ("no"), "nrows(t2) is equal to nrows(t1)")
 ] in
-let transform_column = fun (t : [?], c : String, f : (? -> ?)) ->
-  map(
-    t,
-    fun r ->
-      map(
-        to_lvs(r),
-        fun e -> if e.label == c then (label = e.label, value = f(e.value)) else e
-      )
-      |> from_lvs
-  )
-  : [?] in
+let transform_column =
+  fun (t : [Any], c : String, f : (Any -> Any)) ->
+    map(
+      t,
+      fun r ->
+        map(
+          to_lvs(r),
+          fun e -> if e.label == c then (label = e.label, value = f(e.value)) else e
+        )
+        |> from_lvs
+    )
+    : [Any] in
 
 let expected = [
   (name = "Bob Smith", age = 12, favorite_color = "blue"),
@@ -4411,8 +4390,8 @@ let ensures = [
 # update applies a function returning the fields to overwrite, merged with `...`. #
 # It needs only tuple extension. #
 let update = typfun row ->
-  fun (t1 : [row], f : (row -> ?)) ->
-    map(t1, fun (r : row) -> (r : ?) ... f(r)) : [?] in
+  fun (t1 : [row], f : (row -> Any)) ->
+    map(t1, fun (r : row) -> (r : Any) ... f(r)) : [Any] in
 
 test
   update@<GradebookEntry>(
@@ -4712,8 +4691,16 @@ test Some@<Int>(1) == Some(1) end;
 === basic-reference.hz
 # Hazel Language Quick Reference #
 
+# Enter follows the indentation of an unfinished block until a delimiter or a break between sections, such as a blank line. #
+# A leading delimiter aligns with its form (a comma with the elements), and turning off Auto re-indent limits this adjustment to the current line and any comment continuing from it. #
+
 # Empty holes stand for missing expressions, patterns, or types #
 let empty_hole =  in
+
+# In a type, write ? for a type you still need to fill in. #
+# Write Any to accept any value and check its uses at run time. #
+# A list of type [Any] can hold both numbers and strings. #
+let mixed : [Any] = [1, "two"] in
 
 # Non-empty holes are the red boxes around type errors #
 # (you can still run programs with non-empty holes) #
@@ -4798,13 +4785,13 @@ let list_literals : [Int] = [1, 2, 3] in
 let length : [Int] -> Int = fun xs ->
   case xs
   | [] => 0
-  | _hd::tl => 1 + length(tl)
+  | _hd :: tl => 1 + length(tl)
   end in
 let has_at_least_two_elements : [Int] -> Bool = fun xs ->
   case xs
   | [] => false
-  | _:: [] => false
-  | _::_::_ => true
+  | _ :: [] => false
+  | _ :: _ :: _ => true
   end in
 
 # Algebraic Data Types #
@@ -4833,7 +4820,7 @@ let map : poly a, b -> ([a], a -> b) -> [b] = typfun a, b ->
   fun (xs, f) ->
     case xs
     | [] => []
-    | hd::tl => f(hd) :: map@<a, b>(tl, f)
+    | hd :: tl => f(hd) :: map@<a, b>(tl, f)
     end in
 
 # Tests, separated by semicolons #
@@ -4904,8 +4891,7 @@ let insert(card : Card, hand : Hand) : Hand =
   case hand
   | [] => [card]
   | hd :: tl =>
-    case value(card)
-      <= value(hd)
+    case value(card) <= value(hd)
     | true => card :: hand
     | false => hd :: insert((card, tl))
     end
@@ -4923,8 +4909,7 @@ let filter_le(pivot : Card, hand : Hand) : Hand =
   case hand
   | [] => []
   | hd :: tl =>
-    case value(hd)
-      <= value(pivot)
+    case value(hd) <= value(pivot)
     | true => hd :: filter_le(pivot, tl)
     | false => filter_le(pivot, tl)
     end
@@ -4934,8 +4919,7 @@ let filter_gt(pivot : Card, hand : Hand) : Hand =
   case hand
   | [] => []
   | hd :: tl =>
-    case value(hd)
-      <= value(pivot)
+    case value(hd) <= value(pivot)
     | true => filter_gt(pivot, tl)
     | false => hd :: filter_gt(pivot, tl)
     end
@@ -4953,6 +4937,102 @@ let five : Hand = ^^card([(Clubs, Jack), (Hearts, Ace), (Spades, Three), (Diamon
 quicksort(five);
 
 test sort(five) == quicksort(five) end
+=== floats.hz
+# Floating Point Numbers #
+
+# Write a Float with a decimal point. A whole number literal also works #
+# where Hazel expects a Float. #
+let half = 0.5 in
+let two = 2. in
+let three : Float = 3 in
+
+# Use the dotted operators for Float arithmetic. #
+test half *. two +. three ==. 4. end;
+test 7. /. 2. ==. 3.5 end;
+test 2. **. 10. ==. 1024. end;
+
+# Precision #
+
+# Floats use binary fractions. Most decimal fractions are approximate. #
+# Hazel prints enough digits to read the same value back. #
+let sum = 0.1 +. 0.2 in
+test sum ==. 0.30000000000000004 end;
+test sum ==. 0.3 == false end;
+# Choose a tolerance appropriate for your calculation. #
+test abs_float(sum -. 0.3) <. 0.000001 end;
+let tiny = 1. /. 10000000. in
+test string_of_float(tiny) == "0.0000001" end;
+
+# Division and remainder #
+
+# Floats have two zeros. The sign of zero affects division. #
+test 1. /. 0. == infinity end;
+test 1. /. -0. == neg_infinity end;
+test -1. /. 0. == neg_infinity end;
+# Zero divided by zero gives nan, short for "not a number". #
+test is_nan(0. /. 0.) end;
+
+# These two examples deliberately show division errors. #
+1 / 0;
+float_mod(1., 0.);
+# A nonzero remainder has the sign of the first argument. #
+test float_mod(7.5, 2.) ==. 1.5 end;
+test float_mod(-7.5, 2.) ==. -1.5 end;
+
+# Comparing floats #
+
+# Numeric equality (==.) treats the zeros as equal. #
+# Even nan itself fails a numeric equality check against nan. #
+test 0. ==. -0. end;
+test (nan ==. nan) == false end;
+test nan !=. nan end;
+# Value equality (==) distinguishes the zeros and treats nan as itself. #
+test (0. == -0.) == false end;
+test nan == nan end;
+
+# All four ordering comparisons with nan return false. #
+test
+  (nan <. 1., nan >. 1., nan <=. nan, nan >=. nan)
+  == (false, false, false, false) end;
+# So negating <. can give a different answer from >=. #
+test (! (nan <. 1.), nan >=. 1.) == (true, false) end;
+# The two zeros compare equally. #
+test (-0. <. 0., -0. <=. 0.) == (false, true) end;
+
+# Rounding #
+
+# round picks the nearest whole number. Halves go away from zero. #
+test (round(2.5), round(-2.5)) == (3., -3.) end;
+test (round(0.5), round(2.4)) == (1., 2.) end;
+# floor rounds down and ceil rounds up. #
+test (floor(-2.5), ceil(-2.5)) == (-3., -2.) end;
+
+# Bounds #
+
+# float_min and float_max put negative zero first. Both propagate nan. #
+test (float_min(0., -0.), float_max(-0., 0.)) == (-0., 0.) end;
+test (float_min(nan, 1.), float_max(1., nan)) == (nan, nan) end;
+# float_clamp keeps its first argument between the two bounds. #
+test float_clamp(5., 0., 1.) == 1. end;
+test is_nan(float_clamp(nan, 0., 1.)) end;
+# A lower bound of positive zero and an upper bound of negative zero #
+# give different signs. Probe the text to see each sign. #
+test string_of_float(float_clamp(-0., 0., 1.)) == "0.0" end;
+test string_of_float(float_clamp(0., -1., -0.)) == "-0.0" end;
+
+# Converting between Int and Float #
+
+test float_of_int(7) /. 2. ==. 3.5 end;
+# int_of_float drops the fractional part, rounding toward zero. #
+test (int_of_float(2.9), int_of_float(-2.9), -7 / 2) == (2, -2, -3) end;
+# Round first to get the nearest Int. #
+test int_of_float(round(2.5)) == 3 end;
+# Check for a finite value before calling int_of_float. #
+test
+  (is_finite(1.5), is_finite(infinity), is_finite(nan))
+  == (true, false, false) end;
+
+
 === livelits-builtins.hz
 # LIVELITS #
 # A livelit is a live GUI widget which can be inserted into expressions. #
@@ -5314,8 +5394,7 @@ test min@<Int>(Up, 3, 5) == 3 end;
 # T is abstract, so other code can build a T only with empty and insert. #
 # If less is an ordering, every T is sorted. #
 module Sorted(
-  O
-  : Order(a)
+  O : Order(a)
 ) : {
   type T;
   let empty : T;
@@ -6280,7 +6359,7 @@ let entries
   ] = [("strength", 10), ("agility", 8), ("intelligence", 7)] in
 let reconstructed = from_lvs(entries) in
 reconstructed;
-# Edge case: duplicate labels in from_lvs (projection is stuck) #
+# Edge case: no tuple has a label twice, so this from_lvs is stuck #
 ^^fold((
   let entries_with_dupes : [(label=String, value=Int)] = [("x", 1), ("x", 2)] in
   let duplicate_entries = from_lvs(entries_with_dupes) in
@@ -6330,10 +6409,10 @@ i;
 # Only a tuple that is written out gets labels from a type. #
 # A value of unknown type is put in the type's order by the labels it has. Without them its cast fails when the program runs #
 ^^fold((
-  let with_labels : ? = (y=2, x=1) in
+  let with_labels : Any = (y=2, x=1) in
   let reordered : (x=Int, y=Int) = with_labels in
   reordered;
-  let without_labels : ? = (1, 2) in
+  let without_labels : Any = (1, 2) in
   let failed_cast : (x=Int, y=Int) = without_labels in
   failed_cast
 ));
