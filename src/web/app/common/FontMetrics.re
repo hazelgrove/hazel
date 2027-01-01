@@ -34,3 +34,17 @@ let get_goal_and_side =
 
 let get_goal = (~font_metrics, text_box, loc): Point.t =>
   fst(get_goal_and_side(~font_metrics, text_box, loc));
+
+let get_cell =
+    (~font_metrics: t, text_box: Js.t(Dom_html.element), loc: Point.t)
+    : Point.t => {
+  open Float;
+  let x_rel =
+    of_int(loc.col) -. Js.to_float(text_box##getBoundingClientRect##.left);
+  let y_rel =
+    of_int(loc.row) -. Js.to_float(text_box##getBoundingClientRect##.top);
+  {
+    row: to_int(round_down(y_rel /. font_metrics.row_height)),
+    col: to_int(round_down(x_rel /. font_metrics.col_width)),
+  };
+};

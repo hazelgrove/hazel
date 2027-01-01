@@ -18,6 +18,9 @@ module Map: {
   let warning_ids: t => list(Id.t);
   let refs_in: (t, Id.t) => Binding.s;
   let bound_in: (t, Id.t) => Binding.s;
+  /* Where the name INFO itself refers to is bound, without following a
+     projection dot to its label. */
+  let own_binding_site_of: (t, Info.t) => option(Id.t);
   /* Where the name INFO refers to is bound: Info.get_binding_site, or for
      the label of a qualified type access `M.T`, the alias definition in
      the module, found through the map. */

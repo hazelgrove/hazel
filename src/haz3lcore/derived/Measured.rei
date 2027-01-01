@@ -74,6 +74,8 @@ let of_segment:
 let of_program_segment:
   (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
 let start_row_width: (measurement, t) => int;
+/* The single-shard tile occupying this grid cell, if any. */
+let tile_at: (Util.Point.t, t) => option(Tile.t);
 
 /* Internal comment newlines reset the column, unlike Point.add. Deferred
    projector rows belong at the first newline and are included in m.last. */

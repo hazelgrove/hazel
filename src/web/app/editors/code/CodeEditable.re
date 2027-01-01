@@ -122,25 +122,27 @@ module Update = {
       model.editor,
     );
 
-  let definition_actions = (goal): (Action.t, Action.t) => (
-    Move(Point(goal, None)),
-    Move(Goal(BindingSiteOfIndicatedVar)),
-  );
-
-  /* Preview the two moves without dispatching, scrolling or animating.
-     A binding outside this editor can exist but fail the second move. */
-  let can_jump = (~settings, model: Model.t, goal) => {
-    let (point, jump) = definition_actions(goal);
-    switch (try_action(~settings, point, model)) {
-    | Error(_) => false
-    | Ok(editor) =>
-      let at_point =
-        with_current_statics({
-          ...model,
-          editor,
-        });
-      Result.is_ok(try_action(~settings, jump, at_point));
-    };
+  /* The jump for a name token under the mouse cell, if its definition can
+     be reached in this editor. Shared by hover and modifier-click so they
+     cannot disagree. */
+  let definition_target = (model: Model.t, cell: Point.t): option(Action.t) => {
+    open OptUtil.Syntax;
+    let* tile = Measured.tile_at(cell, model.editor.syntax.measured);
+    let* () =
+      switch (tile.form) {
+      | Form.Tok(_) => Some()
+      | Form.Compound(_)
+      | Form.TokInfix(_) => None
+      };
+    let model = with_current_statics(model);
+    let* info = Id.Map.find(model.statics.info_map, tile.id);
+    let* binding_id =
+      Language.Statics.Map.own_binding_site_of(model.statics.info_map, info);
+    let z = Buffer.buffer_clear(model.editor.state.zipper);
+    Option.some_if(
+      Option.is_some(Move.jump_to_tile(z, binding_id)),
+      Action.Move(Goal(TileId(binding_id))),
+    );
   };
 
   let update =
@@ -565,7 +567,7 @@ module View = {
           );
           marked := next;
         };
-      /* Many mousemoves land at the same caret point. This answer lives
+      /* Many mousemoves land in the same character cell. This answer lives
          only for this rendering of this editor. */
       let resolves =
         Memo.general(
@@ -578,9 +580,9 @@ module View = {
           Option.bind(
             hovered_token(editor),
             ~f=((container, token)) => {
-              let goal =
-                FontMetrics.get_goal(~font_metrics, container, mouse^);
-              Option.some_if(resolves(goal), token);
+              let cell =
+                FontMetrics.get_cell(~font_metrics, container, mouse^);
+              Option.some_if(resolves(cell), token);
             },
           ),
         );
@@ -1180,6 +1182,12 @@ module View = {
         e.loc,
       );
     let loc = e => fst(loc_and_side(e));
+    let cell = (e: Pointer.Event.t) =>
+      FontMetrics.get_cell(
+        ~font_metrics=globals.live.font_metrics,
+        container_target(e.current_target),
+        e.loc,
+      );
 
     /* Pointer modifier → optional chunkiness override for
      * Select(Resize(Point(...))). Alt on Mac / Ctrl on PC swaps to the
@@ -1246,12 +1254,12 @@ module View = {
       | { button: Left, sys, ctrl, meta, _ }
           when
             Keyboard.primary_modifier(sys, ~meta, ~ctrl) == Pointer.Event.Down =>
-        let (point, jump) = Update.definition_actions(loc(mouse));
-        Effect.Many([
-          signal(MakeActive),
-          inject(Perform(point)),
-          inject(Perform(jump)),
-        ]);
+        let action =
+          switch (Update.definition_target(model, cell(mouse))) {
+          | Some(jump) => jump
+          | None => Move(Point(loc(mouse), None))
+          };
+        Effect.Many([signal(MakeActive), inject(Perform(action))]);
       | { button: Right, ctrl, _ } when ctrl != Down =>
         /* Right-click inside the selection keeps it (so the menu's
            Cut/Copy apply to it); outside, move the caret to the click
@@ -1312,8 +1320,8 @@ module View = {
       | Editable(_) when globals.live.meta_down =>
         Some(
           DefinitionHover.preview(
-            ~font_metrics=globals.live.font_metrics,
-            Update.can_jump(~settings=globals.settings.core, model),
+            ~font_metrics=globals.live.font_metrics, cell =>
+            Option.is_some(Update.definition_target(model, cell))
           ),
         )
       | Editable(_)

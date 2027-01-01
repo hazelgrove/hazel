@@ -20,3 +20,12 @@ let get_goal:
     Util.Point.t
   ) =>
   Util.Point.t;
+/* The character cell under a place in the code, rather than the nearest
+   caret boundary. */
+let get_cell:
+  (
+    ~font_metrics: t,
+    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element),
+    Util.Point.t
+  ) =>
+  Util.Point.t;
