@@ -686,16 +686,34 @@ let equality_with =
       };
     switch (head(tp1, tp2)) {
     | Some((name, params)) =>
-      typ_under(
-        equal_to,
-        TPat.in_previous_scope(tp1, t1) || TPat.in_previous_scope(tp2, t2)
-          ? params : Alphas.combine(params, Alphas.combine(name, forward)),
-        alphas_exp,
-        alphas_typ,
-        t1,
-        t2,
-      )
-        ? Some(name) : None
+      let left = TPat.in_previous_scope(tp1, t1);
+      let right = TPat.in_previous_scope(tp2, t2);
+      let local = Alphas.combine(name, forward);
+      /* A rename can turn a re-export into an ordinary alias. It still
+         names the outer type only if no new local binder captures it.
+         Parameters shadow those binders on both sides. */
+      let captured = (side, body) =>
+        List.exists(TypWalk.type_dependencies(body), ~f=x =>
+          List.exists(local, ~f=b => TyVar.equal(side(b), x))
+          && !List.exists(params, ~f=b => TyVar.equal(side(b), x))
+        );
+      let same_scope =
+        switch (left, right) {
+        | (true, false) => !captured(snd, t2)
+        | (false, true) => !captured(fst, t1)
+        | (true, true)
+        | (false, false) => true
+        };
+      same_scope
+      && typ_under(
+           equal_to,
+           left || right ? params : Alphas.combine(params, local),
+           alphas_exp,
+           alphas_typ,
+           t1,
+           t2,
+         )
+        ? Some(name) : None;
     | None => None
     };
   }

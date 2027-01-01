@@ -1254,31 +1254,57 @@ let signature_root_renaming =
 let later_type_shadows =
   Alcotest.test_case(
     "a later type shadows a renamed binder in equations", `Quick, () =>
-    List.iter([Fn.id, body => "(? : " ++ body ++ ")"], ~f=wrap =>
-      List.iter(
-        ["", "nonrec "],
-        ~f=modifier => {
-          let program = (outer, use) =>
-            parse_exp(
-              "typfun "
-              ++ outer
-              ++ " -> "
-              ++ wrap("{type " ++ modifier ++ "U=" ++ use ++ "; type T=Int}"),
+    List.iter(
+      [Fn.id, body => "(? : " ++ body ++ ")"],
+      ~f=wrap => {
+        let alias = (outer, later) =>
+          parse_exp(
+            "typfun "
+            ++ outer
+            ++ " -> "
+            ++ wrap("{type A=" ++ outer ++ later ++ "}"),
+          );
+        List.iter(
+          ["", "; type B=Int"],
+          ~f=later => {
+            let a = alias("A", later);
+            let b = alias("B", later);
+            List.iter([(a, b), (b, a)], ~f=((x, y)) =>
+              Alcotest.(check(bool))(
+                "only a later B captures the renamed use",
+                String.is_empty(later),
+                Equality.semantic.exp(x, y),
+              )
             );
-          let first = program("T", "T");
-          let previous = !String.is_empty(modifier);
-          Alcotest.(check(bool))(
-            "rename only the binder",
-            !previous,
-            Equality.semantic.exp(first, program("W", "T")),
-          );
-          Alcotest.(check(bool))(
-            "rename the use too",
-            previous,
-            Equality.semantic.exp(first, program("W", "W")),
-          );
-        },
-      )
+          },
+        );
+        List.iter(
+          ["", "nonrec "],
+          ~f=modifier => {
+            let program = (outer, use) =>
+              parse_exp(
+                "typfun "
+                ++ outer
+                ++ " -> "
+                ++ wrap(
+                     "{type " ++ modifier ++ "U=" ++ use ++ "; type T=Int}",
+                   ),
+              );
+            let first = program("T", "T");
+            let previous = !String.is_empty(modifier);
+            Alcotest.(check(bool))(
+              "rename only the binder",
+              !previous,
+              Equality.semantic.exp(first, program("W", "T")),
+            );
+            Alcotest.(check(bool))(
+              "rename the use too",
+              previous,
+              Equality.semantic.exp(first, program("W", "W")),
+            );
+          },
+        );
+      },
     )
   );
 
