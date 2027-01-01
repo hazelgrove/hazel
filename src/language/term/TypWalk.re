@@ -390,10 +390,13 @@ let free_vars_by =
   let in_known = ObjectTable.create();
   /* Before name resolution M and the root of M.T can have the same
      spelling. Keep the namespace until all binders have been removed. */
-  let without = (~root=false, names, xs) =>
+  let without = (~root=false, ~also_bound=_ => false, names, xs) =>
     List.filter(xs, ~f=((value, x)) =>
       !Bool.equal(root, value)
-      || !List.mem(names, var_of(x), ~equal=TyVar.equal)
+      || !(
+           List.mem(names, var_of(x), ~equal=TyVar.equal)
+           || also_bound(var_of(x))
+         )
     );
   let union = (xs, ys) =>
     List.is_empty(ys)
@@ -553,7 +556,8 @@ let free_vars_by =
         | Some(_)
         | None => []
         }
-      );
+      )
+      |> Hash_set.of_list((module TyVar));
     List.fold_right(
       declarations,
       ~init=[],
@@ -564,7 +568,8 @@ let free_vars_by =
           | Some((written, bound)) => [TyVar.of_written(written), bound]
           | None => []
           };
-        let in_type =
+        let own = of_types(Option.to_list(Sig.typ_of_item(item)));
+        let free_here =
           switch (item.term) {
           | SigType(tp, def) =>
             let params =
@@ -574,17 +579,17 @@ let free_vars_by =
               | None => []
               };
             Option.exists(def, ~f=TPat.in_previous_scope(tp))
-              ? params : types @ params;
+              ? without(params, own)
+              : without(~also_bound=Hash_set.mem(types), params, own);
           | SigLet(_)
           | SigModule(_)
           | SigHole(_)
           | Invalid(_)
           | EmptyHole
-          | MultiHole(_) => []
+          | MultiHole(_) => own
           };
-        let own = of_types(Option.to_list(Sig.typ_of_item(item)));
         union(
-          without(in_type, own),
+          free_here,
           without(~root=!Sig.declares_type(item), names, after),
         );
       },
