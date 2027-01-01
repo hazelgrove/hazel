@@ -91,8 +91,9 @@ let is_own_head = (ty: t): bool =>
    five 266. */
 let max_orders = 50;
 
-/* A pair whose meet is being made: its question, the names in it, and how many
-   of these were bound on the way to it. What came back to it calls it [name]. */
+/* A pair whose meet is being made: its question, the names in it, a self by its
+   signature, and how many of these were bound on the way to it. What came back to it
+   calls it [name]. */
 type making = {
   question: string,
   names: list(Definition.needed),
@@ -112,6 +113,63 @@ let member_application = ty => {
   };
 };
 
+/* [ty], an item of a signature, with [f] of each type in it that speaks of this
+   signature or of one further out, and of none inside [ty] and no name bound there:
+   `ζ.T`, `f(ζ.a).T` and `ζ.F(Int)`. [f] is given it as it is read outside [ty]. */
+let map_owned = (~f: t => t): (t => t) => {
+  /* Of the signatures inside, [up]. */
+  let is_from_outside = (~up, ty) => {
+    let is = ref(true);
+    let look =
+      map_refs_out(
+        ~after=(_, ty) => ty,
+        ~f=
+          (~out, _, ty) => {
+            if (out < up) {
+              is := false;
+            };
+            ty;
+          },
+      );
+    ignore(look(ty): t);
+    is^;
+  };
+  let rec go = (~visits_at, ~bound, ~up, ty) =>
+    if (TypWalk.member_depth(ty) <= up) {
+      ty;
+    } else {
+      TypWalk.visit(visits_at(up), ty, () =>
+        within(~visits_at, ~bound, ~up, ty)
+      );
+    }
+  and within = (~visits_at, ~bound, ~up, ty) => {
+    let under = tp => {
+      let names = TPat.tyvars_of(tp);
+      let visits_at =
+        visits_by_depth_from(up => TypWalk.under(names, visits_at(up)));
+      go(~visits_at, ~bound=names @ bound, ~up);
+    };
+    let is_owned =
+      member_application(ty)
+      && Option.is_some(dependency(fst(head_and_args(ty))))
+      && is_from_outside(~up, ty)
+      && !List.exists(free_vars(ty), ~f=List.mem(bound, ~equal=TyVar.equal));
+    let (term, rewrap) = unwrap_written(ty);
+    switch (term) {
+    | _ when is_owned => further_in(~by=up, f(further_in(~by=- up, ty)))
+    | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
+    | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
+    | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
+    | Sig(Closed(_)) =>
+      TypWalk.map_parts(go(~visits_at, ~bound, ~up=up + 1), ty)
+    /* Nothing else binds a name or has a self. */
+    | _ => TypWalk.map_parts(go(~visits_at, ~bound, ~up), ty)
+    };
+  };
+  let visits_at = visits_by_depth();
+  go(~visits_at, ~bound=[], ~up=0);
+};
+
 let has_synswitch =
   somewhere(ty =>
     switch (written_term(ty)) {
@@ -121,20 +179,51 @@ let has_synswitch =
     }
   );
 
-/* Which things branches hide, what is left of a type of one where another has a `?`, and
-   what two of them are joined to. */
+/* What two things that agree are joined to ([Thing.union]), and None for others. */
+type hidden = Grammar.hidden(IdTagged.IdTag.t);
 type joining = {
-  of_branches: TyVar.t => bool,
-  with_a_hole: t => t,
-  of_two:
-    (Grammar.hidden(IdTagged.IdTag.t), Grammar.hidden(IdTagged.IdTag.t)) =>
-    Grammar.hidden(IdTagged.IdTag.t),
+  /* Where they come from, if they are of the branches of one. */
+  branching: option(Id.t),
+  union: (hidden, hidden) => option(hidden),
+};
+
+let has_a_gap = (~of_other=?, path) =>
+  List.exists(TypWalk.hidden_in(path), ~f=(it: hidden) =>
+    Thing.has_a_gap(~of_other?, it.thing)
+  );
+let is_some_hidden = path =>
+  switch (written_term(path)) {
+  | Path(Hidden({ thing, _ })) => Thing.equal(thing, Some_hidden)
+  | _ => false
+  };
+/* `[·]` for the thing at [path], with the type that it has there, of which [ended] is
+   what is left. */
+let some_hidden = (~ended=Fn.id, ctx, path): t => {
+  let typ =
+    path_value_type(ctx, path)
+    |> Option.value_map(~default=temp(Unknown(Internal)), ~f=ended);
+  temp(
+    Path(
+      Hidden({
+        name: Thing.name(Some_hidden),
+        thing: Some_hidden,
+        typ,
+        known: Known.nothing,
+      }),
+    ),
+  );
 };
 
 /* RULE (the page, §6, branches). Two paths that are joined, step by step from
    their first names: `h, k` to z, `P, Q to R ⟹ P.m, Q.m to R.m`, and calls
-   likewise. What is the same in both stays. */
+   likewise. What is the same in both stays. `[·]` is joined to any other. Two that
+   are one by a gap only, but for two vectors, as `F([h|·])` and `[h|·]`, are joined
+   to `[·]`: so with these it can matter which two of three are joined first. */
 let join_paths = (~part, ~joining, ctx, p, q) => {
+  exception No_union;
+  let has_a_gap = has_a_gap(~of_other=?joining.branching);
+  let by_a_gap = has_a_gap(p) || has_a_gap(q);
+  let the_same = p => by_a_gap ? raise(No_union) : p;
   let visits = TypWalk.visits();
   let rec go = (p: t, q: t): t =>
     TypWalk.visit_pair(
@@ -146,10 +235,23 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
         switch (written_term(p), written_term(q)) {
         | _ when phys_equal(p, q) => p
         | (Path(Hidden(h)), Path(Hidden(k))) =>
-          TyVar.equal(h.name, k.name)
-            ? p : made(Hidden(joining.of_two(h, k)))
-        | (Path(Select(p, kind, name)), Path(Select(q, _, _))) =>
+          switch (joining.union(h, k)) {
+          | Some(z) => phys_equal(z, h) ? p : made(Hidden(z))
+          | None => the_same(p)
+          }
+        | (Path(Select(p, kind, name)), Path(Select(q, _, other)))
+            when !by_a_gap || Label.equal(name, other) =>
           made(Select(go(p, q), kind, name))
+        | (Prod(xs), Prod(ys)) =>
+          switch (
+            List.map2(xs, ys, ~f=(x, y) =>
+              TupleEntry.map(a => go(a, TupleEntry.value(y)), x)
+            )
+          ) {
+          | Ok(entries) => temp(Prod(entries))
+          /* Of types with one value, whatever they are made of. */
+          | Unequal_lengths => the_same(p)
+          }
         | (Path(Call(f, x)), Path(Call(g, y))) =>
           let f = go(f, g);
           made(Call(f, go(x, y)));
@@ -157,7 +259,7 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
           let p = go(p, q);
           made(Instantiate(p, part(a, b)));
         /* The same root, as they are joined. */
-        | _ => p
+        | _ => fast_equal(p, q) ? p : the_same(p)
         };
       },
     );
@@ -170,7 +272,32 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
       )
     | _ => canonical_path(ctx, path)
     };
-  go(first(p), first(q));
+  let speaks_of_a_thing = path => !List.is_empty(TypWalk.hidden_in(path));
+  let is_any = path =>
+    is_some_hidden(path)
+    || (
+      switch (written_term(path)) {
+      | Path(Select(owner, TypeStep, _)) => is_some_hidden(owner)
+      | _ => false
+      }
+    );
+  if (is_any(p)) {
+    q;
+  } else if (is_any(q)) {
+    p;
+  } else if (by_a_gap || speaks_of_a_thing(p) && speaks_of_a_thing(q)) {
+    let (p, q) = (first(p), first(q));
+    try(go(p, q)) {
+    | No_union =>
+      switch (written_term(p)) {
+      | Path(Select(owner, TypeStep, name)) =>
+        temp(Path(Select(some_hidden(ctx, owner), TypeStep, name)))
+      | _ => some_hidden(ctx, p)
+      }
+    };
+  } else {
+    p;
+  };
 };
 
 /* RULE. `σ ⊓ τ`, for types that are consistent, stands for the trees that both
@@ -188,9 +315,20 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
 
    With [keep_members], [a] is a definition in a signature and [b] what a module
    has for it: each `?` of the first is filled from the second, and a type that
-   the signature hides stays hidden. */
+   the signature hides stays hidden.
+
+   `τ ⊓ ?` is τ, whatever τ speaks of: so what a branch hides stays hidden beside a `?`
+   of another. [beside_a_hole]: what is left of τ there, for who asks something else. */
 let meet_of =
-    (~labels_known, ~keep_members, ~joining=?, ctx: Ctx.t, a: t, b: t)
+    (
+      ~labels_known,
+      ~keep_members,
+      ~joining,
+      ~beside_a_hole: t => t=Fn.id,
+      ctx: Ctx.t,
+      a: t,
+      b: t,
+    )
     : option(t) => {
   exception Too_many_orders;
   let orders = ref(0);
@@ -198,11 +336,16 @@ let meet_of =
      each with the two types. Two that are written alike, by the same names, have the
      same one wherever they are. */
   let made_before = Hashtbl.create((module String));
-  let of_branches =
-    Option.map(joining, ~f=({ of_branches, _ }) => of_branches);
   let is = (judgment, ctx, a, b) =>
     switch (
-      Compare.types(~casts=labels_known, ~of_branches?, judgment, ctx, a, b)
+      Compare.types(
+        ~casts=labels_known,
+        ~branching=?joining.branching,
+        judgment,
+        ctx,
+        a,
+        b,
+      )
     ) {
     | Yes(_) => true
     | No
@@ -214,19 +357,34 @@ let meet_of =
     | Projector(_, ty) => without_parens(ty)
     | _ => ty
     };
-  /* RULE (the page on holes, §2). `τ` joined with `?` is `?` where τ speaks of a thing
-     that its branch hides, and else τ. */
-  let with_a_hole = ty =>
-    Option.value_map(joining, ~default=ty, ~f=({ with_a_hole, _ }) =>
-      with_a_hole(ty)
-    );
-  let rec meet = (~making: list(making), ~bound, ctx, a, b): t => {
-    /* What says all of the other is no join of the two. Where it says more by a hole of
-       the other, it is their join if it speaks of nothing that its branch hides. */
+  let name: Definition.needed => option(TyVar.t) =
+    fun
+    | A_name(x) => Some(x)
+    /* A self is no type: what is said of it is a parameter ([at_parameters]). */
+    | An_unknown(_)
+    | Of_nobody => None;
+  let is_bound_in = (bound, what) =>
+    Option.exists(name(what), ~f=List.mem(bound, ~equal=TyVar.equal));
+  /* What was made for [it], a function of the names bound around that, at these. */
+  let at_names = (fn, it, names) =>
+    switch (
+      List.filter_map(List.zip_exn(it.names, names), ~f=((x, y)) =>
+        is_bound_in(it.bound, x) ? name(y) : None
+      )
+    ) {
+    | [] => fn
+    | [_, ..._] as names =>
+      let args = List.map(names, ~f=x => Var(x) |> temp);
+      TypParamAp(fn, argument_group(args)) |> temp;
+    };
+  /* [depth]: how many signatures of the two types are around. */
+  let rec meet = (~making: list(making), ~bound, ~depth: int, ctx, a, b): t => {
+    /* What says all of the other is their meet, but for what is left of it beside a hole
+       of the other. */
     let says_all = (a, b) =>
       switch (Compare.types(~casts=labels_known, More_precise, ctx, a, b)) {
       | Yes(by_a_hole) =>
-        phys_equal(with_a_hole(a), a) || !Lazy.force(by_a_hole)
+        phys_equal(beside_a_hole(a), a) || !Lazy.force(by_a_hole)
       | No
       | Stopped => false
       };
@@ -235,34 +393,35 @@ let meet_of =
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       equal(ty, a) ? a : equal(ty, b) ? b : ty;
-    | (Unknown(_), _) => with_a_hole(b)
-    | (_, Unknown(_)) => with_a_hole(a)
+    | (Unknown(_), _) => beside_a_hole(b)
+    | (_, Unknown(_)) => beside_a_hole(a)
     | _ when keep_members =>
       member_application(a) || !has_unknown(a)
-        ? a : by_parts(~making, ~bound, ctx, a, b)
+        ? a : by_parts(~making, ~bound, ~depth, ctx, a, b)
     | _ when says_all(a, b) =>
       /* What an expression still has to synthesize is not forgotten. */
       has_synswitch(b) && !has_synswitch(a) && says_all(b, a) ? b : a
     | _ when says_all(b, a) => b
     | _ =>
-      switch (by_arguments(~making, ~bound, ctx, a, b)) {
+      switch (by_arguments(~making, ~bound, ~depth, ctx, a, b)) {
       | Some(ty) => ty
-      | None => by_parts(~making, ~bound, ctx, a, b)
+      | None => by_parts(~making, ~bound, ~depth, ctx, a, b)
       }
     };
   }
   /* Only a definition can come back to itself. */
-  and by_parts = (~making, ~bound, ctx, a, b) =>
+  and by_parts = (~making, ~bound, ~depth, ctx, a, b) =>
     (is_own_head(a) && is_own_head(b) ? by_heads : by_question)(
       ~making,
       ~bound,
+      ~depth,
       ctx,
       a,
       b,
     )
   /* `D(σ̄) ⊓ D(τ̄)` is `D(σ̄ ⊓ τ̄)`, unless an argument that goes into a path is
      not the same. */
-  and by_arguments = (~making, ~bound, ~through=true, ctx, a, b) =>
+  and by_arguments = (~making, ~bound, ~depth, ~through=true, ctx, a, b) =>
     switch (written_term(a), written_term(b)) {
     | (TypParamAp(f, xs), TypParamAp(g, ys)) when is(Equal, ctx, f, g) =>
       let s = Definition.scope(~casts=labels_known, ctx);
@@ -277,7 +436,7 @@ let meet_of =
         switch (List.nth(uses, i)) {
         | Some(Compatible) =>
           is(Consistent, ctx, x, y)
-            ? Some(meet(~making, ~bound, ctx, x, y)) : None
+            ? Some(meet(~making, ~bound, ~depth, ctx, x, y)) : None
         | Some(Exact) => is(Equal, ctx, x, y) ? Some(x) : None
         | Some(Idle)
         | None => Some(x)
@@ -294,6 +453,7 @@ let meet_of =
       by_arguments(
         ~making,
         ~bound,
+        ~depth,
         ~through=false,
         ctx,
         last_call(ctx, a),
@@ -336,34 +496,29 @@ let meet_of =
         )
       : None;
   }
-  and by_question = (~making, ~bound, ctx, a, b) => {
+  and by_question = (~making, ~bound, ~depth, ctx, a, b) => {
     let (question, names) = Compare.question(~casts=labels_known, ctx, a, b);
-    let name: Definition.needed => option(TyVar.t) =
-      fun
-      | A_name(x) => Some(x)
-      /* The self of a signature around the two, where they are items of it. */
-      | An_unknown(_)
-      | Of_nobody => None;
-    let is_bound_in = (bound, what) =>
-      Option.exists(name(what), ~f=List.mem(bound, ~equal=TyVar.equal));
+    /* `Self_outside(n)` says how many signatures out from here a self is. One
+       signature further in another self is called so. */
+    let by_signature =
+      List.map(
+        names,
+        ~f=
+          fun
+          | Definition.An_unknown(Self_outside(n)) =>
+            Definition.An_unknown(Self_outside(n - depth))
+          | (
+              An_unknown(Around(_) | Self_around(_) | New(_)) | A_name(_) |
+              Of_nobody
+            ) as it => it,
+      );
     /* The names that were bound around the first can be others now. */
     let comes_back = it =>
       String.equal(it.question, question)
-      && List.for_all2_exn(it.names, names, ~f=(x, y) =>
+      && List.for_all2_exn(it.names, by_signature, ~f=(x, y) =>
            is_bound_in(it.bound, x)
              ? Option.is_some(name(y)) : Definition.equal_needed(x, y)
          );
-    let at_names = (fn, it, names) =>
-      switch (
-        List.filter_map(List.zip_exn(it.names, names), ~f=((x, y)) =>
-          is_bound_in(it.bound, x) ? name(y) : None
-        )
-      ) {
-      | [] => fn
-      | [_, ..._] as names =>
-        let args = List.map(names, ~f=x => Var(x) |> temp);
-        TypParamAp(fn, argument_group(args)) |> temp;
-      };
     let before =
       Hashtbl.find_multi(made_before, question)
       |> List.find_map(~f=((others, x, y, ty)) =>
@@ -372,58 +527,7 @@ let meet_of =
            && fast_equal_with_annotations(b, y)
              ? Some(ty) : None
          );
-    switch (List.find(making, ~f=comes_back), before) {
-    | (Some(it), _) =>
-      it.came_back = true;
-      at_names(Var(it.name) |> temp, it, names);
-    | (None, Some(ty)) => ty
-    | (None, None) =>
-      let definitions = definitions(ctx, a, b);
-      if (Option.is_some(definitions)
-          && List.exists(making, ~f=it =>
-               Option.equal(String.equal, it.definitions, definitions)
-             )) {
-        incr(orders);
-        if (orders^ > max_orders) {
-          raise(Too_many_orders);
-        };
-      };
-      let own_name =
-        List.find_map([a, b], ~f=ty =>
-          switch (written_term(fst(head_and_args(ty)))) {
-          | Rec(tp, _) => TPat.tyvar_of_utpat(tp)
-          /* It has another name, or none. */
-          | _ => None
-          }
-        )
-        |> Option.value(~default=TyVar.of_written("X"));
-      let it = {
-        question,
-        names,
-        bound,
-        definitions,
-        name: TyVar.fresh(~taken=is_bound(ctx), own_name),
-        came_back: false,
-      };
-      let tp: TPat.t = Var(it.name) |> TPat.temp;
-      let ty =
-        by_heads(
-          ~making=[it, ...making],
-          ~bound,
-          bind_apart(ctx, tp),
-          a,
-          b,
-        );
-      let ty =
-        if (!it.came_back) {
-          ty;
-        } else {
-          let params =
-            List.filter(names, ~f=is_bound_in(bound))
-            |> List.filter_map(~f=name)
-            |> List.map(~f=x => (Var(x): TPat.term) |> TPat.temp);
-          at_names(Rec(tp, type_function(params, ty)) |> temp, it, names);
-        };
+    let keep = ty => {
       let is_free = ({ name, _ }: making) =>
         List.mem(free_vars(ty), name, ~equal=TyVar.equal);
       if (!List.exists(making, ~f=is_free)) {
@@ -435,16 +539,128 @@ let meet_of =
       };
       ty;
     };
+    switch (List.find(making, ~f=comes_back), before) {
+    | (Some(it), _) =>
+      it.came_back = true;
+      at_names(Var(it.name) |> temp, it, names);
+    | (None, Some(ty)) => ty
+    | (None, None) =>
+      switch (at_parameters(ctx, a, b)) {
+      | Some((params, args, a, b)) =>
+        by_question(
+          ~making,
+          ~bound=List.concat_map(params, ~f=TPat.tyvars_of) @ bound,
+          ~depth,
+          List.fold(params, ~init=ctx, ~f=bind_apart),
+          a,
+          b,
+        )
+        |> subst_many(args, params)
+        |> keep
+      | None =>
+        by_new_question(
+          ~making,
+          ~bound,
+          ~depth,
+          ctx,
+          (question, names, by_signature),
+          a,
+          b,
+        )
+        |> keep
+      }
+    };
   }
-  and by_heads = (~making, ~bound, ctx, a, b) => {
+  /* RULE. What a question says of a self is a parameter of it. A recursive type is one
+     question at every depth, `D(ζ.T) ⊓ E(ζ.T)`, but each ζ is another module: so
+     its meet is `X(ζ.T)`, for the `X(t)` that is `D(t) ⊓ E(t)`. None if it says
+     nothing of one. */
+  and at_parameters = (ctx, a, b) => {
+    let found = ref([]);
+    let parameter = ty =>
+      switch (List.find(found^, ~f=((_, arg)) => is(Equal, ctx, arg, ty))) {
+      | Some((x, _)) => Var(x) |> temp
+      | None =>
+        let taken = x =>
+          is_bound(ctx, x)
+          || List.exists(found^, ~f=((y, _)) => TyVar.equal(x, y));
+        let x = TyVar.fresh(~taken, TyVar.of_written("t"));
+        found := [(x, ty), ...found^];
+        Var(x) |> temp;
+      };
+    let a = map_owned(~f=parameter, a);
+    let b = map_owned(~f=parameter, b);
+    switch (List.rev(found^)) {
+    | [] => None
+    | [_, ..._] as found =>
+      let (names, args) = List.unzip(found);
+      let params = List.map(names, ~f=x => (Var(x): TPat.term) |> TPat.temp);
+      Some((params, args, a, b));
+    };
+  }
+  and by_new_question =
+      (~making, ~bound, ~depth, ctx, (question, names, by_signature), a, b) => {
+    let definitions = definitions(ctx, a, b);
+    if (Option.is_some(definitions)
+        && List.exists(making, ~f=it =>
+             Option.equal(String.equal, it.definitions, definitions)
+           )) {
+      incr(orders);
+      if (orders^ > max_orders) {
+        raise(Too_many_orders);
+      };
+    };
+    let own_name =
+      List.find_map([a, b], ~f=ty =>
+        switch (written_term(fst(head_and_args(ty)))) {
+        | Rec(tp, _) => TPat.tyvar_of_utpat(tp)
+        /* It has another name, or none. */
+        | _ => None
+        }
+      )
+      |> Option.value(~default=TyVar.of_written("X"));
+    let it = {
+      question,
+      names: by_signature,
+      bound,
+      definitions,
+      name: TyVar.fresh(~taken=is_bound(ctx), own_name),
+      came_back: false,
+    };
+    let tp: TPat.t = Var(it.name) |> TPat.temp;
+    let ty =
+      by_heads(
+        ~making=[it, ...making],
+        ~bound,
+        ~depth,
+        bind_apart(ctx, tp),
+        a,
+        b,
+      );
+    if (!it.came_back) {
+      ty;
+    } else {
+      let params =
+        List.filter(names, ~f=is_bound_in(bound))
+        |> List.filter_map(~f=name)
+        |> List.map(~f=x => (Var(x): TPat.term) |> TPat.temp);
+      at_names(Rec(tp, type_function(params, ty)) |> temp, it, names);
+    };
+  }
+  and by_heads = (~making, ~bound, ~depth, ctx, a, b) => {
     let (a, b) = (head(ctx, a), head(ctx, b));
-    let part = meet(~making, ~bound, ctx);
+    let part = meet(~making, ~bound, ~depth, ctx);
     let part_under = tp =>
-      meet(~making, ~bound=TPat.tyvars_of(tp) @ bound, bind_apart(ctx, tp));
+      meet(
+        ~making,
+        ~bound=TPat.tyvars_of(tp) @ bound,
+        ~depth,
+        bind_apart(ctx, tp),
+      );
     let made = (term: term) => temp(term);
     switch (written_term(a), written_term(b)) {
-    | (Unknown(_), _) => with_a_hole(b)
-    | (_, Unknown(_)) => with_a_hole(a)
+    | (Unknown(_), _) => beside_a_hole(b)
+    | (_, Unknown(_)) => beside_a_hole(a)
     | (List(x), List(y)) => made(List(part(x, y)))
     | (Arrow(x1, y1), Arrow(x2, y2)) =>
       made(Arrow(part(x1, x2), part(y1, y2)))
@@ -470,22 +686,13 @@ let meet_of =
       };
     | (TypTuple(xs), TypTuple(ys)) when List.length(xs) == List.length(ys) =>
       made(TypTuple(List.map2_exn(xs, ys, ~f=part)))
-    /* `h.T, k.T` give `z.T` if the entries of h and k are joined without a hole. */
+    /* `h.T, k.T` give `z.T`. */
     | (Path(_), Path(_)) =>
-      switch (joining) {
-      | None => a
-      | Some({ of_branches, _ } as joining) =>
-        switch (Compare.types(~of_branches, Consistent, ctx, a, b)) {
-        | Yes(by_a_hole) when Lazy.force(by_a_hole) =>
-          temp(Unknown(Internal))
-        | Yes(_) => join_paths(~part, ~joining, ctx, a, b)
-        /* They are no two that are consistent. */
-        | No
-        | Stopped => a
-        }
-      }
+      !keep_members && is(Consistent, ctx, a, b)
+        ? join_paths(~part, ~joining, ctx, a, b) : a
     | (Sig(Closed(xs)), Sig(Closed(ys))) =>
-      items(~part, ~same=is(Equal, ctx), ctx, xs, ys)
+      let part = meet(~making, ~bound, ~depth=depth + 1, ctx);
+      items(~part, ~same=is(Equal, ctx), ctx, xs, ys);
     /* No other two heads have parts, or they are no two that are consistent. A
        definition with another form than the module's is refused by the seal. */
     | _ => a
@@ -572,7 +779,7 @@ let meet_of =
     Sig(Closed(ClosedSig.of_items(List.filter_opt(items) @ only2 @ holes)))
     |> temp;
   };
-  switch (meet(~making=[], ~bound=[], ctx, a, b)) {
+  switch (meet(~making=[], ~bound=[], ~depth=0, ctx, a, b)) {
   | ty => Some(ty)
   | exception Too_many_orders => None
   };
@@ -580,30 +787,103 @@ let meet_of =
 
 /* Whether two types are consistent, and their meet if they are. One without the
    other is of no use, so where the meet is stopped the answer is too. */
-let compare_and_meet =
-    (~labels_known=false, ~joining=?, ctx: Ctx.t, a: t, b: t) => {
-  let of_branches =
-    Option.map(joining, ~f=({ of_branches, _ }) => of_branches);
+let rec compare_and_meet =
+        (
+          ~labels_known=false,
+          ~joining=?,
+          ~beside_a_hole=?,
+          ctx: Ctx.t,
+          a: t,
+          b: t,
+        ) => {
+  let joining =
+    switch (joining) {
+    | Some(joining) => joining
+    | None => joining_of(ctx)
+    };
   switch (
-    Compare.types(~casts=labels_known, ~of_branches?, Consistent, ctx, a, b)
+    Compare.types(
+      ~casts=labels_known,
+      ~branching=?joining.branching,
+      Consistent,
+      ctx,
+      a,
+      b,
+    )
   ) {
   | Yes(_) as yes =>
-    switch (meet_of(~labels_known, ~keep_members=false, ~joining?, ctx, a, b)) {
+    switch (
+      meet_of(
+        ~labels_known,
+        ~keep_members=false,
+        ~joining,
+        ~beside_a_hole?,
+        ctx,
+        a,
+        b,
+      )
+    ) {
     | Some(_) as met => (yes, met)
     | None => (Compare.Stopped, None)
     }
   | (No | Stopped) as answer => (answer, None)
   };
+}
+/* RULE (the page, §6, branches). The entry of a vector has the join of the two.
+   The same two give one object. */
+and joining_of =
+    (~branching=?, ~known=(~joining as _, _, _, _, _) => Known.nothing, ctx) => {
+  let made = Hashtbl.Poly.create();
+  let rec joining = {
+    branching,
+    union: (h, k) => union(h, k),
+  }
+  and union = (h: hidden, k: hidden) =>
+    switch (Thing.union(h.thing, k.thing)) {
+    | None => None
+    | Some(z) when Thing.equal(z, h.thing) => Some(h)
+    | Some(z) when Thing.equal(z, k.thing) => Some(k)
+    | Some(thing) =>
+      Hashtbl.find_or_add(
+        made,
+        (h.name, k.name),
+        ~default=() => {
+          let typ =
+            snd(compare_and_meet(~joining, ctx, h.typ, k.typ))
+            |> Option.value(~default=h.typ);
+          (
+            {
+              name: Thing.name(thing),
+              thing,
+              typ,
+              known: known(~joining, ctx, typ, h.known, k.known),
+            }: hidden
+          );
+        },
+      )
+      |> Option.some
+    };
+  joining;
 };
+let joining = joining_of;
 let compare = (~labels_known=?, ctx, a, b) =>
   fst(compare_and_meet(~labels_known?, ctx, a, b));
-let meet = (~labels_known=?, ~joining=?, ctx, a, b) =>
-  snd(compare_and_meet(~labels_known?, ~joining?, ctx, a, b));
+let meet = (~labels_known=?, ~joining=?, ~beside_a_hole=?, ctx, a, b) =>
+  snd(
+    compare_and_meet(~labels_known?, ~joining?, ~beside_a_hole?, ctx, a, b),
+  );
 
 /* [checked] is such a meet, with `?` for what the signature hides. Where there are
    too many orders, the holes of [declared] stay. */
 let refine_member = (ctx, declared, checked) =>
-  meet_of(~labels_known=true, ~keep_members=true, ctx, declared, checked)
+  meet_of(
+    ~labels_known=true,
+    ~keep_members=true,
+    ~joining=joining(ctx),
+    ctx,
+    declared,
+    checked,
+  )
   |> Option.value(~default=declared);
 
 /* Two types that are written alike need no reduction. */
@@ -951,12 +1231,4 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | ProdExtension(_)
   | Sig(_)
   | TypeMember(_) => None
-  };
-
-let entry_of_arg = (ty: t): TupleEntry.t(t) =>
-  switch (Grammar.written(ty)) {
-  | { term: Prod([Labeled(_, l, value)]), annotation } =>
-    Labeled(annotation, l, value)
-  /* Only a single labeled entry encodes a labeled argument. */
-  | _ => Unlabeled(ty)
   };

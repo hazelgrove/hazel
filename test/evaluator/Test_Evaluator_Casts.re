@@ -676,21 +676,71 @@ let program = (rs): option(program) => {
      );
 };
 
+/* Two recursive definitions with `?` in different places, joined by the branches. */
+let joined_branches = {
+  let both = "type T(a) = + N + C((a, ?)) + D(T(a)) in type U(a) = + N + C((?, a)) + D(U(a)) in ";
+  let pair: value =
+    Constructor("C", Some(Tuple([(None, Bool(true)), (None, Int(9))])));
+  List.map(
+    [
+      (
+        "a constructor beside a value of another definition",
+        both
+        ++ "let z : T(Bool) = C((true, 9)) in let x = if true then C((true, 9)) else z in x",
+      ),
+      (
+        "values of two definitions",
+        both
+        ++ "let z : T(Bool) = C((true, 9)) in let w : U(Int) = C((true, 9)) in if true then w else z",
+      ),
+      (
+        "with more parameters, in another order",
+        "type T(a, b) = + N + C((a, ?)) + D(T(a, b)) in type U(b, a) = + N + C((?, b)) + D(U(b, a)) in let z : T(Bool, String) = C((true, 9)) in let w : U(Int, String) = C((true, 9)) in if true then w else z",
+      ),
+    ],
+    ~f=((name, src)) =>
+    Alcotest.test_case(
+      "branches of two recursive definitions: " ++ name,
+      `Quick,
+      () => {
+        let (info_map, elab) =
+          StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+        Alcotest.(check(list(string)))(
+          "no static error",
+          [],
+          Haz3lcore.ErrorPrint.all(info_map),
+        );
+        let result = Test_Evaluator_Prelude.evaluate(elab);
+        Alcotest.(check(bool))(
+          Test_Evaluator_Prelude.printed_with_ascriptions(result),
+          true,
+          switch (outcome_of(result)) {
+          | Some(Value(v)) => same_value(v, pair)
+          | Some(Failed)
+          | None => false
+          },
+        );
+      },
+    )
+  );
+};
+
 let tests = (
   "Evaluator.Casts",
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=3000,
-    "a value cast from type to type",
-    QCheck.make(
-      program,
-      ~print=
-        fun
-        | None => "no program"
-        | Some(p) => print_program(p),
+  joined_branches
+  @ QuickAndSlow.law(
+      ~quick=8,
+      ~count=3000,
+      "a value cast from type to type",
+      QCheck.make(
+        program,
+        ~print=
+          fun
+          | None => "no program"
+          | Some(p) => print_program(p),
+      ),
+      fun
+      | None => QCheck.assume_fail()
+      | Some(p) => holds(p),
     ),
-    fun
-    | None => QCheck.assume_fail()
-    | Some(p) => holds(p),
-  ),
 );

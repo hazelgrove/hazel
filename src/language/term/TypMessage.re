@@ -72,12 +72,27 @@ let rec print_written = (ty: t): string =>
   | Var(tvar) => TyVar.written(tvar)
   | TypAbs(tv, t) =>
     "abs " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
-  | Path(Call(t1, t2))
+  | Path(Call(t1, t2)) =>
+    let args =
+      switch (written_term(t2)) {
+      | Prod([_, ..._] as entries) =>
+        String.concat(~sep=", ", List.map(entries, ~f=print_written_entry))
+      | _ => print_written(t2)
+      };
+    print_head(t1) ++ "(" ++ args ++ ")";
   | TypParamAp(t1, t2) =>
     /* A single tuple argument has its own parentheses, `T((a, b))`, and several
        arguments have none, `T(a, b)`. */
     print_head(t1) ++ "(" ++ print_written(t2) ++ ")"
-  | TypTuple(ts) => String.concat(~sep=", ", List.map(~f=print_written, ts))
+  | TypTuple(ts) =>
+    /* As in ExpToSegment, write a labeled argument bare, including
+       before a call in a path has been resolved. */
+    String.concat(
+      ~sep=", ",
+      List.map(ts, ~f=t =>
+        print_written_entry(TypSignature.entry_of_arg(t))
+      ),
+    )
   | TypeMember(member) => print_written(member_as_written(member))
   | List(t) => "[" ++ print_written(t) ++ "]"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ print_written(t2)
@@ -313,10 +328,20 @@ let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
     let (a, b) = (normalize(ctx, a), normalize(ctx, b));
     let ty = together(~visits=TypWalk.visits(), ~args, ctx, a, b);
     /* The first is quicker, and does not see one type unfolded differently. */
-    let is_met = ty =>
+    let is_as_met = ty =>
       equal_up_to_aliases(ctx, ty, met)
       || is_more_precise(ctx, ty, met)
       && is_more_precise(ctx, met, ty);
+    /* A name that nothing binds is compared as `?`. One that is in neither of the two
+       is the parameter of a definition, taken out of it. */
+    let is_met = ty => {
+      let known = lazy(free_vars(a) @ free_vars(b));
+      List.for_all(
+        free_vars(ty),
+        ~f=List.mem(Lazy.force(known), ~equal=TyVar.equal),
+      )
+      && is_as_met(ty);
+    };
     is_met(ty)
       ? ty
       : with_shared(
@@ -354,10 +379,16 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
     | (Rec(_), _)
     | (_, Rec(_)) when Option.is_some(Lazy.force(shorter)) =>
       Option.value(Lazy.force(shorter), ~default=a)
-    | (Rec(tp, _) | Poly(tp, _), Rec(tp', _) | Poly(tp', _))
+    | (
+        Rec(tp, _) | Poly(tp, _) | TypAbs(tp, _),
+        Rec(tp', _) | Poly(tp', _) | TypAbs(tp', _),
+      )
         when Poly.compare(written_binders(tp'), written_binders(tp)) < 0 =>
       together(~visits, ~args, ctx, b, a)
-    | (Rec(tp, x) | Poly(tp, x), Rec(tp', y) | Poly(tp', y)) =>
+    | (
+        Rec(tp, x) | Poly(tp, x) | TypAbs(tp, x),
+        Rec(tp', y) | Poly(tp', y) | TypAbs(tp', y),
+      ) =>
       /* The binder of [a], whatever is called like it around it. */
       let (_, tp, x) = under_binder(ctx, tp, x);
       switch (shared_binders(ctx, tp', y, tp, x)) {
@@ -369,6 +400,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         let (term, rewrap) = unwrap_written(a);
         switch (term) {
         | Rec(_) => rewrap(Rec(shared, body))
+        | TypAbs(_) => rewrap(TypAbs(shared, body))
         /* The only other form with a binder here. */
         | _ => rewrap(Poly(shared, body))
         };
@@ -490,54 +522,6 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
 let shared_names = (ctx, ~met, a, b) =>
   shared_names_with(~args=Some(TypWalk.visits()), ctx, ~met, a, b);
 
-/* RULE (the page, §6, branches). The entry of z has the join of the two. Its name
-   is made from theirs, so that the same two are the same z. */
-let joining = (ctx, ~of_branches, ~without, ~known): joining => {
-  let made = Hashtbl.Poly.create();
-  let place = x =>
-    switch (TyVar.site(x)) {
-    | Some(Binder(id) | PathRoot(id)) => id
-    | Some(Builtin)
-    | None => Part.impossible("a thing that ended without a place")
-    };
-  /* What two were joined to is joined to one of the next branch. */
-  let of_branches = x =>
-    of_branches(x)
-    || Hashtbl.exists(made, ~f=(z: Grammar.hidden(_)) =>
-         TyVar.equal(z.name, x)
-       );
-  let rec joining = {
-    of_branches,
-    with_a_hole: without(of_branches),
-    of_two: (h, k) =>
-      Hashtbl.find_or_add(
-        made,
-        (place(h.name), place(k.name)),
-        ~default=() => {
-          let typ =
-            meet(~joining, ctx, h.typ, k.typ) |> Option.value(~default=h.typ);
-          (
-            {
-              name:
-                TyVar.at(
-                  TyVar.written(h.name),
-                  Binder(
-                    Id.derive(
-                      ~salt="branches:" ++ Id.to_string(place(h.name)),
-                      place(k.name),
-                    ),
-                  ),
-                ),
-              typ,
-              known: known(~joining, ctx, typ, h.known, k.known),
-            }:
-              Grammar.hidden(IdTagged.IdTag.t)
-          );
-        },
-      ),
-  };
-  joining;
-};
 let meet_all = (~joining=?, ~empty: t, ctx: Ctx.t, ts: list(t)): option(t) => {
   let with_ = (~joining=?, acc, ty) => {
     let* acc = acc;
