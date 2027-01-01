@@ -208,6 +208,8 @@ module Update = {
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
     | SetAutoprobe(Haz3lcore.AutoProbe.t)
+    /* Entering a Probes lesson or restoring the user's choice on exit */
+    | SetAutoprobeQuiet(Haz3lcore.AutoProbe.t)
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
@@ -586,7 +588,8 @@ module Update = {
               }
             ),
         }
-      | SetAutoprobe(mode) => {
+      | SetAutoprobe(mode)
+      | SetAutoprobeQuiet(mode) => {
           ...settings,
           autoprobe_mode: mode,
         }
@@ -632,7 +635,8 @@ module Update = {
          ~scroll=Never,
          ~historic=
            switch (action) {
-           | Evaluation(ShowSettings) => false
+           | Evaluation(ShowSettings)
+           | SetAutoprobeQuiet(_) => false
            | _ => true
            },
        );
