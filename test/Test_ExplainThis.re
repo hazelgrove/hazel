@@ -2123,6 +2123,25 @@ let panel_text = (~globals=globals, ~cursor=?, ~deduction=?, ()) =>
   |> H.unsafe_convert_exn
   |> H.inner_text;
 
+let label_explanations = () =>
+  List.iter([" a ", "a\nb", "a\r\nb", "a\\nb", "", "a\"b"], ~f=name =>
+    List.iter(
+      [
+        Web.LabelTerm.labels(name),
+        Web.LabelTerm.module_member(name, ~what="member"),
+      ],
+      ~f=(group: Web.ExplainThisForm.group) => {
+        let form = List.hd_exn(group.forms);
+        let text = render_explanation(group, form, form.explanation);
+        Alcotest.(check(bool))(
+          text,
+          true,
+          String.is_prefix(text, ~prefix=Token.label_quote(name)),
+        );
+      },
+    )
+  );
+
 let quoted_labels = () =>
   List.iter(
     [
@@ -2877,6 +2896,11 @@ let tests = (
       "bool_or examples evaluate to their stated results",
       `Quick,
       bool_or_examples,
+    ),
+    Alcotest.test_case(
+      "tuple and module explanations preserve whitespace in labels",
+      `Quick,
+      label_explanations,
     ),
     Alcotest.test_case(
       "quoted operator and keyword labels do not crash ExplainThis",

@@ -19,8 +19,8 @@ let label = (n: string): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "`%s` is a label for an element within a Tuple or Tuple type.",
-      n,
+      "%s is a label for an element within a Tuple or Tuple type.",
+      code_label(n),
     ),
   examples: [],
 };
@@ -36,8 +36,8 @@ let module_member = (n: string, ~what: string): group =>
     expandable_id: None,
     explanation:
       sprintf(
-        "`%s` names a %s. A single dot selects from a module and two dots select from a signature.",
-        n,
+        "%s names a %s. A single dot selects from a module and two dots select from a signature.",
+        code_label(n),
         what,
       ),
     examples: [],
