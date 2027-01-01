@@ -101,11 +101,7 @@ let with_clean_tutorial_state = f => {
   Exn.protect(
     ~f,
     ~finally=() => {
-      TutorialSlideInit.maybe_apply_on_change(
-        ~autoprobe=Off,
-        ~set_autoprobe=_ => (),
-        None,
-      );
+      ignore(TutorialSlideInit.maybe_apply_on_change(~autoprobe=Off, None));
       Haz3lcore.ProbeProj.Settings.s := saved_probe_settings;
       HazelDB.kv_clear();
     },

@@ -9,11 +9,8 @@ let with_settings = f => {
   let autoprobe = ref(AutoProbe.Caret);
   let set_autoprobe = mode => autoprobe := mode;
   let enter = spec =>
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=autoprobe^,
-      ~set_autoprobe,
-      spec,
-    );
+    TutorialSlideInit.maybe_apply_on_change(~autoprobe=autoprobe^, spec)
+    |> Option.iter(~f=set_autoprobe);
   ProbeProj.Settings.go(SetWindow(Many));
   ProbeProj.Settings.go(SetSampleBase(Calls));
   Exn.protect(
@@ -92,57 +89,68 @@ let tests = (
         check_settings("outside tutorials", autoprobe, Off, Single, Calls);
       })
     ),
+    test_case(
+      "a Probes lesson preserves redo on entry and exit",
+      `Quick,
+      TestStore.with_clean_store(() =>
+        with_settings((_autoprobe, _enter) => {
+          let arithmetic =
+            List.find_exn(TutorialSettings.lessons, ~f=l =>
+              String.equal(l.title, "Probes / Arithmetic and Holes")
+            );
+          TutorialsMode.StoreTutorialKey.save(arithmetic.id);
+          let visit = (page, mode) => {
+            let updated =
+              History.Update.update(
+                ~import_log=_ => (),
+                ~get_log_and=_ => (),
+                ~schedule_action=
+                  _ => fail("navigation scheduled a separate action"),
+                Editors(SwitchMode(mode)),
+                page,
+              );
+            check(
+              int,
+              "no undo entry",
+              0,
+              Test_Undo.undo_len(updated.model),
+            );
+            check(int, "redo remains", 1, Test_Undo.redo_len(updated.model));
+            updated.model;
+          };
+          let edited =
+            Test_Undo.apply(Test_Undo.mk_model(), Test_Undo.insert("8"));
+          let before = Test_Undo.apply(edited, Test_Undo.undo);
+          let lesson = visit(before, Tutorial);
+          let scratch = visit(lesson, Scratch);
+          let restored = Test_Undo.apply(scratch, Test_Undo.redo);
+          check(string, "Scratch edit", "8", Test_Undo.text_of(restored));
+        })
+      ),
+    ),
     test_case("page startup initializes a saved Probes lesson", `Quick, () =>
       with_settings((autoprobe, _enter) => {
-        let globals = Globals.Model.init();
-        let globals = {
-          ...globals,
-          settings: {
-            ...globals.settings,
-            autoprobe_mode: autoprobe^,
-          },
-        };
-        let editors: Editors.Model.t =
-          Tutorial({
-            current: 0,
-            exercises: [
-              TutorialsMode.Exercise.of_model(
-                TutorialMode.Model.of_spec(
-                  ~settings=globals.settings.core,
-                  ~instructor_mode=false,
-                  lesson("Probes / Arithmetic and Holes"),
-                ),
-              ),
-            ],
-          });
-        let model: Page.Model.t = {
-          globals,
-          editors,
-          explain_this: ExplainThisModel.init,
-          selection: Editors.Selection.default_selection(editors),
-        };
-        let requested = ref([]);
-        let _ =
+        let model =
+          OneLessonPage.of_lesson(
+            ~settings={
+              ...Settings.Model.init,
+              autoprobe_mode: autoprobe^,
+            },
+            lesson("Probes / Arithmetic and Holes"),
+          );
+        let started =
           Page.Update.update(
             ~import_log=_ => (),
             ~get_log_and=_ => (),
-            ~schedule_action=a => requested := [a, ...requested^],
+            ~schedule_action=_ => fail("startup scheduled a separate action"),
             Start,
             model,
           );
         check(
           bool,
-          "startup schedules auto-probe Off",
+          "startup applies auto-probe Off",
           true,
-          List.exists(
-            ~f=
-              a =>
-                switch (a) {
-                | Page.Update.Globals(Set(SetAutoprobe(Off))) => true
-                | _ => false
-                },
-            requested^,
-          ),
+          AutoProbe.equal(started.model.globals.settings.autoprobe_mode, Off),
         );
         check(
           bool,

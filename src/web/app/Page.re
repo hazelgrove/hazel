@@ -585,14 +585,30 @@ module Update = {
     let lesson =
       switch (model.editors) {
       | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | _ => None
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Exercises(_) => None
       };
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-      lesson,
-    );
-    model;
+    /* Scheduling a second settings action would add an undo step and
+       discard redo on the way into or out of a lesson. */
+    switch (
+      TutorialSlideInit.maybe_apply_on_change(
+        ~autoprobe=model.globals.settings.autoprobe_mode,
+        lesson,
+      )
+    ) {
+    | None => model
+    | Some(mode) =>
+      update_model(
+        ~import_log,
+        ~get_log_and,
+        ~schedule_action,
+        Globals(Set(SetAutoprobe(mode))),
+        model,
+      ).
+        model
+    };
   };
 
   let calculate =
