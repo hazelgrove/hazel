@@ -195,6 +195,7 @@ let rec go =
      a new line inside one, but leave a flush sibling out. */
   let first =
     members && not_top ? Some(CanonicalCompletion.member_level(base)) : None;
+  let member_column = Option.value(first, ~default=base);
   let indent = (into, line) =>
     CanonicalCompletion.partition_segment(
       ~first?,
@@ -209,6 +210,7 @@ let rec go =
              go_part(
                ~not_top,
                ~members,
+               ~member_column,
                ~new_member,
                ~target_id?,
                ~into,
@@ -233,6 +235,7 @@ and go_part =
     (
       ~not_top,
       ~members,
+      ~member_column,
       ~new_member,
       ~target_id=?,
       ~into,
@@ -244,6 +247,7 @@ and go_part =
   /* A flush sibling must stay no deeper than the first unfinished
      tile after indentation. Shallow completion preserves its id. */
   let next_boundary = ref(None);
+  let child_column = members ? member_column : base + 2;
   let trimmed = trim_non_content(~members, seg);
   let complete_trimmed_seg = shallow_complete_segment(trimmed);
   let context = compute_context(complete_trimmed_seg);
@@ -258,8 +262,7 @@ and go_part =
               switch (prev, next) {
               | (_, Some(next)) when Piece.is_comma(next) => base + 2
               | (Some(prev), _) when Piece.is_comma(prev) => base + 2
-              | _ when members && member_boundary(prev, effective_next) =>
-                not_top ? base + 2 : base
+              | _ when members && member_boundary(prev, effective_next) => member_column
               /* Incomplete case rules (just `|`) shouldn't increment.
                * An incomplete `|` is Concave on right, so would match
                * is_incrementor without this check. */
@@ -271,7 +274,7 @@ and go_part =
                  the +2; consecutive linebreaks inherit its level */
               | (Some(prev), _) when is_incrementor(prev) =>
                 prev_is_lb ? level : level + 2
-              | (None, _) when not_top => base + 2
+              | (None, _) when not_top => child_column
               | _ when Option.exists(effective_next, ~f=Piece.is_case_rule) => base
               /* Enter makes room for another member. Formatting a
                  closing brace itself still brings it back to base. */
@@ -280,8 +283,7 @@ and go_part =
                     members
                     && not_top
                     && (new_member || Option.is_some(next))
-                    && Option.is_none(effective_next) =>
-                base + 2
+                    && Option.is_none(effective_next) => member_column
               | (_, None) => base
               /* If next is linebreak but eff_next is None, effectively at end */
               | _ when Option.is_none(effective_next) => base
@@ -290,11 +292,10 @@ and go_part =
                 base
               /* Continuation lines in children: with content before and
                * after the linebreak, use child indentation. Only fires
-               * after Format (at typing time next is unknown). max, not
-               * base + 2: an incrementor earlier in the child (fun ->)
-               * may have raised the running level, which sibling lines
-               * must inherit. */
-              | (_, Some(_)) when not_top => max(level, base + 2)
+               * after Format (at typing time next is unknown). An earlier
+               * incrementor (fun ->) may have raised the running level,
+               * which sibling lines must inherit. */
+              | (_, Some(_)) when not_top => max(level, child_column)
               | (_, Some(_)) => level
               };
             let indent =
@@ -349,10 +350,7 @@ and go_part =
         },
       /* Even when written beside the opening brace, the first member
          has the same level as a member starting on the next line. */
-      ~init=(
-        members && not_top ? CanonicalCompletion.member_level(base) : base,
-        into,
-      ),
+      ~init=(member_column, into),
       complete_trimmed_seg,
       context,
     );
