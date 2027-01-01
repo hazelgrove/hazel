@@ -927,7 +927,11 @@ let browser = () => {
     return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field, code) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {"Ω":90, "ƒ":70, "±":226, "*":56, "+":187, ",":188, Shift:16, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const special = {
+        "Ω":90, "ƒ":70, "±":226, "Л":75,
+        "*":56, "+":187, ",":188, "!":49, "?":191,
+        PageUp:33, Shift:16, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123
+      };
       const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
       const area = field === "chat-message-input" || field === "text-projector-input";
       const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
@@ -1034,7 +1038,7 @@ let recorded_literal_runs = (code, key) =>
       let data = Web.NinjaKeys.data(~overrides, actions);
       let press = press(~ctrl=true, ~shift=true);
       List.iter(
-        ["Shift", "J"],
+        ["Shift", "J", "PageUp"],
         ~f=other => {
           dispatch(
             ~prevented=false,
@@ -1257,6 +1261,15 @@ let tests = [
       ),
       test_case("literal comma", `Quick, () =>
         recorded_literal_runs("Comma", ",")
+      ),
+      test_case(
+        "literal punctuation and non-Latin keys",
+        `Quick,
+        () => {
+          recorded_literal_runs("Digit1", "!");
+          recorded_literal_runs("Slash", "?");
+          recorded_literal_runs("KeyK", {js|Л|js});
+        },
       ),
       test_case("Ctrl+Y redoes unless assigned", `Quick, redo_alias),
       test_case("fields keep their letter shortcuts", `Quick, field_keys),

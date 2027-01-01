@@ -76,9 +76,10 @@ hotkeys.filter = event => {
   return flag;
   };
 
-// In a hotkeys-js pattern * is a wildcard, + and , are separators and
-// whitespace is stripped. Match those keys literally in the wildcard listener.
-const patternKey = /[*+,\s]$/;
+// hotkeys-js parses some symbols as patterns and guesses keyCode from
+// character codes for others (e.g. ! becomes PageUp). Match symbols and
+// non-ASCII characters literally. ⇪ is the library's named CapsLock alias.
+const literalKey = /[^a-zA-Z0-9⇪]$/u;
 
 // ninja-keys binds a hotkeys-js handler for every hotkeyed action each time
 // `data` is set, which is on every render, and never releases it (#2586).
@@ -92,7 +93,7 @@ NinjaKeys.prototype.update = function (changedProperties) {
     if (!this.disableHotkeys) {
       this._boundKeys ??= new Set();
       const keys = this._flatData.flatMap(a => [a.hotkey, a.alias])
-        .map(key => patternKey.test(key) ? '*' : key);
+        .map(key => literalKey.test(key) ? '*' : key);
       if (this.data.mac) keys.push('*');
       for (const hotkey of keys) {
         if (!hotkey || this._boundKeys.has(hotkey)) continue;
@@ -104,7 +105,7 @@ NinjaKeys.prototype.update = function (changedProperties) {
           let chord = hotkey;
           if (hotkey === '*') {
             const option = this.data.mac && event.altKey;
-            if (!option && !patternKey.test(event.key)) return;
+            if (!option && !literalKey.test(event.key)) return;
             chord = this.data.characterChord(event);
             if (!chord) return;
             // The wildcard runs first. An Option character must never
