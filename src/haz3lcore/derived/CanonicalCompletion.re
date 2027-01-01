@@ -385,7 +385,9 @@ let has_completed = (completed, seg) => {
       ~f=
         fun
         | Piece.Tile(t) => f(t)
-        | _ => false,
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false,
     );
   !Id.Set.is_empty(completed)
   && contains(t => Id.Set.mem(completed, t.id))
@@ -412,7 +414,9 @@ let keeps_forms =
         ~f=
           fun
           | Piece.Tile(t) => Tile.has_label(t, ["in"])
-          | _ => false,
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false,
       )
     );
   let takes_in = before => Option.is_some(Segment.take_in(before));
@@ -518,6 +522,7 @@ let keeps_forms =
                      { form: Compound(ModLet | ModuleMod | ModType), _ } as item,
                    ) =>
                    Tile.is_complete(item)
+                 /* Only completed module definitions own a final '=' that a signature releases. */
                  | _ => false,
              )
         )
@@ -538,7 +543,9 @@ let keeps_forms =
       ~f=
         fun
         | Piece.Tile(t) => open_bracket(t) || !List.is_empty(t.children)
-        | _ => false,
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false,
     )
   || fits(seg, Segment.remold(seg, sort));
 };
@@ -1394,7 +1401,9 @@ let partition_segment =
           | Piece.Tile(t) =>
             !Tile.has_end(Left, t)
             && Token.is_opening_bracket(Tile.token(t, 0))
-          | _ => false,
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false,
       )
     );
   /* [parts], the partitions before, last one first, keeps the recursion a tail
@@ -2174,8 +2183,12 @@ let module_items = (~only_tile, ~sort, seg: Segment.t) => {
     List.fold_map(
       seg, ~init=(`Operand, false), ~f=((at_item, changed), p: Piece.t) =>
       switch (at_item, p) {
+      /* Until an open form closes, every piece belongs to its child regardless of kind. */
       | (`Open, _)
-      | (_, Secondary(_)) => ((at_item, changed), [p])
+      | (`Operand | `Gap | `Member | `Item, Secondary(_)) => (
+          (at_item, changed),
+          [p],
+        )
       /* On one line a missing operator between declarations can be
          a deleted semicolon. Within an expression, as in `1 module`,
          the same gap does not start a new item. */
@@ -2203,6 +2216,7 @@ let module_items = (~only_tile, ~sort, seg: Segment.t) => {
             switch (sort, t.form, Tile.r_shard(t)) {
             | (Sort.Sig, Compound(TypeAlias), 1) =>
               Form.label_of(Compound(ModType))
+            /* Every other opener already has its expansion's label; only type splits on '='. */
             | _ => label
             };
           let release =
@@ -2241,8 +2255,9 @@ let module_items = (~only_tile, ~sort, seg: Segment.t) => {
           (`Member, changed),
           [p],
         )
+      /* Once inside a member, only a boundary above ends it; all other pieces continue it. */
       | (`Member | `Gap, _) => ((`Member, changed), [p])
-      | (_, Tile(_) | Grout(_) | Projector(_)) => (
+      | (`Operand | `Item, Tile(_) | Grout(_) | Projector(_)) => (
           (`Operand, changed),
           [p],
         )
@@ -2576,7 +2591,9 @@ let rec complete_segment =
            let abs =
              switch (chosen_id, middle) {
              | (Some(id), Some((_, _, _, Some(sp)))) => [(id, sp), ...abs]
-             | _ => abs
+             /* Absorption needs both the chosen tile ID and a witnessed split prefix. */
+             | (None, _)
+             | (Some(_), None | Some((_, _, _, None))) => abs
              };
            (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen);
          });
@@ -2898,7 +2915,9 @@ and complete_deep =
                     ~f=
                       fun
                       | Tile(t) => open_bracket(t)
-                      | _ => false,
+                      | Grout(_)
+                      | Secondary(_)
+                      | Projector(_) => false,
                   )) {
            {
              completed_seg: child,
@@ -3042,7 +3061,9 @@ let derive_insertions =
           let data =
             switch (p) {
             | Piece.Tile(t) => t.shards
-            | _ => []
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => []
             };
           Hashtbl.set(orig_ids, ~key=Piece.id(p), ~data);
           switch (p) {
@@ -3295,7 +3316,9 @@ let virtual_segment = (source, landed) =>
         ~f=
           fun
           | Piece.Grout(g) => g.spaces > 0
-          | _ => false,
+          | Secondary(_)
+          | Tile(_)
+          | Projector(_) => false,
       )) {
     let original =
       Hash_set.of_list((module Id.Key), Segment.IDs.all(source));
@@ -3304,7 +3327,9 @@ let virtual_segment = (source, landed) =>
         ~f=
           fun
           | Piece.Secondary(w) => Hash_set.mem(original, w.id)
-          | _ => true,
+          | Grout(_)
+          | Tile(_)
+          | Projector(_) => true,
       ),
       landed,
     )
