@@ -450,6 +450,16 @@ let check_step =
             [frame],
             z.refractors.sample_focus.call_stack,
           );
+          /* These recordings all identify a literal. Its parameter
+             must receive a probe as well as the caret. */
+          Option.iter(frame.fn_def_id, ~f=_ =>
+            check(
+              bool,
+              "parameter probed",
+              true,
+              Id.Map.mem(z.refractors.multis.ids, id),
+            )
+          );
           let expected = Move.jump_to_tile(zipper, id) |> Option.value_exn;
           check(
             bool,
@@ -587,6 +597,49 @@ let step_into =
       check(testable(Fmt.string, String.equal), "body", body, b);
       check(list(string), "written parameters", written, p);
     },
+  );
+
+/* For a binding that selects a function, both navigation actions must
+   reach the recorded parameter through every call-head wrapper. */
+let recorded_calls =
+  List.concat_map(
+    [
+      ("let f = fun y -> y in let g = f", "g", "f", "fun y -> y"),
+      (
+        "let (f, g) = (fun x -> x, fun y -> y)",
+        "g",
+        "(fun x -> x, fun y -> y)",
+        "fun y -> y",
+      ),
+      (
+        "let make = fun x -> fun y -> x + y in let g = make(1)",
+        "g",
+        "make(1)",
+        "fun y -> x + y",
+      ),
+      (
+        "module M = { let g = if true then (fun y -> y) else (fun x -> x) }",
+        "M.g",
+        "if true then (fun y -> y) else (fun x -> x)",
+        "fun y -> y",
+      ),
+    ],
+    ~f=((binding, name, body, recorded)) =>
+    List.map(
+      [name, "(" ++ name ++ ")", "^^fold(" ++ name ++ ")"],
+      ~f=head => {
+        let program = binding ++ " in " ++ head ++ "(2)";
+        step_into(
+          ~name="recorded parameter in " ++ program,
+          ~fn="g",
+          ~program,
+          ~recorded=Some(recorded),
+          ~body,
+          ~destination=Some("y"),
+          (),
+        );
+      },
+    )
   );
 
 let step_into_tests = [
@@ -1182,7 +1235,7 @@ let tests = [
   ("Autoprobe.ParamAnchor", param_anchor_tests),
   (
     "Autoprobe.StepInto",
-    step_into_tests @ wrapped_calls @ wrapped_definitions,
+    step_into_tests @ recorded_calls @ wrapped_calls @ wrapped_definitions,
   ),
   ("Autoprobe.CalledDefinition", called_definition_tests),
   ("Autoprobe.NestedLet", nested_let_tests),

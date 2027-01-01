@@ -321,45 +321,32 @@ let step_target = (~measured, ~info_map, app_id, fn_def_id) => {
   let static_id =
     Statics.Map.lookup(app_id, info_map)
     |> Option.bind(~f=static_callee_body_id(info_map));
-  /* The right hand side of an alias names a function, but its samples
-     belong to the literal captured at this call. A sugared function
-     returning a name still has its own written parameters. */
-  let recorded_alias = {
-    let* id = static_id;
+  let definition = id => {
     let* { user_term, _ } = Statics.Map.lookup_exp(id, info_map);
-    switch (Exp.strip_wrappers(user_term).term) {
-    | Var(_)
-    | Dot(_) when List.is_empty(function_sugar_param_anchors(info_map, id)) =>
-      Option.filter(fn_def_id, ~f=id =>
-        Option.is_some(Statics.Map.lookup_exp(id, info_map))
-      )
-    /* Only a reference in place of the definition is an alias. */
-    | _ => None
+    let params = function_sugar_param_anchors(info_map, id);
+    /* Wrappers are transparent around literals. Written parameters
+       instead belong to the outer defining expression. */
+    let def =
+      List.is_empty(params) ? Exp.strip_wrappers(user_term) : user_term;
+    switch (def.term) {
+    | Fun(pat, _, _, _) =>
+      Some((Exp.rep_id(def), params, Some(Pat.rep_id(pat))))
+    /* Only a literal supplies a parameter inside the expression. */
+    | _ => Some((id, params, None))
     };
   };
-  let* body_id =
-    Option.first_some(
-      recorded_alias,
-      Option.first_some(static_id, fn_def_id),
-    );
-  let* info = Statics.Map.lookup(body_id, info_map);
-  let param_anchors = function_sugar_param_anchors(info_map, body_id);
-  /* A wrapper around a literal is not its parameter. For a sugared
-     binding the written parameters belong to the outer definition. */
-  let (body_id, body_target) =
-    switch (info) {
-    | InfoExp({ user_term, _ }) =>
-      let def =
-        List.is_empty(param_anchors)
-          ? Exp.strip_wrappers(user_term) : user_term;
-      switch (def.term) {
-      | Fun(pat, _, _, _) => (Exp.rep_id(def), Pat.rep_id(pat))
-      /* Only a function literal supplies its own parameter pattern. */
-      | _ => (body_id, body_id)
-      };
-    /* Non-expression entries have no defining expression to unwrap. */
-    | _ => (body_id, body_id)
+  let binding = Option.bind(static_id, ~f=definition);
+  let* (body_id, param_anchors, literal_param) =
+    switch (binding) {
+    /* A binding without parameters may select a function by any
+       computation. Prefer the local function captured by this call. */
+    | None
+    | Some((_, [], None)) =>
+      Option.first_some(Option.bind(fn_def_id, ~f=definition), binding)
+    | Some((_, [_, ..._], _))
+    | Some((_, [], Some(_))) => binding
     };
+  let body_target = Option.value(literal_param, ~default=body_id);
   let jump_target =
     Option.value(List.hd(param_anchors), ~default=body_target);
   let* _ = Measured.find_opt_by_id(jump_target, measured);
