@@ -1406,7 +1406,10 @@ module Transition = (EV: EV_MODE) => {
                   ),
                 ),
               );
-            | _ => None
+            | Invalid(_)
+            | EmptyHole
+            | ExplicitNonlabel
+            | MultiHole(_) => assert(false)
             };
           switch (result) {
           | Some(expr) =>
