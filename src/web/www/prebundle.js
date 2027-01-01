@@ -44,11 +44,12 @@ document.addEventListener("compositionstart", event => {
   target.setAttribute("data-composing", "");
 }, true);
 
-// Hazel moves the caret on pointerdown, before the default focus change.
-// Let the browser finish the code candidate at the old selection first.
-document.addEventListener("pointerdown", event => {
+// Hazel moves the caret on pointerdown (including sidebar controls that
+// cancel default focus changes). Let the browser finish the code candidate
+// at the old selection first.
+document.addEventListener("pointerdown", () => {
   const input = document.activeElement;
-  if (composing.has(input) && codeInput(input) && event.target.closest(".code-editor"))
+  if (composing.has(input) && codeInput(input))
     input.blur();
 }, true);
 

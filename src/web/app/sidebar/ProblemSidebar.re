@@ -251,6 +251,7 @@ let nav_btn =
       clss(["problem-nav-btn"]),
       Attr.on_pointerdown_js_of_ocaml(evt => {
         Js_of_ocaml.Dom.preventDefault(evt);
+        Haz3lcore.FocusEffect.schedule_editor();
         globals.inject_global(
           ActiveEditor(Move(Goal(NextProblem(direction)))),
         );

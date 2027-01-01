@@ -171,6 +171,37 @@ async function clickDuringComposition(page, selected) {
   assert.equal(await code(page), selected ? "q" : "xq");
 }
 
+// Pressing Next Problem during composition finishes it at the old selection
+// before moving the caret to the next problem.
+async function nextProblemDuringComposition(page) {
+  const cdp = await page.createCDPSession();
+  await key(page, "a", true);
+  await key(page, "Backspace");
+  for (const ch of "1+b") await key(page, ch);
+  await page.click(".problems-button");
+  await page.waitForSelector('[title="Next Problem (Tab)"]');
+  await page.focus(".code-editor.selected");
+  await frames(page);
+  await key(page, "Home");
+  await page.keyboard.down("Shift");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.up("Shift");
+  await frames(page);
+  await setCandidate(cdp, "に");
+  await frames(page);
+  await page.click('[title="Next Problem (Tab)"]');
+  await frames(page);
+  assert.equal(await code(page), "に+b");
+  await key(page, "z");
+  assert.equal(await code(page), "に+zb");
+  await key(page, "z", true);
+  assert.equal(await code(page), "に+b");
+  await key(page, "z", true);
+  assert.equal(await code(page), "1+b");
+  await page.click(".problems-button");
+  await frames(page);
+}
+
 // An empty end or a blur with composition still pending creates no edit.
 async function cancellation(page) {
   await key(page, "a", true);
@@ -293,6 +324,7 @@ async function run(browser, executablePath, offset) {
     await cancellation(page);
     if (browser === "chrome") {
       await clickDuringComposition(page, true);
+      await nextProblemDuringComposition(page);
       await cancelReplacement(page, true);
     }
     await cancelReplacement(page, false);
