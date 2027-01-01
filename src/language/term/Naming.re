@@ -464,6 +464,8 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
         ...x,
         term: Path(Select(argument(owner), ModuleStep, label)),
       }
+    /* Only tuple entries and selections from hidden owners need argument-
+       specific names. Delegate every other form to the usual name search. */
     | _ => go(x)
     };
   let structure = (): Typ.t =>
