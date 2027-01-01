@@ -415,6 +415,28 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
   | Ap(_, p) => ascribes_all_variables(p)
   };
 
+/* Whether a fixpoint's body can supply tuple field order for `p`. */
+let rec orders_by_body = (p: Pat.t): bool =>
+  switch (p.term) {
+  | Parens(p)
+  | Projector(_, p) => orders_by_body(p)
+  | Tuple(_)
+  | ListLit(_)
+  | Cons(_) => true
+  | Asc(_)
+  | Ap(_)
+  | Var(_)
+  | Wild
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Qualified(_)
+  | Constructor(_)
+  | TypeParams(_) => false
+  };
+
 /* The order a fixpoint's body gives its tuple pattern. Only the pattern's
    tuples need places, and only the labels of the body determine them.
    Leave the types of the entries to the context and the binder. */
@@ -4503,16 +4525,15 @@ and uexp_to_info_map_core =
          with the recursive names in scope before the pattern's labels
          can give the body an order of their own. */
       let (order, probe) =
-        switch (Pat.strip_wrappers(p).term) {
-        | Tuple(_)
-        | ListLit(_)
-        | Cons(_) when holds_of_definitions(ctx, ~holds=Typ.has_unknown, ana) =>
+        if (orders_by_body(p)
+            && holds_of_definitions(ctx, ~holds=Typ.has_unknown, ana)) {
           let inner = binder_info(~ana, p).ctx;
           let (body, elab, _) =
             go(~ctx=inner, ~ana, ~only_type=true, e, Map.empty);
           let order = tuple_order(inner, p, body.elab_syn_ty);
           (fixed_typ(ctx, ana, order), Some((body, elab)));
-        | _ => (ana, None)
+        } else {
+          (ana, None);
         };
       let pattern = (co_ctx, m) =>
         go_pat(~is_synswitch=false, ~co_ctx, ~ana=order, p, m);
@@ -4525,7 +4546,8 @@ and uexp_to_info_map_core =
       let (e', e_elab, m) =
         switch (probe) {
         | Some((body, elab)) when only_type => (body, elab, m)
-        | _ => go(~ctx=p'.ctx, ~ana=body_ana, e, m)
+        | Some(_)
+        | None => go(~ctx=p'.ctx, ~ana=body_ana, e, m)
         };
       let (p'', p_elab, m) = pattern(e'.co_ctx, m);
       /* A later binder can mention an earlier module. Both the type
