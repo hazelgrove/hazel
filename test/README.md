@@ -269,6 +269,80 @@ It gates nothing; a red run is a bug report, not a broken build. Each failing
 property gets an issue of its own, with later failures as comments, giving the
 seeds and the `QCHECK_*` commands that reproduce them locally.
 
+### 6. The Slicing Suites and Their Extended Run
+
+A default run takes about as long, property for property, as the statics and
+editing laws, with more time for the properties that matter most, validity first.
+
+Each slicing property checks two groups of programs:
+
+- At most 50 written by hand (`statics/Slicing_Harness.re`), which show what
+  random generation is not expected to produce, ten or more of them larger.
+- A stream of random ones (`statics/Slicing_Corpus.re`) drawn from `QCHECK_SEED`
+  by `gen/TypedGen.re`: small, large, with an injected error, and with branches
+  that overlap. Each is checked and then dropped.
+
+`~random` gives a property's number of random programs. On each of them, a
+property asks about the whole program's type, and then about random places that
+no slice has reached yet, until slices cover 75% of the code that can be asked
+about. Modes share the questions out. Walks and groups of probes ask about one
+place for every 30 nodes. Every property draws its places from
+`Slicing_Harness.candidates`, the list the coverage suite uses, so no property
+can leave out a kind of term that coverage counts. Properties with many
+settings take them in turn between programs.
+
+Coverage comes from the odds of the generator, not from picking programs. C1
+fails unless the stream reaches every syntactic form, generator feature, slicing
+situation, injected error and nesting of one type form in another; C2 and C3 ask
+that every slicing rule is used and that some check depends on it. A gap is
+closed by changing the odds in `gen/TypedGen.re`.
+
+Long properties are divided into numbered parts, which the processes of a split
+run share out.
+
+The extended run follows the same rules as `ci-extended`. In long mode the
+numbers of random programs are multiplied by `QCHECK_LONG_FACTOR` along with the
+QCheck properties, the larger programs grow (`TYPED_GEN_SIZE` 4,
+`TYPED_GEN_FRAMES` 6), and each program is asked every question in every setting.
+Run each suite on its own, one node process at a time, in
+this order:
+
+```sh
+for s in TypSlice Slicing.Unit SlicingExamples Gen.Typed Slicing.Coverage \
+         Slicing.Validity TypSource.Generated TypeSlicing.UI \
+         Statics.Graduality Joint.Explain Joint.Properties; do
+  QCHECK_LONG=1 QCHECK_LONG_FACTOR=10 QCHECK_SEED=42 \
+    ./run_node.sh test "$s" || echo "$s failed"
+done
+```
+
+`TYPED_GEN_PARSE_CACHE=DIR` keeps each parsed program on disk, so runs that
+share a seed read it once. Every run writes its position to `progress` in its
+working directory.
+
+Settings for one-off runs:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `EXPLAIN_EVERY_PROBE=1` | unset | probe every node in the minimality tests, not the nodes on random walks |
+| `SLICING_PROGRAMS` | unset | check only these programs, one per line |
+| `SLICING_MATCH` | unset | check only the programs whose source contains one of these, separated by a bar; `recursive` means a definition that uses itself |
+| `SLICING_RANDOM` | unset | check at most this many random programs per property |
+| `SLICING_COVER_PERCENT` | 75 | how much of a random program the slices asked for cover |
+| `EXPLAIN_WALKS` | 1 | random walks per program, and six times as many per written one in long mode |
+| `SLICING_NODE_PROBES` | 20 | nodes that validity probes in a written program of over 250 nodes; smaller ones are probed everywhere |
+| `SLICING_NODE_QUERIES` | 3 | questions at each of them |
+| `SLICING_SHOW` | 4 | failures printed per property |
+| `TYPED_GEN_PARSES` | 4 | programs per tier on which both parsers are compared |
+
+As with `ci-extended`, it gates nothing: a failure is a finding, shrunk to a
+program in `statics/Slicing_Harness.re` and fixed.
+
+Long slicing suites print nothing until they end. Set `TEST_PROGRESS_FILE=PATH`
+to have them append the program they are on ("12 of 330") and a running check
+count to that file, so a slow run can be told from a stuck one. Each failure is
+appended to `PATH-failures` as it is found.
+
 ## Architecture
 
 - **`test/dune`** defines the library of all test modules (`hazelTests`), the test executable `haz3ltest.re`, which lists its suites, two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.

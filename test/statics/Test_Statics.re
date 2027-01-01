@@ -43,5 +43,13 @@ let tests =
     Test_Statics_Parens.tests,
     Test_TypSource.tests,
     Test_Statics_Settling.tests,
+    Test_Statics_Graduality.tests,
+    Test_TypSlice.tests,
+    Test_SlicingCoverage.tests,
+    Slicing_Unit.tests,
+    Test_SlicingValidity.tests,
+    Test_TypSourceGenerated.tests,
+    Test_Joint.tests,
+    Test_JointExplain.tests,
     Test_Statics_Proof.tests,
   ];
