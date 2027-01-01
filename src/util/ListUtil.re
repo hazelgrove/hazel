@@ -345,33 +345,35 @@ let rec remove_nth = (n: int, xs: list('a)): option(list('a)) =>
 /* Three-valued conjunction: `Some(false)` decides regardless of any `None`
    before or after; `None` if no call gave `Some(false)` and at least one
    gave `None`; `Some(true)` if all calls gave `Some(true)`. */
-let forall_opt = (f: 'a => option(bool), xs: list('a)): option(bool) => {
-  let rec go = (acc, xs) =>
-    switch (xs) {
-    | [] => acc
-    | [x, ...rest] =>
-      switch (f(x)) {
-      | Some(false) => Some(false)
-      | Some(true) => go(acc, rest)
-      | None => go(None, rest)
-      }
-    };
-  go(Some(true), xs);
-};
+let forall_step = (acc, answer) =>
+  switch (answer) {
+  | Some(false) => Container.Continue_or_stop.Stop(Some(false))
+  | Some(true) => Continue(acc)
+  | None => Continue(None)
+  };
 
+let forall_opt = (f: 'a => option(bool), xs: list('a)): option(bool) =>
+  List.fold_until(
+    xs,
+    ~init=Some(true),
+    ~f=(acc, x) => forall_step(acc, f(x)),
+    ~finish=Fn.id,
+  );
+
+/* Walk in lockstep so a decisive difference also skips pairing the tail. */
 let forall2_opt =
     (f: ('a, 'b) => option(bool), l1: list('a), l2: list('b))
     : option(bool) => {
-  let rec go = (acc, l1, l2) =>
-    switch (l1, l2) {
+  let rec go = (acc, xs, ys) =>
+    switch (xs, ys) {
     | ([], []) => acc
-    | ([x1, ...rest1], [x2, ...rest2]) =>
-      switch (f(x1, x2)) {
-      | Some(false) => Some(false)
-      | Some(true) => go(acc, rest1, rest2)
-      | None => go(None, rest1, rest2)
+    | ([], [_, ..._])
+    | ([_, ..._], []) => Some(false)
+    | ([x, ...xs], [y, ...ys]) =>
+      switch (forall_step(acc, f(x, y))) {
+      | Stop(result) => result
+      | Continue(acc) => go(acc, xs, ys)
       }
-    | _ => Some(false) // Different lengths
     };
   go(Some(true), l1, l2);
 };
