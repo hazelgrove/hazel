@@ -856,7 +856,26 @@ let hash_for_cast = {
                 List.map(item_holes(Sig.items(s)), ~f=item =>
                   TypHash.of_string(Id.to_string(IdTagged.hole_site(item)))
                 )
-              | _ => []
+              | Unknown(_)
+              | Atom(_)
+              | DrvQuoteTy(_)
+              | Var(_)
+              | List(_)
+              | Arrow(_)
+              | TypAbs(_)
+              | TypParamAp(_)
+              | TypTuple(_)
+              | Deferral
+              | Sum(_)
+              | Label(_)
+              | Parens(_)
+              | Projector(_)
+              | Rec(_)
+              | Poly(_)
+              | ProdProjection(_)
+              | ProdExtension(_)
+              | TypeMember(_)
+              | Path(_) => []
               };
             let+ parts = Option.all(List.map(TypWalk.parts(ty), ~f=go));
             TypHash.combine(38, [h, ...sites @ parts]);
