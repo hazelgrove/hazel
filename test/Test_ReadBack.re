@@ -335,9 +335,7 @@ let invalid_input_tests = (
   "ReadBack: invalid input",
   [
     test_case(
-      "a recovered member stays apart from an unfinished operand",
-      `Quick,
-      () =>
+      "a recovered member stays apart from an unfinished operand", `Quick, () =>
       List.iter(
         [
           "():{ ===\n let _:()}",
@@ -346,7 +344,7 @@ let invalid_input_tests = (
           "{let a=\n#note#\nmodule N={}}",
         ],
         ~f=keeps_its_grouping,
-      ),
+      )
     ),
     forms_after_a_type(
       "Binders after an ascription in a hole",

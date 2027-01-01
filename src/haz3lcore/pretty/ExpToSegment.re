@@ -6496,7 +6496,7 @@ let rec strip_synthesized_shards =
         let (acc, rest) =
           !is_exact && starts_line(rest)
             ? hole_ends_line(acc, gap, rest) : ([gap, ...acc], rest);
-        go(acc, rest)
+        go(acc, rest);
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
