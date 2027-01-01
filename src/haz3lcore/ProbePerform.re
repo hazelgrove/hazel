@@ -128,11 +128,18 @@ let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
     z.refractors.manuals,
   );
 
-/* Statics may lag an edit. The current syntax includes terms under folds,
-   and measurement covers visible pieces even in unfinished forms. */
+/* Statics may lag an edit. Only look inside projectors if both indexes
+   miss: a folded comment has neither a term nor a visible measurement.
+   Nested projectors have their own entries in syntax.projectors. */
 let live_target = (~syntax: CachedSyntax.t, id) =>
   Id.Map.mem(syntax.term_data, id)
-  || Option.is_some(Measured.find_opt_by_id(id, syntax.measured));
+  || Option.is_some(Measured.find_opt_by_id(id, syntax.measured))
+  || Id.Map.exists(syntax.projectors, ~f=p =>
+       Segment.exists_deep(
+         ~f=piece => Id.equal(Piece.id(piece), id),
+         [p.syntax],
+       )
+     );
 
 /* Drop probes whose syntax was deleted. Of those that reflow onto the
    same line, keep the rightmost. */
