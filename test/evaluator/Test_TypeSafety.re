@@ -1183,6 +1183,7 @@ let operations_on_any_operands = {
         "(1, fun x -> x)",
         "fun x -> A",
         "int_plus(_, ?)",
+        "?(_, 1)",
         "fun x -> B(1)",
         "string_length",
         "B",
@@ -2856,6 +2857,7 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of(~speed=`Quick, "nth([], ?)"),
     holds_of(~speed=`Quick, "nth([], 1 / 0)"),
     holds_of(~speed=`Quick, "(int_plus(_, ?) : ?) == (int_plus(_, 1) : ?)"),
+    holds_of(~speed=`Quick, "(?(_, 1) : ?) == (int_plus(_, 1) : ?)"),
     holds_of(
       ~speed=`Quick,
       "(int_plus(_, 1 / 0) : ?) == (int_plus(_, 1) : ?)",

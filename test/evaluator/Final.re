@@ -512,13 +512,17 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   let go = check(~require_mark, info);
   let stuck = () => raise(Not_final(e));
   let all = List.fold(~init=None, ~f=(why, x) => both(why, go(x)));
-  let fields = (~vacancies, entries) => {
+  let fields = (~vacancies, ~captured=false, entries) => {
     let values = List.map(entries, ~f=TupleEntry.value);
     let why =
       all(
         vacancies ? List.filter(values, ~f=v => !Exp.is_deferral(v)) : values,
       );
-    List.exists(entries, ~f=TupleEntry.label_unknown) ? Some(Hole) : why;
+    if (List.exists(entries, ~f=TupleEntry.label_unknown)) {
+      Some(Hole);
+    } else {
+      captured ? None : why;
+    };
   };
   let patterns = (~site=Exp.rep_id(e), ps, v, why) =>
     switch (
@@ -651,12 +655,11 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     /* Only a singleton needs the explicit _ to remain a tuple. */
     stuck()
   | Tuple(es) => fields(~vacancies=probe, es)
-  /* All supplied fields must finish. Once the slots are known, a
-     callable with a hole in a captured argument is still a function. */
+  /* A partial application waits for its slots even when the callee
+     is a hole. Only filling the slots will demand a callable. */
   | DeferredAp(f, es) =>
-    let why = both(go(f), fields(~vacancies=true, es));
-    callable(f) && !List.exists(es, ~f=TupleEntry.label_unknown)
-      ? None : Option.first_some(why, failed);
+    ignore(go(f));
+    fields(~vacancies=true, ~captured=true, es);
   /* Check the operand first, then the cast rules above. */
   | Asc(v, t) => cast(~require_mark, e, v, t, go(v))
   /* A module runs in order. All the values already bound, and the
