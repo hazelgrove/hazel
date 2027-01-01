@@ -259,6 +259,7 @@ and tpat_term('a) =
   | MultiHole(list(any_t('a)))
   | Var(TyVar.t)
   | Param(tpat_t('a), list(tpat_t('a)))
+  | Nonrec(tpat_t('a))
   /* the binder list of `poly a, b -> …` (also `typfun`, `abs`) */
   | Tuple(list(tpat_t('a)))
   | Parens(tpat_t('a))
@@ -333,6 +334,14 @@ and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
 };
+
+let typ = node => node;
+let written = ty => ty;
+
+/* Adapt the callback once. Wrapping its continuation would cost stack
+   frames for every level of a nested type. */
+type mapper('a) = ('a => 'a, 'a) => 'a;
+let map_written = visit => visit;
 
 let rec map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
         (f, { at, parts }) => {
@@ -733,6 +742,7 @@ and map_tpat_annotation: 'a 'b. ('a => 'b, tpat_t('a)) => tpat_t('b) =
           List.map(~f=x => map_tpat_annotation(f, x), params),
         )
       | Tuple(l) => Tuple(List.map(~f=x => map_tpat_annotation(f, x), l))
+      | Nonrec(tp) => Nonrec(map_tpat_annotation(f, tp))
       | Parens(tp) => Parens(map_tpat_annotation(f, tp))
       },
     annotation: new_annotation,

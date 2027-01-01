@@ -195,9 +195,9 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
   };
 
 let has_leading_plus = (t: Typ.t): bool =>
-  switch (t.term) {
+  switch (Typ.written_term(t)) {
   | Sum(variants) =>
-    ConstructorMap.has_leading_plus(~ids=t.annotation.ids, variants)
+    ConstructorMap.has_leading_plus(~ids=Typ.ids(t), variants)
   /* airtight: a leading plus is a sum type's */
   | _ => false
   };
@@ -277,6 +277,12 @@ let equality_with =
     compare_annotations && !IdTagged.same_annotation_entry(x, y);
   let differently_called = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2) =>
     compare_annotations && !same_names(same, t1, t2);
+
+  /* Type labels cannot be renamed. Even a later one can shadow a
+     renamed variable in an earlier equation. */
+  let labels = (alphas, heads) =>
+    type_alpha && !List.is_empty(alphas)
+      ? List.map(TPat.alias_names(heads()), ~f=x => (x, x)) : Alphas.empty;
 
   /* As for module suffixes, each pair on the way to the last comparison
      has its answer. A nested operand starts its own list of pairs. */
@@ -670,8 +676,40 @@ let equality_with =
      [T]. Gives what [T] is bound to when the two are equal.
      [type_alpha]: whether [T] may be renamed, as the parameters may whenever
      type variables may. */
+  /* The head of a type declaration: `T` or `T(a, b)`. [type_alpha] governs
+     whether `T` itself may be renamed; its parameters follow the enclosing
+     [type_alpha] setting and are returned separately from `T` so callers
+     can scope them to this declaration only. */
+  and type_head =
+      (~type_alpha as name_alpha: bool, tp1: TPat.t, tp2: TPat.t)
+      : option((Alphas.t(TyVar.t), Alphas.t(TyVar.t))) =>
+    switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
+    | _ when differs(tp1, tp2) => None
+    | (Parens(tp1), _) when ignore_parens =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (_, Parens(tp2)) when ignore_parens =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (Parens(tp1), Parens(tp2)) =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (Nonrec(a), Nonrec(b)) => type_head(~type_alpha=name_alpha, a, b)
+    | (Param(name1, ps1), Param(name2, ps2)) =>
+      open OptUtil.Syntax;
+      let* name = tpat(~type_alpha=name_alpha, name1, name2);
+      let+ params = tpats(~type_alpha, ps1, ps2);
+      (name, params);
+    /* Without a parameter list on both sides, the whole head is the name. */
+    | (
+        Nonrec(_) | Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) |
+        EmptyHole |
+        MultiHole(_),
+        _,
+      ) =>
+      tpat(~type_alpha=name_alpha, tp1, tp2)
+      |> Option.map(~f=name => (name, Alphas.empty))
+    }
   and type_def =
       (
+        ~forward=Alphas.empty,
         ~type_alpha as name_alpha: bool,
         ~equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
@@ -680,41 +718,40 @@ let equality_with =
         (tp2: TPat.t, t2: Typ.t),
       )
       : option(Alphas.t(TyVar.t)) => {
-    let rec head = (tp1: TPat.t, tp2: TPat.t) =>
-      switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
-      | _ when differs(tp1, tp2) => None
-      | (Parens(tp1), _) when ignore_parens => head(tp1, tp2)
-      | (_, Parens(tp2)) when ignore_parens => head(tp1, tp2)
-      | (Parens(tp1), Parens(tp2)) => head(tp1, tp2)
-      | (Param(name1, ps1), Param(name2, ps2)) =>
-        open OptUtil.Syntax;
-        let* name = tpat(~type_alpha=name_alpha, name1, name2);
-        let+ params = tpats(~type_alpha, ps1, ps2);
-        (name, params);
-      /* Without a parameter list on both sides, the whole head is the name. */
-      | (
-          Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) | EmptyHole |
-          MultiHole(_),
-          _,
-        ) =>
-        tpat(~type_alpha=name_alpha, tp1, tp2)
-        |> Option.map(~f=name => (name, Alphas.empty))
-      };
-    switch (head(tp1, tp2)) {
+    switch (type_head(~type_alpha=name_alpha, tp1, tp2)) {
     | Some((name, params)) =>
-      typ_under(
-        equal_to,
-        Alphas.combine(params, name),
-        alphas_exp,
-        alphas_typ,
-        t1,
-        t2,
-      )
-        ? Some(name) : None
+      let left = TPat.in_previous_scope(tp1, t1);
+      let right = TPat.in_previous_scope(tp2, t2);
+      let local = Alphas.combine(name, forward);
+      /* A rename can turn a re-export into an ordinary alias. It still
+         names the outer type only if no new local binder captures it.
+         Parameters shadow those binders on both sides. */
+      let captured = (side, body) =>
+        List.exists(TypWalk.type_dependencies(body), ~f=x =>
+          List.exists(local, ~f=b => TyVar.equal(side(b), x))
+          && !List.exists(params, ~f=b => TyVar.equal(side(b), x))
+        );
+      let same_scope =
+        switch (left, right) {
+        | (true, false) => !captured(snd, t2)
+        | (false, true) => !captured(fst, t1)
+        | (true, true)
+        | (false, false) => true
+        };
+      same_scope
+      && typ_under(
+           equal_to,
+           left || right ? params : Alphas.combine(params, local),
+           alphas_exp,
+           alphas_typ,
+           t1,
+           t2,
+         )
+        ? Some(name) : None;
     | None => None
     };
   }
-  /* The items of a module, each in the scope of those before it. */
+  /* The items of a module, type equations alone looking ahead. */
   and mod_items =
       (
         alphas_exp: Alphas.t(string),
@@ -727,6 +764,10 @@ let equality_with =
        suffix up to the first change. All the tails we pass through have
        the same answer, up to and including the item that differs. Keep
        the walk tail recursive, even for a long unchanged module. */
+    let forward =
+      labels(alphas_typ, () =>
+        List.map(TermBase.module_equations(items1), ~f=fst)
+      );
     let pending = ref([]);
     let rec compare = (alphas_exp, alphas_typ, xs, ys) =>
       switch (xs, ys) {
@@ -748,7 +789,7 @@ let equality_with =
         switch (known) {
         | Some(answer) => answer
         | None =>
-          switch (mod_item(alphas_exp, alphas_typ, m1, m2)) {
+          switch (mod_item(~forward, alphas_exp, alphas_typ, m1, m2)) {
           | Some((alphas_exp, alphas_typ)) =>
             compare(alphas_exp, alphas_typ, rest1, rest2)
           | None => false
@@ -768,6 +809,7 @@ let equality_with =
      they compare literally, and are paired with themselves. */
   and mod_item =
       (
+        ~forward=Alphas.empty,
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
         m1: TermBase.Mod.t,
@@ -851,6 +893,7 @@ let equality_with =
     | (ModLet(_, _), _) => None
     | (ModType(tp1, t1), ModType(tp2, t2)) =>
       type_def(
+        ~forward,
         ~type_alpha=false,
         ~equal_to=TypWalk.visits(),
         alphas_exp,
@@ -1088,23 +1131,14 @@ let equality_with =
        just this receiver as a call. Its arguments pass through
        receiver again, except for @<...> and the type of a view. */
     let rec as_call = (p: Typ.t): Typ.t =>
-      switch (p.term) {
-      | TypParamAp(f, arg) => {
-          ...p,
-          term: Path(Call(f, arg)),
-        }
-      | Parens(x) => {
-          ...p,
-          term: Parens(as_call(x)),
-        }
-      | Projector(data, x) => {
-          ...p,
-          term: Projector(data, as_call(x)),
-        }
+      switch (Typ.written_term(p)) {
+      | TypParamAp(f, arg) => Typ.with_term(p, Path(Call(f, arg)))
+      | Parens(x) => Typ.with_term(p, Parens(as_call(x)))
+      | Projector(data, x) => Typ.with_term(p, Projector(data, as_call(x)))
       | _ => p
       };
     let rec receiver = (p: Typ.t, q: Typ.t) =>
-      switch (p.term, q.term) {
+      switch (Typ.written_term(p), Typ.written_term(q)) {
       | (Parens(p), _) when ignore_parens => receiver(p, q)
       | (_, Parens(q)) when ignore_parens => receiver(p, q)
       | (Projector(_, p), _) when ignore_projectors => receiver(p, q)
@@ -1141,7 +1175,7 @@ let equality_with =
     let tpat' = tpat(~type_alpha);
     let expanded = (ty: Typ.t): Typ.t =>
       Option.value(TypDeferral.expand_ap(ty), ~default=ty);
-    switch (t1 |> Annotated.term_of, t2 |> Annotated.term_of) {
+    switch (Typ.written_term(t1), Typ.written_term(t2)) {
     /* One object, with the same variables in scope for both. An expression in it
        can still differ from itself, by the environments. */
     | _
@@ -1150,7 +1184,11 @@ let equality_with =
           && List.is_empty(alphas_typ)
           && independent(alphas_exp, t1) =>
       true
-    | _ when differs(t1, t2) || differently_called(typ', t1, t2) => false
+    | _
+        when
+          differs(Grammar.written(t1), Grammar.written(t2))
+          || differently_called(typ', t1, t2) =>
+      false
     // Deferred type applications: compare the type functions they are.
     | (TypParamAp(_, a1), _)
         when expand_deferred_type_args && TypDeferral.has_deferral(a1) =>
@@ -1285,9 +1323,12 @@ let equality_with =
       typ'(t1, t1') && typ'(t2, t2')
     | (ProdExtension(_), _) => false
     | (Sig(Open(items1)), Sig(Open(items2))) =>
-      sig_items(equal_to, alphas_exp, alphas_typ, items1, items2)
+      let forward =
+        labels(alphas_typ, () => TermBase.signature_heads(items1));
+      sig_items(~forward, equal_to, alphas_exp, alphas_typ, items1, items2);
     | (Sig(Closed(items1)), Sig(Closed(items2))) =>
       sig_items(
+        ~forward=Alphas.empty,
         equal_to,
         alphas_exp,
         alphas_typ,
@@ -1299,9 +1340,10 @@ let equality_with =
     | (DrvQuoteTy(_), _) => false
     };
   }
-  /* The items of a signature, each in the scope of the types before it. */
+  /* The items of a signature, type equations alone looking ahead. */
   and sig_items =
       (
+        ~forward,
         equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
@@ -1312,7 +1354,7 @@ let equality_with =
     switch (items1, items2) {
     | ([], []) => true
     | ([s1, ...items1], [s2, ...items2]) =>
-      switch (sig_item(~equal_to, alphas_exp, alphas_typ, s1, s2)) {
+      switch (sig_item(~forward, ~equal_to, alphas_exp, alphas_typ, s1, s2)) {
       | Some(bound) =>
         let alphas_exp =
           switch (Sig.declared_value(s1)) {
@@ -1320,6 +1362,7 @@ let equality_with =
           | None => alphas_exp
           };
         sig_items(
+          ~forward,
           List.is_empty(bound) ? equal_to : equal_under(bound, equal_to),
           alphas_exp,
           Alphas.combine(bound, alphas_typ),
@@ -1337,6 +1380,7 @@ let equality_with =
      other. */
   and sig_item =
       (
+        ~forward=Alphas.empty,
         ~equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
@@ -1373,9 +1417,10 @@ let equality_with =
       |> binds_nothing
     | (SigLet(_), _) => None
     | (SigType(tp1, None), SigType(tp2, None)) =>
-      tpat(~type_alpha=false, tp1, tp2)
+      type_head(~type_alpha=false, tp1, tp2) |> Option.map(~f=fst)
     | (SigType(tp1, Some(t1)), SigType(tp2, Some(t2))) =>
       type_def(
+        ~forward,
         ~type_alpha=false,
         ~equal_to,
         alphas_exp,
@@ -1569,6 +1614,8 @@ let equality_with =
     | (Var(_), _) => None
     /* A head with parameters on its own, away from its definition
        ([type_def]), which is what scopes them. */
+    | (Nonrec(a), Nonrec(b)) => tpat'(a, b)
+    | (Nonrec(_), _) => None
     | (Param(h1, ps1), Param(h2, ps2)) =>
       open OptUtil.Syntax;
       let* head = tpat'(h1, h2);
@@ -1798,7 +1845,7 @@ let ignoring_ascriptions = equality(ignoring_ascriptions_settings);
 /* Whether [ty] is made of types only (TypWalk.parts), and has no binder, label,
    signature item or expression, which have annotations of their own. */
 let is_of_types = (ty: Typ.t): bool =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Unknown(Hole(MultiHole(_)))
   | Path(_)
   | ProdProjection(_)
@@ -1859,7 +1906,11 @@ let annotations_to_types =
   let f_typ = (continue, ty: Typ.t) =>
     if (is_any(ty)) {
       entries :=
-        IdTagged.trace_node(~leading_plus=has_leading_plus(ty), entries^, ty);
+        IdTagged.trace_node(
+          ~leading_plus=has_leading_plus(ty),
+          entries^,
+          Grammar.written(ty),
+        );
       continue(ty);
     } else {
       types := [ty, ...types^];
@@ -1933,7 +1984,10 @@ let same_annotations = (a: Any.t, b: Any.t): bool => {
          && (
            /* The walk of [go] builds each node anew. Most types need none. */
            is_of_types(a) && is_of_types(b)
-             ? IdTagged.same_annotation_entry(a, b)
+             ? IdTagged.same_annotation_entry(
+                 Grammar.written(a),
+                 Grammar.written(b),
+               )
                && Bool.equal(has_leading_plus(a), has_leading_plus(b))
                && List.equal(same_type, TypWalk.parts(a), TypWalk.parts(b))
              : go(Typ(a), Typ(b))

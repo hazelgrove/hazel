@@ -689,40 +689,47 @@ module rec Exp: {
       exp,
     )
   /* As MakeTerm reads the token in label position */
-  and label_of_menhir_ast = (exp: AST.exp): Language.Grammar.label_t(bool) =>
+  and label_of_menhir_ast =
+      (~error=?, exp: AST.exp): Language.Grammar.label_t(bool) =>
     switch (exp) {
     | Var(s)
     | Label(s)
     | Constructor(s, None) => IndicatedG.Label.label(s)
+    | EmptyHole => IndicatedG.Label.empty_hole()
+    /* A lone entry stands for itself. A TupLabel still converts to a tuple. */
+    | TupleExp([e]) => label_of_menhir_ast(~error?, e)
+    | IndicationExp(l) =>
+      let label = label_of_menhir_ast(~error?, l);
+      switch (label.term) {
+      /* An indication inside an ill-sorted mark stays on its contents. */
+      | MultiHole(_) when Option.is_some(error) => label
+      | Label(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ExplicitNonlabel
+      | Invalid(_) => {
+          ...label,
+          annotation: true,
+        }
+      };
+    | DynamicErrorHole(inner, _) =>
+      label_of_menhir_ast(~error=Option.value(error, ~default=exp), inner)
+    /* Only a name or a hole can carry an error mark. Keep every other
+       marked form whole, converting the outermost mark just once. */
+    | _ when Option.is_some(error) =>
+      IndicatedG.Label.multi_hole([
+        Exp(of_menhir_ast(Option.value_exn(error))),
+      ])
     | ExplicitNonlabel
     | Deferral => IndicatedG.Label.explicit_non_label()
-    | EmptyHole => IndicatedG.Label.empty_hole()
     | InvalidExp(s)
     | LivelitName(s) => IndicatedG.Label.invalid(s)
-    /* A lone entry stands for itself. A TupLabel still converts to a tuple. */
-    | TupleExp([e]) => label_of_menhir_ast(e)
-    | IndicationExp(l) => {
-        ...label_of_menhir_ast(l),
-        annotation: true,
-      }
     /* a literal is one token, which MakeTerm keeps as an invalid label */
     | Atom(c) => IndicatedG.Label.invalid(Language.Atom.to_literal(c))
     | Undefined => IndicatedG.Label.invalid(Language.Token.undefined)
     | TupleExp([]) => IndicatedG.Label.invalid("()")
     | ListExp([]) => IndicatedG.Label.invalid("[]")
     | Module([]) => IndicatedG.Label.invalid("{}")
-    /* The error mark a name can carry: `x. <<y ? `DivideByZero`>>` still names
-       `y`. Under one, any other form is ill-sorted and stays whole. */
-    | DynamicErrorHole(inner, _) =>
-      let label = label_of_menhir_ast(inner);
-      switch (label.term) {
-      | Label(_)
-      | EmptyHole => label
-      | ExplicitNonlabel
-      | Invalid(_)
-      | MultiHole(_) =>
-        IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
-      };
     | ParenExp(_)
     | Constructor(_, Some(_))
     | ListExp(_)
@@ -953,30 +960,35 @@ and Typ: {
     | TupLabelType(_) => prod_entries([entry_of_menhir_ast(typ)])
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
-    | PathLiteral(a) => {
+    | PathLiteral(a) =>
+      Language.Grammar.typ({
         term: Path(Literal(a)),
         annotation: false,
-      }
-    | PathInst(p, t) => {
+      })
+    | PathInst(p, t) =>
+      Language.Grammar.typ({
         term: Path(Instantiate(of_menhir_ast(p), of_menhir_ast(t))),
         annotation: false,
-      }
-    | PathAsc(p, t) =>
-      parens({
-        term: Path(Narrow(of_menhir_ast(p), of_menhir_ast(t))),
-        annotation: false,
       })
+    | PathAsc(p, t) =>
+      parens(
+        Language.Grammar.typ({
+          term: Path(Narrow(of_menhir_ast(p), of_menhir_ast(t))),
+          annotation: false,
+        }),
+      )
     | TypParamAp(t1, t2) =>
       typ_param_ap(of_menhir_ast(t1), typ_args(~slot=param_slot, t2))
     | TypTuple(_) => typ_args(~slot=of_menhir_ast, typ)
     | BinHoleTyp(_) => unknown(Hole(MultiHole(bin_hole_items(typ))))
-    | ModuleProjection(t1, t2) => {
+    | ModuleProjection(t1, t2) =>
+      Language.Grammar.typ({
         term:
           Path(
             Select(of_menhir_ast(t1), TypeStep, label_of_menhir_ast(t2)),
           ),
         annotation: false,
-      }
+      })
     | ProdProjection(t1, t2) =>
       prod_projection(of_menhir_ast(t1), label_of_menhir_ast(t2))
     | ProdExtension(t1, t2) =>
@@ -1003,14 +1015,16 @@ and Typ: {
     | TypAbsType(tp, t) =>
       typ_abs(TPat.of_menhir_ast(tp), of_menhir_ast(t))
     | RecType(tp, t) => rec_(TPat.of_menhir_ast(tp), of_menhir_ast(t))
-    | Sig(items) => {
+    | Sig(items) =>
+      Language.Grammar.typ({
         annotation: false,
         term: Sig(Open(List.map(~f=SigItem.of_menhir_ast, items))),
-      }
-    | IndicationTyp(t) => {
+      })
+    | IndicationTyp(t) =>
+      Language.Grammar.typ({
         annotation: true,
-        term: of_menhir_ast(t).term,
-      }
+        term: Language.Grammar.written(of_menhir_ast(t)).term,
+      })
     };
   }
   /* The arguments of an application, each a type of its own: a labeled one is
@@ -1027,10 +1041,11 @@ and Typ: {
     switch (arg) {
     | ExplicitNonlabelType => deferral()
     | TupleType([t]) => param_slot(t)
-    | IndicationTyp(t) => {
-        ...param_slot(t),
+    | IndicationTyp(t) =>
+      Language.Grammar.typ({
+        ...Language.Grammar.written(param_slot(t)),
         annotation: true,
-      }
+      })
     /* Parentheses, unlike indications, end the slot. */
     | t => of_menhir_ast(t)
     }
@@ -1042,10 +1057,12 @@ and Typ: {
       switch (entry_of_menhir_ast(inner)) {
       | Labeled(_, l, v) => Labeled(true, l, v)
       | Unlabeled(v) =>
-        Unlabeled({
-          ...v,
-          annotation: true,
-        })
+        Unlabeled(
+          Language.Grammar.typ({
+            ...Language.Grammar.written(v),
+            annotation: true,
+          }),
+        )
       }
     | TupLabelType(l, t) =>
       labeled'(label_of_menhir_ast(l), of_menhir_ast(t))
@@ -1093,16 +1110,16 @@ and Typ: {
   /* As MakeTerm reads the token in label position */
   and label_of_menhir_ast = (typ: AST.typ): Language.Grammar.label_t(bool) =>
     switch (typ) {
-    | TypVar(s)
     | LabelType(s) => IndicatedG.Label.label(s)
-    /* base type names lex as types, but MakeTerm reads them as names */
-    | IntType => IndicatedG.Label.label("Int")
-    | SIntType => IndicatedG.Label.label("SInt")
-    | StringType => IndicatedG.Label.label("String")
-    | FloatType => IndicatedG.Label.label("Float")
-    | BoolType => IndicatedG.Label.label("Bool")
-    | NatType => IndicatedG.Label.label("Nat")
-    | VoidType => IndicatedG.Label.label("Void")
+    | TypVar(_)
+    | IntType
+    | SIntType
+    | StringType
+    | FloatType
+    | BoolType
+    | NatType
+    | VoidType =>
+      IndicatedG.Label.label(Option.value_exn(AST.name_of_typ(typ)))
     | ExplicitNonlabelType => IndicatedG.Label.explicit_non_label()
     | UnknownType(EmptyHole) => IndicatedG.Label.empty_hole()
     | InvalidTyp(s) => IndicatedG.Label.invalid(s)
@@ -1138,14 +1155,13 @@ and Typ: {
     };
 
   let rec of_core = (typ: IndicatedG.typ): AST.typ => {
-    switch (typ.term) {
+    switch (Language.Grammar.written(typ).term) {
     | Path(Literal(a)) => PathLiteral(a)
     /* Neither is written. */
     | Path(Hidden({ name, _ })) => TypVar(Language.TyVar.written(name))
     | Path(This) => raise(Failure("no type is written so"))
     | Path(Instantiate(p, t)) => PathInst(of_core(p), of_core(t))
     /* PathAsc supplies its own parentheses. Keep any further grouping. */
-    | Parens({ term: Path(Narrow(p, t)), _ })
     | Path(Narrow(p, t)) => PathAsc(of_core(p), of_core(t))
     | Atom(Int) => IntType
     | Atom(SInt) => SIntType
@@ -1183,7 +1199,12 @@ and Typ: {
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | TypAbs(tp, t) => TypAbsType(TPat.of_core(tp), of_core(t))
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
-    | Parens(t) => ParenTyp(of_core(t))
+    | Parens(t) =>
+      switch (Language.Grammar.written(t).term) {
+      | Path(Narrow(p, t)) => PathAsc(of_core(p), of_core(t))
+      /* Only a path ascription has a dedicated parenthesized form. */
+      | _ => ParenTyp(of_core(t))
+      }
     | Label(s) => LabelType(s)
     | Path(Select(t, _, l)) =>
       ModuleProjection(of_core(t), label_of_core(l))
@@ -1256,6 +1277,10 @@ and TPat: {
       )
       |> multi_hole
     | VarTPat(s) => var(s)
+    | NonrecTPat(tp) => {
+        term: Nonrec(of_menhir_ast(tp)),
+        annotation: false,
+      }
     | ParamTPat(name, params) =>
       param(var(name), List.map(~f=of_menhir_ast, params))
     | TupleTPat(tps) => tuple(List.map(~f=of_menhir_ast, tps))
@@ -1269,6 +1294,7 @@ and TPat: {
     switch (head.term) {
     | Var(x) => Language.TyVar.written(x)
     | Invalid(s) => s
+    | Nonrec(inner)
     | Parens(inner)
     /* The Menhir AST has no curried heads, so a `Param` head's own
        parameters are dropped. */
@@ -1285,6 +1311,7 @@ and TPat: {
     | Param(head, params) =>
       ParamTPat(head_name(head), List.map(~f=of_core, params))
     | Tuple(tps) => TupleTPat(List.map(~f=of_core, tps))
+    | Nonrec(inner) => NonrecTPat(of_core(inner))
     | Parens(inner) => ParenTPat(of_core(inner))
     | Invalid(i) => InvalidTPat(i)
     | MultiHole(ts) =>
@@ -1321,7 +1348,7 @@ and MPat: {
       let t = Typ.of_menhir_ast(t);
       /* The editor molds the operands after a gap as types, but the
          colon binds first. M : T ⧖ y is a hole holding M : T and y. */
-      switch (t.term) {
+      switch (Language.Grammar.written(t).term) {
       | Unknown(Hole(MultiHole([Typ(head), ...rest]))) =>
         multi_hole([MPat(asc(mp, head)), ...rest])
       | _ => asc(mp, t)

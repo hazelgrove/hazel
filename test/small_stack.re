@@ -520,8 +520,12 @@ let view = syntax => {
     int,
     "both the final definition and its use are visible",
     2,
-    List.count(nodes, ~f=node =>
-      String.equal(H.inner_text(H.unsafe_convert_exn(node)), last)
+    List.sum((module Int), nodes, ~f=node =>
+      H.select(
+        H.unsafe_convert_exn(Virtual_dom.Vdom.Node.span([node])),
+        ~selector=".token",
+      )
+      |> List.count(~f=token => String.equal(H.inner_text(token), last))
     ),
   );
 };

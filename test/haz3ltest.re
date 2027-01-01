@@ -14,6 +14,17 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_ItemCompletionLaw.tests,
+      Test_TypesByDefinition.tests,
+      Test_DrawingLaw.tests,
+      Test_DefinitionEdits.tests,
+      Test_ItemDrawing.tests,
+      Test_MemberCompletion.tests,
+      Test_MemberLines.tests,
+      Test_ProjectorView.tests,
+      Test_IncrementalLaw.tests,
+      Test_CompletionItems.tests,
+      Test_CompletionBoundaries.tests,
       Test_EditSequence.tests,
       Test_HistoryLaw.tests,
       Test_TextField.tests,
@@ -138,12 +149,13 @@ let suites =
     @ Test_Introduce.tests
     @ Test_ReparseDocSlides.tests
     @ Test_TextRoundtrip.tests
+    @ Test_NegativeExponent.tests
     @ Test_RoundtripFuzz.tests
     @ Test_TypingOrder.tests
     @ Test_TypingJudge.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
-    @ [Test_ProofHacks.tests, Test_ProofCtx.tests]
+    @ [Test_ProofHacks.tests, Test_ProofCtx.tests, Test_AlgebraCheck.tests]
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,
@@ -156,7 +168,7 @@ let suites =
     ]
     @ Test_PrettyPrint.tests
     @ Test_TyDi.tests
-    @ [Test_Move.tests]
+    @ [Test_Move.tests, Test_Move.point_tests, Test_Movement.tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
     @ [Test_Arms.tests]
