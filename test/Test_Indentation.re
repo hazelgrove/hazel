@@ -1125,6 +1125,30 @@ let indent_ux_tests = [
     ~expected="fun q ->\n  ?",
   ),
   ux_case(
+    ~name="backspace after enter past a final semicolon joins the line",
+    ~acts=mk({|{1;¦}|}) @ [Action.Insert("\n"), bsp],
+    ~expected="{1;}",
+  ),
+  test_case(
+    "backspace after enter past a final semicolon deletes the indent without indentation UX",
+    `Quick,
+    () => {
+      let actual =
+        Printer.of_segment(
+          ~holes="?",
+          ~refractors=[],
+          Zipper.unselect_and_zip(
+            perform(
+              ~settings=Test_Editing.default_settings,
+              Zipper.init(),
+              mk({|{1;¦}|}) @ [Action.Insert("\n"), bsp],
+            ),
+          ),
+        );
+      check(string, "indent removed", "{1;\n}", actual);
+    },
+  ),
+  ux_case(
     ~name="shift+backspace dedents at first-content",
     ~acts=
       string_to_ltr_actions("fun q ->\nx")

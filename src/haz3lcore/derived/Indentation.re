@@ -271,8 +271,8 @@ and go_part =
               /* module members: reset to member level, one step inside
                  the braces (their `;` has no `in` to exempt it) */
               | (Some(prev), _) when is_module_semi(prev) => base + 2
-              /* Enter opens a line for another member. On format this
-                 same break can instead belong to the closing brace. */
+              /* Enter opens a line for another member and Backspace inverts
+                 it. On format this same break can belong to the closing brace. */
               | (Some(Tile({ form: Compound(CellEnd), _ })), _) when enter =>
                 base + 2
               /* Incomplete case rules (just `|`) shouldn't increment.
