@@ -32,6 +32,7 @@ module F:
     let init: model'(Stepper.model);
     let persist: model => persistent'(Stepper.persistent);
     let unpersist: persistent => model'(Stepper.model);
+    let drop_caches: model => model'(Stepper.model);
     let update:
       (~settings: Settings.t, action, model) =>
       Updated.t(model'(Stepper.model));

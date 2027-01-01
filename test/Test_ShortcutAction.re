@@ -32,10 +32,36 @@ let every_action_reachable = () => {
   );
 };
 
+let focus_outline = () => {
+  let get = overrides => A.hotkey(~overrides, FocusOutline);
+  check(
+    list(string),
+    "only Focus Outline owns Alt+O",
+    ["Focus Outline"],
+    List.filter_map(A.all, ~f=a =>
+      Option.equal(String.equal, A.default_hotkey(a), Some("alt+o"))
+        ? Some(A.label(a)) : None
+    ),
+  );
+  check(option(string), "default", Some("alt+o"), get([]));
+  check(
+    option(string),
+    "recorded",
+    Some("alt+j"),
+    get([("Focus Outline", Some("alt+j"))]),
+  );
+  check(option(string), "cleared", None, get([("Focus Outline", None)]));
+};
+
 let tests = [
   (
     "ShortcutAction",
     [
+      test_case(
+        "the outline follows the configured binding",
+        `Quick,
+        focus_outline,
+      ),
       test_case("labels are unique", `Quick, labels_unique),
       test_case(
         "all_sections reaches every action",

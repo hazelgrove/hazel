@@ -81,15 +81,17 @@ let cell_lines = () => {
 /* A proof line has a gutter of its own. The small editors inside the
    proof have just their boxes' padding, with either setting. */
 let editor_gutters = () => {
+  let theorem = cell("theorem sum = 2 + 3 == 5 in 7");
+  let id =
+    List.hd_exn(Util.Calc.get_saved([], theorem.result.theorems.thms));
   let step = (action, model) =>
     Web.CellEditor.Update.update(
       ~settings=Web.Settings.Model.init,
-      ResultAction(TheoremsAction(TheoremUpdate(0, action))),
+      ResultAction(TheoremsAction(TheoremUpdate(id, action))),
       model,
     ).
       model
     |> calculate(~is_edited=false);
-  let theorem = cell("theorem sum = 2 + 3 == 5 in 7");
   let rewrite =
     theorem
     |> step(EditorAction(Select(All)))
