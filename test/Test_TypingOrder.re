@@ -4397,6 +4397,51 @@ let agent_members = {
   );
 };
 
+/* Completing a fragment in isolation must give the same edit as supplying
+   its closing delimiters, even with matching closes in the next member. */
+let agent_member_completion = {
+  open QCheck.Gen;
+  let cases = {
+    let* depth = int_range(1, 4);
+    let+ parts =
+      list_size(
+        int_range(0, 8),
+        oneof_list(["a", ";", " ", "\n", "#(", ")#"]),
+      );
+    (depth, String.concat(parts));
+  };
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "completing a member preserves its text and its neighbors",
+    QCheck.make(cases, ~print=QCheck.Print.(pair(int, string))),
+    ((depth, text)) => {
+      let repeat = s => String.concat(List.init(depth, ~f=_ => s));
+      let closes = repeat(")#");
+      let program =
+        "module M = { let x = 1; let y = 3 # "
+        ++ closes
+        ++ "\n; let z = 4 } in M.x";
+      let same = (edit, fragment, suffix) => {
+        let run = s => Test_AgentTools.apply_and_render(program, edit(s));
+        let actual = run(fragment);
+        let expected = run(fragment ++ suffix);
+        String.equal(actual, expected)
+        || QCheck.Test.fail_reportf("expected %S, got %S", expected, actual);
+      };
+      let insert = (side, s) => Action.Structural.Insert(side, "M/x", s);
+      let member = "let msg = \"" ++ text;
+      same(insert(Before), member, "\"")
+      && same(insert(After), member, "\"")
+      && same(
+           s => Action.Structural.Update(Definition, "M/x", s),
+           "2 " ++ repeat("#( note"),
+           closes,
+         );
+    },
+  );
+};
+
 /* Form an expression with a junction between two operators. Menhir reads
    each operator on its own even with no space there. */
 let agent_expression = {
@@ -6131,7 +6176,13 @@ let tests = [
         ["(1 : A + B)", {|"a\"b"|}, "1 : poly", "let s = \"a\r\nb\" in s"],
       ),
   ),
-  ("Typing Order: Agent", agent_members @ agent_expressions @ agent_previews),
+  (
+    "Typing Order: Agent",
+    agent_members
+    @ agent_expressions
+    @ agent_previews
+    @ agent_member_completion,
+  ),
   ("Typing Order: Paste", open_quotes @ cached_copy),
   (
     "Typing Order: Touching Symbols",
