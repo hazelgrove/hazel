@@ -314,7 +314,7 @@ let terminal =
   | Failure => true
   | Ack
   | Partial => false;
-let same_program = Language.Equality.for_evaluation(~remember=false).exp;
+let same_program = Language.Equality.for_evaluation(~remember=false, ()).exp;
 
 /* Only an answer to the still pending program at this cell may change it. */
 let belongs_to_cell =
@@ -771,6 +771,7 @@ let schedule = (page: page, timeout, source) => {
     | Slider(n) => Option.iter(drag(page, n), ~f=a => apply(a))
     | Auto(mode) => apply(Globals(Set(SetAutoprobe(mode))))
     | Dynamics => apply(Globals(Set(Dynamics)))
+    | ProbeAll => apply(Globals(Set(ProbeAll)))
     | Mode(m) => apply(Editors(SwitchMode(m)))
     | Slide(n) =>
       switch (history(page).current.editors) {
@@ -1001,6 +1002,14 @@ let regressions = [
   ),
   example("Repasting a hinted test", repaste({|hint "a" test false end|})),
   example("Repasting a theorem", repaste("theorem t = true in 1")),
+  example(
+    "Probe all follows a repasted expression",
+    [ProbeAll, ...repaste(~prefix="let x = ", ~suffix=" in x + 2", "5")],
+  ),
+  example(
+    "Probe all follows a repasted pattern",
+    [ProbeAll, ...repaste(~prefix="let ", ~suffix=" = 5 in x + 2", "x")],
+  ),
   example(
     "Repasting a variable updates a probe's captured binding",
     repaste(~prefix="let ", ~suffix=" = 5 in ^^probe(x + 2)", "x"),

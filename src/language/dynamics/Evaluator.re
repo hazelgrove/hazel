@@ -595,7 +595,12 @@ let prepare_evaluation =
   let cache = ref(IncrEval.empty);
   let result =
     evaluate(
-      ~same=Equality.for_evaluation(~remember=true),
+      ~same=
+        Equality.for_evaluation(
+          ~remember=true,
+          ~targets=eval_info.targets,
+          (),
+        ),
       ~prev,
       ~track_reuse,
       ~eval_info,
