@@ -20,6 +20,10 @@ module Model = {
     root: Sort.t,
     state,
     pending_edit: bool,
+    /* Share the term index from before the first edit with retained
+       samples. Like syntax, this is editor-local and never persisted. */
+    [@opaque]
+    sample_source: option((Dynamics.Map.t, Id.Map.t(Any.t))),
     [@opaque]
     syntax: CachedSyntax.t /* Calculated */
   };
@@ -31,6 +35,7 @@ module Model = {
       col_target: None,
     },
     pending_edit: false,
+    sample_source: None,
     syntax: CachedSyntax.init(zipper),
   };
 
@@ -161,7 +166,7 @@ module Update = {
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        { state, syntax, root, _ }: Model.t,
+        { state, syntax, root, sample_source, _ }: Model.t,
       )
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
@@ -192,6 +197,7 @@ module Update = {
         zipper,
       },
       syntax,
+      sample_source,
       pending_edit: Action.is_edit(a),
     };
   };
@@ -203,7 +209,7 @@ module Update = {
         ~is_edited,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        { syntax, state, root, pending_edit }: Model.t,
+        { syntax, state, root, pending_edit, sample_source }: Model.t,
       )
       : Model.t => {
     /* Recalculating the page on undo or redo also sets is_edited.
@@ -276,9 +282,27 @@ module Update = {
         );
       };
 
+    /* Pending evaluation reuses the same map. Even a second alignment
+       pass can select a sample from a call deleted by an earlier edit. */
+    let sample_source =
+      switch (sample_source) {
+      | Some((samples, _)) when phys_equal(samples, new_dynamics) => sample_source
+      | None
+      | Some(_) =>
+        Option.some_if(
+          edited_here && !Id.Map.is_empty(new_dynamics),
+          (new_dynamics, before),
+        )
+      };
     let zipper =
-      edited_here
-        ? ProbeFocus.after_edit(~before, ~after=syntax.terms, zipper) : zipper;
+      edited_here || Option.is_some(sample_source)
+        ? ProbeFocus.after_edit(
+            ~sample_terms=?Option.map(sample_source, ~f=snd),
+            ~before,
+            ~after=syntax.terms,
+            zipper,
+          )
+        : zipper;
     Model.{
       root,
       state: {
@@ -286,6 +310,7 @@ module Update = {
         zipper,
       },
       syntax,
+      sample_source,
       pending_edit: false,
     };
   };
