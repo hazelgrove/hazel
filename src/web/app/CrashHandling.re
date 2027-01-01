@@ -78,8 +78,21 @@ module Update = {
         action: t,
         model: Model.t,
       )
-      : Updated.t(Model.t) =>
+      : Updated.t(Model.t) => {
+    let apply =
+      Logged.Update.update(
+        ~import_log,
+        ~get_log_and,
+        ~schedule_action,
+        action,
+      );
     switch (action) {
+    | Globals(Log(LogCleared(_))) =>
+      /* A database commit outlives a crash. Recovery can resume either
+         snapshot, and Logged checks the replay ID separately for each. */
+      let cleared = state => apply(state).model;
+      last_known_good := Option.map(last_known_good^, ~f=cleared);
+      Model.{ model: cleared(model.model) } |> Updated.return_quiet;
     | Globals(ClearException) =>
       clear_last_exception();
       clear_current_exception();
@@ -112,16 +125,11 @@ module Update = {
         Js_of_ocaml.Dom_html.window##.location##reload;
         model |> Updated.return_quiet;
       }
+    /* All other actions belong to the editor, which is inactive until
+       recovery. Only the controls and commit above run on the crash screen. */
     | _ when Option.is_none(current_exception^) =>
       try({
-        let updated =
-          Logged.Update.update(
-            ~import_log,
-            ~get_log_and,
-            ~schedule_action,
-            action,
-            model.model,
-          );
+        let updated = apply(model.model);
         {
           ...updated,
           model: {
@@ -147,6 +155,7 @@ module Update = {
       }
     | _ => model |> Updated.return_quiet
     };
+  };
 
   let calculate =
       (
