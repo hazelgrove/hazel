@@ -3622,6 +3622,8 @@ let same_path = (~same_type, a, b) => {
         )
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
+      /* Only matching path steps can expose type arguments for alias
+         comparison. Other pairs require structural equality. */
       | _ => fast_equal(a, b)
       }
     );
