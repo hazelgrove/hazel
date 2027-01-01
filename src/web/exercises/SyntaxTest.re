@@ -75,10 +75,27 @@ let rec find_in_let = (name: string, upat: Pat.t, def: Exp.t): list(Exp.t) =>
  */
 let find_lets = (name: string, uexp: Exp.t): list((Pat.t, Exp.t)) => {
   let found = ref([]);
+  /* A capitalized module name parses as a constructor. Keep the distinction
+     statics made in scope when we later examine the definition on its own. */
+  let infos = lazy(fst(Statics.mk(CoreSettings.on, Ctx.empty, uexp)));
+  let resolve = (continue, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Constructor(x, _) when String.equal(x, name) =>
+      let info = Statics.Map.lookup_exp(Exp.rep_id(e), Lazy.force(infos));
+      Option.exists(info, ~f=(i: Info.exp) => Cls.equal(i.cls, Exp(Var)))
+        ? {
+          ...e,
+          term: Var(x),
+        }
+        : e;
+    /* Only a constructor token can stand for a capitalized variable. */
+    | _ => continue(e)
+    };
   let add = (up, def) => {
     let (up, def) = SugaredLet.desugar(up, def);
     if (List.mem(Pat.bound_vars(up), name, ~equal=String.equal)
         && Option.is_some(Exp.get_num_of_defined_functions(up, def))) {
+      let def = Token.is_ctr(name) ? Exp.map_term(~f_exp=resolve, def) : def;
       found := [(up, def), ...found^];
     };
   };

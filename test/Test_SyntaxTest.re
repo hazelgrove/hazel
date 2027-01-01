@@ -195,6 +195,25 @@ let tests = (
       [(IsRecursive("f"), true)],
     ),
     test_predicates(
+      "A capitalized module name refers to the recursive function",
+      "module F(x:Int) = if x == 0 then {let v=1} else F(x - 1) in F(3).v",
+      [
+        (IsRecursive("F"), true),
+        (IsTailRecursive("F"), true),
+        (VarApplied("F"), true),
+      ],
+    ),
+    test_predicates(
+      "Projecting from a recursive module call is not a tail call",
+      "{ module F(x:Int) = {let v=F(x).v} }",
+      [(IsRecursive("F"), true), (IsTailRecursive("F"), false)],
+    ),
+    test_predicates(
+      "A constructor in the module function can shadow its name",
+      "module F(x:Int) = type T = + F(Int) in F(x) in F",
+      [(IsRecursive("F"), false), (VarApplied("F"), false)],
+    ),
+    test_predicates(
       "A recursive module function with a type parameter",
       "module f@<a>(x:a) = f@<a>(x) in f",
       [(IsRecursive("f"), true), (IsTailRecursive("f"), true)],
