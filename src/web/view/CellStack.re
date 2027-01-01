@@ -925,7 +925,9 @@ module View = {
         ~attrs=[
           Attr.title(title),
           Attr.create("aria-label", title),
-          Attr.on_click(_ => stack_action(a)),
+          Attr.on_click(_ =>
+            Effect.Many([signal(MakeActive(MainEditor)), stack_action(a)])
+          ),
         ],
         [Node.text(label)],
       );

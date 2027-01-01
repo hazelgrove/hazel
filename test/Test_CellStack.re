@@ -2441,7 +2441,7 @@ let page_events = (m: History.Model.t, actions) => {
 };
 let outline = (m, actions) =>
   page_events(step(m, Globals(Set(ShowOutline(true)))), actions);
-let outline_button = (name, page) => {
+let page_button = (name, page) => {
   open Js_of_ocaml;
   let selector = "button[aria-label=\"" ++ name ++ "\"]";
   H.User_actions.click_on(
@@ -2451,8 +2451,8 @@ let outline_button = (name, page) => {
     ],
   );
 };
-let open_row = name => outline_button("Open " ++ name ++ " as cell");
-let zoom_m = outline_button("Zoom into M");
+let open_row = name => page_button("Open " ++ name ++ " as cell");
+let zoom_m = page_button("Zoom into M");
 let jump_row = (name, page) => {
   let row =
     H.select(page, ~selector=".outline-row")
@@ -2529,11 +2529,23 @@ let zoom_button = () =>
   );
 
 let from_evaluation = () =>
-  List.iter([open_row("M"), zoom_m], ~f=button =>
+  List.iter(
+    [
+      ([], open_row("M")),
+      ([], zoom_m),
+      ([zoom_m], page_button("Zoom out to program")),
+      ([zoom_m, open_row("a")], page_button("Show whole module")),
+      ([open_row("M")], page_button("Show whole program")),
+      ([open_row("M")], page_button("Close cell")),
+    ],
+    ~f=((setup, button)) =>
     with_slide("module M = {let a = 7;let b = a + 2} in M.b", (m, _) => {
       let selected =
-        step(m, MakeActive(Scratch(Cell(Result(Evaluation())))));
-      let at = outline(selected, [button]);
+        step(
+          outline(m, setup),
+          MakeActive(Scratch(Cell(Result(Evaluation())))),
+        );
+      let at = page_events(selected, [button]);
       check(
         bool,
         "source receives the next command",
@@ -2713,7 +2725,7 @@ let tests = (
       `Quick,
       jump_test(~zoom=true, ~open_cell=false),
     ),
-    test_case("open and zoom from the evaluation", `Quick, from_evaluation),
+    test_case("pane buttons from the evaluation", `Quick, from_evaluation),
     test_case("zoom then jump between members", `Quick, jump_member),
     test_case("jump to a problem in the next pane", `Quick, jump_problem),
     test_case(
