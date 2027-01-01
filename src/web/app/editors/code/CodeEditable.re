@@ -113,19 +113,43 @@ module Update = {
       CachedStatics.up_to_date(model.editor.state.zipper, model.statics),
   };
 
+  let try_action = (~settings, action, model: Model.t) =>
+    Editor.Update.update(
+      ~settings,
+      action,
+      model.statics,
+      model.dynamics,
+      model.editor,
+    );
+
+  let definition_actions = (goal): (Action.t, Action.t) => (
+    Move(Point(goal, None)),
+    Move(Goal(BindingSiteOfIndicatedVar)),
+  );
+
+  /* Preview the two moves without dispatching, scrolling or animating.
+     A binding outside this editor can exist but fail the second move. */
+  let can_jump = (~settings, model: Model.t, goal) => {
+    let (point, jump) = definition_actions(goal);
+    switch (try_action(~settings, point, model)) {
+    | Error(_) => false
+    | Ok(editor) =>
+      let at_point =
+        with_current_statics({
+          ...model,
+          editor,
+        });
+      Result.is_ok(try_action(~settings, jump, at_point));
+    };
+  };
+
   let update =
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) => {
       let model =
         reads_term_info(action) ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
-        Editor.Update.update(
-          ~settings=settings.core,
-          action,
-          model.statics,
-          model.dynamics,
-          model.editor,
-        )
+        try_action(~settings=settings.core, action, model)
       )
       |> (
         fun
@@ -489,6 +513,113 @@ module View = {
     |> OptUtil.get_or_raise(
          Invalid_argument("CodeEditable.View.container_target"),
        );
+
+  /* The mouse can be resting on a word when Command goes down or the
+     code changes. Keep only its viewport coordinates between renders. */
+  module DefinitionHover = {
+    type element = Js.t(Dom_html.element);
+    let mouse = ref(Point.zero);
+
+    let hovered_token = (editor: element) => {
+      open OptUtil.Syntax;
+      let pixel = n => Js.float(float_of_int(n));
+      let* hit =
+        Js.Opt.to_option(
+          Dom_html.document##elementFromPoint(
+            pixel(mouse^.col),
+            pixel(mouse^.row),
+          ),
+        );
+      let* token =
+        Js.Opt.to_option(hit##closest(Js.string(".token:hover")));
+      /* A projector can contain another editor or a display-only snippet. */
+      let* code = Js.Opt.to_option(token##closest(Js.string(".code")));
+      let container = container_target(Js.some(editor));
+      let* parent = Js.Opt.to_option(code##.parentElement);
+      Option.some_if(
+        phys_equal(parent, (container :> Js.t(Dom.element))),
+        (container, token),
+      );
+    };
+
+    type preview = {
+      refresh: element => unit,
+      clear: unit => unit,
+    };
+
+    let preview = (~font_metrics, can_jump) => {
+      let marked = ref(None);
+      let name = Js.string("ref");
+      let mark = next =>
+        if (!Option.equal(phys_equal, marked^, next)) {
+          Option.iter(marked^, ~f=(token: element) =>
+            token##.classList##remove(name)
+          );
+          Option.iter(next, ~f=(token: element) =>
+            token##.classList##add(name)
+          );
+          marked := next;
+        };
+      /* Many mousemoves land at the same caret point. This answer lives
+         only for this rendering of this editor. */
+      let resolves =
+        Memo.general(
+          ~hashable=Hashtbl.Hashable.poly,
+          ~cache_size_bound=1,
+          can_jump,
+        );
+      let refresh = editor =>
+        mark(
+          Option.bind(
+            hovered_token(editor),
+            ~f=((container, token)) => {
+              let goal =
+                FontMetrics.get_goal(~font_metrics, container, mouse^);
+              Option.some_if(resolves(goal), token);
+            },
+          ),
+        );
+      {
+        refresh,
+        clear: () => mark(None),
+      };
+    };
+
+    /* Read the hit target after the patch, including on keydown. Cancel
+       the pending read on replacement, keyup, blur or unmount. */
+    module Hook =
+      Attr.Hooks.Make_js_of_ocaml({
+        module Input = {
+          type t = preview;
+          let sexp_of_t = _ => Sexplib0.Sexp.Atom("definition");
+          let combine = (_, latest) => latest;
+        };
+        module State = {
+          type t = ref(Dom_html.animation_frame_request_id);
+        };
+        let schedule = (input, editor) =>
+          Dom_html.window##requestAnimationFrame(
+            Js.wrap_callback(_ => input.refresh(editor)),
+          );
+        let init = (input, editor) => ref(schedule(input, editor));
+        let on_mount = `Do_nothing;
+        let destroy = (input, frame, _) => {
+          Dom_html.window##cancelAnimationFrame(frame^);
+          input.clear();
+        };
+        let update = (~old_input, ~new_input, frame, editor) => {
+          destroy(old_input, frame, editor);
+          frame := schedule(new_input, editor);
+        };
+      });
+
+    let track = (preview, pointer: Pointer.Event.t) => {
+      mouse := pointer.loc;
+      Option.iter(preview, ~f=p =>
+        Js.Opt.iter(pointer.current_target, p.refresh)
+      );
+    };
+  };
 
   module PointerCapture = {
     /* This uses the Pointer Capture API to keep mouse movement data flowing
@@ -1109,11 +1240,12 @@ module View = {
         ]);
       | { button: Left, sys: PC, ctrl: Down, _ }
       | { button: Left, sys: Mac, meta: Down, _ } =>
+        let (point, jump) = Update.definition_actions(loc(mouse));
         Effect.Many([
           signal(MakeActive),
-          inject(Perform(Move(Point(loc(mouse), None)))),
-          inject(Perform(Move(Goal(BindingSiteOfIndicatedVar)))),
-        ])
+          inject(Perform(point)),
+          inject(Perform(jump)),
+        ]);
       | { button: Right, ctrl, _ } when ctrl != Down =>
         /* Right-click inside the selection keeps it (so the menu's
            Cut/Copy apply to it); outside, move the caret to the click
@@ -1169,6 +1301,18 @@ module View = {
       Effect.Ignore;
     };
 
+    let preview =
+      switch (edit_mode) {
+      | Editable(_) when globals.live.meta_down =>
+        Some(
+          DefinitionHover.preview(
+            ~font_metrics=globals.live.font_metrics,
+            Update.can_jump(~settings=globals.settings.core, model),
+          ),
+        )
+      | Editable(_)
+      | ReadOnly => None
+      };
     let drag_select_or_hover = (pointer: Pointer.Event.t) => {
       let left_button_held = pointer.buttons land 1 != 0;
       if (!left_button_held && MouseState.is_button_down()) {
@@ -1306,9 +1450,25 @@ module View = {
         Attr.on_pointerup_js_of_ocaml(evt =>
           toggle_button(Pointer.Event.mk(evt), Pointer.Event.id_of(evt))
         ),
-        Attr.on_mousemove_js_of_ocaml(evt =>
-          drag_select_or_hover(Pointer.Event.mk(evt))
-        ),
+        switch (preview) {
+        | None => Attr.empty
+        | Some(p) =>
+          Attr.many([
+            Attr.create_hook(
+              "definition-hover",
+              DefinitionHover.Hook.create(p),
+            ),
+            Attr.on_mouseover_js_of_ocaml(evt => {
+              DefinitionHover.track(preview, Pointer.Event.mk(evt));
+              Effect.Ignore;
+            }),
+          ])
+        },
+        Attr.on_mousemove_js_of_ocaml(evt => {
+          let pointer = Pointer.Event.mk(evt);
+          DefinitionHover.track(preview, pointer);
+          drag_select_or_hover(pointer);
+        }),
       ],
       display_line_numbers
         ? LineNumbers.View.view(

@@ -177,11 +177,8 @@
   cursor: default;
 }
 
-.code-container.meta-down .token.ref {
-  cursor: pointer;
-}
-
 .code-container.meta-down .token.ref:hover {
+  cursor: pointer;
   text-decoration: underline;
   text-decoration-style: solid;
   text-underline-offset: 0.08em;
