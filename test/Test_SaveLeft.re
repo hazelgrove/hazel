@@ -1435,9 +1435,16 @@ let undo_delete =
     let agent = conversation(m);
     check(
       bool,
-      "transcript restored",
+      "chat restored",
       true,
       Util.Id.Map.mem(agent.chat_system.chat_map, id),
+    );
+    let chat = ChatSystem.Utils.find_chat(id, agent.chat_system);
+    check(
+      string,
+      "transcript restored",
+      "before_delete",
+      Chat.Utils.current_tail(chat).content,
     );
     check(
       bool,
