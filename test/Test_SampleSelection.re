@@ -211,6 +211,65 @@ let relation_tests = [
           inner,
         ),
       );
+      check(
+        list(string),
+        "tangent before",
+        ["tangent-before", "depth-above", "depth-3"],
+        classes(mk_cursor(inner), outer),
+      );
+      check(
+        list(string),
+        "tangent after",
+        ["tangent-after", "depth-below", "depth-3"],
+        classes(
+          {
+            ...mk_cursor(inner),
+            index: 0,
+          },
+          inner,
+        ),
+      );
+      check(
+        list(string),
+        "unrelated branch",
+        ["unrelated"],
+        classes(mk_cursor([frame(id_a)]), [frame(id_b)]),
+      );
+      let hybrid = {
+        ...settings,
+        sample_base: Hybrid,
+      };
+      let hybrid_sample = mk_sample(~step_start=0, ~step_end=5, outer);
+      check(
+        list(string),
+        "hybrid matches call stack",
+        ["focus", "depth-same"],
+        Haz3lcore.ProbeProj.cursor_clss(
+          ~settings=hybrid,
+          ~ap_id=None,
+          {
+            samples: [hybrid_sample],
+            sample_focus: mk_cursor(~step_range=Some((10, 20)), outer),
+            pinned_interval: None,
+          },
+          hybrid_sample,
+        ),
+      );
+      check(
+        list(string),
+        "hybrid falls back to step range off focus",
+        ["tangent-before", "depth-above", "depth-3"],
+        Haz3lcore.ProbeProj.cursor_clss(
+          ~settings=hybrid,
+          ~ap_id=None,
+          {
+            samples: [hybrid_sample],
+            sample_focus: mk_cursor(~step_range=Some((10, 20)), inner),
+            pinned_interval: None,
+          },
+          hybrid_sample,
+        ),
+      );
     },
   ),
   test_case(
