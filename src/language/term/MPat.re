@@ -122,7 +122,8 @@ let rec module_name = (p: TermBase.Pat.t): option(Var.t) =>
   | Asc(p, _)
   | Parens(p)
   | Projector(_, p) => module_name(p)
-  /* A `let` can bind several names, and none of them is a module's. */
+  /* A name with parameters is a module function's, which brings no type along. A
+     `let` can bind several names, and none of them is a module's. */
   | _ => None
   };
 let renamed_ids = (ids: list(Id.t), copy: list(Id.t)): list(Id.t) =>

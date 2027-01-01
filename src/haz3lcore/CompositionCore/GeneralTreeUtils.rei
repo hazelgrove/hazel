@@ -8,8 +8,10 @@ let subtree_of:
   ) =>
   Language.Statics.Map.t;
 let pattern_bindings: Language.Statics.Info.t => Language.Binding.s;
+let names_module: Language.Statics.Info.t => bool;
 let name_occurs_within:
   (
+    ~is_module: bool,
     ~root_id: Language.Id.t,
     ~info_map: Language.Id.Map.t(Language.Statics.Info.t),
     string

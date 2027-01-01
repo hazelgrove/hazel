@@ -8886,10 +8886,18 @@ and resolved_utyp_to_info_map_once =
       switch (expects) {
       | ProjectionExpected =>
         ModuleHelpers.root_co_ctx(ctx, ~id=Typ.rep_id(utyp), name)
+      /* A type that a module brings along is a use of the module. */
       | TypeExpected
       | AnyKindExpected
       | ProductExpected
-      | EntryExpected
+      | EntryExpected =>
+        Option.bind(Ctx.lookup_tvar_entry(ctx, name), ~f=({ along, _ }) =>
+          along
+        )
+        |> Option.value_map(
+             ~default=CoCtx.empty,
+             ~f=ModuleHelpers.root_co_ctx(ctx, ~id=Typ.rep_id(utyp)),
+           )
       | ConstructorExpected(_)
       | VariantExpected(_) => CoCtx.empty
       };

@@ -1415,6 +1415,7 @@ module Local = {
                 List.find(
                   ~f=
                     GeneralTreeUtils.name_occurs_within(
+                      ~is_module=GeneralTreeUtils.names_module(old_pat),
                       ~root_id=scope_root,
                       ~info_map=initial_info_map,
                     ),
@@ -1426,7 +1427,7 @@ module Local = {
                   Action.Failure.Composition_action_failure(
                     "Not renaming to \""
                     ++ name
-                    ++ "\": that name already occurs as a binder or variable reference within this binding's scope, so the rename could silently change which binding existing references point to. Choose a name that is unused in this scope.",
+                    ++ "\": that name already occurs as a binder or a reference within this binding's scope, so the rename could silently change which binding existing references point to. Choose a name that is unused in this scope.",
                   ),
                 )
               | None =>

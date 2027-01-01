@@ -1492,6 +1492,8 @@ let prefix_pruning_tests = (
         (box ++ "let b : [Box] = Bo¦", "Boxed( )::"),
         (box ++ "let b : (Box, Int) = Bo¦", "Boxed( ),"),
         (color ++ "let c : Col¦", "Color"),
+        ("module Stack = { type Stack = [Int] } in let s : St¦", "Stack"),
+        ("module Stack = { type Stack = [Int] } in let s : [St¦", "Stack"),
         /* Filtering suggestions by My must leave S available for
            checking the module, even after its name is shadowed. */
         (
