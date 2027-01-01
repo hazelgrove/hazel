@@ -2389,14 +2389,12 @@ let y : O.I.T = ? in y|},
       },
     ),
     test_case(
-      "checking poly placement does not re-walk a subexpression per variable",
+      "poly placement accepts a use of the last of forty binders",
       `Quick,
       () => {
         /* 40 curried `poly` binders over a balanced 1024-leaf expression
-           mentioning the last binder: re-walking the expression for each
-           variable and each curried `poly` layer takes O(k^2 * M) (~several
-           seconds), while computing and caching `names_in` once per expression
-           takes a few milliseconds. */
+           mentioning the last binder. The work of this check is counted
+           with #3780. */
         let rec tree = depth =>
           depth <= 0
             ? "1"
@@ -2416,16 +2414,8 @@ let y : O.I.T = ? in y|},
             k,
           );
         let exp = AtOnce.exp(src);
-        let t0 = Stdlib.Sys.time();
         let s = statics_unchecked(exp);
-        let dt = Stdlib.Sys.time() -. t0;
         check(bool, "no static errors", true, List.is_empty(errors(s)));
-        check(
-          bool,
-          Printf.sprintf("took %.2f s", dt),
-          true,
-          Float.(dt < 1.0),
-        );
       },
     ),
     test_case(
