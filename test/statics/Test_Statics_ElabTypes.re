@@ -446,6 +446,20 @@ let export_owner = (siblings, name, label) =>
 let returned = (exports, outside, ty) => {
   let local = name =>
     !List.exists(outside, ~f=((_, (x, _))) => TyVar.equal(x, name));
+  /* Rewriting an outer signature allocates fresh nodes for nested signatures
+     inside it; carry their export tables forward for enclosing functions. */
+  let rec preserve = (before: Typ.t, after: Typ.t) =>
+    if (!phys_equal(before, after)) {
+      Option.iter(
+        ObjectTable.find(exports, before),
+        ~f=ObjectTable.set(exports, after),
+      );
+      let ps1 = TypWalk.parts(before);
+      let ps2 = TypWalk.parts(after);
+      if (List.length(ps1) == List.length(ps2)) {
+        List.iter2_exn(ps1, ps2, ~f=preserve);
+      };
+    };
   let close = (siblings, ty) => {
     let leaves = name => Ctx.TyVarMap.mem(siblings, name) && local(name);
     let reveal =
@@ -456,7 +470,9 @@ let returned = (exports, outside, ty) => {
         | _ => go(t)
         }
       );
-    Typ.bind_paths(~siblings, Typ.map_term(~f_typ=reveal, ty));
+    let closed = Typ.bind_paths(~siblings, Typ.map_term(~f_typ=reveal, ty));
+    preserve(ty, closed);
+    closed;
   };
   Typ.map_term(
     ~f_typ=
@@ -2627,6 +2643,16 @@ let p = fix _ ->
   module Local : Key = A in
   {module M = Local; let key = Local.make(1)} in
 p.M.read(p.key)|},
+          {|type Key = { type T; let make : Int -> T; let read : T -> Int } in
+module A : Key = { type T = Int; let make = fun n -> n; let read = fun t -> t } in
+let f = fun (x : Int) ->
+  module Outer : Key = A in
+  fun (y : Int) ->
+    module Mid : Key = A in
+    fun (z : Int) ->
+      { module M = Mid; module N = { module O = Outer; let km = Mid.make(y); let ko = Outer.make(x) } } in
+let p = f(1)(2)(3) in
+p.M.read(p.N.km) + p.N.O.read(p.N.ko)|},
           {|type C = { type T; let v : T; let read : T -> Int } in
 let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
 let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
