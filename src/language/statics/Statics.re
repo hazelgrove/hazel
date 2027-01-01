@@ -2566,9 +2566,10 @@ and uexp_to_info_map_core =
       /* As for Cons and ListConcat, keep the element type already on
          an evaluated list. Dropping one element's cast to ? must not let
          it decide the type of all the others, as in [(), []].x. */
+      let recorded = carried_elem_typ(ctx, elem_ty, syn_tys);
       let meet_ty =
-        switch (carried_elem_typ(ctx, elem_ty, syn_tys)) {
-        | Some(_) as carried => carried
+        switch (recorded) {
+        | Some(_) => recorded
         | None =>
           Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, syn_tys)
         };
@@ -2611,13 +2612,20 @@ and uexp_to_info_map_core =
         } else {
           None;
         };
+      /* A result displays the type it carries, even when there are
+         no elements from which to infer it again. */
       let list_syn_ty =
         List(
-          meet_syn_types(
-            ctx,
-            ~settled=
-              Option.value(meet_ty, ~default=Unknown(Internal) |> Typ.temp),
-            List.map(~f=(e: Info.exp) => e.syn_ty, es),
+          Option.value_or_thunk(recorded, ~default=() =>
+            meet_syn_types(
+              ctx,
+              ~settled=
+                Option.value(
+                  meet_ty,
+                  ~default=Unknown(Internal) |> Typ.temp,
+                ),
+              List.map(~f=(e: Info.exp) => e.syn_ty, es),
+            )
           ),
         )
         |> Typ.temp;
@@ -10080,6 +10088,7 @@ let upat_to_info_map =
 let utyp_to_info_map = utyp_to_info_map(~seen=?None, ~only_type=false);
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
+  TypHash.start_over();
   /* A type from outside names bindings as a program would. */
   let ana = Typ.resolve_vars(ctx, ana);
   let (_, elab, m) =

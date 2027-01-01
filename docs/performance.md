@@ -56,9 +56,9 @@ Run the same comparison as CI with
 bench/perf-compare.sh "$(git merge-base HEAD origin/dev)"
 ```
 
-The check runs on ready pull requests into `dev`, including retargeted
-branches. To repeat it for a same-repository pull request, use **Run
-workflow** or `gh workflow run perf-report.yml -f pr=NUMBER`. The job
+The check runs on ready pull requests into `dev`. A branch whose base
+becomes `dev` is measured at its next push. To repeat it or to run it
+earlier for a same-repository pull request, use **Run workflow** or `gh workflow run perf-report.yml -f pr=NUMBER`. The job
 summary shows every stage. The PR comment leaves out unchanged stage
 counts. Both put regressions first and fold improvements under **Better**.
 For example, if only `sum-type/cold/read` does 10% more work, it leads
@@ -99,12 +99,14 @@ one entry. Counting blocks also sees the work inside that loop.
 
 As in the scaling check, the optimizing compilers and bytecode flushing are
 off and the random seed for syntax ids is fixed. Each editor program, `rich`,
-list pastes, tuple pastes and `eval-bench` get separate processes so their
-memo tables cannot affect one another. Up to three counters run at once.
-Each process first opens a two-binding program to initialize shared state
-such as the builtins' context. Warm-up runs skip coverage snapshots and
-heap samples. Cold programs still have fresh ids. Use the same Node version
-and compiler flags on both sides.
+list pastes, tuple pastes, `type-name` and `eval-bench` get separate processes
+so their memo tables cannot affect one another. Up to three counters run at once.
+Each benchmark first runs once uncounted. That run does the work that is done
+once for all programs, such as what is found of the builtins' types when a
+program first needs it, so a count does not depend on which benchmarks ran
+before. Warm-up runs skip coverage snapshots and heap samples. The counted run
+reads its program anew, with fresh ids, so its own work is still cold. Use the
+same Node version and compiler flags on both sides.
 
 The editor programs include `let100` and `let500` plus four examples.
 

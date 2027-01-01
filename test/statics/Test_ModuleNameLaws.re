@@ -1236,54 +1236,39 @@ let returns_as_module = d => {
   );
 };
 
-/* The signature Q leads back to itself only through the argument of S, which
-   may be used at a harmless argument before. What it leads back to is a module
-   or a type, and has a [ty] in it. */
+/* Q refers to itself through the argument of S. Select the member in Q,
+   where its type is known. Selecting it from a parameter in S gives a hole. */
 let followed_between = (d, ty) => {
-  let is_module = !List.is_empty(d.inside);
-  let back = Poly.(d.head == Simple) ? "S(a)" : "S(S(a))";
-  let (entry, q, harmless, use) =
-    is_module
+  let back = Poly.(d.head == Simple) ? "S(Q)..J" : "S(S(Q))..J..J";
+  let (entry, harmless, use) =
+    List.is_empty(d.inside)
       ? (
-        fmt("module M:{module N:%s..J..M; let x:%s}", back, ground(d)),
-        "module M:S(Q)..M",
-        fmt("{module M:{let x:%s}}", ground(d)),
-        fmt("fun (q:%s) -> (q.M.N.N.x:%s)", d.int_ ? "Q" : "S(Q)", ty),
-      )
-      : (
-        fmt("type F=(%s,[%s..J..F])", ground(d), back),
-        "type F=S(Q)..F",
+        fmt("type F=(%s,[%s..F])", ground(d), back),
         fmt("{type F=%s}", ground(d)),
         fmt("fun (q:Q..F) -> (q:(%s,[(%s,?)]))", ground(d), ty),
+      )
+      : (
+        fmt("module M:{module N:%s..M; let x:%s}", back, ground(d)),
+        fmt("{module M:{let x:%s}}", ground(d)),
+        fmt("fun (q:%s) -> (q.M.N.N.x:%s)", d.int_ ? "Q" : back, ty),
       );
   fmt(
-    "type S(a)={%s; %s} in type Q={%s} in %s%s",
+    "type S(a)={%s} in type Q={%s} in %s%s",
     d.other_first ? "module J:a" : "type J=a",
     entry,
-    q,
     d.shadow ? fmt("let _=(fun (p:S(%s)) -> p) in ", harmless) : "",
     use,
   );
 };
 let is_clean = source => List.is_empty(check(source).errors);
-/* J of the parameter a itself has no members to select. That is an error of its own in
-   S, and the entry is `?`, whatever a is given. So a wrong type is asked to be found
-   only where the definitions are right. */
+
+/* Following the recursive member preserves its ground type and rejects its opposite. */
 let leads_back_between = d => {
-  let mismatches = ty =>
-    List.filter(check(followed_between(d, ty)).errors, ~f=error =>
-      word(error, "inconsistent")
-    );
-  let source = followed_between(d, ground(d));
-  expect(
-    source,
-    "no mismatch",
-    "",
-    String.concat(~sep="\n", mismatches(ground(d))),
+  ignore(clean(followed_between(d, ground(d))));
+  read_mismatch(
+    List.is_empty(d.inside) ? "Q..F" : ground(d),
+    followed_between(d, opposite(d)),
   );
-  if (is_clean(source) && List.is_empty(mismatches(opposite(d)))) {
-    fail(followed_between(d, opposite(d)), "expected a mismatch");
-  };
 };
 let entry_of_a_parameter =
   Alcotest.test_case(
@@ -5294,7 +5279,7 @@ let computed_signatures = {
     List.map(properties, ~f=((name, _, _)) =>
       (name, QuickAndSlow.aim(~minimum=1, "property: " ++ name))
     );
-  let routes = Programs.route_aims(~minimum=1);
+  let routes = Programs.route_aims(~finite=false, ~minimum=1);
   let hidden = QuickAndSlow.aim(~minimum=1, "an abstract type");
   let public = QuickAndSlow.aim(~minimum=1, "a manifest type");
   let gen = {
