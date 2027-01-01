@@ -194,9 +194,10 @@ let only_trivia = keys =>
   | [key, ..._] as suffix when Token.is_comment_delim(key) =>
     switch (FastParse.lex_with_gaps(String.concat(suffix))) {
     | Some({ toks: [], _ }) => true
-    | _ => false
+    | Some({ toks: [_, ..._], _ })
+    | None => false
     }
-  | _ => false
+  | [_, ..._] => false
   };
 let type_run = (~uncut, ~loading, ~last, z, keys, (run, rest), ~root) =>
   Settle.type_text(
