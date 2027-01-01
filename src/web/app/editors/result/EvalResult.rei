@@ -99,7 +99,7 @@ module Update: {
        above. Ignored by a model that did not ask it. */
     | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
-  let applies_to_read_only: t => bool;
+  let applies_to_read_only: (~prove: bool, t) => bool;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (

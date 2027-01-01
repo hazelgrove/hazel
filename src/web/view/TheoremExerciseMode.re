@@ -344,6 +344,24 @@ module Update = {
   let theorem_mode = (~instructor_mode): CellEditor.Update.mode =>
     instructor_mode ? Editable : ProveOnly;
 
+  let without_rejected_steps = (~instructor_mode, model: Model.t): Model.t => {
+    let for_mode = (mode, cell: CellEditor.Model.t) =>
+      CellEditor.Model.with_editor(
+        CellEditor.Update.without_rejected_steps(mode, cell.editor.editor),
+        cell,
+      );
+    {
+      ...model,
+      cells: {
+        ...model.cells,
+        prelude:
+          for_mode(prelude_mode(~instructor_mode), model.cells.prelude),
+        theorem:
+          for_mode(theorem_mode(~instructor_mode), model.cells.theorem),
+      },
+    };
+  };
+
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)

@@ -284,6 +284,17 @@ module Update = {
     )
       ? Editable : ReadOnly;
 
+  /* For an exercise: in scratch mode there are no roles. */
+  let without_rejected_steps = (~instructor_mode, model: Model.t): Model.t => {
+    ...model,
+    editors:
+      DerivationExercise.mapi(model.editors, pos =>
+        CellEditor.Update.without_rejected_steps(
+          cell_mode(~instructor_mode, ~scratch_mode=false, pos, model),
+        )
+      ),
+  };
+
   let update =
       (
         ~settings: Settings.t,

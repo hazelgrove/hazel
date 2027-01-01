@@ -577,6 +577,19 @@ module Update = {
     };
   };
 
+  let without_rejected_steps = (~instructor_mode, model: Model.t): Model.t =>
+    switch (model) {
+    | Exercises(m) =>
+      Exercises(
+        ExercisesMode.Update.without_rejected_steps(~instructor_mode, m),
+      )
+    /* a student does not see the one cell of a lesson that is the instructor's */
+    | Tutorial(_)
+    | Scratch(_)
+    | Documentation(_)
+    | Config(_) => model
+    };
+
   let update = (~globals: Globals.t, ~schedule_action, action, model) => {
     let updated = update_model(~globals, ~schedule_action, action, model);
     Store.save_left(~from=model, updated.model);

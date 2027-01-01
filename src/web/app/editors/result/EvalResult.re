@@ -328,19 +328,20 @@ module Update = {
     | TheoremsAction(Theorems.Update.t);
 
   /* Whether a cell the user can't edit still takes this action: evaluation
-     results arrive as these whether or not the cell is editable. Exhaustive on
-     purpose, so a new action has to be classified here. */
-  let rec applies_to_read_only = (action: t): bool =>
+     results arrive as these whether or not the cell is editable. `prove` is for
+     a cell whose theorems can be proved all the same. Exhaustive on purpose, so
+     a new action has to be classified here. */
+  let rec applies_to_read_only = (~prove, action: t): bool =>
     switch (action) {
     | UpdateResult(_)
     | StartStreamingEval
     | MergeStreamingEval(_) => true
-    | Answer(_, action) => applies_to_read_only(action)
+    | TheoremsAction(_) => prove
+    | Answer(_, action) => applies_to_read_only(~prove, action)
     | ToggleStepper
     | StepperAction(_)
     | ProbeStepperAction(_)
-    | EvalEditorAction(_)
-    | TheoremsAction(_) => false
+    | EvalEditorAction(_) => false
     };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.

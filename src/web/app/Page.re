@@ -219,25 +219,6 @@ module Update = {
 
   let equal = phys_equal;
 
-  let update_settings = (action, model: Model.t) => {
-    let tutorial_reference_available =
-      Option.is_some(Model.tutorial_reference_of(model.editors));
-    let* settings =
-      Settings.Update.update(
-        ~mode=Editors.Model.mode_of(model.editors),
-        ~tutorial_reference_available,
-        ~action,
-        ~settings=model.globals.settings,
-      );
-    {
-      ...model,
-      globals: {
-        ...model.globals,
-        settings,
-      },
-    };
-  };
-
   /* A Shortcuts answer and its bindings belong to one history state.
      Queuing a settings action would let undo run in between. Preserve
      autosave without making the answer a separate undo step. */
@@ -321,7 +302,33 @@ module Update = {
            font_metrics: fm,
          })
       |> Updated.return_quiet(~scroll=IfCaretVisible);
-    | Set(action) => update_settings(action, model)
+    | Set(action) =>
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(model.editors));
+      let* settings =
+        Settings.Update.update(
+          ~mode=Editors.Model.mode_of(model.editors),
+          ~tutorial_reference_available,
+          ~action,
+          ~settings=model.globals.settings,
+        );
+      {
+        ...model,
+        editors:
+          Bool.equal(
+            settings.instructor_mode,
+            model.globals.settings.instructor_mode,
+          )
+            ? model.editors
+            : Editors.Update.without_rejected_steps(
+                ~instructor_mode=settings.instructor_mode,
+                model.editors,
+              ),
+        globals: {
+          ...model.globals,
+          settings,
+        },
+      };
     | SetAgentGlobals(agent_globals_action) =>
       let agent_globals =
         AgentGlobals.Update.update(

@@ -340,6 +340,24 @@ module Update = {
   let cell_mode = (~instructor_mode, pos): CellEditor.Update.mode =>
     CodeExercise.is_editable(pos, ~instructor_mode) ? Editable : ReadOnly;
 
+  let without_rejected_steps = (~instructor_mode, model: Model.t): Model.t => {
+    ...model,
+    editors:
+      List.fold(
+        CodeExercise.positioned_editors(model.editors),
+        ~init=model.editors,
+        ~f=(editors, (pos, editor)) =>
+        CodeExercise.put_main_editor(
+          ~selection=pos,
+          editors,
+          CellEditor.Update.without_rejected_steps(
+            cell_mode(~instructor_mode, pos),
+            editor,
+          ),
+        )
+      ),
+  };
+
   let update =
       (~settings: Settings.t, ~schedule_action as _, action, model: Model.t)
       : Updated.t(Model.t) => {

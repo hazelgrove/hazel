@@ -918,6 +918,7 @@ module View = {
           key_str =>
             ContextMenu.WithContext.handle_listener_key(
               ~takes,
+              ~syntax=model.editor.syntax,
               ~info_map=model.statics.info_map,
               ~elaborated=model.statics.elaborated,
               ~zipper=model.editor.state.zipper,

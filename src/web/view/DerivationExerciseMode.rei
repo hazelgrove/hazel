@@ -84,6 +84,7 @@ module Update: {
       Model.t
     ) =>
     CellEditor.Update.mode;
+  let without_rejected_steps: (~instructor_mode: bool, Model.t) => Model.t;
   let update:
     (
       ~settings: Settings.t,
