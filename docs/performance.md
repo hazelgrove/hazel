@@ -99,8 +99,8 @@ one entry. Counting blocks also sees the work inside that loop.
 
 As in the scaling check, the optimizing compilers and bytecode flushing are
 off and the random seed for syntax ids is fixed. Each editor program, `rich`,
-list pastes, tuple pastes and `eval-bench` get separate processes so their
-memo tables cannot affect one another. Up to three counters run at once.
+list pastes, tuple pastes, `type-name` and `eval-bench` get separate processes
+so their memo tables cannot affect one another. Up to three counters run at once.
 Each benchmark first runs once uncounted. That run does the work that is done
 once for all programs, such as what is found of the builtins' types when a
 program first needs it, so a count does not depend on which benchmarks ran
