@@ -31,12 +31,19 @@ module Update = {
   type t = History.Update.t;
 
   let log_control = (page: Page.Model.t) => {
+    let settings = page.globals.settings;
     let state =
       SidebarModel.Settings.current(
         ~mode=Editors.Model.mode_of(page.editors),
-        page.globals.settings.sidebar,
+        settings.sidebar,
       );
-    state.show && SidebarModel.Settings.equal_panel(state.panel, LogControl)
+    SidebarModel.Settings.equal_panel(state.panel, LogControl)
+    && Settings.Model.panel_visible(
+         ~tutorial_reference_available=
+           Option.is_some(Page.Model.tutorial_reference_of(page.editors)),
+         settings,
+         state,
+       )
       ? Some(state) : None;
   };
 
@@ -339,8 +346,7 @@ module Update = {
          another frame when the append commits. */
       let page = current.model.current;
       let redraw =
-        page.globals.settings.show_log_panel
-        && Option.is_some(log_control(page))
+        current.logged && Option.is_some(log_control(page))
           ? (() => schedule_action(Globals(Redraw))) : (() => ());
       Log.update(~redraw, action, current);
       {
