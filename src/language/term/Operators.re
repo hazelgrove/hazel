@@ -147,14 +147,19 @@ let replace_literal =
   };
 };
 
+/* Only an unelaborated Int op takes the ambient use mode; an operator that
+   has its kind already was elaborated before and keeps it. */
 let replace_un_op = (op: op_un, use_mode: option(mode)): op_un => {
   switch (op, use_mode) {
   | (op, None) => op
-  | (Int(op) | Nat(op) | Float(op) | SInt(op), Some(Int)) => Int(op)
-  | (Int(op) | Nat(op) | Float(op) | SInt(op), Some(SInt)) => SInt(op)
-  | (Int(op) | Nat(op) | Float(op) | SInt(op), Some(Nat)) => Nat(op)
-  | (Int(op) | Nat(op) | Float(op) | SInt(op), Some(Float)) => Float(op)
-  | (Bool(op), _) => Bool(op)
+  | (Int(op), Some(Int)) => Int(op)
+  | (Int(op), Some(SInt)) => SInt(op)
+  | (Int(op), Some(Nat)) => Nat(op)
+  | (Int(op), Some(Float)) => Float(op)
+  | (SInt(op), Some(_)) => SInt(op)
+  | (Nat(op), Some(_)) => Nat(op)
+  | (Float(op), Some(_)) => Float(op)
+  | (Bool(op), Some(_)) => Bool(op)
   };
 };
 
@@ -310,6 +315,11 @@ let just = (f, x, y) => Ok(f(x, y));
 let int_power = (x, y) =>
   if (y < Bigint.zero) {
     Error(InvalidOperationError.NegativeExponent);
+  } else if (Option.is_none(Bigint.to_int(y))) {
+    /* Bigint.pow takes the exponent as a machine integer. */
+    Error(
+      InvalidOperationError.IntegerTooBig,
+    );
   } else {
     Ok(Bigint.pow(x, y));
   };
@@ -360,7 +370,7 @@ let semantics_of_bin_op = (op: op_bin): bin_semantics =>
       "Cannot subtract natural numbers, for truncated subtraction use `monus`",
     )
   | Nat(Times) => Defined(Nat, Nat, Nat, just(Bigint.( * )))
-  | Nat(Power) => Defined(Nat, Nat, Nat, just(Bigint.pow))
+  | Nat(Power) => Defined(Nat, Nat, Nat, int_power)
   | Nat(Divide) => Defined(Nat, Nat, Nat, int_divide)
   | Nat(LessThan) => Defined(Nat, Nat, Bool, just((<)))
   | Nat(LessThanOrEqual) => Defined(Nat, Nat, Bool, just((<=)))

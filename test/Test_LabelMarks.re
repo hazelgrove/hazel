@@ -1,7 +1,8 @@
 /* Where the error on a tuple's label is marked. An error whose cause is the
-   label itself is one mark, on the label: the editor draws it there, the
-   problems panel lists it once, jumping to the next problem goes there, and
-   the inspector explains it there. */
+   label itself is one mark, on the label: the problems panel lists it once,
+   jumping to the next problem goes there, and the inspector explains it there.
+   The editor draws it on the label alone for an entry, and around `.label` as
+   one postfix operator for a projection. */
 
 open Alcotest;
 open Language;
@@ -34,15 +35,28 @@ let parse_places = (written: string): (string, list((int, int))) => {
   };
 };
 
-/* The columns the editor draws the marks on [ids] at, in order */
+/* The columns of the shards the editor draws the marks on [ids] at, in order */
 let drawn_at =
     (editor: Haz3lcore.Editor.Model.t, ~info_map, ids): list((int, int)) => {
-  let measured = editor.syntax.measured;
+  let { measured, term_data, terms, _ }: Haz3lcore.CachedSyntax.t =
+    editor.syntax;
   Haz3lcore.ErrorSites.drawn(~info_map, ~measured, ids)
-  |> List.map(~f=id =>
-       switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
-       | Some({ origin, last }) => (origin.col, last.col)
-       | None => fail("a mark is drawn where nothing is measured")
+  |> List.concat_map(~f=id =>
+       switch (Haz3lcore.TermData.root_tile(id, term_data)) {
+       | Some(tile) =>
+         Web.Arms.tiles_data(~term_data, ~terms, ~measured, tile)
+         |> List.concat_map(~f=((_, _, shards)) =>
+              List.map(
+                shards,
+                ~f=((_, { origin, last }: Haz3lcore.Measured.measurement)) =>
+                (origin.col, last.col)
+              )
+            )
+       | None =>
+         switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
+         | Some({ origin, last }) => [(origin.col, last.col)]
+         | None => fail("a mark is drawn where nothing is measured")
+         }
        }
      )
   |> List.sort(~compare=((a, _), (b, _)) => Int.compare(a, b));
@@ -67,6 +81,7 @@ let eq_ids = (info: Info.t): list(Id.t) =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []
@@ -171,13 +186,17 @@ let marked = (name: string, written: string, expected: string) =>
         switch (info) {
         | InfoLabel(label) =>
           let shown =
-            Web.CursorInspector.label_info_view(label)
+            Web.CursorInspector.label_info_view(
+              ~globals=
+                Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+              label,
+            )
             |> H.unsafe_convert_exn
             |> H.inner_text;
           List.iter(label.marks, ~f=mark =>
             switch (mark) {
             | InvalidLabel(_, labels)
-            | LabelNotFound(_, _, labels) =>
+            | LabelNotFound(_, labels) =>
               check(
                 bool,
                 "the inspector shows the expected labels in: " ++ shown,
@@ -197,6 +216,7 @@ let marked = (name: string, written: string, expected: string) =>
         | InfoTPat(_)
         | InfoMod(_)
         | InfoSig(_)
+        | InfoHyp(_)
         | InfoMPat(_)
         | Secondary(_) => ()
         }
@@ -216,6 +236,158 @@ let unmarked = (name: string, program: string) =>
   );
 
 let none_expected = "Unexpected label a; no labels were expected";
+
+module Gen = QCheck.Gen;
+let ( let* ) = Gen.(>>=);
+type misfit = {
+  src: string,
+  /* the one that is not expected */
+  label: string,
+  /* the messages for what else is wrong, sorted */
+  others: list(string),
+};
+/* The labels with an error, by name, and the messages of the other errors */
+let errors_by_label = (info_map: Statics.Map.t) =>
+  Id.Map.data(info_map)
+  |> List.filter(~f=Info.is_error)
+  |> List.partition_map(~f=(info: Info.t) =>
+       switch (info) {
+       | InfoLabel({ user_term: { term: Label(name), _ }, _ })
+           when
+             switch (Info.marks_of(info)) {
+             | [InvalidLabel(bad, _)] => String.equal(name, bad)
+             /* A different mark, or two, must count against the law. */
+             | _ => false
+             } =>
+         First(name)
+       | InfoLabel(_)
+       | InfoExp(_)
+       | InfoPat(_)
+       | InfoTyp(_)
+       | InfoDrv(_)
+       | InfoTPat(_)
+       | InfoMod(_)
+       | InfoSig(_)
+       | InfoHyp(_)
+       | InfoMPat(_)
+       | Secondary(_) => Second(message(info))
+       }
+     )
+  /* A tuple's error is at each of its commas. */
+  |> (
+    ((labels, others)) => (
+      labels,
+      List.dedup_and_sort(others, ~compare=String.compare),
+    )
+  );
+/* PROPERTY. A label that is not expected has an error of its own, and hides none:
+   the others are those for what else is wrong. Every id is looked at, so one
+   at an `=` would be seen. */
+let label_has_its_own_error = ({ src, label, others }: misfit): bool => {
+  let info_map = Test_Statics_Prelude.(statics(parse_exp(src)));
+  let (labels', others') = errors_by_label(info_map);
+  List.equal(String.equal, [label], labels')
+  && List.equal(String.equal, others, others')
+  || QCheck.Test.fail_reportf(
+       "errors at the labels (%s), and: %s",
+       String.concat(~sep=", ", labels'),
+       String.concat(~sep="; ", others'),
+     );
+};
+
+/* A tuple with an entry too many, whose label is not expected, and a text where a
+   number is expected. The others may have no label written. */
+let one_label_too_many: Gen.t(misfit) = {
+  let* n = Gen.int_range(2, 3);
+  let expected = List.take(["a", "b", "c"], n);
+  let* label = Gen.oneof_list(["z", "d"]);
+  let* order = Gen.shuffle_list(expected);
+  let* wrong = Gen.int_bound(n - 1);
+  let* labeled = Gen.bool;
+  let* at = Gen.int_bound(n);
+  let entries =
+    List.mapi(order, ~f=(i, l) =>
+      (labeled || i == wrong ? l ++ "=" : "") ++ (i == wrong ? "\"s\"" : "1")
+    );
+  let (before, after) = List.split_n(entries, at);
+  let tuple = es => "(" ++ String.concat(~sep=", ", es) ++ ")";
+  Gen.return({
+    label,
+    others: [
+      Printf.sprintf(
+        "Expecting a tuple of %d elements but got %d elements",
+        n,
+        n + 1,
+      ),
+      "Expecting type Int but got inconsistent type String",
+    ],
+    src:
+      Printf.sprintf(
+        "let p : %s = %s in p",
+        tuple(List.map(expected, ~f=l => l ++ "=Int")),
+        tuple(before @ [label ++ "=0", ...after]),
+      ),
+  });
+};
+
+/* An expected type and the ascribed one: where the first has an entry without a
+   label or, if it is the only one, with another or none, the second has a fresh name. */
+let ascribed_label: Gen.t(misfit) = {
+  let* label = Gen.oneof_list(["z", "d"]);
+  let tuple = ls =>
+    "(" ++ String.concat(~sep=", ", List.map(ls, ~f=l => l ++ "Int")) ++ ")";
+  let of_several = {
+    let* others = Gen.shuffle_list(["", "a=", "b="]);
+    let* n = Gen.int_range(1, 3);
+    let* at = Gen.int_bound(n);
+    let (before, after) = List.split_n(List.take(others, n), at);
+    let with_ = l => tuple(before @ [l, ...after]);
+    Gen.return((with_(""), with_(label ++ "=")));
+  };
+  let of_one =
+    Gen.map(
+      expected => (expected, tuple([label ++ "="])),
+      Gen.oneof_list(["(a=Int)", "Int"]),
+    );
+  let* (expected, ascribed) =
+    Gen.oneof_weighted([(3, of_several), (1, of_one)]);
+  let* within =
+    Gen.oneof_list([
+      Fn.id,
+      ty => "[" ++ ty ++ "]",
+      ty => ty ++ " -> Int",
+      ty => "Int -> " ++ ty,
+    ]);
+  Gen.return({
+    label,
+    others: [],
+    src:
+      Printf.sprintf(
+        "let p : %s = (? : %s) in p",
+        within(expected),
+        within(ascribed),
+      ),
+  });
+};
+
+let properties = {
+  let law = (name, gen) =>
+    QuickAndSlow.law(
+      ~quick=20,
+      ~count=400,
+      name,
+      QCheck.make(~print=({ src, _ }) => src, gen),
+      label_has_its_own_error,
+    );
+  law(
+    "A label that is not expected hides no error beside it",
+    one_label_too_many,
+  )
+  @ law(
+      "A type with one label that is not expected has the error there alone",
+      ascribed_label,
+    );
+};
 
 let tests = [
   (
@@ -290,22 +462,32 @@ let tests = [
       marked("a term that is no label", "(1 ⟦+⟧ 2=1, b=2)", "Invalid label"),
       marked(
         "a label a projection does not find",
-        "let t = (a=1, b=2) in t.⟦c⟧",
-        "Label not found",
+        "let t = (a=1, b=2) in t⟦.c⟧",
+        "Label c not found; the tuple's labels are a, b",
+      ),
+      marked(
+        "a label a module projection does not find",
+        "module M = { let x = 1 } in M⟦.y⟧",
+        "Module has no member y; its members are x",
+      ),
+      marked(
+        "a label a chained projection does not find",
+        "let t = (a=(b=1)) in t.a⟦.c⟧",
+        "Label c not found; the tuple's labels are b",
       ),
       marked(
         "a label a projection from a list does not find",
-        "let t = [(a=1, b=2)] in t.⟦c⟧",
-        "Label not found",
+        "let t = [(a=1, b=2)] in t⟦.c⟧",
+        "Label c not found; the tuple's labels are a, b",
       ),
       marked(
         "a token that is no label in a projection",
-        "let t = (a=1, b=2) in t.⟦1⟧",
+        "let t = (a=1, b=2) in t⟦.1⟧",
         "\"1\" isn't a valid token",
       ),
       marked(
         "a projection of no label",
-        "let t = (a=1, b=2) in t.⟦_⟧",
+        "let t = (a=1, b=2) in t⟦._⟧",
         "Invalid label",
       ),
       marked(
@@ -475,17 +657,37 @@ let tests = [
       ),
       marked(
         "a label a projection does not find",
-        "type T = (a=Int, b=Int) in let x : T.⟦c⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦..c⟧ = ? in x",
         "Unexpected label c; expecting labels a, b",
       ),
       marked(
+        "a type member at the end of a module path",
+        "module M = { type T = Int } in let x : M⟦.U⟧ = ? in x",
+        "Module has no type member U; its type members are T",
+      ),
+      marked(
+        "a submodule within a type path",
+        "module M = { type T = Int } in let x : M⟦.B⟧.T = ? in x",
+        "Module has no sub-module B",
+      ),
+      marked(
+        "a label selected from the type at a module path",
+        "module M = { type T = (a=Int, b=Int) } in let x : M.T⟦..c⟧ = ? in x",
+        "Unexpected label c; expecting labels a, b",
+      ),
+      marked(
+        "a type member selected from a signature",
+        "type S = { type T = Int } in let x : S⟦..U⟧ = ? in x",
+        "Module has no type member U; its type members are T",
+      ),
+      marked(
         "a token that is no label in a projection",
-        "type T = (a=Int, b=Int) in let x : T.⟦1⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦..1⟧ = ? in x",
         "\"1\" isn't a valid token",
       ),
       marked(
         "a projection of no label",
-        "type T = (a=Int, b=Int) in let x : T.⟦_⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦.._⟧ = ? in x",
         "Invalid label",
       ),
       marked(
@@ -557,4 +759,5 @@ let tests = [
       ),
     ],
   ),
+  ("Label Marks: Properties", properties),
 ];

@@ -154,15 +154,9 @@
   z-index: var(--proof-step-panel-z);
 }
 
-/* A context menu opened inside a proof (in a case pattern, the induction
- * scrutinee or a rewrite box) shares the proof's stacking context with the
- * raised rows above, so it and its backdrop have to clear them too. */
-.cell-result .context-menu-backdrop {
-  z-index: calc(var(--proof-step-panel-z) + 1);
-}
-
-.cell-result .context-menu {
-  z-index: calc(var(--proof-step-panel-z) + 2);
+/* Column menus still share the proof stacking context. */
+.cell-result .column-menu {
+  z-index: calc(var(--proof-step-popup-z) + 2);
 }
 
 .proof-context-box {
@@ -213,11 +207,68 @@
   gap: 5px;
 }
 
-/* STEPPER (OLD) */
+/* STEP JUSTIFICATIONS */
 
+/* A dotted underline marks a step whose names are in a popup. */
 .stepper-justification {
-  width: 260px;
+  position: relative;
+  /* Don't stretch to the step's height, so the popup opens under the text. */
+  align-self: flex-start;
 }
+
+/* Each .cell-result is isolated. Raise the whole result over later cells
+ * but below the page menus. Inside a proof, the row also needs to clear
+ * an open assumptions or rewrite panel in a later case. */
+.cell-result:has(.stepper-justification:is(:hover, :focus-within)) {
+  position: relative;
+  z-index: var(--projector-overlay-z);
+}
+
+.cell-result .cell-result:has(.stepper-justification:is(:hover, :focus-within)) {
+  z-index: var(--proof-step-popup-z);
+}
+
+.stepper-justification .substitutions-hint {
+  cursor: help;
+  text-decoration: underline dotted var(--text-muted);
+  text-underline-offset: 0.2em;
+}
+
+.stepper-justification .substitutions-popup {
+  display: none;
+  position: absolute;
+  /* No gap under the text, and at least as wide, so the pointer can move onto
+   * the popup without leaving the justification. */
+  top: 100%;
+  right: 0;
+  min-width: 100%;
+  box-sizing: border-box;
+  z-index: var(--proof-step-popup-z);
+  flex-direction: column;
+  gap: 0.1em;
+  width: max-content;
+  padding: 0.3em 0.6em;
+  background-color: var(--menu-bkg);
+  border-radius: 0.3em;
+  outline: 0.6px solid var(--menu-outline);
+  box-shadow: 0px 10px 20px var(--menu-shadow);
+}
+
+.stepper-justification:is(:hover, :focus-within) .substitutions-popup {
+  display: flex;
+}
+
+.stepper-justification .substitutions-label {
+  font-size: 0.85em;
+  color: var(--cell-result-text);
+}
+
+.substituted-var {
+  font-family: var(--code-font);
+  color: var(--code-text);
+}
+
+/* STEPPER (OLD) */
 
 .substituted {
   text-decoration: line-through;

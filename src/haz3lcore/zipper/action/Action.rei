@@ -151,10 +151,12 @@ module Failure: {
     | Cant_project
     | CantPaste
     | CantReparse
+    | CantFormat
     | CantAccept
     | CantIntroduce
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
+  let message: t => string;
   exception Exception(t);
 };
 module Result: {

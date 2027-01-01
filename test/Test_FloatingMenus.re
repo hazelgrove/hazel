@@ -10,31 +10,6 @@ open FakePage;
 
 /* --- FloatingElement --- */
 
-/* A 180x200 menu on a sample, given by its left, top, right and bottom, in a
-   code box that clips, in a #main spanning 0..1000 by 0..800. */
-let make_page: Js.Unsafe.any =
-  Js.Unsafe.eval_string(
-    {|((left, top, right, bottom, boxBottom) => {
-      const el = (parentNode, classes, [left, top, right, bottom], overflow) => {
-        const set = new Set(classes);
-        return Object.assign(new HTMLElement(), {parentNode, overflow, set,
-          classList: {contains: c => set.has(c), add: c => set.add(c), remove: c => set.delete(c)},
-          getClientRects: () => ({length: 1}),
-          getBoundingClientRect: () => ({left, top, right, bottom})});
-      };
-      const main = el(null, [], [0, 0, 1000, 800], "auto");
-      const box = el(main, [], [0, 0, 1000, boxBottom], "auto");
-      const sample = el(box, ["sample"], [left, top, right, bottom], "visible");
-      const menu = el(sample, ["sample-context-menu"], [0, 0, 180, 200], "visible");
-      const data = {"anchor-class": "sample", "anchor-edge": "bottom",
-        "local-top": "0", "local-left": "3", "flip": "true"};
-      menu.getAttribute = n => data[n.replace("data-float-", "")] ?? null;
-      menu.offsetWidth = 180; menu.offsetHeight = 200;
-      menu.style = {setProperty: () => {}, visibility: "hidden", left: "0px", top: "0px"};
-      return {main, menu, data};
-    })|},
-  );
-
 type placed = {
   visible: bool,
   left: float,
@@ -53,7 +28,7 @@ let place =
     : placed => {
   let page =
     Js.Unsafe.fun_call(
-      make_page,
+      make_menu_page,
       Array.map([|left, top, right, bottom, box_bottom|], ~f=x =>
         Js.Unsafe.inject(Js.float(x))
       ),
@@ -89,13 +64,15 @@ let place =
         ),
       ),
       (
-        "querySelectorAll",
+        "getElementsByClassName",
         Js.Unsafe.inject(
-          Js.wrap_callback(_ =>
-            Js.Unsafe.obj([|
-              ("length", Js.Unsafe.inject(1)),
-              ("item", Js.Unsafe.inject(Js.wrap_callback(_ => menu))),
-            |])
+          Js.wrap_callback(cls =>
+            String.equal(Js.to_string(cls), "floating-fixed")
+              ? Js.Unsafe.obj([|
+                  ("length", Js.Unsafe.inject(1)),
+                  ("item", Js.Unsafe.inject(Js.wrap_callback(_ => menu))),
+                |])
+              : Js.Unsafe.obj([|("length", Js.Unsafe.inject(0))|])
           ),
         ),
       ),
@@ -111,7 +88,10 @@ let place =
           ),
         ),
       ],
-      Util.FloatingElement.update_all,
+      () => {
+        Util.FloatingElement.update_all();
+        layout();
+      },
     )
   );
   let style = name =>
@@ -588,7 +568,176 @@ let window_tests = [
   ),
 ];
 
+/* Exercise the actual virtual-dom hook and handlers. H.trigger wraps each
+   object read in a new proxy, losing target === currentTarget. */
+module EditorMenu = {
+  let render = inject_menu => {
+    let cell =
+      Test_Autoprobe.cell_of("1¦")
+      |> Test_Autoprobe.calculate_cell(~is_edited=true)
+      |> Test_Autoprobe.toggle_menu(~probe_all=true);
+    let menu = Test_Autoprobe.menu_view(~inject_menu, cell);
+    let _ =
+      H.unsafe_convert_exn(menu)
+      |> H.select_first_exn(
+           ~selector=
+             ".context-menu-backdrop[popover=manual] > #editor-context-menu.floating-fixed",
+         );
+    Js.Unsafe.get(Virtual_dom.Vdom.Node.to_raw(menu), "properties");
+  };
+
+  let mount = () => {
+    let props = render(_ => Effect.Ignore);
+    let hook = Js.Unsafe.get(props, "context-menu-layer");
+    let layer =
+      Js.Unsafe.eval_string(
+        {|({
+      isConnected: true, open: false, shows: 0,
+      matches(selector) {return selector === ":popover-open" && this.open},
+      showPopover() {this.open = true; this.shows++}
+    })|},
+      );
+    let name = Js.Unsafe.inject(Js.string("context-menu-layer"));
+    let update = () =>
+      Js.Unsafe.meth_call(hook, "hook", [|layer, name, hook|]) |> ignore;
+    let shown = (label, n) =>
+      check(int, label, n, Js.Unsafe.get(layer, "shows"));
+    with_props(
+      window,
+      [
+        /* The hook scheduler checks window.constructor against window.Window. */
+        ("Window", Js.Unsafe.get(window, "constructor")),
+        (
+          "requestAnimationFrame",
+          Js.Unsafe.eval_string("(f => {f(0); return 1})"),
+        ),
+        ("cancelAnimationFrame", Js.Unsafe.eval_string("(() => {})")),
+      ],
+      () => {
+        Js.Unsafe.meth_call(hook, "hook", [|layer, name|]) |> ignore;
+        shown("mounted", 1);
+        update();
+        shown("already open", 1);
+        Js.Unsafe.set(layer, "open", Js._false);
+        Js.Unsafe.set(layer, "isConnected", Js._false);
+        update();
+        shown("detached", 1);
+        Js.Unsafe.set(layer, "isConnected", Js._true);
+        let show_popover: Js.Unsafe.any = Js.Unsafe.get(layer, "showPopover");
+        Js.Unsafe.set(layer, "showPopover", Js.undefined);
+        update();
+        shown("popover unavailable", 1);
+        Js.Unsafe.set(layer, "showPopover", show_popover);
+        update();
+        shown("reopened", 2);
+        Js.Unsafe.meth_call(hook, "unhook", [|layer, name|]) |> ignore;
+      },
+    );
+  };
+
+  let wheel = () => {
+    let sent = ref([]);
+    let props =
+      render(action => {
+        sent := [action, ...sent^];
+        Effect.Ignore;
+      });
+    let layer = Js.Unsafe.obj([||]);
+    let scroll = target =>
+      Js.Unsafe.meth_call(
+        props,
+        "onwheel",
+        [|
+          Js.Unsafe.obj([|("target", target), ("currentTarget", layer)|]),
+        |],
+      )
+      |> ignore;
+    scroll(Js.Unsafe.obj([||]));
+    check(bool, "row scroll stays local", true, List.is_empty(sent^));
+    scroll(layer);
+    check(
+      bool,
+      "backdrop closes once",
+      true,
+      Poly.equal(sent^, [Util.Menu.Close]),
+    );
+  };
+
+  let pointer = () => {
+    let props = render(_ => Effect.Ignore);
+    let page =
+      Js.Unsafe.eval_string(
+        {|(() => {
+      const editor = Object.assign(new HTMLElement(), {
+        classList: {contains: name => name === "code-editor"}
+      });
+      const layer = {parentNode: editor};
+      const hit = owner => ({closest: s => s === ".code-editor" ? owner : null});
+      const own = hit(editor), panel = hit(null), other = hit(new HTMLElement());
+      return {layer, row: {}, orphan: {parentNode:null},
+        own: [layer, own], covered: [layer, panel, own], other: [layer, other, own], empty: [layer]};
+    })()|},
+      );
+    let layer = Js.Unsafe.get(page, "layer");
+    let row = Js.Unsafe.get(page, "row");
+    let orphan = Js.Unsafe.get(page, "orphan");
+    let missing = Js.Unsafe.inject(Js.null);
+    let press = (name, target, current, hits, expected) => {
+      let stopped = ref(false);
+      let event =
+        Js.Unsafe.obj([|
+          ("target", target),
+          ("currentTarget", current),
+          ("clientX", Js.Unsafe.inject(8)),
+          ("clientY", Js.Unsafe.inject(13)),
+          (
+            "stopPropagation",
+            Js.Unsafe.inject(Js.wrap_callback(() => stopped := true)),
+          ),
+        |]);
+      let at =
+        Js.Unsafe.inject(
+          Js.wrap_callback((x, y) => {
+            check(pair(int, int), "hit coordinates", (8, 13), (x, y));
+            Js.Unsafe.get(page, hits);
+          }),
+        );
+      with_props(document(), [("elementsFromPoint", at)], () =>
+        Js.Unsafe.meth_call(props, "onpointerdown", [|event|]) |> ignore
+      );
+      check(bool, name, expected, stopped^);
+    };
+    press("exposed editor", layer, layer, "own", false);
+    press("covered editor", layer, layer, "covered", true);
+    press("another editor on top", layer, layer, "other", true);
+    press("nothing below", layer, layer, "empty", true);
+    press("no editor ancestor", orphan, orphan, "empty", true);
+    press("menu row", row, layer, "covered", false);
+    press("no target", missing, layer, "covered", false);
+    press("no current target", layer, missing, "covered", false);
+    press("neither target", missing, missing, "covered", false);
+  };
+
+  let tests = [
+    test_case(
+      "editor popover opens on mount and reopens only when connected",
+      `Quick,
+      mount,
+    ),
+    test_case("only the editor backdrop closes on wheel", `Quick, wheel),
+    test_case(
+      "backdrop presses reach only the visible owning editor",
+      `Quick,
+      pointer,
+    ),
+  ];
+};
+
 let tests = (
   "FloatingMenus",
-  floating_tests @ listener_tests @ open_menu_tests @ window_tests,
+  floating_tests
+  @ listener_tests
+  @ open_menu_tests
+  @ window_tests
+  @ EditorMenu.tests,
 );

@@ -1,9 +1,24 @@
 exception Mismatch;
+/* Menhir's lexer and parser, which read text as the editor does or fail */
+let token: Lexing.lexbuf => MenhirParser.Parser.token;
+let parse_program: string => MenhirParser.AST.exp;
 let bail_note: ref(option(string));
 type tok = {
   gap: string,
   text: string,
 };
+type lexed = {
+  toks: list(tok),
+  trailing_gap: string,
+  /* the same tokens as Menhir reads them */
+  for_menhir: list(MenhirParser.Interface.located_token),
+};
+/* A program's tokens as Menhir's lexer cuts them, each with the space and
+   comments before it, and what follows the last. None if it can't lex it. */
+let lex_with_gaps: string => option(lexed);
+/* Convert Menhir's parse directly, retaining the source's hole tokens. */
+let term_of_lexed: lexed => option(Language.Exp.t);
+let with_source_gaps: (string, Segment.t) => Segment.t;
 type materialize = (string, Segment.t) => option(Piece.t);
 /* Whether two float tokens spell the same float */
 let float_equal_toks: (string, string) => bool;
@@ -29,5 +44,5 @@ let of_text:
   ) =>
   option(Segment.t);
 /* A parsed segment as typing its text at `place` would give it, or None if that
-   has other tokens: Menhir reads an `in` in `let x=1 in^x`. */
+   has other tokens. */
 let as_typed: (~place: Form.Expansion.place, Segment.t) => option(Segment.t);

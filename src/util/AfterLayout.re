@@ -1,40 +1,54 @@
 open Js_of_ocaml;
 
-/* Reading layout without forcing it. A ResizeObserver reports after the
-   browser lays a frame out and before it paints, so reads there cost no
-   layout of their own. One observer serves every hook, in passes: watched
-   elements whose size changed go to their watchers and the reads scheduled
-   for the frame run, then the writes these return run, so no read follows
-   a write. A scroll counts as a read: it needs layout and doesn't change
-   it. Schedule and watch from outside a pass (after_display, an event):
-   the observer would deliver from inside it a frame late. Only a frame
-   that schedules a read re-arms the observer, so an idle frame costs
-   nothing here. */
+/* One ResizeObserver for all clients. Its callback runs after layout
+   and before paint. See AfterLayout.rei for the order within the pass.
+   An idle frame leaves the observer alone. */
 
 type write = unit => unit;
 type read = unit => write;
+type change =
+  | Place
+  | Compensate;
 
 /* gets the elements it watches whose border box changed size (each first
    once watched, unless 0×0); it reads, as part of a pass */
 type watcher = list(Js.t(Dom_html.element)) => write;
 
-let pending: ref(list(read)) = ref([]);
-let watchers: ref(array(watcher)) = ref([||]);
+type request =
+  | Prepare(change, read)
+  | Scroll(unit => unit)
+  | Read(read);
+let pending: ref(list(request)) = ref([]);
+let watchers: ref(array((change, watcher))) = ref([||]);
 
+/* Clients can raise any exception, including one from the browser.
+   Report it here so one client cannot abort the remaining requests
+   and leave their owners marked as queued. */
 let guard = (name: string, f: unit => 'a, default: 'a): 'a =>
   try(f()) {
   | exn =>
-    print_endline("AfterLayout " ++ name ++ ": " ++ Exn.to_string(exn));
+    Console.console##error(
+      Js.string("AfterLayout " ++ name ++ ": " ++ Exn.to_string(exn)),
+    );
     default;
   };
 
-/* a watched element's watcher, as its index, in a WeakMap so a removed
-   element can go */
-let ids = lazy(Js.Unsafe.new_obj(Js.Unsafe.global##._WeakMap, [||]));
-let id_of = (el: Js.t(Dom_html.element)): option(int) =>
-  Js.Optdef.to_option(
-    Js.Unsafe.meth_call(Lazy.force(ids), "get", [|Js.Unsafe.inject(el)|]),
-  );
+/* Each element has a set of watcher indices. PhysMemo holds the set only
+   while the element itself lives. An observer need not keep a field on
+   every node or keep a second map of removed nodes. */
+let ids = PhysMemo.create();
+let ids_of = (el: Js.t(Dom_html.element)): ref(list(int)) =>
+  PhysMemo.find_or_add(ids, el, ~compute=() => ref([]));
+
+/* Positioning a display, sizing its code box and measuring the drawer
+   can all need the same rectangle. Share it until the first write. */
+let rectangles = ref(None);
+let bounds = (el: Js.t(Dom_html.element)) =>
+  switch (rectangles^) {
+  | None => el##getBoundingClientRect
+  | Some(memo) =>
+    PhysMemo.find_or_add(memo, el, ~compute=() => el##getBoundingClientRect)
+  };
 
 let pass =
     (
@@ -48,26 +62,62 @@ let pass =
       Js.array_get(entries, i),
       e => {
         let el: Js.t(Dom_html.element) = Js.Unsafe.coerce(e##.target);
-        switch (id_of(el)) {
-        | Some(w) when w < Array.length(changed) =>
-          changed[w] = [el, ...changed[w]]
-        | _ => ()
-        };
+        List.iter(
+          ~f=
+            w =>
+              if (w < Array.length(changed)) {
+                changed[w] = [el, ...changed[w]];
+              },
+          (ids_of(el))^,
+        );
       },
     );
   };
-  let reads = List.rev(pending^);
-  pending := [];
-  let watched =
-    List.filter_mapi(Array.to_list(changed), ~f=(w, els) =>
-      switch (els) {
-      | [] => None
-      | els => Some(guard("watcher", () => (watchers^[w])(els), () => ()))
+  let (placements, scrolls, reads) =
+    List.fold(pending^, ~init=([], [], []), ~f=((p, s, r), request) =>
+      switch (request) {
+      | Prepare(kind, f) => ([(kind, f), ...p], s, r)
+      | Scroll(f) => (p, [f, ...s], r)
+      | Read(f) => (p, s, [f, ...r])
       }
     );
-  let writes =
-    watched @ List.map(reads, ~f=read => guard("read", read, () => ()));
-  List.iter(writes, ~f=write => guard("write", write, ()));
+  pending := [];
+  let watched =
+    List.filter_map(
+      ~f=
+        w =>
+          switch (changed[w]) {
+          | [] => None
+          | [_, ..._] as els =>
+            let (kind, f) = watchers^[w];
+            Some((kind, (() => f(els))));
+          },
+      List.init(Array.length(changed), ~f=Fun.id),
+    );
+  let batch = reads =>
+    if (!List.is_empty(reads)) {
+      rectangles := Some(PhysMemo.create());
+      let writes =
+        Exn.protect(
+          ~f=() => List.map(reads, ~f=f => guard("read", f, () => ())),
+          ~finally=() => rectangles := None,
+        );
+      List.iter(writes, ~f=f => guard("write", f, ()));
+    };
+  let (moves, corrections) =
+    List.partition_map(
+      watched @ placements,
+      ~f=
+        fun
+        | (Place, f) => Either.First(f)
+        | (Compensate, f) => Either.Second(f),
+    );
+  batch(moves);
+  /* Both corrections see the new box sizes and neither sees the
+     other's scroll. A change of size can itself clamp a scroll. */
+  batch(corrections);
+  List.iter(scrolls, ~f=f => guard("scroll", f, ()));
+  batch(reads);
 };
 
 /* made on first use: there is no ResizeObserver outside a browser */
@@ -82,48 +132,68 @@ let get = (): Js.t(ResizeObserver.resizeObserver) =>
     o;
   };
 
-/* [read] runs after the next layout, before that frame's paint; the write
-   it returns runs once every read of the pass has. The root always has a
-   size, so observing it afresh always reports. */
-let schedule = (read: read): unit => {
+/* Arm a pass for the first request since the last layout. The root
+   always has a size, so observing it afresh always reports. */
+let enqueue = (request: request): unit => {
   switch (pending^) {
   | [] =>
     let o = get();
     o##unobserve(root());
     o##observe(root());
-  | _ => ()
+  | [_, ..._] => ()
   };
-  pending := [read, ...pending^];
+  pending := [request, ...pending^];
+};
+let schedule = read => enqueue(Read(read));
+
+/* A hidden tab can update several times before a frame is laid out.
+   Queue this read at most once and look up what to measure when it runs. */
+let coalesce = (queue, f) => {
+  let queued = ref(false);
+  () =>
+    if (! queued^) {
+      queued := true;
+      queue(() => {
+        queued := false;
+        f();
+      });
+    };
 };
 
+let prepare = (kind, read) =>
+  coalesce(f => enqueue(Prepare(kind, f)), read);
+let once = (read: read) => coalesce(schedule, read);
+let scroll = f => coalesce(f => enqueue(Scroll(f)), f);
+
 /* registers a watcher, for [watch] */
-let watcher = (f: watcher): int => {
-  watchers := Array.append(watchers^, [|f|]);
+let watcher = (kind, f: watcher): int => {
+  watchers := Array.append(watchers^, [|(kind, f)|]);
   Array.length(watchers^) - 1;
 };
 
-let watch = (w: int, el: Js.t(Dom_html.element)): unit =>
-  if (Option.is_none(id_of(el))) {
-    ignore(
-      Js.Unsafe.meth_call(
-        Lazy.force(ids),
-        "set",
-        [|Js.Unsafe.inject(el), Js.Unsafe.inject(w)|],
-      ),
-    );
+/* An element can have several watchers. Observing afresh reports the
+   element again, so a watcher added later gets its first report too (the
+   others see it once more) */
+let watch = (w: int, el: Js.t(Dom_html.element)): unit => {
+  let ws = ids_of(el);
+  if (!List.mem(ws^, w, ~equal=Int.equal)) {
+    ws := [w, ...ws^];
+    let o = get();
+    o##unobserve(el);
     let options = ResizeObserver.empty_resize_observer_options();
     options##.box := Js.string("border-box");
-    get()##observe_withOptions(el, options);
+    o##observe_withOptions(el, options);
   };
+};
 
-let unwatch = (el: Js.t(Dom_html.element)): unit =>
-  if (Option.is_some(id_of(el))) {
-    ignore(
-      Js.Unsafe.meth_call(
-        Lazy.force(ids),
-        "delete",
-        [|Js.Unsafe.inject(el)|],
-      ),
-    );
-    get()##unobserve(el);
+let unwatch = (w: int, el: Js.t(Dom_html.element)): unit => {
+  let ws = ids_of(el);
+  if (List.mem(ws^, w, ~equal=Int.equal)) {
+    let rest = List.filter(~f=w' => w' != w, ws^);
+    ws := rest;
+    switch (rest) {
+    | [] => get()##unobserve(el)
+    | [_, ..._] => ()
+    };
   };
+};

@@ -106,9 +106,10 @@ let rec type_unknown = (ty: TermBase.Typ.t): option(TermBase.type_provenance) =>
   | TypParamAp(_)
   | TypTuple(_)
   | Deferral
-  | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | TypeMember(_)
   | Sig(_) => None
   };
 
@@ -228,11 +229,15 @@ let is_one_of = (names: unit => list(LabeledTuple.label)) => {
 let is_repeated_name = (names: unit => list(LabeledTuple.label)) =>
   is_one_of(() => LabeledTuple.get_duplicate_labels_base(names()));
 
-let has_repeated_label = (entries: list(t('e))): (t('e) => bool) => {
-  let is_repeated =
-    is_repeated_name(() => List.filter_map(entries, ~f=known_label_name));
-  entry => Option.exists(known_label_name(entry), ~f=is_repeated);
-};
+let has_repeated_label = (entries: list(t('e))): (t('e) => bool) =>
+  switch (entries) {
+  | []
+  | [_] => (_ => false)
+  | [_, _, ..._] =>
+    let is_repeated =
+      is_repeated_name(() => List.filter_map(entries, ~f=known_label_name));
+    (entry => Option.exists(known_label_name(entry), ~f=is_repeated));
+  };
 
 let take_repeated_labels = (entries: list(t('e))): list(t((slot, 'e))) => {
   let is_repeated = has_repeated_label(entries);
@@ -569,6 +574,15 @@ let in_order_of_names =
   };
 };
 
+let cast_order = (~place, ~entry, places, entries) =>
+  switch (
+    line_up_all(List.map(places, ~f=place), List.map(entries, ~f=entry))
+  ) {
+  | Fit(_) => Some(entries)
+  | MayFit(_) => None
+  | Misfit => in_order_of_names(~place, ~entry, places, entries)
+  };
+
 let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) =>
   switch (line_up(value_claim(e1), value_claim(e2))) {
   | Agree(_) => Some(true)
@@ -581,6 +595,10 @@ let with_slot = (slot: slot, v: 'e): t('e) =>
   | Some((eq, l)) => Labeled(eq, l, v)
   | None => Unlabeled(v)
   };
+
+let combined_type_entry = (slot, left, right, ty) =>
+  with_slot(slot, ty)
+  |> close_type_if(type_is_closed(left) || type_is_closed(right));
 
 let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
   switch (entry) {

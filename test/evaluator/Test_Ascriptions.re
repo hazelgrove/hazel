@@ -17,11 +17,13 @@ let typ = (src: string): Typ.t =>
 let push = (v: Exp.t, t: Typ.t): Exp.t =>
   Ascriptions.transition_multiple(Asc(v, t) |> DHExp.fresh);
 
-/* A program's result, printed with its ascriptions, as the CLI does. */
+/* Show every residual ascription outside the local declarations.
+   In the program's scope an alias can hide the types under test. */
 let result = (src: string): string =>
   Haz3lcore.(
     Printer.of_segment(
       ExpToSegment.exp_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
         ~settings={
           ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
           show_ascriptions: true,
@@ -38,7 +40,8 @@ let result = (src: string): string =>
    pair like it, and a correct cast must still pass after it has said no.
    The names NPdr亿佴Ɩ and NPdr8jॽ4Pp collided under Hashtbl.hash and both
    its seeded forms, which names were hashed by before they were
-   interned. */
+   interned. When two constructors have the same spelling (including
+   the builtin L), the result also identifies their original sums. */
 let cast_case = (name, ~expect, src) =>
   test_case(name, `Quick, () =>
     check(string, "result", expect, result(src))
@@ -64,7 +67,8 @@ y|},
   ),
   cast_case(
     "a passing cast passes after a failing one, names that collided",
-    ~expect="(D(5):(NPdr亿佴Ɩ(Int) + D(Int)), D(1))",
+    ~expect=
+      "((type t = NPdr8jॽ4Pp(Int) + D(Int) in D)(5):(NPdr亿佴Ɩ(Int) + D(Int)), (type t' = NPdr亿佴Ɩ(Int) + D(Int) in D)(1))",
     {|type S = NPdr亿佴Ɩ(Int) + D(Int) in
 let f = fun (x : S) -> x in
 let v : ? = (type S = NPdr8jॽ4Pp(Int) + D(Int) in D(5)) in
@@ -74,7 +78,7 @@ let w : ? = D(1) in
   ),
   cast_case(
     "a nullary constructor: a failing cast fails after a passing one",
-    ~expect="L:(L + M)",
+    ~expect="(type t = L + K in L):(L + M)",
     {|type S = L + M in
 let warm : S = L in
 let v : ? = (type S = L + K in L) in
@@ -83,7 +87,7 @@ y|},
   ),
   cast_case(
     "a nullary constructor: a passing cast passes after a failing one",
-    ~expect="(L:(L + M), L)",
+    ~expect="((type t = L + K in L):(L + M), (type t' = L + M in L))",
     {|type S = L + M in
 let f = fun (x : S) -> x in
 let v : ? = (type S = L + K in L) in
@@ -109,6 +113,18 @@ y|},
    value's fails, as one of another size does. An entry without a label
    gets none from the type (2782/F108). */
 let label_tests = [
+  test_case(
+    "lifting each element keeps its type under the new labels", `Quick, () =>
+    parse_and_evaluate_test(
+      "[(a=(b=1))]:[(a=(b=Bool))]",
+      "let xs : ? = [1] in let ys : ? = xs : [(a=(b=?))] in ys : [(a=(b=Bool))]",
+    )
+  ),
+  cast_case(
+    "a field cannot be added by lifting an absent element",
+    ~expect="[]:[(a=?)]",
+    "let xs : ? = ([] : [Int]) in xs : [(a=?)]",
+  ),
   cast_case(
     "a cast to a tuple type with a different label fails",
     ~expect="(a=2):(b=Int)",
@@ -248,7 +264,7 @@ let row_tests = [
   ),
   cast_case(
     "a list type that says less, on a hole",
-    ~expect="?:[Int]:[?]",
+    ~expect="?:[Int]",
     "(? : [Int]) : [?]",
   ),
   cast_case(
@@ -309,7 +325,7 @@ let x : ? = (? |> C) in ((x : S) : S2)|},
   /* A type that is its own part two steps down, cast to the one between. */
   cast_case(
     "a recursive sum and its unrolling, on a hole",
-    ~expect="?:(+ C(rec A -> (+ C((+ C(A))))))",
+    ~expect="?:(+ C(rec A -> (+ C(+ C(A)))))",
     "type A = + C(+ C(A)) in type B = + C(A) in let x : ? = (? : A) in let y : B = x in y",
   ),
   cast_case(
@@ -347,9 +363,9 @@ let f5 : ? = f4 : (? -> Int) in
 f5(1)|},
   ),
   cast_case(
-    "two recursive types with the same binder name keep an overriding outer cast",
+    "two recursive types with the same binder name keep the more precise cast",
     ~expect=
-      "^^fold(fun _:((Int)):(Int) -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (?, [A])))",
+      "^^fold(fun _:Int:Int -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])))",
     {|type A = (Int, [A]) in
 let f = (fun _ -> (1, [] : [A])) : (Int -> A) in
 type A = (?, [A]) in
@@ -357,7 +373,7 @@ let g = f : (Int -> A) in
 g|},
   ),
   test_case(
-    "casting a list of a recursive type to a less precise one with the same binder name updates inner list types",
+    "casting a list of a recursive type to a less precise one with the same binder name preserves both list types",
     `Quick,
     () => {
       let value =
@@ -378,12 +394,16 @@ ys|},
           ],
           outer,
         )) =>
-        check(
-          bool,
-          "inner list carries the outer recursive type",
-          true,
-          Typ.fast_equal(inner, outer),
-        )
+        let precise = typ("rec A -> (Int, [A])");
+        List.iter([inner, outer], ~f=t =>
+          check(
+            bool,
+            "the list still carries the original recursive type: "
+            ++ Typ.pretty_print(t),
+            true,
+            Typ.equal_up_to_aliases(Ctx.empty, t, precise),
+          )
+        );
       /* Anything else is the wrong value shape and fails the test. */
       | _ => failf("unexpected value: %s", Exp.show(value))
       };
@@ -408,7 +428,7 @@ ys|},
   cast_case(
     "nested recursive one-field tuple casts on a function lift once",
     ~expect=
-      "((a=^^fold(fun (r:((rec R -> (a=R -> Int)))):((rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)) -> 1:Int)), 1)",
+      "((a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) -> 1:Int)), 1)",
     {|type R = (a = R -> Int) in
 let f0 : ? -> ? = fun x -> x in
 let f1 : ? -> (R, Int) = f0 in
@@ -418,7 +438,7 @@ f2((fun (r : R) -> 1, 1))|},
   cast_case(
     "contravariant recursive one-field tuple casts on a higher-order function lift once",
     ~expect=
-      "(a=^^fold(fun (r:((rec R -> (a=R -> Int)))):((rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)) -> 1:Int))",
+      "(a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) -> 1:Int))",
     {|type R = (a = R -> Int) in
 type S = (a = S -> ?) in
 let h0 : ? -> ? = fun _ -> (fun (x : ?) -> x) in
@@ -521,7 +541,7 @@ z|},
   ),
   cast_case(
     "a cast that lifts does not pile up on a function",
-    ~expect="^^fold(fun x:(([(a=Int)])):([(a=Int)]) -> x:[(a=Int)])",
+    ~expect="^^fold(fun x:[(a=Int)]:[(a=Int)] -> x:[(a=Int)])",
     {|let f : ([(a = Int)] -> [(a = Int)]) -> ([?] -> [?]) = fun x -> x in
 let g : ([?] -> [?]) -> ([(a = Int)] -> [(a = Int)]) = fun x -> x in
 let loop : (Int, [(a = Int)] -> [(a = Int)]) -> ([(a = Int)] -> [(a = Int)]) =
@@ -554,14 +574,13 @@ y == y|},
   cast_case(
     "a constructor between recursive types, one of a growing argument",
     ~expect=
-      "C(?:(rec S -> (N + C(S)+ D((rec T -> (abs a -> (N + C(T(T(a)))+ D(T(Int)))))([Int])))))",
+      "C(?:(rec S -> (N + C(S) + D((rec T -> abs a -> (N + C(T(T(a))) + D(T(Int))))([Int])))))",
     {|type T(a) = + N + C(T(T(a))) + D(T(Int)) in
 type S = + N + C(S) + D(T([Int])) in let v : ? = C(?) in (v : T(Bool))|},
   ),
   cast_case(
     "a tuple between recursive types, one of a growing argument",
-    ~expect=
-      "?:(rec S -> (S, [Int])):(rec T -> (abs a -> (T(T(a)), [Int])))(Bool)",
+    ~expect="?:(rec T -> abs a -> (T(T(a)), [Int]))(Bool)",
     {|type T(a) = (T(T(a)), [Int]) in type S = (S, [Int]) in
 let v : S = ? in let u : ? = v in (u : T(Bool))|},
   ),
@@ -748,6 +767,52 @@ let tests = (
           true,
           phys_equal(push(once, t), once),
         );
+      },
+    ),
+    test_case(
+      "what is stuck is not finished",
+      `Quick,
+      () => {
+        let finished = src =>
+          Ascriptions.is_finished(parse_and_evaluate(src));
+        let both = "type T = + None_ + One(Int) in let f : ? = ";
+        let apply = "let f : ? = fun (x : Int, y : Int) -> x in ";
+        List.iter(
+          ~f=
+            ((src, expected)) => check(bool, src, expected, finished(src)),
+          [
+            (both ++ "One in f(1)", true),
+            (both ++ "None_ in f", true),
+            /* None_ takes no argument */
+            (both ++ "None_ in f(1)", false),
+            (both ++ "None_ in [(f(1), 2)]", false),
+            (apply ++ "f(1, _)", true),
+            /* the label is still to be filled in */
+            (apply ++ "f(?=1, _)", false),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "what is stuck is not put into a tuple of one label",
+      `Quick,
+      () => {
+        let lifted = ctr =>
+          switch (
+            DHExp.term_of(
+              parse_and_evaluate(
+                "type T = + None_ + One(Int) in let f : ? = "
+                ++ ctr
+                ++ " in (f(1) : (a=?))",
+              ),
+            )
+          ) {
+          | Tuple([_]) => true
+          /* A tuple of one entry is what is asked for. */
+          | _ => false
+          };
+        check(bool, "a value", true, lifted("One"));
+        check(bool, "None_ takes no argument", false, lifted("None_"));
       },
     ),
     test_case(

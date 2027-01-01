@@ -580,23 +580,18 @@ let add_shared =
   place(0);
 };
 
-let integrate_share =
-    (~settings: Language.CoreSettings.t, model: Model.t): Model.t =>
-  switch (JsUtil.QueryParams.get_param("share")) {
-  | None => model
-  | Some(data) =>
-    let name =
-      JsUtil.QueryParams.get_param("name")
-      |> Option.value(~default="Unknown Share");
-    switch (StringUtil.decompress(data)) {
-    | text => add_shared(~settings, ~name, ~text, model)
-    /* Exceptions are an open type, and whichever one decoding raises, the
-       link has no text to open. */
-    | exception _ =>
-      prerr_endline("Ignoring share link with invalid URL encoding.");
-      model;
-    };
-  };
+let read_share = () =>
+  Option.bind(JsUtil.QueryParams.get_param("share"), ~f=data
+    /* A link cut short in the middle of an escape cannot be decoded. */
+    =>
+      Option.try_with(() => StringUtil.decompress(data))
+      |> Option.map(~f=text => {
+           let name =
+             JsUtil.QueryParams.get_param("name")
+             |> Option.value(~default="Unknown Share");
+           (name, text);
+         })
+    );
 
 module Update = {
   open Updated;
