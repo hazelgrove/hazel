@@ -724,6 +724,8 @@ let projected_syntax = [
     switch (e.term) {
     | ModuleExp({ term: Arguments({ term: Asc(_), _ }, _), _ }, _, _) =>
       check(int, "ascribed binder diagnostics", 1, error_sites(e))
+    /* This input requires the parameter directly on the ascribed name.
+       Any other shape loses that grouping, even with the same error count. */
     | _ => fail("a module parameter became part of the type")
     }
   ),
