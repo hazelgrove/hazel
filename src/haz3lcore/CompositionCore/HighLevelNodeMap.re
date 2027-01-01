@@ -78,8 +78,9 @@ module Utils = {
       | InfoExp({ user_term: term, _ }) =>
         switch (Exp.term_of(term)) {
         | Module(_) => Some(start_point)
-        | _ when Option.is_some(DefForm.binding(term)) => Some(start_point)
-        | _ => None
+        /* Outside a literal the outline follows exactly the headers
+           classified by DefForm, including those with no name. */
+        | _ => Option.map(DefForm.parts(term), ~f=_ => start_point)
         }
       | _ => None
       };
@@ -116,7 +117,9 @@ module Utils = {
                 } else {
                   nominee;
                 };
-              | _ => nominee
+              /* An unnamed header can still lead to named siblings. */
+              | Some({ binding: None, _ }) => Some(candidate)
+              | None => nominee
               }
             }
           | _ => nominee

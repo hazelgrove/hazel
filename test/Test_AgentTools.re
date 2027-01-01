@@ -1597,22 +1597,22 @@ let high_level_node_map_tests = (
       },
     ),
     test_case(
-      "node map builds with the cursor on a leading theorem",
-      `Quick,
-      () => {
-        let z =
-          Move.to_start(mk_zipper("theorem t = true in let a = 1 in a"));
-        switch (HighLevelNodeMap.build(z, mk_statics(z))) {
-        | None => Alcotest.fail("no node map with the cursor on `theorem`")
-        | Some(node_map) =>
+      "a leading header keeps the continuation in the outline", `Quick, () =>
+      List.iter(
+        Test_DefForm.def_families,
+        ~f=((family, header)) => {
+          let z = Move.to_start(mk_zipper(header ++ "let a = 1 in a"));
+          let nodes = HighLevelNodeMap.build(z, mk_statics(z));
           check(
             bool,
-            "a resolves",
+            Form.show_family(family),
             true,
-            HighLevelNodeMap.path_to_id_opt(node_map, "a") != None,
-          )
-        };
-      },
+            Option.exists(nodes, ~f=m =>
+              Option.is_some(HighLevelNodeMap.path_to_id_opt(m, "a"))
+            ),
+          );
+        },
+      )
     ),
     test_case(
       "bindings after use and hide are top-level nodes",
