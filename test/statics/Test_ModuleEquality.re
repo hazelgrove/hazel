@@ -3630,7 +3630,8 @@ let named_result_reads = (d: Laws.draw) => {
   Laws.reads(source, ctx, ty, Laws.inspect(ctx, ty));
 };
 
-/* Passing F and passing its eta expansion give the same hidden type. */
+/* An eta expansion has the clients of f and stays distinct from g,
+   even when a field in the return type is a hole. */
 let eta_argument = (d: Laws.draw) => {
   let (input, expansion) =
     switch (d.head) {
@@ -3641,17 +3642,20 @@ let eta_argument = (d: Laws.draw) => {
     | Family => ("Int -> Int", "fun x -> fun y -> f(x)(y)")
     | Both => ("Int -> (Int,Int)", "fun x -> fun (y,z) -> f(x)(y,z)")
     };
-  let f = input ++ " -> Int";
+  let f = input ++ (d.shadow ? " -> {let y:?}" : " -> Int");
   let source =
     fmt(
-      "fun (f:%s) -> fun (h:(%s) -> %s) -> let it=h(%s).x in it",
+      "fun (f:%s,g:%s) -> fun (h:(%s) -> %s) -> let it=h(%s).x in ",
+      f,
       f,
       f,
       sig0,
       expansion,
     );
-  let (ctx, ty) = Laws.at_it(Laws.clean(source));
-  Laws.reads(source, ctx, ty, "h(f).T");
+  let accepted = source ++ "h(f).read(it)";
+  let (ctx, ty) = Laws.at_it(Laws.clean(accepted));
+  Laws.reads(accepted, ctx, ty, "h(f).T");
+  refuse(~property="eta keeps distinct arguments", source ++ "h(g).read(it)");
 };
 
 /* Merely forwarding the same number of arguments is insufficient. */

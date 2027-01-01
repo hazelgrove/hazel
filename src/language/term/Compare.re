@@ -28,8 +28,7 @@ let heads_before_remembering = 50;
 
 type question =
   | Types(judgment, value, value)
-  | Paths(path, path, list(value))
-  | Function(value, path, path, path);
+  | Paths(path, path, list(value));
 
 /* What each of two lists has by a name. The first of a name counts. */
 let by_name = (xs, ys) => {
@@ -722,7 +721,6 @@ let run = (~branching=?, s, question): answer => {
       switch (question) {
       | Types(Equal | More_precise, _, _) => false
       | Types(Consistent, _, _)
-      | Function(_)
       | Paths(_) => true
       };
     let by_a_gap = () => {
@@ -793,17 +791,6 @@ let run = (~branching=?, s, question): answer => {
           | None => by_heads(judgment, a, b)
           };
         };
-      }
-    /* A written function and a path agree if their types agree and
-       their results agree at the same fresh argument. */
-    | Some(Function(typ, parameter, body, f)) =>
-      switch (Lazy.force(f.typ)) {
-      | Some(actual) =>
-        ask([
-          Types(Equal, actual, typ),
-          Paths(body, apply_path(s, f, parameter), []),
-        ])
-      | None => No
       }
     /* `•` is what any other is, by a hole. */
     | Some(Paths(p, q, _)) when is_open(s, p) || is_open(s, q) =>
@@ -1007,7 +994,18 @@ let eta = (ctx, ~parameter, ~body, ~typ, candidate) => {
     argument_path(s, parameter),
   ) {
   | (Some(f), Some(result), Some(argument)) =>
-    run(s, Function(of_typ(s, typ), argument, result, f))
+    /* Equal arrows are a prerequisite. A hole in a field of their
+       common result type is not a hole in the paths being compared.
+       Only the latter can make the function's identity unknown. */
+    switch (Lazy.force(f.typ)) {
+    | None => No
+    | Some(actual) =>
+      switch (run(s, Types(Equal, actual, of_typ(s, typ)))) {
+      | Yes(_) => run(s, Paths(result, apply_path(s, f, argument), []))
+      | No => No
+      | Stopped => Stopped
+      }
+    }
   | _ => No
   };
 };
