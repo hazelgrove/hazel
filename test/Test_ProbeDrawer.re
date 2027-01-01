@@ -748,6 +748,24 @@ let tests = (
       )
     ),
     test_case(
+      "native focus indicates the probe that received it",
+      `Quick,
+      () => {
+        let focused = ref(None);
+        let parent = (a: ProjectorBase.external_action) =>
+          Ui_effect.of_sync_fun(() => focused := Some(a), ());
+        let info = probe([table(1)]);
+        let node = drawer(~parent, info, model_of("table"));
+        H.trigger(node, ~event_name="onfocus");
+        check(
+          bool,
+          "focus by the probe's own id",
+          true,
+          Poly.equal(focused^, Some(ProjectorBase.FocusById(info.id))),
+        );
+      },
+    ),
+    test_case(
       "a click on a sample without a table focuses it",
       `Quick,
       () => {

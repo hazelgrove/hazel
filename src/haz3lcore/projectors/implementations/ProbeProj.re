@@ -2115,6 +2115,8 @@ let live_offside_view =
         is_cursor_aligned ? "true" : "false",
       ),
       Attr.tabindex(0),
+      /* Tab can reach a probe without a click or an editor action. */
+      Attr.on_focus_js_of_ocaml(_ => ctx.parent(FocusById(id))),
       Attr.on_keydown_js_of_ocaml(
         key_handler(ctx, ~id, ~drawer_mode_active, local),
       ),
