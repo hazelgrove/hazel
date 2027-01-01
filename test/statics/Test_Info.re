@@ -995,6 +995,137 @@ let cls_label_tests = [
   ),
 ];
 
+let name_of = (info: Info.t): option(string) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Var(x) | Constructor(x, _), _ }, _ })
+  | InfoPat({ user_term: { term: Var(x) | Constructor(x, _), _ }, _ }) =>
+    Some(x)
+  | InfoTyp({ user_term: { term: Var(x), _ }, _ })
+  | InfoTPat({ user_term: { term: Var(x), _ }, _ }) =>
+    Some(TyVar.written(x))
+  /* Any other term has no name of its own. */
+  | _ => None
+  };
+
+/* A constructor in a sum type is where it is declared, and leads nowhere, also if
+   something else has its name. */
+let is_declared_here = (info: Info.t) =>
+  switch (info) {
+  | InfoTyp(t) => Info.typ_is_constructor_expected(t)
+  /* Only a type declares constructors. */
+  | _ => false
+  };
+
+/* What a name leads to is a term of the program with the same name, of the sort
+   that binds it. */
+let leads_to_its_binder = (map, info: Info.t, site: Id.t) =>
+  switch (Statics.Map.lookup(site, map)) {
+  | None => false
+  | Some(binder) =>
+    Option.equal(String.equal, name_of(info), name_of(binder))
+    && (
+      switch (info, binder) {
+      | (InfoExp({ user_term: { term: Var(_), _ }, _ }), InfoPat(_))
+      | (InfoTyp(_), InfoTPat(_)) => true
+      | (
+          InfoExp({ user_term: { term: Constructor(_), _ }, _ }) |
+          InfoPat({ user_term: { term: Constructor(_), _ }, _ }),
+          _,
+        ) =>
+        is_declared_here(binder)
+      /* Nothing else binds a name in these programs, which have no modules. */
+      | _ => false
+      }
+    )
+  };
+
+/* Every reference in these closed programs has a declaration, except the
+   built-in Int. A declaration itself has no outgoing link. */
+let needs_link = (info: Info.t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Var(_) | Constructor(_), _ }, _ })
+  | InfoPat({ user_term: { term: Constructor(_), _ }, _ }) => true
+  | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+    !is_declared_here(info) && !String.equal(TyVar.written(x), "Int")
+  /* Other terms are binders or have no name. */
+  | _ => false
+  };
+
+let each_name_leads_to_its_binder = (map: Statics.Map.t): bool =>
+  List.for_all(
+    Test_CursorInspector.infos_in(map),
+    ~f=info => {
+      let needed = needs_link(info);
+      (
+        switch (Info.get_binding_site(info)) {
+        | Some(site) => needed && leads_to_its_binder(map, info, site)
+        | None => !needed
+        }
+      )
+      || QCheck.Test.fail_reportf(
+           "%s, a %s, %s",
+           Option.value(name_of(info), ~default="a term without a name"),
+           Cls.show(Info.cls_of(info)),
+           needed ? "does not lead to its binder" : "has an unexpected link",
+         );
+    },
+  );
+
+/* Programs mixing outer type aliases with sums whose constructors may share
+   those alias names, plus variable and constructor references. */
+let gen_binding_program: QCheck.Gen.t(string) =
+  QCheck.Gen.(
+    let* alias_name = oneof_list(["A", "B", "T"]);
+    let* c1 = oneof_list(["A", "B", "C"]);
+    let* c2 = oneof_list(["B", "C", "D"]);
+    let* c1_payload = bool;
+    let* c2_payload = bool;
+    let* use_alias = bool;
+    let* use_ctr = oneof_list([c1, c2]);
+    let v1 = c1_payload ? Printf.sprintf("%s(%s)", c1, alias_name) : c1;
+    let v2 = c2_payload ? Printf.sprintf("%s(Int)", c2) : c2;
+    let val_expr =
+      String.equal(use_ctr, c1)
+      && c1_payload
+      || String.equal(use_ctr, c2)
+      && c2_payload
+        ? Printf.sprintf("%s(1)", use_ctr) : use_ctr;
+    let+ body =
+      oneof_list([
+        Printf.sprintf("let x : S = %s in x", val_expr),
+        Printf.sprintf(
+          "let x : %s = 1 in case (%s : S) | %s => x | _ => 0 end",
+          use_alias ? alias_name : "Int",
+          val_expr,
+          c1_payload ? Printf.sprintf("%s(y)", c1) : c1,
+        ),
+        Printf.sprintf(
+          "typfun %s -> fun (x : %s) -> (x, (%s : S))",
+          alias_name,
+          alias_name,
+          val_expr,
+        ),
+      ]);
+    Printf.sprintf(
+      "type %s = Int in type S = + %s + %s in %s",
+      alias_name,
+      v1,
+      v2,
+      body,
+    )
+  );
+
+let binding_site_law =
+  QuickAndSlow.law(
+    ~quick=15,
+    ~parts=2,
+    ~count=300,
+    "a name leads to its binder, and the declaration of a constructor nowhere",
+    QCheck.make(~print=Fn.id, gen_binding_program),
+    src =>
+    each_name_leads_to_its_binder(statics(AtOnce.exp(src)))
+  );
+
 let tests = (
   "Statics.Info",
   sort_tests
@@ -1004,6 +1135,7 @@ let tests = (
   @ typable_tests
   @ label_tests
   @ binding_tests
+  @ binding_site_law
   @ typ_expectation_tests
   @ cls_label_tests,
 );
