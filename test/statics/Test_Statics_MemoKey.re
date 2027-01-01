@@ -513,6 +513,8 @@ let checked_export_signed_zero =
              would change the signature whose cached type we are testing. */
           | _ => fail("expected exported type for x")
           }
+        /* Only the original one-item module lets us read back the checked
+           annotation on that same item after elaboration. */
         | _ => fail("expected Module")
         };
       };
