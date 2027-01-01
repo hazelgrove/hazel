@@ -1284,13 +1284,13 @@ let g = fun (y : T) -> y in
     slide_tests_pass("ADTs"),
     slide_tests_pass("Polymorphism"),
     /* A typfun's environment can't mention its binder, so type application
-       must not walk it: when it did, each len@<A> rewrote both 200-element
+       must not walk it: when it did, each len@<A> rewrote both captured
        lists, and this took tens of seconds (2493/F26). */
     test_case(
       "type application doesn't rewrite the typfun's environment",
       `Quick,
       () => {
-        let n = QuickAndSlow.is_quick_run ? 50 : 200;
+        let n = QuickAndSlow.is_quick_run ? 40 : 200;
         let program =
           Printf.sprintf(
             {|
@@ -1314,7 +1314,7 @@ f(1) + f(2) + f(3) + f(4)|},
           result,
         );
         /* About 300 nodes per element for the two lists and eight calls
-           to len. Rewriting the lists at each type application is quadratic. */
+           to len. Rewriting the environment builds over 850,000 at n=40. */
         let budget = 375 * n;
         check(
           bool,

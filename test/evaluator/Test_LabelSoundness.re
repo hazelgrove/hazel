@@ -3234,6 +3234,63 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
     )
   );
 
+/* 2782/F146. An extra pass over each unchanged child doubles the
+   work at each level. Nested patterns also build types as deep as the
+   pattern, whereas a longer right spine keeps the element type fixed. */
+module PatternWork = {
+  open IdTagged.FreshGrammar;
+
+  let check_pattern = (~n, ~growth, what, make) =>
+    test_case(
+      "nodes built checking " ++ what ++ " at ?",
+      `Quick,
+      () => {
+        ignore(Lazy.force(ctx));
+        WorkCount.check_growth(
+          ~n,
+          ~growth,
+          ~what,
+          size => {
+            let pat = make(size);
+            let exp =
+              Exp.(
+                fn(
+                  Pat.asc(Pat.var("x"), Typ.unknown(Internal)),
+                  match(
+                    var("x"),
+                    [(pat, int(0)), (Pat.wild(), int(1))],
+                  ),
+                  None,
+                  None,
+                )
+              );
+            let ((map, _), nodes) =
+              WorkCount.nodes_built(() => statics(exp));
+            check(bool, "no errors", false, has_errors(map));
+            nodes;
+          },
+        );
+      },
+    );
+
+  let nested = (what, wrap) =>
+    check_pattern(~n=QuickAndSlow.is_quick_run ? 7 : 11, ~growth=8, what, n =>
+      List.fold(List.range(0, n), ~init=Pat.int(1), ~f=(acc, _) =>
+        wrap(acc)
+      )
+    );
+
+  let lists = nested("nested lists", p => Pat.list_lit([p]));
+  let cons = nested("nested cons", p => Pat.cons(p, Pat.list_lit([])));
+  let chain =
+    check_pattern(
+      ~n=QuickAndSlow.is_quick_run ? 32 : 150, ~growth=3, "long cons", n =>
+      List.fold(List.range(1, n + 1), ~init=Pat.list_lit([]), ~f=(acc, i) =>
+        Pat.cons(Pat.int(i), acc)
+      )
+    );
+};
+
 let tests = (
   "LabelSoundness",
   List.concat([
@@ -4465,68 +4522,9 @@ let tests = (
         }
       )
     ),
-    /* 2782/F146: reanalyzing a child even when its element type did not
-       change doubled the work at each level. Count the nodes statics builds
-       for each shape separately, including the long right spine. */
-    test_case(
-      "Nodes built checking nested list patterns and long cons chains at ?",
-      `Quick,
-      () => {
-        open IdTagged.FreshGrammar;
-        let nested_list =
-          List.fold(
-            List.init(22, ~f=_ => ()), ~init=Pat.int(1), ~f=(acc, ()) =>
-            Pat.list_lit([acc])
-          );
-        let nested_cons =
-          List.fold(
-            List.init(22, ~f=_ => ()), ~init=Pat.int(1), ~f=(acc, ()) =>
-            Pat.cons(acc, Pat.list_lit([]))
-          );
-        let long_cons =
-          List.fold(
-            List.init(300, ~f=i => i + 1),
-            ~init=Pat.list_lit([]),
-            ~f=(acc, i) =>
-            Pat.cons(Pat.int(i), acc)
-          );
-        List.iter(
-          [
-            ("nested lists", nested_list, 15000),
-            ("nested cons", nested_cons, 18000),
-            ("long cons", long_cons, 12000),
-          ],
-          ~f=((shape, pat, budget)) => {
-            let exp =
-              Exp.(
-                fn(
-                  Pat.asc(Pat.var("x"), Typ.unknown(Internal)),
-                  match(
-                    var("x"),
-                    [(pat, int(0)), (Pat.wild(), int(1))],
-                  ),
-                  None,
-                  None,
-                )
-              );
-            let ((map, _), nodes) =
-              WorkCount.nodes_built(() => statics(exp));
-            check(bool, "no errors", false, has_errors(map));
-            check(
-              bool,
-              Printf.sprintf(
-                "%s: %d nodes (budget %d)",
-                shape,
-                nodes,
-                budget,
-              ),
-              true,
-              nodes > 0 && nodes <= budget,
-            );
-          },
-        );
-      },
-    ),
+    PatternWork.lists,
+    PatternWork.cons,
+    PatternWork.chain,
     /* 2782/F143: these did not end */
     test_case(
       "A stuck if or case as argument is not cast without end", `Quick, () =>
