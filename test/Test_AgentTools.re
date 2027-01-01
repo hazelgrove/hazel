@@ -4552,6 +4552,36 @@ let rename_and_path_safety_tests = (
         "different parameter kinds",
       )
     ),
+    test_case(
+      "tuple positions include empty entries and labels",
+      `Quick,
+      () => {
+        let code = "let f(x, _, ()) = x in f((), 2, ())";
+        expect_failure_mentioning(
+          code,
+          Update(Pattern, "f", "f((), y, _)"),
+          ["same positions"],
+          "moving an empty tuple",
+        );
+        check_rendered(
+          "keeping the empty tuple",
+          "let f(y, _, ()) = y in f((), 2, ())",
+          apply_and_render(code, Update(Pattern, "f", "f(y, _, ())")),
+        );
+        let labeled = "let f(a=x, b=y) = x in f(a=1, b=2)";
+        expect_failure_mentioning(
+          labeled,
+          Update(Pattern, "f", "f(b=p, a=q)"),
+          ["tuple labels"],
+          "swapping labels",
+        );
+        check_rendered(
+          "keeping labels",
+          "let f(a=p, b=q) = p in f(a=1, b=2)",
+          apply_and_render(labeled, Update(Pattern, "f", "f(a=p, b=q)")),
+        );
+      },
+    ),
     test_case("a wildcard or hole keeps its argument position", `Quick, () =>
       List.iter(
         ["_", "?"],

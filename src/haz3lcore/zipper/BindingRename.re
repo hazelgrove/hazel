@@ -38,11 +38,14 @@ let variable_binding = ((x, place)) =>
    positions have names and only one is used. */
 [@deriving eq]
 type slot_kind =
-  | Value
+  | Value(int, Pat.position)
   | Type;
 
 let binding_slots = (info: Info.t) => {
-  let values_of = p => List.map(Pat.binding_slots(p), ~f=b => (Value, b));
+  let values_of = (~argument=0, p) =>
+    List.map(Pat.binding_slots(p), ~f=((at, b)) =>
+      (Value(argument, at), b)
+    );
   let types = List.map(~f=b => (Type, b));
   let annotation = t =>
     List.map(ImplicitQuantification.annotation_slots(t), ~f=v =>
@@ -58,9 +61,9 @@ let binding_slots = (info: Info.t) => {
       let (head, own) =
         ImplicitQuantification.quantify_pat(~ctx=Info.ctx_of(info), ~def, f);
       values_of(f)
-      @ List.concat_map(args, ~f=param =>
+      @ List.concat_mapi(args, ~f=(i, param) =>
           switch (param) {
-          | SugaredLet.Values(p) => values_of(p)
+          | SugaredLet.Values(p) => values_of(~argument=i + 1, p)
           | Types(tp) => types(type_bindings(TPat.binders_of(tp)))
           }
         )
@@ -103,7 +106,7 @@ let changes = (before, after): result(list(change), string) => {
     );
   } else if (List.length(old_bindings) == List.length(new_bindings)) {
     Error(
-      "Cannot rewrite use sites: keep value and type parameters, type parameter holes, pattern holes and wildcards in the same positions.",
+      "Cannot rewrite use sites: keep value and type parameters, type parameter holes, pattern holes and wildcards in the same positions with the same tuple labels.",
     );
   } else {
     let describe = bindings => {

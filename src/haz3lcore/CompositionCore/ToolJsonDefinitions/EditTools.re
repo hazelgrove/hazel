@@ -165,6 +165,7 @@ The rename is rejected (with an explanatory error) if:
 - a use would lose its binding or refer to a different one, or
 - another module member has the old or new name, or
 - a type parameter would replace a value parameter or vice versa, or
+- a binding would move to a different argument or tuple label, or
 - a hole or wildcard moves within a pattern or type parameter list, which could redirect a use to a different argument, or
 - a pattern that bound names would bind a different number (e.g. tuple pattern (x, y) → (a, b, c)), since old→new use-site mapping would be ambiguous, or
 - rewriting the use sites would introduce new static errors.

@@ -40,8 +40,11 @@ let info_ids: t => list(Util.Id.t);
 /* In binding order, with the name and its Var pattern at each occurrence. */
 let map_bindings: (t, ~f: (Var.t, t) => 'a) => list('a);
 let bindings: Grammar.pat_t(IdTagged.IdTag.t) => Binding.s;
-/* A wildcard or hole still occupies a position when pairing two patterns. */
-let binding_slots: t => list(option(Binding.t));
+/* A position identifies the part matched, including tuple labels.
+   A wildcard or hole occupies a position without binding a name. */
+[@deriving eq]
+type position;
+let binding_slots: t => list((position, option(Binding.t)));
 let bound_vars: t => list(Var.t);
 let get_duplicate_bindings: t => list(Var.t);
 /* Whether a hole occurs in a binding position of the pattern: one a

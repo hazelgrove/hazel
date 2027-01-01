@@ -292,33 +292,60 @@ let info_ids = (p: t): list(Id.t) =>
   | Asc(_) => IdTagged.ids(p)
   };
 
-let rec map_slots = (~unnamed, ~f, dp: t) =>
-  switch (dp |> term_of) {
-  | EmptyHole
-  | MultiHole(_)
-  | Wild => unnamed
-  | Invalid(_)
-  | Atom(_)
-  | LabelLit(_)
-  | Qualified(_)
-  | Constructor(_) => []
-  | Asc(y, _)
-  | Parens(y)
-  | Projector(_, y)
-  | Ap(_, y) => map_slots(~unnamed, ~f, y)
-  | Var(name) => [f(name, dp)]
-  | Tuple(dps) =>
-    List.concat_map(
-      ~f=entry => map_slots(~unnamed, ~f, TupleEntry.value(entry)),
-      dps,
-    )
-  | Cons(dp1, dp2) =>
-    map_slots(~unnamed, ~f, dp1) @ map_slots(~unnamed, ~f, dp2)
-  | ListLit(dps) => List.concat_map(~f=map_slots(~unnamed, ~f), dps)
-  | TypeParams(_) => []
-  };
+/* A slot is reached by its path, even if earlier entries have no names
+   (for example an empty tuple). Annotations and parentheses do not select
+   a different part of the value. */
+[@deriving eq]
+type step =
+  | Entry(int, Label.status)
+  | Element(int)
+  | Head
+  | Tail
+  | Payload;
 
-let map_bindings = (dp, ~f) => map_slots(~unnamed=[], ~f, dp);
+[@deriving eq]
+type position = list(step);
+
+let map_slots = (~root, ~descend, ~unnamed, ~f, dp) => {
+  let rec walk = (at, dp: t) =>
+    switch (dp |> term_of) {
+    | EmptyHole
+    | MultiHole(_)
+    | Wild => unnamed(at)
+    | Invalid(_)
+    | Atom(_)
+    | LabelLit(_)
+    | Qualified(_)
+    | Constructor(_)
+    | TypeParams(_) => []
+    | Asc(y, _)
+    | Parens(y)
+    | Projector(_, y) => walk(at, y)
+    | Ap(_, y) => walk(descend(at, Payload), y)
+    | Var(name) => [f(at, name, dp)]
+    | Tuple(dps) =>
+      List.concat_mapi(dps, ~f=(i, entry) =>
+        walk(
+          descend(at, Entry(i, TupleEntry.label_status(entry))),
+          TupleEntry.value(entry),
+        )
+      )
+    | Cons(dp1, dp2) =>
+      walk(descend(at, Head), dp1) @ walk(descend(at, Tail), dp2)
+    | ListLit(dps) =>
+      List.concat_mapi(dps, ~f=(i, p) => walk(descend(at, Element(i)), p))
+    };
+  walk(root, dp);
+};
+
+let map_bindings = (dp, ~f) =>
+  map_slots(
+    ~root=(),
+    ~descend=(_, _) => (),
+    ~unnamed=_ => [],
+    ~f=(_, name, p) => f(name, p),
+    dp,
+  );
 
 let binding = (name, pat) =>
   Binding.{
@@ -330,8 +357,10 @@ let bindings = dp => map_bindings(dp, ~f=binding);
 
 let binding_slots = dp =>
   map_slots(
-    ~unnamed=[None],
-    ~f=(name, pat) => Some(binding(name, pat)),
+    ~root=[],
+    ~descend=(at, step) => [step, ...at],
+    ~unnamed=at => [(at, None)],
+    ~f=(at, name, pat) => (at, Some(binding(name, pat))),
     dp,
   );
 
