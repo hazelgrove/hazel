@@ -141,6 +141,7 @@ let after_display =
       ~animate,
       ~follow_rows,
     ) => {
+  ScrollWidth.watch_pane_height();
   ProbeStagger.update(~font_metrics);
   RefractorShift.update(
     ~editor_key,
