@@ -105,10 +105,23 @@ let missing_names = (name, steps) => {
   refusal(state, "set_active_subtask", title(name), name);
 };
 
-/* Creating another task under the same title cannot replace a plan. */
+/* Neither creation nor rename may replace another plan. */
 let distinct_plans = (name, steps) => {
   let state = apply(start("1"), "create_new_task", create(name, steps));
   refusal(state, "create_new_task", create(name, []), name);
+  let other = name ++ "-other";
+  let state = apply(state, "create_new_task", create(other, []));
+  let rename = title => [
+    ("new_title", `String(title)),
+    ("new_description", `String("updated")),
+  ];
+  refusal(state, "update_active_task", rename(name), name);
+  let next = apply(state, "update_active_task", rename(other));
+  let task =
+    AgentWorkbench.Utils.MainUtils.active_task(board(next))
+    |> Option.value_exn;
+  check(string, "same title keeps the active plan", other, task.title);
+  check(string, "description changed", "updated", task.description);
 };
 
 /* A rename preserves step order, clearing leaves steps intact, and deletion clears both task pointers. */
@@ -1224,7 +1237,10 @@ let tests = (
   edit_tests
   @ paste_law
   @ plan_law("missing task and step names are refused", missing_names)
-  @ plan_law("duplicate creation preserves the plan", distinct_plans)
+  @ plan_law(
+      "duplicate creation and rename preserve the plan",
+      distinct_plans,
+    )
   @ plan_law(
       "rename keeps order and deletion clears both pointers",
       rename_then_delete,
