@@ -4521,7 +4521,8 @@ and uexp_to_info_map_core =
               );
             let ty = fixed_typ(ctx, ana, Prod(fields) |> Typ.temp);
             (ty, !Typ.fast_equal(ty, ana));
-          | _ => (ana, false)
+          | (None, Literal(_) | Typed)
+          | (Some(_), Literal(_) | Typed) => (ana, false)
           }
         );
       let check_binder = go_pat(~is_synswitch=false, ~is_of_value, ~ana);
