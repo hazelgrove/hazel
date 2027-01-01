@@ -51,7 +51,7 @@ let add_binder_infos =
       let probe_targets =
         SubexpProbeTargets.add_self(
           ~is_probed=Id.Map.mem(probe_ids, id),
-          ~captures=() => Pat.bound_vars(f_name),
+          ~captures=() => Pat.bindings(f_name),
           f_id,
           targets,
         );
