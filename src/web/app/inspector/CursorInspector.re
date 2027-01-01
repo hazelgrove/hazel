@@ -157,7 +157,7 @@ let ctx_toggle = (~globals: Globals.t): Node.t =>
     //[text("Γ")],
   );
 
-let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
+let term_view = (~globals: Globals.t, ~status, ci) => {
   /* Drv(_) sorts have verbose type-level names like "DrvJdmt"/"DrvProp"
      via Sort.to_string (needed for pretty-printing `DrvQuoteTy`). For the
      inspector header we prefer the terse form ("Jdmt", "Prop", ...),
@@ -173,17 +173,7 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
       );
   let sort_class = Info.is_label(ci) ? "Label" : ci |> Info.class_of;
   div(
-    ~attrs=[
-      clss(
-        ["ci-header", sort_class]
-        @ (
-          force_error || Info.is_error(ci)
-            ? [errc]
-            : Info.is_warning(ci) && globals.settings.core.display_warnings
-                ? [warnc] : [okc]
-        ),
-      ),
-    ],
+    ~attrs=[clss(["ci-header", sort_class, status])],
     [
       ctx_toggle(~globals),
       div_c("term-tag", [text(sort_text)]),
@@ -1941,11 +1931,9 @@ let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) =>
 };
 
 let view_of_info =
-    (~globals, ~entry_value: option(Info.t), ~syntax_err, ci): list(Node.t) => {
+    (~globals: Globals.t, ~entry_value: option(Info.t), ci): list(Node.t) => {
   let wrapper = status_view =>
-    [term_view(~globals, ~force_error=Option.is_some(syntax_err), ci)]
-    @ Option.to_list(syntax_err)
-    @ [status_view]
+    [status_view]
     @ (
       switch (Info.warnings_of(ci)) {
       | [_, ..._] as warnings
@@ -1985,36 +1973,6 @@ let view_of_info =
   };
 };
 
-let inspector_view =
-    (~globals: Globals.t, ~entry_value: option(Info.t), ~syntax_err, ci)
-    : Node.t =>
-  div(
-    ~attrs=[
-      Attr.id("cursor-inspector"),
-      clss([
-        Option.is_some(syntax_err) || Info.is_error(ci)
-          ? errc
-          : Info.is_warning(ci) && globals.settings.core.display_warnings
-              ? warnc : okc,
-      ]),
-    ],
-    view_of_info(~globals, ~entry_value, ~syntax_err, ci),
-  );
-
-let projector_error_inspector =
-    (
-      ~globals: Globals.t,
-      ci: Language.Info.t,
-      err: Haz3lcore.ProjectorBase.error,
-    ) =>
-  div(
-    ~attrs=[Attr.id("cursor-inspector"), clss([errc])],
-    [
-      term_view(~globals, ~force_error=true, ci),
-      div_err([text(err.message)]),
-    ],
-  );
-
 /* Tokens joined as prose: `a` or `a and b`. No form in FormId has more than
    three tokens, so an incomplete tile lacks at most two delimiters. */
 let join_and = (tokens: list(string)): list(Node.t) =>
@@ -2042,6 +2000,58 @@ let syntax_error = (piece: Haz3lcore.Piece.t): option(Node.t) =>
 let implied_hole = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   quiver && !cursor.editor_read_only ? Lazy.force(cursor.implied_hole) : None;
 
+let hidden_errors_message = n =>
+  Printf.sprintf("%d hidden error%s", n, n == 1 ? "" : "s");
+
+let hidden_errors_view = (~own_error, folded_error_ids) =>
+  switch (folded_error_ids) {
+  | [] => []
+  | [_, ..._] =>
+    let message = hidden_errors_message(List.length(folded_error_ids));
+    [
+      div(
+        ~attrs=[clss(["status", errc, "hidden-errors"])],
+        [text(own_error ? "(+" ++ message ++ ")" : message)],
+      ),
+    ];
+  };
+
+let inspector_view =
+    (
+      ~globals: Globals.t,
+      ~entry_value,
+      ~projector_error: option(Haz3lcore.ProjectorBase.error),
+      ~folded_error_ids,
+      ~syntax_err,
+      ci,
+    ) => {
+  let statics_error = Info.is_error(ci);
+  let own_error =
+    statics_error
+    || Option.is_some(projector_error)
+    || Option.is_some(syntax_err);
+  /* A statics error takes precedence over the projector's own message. */
+  let contents =
+    switch (statics_error, projector_error, folded_error_ids) {
+    | (true, _, _)
+    | (false, None, []) => view_of_info(~globals, ~entry_value, ci)
+    | (false, Some(err), _) => [div_err([text(err.message)])]
+    | (false, None, [_, ..._]) => []
+    };
+  let status =
+    own_error || !List.is_empty(folded_error_ids)
+      ? errc
+      : Info.is_warning(ci) && globals.settings.core.display_warnings
+          ? warnc : okc;
+  div(
+    ~attrs=[Attr.id("cursor-inspector"), clss([status])],
+    [term_view(~globals, ~status, ci)]
+    @ Option.to_list(syntax_err)
+    @ contents
+    @ hidden_errors_view(~own_error, folded_error_ids),
+  );
+};
+
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
   let err_view = err =>
@@ -2056,30 +2066,33 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     switch (cursor.indicated_piece, cursor.editor) {
     | (Some(Projector({ id, _ })), Some(editor)) =>
       Id.Map.find(editor.syntax.projector_errors, id)
-    | _ => None
+    | (Some(Projector(_)), None)
+    | (Some(Tile(_) | Grout(_) | Secondary(_)) | None, _) => None
     };
-  let normal = (~syntax_err, ci) =>
-    bar_view([
-      inspector_view(
-        ~globals,
-        ~entry_value=cursor.entry_value,
-        ~syntax_err,
-        ci,
-      ),
-    ]);
-  switch (implied_hole(~quiver=globals.settings.quiver, cursor)) {
-  | _ when !globals.settings.core.statics => div_empty
-  | Some(ci) => normal(~syntax_err=None, ci)
-  | None =>
-    switch (cursor.inspected, projector_err) {
-    | (None, _) => err_view("Whitespace or Comment")
-    | (Some(ci), Some(err)) when !Info.is_error(ci) =>
-      bar_view([projector_error_inspector(~globals, ci, err)])
-    | (Some(ci), _) =>
-      normal(
-        ~syntax_err=Option.bind(cursor.indicated_piece, ~f=syntax_error),
-        ci,
-      )
-    }
+  if (!globals.settings.core.statics) {
+    div_empty;
+  } else {
+    let (info, syntax_err): (_, option(Node.t)) =
+      switch (implied_hole(~quiver=globals.settings.quiver, cursor)) {
+      | Some(_) as hole => (hole, None)
+      | None => (
+          cursor.inspected,
+          Option.bind(cursor.indicated_piece, ~f=syntax_error),
+        )
+      };
+    switch (info) {
+    | None => err_view("Whitespace or Comment")
+    | Some(ci) =>
+      bar_view([
+        inspector_view(
+          ~globals,
+          ~entry_value=cursor.entry_value,
+          ~projector_error=projector_err,
+          ~folded_error_ids=cursor.folded_error_ids,
+          ~syntax_err,
+          ci,
+        ),
+      ])
+    };
   };
 };
