@@ -948,6 +948,8 @@ module ImplGradingReport = {
               Attr.id("impl-hint-input-" ++ string_of_int(i)),
               Attr.value(hint),
               Attr.create("min", "0"),
+              /* The row's jump would take focus back to Hidden Tests. */
+              Attr.on_click_js_of_ocaml(_ => Effect.Stop_propagation),
               Attr.on_focus_js_of_ocaml(_ => select_textbox),
             ],
             (),

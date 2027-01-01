@@ -688,7 +688,8 @@ let impl_grading_jump =
         ),
       )
       |> calculate_page;
-    let render_and_click = (h: History.Model.t, ~selector, ~index) => {
+    let render_and_click =
+        (~extra_event_fields=?, h: History.Model.t, ~selector, ~index) => {
       let actions = ref([]);
       let push = a =>
         Ui_effect.of_sync_fun(() => actions := actions^ @ [a], ());
@@ -729,9 +730,35 @@ let impl_grading_jump =
              )
            );
       let targets = H.select(panel, ~selector);
-      H.User_actions.click_on(List.nth_exn(targets, index));
+      H.User_actions.click_on(
+        ~extra_event_fields?,
+        List.nth_exn(targets, index),
+      );
       actions^;
     };
+    /* The row's jump would move keyboard focus away from the hint input. */
+    let editing =
+      run(
+        graded,
+        Editors(Exercises(Exercise(Instructor(EditingImplGrdRep)))),
+      );
+    let stopped = ref(false);
+    let hint_actions =
+      render_and_click(
+        ~extra_event_fields=[
+          (
+            "stopPropagation",
+            Js_of_ocaml.Js.Unsafe.inject(
+              Js_of_ocaml.Js.wrap_callback(() => stopped := true),
+            ),
+          ),
+        ],
+        editing,
+        ~selector="input.test-hint",
+        ~index=0,
+      );
+    check(bool, "hint click stops before the row", true, stopped^);
+    check(int, "hint click does not jump", 0, List.length(hint_actions));
     let hidden_zipper = h =>
       code_model(h).editors.hidden_tests.tests.state.zipper;
     let initial_zipper = hidden_zipper(graded);
