@@ -99,7 +99,14 @@ let rec evaluate_trampoline =
    * running. */
 
   let evaluate =
-    evaluate_trampoline(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
+    evaluate_trampoline(
+      ~same,
+      ~prev,
+      ~track_reuse,
+      ~cache,
+      ~eval_info,
+      ~outbox,
+    );
   let expr_id = DHExp.rep_id(exp);
   /* What the program has here, if this is one of its expressions, evaluated in
    * its place (EvalInfo.find_opt). Keep the last projection through
@@ -244,13 +251,7 @@ let rec evaluate_trampoline =
         );
 
       let.trampoline final_value =
-        eval_2_until_final(
-          ~reuse_map,
-          ~call_stack,
-          ~state,
-          env,
-          exp,
-        );
+        eval_2_until_final(~reuse_map, ~call_stack, ~state, env, exp);
 
       /* Closing the span mints the sample: record_event runs the trace
        * fold, which pops the open span (start step, stack, enter-data)
@@ -273,19 +274,12 @@ let rec evaluate_trampoline =
          alone, just as for a variable lookup. */
       Trampoline.return(
         Id.equal(DHExp.rep_id(final_value), expr_id)
-          ? IdTagged.fast_copy(Id.mk(), final_value)
-          : final_value,
+          ? IdTagged.fast_copy(Id.mk(), final_value) : final_value,
       );
     | None =>
       /* No bind for an unobserved expression: returning its value
          through a bind costs a step and three allocations per node. */
-      eval_2_until_final(
-        ~reuse_map,
-        ~call_stack,
-        ~state,
-        env,
-        exp,
-      )
+      eval_2_until_final(~reuse_map, ~call_stack, ~state, env, exp)
     };
   };
 
@@ -343,13 +337,7 @@ let rec evaluate_trampoline =
       | None =>
         // Evaluation cache miss: evaluate the expression from scratch
         let.trampoline final_value =
-          eval_3_record_probe_sample(
-            ~call_stack,
-            ~state,
-            ~expr_id,
-            env,
-            exp,
-          );
+          eval_3_record_probe_sample(~call_stack, ~state, ~expr_id, env, exp);
 
         // Record incremental entry if required
         switch (program) {
@@ -389,13 +377,7 @@ let rec evaluate_trampoline =
     if (in_place) {
       let inner_state = ref(EvaluatorState.enter(parent_state^));
       let.trampoline final_value =
-        eval_4_reuse(
-          ~call_stack,
-          ~state=inner_state,
-          ~expr_id,
-          env,
-          exp,
-        );
+        eval_4_reuse(~call_stack, ~state=inner_state, ~expr_id, env, exp);
       state := EvaluatorState.leave(state^, inner_state^);
       update_outbox_current(inner_state^);
       Trampoline.return(final_value);
@@ -403,13 +385,7 @@ let rec evaluate_trampoline =
       eval_4_reuse(~call_stack, ~state, ~expr_id, env, exp);
     };
 
-  eval_5_state_merge(
-    ~call_stack,
-    ~state=parent_state,
-    ~expr_id,
-    env,
-    exp,
-  );
+  eval_5_state_merge(~call_stack, ~state=parent_state, ~expr_id, env, exp);
 };
 
 let completed =

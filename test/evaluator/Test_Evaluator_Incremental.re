@@ -3164,19 +3164,27 @@ let test_parameter_type_edit = () => {
 /* Editing the outer type can reuse the unchanged operand. The cache
    must supply the value before the cast, even on a stuck branch. */
 let test_edited_outer_cast = () =>
-  List.iter(["module M = {} in ?", "if ? then ? else ?"], ~f=body => {
-    let before = parse_exp("(0, (" ++ body ++ ") : Int)");
-    let after = replace_annotation(~from="Int", ~to_="String", before);
-    let (_, _, prev) = eval_incr(before);
-    let (fresh, _, _) = eval_incr(after);
-    let (again, _, cache) = eval_incr(~prev, after);
-    check(dhexp_typ, body, fresh, again);
-    switch (Exp.strip_wrappers(after).term) {
-    | Tuple([_, Unlabeled({term: Asc(inner, _), _})]) =>
-      check(bool, body ++ " reused", true, directly_reused(Exp.rep_id(inner), cache))
-    | _ => fail("expected an ascribed second component")
-    };
-  });
+  List.iter(
+    ["module M = {} in ?", "if ? then ? else ?"],
+    ~f=body => {
+      let before = parse_exp("(0, (" ++ body ++ ") : Int)");
+      let after = replace_annotation(~from="Int", ~to_="String", before);
+      let (_, _, prev) = eval_incr(before);
+      let (fresh, _, _) = eval_incr(after);
+      let (again, _, cache) = eval_incr(~prev, after);
+      check(dhexp_typ, body, fresh, again);
+      switch (Exp.strip_wrappers(after).term) {
+      | Tuple([_, Unlabeled({ term: Asc(inner, _), _ })]) =>
+        check(
+          bool,
+          body ++ " reused",
+          true,
+          directly_reused(Exp.rep_id(inner), cache),
+        )
+      | _ => fail("expected an ascribed second component")
+      };
+    },
+  );
 
 let test_ascription_edit = () => {
   let exp =

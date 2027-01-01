@@ -41,7 +41,12 @@ let names_function_test = (name, src, expected) =>
    is printed with its casts shown, as the CLI's `run` prints it. */
 let cast_call_test = (name, src, expected) =>
   test_case(name, `Quick, () =>
-    check(Alcotest.string, src, expected, printed_with_ascriptions(parse_and_evaluate(src)))
+    check(
+      Alcotest.string,
+      src,
+      expected,
+      printed_with_ascriptions(parse_and_evaluate(src)),
+    )
   );
 
 let cast_call_tests = [

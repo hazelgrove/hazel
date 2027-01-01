@@ -25,7 +25,8 @@ let cast_function: DHExp.t => option((DHExp.t, Typ.t, Typ.t));
 
 /* A constructor under casts to polymorphic types, its outer binders
    and body, and any inner casts from outside in. */
-let cast_constructor: DHExp.t => option((DHExp.t, TPat.t, Typ.t, list((TPat.t, Typ.t))));
+let cast_constructor:
+  DHExp.t => option((DHExp.t, TPat.t, Typ.t, list((TPat.t, Typ.t))));
 
 /* Whether a cast of an expression, a constructor that takes an argument or a type,
    says nothing that the constructor does not. */

@@ -692,7 +692,10 @@ module Transition = (EV: EV_MODE) => {
          different invocations can reach the same syntax in different scopes. */
       let (self, fix_env) =
         switch (fix_env, mode) {
-        | (None, `Environment) => (FixF(dp, d1, Some(env)) |> rewrap, Some(env))
+        | (None, `Environment) => (
+            FixF(dp, d1, Some(env)) |> rewrap,
+            Some(env),
+          )
         | (Some(_), _)
         | (None, `Substitution) => (d, fix_env)
         };
@@ -823,7 +826,7 @@ module Transition = (EV: EV_MODE) => {
           switch (DHExp.term_of(ctor)) {
           | Constructor(name, _) =>
             let own = DHExp.constructor_type(generated(TypAp(ctor, tau)));
-            generated(Constructor(name, Some(own))) |> specialize(ctor)
+            generated(Constructor(name, Some(own))) |> specialize(ctor);
           | _ => generated(TypAp(ctor, tau))
           };
         let cast = ((tp, body), value) => {
@@ -832,7 +835,9 @@ module Transition = (EV: EV_MODE) => {
           Ascriptions.transition_multiple(generated(Asc(value, ty)));
         };
         Step({
-          expr: List.fold_right([(tpat, body), ...inner], ~init=value, ~f=cast) |> fast_copy(rep_id(d)),
+          expr:
+            List.fold_right([(tpat, body), ...inner], ~init=value, ~f=cast)
+            |> fast_copy(rep_id(d)),
           side_effects: [],
           kind: typ_fun_ap(tpat),
           is_value: true,
@@ -940,16 +945,16 @@ module Transition = (EV: EV_MODE) => {
           Step({
             expr:
               ap(
-                  Forward,
-                  d3,
-                  /* A single argument is a tuple only if something is written
-                     for its label, as in f(_=1). */
-                  switch (args) {
-                  | [Unlabeled(d)] => d
-                  | [Labeled(_)]
-                  | []
-                  | [_, _, ..._] => tuple_entries(args)
-                  },
+                Forward,
+                d3,
+                /* A single argument is a tuple only if something is written
+                   for its label, as in f(_=1). */
+                switch (args) {
+                | [Unlabeled(d)] => d
+                | [Labeled(_)]
+                | []
+                | [_, _, ..._] => tuple_entries(args)
+                },
               ),
             /* record a call frame (carries fn_def_id) so a probe on a
                partial-app call still gets args/step-into/jump-to-def */
@@ -1064,16 +1069,29 @@ module Transition = (EV: EV_MODE) => {
       switch (applied) {
       | Step(step) when !List.is_empty(results) =>
         /* Even a finished builtin result still has its casts to run. */
-        Step({...step, expr: cast_result(step.expr), is_value: false})
-      | Constructor | Indet | Value when labeled || !List.is_empty(results) =>
         Step({
-          expr: Ascriptions.transition_multiple(cast_result(Ap(dir, fn, arg) |> rewrap)),
+          ...step,
+          expr: cast_result(step.expr),
+          is_value: false,
+        })
+      | Constructor
+      | Indet
+      | Value when labeled || !List.is_empty(results) =>
+        Step({
+          expr:
+            Ascriptions.transition_multiple(
+              cast_result(Ap(dir, fn, arg) |> rewrap),
+            ),
           side_effects: [],
           kind: Ascription,
           is_value: true,
           at: None,
         })
-      | Step(_) | ModuleStep(_) | Constructor | Indet | Value => applied
+      | Step(_)
+      | ModuleStep(_)
+      | Constructor
+      | Indet
+      | Value => applied
       };
     | Deferral(_) =>
       let. _ = otherwise(env, d);
