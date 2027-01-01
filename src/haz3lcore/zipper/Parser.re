@@ -154,8 +154,7 @@ let file_keys = (z: Zipper.t, cs) =>
   switch (next_keys(z, cs)) {
   | (_, []) as run =>
     switch (z.caret, Zipper.neighbor_token(Right, z)) {
-    | (Inner(_), Some(t))
-        when Token.is_string(t) || Token.is_quoted_label(t) =>
+    | (Inner(_), Some(t)) when Token.is_string_or_comment(t) =>
       switch (List.split_while(cs, ~f=c => !String.equal(c, "\n"))) {
       | (_, []) => run
       | (before, lines) =>

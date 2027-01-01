@@ -208,19 +208,25 @@ let quote_case = (name, text, expected) =>
 
 let quote_cases = [
   quote_case("unclosed label", "`abc\n1", "`abc`\n⧖1"),
-  quote_case("unclosed comment keeps the next line", "1 #a\n1", "1 #a\n1#"),
+  quote_case(
+    "unclosed comment leaves the next binding outside",
+    "let x = 1 in # todo\nlet y = 2 in\nx + y",
+    "let x = 1 in # todo#\nlet y = 2 in\nx + y",
+  ),
   quote_case("multiline comment", "#a\nb# 1", "#a\nb# 1"),
 ];
 
 /* An unmatched quote ends on its opening line, before the following code. */
 let restores_line_end_quote = (quote, body, rest) => {
-  let start = "let s = " ++ quote ++ body;
+  let prefix = Token.is_comment_delim(quote) ? "let s = 1 " : "let s = ";
+  let start = prefix ++ quote ++ body;
   String.equal(loaded(start ++ rest), start ++ quote ++ rest);
 };
 
 /* A real closing quote on a later line takes precedence over recovery. */
 let preserves_multiline_quote = (quote, body, rest) => {
-  let text = quote ++ body ++ rest ++ quote;
+  let prefix = Token.is_comment_delim(quote) ? "1 " : "";
+  let text = prefix ++ quote ++ body ++ rest ++ quote;
   String.equal(loaded(text), text);
 };
 
@@ -229,7 +235,7 @@ let quoted_lines =
     ~print=QCheck.Print.(triple(string, string, string)),
     QCheck.Gen.(
       triple(
-        oneof_list(["\"", Token.label_delim]),
+        oneof_list(["\"", Token.label_delim, "#"]),
         oneof([
           MenhirParser.AST.gen_string_literal,
           oneof_list(["", "abc", "é👍", "¿", "⧖", "á"]),
