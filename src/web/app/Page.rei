@@ -51,7 +51,14 @@ module Update: {
     | Save;
   let equal: (t, t) => bool;
   let schedule_reply: (t => unit, t) => unit;
-  let retire_replies: unit => unit;
+  let read_import:
+    (
+      Js_of_ocaml.Js.t(Js_of_ocaml.File.file),
+      option(string) => unit,
+      Model.t
+    ) =>
+    Model.t;
+  let finish_import: (~schedule_action: t => unit, ~replaced: bool) => unit;
   let update_global:
     (
       ~import_log: string => unit,

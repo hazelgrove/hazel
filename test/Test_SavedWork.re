@@ -1434,6 +1434,16 @@ let pending_reply = () =>
       );
       scheduled := [];
     };
+    /* The reader can schedule FinishImport just before the assistant
+       answers, with neither action applied yet. A reply already sent to
+       the event loop would run on the reset page. */
+    send(Globals(Log(InitImport(Js_of_ocaml.Js.Unsafe.obj([||])))));
+    fire^();
+    check_queue([]);
+    reported("action log", () =>
+      send(Globals(Log(FinishImport(Some("{")))))
+    );
+    check_queue([dispatch]);
     send(Globals(SetMetaDown(true)));
     send(Globals(InitImportAll(Js_of_ocaml.Js.Unsafe.obj([||]))));
     let held = page^.current.current.globals.live.meta_down;

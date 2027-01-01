@@ -168,25 +168,43 @@ module Update = {
         "An import is still being saved. Try again when it finishes.",
       );
       return_quiet(model);
+    | (Reading, Globals(Log(FinishImport(_) as a)))
     | (Idle, Globals(Log(a))) =>
       switch (a) {
       | InitImport(f) =>
-        JsUtil.read_file(f, data =>
-          schedule_action(Globals(Log(FinishImport(data))))
+        let page =
+          Page.Update.read_import(
+            f,
+            data => schedule_action(Globals(Log(FinishImport(data)))),
+            model.current.current,
+          );
+        {
+          ...model,
+          current: {
+            ...model.current,
+            current: page,
+          },
+        }
+        |> return_quiet;
+      | FinishImport(data) =>
+        let actions =
+          switch (data) {
+          | None =>
+            LogSidebar.log_error("Log import failed");
+            None;
+          | Some(data) =>
+            Log.read(~from_export=Export.import_just_log, data)
+            |> Store.accept
+          };
+        Page.Update.finish_import(
+          ~schedule_action,
+          ~replaced=Option.is_some(actions),
         );
-        model |> Updated.return_quiet;
-      | FinishImport(None) =>
-        LogSidebar.log_error("Log import failed");
-        model |> Updated.return_quiet;
-      | FinishImport(Some(data)) =>
-        switch (
-          Log.read(~from_export=Export.import_just_log, data) |> Store.accept
-        ) {
+        switch (actions) {
         | None => model |> return_quiet
         | Some(actions) =>
           let previous = model.current.current;
           let current = History.Model.reset();
-          Page.Update.retire_replies();
           let page =
             Page.Model.keep_environment(~from=previous, current.current);
           // Retain log panel after import
@@ -227,7 +245,7 @@ module Update = {
             ],
           }
           |> Updated.return_quiet;
-        }
+        };
       | NextLog =>
         switch (model.future_log) {
         | [] =>

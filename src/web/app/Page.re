@@ -243,7 +243,26 @@ module Update = {
      replies from the worker and assistant. Keep them for the page that
      requested them. Replacing its queue also retires its late callbacks. */
   let replies: ref(Queue.t(t)) = ref(Queue.create());
-  let retire_replies = () => replies := Queue.create();
+  /* Hold replies from the start of either file read. Once the reader
+     schedules a reset, a reply sent to the event loop could outlive the
+     page even if its callback ran before the reset was applied. */
+  let read_import = (file, receive, model) => {
+    Store.phase := Reading;
+    JsUtil.read_file(file, receive);
+    /* An inert page loses focus and cannot hear the key release. */
+    Model.with_meta_down(false, model);
+  };
+
+  let finish_import = (~schedule_action, ~replaced) => {
+    Store.phase := Idle;
+    if (replaced) {
+      replies := Queue.create();
+    } else {
+      Queue.iter(replies^, ~f=schedule_action);
+      Queue.clear(replies^);
+    };
+  };
+
   let schedule_reply = (schedule: t => unit) => {
     let page = replies^;
     action =>
@@ -388,12 +407,12 @@ module Update = {
         };
       };
     | InitImportAll(file) =>
-      Store.phase := Reading;
-      JsUtil.read_file(file, data =>
-        schedule_action(Globals(FinishImportAll(data)))
-      );
-      /* An inert page loses focus and cannot hear the key release. */
-      model |> Model.with_meta_down(false) |> return_quiet;
+      read_import(
+        file,
+        data => schedule_action(Globals(FinishImportAll(data))),
+        model,
+      )
+      |> return_quiet
     | SetMetaDown(meta_down) =>
       model |> Model.with_meta_down(meta_down) |> return_quiet
     | SetSettingsFilter(settings_filter) =>
@@ -417,11 +436,10 @@ module Update = {
       }
       |> return_quiet
     | FinishImportAll(None) =>
-      Store.phase := Idle;
+      finish_import(~schedule_action, ~replaced=false);
       report("Could not read the file. Nothing imported.");
       model |> return_quiet;
     | FinishImportAll(Some(data)) =>
-      Store.phase := Idle;
       Export.prepare_import(
         ~import_log,
         data,
@@ -437,6 +455,9 @@ module Update = {
              },
            ~finished=ok => schedule_action(ImportFinished(ok)),
          );
+      if (Store.phase^ != Saving) {
+        finish_import(~schedule_action, ~replaced=false);
+      };
       model |> return_quiet;
     | ExportForInit =>
       let (filename, contents) =
@@ -599,10 +620,10 @@ module Update = {
       Benchmark.finish();
       model |> Updated.return_quiet;
     | ImportFinished(ok) =>
-      let waiting = Store.phase^ == Saving;
-      Store.phase := Idle;
-      if (waiting && ok && ! HazelDB.saves_suspended^) {
-        retire_replies();
+      let replaced =
+        Store.phase^ == Saving && ok && ! HazelDB.saves_suspended^;
+      finish_import(~schedule_action, ~replaced);
+      if (replaced) {
         ConfigurationMode.apply_theme_at_startup();
         /* The new program may be shorter. Measure its visible rows anew.
            The file already supplied the log. */
@@ -630,12 +651,6 @@ module Update = {
         action,
         model,
       );
-    /* Reading can fail before any transaction starts. Both kinds of
-       failure leave the original page and its queue in place. */
-    if (Store.phase^ == Idle && !Queue.is_empty(replies^)) {
-      Queue.iter(replies^, ~f=schedule_action);
-      Queue.clear(replies^);
-    };
     /* The selection is held apart from the editors it points into, so any
        edit or slide switch may strand it. */
     let model = {
