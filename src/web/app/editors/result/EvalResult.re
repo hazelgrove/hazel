@@ -551,12 +551,23 @@ module Selection = {
       selection,
       mr.display,
     ) {
-    | (Nothing, _, _) => false
+    | (
+        Nothing,
+        Evaluation(_) | Stepper(_) | Theorems(_),
+        Evaluation(_) | Stepper(_),
+      ) =>
+      false
     | (Editor(_), Evaluation(_), Evaluation(Calculated(Some(_)))) => true
-    | (_, Evaluation(_), _) => false
-    | (_, Stepper(_), Stepper(_)) => true
-    | (_, Stepper(_), _) => false
-    | (_, Theorems(_), _) => true
+    | (
+        Editor(_),
+        Evaluation(_),
+        Evaluation(Pending | Calculated(None)) | Stepper(_),
+      )
+    | (Message(_), Evaluation(_), Evaluation(_) | Stepper(_)) => false
+    | (Message(_) | Editor(_), Stepper(_), Stepper(_)) => true
+    | (Message(_) | Editor(_), Stepper(_), Evaluation(_)) => false
+    | (Message(_) | Editor(_), Theorems(_), Evaluation(_) | Stepper(_)) =>
+      true
     };
   };
 
