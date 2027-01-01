@@ -57,7 +57,11 @@ let add_tool_result_to_active_subtask =
       ...model,
       chat_system,
     };
-  | _ => model
+  | LanguageServerAction(_)
+  | WorkbenchAction(_)
+  | ProbeAction(_)
+  | StaticsAction(_)
+  | SyntaxProjectorAction(_) => model
   };
 };
 
