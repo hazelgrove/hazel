@@ -666,14 +666,16 @@ let test_stream_is_due = (): test_case(_) =>
 
 let collect_streamed_tests =
     (messages: list(WorkerServer.ServerMessage.t), expr: Exp.t) => {
+  /* WorkerClient clears the request on Result and drops later streams. */
   let outbox =
-    List.fold_left(messages, ~init=IncrEval.empty_outbox, ~f=(acc, msg) =>
+    List.fold_until(
+      messages, ~init=IncrEval.empty_outbox, ~finish=Fn.id, ~f=(acc, msg) =>
       switch (msg) {
       | WorkerServer.ServerMessage.Stream({ update, _ }) =>
-        IncrEval.merge_outbox(update, acc)
+        Continue(IncrEval.merge_outbox(update, acc))
+      | Result(_) => Stop(acc)
       | Ack(_)
-      | Result(_)
-      | Coverage(_) => acc
+      | Coverage(_) => Continue(acc)
       }
     );
   StreamCollector.collect_stream_state(outbox, expr).tests
