@@ -336,14 +336,9 @@ let without_targets = (program: string, places: list(int)): Zipper.t => {
   Test_CompletionScoreboard.targets(z)
   |> List.filteri(~f=(i, _) => List.mem(places, i, ~equal=Int.equal))
   |> List.sort(~compare=((_, p), (_, q)) => Util.Point.compare(q, p))
-  |> List.fold(~init=z, ~f=(z, (token, point)) =>
+  |> List.fold(~init=z, ~f=(z, target) =>
        List.fold(
-         [
-           Action.Move(Point(point, None)),
-           ...List.init(String.length(token), ~f=_ =>
-                Action.Destruct(Local(Left, ByChar))
-              ),
-         ],
+         Test_CompletionScoreboard.delete_target(target),
          ~init=z,
          ~f=apply,
        )
