@@ -50,6 +50,7 @@ let cell_view = (~line_numbers, ~lines, model) =>
       inject_global: _ => Ui_effect.Ignore,
     },
     ~signal=_ => Ui_effect.Ignore,
+    ~mode=Editable,
     ~inject=_ => Ui_effect.Ignore,
     ~selected=None,
     ~lines,
@@ -87,6 +88,7 @@ let editor_gutters = () => {
   let step = (action, model) =>
     Web.CellEditor.Update.update(
       ~settings=Web.Settings.Model.init,
+      ~mode=Editable,
       ResultAction(TheoremsAction(TheoremUpdate(id, action))),
       model,
     ).
@@ -173,6 +175,7 @@ let derivation_conclusion = () => {
       ~inject=_ => Ui_effect.Ignore,
       ~inject_explainthis=_ => Ui_effect.Ignore,
       ~selection=None,
+      ~scratch_mode=false,
       model,
     );
   let nodes = html(view);

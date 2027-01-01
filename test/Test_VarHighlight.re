@@ -760,6 +760,7 @@ let test_projector_sort_class_is_bound =
                 error: false,
                 warning: false,
                 editor_active: false,
+                read_only: false,
               },
             );
           check(

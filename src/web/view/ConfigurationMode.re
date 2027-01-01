@@ -377,7 +377,8 @@ module Update = {
     switch (action) {
     | CellAction(a) =>
       let (config_type, ed) = Model.get_current_config(model);
-      let* new_ed = CellEditor.Update.update(~settings, a, ed);
+      let* new_ed =
+        CellEditor.Update.update(~settings, ~mode=Editable, a, ed);
       /* Only an accepted final answer changes the configuration. */
       switch (a) {
       | ResultAction(
@@ -518,6 +519,7 @@ module Selection = {
         CellEditor.Selection.get_cursor_info(
           ~inject=a => inject(CellAction(a)),
           ~selection,
+          ~mode=Editable,
           List.nth_exn(model.configs, model.current) |> snd,
         );
       Update.CellAction(a);
@@ -555,6 +557,7 @@ module View = {
           | Some(Selection.Cell(s)) => Some(s)
           | _ => None
           },
+        ~mode=Editable,
         ~locked=false,
         ~lines=true,
         List.nth_exn(model.configs, model.current) |> snd,

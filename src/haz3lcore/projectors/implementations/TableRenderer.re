@@ -350,6 +350,7 @@ let render =
       ~scope: string,
       ~max_rows: option(int),
       ~editor_active: bool,
+      ~read_only: bool,
       ~info: info,
       ~exp: Exp.t,
       ~value: value,
@@ -361,7 +362,7 @@ let render =
       _: unit,
     )
     : Node.t => {
-  let is_readonly = sort != Sort.Exp;
+  let is_readonly = read_only || sort != Sort.Exp;
   let (headers, rows) = value;
   let in_scope =
     PhysMemo.find_or_add(tables, info.utility, ~compute=PhysMemo.create);

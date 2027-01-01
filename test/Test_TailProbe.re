@@ -298,6 +298,7 @@ let projector_flag = () => {
       ~dynamics=Dynamics.Map.empty,
       ~sample_focus=z.refractors.sample_focus,
       ~editor_active=false,
+      ~read_only=false,
       ~tail=z.refractors.tail_target,
       ~visible?,
       (),

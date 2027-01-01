@@ -234,6 +234,7 @@ let suites =
       Test_ImplicitQuantificationLaws.tests,
       Test_RefractorShift.tests,
       Test_HighlightProjector.tests,
+      Test_ReadOnlyCells.tests,
     ],
   );
 

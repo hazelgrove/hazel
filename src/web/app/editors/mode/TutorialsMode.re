@@ -348,10 +348,16 @@ module Selection = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = TutorialMode.Selection.t;
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
+      (
+        ~settings: Settings.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~selection,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     let+ ci =
       TutorialMode.Selection.get_cursor_info(
+        ~settings,
         ~inject=a => inject(Tutorial(a)),
         ~selection,
         Model.get_current(model),

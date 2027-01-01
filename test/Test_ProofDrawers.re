@@ -112,6 +112,7 @@ let step_focus = () => {
 let step = (id, c) =>
   Web.CellEditor.Update.update(
     ~settings=Web.Settings.Model.init,
+    ~mode=Editable,
     ResultAction(TheoremsAction(TheoremUpdate(id, StepForward(0)))),
     c,
   ).

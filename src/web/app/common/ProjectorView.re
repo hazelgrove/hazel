@@ -157,6 +157,7 @@ module Model = {
       (
         p: Base.projector,
         ~editor_active: bool,
+        ~read_only: bool,
         ~indicated: option(Indicated.piece),
         ~selection_ids: list(Id.t),
         ~error: bool,
@@ -170,6 +171,7 @@ module Model = {
     warning,
     kind: p.kind,
     editor_active,
+    read_only,
     indication: editor_active ? indication(indicated, id) : None,
     selected:
       editor_active ? List.mem(selection_ids, id, ~equal=Id.equal) : false,
@@ -183,6 +185,7 @@ module Model = {
         ~dynamics: Language.Dynamics.Map.t,
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
+        ~read_only: bool,
         ~elaborated: option(Language.Exp.t),
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
@@ -225,6 +228,7 @@ module Model = {
                 p,
                 ~sort=TermData.sort(id, term_data),
                 ~editor_active,
+                ~read_only,
                 ~indicated,
                 ~selection_ids,
                 ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
@@ -259,7 +263,7 @@ let projector_clss =
     (
       ~view_error: bool=false,
       ~id: Id.t,
-      { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
+      { kind, sort, indication, selected, error, warning, editor_active, _ }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.class_of(sort)]
   @ (selected ? ["selected"] : [])
@@ -275,6 +279,33 @@ let projector_clss =
     | None => []
     }
   );
+
+/* Whether a cell that takes no edits makes the view of this kind of projector
+ * inert: the browser leaves it out of presses, keys, focus and text selection,
+ * and a press reaches the cell's code under it, which selects and copies the
+ * projector like any other code. Every new kind has to answer.
+ * Those that are not made inert have something to read that needs the browser:
+ * text to select, a sample to copy, a fold to open. What they ask of the
+ * program is dropped in draw, so a control of theirs that moves by itself
+ * has to look at `status.read_only`. */
+let inert_when_read_only = (kind: ProjectorCore.Kind.t): bool =>
+  switch (kind) {
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Csv
+  | Keybinding
+  | Color => true
+  /* For now: a livelit may well have something to use without an edit, which
+   * needs a design of its own (#3516). */
+  | Livelit => true
+  | Fold
+  | Probe
+  | Statics
+  | TextArea
+  | Table => false
+  };
 
 /* Keyed by projector id: under culling a scroll step adds/removes probes at
  * the edges; unkeyed, the vdom differ matches positionally and repatches onto
@@ -315,6 +346,8 @@ let view_wrapper =
       after_code
         ? Attr.class_("after-code")
         : DecUtil.abs_style(measurement, ~font_metrics),
+      status.read_only && inert_when_read_only(kind)
+        ? Attr.create("inert", "") : Attr.empty,
     ],
     views,
   );
@@ -545,9 +578,14 @@ let draw =
   P.view({
     model: p.model,
     info,
-    local: a => inject(local_action(idx, p, info, a)),
+    /* A read-only editor would ignore these; not asking for them also
+       spares the projector's own update, which may have effects. */
+    local: a =>
+      status.read_only
+        ? Effect.Ignore : inject(local_action(idx, p, info, a)),
     parent: a =>
       switch (a) {
+      | _ when status.read_only => Effect.Ignore
       | FocusById(id) =>
         switch (index(id)) {
         | Some(target_idx) =>

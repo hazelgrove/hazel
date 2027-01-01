@@ -1973,6 +1973,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
               ~dynamics=Dynamics.Map.empty,
               ~sample_focus=Sample.Focus.init,
               ~editor_active=true,
+              ~read_only=false,
               (),
             );
           let pd =

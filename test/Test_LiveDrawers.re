@@ -143,7 +143,8 @@ module Drawn = {
     );
   let start = (~mode=?, z) =>
     calc(~mode?, C.Model.mk(Editor.Model.mk(z, ~root=Exp)));
-  let update = (a, ce) => C.Update.update(~settings, a, ce).model;
+  let update = (a, ce) =>
+    C.Update.update(~settings, ~mode=Editable, a, ce).model;
   let act = (~mode=?, a, ce) =>
     calc(
       ~mode?,
@@ -165,6 +166,7 @@ module Drawn = {
       ~selected=Some(MainEditor),
       ~lines=true,
       ~cull=Option.is_some(visible),
+      ~mode=Editable,
       ~result_kind=`StatusLine,
       ce,
     )

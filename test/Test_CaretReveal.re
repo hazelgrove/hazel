@@ -637,6 +637,7 @@ let step_request = () => {
   let step =
     Web.CellEditor.Update.update(
       ~settings=D.settings,
+      ~mode=Editable,
       ResultAction(ProbeStepperAction(StepForward(0))),
       ce,
     );

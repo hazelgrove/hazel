@@ -6,9 +6,11 @@ let path_attr: ValueOutline.path => string;
    Enter or Space when `tabbable` makes them Tab stops. The keys do `on_key`
    first, for what the press of a click does outside. `on_fold` gets the
    path of a group and whether to open it, `on_show` the path of a sequence
-   and how many items to show. */
+   and how many items to show. When `read_only` is true, heads draw their
+   tokens as plain text with no controls, carets, or handlers. */
 let mk:
   (
+    ~read_only: bool,
     ~tabbable: bool,
     ~on_key: unit => Ui_effect.t(unit),
     ~on_fold: (ValueOutline.path, bool) => Ui_effect.t(unit),

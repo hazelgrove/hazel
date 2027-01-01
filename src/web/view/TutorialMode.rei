@@ -32,6 +32,9 @@ module Update: {
     | MoveToNextExercise
     | MoveToPrevExercise
     | Change_report_view;
+  /* What a student's or instructor's cell at this position takes. */
+  let cell_mode:
+    (~instructor_mode: bool, Tutorial.pos) => CellEditor.Update.mode;
   let update:
     (~settings: Settings.t, ~schedule_action: 'a, t, Model.t) =>
     Updated.t(Model.t);
@@ -51,7 +54,12 @@ module Selection: {
     | Cell(Tutorial.pos, CellEditor.Selection.t)
     | TextBox;
   let get_cursor_info:
-    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
+    (
+      ~settings: Settings.t,
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~selection: t,
+      Model.t
+    ) =>
     Cursor.cursor(Update.t);
   let jump_to_tile:
     (~settings: Settings.t, Util.Id.t, Model.t) => option((Update.t, t));

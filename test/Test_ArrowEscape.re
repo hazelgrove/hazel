@@ -33,6 +33,9 @@ let cmd_right: Util.Key.t = {
 };
 let pc_end = plain_key("End");
 
+/* in an editor that takes every action */
+let dispatch_key = CodeEditable.View.dispatch_key(~takes=_ => true);
+
 let is_escape = (dir: Util.Direction.t, d: CodeEditable.View.key_dispatch) =>
   switch (d) {
   | Escape(side) => Util.Direction.equal(side, dir)
@@ -50,7 +53,7 @@ let not_collapsing = (z: Zipper.t) => {
   let model = model_of(z);
   let before = text(z);
   key =>
-    switch (CodeEditable.View.dispatch_key(model, key)) {
+    switch (dispatch_key(model, key)) {
     | Action(Perform(Move(_)) as move) =>
       let settings = Settings.Model.init;
       let moved =
@@ -142,49 +145,31 @@ let tests = (
           bool,
           "ArrowLeft at start escapes left",
           true,
-          is_escape(
-            Left,
-            CodeEditable.View.dispatch_key(at_start, plain_key("ArrowLeft")),
-          ),
+          is_escape(Left, dispatch_key(at_start, plain_key("ArrowLeft"))),
         );
         check(
           bool,
           "ArrowUp at start escapes left",
           true,
-          is_escape(
-            Left,
-            CodeEditable.View.dispatch_key(at_start, plain_key("ArrowUp")),
-          ),
+          is_escape(Left, dispatch_key(at_start, plain_key("ArrowUp"))),
         );
         check(
           bool,
           "ArrowRight at start does not escape",
           false,
-          is_escape(
-            Right,
-            CodeEditable.View.dispatch_key(
-              at_start,
-              plain_key("ArrowRight"),
-            ),
-          ),
+          is_escape(Right, dispatch_key(at_start, plain_key("ArrowRight"))),
         );
         check(
           bool,
           "ArrowRight at end escapes right",
           true,
-          is_escape(
-            Right,
-            CodeEditable.View.dispatch_key(at_end, plain_key("ArrowRight")),
-          ),
+          is_escape(Right, dispatch_key(at_end, plain_key("ArrowRight"))),
         );
         check(
           bool,
           "ArrowDown at end escapes right",
           true,
-          is_escape(
-            Right,
-            CodeEditable.View.dispatch_key(at_end, plain_key("ArrowDown")),
-          ),
+          is_escape(Right, dispatch_key(at_end, plain_key("ArrowDown"))),
         );
         let shift_left: Util.Key.t = {
           ...plain_key("ArrowLeft"),
@@ -194,10 +179,7 @@ let tests = (
           bool,
           "Shift+ArrowLeft at start does not escape",
           false,
-          is_escape(
-            Left,
-            CodeEditable.View.dispatch_key(at_start, shift_left),
-          ),
+          is_escape(Left, dispatch_key(at_start, shift_left)),
         );
       },
     ),
@@ -298,10 +280,7 @@ let tests = (
           true,
           is_textarea_focus(
             Right,
-            CodeEditable.View.dispatch_key(
-              model_of(z_bare_right),
-              plain_key("ArrowLeft"),
-            ),
+            dispatch_key(model_of(z_bare_right), plain_key("ArrowLeft")),
           ),
         );
 
@@ -341,10 +320,7 @@ let tests = (
           true,
           is_textarea_focus(
             Left,
-            CodeEditable.View.dispatch_key(
-              model_of(z_bare_left),
-              plain_key("ArrowRight"),
-            ),
+            dispatch_key(model_of(z_bare_left), plain_key("ArrowRight")),
           ),
         );
       },
@@ -382,17 +358,13 @@ let tests = (
           bool,
           "bare caret at EOL bounces into probe on Cmd+ArrowRight",
           true,
-          is_probe_focus(
-            CodeEditable.View.dispatch_key(model_of(z_bare_eol), cmd_right),
-          ),
+          is_probe_focus(dispatch_key(model_of(z_bare_eol), cmd_right)),
         );
         check(
           bool,
           "bare caret at EOL bounces into probe on End",
           true,
-          is_probe_focus(
-            CodeEditable.View.dispatch_key(model_of(z_bare_eol), pc_end),
-          ),
+          is_probe_focus(dispatch_key(model_of(z_bare_eol), pc_end)),
         );
 
         /* With a selection reaching end of line, Cmd+Right (Mac) and End

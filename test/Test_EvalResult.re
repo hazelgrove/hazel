@@ -106,6 +106,7 @@ let with_result =
   let settings = Web.Settings.Model.init;
   Web.CellEditor.Update.update(
     ~settings,
+    ~mode=Editable,
     ResultAction(UpdateResult(result)),
     cell,
   ).

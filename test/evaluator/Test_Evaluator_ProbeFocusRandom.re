@@ -1231,6 +1231,7 @@ let act = (s: session, step, name, action: Haz3lcore.Action.t) => {
   switch (
     Web.CellEditor.Update.update(
       ~settings=Web.Settings.Model.init,
+      ~mode=Editable,
       MainEditor(Perform(action)),
       before.cell,
     )

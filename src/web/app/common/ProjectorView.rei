@@ -30,6 +30,7 @@ module Model: {
     (
       Haz3lcore.Base.projector,
       ~editor_active: bool,
+      ~read_only: bool,
       ~indicated: option(Haz3lcore.Indicated.piece),
       ~selection_ids: list(Util.Id.t),
       ~error: bool,
@@ -46,6 +47,7 @@ module Model: {
       ~dynamics: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
       ~editor_active: bool,
+      ~read_only: bool,
       ~elaborated: option(Language.Exp.t),
       ~error_ids: list(Util.Id.t),
       ~warning_ids: list(Util.Id.t)

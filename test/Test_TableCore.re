@@ -315,6 +315,7 @@ let tests = (
             ~scope="test",
             ~max_rows=None,
             ~editor_active=false,
+            ~read_only=false,
             ~info,
             ~exp=cell,
             ~value,
@@ -368,6 +369,7 @@ let tests = (
               selected: false,
               error: false,
               warning: false,
+              read_only: false,
             },
             core_settings: Language.CoreSettings.on,
           }).
@@ -431,6 +433,7 @@ let tests = (
               kind: Table,
               sort: Exp,
               editor_active: true,
+              read_only: false,
               indication: None,
               selected: false,
               error: false,

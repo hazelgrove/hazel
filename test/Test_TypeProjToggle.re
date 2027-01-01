@@ -55,6 +55,7 @@ let render_offside =
         kind: Statics,
         sort: Exp,
         editor_active: true,
+        read_only: false,
         indication: None,
         selected: false,
         error: false,

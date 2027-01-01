@@ -686,6 +686,7 @@ module Selection = {
 
   let get_cursor_info =
       (
+        ~settings: Settings.t,
         ~inject: Update.t => Ui_effect.t(unit),
         ~selection: t,
         editors: Model.t,
@@ -695,6 +696,7 @@ module Selection = {
     | (Scratch(selection), Scratch(m)) =>
       let ci =
         ScratchMode.Selection.get_cursor_info(
+          ~settings,
           ~inject=a => inject(Scratch(a)),
           ~selection,
           m,
@@ -704,6 +706,7 @@ module Selection = {
     | (Scratch(selection), Documentation(m)) =>
       let ci =
         ScratchMode.Selection.get_cursor_info(
+          ~settings,
           ~inject=a => inject(Scratch(a)),
           ~selection,
           m,
@@ -723,6 +726,7 @@ module Selection = {
     | (Tutorial(selection), Tutorial(m)) =>
       let ci =
         TutorialsMode.Selection.get_cursor_info(
+          ~settings,
           ~inject=a => inject(Tutorial(a)),
           ~selection,
           m,
@@ -732,6 +736,7 @@ module Selection = {
     | (Exercises(selection), Exercises(m)) =>
       let ci =
         ExercisesMode.Selection.get_cursor_info(
+          ~settings,
           ~inject=a => inject(Exercises(a)),
           ~selection,
           m,

@@ -66,6 +66,7 @@ let introduced = (before: string): (option(string), option(bool)) => {
     {
       let+ (zip, info_map, elaborated) = at_hole;
       Web.ContextMenu.view(
+        ~takes=_ => true,
         ~inject=_ => Ui_effect.Ignore,
         ~inject_menu=_ => Ui_effect.Ignore,
         ~syntax=CachedSyntax.init(zip),

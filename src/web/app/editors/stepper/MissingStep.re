@@ -265,6 +265,7 @@ module Selection = {
         CodeEditable.Selection.get_cursor_info(
           ~inject=a => inject(Update.RewriteEditorAction(a)),
           ~selection,
+          ~takes=_ => true,
           editor,
         );
       Update.RewriteEditorAction(ci);
@@ -576,6 +577,7 @@ module View = {
                                 fun
                                 | MakeActive =>
                                   signal(MakeActive(RewriteEditor())),
+                              ~takes=_ => true,
                               ~edit_mode=
                                 EditMode.Editable({
                                   inject: x =>

@@ -75,6 +75,7 @@ let escape = () => {
       ],
       () =>
       Web.CodeEditable.View.dispatch_key(
+        ~takes=_ => true,
         Web.CodeWithStatics.Model.mk(ed),
         key,
       )
@@ -484,6 +485,7 @@ let waits = () => {
   let asked =
     Cell.Update.update(
       ~settings=Web.Settings.Model.init,
+      ~mode=Editable,
       MainEditor(Perform(Probe(ShowSteps(span(z))))),
       shown,
     ).
