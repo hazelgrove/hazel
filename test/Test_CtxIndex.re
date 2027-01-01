@@ -279,6 +279,7 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
                 | None => TyVar.equal(name, in_term) ? Abstract : Called("A")
                 },
               typ_kind: Type,
+              along: None,
             }),
           gen_tyvar,
           gen_tyvar,
@@ -646,6 +647,7 @@ let tests = (
                 written_at: None,
                 kind: Abstract,
                 typ_kind: Type,
+                along: None,
               },
             ),
           );

@@ -53,6 +53,12 @@ let bind_in_def: (Ctx.t, t) => Ctx.t;
    give it. */
 let bind_constructors: (Ctx.t, t) => Ctx.t;
 
+/* RULE (#4106). [ctx], where the module [x] was bound last, extended with the type of
+   the module's name that it brings along, if it has one (Typ.type_along): `X` is short
+   for the path `X.X`. Its constructors do not come along. The entry is one that a
+   written `type X = X.X` would make, and says which module it is from. */
+let bring_along: (Ctx.t, Var.t) => Ctx.t;
+
 /* [ctx] extended with the parameters of a declaration, each abstract. */
 let bind_params: (Ctx.t, list(TPat.t)) => Ctx.t;
 

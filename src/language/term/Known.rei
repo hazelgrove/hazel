@@ -25,6 +25,11 @@ let is_a_hole: typ => bool;
 /* The member that a hole of a module stands for: it can have any name, so it is asked for
    where there is none of a name, and it is the first by the names. */
 let any_name: string;
+/* The same for a hole that a type may still come from: a module that is written out
+   has it, as its type does not say that an item is unfinished. */
+let any_type: string;
+let some_type: t;
+let may_declare_type: t => bool;
 
 /* A thing without a path, of whose parts this is known. */
 let of_parts: Grammar.known_parts(IdTagged.IdTag.t) => t;

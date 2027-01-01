@@ -2011,6 +2011,12 @@ and uexp_to_info_map_core =
       m,
     );
   };
+  /* The scope of a binding, with the type that it brings along if it is a module's. */
+  let with_type_along = (p: Pat.t, scope) =>
+    switch (MPat.module_name(p)) {
+    | Some(x) => TypeDecl.bring_along(scope, x)
+    | None => scope
+    };
   /* The binding completed once its scope, of co-context [scope_co_ctx], is
      analyzed: the pattern as bound over it, and the definition as a fixpoint
      where it is recursive. */
@@ -4451,11 +4457,13 @@ and uexp_to_info_map_core =
     | Let(p, def, body) =>
       let (binder, def) = SugaredLet.desugar(p, def);
       let (b, m) = let_binding(~ctx, binder, def, m);
+      /* `module X = …` is this let too (ModuleExp). */
+      let ctx_scope = with_type_along(binder, b.ctx_scope);
       let (body, body_elab, m) =
-        go(~result, ~guide, ~ctx=b.ctx_scope, ~ana, body, m);
+        go(~result, ~guide, ~ctx=ctx_scope, ~ana, body, m);
       let (f, m) =
         let_finish(~ctx, ~user_pat=p, b, ~scope_co_ctx=body.co_ctx, m);
-      let leave = leaving(~inner=b.ctx_scope);
+      let leave = leaving(~inner=ctx_scope);
       add(
         ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
         ~elab_syn_ty=leave.typ(body.elab_syn_ty),
@@ -4894,7 +4902,9 @@ and uexp_to_info_map_core =
                 v.name
               )
             | ValueRoot(_) => None
-            | TypeRoot(x) => Ctx.lookup_tvar_as_written(ctx, x)
+            /* A module after the type can bring another of its name along. */
+            | TypeRoot(x) =>
+              Ctx.lookup_tvar_as_written(~declared_only=true, ctx, x)
             };
           switch (name) {
           | Some(x)
@@ -5374,7 +5384,7 @@ and uexp_to_info_map_core =
         let (c, m) =
           go_rest(
             ~changes=?Some((b.ctx_scope, changes)),
-            ~ctx=ctx_rest,
+            ~ctx=with_type_along(p, ctx_rest),
             ~siblings=with_these,
             m,
           );
@@ -5985,7 +5995,9 @@ and uexp_to_info_map_core =
       let holes = Mod.holes(items);
       let known =
         Known.members(
-          (holes.values ? [(Known.any_name, Known.hole)] : []) @ c.known,
+          (holes.values ? [(Known.any_name, Known.hole)] : [])
+          @ (holes.types ? [(Known.any_type, Known.some_type)] : [])
+          @ c.known,
         )
         |> leave.known;
       let closed =
@@ -8552,7 +8564,7 @@ and resolved_utyp_to_info_map_once =
           let may_name = () => {
             let holes = Sig.holes(Sig.items(s));
             switch (step) {
-            | Some(TypeStep) => holes.types
+            | Some(TypeStep) => Typ.may_declare_type(ctx, t.ty, s)
             | Some(ModuleStep) => holes.values
             | None => holes.types || holes.values
             };
@@ -9250,6 +9262,7 @@ and utpat_to_info_map =
                   written_at: TPat.place_of_name(param),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
+                  along: None,
                 },
               )
             | None => ctx
@@ -9297,6 +9310,7 @@ and utpat_to_info_map =
                   written_at: TPat.place_of_name(tp),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
+                  along: None,
                 },
               )
             | None => ctx

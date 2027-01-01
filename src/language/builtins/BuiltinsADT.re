@@ -1202,6 +1202,7 @@ let create_type_alias =
     written_at: None,
     kind: Ctx.Singleton(typ),
     typ_kind: TypKind.of_param_count(List.length(params)),
+    along: None,
   });
 
 /* Product types: names to annotate with, but no constructors. */

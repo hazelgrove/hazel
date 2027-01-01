@@ -75,6 +75,10 @@ let declared_by: t => option((string, TyVar.t));
 /* The id of the name that declares a value member, `Id.invalid` where nothing
    in the program does. */
 let value_name_id: (list(t), string) => option(Id.t);
+/* The id of the binder that declares a type member. */
+let type_name_id: (list(t), string) => option(Id.t);
+/* Whether the item is `module name : …`. */
+let declares_module: (string, t) => bool;
 /* Apply [f] to an item's type (the arguments of a scoped hole), keeping its
    form (`let`, `type` or `module`). An item written without a type, `let x`,
    is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed

@@ -901,6 +901,7 @@ let bind_tvar_tests = {
     written_at: IdTagged.place_of_id(id),
     kind: Abstract,
     typ_kind: TypKind.Type,
+    along: None,
   };
   let in_scope = names =>
     List.fold(names, ~init=Ctx.empty, ~f=(ctx, name) =>
@@ -2242,6 +2243,7 @@ let show_vars_in_tests = {
           written_at: Some(Id.mk()),
           kind: Abstract,
           typ_kind: TypKind.Type,
+          along: None,
         },
       )
     );
@@ -2754,6 +2756,7 @@ let diff_tests = (
               written_at: None,
               kind: Singleton(Typ.fresh(List(Typ.fresh(Atom(Atom.Int))))),
               typ_kind: TypKind.Type,
+              along: None,
             },
           );
         let static_typ = Typ.fresh(List(Typ.fresh(Atom(Atom.Int))));
@@ -2788,6 +2791,7 @@ let diff_tests = (
                     ]),
                   ),
                 ),
+              along: None,
             },
           );
         let string_typ = Typ.fresh(Atom(Atom.String));
@@ -2848,6 +2852,7 @@ let diff_tests = (
               written_at: None,
               typ_kind: TypKind.Type,
               kind,
+              along: None,
             },
           );
         let ctx =
@@ -2886,6 +2891,7 @@ let diff_tests = (
               written_at: None,
               typ_kind: TypKind.Type,
               kind,
+              along: None,
             },
           );
         let ctx =
@@ -4392,6 +4398,7 @@ let type_function_tests = {
                 written_at: None,
                 kind: Abstract,
                 typ_kind: Arrow([Type], Type),
+                along: None,
               },
             );
           List.iter(
@@ -4872,6 +4879,7 @@ let own_binder_tests = {
                 id,
                 kind: Abstract,
                 typ_kind: TypKind.Type,
+                along: None,
               },
             );
           check(

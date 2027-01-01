@@ -1392,6 +1392,22 @@ let rec bind_members =
 
 let to_member_refs = (~siblings) => bind_members(~siblings, ());
 
+/* No item declares the type that a module brings along, so a closed signature has
+   the path that it is short for. */
+let write_out_along =
+    (~siblings: Ctx.TyVarMap.t(Grammar.member_root), ctx, ty: t): t =>
+  Ctx.TyVarMap.is_empty(siblings)
+    ? ty
+    : List.fold(mentioned_vars(ty), ~init=ty, ~f=(ty, x) =>
+        switch (Ctx.lookup_tvar_entry(ctx, x)) {
+        | Some({ along: Some(m), kind: Singleton(path), _ })
+            when Ctx.TyVarMap.mem(siblings, m) =>
+          subst(path, TPat.fresh(Var(x)), ty)
+        | Some(_)
+        | None => ty
+        }
+      );
+
 /* An exported value can depend on a module exported alongside it.
    Keep a reference relative to this signature even inside another. */
 let bind_paths = (~siblings, ty: t): t =>
@@ -1548,6 +1564,7 @@ let bind =
       written_at: TPat.place_of_name(tp),
       kind,
       typ_kind,
+      along: None,
     },
   );
 
@@ -1750,6 +1767,7 @@ let bind_apart =
           in_term: name,
           id: Id.invalid,
           written_at: TPat.place_of_name(b),
+          along: None,
         },
       )
     | None => ctx
@@ -2053,6 +2071,7 @@ let keep_written =
           written_at: TPat.place_of_name(b),
           kind,
           typ_kind: TypKind.of_param_count(arity),
+          along: None,
         },
       )
     | None => ctx
@@ -5099,6 +5118,102 @@ let folded_member = (ctx, ty): option((t, t, string)) =>
   | _ => None
   };
 
+/* What is known of the thing at a path, by the entry of the name that it starts
+   at, or of the thing that this is a second name of. */
+let rec known_at = (ctx, path: t): Known.t => {
+  let first = (k: Known.t) =>
+    switch (k) {
+    | { at: Some(other), parts: Nothing }
+        when !Known.is_a_hole(other) && !equal(other, path) =>
+      known_at(ctx, other)
+    | _ => k
+    };
+  switch (path.term) {
+  | Parens(p)
+  | Projector(_, p) => known_at(ctx, p)
+  | Var(x) =>
+    Ctx.lookup_var_named(ctx, x)
+    |> Option.value_map(~default=Known.nothing, ~f=(v: Ctx.var_entry) =>
+         first(v.known)
+       )
+  | Path(Hidden({ known, _ })) => first(known)
+  | Path(Select(p, ModuleStep, { term: Label(name), _ })) =>
+    first(Known.member(known_at(ctx, p), name))
+  /* A view says what it shows, and what a call gives is known by its type. */
+  | _ => Known.nothing
+  };
+};
+
+/* Whether the module at [path], of this signature, may still have types that the
+   signature does not show, as an item of one of the two is a hole. */
+let may_declare_type = (ctx, path, s: Grammar.signature(IdTagged.IdTag.t)) =>
+  Sig.holes(Sig.items(s)).types
+  || Known.may_declare_type(known_at(ctx, path));
+
+/* RULE (#4106). Which type the module [path] brings along as [x], the name that it is
+   bound by: its type member [x], as the path [path.x]. A module at `?`, or with an
+   unfinished item, may have one, and then the path is `?`. None if it has none.
+
+   This is the one answer for a definition and an item (TypeDecl.bring_along) and for
+   a longer path ([at_member]). */
+type along = {
+  path: t,
+  /* The binder of the type member, if there is one. */
+  declared_at: option(Id.t),
+};
+let type_along = (ctx, path, x): option(along) => {
+  let* ty = path_value_type(ctx, path);
+  let brought = declared_at =>
+    Some({
+      path: project(path, [x]),
+      declared_at,
+    });
+  switch (signature_head(ctx, ty)) {
+  | Some((_, s)) =>
+    switch (Sig.type_name_id(Sig.items(s), x)) {
+    | Some(_) as id => brought(id)
+    | None => may_declare_type(ctx, path, s) ? brought(None) : None
+    }
+  | None =>
+    switch (term_of(head(ctx, ty))) {
+    | Unknown(_) => brought(None)
+    /* No other type is a module's. */
+    | _ => None
+    }
+  };
+};
+
+/* RULE (#4106). From outside, the type `G.X` stands for `G.X.X` if G has no type X
+   itself, and its module X has one or may have one. G does not get a type member by
+   that: this only reads the path. The module `G.X`, if it is so. [site]: the path as
+   written. */
+let at_member = (~site: t, ctx, path, x): option(t) => {
+  let* ty = path_value_type(ctx, path);
+  let* (_, s) = signature_head(ctx, ty);
+  let items = Sig.items(s);
+  let* () =
+    Option.some_if(
+      Option.is_none(Sig.type_name_id(items, x))
+      && List.exists(items, ~f=Sig.declares_module(x))
+      && !may_declare_type(ctx, path, s),
+      (),
+    );
+  let inner = {
+    let label =
+      IdTagged.derived(
+        ~salt="along-label",
+        rep_id(site),
+        (Label(x): Label.term),
+      );
+    IdTagged.derived(
+      ~salt="along-module",
+      rep_id(site),
+      Grammar.Path(Select(path, ModuleStep, label)),
+    );
+  };
+  Option.some_if(Option.is_some(type_along(ctx, inner, x)), inner);
+};
+
 /* Only paths in annotations can read a value name. Look through nested
    holes, which can contain expressions with annotations of their own.
    VALID for good: this depends only on the written type. */
@@ -5155,6 +5270,17 @@ let entry_of_arg = (ty: t): TupleEntry.t(t) =>
   | _ => Unlabeled(ty)
   };
 
+/* Whether an item of a signature has a name that is left as written for a module
+   before it, which may bring a type of that name along. */
+let names_type_along = (ctx, item: Sig.t) =>
+  Option.exists(Sig.typ_of_item(item), ~f=ty =>
+    List.exists(mentioned_vars(ty), ~f=x =>
+      Option.is_none(TyVar.site(x))
+      && Option.exists(Ctx.lookup_tvar_entry(ctx, x), ~f=({ along, _ }) =>
+           Option.is_some(along)
+         )
+    )
+  )
 let rec resolve_vars =
         (~in_hole=false, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   /* Only a value can root a module path. All selections in its
@@ -5215,7 +5341,14 @@ let rec resolve_vars =
         },
       )
     | Path(Select(left, kind, label)) =>
-      return(Path(Select(module_prefix(left), kind, label)) |> rewrap)
+      let left = module_prefix(left);
+      let left =
+        switch (kind, label.term) {
+        | (TypeStep, Label(x)) =>
+          Option.value(at_member(~site=ty, ctx, left, x), ~default=left)
+        | (TypeStep | ModuleStep, _) => left
+        };
+      return(Path(Select(left, kind, label)) |> rewrap);
     | Poly(tp, body) =>
       let (tp, body) = under(tp, body);
       return(Poly(tp, body) |> rewrap);
@@ -5317,9 +5450,15 @@ and resolve_vars_in_decl =
    signature is still source. Like the other local binders, its items
    must still work when a step copies them with fresh ids. */
 and resolve_vars_in_items =
-    (~in_hole, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
+    (~in_hole, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) => {
+  let types = Hashtbl.create((module String));
   Sig.declarations(items)
-  |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
+  |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) => {
+       switch (declares) {
+       | Some((label, _)) when Sig.declares_type(item) =>
+         Hashtbl.set(types, ~key=label, ~data=())
+       | _ => ()
+       };
        switch (item.term) {
        | SigType(tp, Some(def)) when in_hole && Option.is_some(declares) =>
          let (ctx, tp, def) = resolve_vars_in_decl(~on_line, ctx, tp, def);
@@ -5352,6 +5491,8 @@ and resolve_vars_in_items =
        | MultiHole(_) =>
          let item: Sig.t =
            switch (item.term) {
+           /* What the line quantifies is not known before such a name is. */
+           | SigLet(_) when names_type_along(ctx, item) => item
            | SigLet(p) => {
                ...item,
                term: SigLet(on_line(ctx, p)),
@@ -5378,9 +5519,33 @@ and resolve_vars_in_items =
              |> fst
            | _ => ctx
            };
+         /* Only closing the signature tells whether a module brings a type of its
+            name along (TypeDecl.sig_item_scopes). Until then the name stays as it is
+            written, unless a type of the signature has it. */
+         let below =
+           switch (item.term, declares) {
+           | (SigModule(_), Some((label, _))) when !Hashtbl.mem(types, label) =>
+             let name = TyVar.of_written(label);
+             Ctx.is_base_typ(name)
+               ? below
+               : Ctx.extend_tvar(
+                   below,
+                   {
+                     name,
+                     in_term: name,
+                     id: Sig.rep_id(item),
+                     written_at: None,
+                     kind: Abstract,
+                     typ_kind: Unknown,
+                     along: Some(name),
+                   },
+                 );
+           | _ => below
+           };
          (below, item');
-       }
-     )
+       };
+     });
+}
 /* resolve_vars in the types of an expression that is part of a type. A name
    that the expression binds itself is left to statics, which names it when it
    checks the expression, as are the names that a signature's line in it

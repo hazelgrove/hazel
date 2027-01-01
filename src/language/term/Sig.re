@@ -344,6 +344,40 @@ let value_name_id = (items: list(t), name: Var.t): option(Id.t) =>
   List.filter_map(items, ~f=declared_value)
   |> List.Assoc.find(_, name, ~equal=String.equal);
 
+let type_name_id = (items: list(t), name: Var.t): option(Id.t) =>
+  List.find_map(items, ~f=item =>
+    switch (item.term) {
+    | SigType(tp, _) =>
+      TermBase.TPat.head_name_of(tp)
+      |> Option.bind(~f=x =>
+           Option.some_if(
+             String.equal(TyVar.written(x), name),
+             IdTagged.rep_id(tp),
+           )
+         )
+    | SigLet(_)
+    | SigModule(_)
+    | SigHole(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => None
+    }
+  );
+
+let declares_module = (name: Var.t, item: t) =>
+  switch (item.term) {
+  | SigModule(_) =>
+    Option.exists(declared_value(item), ~f=((x, _)) =>
+      String.equal(x, name)
+    )
+  | SigType(_)
+  | SigLet(_)
+  | SigHole(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => false
+  };
+
 /* Apply [f] to an item's type (the arguments of a scoped hole), keeping its
    form (`let`, `type` or `module`). An item written without a type, `let x`,
    is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed

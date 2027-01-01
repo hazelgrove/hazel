@@ -53,6 +53,17 @@ let part_of = (k, part) =>
     }
     : part;
 let any_name = "";
+/* It is no thing, so it has no place among those of the module. */
+let any_type = " type";
+let some_type = of_parts(Result(hole));
+let may_declare_type = ({ parts, _ }: t) =>
+  switch (parts) {
+  | Members(ks) => List.Assoc.mem(ks, any_type, ~equal=String.equal)
+  | Nothing
+  | Entries(_)
+  | Result(_)
+  | Elements(_) => false
+  };
 let entry = (k: t, i) =>
   part_of(
     k,

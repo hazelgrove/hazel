@@ -163,6 +163,7 @@ let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
           written_at: None,
           kind: Abstract,
           typ_kind,
+          along: None,
         },
       )
     );

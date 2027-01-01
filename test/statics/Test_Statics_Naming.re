@@ -1992,6 +1992,7 @@ let with_unnameable = (ctx: Ctx.t, ty: Typ.t): Ctx.t =>
               id: Id.mk(),
               kind: Singleton(Typ.temp(Var(x))),
               typ_kind: Unknown,
+              along: None,
             },
           )
         : ctx;

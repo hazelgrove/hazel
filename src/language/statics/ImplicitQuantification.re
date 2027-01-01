@@ -414,6 +414,12 @@ let resolve_written = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
     ty,
   );
 
+let resolve_item = (ctx: Ctx.t, item: Sig.t): Sig.t =>
+  switch (resolve_written(ctx, Typ.temp(Sig(Open([item]))))) {
+  | { term: Sig(Open([item])), _ } => item
+  | _ => item
+  };
+
 /* A capitalized name is parsed as a constructor, but may refer to a
    bound variable (e.g. a module `module M = ...`). Only treat it as a
    constructor introduction form when no variable binding shadows it. */
@@ -1117,6 +1123,7 @@ let call_otherwise =
               | None => Singleton(Unknown(Internal) |> Typ.temp)
               },
             typ_kind: Unknown,
+            along: None,
           },
         );
       | Some(_)

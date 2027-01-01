@@ -21,6 +21,36 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
     Option.value(binding, ~default=Ctx.Singleton(decl.typ)),
   );
 
+let bring_along = (ctx: Ctx.t, x: Var.t): Ctx.t =>
+  switch (Ctx.lookup_var(ctx, x)) {
+  | Some({ name, id, _ }) when !Ctx.is_base_typ(TyVar.of_written(x)) =>
+    switch (Typ.type_along(ctx, Typ.temp(Var(name)), x)) {
+    | None => ctx
+    | Some({ path, declared_at }) =>
+      let site =
+        switch (TyVar.site(name)) {
+        | Some(Binder(id) | PathRoot(id)) => id
+        | Some(Builtin)
+        | None => id
+        };
+      Ctx.extend_tvar(
+        ctx,
+        {
+          /* Apart from the module's own name, which the path starts at. */
+          name: TyVar.at(x, Binder(Id.derive(~salt="type-along", site))),
+          in_term: TyVar.of_written(x),
+          id: Option.value(declared_at, ~default=id),
+          written_at: None,
+          kind: Singleton(path),
+          typ_kind: Kinding.kind_of_typ(ctx, path),
+          along: Some(name),
+        },
+      );
+    }
+  | Some(_)
+  | None => ctx
+  };
+
 let bind_params = (ctx, params) =>
   Typ.bind_binders(~skip_base=true, ctx, params);
 
@@ -520,13 +550,51 @@ and sig_item_scopes_in =
     Sig.declarations(items),
     ~init=(ctx, Ctx.TyVarMap.empty),
     ~f=((ctx, siblings), (written, declares)) => {
-      let refer = Typ.to_member_refs(~siblings);
+      /* What the modules before it bring along is known only now that they are read:
+         its names that were left as written, and its paths through them. */
+      let written = {
+        let is_left = x =>
+          Option.is_none(TyVar.site(x))
+          || Option.exists(
+               Ctx.TyVarMap.find(siblings, x),
+               ~f=
+                 fun
+                 | Grammar.ValueRoot(_) => true
+                 | TypeRoot(_) => false,
+             );
+        !Ctx.TyVarMap.is_empty(siblings)
+        && Option.exists(Sig.typ_of_item(written), ~f=ty =>
+             List.exists(Typ.mentioned_vars(ty), ~f=is_left)
+           )
+          ? ImplicitQuantification.resolve_item(ctx, written) : written;
+      };
+      let refer = ty =>
+        Typ.write_out_along(~siblings, ctx, ty)
+        |> Typ.to_member_refs(~siblings);
       /* The bindings for the items after this one. */
       let after = ctx =>
         switch (declares) {
         | Some((label, name)) =>
           let root: Grammar.member_root =
             Sig.declares_type(written) ? TypeRoot(label) : ValueRoot(label);
+          /* A type that the signature has already goes on being meant. */
+          let ctx =
+            switch (written.term) {
+            | SigModule(_)
+                when
+                  !
+                    Option.exists(
+                      Ctx.lookup_tvar_as_written(ctx, label),
+                      ~f=t =>
+                      Option.equal(
+                        Grammar.equal_member_root,
+                        Ctx.TyVarMap.find(siblings, t),
+                        Some(TypeRoot(label)),
+                      )
+                    ) =>
+              bring_along(ctx, label)
+            | _ => ctx
+            };
           (ctx, Ctx.TyVarMap.set(siblings, ~key=name, ~data=root));
         | None => (ctx, siblings)
         };
