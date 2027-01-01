@@ -233,11 +233,35 @@ module Persist = {
   };
 
   let save_left = (prefix: string, ~from: Model.t, to_: Model.t): unit => {
+    /* A stream chunk changes the agent record on an already stored slide.
+       Only reuse the stored editor if it was off screen under this name. */
+    let editor_stored = (sp: Scratchpad.t, editor) =>
+      switch (Model.index_of_id(sp.id, from)) {
+      | Some(i) when i != from.current =>
+        let old = List.nth_exn(from.scratchpads, i);
+        !old.dormant
+        && String.equal(old.name, sp.name)
+        && (
+          switch (old.kind) {
+          | Code(code) => phys_equal(code.editor, editor)
+          | Drv(_) => false
+          }
+        );
+      | Some(_)
+      | None => false
+      };
+    let save = (sp: Scratchpad.t) =>
+      switch (sp.kind) {
+      | Code({ editor, agent }) when !sp.dormant && editor_stored(sp, editor) =>
+        AgentPersist.save_if_changed(~autosave=false, prefix, sp.name, agent)
+      | Code(_)
+      | Drv(_) => save_slide(~autosave=false, prefix, sp)
+      };
     Store.off_screen_unsaved(
       ~from=(from.current, from.scratchpads),
       (to_.current, to_.scratchpads),
     )
-    |> List.iter(~f=save_slide(~autosave=false, prefix));
+    |> List.iter(~f=save);
     /* Undo can go back to before the slide was first opened: its placeholder
        will be hydrated from the store. */
     let left = List.nth_exn(from.scratchpads, from.current);

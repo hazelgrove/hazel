@@ -421,6 +421,59 @@ let replay_timeline = () => {
   check(int, "all entries replayed", 0, List.length(done_.future_log));
 };
 
+let background_stream = () => {
+  let prefix = "scratch-stream";
+  let model = scratch_model();
+  let first = List.hd_exn(model.scratchpads);
+  let agent = agent_of(first);
+  let busy = {
+    ...agent,
+    awaiting_response: Some(agent.chat_system.current),
+    main_llm_seq: 1,
+  };
+  let kind: SM.Scratchpad.kind =
+    switch (first.kind) {
+    | Code(slide) =>
+      Code({
+        ...slide,
+        agent: busy,
+      })
+    | Drv(_) => fail("expected code")
+    };
+  let from = {
+    ...model,
+    scratchpads: [
+      {
+        ...first,
+        kind,
+      },
+      ...List.tl_exn(model.scratchpads),
+    ],
+  };
+  let away = update(SwitchSlide(1), from);
+  SM.Persist.save_left(prefix, ~from, away);
+  let stored = () =>
+    Web.HazelDB.kv_get(SM.Persist.slide_key(prefix, first.name))
+    |> Option.value_exn;
+  let before = stored();
+  let after =
+    update(
+      AgentAction(
+        first.id,
+        StreamDelta(agent.chat_system.current, 1, "a", ""),
+      ),
+      away,
+    );
+  SM.Persist.save_left(prefix, ~from=away, after);
+  check(
+    string,
+    "chunk received",
+    "a",
+    agent_of(List.hd_exn(after.scratchpads)).pending_assistant_content,
+  );
+  check(bool, "same serialized editor", true, phys_equal(before, stored()));
+};
+
 let tests = (
   "ScratchMode.agent",
   [
@@ -428,6 +481,11 @@ let tests = (
       "timeline log replay",
       `Slow,
       TestStore.with_clean_store(replay_timeline),
+    ),
+    test_case(
+      "background stream leaves stored editor alone",
+      `Quick,
+      TestStore.with_clean_store(background_stream),
     ),
     test_case("hidden test results", `Quick, hidden_results(~undo=false)),
     test_case(
