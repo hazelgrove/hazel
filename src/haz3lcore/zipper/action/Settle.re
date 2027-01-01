@@ -382,11 +382,12 @@ let settle =
 let go = settle(~is_step=false);
 let step = (~was, z, ~root) => settle(~is_step=true, ~was, z, ~root);
 
-let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
+let trigger =
+    (~on_projector=?, ~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let expanded = Triggers.insert(~ci, z);
+    let expanded = Triggers.insert(~on_projector?, ~ci, z);
     loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
   };
 
@@ -397,6 +398,7 @@ let type_text =
       ~auto_indent=true,
       ~apart=false,
       ~defer_triggers=false,
+      ~on_projector=?,
       cs,
       z: Zipper.t,
       ~root,
@@ -422,7 +424,8 @@ let type_text =
                | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))
                | None => z'
                };
-             defer_triggers ? z' : trigger(~loading, z', ~root);
+             defer_triggers
+               ? z' : trigger(~on_projector?, ~loading, z', ~root);
            }),
       cs,
       Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),
