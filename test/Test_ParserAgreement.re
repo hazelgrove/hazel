@@ -396,6 +396,8 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     (path_arguments, "x : A (", ")"),
     (path_arguments, "x : (", ")"),
     (typ, "type t =", "in 1"),
+    (typ_entries, "type t = ^^fold(¿) ,", "in 1"),
+    (typ_entries, "use", ", ^^fold(¿) in 1"),
     (typ, "let x :", "= 1 in 2"),
     (typ, "fun x :", "-> 1"),
     (typ, "case 1 | x :", "=> 1 end"),
@@ -553,6 +555,7 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  ("Folded grout in a tuple type", ["type T = ^^fold(¿), Int in 1"]),
   (
     "a gap separates a trigger from its parentheses or pads its argument",
     [
@@ -868,6 +871,16 @@ let agree = [
   (
     "only gaps at the edges of a projector argument prevent expansion",
     ["^^fold(y)", "^^slider(1)", "^^fold((y ))", "^^fold(x #c# + y)"],
+  ),
+  (
+    "a type definition owns its commas up to the next member",
+    [
+      "module M = {type T = Int, Bool} in 1",
+      "module M : {type T = Int, Bool} = {} in 1",
+      "{type T = a=Int, b=Bool -> Int; let x = 1}",
+      "type S = {type T = a=Int, b=Bool -> Int; type U} in 1",
+      "{let x = 1 : Int, true}",
+    ],
   ),
   (
     "a call in a type path can take a nested tuple of literals",
