@@ -130,9 +130,6 @@ let map_eager = (~delayed=ignore, ~leaf, ~changed, def) => {
     | Asc(inner, ty) => wrap(Asc(go(inner), ty))
     | Dot(inner, label) => wrap(Dot(go(inner), label))
     | Tuple(es) => wrap(Tuple(List.map(es, ~f=TupleEntry.map(go))))
-    /* A list evaluates each entry but leaves function bodies delayed,
-       just like a tuple. Keep the same boundary when sharing leaves. */
-    | ListLit((xs,ty)) => wrap(ListLit((List.map(xs, ~f=go),ty)))
     /* Only functions delay their bodies. */
     | _ when is_fun(e) =>
       delayed(e);
