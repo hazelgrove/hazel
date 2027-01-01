@@ -1005,6 +1005,8 @@ f|},
         let second =
           switch (Exp.strip_wrappers(exp).term) {
           | Tuple([_, Unlabeled(entry)]) => entry
+          /* Planting a separate error on the second entry requires this
+             exact pair shape. Any other fixture must fail the test. */
           | _ => Alcotest.fail("expected a pair")
           };
         let plant = (info_map, e) => {
