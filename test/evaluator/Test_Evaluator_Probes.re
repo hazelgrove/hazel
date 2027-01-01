@@ -619,20 +619,30 @@ let binder_sampled_once = (samples, binder: list(Pat.t)) => {
      );
 };
 
-/* Every call samples its parameter with its argument: together the two
-   functions see each number from the first argument down to zero once. */
+/* Starting at e, successive calls alternate between the two parameters. */
 let calls_sample_arguments = (samples, depth, parameters: list(Pat.t)) => {
-  let seen =
-    List.concat_map(parameters, ~f=samples)
-    |> List.map(~f=(s: Sample.t) => format_sample_value(s.value))
-    |> List.sort(~compare=String.compare);
-  let expected = List.init(depth + 1, ~f=Int.to_string);
-  List.equal(String.equal, seen, expected)
-  || QCheck.Test.fail_reportf(
-       "calls_sample_arguments: the parameters were sampled with [%s], expected [%s]",
-       String.concat(~sep=", ", seen),
-       String.concat(~sep=", ", expected),
-     );
+  let (even_calls, odd_calls) =
+    List.init(depth + 1, ~f=i => depth - i)
+    |> List.partition_tf(~f=n => (depth - n) mod 2 == 0);
+  let check_calls = (name, p, calls) => {
+    let seen =
+      List.rev_map(samples(p), ~f=(s: Sample.t) =>
+        format_sample_value(s.value)
+      );
+    let expected = List.map(calls, ~f=Int.to_string);
+    List.equal(String.equal, seen, expected)
+    || QCheck.Test.fail_reportf(
+         "calls_sample_arguments: %s saw [%s], expected [%s]",
+         name,
+         String.concat(~sep=", ", seen),
+         String.concat(~sep=", ", expected),
+       );
+  };
+  switch (List.rev(parameters)) {
+  | [e, o] =>
+    check_calls("e", e, even_calls) && check_calls("o", o, odd_calls)
+  | _ => QCheck.Test.fail_report("Expected two countdown parameters")
+  };
 };
 
 /* The patterns written in the binder of the program's `let`, and the parameters
@@ -850,9 +860,9 @@ f(5)|},
     [(0, 1)],
   ),
   ...QuickAndSlow.law(
-       ~quick=5,
+       ~quick=3,
        ~count=200,
-       "The binder of two recursive functions samples once, their parameters once a call",
+       "The binder of two recursive functions samples once, each parameter sees its own arguments in order",
        QCheck.make(~print=snd, gen_countdown),
        check_countdown,
      ),
