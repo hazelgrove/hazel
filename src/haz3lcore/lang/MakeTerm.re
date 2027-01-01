@@ -2791,13 +2791,14 @@ and unsorted =
     | Grout(_) => []
     | Projector({ id, kind, model, syntax, _ } as pr) =>
       let _ = log_projector(pr);
-      let sort = Piece.sort(syntax) |> fst;
+      /* A literal has expression sort on its own, even in a type path. */
+      let sort = inside == `Argument ? sort : Piece.sort(syntax) |> fst;
       let seg = Piece.unparenthesize(syntax);
       let level = level_of(seg);
       let holes = lazy(sorts_of_holes(sort, seg));
       let inner =
         Trampoline.run(
-          go_s(~holes, sort, skel_of(~sort=Exp, level), level),
+          go_s(~holes, ~inside, sort, skel_of(~sort=Exp, level), level),
         );
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
@@ -2898,6 +2899,13 @@ and unsorted =
     | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => s
     };
 
+  /* Commas and labels keep the enclosing call's argument position. */
+  let operand_inside =
+    switch (Aba.first_a(root)) {
+    | Tile({ form: Compound(Comma | TupleLabeled), _ })
+        when inside == `Argument => `Argument
+    | _ => `Other
+    };
   // maintaining this alternating ordered structure
   // for handling incomplete forms later
   let tiles =
@@ -2906,7 +2914,15 @@ and unsorted =
          let (_, s_l) = Piece.nib_sorts(p_l);
          let (s_r, _) = Piece.nib_sorts(p_r);
          let s = s_l == s_r ? s_l : Sort.Any;
-         Trampoline.run(go_s(~holes, operand_sort(s, kid), kid, level));
+         Trampoline.run(
+           go_s(
+             ~holes,
+             ~inside=operand_inside,
+             operand_sort(s, kid),
+             kid,
+             level,
+           ),
+         );
        })
     |> Aba.map_a(p
          // TODO throw proper exception
@@ -2926,8 +2942,8 @@ and unsorted =
     let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
-  let operand = (sort, child) =>
-    Trampoline.Next(() => go_s(~holes, sort, child, level));
+  let operand = (~inside=`Other, sort, child) =>
+    Trampoline.Next(() => go_s(~holes, ~inside, sort, child, level));
   switch (skel) {
   | Op(_) => Trampoline.return(Op(tiles))
   | Pre(_, r) =>
@@ -2938,8 +2954,10 @@ and unsorted =
     Trampoline.return(Post(left, tiles));
   | Bin(l, _, r) =>
     /* Preserve the evaluation order of the constructor arguments. */
-    let.trampoline right = operand(operand_sort(r_sort, r), r);
-    let.trampoline left = operand(operand_sort(l_sort, l), l);
+    let.trampoline right =
+      operand(~inside=operand_inside, operand_sort(r_sort, r), r);
+    let.trampoline left =
+      operand(~inside=operand_inside, operand_sort(l_sort, l), l);
     Trampoline.return(Bin(left, tiles, right));
   };
 };

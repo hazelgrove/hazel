@@ -276,7 +276,7 @@
   (alias ../scripts/test_check_test_linkage)))
 
 (cram
- (applies_to test_slow_parse)
+ (applies_to test_slow_parse test_cli_lines)
  (deps
   ../src/CLI/cli.bc.js
   ../src/CLI/polyfill.js
@@ -287,16 +287,25 @@
 ; machine. The script tests under scripts/ also run with @scripts/runtest.
 
 (alias
- (name test-quick-support)
+ (name test-support-quick)
  (deps
   (alias test-linkage)
   (alias test-run-node)
   (alias test_slow_parse)))
 
+; The full CI matrix runs test-support directly, without the runtest alias.
+
+(alias
+ (name test-support)
+ (deps
+  (alias test-support-quick)
+  (alias test-small-stack)
+  (alias test_cli_lines)))
+
 (alias
  (name test-quick)
  (deps
-  (alias test-quick-support)
+  (alias test-support-quick)
   (alias ../scripts/test_gen_bisect_exclude)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
@@ -325,14 +334,6 @@
      RUNNER_STANDIN_JS
      %{dep:runner_standin.bc.js}
      (run node --test --test-reporter=dot %{dep:test_run_node.js}))))))
-
-; The full CI matrix runs test-support directly, without the runtest alias.
-
-(alias
- (name test-support)
- (deps
-  (alias test-quick-support)
-  (alias test-small-stack)))
 
 (alias
  (name runtest)
