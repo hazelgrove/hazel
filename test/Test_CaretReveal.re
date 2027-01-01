@@ -572,6 +572,7 @@ module Breadcrumbs = {
           index,
         },
       },
+      ~measured=Haz3lcore.Measured.empty,
       ~info_map=Haz3lcore.Id.Map.empty,
       ~indicated_id=None,
     );
