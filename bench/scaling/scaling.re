@@ -146,6 +146,9 @@ let known: list(exception_) = {
     /* What is known of a module is one object for each that is in it, and all of
        them are gone through where it gets a name (Path.bind). */
     hold(2., Statics, ["module held twice", "hidden module held twice"]),
+    /* Even before the call, each binding has the nested type of the
+       preceding pairs. The call must not visit both copies recursively. */
+    hold(2., Statics, ["shared tuple argument"]),
     /* The same where the function ends (Path.result), and an edit runs statics again. */
     hold(2., Statics, ["functor of two parameters holds twice"]),
     hold(2., Edit, ["functor of two parameters holds twice"]),
@@ -186,6 +189,7 @@ let known: list(exception_) = {
    goes into a type hole. And those that are one type, and a use of it. */
 let statics_only = [
   "nested type holes",
+  "shared tuple argument",
   "doubled entries",
   "doubled entries, of a hole",
   "doubled entries, of a variable",

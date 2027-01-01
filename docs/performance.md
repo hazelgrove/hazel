@@ -59,9 +59,12 @@ bench/perf-compare.sh "$(git merge-base HEAD origin/dev)"
 The check runs on ready pull requests into `dev`, including retargeted
 branches. To repeat it for a same-repository pull request, use **Run
 workflow** or `gh workflow run perf-report.yml -f pr=NUMBER`. The job
-summary shows every stage. The PR comment lists only changed stage counts
-and benchmark errors. A significant change is advisory. The required
-checks above still apply.
+summary shows every stage. The PR comment leaves out unchanged stage
+counts. Both put regressions first and fold improvements under **Better**.
+For example, if only `sum-type/cold/read` does 10% more work, it leads
+both reports. A comparison of a build with itself should have no worse
+or better rows. A significant change is advisory. The required checks
+above still apply.
 
 ### What decides
 
@@ -95,19 +98,32 @@ inside the bundle. A recursive function compiled to a loop might have just
 one entry. Counting blocks also sees the work inside that loop.
 
 As in the scaling check, the optimizing compilers and bytecode flushing are
-off and the random seed for syntax ids is fixed. Each let size, `rich`, list
-pastes, tuple pastes and `eval-bench` get separate processes so their memo
-tables cannot affect one another. Before measuring, each process opens a
-two-binding program to initialize shared state such as the builtins' context.
-Cold programs still have fresh ids. Use the same Node version and compiler
-flags on both sides. The harness test also runs without a filter and checks
-that the counting families cover every benchmark.
+off and the random seed for syntax ids is fixed. Each editor program, `rich`,
+list pastes, tuple pastes and `eval-bench` get separate processes so their
+memo tables cannot affect one another. Up to three counters run at once.
+Each process first opens a two-binding program to initialize shared state
+such as the builtins' context. Warm-up runs skip coverage snapshots and
+heap samples. Cold programs still have fresh ids. Use the same Node version
+and compiler flags on both sides.
+
+The editor programs include `let100` and `let500` plus four examples.
+
+* `labeled-records` maps a cost function over 25 records and calls it
+  with reordered arguments.
+* `module` defines 50 members and uses ten of them.
+* `sum-type` matches all 25 constructors, using the scaling check's generator.
+* `nested-functions` chains seven annotated functions, each six levels deep.
+
+The harness reports these names with the `rich` sample. The smoke test
+checks that every stage runs and compares the filters with an unfiltered
+run. A complete editor program with static errors is reported as skipped.
+The intermediate state between deletion and insertion can have holes.
 
 | Input | Stages |
 |---|---|
-| `let100`, `let500`, `rich` cold | Read text into a zipper, make the term, run statics, then build syntax from that statics result. The statics pass can reuse the term. |
-| `let100`, `let500` move and edit | Count move, delete 0 and insert 1 separately, with statics and syntax already prepared. Refresh both between keystrokes outside the count. After the move or replacement, measure statics and syntax on the changed zipper. |
-| Let-chain evaluation | Before the edit, evaluate and save the cache. After the edit, evaluate with that cache and the edited program's ids. Both use the worker's yielding evaluator. |
+| Editor programs and `rich` cold | Read text into a zipper, make the term, run statics, then build syntax from that statics result. The statics pass can reuse the term. Syntax includes measuring layout for display. Browser painting is outside the harness. |
+| Editor move and edit | Count move, delete 0 and insert 1 separately, with statics and syntax already prepared. Refresh both between keystrokes outside the count. After the move or replacement, measure statics and syntax on the changed zipper. |
+| Editor evaluation | Before the edit, evaluate and save the cache. After the edit, evaluate with that cache and the edited program's ids. Both use the worker's yielding evaluator. |
 | `rich` completion | Complete a partial module member after statics. The cold program also exercises polymorphism and exhaustive matching. |
 | `type-name` | Type the first two letters of a name, alone, after `1 + ` and after `true && `: the insertion, statics and the suggestions for each letter. |
 | Paste | Paste a list or tuple of 64 or 256 items into an empty editor, then make the term. |
