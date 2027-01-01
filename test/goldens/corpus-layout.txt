@@ -5304,8 +5304,7 @@ test min@<Int>(Up, 3, 5) == 3 end;
 # T is abstract, so other code can build a T only with empty and insert. #
 # If less is an ordering, every T is sorted. #
 module Sorted(
-  O
-  : Order(a)
+  O : Order(a)
 ) : {
   type T;
   let empty : T;
