@@ -124,7 +124,7 @@ let selections =
       | _ => false,
   );
 let brackets = List.filter(Form.delims, ~f=Token.is_opening_bracket);
-let quotes = ["#", "\"", "`"];
+let quotes = List.filter(characters, ~f=Token.is_string_or_comment_delim);
 let wraps = brackets @ quotes;
 let fragments =
   Form.delims @ ["x", "a", "1", "12", " ", "\n", "?", "# note #"] @ quotes;
