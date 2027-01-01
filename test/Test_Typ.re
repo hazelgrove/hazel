@@ -4102,9 +4102,45 @@ let forgotten_tests = {
       prod_entries([labeled("l" ++ i, int()), labeled("m", bool())]),
       IdTagged.FreshGrammar.Label.label("l" ++ i),
     );
+  let recursive = i =>
+    rec_(IdTagged.FreshGrammar.TPat.var("L"), prod([entry(i), var("L")]));
+  let argument = i =>
+    typ_param_ap(
+      typ_abs(IdTagged.FreshGrammar.TPat.var("a"), var("a")),
+      entry(i),
+    );
   (
     "Typ.normalize forgets",
     [
+      test_case(
+        "editing a number under a recursive alias",
+        `Quick,
+        () => {
+          let read = i => {
+            open Test_Statics_Prelude;
+            let src =
+              Printf.sprintf(
+                "type L(a) = +Ni +Co(a, L(a)) in let x : L(Int) = Co(%d, Ni) in x",
+                i,
+              );
+            check(
+              Alcotest.int,
+              src,
+              0,
+              List.length(errors(statics(parse_exp(src)))),
+            );
+          };
+          read(1);
+          let before = Typ.forms_held(Ctx.empty);
+          read(2);
+          check(
+            Alcotest.int,
+            "empty scope",
+            before,
+            Typ.forms_held(Ctx.empty),
+          );
+        },
+      ),
       test_case(
         "a value outside the normal scope",
         `Quick,
@@ -4127,7 +4163,12 @@ let forgotten_tests = {
         ],
         ~f=((scope, ctx)) =>
         List.map(
-          [("names that the type binds", bound), ("entries", entry)],
+          [
+            ("names that the type binds", bound),
+            ("entries", entry),
+            ("entries in recursive types", recursive),
+            ("entries in arguments", argument),
+          ],
           ~f=((what, make)) =>
           test_case(what ++ ", in the scope " ++ scope, `Quick, () =>
             check(
