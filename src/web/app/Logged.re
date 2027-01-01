@@ -214,9 +214,7 @@ module Update = {
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) =>
     try(apply(~import_log, ~get_log_and, ~schedule_action, action, model)) {
     | ExportFormat.Refused =>
-      Js_of_ocaml.Dom_html.window##alert(
-        Js_of_ocaml.Js.string(ExportFormat.message),
-      );
+      ExportFormat.alert();
       Updated.return_quiet(model);
     };
 

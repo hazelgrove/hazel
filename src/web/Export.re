@@ -49,21 +49,50 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
 };
 
 let to_json = all => ExportFormat.write(yojson_of_all(all));
-let read = (file, decode) =>
+let read_file = (file, decode) =>
   ExportFormat.read(json => decode(all_of_yojson(json)), file);
+
+/* Replay can follow an earlier import. Check those actions too, before
+   replacing the page or exporting a log that could not be replayed. */
+let rec decode_log = data =>
+  try({
+    let entries = data |> Sexplib.Sexp.of_string |> ActionLog.Entry.s_of_sexp;
+    List.iter(
+      entries,
+      ~f=
+        fun
+        | (_, Globals(FinishImportAll(Some(file)))) =>
+          read_file(file, all => ignore(decode_log(all.log)))
+        | _ => (),
+    );
+    entries;
+  }) {
+  | _ => raise(ExportFormat.Refused)
+  };
+
+let read = (file, decode) =>
+  read_file(file, all => decode(all, decode_log(all.log)));
+
 /* Check the settings version too, before saving the page or changing history. */
 let parse_all = file =>
-  read(file, all =>
-    (all, all.settings |> Sexplib.Sexp.of_string |> Settings.Store.t_of_sexp)
-  );
+  read(file, (all, entries) => {
+    (
+      all,
+      all.settings |> Sexplib.Sexp.of_string |> Settings.Store.t_of_sexp,
+      entries,
+    )
+  });
 
-let export_all = (~settings, ~instructor_mode, ~log) =>
+let export_all = (~save, ~settings, ~instructor_mode, ~log) => {
+  ignore(decode_log(log));
+  save();
   mk_all(~core_settings=settings, ~instructor_mode, ~log) |> to_json;
+};
 
 let import_all =
     (
-      ~import_log: string => unit,
-      (all: all, settings),
+      ~import_log: ActionLog.Entry.s => unit,
+      (all: all, settings, entries),
       ~exercise_specs,
       ~tutorial_lessons,
     ) => {
@@ -89,5 +118,5 @@ let import_all =
     ~tutorial_lessons,
     ~instructor_mode,
   );
-  import_log(all.log);
+  import_log(entries);
 };

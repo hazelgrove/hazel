@@ -55,7 +55,7 @@ let settings = CoreSettings.on; /* Statics and Dynamics on */
 let name_to_exercise_export = path => {
   let file = In_channel.read_all(path);
   try(
-    read(file, all =>
+    read(file, (all, _) =>
       all.exercise |> Sexp.of_string |> Store.exercise_export_of_sexp
     )
   ) {

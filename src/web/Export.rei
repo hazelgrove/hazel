@@ -9,8 +9,8 @@ type all = {
   log: string,
 };
 let to_json: all => Yojson.Safe.t;
-let read: (string, all => 'a) => 'a;
-let parse_all: string => (all, Settings.Model.t);
+let read: (string, (all, ActionLog.Entry.s) => 'a) => 'a;
+let parse_all: string => (all, Settings.Model.t, ActionLog.Entry.s);
 let mk_all:
   (
     ~core_settings: Language.CoreSettings.t,
@@ -19,12 +19,17 @@ let mk_all:
   ) =>
   all;
 let export_all:
-  (~settings: 'a, ~instructor_mode: bool, ~log: string) =>
+  (
+    ~save: unit => unit,
+    ~settings: Language.CoreSettings.t,
+    ~instructor_mode: bool,
+    ~log: string
+  ) =>
   Ppx_yojson_conv_lib.Yojson.Safe.t;
 let import_all:
   (
-    ~import_log: string => unit,
-    (all, Settings.Model.t),
+    ~import_log: ActionLog.Entry.s => unit,
+    (all, Settings.Model.t, ActionLog.Entry.s),
     ~exercise_specs: list(ExercisesMode.Model.exercise_spec),
     ~tutorial_lessons: list(TutorialText.lesson)
   ) =>

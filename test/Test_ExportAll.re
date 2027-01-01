@@ -8,7 +8,7 @@ open Web;
 let settings = Language.CoreSettings.on;
 
 let export = () =>
-  Export.mk_all(~core_settings=settings, ~instructor_mode=false, ~log="");
+  Export.mk_all(~core_settings=settings, ~instructor_mode=false, ~log="()");
 
 /* Building a lesson from its source is what takes the time of an export, of an
    import and of loading Tutorial, which do it for each lesson. An export builds
