@@ -654,6 +654,19 @@ let proof_work = n => {
   work;
 };
 
+/* Unequal sizes rule out equal entries without scanning a common prefix. */
+let unequal_context_work = n => {
+  let entry = Ctx.LivelitEntry(List.hd(Livelit.livelits));
+  let ctx = Ctx.of_entries(List.init(n, _ => entry));
+  let longer = Ctx.extend(ctx, entry);
+  skip_uncounted();
+  let (same, work) = count(() => Ctx.same_entries(ctx, longer));
+  if (same) {
+    failwith("Different context sizes compared equal");
+  };
+  work;
+};
+
 let check_constant = (name, work) => {
   let small = work(50);
   let large = work(500);
@@ -1242,6 +1255,7 @@ let () =
     Printf.printf("%s %.0f\n", n, coverage_work(int_of_string(n)))
   | ["--list"] =>
     self_test();
+    check_constant("Comparing unequal context sizes", unequal_context_work);
     check_constant("Caret move: MakeTerm", caret_work);
     check_clicks(~sep=", ", "single-line list");
     check_clicks(~sep=",\n", "list with one number per line");
