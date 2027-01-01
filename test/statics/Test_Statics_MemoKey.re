@@ -494,13 +494,7 @@ let checked_export_signed_zero =
           }: Exp.t
         );
       };
-      let bits = x =>
-        FloatLitBits.of_key(
-          ~ana=Typ.temp(Unknown(Internal)),
-          ~ctx=Ctx.empty,
-          mk_mod(x),
-        ).
-          bits;
+      let bits = x => key_bits(mk_mod(x)).bits;
       List.iter([0.0, (-0.0)], ~f=x =>
         check(
           list(bits_testable),
