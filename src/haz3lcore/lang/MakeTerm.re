@@ -2739,6 +2739,8 @@ and label = (root: Sort.t, unsorted) =>
           [],
         )) =>
         ids(unsorted) @ annotation.ids
+      /* Only flattening a parenthesized list removes a node whose comma ids
+         must move to its parent. */
       | _ => ids(unsorted)
       };
     return(l => Label(l), ~lexeme, ids, term);
