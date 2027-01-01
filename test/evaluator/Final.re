@@ -722,6 +722,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
           declared && fits_signature(items, s) && available(items, name)
         };
       selects ? stuck() : Option.first_some(why, failed);
+    | (Many([_, ..._]), Tuple(_) | ListLit(_)) => stuck()
     | (Many(_), _)
         when
           has_mark(
@@ -732,7 +733,6 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
             | _ => false,
           ) =>
       Some(Marked)
-    | (Many(_), Tuple(_) | ListLit(_)) => stuck()
     | (Many(_), _) => Option.first_some(why, failed)
     | (Label(_), ListLit(_)) => stuck()
     /* No other value supports projection. */

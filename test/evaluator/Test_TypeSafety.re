@@ -1902,6 +1902,41 @@ let tests = (
   "TypeSafety",
   [
     Alcotest.test_case(
+      "a projection must step even beside a bad projection",
+      `Quick,
+      () => {
+        let parse = Test_Evaluator_Prelude.parse_exp;
+        let (info, _) =
+          StandaloneProgram.statics_and_elab(parse("(a=1).()"));
+        let row =
+          Exp.temp(
+            Tuple([
+              TupleEntry.labeled("a", Exp.temp(Atom(Int(Bigint.one)))),
+            ]),
+          );
+        let rows = Exp.temp(ListLit(([row], Types.unknown)));
+        let fields =
+          IdTagged.FreshGrammar.Label.(
+            many([label("a"), label("missing")])
+          );
+        List.iter(
+          [row, rows],
+          ~f=receiver => {
+            let dot = Exp.temp(Dot(receiver, fields));
+            Alcotest.(check(bool))(
+              "a nonempty selection must step",
+              true,
+              switch (Final.observe(info, dot).status) {
+              | Unexplained(site) => phys_equal(site, dot)
+              | Indeterminate(_)
+              | Value => false
+              },
+            );
+          },
+        );
+      },
+    ),
+    Alcotest.test_case(
       "each wrong name of a theorem needs its own error",
       `Quick,
       theorem_names,
