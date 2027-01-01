@@ -6584,12 +6584,14 @@ module RenameLaw = {
     };
   };
 
+  let parameter_list = (size, f) =>
+    List.init(size, ~f) |> String.concat(~sep=", ");
+
   /* A parameter at any position gets String. Following a neighbour or
      the outer alias instead gives Bool or Int. */
   let parameter_case = (~annotation, (left, right)) => {
     let arguments = (here, other) =>
-      List.init(left + 1 + right, ~f=i => i == left ? here : other(i))
-      |> String.concat(~sep=", ");
+      parameter_list(left + 1 + right, i => i == left ? here : other(i));
     let pattern = name => {
       let names = arguments(name, i => "t" ++ Int.to_string(i));
       annotation
@@ -6628,6 +6630,43 @@ module RenameLaw = {
   let type_parameter = (~annotation, positions) => {
     let (code, capture, action) = parameter_case(~annotation, positions);
     parameter_preserved(code, action) && alias_protected(capture, action);
+  };
+
+  /* Give one parameter String and every other argument Bool. The outer
+     alias is Int, so losing a use or moving it can both be observed. */
+  let parameter_slots = ((left, right, hole_first)) => {
+    let index = left + (hole_first ? 1 : 0);
+    let hole = left + (hole_first ? 0 : 1);
+    let arguments = parameter_list(left + right + 2);
+    let types = arguments(i => i == index ? "String" : "Bool");
+    let params = (at, name) =>
+      arguments(i =>
+        i == at
+          ? name : i == index || i == hole ? "?" : "t" ++ Int.to_string(i)
+      );
+    let alias = name => "T(" ++ params(index, "(" ++ name ++ ")") ++ ")";
+    let header = (at, name) => "f@<" ++ params(at, name) ++ ">(n)";
+    let code =
+      "let "
+      ++ header(index, "a")
+      ++ " = fun (x : a) -> x in f@<"
+      ++ types
+      ++ ">(0)";
+    expect_failure_mentioning(
+      code,
+      Update(Pattern, "f", header(hole, "b")),
+      ["type parameter holes"],
+      "a hole changed places with a parameter",
+    );
+    parameter_preserved(code, Update(Pattern, "f", header(index, "b")))
+    && parameter_preserved(
+         "type a = Int in type "
+         ++ alias("a")
+         ++ " = a in fun (x : T("
+         ++ types
+         ++ ")) -> x",
+         Update(Pattern, "T", alias("b")),
+       );
   };
 
   /* Either rename merges the two spellings. Only a use of the outer x
@@ -6708,6 +6747,17 @@ module RenameLaw = {
         "renaming an annotation parameter preserves meaning or refuses capture",
         QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
         type_parameter(~annotation=true),
+      )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "renaming next to a hole keeps the same type argument",
+        QCheck.triple(
+          QCheck.int_range(0, 2),
+          QCheck.int_range(0, 2),
+          QCheck.bool,
+        ),
+        parameter_slots,
       )
     @ QuickAndSlow.law(
         ~quick=8,
