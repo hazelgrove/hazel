@@ -562,6 +562,21 @@ module Update = {
     };
   };
 
+  let record_step_result = (~at, ~summary, ~status, step: subtask): subtask => {
+    ...step,
+    completion_info:
+      Some({
+        summary,
+        status,
+        elapsed_time: at -. step.metadata.began_at,
+      }),
+    metadata: {
+      ...step.metadata,
+      completed_at: Some(at),
+      last_updated_at: at,
+    },
+  };
+
   let finish_subtask = (~model, ~summary, ~status): Action.result =>
     switch (MainUtils.active_task(model)) {
     | None => Failure("No active task to finish a subtask")
@@ -570,20 +585,8 @@ module Update = {
       | None => Failure("No active subtask to finish")
       | Some(active_subtask) =>
         let clock_it = JsUtil.timestamp();
-        let updated_subtask = {
-          ...active_subtask,
-          completion_info:
-            Some({
-              summary,
-              elapsed_time: clock_it -. active_subtask.metadata.began_at,
-              status,
-            }),
-          metadata: {
-            ...active_subtask.metadata,
-            completed_at: Some(clock_it),
-            last_updated_at: clock_it,
-          },
-        };
+        let updated_subtask =
+          record_step_result(~at=clock_it, ~summary, ~status, active_subtask);
         let task =
           TaskUtils.write_subtask(
             ~task=active_task,
@@ -774,20 +777,14 @@ module Update = {
             List.fold_left(
               ~f=
                 (task, subtask: subtask) => {
-                  let updated_subtask = {
-                    ...subtask,
-                    completion_info:
-                      Some({
-                        summary: "(Auto-completed when the parent task was marked complete.)",
-                        elapsed_time: clock_it -. subtask.metadata.began_at,
-                        status: Completed,
-                      }),
-                    metadata: {
-                      ...subtask.metadata,
-                      completed_at: Some(clock_it),
-                      last_updated_at: clock_it,
-                    },
-                  };
+                  let updated_subtask =
+                    record_step_result(
+                      ~at=clock_it,
+                      ~summary=
+                        "(Auto-completed when the parent task was marked complete.)",
+                      ~status=Completed,
+                      subtask,
+                    );
                   TaskUtils.write_subtask(~task, ~subtask=updated_subtask);
                 },
               ~init=active_task,
