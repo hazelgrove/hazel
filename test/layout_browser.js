@@ -706,6 +706,21 @@ async function diagramKeyboard(page, form, highlights) {
   const links = form.locator("svg").getByRole("link");
   const names = await links.evaluateAll(nodes => nodes.map(el => el.getAttribute("aria-label")));
   assert.deepEqual(names.sort(), ["Jump to e_body", "Jump to e_def", "Jump to x"]);
+  const definition = form.locator("svg.highlight-code-a path");
+  const variable = form.locator(".explanation-contents .highlight-b").first();
+  await definition.focus();
+  await variable.hover();
+  await page.mouse.move(0, 0);
+  await settle(page);
+  assert.equal(await highlights.and(page.locator(".highlight-code-a")).count(), 1,
+    "leaving the variable restores the focused definition");
+  await variable.hover();
+  await definition.blur();
+  await settle(page);
+  assert.equal(await highlights.and(page.locator(".highlight-code-b")).count(), 1,
+    "blurring the definition keeps the hovered variable");
+  await page.mouse.move(0, 0);
+  await settle(page);
   await links.first().focus();
   await settle(page);
   assert.equal(await highlights.count(), 1, "focus highlights the term");

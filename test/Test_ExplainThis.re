@@ -1637,7 +1637,10 @@ let narrow_color_map_tests = [
       narrow_result,
       "result",
       (true, Some([("b", "blue")])),
-      narrow_with(~highlight=One(Id.mk_str("b")), ~sidebar_show=true),
+      narrow_with(
+        ~highlight=One(Pointer, Id.mk_str("b"), None),
+        ~sidebar_show=true,
+      ),
     )
   ),
   Alcotest.test_case(
@@ -1646,7 +1649,10 @@ let narrow_color_map_tests = [
       narrow_result,
       "result",
       (true, Some([])),
-      narrow_with(~highlight=One(Id.mk_str("zzz")), ~sidebar_show=true),
+      narrow_with(
+        ~highlight=One(Pointer, Id.mk_str("zzz"), None),
+        ~sidebar_show=true,
+      ),
     )
   ),
   Alcotest.test_case("narrow_color_map All keeps every entry", `Quick, () =>
@@ -1977,24 +1983,32 @@ let float_spelling = () =>
 
 module HoverNode = Virtual_dom_test_helpers.Node_helpers;
 
-/* An event on a link, which has the pointer and the focus as the page does once
-   the event has happened. */
-let trigger_on_link = (~hovered=false, ~focused=false, link, event_name) => {
-  module Js = Js_of_ocaml.Js;
-  let matches = selector =>
-    Js.bool(
-      switch (Js.to_string(selector)) {
-      | ":hover" => hovered
-      | ":focus" => focused
-      /* A selector can be any string. */
-      | other => Alcotest.fail("unexpected selector " ++ other)
-      },
-    );
-  let element =
-    Js.Unsafe.obj([|
-      ("matches", Js.Unsafe.inject(Js.wrap_callback(matches))),
-    |]);
-  HoverNode.trigger(link, ~event_name, ~extra_fields=[("target", element)]);
+/* Check what the editor will show by applying the real settings update. */
+let watch_highlight = (injected: ref(list(Web.Globals.Action.t))) => {
+  let settings = ref(Web.Settings.Model.init);
+  (link, event_name) => {
+    injected := [];
+    HoverNode.trigger(link, ~event_name);
+    switch (injected^) {
+    | [Set(ExplainThis(SetHighlight(change)))] =>
+      settings :=
+        Web.Settings.Update.update(
+          ~mode=Scratch,
+          ~tutorial_reference_available=false,
+          ~settings=settings^,
+          ~action=ExplainThis(SetHighlight(change)),
+        ).
+          model
+    /* Each focus or pointer event must dispatch exactly one highlight change.
+       Every other action or sequence is a test failure. */
+    | _ => Alcotest.fail("expected a highlight change")
+    };
+    switch (settings^.explainThis.highlight) {
+    | One(_, id, _) => Some(id)
+    | NoHighlight => None
+    | All => Alcotest.fail("unexpected show all")
+    };
+  };
 };
 
 /* The sidebar for `let x = 1 in x`, on its `let`, and what its links do. */
@@ -2041,18 +2055,7 @@ let link_highlight_law =
               ? ".syntactic-form svg > path"
               : ".explanation-contents .clickable",
         );
-      let highlighted = () =>
-        switch (injected^) {
-        | [
-            Web.Globals.Action.Set(ExplainThis(SetHighlight(Hover(_)))),
-            ..._,
-          ] =>
-          true
-        | []
-        | [Set(ExplainThis(SetHighlight(UnsetHover))), ..._] => false
-        /* A link does nothing else without a click or a key. */
-        | _ => Alcotest.fail("not a highlight")
-        };
+      let trigger = watch_highlight(injected);
       let _: (bool, bool) =
         List.fold(
           moves,
@@ -2060,21 +2063,20 @@ let link_highlight_law =
           ~f=((hovered, focused), of_pointer) => {
             let (hovered, focused) =
               of_pointer ? (!hovered, focused) : (hovered, !focused);
-            trigger_on_link(
-              ~hovered,
-              ~focused,
-              link,
-              switch (of_pointer, hovered, focused) {
-              | (true, true, _) => "onmouseenter"
-              | (true, false, _) => "onmouseleave"
-              | (false, _, true) => "onfocus"
-              | (false, _, false) => "onblur"
-              },
-            );
+            let active =
+              trigger(
+                link,
+                switch (of_pointer, hovered, focused) {
+                | (true, true, _) => "onmouseenter"
+                | (true, false, _) => "onmouseleave"
+                | (false, _, true) => "onfocus"
+                | (false, _, false) => "onblur"
+                },
+              );
             Alcotest.(check(bool))(
               "highlighted",
               hovered || focused,
-              highlighted(),
+              Option.is_some(active),
             );
             (hovered, focused);
           },
@@ -2099,7 +2101,9 @@ let syntax_form_hover = () => {
         );
       let check_events = (events, expected) => {
         injected := [];
-        List.iter(events, ~f=trigger_on_link(piece));
+        List.iter(events, ~f=event_name =>
+          HoverNode.trigger(piece, ~event_name)
+        );
         let action =
           Alcotest.testable(
             Fmt.of_to_string(Web.Globals.Action.show),
@@ -2112,16 +2116,20 @@ let syntax_form_hover = () => {
           List.rev(injected^),
         );
       };
-      let enter =
-        Web.Globals.Action.Set(ExplainThis(SetHighlight(Hover(id))));
-      let leave =
-        Web.Globals.Action.Set(ExplainThis(SetHighlight(UnsetHover)));
-      check_events(["onmouseenter", "onmouseleave"], [enter, leave]);
-      check_events(["onfocus", "onblur"], [enter, leave]);
+      let set = change =>
+        Web.Globals.Action.Set(ExplainThis(SetHighlight(change)));
+      check_events(
+        ["onmouseenter", "onmouseleave"],
+        [set(Enter(Pointer, id)), set(Leave(Pointer))],
+      );
+      check_events(
+        ["onfocus", "onblur"],
+        [set(Enter(Focus, id)), set(Leave(Focus))],
+      );
       /* The jump may remove the link before a leave event. */
       check_events(
         ["onmouseenter", "onclick"],
-        [enter, leave, JumpToTile(id)],
+        [set(Enter(Pointer, id)), set(Clear), JumpToTile(id)],
       );
     },
   );

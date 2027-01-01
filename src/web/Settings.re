@@ -524,11 +524,32 @@ module Update = {
         let highlight: ExplainThisModel.Settings.highlight =
           switch (a, settings.explainThis.highlight) {
           | (Toggle, All) => NoHighlight
-          | (Toggle, _) => All
-          | (Hover(_), All) => All
-          | (Hover(id), _) => One(id)
-          | (UnsetHover, All) => All
-          | (UnsetHover, _) => NoHighlight
+          | (Toggle, NoHighlight | One(_, _, _)) => All
+          | (Enter(_, _) | Leave(_) | Clear, All) => All
+          | (Clear, NoHighlight | One(_, _, _))
+          | (Leave(_), NoHighlight) => NoHighlight
+          | (Enter(input, id), NoHighlight) => One(input, id, None)
+          | (Enter(input, id), One(active, current, other)) =>
+            One(
+              input,
+              id,
+              Poly.equal(input, active) ? other : Some(current),
+            )
+          | (Leave(input), One(active, current, other)) =>
+            if (!Poly.equal(input, active)) {
+              One(active, current, None);
+            } else {
+              switch (other) {
+              | None => NoHighlight
+              | Some(id) =>
+                let remaining: ExplainThisModel.Settings.input =
+                  switch (active) {
+                  | Pointer => Focus
+                  | Focus => Pointer
+                  };
+                One(remaining, id, None);
+              };
+            }
           };
         let explainThis = {
           ...settings.explainThis,
