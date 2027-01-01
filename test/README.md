@@ -55,8 +55,7 @@ evaluator's reports. [Test_SlideErrors.re](Test_SlideErrors.re) names the
 intended failure. [Test_Tutorial.re](Test_Tutorial.re) checks starters
 and solutions separately. [Test_TutorialText.re](Test_TutorialText.re)
 permutes whole sections. These checks do not interpret prose or simulate
-browser clicks. See [the reading](../surveys/tests/exercises.md) for the
-intentional errors and the limits of the comparisons.
+browser clicks.
 
 ## Progress and preservation
 

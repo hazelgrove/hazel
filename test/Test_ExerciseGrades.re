@@ -330,7 +330,10 @@ let student_export = (~spec, eds: CodeExercise.eds) => {
         | YourImpl
         | YourTestsValidation
         | YourTestsTesting => false
-        | _ => true
+        | Prelude
+        | CorrectImpl
+        | HiddenBugs(_)
+        | HiddenTests => true
         }
       )) {
     QCheck.Test.fail_report("student export includes an instructor editor");
@@ -730,9 +733,13 @@ let removed_cursor =
       | Exercises(m) =>
         switch (ExercisesMode.Model.get_current(m)) {
         | Code(e) => List.length(e.editors.hidden_bugs)
-        | _ => fail("expected code")
+        | Derivation(_)
+        | Theorem(_) => fail("expected code")
         }
-      | _ => fail("expected exercises")
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Tutorial(_) => fail("expected exercises")
       };
     check(bool, "mutants to delete", true, count > 0);
     let rec delete = (page, i) =>
@@ -801,7 +808,8 @@ let tests = (
         fun
         | Code(s) =>
           Some(test_case(s.title ++ " reference", `Slow, () => reference(s)))
-        | _ => None,
+        | Derivation(_)
+        | Theorem(_) => None,
     )
   @ QuickAndSlow.law(
       ~quick=5,

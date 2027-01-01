@@ -183,6 +183,8 @@ let rec occurs = (~applied, name: string, uexp: Exp.t): bool => {
   let callee = (f: Exp.t) =>
     switch (Exp.strip_value_wrappers(f).term) {
     | Var(x) => String.equal(x, name)
+    /* Only a stripped variable directly names the callee; the exhaustive
+       visitor below handles nested calls in every other head expression. */
     | _ => visit(f)
     };
   let binding = (p, def, body) => {

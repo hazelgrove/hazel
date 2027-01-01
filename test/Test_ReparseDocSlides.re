@@ -37,7 +37,7 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
         ),
         Parser.to_segment(~root=Exp, ParsedCorpus.normalize(text)),
       ) {
-      | (None, _) => fail(name ++ ": slide did not fast-parse")
+      | (None, None | Some(_)) => fail(name ++ ": slide did not fast-parse")
       | (Some(_), None) =>
         Alcotest.fail("Failed to parse segment from slide backup text")
       | (Some(fast_segment), Some(reparsed_segment)) =>
