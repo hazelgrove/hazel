@@ -6,7 +6,7 @@ open Language;
 let coverage_site = info =>
   switch (Mark.highest(Info.marks_of(info)), Info.any_of(info)) {
   | (Some(InexhaustiveMatch(_, Pat(_)) as mark), Some(term)) =>
-    let binder = p => `Binder((Pat.rep_id(p), mark));
+    let binder = p => `Binder((p, mark));
     switch (term) {
     | Exp({ term: Fun(p, _, _, _) | Let(p, _, _), _ }) => binder(p)
     | Mod(item) =>
@@ -25,7 +25,8 @@ let binder_mark = (~info_map, id) => {
   let rec go = (seen, current) =>
     Option.bind(Statics.Map.parent_ci_of(info_map, current), ~f=owner =>
       switch (coverage_site(owner)) {
-      | `Binder(binder, mark) when Id.equal(current, binder) => Some(mark)
+      | `Binder(binder, mark) when Id.equal(current, Pat.rep_id(binder)) =>
+        Some(mark)
       | `Binder(_)
       | `Header
       | `Whole =>
@@ -204,26 +205,39 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
    static coverage when the original syntax is visible. */
 type target = (Id.t, option(Measured.measurement));
 let target =
-    (~coverage, ~info_map, ~measured: Measured.t, id): option(target) =>
+    (~coverage, ~info_map, ~measured: Measured.t, id): option(target) => {
+  let measured_at = id =>
+    Option.is_some(Measured.find_opt_by_id(id, measured));
+  /* The editor measures the projector. In expanded source only the pattern
+     inside its invocation retains its id. */
+  let rec binder_id = (p: Pat.t) =>
+    switch (p.term) {
+    | Projector(_, inner) when !measured_at(Pat.rep_id(p)) =>
+      binder_id(inner)
+    /* Only a projector replaces its own syntax on expansion. */
+    | _ => Pat.rep_id(p)
+    };
+  let fallback = () =>
+    Option.map(located(~info_map, ~measured, id), ~f=shown => (shown, None));
   switch (
     coverage
       ? Option.map(Statics.Map.lookup(id, info_map), ~f=coverage_site) : None
   ) {
   /* A shorthand definition has a generated Fun but a visible parameter. */
-  | Some(`Binder(p, _))
-      when Option.is_some(Measured.find_opt_by_id(p, measured)) =>
-    Some((p, None))
-  | Some(`Header) when Option.is_some(Measured.find_opt_by_id(id, measured)) =>
+  | Some(`Binder(p, _)) =>
+    let binder = binder_id(p);
+    measured_at(binder) ? Some((binder, None)) : fallback();
+  | Some(`Header) when measured_at(id) =>
     let keyword =
       Id.Map.find(measured.tiles, id)
       |> Option.bind(~f=shards =>
            List.Assoc.find(shards, 0, ~equal=Int.equal)
          );
     Some((id, keyword));
-  | Some(`Binder(_) | `Header | `Whole)
-  | None =>
-    Option.map(located(~info_map, ~measured, id), ~f=shown => (shown, None))
+  | Some(`Header | `Whole)
+  | None => fallback()
   };
+};
 
 /* The terms whose syntax draws the marks on ids, each once. */
 let targets = (~coverage=true, ~info_map, ~measured, ids) =>
