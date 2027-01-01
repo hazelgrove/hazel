@@ -187,7 +187,7 @@ let cases = gen =>
   );
 
 let short = {
-  let text = EditorKeys.commented_module;
+  let text = "module M={1;#c#\n2} in M";
   QCheck.Gen.map(
     edits => [("Comment in module", text, edits)],
     block(~slides=true, text),
