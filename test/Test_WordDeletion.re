@@ -207,7 +207,7 @@ let keeps_neighbors =
         | Some(ps) =>
           List.mem(ps, (index, id, t, compound), ~equal=Poly.equal)
         };
-      if (i != at && !compound && survives && String.strip(t) != "") {
+      if (i != at && !compound && survives) {
         switch (List.find(result, ~f=((j, _, s, _)) => j == index && s == t)) {
         | Some((_, now, _, false)) when id != now => fail("lost ID of " ++ t)
         | Some(_)
@@ -270,10 +270,7 @@ let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
         standalone
         && (!merged || Zipper.has_manual(z, cut))
         || Option.exists(reference, ~f=owns);
-      let dots = String.for_all(remainder, ~f=c => c == '.');
-      let absorbed =
-        !Zipper.has_manual(z, cut) && dots && tokens == ["=" ++ remainder]; /* = can take the dots and retire their ID. */
-      if (keep && !absorbed) {
+      if (keep) {
         if (!owns(result)
             || Zipper.has_manual(z, cut) != Zipper.has_manual(after, cut)) {
           fail("lost the remainder, its ID or its probe");
@@ -805,6 +802,9 @@ let tests = (
         List.iter(interiors(Test_Editing.parse_text(s)), ~f=both)
       )
     ),
+    successive("^^probe(1.)x", [("1.", 1, Right)]),
+    successive("^^probe(1.)^^probe(x)", [("1.", 1, Right)]),
+    successive("1x2.3", [("1x2", 1, Right)]),
     successive("1.^^probe(xif)", [("xif", 1, Left)]),
     successive("^^probe(lxlet) x = 1 in x", [("lxlet", 3, Left)]),
     successive("test 1 1.end", [("1.end", 1, Left)]),
