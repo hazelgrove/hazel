@@ -377,22 +377,111 @@ let find_scroll_container =
  * not mounted / no scroll container. Measures the first cell that has not
  * opted out of culling (CodeWithStatics `cull-scope`, CellEditor ~cull). */
 let viewports = PhysMemo.create();
+let pane_codes = PhysMemo.create();
+let viewport_watcher = ref(None);
+
+let pane_width = (el: Js.t(Dom_html.element)): int =>
+  Js.Optdef.get(Js.Unsafe.get(el, "clientWidth"), () => 0);
+
+let active_cull_scope = (): option(Js.t(Dom_html.element)) =>
+  Js.Opt.to_option(
+    Dom_html.document##querySelector(
+      Js.string(".code-container.cull-scope"),
+    ),
+  );
+
+let unwatch_pane =
+    (code: Js.t(Dom_html.element), pane: Js.t(Dom_html.element)): unit => {
+  let entry =
+    PhysMemo.find_or_add(pane_codes, pane, ~compute=() => ref(None));
+  let matches =
+    switch (entry^) {
+    | Some(current) => phys_equal(code, current)
+    | None => true
+    };
+  if (matches) {
+    entry := None;
+    Option.iter(viewport_watcher^, ~f=w => AfterLayout.unwatch(w, pane));
+  };
+};
+
+let measure_origin =
+    (container: Js.t(Dom_html.element), code: Js.t(Dom_html.element))
+    : (float, float) => {
+  let pane = AfterLayout.bounds(container);
+  let top =
+    Js.to_float(pane##.top) -. Js.to_float(AfterLayout.bounds(code)##.top);
+  (top, Js.to_float(container##.scrollTop) -. top);
+};
+
+/* Refresh the remembered origin inside the resize layout pass (no forced
+   layout) whenever the scrolling pane resizes without a model update. */
+let () =
+  viewport_watcher :=
+    Some(
+      AfterLayout.watcher(
+        Compensate,
+        els => {
+          List.iter(
+            els,
+            ~f=pane => {
+              let entry =
+                PhysMemo.find_or_add(pane_codes, pane, ~compute=() =>
+                  ref(None)
+                );
+              switch (entry^) {
+              | None => ()
+              | Some(code) =>
+                let last =
+                  PhysMemo.find_or_add(viewports, code, ~compute=() =>
+                    ref(None)
+                  );
+                switch (last^) {
+                | Some((owner, _, _, _)) when phys_equal(owner, pane) =>
+                  switch (active_cull_scope()) {
+                  | Some(current) when phys_equal(current, code) =>
+                    switch (find_scroll_container(code)) {
+                    | Some(container) when phys_equal(container, pane) =>
+                      let (_, origin) = measure_origin(pane, code);
+                      last :=
+                        Some((
+                          pane,
+                          origin,
+                          pane_width(pane),
+                          pane##.scrollHeight,
+                        ));
+                    | Some(_)
+                    | None =>
+                      last := None;
+                      unwatch_pane(code, pane);
+                    }
+                  | Some(_)
+                  | None =>
+                    last := None;
+                    unwatch_pane(code, pane);
+                  }
+                | Some(_)
+                | None => unwatch_pane(code, pane)
+                };
+              };
+            },
+          );
+          () => ();
+        },
+      ),
+    );
 
 let code_viewport_geometry =
     (~scrolled: option(Js.t(Dom_html.element))=?, ())
     : option((float, float)) =>
-  switch (
-    Js.Opt.to_option(
-      Dom_html.document##querySelector(
-        Js.string(".code-container.cull-scope"),
-      ),
-    )
-  ) {
+  switch (active_cull_scope()) {
   | None => None
   | Some(code) =>
-    /* A scroll can arrive in the resize frame. Only the origin is
-       reused until the layout pass. Read the scrolling pane's current
-       height along with its scroll position for the first paint. */
+    /* An ordinary scroll reuses the last measured origin without reading
+       bounding rects, while reading the pane's live clientHeight for a
+       resize-frame scroll. If the pane's width or scrollHeight changed
+       (wrapping text or growing content above the code before a layout
+       pass), or the pane resized in AfterLayout, the origin is remeasured. */
     let viewport = (pane, top) => (
       Float.max(0., top),
       float_of_int(pane##.clientHeight),
@@ -400,23 +489,46 @@ let code_viewport_geometry =
     let last =
       PhysMemo.find_or_add(viewports, code, ~compute=() => ref(None));
     switch (scrolled, last^) {
-    | (Some(pane), Some((owner, origin))) when phys_equal(pane, owner) =>
+    | (Some(pane), Some((owner, origin, width, scroll_height)))
+        when
+          phys_equal(pane, owner)
+          && Int.equal(pane_width(pane), width)
+          && Int.equal(pane##.scrollHeight, scroll_height) =>
       Some(viewport(pane, Js.to_float(pane##.scrollTop) -. origin))
     | (Some(_), Some(_))
     | (Some(_), None)
     | (None, Some(_))
     | (None, None) =>
+      let previous = last^;
       let measured = find_scroll_container(code);
       last := None;
+      switch (previous, measured) {
+      | (Some((old_pane, _, _, _)), Some(container))
+          when phys_equal(old_pane, container) =>
+        ()
+      | (Some((old_pane, _, _, _)), Some(_))
+      | (Some((old_pane, _, _, _)), None) => unwatch_pane(code, old_pane)
+      | (None, Some(_))
+      | (None, None) => ()
+      };
       Option.map(
         measured,
         ~f=container => {
-          let pane = AfterLayout.bounds(container);
-          let top =
-            Js.to_float(pane##.top)
-            -. Js.to_float(AfterLayout.bounds(code)##.top);
+          let (top, origin) = measure_origin(container, code);
           last :=
-            Some((container, Js.to_float(container##.scrollTop) -. top));
+            Some((
+              container,
+              origin,
+              pane_width(container),
+              container##.scrollHeight,
+            ));
+          PhysMemo.find_or_add(pane_codes, container, ~compute=() =>
+            ref(None)
+          ) :=
+            Some(code);
+          Option.iter(viewport_watcher^, ~f=w =>
+            AfterLayout.watch(w, container)
+          );
           viewport(container, top);
         },
       );
