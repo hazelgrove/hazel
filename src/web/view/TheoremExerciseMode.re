@@ -75,17 +75,20 @@ module Model = {
     Zipper.unselect_and_zip(~erase_buffer=true, zipper)
     |> Segment.IDs.all
     |> List.filter_map(~f=id =>
-         switch (TermData.root_tile(id, term_data)) {
-         | Some(tile) when Tile.has_label_of(tile, Theorem) => Some(tile)
-         | _ => None
-         }
+         TermData.root_tile(id, term_data)
+         |> Option.filter(~f=tile => Tile.has_label_of(tile, Theorem))
        )
     |> List.mapi(~f=(index, tile: Tile.t) => {
+         /* Display projectors such as Fold do not change the goal. */
          let key =
            cell
            ++ Int.to_string(index)
            ++ ":"
-           ++ MarkerParse.seg_to_text([Tile(tile)]);
+           ++ MarkerParse.seg_to_text(
+                ~projector_to_segment=
+                  (p: Base.projector) => Piece.unparenthesize(p.syntax),
+                [Tile(tile)],
+              );
          (tile.id, Id.mk_str(key));
        });
   };
