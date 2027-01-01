@@ -1206,6 +1206,7 @@ let multi_form_groups_have_anchored_expanders =
       when
         List.mem(Segment.ids(d.form.syntactic_form), anchor, ~equal=Id.equal) =>
     []
+  /* Only a nonempty option anchored in this form can open its menu. */
   | _ => [
       Web.ExplainThisForm.show_form_id(d.form.id)
       ++ " lacks an anchored menu option",
