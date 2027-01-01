@@ -42,6 +42,7 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (int, list(Scratchpad.persistent));
   let scratchpad_names: t => list(string);
+  let with_preview: (~from: Agent.Model.t, Agent.Model.t) => Agent.Model.t;
   let without_chats: t => t;
   let removed_chat: (~next: t, t) => option((string, Agent.Persistent.t));
 };
