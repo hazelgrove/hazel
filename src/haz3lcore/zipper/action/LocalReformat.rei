@@ -1,4 +1,6 @@
-let snapshot: (~enabled: bool, Zipper.t) => option(Id.Map.t(unit));
+let snapshot:
+  (~enabled: bool, ~syntax: CachedSyntax.t, Zipper.t) =>
+  option(Id.Map.t(unit));
 /* An inner caret in a comment whose rows moved stays on its character */
 let keep_inner_caret: (~before: ZipperBase.t, ZipperBase.t) => ZipperBase.t;
 /* Re-indenting moves rows: carry each multiline comment's continuation

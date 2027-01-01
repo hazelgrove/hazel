@@ -817,7 +817,7 @@ let act =
 /* The indentation to give what `a` completed or put in, from what the code is
    before. That changes only whitespace, in which no form or sort can change. */
 let reformat =
-    (~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
+    (~settings: Language.CoreSettings.t, ~syntax, a: Action.t, z: Zipper.t)
     : (Zipper.t => Zipper.t) => {
   let pieces_before = () =>
     LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
@@ -825,7 +825,8 @@ let reformat =
      shards lets them come together. */
   let completed = () =>
     LocalReformat.go(
-      ~before=LocalReformat.snapshot(~enabled=settings.auto_reindent, z),
+      ~before=
+        LocalReformat.snapshot(~syntax, ~enabled=settings.auto_reindent, z),
     );
   switch (a) {
   | Insert(_)
@@ -1001,7 +1002,7 @@ let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, ~root, a, state.zipper);
-  let reformat = reformat(~settings, a, z);
+  let reformat = reformat(~settings, ~syntax, a, z);
   act(
     ~settings,
     ~statics,

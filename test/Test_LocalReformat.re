@@ -19,7 +19,31 @@ let text_of = (z: Zipper.t): string =>
 let run = (actions: list(Action.t)): string =>
   Test_Editing.perform(~settings, Zipper.init(), actions) |> text_of;
 
+/* A new shape map alone cannot certify a different zipper. */
+let stale_syntax = () => {
+  let z = Test_Editing.perform(Zipper.init(), type_all("(\n1\n+ 2"));
+  let close = syntax =>
+    Test_Editing.perform_one(~settings, ~syntax, Insert(")"), z)
+    |> Result.ok
+    |> Option.value_exn
+    |> text_of;
+  let old = CachedSyntax.init(Zipper.init());
+  let refreshed =
+    CachedSyntax.calculate(
+      ~show_implicit_quantifiers=true,
+      z,
+      Id.Map.empty,
+      Id.Map.empty,
+      old,
+    );
+  let expected = "(\n  1\n  + 2)";
+  check(string, "pending", expected, close(CachedSyntax.mark_old(old)));
+  check(string, "another zipper", expected, close(old));
+  check(string, "shape refresh", expected, close(refreshed));
+};
+
 let reformat_tests = [
+  test_case("indent a new form with stale syntax", `Quick, stale_syntax),
   test_case(
     "Automatic indentation keeps trailing spaces inside a completed form",
     `Quick,
