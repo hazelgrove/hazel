@@ -642,24 +642,41 @@ let simple_projection_error = () => {
     check(int, src, 2, List.length(nodes));
     List.map(nodes, ~f=n => H.to_string_html(H.unsafe_convert_exn(n)));
   };
-  let compare = (before, long, short, after) => {
+  let compare = (~dot=".", before, long, short, after) => {
     let draw = body => drawing(before ++ body ++ after);
     check(
       list(string),
       "same dot and label on separate rows",
-      draw(long ++ ".\n  c"),
-      draw("  " ++ short ++ ".\n  c"),
+      draw(long ++ dot ++ "\n  c"),
+      draw("  " ++ short ++ dot ++ "\n  c"),
     );
-    let expected = draw(long ++ ".c");
-    check(list(string), "same .c", expected, draw("  " ++ short ++ ".c"));
-    List.iter([" " ++ short ++ ". c", long ++ ".cc"], ~f=body =>
+    let expected = draw(long ++ dot ++ "c");
+    check(
+      list(string),
+      "same " ++ dot ++ "c",
+      expected,
+      draw("  " ++ short ++ dot ++ "c"),
+    );
+    List.iter([" " ++ short ++ dot ++ " c", long ++ dot ++ "cc"], ~f=body =>
       List.iter2_exn(expected, draw(body), ~f=(a, b) =>
         check(bool, "different postfix: " ++ body, false, String.equal(a, b))
       )
     );
   };
   compare("let t = (a=(b=1)) in ", "t.a", "t", "");
-  compare("type A = (a=Int, b=Int) in let x : ", "(A)", "A", " = ? in x");
+  compare(
+    ~dot="..",
+    "type A = (a=Int, b=Int) in let x : ",
+    "(A)",
+    "A",
+    " = ? in x",
+  );
+  compare(
+    "module M = { module N = { type T = Int } } in let x : ",
+    "M.N",
+    "M",
+    " = ? in x",
+  );
 };
 
 let test_issue_3709_examples = () =>
