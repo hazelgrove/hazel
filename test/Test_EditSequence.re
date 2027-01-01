@@ -1410,7 +1410,9 @@ let promoted_slider =
           ~f=
             fun
             | Projector(p) => ProjectorCore.Kind.equal(p.kind, kind)
-            | _ => false,
+            | Tile(_)
+            | Secondary(_)
+            | Grout(_) => false,
         );
       run(
         ~attempt=_ => (),
