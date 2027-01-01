@@ -7270,6 +7270,39 @@ let has_hole_lexeme = (lexeme, e) =>
     ),
   );
 
+/* Substitution into a stuck operation must print the written operator
+   followed by the value, including the original spelling of a hole. */
+let exposes_written_operand = ((op, spelling, left)) => {
+  module E = IdTagged.FreshGrammar.Exp;
+  open Test_Evaluator_Prelude;
+  let body =
+    E.multi_hole([Exp(left), Exp(E.var("x"))]) |> with_hole_lexeme(op);
+  let (rhs, value) =
+    switch (spelling) {
+    | Some(token) => (with_hole_lexeme(token, E.empty_hole()), token)
+    | None => (E.bin_op(Int(Plus), E.int(1), E.int(1)), "2")
+    };
+  let program = E.let_(IdTagged.FreshGrammar.Pat.var("x"), rhs, body);
+  let expected = " " ++ op ++ " " ++ value;
+  let shows = (who, result) => {
+    let text = print_with_distinct_holes(result);
+    String.is_suffix(text, ~suffix=expected)
+    || QCheck.Test.fail_reportf(
+         "[exposes_written_operand] %s printed %S, expected suffix %S",
+         who,
+         text,
+         expected,
+       );
+  };
+  let e = elaborate(program);
+  switch (full_small_step_reduction(~step_limit=8, e)) {
+  | StepLimitExceeded =>
+    QCheck.Test.fail_report("[exposes_written_operand] did not finish")
+  | LimitedCompleted((stepped, _)) =>
+    shows("stepper", stepped) && shows("evaluator", evaluate(e))
+  };
+};
+
 let stepper_lexeme_tests = {
   let compared = QuickAndSlow.aim(~minimum=380, "programs compared");
   let with_hole = QuickAndSlow.aim(~minimum=20, "results with an explicit ?");
@@ -7314,7 +7347,22 @@ let stepper_lexeme_tests = {
     };
   (
     "ExpToSegment: Stepper lexemes",
-    [
+    QuickAndSlow.law(
+      ~quick=6,
+      ~count=500,
+      "The written operator precedes the substituted value or hole",
+      QCheck.triple(
+        QCheck.oneof_list(["w", "@@@"]),
+        QCheck.oneof_list([
+          Some(Token.explicit_hole),
+          Some(Token.ellipsis),
+          None,
+        ]),
+        QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+      ),
+      exposes_written_operand,
+    )
+    @ [
       /* A hole stepped as a whole keeps its unknown operator. Nothing inside
          the hole steps, so each program needs a step whose result is the hole. */
       test_case("A step to a hole keeps its operator", `Quick, () =>
@@ -7371,7 +7419,6 @@ let stepper_lexeme_tests = {
           [
             ("?", "let x = ? in x"),
             ("?", "(?)"),
-            ("w", "let x = 1 + 1 in 0 w x"),
             ("w", "(fun x -> x w 2)(1 + 1)"),
             ("w", "1; (2 w 3)"),
           ],
