@@ -2349,6 +2349,8 @@ let member_type = c =>
          switch (p.term, Id.Map.find(c.infos, Pat.rep_id(p))) {
          | (Var("x"), Some(InfoPat({ ctx, ty, _ }))) =>
            Some(inspect(ctx, ty))
+         /* Only the pattern info of the variable x can witness the type this
+            law inspects. */
          | _ => None
          };
        | _ => None
