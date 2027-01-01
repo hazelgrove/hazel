@@ -106,6 +106,9 @@ to the mounted view.
 With Playwright and Chromium installed, run `node scripts/tree-smoke.cjs http://127.0.0.1:8920/`
 against the local server, or pass a deployed branch URL with a trailing slash.
 Append `--recovery` to check the missing-selection and WebGL failure cases.
+With Playwright Firefox installed, append `--delayed-font` instead to verify
+that the editor produces a result while the code font is still downloading
+and both panels stay in view when it arrives.
 
 ## Editing the specimen
 

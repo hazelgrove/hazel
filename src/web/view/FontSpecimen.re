@@ -4,6 +4,10 @@ exception CallbackError;
 
 let view =
   Node.span(
-    ~attrs=[Attr.id("font-specimen"), Attr.class_("code")],
+    ~attrs=[
+      Attr.id("font-specimen"),
+      Attr.class_("code"),
+      Attr.create("aria-hidden", "true"),
+    ],
     [Node.text("X")],
   ) /* */;

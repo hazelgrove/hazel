@@ -143,7 +143,15 @@ module Model = {
     let settings = Settings.Store.load();
     /* the setting as saved: LivelitProj reads hazel-jit's switch */
     Language.HazelJitValue.enabled := settings.compiled_views;
-    init(~settings, ());
+    let (col_width, row_height) = JsUtil.font_metrics_from_specimen();
+    init(
+      ~settings,
+      ~font_metrics={
+        col_width,
+        row_height,
+      },
+      (),
+    );
   };
 
   let save = model => {

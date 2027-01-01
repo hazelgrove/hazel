@@ -2,6 +2,7 @@
 // Keep the raw observations so slow clicks, page errors and timeouts stay visible.
 const { chromium, firefox } = require("playwright");
 const assert = require("node:assert/strict");
+const firstView = require("./tree-first-view.cjs");
 const os = require("node:os");
 
 const [url, engine = "firefox", runs = "3", clicks = "5", mode] = process.argv.slice(2);
@@ -58,7 +59,8 @@ async function measure(browser) {
     await page.waitForFunction(() => (window.treeTimings.diagram && window.treeTimings.result)
       || document.querySelector("hazel-tree[data-surface-error]"));
     assert(await page.evaluate(() => !!window.treeTimings.diagram), "Diagram failed to mount");
-    const measurements = await page.evaluate(async ({n, wide}) => {
+    const inView = await page.locator(".tree-study").first().evaluate(firstView);
+    const measurements = await page.evaluate(async ({n, wide, inView}) => {
       const panel = document.querySelector(".tree-study");
       const canvas = panel.querySelector("canvas");
       const result = document.querySelector(".cell-result");
@@ -73,14 +75,11 @@ async function measure(browser) {
           await frame();
         }
       };
-      // Give the initial orbit two opportunities to paint before pausing.
-      await frame();
-      await frame();
       button("Pause orbit").click();
       await until(() => /moving\s*=\s*false/.test(result.textContent));
       const diagram = panel.querySelector("section");
       // Offscreen canvases suspend their animation clock in both modes.
-      canvas.scrollIntoView({block:"center"});
+      if (!inView) canvas.scrollIntoView({block:"center"});
       await frame();
       await frame();
       // Widen through real controls so this exercises all intermediate
@@ -152,8 +151,8 @@ async function measure(browser) {
         }, () => diagram.querySelector('[aria-pressed=true]')?.dataset.id === next,
         new RegExp('focus\\s*=\\s*"' + next + '"')));
       }
-      return {startup: window.treeTimings, clicks, navigation, jit: window.hazelJit?.counts};
-    }, {n:+clicks, wide:mode === "--wide"});
+      return {startup: {...window.treeTimings, inView}, clicks, navigation, jit: window.hazelJit?.counts};
+    }, {n:+clicks, inView, wide:mode === "--wide"});
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({url, engine, mode, version: browser.version(), load: os.loadavg(), ...measurements}));
   } catch (error) {

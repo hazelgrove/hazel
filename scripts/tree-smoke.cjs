@@ -1,6 +1,7 @@
-// Run with Playwright and Chromium installed, against a running Hazel server.
-const { chromium } = require("playwright");
+// Run with Playwright and the selected browser installed, against a running Hazel server.
+const { chromium, firefox } = require("playwright");
 const assert = require("node:assert/strict");
+const firstView = require("./tree-first-view.cjs");
 
 async function smoke(browser) {
   const page = await browser.newPage({viewport: {width: 1600, height: 950}});
@@ -151,6 +152,7 @@ async function smoke(browser) {
   await panel.getByText("137 leaves · 822 root tips", { exact: true }).waitFor();
   const result = text => page.locator(".cell-result .result.ok").filter({hasText:text}).waitFor({timeout:10000});
   await result(/rpm\s*=\s*2/);
+  assert(await panel.evaluate(firstView), "Tree opened outside the viewport");
   const specimens = () => page.evaluate(() => window.specimens);
   const initial = await specimens();
   const grants = await page.evaluate(() => window.retryEvents);
@@ -392,6 +394,31 @@ async function smoke(browser) {
   assert.ok(!stats["view on the interpreter"] && !stats["update on the interpreter"], JSON.stringify(stats));
 }
 
+// Firefox can defer window load while a font used in the document is
+// outstanding. Hold that response until the editor produces a result.
+async function delayedFont(browser) {
+  const page = await browser.newPage({viewport: {width: 1366, height: 768}});
+  const base = process.argv[2] || "http://127.0.0.1:8920/";
+  let requested = false, release;
+  const ready = new Promise(resolve => { release = resolve; });
+  await page.route("**/SourceCodePro-Regular.otf.woff2", async route => {
+    requested = true;
+    await ready;
+    await route.continue();
+  });
+  try {
+    await page.goto(new URL("part9b.html", base).href, {waitUntil:"domcontentloaded"});
+    await page.locator(".cell-result .result.ok").filter({hasText:/rpm\s*=\s*2/})
+      .waitFor({timeout:60000});
+    assert(requested, "The code font request was never intercepted");
+  } finally {
+    release();
+  }
+  const panel = page.locator(".tree-study").first();
+  assert(await panel.evaluate(firstView), "Loading the code font displaced the Tree");
+  await page.close();
+}
+
 // Simulate a saved selection whose branch was removed by a source edit.
 async function recovery(browser) {
   const page = await browser.newPage({viewport:{width:1600,height:950}, reducedMotion:"reduce"});
@@ -438,9 +465,11 @@ async function recovery(browser) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
+  const delay = process.argv.includes("--delayed-font");
+  const browser = delay ? await firefox.launch() : await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
   try {
-    if (process.argv.includes("--recovery")) await recovery(browser);
+    if (delay) await delayedFont(browser);
+    else if (process.argv.includes("--recovery")) await recovery(browser);
     else await smoke(browser);
   } finally {
     await browser.close();

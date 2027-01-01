@@ -1186,13 +1186,20 @@ node scripts/tree-perf.cjs http://127.0.0.1:8945/part9b.html firefox 3 5
 ```
 
 Each fresh browser context reports milliseconds from navigation to the
-panel, diagram and first RPM result. The benchmark pauses the orbit and
-alternates Faster and Slower. Each click reports elapsed milliseconds
+panel, diagram and first RPM result. Check `startup.inView` separately.
+It records the time of a successful hit test at the center of **both**
+the canvas and the SVG, after the first result, font readiness and two
+animation frames. A `null` means one of those centers was unreachable.
+The benchmark then scrolls to compare interactions on older builds.
+The smoke test fails if either panel needs that help.
+
+The benchmark pauses the orbit and alternates Faster and Slower.
+Each click reports elapsed milliseconds
 until the handler returns, the control label changes, the result changes
 and a frame after the label update. The last measurement bounds a paint
 opportunity. It cannot tell when pixels reached the screen. The benchmark
-fails on surface errors or a replaced canvas. Both modes scroll the Tree
-into view and wait for each previous move to finish before navigating.
+fails on surface errors or a replaced canvas. Both modes wait for each
+previous move to finish before navigating.
 Append `--wide` to raise both extents to four before timing clicks and
 navigation. This also checks that each resize animation finishes.
 Use `tree-smoke.cjs` for visible geometry, picking and live edits.
@@ -1247,6 +1254,20 @@ silently change the cast when another module shadows `M`. A useful
 test gives the same name to a function taking a module in one scope
 and a function returning a module in another. Only the second result
 needs the module cast. Keep the module boundaries in the slide.
+
+Check the landing position before clicking anything. Playwright can
+scroll a button into view and hide a broken link. In Tree, replacing a
+provisional ten-pixel row height after centering moved the panel over
+30,000 pixels. Measure a code specimen before laying out the editor
+and keep observing it for later font changes. Even with stable metrics,
+initial evaluation could bring the caret back into view, and Firefox
+could follow a different row as the result appeared. Record the panel
+rectangle and the editor scroll position together to tell these apart.
+
+Preload the code font separately from mounting the specimen. In Firefox,
+using the font too early can delay the document event that Bonsai awaits.
+The [delayed font test](part9b.md#switching-experiments) holds the
+download until the first result appears, then checks the landing position.
 
 Check which editor redraws actually change the picture. In Firefox,
 two measurements before fonts settled gave the same row height and

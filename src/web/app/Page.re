@@ -203,6 +203,9 @@ module Update = {
        was; but a caret the user has scrolled away from stays where it is
        (an unconditional scroll here jumped the view back to it, and a click
        aimed below landed on something else). */
+    | SetFontMetrics(fm)
+        when FontMetrics.equal(fm, model.globals.font_metrics) =>
+      model |> Updated.return_quiet
     | SetFontMetrics(fm) =>
       /* Drawn with the metrics as they were */
       ProjectorView.ViewCache.clear();
@@ -496,7 +499,9 @@ module Update = {
       Benchmark.finish();
       model |> Updated.return_quiet;
     | Refresh => model |> Updated.return_quiet(~recalculate=true)
-    | Start => model |> return(~historic=false) // Triggers recalculation at the start
+    /* The first display already revealed the caret. Evaluation can move
+       it, but a linked scene may have taken the viewport since then. */
+    | Start => model |> return(~scroll=IfCaretVisible, ~historic=false)
     | Save =>
       print_endline("Saving...");
       Store.save(model);
@@ -1125,8 +1130,7 @@ module View = {
     );
     div(
       ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+      main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
     );
   };
 };

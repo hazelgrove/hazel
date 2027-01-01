@@ -102,7 +102,7 @@
  (instrumentation
   (backend bisect_ppx --exclusions scripts/bisect.exclude)
   (deps %{project_root}/scripts/bisect.exclude))
- (libraries core ppx_yojson_conv.expander web)
+ (libraries async_js async_kernel core ppx_yojson_conv.expander web)
  (modes js)
  (preprocess
   (pps

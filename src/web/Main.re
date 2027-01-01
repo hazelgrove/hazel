@@ -229,14 +229,16 @@ let start = default_model => {
       replay_effect,
     );
 
-  // Update font metrics on resize
+  /* The observer starts at the size used for the first layout. Starting
+     at 10 by 10 here would replace that measurement for one frame. */
+  let initial_font = default_model.model.current.current.globals.font_metrics;
   let%sub size =
     BonsaiUtil.SizeObserver.observer(
       () => JsUtil.get_elem_by_id("font-specimen"),
       ~default=
         BonsaiUtil.SizeObserver.Size.{
-          width: 10.,
-          height: 10.,
+          width: initial_font.col_width,
+          height: initial_font.row_height,
         },
     );
   let%sub () =
@@ -453,23 +455,36 @@ let boot = (): unit =>
          in. The inline script in index.html has already themed the loading
          screen from the same cache; this validates it and fills a miss. */
       ConfigurationMode.apply_theme_at_startup();
-      let model = CrashHandling.Model.load();
-      /* A sample arrives as a complete program. Avoid laying out its
-         provisional editor and then discarding it after the typing delay. */
-      if (Option.is_some(ScratchSample.current())) {
-        CodeWithStatics.StaticsDebounce.force_on_next := true;
-      };
-      let default_model =
-        CrashHandling.Update.calculate(
-          ~schedule_action=_ => (),
-          ~is_edited=true,
-          ~dynamics=false,
-          model,
-          model,
-        );
-      Bonsai_web.Start.start(
-        start(default_model),
-        ~bind_to_element_with_id="container",
+      /* Bonsai waits for the document before displaying the editor.
+         A font requested by a specimen mounted earlier can itself hold
+         up that event in Firefox. Keep preloading independent of layout. */
+      Async_js.init();
+      Async_kernel.Deferred.upon(
+        Async_js.document_loaded(),
+        () => {
+          Dom.appendChild(
+            Dom_html.document##.body,
+            Virtual_dom.Vdom.Node.to_dom_js_of_ocaml(FontSpecimen.view),
+          );
+          let model = CrashHandling.Model.load();
+          /* A sample arrives as a complete program. Avoid laying out its
+             provisional editor and then discarding it after the typing delay. */
+          if (Option.is_some(ScratchSample.current())) {
+            CodeWithStatics.StaticsDebounce.force_on_next := true;
+          };
+          let default_model =
+            CrashHandling.Update.calculate(
+              ~schedule_action=_ => (),
+              ~is_edited=true,
+              ~dynamics=false,
+              model,
+              model,
+            );
+          Bonsai_web.Start.start(
+            start(default_model),
+            ~bind_to_element_with_id="container",
+          );
+        },
       );
     });
   };
