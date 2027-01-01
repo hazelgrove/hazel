@@ -210,10 +210,19 @@ let error_response = exn =>
   | Language.EvaluatorError.Exception(reason) =>
     print_endline("EvaluatorError:" ++ Language.EvaluatorError.show(reason));
     Error(Language.ProgramResult.EvaulatorError(reason));
+  | Stack_overflow =>
+    Error(Language.ProgramResult.NestedTooDeeply(Evaluation))
+  /* Exceptions form an open type. Every unexpected exception must
+     still answer the request so the page stops waiting. */
   | exn =>
     print_endline("EXN:" ++ Exn.to_string(exn));
     Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
   };
+
+/* A probe's trace can retain the whole environment, even for 1.
+   Send just the finished samples on both evaluation paths. */
+let evaluated = ((result, state)): Response.value =>
+  Ok((result, Language.EvaluatorState.clear_transient(state)));
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
   let Request.{ expr, eval_info_map, prev } = req_value;
@@ -226,10 +235,7 @@ let evaluate_sync = (req_value: Request.value): Response.value => {
     )
   ) {
   | exception exn => error_response(exn)
-  | (result, state) =>
-    /* Drop transient eval-only data (probe enter-data can hold large arg
-     * values) before serializing over postMessage. */
-    Ok((result, Language.EvaluatorState.clear_transient(state)))
+  | value => evaluated(value)
   };
 };
 
@@ -465,7 +471,7 @@ and run_scheduled_slice = model => {
         running.key,
         running.evaluation,
       );
-      finish_current_item(model, running, Ok(value));
+      finish_current_item(model, running, evaluated(value));
     | EvaluationYielded(evaluation) =>
       flush_stream_update(model, running.request_id, running.key, evaluation);
       if (Language.Evaluator.yielding_step_count(evaluation)

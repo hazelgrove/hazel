@@ -3,6 +3,11 @@
 # Empty holes stand for missing expressions, patterns, or types #
 let empty_hole = ¿ in
 
+# In a type, write ? for a type you still need to fill in. #
+# Write Any to accept any value and check its uses at run time. #
+# A list of type [Any] can hold both numbers and strings. #
+let mixed : [Any] = [1, "two"] in
+
 # Non-empty holes are the red boxes around type errors #
 # (you can still run programs with non-empty holes) #
 let non_empty_hole : Int = true in
