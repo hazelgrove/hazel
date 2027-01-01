@@ -26,6 +26,7 @@ let try_segment_paste:
 let to_zipper:
   (
     ~root: Sort.t,
+    ~spans: ref(SourceSpans.t)=?,
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~zipper_init: Zipper.t=?,
