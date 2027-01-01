@@ -690,6 +690,33 @@ let recorded_calls =
   );
 
 let step_into_tests = [
+  test_case(
+    "a wrapped alias cannot enter a recorded library body",
+    `Quick,
+    () => {
+      open Test_Evaluator_ProbeFocus;
+      let ed = load("let g = map in\n(g)([1], fun x -> x)");
+      let id = probe_on_row(ed, 1);
+      let sample = List.hd_exn(samples_of(ed, id));
+      let frame = Option.value_exn(sample.frame);
+      check(
+        bool,
+        "library recording",
+        true,
+        Option.is_some(frame.fn_def_id),
+      );
+      let { syntax, info_map, z, _ } = ed;
+      check_menu(~syntax, ~info_map, sample, None);
+      let selected = click(ed, z, 1, 0);
+      check_breadcrumb(
+        ~measured=syntax.measured,
+        ~info_map,
+        selected.refractors,
+        None,
+      );
+      check_step(~syntax, ~info_map, z, frame, None, None);
+    },
+  ),
   step_into(
     ~name="the call returning a literal enters its own written parameter",
     ~fn="make",

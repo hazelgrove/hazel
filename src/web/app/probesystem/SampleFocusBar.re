@@ -28,6 +28,8 @@ let body_target = (~measured, ~info_map, frame: CallStack.frame) => {
       )
     ) {
     | Some(target) => Some(target.body_target)
+    /* A recorded but unreachable function has no local body button. */
+    | None when Option.is_some(frame.fn_def_id) => None
     | None =>
       let* info = Statics.Map.lookup(frame.id, info_map);
       let* head = Sample.Focus.call_head(info);
