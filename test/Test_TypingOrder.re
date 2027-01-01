@@ -4738,6 +4738,53 @@ let with_probed_hole = z =>
     z,
   );
 
+/* With all the holes already in place, regrouting should leave every
+   enclosing tile available to identity-based caches. */
+let keeps_probed_tiles = ((extra_depth, spaces, others)) => {
+  let first = Grout.mk(~spaces, Convex);
+  let others =
+    List.map(others, ~f=((spaces, pinned)) =>
+      (Grout.mk(~spaces, Convex), pinned)
+    );
+  let rest =
+    List.concat_map(others, ~f=((g, _)) =>
+      [Piece.mk_tile(Form.classify_label(Exp, ["+"]), []), Piece.Grout(g)]
+    );
+  let seg =
+    Fn.apply_n_times(
+      ~n=extra_depth + 1,
+      seg => [Segment.parenthesize(~sort=Exp, seg)],
+      [Piece.Grout(first), ...rest],
+    );
+  List.for_all(
+    [Util.Direction.Left, Right],
+    ~f=direction => {
+      let init =
+        Zipper.unzip(~direction, seg) |> Zipper.add_manual(first.id, Probe);
+      let z =
+        List.fold(others, ~init, ~f=(z, (g, pinned)) =>
+          pinned ? Zipper.add_manual(g.id, Probe, z) : z
+        );
+      Segment.ptr_eq(seg, Zipper.zip(Zipper.regrout(direction, z)));
+    },
+  );
+};
+
+let probe_sharing =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=100,
+    "unchanged tiles around probed holes stay shared",
+    QCheck.(
+      triple(
+        int_bound(5),
+        int_bound(4),
+        list_size(Gen.int_bound(6), pair(int_bound(4), bool)),
+      )
+    ),
+    keeps_probed_tiles,
+  );
+
 let probe_edits = {
   let cases =
     QCheck.make(probe_edit, ~print=((prefix, target, i, actions)) =>
@@ -5069,6 +5116,7 @@ let tests = [
   (
     "Typing Order: Probe Edits",
     probe_edits
+    @ probe_sharing
     @ [
       Alcotest.test_case(
         "a stray let stays a keyword in a signature", `Quick, () =>
@@ -5078,33 +5126,13 @@ let tests = [
         "regrouting a probed operand keeps its enclosing tiles",
         `Quick,
         () => {
-          /* A marked hole counts as an operand, including its owed spaces.
-             Rebuilding either parent would invalidate identity-based caches. */
-          let wrap = Segment.parenthesize(~sort=Exp);
-          let hole = Grout.mk(~spaces=2, Convex);
-          let check = seg => {
-            let outer = wrap([wrap(seg)]);
-            List.iter(
-              [Util.Direction.Left, Right],
-              ~f=direction => {
-                let z =
-                  Zipper.unzip(~direction, [outer])
-                  |> Zipper.add_manual(hole.id, Probe);
-                let after = Zipper.regrout(direction, z);
-                Alcotest.(check(bool))(
-                  "unchanged through both pairs of parentheses",
-                  true,
-                  phys_equal(outer, List.hd_exn(Zipper.zip(after))),
-                );
-              },
-            );
-          };
-          check([Piece.Grout(hole)]);
-          check([
-            Piece.Grout(hole),
-            Piece.mk_tile(Form.classify_label(Exp, ["+"]), []),
-            Piece.mk_grout(Convex),
-          ]);
+          let check = Alcotest.(check(bool));
+          check("alone", true, keeps_probed_tiles((1, 2, [])));
+          check(
+            "beside an unprobed hole",
+            true,
+            keeps_probed_tiles((1, 2, [(0, false)])),
+          );
         },
       ),
       Alcotest.test_case(
