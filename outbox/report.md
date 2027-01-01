@@ -606,3 +606,153 @@ let () = {
     - Base (`8a9b0f27f7`): `edit=43,485,584`, `reeval=298,842,530`, `total=342,328,114` (identical across both runs).
     - Head (`c81ba21b93`): `edit=43,457,481` (`-28,103`, `-0.06%`), `reeval=298,842,530`, `total=342,300,011` (`-0.01%`, identical across both runs).
 - **Could not measure**: Nothing left unmeasured for #3287.
+
+---
+
+## PR #3722 — Reuse completed evaluation work from streamed updates after an edit
+
+- **Claim**: Saves completed entries from streamed evaluation updates in `EvalResult` so editing a program while it is still running reuses already-finished bindings, tightens `WorkerServer.wants_incremental` (requiring `>= 10,000` steps and `>= 20` steps per statics entry, dropping unused caches before marshaling on the client), and throttles/elides redundant stream updates.
+- **Commits**:
+  - Merge base with `origin/dev`: `3f2e3abd536a9f3b49b07cca5365ecef1ccbcf82`
+  - PR head: `5ae2e00bffe6c6f1aaf94f2da27d3cadc8dff3f4`
+- **Scratch benchmark (`bench_3722/bench3722.re`)**:
+```reason
+open Haz3lcore;
+open Language;
+
+let take_work = (): float =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
+
+let parse_exp = text =>
+  switch (FastParse.of_text(~root=Exp, text)) {
+  | Some(seg) => MakeTerm.go(seg).term
+  | None => failwith("parse_exp failed")
+  };
+
+let replace_int_lit = (~from: int, ~to_: int, exp: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=(continue, e) =>
+      switch (e.term) {
+      | Atom(Int(n)) when Bigint.equal(n, Bigint.of_int(from)) =>
+        { ...e, term: Atom(Int(Bigint.of_int(to_))) }
+      | _ => continue(e)
+      },
+    exp,
+  );
+
+let calc = (exp, model) => {
+  let settings = { ...CoreSettings.off, statics: true, elaborate: true, dynamics: true };
+  let queued = ref(None);
+  let st = CachedStatics.init_from_term(~settings, ~is_dynamic_term=false, exp);
+  let model =
+    Web.EvalResult.Update.calculate(
+      ~settings, ~queue_worker=Some(v => queued := Some(v)), ~is_edited=true, st, model,
+    );
+  (model, queued^);
+};
+
+let upd = (action, model) =>
+  Web.EvalResult.Update.update(~settings=Web.Settings.Model.init, action, model).model;
+
+let worker_eval_work = (req: WorkerServer.Request.value) => {
+  ignore(take_work());
+  let res =
+    switch (WorkerServer.start_evaluation(req)) {
+    | CompletedImmediately(r) => r
+    | Yielding(ev) =>
+      switch (Evaluator.run_yielding_slice(~step_budget=max_int, ev)) {
+      | EvaluationCompleted((result, state)) =>
+        Ok((result, EvaluatorState.clear_transient(state)))
+      | EvaluationYielded(_) => failwith("worker_eval yielded")
+      }
+    };
+  let blocks = take_work();
+  switch (res) {
+  | Ok((_, state)) => (blocks, state.step_count, Id.Map.length(state.incr_eval.reused))
+  | Error(_) => failwith("worker_eval failed")
+  };
+};
+
+let measure_mid_run_edit = () => {
+  let exp = parse_exp("let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in let a = fib(17) in let b = fib(18) in a + b");
+  let edited = replace_int_lit(~from=18, ~to_=1, exp);
+  let (page, first_opt) = calc(exp, Web.EvalResult.Model.init);
+  let first = Option.get(first_opt);
+  let page = page |> upd(StartStreamingEval) |> calc(exp) |> fst;
+  let eval = Evaluator.start_yielding_evaluation(~prev=first.prev, ~eval_info=first.eval_info_map, ~env=Builtins.env_init, first.expr);
+  let stream =
+    switch (Evaluator.run_yielding_slice(~step_budget=1_200_000, eval)) {
+    | EvaluationYielded(e) => Evaluator.drain_streaming_outbox(e)
+    | EvaluationCompleted(_) => failwith("expected yielding before completion")
+    };
+  let page = page |> upd(MergeStreamingEval(stream)) |> calc(exp) |> fst;
+  let (_, next_opt) = calc(edited, page);
+  let next = Option.get(next_opt);
+  let (blocks, steps, reused) = worker_eval_work(next);
+  Printf.printf("MID_RUN_EDIT blocks=%.0f steps=%d reused=%d prev_entries=%d prev_steps=%d\n",
+    blocks, steps, reused, Id.Map.length(next.prev.entries), next.prev.steps);
+};
+
+let measure_small_expensive = () => {
+  let exp = parse_exp("let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in let a = fib(15) in let b = 1000 in a + b");
+  let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
+  let (page, first_opt) = calc(exp, Web.EvalResult.Model.init);
+  let first = Option.get(first_opt);
+  let cold_res =
+    switch (WorkerServer.evaluate_sync(first)) {
+    | Ok((result, state)) => ProgramResult.ResultOk({ ProgramResult.result, state })
+    | Error(_) => failwith("cold failed")
+    };
+  let page = page |> upd(UpdateResult(cold_res)) |> calc(exp) |> fst;
+  let (_, next_opt) = calc(edited, page);
+  let next = Option.get(next_opt);
+  let (blocks, steps, reused) = worker_eval_work(next);
+  Printf.printf("SMALL_EXPENSIVE blocks=%.0f steps=%d reused=%d statics=%d prev_steps=%d\n",
+    blocks, steps, reused, Id.Map.length(next.eval_info_map.statics), next.prev.steps);
+};
+
+let measure_fast700_worker = () => {
+  let exp = parse_exp(EditorWork.let_chain(700));
+  let edited = replace_int_lit(~from=0, ~to_=1, exp);
+  let (page, first_opt) = calc(exp, Web.EvalResult.Model.init);
+  let first = Option.get(first_opt);
+  let cold_res =
+    switch (WorkerServer.evaluate_sync(first)) {
+    | Ok((result, state)) => ProgramResult.ResultOk({ ProgramResult.result, state })
+    | Error(_) => failwith("fast700 cold failed")
+    };
+  let page = page |> upd(UpdateResult(cold_res)) |> calc(exp) |> fst;
+  let (_, next_opt) = calc(edited, page);
+  let next = Option.get(next_opt);
+  let (blocks, steps, reused) = worker_eval_work(next);
+  Printf.printf("FAST700_WORKER blocks=%.0f steps=%d reused=%d statics=%d prev_steps=%d\n",
+    blocks, steps, reused, Id.Map.length(next.eval_info_map.statics), next.prev.steps);
+};
+
+let () = {
+  let w = parse_exp("let w = 1 in w + 1");
+  let (_, wr) = calc(w, Web.EvalResult.Model.init);
+  ignore(WorkerServer.evaluate_sync(Option.get(wr)));
+  measure_mid_run_edit();
+  measure_small_expensive();
+  measure_fast700_worker();
+};
+```
+- **Commands**:
+  - `opam exec --switch=hazel-js-upgrade -- dune build --profile release ./bench_3722/bench3722.bc.js ./bench_ord/ord400.bc.js`
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_3722/bench3722.bc.js` (twice on base, twice on head)
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_ord/ord400.bc.js` (twice on base, twice on head)
+- **Results** (run 1 == run 2 on every measurement):
+  - `MID_RUN_EDIT` (`fib(17)` streamed before `fib(18)` completes, edit `18 -> 1`):
+    - Base: `18,088,211` V8 blocks (`reused=0`, `prev_entries=0`, `prev_steps=0`)
+    - Head: `19,705` V8 blocks (`reused=3`, `prev_entries=6`, `prev_steps=133,781`, `-99.89%`)
+  - `SMALL_EXPENSIVE` (`fib(15) + 1000`, 27 statics entries, 51,100 steps, edit `1000 -> 2000`):
+    - Base: `6,910,862` V8 blocks (`reused=0`)
+    - Head: `13,325` V8 blocks (`reused=3`, `-99.81%`)
+  - `FAST700_WORKER` (`let_chain(700)`, 2,801 statics entries, 4,201 steps, edit `0 -> 1`):
+    - Base: `4,415,467` V8 blocks (`reused=699`)
+    - Head: `3,783,773` V8 blocks (`reused=0`, `-14.31%`)
+  - Ordinary 400-line key (`ord400`, direct `Evaluator.evaluate(~prev)`):
+    - Base (`3f2e3abd53`): `edit=21,146,445`, `reeval=2,306,601`, `total=23,453,046` (identical across both runs).
+    - Head (`5ae2e00bff`): `edit=21,146,445`, `reeval=2,315,326` (`+8,725`, `+0.38%`), `total=23,461,771` (`+0.04%`, identical across both runs).
+- **Could not measure**: The wall-clock stream-throttling rule (`WorkerServer.stream_is_due`, comparing elapsed evaluation `Time_ns.Span.t` against the previous `postMessage` send duration) depends on wall-clock timing in a live browser worker and cannot be counted deterministically without a clock.
