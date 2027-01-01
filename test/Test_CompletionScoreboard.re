@@ -14,11 +14,9 @@ open Poly;
    means the delimiter lands back at its original position among the
    tokens).
 
-   Scores are pinned EXACTLY per program and class: any heuristic
-   change that moves a score must update the pin deliberately, and
-   the per-failure log (in the alcotest output file) shows which
-   states changed. 100% is not the goal — the pins are a ratchet and
-   a map of where the heuristics stop. */
+   For single deletions, pin each miss by the shard, its position
+   and whether we erased it all or just its last character. An extra
+   recovery cannot hide a new miss. Totals summarize the same trials. */
 
 let settings = Test_Editing.default_settings; /* ux off: deterministic */
 
@@ -100,18 +98,15 @@ let targets = (z: Zipper.t): list((Token.t, Point.t)) => {
           | Tile(t) =>
             List.iter(~f=walk, t.children);
             if (Tile.arity(t) > 1) {
-              switch (Measured.find_shards(~msg="scoreboard", t, measured)) {
-              | shards =>
-                List.iter(
-                  ~f=
-                    ((i, m: Measured.measurement)) =>
-                      acc := [(Tile.token(t, i), m.last), ...acc^],
-                  shards,
-                )
-              | exception _ => ()
-              };
+              List.iter(
+                Measured.find_shards(~msg="scoreboard", t, measured),
+                ~f=((i, m: Measured.measurement)) =>
+                acc := [(Tile.token(t, i), m.last), ...acc^]
+              );
             };
-          | _ => ()
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => ()
           },
       sg,
     );
@@ -147,9 +142,12 @@ let completed_tokens = (~root, z: Zipper.t): list(string) => {
   tokens(result.completed_seg);
 };
 
+/* Zero-based row, column just after the shard, original token. */
+type site = (int, int, string);
 type outcome = {
   restored: int,
-  destroyed: int, /* the EDIT destroyed the evidence (token merge) */
+  destroyed: list(site), /* the edit merged or reshaped tokens */
+  missed: list(site), /* the evidence survived but completion missed */
   total: int,
 };
 
@@ -193,22 +191,17 @@ let run_class =
         let acts =
           [Action.Move(Point(pt, None))]
           @ List.init(k, ~f=_ => Action.Destruct(Local(Left, ByChar)));
+        let site = (pt.row, pt.col, tok);
         switch (perform(z0, acts)) {
         | None =>
-          print_endline(
-            Printf.sprintf(
-              "[%s/%s] INAPPLICABLE %s at %d:%d",
-              name,
-              prefix_only ? "prefix" : "full",
-              tok,
-              pt.row,
-              pt.col,
-            ),
-          );
-          {
-            ...acc,
-            total: acc.total + 1,
-          };
+          failf(
+            "[%s/%s] could not delete %s at %d:%d",
+            name,
+            prefix_only ? "prefix" : "full",
+            tok,
+            pt.row,
+            pt.col,
+          )
         | Some(z') =>
           let mutated =
             tokens(Zipper.unselect_and_zip(~erase_buffer=true, z'));
@@ -230,7 +223,7 @@ let run_class =
             );
             {
               ...acc,
-              destroyed: acc.destroyed + 1,
+              destroyed: [site, ...acc.destroyed],
               total: acc.total + 1,
             };
           } else {
@@ -252,6 +245,7 @@ let run_class =
             {
               ...acc,
               restored: acc.restored + (ok ? 1 : 0),
+              missed: ok ? acc.missed : [site, ...acc.missed],
               total: acc.total + 1,
             };
           };
@@ -259,7 +253,8 @@ let run_class =
       },
     ~init={
       restored: 0,
-      destroyed: 0,
+      destroyed: [],
+      missed: [],
       total: 0,
     },
     shards,
@@ -658,21 +653,48 @@ let pair_tests =
        )
      );
 
-/* (program, full "restored/destroyed/total", prefix same) — PINNED:
-   update deliberately when heuristics (or delete semantics) change.
-   `destroyed` = the edit merged tokens; not a completion miss. */
+/* Each program has a full and a prefix pin. The summary is
+   restored/destroyed/total. Compare the positions in source order. */
+let pin = (~missed=[], ~destroyed=[], totals) => (totals, missed, destroyed);
+let summary = o =>
+  Printf.sprintf("%d/%d/%d", o.restored, List.length(o.destroyed), o.total);
+
+let check_sites = (label, (totals, missed, destroyed), o: outcome) => {
+  let sites = list(triple(int, int, string));
+  let sorted = List.sort(~compare=Poly.compare);
+  check(sites, label ++ " missed", sorted(missed), sorted(o.missed));
+  check(
+    sites,
+    label ++ " destroyed",
+    sorted(destroyed),
+    sorted(o.destroyed),
+  );
+  check(string, label, totals, summary(o));
+};
 let pins = [
-  ("let-chain", "6/0/6", "4/0/4"),
-  ("fun-ap", "6/2/9", "4/0/4"),
-  ("if-else-inline", "6/0/6", "5/0/5"),
-  ("if-else-multiline", "6/0/6", "5/0/5"),
-  ("case-multiline", "9/0/9", "6/0/6"),
-  ("type-adt", "14/2/16", "8/0/8"),
+  ("let-chain", pin("6/0/6"), pin("4/0/4")),
+  (
+    "fun-ap",
+    pin(
+      "6/2/9",
+      ~missed=[(1, 4, ")")],
+      ~destroyed=[(1, 2, "("), (1, 9, "(")],
+    ),
+    pin("4/0/4"),
+  ),
+  ("if-else-inline", pin("6/0/6"), pin("5/0/5")),
+  ("if-else-multiline", pin("6/0/6"), pin("5/0/5")),
+  ("case-multiline", pin("9/0/9"), pin("6/0/6")),
+  (
+    "type-adt",
+    pin("14/2/16", ~destroyed=[(0, 29, "("), (4, 9, "(")]),
+    pin("8/0/8"),
+  ),
   /* tuple-list's = miss: `let p (1, 2+3) in` reads as a legitimate
      ap-pattern — accepted-inherent, like fun-ap's paren */
-  ("tuple-list", "9/0/10", "4/0/4"),
-  ("case-def-inline", "9/0/9", "6/0/6"),
-  ("case-def-multiline", "9/0/9", "6/0/6"),
+  ("tuple-list", pin("9/0/10", ~missed=[(0, 7, "=")]), pin("4/0/4")),
+  ("case-def-inline", pin("9/0/9"), pin("6/0/6")),
+  ("case-def-multiline", pin("9/0/9"), pin("6/0/6")),
 ];
 
 let scoreboard = (~root, ~perform, text, name, full_pin, prefix_pin) =>
@@ -682,18 +704,16 @@ let scoreboard = (~root, ~perform, text, name, full_pin, prefix_pin) =>
     () => {
       let full = run_class(~root, ~perform, ~prefix_only=false, name, text);
       let prefix = run_class(~root, ~perform, ~prefix_only=true, name, text);
-      let show = o =>
-        Printf.sprintf("%d/%d/%d", o.restored, o.destroyed, o.total);
       print_endline(
         Printf.sprintf(
           "SCORE %s: full %s, prefix %s",
           name,
-          show(full),
-          show(prefix),
+          summary(full),
+          summary(prefix),
         ),
       );
-      check(string, name ++ " full", full_pin, show(full));
-      check(string, name ++ " prefix", prefix_pin, show(prefix));
+      check_sites(name ++ " full", full_pin, full);
+      check_sites(name ++ " prefix", prefix_pin, prefix);
     },
   );
 
@@ -731,26 +751,111 @@ let module_scores = {
     "module Option = {\n"
     ++ body(option_members)
     ++ "\n};\nOption.to_list(None)";
-  /* On #3705 a bare = can stand alone. Without an opening keyword
-     the reader cannot infer which declaration to make. These pins
-     count those deletions among the misses. */
+  /* A bare = can stand alone. After deleting the keyword there
+     may be no evidence of which declaration to supply. These sites
+     miss both when erasing the whole shard and just its last letter. */
+  let nested = [
+    (1, 6, "type"),
+    (2, 5, "let"),
+    (3, 5, "let"),
+    (4, 5, "let"),
+    (5, 5, "let"),
+    (7, 5, "let"),
+    (8, 8, "module"),
+    (9, 7, "let"),
+    (10, 7, "let"),
+    (12, 5, "let"),
+    (12, 13, "let"),
+    (13, 14, "in"),
+    (16, 5, "let"),
+  ];
+  let at_root = [
+    (0, 4, "type"),
+    (1, 3, "let"),
+    (2, 3, "let"),
+    (3, 3, "let"),
+    (4, 3, "let"),
+    (6, 3, "let"),
+    (7, 6, "module"),
+    (8, 5, "let"),
+    (9, 5, "let"),
+    (11, 3, "let"),
+    (11, 11, "let"),
+    (12, 12, "in"),
+    (15, 3, "let"),
+  ];
+  let library = [
+    (0, 6, "module"),
+    (2, 6, "type"),
+    (4, 5, "let"),
+    (10, 5, "let"),
+  ];
+  let declarations = [(1, 4, "type"), (3, 3, "let"), (9, 3, "let")];
+  /* The same brackets in the two unwrapped programs. The editor
+     merges a name with its argument when an opening paren goes. */
+  let brackets = [(3, 26, ")"), (9, 25, "["), (10, 39, "[")];
+  let calls = [
+    (1, 21, "("),
+    (6, 9, "("),
+    (6, 20, "("),
+    (6, 22, "("),
+    (10, 20, "("),
+  ];
   [
-    score(Exp, kinds, "in a module", "39/0/55", "17/0/30"),
-    score(Mod, kinds_members, "at a Mod root", "35/0/50", "15/0/28"),
+    score(
+      Exp,
+      kinds,
+      "in a module",
+      pin(
+        "39/0/55",
+        ~missed=[(0, 12, "{"), (4, 9, "="), (8, 14, "{"), ...nested],
+      ),
+      pin("17/0/30", ~missed=nested),
+    ),
+    score(
+      Mod,
+      kinds_members,
+      "at a Mod root",
+      pin("35/0/50", ~missed=[(3, 7, "="), (7, 12, "{"), ...at_root]),
+      pin("15/0/28", ~missed=at_root),
+    ),
     score(
       Mod,
       option_shaped,
       "in a library-style module",
-      "28/6/43",
-      "11/0/15",
+      pin(
+        "29/6/43",
+        ~missed=[
+          (0, 17, "{"),
+          (4, 28, ")"),
+          (10, 27, "["),
+          (11, 41, "["),
+          ...library,
+        ],
+        ~destroyed=[
+          (2, 23, "("),
+          (7, 11, "("),
+          (7, 22, "("),
+          (7, 24, "("),
+          (11, 22, "("),
+          (13, 15, "("),
+        ],
+      ),
+      pin("11/0/15", ~missed=library),
     ),
-    score(Mod, option_members, "library-style members", "25/5/37", "11/0/14"),
+    score(
+      Mod,
+      option_members,
+      "library-style members",
+      pin("26/5/37", ~missed=declarations @ brackets, ~destroyed=calls),
+      pin("11/0/14", ~missed=declarations),
+    ),
     score(
       Exp,
       option_chain,
       "library-style let-in control",
-      "32/6/42",
-      "16/0/17",
+      pin("33/6/42", ~missed=brackets, ~destroyed=[(11, 8, "("), ...calls]),
+      pin("16/0/17", ~missed=[(1, 4, "type")]),
     ),
   ];
 };
