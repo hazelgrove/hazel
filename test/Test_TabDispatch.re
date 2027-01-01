@@ -364,6 +364,7 @@ let curated = [
         true,
         switch (CompletionQuery.tab_action(z)) {
         | Some(ApplyCompletion(Next)) => true
+        /* Exact dispatch assertion: any other action or None must fail. */
         | _ => false
         },
       );
@@ -376,6 +377,7 @@ let curated = [
               [{ of_shard: Some((tid, 0)), typed_len: None, _ }, ..._],
             _,
           }) => tid
+        /* Precondition: pairing requires the ID of the first offered opener chip. */
         | _ => fail("expected opener chip")
         };
       let z2' =

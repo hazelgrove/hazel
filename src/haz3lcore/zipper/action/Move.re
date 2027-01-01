@@ -263,7 +263,8 @@ let rec before_layout = rs =>
   | Some((Secondary(s), rest)) when Secondary.is_space(s) =>
     before_layout(rest)
   | Some((Grout(_), rest)) => before_layout(rest)
-  | _ => Relatives.tokens_before(rs)
+  | Some((Tile(_) | Secondary(_) | Projector(_), _))
+  | None => Relatives.tokens_before(rs)
   };
 
 /* The body after 'in' is a sibling. A written '?' is a tile, so it
@@ -273,7 +274,9 @@ let completion_target = (~was, ~before, z, delimiter: Tile.t) => {
   let* t =
     switch (p) {
     | Tile(t) => Some(t)
-    | _ => None
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
     };
   let next = Tile.child_index_before(t, Tile.r_shard(delimiter)) + 1;
   let rec leading = rs =>
@@ -285,7 +288,8 @@ let completion_target = (~was, ~before, z, delimiter: Tile.t) => {
           && Relatives.tokens_before(rest)
           >= before_layout(Zipper.unselect(was).relatives) =>
       Some(id)
-    | _ => None
+    | Some((Tile(_) | Grout(_) | Secondary(_) | Projector(_), _))
+    | None => None
     };
   let children = List.drop(t.children, next);
   let first = child =>
@@ -300,10 +304,12 @@ let completion_target = (~was, ~before, z, delimiter: Tile.t) => {
     | Some((_, Grout({ shape: Convex, id, _ })))
         when snd(Tile.nibs(t)).shape != Convex =>
       Some((Left, id))
+    /* With no following operand hole, jumping past a filled form depends only on t. */
     | _
         when
           Tile.is_complete(t) && Tile.r_shard(t) > Tile.r_shard(delimiter) =>
       Some((Right, t.id))
+    /* Without a target in this form, keep the insertion point regardless of the next sibling. */
     | _ => None
     }
   };
@@ -318,7 +324,8 @@ let after_completion = (~was, z: t) => {
       let* prev = move(Left, z);
       delimiter(prev);
     | Some((Tile(t), before)) => Some((t, before, z))
-    | _ => None
+    | Some((Projector(_), _))
+    | None => None
     };
   let* (t, before, at_delimiter) = delimiter(z);
   let token = Tile.token(t, Tile.r_shard(t));

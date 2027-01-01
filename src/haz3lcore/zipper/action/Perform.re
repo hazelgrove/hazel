@@ -1174,6 +1174,7 @@ let go =
                  ~f=room_for_operand,
                )
            )
+         /* Only Next accepts a single offered chip; all other actions own their caret position. */
          | _ => Fun.id
          }
        )

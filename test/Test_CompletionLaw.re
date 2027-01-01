@@ -75,7 +75,10 @@ let with_operand_padding = (~chip, after, matches) => {
     let hole =
       switch (Zipper.generalized_neighbor(Right, after)) {
       | Some(Grout({ shape: Convex, _ })) => true
-      | _ => false
+      | Some(
+          Grout({ shape: Concave, _ }) | Tile(_) | Secondary(_) | Projector(_),
+        )
+      | None => false
       };
     let l = String.prefix(f.text, f.focus);
     let r = String.drop_prefix(f.text, f.focus);
