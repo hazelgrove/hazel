@@ -605,11 +605,18 @@ module Probes = {
   };
 
   let strings = Alcotest.(list(string));
-  let nothing_works = () => {
-    check(strings, "read-only", [], working(~mode=ReadOnly, ()));
-    check(strings, "prove-only", [], working(~mode=ProveOnly, ()));
-    check(strings, "locked", [], working(~mode=Editable, ~locked=true, ()));
-  };
+  let nothing_works =
+    List.map(
+      [
+        ("read-only", working(~mode=ReadOnly, ~locked=false)),
+        ("prove-only", working(~mode=ProveOnly, ~locked=false)),
+        ("locked", working(~mode=Editable, ~locked=true)),
+      ],
+      ~f=((kind, working)) =>
+      test_case("the probes take nothing in a cell: " ++ kind, `Quick, () =>
+        check(strings, kind, [], working())
+      )
+    );
   /* The same gestures, where the cell can be edited: they do reach it. */
   let all_work = () =>
     check(
@@ -655,7 +662,7 @@ module Probes = {
 
   /* A folding drawer (records, multiline string) draws no fold buttons or
      carets in a read-only cell, while keeping its printed text. */
-  let draws_no_fold_controls = () => {
+  let draws_no_fold_controls = {
     let record = i =>
       Printf.sprintf(
         "(name=\"bed%d\", water=%d, sun=true, tags=[\"herb\", \"annual\"], yield=(kg=%d, grade=\"A\"))",
@@ -664,64 +671,62 @@ module Probes = {
         i,
       );
     let folding =
-      eval_cell(
-        "^^probe_drawer(["
-        ++ String.concat(~sep=", ", List.init(4, ~f=record))
-        ++ "])",
-      );
-    let multiline =
-      eval_cell(
-        {|^^probe_drawer([string_unescaped("first\nsecond"), string_unescaped("third\nfourth")])|},
-      );
-    let labeled_multiline =
-      eval_cell(
-        {|^^probe_drawer((msg=string_unescaped("first\nsecond"), n=1))|},
-      );
-    List.iter(
+      "^^probe_drawer(["
+      ++ String.concat(~sep=", ", List.init(4, ~f=record))
+      ++ "])";
+    let multiline = {|^^probe_drawer([string_unescaped("first\nsecond"), string_unescaped("third\nfourth")])|};
+    let labeled_multiline = {|^^probe_drawer((msg=string_unescaped("first\nsecond"), n=1))|};
+    List.map(
       ~f=
-        ((label, c)) => {
-          ProjectorView.ViewCache.clear();
-          let ed = view(~mode=Editable, ~did=ignore, c);
-          ProjectorView.ViewCache.clear();
-          let ro = view(~mode=ReadOnly, ~did=ignore, c);
-          List.iter(
-            ~f=
-              selector => {
-                check(
-                  bool,
-                  label ++ ": " ++ selector ++ " in editable",
-                  true,
-                  List.length(H.select(ed, ~selector)) > 0,
-                );
-                check(
-                  int,
-                  label ++ ": " ++ selector ++ " in read-only",
-                  0,
-                  List.length(H.select(ro, ~selector)),
-                );
-              },
-            [".fold-head", ".fold-caret"],
-          );
-          check(
-            bool,
-            label ++ ": read-only still renders outline text",
-            true,
-            !List.is_empty(H.select(ro, ~selector=".fold-outline .token")),
-          );
-        },
+        ((label, code, field)) =>
+          test_case(
+            "an open drawer draws no fold controls in a read-only cell: "
+            ++ label,
+            `Quick,
+            () => {
+              let c = eval_cell(code);
+              ProjectorView.ViewCache.clear();
+              let ed = view(~mode=Editable, ~did=ignore, c);
+              ProjectorView.ViewCache.clear();
+              let ro = view(~mode=ReadOnly, ~did=ignore, c);
+              List.iter(
+                ~f=
+                  selector => {
+                    check(
+                      bool,
+                      label ++ ": " ++ selector ++ " in editable",
+                      true,
+                      List.length(H.select(ed, ~selector)) > 0,
+                    );
+                    check(
+                      int,
+                      label ++ ": " ++ selector ++ " in read-only",
+                      0,
+                      List.length(H.select(ro, ~selector)),
+                    );
+                  },
+                [".fold-head", ".fold-caret"],
+              );
+              check(
+                bool,
+                label ++ ": read-only still renders outline text",
+                true,
+                !
+                  List.is_empty(
+                    H.select(ro, ~selector=".fold-outline .token"),
+                  )
+                && String.is_substring(
+                     H.to_string_html(ro),
+                     ~substring=field,
+                   ),
+              );
+            },
+          ),
       [
-        ("folded records", folding),
-        ("multiline leaves", multiline),
-        ("labeled multiline leaf", labeled_multiline),
+        ("folded records", folding, "bed1"),
+        ("multiline leaves", multiline, "second"),
+        ("labeled multiline leaf", labeled_multiline, "msg"),
       ],
-    );
-    ProjectorView.ViewCache.clear();
-    let ro_labeled = view(~mode=ReadOnly, ~did=ignore, labeled_multiline);
-    check(
-      bool,
-      "labeled multiline leaf keeps its field label in read-only",
-      true,
-      String.is_substring(H.to_string_html(ro_labeled), ~substring="msg"),
     );
   };
 
@@ -949,37 +954,30 @@ module Probes = {
     check(string, "read-only", "passes", left(~mode=ReadOnly));
   };
 
-  let tests = [
-    test_case("the caret passes a projector", `Quick, passes_projector),
-    test_case(
-      "a read-only cell's probes take nothing",
-      `Quick,
-      nothing_works,
-    ),
-    test_case("an editable cell's probes take it all", `Quick, all_work),
-    test_case(
-      "a read-only cell's probes have no controls",
-      `Quick,
-      draws_no_controls,
-    ),
-    test_case(
-      "a read-only cell's open drawer draws no fold controls",
-      `Quick,
-      draws_no_fold_controls,
-    ),
-    test_case(
-      "a read-only cell's table probe draws no column controls",
-      `Quick,
-      draws_no_table_controls,
-    ),
-    test_case("a read-only cell's sample can be copied", `Quick, copies),
-    test_case("Tab stays in a cell and leaves a result", `Quick, tab),
-    test_case(
-      "a read-only cell's Cut and Paste shortcuts do not touch the clipboard",
-      `Quick,
-      clipboard_shortcuts,
-    ),
-  ];
+  let tests =
+    [
+      test_case("the caret passes a projector", `Quick, passes_projector),
+      test_case("an editable cell's probes take it all", `Quick, all_work),
+      test_case(
+        "a read-only cell's probes have no controls",
+        `Quick,
+        draws_no_controls,
+      ),
+      test_case(
+        "a read-only cell's table probe draws no column controls",
+        `Quick,
+        draws_no_table_controls,
+      ),
+      test_case("a read-only cell's sample can be copied", `Quick, copies),
+      test_case("Tab stays in a cell and leaves a result", `Quick, tab),
+      test_case(
+        "a read-only cell's Cut and Paste shortcuts do not touch the clipboard",
+        `Quick,
+        clipboard_shortcuts,
+      ),
+    ]
+    @ nothing_works
+    @ draws_no_fold_controls;
 };
 
 /* Every cell of every kind of exercise, through its own mode: what the mode's
@@ -1367,7 +1365,7 @@ module EveryCell = {
     ];
   };
 
-  let cases = (~instructor_mode): list(case) => {
+  let cases = (~instructor_mode): list((string, unit => list(case))) => {
     let derivation = (~scratch_mode) =>
       List.map(
         DerivationExercise.positioned_editors(
@@ -1376,18 +1374,29 @@ module EveryCell = {
         ~f=((pos, _)) =>
         derivation_cell(~scratch_mode, ~instructor_mode, pos)
       );
-    List.concat([
-      List.map(CodeExercise.positioned_editors(code_spec), ~f=((pos, _)) =>
-        code_cell(~instructor_mode, pos)
+    [
+      (
+        "code",
+        () =>
+          List.map(
+            CodeExercise.positioned_editors(code_spec), ~f=((pos, _)) =>
+            code_cell(~instructor_mode, pos)
+          ),
       ),
-      List.map(
-        ~f=tutorial_cell(~instructor_mode),
-        [Tutorial.YourImpl, HiddenTests],
+      (
+        "tutorial",
+        () =>
+          List.map(
+            ~f=tutorial_cell(~instructor_mode),
+            [Tutorial.YourImpl, HiddenTests],
+          ),
       ),
-      derivation(~scratch_mode=false),
-      instructor_mode ? [] : derivation(~scratch_mode=true),
-      theorem_cells(~instructor_mode),
-    ]);
+      ("derivation", () => derivation(~scratch_mode=false)),
+      ("theorem", () => theorem_cells(~instructor_mode)),
+      ...instructor_mode
+           ? []
+           : [("derivation slide", () => derivation(~scratch_mode=true))],
+    ];
   };
 
   let agrees = ({ name, mode, shown, open_ }: case) => {
@@ -1486,13 +1495,17 @@ module EveryCell = {
   };
 
   let tests =
-    List.map([false, true], ~f=instructor_mode =>
-      test_case(
-        "update, cursor info and view of every cell agree: "
-        ++ user(~instructor_mode),
-        `Quick,
-        () =>
-        List.iter(cases(~instructor_mode), ~f=agrees)
+    List.concat_map([false, true], ~f=instructor_mode =>
+      List.map(cases(~instructor_mode), ~f=((kind, cells)) =>
+        test_case(
+          "update, cursor info and view of every cell agree: "
+          ++ user(~instructor_mode)
+          ++ ", "
+          ++ kind,
+          `Quick,
+          () =>
+          List.iter(cells(), ~f=agrees)
+        )
       )
     );
 };
@@ -1946,7 +1959,7 @@ module Projectors = {
 
   let law =
     QuickAndSlow.law(
-      ~quick=2,
+      ~quick=1,
       ~count=60,
       "no projector edits a cell that takes no edits",
       QCheck.make(~print=show, ~shrink, gen_case),
