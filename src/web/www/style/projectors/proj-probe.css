@@ -897,11 +897,8 @@ body.sample-resizing * {
   /* A preview is as tall as the drawer; it stays while the live one scrolls */
   position: sticky;
   top: 0;
-  outline: 1px dashed var(--probe-drawer-edge);
-}
-
-.below-wrapper .rich-drawer .rich-sample:not(.live):hover {
-  outline-color: var(--border-strong);
+  /* The cover draws the edge inside the scroll clip, also for text chips. */
+  --table-card-edge: transparent;
 }
 
 /* A preview is covered, rather than given `pointer-events: none` and a cursor:
@@ -914,6 +911,12 @@ body.sample-resizing * {
   inset: 0;
   z-index: calc(var(--projector-z) + 2);
   cursor: pointer;
+  border: 1px dashed var(--probe-drawer-edge);
+  border-radius: 6px;
+}
+
+.below-wrapper .rich-drawer .rich-sample:not(.live):hover::after {
+  border-color: var(--border-strong);
 }
 
 /* A preview's table controls (column ⋮ and the + column) do nothing, so
@@ -954,6 +957,13 @@ body.sample-resizing * {
 .below-wrapper .rich-drawer .table th .closure-nav-button:hover,
 .below-wrapper .rich-drawer .table th.add-column-header:hover {
   background-color: var(--df-hover-bg);
+}
+
+@container style(--hazel-contrast: high) {
+  .below-wrapper .rich-drawer .table :is(.closure-nav-button, th.add-column-header):hover {
+    outline: 2px solid var(--border-inverse);
+    outline-offset: -2px;
+  }
 }
 
 /* "+" (add column): a one-line box, so `middle` centers it on the labels. */
