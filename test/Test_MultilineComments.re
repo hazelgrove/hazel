@@ -87,13 +87,13 @@ let error_at_end = text => {
 
 /* A delimiter cannot occur inside its own token. Close it before an
    unmatched ')', so every draw has a known error, even after a comment. */
-let misplaced_closer = (delim, newline, tokens) => {
+let misplaced_closer = (delim, newline, tokens, tail) => {
   let body =
     Test_ParserPieces.tokens_text(tokens)
     |> String.substr_replace_all(~pattern=delim, ~with_="");
   let (left, right) =
     String.equal(delim, "#") ? ("#(", ")#") : (delim, delim);
-  left ++ newline ++ body ++ right ++ " )";
+  left ++ newline ++ body ++ tail ++ right ++ " )";
 };
 
 let quoted_positions =
@@ -101,13 +101,14 @@ let quoted_positions =
     ~quick=12,
     ~count=300,
     "an unexpected closing parenthesis after multiline text is located at its end",
-    QCheck.pair(
+    QCheck.triple(
       QCheck.oneof_list(["\n", "\r", "\r\n"]),
       Test_ParserPieces.arb_tokens,
+      QCheck.oneof_list(["", "é", "日", "😀"]),
     ),
-    ((newline, tokens)) =>
+    ((newline, tokens, tail)) =>
     List.for_all(["#", "\"", "`"], ~f=delim =>
-      error_at_end(misplaced_closer(delim, newline, tokens))
+      error_at_end(misplaced_closer(delim, newline, tokens, tail))
     )
   );
 
