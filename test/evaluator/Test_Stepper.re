@@ -64,20 +64,20 @@ let steps_to_value = (~speed_level=`Quick, name, src) =>
   );
 
 /* Every form of parameterized type, and a recursive polymorphic map. */
-let demo = {|# Parameterized types: one of each new form #
+let demo = "# Parameterized types: one of each new form\x20
 
-# A type with one parameter, and one that is recursive #
+# A type with one parameter, and one that is recursive\x20
 type Box(a) = (a, a) in
 type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in
 
-# Two parameters; _ leaves one to be supplied later #
+# Two parameters; _ leaves one to be supplied later\x20
 type Result(err, ok) = + Error(err) + Ok(ok) in
 type Checked = Result(String, _) in
 
-# abs is a type function; type T(a) = ... is short for it #
+# abs is a type function; type T(a) = ... is short for it\x20
 type Pred = abs a -> a -> Bool in
 
-# poly is the type of a typfun: insert works for every type a #
+# poly is the type of a typfun: insert works for every type a\x20
 let insert : poly a -> ((a, a) -> Bool, a, Tree(a)) -> Tree(a) =
   typfun a -> fun (less, x, t) ->
     case t
@@ -87,7 +87,7 @@ let insert : poly a -> ((a, a) -> Bool, a, Tree(a)) -> Tree(a) =
       else Node(l, y, insert@<a>(less, x, r))
     end in
 
-# Two type variables, supplied together: map_tree@<a, b> #
+# Two type variables, supplied together: map_tree@<a, b>\x20
 let map_tree : poly a, b -> (a -> b, Tree(a)) -> Tree(b) =
   typfun a, b -> fun (f, t) ->
     case t
@@ -95,7 +95,7 @@ let map_tree : poly a, b -> (a -> b, Tree(a)) -> Tree(b) =
     | Node(l, x, r) => Node(map_tree@<a, b>(f, l), f(x), map_tree@<a, b>(f, r))
     end in
 
-# A module can export a parameterized type #
+# A module can export a parameterized type\x20
 module Stack = {
   type T(a) = + Empty + Push(a, T(a));
   let top : poly a -> T(a) -> Option(a) = typfun a -> fun s ->
@@ -105,12 +105,12 @@ module Stack = {
 let less = fun (x : Int, y : Int) -> x < y in
 let t = insert@<Int>(less, 1, insert@<Int>(less, 3, insert@<Int>(less, 2, Leaf))) in
 let positive : Pred(Int) = fun n -> n > 0 in
-let checked : Checked(Box(Int)) = if positive(4) then Ok((4, 5)) else Error("no") in
-let s : Stack.T(String) = Push("top", Push("bottom", Empty)) in
+let checked : Checked(Box(Int)) = if positive(4) then Ok((4, 5)) else Error(\"no\") in
+let s : Stack.T(String) = Push(\"top\", Push(\"bottom\", Empty)) in
 
-test Stack.top@<String>(s) == Some@<String>("top") end;
+test Stack.top@<String>(s) == Some@<String>(\"top\") end;
 test checked == Ok((4, 5)) end;
-map_tree@<Int, String>(string_of_int, t)|};
+map_tree@<Int, String>(string_of_int, t)";
 
 /* The marks the stepper panel puts on a step: it checks the step's own term,
    where the builtins are in scope. Those in a type show with ascriptions. */

@@ -459,13 +459,13 @@ let basic_tests = [
   ),
   test(
     ~name="Insert char into comment at Inner caret",
-    ~acts=mk("#hel¦lo#") @ [Insert("X")],
-    ~goal="#helX¦lo#?",
+    ~acts=mk("#(hel¦lo)#") @ [Insert("X")],
+    ~goal="#(helX¦lo)#?",
   ),
   test(
     ~name="Paste into comment at Inner caret",
-    ~acts=mk("#hel¦lo#") @ [Paste("abc")],
-    ~goal="#helabc¦lo#?",
+    ~acts=mk("#(hel¦lo)#") @ [Paste("abc")],
+    ~goal="#(helabc¦lo)#?",
   ),
   test(
     ~name="Paste string splitting consecutive delimiters",
@@ -540,7 +540,7 @@ let insertion_tests = [
   test(
     ~name="Insert comment",
     ~acts=mk({|¦|}) @ [Insert("#")],
-    ~goal={|#¦#?|},
+    ~goal={|#¦?|},
   ),
   test(
     ~name="Insert string",
@@ -1212,9 +1212,9 @@ let insertion_tests = [
 let destruct_tests = [
   /* DESTRUCTION: BASIC */
   test(
-    ~name="Delete comment",
-    ~acts=mk({|##¦|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|¦?|},
+    ~name="Backspace just the closing hash",
+    ~acts=mk({|#()#¦|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|#()¦?|},
   ),
   test(
     ~name="Delete string",
@@ -1222,9 +1222,9 @@ let destruct_tests = [
     ~goal={|¦?|},
   ),
   test(
-    ~name="Deleting comment delimiter deletes comment",
-    ~acts=mk({|#¦#|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|¦?|},
+    ~name="Backspace just the opening hash",
+    ~acts=mk({|#¦()#|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|¦()#|},
   ),
   test(
     ~name="Deleting string delimiter deletes string",
@@ -2174,9 +2174,9 @@ else f|});
   ),
   test_from_parse(
     ~name="End on a line of spaces then a comment goes past the comment",
-    ~init="x +\n  ¦  # c #\n  y",
+    ~init="x +\n  ¦  #( c )#\n  y",
     ~acts=[Action.Move(Line(Right))],
-    ~goal="x +\n    # c #¦\n  y",
+    ~goal="x +\n    #( c )#¦\n  y",
   ),
   test(
     ~name="Extend selection left by token",
@@ -2193,7 +2193,7 @@ else f|});
         ("true &¦& false", "true §&&¦ false"),
         ("if true th¦en a else b", "if true §then¦ a else b"),
         ("type t = I¦nt in 1", "type t = §Int¦ in 1"),
-        ("#a¦bc#1", "§#abc#¦1"),
+        ("#(a¦bc)#1", "§#(abc)#¦1"),
       ],
       ~f=((input, expected)) =>
       List.iter(
@@ -4789,7 +4789,7 @@ let wrap_selection_tests = [
       mk({|¦abc|})
       @ [Action.Select(Term(Current))]
       @ [Action.Insert("#")],
-    ~goal={|?#abc#¦|},
+    ~goal={|?#(abc)#¦|},
   ),
   /* --- Quote wrapping validation (fallthrough to replacement) --- */
   test(
@@ -4926,11 +4926,11 @@ let unwrap_quote_tests = [
     ~acts=mk({|`abc`¦|}) @ [Action.Destruct(Local(Left, ByChar))],
     ~goal={|abc¦|},
   ),
-  /* --- Comment unwrapping --- */
+  /* --- Comments have no automatic partner. --- */
   test(
-    ~name="Delete comment from left unwraps",
-    ~acts=mk({|¦#stuff#|}) @ [Action.Destruct(Local(Right, ByChar))],
-    ~goal={|stuff¦|},
+    ~name="Delete just the opening hash",
+    ~acts=mk({|¦#(stuff)#|}) @ [Action.Destruct(Local(Right, ByChar))],
+    ~goal={|¦(stuff)#|},
   ),
   /* --- Context preservation --- */
   test(
@@ -4987,23 +4987,23 @@ let comment_toggle_tests = [
   test(
     ~name="Comment a code line",
     ~acts=mk({|¦hello|}) @ [Action.ToggleLineComment],
-    ~goal={|?#hello#¦|},
+    ~goal={|§# hello?¦|},
   ),
   test(
     ~name="Comment an expression",
     ~acts=mk({|¦1 + 2|}) @ [Action.ToggleLineComment],
-    ~goal={|?#1 + 2#¦|},
+    ~goal={|§# 1 + 2?¦|},
   ),
   test(
     ~name="Comment with caret in middle of line",
     ~acts=mk({|he¦llo|}) @ [Action.ToggleLineComment],
-    ~goal={|?#hello#¦|},
+    ~goal={|§# hello?¦|},
   ),
-  /* Toggle empty line is a no-op */
+  /* An empty row takes a marker */
   test(
-    ~name="Toggle empty line is no-op",
+    ~name="Toggle empty line",
     ~acts=mk({|¦|}) @ [Action.ToggleLineComment],
-    ~goal={|?¦|},
+    ~goal={|§# ?¦|},
   ),
   /* Roundtrip: comment then uncomment */
   test(
@@ -5012,7 +5012,7 @@ let comment_toggle_tests = [
       mk({|¦hello|})
       @ [Action.ToggleLineComment]
       @ [Action.ToggleLineComment],
-    ~goal={|hello¦|},
+    ~goal={|¦hello|},
   ),
   test(
     ~name="Roundtrip: comment then uncomment expression",
@@ -5020,7 +5020,7 @@ let comment_toggle_tests = [
       mk({|¦1 + 2|})
       @ [Action.ToggleLineComment]
       @ [Action.ToggleLineComment],
-    ~goal={|1 + 2¦|},
+    ~goal={|¦1 + 2|},
   ),
   test(
     ~name="Roundtrip: comment then uncomment with caret in middle",
@@ -5028,7 +5028,7 @@ let comment_toggle_tests = [
       mk({|he¦llo|})
       @ [Action.ToggleLineComment]
       @ [Action.ToggleLineComment],
-    ~goal={|hello¦|},
+    ~goal={|he¦llo|},
   ),
   /* Single line in multiline context */
   test(
@@ -5038,7 +5038,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("\n")
       @ string_to_ltr_actions("y")
       @ [Action.ToggleLineComment],
-    ~goal="x\n# y#¦",
+    ~goal="x\n§# y¦",
   ),
   test(
     ~name="Comment second line roundtrip",
@@ -5048,7 +5048,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("y")
       @ [Action.ToggleLineComment]
       @ [Action.ToggleLineComment],
-    ~goal="x\n ~y¦",
+    ~goal="x\n~y¦",
   ),
   /* Multi-line with selection: comment all lines */
   test(
@@ -5059,7 +5059,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§#x#\n# y#?¦",
+    ~goal="§# x\n# y?¦",
   ),
   /* Multi-line: select one line and comment */
   test(
@@ -5070,18 +5070,18 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("y")
       @ [Action.Select(Resize(Line(Left)))]
       @ [Action.ToggleLineComment],
-    ~goal="x\n§# y#¦",
+    ~goal="x\n§# y¦",
   ),
-  /* Multi-line: mixed state does nothing */
+  /* Multi-line: mixed rows all take a marker */
   test(
-    ~name="Multi: mixed code and comment is no-op",
+    ~name="Multi: mixed code and block",
     ~acts=
       mk({|x¦|})
       @ string_to_ltr_actions("\n")
-      @ string_to_ltr_actions("#y#")
+      @ string_to_ltr_actions("#(y)#")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="x\n#y#¦",
+    ~goal="§# x\n# #(y)#?¦",
   ),
   /* Multi-line roundtrip */
   test(
@@ -5094,7 +5094,7 @@ let comment_toggle_tests = [
       @ [Action.ToggleLineComment]
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§x\n ~y¦",
+    ~goal="§x\n~y¦",
   ),
 ];
 
@@ -5180,14 +5180,14 @@ let comment_toggle_extra_tests = [
   /* Uncomment a manually-typed comment */
   test(
     ~name="Uncomment manually typed comment",
-    ~acts=mk({|¦#hello#|}) @ [Action.ToggleLineComment],
-    ~goal={|hello¦|},
+    ~acts=mk({|¦# hello|}) @ [Action.ToggleLineComment],
+    ~goal={|§hello¦|},
   ),
-  /* Mixed single line (code + comment) is no-op */
+  /* Mixed single line (code + comment) */
   test(
-    ~name="Mixed single line is no-op",
-    ~acts=mk({|x ¦#hello#|}) @ [Action.ToggleLineComment],
-    ~goal={|x #hello#¦|},
+    ~name="Mixed single line gets a marker",
+    ~acts=mk({|x ¦#(hello)#|}) @ [Action.ToggleLineComment],
+    ~goal={|§# x #(hello)#?¦|},
   ),
   /* Multi-shard tile: comment then branch of if-then-else */
   test(
@@ -5199,7 +5199,7 @@ else 2¦|})
       @ [Action.Move(Start)]
       @ [Action.Move(Vertical(Down, ByChar))]
       @ [Action.ToggleLineComment],
-    ~goal="if true\n#then 1#¦\nelse 2",
+    ~goal="if true\n§# then 1¦\nelse 2",
   ),
   /* Multi-shard tile roundtrip */
   test(
@@ -5212,7 +5212,7 @@ else 2¦|})
       @ [Action.Move(Vertical(Down, ByChar))]
       @ [Action.ToggleLineComment]
       @ [Action.ToggleLineComment],
-    ~goal="if true\nthen 1¦\nelse 2",
+    ~goal="if true\n¦then 1\nelse 2",
   ),
   /* Multi-line with empty line in between */
   test(
@@ -5223,7 +5223,7 @@ else 2¦|})
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§#x#\n##\n# y#?¦",
+    ~goal="§# x\n# \n# y?¦",
   ),
 ];
 
@@ -6688,24 +6688,24 @@ let cross_boundary_tests = [
   /* --- Comment delimiter edge cases --- */
   test_destruct_char(
     ~name="Delete selection including opening comment hash",
-    ~init={|§#he¦llo#?|},
-    ~goal={|#¦llo#?|},
+    ~init={|§#(he¦llo)#1|},
+    ~goal={|¦llo)#1|},
   ),
   test_destruct_char(
     ~name="Delete selection including closing comment hash",
-    ~init={|#hel§lo#¦?|},
-    ~goal={|#hel¦#?|},
+    ~init={|#(hel§lo)#¦1|},
+    ~goal={|?#(hel¦1|},
   ),
-  /* --- Selection leaving a comment/string keeps its far delimiter (#2984) --- */
+  /* --- Only quotes are restored around a partial selection (#2984). --- */
   test_destruct_char(
-    ~name="Delete selection leaving a comment keeps its closing hash",
-    ~init={|1 #a§bc# + 2¦|},
-    ~goal={|1 #a#¦|},
+    ~name="Delete selection leaving a comment takes its closing hash",
+    ~init={|1 #(a§bc)# + 2¦|},
+    ~goal={|1 #(a¦|},
   ),
   test_destruct_char(
-    ~name="Delete selection entering a comment keeps its opening hash",
-    ~init={|§1 + #ab¦c# 2|},
-    ~goal={|¦#c# 2|},
+    ~name="Delete selection entering a comment takes its opening hash",
+    ~init={|§1 + #(ab¦c)# 2|},
+    ~goal={|¦c)# 2|},
   ),
   test_destruct_char(
     ~name="Delete selection leaving a string keeps its closing quote",
@@ -6730,15 +6730,15 @@ let cross_boundary_tests = [
   ),
   test_destruct_char(
     ~name=
-      "Delete selection from comment into string keeps both outer delimiters",
-    ~init={|1 #a§b# ++ "c¦d"|},
-    ~goal={|1 #a#¦~"d"|},
+      "Delete selection from comment into string restores the opening quote",
+    ~init={|1 #(a§b)# ++ "c¦d"|},
+    ~goal={|1 #(a¦"d"|},
   ),
   test_destruct_char(
     ~name=
-      "Delete selection from string into comment keeps both outer delimiters",
-    ~init={|"a§b" ++ #c¦d#|},
-    ~goal={|"a"¦#d#|},
+      "Delete selection from string into comment restores the closing quote",
+    ~init={|"a§b" ++ #(c¦d)#|},
+    ~goal={|"a"¦~d)#|},
   ),
   test_destruct_char(
     ~name="Delete selection of only an opening quote leaves the string intact",
@@ -6757,13 +6757,13 @@ let cross_boundary_tests = [
     ~goal={|"a"~X¦|},
   ),
   test_insert_char(
-    ~name="Insert over selection leaving a comment keeps its closing hash",
-    ~init={|1 #a§bc# + 2¦|},
+    ~name="Insert over selection leaving a comment takes its closing hash",
+    ~init={|1 #(a§bc)# + 2¦|},
     ~insert="X",
-    ~goal={|1 #a#~X¦|},
+    ~goal={|1 #(aX¦|},
   ),
   test_case(
-    "Delete selection entering a string/comment/quoted label with a leading combining mark restores only the delimiter",
+    "Leading combining marks on delimiters in partial selections",
     `Quick,
     () => {
       let ins = s => Action.Insert(s);
@@ -6819,13 +6819,15 @@ let cross_boundary_tests = [
           ins("#"),
           ins("a"),
           ins("b"),
+          ins("#"),
+          left,
           left,
           left,
           ins("\xCC\x81"),
         ],
         ~from_col=0,
         ~to_col=6,
-        ~expected={|¦#b#?|},
+        ~expected={|¦b#|},
       );
       check_case(
         ~name="multi-piece quoted label",
@@ -6864,14 +6866,14 @@ let cross_boundary_tests = [
   /* --- Delete within comment (both delimiters intact) --- */
   test_destruct_char(
     ~name="Delete char selection within comment (text)",
-    ~init={|#he§ll¦o#|},
-    ~goal={|#he¦o#?|},
+    ~init={|#(he§ll¦o)#|},
+    ~goal={|#(he¦o)#?|},
   ),
   test_case(
     "Delete within comment preserves Secondary piece type",
     `Quick,
     () => {
-      let z = mk_zipper({|#he§ll¦o#|});
+      let z = mk_zipper({|#(he§ll¦o)#|});
       let z = perform(z, [Destruct(Local(Left, ByChar))]);
       let seg = Zipper.unselect_and_zip(z);
       let has_comment =
@@ -6891,7 +6893,7 @@ let cross_boundary_tests = [
     "Delete within comment in expr context preserves Secondary",
     `Quick,
     () => {
-      let z = mk_zipper({|1 + #he§ll¦o# + 2|});
+      let z = mk_zipper({|1 + #(he§ll¦o)# + 2|});
       let z = perform(z, [Destruct(Local(Left, ByChar))]);
       let seg = Zipper.unselect_and_zip(z);
       let has_comment =
@@ -6911,7 +6913,7 @@ let cross_boundary_tests = [
     "Cut within comment preserves Secondary piece type",
     `Quick,
     () => {
-      let z = mk_zipper({|#he§ll¦o#|});
+      let z = mk_zipper({|#(he§ll¦o)#|});
       let z = perform(z, [Cut]);
       let seg = Zipper.unselect_and_zip(z);
       let has_comment =
@@ -7429,7 +7431,7 @@ let inner_destruct_tests = [
     ~name="Wrap part of a string in hashes without splitting the string",
     ~init={|"a§b¦c"|},
     ~insert="#",
-    ~goal={|"a#b#¦c"|},
+    ~goal={|"a#(b)#¦c"|},
   ),
   test_insert_char(
     ~name="Wrap a backwards selection inside a quoted label",
@@ -7440,11 +7442,11 @@ let inner_destruct_tests = [
   test(
     ~name="Keep typing inside a pasted comment after wrapping in backticks",
     ~acts=
-      [Paste("1 #abc#")]
-      @ mv_l(2)
+      [Paste("1 #(abc)#")]
+      @ mv_l(3)
       @ sel_l(1)
       @ [Insert("`"), Insert("!")],
-    ~goal={|1 #a`b`!¦c#|},
+    ~goal={|1 #(a`b`!¦c)#|},
   ),
   test_case(
     "Splitting a literal leaves each outside quote in place exactly once",
@@ -7724,33 +7726,33 @@ let grapheme_tests = [
    * drawn on any row containing one. */
   test(
     ~name="Insert emoji into a comment",
-    ~acts=mk({|#he¦llo#|}) @ [Insert({|😀|})],
-    ~goal={|#he😀¦llo#?|},
+    ~acts=mk({|#(he¦llo)#|}) @ [Insert({|😀|})],
+    ~goal={|#(he😀¦llo)#?|},
   ),
   test(
     ~name="Insert after emoji in a comment",
-    ~acts=mk({|#he😀¦llo#|}) @ [Insert("X")],
-    ~goal={|#he😀X¦llo#?|},
+    ~acts=mk({|#(he😀¦llo)#|}) @ [Insert("X")],
+    ~goal={|#(he😀X¦llo)#?|},
   ),
   test(
     ~name="Backspace an emoji in a comment",
-    ~acts=mk({|#he😀¦llo#|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|#he¦llo#?|},
+    ~acts=mk({|#(he😀¦llo)#|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|#(he¦llo)#?|},
   ),
   test(
     ~name="Move by char across emoji in a comment",
-    ~acts=mk({|#a😀b#¦|}) @ mv_l(3) @ mv_r(1),
-    ~goal={|#a😀¦b#?|},
+    ~acts=mk({|#(a😀b)#¦|}) @ mv_l(4) @ mv_r(1),
+    ~goal={|#(a😀¦b)#?|},
   ),
   test(
     ~name="Insert after CJK in a comment",
-    ~acts=mk({|#日本¦語#|}) @ [Insert("X")],
-    ~goal={|#日本X¦語#?|},
+    ~acts=mk({|#(日本¦語)#|}) @ [Insert("X")],
+    ~goal={|#(日本X¦語)#?|},
   ),
   test(
     ~name="Caret after a comment containing an emoji",
-    ~acts=mk({|#😀# 1 + ¦2|}),
-    ~goal={|#😀# 1 + ¦2|},
+    ~acts=mk({|#(😀)# 1 + ¦2|}),
+    ~goal={|#(😀)# 1 + ¦2|},
   ),
   test(
     ~name="Insert emoji into an identifier",
@@ -7826,8 +7828,8 @@ let grapheme_tests = [
         );
       };
       /* `#a😀b#` is five clusters but six columns */
-      check(pair(int, int), "comment", (6, 7), cols({|#a😀b#¦|}));
-      check(pair(int, int), "cjk comment", (8, 9), cols({|#日本語#¦|}));
+      check(pair(int, int), "comment", (8, 9), cols({|#(a😀b)#¦|}));
+      check(pair(int, int), "cjk comment", (10, 11), cols({|#(日本語)#¦|}));
       check(pair(int, int), "string literal", (6, 6), cols({|"a😀b"¦|}));
     },
   ),

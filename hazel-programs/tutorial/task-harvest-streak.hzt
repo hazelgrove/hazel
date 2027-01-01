@@ -38,22 +38,22 @@ quantity multiplies value
 full harvest day scenario
 
 @code
-# Night Garden Harvest Ledger #
-# Track harvests and streak bonuses #
+# Night Garden Harvest Ledger 
+# Track harvests and streak bonuses 
 
-# ===== DATA TYPES ===== #
+# ===== DATA TYPES ===== 
 
-# Quality tiers from the moonlit fields #
-# Higher quality = higher value multiplier #
+# Quality tiers from the moonlit fields 
+# Higher quality = higher value multiplier 
 type Quality =
-  + Bronze      # Common harvest, basic value #
-  + Silver      # Good quality, moderate bonus #
-  + Gold        # Excellent harvest, high value #
-  + Starlight   # Legendary, highest value #
+  + Bronze      # Common harvest, basic value 
+  + Silver      # Good quality, moderate bonus 
+  + Gold        # Excellent harvest, high value 
+  + Starlight   # Legendary, highest value 
 in
 
-# Crops that grow under the night sky #
-# Each crop has a base value determined by cropValue #
+# Crops that grow under the night sky 
+# Each crop has a base value determined by cropValue 
 type Crop =
   + Moonmelon
   + Starfruit
@@ -62,19 +62,19 @@ type Crop =
   + Duskwheat
 in
 
-# A single harvest from the garden #
-# Combines crop type, quality level, and quantity harvested #
+# A single harvest from the garden 
+# Combines crop type, quality level, and quantity harvested 
 type Harvest = (
   crop = Crop,
   quality = Quality,
   quantity = Int
 ) in
 
-# The harvest ledger tracks all harvests and bonuses #
-# harvests: list of all recorded harvests (newest first) #
-# totalValue: cumulative value of all harvests plus claimed bonuses #
-# streakBonus: current unclaimed streak bonus #
-# lastQuality: quality of the most recent harvest (for streak tracking) #
+# The harvest ledger tracks all harvests and bonuses 
+# harvests: list of all recorded harvests (newest first) 
+# totalValue: cumulative value of all harvests plus claimed bonuses 
+# streakBonus: current unclaimed streak bonus 
+# lastQuality: quality of the most recent harvest (for streak tracking) 
 type Model = (
   harvests = [Harvest],
   totalValue = Int,
@@ -82,14 +82,14 @@ type Model = (
   lastQuality = Quality
 ) in
 
-# Actions the farmer can take #
+# Actions the farmer can take 
 type Action =
-  + RecordHarvest(Harvest)  # Log a new harvest #
-  + ClaimBonus              # Collect accumulated streak bonus #
-  + CloseDay                # End the harvest day, reset streaks #
+  + RecordHarvest(Harvest)  # Log a new harvest 
+  + ClaimBonus              # Collect accumulated streak bonus 
+  + CloseDay                # End the harvest day, reset streaks 
 in
 
-# ===== VALUE CALCULATIONS ===== #
+# ===== VALUE CALCULATIONS ===== 
 
 let cropValue(c: Crop): Int =
   case c
@@ -110,16 +110,16 @@ let qualityMultiplier(q: Quality): Int =
   end
 in
 
-# Calculate the value of a single harvest #
-# Formula: baseValue * qualityMultiplier * quantity #
+# Calculate the value of a single harvest 
+# Formula: baseValue * qualityMultiplier * quantity 
 let harvestValue(h: Harvest): Int =
   cropValue(h.crop) * qualityMultiplier(h.quality) * h.quantity
 in
 
-# ===== LEDGER STATE ===== #
+# ===== LEDGER STATE ===== 
 
-# Initial empty ledger #
-# Start of a new harvest day with no recorded harvests #
+# Initial empty ledger 
+# Start of a new harvest day with no recorded harvests 
 let init : Model = (
   harvests = [],
   totalValue = 0,
@@ -127,30 +127,30 @@ let init : Model = (
   lastQuality = Bronze
 ) in
 
-# ===== CORE LOGIC ===== #
+# ===== CORE LOGIC ===== 
 
-# Process a harvest action and update the ledger #
-# This function handles streak detection and bonus calculation #
-# A streak continues when consecutive harvests have the same quality #
+# Process a harvest action and update the ledger 
+# This function handles streak detection and bonus calculation 
+# A streak continues when consecutive harvests have the same quality 
 let processHarvest(ledger: Model, h: Harvest): Model =
-  # Calculate the base value of this harvest #
+  # Calculate the base value of this harvest 
   let value = harvestValue(h) in
-  # Check if this is the first harvest (no streak possible) #
+  # Check if this is the first harvest (no streak possible) 
   let isFirst = length(ledger.harvests) == 0 in
-  # Prepare to update the lastQuality for next comparison #
+  # Prepare to update the lastQuality for next comparison 
   let newLast = h.quality in
-  # Determine if the streak continues #
-  # Streak continues if not first AND current quality matches previous #
+  # Determine if the streak continues 
+  # Streak continues if not first AND current quality matches previous 
   let continues = !isFirst && h.quality == newLast in
-  # Calculate new streak bonus #
-  # If streak continues, add 5 to existing bonus #
-  # If streak breaks, reset to 0 #
+  # Calculate new streak bonus 
+  # If streak continues, add 5 to existing bonus 
+  # If streak breaks, reset to 0 
   let newStreak =
     if continues
     then ledger.streakBonus + 5
     else 0
   in
-  # Return updated ledger #
+  # Return updated ledger 
   (
     harvests = h :: ledger.harvests,
     totalValue = ledger.totalValue + value + newStreak,
@@ -159,8 +159,8 @@ let processHarvest(ledger: Model, h: Harvest): Model =
   )
 in
 
-# Claim the streak bonus and reset it #
-# Adds current streak bonus to total, then zeroes streak #
+# Claim the streak bonus and reset it 
+# Adds current streak bonus to total, then zeroes streak 
 let claimBonus(ledger: Model): Model =
   (
     harvests = ledger.harvests,
@@ -170,8 +170,8 @@ let claimBonus(ledger: Model): Model =
   )
 in
 
-# Close the harvest day - reset streak tracking #
-# Preserves harvests and total, resets streak state #
+# Close the harvest day - reset streak tracking 
+# Preserves harvests and total, resets streak state 
 let closeDay(ledger: Model): Model =
   (
     harvests = ledger.harvests,
@@ -181,10 +181,10 @@ let closeDay(ledger: Model): Model =
   )
 in
 
-# ===== ACTION DISPATCH ===== #
+# ===== ACTION DISPATCH ===== 
 
-# Main update function - dispatch actions #
-# Routes each action type to its handler #
+# Main update function - dispatch actions 
+# Routes each action type to its handler 
 let update(ledger: Model, action: Action): Model =
   case action
   | RecordHarvest(h) => processHarvest(ledger, h)
@@ -193,15 +193,15 @@ let update(ledger: Model, action: Action): Model =
   end
 in
 
-# Run multiple actions in sequence #
-# Folds actions left-to-right, threading the ledger through #
+# Run multiple actions in sequence 
+# Folds actions left-to-right, threading the ledger through 
 let run(ledger: Model, actions: [Action]): Model =
   fold_left(actions, fun (l, a) -> update(l, a), ledger)
 in
 
-# ===== TESTS ===== #
+# ===== TESTS ===== 
 
-# Basic harvest recording #
+# Basic harvest recording 
 hint "recording harvest adds to total value"
 test
   let h: Harvest = (crop = Moonmelon, quality = Bronze, quantity = 2) in
@@ -216,7 +216,7 @@ test
   length(ledger.harvests) == 1
 end;
 
-# Quality multiplier tests #
+# Quality multiplier tests 
 hint "silver quality doubles value"
 test
   let h: Harvest = (crop = Duskwheat, quality = Silver, quantity = 1) in
@@ -238,7 +238,7 @@ test
   ledger.totalValue == 100
 end;
 
-# Streak bonus tests #
+# Streak bonus tests 
 hint "same quality builds streak"
 test
   let h1: Harvest = (crop = Moonmelon, quality = Gold, quantity = 1) in
@@ -268,7 +268,7 @@ test
   ledger.streakBonus == 0
 end;
 
-# Claim bonus tests #
+# Claim bonus tests 
 hint "claiming bonus adds to total"
 test
   let h1: Harvest = (crop = Moonmelon, quality = Gold, quantity = 1) in
@@ -281,7 +281,7 @@ test
   ledger.streakBonus == 0
 end;
 
-# Close day tests #
+# Close day tests 
 hint "closing day resets streak tracking"
 test
   let h1: Harvest = (crop = Moonmelon, quality = Gold, quantity = 1) in
@@ -294,7 +294,7 @@ test
   ledger.streakBonus == 0 && ledger.lastQuality == Bronze
 end;
 
-# lastQuality tracking tests #
+# lastQuality tracking tests 
 hint "lastQuality tracks most recent harvest quality"
 test
   let h: Harvest = (crop = Moonmelon, quality = Starlight, quantity = 1) in
@@ -302,7 +302,7 @@ test
   ledger.lastQuality == Starlight
 end;
 
-# Crop value tests #
+# Crop value tests 
 hint "starfruit/nightshade have highest base value"
 test
   let h1: Harvest = (crop = Nightshade, quality = Bronze, quantity = 1) in
@@ -321,7 +321,7 @@ test
   ledger1.totalValue < ledger2.totalValue
 end;
 
-# Quantity tests #
+# Quantity tests 
 hint "quantity multiplies value"
 test
   let h: Harvest = (crop = Moonmelon, quality = Bronze, quantity = 5) in
@@ -329,7 +329,7 @@ test
   ledger.totalValue == 75
 end;
 
-# Complex scenario test #
+# Complex scenario test 
 hint "full harvest day scenario"
 test
   let ledger = run(init, [
@@ -345,22 +345,22 @@ test
 end
 
 @solution
-# Night Garden Harvest Ledger #
-# Track harvests and streak bonuses #
+# Night Garden Harvest Ledger 
+# Track harvests and streak bonuses 
 
-# ===== DATA TYPES ===== #
+# ===== DATA TYPES ===== 
 
-# Quality tiers from the moonlit fields #
-# Higher quality = higher value multiplier #
+# Quality tiers from the moonlit fields 
+# Higher quality = higher value multiplier 
 type Quality =
-  + Bronze      # Common harvest, basic value #
-  + Silver      # Good quality, moderate bonus #
-  + Gold        # Excellent harvest, high value #
-  + Starlight   # Legendary, highest value #
+  + Bronze      # Common harvest, basic value 
+  + Silver      # Good quality, moderate bonus 
+  + Gold        # Excellent harvest, high value 
+  + Starlight   # Legendary, highest value 
 in
 
-# Crops that grow under the night sky #
-# Each crop has a base value determined by cropValue #
+# Crops that grow under the night sky 
+# Each crop has a base value determined by cropValue 
 type Crop =
   + Moonmelon
   + Starfruit
@@ -369,19 +369,19 @@ type Crop =
   + Duskwheat
 in
 
-# A single harvest from the garden #
-# Combines crop type, quality level, and quantity harvested #
+# A single harvest from the garden 
+# Combines crop type, quality level, and quantity harvested 
 type Harvest = (
   crop = Crop,
   quality = Quality,
   quantity = Int
 ) in
 
-# The harvest ledger tracks all harvests and bonuses #
-# harvests: list of all recorded harvests (newest first) #
-# totalValue: cumulative value of all harvests plus claimed bonuses #
-# streakBonus: current unclaimed streak bonus #
-# lastQuality: quality of the most recent harvest (for streak tracking) #
+# The harvest ledger tracks all harvests and bonuses 
+# harvests: list of all recorded harvests (newest first) 
+# totalValue: cumulative value of all harvests plus claimed bonuses 
+# streakBonus: current unclaimed streak bonus 
+# lastQuality: quality of the most recent harvest (for streak tracking) 
 type Model = (
   harvests = [Harvest],
   totalValue = Int,
@@ -389,14 +389,14 @@ type Model = (
   lastQuality = Quality
 ) in
 
-# Actions the farmer can take #
+# Actions the farmer can take 
 type Action =
-  + RecordHarvest(Harvest)  # Log a new harvest #
-  + ClaimBonus              # Collect accumulated streak bonus #
-  + CloseDay                # End the harvest day, reset streaks #
+  + RecordHarvest(Harvest)  # Log a new harvest 
+  + ClaimBonus              # Collect accumulated streak bonus 
+  + CloseDay                # End the harvest day, reset streaks 
 in
 
-# ===== VALUE CALCULATIONS ===== #
+# ===== VALUE CALCULATIONS ===== 
 
 let cropValue(c: Crop): Int =
   case c
@@ -417,16 +417,16 @@ let qualityMultiplier(q: Quality): Int =
   end
 in
 
-# Calculate the value of a single harvest #
-# Formula: baseValue * qualityMultiplier * quantity #
+# Calculate the value of a single harvest 
+# Formula: baseValue * qualityMultiplier * quantity 
 let harvestValue(h: Harvest): Int =
   cropValue(h.crop) * qualityMultiplier(h.quality) * h.quantity
 in
 
-# ===== LEDGER STATE ===== #
+# ===== LEDGER STATE ===== 
 
-# Initial empty ledger #
-# Start of a new harvest day with no recorded harvests #
+# Initial empty ledger 
+# Start of a new harvest day with no recorded harvests 
 let init : Model = (
   harvests = [],
   totalValue = 0,
@@ -434,30 +434,30 @@ let init : Model = (
   lastQuality = Bronze
 ) in
 
-# ===== CORE LOGIC ===== #
+# ===== CORE LOGIC ===== 
 
-# Process a harvest action and update the ledger #
-# This function handles streak detection and bonus calculation #
-# A streak continues when consecutive harvests have the same quality #
+# Process a harvest action and update the ledger 
+# This function handles streak detection and bonus calculation 
+# A streak continues when consecutive harvests have the same quality 
 let processHarvest(ledger: Model, h: Harvest): Model =
-  # Calculate the base value of this harvest #
+  # Calculate the base value of this harvest 
   let value = harvestValue(h) in
-  # Check if this is the first harvest (no streak possible) #
+  # Check if this is the first harvest (no streak possible) 
   let isFirst = length(ledger.harvests) == 0 in
-  # Prepare to update the lastQuality for next comparison #
+  # Prepare to update the lastQuality for next comparison 
   let newLast = h.quality in
-  # Determine if the streak continues #
-  # Streak continues if not first AND current quality matches previous #
+  # Determine if the streak continues 
+  # Streak continues if not first AND current quality matches previous 
   let continues = !isFirst && h.quality == ledger.lastQuality in
-  # Calculate new streak bonus #
-  # If streak continues, add 5 to existing bonus #
-  # If streak breaks, reset to 0 #
+  # Calculate new streak bonus 
+  # If streak continues, add 5 to existing bonus 
+  # If streak breaks, reset to 0 
   let newStreak =
     if continues
     then ledger.streakBonus + 5
     else 0
   in
-  # Return updated ledger #
+  # Return updated ledger 
   (
     harvests = h :: ledger.harvests,
     totalValue = ledger.totalValue + value + newStreak,
@@ -466,8 +466,8 @@ let processHarvest(ledger: Model, h: Harvest): Model =
   )
 in
 
-# Claim the streak bonus and reset it #
-# Adds current streak bonus to total, then zeroes streak #
+# Claim the streak bonus and reset it 
+# Adds current streak bonus to total, then zeroes streak 
 let claimBonus(ledger: Model): Model =
   (
     harvests = ledger.harvests,
@@ -477,8 +477,8 @@ let claimBonus(ledger: Model): Model =
   )
 in
 
-# Close the harvest day - reset streak tracking #
-# Preserves harvests and total, resets streak state #
+# Close the harvest day - reset streak tracking 
+# Preserves harvests and total, resets streak state 
 let closeDay(ledger: Model): Model =
   (
     harvests = ledger.harvests,
@@ -488,10 +488,10 @@ let closeDay(ledger: Model): Model =
   )
 in
 
-# ===== ACTION DISPATCH ===== #
+# ===== ACTION DISPATCH ===== 
 
-# Main update function - dispatch actions #
-# Routes each action type to its handler #
+# Main update function - dispatch actions 
+# Routes each action type to its handler 
 let update(ledger: Model, action: Action): Model =
   case action
   | RecordHarvest(h) => processHarvest(ledger, h)
@@ -500,15 +500,15 @@ let update(ledger: Model, action: Action): Model =
   end
 in
 
-# Run multiple actions in sequence #
-# Folds actions left-to-right, threading the ledger through #
+# Run multiple actions in sequence 
+# Folds actions left-to-right, threading the ledger through 
 let run(ledger: Model, actions: [Action]): Model =
   fold_left(actions, fun (l, a) -> update(l, a), ledger)
 in
 
-# ===== TESTS ===== #
+# ===== TESTS ===== 
 
-# Basic harvest recording #
+# Basic harvest recording 
 hint "recording harvest adds to total value"
 test
   let h: Harvest = (crop = Moonmelon, quality = Bronze, quantity = 2) in
@@ -523,7 +523,7 @@ test
   length(ledger.harvests) == 1
 end;
 
-# Quality multiplier tests #
+# Quality multiplier tests 
 hint "silver quality doubles value"
 test
   let h: Harvest = (crop = Duskwheat, quality = Silver, quantity = 1) in
@@ -545,7 +545,7 @@ test
   ledger.totalValue == 100
 end;
 
-# Streak bonus tests #
+# Streak bonus tests 
 hint "same quality builds streak"
 test
   let h1: Harvest = (crop = Moonmelon, quality = Gold, quantity = 1) in
@@ -575,7 +575,7 @@ test
   ledger.streakBonus == 0
 end;
 
-# Claim bonus tests #
+# Claim bonus tests 
 hint "claiming bonus adds to total"
 test
   let h1: Harvest = (crop = Moonmelon, quality = Gold, quantity = 1) in
@@ -588,7 +588,7 @@ test
   ledger.streakBonus == 0
 end;
 
-# Close day tests #
+# Close day tests 
 hint "closing day resets streak tracking"
 test
   let h1: Harvest = (crop = Moonmelon, quality = Gold, quantity = 1) in
@@ -601,7 +601,7 @@ test
   ledger.streakBonus == 0 && ledger.lastQuality == Bronze
 end;
 
-# lastQuality tracking tests #
+# lastQuality tracking tests 
 hint "lastQuality tracks most recent harvest quality"
 test
   let h: Harvest = (crop = Moonmelon, quality = Starlight, quantity = 1) in
@@ -609,7 +609,7 @@ test
   ledger.lastQuality == Starlight
 end;
 
-# Crop value tests #
+# Crop value tests 
 hint "starfruit/nightshade have highest base value"
 test
   let h1: Harvest = (crop = Nightshade, quality = Bronze, quantity = 1) in
@@ -628,7 +628,7 @@ test
   ledger1.totalValue < ledger2.totalValue
 end;
 
-# Quantity tests #
+# Quantity tests 
 hint "quantity multiplies value"
 test
   let h: Harvest = (crop = Moonmelon, quality = Bronze, quantity = 5) in
@@ -636,7 +636,7 @@ test
   ledger.totalValue == 75
 end;
 
-# Complex scenario test #
+# Complex scenario test 
 hint "full harvest day scenario"
 test
   let ledger = run(init, [

@@ -388,7 +388,10 @@ let starts = [
   "let (a, b) = (3, 4) in a",
   "([1], [2])",
   "{a = 1, b = 2}",
-  "1 #note# + 2",
+  "1 #(note)# + 2",
+  "let y = 1 in # a #3 b #\ny",
+  "#\nx",
+  "# a\nb# + # c",
   "\"hello world\"",
   "fun x ->\n  (x, x)",
   "",
@@ -487,9 +490,21 @@ let source = (~slide=?, ()) => {
     list_size(int_range(1, 10), oneof_list(fragments))
     >|= String.concat(~sep="");
   switch (slide) {
-  | None => oneof_weighted([(5, intact), (3, damaged), (2, pieces)])
+  | None =>
+    oneof_weighted([
+      (5, intact),
+      (3, damaged),
+      (2, pieces),
+      (2, CommentExamples.fragments),
+    ])
   | Some(slide) =>
-    oneof_weighted([(4, intact), (3, slide), (2, damaged), (2, pieces)])
+    oneof_weighted([
+      (4, intact),
+      (3, slide),
+      (2, damaged),
+      (2, pieces),
+      (2, CommentExamples.fragments),
+    ])
   };
 };
 
@@ -528,7 +543,7 @@ let same_forms = [
   ["poly a -> (a, a)", "typfun a -> fun (x : a, y : a) -> x"],
   ["let (a, b) : (Int, Int) = (1, 2) in ", "let [a, b] : [Int] = [1] in "],
   ["1 2 3", "1 2 3 4"],
-  ["f(1, 2)\n  # note #\n", "\"a\\nb\" ++ `c d`"],
+  ["f(1, 2)\n  #( note )#\n", "\"a\\nb\" ++ `c d`"],
 ];
 
 /* Copying and cutting go with the segment that the page keeps, too, which it
@@ -776,6 +791,7 @@ let gestures = {
     backspace,
   ];
   QCheck.Gen.oneof_list([
+    [Edit(Insert("#")), backspace, Undo, Redo],
     type_keys("[a")
     @ [left, backspace, Undo, Edit(Move(Start))]
     @ type_keys("f("),
@@ -788,6 +804,32 @@ let gestures = {
     across(10),
     across(11),
   ]);
+};
+
+let hashes = {
+  open QCheck.Gen;
+  let* s = CommentExamples.fragments;
+  let* p = point(s);
+  let* at_end = bool;
+  let* insert =
+    oneof_list([
+      Edit(Insert("#")),
+      Edit(Paste("#")),
+      Edit(ToggleLineComment),
+      Edit(Paste("x #( \")#\" + ^^probe(1)")),
+      Edit(Paste("a\n^^fold(2)#")),
+    ]);
+  let* step =
+    oneof_list([backspace, Edit(Destruct(Local(Right, ByChar))), Tab]);
+  let+ more = block(~slides=false, s);
+  [Edit(Paste(s)), click(p), insert, step, ...more]
+  @ [
+    Edit(Move(at_end ? End : Start)),
+    Edit(Insert("#")),
+    backspace,
+    Undo,
+    Redo,
+  ];
 };
 
 /* Delete within a quoted token, across two, or in the fragment left
@@ -842,13 +884,14 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
         (9, return([Edit(Paste(s))])),
         (1, gestures),
         (1, unfinished_alias),
+        (3, hashes),
         (2, quoted_deletion),
       ]);
     };
   let* p = point(s);
   let+ steps =
     list_size(
-      int_range(6, max_blocks),
+      int_range(min(6, max_blocks), max_blocks),
       block(~slides=Option.is_some(slide), s),
     );
   initial @ [click(p), ...List.concat(steps)];
@@ -1135,7 +1178,7 @@ let multiline =
   Alcotest.test_case(
     "a probe can read every row of a pasted multiline token", `Quick, () =>
     List.iter(
-      ["\"\n", "\"a\nb\"", "#abc\ndef#", "\"a\n\nb\""],
+      ["\"\n", "\"a\nb\"", "#(abc\ndef)#", "\"a\n\nb\""],
       ~f=text => {
         let pasted = Edit(Paste(text));
         let rows = String.split(text, ~on='\n') |> List.length;
@@ -1157,6 +1200,32 @@ let multiline =
           [pasted, Edit(Probe(ToggleAuto)), Undo, Redo],
         );
       },
+    )
+  );
+
+let unsafe_wrap =
+  Alcotest.test_case(
+    "decline the line alternative to an unsafe block", `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=
+        (before, key, _, after) =>
+          switch (key) {
+          | Edit(Insert("#")) =>
+            Alcotest.(check(bool))(
+              "unbalanced selection",
+              true,
+              Insert.unsafe_comment_wrap(zipper(before)),
+            );
+            Alcotest.(check(bool))(
+              "unchanged selection",
+              true,
+              Zipper.equal(zipper(before), zipper(after)),
+            );
+          /* Setup keys before the disputed "#" wrap have no wrap assertion. */
+          | _ => ()
+          },
+      [Edit(Paste(")#")), Edit(Select(All)), Edit(Insert("#"))],
     )
   );
 
@@ -1189,14 +1258,14 @@ let split_comment =
           ],
         );
       play(
-        [Edit(Paste("#f((!  ) f((! )#"))],
-        12,
-        7,
+        [Edit(Paste("#(f((!  ) f((! ))#"))],
+        13,
+        8,
         Left,
         Edit(Destruct(Local(Right, ByChar))),
-        "f((!  #) f((#! )#",
+        "(f((!  #() f(()#! ))#",
       );
-      play(type_keys("#abc#"), 2, 3, Right, backspace, "#a#b#c");
+      play(type_keys("#(abc)#"), 3, 4, Right, backspace, "#(a#(b)#c)");
     },
   );
 
@@ -1231,7 +1300,7 @@ let recut_ids =
                 );
               | _ => ()
               },
-          [Edit(Paste("#   b#\n(1)(2)"))]
+          [Edit(Paste("#(   b)#\n(1)(2)"))]
           @ selection
           @ [Edit(Insert("\""))],
         );
@@ -1319,7 +1388,7 @@ let recut_caret =
     () => {
       let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
       let caret = Alcotest.testable(Zipper.pp_caret, Zipper.equal_caret);
-      let play = (q, a, b, expected) =>
+      let play = (q, a, b, expected, after_line) =>
         run(
           ~attempt=_ => (),
           ~observe=
@@ -1335,7 +1404,7 @@ let recut_caret =
               | Edit(Destruct(Line(_))) =>
                 Alcotest.(check(string))(
                   "delete to start",
-                  "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q,
+                  after_line,
                   Printer.of_zipper(~holes="", ~concave_holes="", z),
                 )
               | _ => ()
@@ -1350,12 +1419,16 @@ let recut_caret =
             Edit(Destruct(Line(Left))),
           ],
         );
-      List.iter(
-        quotes,
-        ~f=q => {
-          play(q, 4, 2, (Inner(0), Some("ee")));
-          play(q, 1, 4, (Outer, Some("e")));
-        },
+      /* Wrapping part of a line note stays inside that note. */
+      List.iter(quotes, ~f=q =>
+        if (Token.is_comment_delim(q)) {
+          play(q, 4, 2, (Inner(1), Some("#ee,=#(>=)#]")), "e,=#(>=)#]");
+          play(q, 1, 4, (Inner(0), Some("#e,=#(>=)#]")), "e,=#(>=)#]");
+        } else {
+          let after_line = "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q;
+          play(q, 4, 2, (Inner(0), Some("ee")), after_line);
+          play(q, 1, 4, (Outer, Some("e")), after_line);
+        }
       );
     },
   );
@@ -1475,11 +1548,12 @@ let shown_twice =
     )
   );
 
-/* The paste both expands a livelit and opens a comment after it.
-   The inner offset belongs to the comment. */
+/* The inner offset belongs to the comment after the expanding livelit.
+   Pasting a lone hash leaves the caret outside an unfinished comment.
+   Replace it by typing the opener to put the caret inside the pair. */
 let livelit_comment =
   Alcotest.test_case(
-    "expanding a pasted livelit leaves the caret in the following comment",
+    "expanding a livelit leaves the caret in the following comment",
     `Quick,
     () => {
       let play = keys =>
@@ -1502,7 +1576,7 @@ let livelit_comment =
                 );
                 Alcotest.(check(option(string)))(
                   "inside comment",
-                  Some(Poly.equal(key, Redo) ? "##" : "#x#"),
+                  Some(Poly.equal(key, Redo) ? "#()#" : "#(x)#"),
                   Zipper.caret_token(z),
                 );
               | _ => ()
@@ -1510,15 +1584,41 @@ let livelit_comment =
           keys @ [Undo, Redo, Edit(Insert("x"))],
         );
       List.iter(["^slider", "^emotion"], ~f=name =>
-        play([Edit(Paste("=")), Edit(Paste(name ++ " #"))])
+        play([
+          Edit(Paste("=")),
+          Edit(Paste(name ++ " #")),
+          backspace,
+          Edit(Insert("#")),
+          Edit(Insert("(")),
+        ])
       );
-      let stop = Util.Point.mk(~row=1, ~col=10);
-      play([
-        Edit(Paste("#ab#\n#^slider #\n#c#")),
-        Edit(Select(PointToPoint((at(2), stop)))),
-        Edit(Copy),
-        PasteClipboard,
-      ]);
+      /* Pasting the same selection back leaves the name in the comment. */
+      let stop = Util.Point.mk(~row=1, ~col=12);
+      let text = "#(ab)#\n#(^slider )#\n#(c)#";
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (_, key, _, m) =>
+            switch (key) {
+            | Redo
+            | Edit(Insert("x")) =>
+              Alcotest.(check(string))(
+                "no trigger in a comment",
+                Poly.equal(key, Redo) ? text : "#(ab)#\n#(^slider )#x\n#(c)#",
+                Printer.of_zipper(~holes="", ~concave_holes="", zipper(m)),
+              )
+            | _ => () /* Check the restored paste and the next keystroke. */
+            },
+        [
+          Edit(Paste(text)),
+          Edit(Select(PointToPoint((at(2), stop)))),
+          Edit(Copy),
+          PasteClipboard,
+          Undo,
+          Redo,
+          Edit(Insert("x")),
+        ],
+      );
     },
   );
 
@@ -1575,6 +1675,7 @@ let tests = (
     no_rules,
     across_forms,
     multiline,
+    unsafe_wrap,
     split_comment,
     recut_ids,
     wrap_again,
@@ -1587,14 +1688,12 @@ let tests = (
     livelit_comment,
     shows_ended_constructors,
     ...law(
-         ~quick=2,
+         /* Every key evaluates and renders a whole page. Keep the quick
+            history short, and exercise full slides in the 500 long runs. */
+         ~quick=1,
          ~parts=20,
          ~cases=
-           histories_of(
-             ~max_blocks=10,
-             ~slide=slide_slice(~max_lines=6),
-             (),
-           ),
+           histories_of(~max_blocks=2, ~slide=slide_slice(~max_lines=2), ()),
          ~slow_cases=histories_of(~slide=slide_source, ()),
          ~max_shrinks=60,
          ~evaluate=evaluate_scratch,

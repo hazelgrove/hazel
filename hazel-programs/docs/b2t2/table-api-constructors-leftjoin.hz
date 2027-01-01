@@ -28,7 +28,7 @@ let gradebook : [GradebookEntry] = (
   ]
 ) in
 
-# (benchmark) This version works by dynamically building the schema from the first row of each table. It closely matches the Table API but does not gurantee many constraints. #
+# (benchmark) This version works by dynamically building the schema from the first row of each table. It closely matches the Table API but does not gurantee many constraints. 
 let requires = [
   (enforced=("no"), "cs has no duplicates"),
   (enforced=("no"), "for all c in cs, c is in header(t1)"),
@@ -42,9 +42,9 @@ let ensures = [
   (enforced=("live"), "for all c in removeAll(header(t2), cs), schema(t3)[c] is equal to schema(t2)[c]"),
   (enforced=("no"), "nrows(t3) is equal to nrows(t1) if distinct(selectColumns(t2, cs)) is equal to selectColumns(t2, cs), otherwise each row of t1 may have several matches")
 ] in
-# Since we don't have the schema as a runtime value there's no way to dynamically build up the right table columns unless there's at least one row. So we extract the columns from the first row. #
-# If there is no row we just return the lefthand table's columns #
-# All the columns of the right table are wrapped in an option type since they may be absent#
+# Since we don't have the schema as a runtime value there's no way to dynamically build up the right table columns unless there's at least one row. So we extract the columns from the first row. 
+# If there is no row we just return the lefthand table's columns 
+# All the columns of the right table are wrapped in an option type since they may be absent
 let left_join =
   let project_labels_str =
     fun (v, cs) ->
@@ -96,7 +96,7 @@ let left_join =
           )
         end
     ) in
-# Examples #
+# Examples 
 test
   left_join(students, gradebook, ["name", "age"])
   == (
@@ -122,23 +122,23 @@ test
     )
   ) end;
 
-# (idiomatic) This version is idiomatic but is a higher order function requiring the caller to construct the resulting schema by passing in a function. #
-# In addition the right side of the table is wrapped in a single option type marking the whole row as present or absent. A future operation could turn a optional tuple into a tuple of optional values #
+# (idiomatic) This version is idiomatic but is a higher order function requiring the caller to construct the resulting schema by passing in a function. 
+# In addition the right side of the table is wrapped in a single option type marking the whole row as present or absent. A future operation could turn a optional tuple into a tuple of optional values 
 let requires = [
-  (enforced=("static"), "cs has no duplicates"), # Ensured by projection function #
-  (enforced=("static"), "for all c in cs, c is in header(t1)"), # Ensured by projection function #
-  (enforced=("static"), "for all c in cs, c is in header(t2)"), # Ensured by projection function #
-  (enforced=("static"), "for all c in cs, schema(t1)[c] is equal to schema(t2)[c]"), # Ensured by projection function #
+  (enforced=("static"), "cs has no duplicates"), # Ensured by projection function 
+  (enforced=("static"), "for all c in cs, c is in header(t1)"), # Ensured by projection function 
+  (enforced=("static"), "for all c in cs, c is in header(t2)"), # Ensured by projection function 
+  (enforced=("static"), "for all c in cs, schema(t1)[c] is equal to schema(t2)[c]"), # Ensured by projection function 
   (enforced=("no"), "concat(header(t1), removeAll(header(t2), cs)) has no duplicates")
 ] in
 let ensures = [
   (enforced=("no"), "header(t3) is equal to concat(header(t1), removeAll(header(t2), cs))"),
-  (enforced=("static"), "for all c in header(t1), schema(t3)[c] is equal to schema(t1)[c]"), # If combine function is just adding new column#
+  (enforced=("static"), "for all c in header(t1), schema(t3)[c] is equal to schema(t1)[c]"), # If combine function is just adding new column
   (enforced=("no"), "for all c in removeAll(header(t2), cs), schema(t3)[c] is equal to schema(t2)[c]"),
   (enforced=("no"), "nrows(t3) is equal to nrows(t1) if distinct(selectColumns(t2, cs)) is equal to selectColumns(t2, cs), otherwise each row of t1 may have several matches")
 ] in
-# We just require the caller to combine the resulting rows. The closest to leftJoin would be to just wrap the right row in a new column. #
-# The caller could also decide to flatten the option type into individual optional columns #
+# We just require the caller to combine the resulting rows. The closest to leftJoin would be to just wrap the right row in a new column. 
+# The caller could also decide to flatten the option type into individual optional columns 
 let left_join =
   typfun r1 ->
     typfun r2 ->
@@ -162,7 +162,7 @@ let left_join =
                 end
             )
             : [r3] in
-# Examples #
+# Examples 
 test
   left_join@<Student>@<GradebookEntry>@<(
     name= String,

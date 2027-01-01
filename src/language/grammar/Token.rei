@@ -21,6 +21,12 @@ let of_list: list(string) => string;
 let empty: string;
 let space: string;
 let linebreak: string;
+let comment: t => option(Secondary.secondary_content);
+let is_block: t => bool;
+/* Only a matched block lets code follow on the same line. */
+let ends_line: Secondary.secondary_content => bool;
+let comment_close: t => string;
+let is_comment_close: t => bool;
 let is_comment: string => bool;
 let is_comment_delim: string => bool;
 let is_secondary: string => bool;
@@ -38,8 +44,11 @@ let is_quoted_label: string => bool;
 let label_delim: string;
 let is_quoted_label_delim: string => bool;
 let label_quote: string => string;
-let closing_stringlit_or_comment: (string, t) => bool;
+let is_quoted: t => bool;
+let closing_quote: (string, t) => bool;
 let is_string_or_comment: string => bool;
+let in_code: string => string;
+let is_quote_delim: string => bool;
 let is_string_or_comment_delim: string => bool;
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces: t => int;

@@ -214,9 +214,9 @@ let read = text =>
   if (String.is_substring(text, ~substring=Token.concave_hole_marker)) {
     let z =
       Haz3lcore.MarkerParse.of_text(~root=Exp, text) |> Option.value_exn;
-    Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    AtOnce.written(Haz3lcore.Zipper.unselect_and_zip(z));
   } else {
-    AtOnce.exp(text);
+    AtOnce.written_exp(text);
   };
 
 /* Renamed type variables print by names that tell them apart, so a term with

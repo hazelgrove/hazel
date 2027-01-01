@@ -148,8 +148,8 @@ before anything can have the resulting type. Its usual use is as the body
 of a type alias, and the header form `type T(a) = t` is shorthand for it:
 
 ```hazel
-type Option = abs a -> + None + Some(a) in   # same as type Option(a) = … #
-type Either = abs a, b -> + L(a) + R(b) in   # same as type Either(a, b) = … #
+type Option = abs a -> + None + Some(a) in   # same as type Option(a) = … 
+type Either = abs a, b -> + L(a) + R(b) in   # same as type Either(a, b) = … 
 let x : Option(Int) = Some(3) in
 ...
 ```
@@ -160,7 +160,7 @@ can be partially applied:
 
 ```hazel
 type Result = abs err -> abs ok -> + Error(err) + Ok(ok) in
-type StringResult = Result(String) in   # kind Type -> Type #
+type StringResult = Result(String) in   # kind Type -> Type 
 let r : StringResult(Int) = Ok(1) in
 ...
 ```
@@ -175,7 +175,7 @@ arguments to supply later, just as `f(1, _)` partially applies a function:
 
 ```hazel
 type Result(err, ok) = + Error(err) + Ok(ok) in
-type StringResult = Result(String, _) in   # kind Type -> Type #
+type StringResult = Result(String, _) in   # kind Type -> Type 
 let r : StringResult(Int) = Ok(1) in
 ...
 ```
@@ -222,8 +222,8 @@ application is never a recursive family instance (`Typ.recursive_spine`).
 `poly` and `abs` look alike but mean different things:
 
 ```hazel
-type IdP = poly a -> a -> a in   # a type: the polymorphic identity's #
-type IdA = abs a -> a -> a in    # a type function: IdA(Int) = Int -> Int #
+type IdP = poly a -> a -> a in   # a type: the polymorphic identity's 
+type IdA = abs a -> a -> a in    # a type function: IdA(Int) = Int -> Int 
 let f : IdP = typfun a -> fun x -> x in
 let g : IdA(Int) = fun x -> x + 1 in
 (f@<Int>(1), g(1))
@@ -249,9 +249,9 @@ less precise annotation can stop a working program.
 `typfun` and `poly` can usually be left out (#1270):
 
 ```hazel
-let id : a -> a = fun x -> x in              # poly a -> a -> a #
+let id : a -> a = fun x -> x in              # poly a -> a -> a 
 let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
-let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
+let k : poly a -> a -> a = fun x -> x in     # typfun inserted 
 (id@<Int>(1), swap@<Int, Bool>((1, true)), k@<String>("s"))
 ```
 

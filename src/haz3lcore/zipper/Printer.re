@@ -88,6 +88,28 @@ let of_segment =
   |> add_caret(~caret, ~selection_anchor)
   |> String.concat(~sep="\n");
 
+/* What is selected of [printed], and all that [printed] is printed as. */
+let selected_text =
+    (~holes=?, ~concave_holes=?, ~refractors, ~printed=?, z: Zipper.t) => {
+  let content = z.selection.content;
+  let (left, right) = Zipper.char_selection_offsets(z);
+  let cut =
+    List.filter_opt([
+      Option.bind(left, ~f=_ => List.hd(content)),
+      Option.bind(right, ~f=_ => List.last(content)),
+    ])
+    |> List.map(~f=Piece.id);
+  let full =
+    of_segment(
+      ~holes?,
+      ~concave_holes?,
+      ~refractors,
+      ~refractor_seg_to_seg=Triggers.refractor_seg_to_seg_uncut(~cut),
+      Option.value(printed, ~default=content),
+    );
+  (Zipper.trim_selected_text(~printed?, z, full), full);
+};
+
 type copied = {
   segment: Segment.t,
   text: string,
@@ -104,14 +126,14 @@ let copied = (~holes=?, ~concave_holes=?, ~shown, z: Zipper.t): copied => {
           ~before=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
           content,
         );
-  let full =
-    of_segment(
+  let (text, full) =
+    selected_text(
       ~holes?,
       ~concave_holes?,
       ~refractors=z.refractors.manuals,
-      segment,
+      ~printed=segment,
+      z,
     );
-  let text = Zipper.trim_selected_text(~printed=segment, z, full);
   {
     segment,
     text,
@@ -133,12 +155,15 @@ let of_zipper =
   let segment = Zipper.unselect_and_zip(~erase_buffer=true, z);
   /* Note that we can't just pass in the measured from editor as
    * we must recalculate the measured after removing projectors */
-  let measured = measured_no_projectors(segment);
+  let measured = lazy(measured_no_projectors(segment));
   let caret =
-    Option.map(~f=char => (char, Zipper.Caret.point(measured, z)), caret);
+    Option.map(
+      ~f=char => (char, Zipper.Caret.point(Lazy.force(measured), z)),
+      caret,
+    );
   let selection_anchor =
     Option.bind(selection_anchor, ~f=char =>
-      Zipper.selection_anchor_point(measured, z)
+      Zipper.selection_anchor_point(Lazy.force(measured), z)
       |> Option.map(~f=pt => (char, pt))
     );
 

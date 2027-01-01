@@ -11,7 +11,7 @@ let students : [Student] = (
   ]
 ) in
 
-# (benchmark) renameColumns #
+# (benchmark) renameColumns 
 let requires = [
   (enforced=("no"), "for all (c1, _) in ccs, c1 is in header(t1)"),
   (enforced=("no"), "[c1 | (c1, _) in ccs] has no duplicates"),
@@ -58,7 +58,7 @@ test
   )
   == expected end;
 
-# (idiomatic) Idiomatic way to do this which gives better type feedback#
+# (idiomatic) Idiomatic way to do this which gives better type feedback
 map(
   students,
   fun r ->
