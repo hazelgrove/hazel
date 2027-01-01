@@ -30,7 +30,7 @@ module Model: {
   let unpersist: (CodeExercise.spec, CodeExercise.persistent_state) => t;
   let get_problem_editors:
     (~instructor_mode: bool, t) =>
-    list((option(string), list(CodeEditable.Model.t)));
+    list((option(string), list(CellEditor.Model.t)));
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
