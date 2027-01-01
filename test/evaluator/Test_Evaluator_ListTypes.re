@@ -1192,6 +1192,18 @@ let tests = (
         Alcotest.(
           check(bool, "different lengths", true, compares(~equal=false, src))
         );
+        let tuple_src =
+          "let x = 0 in "
+          ++ String.concat(List.init(20, ~f=_ => "let x = (x,x) in "))
+          ++ "[x] == []";
+        Alcotest.(
+          check(
+            bool,
+            "shared tuple different lengths",
+            true,
+            compares(~equal=false, tuple_src),
+          )
+        );
       },
     ),
     Alcotest.test_case(

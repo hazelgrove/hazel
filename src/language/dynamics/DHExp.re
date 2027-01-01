@@ -385,8 +385,18 @@ module PayloadGroups =
     let hash = Stdlib.Hashtbl.hash_param(10, 20);
   });
 
+/* Shared tuple values (including variable copies that share their inner
+   term) may recur across columns in a single comparison. */
+module TermGroups =
+  Stdlib.Hashtbl.Make({
+    type nonrec t = list(term);
+    let equal = List.equal(phys_equal);
+    let hash = Stdlib.Hashtbl.hash_param(10, 20);
+  });
+
 let ty_comparable = (~on_payload=() => (), d1: t, d2: t): bool => {
   let completed = lazy(PayloadGroups.create(16));
+  let tuple_types = lazy(TermGroups.create(16));
   /* Return the common type to the enclosing list. Even a single
      observed element can contradict a different list's stored type. */
   let rec common = (values: list(t)): option(Typ.t) =>
@@ -435,36 +445,46 @@ let ty_comparable = (~on_payload=() => (), d1: t, d2: t): bool => {
         let+ ty = common_type([stored, observed]);
         Typ.temp(List(ty));
       | Tuple(xs) =>
-        let* ys =
-          OptUtil.traverse(
-            (term: term) =>
-              switch (term) {
-              | Tuple(ys) => Some(ys)
-              | _ => None
-              },
-            others,
-          );
-        let* columns = List.transpose([xs, ...ys]);
-        let+ fields =
-          OptUtil.traverse(
-            entries => {
-              let entry = List.hd_exn(entries);
-              let* () =
-                Option.some_if(
-                  List.for_all(entries, ~f=other =>
-                    Option.value(
-                      TupleEntry.labels_agree(entry, other),
-                      ~default=false,
-                    )
-                  ),
-                  (),
-                );
-              let+ ty = common(List.map(entries, ~f=TupleEntry.value));
-              TupleEntry.map(_ => ty, entry);
-            },
-            columns,
-          );
-        Typ.temp(Prod(fields));
+        let table = Lazy.force(tuple_types);
+        let key = [first, ...others];
+        switch (TermGroups.find_opt(table, key)) {
+        | Some(result) => result
+        | None =>
+          let result = {
+            let* ys =
+              OptUtil.traverse(
+                (term: term) =>
+                  switch (term) {
+                  | Tuple(ys) => Some(ys)
+                  | _ => None
+                  },
+                others,
+              );
+            let* columns = List.transpose([xs, ...ys]);
+            let+ fields =
+              OptUtil.traverse(
+                entries => {
+                  let entry = List.hd_exn(entries);
+                  let* () =
+                    Option.some_if(
+                      List.for_all(entries, ~f=other =>
+                        Option.value(
+                          TupleEntry.labels_agree(entry, other),
+                          ~default=false,
+                        )
+                      ),
+                      (),
+                    );
+                  let+ ty = common(List.map(entries, ~f=TupleEntry.value));
+                  TupleEntry.map(_ => ty, entry);
+                },
+                columns,
+              );
+            Typ.temp(Prod(fields));
+          };
+          TermGroups.add(table, key, result);
+          result;
+        };
       | Ap(_)
       | Constructor(_) =>
         let read = (term: term) =>
