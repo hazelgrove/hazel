@@ -291,8 +291,14 @@ let text_deletes =
     deletes,
     ~f=
       fun
-      | Destruct(Local(_, BySmart)) => false
-      | _ => true,
+      | Destruct(d) =>
+        switch (d) {
+        | Local(_, ByChar | ByToken)
+        | Line(_) => true
+        | Local(_, BySmart) => false
+        }
+      /* The pool is drawn from deletes, so only Destruct can occur. */
+      | _ => false,
   );
 let horizontal =
   List.filter(
