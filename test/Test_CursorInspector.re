@@ -1609,10 +1609,14 @@ let tests = (
     test_case("keyboard focus activates Test Validation", `Quick, () =>
       TestStore.with_clean_store(exercise_focus, ())
     ),
-    test_case(
-      "the last move survives every display boundary",
-      `Quick,
-      display_boundaries,
+    /* A projector edit left by another test would force immediate statics
+       on our first keystroke. */
+    test_case("the last move survives every display boundary", `Quick, () =>
+      Ref.set_temporarily(
+        Util.AgentPulse.projector_commit,
+        false,
+        ~f=display_boundaries,
+      )
     ),
     test_case("collapsing a selection reveals a hole", `Quick, () =>
       with_status(collapse_selection)
