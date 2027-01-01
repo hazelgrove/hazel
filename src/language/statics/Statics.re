@@ -1258,6 +1258,24 @@ and uexp_to_info_map_core =
   /* What a part has when it leaves the scope [inner] of what this binds. All types
      that it has leave alike. */
   let leaving = (~inner) => Typ.leave_scope(~inner, ~outer=ctx, ());
+  let leave_by = (e: Info.exp, leave: Typ.leaving) => {
+    ...e,
+    elab_syn_ty: leave.typ(e.elab_syn_ty),
+    syn_ty: leave.typ(e.syn_ty),
+    disputed: ModuleHelpers.map_dispute(e.disputed, ~f=leave.typ),
+    known: leave.known(e.known),
+  };
+  /* The branches of this expression, as they are outside of it. */
+  let outside_of_branches = es => {
+    let branches =
+      Path.branches(
+        ctx,
+        ~ana,
+        ~branching=Exp.rep_id(uexp),
+        List.map(es, ~f=(e: Info.exp) => (e.elab_syn_ty, e.known)),
+      );
+    (List.map2_exn(es, branches.outside, ~f=leave_by), branches);
+  };
   /* The same where the part stands for many things: the body of a function, or an
      element of a list. What nothing in it can name any more is marked. */
   let leaving_many =
@@ -1267,6 +1285,7 @@ and uexp_to_info_map_core =
     let ending =
       Path.result(
         ~ctx,
+        ~only_type,
         ~ana,
         ~expected=leave.typ(e.ana),
         ~typ=elab,
@@ -1303,7 +1322,15 @@ and uexp_to_info_map_core =
   /* The type of a pattern outside of it. What it asks of its own names nothing
      there can say. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
-    Path.result(~ctx, ~ana=syn, ~expected=syn, ~typ=ty, Known.nothing).typ(
+    Path.result(
+      ~ctx,
+      ~only_type,
+      ~ana=syn,
+      ~expected=syn,
+      ~typ=ty,
+      Known.nothing,
+    ).
+      typ(
       Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
     );
   /* Both a function and a fixpoint bind a pattern. Check what
@@ -1852,15 +1879,18 @@ and uexp_to_info_map_core =
           };
         (def, def_elab, def.elab_syn_ty, m);
       } else {
-        let (def_base, def_base_elab, _) = Lazy.force(probe);
+        let (def_base, def_base_elab, m_base) = Lazy.force(probe);
+        /* RULE. No entry speaks of itself. The probe has the names at [p_syn_ty], and
+           what its type says of them ends with it: the `a` that `f(a).T -> ()` names
+           for `let a = fun (x : f(a).T) -> ()` is not the one that gets this type. */
+        let (def_ty, _) =
+          outside_pattern(~ctx, ~inner=probe_ctx, def_base.elab_syn_ty);
         /* Analyze pattern to incorporate def type into ctx */
-        let def_ctx = binder_info(~ana=def_base.elab_syn_ty, p).ctx;
+        let def_ctx = binder_info(~ana=def_ty, p).ctx;
         /* It is the body of a `fix`, where its own names end. */
         let ended = (def, def_elab, m) => {
           let (def, m) =
             leaving_many(~ctx, ~inner=def_ctx, ~ana=def_ana, def, m);
-          let (def_ty, _) =
-            outside_pattern(~ctx, ~inner=probe_ctx, def_base.elab_syn_ty);
           (def, def_elab, def_ty, m);
         };
         /* Where the probe is reused, pass 2 would give its type, so
@@ -1873,8 +1903,26 @@ and uexp_to_info_map_core =
         | None =>
           let (def_base2, _, _) =
             go_def(~ctx=def_ctx, ~ana=def_ana, ~only_type=true, def, m);
+          /* What the probe found to go out of scope is not known in its type, and has
+             an error that only the last pass keeps. Asked for that type, it would find
+             nothing wrong. */
+          let loses_a_type =
+            lazy(
+              Id.Map.exists(m_base, ~f=info =>
+                List.exists(
+                  Info.marks_of(info),
+                  ~f=
+                    fun
+                    | Mark.HiddenType(Escapes(_) | Dependent(_)) => true
+                    /* No other error leaves out a type that is known. */
+                    | _ => false,
+                )
+              )
+            );
           let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
-            Typ.is_syn_switch(ty_p) && !Typ.equal(ty_fn1, ty_fn2)
+            Typ.is_syn_switch(ty_p)
+            && !Typ.equal(ty_fn1, ty_fn2)
+            && !Lazy.force(loses_a_type)
               ? ty_fn1 : ty_p;
           };
           let ana =
@@ -3560,7 +3608,7 @@ and uexp_to_info_map_core =
       | None =>
         /* `t.x`: the entry x of a tuple, or the column x of a list of
            tuples, at the type [projected] from the entry's. */
-        let project = (ts, ~projected, ~known) => {
+        let project = (~unplaced=_ => Known.nothing, ts, ~projected, ~known) => {
           let labels =
             List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
           let (elab_syn_ty, known, label_marks) =
@@ -3569,7 +3617,10 @@ and uexp_to_info_map_core =
               switch (Typ.project_type_at(ts, name)) {
               | Some((place, typ)) => (
                   projected(typ),
-                  Option.value_map(place, ~default=Known.nothing, ~f=known),
+                  switch (place) {
+                  | Some(i) => known(i)
+                  | None => unplaced(name)
+                  },
                   [],
                 )
               | None => (
@@ -3605,6 +3656,8 @@ and uexp_to_info_map_core =
             ts,
             ~projected=Fun.id,
             ~known=Path.entry(ctx, info_e1.elab_syn_ty, info_e1.known),
+            /* An open entry can supply the field even before its position is known. */
+            ~unplaced=Path.member(info_e1.known),
           )
         | List(elem) =>
           switch (Typ.view(ctx, elem)) {
@@ -4463,17 +4516,13 @@ and uexp_to_info_map_core =
       let (cond, cond_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e0, m);
       let (cons, cons_elab, m) = go(~guide, ~ana, e1, m);
       let (alt, alt_elab, m) = go(~guide, ~ana, e2, m);
-      let joining =
-        Path.branches(
-          ctx,
-          ~ana,
-          [(cons.elab_syn_ty, cons.known), (alt.elab_syn_ty, alt.known)],
-        );
+      let (es, branches) = outside_of_branches([cons, alt]);
+      let e_syn_tys = List.map(es, ~f=(e: Info.exp) => e.elab_syn_ty);
       let (syn_if, cms_if) =
         ConstructorStaticsHelpers.syn_marks_match(
-          ~joining,
+          ~joining=branches.joining,
           ctx,
-          [cons.elab_syn_ty, alt.elab_syn_ty],
+          e_syn_tys,
           branch_ids,
         );
       let ascribe_branch = ascribe_branch(ctx, ~marks=cms_if, ~met=syn_if);
@@ -4487,14 +4536,23 @@ and uexp_to_info_map_core =
           |> rewrap,
         ~elab_syn_ty=syn_if,
         ~disputed=
-          ModuleHelpers.join_disputes(ctx, [cons.disputed, alt.disputed]),
-        ~known=Path.common(~joining, ctx, syn_if, [cons.known, alt.known]),
+          ModuleHelpers.join_disputes(
+            ctx,
+            List.map(es, ~f=(e: Info.exp) => e.disputed),
+          ),
+        ~known=
+          Path.common(
+            ~branches,
+            ctx,
+            syn_if,
+            List.map(es, ~f=(e: Info.exp) => e.known),
+          ),
         ~syn_ty=
           meet_syn_types(
-            ~joining,
+            ~joining=branches.joining,
             ctx,
             ~settled=syn_if,
-            [cons.syn_ty, alt.syn_ty],
+            List.map(es, ~f=(e: Info.exp) => e.syn_ty),
           ),
         ~marks=cms_if,
         ~co_ctx=CoCtx.union([cond.co_ctx, cons.co_ctx, alt.co_ctx]),
@@ -4532,34 +4590,17 @@ and uexp_to_info_map_core =
         );
       let (es, es_elabs) = List.unzip(es_and_elabs);
 
-      let leaves = List.map(p_ctxs, ~f=inner => leaving(~inner));
       /* As they are outside of their branches. */
       let es =
-        List.map2_exn(
-          es,
-          leaves,
-          ~f=(e: Info.exp, leave) => {
-            let known = leave.known(e.known);
-            {
-              ...e,
-              elab_syn_ty: leave.typ(e.elab_syn_ty),
-              syn_ty: leave.typ(e.syn_ty),
-              disputed: ModuleHelpers.map_dispute(e.disputed, ~f=leave.typ),
-              known,
-            };
-          },
+        List.map2_exn(es, p_ctxs, ~f=(e, inner) =>
+          leave_by(e, leaving(~inner))
         );
+      let (es, branches) = outside_of_branches(es);
       let e_syn_tys = List.map(es, ~f=(e: Info.exp) => e.elab_syn_ty);
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
-      let joining =
-        Path.branches(
-          ctx,
-          ~ana,
-          List.map(es, ~f=(e: Info.exp) => (e.elab_syn_ty, e.known)),
-        );
       let (syn_ty_match, marks_match) =
         ConstructorStaticsHelpers.syn_marks_match(
-          ~joining,
+          ~joining=branches.joining,
           ctx,
           e_syn_tys,
           branch_ids,
@@ -4645,14 +4686,14 @@ and uexp_to_info_map_core =
             ),
         ~syn_ty=
           meet_syn_types(
-            ~joining,
+            ~joining=branches.joining,
             ctx,
             ~settled=syn_ty_match,
             List.map(es, ~f=(e: Info.exp) => e.syn_ty),
           ),
         ~known=
           Path.common(
-            ~joining,
+            ~branches,
             ctx,
             syn_ty_match,
             List.map(es, ~f=(e: Info.exp) => e.known),
@@ -5041,22 +5082,35 @@ and uexp_to_info_map_core =
             def,
             m,
           );
+        let read_at = side =>
+          expected_with(side, redefined)
+          |> read
+          |> by_name
+          |> expectations
+          |> snd;
+        let either = lazy(read_at(snd));
+        /* RULE. What is disputed changes only what the signature says of it. A member
+           of which it says the same without that has the type that it would have if
+           nothing was disputed: a trial gives a module at `?` the type that it is
+           written with. */
+        let is_apart = () =>
+          List.equal(
+            ((x, ty), (y, other)) =>
+              String.equal(x, y) && Typ.fast_equal(ty, other),
+            declared,
+            Lazy.force(either),
+          );
         let (b, m) =
           switch (redefined) {
           | [] => bind(declared)
+          | [_, ..._] when is_apart() => bind(declared)
           | [_, ..._] =>
             /* Each member can have the type given by either reading.
                Two members of one pattern make that choice separately.
                A single member that happens to be a tuple still has to
                fit one reading as a whole. */
-            let read = side =>
-              expected_with(side, redefined)
-              |> read
-              |> by_name
-              |> expectations
-              |> snd;
-            let either = read(snd);
-            let actual = lazy(read(fst));
+            let either = Lazy.force(either);
+            let actual = lazy(read_at(fst));
             let id = Mod.rep_id(item);
             let against = bindings => {
               let neither =

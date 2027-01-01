@@ -276,7 +276,7 @@ let occurrences_among =
     | ProdProjection(ty, _) => occurrences(ctx, ty)
     | Path(Literal(_) | This) => []
     /* Shown as a shadowed name is: no one can write it. */
-    | Path(Hidden({ name, _ })) =>
+    | Path(Hidden({ name, thing, _ })) =>
       let bound_at =
         switch (TyVar.site(name)) {
         | Some(Binder(id)) => Some(id)
@@ -290,7 +290,8 @@ let occurrences_among =
           bound_at,
           written_at: Option.bind(bound_at, ~f=IdTagged.place_of_id),
           from_outside: false,
-          shadowed: true,
+          /* `[·]` is no name. */
+          shadowed: !Thing.equal(thing, Some_hidden),
         },
       ];
     | Path(Call(p, x)) =>

@@ -10,7 +10,8 @@
    `type`s, `if`s, `case`s and ascriptions around an annotated definition's
    function that use its variables too, functions that are defined together and
    name each other, a second name for a function that is a `poly` already, and
-   modules whose signature's lines quantify, given through an alias or not. Types
+   modules whose signature's lines quantify, given through an alias or not, with
+   functions in their items that give a value of a type that has no name there. Types
    name aliases of a module (`lib.T`), some with parameters that they drop or
    reorder, and a module may have such aliases of its own, which its items' types
    are shown without outside of it.
@@ -1030,7 +1031,24 @@ and gen_binding =
   let hidden_body = rs => gen_exp(~ill, counter, env, fuel, t, rs);
   switch (form) {
   | Line =>
-    cat([same("let " ++ f ++ " = "), hidden_typfun(), hidden_body(rs)])
+    /* Those whose type has a variable that has no name in the definition. */
+    let unnamed =
+      List.filter(xs, ~f=((_, t)) =>
+        List.exists(vars(t), ~f=List.mem(quantified, ~equal=String.equal))
+      );
+    let definition =
+      switch (unnamed) {
+      | [_, ..._] when Gen.bool(rs) =>
+        let (x, _) = Gen.oneof_list(unnamed, rs);
+        cat([
+          same(funs(fst) ++ "("),
+          gen_returning(counter, env, x, rs),
+          body(~env, rs),
+          same(")"),
+        ]);
+      | _ => hidden_body(rs)
+      };
+    cat([same("let " ++ f ++ " = "), hidden_typfun(), definition]);
   | Aliased =>
     let p = fresh(counter, "P");
     cat([
@@ -1147,6 +1165,19 @@ and gen_binding =
       same(" : " ++ print(result) ++ ")"),
     ])
   };
+}
+
+/* A function up to its `in` that gives [x], with no word on the type of that: a
+   variable in it that has no name there is beside those the function
+   quantifies. */
+and gen_returning = (counter, env, x, rs): src => {
+  let names = List.map(gen_new_names(counter, env, Literal, rs), ~f=name_of);
+  let param = a => "fun (" ++ fresh(counter, "x") ++ " : " ++ a ++ ") -> ";
+  cat([
+    same("let " ++ fresh(counter, "f") ++ " = "),
+    typfun_of(names, rs),
+    same(String.concat(List.map(names, ~f=param)) ++ x ++ " in "),
+  ]);
 }
 
 /* Arguments for [params] at the type arguments [args]. */
@@ -1850,18 +1881,26 @@ let is_legible = (ctx: Ctx.t, ty: Typ.t): bool =>
     Option.is_none(tag)
   );
 
+/* Whether the name that the variable was written as is one that nothing binds in
+   ctx. That is so for a variable of the program, too, if an implicit `typfun`
+   binds it: `b` in the definition of `p` in `{ let p = fun x -> .. }` for the
+   line `let p : b -> Int`. */
+let is_unbound = (ctx: Ctx.t, x: TyVar.t): bool =>
+  !
+    List.is_empty(
+      ImplicitQuantification.free_tvars(
+        ~ctx,
+        [Typ.temp(Var(TyVar.of_written(TyVar.written(x))))],
+      ),
+    );
+
 /* What the reader takes the rest of a type for whose `poly` is left out: with the
-   names that nothing binds quantified in the order in which the text has them. */
+   names that nothing binds quantified in the order in which the text has them.
+   No variable of the program in it has a tag, so each is read by its name. */
 let read_as = (ctx: Ctx.t, ~left_out: list(TyVar.t), body: Typ.t): Typ.t => {
-  let is_unbound = x =>
-    Option.is_none(Ctx.lookup_tvar(ctx, x))
-    && !
-         List.is_empty(
-           ImplicitQuantification.free_tvars(~ctx, [Typ.temp(Var(x))]),
-         );
   let found =
     List.filter(Typ.free_vars(~types_only=true, body), ~f=x =>
-      List.mem(left_out, x, ~equal=TyVar.equal) || is_unbound(x)
+      List.mem(left_out, x, ~equal=TyVar.equal) || is_unbound(ctx, x)
     );
   switch (List.map(found, ~f=x => TPat.temp(Var(x)))) {
   | [] => body
@@ -1873,7 +1912,8 @@ let read_as = (ctx: Ctx.t, ~left_out: list(TyVar.t), body: Typ.t): Typ.t => {
 /* A type as a message has it (as does the inspector, by the same two functions),
    what is left of it without its `poly`, and what the text is read as there:
    the type itself, but that the `poly` that is left out binds the variables in
-   the order in which the text has them, and only those. An alias that is out of
+   the order in which the text has them, and only those, with any other variable
+   whose name nothing binds there. An alias that is out of
    scope can drop or reorder them: `M.f` of type `Const(Int, a) -> Int` is
    `Int -> Int` outside of M. None if a variable of the program has a tag, which
    is not in the text that is read. */
@@ -1894,7 +1934,21 @@ let in_message = (ctx: Ctx.t, ty: Typ.t): option((string, Typ.t, Typ.t)) => {
     : None;
 };
 
+/* Whether a variable in the rest of the type is none of those that its `poly`
+   binds, and has no name in ctx. */
+let has_nameless = (ctx: Ctx.t, ty: Typ.t, body: Typ.t): bool => {
+  let outside = Typ.free_vars(ty);
+  List.exists(Typ.free_vars(~types_only=true, body), ~f=x =>
+    List.mem(outside, x, ~equal=TyVar.equal) && is_unbound(ctx, x)
+  );
+};
+
 let with_primes = QuickAndSlow.aim("types that need primes");
+let beside_nameless =
+  QuickAndSlow.aim(
+    ~minimum=50,
+    "types with a variable that has no name there",
+  );
 let with_tags =
   QuickAndSlow.aim(~minimum=100, "variables from outside that need a tag");
 
@@ -2069,7 +2123,7 @@ let tests = (
     ),
     law(
       ~quick=2,
-      ~aims=[with_primes],
+      ~aims=[with_primes, beside_nameless],
       "a type in the inspector or a message reads back as itself, without its poly",
       ~ill=false,
       p =>
@@ -2080,6 +2134,9 @@ let tests = (
         | Some((text, body, expected)) =>
           if (String.mem(text, '\'')) {
             QuickAndSlow.reach(with_primes);
+          };
+          if (has_nameless(ctx, ty, body)) {
+            QuickAndSlow.reach(beside_nameless);
           };
           let read = read_back(ctx, text);
           Typ.fast_equal(

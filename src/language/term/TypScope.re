@@ -289,9 +289,18 @@ let leave_scope =
       /* A simple alias ends with its name. A call can keep its spelling
          by replacing just the names that end, including in its views. */
       let ends = x => !keep(x) && has_ended(x);
+      /* RULE. What has ended is called only by what does not end here. A module that
+         ends can hold it: with `module Q = {module R = …; let r = p(R.q)}`, what is
+         known of Q has `p(R.q)` for an R that has ended, and to call that `Q.R` where
+         Q ends asks what is known of Q again. */
+      let place_of = h =>
+        List.find(places_in_scope(inner, h), ~f=place =>
+          !List.exists(free_vars(place), ~f=ends)
+        );
       let spelled = name =>
         has_arguments_or_view(name) && changes(name)
-          ? spell_path(~at=inner, ~resolve=ends, inner, name) : name;
+          ? spell_path(~at=inner, ~resolve=ends, ~place_of, inner, name)
+          : name;
       let ty =
         map_names(
           ~paths=true,
@@ -336,7 +345,10 @@ let leave_scope =
         let ty = by_first_names(~inner, ty);
         let (front, args) = head_and_args(ty);
         let in_scope = hidden_in_scope(outer, ty);
-        if (!is_defined(~keep, ~inner, front)) {
+        if (Known.is_a_hole(ty)) {
+          /* It is called by its path, whose names can end too. */
+          go(ty);
+        } else if (!is_defined(~keep, ~inner, front)) {
           continue(ty);
         } else if (List.is_empty(TypWalk.hidden_in(in_scope))
                    && !changes(in_scope)) {
@@ -383,13 +395,14 @@ let leave_scope =
       | TypAbs(tp, body) when shadows(tp) =>
         with_term(ty, TypAbs(tp, below(tp, body)))
       /* It is an entry, wherever it is written. */
-      | Path(Hidden({ name, typ, known })) =>
+      | Path(Hidden({ name, thing, typ, known })) =>
         ObjectTable.find_or_add(entries, ty, (): t =>
           with_term(
             ty,
             Path(
               Hidden({
                 name,
+                thing,
                 typ: in_an_entry(typ),
                 known: in_what_is_known(known),
               }),
@@ -417,18 +430,24 @@ let leave_scope =
        );
   }
   and by_hidden_name = ({ name, id, typ, known, _ }: Ctx.var_entry) =>
-    Hashtbl.find_or_add(hidden, id, ~default=() =>
-      temp(
-        Path(
-          Hidden({
-            name:
-              Option.is_some(TyVar.site(name))
-                ? name : TyVar.at(TyVar.written(name), Binder(id)),
-            typ: in_an_entry(typ),
-            known: in_what_is_known(known),
-          }),
-        ),
-      )
+    Hashtbl.find_or_add(
+      hidden,
+      id,
+      ~default=() => {
+        let name =
+          Option.is_some(TyVar.site(name))
+            ? name : TyVar.at(TyVar.written(name), Binder(id));
+        temp(
+          Path(
+            Hidden({
+              name,
+              thing: One(name),
+              typ: in_an_entry(typ),
+              known: in_what_is_known(known),
+            }),
+          ),
+        );
+      },
     )
   and in_an_entry = ty =>
     leave(~keep=_ => false, ~bound=[], ~inner, in_entries, ty)

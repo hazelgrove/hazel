@@ -2,10 +2,23 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* A labeled tuple projection can also name an argument. */
+/* Only a tuple field names a value. A list column computes a new list. */
 let is_module_dot = (m, id) =>
   switch (StaticsBase.Map.lookup_exp(id, m)) {
-  | Some({ cls: Exp(ModuleProjection | TupleProjection), _ }) => true
+  | Some({ cls: Exp(ModuleProjection), _ }) => true
+  | Some({
+      cls: Exp(TupleProjection),
+      user_term: { term: Dot(receiver, _), _ },
+      _,
+    }) =>
+    switch (StaticsBase.Map.lookup_exp(Exp.rep_id(receiver), m)) {
+    | Some({ ctx, elab_syn_ty, _ }) =>
+      switch (Typ.view(ctx, elab_syn_ty)) {
+      | List(_) => false
+      | _ => true
+      }
+    | None => true
+    }
   | _ => false
   };
 

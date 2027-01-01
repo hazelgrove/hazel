@@ -994,18 +994,18 @@ let written_spelling = (scope, alias) =>
   )
   |> Option.value(~default=alias);
 
-/* VALID in the scope: the first place there of each hidden name. */
-let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
+/* VALID in the scope: the places there of each hidden name, the first one first. */
+let places_in_scope: (Ctx.t, TyVar.t) => list(t) = {
   let by_scope = ObjectTable.create();
   (ctx, h) =>
     switch (Ctx.type_scope(ctx)) {
-    | [] => None
+    | [] => []
     | [_, ..._] as scope =>
       Hashtbl.find_or_add(
         ObjectTable.find_or_add(by_scope, scope, Hashtbl.Poly.create),
         h,
         ~default=() =>
-        List.fold(scope, ~init=None, ~f=(found, entry: Ctx.entry) =>
+        List.fold(scope, ~init=[], ~f=(found, entry: Ctx.entry) =>
           switch (entry) {
           | VarEntry(entry) =>
             List.find_map(aliases_of(entry), ~f=((place, path)) =>
@@ -1015,7 +1015,7 @@ let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
               | _ => None
               }
             )
-            |> Option.first_some(_, found)
+            |> Option.value_map(~default=found, ~f=place => [place, ...found])
           | TVarEntry(_)
           | ConstructorEntry(_)
           | TheoremEntry(_)
@@ -1025,19 +1025,21 @@ let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
       )
     };
 };
-let hidden_in_scope = ctx =>
+let place_in_scope = (ctx, h) => List.hd(places_in_scope(ctx, h));
+let at_places = place_of =>
   TypWalk.map_roots(path =>
     switch (written_term(path)) {
     | Path(Hidden({ name, _ })) =>
-      Option.value(place_in_scope(ctx, name), ~default=path)
+      Option.value(place_of(name), ~default=path)
     | _ => path
     }
   );
+let hidden_in_scope = ctx => at_places(place_in_scope(ctx));
 
 /* Give the first names of the modules selected by [resolve] and keep the
    views needed to pass the arguments. When leaving a scope, only names
-   ending there need to be replaced. */
-let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
+   ending there need to be replaced. [place_of]: the place of a hidden name. */
+let spell_path = (~at: Ctx.t, ~resolve, ~place_of, ctx: Ctx.t, path: t): t => {
   let by = (p, alias: option(t)) =>
     switch (alias) {
     /* A hole can stand for either of two different things. It gives neither
@@ -1079,9 +1081,15 @@ let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
     },
     path,
   )
-  |> hidden_in_scope(ctx)
+  |> at_places(place_of)
   |> (spelled => equal(spelled, path) ? path : spelled);
 };
 
 let spelled_path = (~at, ctx, path) =>
-  spell_path(~at, ~resolve=_ => true, ctx, path);
+  spell_path(
+    ~at,
+    ~resolve=_ => true,
+    ~place_of=place_in_scope(ctx),
+    ctx,
+    path,
+  );
