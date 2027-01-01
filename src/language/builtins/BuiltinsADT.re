@@ -823,11 +823,26 @@ module Shortcut = {
     | [] => ("", [])
     };
 
+  /* hotkeys-js maps these names to the same key codes. They must also
+     have the same owner when written in the Shortcuts slide. */
+  let canonical_key = key =>
+    switch (key) {
+    | "return" => "enter"
+    | "esc" => "escape"
+    | "del" => "delete"
+    | "ins" => "insert"
+    | "⇪" => "capslock"
+    | name => name
+    };
+
   /* The browser compares a key and a set of held modifiers. */
   let equal_chord = (a, b) => {
     let parts = chord => {
       let (key, mods) = chord_parts(String.lowercase(chord));
-      (key, List.dedup_and_sort(mods, ~compare=String.compare));
+      (
+        canonical_key(key),
+        List.dedup_and_sort(mods, ~compare=String.compare),
+      );
     };
     String.Caseless.equal(a, b) || Poly.equal(parts(a), parts(b));
   };
