@@ -995,7 +995,8 @@ let check_incremental_runs =
                 };
                 completed;
               };
-            | (None, _)
+            | (None, [_, ..._])
+            | (None, [])
             | (Some(_), []) => state_incr.incr_eval
             };
           go(~prev=Some((exp, cache)), rest);
