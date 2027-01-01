@@ -259,6 +259,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
           switch (term) {
           | Prod(es) => Some(es)
           | Path(Literal(_)) => Some([])
+          /* When syntax supplies no field list, only the value type can tell us
+             which labels were supplied. */
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
