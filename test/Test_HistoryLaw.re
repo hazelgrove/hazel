@@ -308,11 +308,8 @@ let rec pin_frames = (n, page, past) => {
     if (n == 0) {
       (page, past);
     } else {
-      let frame = {
-        ...List.hd_exn(call_stack),
-        id: Haz3lcore.Id.mk(),
-      };
-      let next = apply(page, focus_action(TogglePin([frame])));
+      let stack = Language.CallStack.(extend(Id.mk(), empty));
+      let next = apply(page, focus_action(TogglePin(stack)));
       pin_frames(n - 1, next, [page, ...past]);
     }
   );
