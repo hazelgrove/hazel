@@ -86,6 +86,7 @@ let refractor_of_invoke_token =
 
 let exp_to_seg =
   ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings={
       ...
         ExpToSegment.Settings.of_core(~inline=true, Language.CoreSettings.on),
@@ -120,8 +121,7 @@ let apply_refractors = (refractors: list((Id.t, string)), z: t): t =>
         | None => z
         },
     ~init=z,
-    /* The outer decoration is collected last and prepended. */
-    List.rev(refractors),
+    refractors,
   );
 
 /* nt is a single-token tile whose token satisfies is_invoke_tok */
@@ -141,76 +141,49 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
     seg,
   );
 
-/* The last key can finish either the name or the argument. At an
-   opening or closing delimiter the argument can also surround the caret. */
-let expand_projector = (~loading=false, z: t): option(t) => {
-  let arg = t => Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t);
-  let (l, r) = z.relatives.siblings;
-  let expand = (z, rest, nt, parens: Tile.t, r, side) => {
-    let replace = seg =>
-      Zipper.update_siblings(_ => (List.rev(rest), r), z)
-      |> Zipper.replace_selected(side, seg);
-    let* syntax =
-      switch (parens.children) {
-      | [syntax] when Tile.is_paren_shaped(parens) => Some(syntax)
-      /* As one on a hole is printed, for reparsing */
-      | [] when Tile.is_empty_tuple_shaped(parens) =>
-        Some([Piece.mk_grout(Convex)])
-      | _ => None
-      };
-    if (is_refractor_invoke(nt)) {
-      let (kind, model) =
-        Option.value_or_thunk(
-          refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
-          (of_refractor_trigger(Tile.token(nt, 0)), None)
-        );
-      let (id, syntax) = Segment.probe_argument(~loading, syntax);
-      replace(syntax) |> Zipper.add_manual(~model?, id, kind) |> Option.some;
-    } else if (is_invoke_tile(Token.is_projector_invoke, nt)) {
-      let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
-      replace([piece]);
-    } else {
-      None;
-    };
-  };
-  switch (List.rev(l), r) {
-  | (rest, [Tile(nt), Tile(p), ...r])
+let expand_projector = (z: t): option(t) => {
+  switch (z.relatives.siblings |> fst |> List.rev) {
+  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
       when
-        !Zipper.equal_caret(z.caret, Outer)
-        && arg(p)
-        && (
-          is_invoke_tile(Token.is_projector_invoke, nt)
-          || is_refractor_invoke(nt)
-        ) =>
-    /* Completing a word in its middle leaves it on the right. */
-    expand(z, rest, nt, p, r, Left)
-  | ([Grout(_) as g, Tile(p), Tile(nt), ...rest], _) when arg(p) =>
-    expand(z, rest, nt, p, [g, ...r], Right)
-  | ([Tile(p), Tile(nt), ...rest], _) when arg(p) =>
-    expand(z, rest, nt, p, r, Right)
-  | ([Tile(nt), ...rest], [Tile(p), ...r]) when arg(p) =>
-    expand(z, rest, nt, p, r, Left)
-  | (_, _) =>
-    switch (z.relatives.ancestors) {
-    | [(a, (pre, suf)), ...ancestors]
-        when
-          (List.is_empty(l) || List.is_empty(r))
-          && Form.has_label_of(a.form, Parens) =>
-      switch (List.rev(pre)) {
-      | [Tile(nt), ...rest] =>
-        let p = Ancestor.zip(l @ r, a);
-        let z = {
-          ...z,
-          relatives: {
-            ...z.relatives,
-            ancestors,
-          },
-        };
-        expand(z, rest, nt, p, suf, List.is_empty(l) ? Left : Right);
-      | _ => None
-      }
-    | _ => None
-    }
+        Tile.is_paren_shaped(parens)
+        && is_invoke_tile(is_refractor_trigger, nt) =>
+    /* Left siblings are stored as [oldest, ..., newest]. After List.rev we have
+     * [newest(parens), ^^refractor, ...rest] where rest is [third_newest, ..., oldest].
+     * We want syntax in the newest position: [oldest, ..., third_newest, syntax...] */
+    let (kind, model) =
+      Option.value_or_thunk(
+        refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
+        (of_refractor_trigger(Tile.token(nt, 0)), None)
+      );
+    Zipper.update_siblings(((_, r)) => (List.rev(rest) @ syntax, r), z)
+    |> Zipper.add_manual(
+         ~model?,
+         Segment.root_id(Segment.skel(syntax), syntax),
+         kind,
+       )
+    |> Option.some;
+
+  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
+      when
+        Tile.is_paren_shaped(parens)
+        && is_invoke_tile(Token.is_projector_invoke, nt) =>
+    let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
+    Zipper.update_siblings(
+      ((_, r)) => ([piece, ...rest] |> List.rev, r),
+      z,
+    );
+  /* Special case for reparsing of projectors placed on holes */
+  | [Tile(ht), Tile(nt), ...rest]
+      when
+        Tile.is_empty_tuple_shaped(ht)
+        && is_invoke_tile(Token.is_projector_invoke, nt) =>
+    let+ piece =
+      invoked_projector(Tile.token(nt, 0), [Piece.mk_grout(Convex)]);
+    Zipper.update_siblings(
+      ((_, r)) => ([piece, ...rest] |> List.rev, r),
+      z,
+    );
+  | _ => None
   };
 };
 
@@ -270,7 +243,9 @@ let expand_livelit = (~ctx, z: t): option(t) =>
           || (
             switch (space) {
             | Grout(g) => g.spaces > 0
-            | _ => false
+            | Tile(_)
+            | Secondary(_)
+            | Projector(_) => false
             }
           )
         ) =>
@@ -302,14 +277,14 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * conditionally perform a syntax operation which may (or may not) take caret
  * position into account. Morally these should be mutually exclusive;
  * otherwise the order below is load-bearing. */
-let insert = (~loading=false, ~ci: option(Language.Info.t), z: t): t => {
+let insert = (~ci: option(Language.Info.t), z: t): t => {
   let ctx =
     Option.value_map(
       ci,
       ~default=Language.Ctx.empty,
       ~f=Language.Info.ctx_of,
     );
-  let triggers = [expand_projector(~loading), expand_livelit(~ctx)];
+  let triggers = [expand_projector, expand_livelit(~ctx)];
   List.fold_left(
     ~f=(z, f) => Option.value(f(z), ~default=z),
     ~init=z,

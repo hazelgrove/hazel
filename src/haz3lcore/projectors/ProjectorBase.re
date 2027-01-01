@@ -40,18 +40,6 @@ type utility = {
   exp_to_seg: (~inline: bool, Exp.t) => Base.segment,
   /* Convert a label to a segment, in backticks if its name needs them */
   label_to_seg: (~inline: bool, Label.t) => Base.segment,
-  /* Convert a type to a segment, in the form every type is shown in (see
-   * TypToSegment) where [ctx] is in scope. There is no converter for terms
-   * of any sort, as it would show a type in another form than the cursor
-   * inspector does. */
-  typ_to_seg: (~inline: bool, ~ctx: Ctx.t, Typ.t) => Base.segment,
-  /* The same for a type, reporting the ids of the tokens that
-   * [against] does not account for -- for a projector that colours the parts
-   * of a type some other type did not supply. The two come together because
-   * the ids name nodes preparing adds, and describe that one segment. */
-  typ_to_seg_with_diff_ids:
-    (~inline: bool, ~ctx: Ctx.t, ~against: Typ.t, Typ.t) =>
-    (Base.segment, Id.Set.t),
   seg_to_string: Base.segment => string,
   /* Lifts term->term functions to syntax->syntax. This will
    * proactively attempt to parenthesize resulting non-single
@@ -168,6 +156,19 @@ module View = {
     ) =>
     Node.t;
 
+  /* Name a type among those compared [together]. For a sample, colour
+     what the static type [against] does not account for. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type typ =
+    (
+      ~against: Language.Typ.t=?,
+      ~ctx: Language.Ctx.t,
+      ~together: list(Language.Typ.t)=?,
+      ~of_constructor: bool=?,
+      Language.Typ.t
+    ) =>
+    Virtual_dom.Vdom.Node.t;
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
@@ -179,6 +180,7 @@ module View = {
     /* Creates a non-interactive embedded syntax view,
      * provided here to address a dependency cycle */
     view_seg: seg,
+    view_typ: typ,
     /* Parent editor context on the projector */
     status,
     /* Core settings for feature flags */
@@ -296,6 +298,7 @@ module Cook = (C: Projector) : Cooked => {
       local: a => args.local(serialize_a(a)),
       parent: args.parent,
       view_seg: args.view_seg,
+      view_typ: args.view_typ,
       status: args.status,
       core_settings: args.core_settings,
     });

@@ -33,6 +33,7 @@ let program = (z: Zipper.t): Segment.t =>
  * caret. New holes go to the `d` side of it. */
 let around_caret =
     (
+      ~grout_id=?,
       ~deleted=false,
       ~was: Segment.t,
       ~settled,
@@ -51,7 +52,7 @@ let around_caret =
     | Inner(_) => deleted || at_form_delimiter(z) ? Zipper.rescan(z) : z
     | Outer => Zipper.rescan(z)
     };
-  Zipper.settle(~was, ~settled, ~root, ~d, z);
+  Zipper.settle(~grout_id?, ~was, ~settled, ~root, ~d, z);
 };
 
 /* A deletion may have removed one side of a hole. Test
@@ -75,7 +76,7 @@ let without_gap = (~was, z: Zipper.t) => {
   };
 };
 
-/* A symbol, or what is left of a number that was split (`.5`). Not `^x`. */
+/* Not `^x` */
 let is_symbol = (t: Token.t): bool =>
   Token.is_potential_operator(fst(Token.split_nth(t, 1)));
 
@@ -95,35 +96,13 @@ let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
         },
       );
     switch (Piece.token_of(p)) {
-    | Some(t) when is_symbol(t) => [t, ...rest()]
+    | Some(t) when is_symbol(t) =>
+      Insert.symbolic_edge(d, t, z) ? [] : [t, ...rest()]
     | Some(t) when Token.is_potential_operand(t) => [t]
     | None when Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p)) =>
       rest()
     | Some(_)
     | None => []
-    };
-  };
-
-/* Move the caret over `n` characters of the tokens that touch it, to between
- * two tokens or into one. */
-let rec move_over = (d: Direction.t, n: int, z: Zipper.t): option(Zipper.t) =>
-  if (n < 0) {
-    move_over(Direction.toggle(d), - n, z);
-  } else if (n == 0) {
-    Some(z);
-  } else {
-    let length =
-      Zipper.neighbor_token(d, z)
-      |> Option.value_map(~default=0, ~f=Token.length);
-    if (length <= n) {
-      Option.bind(Zipper.move(d, z), ~f=move_over(d, n - length));
-    } else {
-      switch (d) {
-      | Right => Some(Zipper.Caret.set(Inner(n - 1), z))
-      | Left =>
-        Zipper.move(Left, z)
-        |> Option.map(~f=Zipper.Caret.set(Inner(length - n - 1)))
-      };
     };
   };
 
@@ -164,17 +143,17 @@ let difference =
   };
 };
 
-/* The symbols that touch at the caret come apart as they would typed from left
- * to right, whatever was typed first and whatever a deletion left: `|` typed
- * before `|-` makes `||` `-`. Where they do not, type them again. */
+/* A single key in a paste or load must be ready for the next one
+ * before the whole reading runs. Retype across an incomplete form
+ * here: a second `=` across the hole in `let x =` takes its first
+ * one away, and `<` after `+@` opens a type application. */
 let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
   let (left, right) = (List.rev(touching(Left, z)), touching(Right, z));
   let tokens = left @ right;
   let is_run =
     switch (tokens) {
     | [] => false
-    /* `.5` waits for the digit before it, `.a` for nothing. */
-    | [t] => is_symbol(t) && !Token.is_float(t)
+    | [t] => is_symbol(t)
     | [_, _, ..._] => List.exists(tokens, ~f=is_symbol)
     };
   let wanted = is_run ? Form.tokens_of_run(String.concat(tokens)) : tokens;
@@ -197,7 +176,7 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
     let recut = {
       open OptUtil.Syntax;
       let* start =
-        move_over(
+        Zipper.move_over(
           Left,
           length(left) - kept,
           {
@@ -209,11 +188,13 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
       let* (_, typed) =
         OptUtil.fold_left_opt(
           type_,
-          Token.to_list(String.concat(news)),
+          List.concat_map(news, ~f=t =>
+            String.equal(t, "@<") ? [t] : Token.to_list(t)
+          ),
           (program(z), start),
         );
       let+ z =
-        move_over(
+        Zipper.move_over(
           Left,
           kept + length(news) - length(left) - into_token,
           typed,
@@ -225,28 +206,35 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
       | (Left | Right, Outer | Inner(_), _) => z
       };
     };
-    Option.value(recut, ~default=z);
+    /* With a number before a symbol (cut the space in `1 ./x`),
+       difference may have to retype even the unchanged final word. */
+    switch (recut) {
+    | None => z
+    | Some(typed) => Reassociate.preserve_ids(~was=z, `Recut, typed)
+    };
   };
 };
 
 /* Merge adjacent tokens, if possible, before settling the edit. */
 let merging =
-    (~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t => {
+    (~grout_id=?, ~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root)
+    : Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
   (
     switch (Insert.will_merge(seam)) {
     | Some(_) =>
       seam
       |> Insert.merge_or_noop(~root)
-      |> Insert.join_decimal
+      |> Insert.read_on(~root)
       |> around_caret(~deleted, ~was, ~settled, ~d=Left, ~root)
     | None =>
       around_caret(
+        ~grout_id?,
         ~deleted,
         ~was,
         ~settled,
         ~d,
-        Insert.join_decimal(z),
+        Insert.read_on(z, ~root),
         ~root,
       )
     }
@@ -267,24 +255,33 @@ let around_selection =
     }
     |> around_caret(~was, ~settled=[], ~d=Left, ~root)
     |> reassociate;
-  /* A delimiter can change id or even become part of an ancestor.
-     Unlike CaretPreserving.restore_selection, which can rely on stable
-     ids across layout changes, walk the old and new ranges one token at a time. Only the holes
-     can change in number. Relatives.pop also crosses a new boundary. */
-  let rec take = (old, rs, acc) =>
-    switch (Siblings.pop(Right, old), Relatives.pop(Right, rs)) {
-    | (None, _)
-    | (_, None) => (rs, Segment.reassemble(List.rev(acc)))
-    | (Some((before, rest)), Some((after, rs'))) =>
-      switch (Piece.is_grout(before), Piece.is_grout(after)) {
-      | (true, false) => take(rest, rs, acc)
-      | (false, true) when List.is_empty(acc) =>
-        take(old, Relatives.push(Left, after, rs'), acc)
-      | (false, true) => take(old, rs', [after, ...acc])
-      | _ => take(rest, rs', [after, ...acc])
-      }
+  /* Words and symbols can split or join, and a space can become a
+     hole or come back out of one. An empty pair formed at the edge
+     still stands for one selected bracket. */
+  let width = (p: Piece.t) =>
+    switch (p) {
+    | Grout(g) => g.spaces
+    | Tile(t) =>
+      let token = Tile.token(t, Tile.l_shard(t));
+      Token.is_potential_operator(token) || Token.is_potential_operand(token)
+        ? Token.length(token) : 1;
+    | Secondary(_)
+    | Projector(_) => 1
     };
-  let (relatives, content) = take(([], selection.content), z.relatives, []);
+  let rec length = (n, old) =>
+    switch (Siblings.pop(Right, old)) {
+    | None => n
+    | Some((p, rest)) => length(n + width(p), rest)
+    };
+  let rec take = (n, rs, acc) =>
+    switch (n > 0 ? Relatives.pop(Right, rs) : None) {
+    | None => (rs, Segment.reassemble(List.rev(acc)))
+    | Some((p, rest)) when Piece.is_gap(p) && List.is_empty(acc) =>
+      take(n, Relatives.push(Left, p, rest), acc)
+    | Some((p, rest)) => take(n - width(p), rest, [p, ...acc])
+    };
+  let (relatives, content) =
+    take(length(0, ([], selection.content)), z.relatives, []);
   {
     ...z,
     caret,
@@ -324,14 +321,15 @@ let close_empty_pairs = (z: Zipper.t): Zipper.t =>
     z,
   );
 
-let go =
+let settle =
     (
+      ~is_step: bool,
       ~was: Zipper.t,
       ~settled: Segment.t=[],
       ~d: Direction.t=Right,
       ~merge_tokens=true,
+      ~grout_id=?,
       ~deleted=false,
-      ~reassociate: Zipper.t => Zipper.t=Fn.id,
       z: Zipper.t,
       ~root: Sort.t,
     )
@@ -360,27 +358,23 @@ let go =
       );
     let deleted = deleted || !List.is_empty(selected_code(was));
     let was = program(was);
+    let reassociate = z =>
+      is_step ? z : Reassociate.go(~was, ~join=merge_tokens, ~root, z);
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
     | [] =>
       let selection = z.selection;
+      let local =
+        merge_tokens
+          ? merging(~grout_id?, ~deleted)
+          : around_caret(~grout_id?, ~deleted);
       let z =
         {
           ...z,
           selection: Selection.empty,
         }
-        |> (merge_tokens ? merging(~deleted) : around_caret(~deleted))(
-             ~was,
-             ~settled,
-             ~d,
-             ~root,
-           );
-      let reassociated = reassociate(z);
-      let z =
-        phys_equal(reassociated, z)
-          ? z
-          : close_empty_pairs(reassociated)
-            |> Zipper.settle(~was=Zipper.zip(reassociated), ~root, ~d=Right);
+        |> local(~was, ~settled, ~d, ~root)
+        |> reassociate;
       {
         ...z,
         selection,
@@ -388,21 +382,15 @@ let go =
     };
   };
 
+let go = settle(~is_step=false);
+let step = (~was, z, ~root) => settle(~is_step=true, ~was, z, ~root);
+
 let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let expanded = Triggers.insert(~loading, ~ci, z);
-    let after = go(~was=z, expanded, ~root);
-    /* If removing the parentheses gives the root to an outer form
-       (fun x ^^probe(-> 2)), leave the invocation visible. */
-    switch (expanded.refractors.manuals) {
-    | [(id, _), ..._]
-        when
-          !phys_equal(expanded.refractors, z.refractors)
-          && !List.mem(Segment.ids(program(after)), id, ~equal=Id.equal) => z
-    | _ => after
-    };
+    let expanded = Triggers.insert(~ci, z);
+    loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
   };
 
 let type_text =
@@ -410,15 +398,26 @@ let type_text =
       ~loading=false,
       ~was: option(Zipper.t)=?,
       ~auto_indent=true,
+      ~apart=false,
+      ~defer_triggers=false,
       cs,
       z: Zipper.t,
       ~root,
     )
-    : option(Zipper.t) =>
-  OptUtil.fold_left_opt(
-    (z, c) =>
-      Insert.go(~auto_indent, c, z, ~root)
-      |> Option.map(~f=z' => trigger(~loading, go(~was=z, z', ~root), ~root)),
-    cs,
-    Option.value_map(was, ~default=z, ~f=was => go(~was, z, ~root)),
-  );
+    : option(Zipper.t) => {
+  let typed =
+    OptUtil.fold_left_opt(
+      (z, c) =>
+        Insert.go(~auto_indent, ~apart, c, z, ~root)
+        |> Option.map(~f=z' => {
+             let z' = step(~was=z, z', ~root);
+             defer_triggers ? z' : trigger(~loading, z', ~root);
+           }),
+      cs,
+      Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),
+    );
+  switch (was) {
+  | None => typed
+  | Some(was) => Option.map(typed, ~f=z => go(~was, z, ~root))
+  };
+};

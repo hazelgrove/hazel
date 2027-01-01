@@ -42,27 +42,19 @@ let testable_as_shown =
   );
 
 /* As the laws compare */
-let check_runs =
-    (
-      ~check_entries=?,
-      ~on_compared=?,
-      ~require_comparison,
-      ~may_diverge,
-      runs,
-    ) =>
+let check_runs = (~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~same=Alcotest.equal(testable_as_shown),
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
-    ~check_entries?,
     ~on_compared?,
     runs,
   );
 
-let edit_law =
-    (~check_entries=true, ~quick, ~count, ~require_comparison, programs, name) => {
+let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
+  let compared = QuickAndSlow.aim("compared at least one edit or replay");
   let changed = QuickAndSlow.aim(~minimum=10, "edited");
   let reused = QuickAndSlow.aim(~minimum=1, "reused a result");
   /* Arbitrary expressions need not elaborate, let alone exercise these. */
@@ -75,7 +67,16 @@ let edit_law =
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[changed, reused, left_out, no_rules, tested, hinted, repeated],
+    ~aims=[
+      compared,
+      changed,
+      reused,
+      left_out,
+      no_rules,
+      tested,
+      hinted,
+      repeated,
+    ],
     "Incremental eval agrees with fresh eval after each of a few edits: "
     ++ name,
     QCheck.(
@@ -126,7 +127,6 @@ let edit_law =
         states := [(edited, exp, elab, state), ...states^];
       };
       check_runs(
-        ~check_entries,
         ~on_compared,
         ~require_comparison,
         ~may_diverge=true,
@@ -143,6 +143,7 @@ let edit_law =
           ~f=((_, reports)) =>
           is_one(reports)
         );
+      reach_if(compared, _ => true);
       reach_if(changed, ((edited, _, _, _)) => edited);
       reach_if(reused, ((edited, _, _, state)) =>
         edited && !Id.Map.is_empty(state.incr_eval.reused)
@@ -166,8 +167,31 @@ let edit_law =
   );
 };
 
-/* Where the program has another term at an id than what the user wrote there:
-   the tuple that closes a module, and a fixpoint. */
+let test_edits_around_signatures = () =>
+  List.iter(
+    [
+      "let x = 1 in type T = { ? } in fun (a:T) -> a",
+      "{ let x = 1; let f = fun (a:{ 0 @@ 2 }) -> a }",
+      "{ let x = 1; type T = { ? }; let x = 5; let f = fun (a:T) -> a }",
+      "module A = { let v = 1 } in module B = A in { let y = 0; type T = { ? } }",
+    ],
+    ~f=src => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let edited =
+        Test_Evaluator_Incremental.replace_int_lit(~from=1, ~to_=7, exp);
+      let probes: Test_Evaluator_Prelude.probes = {
+        all: true,
+        own: [],
+      };
+      check_runs(
+        ~require_comparison=true,
+        ~may_diverge=false,
+        [(probes, exp), (probes, edited)],
+      );
+    },
+  );
+
+/* An edit under a module and a fixpoint, with and without probes. */
 let test_other_term_at_id = () =>
   List.iter(
     [
@@ -283,12 +307,23 @@ let test_module_probe_captures = () => {
   );
 };
 
-/* Without the fault of Test_Evaluator_ProgramEntries: each run compares the
-   entries too. */
-let programs: Programs.options = {
-  ...Programs.running,
-  module_types: false,
-};
+/* Exercise each edit both with aliases declared here (`Qa`) and with
+   paths to type members (`lib.a`). An edit that writes out the type can
+   change which modules the program depends on. */
+let edit_programs = (~module_types, ~shadows, name) =>
+  edit_law(
+    ~quick=1,
+    ~count=400,
+    ~require_comparison=true,
+    Programs.arb({
+      ...Programs.running,
+      size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
+      module_types,
+      shadows,
+      stuck: shadows,
+    }),
+    name,
+  );
 
 /* `exp` with the types that `other` has, a program that is the same otherwise */
 let with_types_of = (other: Exp.t, exp: Exp.t): Exp.t => {
@@ -308,8 +343,10 @@ let test_probed_module_is_labeled = () => {
     all: true,
     own: [],
   };
-  let exp = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (a=Int)");
-  let other = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b=(a=Int))");
+  let exp =
+    Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : { let a : Int }");
+  let other =
+    Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b={ let a : Int })");
   check_runs(
     ~require_comparison=true,
     ~may_diverge=false,
@@ -317,10 +354,9 @@ let test_probed_module_is_labeled = () => {
   );
 };
 
-/* The body of a `let` is evaluated directly under a closure, which gives a
-   function there its values, so it gets none of its own. The sample at the
-   function has the closure all the same (`omitted_closure` in the evaluator), or
-   it would not say what `x` is. The edit puts the function there. */
+/* The body of a `let` evaluates under its environment (`SetEnv`), and a
+   function there gets its own closure so its sample knows what `x` is. The edit
+   puts the function under a second `let`. */
 let test_sampled_function_has_closure = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,
@@ -420,19 +456,65 @@ let test_ascribed_fixpoint = () => {
   );
 };
 
-/* A test that a type gives a label, with no parentheses around it, is put into the
-   tuple, which takes its id: its report is at another one, new at each
-   elaboration, where nothing that looks for the test finds it. */
-let labeled_test_has_its_id = () => {
-  let exp = Test_Evaluator_Prelude.parse_exp("test true end : (a=())");
-  let (_, elab) = StandaloneProgram.statics_and_elab(exp);
-  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-  let ids = Test_Evaluator_Prelude.written_ids(exp);
-  List.for_all(
-    TestMap.to_list(EvaluatorState.get_tests(state)), ~f=((id, _)) =>
-    Id.Set.mem(ids, id)
-  );
+/* The written value stays put. Its type changes the cast inside the
+   inserted tuple or the fixpoint around it. Check results and samples
+   after the edit and again after undoing it. */
+let test_edit_lift = () => {
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  let edit = (program, before, after) => {
+    let parse = ty =>
+      Test_Evaluator_Prelude.parse_exp(Printf.sprintf(program, ty));
+    let exp = parse(before);
+    let edited = with_types_of(parse(after), exp);
+    check_runs(
+      ~require_comparison=true,
+      ~may_diverge=false,
+      [(probes, exp), (probes, edited), (probes, exp)],
+    );
+  };
+  edit("type T = + C((a=%s)) in C(fun n -> n)", "?", "? -> Int");
+  edit("let f : (a=%s) -> Int = ? in f(fun n -> n)", "? -> ?", "? -> Int");
+  edit("let f : %s = fun n -> f in f", "(b=?)", "(a=(b=?))");
+  edit("let f : %s = typfun t -> f in f", "(b=?)", "(a=(b=?))");
 };
+
+/* Even the test itself can be the value of a field. The report
+   still belongs to the written test, also through several lifts. */
+let test_lifted_sites = () =>
+  List.iter(
+    [
+      "test true end : (a=())",
+      "test false end : (a=(b=()))",
+      "hint \"h\" test true end : (a=())",
+      "let t : (a=()) = test true end in t",
+      "(fun x : (a=()) -> x)(test true end)",
+      "[test true end] : [(a=())]",
+      "let t : (a=(),b=Bool) = (test true end, false) in t",
+      "let t : (a=(b=()),c=Int) = (test true end, 2) in t",
+    ],
+    ~f=src => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+      let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+      let ids = Test_Evaluator_Prelude.written_ids(exp);
+      let reports = TestMap.to_list(EvaluatorState.get_tests(state));
+      Alcotest.check(Alcotest.int, src, 1, List.length(reports));
+      List.iter(
+        reports,
+        ~f=((id, _)) => {
+          Alcotest.check(Alcotest.bool, src, true, Id.Set.mem(ids, id));
+          switch (Statics.Map.lookup_exp(id, info)) {
+          | Some({ user_term: { term: Test(_) | HintedTest(_), _ }, _ }) =>
+            ()
+          | _ => Alcotest.fail(src)
+          };
+        },
+      );
+    },
+  );
 
 /* The second run takes the report of the first call from the run before, at the id
    that the test had there. */
@@ -454,43 +536,21 @@ let test_labeled_test = () => {
 
 let tests = (
   "Evaluator.IncrTypes",
-  edit_law(
-    ~quick=1,
-    ~count=400,
-    ~require_comparison=true,
-    Programs.arb(
-      QuickAndSlow.is_quick_run
-        ? {
-          ...programs,
-          size: 2,
-        }
-        : programs,
-    ),
-    "programs that run",
-  )
-  @ edit_law(
-      ~quick=1,
-      ~count=400,
-      ~require_comparison=true,
-      Programs.arb({
-        ...programs,
-        shadows: true,
-        stuck: true,
-      }),
+  edit_programs(~module_types=false, ~shadows=false, "programs that run")
+  @ edit_programs(
+      ~module_types=false,
+      ~shadows=true,
       "with shadowing and stuck parts",
     )
-  /* An ascription of a module's type reads the module, and one that is written
-     out no longer does. Without the entries, for the same fault. */
-  @ edit_law(
-      ~check_entries=false,
-      ~quick=1,
-      ~count=400,
-      ~require_comparison=true,
-      Programs.arb({
-        ...programs,
-        module_types: true,
-      }),
+  @ edit_programs(
+      ~module_types=true,
+      ~shadows=false,
       "with types of modules",
+    )
+  @ edit_programs(
+      ~module_types=true,
+      ~shadows=true,
+      "with types of modules, shadowing and stuck parts",
     )
   /* Mostly ill typed, with all forms */
   @ edit_law(
@@ -501,6 +561,11 @@ let tests = (
       "any expressions",
     )
   @ [
+    Alcotest.test_case(
+      "An edit to a value beside a signature hole",
+      `Quick,
+      test_edits_around_signatures,
+    ),
     Alcotest.test_case(
       "Editing the pattern can change which arm matches",
       `Quick,
@@ -544,13 +609,19 @@ let tests = (
       test_ascribed_fixpoint,
     ),
     Alcotest.test_case(
+      "Editing the type that gives a value a label",
+      `Quick,
+      test_edit_lift,
+    ),
+    Alcotest.test_case(
       "The reports of a test that a type gives a label",
       `Quick,
       test_labeled_test,
     ),
-    Test_Evaluator_Prelude.known_fault(
-      "a test that a type gives a label is reported at another id",
-      labeled_test_has_its_id,
+    Alcotest.test_case(
+      "Tests lifted into fields keep their reports at the written test",
+      `Quick,
+      test_lifted_sites,
     ),
     Alcotest.test_case(
       "A probed module that gets a label",

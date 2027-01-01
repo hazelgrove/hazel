@@ -56,7 +56,7 @@ let buffer_accept =
       let z = Zipper.clear_unparsed_buffer(z);
       switch (quoted_label) {
       | Some(quoted) =>
-        let* zipper_init = Destruct.delete(Left, z);
+        let* zipper_init = Zipper.delete(Left, z);
         Parser.to_zipper(~root, ~was=z, ~zipper_init, quoted);
       | None =>
         if (Token.match(Token.regexp(".*\\)::$"), completion)) {

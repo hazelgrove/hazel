@@ -1,5 +1,6 @@
 let view:
   (
+    ~classes: Util.Id.t => list(string)=?,
     ~extras: Util.Id.t => option(Code.extras)=?,
     ~globals: Globals.t,
     ~measured: Haz3lcore.Measured.t,
@@ -13,6 +14,7 @@ let view:
   Util.WebUtil.Node.t;
 let view_segment:
   (
+    ~classes: Util.Id.t => list(string)=?,
     ~extras: Util.Id.t => option(Code.extras)=?,
     ~globals: Globals.t,
     Haz3lcore.Segment.t
@@ -20,10 +22,7 @@ let view_segment:
   Util.WebUtil.Node.t;
 /* A type to view. [of_constructor]: it is a constructor's own, whose `poly` over
    its type's parameters nobody wrote either. */
-type own_typ = {
-  typ: Language.Typ.t,
-  of_constructor: bool,
-};
+type own_typ = Haz3lcore.TypeReadings.own;
 /* The names of types that are shown near each other, as the rows of a list,
    where the ctx is in scope: made once, for [~beside] of each. */
 let names_beside:
@@ -47,6 +46,7 @@ let view_typ:
     ~globals: Globals.t,
     ~settings: Haz3lcore.ExpToSegment.Settings.t,
     ~ctx: Language.Ctx.t=?,
+    ~against: Language.Typ.t=?,
     ~together: list(Language.Typ.t)=?,
     ~beside: Language.Typ.names=?,
     ~link: Util.Id.t => list(Virtual_dom.Vdom.Attr.t)=?,
@@ -59,5 +59,19 @@ let view_any:
     ~globals: Globals.t,
     ~settings: Haz3lcore.ExpToSegment.Settings.t,
     Language.Any.t
+  ) =>
+  Util.WebUtil.Node.t;
+
+let code_view_settings: Haz3lcore.ExpToSegment.Settings.t;
+/* Inspector types link to the binding in the active editor. */
+let view_linked_typ:
+  (
+    ~globals: Globals.t,
+    ~settings: Haz3lcore.ExpToSegment.Settings.t=?,
+    ~against: Language.Typ.t=?,
+    ~ctx: Language.Ctx.t,
+    ~together: list(Language.Typ.t)=?,
+    ~of_constructor: bool=?,
+    Language.Typ.t
   ) =>
   Util.WebUtil.Node.t;

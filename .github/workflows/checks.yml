@@ -1,8 +1,8 @@
 # The checks, called by ci.yml (branch pushes, the merge queue), fork-ci.yml
 # (fork PRs) and pre-land-full-tests.yml (on demand, before landing), which
-# choose which to run. Three independent jobs: they start together and each
-# re-runs alone. Static and Fast are separate jobs because they build different
-# dune profiles and share no output. Which checks are required is set in the
+# choose which to run. The three checks start together. Static
+# and Fast are separate jobs because they build different dune profiles
+# and share no output. Which checks are required is set in the
 # `dev` ruleset, not here. Coverage is coverage.yml's.
 name: Checks
 
@@ -30,9 +30,8 @@ on:
         default: true
       runs-on:
         description: >
-          JSON array of runner labels for Static checks and Fast checks.
-          Defaults to GitHub's ubuntu-24.04-arm so fork-ci.yml and
-          pre-land-full-tests.yml never run on self-hosted runners. Coverage and
+          JSON array of runner labels for Static checks and Fast checks on
+          the first attempt of a push. Defaults to ubuntu-24.04-arm. Coverage and
           Full tests always run on ubuntu-24.04-arm: the former leaves the
           self-hosted runners to the required checks, the latter keeps the
           hosted fallback switch cache warm on dev.
@@ -42,11 +41,19 @@ on:
       CODECOV_TOKEN:
         required: false
 
+# Global shard indices must agree between the workers and the report job.
+env:
+  FULL_TEST_SHARDS: 16
+
 jobs:
   Static:
     name: Static checks
     if: ${{ inputs.run-static }}
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    # Check again here: a single-job re-run can reuse the original choice.
+    # Never accept self-hosted labels for a PR or a merge group.
+    runs-on: &check-runner >-
+      ${{ github.event_name == 'push' && github.run_attempt == 1
+          && fromJSON(inputs.runs-on) || 'ubuntu-24.04-arm' }}
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
@@ -93,7 +100,7 @@ jobs:
   Fast:
     name: Fast checks
     if: ${{ inputs.run-fast }}
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    runs-on: *check-runner
     # Without this, GitHub's 360-min default applies.
     timeout-minutes: 45
     permissions:
@@ -193,43 +200,133 @@ jobs:
         run: make ci-test-perf
         timeout-minutes: 10
 
-  Full:
-    name: Full tests
-    if: ${{ inputs.run-full }}
+  FullPart:
+    name: Full tests (part ${{ matrix.part }})
+    if: ${{ !cancelled() && inputs.run-full }}
     runs-on: ubuntu-24.04-arm
-    # Without this, GitHub's 360-min default applies.
-    timeout-minutes: 90
+    timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      # Keep every counterexample and every surviving report.
+      fail-fast: false
+      # All of the organization's repositories share 20 machines on the
+      # free plan. Nobody waits for the run on dev, so it takes two at a
+      # time. This line can go once the limit is higher.
+      max-parallel: ${{ github.ref == 'refs/heads/dev' && 2 || 4 }}
+      matrix:
+        part: [0, 1, 2, 3]
+    env:
+      PART: ${{ matrix.part }}
+      COVERAGE: ${{ inputs.upload-coverage }}
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
 
       - uses: ./.github/actions/setup-hazel-toolchain
 
-      # Instrumented with bisect_ppx whenever coverage is uploaded, so Codecov
-      # includes the Slow/QCheck paths that Coverage skips. Not gated on the
-      # ref: the planner reuses a successful Full tests check for the same
-      # commit, so every run of it must produce the same coverage. Callers that
-      # don't want the slowdown pass upload-coverage: false.
-      #
-      # QCheck draws from test/run_node.sh's fixed seed, so a red run is down to
-      # the change under test. Extended Tests tries new seeds.
-      #
-      # With coverage, a new HAZEL_TEST_RERUN: a result that dune has kept
-      # (test/README.md) writes none.
+      # The other checks in dune runtest (cram, linkage and the runner
+      # itself) run once. All four jobs build the same test executable.
+      - name: Build the full suite
+        run: |
+          extra=()
+          if [ "$PART" = 0 ]; then
+            extra+=(@test/test-support @scripts/runtest)
+          fi
+          if [ "$COVERAGE" = true ]; then
+            extra+=(--instrument-with bisect_ppx)
+          fi
+          dune build test/haz3ltest.bc.js test/idb_stub.js "${extra[@]}"
+
+      # run_node.sh keeps its fixed seed. The shard count is for the entire
+      # matrix, so each four-core runner starts four Node processes.
       - name: Run tests
         env:
-          # An env var rather than inline ${{ }}: one step covers both modes.
-          COVERAGE: ${{ inputs.upload-coverage }}
+          HAZEL_TEST_SHARDS: ${{ env.FULL_TEST_SHARDS }}
+          PARTS: ${{ strategy.job-total }}
+        run: bash test/run_node.sh --ci-part "$PART/$PARTS" full-reports
+
+      # Keep the raw counts in separate directories. bisect_ppx chooses
+      # filenames independently on each machine. Only one copy of the
+      # sources, including the generated lexer and parser, is needed.
+      - name: Collect coverage
+        if: ${{ inputs.upload-coverage }}
+        env:
+          PARTS: ${{ strategy.job-total }}
         run: |
-          if [ "$COVERAGE" = true ]; then
-            HAZEL_TEST_RERUN="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-              dune runtest --instrument-with bisect_ppx
-          else
-            dune runtest
+          # Each shard writes one file, also an empty one.
+          shopt -s nullglob
+          files=(bisect*.coverage)
+          test "${#files[@]}" -eq $((FULL_TEST_SHARDS / PARTS))
+          mkdir "full-reports/coverage-$PART"
+          mv "${files[@]}" "full-reports/coverage-$PART/"
+          if [ "$PART" = 0 ]; then
+            find _build/default/src -type f \( -name '*.re' -o -name '*.ml' \) ! -name '*.pp.ml' -print0 |
+              tar --zstd -cf full-reports/sources.tar.zst --null -T -
           fi
-        timeout-minutes: 60
+
+      - name: Keep this part's reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-tests-part-${{ matrix.part }}
+          path: full-reports/
+          if-no-files-found: error
+          retention-days: 1
+          # A re-run of just the failed jobs reuses the other parts.
+          overwrite: true
+
+  # This is the check named by the ruleset and the check planner. A failed
+  # matrix must reach it, even when the failure left no reports at all.
+  Full:
+    name: Full tests
+    needs: FullPart
+    if: ${{ !cancelled() && inputs.run-full }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the hazel repo
+        uses: actions/checkout@v4
+
+      - name: Gather all four parts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: full-tests-part-*
+          merge-multiple: true
+          path: _build/full-reports
+
+      # The expected count is independent of what arrived. A machine can
+      # also fail outside the tests, with every report present and green.
+      - name: Merge test reports and check the laws' aims
+        env:
+          PARTS_RESULT: ${{ needs.FullPart.result }}
+        run: |
+          node test/merge_junit.js junit_tests.xml _build/full-reports --ci "$FULL_TEST_SHARDS"
+          test "$PARTS_RESULT" = success
+
+      - name: Test Report
+        if: ${{ !cancelled() }}
+        uses: dorny/test-reporter@v3
+        with:
+          name: Test Report
+          path: junit_tests.xml
+          reporter: java-junit
+          fail-on-error: true
+          fail-on-empty: true
+          list-tests: failed
+
+      - uses: ./.github/actions/setup-hazel-toolchain
+        if: ${{ inputs.upload-coverage }}
+
+      - name: Restore sources for bisect-ppx-report
+        if: ${{ inputs.upload-coverage }}
+        run: |
+          shopt -s nullglob
+          files=(_build/full-reports/coverage-*/bisect*.coverage)
+          test "${#files[@]}" -eq "$FULL_TEST_SHARDS"
+          tar -xf _build/full-reports/sources.tar.zst
 
       # Informational, as in coverage.yml: a Codecov outage must not fail the run.
       # Merges with Coverage's upload for the same commit.
@@ -257,16 +354,3 @@ jobs:
           retention-days: 30
           # A re-run of the job replaces its artifact instead of failing.
           overwrite: true
-
-      # Results UI, not the gate: the Run tests step above already fails on a red suite.
-      - name: Test Report
-        if: ${{ always() }}
-        uses: dorny/test-reporter@v3
-        with:
-          name: Test Report
-          path: ./_build/default/test/junit_tests*.xml
-          reporter: java-junit
-          fail-on-error: true
-          # As in Quick Test Report above, list-suites included.
-          fail-on-empty: false
-          list-tests: failed

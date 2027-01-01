@@ -62,33 +62,22 @@ let parent =
   |> Ancestors.parent
   |> Option.map(~f=p => Base.Tile(Ancestor.zip(l_sibs @ sel @ r_sibs, p)));
 
-/* The sort at the current insertion point: see Segment.after_tile. */
+/* The sort at the current insertion point */
 let sort =
     (~root, ~skip_labels=false, { siblings: (pre, _), ancestors }: t)
-    : Sort.t => {
-  /* Read only as far back as needed at a keystroke. `crossed`: over a tile
-     that no sort has a form for. */
-  let rec go = (~crossed, before: Segment.t): Sort.t => {
-    let found = sort => crossed ? Segment.after_unmolded(sort) : sort;
-    switch (before) {
-    | [Tile(t), ...rest] =>
-      switch (Segment.after_tile(~skip_labels, t)) {
-      | Some(sort) => found(sort)
-      | None => go(~crossed=crossed || Segment.is_unmolded(t), rest)
-      }
-    | [Grout(_) | Secondary(_) | Projector(_), ...rest] => go(~crossed, rest)
-    | [] => found(Ancestors.sort(root, ancestors))
-    };
-  };
-  go(~crossed=false, List.rev(pre));
-};
+    : Sort.t =>
+  Segment.sort_after(
+    ~skip_labels,
+    Ancestors.sort(root, ancestors),
+    List.rev(pre),
+  );
 
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   siblings: Siblings.remold(siblings, Ancestors.sort(root, ancestors)),
   ancestors,
 };
 
-let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
+let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
   /* Direction is side of grout caret will end up on */
 
   let ancestors = Ancestors.regrout(ancestors);
@@ -127,15 +116,14 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
         | (Some(gl), _) when fits(gl) => (seg_l, ws(trim_r))
         | (_, Some(gr)) when fits(gr) => (ws(trim_l), seg_r)
         | _ =>
-          // no fitting grout present: mint one on the caret's side
-          switch (d) {
-          | Left =>
-            let trim = add_grout(s_r, strip_grout(trim_r));
-            (ws(trim_l), to_seg(trim));
-          | Right =>
-            let trim = add_grout(s_l, strip_grout(trim_l));
-            (to_seg(trim), ws(trim_r));
-          }
+          /* A hole inheriting the deleted piece's id takes its place at
+             the caret. Other new holes precede their run of whitespace. */
+          let hole = Piece.Grout(Grout.mk_fits_shape(~id=?grout_id, s_l));
+          switch (d, grout_id) {
+          | (Left, _) => (ws(trim_l), [hole, ...ws(trim_r)])
+          | (Right, Some(_)) => (ws(trim_l) @ [hole], ws(trim_r))
+          | (Right, None) => ([hole, ...ws(trim_l)], ws(trim_r))
+          };
         };
       };
     };

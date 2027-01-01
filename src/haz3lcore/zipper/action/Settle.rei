@@ -6,22 +6,26 @@
  * keys settles each of them (type_text), as the next reads the code before it. */
 
 /* `z`, that an edit made of the settled `was`, settled. New holes go to the `d`
- * side of the caret. Free if no code changed. `reassociate` is what else the
- * edit wants once it is settled (Reassociate). `settled` are new pieces whose
- * children are settled already. */
+ * side of the caret. Free if no code changed. `settled` are new pieces whose
+ * children are settled already. If the text is finished now, the code is what
+ * typing it makes (Reassociate). */
 let go:
   (
     ~was: Zipper.t,
     ~settled: Segment.t=?,
     ~d: Util.Direction.t=?,
-    /* A delimiter put down whole must stay a token of its own. */
+    /* Keep the hole introduced for an argument, as in B(?). */
     ~merge_tokens: bool=?,
+    /* Only a new hole at the deletion can inherit its id. */
+    ~grout_id: Util.Id.t=?,
     ~deleted: bool=?,
-    ~reassociate: Zipper.t => Zipper.t=?,
     Zipper.t,
     ~root: Sort.t
   ) =>
   Zipper.t;
+/* The same for a part of an edit, as a key of a text that is typed: the text is read
+ * when the edit is done. */
+let step: (~was: Zipper.t, Zipper.t, ~root: Sort.t) => Zipper.t;
 /* What a key that was typed and settled sets off: a projector or a probe that is
  * now written out. That reads the terms in the code it takes, so it comes when
  * they are settled, and is settled itself. */
@@ -40,8 +44,14 @@ let type_text:
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~auto_indent: bool=?,
+    /* Keep the preceding token separate. */
+    ~apart: bool=?,
+    /* Leave expansion to Perform while holes are temporarily marked. */
+    ~defer_triggers: bool=?,
     list(string),
     Zipper.t,
     ~root: Sort.t
   ) =>
   option(Zipper.t);
+/* Brackets with only a hole between are an empty pair, one token. */
+let close_empty_pairs: Zipper.t => Zipper.t;

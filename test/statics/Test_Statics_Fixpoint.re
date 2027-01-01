@@ -4,7 +4,7 @@ let tests = (
   "Statics.Fixpoint",
   [
     test_case(
-      "An inner binder type casts the result without marking the body",
+      "The type of a fix is the outer one on its binder, not that of its name",
       `Quick,
       () => {
         let fix = {|fix ((f : Int -> Int) : ?) -> fun n -> "x"|};
@@ -15,7 +15,7 @@ let tests = (
           List.length(errors(statics(parse_exp(fix)))),
         );
         Test_Evaluator_Prelude.parse_and_evaluate_test(
-          {|"x" : Int|},
+          {|"x"|},
           "(" ++ fix ++ ")(0)",
         );
       },
@@ -37,6 +37,7 @@ let tests = (
                         ana: FTemp.Typ.prod([]),
                         syn: FTemp.Typ.list(FTemp.Typ.unknown(Internal)),
                         written_size: None,
+                        is_undecided: false,
                       }),
                     ]),
                   ),
