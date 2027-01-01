@@ -109,3 +109,17 @@ let rec example_application = (~name: string, kind: t): string =>
     let args = String.concat(~sep=", ", List.map(args, ~f=_ => "Int"));
     example_application(~name=name ++ "(" ++ args ++ ")", result);
   };
+
+/* A type name may be applied several times before its result must
+   have the kind required by its surroundings. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type use =
+  | Expect(t)
+  | Apply(list(option(t)), use);
+
+let rec fits = (use, kind) =>
+  switch (use) {
+  | Expect(expected) => consistent(expected, kind)
+  | Apply(slots, outer) =>
+    Option.exists(apply_slots(kind, slots), ~f=fits(outer))
+  };

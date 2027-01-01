@@ -331,7 +331,14 @@ let spellings = (cls: Cls.t, ctx) =>
   );
 
 let correction =
-    (~ctx, ~ana=?, ~ap_result: option(Typ.t)=None, cls: Cls.t, name)
+    (
+      ~ctx,
+      ~ana=?,
+      ~ap_result: option(Typ.t)=None,
+      ~kind_use=TypKind.Expect(Type),
+      cls: Cls.t,
+      name,
+    )
     : list(part) => {
   let fits = (~pattern, candidate) =>
     switch (ana) {
@@ -349,7 +356,16 @@ let correction =
   | Exp(LivelitName) => []
   | Exp(_) => offer(Token.bools, fits(~pattern=false))
   | Pat(_) => offer(Token.bools, fits(~pattern=true))
-  | Typ(_) => offer(Token.base_typs, _ => true)
+  | Typ(_) =>
+    offer(Token.base_typs, candidate =>
+      if (Token.is_base_typ(candidate)) {
+        TypKind.fits(kind_use, Type);
+      } else {
+        Ctx.lookup_tvar_as_written(ctx, candidate)
+        |> Option.bind(~f=Ctx.lookup_tvar_typ_kind(ctx))
+        |> Option.exists(~f=TypKind.fits(kind_use));
+      }
+    )
   | Drv(_)
   | TPat(_)
   | Rul(_)
@@ -908,7 +924,14 @@ let pat_marks_to_string =
   };
 
 let typ_mark_string =
-    (~as_root=false, ~projection=false, ctx: Ctx.t, m: Mark.t): string =>
+    (
+      ~as_root=false,
+      ~projection=false,
+      ~kind_use=TypKind.Expect(Type),
+      ctx: Ctx.t,
+      m: Mark.t,
+    )
+    : string =>
   switch (m) {
   | TypFreeTypeVariable(name) when as_root =>
     string_of_parts(ctx, free_path_root_parts(name))
@@ -924,7 +947,7 @@ let typ_mark_string =
     | Some(parts) => string_of_parts(ctx, parts)
     | None =>
       prn("Type variable %s is not bound", name)
-      ++ string_of_parts(ctx, correction(~ctx, Typ(Var), name))
+      ++ string_of_parts(ctx, correction(~ctx, ~kind_use, Typ(Var), name))
     }
   | TypVariableCalled({ name, called }) =>
     prn("Type variable %s is called %s in this definition", name, called)
@@ -1181,13 +1204,14 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     }
   | InfoPat({ ctx, ana, cls, ap_result, _ }) =>
     pat_marks_to_string(~ap_result, ~cls, ctx, ana, marks)
-  | InfoTyp({ ctx, cls, expects, _ }) =>
+  | InfoTyp({ ctx, cls, expects, kind_use, _ }) =>
     switch (marks) {
     | [] => "(static error)"
     | ms =>
       switch (Mark.highest(ms)) {
       | Some(m) =>
         typ_mark_string(
+          ~kind_use,
           ~as_root=Cls.equal(cls, Typ(ModuleRef)),
           ~projection=TypExpectation.equal(expects, EntryExpected),
           ctx,

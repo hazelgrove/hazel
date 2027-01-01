@@ -96,6 +96,7 @@ let not_found =
       ~ctx,
       ~ana=?,
       ~ap_result: option(Typ.t)=None,
+      ~kind_use=?,
       cls,
       name,
       token,
@@ -109,6 +110,7 @@ let not_found =
               ~ctx,
               ~ana?,
               ~ap_result,
+              ~kind_use?,
               cls,
               name,
             ),
@@ -774,6 +776,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
       not_found(
         ~view_type,
         ~ctx,
+        ~kind_use=info.kind_use,
         info.cls,
         name,
         view_typ_name(~globals, name),

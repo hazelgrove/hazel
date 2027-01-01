@@ -7707,6 +7707,7 @@ and resolved_utyp_to_info_map =
 }
 and record_type =
     (
+      ~kind_use=?,
       ~only_type,
       ~ctx,
       ~expects=TypExpectation.TypeExpected,
@@ -7718,6 +7719,7 @@ and record_type =
     : (Info.typ, Map.t) => {
   let find =
     resolved_utyp_to_info_map_once(
+      ~kind_use,
       ~only_type,
       ~ctx,
       ~expects,
@@ -7750,6 +7752,7 @@ and record_type =
 }
 and resolved_utyp_to_info_map_once =
     (
+      ~kind_use,
       ~only_type,
       ~ctx,
       ~expects,
@@ -7767,25 +7770,28 @@ and resolved_utyp_to_info_map_once =
   incr(TypWalk.work);
   /* When called with `AnyKindExpected`, skip the strict-Type check —
      the surrounding context (an alias body) is happy with any kind. */
-  let kind_marks_for_expected_type =
-      (~expects: TypExpectation.t, actual: TypKind.t): list(Mark.t) => {
+  let expected_kind = (expects: TypExpectation.t): TypKind.t =>
     switch (expects) {
-    | AnyKindExpected => []
+    | AnyKindExpected => Unknown
     | TypeExpected
     | ProductExpected
     | EntryExpected
     | ProjectionExpected
     | ConstructorExpected(_)
-    | VariantExpected(_) =>
-      TypKind.consistent(actual, TypKind.Type)
-        ? []
-        : [
-          Mark.TypKindMismatch({
-            expected: TypKind.Type,
-            actual,
-          }),
-        ]
+    | VariantExpected(_) => Type
     };
+  let kind_use =
+    Option.value(kind_use, ~default=TypKind.Expect(expected_kind(expects)));
+  let kind_marks_for_expected_type = (~expects, actual) => {
+    let expected = expected_kind(expects);
+    TypKind.consistent(actual, expected)
+      ? []
+      : [
+        Mark.TypKindMismatch({
+          expected,
+          actual,
+        }),
+      ];
   };
   /* Only a well-kinded type is reduced (Kinding.erase_kind_errors). */
   let judged = (m, ty) =>
@@ -8298,6 +8304,7 @@ and resolved_utyp_to_info_map_once =
       marks,
       message,
       expects,
+      kind_use,
       typ_kind,
       user_term: utyp,
       ty,
@@ -8344,11 +8351,13 @@ and resolved_utyp_to_info_map_once =
       (
         ~ctx=ctx,
         ~expects=TypExpectation.TypeExpected,
+        ~kind_use=?,
         ~seen=seen,
         t: Typ.t,
         m: Map.t,
       ) =>
     record_type(
+      ~kind_use?,
       ~only_type,
       ~ctx,
       ~ancestors=ancestors_inclusive,
@@ -8890,10 +8899,10 @@ and resolved_utyp_to_info_map_once =
     let (t, m) = go(t, m);
     add(~co_ctx=t.co_ctx, ~ty=List(t.ty) |> rewrap, m);
   | Parens(t) =>
-    let (t, m) = go(~expects=expects_inside, t, m);
+    let (t, m) = go(~kind_use, ~expects=expects_inside, t, m);
     wrapping(t, t => Parens(t), m);
   | Projector(d, t) =>
-    let (t, m) = go(~expects=expects_inside, t, m);
+    let (t, m) = go(~kind_use, ~expects=expects_inside, t, m);
     wrapping(t, t => Projector(d, t), m);
   | Arrow(t1, t2) =>
     let (t1, m) = go(t1, m);
@@ -8910,7 +8919,24 @@ and resolved_utyp_to_info_map_once =
        parenthesized/projected callee inside it don't get spurious
        `TypKindMismatch` marks, then show a "has kind …" summary
        on `t1` when it has no marks. */
-    let (fn_info, m) = go(~expects=AnyKindExpected, t1, m);
+    let (arg_info, m) = go(t2, m);
+    /* A deferred slot (`_`) is None: it has no kind of its own to
+       check, and makes the application a type function. */
+    let slot_kinds =
+      List.map(TypDeferral.slots(t2), ~f=slot =>
+        TypDeferral.is_deferral(slot)
+          ? None
+          : Some(Option.value(known(m, slot), ~default=TypKind.Unknown))
+      );
+    /* The callee itself may have any kind. An alternative spelling
+       must also accept the arguments already written here. */
+    let (fn_info, m) =
+      go(
+        ~kind_use=TypKind.Apply(slot_kinds, kind_use),
+        ~expects=AnyKindExpected,
+        t1,
+        m,
+      );
     let fn_kind = fn_info.typ_kind;
     let m =
       List.is_empty(fn_info.marks)
@@ -8923,15 +8949,6 @@ and resolved_utyp_to_info_map_once =
             m,
           )
         : m;
-    let (arg_info, m) = go(t2, m);
-    /* A deferred slot (`_`) is None: it has no kind of its own to
-       check, and makes the application a type function. */
-    let slot_kinds =
-      List.map(TypDeferral.slots(t2), ~f=slot =>
-        TypDeferral.is_deferral(slot)
-          ? None
-          : Some(Option.value(known(m, slot), ~default=TypKind.Unknown))
-      );
     /* Even when ill-kinded, the application has the kind its callee and
        arity give it, or an unknown kind: it or its argument carries the
        mark, so `Result(Option, _)(Int)` is not marked again. */

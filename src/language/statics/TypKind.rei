@@ -37,3 +37,12 @@ let to_string: t => string;
 /* [name], a type function of kind [kind], applied to as many arguments as it
    takes, for a message to give as an example: `T(Int, Int)`. */
 let example_application: (~name: string, t) => string;
+
+/* A type name may be applied several times before its result must
+   have the kind required by its surroundings. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type use =
+  | Expect(t)
+  | Apply(list(option(t)), use);
+
+let fits: (use, t) => bool;

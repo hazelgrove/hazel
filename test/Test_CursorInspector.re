@@ -1672,6 +1672,14 @@ let tests = (
         [
           ("let foo = 1 in ¦fo", "foo"),
           (
+            "type Forest(a) = [a] in type Foress = Int in let x : ¦Fores = 1 in x",
+            "Foress",
+          ),
+          (
+            "type Forest(a) = [a] in type Foress = Int in let x : ¦Fores(Int) = ? in x",
+            "Forest",
+          ),
+          (
             "let foo(x) = true in let fog(x) = 1 in let y : Int = ¦fo(1) in y",
             "fog",
           ),

@@ -89,6 +89,7 @@ type typ = {
      and what the expressions in it use. */
   co_ctx: CoCtx.t,
   expects: TypExpectation.t,
+  kind_use: TypKind.use,
   typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),

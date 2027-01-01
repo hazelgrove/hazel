@@ -606,6 +606,28 @@ let tests = [
           check_has("type T = + Read(Int) in Reed(1)", "Did you mean Read?");
         },
       ),
+      test_case(
+        "type names fit the written arguments",
+        `Quick,
+        () => {
+          let forest = "type Forest(a) = [a] in ";
+          says(
+            forest ++ "let x : Fores = 1 in x",
+            "Type variable Fores is not bound",
+          );
+          says(
+            "type Tree = Int in let x : Tre(Int) = ? in x",
+            "Type variable Tre is not bound",
+          );
+          let both = forest ++ "type Foress = Int in ";
+          check_has(both ++ "let x : Fores = 1 in x", "Did you mean Foress?");
+          check_has(
+            both ++ "let x : Fores(Int) = ? in x",
+            "Did you mean Forest?",
+          );
+          check_has(forest ++ "type A = Fores in 1", "Did you mean Forest?");
+        },
+      ),
       test_case("patterns use the scrutinee type", `Quick, () =>
         says(
           "type T = + Red in case 1 | Reed => 1 end",
