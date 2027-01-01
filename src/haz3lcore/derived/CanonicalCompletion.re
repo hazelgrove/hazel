@@ -2712,21 +2712,22 @@ let needed_for = (~sort: Sort.t, seg: Segment.t, id: Id.t): Id.Set.t => {
       Id.equal(r.tile_id, id)
       && !List.mem(r.original_shards, 0, ~equal=Int.equal)
     );
-  let inside =
+  let requested = Id.Set.singleton(id);
+  if (!lacks_opener) {
+    requested;
+  } else {
     switch (Segment.find_ctx(joint.completed_seg, id)) {
-    | Some((_, _, Tile(t))) when lacks_opener && Tile.is_case(t) =>
-      t.children
+    | Some((_, _, Tile(t))) when Tile.is_case(t) =>
+      let inside =
+        List.concat_map(t.children, ~f=Segment.ids) |> Id.Set.of_list;
+      List.fold(
+        joint.shard_records, ~init=requested, ~f=(ids, r: shard_record) =>
+        Id.Set.mem(inside, r.tile_id) ? Id.Set.add(ids, r.tile_id) : ids
+      );
     | Some((_, _, Tile(_) | Grout(_) | Secondary(_) | Projector(_)))
-    | None => []
+    | None => requested
     };
-  joint.shard_records
-  |> List.map(~f=(r: shard_record) => r.tile_id)
-  |> List.filter(~f=id =>
-       List.exists(inside, ~f=child =>
-         Option.is_some(Segment.find_ctx(child, id))
-       )
-     )
-  |> List.fold(~init=Id.Set.singleton(id), ~f=Id.Set.add);
+  };
 };
 
 let materialize_one =
