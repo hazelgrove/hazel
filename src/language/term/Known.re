@@ -131,7 +131,10 @@ let map_in =
     let once = make => ObjectTable.find_or_add(made(parts), parts, make);
     switch (parts) {
     | Nothing => parts
-    | _ when !through(parts) => parts
+    | Entries(_)
+    | Members(_)
+    | Result(_)
+    | Elements(_) when !through(parts) => parts
     | Entries(ks) => once(() => walk(ks, entries))
     | Members(named) =>
       once(() => {
