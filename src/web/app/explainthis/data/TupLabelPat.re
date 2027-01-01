@@ -13,7 +13,7 @@ let labeled_example_2: example = {
   message: "A tuple with first element a, second element b, and third element c with the label 'y'.",
 };
 
-let lab = pat("x");
+let lab = label("x");
 let p = pat("p");
 
 let labeled_pats_coloring_ids =

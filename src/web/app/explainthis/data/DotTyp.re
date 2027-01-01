@@ -18,7 +18,7 @@ let x : M.T = 1 in x|}),
 let dot: group =
   singleton({
     id: DotTyp,
-    syntactic_form: [typ("P"), mk_monotile(DoubleDot, Typ), typ("x")],
+    syntactic_form: [typ("P"), mk_monotile(DoubleDot, Typ), label("x")],
     colorings: [],
     expandable_id: None,
     explanation: "Two dots select from a type. In a labeled tuple type, P..x gives the type of the field x. In a signature, S..T gives the definition of its type member T.",
@@ -28,7 +28,7 @@ let dot: group =
 let module_dot: group =
   singleton({
     id: ModuleDotTyp,
-    syntactic_form: [typ("M"), dot_typ(), typ("T")],
+    syntactic_form: [typ("M"), dot_typ(), label("T")],
     colorings: [],
     expandable_id: None,
     explanation: "A single dot selects a member of a module. In M.P.T, P names a submodule of M and T names a type defined by P. Use two dots to select from a type.",

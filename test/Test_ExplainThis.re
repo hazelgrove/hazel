@@ -2363,16 +2363,142 @@ let function_labeled_markdown = () => {
       "fun (a=b) -> b",
       fun
       | InfoExp({ user_term: { term: Fun(_), _ }, _ }) => true
+      /* Only the function expression explains the labeled argument. */
       | _ => false,
     )
     |> render_info;
-  List.iter(["[", "]", "'x'", "'y'"], ~f=substring =>
+  List.iter(
+    ["[", "]", "'x'", "'y'", "Only arguments", "parameter"], ~f=substring =>
     Alcotest.(check(bool))(
       text,
       false,
       String.is_substring(text, ~substring),
     )
   );
+  List.iter(["pattern", "inferred"], ~f=substring =>
+    Alcotest.(check(bool))(
+      text,
+      true,
+      String.is_substring(text, ~substring),
+    )
+  );
+  let id = Id.mk_str("lab");
+  let form =
+    List.hd_exn(
+      Web.FunctionExp.functions_tuplabel(
+        ~label_id=id,
+        ~label_pat_id=id,
+        ~pat_id=id,
+        ~body_id=id,
+      ).
+        forms,
+    );
+  let ex = List.hd_exn(form.examples);
+  Alcotest.(check(pair(int, string)))(
+    "labeled function example evaluates error-free",
+    (0, "3"),
+    eval_example(ex),
+  );
+  let ex_forms =
+    MakeTerm.go(Lazy.force(ex.term)).term
+    |> statics
+    |> Id.Map.data
+    |> List.filter_map(~f=doc_of(~docs))
+    |> List.map(~f=(d: ET.doc) => Web.ExplainThisForm.show_form_id(d.form.id));
+  Alcotest.(check(bool))(
+    "labeled function example demonstrates FunctionExp(TupLabel)",
+    true,
+    List.mem(ex_forms, "(FunctionExp TupLabel)", ~equal=String.equal),
+  );
+};
+
+/* Every placeholder adjacent to a tile whose nib requires Label must be
+   constructed with Sort.Label before editor remolding. */
+let label_placeholder_sorts = () => {
+  let rec check_seg = (seg: Segment.t): list(string) => {
+    let pieces =
+      List.filter(
+        seg,
+        ~f=
+          fun
+          | Piece.Secondary(_) => false
+          | Piece.Tile(_)
+          | Piece.Grout(_)
+          | Piece.Projector(_) => true,
+      );
+    let sort_of =
+      fun
+      | Piece.Tile(t) => Sort.show(Tile.mold(t).out)
+      | Piece.Grout(_) => "Grout"
+      | Piece.Projector(_) => "Projector"
+      | Piece.Secondary(_) => "Secondary";
+    let rec walk = (prev, rest) =>
+      switch (rest) {
+      | [] => []
+      | [Piece.Tile(t) as cur, ...next] =>
+        let (l, r) = Tile.nibs(t);
+        let left_err =
+          switch (l, prev) {
+          | ({ shape: Concave(_), sort: Label }, Some(p))
+              when !String.equal(sort_of(p), "Label") => [
+              "left of "
+              ++ String.concat(Tile.label(t))
+              ++ " has sort "
+              ++ sort_of(p),
+            ]
+          /* Only a concave Label nib constrains the preceding piece's sort. */
+          | _ => []
+          };
+        let right_err =
+          switch (r, next) {
+          | ({ shape: Concave(_), sort: Label }, [p, ..._])
+              when !String.equal(sort_of(p), "Label") => [
+              "right of "
+              ++ String.concat(Tile.label(t))
+              ++ " has sort "
+              ++ sort_of(p),
+            ]
+          /* Only a concave Label nib constrains the following piece's sort. */
+          | _ => []
+          };
+        let child_errs =
+          Tile.sorted_children(t)
+          |> List.concat_map(~f=((_, child)) => check_seg(child));
+        left_err @ right_err @ child_errs @ walk(Some(cur), next);
+      | [(Piece.Grout(_) | Piece.Projector(_) | Piece.Secondary(_)) as cur, ...next] =>
+        walk(Some(cur), next)
+      };
+    walk(None, pieces);
+  };
+  let id = Id.mk_str("lbl");
+  let groups = [
+    Web.TupLabelExp.labeled_exps(~label_id=id, ~exp_id=id),
+    Web.TupLabelPat.labeled_pats(~label_id=id, ~pat_id=id),
+    Web.TupLabelTyp.labeled_typs(~label_id=id, ~typ_id=id),
+    Web.FunctionExp.functions_tuplabel(
+      ~label_id=id,
+      ~label_pat_id=id,
+      ~pat_id=id,
+      ~body_id=id,
+    ),
+    Web.DotTyp.dot,
+    Web.DotTyp.module_dot,
+  ];
+  let errs =
+    List.concat_map(groups, ~f=(g: Web.ExplainThisForm.group) =>
+      List.concat_map(g.forms, ~f=(f: Web.ExplainThisForm.form) => {
+        let menu_errs =
+          switch (f.expandable_id) {
+          | Some((_, seg)) => check_seg(seg)
+          | None => []
+          };
+        let name = Web.ExplainThisForm.show_form_id(f.id);
+        List.map(check_seg(f.syntactic_form) @ menu_errs, ~f=e =>
+          name ++ ": " ++ e
+        );
+      })
+    );
+  Alcotest.(check(list(string)))("label placeholder sorts", [], errs);
 };
 
 let plain_captions = () => {
@@ -2641,6 +2767,11 @@ let tests = (
       "labeled function explanation has valid markdown and no hardcoded names",
       `Quick,
       function_labeled_markdown,
+    ),
+    Alcotest.test_case(
+      "label placeholders in tuple and projection forms use Label sort",
+      `Quick,
+      label_placeholder_sorts,
     ),
     Alcotest.test_case(
       "LetExp specificity menus match their forms",
