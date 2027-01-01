@@ -115,6 +115,13 @@ module Walk =
     let enter = (_, _) => true;
     let typ = typ;
     let known = known;
+    let selection = (typ, acc, l: TermBase.label_t) =>
+      switch (l.annotation.checked) {
+      | SelectedAt(owner) => typ(acc, owner)
+      | Unchecked
+      | Selected
+      | Exports(_) => acc
+      };
     let constructor = (typ, acc, t) =>
       Option.fold(Option.join(t), ~init=acc, ~f=typ);
     let environment = environment;

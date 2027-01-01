@@ -10,6 +10,8 @@ module type Visitor = {
   let typ: ((acc, TermBase.typ_t) => acc, acc, TermBase.typ_t) => acc;
   /* A visitor may need the identity of each shared part as well as its paths. */
   let known: ((acc, TermBase.typ_t) => acc, acc, Known.t) => acc;
+  /* A selection can remember the owner it was checked against. */
+  let selection: ((acc, TermBase.typ_t) => acc, acc, TermBase.label_t) => acc;
   let constructor:
     ((acc, TermBase.typ_t) => acc, acc, option(option(TermBase.typ_t))) =>
     acc;
@@ -57,7 +59,7 @@ module Make = (F: Visitor) => {
       | Constructor(_, t) => F.constructor(typ, acc, t)
       | Fun(p, e, t, _) => opt(typ, exp(pat(acc, p), e), t)
       | TypFun(tp, e, _) => exp(tpat(acc, tp), e)
-      | Dot(e, l) => label(exp(acc, e), l)
+      | Dot(e, l) => label(F.selection(typ, exp(acc, e), l), l)
       | Seq(e1, e2)
       | HintedTest(e1, e2)
       | Ap(_, e1, e2)

@@ -10,6 +10,8 @@ module type Visitor = {
   let typ: ((acc, TermBase.typ_t) => acc, acc, TermBase.typ_t) => acc;
   /* A visitor may need the identity of each shared part as well as its paths. */
   let known: ((acc, TermBase.typ_t) => acc, acc, Known.t) => acc;
+  /* A selection can remember the owner it was checked against. */
+  let selection: ((acc, TermBase.typ_t) => acc, acc, TermBase.label_t) => acc;
   let constructor:
     ((acc, TermBase.typ_t) => acc, acc, option(option(TermBase.typ_t))) =>
     acc;

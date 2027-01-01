@@ -564,9 +564,60 @@ let hidden_export_sharing =
     },
   );
 
+/* A selection keeps its projected type only while its recorded owner
+   agrees with the current receiver, including the signs of literal arguments. */
+let selection_owner =
+  test_case(
+    "a cached selection checks the sign of zero in its recorded owner",
+    `Quick,
+    () => {
+      let (ctx, _) =
+        Test_Statics_Naming.last(
+          "fun (f:Float -> {type T; let v:T}) -> let m = f(0.0) in let it = 0 in it",
+        );
+      let fn =
+        Typ.temp(Var(Option.value_exn(Ctx.lookup_var(ctx, "f")).name));
+      let receiver = Exp.fresh(Var("m"));
+      let label = IdTagged.IdTag.fresh();
+      let dot = IdTagged.IdTag.fresh();
+      let selection = (x): Exp.t => {
+        let owner =
+          Typ.temp(Path(Call(fn, Typ.temp(Path(Literal(Float(x)))))));
+        let member =
+          IdTagged.FreshGrammar.Label.label(
+            ~ann={
+              ...label,
+              checked: SelectedAt(owner),
+            },
+            "v",
+          );
+        {
+          term: Dot(receiver, member),
+          annotation: dot,
+        };
+      };
+      let projected = e =>
+        Typ.has_projection(
+          root_info(Statics.mk(CoreSettings.on, ctx, e), e).elab_syn_ty,
+        );
+      let a = selection(0.0);
+      let b = selection(-0.0);
+      check(int, "same polymorphic key", 0, Poly.compare(a, b));
+      check(
+        bool,
+        "different owner, fresh",
+        false,
+        projected(Exp.fresh(b.term)),
+      );
+      check(bool, "same owner", true, projected(a));
+      check(bool, "different owner, cached", false, projected(b));
+    },
+  );
+
 let tests = (
   "Statics.MemoKey",
   [
+    selection_owner,
     checked_export_signed_zero,
     hidden_export_sharing,
     few_large_ones_kept,

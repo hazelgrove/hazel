@@ -213,8 +213,9 @@ module Program =
     let known = (typ, acc, k) =>
       List.fold(Known.paths(k), ~init=acc, ~f=typ);
 
-    /* A closure's environment and a constructor's runtime type are not
-       subterms of the program. */
+    /* The owner of a selection, a closure's environment and a constructor's
+       runtime type are not subterms of the program. */
+    let selection = (_, acc, _) => acc;
     let environment = (_, acc, _) => acc;
     let constructor = (_, acc, _) => acc;
     let atom = (acc, _) => acc;
