@@ -55,6 +55,27 @@ let dispatch = (element, name, fields): unit => {
   );
 };
 
+/* The browser moves focus on mousedown unless the control cancels it. */
+let check_mousedown_keeps_focus = button => {
+  let prevented = ref(false);
+  Virtual_dom_test_helpers.Node_helpers.trigger(
+    button,
+    ~event_name="onmousedown",
+    ~extra_fields=[
+      (
+        "preventDefault",
+        Js.Unsafe.inject(Js.wrap_callback(() => prevented := true)),
+      ),
+    ],
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "mousedown preserves focus",
+    true,
+    prevented^,
+  );
+};
+
 /* A client may fail without aborting the rest of the browser's pass.
    In a test, account for every failure, including those during cleanup. */
 let layout = (~resized=[], ~errors=[], ()): unit => {

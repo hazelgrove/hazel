@@ -109,6 +109,42 @@ module Model = {
 
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
+
+  module Slides = Store.Slides(Scratchpad);
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    current: model.current,
+    scratchpads:
+      Slides.map_caches(
+        model.scratchpads, ~f=(sp: Scratchpad.t): Scratchpad.t =>
+        {
+          name: sp.name,
+          dormant: sp.dormant,
+          kind:
+            switch (sp.kind) {
+            | Code(code) =>
+              Code({
+                agent: code.agent,
+                outline: code.outline,
+                /* Keep focus and zoom, never the derived pane layouts. */
+                stack:
+                  CellStack.restore(~zoom=?code.stack.zoom, code.stack.ids),
+                editor: cell(code.editor),
+              })
+            | Drv(dm) =>
+              Drv(
+                DerivationExerciseMode.Model.map_editors(~editor, ~cell, dm),
+              )
+            },
+        }
+      ),
+  };
 };
 
 /* Per-slide IndexedDB persistence. Each scratchpad's editor and agent
@@ -340,7 +376,7 @@ module Persist = {
   };
 
   let save_left = (prefix: string, ~from: Model.t, to_: Model.t): unit => {
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.scratchpads),
       (to_.current, to_.scratchpads),
     )

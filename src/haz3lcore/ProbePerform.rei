@@ -17,6 +17,7 @@ let remove_in:
   (~syntax: CachedSyntax.t, Language.Id.t, Segment.t, Zipper.t) => Zipper.t;
 let move_probes_to_values:
   (~info_map: Language.Statics.Map.t, Zipper.t) => Zipper.t;
+let live_target: (~syntax: CachedSyntax.t, Language.Id.t) => bool;
 let remove_colliding_probes: (~syntax: CachedSyntax.t, Zipper.t) => Zipper.t;
 let add_manual:
   (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>

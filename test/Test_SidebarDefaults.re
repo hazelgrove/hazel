@@ -1291,9 +1291,89 @@ let tutorial_highlighting_follows_the_lessons_reference = () =>
     })
   );
 
+/* Only a caret in an editor can be on whitespace, in both views. */
+let whitespace_at_caret = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let cell =
+    CellEditor.Model.from_persistent_zipper(
+      ~root=Exp,
+      Haz3lcore.PersistentZipper.of_slide_text("# comment #"),
+    )
+    |> CellEditor.Model.unpersist;
+  let settings =
+    with_state(
+      Config,
+      state(LanguageDocumentation, true),
+      Settings.Model.init,
+    );
+  let page: Page.Model.t = {
+    globals: Globals.Model.init(~settings, ()),
+    editors:
+      Config({
+        current: 0,
+        configs: [(ColorScheme, cell)],
+      }),
+    explain_this: ExplainThisModel.init,
+    selection: Configuration(TextBox),
+  };
+  /* Exercise the no-info fallback before the first calculation. Calculating
+     now supplies an expression hole even for an unedited, comment-only cell. */
+  let inject = _ => Ui_effect.Ignore;
+  let labels = (~read_only=false, ~statics=true, selection) => {
+    let settings = {
+      ...settings,
+      core: {
+        ...settings.core,
+        statics,
+      },
+    };
+    let page = {
+      ...page,
+      globals: {
+        ...page.globals,
+        settings,
+      },
+      selection,
+    };
+    let cursor = Page.Selection.get_cursor_info(~inject, ~selection, page);
+    let cursor =
+      read_only
+        ? {
+          ...cursor,
+          editor_read_only: true,
+        }
+        : cursor;
+    let texts =
+      Page.View.main_view(
+        ~log_model=Test_EditSequence.empty_log_model,
+        ~get_log_and=_ => (),
+        ~inject,
+        ~cursor,
+        /* The result view still needs a calculated cell. */
+        calculate(page),
+      )
+      /* Count the two panels independently inside the fixed layout. */
+      |> List.concat_map(~f=node =>
+           H.select(H.unsafe_convert_exn(node), ~selector="#page-layout > *")
+         )
+      |> List.map(~f=H.inner_text);
+    let count = substring =>
+      List.count(texts, ~f=String.is_substring(~substring));
+    check(int, "highlighting control", 1, count("🔆"));
+    count("Whitespace or Comment");
+  };
+  let comment = Editors.Selection.Configuration(Cell(MainEditor));
+  check(int, "Configuration prompt", 0, labels(page.selection));
+  check(int, "caret at a comment", 2, labels(comment));
+  check(int, "read-only caret", 2, labels(~read_only=true, comment));
+  check(int, "statics off", 1, labels(~statics=false, comment));
+  check(int, "back to the prompt", 0, labels(page.selection));
+};
+
 let tests = (
   "SidebarDefaults",
   [
+    test_case("Whitespace at the caret", `Quick, whitespace_at_caret),
     test_case(
       "panel edges mirror one another and respect both limits",
       `Quick,

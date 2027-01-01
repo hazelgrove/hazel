@@ -76,6 +76,7 @@ let attach = (before, cell, after) => {
   let pieces = List.concat_map(~f=snd);
   put((pieces(before) @ l, r @ pieces(after)));
 };
+[@for_tests]
 let join = p => attach(p.left, p.active, p.right);
 
 let place = (p, cell) =>

@@ -22,6 +22,9 @@ let temp: term => t;
    the module name does not quantify (ImplicitQuantification), so the name
    carries an extra id, nowhere in the program: [names_module]. */
 let to_pat: t => TermBase.Pat.t;
+/* The argument of a module function as to_pat has it, where a capitalized
+   name is a variable; and with [written], as it is in a module pattern. */
+let parameter: (~written: bool=?, TermBase.Pat.t) => TermBase.Pat.t;
 let names_module: TermBase.Pat.t => bool;
 /* Undo to_pat, recognizing also a capitalized name without a marker. */
 let of_pat: TermBase.Pat.t => option(t);

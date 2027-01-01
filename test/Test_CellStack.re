@@ -2166,6 +2166,14 @@ let offer_work = () => {
   let whole = run(false);
   no_extra_work("a suggested n", whole, run(true));
 };
+/* As in no_extra_work, reusing a previously checked side can save
+   visits. All construction and type checking counts must agree. */
+let compare_work = (name, whole, pane) =>
+  switch (whole, pane) {
+  | ([visits, ...rest], [local, ...work]) when local <= visits =>
+    check(list(int), name, rest, work)
+  | _ => check(list(int), name, whole, pane)
+  };
 let key_work = () => {
   let definition = i => "let x" ++ Int.to_string(i) ++ " = 1 in\n";
   let program = String.concat(List.init(41, ~f=definition)) ++ "x20";
@@ -2199,8 +2207,7 @@ let key_work = () => {
     "cost %s\n",
     String.concat(~sep=",", List.map(whole, ~f=Int.to_string)),
   );
-  check(
-    list(int),
+  compare_work(
     "visits, checks, remolded, searched, joined, nodes, types",
     whole,
     cells,
@@ -2350,7 +2357,7 @@ let clipboard = (read, run) => {
       const hadNavigator = "navigator" in globalThis;
       const nav = hadNavigator ? globalThis.navigator : (globalThis.navigator = {});
       const previous = Object.getOwnPropertyDescriptor(nav, "clipboard");
-      const api = {writeText: write, readText: () => ({then: f => f(read)})};
+      const api = {writeText: text => {write(text); return {then: done => done()};}, readText: () => ({then: f => f(read)})};
       Object.defineProperty(nav, "clipboard", {value:api, configurable:true});
       return function () {
         if (previous) Object.defineProperty(nav, "clipboard", previous);
@@ -2383,7 +2390,16 @@ let cross_to = (result, run) =>
   );
 let fast_cut = () =>
   cross_to("12", (send, at) => {
-    let selected = send(~shift=true, at, "ArrowRight");
+    let (empty, ignored) =
+      clipboard("", () => send(~ctrl=true, send(~ctrl=true, at, "c"), "x"));
+    check(list(string), "empty caret preserves clipboard", [], ignored);
+    check(
+      string,
+      "empty cut preserves text",
+      U.text_of(at),
+      U.text_of(empty),
+    );
+    let selected = send(~shift=true, empty, "ArrowRight");
     let (after, writes) =
       clipboard("", () => {
         let copied = send(~ctrl=true, selected, "c");

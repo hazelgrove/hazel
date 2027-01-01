@@ -167,7 +167,7 @@ module Model = {
      groups are present. */
   let get_problem_editors =
       (~instructor_mode: bool, model: t)
-      : list((option(string), list(CodeEditable.Model.t))) => {
+      : list((option(string), list(CellEditor.Model.t))) => {
     let current = List.nth_exn(model.exercises, model.current);
     switch (current) {
     | Code(e) =>
@@ -176,6 +176,35 @@ module Model = {
       DerivationExerciseMode.Model.get_problem_editors(~scratch_mode=false, e)
     | Theorem(e) => TheoremExerciseMode.Model.get_problem_editors(e)
     };
+  };
+
+  module Slides =
+    Store.Slides({
+      type t = exercise;
+    });
+
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    current: model.current,
+    exercises:
+      Slides.map_caches(
+        model.exercises,
+        ~f=
+          fun
+          | Code(e) =>
+            Code(CodeExerciseMode.Model.map_editors(~editor, ~cell, e))
+          | Derivation(e) =>
+            Derivation(
+              DerivationExerciseMode.Model.map_editors(~editor, ~cell, e),
+            )
+          | Theorem(e) =>
+            Theorem(TheoremExerciseMode.Model.map_editors(~cell, e)),
+      ),
   };
 };
 
@@ -233,7 +262,7 @@ module Store = {
   };
 
   let save_left = (~from: Model.t, to_: Model.t) =>
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.exercises),
       (to_.current, to_.exercises),
     )

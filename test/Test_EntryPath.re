@@ -23,6 +23,7 @@ let problems = (~syntax, ~statics) =>
         sources: [
           {
             statics,
+            runtime_errors: Id.Map.empty,
             syntax,
           },
         ],
@@ -696,6 +697,7 @@ let counted = (~expected=?, source, bits) => {
       switch (cat) {
       | Syntax
       | Static => count
+      | Runtime
       | Hole
       | Warning
       | Projector => 0

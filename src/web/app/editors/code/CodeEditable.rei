@@ -161,6 +161,13 @@ module View: {
   let frozen_ids:
     (~globals: Globals.t, Language.EvaluatorState.incr_eval) =>
     list(Util.Id.t);
+  let click_in_selection:
+    (
+      ~selection: Haz3lcore.Segment.t,
+      ~measured: Haz3lcore.Measured.t,
+      Util.Point.t
+    ) =>
+    bool;
   let view:
     (
       ~globals: Globals.t,

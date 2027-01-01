@@ -122,6 +122,35 @@ module Model = {
     | Config(_) => []
     };
   };
+
+  /* Map over every editor a mode holds: [cell] runs on every
+     [CellEditor.Model.t], and [editor] runs on every [Haz3lcore.Editor.t]
+     (both inside cells and in stitched modes' part-editor records).
+     What a mode computed from its editors is out of date afterwards, so its
+     map_editors empties that for [calculate] to fill, and names every field of
+     its record so that a new one has to be considered.
+     Exhaustive over all modes, slide kinds, and exercise kinds so
+     mode-agnostic passes (such as undo history slimming) cover new modes
+     automatically. */
+  let map_editors =
+      (
+        ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=Fn.id,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t=Fn.id,
+        model: t,
+      )
+      : t => {
+    let cell = c => c |> cell |> CellEditor.Model.map_editor(editor);
+    switch (model) {
+    | Scratch(m) => Scratch(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Documentation(m) =>
+      Documentation(ScratchMode.Model.map_editors(~editor, ~cell, m))
+    | Config(m) => Config(ConfigurationMode.Model.map_editors(~cell, m))
+    | Tutorial(m) =>
+      Tutorial(TutorialsMode.Model.map_editors(~editor, ~cell, m))
+    | Exercises(m) =>
+      Exercises(ExercisesMode.Model.map_editors(~editor, ~cell, m))
+    };
+  };
 };
 
 /* Legacy-friendly wrapper for the Store.Mode key. Old persisted values
@@ -446,6 +475,7 @@ module Update = {
 
   let update =
       (~globals: Globals.t, ~schedule_action, ~schedule_global, action, model) => {
+    let evaluating = Option.is_some(WorkerClient.latest_request^);
     let updated =
       update_model(
         ~globals,
@@ -455,7 +485,25 @@ module Update = {
         model,
       );
     Store.save_left(~from=model, updated.model);
-    updated;
+    /* Slide switches cancel the worker during update, before calculate
+       queues the next batch. Even choosing the same slide can cancel it.
+       Any pending cells kept in this mode must ask again when shown. */
+    if (evaluating && Option.is_none(WorkerClient.latest_request^)) {
+      let retry = (cell: CellEditor.Model.t) => {
+        ...cell,
+        result:
+          EvalResult.Model.ask_again(
+            ~statics=cell.editor.statics,
+            cell.result,
+          ),
+      };
+      {
+        ...updated,
+        model: Model.map_editors(~cell=retry, updated.model),
+      };
+    } else {
+      updated;
+    };
   };
 
   let calculate =

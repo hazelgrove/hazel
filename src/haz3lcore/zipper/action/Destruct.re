@@ -62,12 +62,14 @@ let leading_whitespace_context = (z: t): option((int, Id.t)) =>
 
 /* Count only the visible run. Its automatic width comes from the
    program, including braces outside the editor. */
-let indentation = (~program, z) => {
+let indentation = (~new_member, ~program as (root, program), z) => {
   let* (n, lb_id) = leading_whitespace_context(z);
   let automatic =
     n == 0
     || n
     <= Indentation.level_of(
+         ~root,
+         ~new_member,
          ~target_id=lb_id,
          Zipper.unselect_and_zip(program),
        );
@@ -222,7 +224,14 @@ let delete_to_line_start = (z: t, ~root) => {
 };
 
 let go_local =
-    (~program, d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
+    (
+      ~program,
+      ~new_member,
+      d: Direction.t,
+      chunk: Action.chunkiness,
+      z: t,
+      ~root,
+    ) => {
   /* a projector is taken away by backspace right after it, not by deleting
      what comes next */
   let stripped = d == Left && z.caret == Outer ? Triggers.destruct(z) : None;
@@ -236,7 +245,7 @@ let go_local =
       /* Indent-level backspace: within the line's AUTO-INDENT width,
          delete an indent unit (2 spaces) per press; spaces the user
          typed beyond the indent are real material, one per press */
-      switch (d == Left ? indentation(~program, z) : None) {
+      switch (d == Left ? indentation(~new_member, ~program, z) : None) {
       | Some((n, automatic)) when n > 0 =>
         delete_spaces(automatic ? min(2, n) : 1, z)
         |> Option.map(~f=without_id)
@@ -256,13 +265,20 @@ let go_local =
   };
 };
 /* What it leaves is not settled: see Settle. */
-let go = (~program=?, action: Action.destruct, z: t, ~root) =>
+let go = (~program=?, ~new_member=false, action: Action.destruct, z: t, ~root) =>
   switch (action) {
   /* a selection is what gets deleted, by every key */
   | Local(d, _)
   | Line(d) when !Selection.is_empty(z.selection) => destruct(d, z, ~root)
   | Local(d, chunk) =>
-    go_local(~program=Option.value(program, ~default=z), d, chunk, z, ~root)
+    go_local(
+      ~new_member,
+      ~program=Option.value(program, ~default=(root, z)),
+      d,
+      chunk,
+      z,
+      ~root,
+    )
   | Line(Left) => delete_to_line_start(z, ~root)
   | Line(Right) => None /* Not yet implemented */
   };

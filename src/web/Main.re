@@ -74,7 +74,7 @@ let shift_editor = (page: Page.Model.t) => {
     let cells =
       Page.Update.get_problem_editors(page)
       |> List.concat_map(~f=snd)
-      |> List.map(~f=rows);
+      |> List.map(~f=(cell: CellEditor.Model.t) => rows(cell.editor));
     (key, editor, cells);
   };
 };

@@ -3,7 +3,7 @@ type state = {
   zipper: Zipper.t,
   col_target: option(int),
 };
-let reindent_zipper: Zipper.t => Zipper.t;
+let reindent_zipper: (~root: Sort.t=?, Zipper.t) => Zipper.t;
 /* A pane bounds the operands of a command. Its result still belongs
    to the program: put the pieces back before repairing syntax. */
 type scope = {

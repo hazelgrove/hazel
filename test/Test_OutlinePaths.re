@@ -223,18 +223,18 @@ let interrupted = () => {
       ~f=step,
     );
   let syntax = CachedSyntax.init(z);
-  /* Directly after = the next let can supply a local binding as the
-     operand. Completion expects its in. The separator ends that reading. */
+  /* The local delimiter preview still offers an in. Semantic completion
+     keeps the next equally indented member in the module. */
   check(
     list(string),
-    "local let needs in",
+    "local delimiter preview",
     ["in"],
     List.map(syntax.missing_shards, ~f=t => text([Piece.Tile(t)])),
   );
   check(
     string,
     "c visible",
-    "module M [let a, let b [let c]], result",
+    "module M [let a, let b, let c], result",
     show(~kinds=true, Outline.build(Outline.create(), syntax.segment)),
   );
   let z = List.fold([Action.Insert("2"), Insert(";")], ~init=z, ~f=step);

@@ -213,15 +213,18 @@ let heading = (terms: TermMap.t, tile: Tile.t) => {
     | TPat({ term: MultiHole([kid]), _ })
     | MPat({ term: MultiHole([kid]), _ })
     | Hyp({ term: MultiHole([kid]), _ })
-    | Typ({ term: Unknown(Hole(MultiHole([kid]))), _ })
     | Sig({ term: MultiHole([kid]), _ })
     | Mod({ term: MultiHole([kid]), _ }) => title(kid)
     | Mod({ term: ModExp(e), _ }) => title(Exp(e))
     | Mod(m) when Id.equal(Mod.rep_id(m), tile.id) => member(m)
     | Exp(e) when Id.equal(Exp.rep_id(e), tile.id) => exp(e)
+    | Typ(t) =>
+      switch (Typ.written_term(t)) {
+      | Unknown(Hole(MultiHole([kid]))) => title(kid)
+      | _ => None
+      }
     | Exp(_)
     | Pat(_)
-    | Typ(_)
     | TPat(_)
     | Rul(_)
     | Drv(_)
@@ -428,6 +431,7 @@ let create = () => {
   last: None,
   slices: table(),
 };
+[@for_tests]
 let built = c => c.count;
 
 let build = (~root=Sort.Exp, cache, source) =>

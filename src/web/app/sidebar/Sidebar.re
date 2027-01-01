@@ -65,8 +65,8 @@ let assistant_tab =
   tab_of(
     ~panel=HelpfulAssistant,
     ~cls=["assistant-button"],
-    ~icon=Icons.hazelnut_agent,
-    ~tooltip="Open Hazel Coding Agent",
+    ~icon=Icons.filbert,
+    ~tooltip="Open Filbert, Hazel’s coding agent",
     ~globals,
     ~state,
   );
@@ -296,6 +296,7 @@ let resolve_panel =
 /* The panel to render, or None when the sidebar is closed or the selected
    panel is unavailable (disabled, or a lesson without a reference panel).
    Never falls back to LanguageDocumentation. */
+[@for_tests]
 let active_panel =
     (
       ~mode: EditorMode.t,
@@ -367,6 +368,8 @@ let view =
             globals.settings.sidebar_width,
           ),
           switch (panel) {
+          | LanguageDocumentation when !Cursor.has_caret(cursor) =>
+            ExplainThis.view_empty(~globals)
           | LanguageDocumentation =>
             ExplainThis.view(
               ~globals,

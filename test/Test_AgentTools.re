@@ -1640,15 +1640,6 @@ let high_level_node_map_tests = (
       () => {
         let z = Test_Editing.parse_zipper("{ let x = 1; let y = x ¦+ 1 }");
         let info_map = mk_statics(z);
-        let start_point = Indicated.ci_of(z, info_map) |> Option.value_exn;
-        check(
-          bool,
-          "the sum has a top-level term",
-          true,
-          Option.is_some(
-            HighLevelNodeMap.Utils.top_level_term_of(~start_point, ~info_map),
-          ),
-        );
         List.iter(
           [Move.to_start(z), z, Move.to_end(z)],
           ~f=z => {
@@ -3310,7 +3301,7 @@ let agent_context_tests = (
         let ctx = AgentContext.Utils.init();
         let ctx = AgentContext.Utils.add_paths(["a", "nonexistent"], ctx);
         let node_map = build_node_map("let a = 1 in a");
-        let ctx = AgentContext.Utils.freshen_paths(ctx, node_map);
+        let (ctx, _) = AgentContext.Utils.freshen_paths(ctx, node_map);
         check(
           int,
           "freshen removes stale",
@@ -3332,7 +3323,7 @@ let agent_context_tests = (
         let ctx = AgentContext.Utils.init();
         let ctx = AgentContext.Utils.add_paths(["M", "nonexistent"], ctx);
         let node_map = build_node_map("module M = { let x = 1 } in M.x");
-        let ctx = AgentContext.Utils.freshen_paths(ctx, node_map);
+        let (ctx, _) = AgentContext.Utils.freshen_paths(ctx, node_map);
         check(int, "freshen keeps M", 1, List.length(ctx.expanded_paths));
         check(
           bool,

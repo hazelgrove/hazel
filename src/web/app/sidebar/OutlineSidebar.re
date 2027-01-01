@@ -168,6 +168,7 @@ let create = (~folded=[], ()) => {
   built: 0,
 };
 
+[@for_tests]
 let built = cache => cache.built;
 let folded = cache => Id.Map.keys(cache.folded);
 let toggle = (cache, id) => {

@@ -64,6 +64,7 @@ let count =
       switch (cat) {
       | Syntax
       | Static => List.fold(problems, ~init=acc, ~f=on_error)
+      | Runtime
       | Hole
       | Warning
       | Projector => acc

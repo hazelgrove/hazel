@@ -640,6 +640,7 @@ let navigate =
     },
   };
   open Updated;
+  let before = local.editor.state.zipper;
   let* local = CodeEditable.Update.update(~settings, a, local);
   let statics =
     Option.is_none(local.statics.catch_up) ? local.statics : w.statics;
@@ -661,7 +662,39 @@ let navigate =
   };
   switch (place(s, whole, id, local)) {
   | None => (s, whole)
-  | Some(w) => (use(s, id, local), w)
+  | Some(placed) =>
+    /* Moving inside one token need not replace either side in the
+       whole zipper. Keep the validated position and its other fields. */
+    let after = local.editor.state.zipper;
+    let state = placed.editor.editor.state;
+    let placed =
+      switch (a, state.zipper.caret) {
+      | (Perform(Move(Local(_, ByChar))), Inner(_))
+          when
+            active(s, id)
+            && Selection.is_empty(before.selection)
+            && !Selection.is_buffer(before.selection)
+            && phys_equal(
+                 before.relatives.siblings,
+                 after.relatives.siblings,
+               )
+            && phys_equal(
+                 before.relatives.ancestors,
+                 after.relatives.ancestors,
+               ) =>
+        moved(
+          placed,
+          {
+            ...state,
+            zipper: {
+              ...state.zipper,
+              relatives: w.editor.state.zipper.relatives,
+            },
+          },
+        )
+      | _ => placed
+      };
+    (use(s, id, local), placed);
   };
 };
 

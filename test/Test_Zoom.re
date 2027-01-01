@@ -551,8 +551,8 @@ let key_work = () => {
     [";let y = 2", "\nlet y = 2"],
     ~f=suffix => {
       let whole = run(suffix, `Whole);
-      check(list(int), "zoomed body" ++ suffix, whole, run(suffix, `Body));
-      check(list(int), "member" ++ suffix, whole, run(suffix, `Member));
+      compare_work("zoomed body" ++ suffix, whole, run(suffix, `Body));
+      compare_work("member" ++ suffix, whole, run(suffix, `Member));
       Stdio.printf(
         "counts %s\n",
         String.concat(~sep=",", List.map(whole, ~f=Int.to_string)),
@@ -568,7 +568,7 @@ let scope = (body, m) => {
   let here = fst(site(m));
   let expected =
     !List.exists(syntax.missing_shards, ~f=t => Id.equal(t.id, body))
-    && Id.Map.mem(syntax.measured.tiles, body)
+    && Option.is_some(Measured.shards(body, syntax.measured))
     && Option.exists(Measured.find_opt_by_id(body, syntax.measured), ~f=span =>
          Util.Point.compare(span.origin, here) < 0
          && Util.Point.compare(here, span.last) < 0
@@ -1109,10 +1109,11 @@ let probe_delete = () =>
     let a = Action.Destruct(Local(Left, ByChar));
     let expected = key(leave(at), a);
     let after = key(at, a);
+    check(int, "one probe", 1, List.length(zipper(at).refractors.manuals));
     check(
       int,
-      "same column as the opening edge",
-      span(at, body).origin.col + 1,
+      "past the brace and the probed hole",
+      span(at, body).origin.col + 2,
       fst(site(at)).col,
     );
     check(
