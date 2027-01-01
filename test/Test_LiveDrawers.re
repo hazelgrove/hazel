@@ -2104,6 +2104,56 @@ let sticky = () => {
   );
 };
 
+/* Evaluation turned off hides the steps, as it does the proofs. They are
+   where they were when it is turned on again. */
+let evaluation_off = () => {
+  let z = Test_ProbeSteps.parsed();
+  let opened = Drawn.show(Test_ProbeSteps.span(z), Drawn.start(z));
+  let stepped =
+    Drawn.calc(
+      ~edited=false,
+      Drawn.update(
+        ResultAction(ProbeStepperAction(StepForward(0))),
+        opened,
+      ),
+    );
+  let calc = dynamics =>
+    Web.CellEditor.Update.calculate(
+      ~settings={
+        ...Language.CoreSettings.on,
+        dynamics,
+      },
+      ~drawers=true,
+      ~is_edited=false,
+      ~statics_mode=Force,
+      ~queue_worker=None,
+      ~stitch=Fn.id,
+    );
+  let steps = (label, n, ce) =>
+    Alcotest.(
+      check(
+        int,
+        label,
+        n,
+        List.length(
+          Drawn.H.select(Drawn.view(ce), ~selector=".steps-drawer"),
+        ),
+      )
+    );
+  let rows = (ce: Drawn.C.Model.t) =>
+    Web.ProbeSteps.rows(
+      ~settings=Language.CoreSettings.on,
+      Option.value_exn(ce.result.probe_steps),
+    );
+  steps("open", 1, stepped);
+  let off = calc(false, stepped);
+  steps("evaluation off", 0, off);
+  Drawn.inspect(off);
+  let on = calc(true, off);
+  steps("on again", 1, on);
+  Alcotest.(check(int, "the steps taken", rows(stepped), rows(on)));
+};
+
 /* A measurement made before close cannot size a subsequent opening. */
 let reopened_call = () => {
   let (ce, span) = Drawn.call(("1", 1, 0));
@@ -2288,6 +2338,11 @@ let tests = (
       "1 after switching away and back gets a new request",
       `Quick,
       Replay.cancelled,
+    ),
+    Alcotest.test_case(
+      "turning evaluation off hides steps and keeps them",
+      `Quick,
+      evaluation_off,
     ),
     Alcotest.test_case(
       "reopen a call before its height arrives",
