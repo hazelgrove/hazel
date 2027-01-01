@@ -1171,7 +1171,7 @@ let call_paths = {
               source,
               true,
               List.exists(rejected, ~f=t =>
-                switch (Typ.term_of(t)) {
+                switch (Typ.written_term(t)) {
                 | Path(Call(_)) => false
                 | _ => true
                 }

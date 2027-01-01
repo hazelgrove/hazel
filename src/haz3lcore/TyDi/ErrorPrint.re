@@ -265,6 +265,11 @@ let dot_requires_module_or_tuple_parts: list(part) = [
   Text("Expected a module or tuple on the left of the dot"),
 ];
 
+let defined_later_parts = (name: string): list(part) => [
+  Code(name),
+  Text(" is not in scope here. It is defined further down"),
+];
+
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts = (name: Var.t): list(part) => [
   Text("Module "),
@@ -312,14 +317,14 @@ let dot_on_type_parts = (~ctx, left, label): list(part) => {
   ];
   /* A second dot helps only if this type supplies the requested
      entry. In particular a type variable need not be a tuple. */
-  switch (Typ.head(ctx, left), Label.name(label)) {
-  | ({ term: Prod(entries), _ }, Some(x))
+  switch (Typ.view(ctx, left), Label.name(label)) {
+  | (Prod(entries), Some(x))
       when Option.is_some(Typ.project_type(entries, x)) => [
       Code(name),
       Text(" is a type. Use "),
       projected,
     ]
-  | ({ term: Sig(s), _ }, Some(x)) =>
+  | (Sig(s), Some(x)) =>
     let members = Typ.sig_members(~ctx, s);
     let hidden = Typ.hidden_by(ctx, left, x);
     switch (Typ.signature_selection(None, members, x)) {
@@ -460,7 +465,7 @@ let expectation_message =
        Against a signature, keep the order in which the user supplied
        its members. Other displays retain their own order too. */
     let syn =
-      Typ.is_sig(syn) && !Typ.is_module(ctx, ana)
+      Typ.written_sig(syn) && !Typ.is_module(ctx, ana)
         ? Typ.in_message_order(syn) : syn;
     let typ = Print.typ_among(ctx, [ana, syn]);
     prn(
@@ -574,6 +579,7 @@ let core_mark_string =
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
+  | CtrExtraArg(name) => prn("Constructor %s takes no argument", name)
   | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
     expectation_message(~written_size?, ~is_undecided, ctx, ~ana, ~syn)
     ++ Option.value(signature_hint(ctx, ~ana, ~syn), ~default="")
@@ -591,7 +597,7 @@ let core_mark_string =
       )
       |> with_unsaid(ctx, tys);
     | Whole(syn) =>
-      switch (ana.term) {
+      switch (Typ.written_term(ana)) {
       | Label(_) => "Invalid label"
       /* Only a label has a message of its own. The general one shows the
          two types, whatever their forms. */
@@ -667,7 +673,7 @@ let exp_mark_to_string =
     : string => {
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
-  | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
+  | Free("abs") when Typ.is_arrow(ctx, ana) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp | InApNth(_)) => "(internal)"
@@ -760,6 +766,7 @@ let exp_mark_to_string =
   | ExpectedSignatureName
   | CtrPatMissingArg(_) => "(internal)"
   | ExpectedTheoremName
+  | CtrExtraArg(_)
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
@@ -810,6 +817,9 @@ let pat_marks_to_string =
 let typ_mark_string =
     (~as_root=false, ~projection=false, ctx: Ctx.t, m: Mark.t): string =>
   switch (m) {
+  | TypFreeTypeVariable(name)
+      when List.mem(ctx.type_items, name, ~equal=String.equal) =>
+    string_of_parts(ctx, defined_later_parts(name))
   | TypFreeTypeVariable(name) when as_root =>
     string_of_parts(ctx, free_path_root_parts(name))
   | TypFreeTypeVariable(name)
@@ -900,6 +910,7 @@ let typ_mark_string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
@@ -978,6 +989,7 @@ let sig_mark_string: Mark.t => string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
@@ -1042,6 +1054,7 @@ let tpat_mark_string: Mark.t => string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant

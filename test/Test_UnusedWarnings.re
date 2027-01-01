@@ -4,7 +4,7 @@ open Test_Statics_Prelude;
 
 /* The names called unused, each by [key], as often as it is said. */
 let unused_by = (key, s: Statics.Map.t) =>
-  List.concat_map(Test_CursorInspector.infos_in(s), ~f=info =>
+  List.concat_map(Test_Statics_Prelude.infos_in(s), ~f=info =>
     List.map(Info.warnings_of(info), ~f=(Warning.Pat(UnusedVar(name))) =>
       key(Info.id_of(info), name)
     )
@@ -368,6 +368,38 @@ module Mentions = {
     );
 };
 
+/* A hole can still use x, but only the written, unbound name is free. */
+let check_hole_scope = (name, bind, hole) => {
+  let body = name ++ (hole ? " + ?" : "");
+  let inner = bind ? "let " ++ name ++ " = 2 in " ++ body : body;
+  let source = "let x = 1 in " ++ inner;
+  let exp = AtOnce.exp(source);
+  let m = statics(exp);
+  let refs = Statics.Map.refs_in(m, Exp.rep_id(exp));
+  check(
+    list(string),
+    source ++ " free names",
+    bind ? [] : [name],
+    List.map(refs, ~f=(b: Binding.t) => b.name),
+  );
+  check(
+    list(string),
+    source ++ " unused binders",
+    hole ? [] : ["x"],
+    unused_warnings(m),
+  );
+};
+
+let hole_scope_law =
+  test_case(
+    "Holes suppress unused warnings without adding free names", `Quick, () =>
+    List.iter(["$hole", "other"], ~f=name =>
+      List.iter([false, true], ~f=bind =>
+        List.iter([false, true], ~f=check_hole_scope(name, bind))
+      )
+    )
+  );
+
 /* A binding, and the names that are to be called unused in it */
 type binding_case = {
   src: string,
@@ -670,6 +702,12 @@ let tests = (
     check_unused(
       "let: hole in body suppresses warning",
       "let x = 1 in 0 + ?",
+      [],
+    ),
+    hole_scope_law,
+    check_unused(
+      "let: a binder named $hole does not hide a hole",
+      "let x = 1 in let $hole = 2 in ?",
       [],
     ),
     /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

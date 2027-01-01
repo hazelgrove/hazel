@@ -421,11 +421,14 @@ let named = (scope, t: ty, st): string => {
 let written = (scope, t: ty, st): string =>
   scope.options.unknowns && percent(10, st) ? "?" : named(scope, t, st);
 
-/* An alias of `t` and the scope after it. It does not see an outer alias of
-   its own name: `type T = T` is a recursive type. */
+/* An alias of `t` and the scope after it. Only an exact re-export
+   may use a previous alias of this name. */
 let gen_alias = (scope, t: ty, st): (scope, string) => {
   let alias = alias_name(scope, st);
-  let definition = named(hide([alias], scope), t, st);
+  let definition =
+    List.mem(aliases(scope), (alias, t), ~equal=Poly.equal)
+    && percent(40, st)
+      ? alias : named(hide([alias], scope), t, st);
   (
     add_alias(scope, alias, t),
     Printf.sprintf("type %s = %s", alias, definition),
@@ -519,6 +522,35 @@ let gen_test = (condition: string, st): string =>
   ++ " end";
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
+
+let linked_types = (representation, value) => {
+  /* Read the same value through mutually recursive type members.
+     The signature deliberately reverses their order. */
+  let element = "type T = " ++ representation ++ "; ";
+  let link = "type Link = (item=T, more=Links); ";
+  let links = "type Links = [Link]; ";
+  (
+    "{ " ++ links ++ link ++ element ++ "let a : T }",
+    "{ "
+    ++ element
+    ++ link
+    ++ links
+    ++ "let a = ((item=("
+    ++ value
+    ++ "), more=[]) : Link).item }",
+  );
+};
+
+/* A prefix at the end of an operand can take the operator after it.
+   Keep these quotations closed so result tests can also evaluate them alone. */
+let grouped_sum = st => {
+  let prefix =
+    pick(["fun x -> x", "if a then b else c", "let x = 1 in x"], st);
+  let left =
+    percent(50, st)
+      ? digit(st) ++ "+(" ++ prefix ++ ")" : "-(" ++ prefix ++ ")";
+  Printf.sprintf("of_alfa_exp (%s)+%s end", left, digit(st));
+};
 
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
@@ -661,6 +693,7 @@ and gen_intro = (scope, t, fuel, st): string => {
       fst(pick(known, st))
     | _ => "?"
     }
+  | Quoted when percent(20, st) => grouped_sum(st)
   | Quoted =>
     let quotable = List.map(variables(scope, ~quotable=true), ~f=fst);
     let operand = () =>
@@ -1528,8 +1561,15 @@ and gen_module_definition = (scope, fuel, st) => {
     /* The type member is in scope in the following definition and
        shadows an outer T there, including inside a local annotation. */
     let value = gen_exp(add_alias(scope, "T", t), t, 1, st);
-    let signature = "{ type T = " ++ show(t) ++ "; let a : T }";
-    let body = "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ " }";
+    let (signature, body) =
+      if (scope.options.module_types && percent(35, st)) {
+        linked_types(show(t), value);
+      } else {
+        (
+          "{ type T = " ++ show(t) ++ "; let a : T }",
+          "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ " }",
+        );
+      };
     let x = name(scope, t, st);
     let def =
       if (!scope.options.module_types || percent(40, st)) {
@@ -1821,6 +1861,16 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
+let mutual_recursion = (~binder="(e, o)", calls: int) =>
+  Printf.sprintf(
+    {|let %s = (
+  fun n -> if n == 0 then true else o(n - 1),
+  fun n -> if n == 0 then false else e(n - 1)) in
+e(%d)|},
+    binder,
+    calls,
+  );
+
 /* Exercise a member read as the result of the program. A suspended
    match can otherwise be hidden behind an unused binding. */
 let gen_member_read = st => {
@@ -2041,7 +2091,7 @@ let entries = [
   (AppliedEntry, "applied recursive entry"),
 ];
 let gen_box = QCheck.Gen.oneof_list(List.map(box_paths, ~f=fst));
-let gen_route = {
+let routes = (~finite) => {
   open QCheck.Gen;
   let all =
     List.filter_map(box_paths, ~f=((step, _)) =>
@@ -2066,7 +2116,7 @@ let gen_route = {
     });
   };
   let shifts = map(n => Shifts(n), int_range(1, 3));
-  let family = oneof_weighted([(4, wraps), (1, shifts)]);
+  let family = finite ? wraps : oneof_weighted([(4, wraps), (1, shifts)]);
   let+ steps =
     oneof_weighted([
       (1, pure([Direct])),
@@ -2078,6 +2128,9 @@ let gen_route = {
     family,
   };
 };
+
+let gen_route = routes(~finite=false);
+let gen_finite_route = routes(~finite=true);
 
 /* Shrink the derivation, preserving its declarations and owner paths. */
 let shrink_route = ({ steps, family }, yield) => {
@@ -2436,15 +2489,11 @@ let box = (~argument, ~body, path) => {
   );
 };
 
-let route_aims = (~minimum) => {
+let route_aims = (~finite, ~minimum) => {
   let paths = List.map(box_paths, ~f=snd);
   let others =
-    [
-      "1 signature step",
-      "2 signature steps",
-      "3 signature steps",
-      is_shifting,
-    ]
+    ["1 signature step", "2 signature steps", "3 signature steps"]
+    @ (finite ? [] : [is_shifting])
     @ List.map(entries, ~f=snd)
     @ [is_computed_inside, is_nested, is_deep, is_mutual];
   List.map(paths @ others, ~f=what =>
@@ -2741,6 +2790,20 @@ module SignaturePrograms = {
       ("recursive signature, second seal", reseal(three)),
       ("recursive signature, sharing", share(three)),
       (
+        "a value read through mutually recursive type members",
+        {
+          let (signature, impl) = linked_types(rep, x);
+          accept(
+            fmt(
+              "module A : %s = %s in let z : A.T = A.a in %s",
+              signature,
+              impl,
+              read,
+            ),
+          );
+        },
+      ),
+      (
         "sum through a recursive submodule",
         accept(
           fmt(
@@ -2884,7 +2947,7 @@ let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
   let named =
     QuickAndSlow.aim(~minimum=1, "Box of a hidden signature by name");
   let siblings = QuickAndSlow.aim(~minimum=1, "signature through a sibling");
-  let routes = route_aims(~minimum=0);
+  let routes = route_aims(~finite=false, ~minimum=0);
   let gen = st => {
     let fmt = Printf.sprintf;
     let (rep, value, read) =
@@ -3163,17 +3226,16 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
   let ty =
     Statics.Map.lookup_exp(Exp.rep_id(e), info_map)
     |> Option.map(~f=(info: Statics.Info.exp) =>
-         Typ.head(info.ctx, info.elab_syn_ty)
+         Typ.view(info.ctx, info.elab_syn_ty)
        );
   let literals =
     switch (e.term, ty) {
     | (Atom(_) | ListLit(([] | [_], _)), _) => []
-    | (_, Some({ term: Atom(Int), _ })) =>
-      literal(Atom(Int(Bigint.of_int(1))))
-    | (_, Some({ term: Atom(Bool), _ })) => literal(Atom(Bool(true)))
-    | (_, Some({ term: Atom(String), _ })) => literal(Atom(String("s")))
-    | (_, Some({ term: Atom(Float), _ })) => literal(Atom(Float(1.5)))
-    | (_, Some({ term: List(_), _ })) =>
+    | (_, Some(Atom(Int))) => literal(Atom(Int(Bigint.of_int(1))))
+    | (_, Some(Atom(Bool))) => literal(Atom(Bool(true)))
+    | (_, Some(Atom(String))) => literal(Atom(String("s")))
+    | (_, Some(Atom(Float))) => literal(Atom(Float(1.5)))
+    | (_, Some(List(_))) =>
       literal(ListLit(([], Typ.fresh(Unknown(SynSwitch)))))
     /* A smaller part has to do for the other types. */
     | _ => []

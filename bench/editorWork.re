@@ -33,8 +33,8 @@ let let_chain = (n: int): string => {
 };
 
 /* 0, 1, ..., n-1 between LEFT and RIGHT: a list or a tuple literal. */
-let items = (left: string, right: string, n: int): string =>
-  left ++ String.concat(", ", List.init(n, string_of_int)) ++ right;
+let items = (~sep=", ", left: string, right: string, n: int): string =>
+  left ++ String.concat(sep, List.init(n, string_of_int)) ++ right;
 
 /* fun x : Int -> let f1 = fun x : Int -> ... in f1(x):
    n let-bound functions inside a first, each holding the next. NAME names
@@ -160,12 +160,20 @@ let zipper_of = (text: string): Zipper.t =>
    none of them has seen, without clearing anything. */
 let fresh_copy =
     (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
-    : Zipper.t =>
+    : Zipper.t => {
+  /* A selection or the caret can separate a released delimiter from
+     its owner. Let replace see the entire unfinished program in its
+     usual right-to-left order, then replay that renaming on the zipper. */
+  let seg = Zipper.zip(z);
+  if (!Segment.deep_tile_complete(seg)) {
+    ignore(Segment.IDs.replace(~make, ~renaming, seg));
+  };
   ZipperBase.map_segments(
     ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
     seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
     z,
   );
+};
 
 /* --- The pipeline --- */
 
@@ -255,4 +263,65 @@ let function_calls = (run: unit => unit): int => {
     failwith("editorWork: missing function call counts");
   };
   calls;
+};
+
+/* One numeric target per row, shared by action counts and Chromium.
+   Chain and module retain the original size in lines. For a single
+   definition count its data rows, rules or local bindings. */
+let drawing_program = (~brackets, shape, n) => {
+  let literal = i => string_of_int(10000 + i);
+  let binding = (i, value) =>
+    "  let x" ++ string_of_int(i) ++ " = " ++ value;
+  let rows = (size, start, sep, row, finish) => {
+    let body =
+      List.init(
+        size,
+        i => {
+          let value = brackets ? "(" ++ literal(i) ++ ")" : literal(i);
+          row(i, value);
+        },
+      );
+    start ++ "\n" ++ String.concat(sep, body) ++ "\n" ++ finish;
+  };
+  let text =
+    switch (shape) {
+    | "module" => rows(n - 2, "module M = {", ";\n", binding, "} in 0")
+    | "chain" =>
+      rows(
+        n - 2,
+        "let f = fun z ->",
+        "\n",
+        (i, v) => binding(i, v) ++ " in",
+        "  z in 0",
+      )
+    | "table" =>
+      rows(
+        n,
+        "let f = fun z -> let t = [",
+        ",\n",
+        (i, v) => Printf.sprintf("  (%d, %s)", i, v),
+        "] in t in 0",
+      )
+    | "case" =>
+      rows(
+        n,
+        "let f = fun z -> case z",
+        "\n",
+        (i, v) => Printf.sprintf("| %d => %s", i, v),
+        "| _ => 0 end in 0",
+      )
+    | "locals" =>
+      rows(
+        n,
+        "let f = fun z ->",
+        "\n",
+        (i, v) => {
+          let prev = i == 0 ? "z" : "x" ++ string_of_int(i - 1);
+          binding(i, v) ++ " + " ++ prev ++ " in";
+        },
+        Printf.sprintf("  x%d in 0", n - 1),
+      )
+    | _ => failwith("expected module, chain, table, case or locals")
+    };
+  (literal(n / 2), text);
 };
