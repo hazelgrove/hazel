@@ -433,24 +433,36 @@ let kv_load_all = (callback: list((string, string)) => unit): unit => {
 
 /* === Log operations === */
 
-let log_add = (key: string, value: string): unit =>
-  with_store(
-    log_store,
-    st => {
-      on_settle(st, ~aborted=() => warn(WriteFailed), () => ());
-      IDBStore.add(
-        ~key,
-        ~error=_ => warn(WriteFailed),
-        ~callback=_ => (),
-        st,
-        value,
-      );
-    },
+/* Count and append in the same read-write transaction. Two tabs cannot
+   claim the same position. Positions sort after numeric keys, and equal
+   timestamps in the payload do not affect insertion order. */
+let log_append = (~committed, value) =>
+  with_store(log_store, st =>
+    write(
+      st,
+      ~failed=() => warn(WriteFailed),
+      ~committed,
+      reject =>
+        IDBStore.count(
+          ~error=_ => reject(),
+          st,
+          n =>
+            IDBStore.add(
+              ~key=Printf.sprintf(":%010d", n),
+              ~error=_ => reject(),
+              st,
+              value,
+            ),
+        ),
+    )
   );
 
 let log_get_all = (f: list(string) => unit): unit => {
   /* Submission export must still run when there is no readable log. */
-  let failed = () => f([]);
+  let failed = () => {
+    warn(WriteFailed);
+    f([]);
+  };
   with_store(~failed, log_store, st => {
     IDBStore.get_all(~error=_ => failed(), st, f)
   });

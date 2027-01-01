@@ -356,7 +356,7 @@ let kv_committed: (string, string) => unit;
 let kv_cleared: unit => unit;
 /* Moves a previous page's journal into the cache and the database. */
 let recover_journal: unit => unit;
-let log_add: (string, string) => unit;
+let log_append: (~committed: unit => unit, string) => unit;
 let log_get_all: (list(string) => unit) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;
 let clear_all: (~callback: unit => unit=?, unit) => unit;

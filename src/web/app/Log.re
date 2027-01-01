@@ -3,16 +3,17 @@
 open Util;
 
 module DB = {
-  let add = (key: string, value: string): unit => {
-    LogCount.increment();
-    HazelDB.log_add(key, value);
-  };
-
   let get_all = HazelDB.log_get_all;
 
   let clear_and = (callback): unit => {
-    LogCount.clear();
-    HazelDB.log_clear(~callback, ());
+    HazelDB.log_clear(
+      ~callback=
+        () => {
+          LogCount.clear();
+          callback();
+        },
+      (),
+    );
   };
 };
 
@@ -30,10 +31,10 @@ module Entry = {
     (JsUtil.timestamp(), update);
   };
 
-  let save = ((ts, action): t) =>
-    DB.add(
-      sprintf("%.0f", ts),
-      (ts, action) |> sexp_of_t |> Sexplib.Sexp.to_string,
+  let save = entry =>
+    HazelDB.log_append(
+      ~committed=LogCount.increment,
+      entry |> sexp_of_t |> Sexplib.Sexp.to_string,
     );
 
   let s_of_sexp_opt = (sexp: Sexplib.Sexp.t): list(option(t)) =>

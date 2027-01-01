@@ -612,16 +612,45 @@ let open_failed = () => {
   );
 };
 
-/* A rejected put leaves the transaction free to complete with no writes. */
+/* Deliver the requests created by each callback before committing. Like
+   IndexedDB, add rejects a key already present in this store. */
+let test_store = () =>
+  Js_of_ocaml.Js.Unsafe.eval_string(
+    {|({
+      rows: new Map(),
+      objectStore() {
+        const tx = this, rows = tx.rows;
+        const request = result => tx.request = {result};
+        return {
+          transaction: tx, put: () => request(), clear: () => request(),
+          count: () => request(rows.size),
+          getAll: () => request([...rows.keys()].sort().map(k => rows.get(k))),
+          add(value,key) {
+            const r = request(key);
+            if (rows.has(key)) r.duplicate = true;
+            else rows.set(key,value);
+            return r;
+          }
+        };
+      },
+      finish() {
+        while (this.request) {
+          const r = this.request;
+          this.request = null;
+          if (r.duplicate) { r.onerror(); this.onabort(); return; }
+          r.onsuccess?.();
+        }
+        this.oncomplete?.();
+        this.oncomplete = null;
+      }
+    })|},
+  );
+
 let with_transaction = run => {
   open Js_of_ocaml;
   let db = Js.Unsafe.eval_string("({result: {}})");
-  let tx =
-    Js.Unsafe.eval_string(
-      {|({objectStore() {
-    return {transaction: this, put() {return this.transaction.request = {}}, clear() {return this.put()}};
-  }})|},
-    );
+  let tx = test_store();
+  let count = LogCount.get();
   Js.Unsafe.set(
     Js.Unsafe.get(db, "result"),
     "transaction",
@@ -630,17 +659,24 @@ let with_transaction = run => {
   let fire = (obj, event): unit =>
     Js.Unsafe.meth_call(obj, event, [|Js.Unsafe.inject(Js.null)|]);
   fresh();
-  Exn.protect(~finally=fresh, ~f=() =>
-    FakePage.with_props(
-      Js.Unsafe.eval_string("indexedDB"),
-      [("open", Js.Unsafe.inject(Js.wrap_callback(_ => db)))],
+  Exn.protect(
+    ~finally=
       () => {
-      run(
-        () => fire(db, "onsuccess"),
-        event => fire(Js.Unsafe.get(tx, "request"), event),
-        event => fire(tx, event),
-      )
-    })
+        fresh();
+        LogCount.set(count);
+      },
+    ~f=
+      () =>
+        FakePage.with_props(
+          Js.Unsafe.eval_string("indexedDB"),
+          [("open", Js.Unsafe.inject(Js.wrap_callback(_ => db)))],
+          () => {
+          run(
+            () => fire(db, "onsuccess"),
+            event => fire(Js.Unsafe.get(tx, "request"), event),
+            event => fire(tx, event),
+          )
+        }),
   );
 };
 
@@ -671,11 +707,13 @@ let rejected_put = (hidden, ()) =>
 let aborted_log_clear = () =>
   with_transaction((opened, request, settle) => {
     let imported = ref(false);
-    HazelDB.log_clear(~callback=() => imported := true, ());
+    LogCount.set(2);
+    Log.DB.clear_and(() => imported := true);
     opened();
     request("onsuccess");
     settle("onabort");
     check(bool, "no import", false, imported^);
+    check(int, "old log count", 2, LogCount.get());
     check(bool, "warning", true, Poly.equal(HazelDB.status(), WriteFailed));
   });
 
@@ -696,6 +734,84 @@ let rejected_clear = () =>
     check(bool, "warning", true, Poly.equal(HazelDB.status(), WriteFailed));
   });
 
+/* Export must finish even when opening or reading the log fails. */
+let unreadable_log = (fail_open, ()) =>
+  with_transaction((opened, request, _) => {
+    let exports = ref([]);
+    let read = () =>
+      Log.get_and(log => {
+        let warned = Poly.equal(HazelDB.status(), WriteFailed);
+        exports := [(log, warned), ...exports^];
+      });
+    if (fail_open) {
+      Js_of_ocaml.(
+        FakePage.with_props(
+          Js.Unsafe.eval_string("indexedDB"),
+          [
+            (
+              "open",
+              Js.Unsafe.eval_string("() => { throw new Error('blocked'); }"),
+            ),
+          ],
+          read,
+        )
+      );
+    } else {
+      read();
+      opened();
+      request("onerror");
+    };
+    check(
+      list(pair(string, bool)),
+      "one empty log after the warning",
+      [("()", true)],
+      exports^,
+    );
+  });
+
+/* Appending preserves both actions, in order, even with the same time. */
+let equal_times = () =>
+  with_transaction((opened, _, settle) => {
+    let finish = () => {
+      opened();
+      settle("finish");
+    };
+    let entries: Log.Entry.s = [(4., Globals(Undo)), (4., Globals(Redo))];
+    LogCount.clear();
+    List.iter(
+      entries,
+      ~f=e => {
+        Log.Entry.save(e);
+        finish();
+      },
+    );
+    let log = ref("");
+    Log.get_and(text => log := text);
+    finish();
+    check(
+      string,
+      "both actions",
+      Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string,
+      log^ |> Sexplib.Sexp.of_string |> Sexplib.Sexp.to_string,
+    );
+    check(int, "committed entries", 2, LogCount.get());
+    check(bool, "no warning", true, Poly.equal(HazelDB.status(), Ready));
+  });
+
+let failed_append = (after_count, ()) =>
+  with_transaction((opened, request, settle) => {
+    LogCount.set(1);
+    Log.Entry.save((4., Globals(Undo)));
+    opened();
+    if (after_count) {
+      request("onsuccess");
+    };
+    request("onerror");
+    settle("oncomplete");
+    check(int, "only committed actions count", 1, LogCount.get());
+    check(bool, "warning", true, Poly.equal(HazelDB.status(), WriteFailed));
+  });
+
 let tests = [
   (
     "HazelDB.open",
@@ -704,6 +820,11 @@ let tests = [
       test_case("rejected clear", `Quick, rejected_clear),
       test_case("rejected put", `Quick, rejected_put(false)),
       test_case("rejected after hiding", `Quick, rejected_put(true)),
+      test_case("two actions in one millisecond", `Quick, equal_times),
+      test_case("log open fails", `Quick, unreadable_log(true)),
+      test_case("log read fails", `Quick, unreadable_log(false)),
+      test_case("log count fails", `Quick, failed_append(false)),
+      test_case("log insert fails", `Quick, failed_append(true)),
       test_case("opening fails", `Quick, open_failed),
     ],
   ),
