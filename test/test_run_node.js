@@ -71,7 +71,7 @@ const STAND_IN = `
 
 const RUN_NODE = path.join(__dirname, 'run_node.sh');
 
-function run(env, args = [], { script = RUN_NODE, stale, command = ['bash', script] } = {}) {
+function run(env, args = [], { script = RUN_NODE, stale, timeout, command = ['bash', script] } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
   if (stale) fs.writeFileSync(path.join(cwd, 'junit_tests.xml'), stale);
   fs.writeFileSync(path.join(cwd, 'stub.js'), '');
@@ -82,6 +82,7 @@ function run(env, args = [], { script = RUN_NODE, stale, command = ['bash', scri
   }
   const result = spawnSync(command[0], [...command.slice(1), ...args], {
     cwd,
+    timeout,
     encoding: 'utf8',
     env: { ...inherited, IDB_STUB: './stub.js', TEST_JS: './tests.js', ...env },
   });
@@ -288,7 +289,10 @@ test('the finished shards of a run that was stopped are merged', () => {
 // Without set -m, bash would have the script ignore INT, as it does for what it
 // starts in the background, and what is ignored from the start can't be trapped.
 function interrupt(action) {
-  const { cwd, stdout } = run({ HANG: '1', HAZEL_TEST_SHARDS: '3' }, [], {
+  const { cwd, stdout, error, status, stderr } = run({ HANG: '1', HAZEL_TEST_SHARDS: '3' }, [], {
+    // On deadlock, spawnSync signals the driver. The runner and its shards
+    // share a separate process group under job control.
+    timeout: 60000,
     command: ['bash', '-c', `
       set -m
       mkfifo out ready go hang done
@@ -301,20 +305,28 @@ function interrupt(action) {
       exec 9>&-
       bash -x "$0" >out 2>trace 4<&- 5<&- 6<&- 8<&- &
       pid=$!
+      trap 'kill -KILL -- "-$pid" 2>/dev/null; exit 1' TERM
+      echo "waiting for shards to start" >phase
       exec 7>&-
       exec 3<out
       for _ in 0 1 2; do
         IFS=' ' read -r i shard_pid <&4
         printf '%s' "$shard_pid" >"pid$i"
       done
+      echo "waiting for runner to exit" >phase
       ${action}
       wait "$pid"
       echo "exit $?"
+      echo "waiting for shards to exit" >phase
       printf o >&5
       printf oo >&6
       IFS= read -r _ <&8 || true`, RUN_NODE],
   });
   const read = (file) => fs.readFileSync(path.join(cwd, file), 'utf8');
+  if (error || status !== 0) {
+    const phase = fs.existsSync(path.join(cwd, 'phase')) ? read('phase').trim() : 'setup';
+    assert.fail(`${action}, ${phase}: ${error || stderr}`);
+  }
   const pids = [0, 1, 2].map((i) => read(`pid${i}`));
   const [kill] = read('trace').match(/^\++ kill .*$/m) || [''];
   const signalled = [0, 1, 2].filter((i) => kill.split(' ').includes(pids[i]));
