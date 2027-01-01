@@ -12,6 +12,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CLI = ROOT / '_build/default/src/CLI/cli.bc.js'
@@ -46,22 +47,27 @@ def hazel(command, source):
     with tempfile.TemporaryDirectory() as directory:
         path = pathlib.Path(directory) / 'deep.hz'
         path.write_text(source + '\n')
-        result = subprocess.run(
+        return subprocess.run(
             ['node', '-r', str(ROOT / 'src/CLI/polyfill.js'), str(CLI), command, str(path)],
             text=True, capture_output=True, timeout=60)
-        return result.stdout + result.stderr
 
 
 def runs_to_its_result(definitions, ty):
     """A thing of the type goes to a function that takes the type, written again."""
-    said = hazel('run', f'{definitions}let x : {ty} = ? in let f = fun y : ({ty}) -> 7 in f(x)')
-    return said.strip().endswith('7'), said
+    result = hazel('run', f'{definitions}let x : {ty} = ? in let f = fun y : ({ty}) -> 7 in f(x)')
+    said = result.stdout + result.stderr
+    return result.returncode == 0 and result.stdout.strip() == '7', said
 
 
 def refuses_another_type(definitions, ty):
     """A string is none of these types, and the message says so."""
-    said = hazel('analyze', f'{definitions}let x : {ty} = "s" in x')
-    return 'Found 1 static error' in said, said
+    result = hazel('analyze', f'{definitions}let x : {ty} = "s" in x')
+    said = result.stdout + result.stderr
+    return (
+        result.returncode != 0
+        and 'Found 1 static error' in said
+        and 'inconsistent type String' in said
+    ), said
 
 
 class TypeDepth(unittest.TestCase):
@@ -73,6 +79,34 @@ class TypeDepth(unittest.TestCase):
             for (name, prop, _), (holds, said) in zip(cases, answers):
                 with self.subTest(family=name, property=prop.__name__):
                     self.assertTrue(holds, said[-300:])
+
+
+class TypeDepthHelpers(unittest.TestCase):
+    def _mock_run(self, returncode, stdout='', stderr=''):
+        return mock.patch.object(
+            subprocess,
+            'run',
+            return_value=subprocess.CompletedProcess(
+                args=['node'], returncode=returncode, stdout=stdout, stderr=stderr
+            ),
+        )
+
+    def test_runs_to_its_result_checks_exit_code_and_exact_output(self):
+        with self._mock_run(0, stdout='7\n'):
+            self.assertTrue(runs_to_its_result('', 'Int')[0])
+        with self._mock_run(0, stdout='17\n'):
+            self.assertFalse(runs_to_its_result('', 'Int')[0])
+        with self._mock_run(1, stdout='7\n'):
+            self.assertFalse(runs_to_its_result('', 'Int')[0])
+
+    def test_refuses_another_type_checks_exit_code_and_type_error(self):
+        ok_msg = 'Found 1 static error:\n  error: Expecting type Int but got inconsistent type String\n'
+        with self._mock_run(124, stdout=ok_msg):
+            self.assertTrue(refuses_another_type('', 'Int')[0])
+        with self._mock_run(0, stdout=ok_msg):
+            self.assertFalse(refuses_another_type('', 'Int')[0])
+        with self._mock_run(1, stdout='Found 1 static error:\n  depth limit exceeded\n'):
+            self.assertFalse(refuses_another_type('', 'Int')[0])
 
 
 if __name__ == '__main__':
