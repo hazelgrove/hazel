@@ -4388,7 +4388,8 @@ let forms_for = (forms: normal_forms, ty: t): normal_forms =>
   && !needs_owner(ty)
     ? switch (forms.in_names, of_empty_scope.in_names) {
       | (None, Some(in_names)) => for_one_call(Lazy.force(in_names))
-      | (_, _) => for_one_call(of_empty_scope)
+      | (None, None)
+      | (Some(_), None | Some(_)) => for_one_call(of_empty_scope)
       }
     : forms;
 
