@@ -11,6 +11,7 @@ let wrap = (page: Page.Model.t): CrashHandling.Model.t => {
       undo_stack: [],
       redo_stack: [],
     },
+    replay_id: 0,
     future_log: [],
     past_log: [],
     replay_messages: [],

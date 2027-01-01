@@ -4,6 +4,7 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: state,
+    replay_id: int,
     future_log: list((float, History.Update.t)),
     past_log: list((float, History.Update.t)),
     replay_messages: list(string),

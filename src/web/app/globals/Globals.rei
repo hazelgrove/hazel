@@ -39,7 +39,7 @@ module Action: {
     | SkipLog
     | ToggleReplay
     | ClearLog
-    | LogCleared;
+    | LogCleared(int);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SetFontMetrics(FontMetrics.t)

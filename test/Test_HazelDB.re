@@ -704,7 +704,7 @@ let rejected_put = (hidden, ()) =>
     );
   });
 
-let panel_clear = (abort, ()) =>
+let panel_clear = (~import_replay=false, abort, ()) =>
   with_transaction((opened, request, settle) => {
     let actions = ref([]);
     let update =
@@ -716,6 +716,7 @@ let panel_clear = (abort, ()) =>
     let entries: Log.Entry.s = [(4., Globals(Undo)), (4., Globals(Redo))];
     let model = {
       ...initial,
+      past_log: [(3., Start)],
       future_log: entries,
     };
     LogCount.set(2);
@@ -724,6 +725,7 @@ let panel_clear = (abort, ()) =>
     request("onsuccess");
     check(list(string), "no premature message", [], pending.replay_messages);
     check(int, "still replayable", 2, List.length(pending.future_log));
+    check(int, "previous steps kept", 1, List.length(pending.past_log));
     check(int, "still pending", 0, List.length(actions^));
     if (abort) {
       settle("onabort");
@@ -736,17 +738,36 @@ let panel_clear = (abort, ()) =>
         Poly.equal(HazelDB.status(), WriteFailed),
       );
     } else {
+      let before_commit =
+        if (import_replay) {
+          let data =
+            {
+              ...Test_LivePage.small_export(Off),
+              log: Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string,
+            }
+            |> Export.yojson_of_all
+            |> Yojson.Safe.to_string;
+          update(Globals(Log(FinishImport(Some(data)))), pending).model;
+        } else {
+          pending;
+        };
       settle("oncomplete");
       check(int, "one confirmation", 1, List.length(actions^));
-      let cleared = update(List.hd_exn(actions^), pending).model;
+      let cleared = update(List.hd_exn(actions^), before_commit).model;
       check(
         list(string),
         "confirmed",
-        ["Cleared all log entries"],
+        ["Cleared all log entries", ...before_commit.replay_messages],
         cleared.replay_messages,
       );
-      check(int, "replay cleared", 0, List.length(cleared.future_log));
+      check(
+        int,
+        "only the original replay is cleared",
+        import_replay ? 2 : 0,
+        List.length(cleared.future_log),
+      );
       check(int, "count cleared", 0, LogCount.get());
+      check(int, "previous steps cleared", 0, List.length(cleared.past_log));
     };
   });
 
@@ -898,6 +919,12 @@ let tests = [
     [
       test_case("aborted log clear", `Quick, panel_clear(true)),
       test_case("committed log clear", `Quick, panel_clear(false)),
+      /* Import & Reset rebuilds all lessons and exercises. */
+      test_case(
+        "a pending clear leaves a later replay intact",
+        `Slow,
+        panel_clear(~import_replay=true, false),
+      ),
       test_case("rejected clear", `Quick, rejected_clear),
       test_case("rejected put", `Quick, rejected_put(false)),
       test_case("rejected after hiding", `Quick, rejected_put(true)),
