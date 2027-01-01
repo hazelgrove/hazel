@@ -18,48 +18,40 @@ let coverage_site = info =>
   | _ => `Whole
   };
 
-/* The same relation in reverse for the inspector, following transparent
-   pattern wrappers (parentheses, projectors and ascriptions) to the
-   binding form. */
-let binder_mark = (~info_map, id) => {
-  let rec go = (seen, current) =>
-    Option.bind(Statics.Map.parent_ci_of(info_map, current), ~f=owner =>
-      switch (coverage_site(owner)) {
-      | `Binder(binder, mark) when Id.equal(current, Pat.rep_id(binder)) =>
-        Some(mark)
-      | `Binder(_)
-      | `Header
-      | `Whole =>
-        switch (owner) {
-        | InfoPat({
+/* Consume the indicated pattern's finite ancestor list once. Two wrappers
+   can share an id, so following each new parent's own path can cycle. */
+let binder_mark = (~info_map: Statics.Map.t, id) => {
+  let rec go = (current, ancestors) =>
+    switch (ancestors) {
+    | [] => None
+    | [parent, ...rest] =>
+      switch (Statics.Map.lookup(parent, info_map)) {
+      | Some(
+          InfoPat({
             user_term:
               {
                 term: Parens(inner) | Projector(_, inner) | Asc(inner, _),
                 _,
               },
             _,
-          })
-            when Id.equal(current, Pat.rep_id(inner)) =>
-          let next = Info.id_of(owner);
-          List.mem(seen, next, ~equal=Id.equal)
-            ? None : go([next, ...seen], next);
-        /* Only transparent single-pattern wrappers share the binder's
-           coverage mark with their inner pattern. */
-        | InfoPat(_)
-        | InfoExp(_)
-        | InfoTyp(_)
-        | InfoDrv(_)
-        | InfoTPat(_)
-        | InfoMod(_)
-        | InfoSig(_)
-        | InfoHyp(_)
-        | InfoMPat(_)
-        | InfoLabel(_)
-        | Secondary(_) => None
+          }) as owner,
+        )
+          when Id.equal(current, Pat.rep_id(inner)) =>
+        go(Info.id_of(owner), rest)
+      /* Only transparent wrappers share a binder. At the first other
+         ancestor the coverage site must identify this exact pattern. */
+      | Some(owner) =>
+        switch (coverage_site(owner)) {
+        | `Binder(binder, mark) when Id.equal(current, Pat.rep_id(binder)) =>
+          Some(mark)
+        | `Binder(_)
+        | `Header
+        | `Whole => None
         }
+      | None => None
       }
-    );
-  go([id], id);
+    };
+  go(id, Statics.Map.ancestors_of(id, info_map));
 };
 
 /* ERRORSITES.re — where the editor shows what statics marked.
