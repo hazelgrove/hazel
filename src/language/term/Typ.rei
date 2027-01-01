@@ -379,6 +379,10 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    type changes nothing. */
 let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
 
+/* Resolve a built-in alias in the assembled prelude. Its own recursive
+   binder denotes the existing declaration. */
+let resolve_builtin_alias: (Ctx.t, Ctx.tvar_entry, t) => t;
+
 /* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
    each binder can be named, and the body says something. */
 let puts_under_typfun: (TPat.t, t) => bool;

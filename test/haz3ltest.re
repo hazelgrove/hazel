@@ -112,6 +112,7 @@ let suites =
       Test_CodeScroll.tests,
       Test_CaretReveal.tests,
       Test_AfterLayout.tests,
+      Test_Pointer.tests,
     ]
     @ Test_Menhir.tests
     @ Test_Unicode.tests

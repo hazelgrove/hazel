@@ -176,6 +176,14 @@ let apply =
 };
 
 let start = default_model => {
+  let track =
+    if (IntersectionObserver.is_supported()) {
+      EditorLayout.follow_caret_on_resize(~restoring=() =>
+        Option.is_some(pending_scroll_restore^)
+      );
+    } else {
+      _ => ();
+    };
   let%sub save_scheduler = BonsaiUtil.Alarm.alarm;
   let%sub (app_model, app_inject) =
     Bonsai.state_machine_with_input(
@@ -335,6 +343,7 @@ let start = default_model => {
               );
           },
         );
+        track(shift_key);
         reveal := None;
       },
       (),

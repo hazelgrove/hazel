@@ -31,6 +31,7 @@ type bbox = {
 };
 let of_segment:
   (
+    ~attr: list(Virtual_dom.Vdom.Attr.t)=?,
     ~measured: Haz3lcore.Measured.t,
     ~shape_map: Haz3lcore.ProjectorCore.Shape.Map.t,
     ~font_metrics: FontMetrics.t,

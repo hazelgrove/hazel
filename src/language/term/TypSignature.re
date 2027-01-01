@@ -713,6 +713,26 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
 
 let resolve_vars = (~on_line=?, ctx, ty) => resolve_vars(~on_line?, ctx, ty);
 
+let resolve_builtin_alias = (ctx, e: Ctx.tvar_entry, ty) => {
+  /* The declaration already binds its own recursive name in
+     named. Resolving the rec as a second binder would shadow it. */
+  let (term, rewrap) = unwrap_written(ty);
+  switch (term) {
+  | Rec(binder, body)
+      when
+        Option.equal(
+          TyVar.equal,
+          TPat.tyvar_of_utpat(binder),
+          Some(e.in_term),
+        ) =>
+    rewrap(Rec(TPat.rename(e.name, binder), resolve_vars(ctx, body)))
+  /* Only a Rec binding this declaration can reuse its site.
+     Every other form, including an unrelated Rec, introduces
+     its own binders through ordinary resolution. */
+  | _ => resolve_vars(ctx, ty)
+  };
+};
+
 let is_module = (ctx, ty) => Option.is_some(signature_head(ctx, ty));
 
 /* A call through a sibling can have a manifest result. Read it

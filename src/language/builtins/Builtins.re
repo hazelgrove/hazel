@@ -67,16 +67,18 @@ let ctx_entries = {
           },
       ctx_entries,
     );
-  let resolve = Typ.resolve_vars(Ctx.of_entries(named));
+  let ctx = Ctx.of_entries(named);
+  let resolve = Typ.resolve_vars(ctx);
   List.map(
     ~f=
       (entry: Ctx.entry) =>
         switch (entry) {
         | TVarEntry({ kind: Singleton(ty), _ } as e) =>
+          let ty = Typ.resolve_builtin_alias(ctx, e, ty);
           Ctx.TVarEntry({
             ...e,
-            kind: Singleton(resolve(ty)),
-          })
+            kind: Singleton(ty),
+          });
         | VarEntry(e) =>
           VarEntry({
             ...e,

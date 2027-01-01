@@ -492,31 +492,49 @@ let term =
       ~font_metrics: FontMetrics.t,
       ~clip_right: option(Point.t)=None,
       ~attr: option(list(Attr.t))=?,
-      tile,
-    ) => {
-  let paint = (dims: ShardDec.shard_dims, classes) =>
-    switch (attr) {
-    | None
-        when
-          Measured.for_display(
-            syntax.measured,
-            syntax.shape_map,
-            syntax.refractor_rows,
-          ) =>
-      still_shard((dims.measurement, dims.font_metrics, dims.tips, classes))
-    | _ => ShardDec.simple(~attr?, dims, classes)
+      tile: Tile.t,
+    ) =>
+  /* A literal's endpoints on separate rows cannot describe a single
+     rectangular shard. Use the outline that follows its text. */
+  if (Option.exists(Tile.single_token(tile), ~f=String.contains(_, '\n'))) {
+    if (Measured.is_laid_out(Tile(tile), syntax.measured)) {
+      let sort = refine_sort(tile.id, Tile.mold(tile).out);
+      Highlight.of_segment(
+        ~attr?,
+        ~measured=syntax.measured,
+        ~shape_map=syntax.shape_map,
+        ~font_metrics,
+        ~shape_init=Some(Convex),
+        ~clss=["indicated", Sort.class_of(sort)],
+        [Tile(tile)],
+      );
+    } else {
+      [];
     };
-  term(
-    ~refine_sort,
-    ~term_data=syntax.term_data,
-    ~terms=syntax.terms,
-    ~measured=syntax.measured,
-    ~font_metrics,
-    ~paint,
-    ~clip_right,
-    tile,
-  );
-};
+  } else {
+    let paint = (dims: ShardDec.shard_dims, classes) =>
+      switch (attr) {
+      | None
+          when
+            Measured.for_display(
+              syntax.measured,
+              syntax.shape_map,
+              syntax.refractor_rows,
+            ) =>
+        still_shard((dims.measurement, dims.font_metrics, dims.tips, classes))
+      | _ => ShardDec.simple(~attr?, dims, classes)
+      };
+    term(
+      ~refine_sort,
+      ~term_data=syntax.term_data,
+      ~terms=syntax.terms,
+      ~measured=syntax.measured,
+      ~font_metrics,
+      ~paint,
+      ~clip_right,
+      tile,
+    );
+  };
 
 /* Completion-curtailed extent: an incomplete tile's raw term runs to
    wherever the parse absorbed material, but the semantic reading
