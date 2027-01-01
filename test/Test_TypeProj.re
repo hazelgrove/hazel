@@ -946,14 +946,20 @@ let tests = (
           |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
           |> check(string, "type", expected);
         };
-        let start = Test_Undo.mk_model();
+        open Test_Undo;
+        let start = mk_model();
+        let edited = apply(start, insert("1"));
         let toggle = (setting, expected) => {
-          shown(start, "⇒a -> a");
-          let toggled = Test_Undo.apply(start, Globals(Set(setting)));
+          shown(edited, "⇒a -> a");
+          let toggled = apply(edited, set(setting));
           shown(toggled, expected);
-          let undone = Test_Undo.apply(toggled, Globals(Undo));
-          shown(undone, "⇒a -> a");
-          shown(Test_Undo.apply(undone, Globals(Redo)), expected);
+          let undone = apply(toggled, undo);
+          check(string, "undid the edit", text_of(start), text_of(undone));
+          shown(undone, expected);
+          let redone = apply(undone, redo);
+          check(string, "redid the edit", "1", text_of(redone));
+          shown(redone, expected);
+          shown(apply(redone, set(setting)), "⇒a -> a");
         };
         toggle(SecondaryIcons, "⇒a·->·a");
         toggle(ShowImplicitQuantifiers, "⇒poly a ->a -> a");
