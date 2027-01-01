@@ -221,3 +221,17 @@ let targets = (~coverage=true, ~info_map, ~measured, ids) =>
 
 let drawn = (~info_map, ~measured, ids) =>
   List.map(targets(~info_map, ~measured, ids), ~f=fst);
+
+/* The marks on `ids` that the projector `id` folds away: shown at it, but
+   on syntax it hides. */
+let folded_into =
+    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t, ids)
+    : list(Id.t) =>
+  List.filter(ids, ~f=error =>
+    !Id.equal(error, id)
+    && Option.equal(
+         Id.equal,
+         located(~info_map, ~measured, error),
+         Some(id),
+       )
+  );
