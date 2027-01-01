@@ -583,7 +583,12 @@ let wrong_in = (z: ZipperBase.t, target: Piece.t): option(string) => {
       };
 
       let sorted = List.sort(~compare=Poly.compare);
-      let restored = EditIdentity.restore(seg, old_out);
+      let restored =
+        EditIdentity.restore(
+          ~originals=EditIdentity.index(seg),
+          seg,
+          old_out,
+        );
       [
         ("the same result of go", same(old_go, go)),
         ("the same result of of_segment", same(old_out, out)),
