@@ -401,10 +401,12 @@ let is_multiline_comment = (w: Secondary.t): bool =>
 
 /* Walk pieces in textual order tracking the column; at each multiline
    comment, on_comment(w, col) gives the text to continue from. A pasted
-   shard can have an old id. At the first new piece subtract the actual
-   insertion column, so any such shards still count. */
+   shard can have an old id. Subtract the insertion column at the first
+   new token, so any such shards still count. A new hole can appear
+   before the pasted text when the surrounding pieces settle. */
 let walk_columns =
     (
+      ~grout_width: Grout.t => int=_ => 1,
       ~paste: option((int, Piece.t => bool))=?,
       ~on_comment: (Secondary.t, int) => string,
       seg: Segment.t,
@@ -421,7 +423,7 @@ let walk_columns =
   let rec go_seg = (seg: Segment.t) => List.iter(seg, ~f=go_piece)
   and go_piece = (p: Piece.t) => {
     switch (paste^) {
-    | Some((column, fresh)) when fresh(p) =>
+    | Some((column, fresh)) when !Piece.is_grout(p) && fresh(p) =>
       paste := None;
       col := col^ - column;
     | Some(_)
@@ -432,7 +434,7 @@ let walk_columns =
     | Secondary(w) when is_multiline_comment(w) =>
       advance(on_comment(w, col^))
     | Secondary(w) => col := col^ + Secondary.columns(w)
-    | Grout(_)
+    | Grout(g) => col := col^ + grout_width(g)
     | Projector(_) => col := col^ + 1
     | Tile(t) =>
       List.iteri(
@@ -451,15 +453,30 @@ let walk_columns =
   col^;
 };
 
-let end_column = seg =>
-  walk_columns(~on_comment=(w, _) => Secondary.get_string(w.content), seg);
-
 /* Column of each multiline comment's opening `#` */
 let comment_columns =
-    (~paste: option((int, Piece.t => bool))=?, seg: Segment.t)
+    (~paste: option((Segment.t, Piece.t => bool))=?, seg: Segment.t)
     : Id.Map.t(int) => {
+  /* A paste can fill a hole or create one. Measure both the prefix and
+     the clipboard in source columns, where a hole stands for its owed
+     spaces. On screen a hole always occupies one column. */
+  let grout_width = (g: Grout.t) => Option.is_some(paste) ? g.spaces : 1;
+  let paste =
+    Option.map(
+      paste,
+      ~f=((prefix, fresh)) => {
+        let column =
+          walk_columns(
+            ~grout_width,
+            ~on_comment=(w, _) => Secondary.get_string(w.content),
+            prefix,
+          );
+        (column, fresh);
+      },
+    );
   let cols = ref(Id.Map.empty);
   walk_columns(
+    ~grout_width,
     ~paste?,
     seg,
     ~on_comment=(w, col) => {

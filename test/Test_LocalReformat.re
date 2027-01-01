@@ -309,6 +309,42 @@ let paste_tests = [
       run([Paste("let x = \"a\nb\" "), Paste("# foo\nbar # in x")]),
     )
   ),
+  test_case(
+    "a paste filling a hole aligns comments from either side",
+    `Quick,
+    () => {
+      let start = Action.Paste("let x = ");
+      let finish = Action.Paste("# foo\nbar # 1 in x");
+      let expected = "let x = # foo\n        bar # 1 in x";
+      check(string, "before the hole", expected, run([start, finish]));
+      check(
+        string,
+        "after the hole",
+        expected,
+        run([start, Move(End), finish]),
+      );
+    },
+  ),
+  test_case(
+    "a new hole before an existing comment does not start the paste",
+    `Quick,
+    () => {
+      let text =
+        run([
+          Paste("let x = # first\n        bar # "),
+          Paste("# foo\nbar # in x"),
+        ]);
+      check(
+        bool,
+        "second comment aligns on the continuation row",
+        true,
+        String.is_suffix(
+          text,
+          ~suffix="        bar # # foo\n              bar # in x",
+        ),
+      );
+    },
+  ),
   test_case("comment offsets include pasted closing shards", `Quick, () =>
     check(
       string,

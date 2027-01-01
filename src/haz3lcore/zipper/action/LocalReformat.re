@@ -162,12 +162,11 @@ let follow_pasted_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
       Relatives.tokens_before(before.relatives),
       original,
     );
-  let column = Indentation.end_column(prefix);
   let existing = all_piece_ids(original);
   let seg = Zipper.unselect_and_zip(z);
   let cols =
     Indentation.comment_columns(
-      ~paste=(column, p => !Id.Map.mem(existing, Piece.id(p))),
+      ~paste=(prefix, p => !Id.Map.mem(existing, Piece.id(p))),
       seg,
     )
     |> Id.Map.filter_keys(~f=id => !Id.Map.mem(existing, id));
