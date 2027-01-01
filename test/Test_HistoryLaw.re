@@ -377,8 +377,9 @@ module TutorialHistory = {
       after;
     };
     switch (step) {
-    | Edit =>
-      let edited = play(Edit(Paste(mark)), paste);
+    | Edit(n) =>
+      let text = Int.to_string(n);
+      let edited = play(Edit(Paste(text)), Globals(ActiveEditor(Paste(text))));
       if (String.equal(Test_Undo.text_of(m), Test_Undo.text_of(edited))) {
         QCheck.Test.fail_report("paste did not change the lesson");
       };
@@ -402,7 +403,7 @@ module TutorialHistory = {
       after;
     | Save
     | Add(_)
-    | GoToMode(_) => assert(false)
+    | Reply | Rename(_) | Delete | Panel(_) | GoToMode(_) => assert(false)
     };
   };
   let holds = steps =>

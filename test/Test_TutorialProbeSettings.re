@@ -143,7 +143,7 @@ let tests = (
           int,
           "startup adds no undo step",
           0,
-          Test_Undo.undo_len(ready),
+          List.length(ready.undo_stack),
         );
         check(
           bool,

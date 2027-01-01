@@ -21,6 +21,58 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
+  let slides_of = (~mode, model: t) =>
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      Option.some_if(EditorMode.equal(mode_of(model), mode), m)
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => None
+    };
+
+  let snapshot = (~next, model: t) => {
+    let slides = (wrap, m) => {
+      let removed =
+        Option.bind(slides_of(~mode=mode_of(model), next), ~f=next =>
+          ScratchMode.Model.removed_chat(~next, m)
+        );
+      (wrap(ScratchMode.Model.without_chats(m)), removed);
+    };
+    switch (model) {
+    | Scratch(m) => slides(s => Scratch(s), m)
+    | Documentation(m) => slides(s => Documentation(s), m)
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => (model, None)
+    };
+  };
+
+  let restore = (~from, ~removed, model: t): t => {
+    let slides =
+      ScratchMode.Persist.restore_chats(
+        ~live=slides_of(~mode=mode_of(model), from),
+        ~removed,
+      );
+    switch (model) {
+    | Scratch(m) => Scratch(slides("scratch", m))
+    | Documentation(m) => Documentation(slides("doc", m))
+    | Exercises(m) =>
+      let live =
+        switch (from) {
+        | Exercises(live) => Some(live)
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Config(_) => None
+        };
+      let restored = ExercisesMode.Model.with_present_editing(~live, m);
+      phys_equal(restored, m) ? model : Exercises(restored);
+    | Tutorial(_)
+    | Config(_) => model
+    };
+  };
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"
@@ -257,6 +309,66 @@ module Store = {
       };
     };
 
+  let active_agent = (model: Model.t) =>
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Code(c) => Some(c.agent)
+      | Drv(_) => None
+      }
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => None
+    };
+
+  /* A slide kept in memory shares the outgoing agent even across a rename. */
+  let replace_agent = (~old, agent, next: Model.t) => {
+    let replace = (m: ScratchMode.Model.t) => {
+      ...m,
+      scratchpads:
+        List.map(m.scratchpads, ~f=s =>
+          switch (s.kind) {
+          | Code(c) when phys_equal(c.agent, old) => {
+              ...s,
+              kind:
+                Code({
+                  ...c,
+                  agent,
+                }),
+            }
+          | Code(_)
+          | Drv(_) => s
+          }
+        ),
+    };
+    switch (next) {
+    | Scratch(m) => Model.Scratch(replace(m))
+    | Documentation(m) => Documentation(replace(m))
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => next
+    };
+  };
+
+  /* The assistant can only edit the visible slide. Retire its work before
+     saving a departure, whether by a page action or by history navigation. */
+  let leave = (~from, next) => {
+    let next =
+      switch (active_agent(from)) {
+      | None => next
+      | Some(old) =>
+        let present = id =>
+          Option.exists(active_agent(next), ~f=a =>
+            Id.Map.mem(a.chat_system.chat_map, id)
+          );
+        let idle = Agent.Update.release_if_missing(~present, old);
+        phys_equal(idle, old) ? next : replace_agent(~old, idle, next);
+      };
+    save_left(~from, next);
+    next;
+  };
+
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
     HazelDB.kv_clear();
@@ -338,6 +450,8 @@ module Update = {
           m,
         );
       Model.Exercises(m');
+    | (Scratch(AgentAction(_)), Exercises(_) | Tutorial(_) | Config(_)) =>
+      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
@@ -420,7 +534,7 @@ module Update = {
         action,
         model,
       );
-    Store.save_left(~from=model, updated.model);
+    let updated = {...updated, model: Store.leave(~from=model, updated.model)};
     /* Slide switches cancel the worker during update, before calculate
        queues the next batch. Even choosing the same slide can cancel it.
        Any pending cells kept in this mode must ask again when shown. */

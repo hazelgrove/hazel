@@ -54,6 +54,8 @@ module Model = {
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
+    /* Only a removed slide has no live conversation to come back to. */
+    removed: option((string, Agent.Persistent.t)),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -101,31 +103,6 @@ let push_entry =
 module Update = {
   open Updated;
 
-  /* Undo and redo replace the page without Editors.Update.update. What the
-     worker still evaluates is of the page left, and would be shown on this
-     one. */
-  let restore = (~from: Model.state, state: Model.state): Model.state => {
-    WorkerClient.cancel();
-    SampleAnchor.restore_focus();
-    /* The page snapshot predates work on other lessons, including
-       caret moves and test results. Save only after putting them back. */
-    let state =
-      switch (from.editors, state.editors) {
-      | (Tutorial(live), Tutorial(saved)) =>
-        let lesson = TutorialsMode.Model.get_current(saved);
-        {
-          ...state,
-          editors: Tutorial(TutorialsMode.Model.put_current(live, lesson)),
-        };
-      | (
-          Tutorial(_) | Scratch(_) | Documentation(_) | Config(_) | Exercises(_),
-          _,
-        ) => state
-      };
-    Editors.Store.save_left(~from=from.editors, state.editors);
-    Page.Model.keep_environment(~from, state);
-  };
-
   let refused = (message, model) => {
     JsUtil.show_history_toast(message);
     return_quiet(model);
@@ -146,6 +123,68 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
+  let snapshot = (~focus, ~next: Model.state, state: Model.state): Model.entry => {
+    let (editors, removed) =
+      Editors.Model.snapshot(~next=next.editors, state.editors);
+    {
+      state: slim({...state, editors}),
+      focus,
+      removed,
+    };
+  };
+
+  let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
+    let (source, destination) =
+      undo
+        ? (model.undo_stack, model.redo_stack)
+        : (model.redo_stack, model.undo_stack);
+    switch (source) {
+    | [] => refused(undo ? "Nothing to undo" : "Nothing to redo", model)
+    | [x, ..._] when other_lesson(model.current, x.model.state) =>
+      refused(undo ? "The next undo is on another slide" : "The next redo is on another slide", model)
+    | [{ model: entry, _ } as x, ...rest] =>
+      Haz3lcore.FocusEffect.restore(entry.focus);
+      WorkerClient.cancel();
+      SampleAnchor.restore_focus();
+      let from = model.current;
+      let state = entry.state;
+    /* The page snapshot predates work on other lessons, including
+       caret moves and test results. Save only after putting them back. */
+    let state =
+      switch (from.editors, state.editors) {
+      | (Tutorial(live), Tutorial(saved)) =>
+        let lesson = TutorialsMode.Model.get_current(saved);
+        {
+          ...state,
+          editors: Tutorial(TutorialsMode.Model.put_current(live, lesson)),
+        };
+      | (
+          Tutorial(_) | Scratch(_) | Documentation(_) | Config(_) | Exercises(_),
+          _,
+        ) => state
+      };
+
+      let current =
+        Page.Update.restore(
+          ~schedule_action,
+          ~from=model.current,
+          ~removed=entry.removed,
+          state,
+        );
+      let left = snapshot(~focus, ~next=current, model.current);
+      let destination = push_entry({...x, model: left}, destination);
+      {
+        ...x,
+        model:
+          Model.{
+            current,
+            undo_stack: undo ? rest : destination,
+            redo_stack: undo ? destination : rest,
+          },
+      };
+    };
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
@@ -158,60 +197,8 @@ module Update = {
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
-    | Globals(Undo) =>
-      switch (model.undo_stack) {
-      | [] => refused("Nothing to undo", model)
-      | [x, ..._] when other_lesson(model.current, x.model.state) =>
-        refused("The next undo is on another slide", model)
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: restore(~from=model.current, x.model.state),
-            undo_stack: rest,
-            redo_stack:
-              push_entry(
-                {
-                  ...x,
-                  model:
-                    Model.{
-                      state: slim(model.current),
-                      focus,
-                    },
-                },
-                model.redo_stack,
-              ),
-          },
-        };
-      }
-    | Globals(Redo) =>
-      switch (model.redo_stack) {
-      | [] => refused("Nothing to redo", model)
-      | [x, ..._] when other_lesson(model.current, x.model.state) =>
-        refused("The next redo is on another slide", model)
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: restore(~from=model.current, x.model.state),
-            undo_stack:
-              push_entry(
-                {
-                  ...x,
-                  model:
-                    Model.{
-                      state: slim(model.current),
-                      focus,
-                    },
-                },
-                model.undo_stack,
-              ),
-            redo_stack: rest,
-          },
-        };
-      }
+    | Globals(Undo) => navigate(~schedule_action, ~focus, ~undo=true, model)
+    | Globals(Redo) => navigate(~schedule_action, ~focus, ~undo=false, model)
     /* An undo entry holds the page, not what the store has for the other
        modes and the slides not opened, all of which an import replaces. So
        what came before it cannot be brought back. */
@@ -247,11 +234,7 @@ module Update = {
           push_entry(
             {
               ...current,
-              model:
-                Model.{
-                  state: slim(model.current),
-                  focus,
-                },
+              model: snapshot(~focus, ~next=current.model, model.current),
             },
             model.undo_stack,
           );

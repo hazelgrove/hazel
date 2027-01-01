@@ -76,6 +76,14 @@ let return_quiet =
   };
 };
 
+/* The update as an undo step exactly if undo would take something back. A step
+   that takes nothing back would still bury the last edit and clear redo. */
+let step_if_changed =
+    (equal: ('b, 'b) => bool, before: 'b, after: 'b, updated: t('a)): t('a) => {
+  ...updated,
+  historic: !equal(before, after),
+};
+
 exception InvalidAction;
 
 let raise_invalid_action = _ => {

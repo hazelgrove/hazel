@@ -57,7 +57,7 @@ module Settings: {
     config: panel_state,
   };
   let init_by_mode: by_mode;
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     by_mode,
     problems: problems_settings,

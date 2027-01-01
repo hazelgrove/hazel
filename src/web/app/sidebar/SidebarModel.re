@@ -13,7 +13,7 @@ module Settings = {
     | DebugInfo
     | Settings;
 
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type problem_category =
     Haz3lcore.ProblemCollection.problem_category =
       | Syntax | Hole | Static | Warning | Projector;
@@ -83,7 +83,7 @@ module Settings = {
   let category_row_cls = category_cls;
   let category_section_cls = category_cls;
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type problems_settings = {
     /* Collapsed category sections keyed by `(editor_label, category)` so
        each editor group has its own per-category collapse state.
@@ -199,7 +199,7 @@ module Settings = {
      mode's sidebar and leaves the one being left as it was. On first visit
      only Tutorial opens a sidebar (its task reference). Per-field defaults
      let a blob written before a mode existed still load. */
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type by_mode = {
     [@sexp.default tutorial_default] [@yojson.default tutorial_default]
     tutorial: panel_state,
@@ -268,7 +268,7 @@ module Settings = {
     );
   };
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     [@sexp.default init_by_mode] [@yojson.default init_by_mode]
     by_mode,

@@ -10,6 +10,9 @@ module Model: {
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
+  let snapshot: (~next: t, t) => (t, option((string, Agent.Persistent.t)));
+  let restore:
+    (~from: t, ~removed: option((string, Agent.Persistent.t)), t) => t;
   let mode_string: t => string;
   let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;
@@ -39,8 +42,8 @@ module Store: {
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
   let link_followed: Model.t => unit;
-  /* Saves what left the screen when `from` became the given model. */
-  let save_left: (~from: Model.t, Model.t) => unit;
+  /* Retires work on the departing slide and saves what left the screen. */
+  let leave: (~from: Model.t, Model.t) => Model.t;
   let reset:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
 };

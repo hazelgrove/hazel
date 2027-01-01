@@ -15,9 +15,9 @@ type t =
       Message.Model.t,
       AgentModel.llm_error_origin,
     )
-  | RetryApiError(Haz3lcore.Id.t, int)
-  | DoRetryApiSend(Haz3lcore.Id.t, int)
-  | RetryEmptyResponse(Haz3lcore.Id.t, int)
+  | RetryApiError(Haz3lcore.Id.t, int, int)
+  | DoRetryApiSend(Haz3lcore.Id.t, int, int)
+  | RetryEmptyResponse(Haz3lcore.Id.t, int, int)
   | LoadTimelineSegment(Haz3lcore.Segment.t, int)
   | RestoreOriginal
   | LoadSegmentIntoEditor(Haz3lcore.Segment.t)

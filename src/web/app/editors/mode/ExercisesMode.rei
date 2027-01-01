@@ -36,6 +36,7 @@ module Model: {
   let exercise_of_spec:
     (~settings: 'a, ~instructor_mode: bool, exercise_spec) => exercise;
   let get_current: t => exercise;
+  let with_present_editing: (~live: option(t), t) => t;
   let get_exercise_module_name: exercise => string;
   let export_exercise_module: exercise => string;
   let export_transitionary_module: exercise => string;
