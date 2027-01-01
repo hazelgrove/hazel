@@ -71,6 +71,18 @@ let by_a_name = [
 ];
 let rows = [
   row(
+    "the type of a pair of units",
+    "",
+    "fun (f:? -> {type T;let x:T},p:□) -> let _:f(p).T=f((),()).x in 0",
+    "((),())",
+  ),
+  row(
+    "the type of a pair of units on the right",
+    "",
+    "fun (f:? -> {type T;let x:T},p:□) -> let _:f((),()).T=f(p).x in 0",
+    "((),())",
+  ),
+  row(
     "the label and type of a projected field",
     "",
     "type P=(□,b=Int) in fun (p:P,f:P -> {type T;let x:T}) -> let _:f(p).T=f(a=p.a,b=p.b).x in 0",
@@ -874,6 +886,7 @@ let tuple_calls = {
   let* (ty, x, y) =
     oneof_list([
       ("()", "p", "()"),
+      ("((),())", "p", "(),()"),
       ("(a=Int)", "p", "a=p.a"),
       ("(a=Int,b=Int)", "p", "a=p.a,b=p.b"),
       ("(a=Int,b=Int)", "a=p.a,b=p.b", "a=p.a,b=p.b"),
@@ -953,8 +966,12 @@ let labeled_call_input = (infos: Statics.Map.t) =>
                  Option.is_some(TupleEntry.known_label_name(e))
                ) =>
            Some(Typ.has_unknown(Typ.head(ctx, ana)))
+         /* This aim needs both a surviving written tuple label and
+            the argument expression's expected type as evidence. */
          | _ => None
          }
+       /* Only a direct call of f identifies the generated call site.
+          Other syntax cannot witness that this call survived erasure. */
        | _ => None
        }
      );
@@ -1004,21 +1021,24 @@ let law = {
           ),
       gen,
     ),
-    draw => {
-      Option.iter(
-        hole_adds_no_error(draw),
-        ~f=((infos, gone)) => {
-          QuickAndSlow.reach(holds);
-          Option.iter(labeled_call_input(infos), ~f=hole =>
-            QuickAndSlow.reach(hole ? unknown : known)
-          );
-          if (counts_as_several(gone)) {
-            QuickAndSlow.reach(several);
-          };
-        },
-      );
-      true;
-    },
+    QuickAndSlow.count_applicable(
+      (checked, draw) => {
+        Option.iter(
+          hole_adds_no_error(draw),
+          ~f=((infos, gone)) => {
+            QuickAndSlow.reach(checked);
+            Option.iter(labeled_call_input(infos), ~f=hole =>
+              QuickAndSlow.reach(hole ? unknown : known)
+            );
+            if (counts_as_several(gone)) {
+              QuickAndSlow.reach(several);
+            };
+          },
+        );
+        true;
+      },
+      holds,
+    ),
   );
 };
 
@@ -1173,6 +1193,13 @@ let known_inputs =
         },
       );
       check("f(p).T", "f(q).T", Some(true));
+      List.iter(
+        ["f(()).T", "f((),()).T", "f(a=p.a,b=p.b).T"],
+        ~f=right => {
+          check("f(p).T", right, Some(true));
+          check(~casts=true, "f(p).T", right, None);
+        },
+      );
       check("f(a=1,b=2).T", "f(1,2).T", None);
       check("f(a=1,1,2).T", "f(1,2,1).T", None);
       check("f(1).T", "f(2).T", None);

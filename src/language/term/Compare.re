@@ -89,7 +89,19 @@ let argument_slots = (s, ~used, types, n) => {
     List.filter_map(types, ~f=v =>
       switch (head_of(s, v)) {
       | Prod({ entries, _ }) => Some(Lazy.force(entries))
-      | _ => None
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Label(_)
+      | Variable(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Abs(_)
+      | Poly(_)
+      | Sig(_)
+      | Hidden(_)
+      | Applied(_) => None
       }
     );
   if (List.exists(products, ~f=List.exists(~f=Part.is_open))) {
@@ -100,9 +112,10 @@ let argument_slots = (s, ~used, types, n) => {
     List.map(es, ~f=(e: Part.entry(value)) => TupleEntry.value(e.value)),
   );
   switch (products) {
-  | [] => Some(List.init(n, ~f=_ => ([], [])))
-  | _ when List.exists(products, ~f=es => List.length(es) != n) => None
-  | _ => Some(List.map(List.transpose_exn(products), ~f=slot))
+  | [] => Some((false, List.init(n, ~f=_ => ([], []))))
+  | [_, ..._] =>
+    List.exists(products, ~f=es => List.length(es) != n)
+      ? None : Some((true, List.map(List.transpose_exn(products), ~f=slot)))
   };
 };
 
@@ -118,7 +131,10 @@ let projection = (s, q, (_, types), x: TupleEntry.t(path)) =>
         | _ => true
         }
       )
-      |> Option.first_some(_, List.hd(types));
+      |> Option.first_some(_, List.hd(types))
+      /* With no product constraint the receiver is unknown. Its
+         positional fields are unknown too, even at the next depth. */
+      |> Option.first_some(_, Lazy.force(q.typ));
     Grammar.Unlabeled(at_root(Nobody, lazy(typ)));
   };
 
@@ -127,7 +143,7 @@ let tuple_argument = (s, ~used, types, xs, q: path) => {
   let n = List.length(xs);
   Option.bind(
     argument_slots(s, ~used, types, n),
-    ~f=slots => {
+    ~f=((has_product, slots)) => {
       let entry = ((claims, types), (x, y)) => {
         let (a, b) = (
           TupleEntry.value_claim(x),
@@ -143,16 +159,36 @@ let tuple_argument = (s, ~used, types, xs, q: path) => {
         List.map2_exn(slots, List.zip_exn(xs, ys), ~f=entry) |> all;
       switch (q.root) {
       | Tuple(ys) => List.length(ys) == n ? compare(ys) : None
-      | _ =>
-        let by_fields = () =>
+      | Module(_)
+      | Ended(_)
+      | The(_)
+      | Literal(_)
+      | Unfinished(_)
+      | Nobody =>
+        let project = () =>
           compare(List.map2_exn(slots, xs, ~f=projection(s, q)));
         switch (Option.map(Lazy.force(q.typ), ~f=head_of(s))) {
-        | Some(Prod(_)) => by_fields()
-        /* Even for (), only a filling can say that q has this shape. */
-        | Some(Unknown(_)) when !s.casts =>
-          used := true;
-          by_fields();
-        | _ => None
+        /* Without a product constraint even the arity depends on the
+           hole. A cast needs an answer that holds for every filling. */
+        | Some(Unknown(_)) when !has_product =>
+          if (s.casts) {
+            None;
+          } else {
+            used := true;
+            project();
+          }
+        | Some(Prod(_) | Unknown(_)) => project()
+        | Some(
+            Atom(_) | DrvQuoteTy(_) | Label(_) | Variable(_) | List(_) |
+            Arrow(_) |
+            Sum(_) |
+            Abs(_) |
+            Poly(_) |
+            Sig(_) |
+            Hidden(_) |
+            Applied(_),
+          )
+        | None => None
         };
       };
     },
@@ -729,6 +765,9 @@ let run = (~branching=?, s, question): answer => {
           switch (p.root, q.root) {
           | (Tuple(xs), _) => tuple_argument(s, ~used, types, xs, q)
           | (_, Tuple(ys)) => tuple_argument(s, ~used, types, ys, p)
+          /* Only a written Tuple supplies entries to decompose.
+             For any two other roots, either the types force a unique
+             value or same_path must decide by their roots and steps. */
           | _ =>
             switch (unique(s, inputs, p, q)) {
             | Some(_) as yes => yes
