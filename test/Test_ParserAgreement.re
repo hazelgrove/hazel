@@ -369,7 +369,9 @@ let words = e =>
   |> ReadBack.whole_symbols
   |> List.filter(~f=t =>
        !Token.is_projector_invoke(t)
-       && !List.mem(["(", ")", "()", "?", "¿"], t, ~equal=String.equal)
+       /* The lexer returns a unit as one token. Only grouping parentheses
+          and the placement of holes may differ. */
+       && !List.mem(["(", ")", "?", "¿"], t, ~equal=String.equal)
      )
   /* Menhir drops the spelling of numbers (007 becomes 7). */
   |> List.map(~f=t =>
@@ -1349,6 +1351,17 @@ let beside_hole =
     () => {
       let good = "fun x : A ⧖ B -> 1";
       check_disagreement(~allowed=true, good, good);
+      List.iter(
+        [
+          ("fun () : A ⧖ B -> 1", "fun ? : A ⧖ B -> 1"),
+          ("fun x : A ⧖ () -> 1", "fun x : A ⧖ ? -> 1"),
+          ("x : {let x : A ⧖ ()}", "x : {let x : A ⧖ ?}"),
+        ],
+        ~f=((text, changed)) => {
+          check_disagreement(~allowed=true, text, text);
+          check_disagreement(text, changed);
+        },
+      );
       Alcotest.(check(bool))(
         "a moved probe preserves neighbouring literals",
         false,
