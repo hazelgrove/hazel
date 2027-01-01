@@ -1048,11 +1048,12 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | None => "(static error)"
     }
   | InfoExp({ ana, cls, user_term, _ } as exp) =>
-    switch (Mark.highest(marks)) {
-    | Some(m) =>
+    switch (Mark.for_display(marks)) {
+    | [] => "(static error)"
+    | [_, ..._] as ms =>
       String.concat(
         ~sep="; ",
-        List.map([m, ...Mark.beside_members(marks)], ~f=m =>
+        List.map(ms, ~f=m =>
           exp_mark_to_string(
             ~cls,
             ~term=user_term,
@@ -1062,26 +1063,20 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
           )
         ),
       )
-    | None => "(static error)"
     }
   | InfoPat({ ctx, ana, cls, _ }) =>
     pat_marks_to_string(~cls, ctx, ana, marks)
   | InfoTyp({ ctx, cls, expects, _ }) =>
-    switch (marks) {
+    switch (Mark.for_display(marks)) {
     | [] => "(static error)"
-    | ms =>
-      switch (Mark.highest(ms)) {
-      | Some(m) =>
-        let show =
-          typ_mark_string(
-            ~as_root=Cls.equal(cls, Typ(ModuleRef)),
-            ~projection=TypExpectation.equal(expects, EntryExpected),
-            ctx,
-          );
-        List.map([m, ...Mark.beside_members(ms)], ~f=show)
-        |> String.concat(~sep="; ");
-      | None => ""
-      }
+    | [_, ..._] as ms =>
+      let show =
+        typ_mark_string(
+          ~as_root=Cls.equal(cls, Typ(ModuleRef)),
+          ~projection=TypExpectation.equal(expects, EntryExpected),
+          ctx,
+        );
+      List.map(ms, ~f=show) |> String.concat(~sep="; ");
     }
   | InfoTPat(_) =>
     switch (marks) {
