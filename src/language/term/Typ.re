@@ -6948,8 +6948,9 @@ and match_within = (~ctx, ~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Erased(_) | Hole(_))
-        | None => e1
+        | Some(Internal | Erased(_) | Hole(_)) => e1
+        /* Only a label hole lines up with it, and stands for no label. */
+        | None => Unlabeled(match_synswitch(ty1, ty2))
         }
       | (Labeled(_, { term: Label(_), _ }, _), Unlabeled(_)) => e1
       };

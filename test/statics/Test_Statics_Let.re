@@ -719,12 +719,14 @@ let sibling_program = {
   open QCheck.Gen;
   let* layers = list_size(int_range(0, 4), int_range(0, 2));
   let* inner = bool;
-  let+ shape = int_range(0, 3);
+  let+ shape = int_range(0, 5);
   let pair =
     switch (shape) {
     | 0 => ("(? : T)", "(a : String, b)")
     | 1 => ("(y=1, x=true)", "(x=a : String, y=b)")
     | 2 => ("(true, 1)", "(a : String, ?=b)")
+    | 3 => ("(true, ?=(1, 2))", "(a : String, (b, _))")
+    | 4 => ("(true, ?=[1])", "(a : String, [b])")
     | _ =>
       inner
         ? ("(true, [1])", "(a : String, [b])")
@@ -850,6 +852,11 @@ let tests = (
       2,
       "a label hole keeps the type of an unlabeled sibling",
       "let t=(true,1) in let (a:String,?=b)=t in b&&true",
+    ),
+    reports_errors(
+      2,
+      "a label hole in the value keeps the types of nested siblings",
+      "let t = (true, ?=(1, 2)) in let (a:String, (b, c)) = t in b && true",
     ),
     reports_errors(
       1,
