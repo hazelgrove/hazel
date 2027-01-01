@@ -142,6 +142,8 @@ let parse_table_tests = {
                 (continue, ty) => {
                   switch (ty.term) {
                   | Unknown(Hole(Invalid(_))) => found := true
+                  /* Only this invalid hole marks failed resolution.
+                     The walk still visits every type's children. */
                   | _ => ()
                   };
                   continue(ty);
