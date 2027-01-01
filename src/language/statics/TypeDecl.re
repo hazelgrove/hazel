@@ -431,15 +431,16 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               |> Option.value_map(~default=keep(), ~f=TupleEntry.value);
             | MayBeTuple => keep()
             | NoTuple =>
-              switch (receiver.term) {
-              /* A view through ? can hide the selected field. Only the
-                 selection depends on which field that view reveals. */
-              | Path(Narrow(_, t)) when Typ.is_unknown(Typ.head(ctx, t)) =>
-                Typ.temp(Unknown(Internal))
-              /* Only an explicit view can erase the receiver's type here.
-                 Every other unresolved step keeps its original path. */
-              | _ => keep()
-              }
+              /* A later view can restore the tuple type, but cannot
+                 recover the field identity erased by an earlier ?. */
+              let rec erased = p =>
+                switch (Typ.strip_wrappers(p).term) {
+                | Path(Narrow(inner, t)) =>
+                  Typ.is_unknown(Typ.head(ctx, t)) || erased(inner)
+                /* Only consecutive views describe this receiver. */
+                | _ => false
+                };
+              erased(receiver) ? Typ.temp(Unknown(Internal)) : keep();
             };
           /* Infer labels only on a written tuple. Closing the receiver
              can also expose a tuple that already has its own labels. */
