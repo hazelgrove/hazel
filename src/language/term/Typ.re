@@ -455,16 +455,33 @@ let rec strip_wrappers = (ty: t): t =>
   | TypeMember(_) => ty
   };
 
-/* With a module to its left, a dot reads a value spelling.
-   The parser may already have recognized `Int` or `Void` as a
-   type token. That reading still applies in a type position. */
-let module_root_name = (term: term) =>
+/* A module root or a sum constructor can be spelled with a token
+   that the type parser already read as a built-in type. */
+let name_token = (term: term) =>
   switch (term) {
   | Var(name) => Some(name)
   | Atom(cls) => Some(TyVar.of_written(BaseAtom.atom_token(cls)))
   | Sum([]) => Some(TyVar.of_written(BaseAtom.void_token))
   | DrvQuoteTy(s) => Some(TyVar.of_written(DrvSort.to_string(s)))
-  | _ => None
+  | Sum([_, ..._])
+  | TypParamAp(_)
+  | TypeMember(_)
+  | Unknown(_)
+  | Deferral
+  | Label(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | Path(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sig(_) => None
   };
 
 /* The root of a written module path is a value occurrence. Each
@@ -487,9 +504,7 @@ let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
             ~in_type=below(scope),
             (go, p) => {
               let (term, rewrap) = unwrap(p);
-              switch (
-                Option.bind(module_root_name(term), ~f=TyVar.as_written)
-              ) {
+              switch (Option.bind(name_token(term), ~f=TyVar.as_written)) {
               | Some(x) =>
                 let y = root(scope, x);
                 String.equal(x, y) ? p : Var(TyVar.of_written(y)) |> rewrap;
@@ -5215,7 +5230,7 @@ let rec resolve_vars =
         | Parens(_)
         | Projector(_) => go(p)
         | _ =>
-          switch (module_root_name(term)) {
+          switch (name_token(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)
           | Some(x) =>
             switch (Ctx.lookup_root_in_term(ctx, x)) {
