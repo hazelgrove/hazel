@@ -626,8 +626,11 @@ let tab_adds_each_missing_opener = (z: Zipper.t): bool =>
   List.for_all(positions(z), ~f=z =>
     switch (CompletionQuery.tab_action(z)) {
     | Some(ApplyCompletion(One(_)) as tab) => Result.is_ok(go(z, tab))
-    | Some(_)
+    | Some(ApplyCompletion(Next))
     | None => true
+    /* Only a local edit or a single-tile plan can accept a chip. Any
+       other dispatch would bypass the promise this law checks. */
+    | Some(_) => false
     }
   );
 
