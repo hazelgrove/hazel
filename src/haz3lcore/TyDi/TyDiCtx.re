@@ -238,38 +238,64 @@ module For_testing = {
   };
 };
 
-/* Check only the names that already match the spelling. As in direct,
-   Boolean literals and constructors in expressions admit implicit typfuns. */
-let accepts_name = (~pattern, ~ap_result, scope, name, ty) => {
-  /* An implicit type function wraps the whole constructor call. */
-  let expected = Option.value(ap_result, ~default=ty);
-  let at_head = ty => Option.is_some(ap_result) ? head_type(ty) : ty;
-  let intro = () => ImplicitQuantification.under_typfuns(scope, expected);
+/* Check the call with holes for supplied values. The ordinary application
+   rules instantiate type arguments and compute the remaining parameter
+   type from the labels and deferrals. */
+let call_fits = (ctx, name, { arguments, expected }: Info.application) => {
+  module Make = IdTagged.FreshGrammar.Exp;
+  let head =
+    Token.is_ctr(name) ? Make.constructor(name, None) : Make.var(name);
+  let argument = e => Exp.is_deferral(e) ? e : Make.empty_hole();
+  let call =
+    List.fold(arguments, ~init=head, ~f=(fn, arg) =>
+      switch ((arg: Info.argument)) {
+      | ValueArgument => Make.ap(Forward, fn, Make.empty_hole())
+      | TypeArgument(ty) => Make.typ_ap(fn, ty)
+      | PartialArguments(args) =>
+        Exp.fresh(
+          DeferredAp(fn, List.map(args, ~f=TupleEntry.map(argument))),
+        )
+      }
+    );
+  let (_, _, m) =
+    Statics.uexp_to_info_map(
+      ~ctx,
+      ~ana=expected,
+      ~ancestors=[],
+      call,
+      Id.Map.empty,
+    );
+  List.is_empty(Statics.Map.error_ids(m));
+};
+
+/* Check only the names that already match the spelling. */
+let accepts_name =
+    (~pattern, ~ap_result: option(Info.application), scope, name, ty) =>
   switch (pattern, ap_result) {
-  | (true, Some(result)) =>
+  | (true, Some({ expected, _ })) =>
     Token.is_ctr(name)
-    && Option.is_some(applied_result(pat_position(scope), name, result))
+    && Option.is_some(applied_result(pat_position(scope), name, expected))
   | (true, None) =>
     Token.is_bool(name)
       ? Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)))
       : ctr_fits(pat_position(scope), name, ty)
-  | (false, None | Some(_)) =>
+  | (false, Some(call)) =>
+    !Token.is_bool(name) && call_fits(scope, name, call)
+  | (false, None) =>
+    let intro = () => ImplicitQuantification.under_typfuns(scope, ty);
     if (Token.is_bool(name)) {
       let (scope, ty) = intro();
-      Option.is_none(ap_result)
-      && Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)));
+      Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)));
     } else {
       switch (Ctx.lookup_value(scope, name)) {
-      | Some(Variable({ typ, _ })) =>
-        Typ.is_consistent(scope, at_head(expected), typ)
+      | Some(Variable({ typ, _ })) => Typ.is_consistent(scope, ty, typ)
       | Some(Constructor(_)) =>
         let (scope, ty) = intro();
-        ctr_fits(exp_position(scope), name, at_head(ty));
+        ctr_fits(exp_position(scope), name, ty);
       | None => false
       };
-    }
+    };
   };
-};
 
 let bound_constructor_aps =
     (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {

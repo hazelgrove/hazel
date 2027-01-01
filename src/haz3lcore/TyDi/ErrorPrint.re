@@ -334,7 +334,7 @@ let correction =
     (
       ~ctx,
       ~ana=?,
-      ~ap_result: option(Typ.t)=None,
+      ~ap_result: option(Info.application)=None,
       ~kind_use=TypKind.Expect(Type),
       cls: Cls.t,
       name,
@@ -642,7 +642,7 @@ let hidden_type = (error: Mark.hidden_error) =>
 
 let core_mark_string =
     (
-      ~ap_result: option(Typ.t)=None,
+      ~ap_result: option(Info.application)=None,
       ~cls: Cls.t,
       ctx: Ctx.t,
       ana: Typ.t,

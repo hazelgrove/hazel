@@ -265,9 +265,29 @@ type checked_items = {
 type application =
   | BeforeDot
   | Unapplied
-  | TypeArgument(Typ.t)
-  | Direct(Typ.t, Typ.t)
-  | Deferred(Typ.t, Typ.t);
+  | TypeArgument(Typ.t, Info.application)
+  | Direct(Typ.t, Info.application)
+  | Deferred(Typ.t, Info.application);
+
+let application =
+  fun
+  | TypeArgument(_, call)
+  | Direct(_, call)
+  | Deferred(_, call) => Some(call)
+  | BeforeDot
+  | Unapplied => None;
+
+let applying = (head, ana, arg): Info.application =>
+  switch (application(head)) {
+  | None => {
+      arguments: [arg],
+      expected: ana,
+    }
+  | Some(call) => {
+      ...call,
+      arguments: [arg, ...call.arguments],
+    }
+  };
 
 let directly_applied =
   fun
@@ -281,7 +301,7 @@ let constructor_target = (head, ana) =>
   switch (head) {
   | BeforeDot
   | Unapplied => ana
-  | TypeArgument(target)
+  | TypeArgument(target, _)
   | Direct(target, _)
   | Deferred(target, _) => target
   };
@@ -1133,16 +1153,7 @@ and uexp_to_info_map_core =
       syn_ty,
       marks,
       ana,
-      /* An unbound head synthesizes against any_fn. The surrounding call
-         still constrains which spelling could replace that head. */
-      ap_result:
-        switch (ap_head) {
-        | Direct(_, result)
-        | Deferred(_, result) => Some(result)
-        | BeforeDot
-        | Unapplied
-        | TypeArgument(_) => None
-        },
+      ap_result: application(ap_head),
       message,
       warnings,
       ctx,
@@ -3914,7 +3925,12 @@ and uexp_to_info_map_core =
 
         let (fn_ana, lookup) = fn_ana(ctx, ana, fn);
         let (fn, fn_elab, m) =
-          go(~ana=fn_ana, ~ap_head=Direct(lookup, ana), fn, m);
+          go(
+            ~ana=fn_ana,
+            ~ap_head=Direct(lookup, applying(ap_head, ana, ValueArgument)),
+            fn,
+            m,
+          );
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -3981,7 +3997,11 @@ and uexp_to_info_map_core =
       let (fn, fn_elab, m) =
         go(
           ~ana=typfn_ana,
-          ~ap_head=TypeArgument(constructor_target(ap_head, ana)),
+          ~ap_head=
+            TypeArgument(
+              constructor_target(ap_head, ana),
+              applying(ap_head, ana, TypeArgument(utyp)),
+            ),
           fn,
           m,
         );
@@ -4064,11 +4084,17 @@ and uexp_to_info_map_core =
       let custom_statics = custom_statics_of_head(ctx, fn);
 
       let (fn_ana, lookup) = fn_ana(ctx, ana, fn);
-      /* Deferring arguments changes the input of the resulting function
-         but leaves its output the same as the callee's. */
-      let (_, output) = MatchedTyp.arrow_tolerant(ctx, ana);
       let (fn, fn_elab, m) =
-        go(~ana=fn_ana, ~ap_head=Deferred(lookup, output), fn, m);
+        go(
+          ~ana=fn_ana,
+          ~ap_head=
+            Deferred(
+              lookup,
+              applying(ap_head, ana, PartialArguments(args)),
+            ),
+          fn,
+          m,
+        );
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       /* As for a tuple */
@@ -6396,7 +6422,10 @@ and upat_to_info_map =
       );
     let info: Info.pat = {
       cls,
-      ap_result: Option.map(ap_head, ~f=snd),
+      ap_result:
+        Option.map(ap_head, ~f=((_, expected)) =>
+          applying(Unapplied, expected, ValueArgument)
+        ),
       syn_ty,
       marks,
       ana,

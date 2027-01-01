@@ -95,7 +95,7 @@ let not_found =
       ~view_type,
       ~ctx,
       ~ana=?,
-      ~ap_result: option(Typ.t)=None,
+      ~ap_result: option(Info.application)=None,
       ~kind_use=?,
       cls,
       name,
@@ -300,7 +300,7 @@ let for_label_view = (label: option(LabeledTuple.label)): list(Node.t) =>
 
 let core_mark_err_view =
     (
-      ~ap_result: option(Typ.t)=None,
+      ~ap_result: option(Info.application)=None,
       ~globals,
       ~show_type_colon=true,
       ~introduced_labels: list(LabeledTuple.label),

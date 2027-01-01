@@ -465,9 +465,23 @@ let an_applied_pattern_finds_the_constructor = ((stem, pos)) => {
   suggests_only(name, code);
 };
 
-/* An equally close alternative returns Bool instead of Int, or still
-   takes a type argument after the deferred slot has been filled. */
-let an_application_finds_the_only_fit = ((stem, pos)) => {
+/* Two equally close functions differ in the result of the whole call. */
+let calls = [
+  ("(x) = 1", "(x) = true", "Int", "(1)"),
+  ("(x : Int) = 1", "(x : Int) = true", "Int -> Int", "(_)"),
+  ("(x : Int) = 1", "(x : Bool) = 1", "Int -> Int", "(_)"),
+  ("(x) = fun y -> 1", "(x) = fun y -> true", "Int", "(1)(2)"),
+  (
+    " = typfun a -> fun (x : a) -> x",
+    " = typfun a -> fun (x : a) -> true",
+    "Int",
+    "@<Int>(1)",
+  ),
+];
+
+/* A deletion finds the only binding that fits after all applications. */
+let an_application_finds_the_only_fit =
+    (((stem, pos), (good, bad, expected, args))) => {
   let name = "StudentX_" ++ stem;
   let typo = Token.rm_nth(name, pos + 1);
   let fn = String.uncapitalize(name);
@@ -475,21 +489,16 @@ let an_application_finds_the_only_fit = ((stem, pos)) => {
   suggests_only(
     fn,
     Printf.sprintf(
-      "let %s(x) = 1 in let %sQ(x) = true in let y : Int = %s(1) in y",
+      "let %s%s in let %sQ%s in let y : %s = %s%s in y",
       fn,
+      good,
       call,
+      bad,
+      expected,
       call,
+      args,
     ),
   )
-  && suggests_only(
-       fn,
-       Printf.sprintf(
-         "let %s(x : Int) = 1 in let %sQ(x : Int) = true in let y : Int -> Int = %s(_) in y",
-         fn,
-         call,
-         call,
-       ),
-     )
   && suggests_only(
        name,
        Printf.sprintf(
@@ -506,7 +515,15 @@ let application_law =
     ~quick=3,
     ~count=60,
     "an_application_finds_the_only_fit",
-    omitted_letter,
+    QCheck.pair(
+      omitted_letter,
+      QCheck.oneof_list(
+        ~print=
+          ((good, bad, ty, args)) =>
+            String.concat(~sep=" ", [good, bad, ty, args]),
+        calls,
+      ),
+    ),
     an_application_finds_the_only_fit,
   );
 
@@ -666,6 +683,25 @@ let tests = [
           );
           check_has("type T = + Read(Int) in Reed(1)", "Did you mean Read?");
         },
+      ),
+      test_case("a nested call uses the final expected result", `Quick, () =>
+        says(
+          "let foo(x : Int) = fun (y : Int) -> true in let z : Int = fo(1)(2) in z",
+          "Variable fo is not bound",
+        )
+      ),
+      test_case(
+        "a type application uses the final expected result", `Quick, () =>
+        says(
+          "let foo = typfun a -> fun (x : a) -> true in let y : Int = fo@<Int>(1) in y",
+          "Variable fo is not bound",
+        )
+      ),
+      test_case("a partial call checks the remaining input", `Quick, () =>
+        says(
+          "let foo(x : Bool) = 1 in let y : Int -> Int = fo(_) in y",
+          "Variable fo is not bound",
+        )
       ),
       test_case("a partial call keeps the expected output", `Quick, () =>
         says(

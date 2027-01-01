@@ -84,6 +84,19 @@ type program = {
   probe_targets: SubexpProbeTargets.t /* At least the probes inside it */
 };
 
+/* From the head out to the call whose result has the expected type. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type argument =
+  | ValueArgument
+  | TypeArgument(Typ.t)
+  | PartialArguments(list(TupleEntry.t(Exp.t)));
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type application = {
+  arguments: list(argument),
+  expected: Typ.t,
+};
+
 /* user_term, elab_term, co_ctx and probe_targets are of the expression as it
    is written, on its own: the inspector, the rules for what is around it,
    renaming and warnings read those. `program` is for what starts from the
@@ -101,7 +114,7 @@ type exp = {
      are the `typfun`'s, the context around that. */
   typ_ctx: Ctx.t,
   ana: Typ.t, /* Parental type expectations  */
-  ap_result: option(Typ.t), /* Expected output at a direct or partial call. */
+  ap_result: option(application),
   /* For a containing module still being checked. Where the expression
      disagrees with its signature, its type as defined and with those
      members left unknown to the items that follow. */
@@ -130,7 +143,7 @@ type pat = {
   typ_co_ctx: CoCtx.t, /* what the types written in the pattern use */
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
-  ap_result: option(Typ.t), /* Scrutinee type at the head of C(p). */
+  ap_result: option(application), /* Scrutinee type at the head of C(p). */
   syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
   marks: list(Mark.t),
   cls: Cls.t,
