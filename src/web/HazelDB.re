@@ -86,7 +86,8 @@ type tab = {
   mutable writing: batch,
   mutable queue: list(batch),
   journaling: bool,
-  mutable entries: list(string),
+  mutable entries: list((string, batch)),
+  mutable recovered: list(batch),
   mutable suspended: bool,
   mutable warned: bool,
 };
@@ -99,6 +100,7 @@ let new_tab = () => {
   queue: [],
   journaling: false,
   entries: [],
+  recovered: [],
   suspended: false,
   warned: false,
 };
@@ -283,6 +285,8 @@ let rec flush = (t, pending) =>
         t.queue = earlier @ (ok || retry ? ready : [changes, ...ready]);
         if (ok) {
           t.committed = apply(t.committed, written^);
+          t.recovered =
+            List.filter(t.recovered, ~f=c => !related(c, changes));
         };
         flush(t, ready);
       };
@@ -310,13 +314,32 @@ let local_storage = () =>
   | _ => None
   };
 
-let drop_entries = t =>
+/* Another tab that opens takes the entries of this page. It may have
+   replayed them, so the store can hold this page's own unsaved edit. */
+let note_recovered = t =>
+  if (!List.is_empty(t.entries)) {
+    Option.iter(
+      local_storage(),
+      ~f=ls => {
+        let (kept, taken) =
+          List.partition_tf(t.entries, ~f=((k, _)) =>
+            Js.Opt.test(ls##getItem(Js.string(k)))
+          );
+        t.entries = kept;
+        t.recovered = t.recovered @ List.map(taken, ~f=snd);
+      },
+    );
+  };
+
+let drop_entries = t => {
+  note_recovered(t);
   if (!List.is_empty(t.entries)) {
     Option.iter(local_storage(), ~f=ls =>
-      List.iter(t.entries, ~f=k => ls##removeItem(Js.string(k)))
+      List.iter(t.entries, ~f=((k, _)) => ls##removeItem(Js.string(k)))
     );
     t.entries = [];
   };
+};
 
 let kv_batch = (f: unit => unit) => {
   let t = tab^;
@@ -438,6 +461,7 @@ let encode_patch = (views, changes) => {
 
 let kv_journal = save => {
   let t = tab^;
+  note_recovered(t);
   /* The final save sees the page's cache, but its changes and the
      editor's gates must not advance if the tab becomes visible again. */
   let queue = List.fold(t.queue, ~init=[], ~f=(q, b) => enqueue(q, b));
@@ -448,12 +472,43 @@ let kv_journal = save => {
     journaling: true,
   };
   Ref.set_temporarily(tab, snapshot, ~f=save);
+  /* Write every key of a recovered entry again, so that the patch gives
+     this page's state whether or not the entry was replayed. */
+  List.iter(
+    snapshot.recovered,
+    ~f=recovered => {
+      let again =
+        KV.filter_mapi(recovered, ~f=(~key, ~data) =>
+          Option.is_some(data.reconcile)
+            ? None
+            : Some({
+                value: KV.find(snapshot.cache, key),
+                dependencies: None,
+                guard: None,
+                reconcile: None,
+              })
+        );
+      snapshot.queue = enqueue(snapshot.queue, again);
+    },
+  );
   drop_entries(t);
   Option.iter(
     local_storage(),
     ~f=ls => {
       /* The open transaction and its successors can still commit. */
       let views = [t.committed, apply(t.committed, t.writing), t.cache];
+      /* An entry may have been replayed before or after them. */
+      let recover = view => List.fold(t.recovered, ~init=view, ~f=apply);
+      let first = recover(t.committed);
+      let views =
+        List.is_empty(t.recovered)
+          ? views
+          : views
+            @ List.map(views, ~f=recover)
+            @ [
+              apply(first, t.writing),
+              List.fold(t.queue, ~init=first, ~f=apply),
+            ];
       /* localStorage does not guarantee enumeration order. */
       let group = journal_prefix ++ Util.Id.to_string(Util.Id.mk());
       List.iteri(
@@ -471,7 +526,7 @@ let kv_journal = save => {
                 | _ => put(Js.string(""))
                 }
               };
-              t.entries = [key, ...t.entries];
+              t.entries = [(key, changes), ...t.entries];
             }
           ) {
           | _ => warn(t)
@@ -509,6 +564,7 @@ let clear_kv = (~failed=?, callback) => {
   );
   let t = tab^;
   t.entries = [];
+  t.recovered = [];
   t.writing = KV.empty;
   t.queue = [];
   t.cache = KV.empty;

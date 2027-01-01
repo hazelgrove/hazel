@@ -447,6 +447,31 @@ let batch_tests = {
       DB.crash();
       expect("one", ["two", "three"]);
     }),
+    case("another tab recovers the journal of a page that stays open", () => {
+      /* The journal of an edit, its recovery, and the page's next hide. */
+      let case = (~between=() => (), next) => {
+        kv_journal(() => save("two", "one"));
+        let page = tab^;
+        DB.crash();
+        DB.drain();
+        expect("two", ["one"]);
+        between();
+        DB.drain();
+        tab := page;
+        kv_journal(next);
+        DB.crash();
+        DB.drain();
+      };
+      case(() => save("three", "one"));
+      expect("three", ["one", "two"]);
+      kv_batch(() => save("one", "three"));
+      DB.drain();
+      /* The page took its edit back. */
+      case(() => ());
+      expect("one", ["two"]);
+      case(~between=() => save("other", "two"), () => save("three", "one"));
+      expect("other", ["one", "two", "three"]);
+    }),
     case("single writes follow the same journal rules", () => {
       DB.js("localStorage.setItem('hazel-unsaved:other user','unrelated')");
       kv_save("setting", "pending");

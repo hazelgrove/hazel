@@ -440,6 +440,7 @@ module DeckHistory = {
     | Switch
     | Edit
     | EditAndSwitch
+    | EditAndHide
     | Message
     | Commit
     | Abort
@@ -500,11 +501,23 @@ module DeckHistory = {
       keep(second);
       let pending = [|[], []|];
       let closed = [|false, false|];
+      /* A page hidden before autosave stays open with its unsaved edit. */
+      let unsaved = [|None, None|];
       let record = (i, f) => pending[i] = [f, ...pending[i]];
       let check = i => {
-        /* A fresh reader also recovers any page still closed. */
-        Array.iteri(closed, ~f=(j, hidden) =>
-          if (i == j || hidden) {
+        /* The saves of a page still open come before the reader's. */
+        Array.iteri(unsaved, ~f=(j, page) =>
+          if (Option.is_some(page)) {
+            DB.hold(j);
+            while (DB.count("opens[" ++ Int.to_string(j) ++ "].length") > 0) {
+              DB.start(j);
+              DB.commit();
+            };
+          }
+        );
+        /* A fresh reader also recovers any page closed or hidden. */
+        Array.iteri(closed, ~f=(j, closed) =>
+          if (i == j || closed || Option.is_some(unsaved[j])) {
             List.iter(List.rev(pending[j]), ~f=f => f());
             pending[j] = [];
           }
@@ -540,6 +553,7 @@ module DeckHistory = {
       let reopen = i => {
         tabs[i] = check(i);
         closed[i] = false;
+        unsaved[i] = None;
       };
       let step = (n, (i, action)) => {
         if (closed[i]) {
@@ -550,7 +564,29 @@ module DeckHistory = {
         let opens = "opens[" ++ Int.to_string(i) ++ "]";
         /* In the test process the two pages share the editor's last-save
            gates. Reinstall this page's gates from its own synchronous view. */
-        let from = deck();
+        let stored = deck();
+        let from = Option.value(unsaved[i], ~default=stored);
+        switch (action) {
+        | Add
+        | AddNamed
+        | Rename
+        | Delete
+        | Switch
+        | Edit
+        | EditAndSwitch
+        | Message
+        | Commit
+        | Abort
+        | RefuseOpen =>
+          Option.iter(unsaved[i], ~f=save);
+          unsaved[i] = None;
+        | EditAndHide
+        | Close
+        | CloseCommitting
+        | BlockedRestart
+        | ExpectName(_)
+        | Restart => ()
+        };
         let current = SlideDeck.current(from);
         let next = (from.current + 1) mod List.length(from.slides);
         let write = SlideStore.save_left(Scratch, ~from);
@@ -609,6 +645,7 @@ module DeckHistory = {
           })
         | Edit
         | EditAndSwitch
+        | EditAndHide
         | Message =>
           let chat = Poly.equal(action, Message);
           if (mine(current)
@@ -647,7 +684,11 @@ module DeckHistory = {
               },
             );
             let changed = SlideDeck.replace_current(from, s);
-            if (Poly.equal(action, EditAndSwitch) && next != from.current) {
+            if (Poly.equal(action, EditAndHide)) {
+              HazelDB.kv_journal(() => save(changed));
+              unsaved[i] = Some(changed);
+            } else if (Poly.equal(action, EditAndSwitch)
+                       && next != from.current) {
               write({
                 ...changed,
                 current: next,
@@ -803,6 +844,10 @@ module DeckHistory = {
         ],
       ),
       test(
+        "two edits on a page hidden while another tab opens",
+        [(0, EditAndHide), (1, Commit), (0, EditAndHide)],
+      ),
+      test(
         "a refused open leaves a recoverable save",
         [(0, Edit), (0, RefuseOpen), (0, Restart)],
       ),
@@ -816,6 +861,7 @@ module DeckHistory = {
       Switch,
       Edit,
       EditAndSwitch,
+      EditAndHide,
       Message,
       Rename,
       Commit,

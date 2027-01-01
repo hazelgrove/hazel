@@ -372,7 +372,9 @@ let kv_load_all:
 /* During a hide or close, record pending and final changes synchronously.
    All ordinary writes in a patch must match one prior state. Lists carry
    their previous and requested values for replay_list to merge with the
-   stored list. Hiding changes neither the cache nor the last-saved editor. */
+   stored list. Hiding changes neither the cache nor the last-saved editor.
+   If another tab took the page's earlier journal, its changes may be in
+   the store: the next journal applies with them or without them. */
 let kv_journal: (unit => unit) => unit;
 let journaling: unit => bool;
 
