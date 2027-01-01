@@ -58,7 +58,7 @@ module M: Projector = {
   };
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let hover_view = (view_seg: View.seg, m, info: info) => {
+  let hover_view = (~by_checkbox, view_seg: View.seg, m, info: info) => {
     let seg = Segment.unparenthesize(info.syntax);
     let sort = Segment.sort_of(Segment.skel(seg), seg);
     div(
@@ -66,8 +66,7 @@ module M: Projector = {
         Attr.classes(
           ["hover-view"]
           @ (
-            m.always_render
-              ? ["always-render"] : m.expanded ? [] : ["collapsed"]
+            by_checkbox ? ["always-render"] : m.expanded ? [] : ["collapsed"]
           ),
         ),
       ],
@@ -82,26 +81,36 @@ module M: Projector = {
         { model, info, local, view_seg, status, _ }: View.args(model, action),
       ) =>
     ProjectorBase.View.mk(
-      if (model.always_render) {
-        /* Always render mode: Use checkbox hack for CSS-only toggle */
-        let checkbox_id = "fold-toggle-" ++ Id.to_string(info.id);
+      if (model.always_render || status.read_only) {
+        /* A checkbox of the browser's, which only the styles read: nothing of
+           the program changes. A double click is for the folds that one edits;
+           here its second click would take back the first. */
+        let keep_on_second_click = evt => {
+          if (Js_of_ocaml.Js.Unsafe.get(evt, "detail") == 2) {
+            evt##preventDefault;
+          };
+          Effect.Ignore;
+        };
         label(
           ~attrs=[
-            Attr.create("for", checkbox_id),
+            Attr.on_click(keep_on_second_click),
             Attr.classes(["fold-always-render"]),
           ],
           [
             input(
-              ~attrs=[
-                Attr.create("type", "checkbox"),
-                Attr.id(checkbox_id),
-                Attr.classes(["fold-toggle-checkbox"]),
-                Attr.create("style", "display: none;"),
-              ],
+              ~attrs=
+                [
+                  Attr.create("type", "checkbox"),
+                  Attr.classes(["fold-toggle-checkbox"]),
+                  Attr.create("style", "display: none;"),
+                ]
+                @ (
+                  model.expanded && !model.always_render ? [Attr.checked] : []
+                ),
               (),
             ),
             text(model.text),
-            hover_view(view_seg, model, info),
+            hover_view(~by_checkbox=true, view_seg, model, info),
           ],
         );
       } else {
@@ -113,7 +122,10 @@ module M: Projector = {
             ),
           ],
           [text(model.text)]
-          @ (model.expanded ? [hover_view(view_seg, model, info)] : []),
+          @ (
+            model.expanded
+              ? [hover_view(~by_checkbox=false, view_seg, model, info)] : []
+          ),
         );
       },
     );

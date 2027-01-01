@@ -1815,7 +1815,9 @@ module Projectors = {
     && !
          List.exists(e.attributes, ~f=((name, _)) =>
            String.equal(name, "disabled") || String.equal(name, "readonly")
-         );
+         )
+    /* which opens a fold, and tells no one */
+    && !H.has_class(~cls="fold-toggle-checkbox", Element(e));
 
   let view = (~who, ~selected, ~did, cell): H.t => {
     ProjectorView.ViewCache.clear();
@@ -1918,7 +1920,56 @@ module Projectors = {
       },
     );
 
+  /* A fold that an instructor left closed or open: its text is there, behind a
+     checkbox that starts as the fold was left. The styles show the text by the
+     checkbox alone (fold_browser.js). */
+  let folds_open = () =>
+    List.iter(
+      [false, true],
+      ~f=left_open => {
+        let drawn =
+          view(
+            ~who=Takes(ReadOnly),
+            ~selected=true,
+            ~did=what => failf("asks for %s", String.concat(what)),
+            cell_of([(Fold, left_open)]),
+          );
+        let checkbox =
+          H.select_first_exn(
+            drawn,
+            ~selector=".projector.fold > label > .fold-toggle-checkbox",
+          );
+        check(
+          bool,
+          "open as it was left",
+          left_open,
+          switch (checkbox) {
+          | Element({ attributes, _ }) =>
+            List.Assoc.mem(attributes, "checked", ~equal=String.equal)
+          | Text(_)
+          | Widget => false
+          },
+        );
+        check(
+          bool,
+          "its text",
+          true,
+          H.select_first_exn(
+            drawn,
+            ~selector=".fold-toggle-checkbox ~ .hover-view.always-render",
+          )
+          |> H.inner_text
+          |> String.is_substring(~substring="1 + 2"),
+        );
+      },
+    );
+
   let tests = [
+    test_case(
+      "a fold opens in a cell that takes no edits",
+      `Quick,
+      folds_open,
+    ),
     test_case(
       "controls are there to use, and what can be read to read",
       `Quick,
