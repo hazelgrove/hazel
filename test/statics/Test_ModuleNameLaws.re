@@ -1376,20 +1376,18 @@ let path_or_name = d => {
   };
   let named = "module M=" ++ path ++ " in ";
   let written = Poly.(d.alias == Parens) ? "((" ++ path ++ "))" : path;
+  let key = path ++ ground(d);
   let both = (~more="", ~is="", s, verdict) =>
-    List.iter2_exn(given_to(s, written), given_to(s, "M"), ~f=(dot, name) =>
-      verdict(bound(~more, ~is, dot), bound(~more, ~is, named ++ name))
-    );
+    List.zip_exn(given_to(s, written), given_to(s, "M"))
+    |> QuickAndSlow.share(~quick=1, ~key=key ++ s)
+    |> List.iter(~f=((dot, name)) =>
+         verdict(bound(~more, ~is, dot), bound(~more, ~is, named ++ name))
+       );
   let each = (f, dot, name) => {
     f(dot);
     f(name);
   };
   let is_clean_too = source => ignore(clean(source): checked);
-  both(fmt("{type T=%s.T; let x:T}", path), each(is_clean_too));
-  both("{type T; let x:T}", each(is_clean_too));
-  both(fmt("{type T=%s; let x:T}", ground(d)), each(refused));
-  both("{type T=C.T; let x:T}", each(refused));
-  both(fmt("{type T=%s.T; let x:%s}", path, opposite(d)), each(refused));
   /* An abstract type that [s] does not have is left out at a signature, and is
      not at a function. */
   let left_out = (~more="", ~is="", s) => {
@@ -1402,12 +1400,29 @@ let path_or_name = d => {
       refused(bound(~more, ~is, named ++ List.hd_exn(given_to(s, m))))
     );
   };
-  left_out(fmt("{let x:%s.T}", path));
-  left_out(
-    ~more=" type U;",
-    ~is=" type U=Bool;",
-    fmt("{type T=%s.T; let x:T}", path),
-  );
+  QuickAndSlow.share(
+    ~quick=4,
+    ~key,
+    [
+      () => both(fmt("{type T=%s.T; let x:T}", path), each(is_clean_too)),
+      () => both("{type T; let x:T}", each(is_clean_too)),
+      () => both(fmt("{type T=%s; let x:T}", ground(d)), each(refused)),
+      () => both("{type T=C.T; let x:T}", each(refused)),
+      () =>
+        both(
+          fmt("{type T=%s.T; let x:%s}", path, opposite(d)),
+          each(refused),
+        ),
+      () => left_out(fmt("{let x:%s.T}", path)),
+      () =>
+        left_out(
+          ~more=" type U;",
+          ~is=" type U=Bool;",
+          fmt("{type T=%s.T; let x:T}", path),
+        ),
+    ],
+  )
+  |> List.iter(~f=check => check());
 };
 
 /* A family at an argument is its body written out, once or twice. */
@@ -1478,20 +1493,24 @@ let written_out = d => {
   };
   let t = (is_beside ? "E." : "A.") ++ at("T");
 
+  let key = family ++ types;
   /* A module with the signature, given where it is expected. */
   if (is_signature) {
-    List.iter([short, long], ~f=declared =>
-      List.iter([short, long, longer], ~f=expected =>
-        List.iter2_exn(
-          given_to(expected(t), "A.N"),
-          given_to(expected(opposite(d)), "A.N"),
-          ~f=(right, wrong) => {
-            ignore(clean(bound(declared) ++ right): checked);
-            refused(bound(declared) ++ wrong);
-          },
-        )
-      )
-    );
+    List.cartesian_product([short, long], [short, long, longer])
+    |> List.concat_map(~f=((declared, expected)) =>
+         List.zip_exn(
+           given_to(expected(t), "A.N"),
+           given_to(expected(opposite(d)), "A.N"),
+         )
+         |> List.map(~f=((right, wrong)) =>
+              (bound(declared) ++ right, bound(declared) ++ wrong)
+            )
+       )
+    |> QuickAndSlow.share(~quick=3, ~key)
+    |> List.iter(~f=((right, wrong)) => {
+         ignore(clean(right): checked);
+         refused(wrong);
+       });
   };
 
   /* The types themselves, each at each of the others. */
@@ -1513,14 +1532,14 @@ let written_out = d => {
       [short(t), long(t), longer(t)]
     );
   let other = long(arg(opposite(d)));
-  List.iter(
-    same,
-    ~f=a => {
-      List.iter(same, ~f=b => ignore(clean(fits(a, b)): checked));
-      refused(fits(a, other));
-      refused(fits(other, a));
-    },
-  );
+  List.cartesian_product(same, same)
+  |> QuickAndSlow.share(~quick=4, ~key)
+  |> List.iter(~f=((a, b)) => ignore(clean(fits(a, b)): checked));
+  QuickAndSlow.share(~quick=1, ~key, same)
+  |> List.iter(~f=a => {
+       refused(fits(a, other));
+       refused(fits(other, a));
+     });
 };
 
 /* A module that is given whole fits as it does with a submodule named first,
@@ -1579,18 +1598,16 @@ let given_whole = d => {
         );
       },
     );
-  List.iter(modules, ~f=m =>
-    List.iter(
-      [short, long],
-      ~f=s => {
-        let given = t => given_to(expected(s(t)), m);
-        List.iter(given(path ++ ".T"), ~f=program =>
-          ignore(clean(bound ++ program): checked)
-        );
-        List.iter(given("C.T"), ~f=program => refused(bound ++ program));
-      },
-    )
-  );
+  List.cartesian_product(modules, [short, long])
+  |> List.concat_map(~f=((m, s)) => {
+       let given = t => given_to(expected(s(t)), m);
+       List.zip_exn(given(path ++ ".T"), given("C.T"));
+     })
+  |> QuickAndSlow.share(~quick=2, ~key=bound)
+  |> List.iter(~f=((right, wrong)) => {
+       ignore(clean(bound ++ right): checked);
+       refused(bound ++ wrong);
+     });
 };
 
 /* The difference between a function type declaration and a function
@@ -2307,8 +2324,127 @@ let aliases_used = [
   ),
 ];
 
+/* Inspect the binding in the body, never the declaration in the signature. */
+let member_type = c =>
+  Id.Map.to_alist(c.infos)
+  |> List.find_map(~f=((_, info: Info.t)) =>
+       switch (info) {
+       | InfoMod({ user_term: { term: ModLet(p, _), _ }, _ }) =>
+         let p = Pat.unannotated(p);
+         switch (p.term, Id.Map.find(c.infos, Pat.rep_id(p))) {
+         | (Var("x"), Some(InfoPat({ ctx, ty, _ }))) =>
+           Some(inspect(ctx, ty))
+         | _ => None
+         };
+       | _ => None
+       }
+     )
+  |> Option.value_or_thunk(~default=() =>
+       fail(c.source, "missing body binder x")
+     );
+
+/* Writing the signature's type at x changes neither its displayed type
+   nor the result of a good definition or the diagnostic for a bad one. */
+let same_annotation = (~ty, ~good, ~bad, program) => {
+  let written = program(":" ++ ty);
+  let implicit = program("");
+  let a = clean(written(good));
+  let b = clean(implicit(good));
+  expect(b.source, "type at x", member_type(a), member_type(b));
+  expect(b.source, "result", value(a), value(b));
+  let error = source =>
+    switch (check(source).errors) {
+    | [one] => one
+    | errors =>
+      fail(
+        source,
+        "expected one error\n" ++ String.concat(~sep="\n", errors),
+      )
+    };
+  expect(
+    implicit(bad),
+    "diagnostic",
+    error(written(bad)),
+    error(implicit(bad)),
+  );
+};
+
+let annotation_program = (d: draw) => {
+  let (def, ty) = leaf(d);
+  let declaration =
+    switch (d.head) {
+    | Simple when d.other_first => "type T"
+    | Apply when d.other_first => "type T(b)"
+    | _ => def
+    };
+  let sig_ = wrap(d, ~declared=true, fmt("{%s; let x:%s}", declaration, ty));
+  let local = d.shadow ? "type T=" ++ opposite(d) ++ "; " : "";
+  let program = (annotation, e) => {
+    let body = fmt("{%s%s; let x%s=%s}", local, def, annotation, e);
+    fmt(
+      "module A:%s=%s in %s.x",
+      sig_,
+      wrap(d, ~declared=false, body),
+      path(d, "A"),
+    );
+  };
+  same_annotation(~ty, ~good=witness(d), ~bad="\"bad\"", program);
+};
+
+let member_annotations =
+  Alcotest.test_case("the signature names the type at x", `Quick, () =>
+    List.iter(["type T", "type T=[Int]"], ~f=decl =>
+      same_annotation(
+        ~ty="T",
+        ~good="[]",
+        ~bad="1",
+        fmt("module A:{%s; let x:T}={type T=[Int]; let x%s=%s} in A.x", decl),
+      )
+    )
+  );
+
+/* A local T before the export, or a hole, cannot supply the name. */
+let local_types =
+  Alcotest.test_case(
+    "which type names are available at x",
+    `Quick,
+    () => {
+      let shows = (ty, source) => {
+        let c = clean(source);
+        expect(source, "type at x", ty, member_type(c));
+        expect(source, "result", "[]", value(c));
+      };
+      shows(
+        "T(Int)",
+        "module A:{type T(b); let x:T(Int)}={type T(a)=[a]; let x=[]} in A.x",
+      );
+      shows(
+        "I.T",
+        "module A:{module I:{type T=[Int]}; let x:I.T}={module I={type T=[Int]}; let x=[]} in A.x",
+      );
+      shows(
+        "T",
+        "module F(n:Int):{type T; let x:T}={type T=[Int]; let x=[]} in F(0).x",
+      );
+      shows(
+        "[Int]",
+        "module A:{type T=[Int]; let x:T}={type T=Bool; let x=[]; type T=[Int]} in A.x",
+      );
+      shows(
+        "[Int]",
+        "module A:{type T=[Int]; let x:T}={type T=?; let x=[]} in A.x",
+      );
+    },
+  );
+
 let visible =
   [
+    [member_annotations, local_types],
+    law(
+      ~more=[shadow],
+      "a signature checks x like a local annotation",
+      annotation_program,
+    ),
     law(
       ~paths=false,
       ~more=[shadow, ...aliases_used],
@@ -3648,13 +3784,18 @@ module Abstract = {
   let round_trip = e => {
     let rhs = by(e.d, "A", b => fmt("A.read(((A.x:?):%s.T))", b));
     let pre = scope(e, e.repr, e.d.shadow);
-    progress(pre ++ rhs);
-    progress(
-      pre
-      ++ "type R={module B:Id;type V=B.T;let f:V -> Int} in "
-      ++ "module P:R={module B=A;type V=B.T;let f(z:V)=B.read(z)} in "
-      ++ "module Q:R=(P:?) in Q.f(((Q.B.x:?):Q.V))",
-    );
+    QuickAndSlow.share(
+      ~quick=1,
+      ~key=rhs,
+      [
+        pre ++ rhs,
+        pre
+        ++ "type R={module B:Id;type V=B.T;let f:V -> Int} in "
+        ++ "module P:R={module B=A;type V=B.T;let f(z:V)=B.read(z)} in "
+        ++ "module Q:R=(P:?) in Q.f(((Q.B.x:?):Q.V))",
+      ],
+    )
+    |> List.iter(~f=progress);
   };
 
   /* The surface form introduces exactly the same binders as an explicit
@@ -3955,105 +4096,121 @@ module Abstract = {
       );
     let path = make ++ "@<Int>(A)";
     let declarations = pre ++ "let m=" ++ path ++ " in ";
-    /* A view that actually drops a member is needed again when its
-       local name disappears. Its printed type must still check. */
-    let wide = pre ++ "module W={let tag=1;let more=true} in ";
-    let call = maker => maker ++ "@<Int>((W:Key))";
-    let through =
-      e.d.other_first
-        ? fmt("module B:Key=W in %s@<Int>(B).x", make)
-        : fmt("let b=(W:Key) in %s@<Int>(b).x", make);
-    let observed = program => {
-      let source = wide ++ program;
-      let c = closed(source);
-      let (ctx, ty) = at_it(c);
-      let text = inspect(ctx, ty);
-      reads(source, ctx, ty, text);
-      public_observation(c, "0");
-      text;
-    };
-    let observe = rhs =>
-      observed(fmt("let it=(%s) in %s.read(it)", rhs, call(make)));
-    expect(
-      wide,
-      "a signature view survives its temporary name",
-      observe(call(make) ++ ".x"),
-      observe(through),
-    );
-    /* W alone is too wide, including in a type shown to a client.
-       Shadow the signature, the narrowed module or the maker. */
-    let view =
-      switch (e.d.int_, e.d.shadow) {
-      | (true, false) => "module B:Key=W in let it=f@<Int>(B).x in module B={} in "
-      | (true, true) => "module P=(type D=Key in {module B:D=W}) in let it=f@<Int>(P.B).x in module P={} in "
-      | (false, true) => "let it=(module P={module B:Key=W} in f@<Int>(P.B).x) in "
-      | (false, false) => "let it=f@<Int>((W:Key)).x in "
+    let through_views = () => {
+      /* A view that actually drops a member is needed again when its
+         local name disappears. Its printed type must still check. */
+      let wide = pre ++ "module W={let tag=1;let more=true} in ";
+      let call = maker => maker ++ "@<Int>((W:Key))";
+      let through =
+        e.d.other_first
+          ? fmt("module B:Key=W in %s@<Int>(B).x", make)
+          : fmt("let b=(W:Key) in %s@<Int>(b).x", make);
+      let observed = program => {
+        let source = wide ++ program;
+        let c = closed(source);
+        let (ctx, ty) = at_it(c);
+        let text = inspect(ctx, ty);
+        reads(source, ctx, ty, text);
+        public_observation(c, "0");
+        text;
       };
-    ignore(
-      observed(
-        view
-        ++ (e.d.other_first ? "let f=0 in " : "")
-        ++ "type Key=Int in "
-        ++ make
-        ++ "@<Int>((W:{let tag:Int})).read(it)",
-      ),
-    );
-    ignore(reject(wide ++ make ++ "@<Int>(W).x"));
-    let arg = e.d.other_first ? "N" : "Int";
-    let same =
-      by(
-        e.d,
-        "A",
-        b => {
-          let name = e.d.int_ ? b : "(" ++ b ++ ":Key)";
-          fmt("let n=f@<%s>(%s) in n.read((m.x:%s.T))", arg, name, path);
-        },
+      let observe = rhs =>
+        observed(fmt("let it=(%s) in %s.read(it)", rhs, call(make)));
+      expect(
+        wide,
+        "a signature view survives its temporary name",
+        observe(call(make) ++ ".x"),
+        observe(through),
       );
-    public_result(declarations ++ same, "0");
-    ignore(
-      reject(declarations ++ fmt("let c=%s@<Int>(C) in c.read(m.x)", make)),
-    );
-    /* The argument of a call that escapes through its second name
-       must itself be canonicalized before its root disappears. */
-    let v = by(e.d, "A", b => fmt("let temp=f@<Int>(%s) in temp.x", b));
-    public_result(declarations ++ fmt("let v=(%s) in m.read(v)", v), "0");
-    /* A second name outlives the scope of a type argument too.
-       A local definition can be spelled out. A hidden argument
-       needs another route to its owner among the exports. */
-    let local = pre ++ "let n=(type Age=Int in f@<Age>(A)) in ";
-    public_result(local ++ fmt("n.read(%s.x)", path), "0");
-    ignore(reject(local ++ "n.read(f@<Bool>(A).x)"));
-    let (owner, via) =
-      e.d.shadow
-        ? ("module Inner={module P=B}", "r.Inner.P.T")
-        : ("module P=B", "r.P.T");
-    let export = item => {
-      let members =
-        e.d.other_first ? owner ++ ";" ++ item : item ++ ";" ++ owner;
-      pre
-      ++ fmt(
-           "let r=(module B:Id=%s in {%s}) in ",
-           implementation(e, e.repr, true),
-           members,
-         );
+      /* W alone is too wide, including in a type shown to a client.
+         Shadow the signature, the narrowed module or the maker. */
+      let view =
+        switch (e.d.int_, e.d.shadow) {
+        | (true, false) => "module B:Key=W in let it=f@<Int>(B).x in module B={} in "
+        | (true, true) => "module P=(type D=Key in {module B:D=W}) in let it=f@<Int>(P.B).x in module P={} in "
+        | (false, true) => "let it=(module P={module B:Key=W} in f@<Int>(P.B).x) in "
+        | (false, false) => "let it=f@<Int>((W:Key)).x in "
+        };
+      ignore(
+        observed(
+          view
+          ++ (e.d.other_first ? "let f=0 in " : "")
+          ++ "type Key=Int in "
+          ++ make
+          ++ "@<Int>((W:{let tag:Int})).read(it)",
+        ),
+      );
+      ignore(reject(wide ++ make ++ "@<Int>(W).x"));
     };
-    let pair = export("module R=f@<B.T>(A)");
-    public_result(pair ++ fmt("r.R.read(%s@<%s>(A).x)", make, via), "0");
-    ignore(reject(pair ++ fmt("r.R.read(%s.x)", path)));
-    let value = export("let v=f@<B.T>(A).x");
-    public_result(value ++ fmt("%s@<%s>(A).read(r.v)", make, via), "0");
-    ignore(reject(value ++ fmt("%s.read(r.v)", path)));
-    let different =
-      e.d.shadow
-        ? maker ++ fmt("let z=%s@<Int>(A) in z.read(m.x)", make)
-        : fmt("let z=%s@<Bool>(A) in z.read(m.x)", make);
-    ignore(reject(declarations ++ different));
-    let unstable = make ++ "@<Int>(if true then A else C)";
-    ignore(reject(pre ++ unstable ++ ".read(" ++ unstable ++ ".x)"));
-    public_result(
-      pre ++ "let one=" ++ unstable ++ " in one.read(one.x)",
-      "0",
-    );
+    let by_names = () => {
+      let arg = e.d.other_first ? "N" : "Int";
+      let same =
+        by(
+          e.d,
+          "A",
+          b => {
+            let name = e.d.int_ ? b : "(" ++ b ++ ":Key)";
+            fmt("let n=f@<%s>(%s) in n.read((m.x:%s.T))", arg, name, path);
+          },
+        );
+      public_result(declarations ++ same, "0");
+      ignore(
+        reject(
+          declarations ++ fmt("let c=%s@<Int>(C) in c.read(m.x)", make),
+        ),
+      );
+      /* The argument of a call that escapes through its second name
+         must itself be canonicalized before its root disappears. */
+      let v = by(e.d, "A", b => fmt("let temp=f@<Int>(%s) in temp.x", b));
+      public_result(declarations ++ fmt("let v=(%s) in m.read(v)", v), "0");
+      /* A second name outlives the scope of a type argument too.
+         A local definition can be spelled out. A hidden argument
+         needs another route to its owner among the exports. */
+      let local = pre ++ "let n=(type Age=Int in f@<Age>(A)) in ";
+      public_result(local ++ fmt("n.read(%s.x)", path), "0");
+      ignore(reject(local ++ "n.read(f@<Bool>(A).x)"));
+    };
+    let as_members = () => {
+      let (owner, via) =
+        e.d.shadow
+          ? ("module Inner={module P=B}", "r.Inner.P.T")
+          : ("module P=B", "r.P.T");
+      let export = item => {
+        let members =
+          e.d.other_first ? owner ++ ";" ++ item : item ++ ";" ++ owner;
+        pre
+        ++ fmt(
+             "let r=(module B:Id=%s in {%s}) in ",
+             implementation(e, e.repr, true),
+             members,
+           );
+      };
+      let pair = export("module R=f@<B.T>(A)");
+      public_result(pair ++ fmt("r.R.read(%s@<%s>(A).x)", make, via), "0");
+      ignore(reject(pair ++ fmt("r.R.read(%s.x)", path)));
+      let value = export("let v=f@<B.T>(A).x");
+      public_result(value ++ fmt("%s@<%s>(A).read(r.v)", make, via), "0");
+      ignore(reject(value ++ fmt("%s.read(r.v)", path)));
+    };
+    let other_calls = () => {
+      let different =
+        e.d.shadow
+          ? maker ++ fmt("let z=%s@<Int>(A) in z.read(m.x)", make)
+          : fmt("let z=%s@<Bool>(A) in z.read(m.x)", make);
+      ignore(reject(declarations ++ different));
+      let unstable = make ++ "@<Int>(if true then A else C)";
+      ignore(reject(pre ++ unstable ++ ".read(" ++ unstable ++ ".x)"));
+      public_result(
+        pre ++ "let one=" ++ unstable ++ " in one.read(one.x)",
+        "0",
+      );
+    };
+    QuickAndSlow.share(
+      ~quick=2,
+      ~key=pre,
+      [through_views, by_names, as_members, other_calls],
+    )
+    |> List.iter(~f=check => check());
   };
 
   /* A hidden input whose representation is also used for a fresh
@@ -4113,6 +4270,189 @@ module Abstract = {
     let bad =
       pre ++ fmt("%s.read(%s%s)", nest("make", depth, "Rival"), path, field);
     ignore(reject(bad));
+  };
+
+  /* Supply the same list of arguments either together or one at a time. */
+  let applications = (~curried, e) => {
+    let n = 1 + List.length(e.d.inside);
+    let entries = List.init(n, ~f=i => i);
+    let group = xs =>
+      "(" ++ String.concat(~sep=curried ? ")(" : ",", xs) ++ ")";
+    let labeled = (i, x) => e.d.shadow ? fmt("a%d=%s", i, x) : x;
+    let (binding, name) =
+      e.d.int_ ? ("module Make", "Make") : ("let make", "make");
+    let params = List.map(entries, ~f=i => labeled(i, fmt("x%d:Id", i)));
+    let pre =
+      scope(e, e.repr, false)
+      ++ fmt(
+           "module B:Id=%s in %s@<t>%s:Id=%s in ",
+           implementation(e, e.repr, true),
+           binding,
+           group(params),
+           implementation(e, e.repr, false),
+         );
+    let arg = i => i % 2 == 0 ? "A" : "B";
+    let args = List.map(entries, ~f=i => labeled(i, arg(i)));
+    let call = xs => name ++ "@<Int>" ++ group(xs);
+    let direct = call(List.map(entries, ~f=arg));
+    let spelled = call(!curried && e.d.shadow ? List.rev(args) : args);
+    let changed =
+      List.map(entries, ~f=j =>
+        call(List.map(entries, ~f=i => arg(i == j ? i + 1 : i)))
+      );
+    let via = curried ? spelled : name ++ "@<Int>(p)";
+    let pre = curried ? pre : pre ++ fmt("let p=%s in ", group(args));
+    (pre, direct, spelled, via, changed);
+  };
+
+  /* Naming the arguments and supplying labels gives the same readable hidden type. */
+  let same_arguments = ((pre, direct, spelled, via, _)) => {
+    let source =
+      pre ++ fmt("let it=%s.x in %s.read((it:%s.T))", via, direct, spelled);
+    let c = closed(source);
+    let (ctx, ty) = at_it(c);
+    reads(source, ctx, ty, inspect(ctx, ty));
+    public_observation(c, "0");
+  };
+
+  /* Changing any one argument gives a different hidden type. */
+  let different_arguments = ((pre, direct, _, _, changed)) =>
+    List.iter(changed, ~f=other =>
+      read_mismatch(
+        other ++ ".T",
+        pre ++ fmt("%s.read(%s.x)", direct, other),
+      )
+    );
+
+  /* Rebuild two or three levels, optionally inside an unlabeled pair. */
+  let projections = e => {
+    let pair = (x, y, a, b) =>
+      e.d.shadow ? fmt("(%s=%s,%s=%s)", x, a, y, b) : fmt("(%s,%s)", a, b);
+    let nest = pair("a", "b");
+    let call = x => e.d.int_ ? fmt("f(%s,1)", x) : fmt("f(%s)", x);
+    let (args, p, q) =
+      switch (e.d.alias) {
+      | Block => ("m:{let p:P;let q:P}", "m.p", "m.q")
+      | Lift => ("g:Int -> P", "g(1)", "g(2)")
+      | Match => ("g:poly t -> Int -> P", "g@<Int>(1)", "g@<Bool>(1)")
+      | _ => ("p:P,q:P", "p", "q")
+      };
+    let alias = Poly.equal(e.d.alias, Match);
+    let same = alias ? "g@<I>(1)" : p;
+    let (deep, empty) = e.table;
+    let inner = "(c=Int,d=Int)";
+    let ty = deep ? fmt("(a=%s,b=Int)", inner) : inner;
+    let (other, b) =
+      e.d.other_first
+        ? ("P", p ++ ".b") : empty ? ("()", "()") : ("(k=())", "(k=())");
+    let pre =
+      (alias ? "type I=Int in " : "")
+      ++ fmt(
+           "type P=(a=%s,b=%s) in fun (f:%s -> {type T;let x:T},%s) -> ",
+           ty,
+           other,
+           e.d.int_ ? "(P,Int)" : "P",
+           args,
+         );
+    let at = x => x ++ (deep ? ".a.a." : ".a.");
+    let rebuild = (x, l, r) => {
+      let last = pair("c", "d", at(x) ++ l, at(p) ++ r);
+      call(nest(deep ? nest(last, p ++ ".a.b") : last, b));
+    };
+    let mixed = call(nest(same ++ ".a", p ++ ".b"));
+    (
+      pre,
+      call(p),
+      mixed,
+      rebuild(same, "c", "d"),
+      rebuild(p, "d", "c"),
+      rebuild(q, "c", "d"),
+    );
+  };
+
+  /* Replacing a tuple or its parts by all their projections preserves the type. */
+  let same_projections = ((pre, p, mixed, full, _, _)) => {
+    let uses =
+      fmt("let _:%s.T=%s.x in let _:%s.T=%s.x in 0", p, mixed, full, p);
+    ignore(clean(pre ++ uses));
+  };
+
+  /* Swapping two fields of one type or taking one from another tuple changes the type. */
+  let different_projections = ((pre, p, _, _, swapped, changed)) =>
+    List.iter([swapped, changed], ~f=other =>
+      read_mismatch(p ++ ".T", pre ++ fmt("let _:%s.T=%s.x in 0", other, p))
+    );
+
+  /* Any name or spelling of a tuple of units supplies its only value. */
+  let only_argument = e => {
+    let unit = e.d.shadow ? "(k=())" : "((),())";
+    let pre =
+      fmt(
+        "type U=%s in type P=(a=U,b=%s) in fun (f:(P,Int) -> {type T;let x:T},p:P,q:P,x:Int,y:Int) -> ",
+        unit,
+        e.d.int_ ? "U" : "()",
+      );
+    let arg = fmt("(a=%s,b=%s)", unit, e.d.int_ ? "q.b" : "()");
+    ignore(
+      clean(
+        pre
+        ++ fmt(
+             "let _:f(p,x).T=f(q,x).x in let _:f(q,x).T=f(%s,x).x in 0",
+             arg,
+           ),
+      ),
+    );
+    read_mismatch("f(p,x).T", pre ++ "let _:f(q,y).T=f(p,x).x in 0");
+  };
+
+  /* Each projection retrieves its own argument even when all fields share a type. */
+  let shared_type = e => {
+    let (nested, recursive) = e.table;
+    let (c, same) = e.d.other_first ? ("1", "a") : ("2", "b");
+    let triple =
+      e.d.shadow ? fmt("(c=%s,b=2,a=1)", c) : fmt("(a=1,b=2,c=%s)", c);
+    let pre =
+      "type Triple(t)=(a=t,b=t,c=t) in "
+      ++ (recursive ? "type R=(v=Triple(Int),next=R) in " : "")
+      ++ "fun (f:Int -> {type T;let x:T},"
+      ++ (recursive ? "r:R" : "r:Int")
+      ++ ") -> let q:Triple(Int)="
+      ++ triple
+      ++ " in ";
+    let (pre, p) =
+      nested
+        ? (
+          pre
+          ++ (
+            recursive ? "let p:R=(v=q,next=r) in " : "let p=(v=q,next=r) in "
+          ),
+          "p.v",
+        )
+        : (pre, "q");
+    let source = fmt("let _:f(%s.a).T=f(%s.b).x in 0", p, p);
+    read_mismatch("f(2).T", pre ++ source);
+    ignore(
+      clean(pre ++ fmt("let _:f(%s.%s).T=f(%s.c).x in 0", p, same, p)),
+    );
+  };
+
+  /* Giving a nested tuple its own name preserves the argument of a call. */
+  let named_entries = e => {
+    let q = e.d.shadow ? "(2,1)" : "(1,2)";
+    let (ty, name, entry) =
+      e.d.other_first ? ("(Int,Int)", "q", q) : ("Int", "3", "3");
+    ignore(
+      clean(
+        fmt(
+          "fun (f:((Int,Int),%s) -> {type T;let x:T}) -> let q=%s in let p=(q,%s) in let _:f(%s,%s).T=f(p).x in 0",
+          ty,
+          q,
+          name,
+          q,
+          entry,
+        ),
+      ),
+    );
   };
 
   let law = (~aims=[], ~count=72, name, holds) => {
@@ -4354,6 +4694,64 @@ module Abstract = {
       ],
       "the same function on the same path denotes one type",
       applicative(~short=false),
+    );
+  let parameter_groups =
+    law(
+      ~aims=[
+        ("three parameters", e => List.length(e.d.inside) == 2),
+        ("two parameters", e => List.length(e.d.inside) == 1),
+        ("labels", e => e.d.shadow),
+      ],
+      "curried and uncurried calls agree exactly on the same arguments",
+      e =>
+      List.iter(
+        [false, true],
+        ~f=curried => {
+          let calls = applications(~curried, e);
+          same_arguments(calls);
+          different_arguments(calls);
+        },
+      )
+    );
+  let tuple_law =
+    law(
+      ~count=24,
+      ~aims=[
+        ("three levels", e => fst(e.table)),
+        ("recursive tuples", e => e.d.other_first),
+        ("one field", e => !e.d.other_first && !snd(e.table)),
+        ("empty tuples", e => !e.d.other_first && snd(e.table)),
+        ("unlabeled pairs", e => e.d.int_),
+        ("omitted labels", e => !e.d.shadow),
+      ],
+      "all projections in order give the same argument at every depth",
+      e => {
+        let calls = projections(e);
+        same_projections(calls);
+        different_projections(calls);
+      },
+    );
+  let only_tuple_law =
+    law(
+      ~count=24,
+      "tuples made only of empty tuples have one value",
+      only_argument,
+    );
+  let shared_type_law =
+    law(
+      ~count=24,
+      ~aims=[
+        ("recursive parent", e => fst(e.table) && snd(e.table)),
+        ("reordered labels", e => e.d.shadow),
+      ],
+      "fields of one type give their own arguments",
+      shared_type,
+    );
+  let named_entries_law =
+    law(
+      ~count=12,
+      "a nested tuple can be named in an argument",
+      named_entries,
     );
   let nested_law =
     law(
@@ -4938,6 +5336,11 @@ let tests = {
       @ hidden_laws
       @ [
         calls,
+        parameter_groups,
+        tuple_law,
+        only_tuple_law,
+        shared_type_law,
+        named_entries_law,
         nested_law,
         constant_law,
         short_visible_law,
