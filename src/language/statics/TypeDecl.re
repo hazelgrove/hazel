@@ -409,11 +409,12 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             let selection = continue(ty);
             switch (selection.term) {
             | Path(Select(receiver, _, _)) =>
-              switch (Typ.strip_wrappers(receiver).term) {
-              | Prod(es) =>
+              switch (Typ.tuple_type(Typ.strip_wrappers(receiver))) {
+              | Entries(es) =>
                 Typ.project_entry(es, name)
                 |> Option.value_map(~default=selection, ~f=TupleEntry.value)
-              | _ => selection
+              | MayBeTuple
+              | NoTuple => selection
               }
             | _ => selection
             };
