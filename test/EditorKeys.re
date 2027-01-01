@@ -305,8 +305,13 @@ let horizontal =
     moves,
     ~f=
       fun
-      | Vertical(_) => false
-      | _ => true,
+      | Start
+      | End
+      | Line(_)
+      | Local(_) => true
+      | Vertical(_)
+      | Point(_)
+      | Goal(_) => false,
   );
 
 /* These gestures need an existing tile or projector on the page. */
