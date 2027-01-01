@@ -1086,8 +1086,11 @@ let equality_with =
       | (_, Parens(q)) when ignore_parens => receiver(p, q)
       | (Projector(_, p), _) when ignore_projectors => receiver(p, q)
       | (_, Projector(_, q)) when ignore_projectors => receiver(p, q)
-      | (Parens(p), Parens(q)) => receiver(p, q)
-      | (Projector(d1, p), Projector(d2, q)) => d1 == d2 && receiver(p, q)
+      /* A syntactic comparison goes through typ', which also compares what is noted
+         on the brackets themselves. */
+      | (Parens(p), Parens(q)) when exp_alpha || type_alpha => receiver(p, q)
+      | (Projector(d1, p), Projector(d2, q)) when exp_alpha || type_alpha =>
+        d1 == d2 && receiver(p, q)
       | (Prod(xs), Prod(ys)) when exp_alpha || type_alpha =>
         List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
       | (TypTuple(xs), TypTuple(ys)) when exp_alpha || type_alpha =>
