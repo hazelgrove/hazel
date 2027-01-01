@@ -10,7 +10,6 @@ type all = {
 };
 let to_json: all => Yojson.Safe.t;
 let read: (string, all => 'a) => 'a;
-let parse_all: string => all;
 let mk_all:
   (
     ~core_settings: Language.CoreSettings.t,
