@@ -1292,6 +1292,7 @@ let tests = (
     expected_member_labels,
     path_signature_spellings,
     left_out_names,
+    many_members,
     broken_signature_items,
     ...module_diagnostic_tests,
   ]
