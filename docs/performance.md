@@ -285,9 +285,9 @@ exact omission marker.
 
 The runner uses the [same V8 counter](#what-each-line-measures) as the
 report. It runs each family in its own process after checking that the
-counter sees loops. The same startup check holds FastParse to a block
-budget on the graph module shared with Test_FastParse. A character at a
-time can give the right text but takes over 36 million blocks here.
+counter sees loops. The same startup check limits `FastParse.of_text` to
+380,000 V8 blocks on the graph module shared with Test_FastParse. Typing
+the text character by character can also reproduce it but exceeds the budget.
 It also guards a cache hit on a caret move. When the
 caret moves across `x` in `let x = […] in x`, making the term again must
 take at most twice as much work for a shared 500-item list as for 50 items.
