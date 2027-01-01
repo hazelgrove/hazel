@@ -1489,6 +1489,47 @@ let undo_pending_dispatch = (~queued) =>
     check(bool, "dispatch retired", false, AgentFlight.live(seq));
   });
 
+/* Stop cannot withdraw a dispatch already in the queue. Its replacement
+   has the same chat id, so only the request number distinguishes them. */
+let stop_then_resend =
+  with_clean_store(() => {
+    let start = open_in(Scratch);
+    let id = conversation(start).chat_system.current;
+    let queue = Queue.create();
+    let send_text = text =>
+      agent_action(SendMessage(Message.Utils.mk_user_message(text), id));
+    let pending =
+      run_all(
+        ~schedule_action=Queue.enqueue(queue),
+        start,
+        [
+          send_text("first"),
+          agent_action(StopAgenticLoop),
+          send_text("second"),
+        ],
+      );
+    let deliver = m => run(m, Queue.dequeue_exn(queue));
+    let after_old = deliver(pending);
+    check(
+      bool,
+      "the stale dispatch leaves the replacement pending",
+      true,
+      Option.equal(
+        Util.Id.equal,
+        Some(id),
+        conversation(after_old).pending_dispatch_send,
+      ),
+    );
+    check(
+      bool,
+      "the replacement consumes its own dispatch",
+      true,
+      Option.is_none(
+        conversation(deliver(after_old)).pending_dispatch_send,
+      ),
+    );
+  });
+
 let backoff = (~schedule_action, start) => {
   let agent = conversation(start);
   let id = agent.chat_system.current;
@@ -1694,6 +1735,10 @@ let tests = (
     quick("undo queued ahead of retry", undo_retry(~queued=true)),
     quick("undo chat deletion", undo_delete),
     quick("undo adding a slide after a discarded reply", undo_slide_reply),
+    quick(
+      "a stopped dispatch cannot start the next send in the same chat",
+      stop_then_resend,
+    ),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),
