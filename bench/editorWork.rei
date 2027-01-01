@@ -2,8 +2,13 @@ open Haz3lcore;
 let settings: Language.CoreSettings.t;
 let open_forms: list((string, string));
 let let_chain: int => string;
-let items: (string, string, int) => string;
+let items: (~sep: string=?, string, string, int) => string;
 let nested_functions: (~name: int => string, int) => string;
+/* leaves is a power of two. */
+let poly_placement: (~leaves: int, int) => string;
+let check_poly_placement: (~leaves: int, int, Language.Exp.t) => unit;
+let graph_module: string;
+
 let edit_literal: int => string;
 let sum_type: int => string;
 let labeled_records: int => string;
