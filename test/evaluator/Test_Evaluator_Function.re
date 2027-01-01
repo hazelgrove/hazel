@@ -52,8 +52,9 @@ let cast_call_test = (name, src, expected) =>
 let cast_call_tests = [
   cast_call_test(
     "Call through casts: a builtin under two cast layers",
-    {|let g : ? -> ? = string_length in let k : String -> Int = g in k("ab")|},
-    "2",
+    /* Distinct incompatible results keep both layers visible in order. */
+    {|let g : String -> Bool = string_length in let k : String -> Float = g in k("ab")|},
+    "2:Bool:Float",
   ),
   cast_call_test(
     "Call through casts: a failed argument cast leaves the call stuck",
