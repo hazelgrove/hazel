@@ -354,6 +354,16 @@ let variable_tests = (
       ~expect=Some("m::"),
     ),
     tydi_loaded_test(
+      ~name="A singleton binder cannot stand for its field",
+      ~code="type Box = (a=Int) in let zzv¦ : Box = (a=1) in zzvalue + 1",
+      ~expect=None,
+    ),
+    tydi_loaded_test(
+      ~name="A singleton binder still supplies the whole tuple",
+      ~code="type Box = (a=Int) in let zzv¦ : Box = (a=1) in zzvalue.a + 1",
+      ~expect=Some("alue"),
+    ),
+    tydi_loaded_test(
       ~name="Pattern co-ctx does not suggest sibling-bound tuple variable",
       ~code="let (ab¦, abc) = (1, 2) in abc",
       ~expect=None,

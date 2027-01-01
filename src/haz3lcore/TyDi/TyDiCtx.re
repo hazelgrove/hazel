@@ -726,6 +726,12 @@ let look_ahead =
     | List(ty) =>
       List.map(~f=restrategize(" )::"), pat_aps(ty))
       @ List.map(~f=restrategize("::"), pat_refs(ty))
+    /* A bare variable binds the whole singleton, already checked in
+       direct. Constructors can still match the field by lifting. */
+    | Prod([entry]) =>
+      tuple(entry, [], pat_aps, ty =>
+        bound_constructors(pat_position(scope), ty, ctx)
+      )
     | Prod([entry, ...tys]) => tuple(entry, tys, pat_aps, pat_refs)
     | Prod([])
     | Unknown(_)
