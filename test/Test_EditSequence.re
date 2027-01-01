@@ -681,6 +681,12 @@ let block = (~slides, s) => {
     ),
     (2, oneof_list(fragments) >|= (t => [Edit(Paste(t))])),
     (6, pastes(~selection)),
+    /* Copy the whole program and paste inside the original, then reuse
+       the same clipboard again after an undo and redo. */
+    (1, return([
+      Edit(Select(All)), Edit(Copy), Edit(Unselect), Edit(Move(Start)),
+      Edit(Move(Local(Right, ByChar))), PasteClipboard, Undo, Redo, PasteClipboard,
+    ])),
     (5, oneof_list([[Undo], [Redo], [Undo, Redo], [Undo, Undo]])),
     (
       3,
