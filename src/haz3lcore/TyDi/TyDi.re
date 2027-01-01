@@ -223,20 +223,21 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     switch (ci) {
     /* The arguments are already written. No keyword or base type takes them. */
     | InfoTyp(_) when is_ap_head => suggest_witnesses(z) @ ctx_suggestions
-    | _ when has_unknown_expectation(ci) =>
-      /* Unknown type: keywords first, then context, then operators */
-      suggest_witnesses(z)
-      @ entry_labels
-      @ forms
-      @ ctx_suggestions
-      @ operators
-    | _ =>
-      /* Known type: context variables first (type-directed), then forms */
-      suggest_witnesses(z)
-      @ entry_labels
-      @ ctx_suggestions
-      @ forms
-      @ operators
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | InfoHyp(_)
+    | InfoDrv(_)
+    | Secondary(_) =>
+      let ranked =
+        has_unknown_expectation(ci)
+          ? forms @ ctx_suggestions : ctx_suggestions @ forms;
+      suggest_witnesses(z) @ entry_labels @ ranked @ operators;
     };
   };
 };
