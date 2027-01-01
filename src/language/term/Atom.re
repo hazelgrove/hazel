@@ -190,18 +190,40 @@ let string_of_float = (f: float): string =>
    or NaN it would raise instead of reporting a failed conversion. */
 let bigint_of_float = f =>
   Float.is_finite(f)
-    ? Ok(Bigint.of_float(f)) : Error(InvalidOperationError.IntegerTooBig);
+    ? Ok(Bigint.of_float(f)) : Error(InvalidOperationError.NonFiniteFloat);
+
+let sint_of_bigint = n =>
+  switch (Bigint.to_int(n)) {
+  | Some(i) => Ok(i)
+  | None => Error(InvalidOperationError.IntegerTooBig)
+  };
+
+/* Zarith on JS reads an empty digit sequence as zero, even after a
+   sign or base prefix. Require a first digit and leave the base, range of
+   digits and separators to the parser. */
+let bigint_of_string = s => {
+  let n = String.length(s);
+  let first =
+    n > 0 && (Char.equal(s.[0], '+') || Char.equal(s.[0], '-')) ? 1 : 0;
+  let prefixed =
+    n >= first
+    + 2
+    && Char.equal(s.[first], '0')
+    && String.contains("xXbBoO", s.[first + 1]);
+  let digit = prefixed ? first + 2 : first;
+  if (digit >= n || !Char.is_hex_digit(s.[digit])) {
+    None;
+  } else {
+    Bigint.of_string_opt(s);
+  };
+};
 
 let convert =
     (type a, type b, from: kind(a), to_: kind(b), v: a)
     : result(b, InvalidOperationError.t) => {
   switch (from, to_) {
   | (Int, Int) => Ok(v)
-  | (Int, SInt) =>
-    switch (Bigint.to_int(v)) {
-    | Some(i) => Ok(i)
-    | None => Error(InvalidOperationError.IntegerTooBig)
-    }
+  | (Int, SInt) => sint_of_bigint(v)
   | (Int, Nat) =>
     Bigint.(v < zero) ? Error(InvalidOperationError.NegativeNat) : Ok(v)
   | (Int, Float) => Ok(Bigint.to_float(v))
@@ -217,21 +239,17 @@ let convert =
   | (SInt, String) => Ok(string_of_int(v))
 
   | (Nat, Nat) => Ok(v)
-  | (Nat, SInt) =>
-    switch (Bigint.to_int(v)) {
-    | Some(i) => Ok(i)
-    | None => Error(InvalidOperationError.IntegerTooBig)
-    }
+  | (Nat, SInt) => sint_of_bigint(v)
   | (Nat, Int) => Ok(v)
   | (Nat, Bool) => Ok(!Bigint.equal(v, Bigint.zero))
   | (Nat, Float) => Ok(Bigint.to_float(v))
   | (Nat, String) => Ok(Bigint.to_string(v))
 
   | (Float, Float) => Ok(v)
-  | (Float, SInt) => Ok(int_of_float(v))
+  | (Float, SInt) => Result.bind(bigint_of_float(v), ~f=sint_of_bigint)
   | (Float, Int) => bigint_of_float(v)
   | (Float, Nat) =>
-    Float.(v < 0.0)
+    Float.is_finite(v) && Float.(v < 0.0)
       ? Error(InvalidOperationError.NegativeNat) : bigint_of_float(v)
   | (Float, Bool) => Ok(!Float.equal(v, 0.0))
   | (Float, String) => Ok(string_of_float(v))
@@ -250,12 +268,12 @@ let convert =
     | None => Error(InvalidOperationError.InvalidOfString)
     }
   | (String, Int) =>
-    switch (Bigint.of_string_opt(v)) {
+    switch (bigint_of_string(v)) {
     | Some(i) => Ok(i)
     | None => Error(InvalidOperationError.InvalidOfString)
     }
   | (String, Nat) =>
-    switch (Bigint.of_string_opt(v)) {
+    switch (bigint_of_string(v)) {
     | Some(i) =>
       Bigint.(i < zero) ? Error(InvalidOperationError.NegativeNat) : Ok(i)
     | None => Error(InvalidOperationError.InvalidOfString)
@@ -268,7 +286,7 @@ let convert =
   | (String, Bool) =>
     switch (bool_of_string_opt(v)) {
     | Some(b) => Ok(b)
-    | None => Error(InvalidOperationError.InvalidOfString)
+    | None => Error(InvalidOperationError.InvalidBoolOfString)
     }
   };
 };

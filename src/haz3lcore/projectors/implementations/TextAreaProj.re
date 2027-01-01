@@ -161,6 +161,7 @@ let textarea =
     (info, ~parent: external_action => Ui_effect.t(unit), text: string) =>
   Node.textarea(
     ~attrs=[
+      WebUtil.writing_assistant_opt_out,
       Attr.id(Id.cls(info.id)),
       Attr.classes(["text-projector-input"]),
       /* No pointerdown handler: the press must reach the projector wrapper
