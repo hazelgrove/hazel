@@ -172,6 +172,7 @@ type resolved = {
   type_args: list(Typ.t),
   typ: Typ.t,
   marks: list(Mark.t),
+  entry: option(Ctx.var_entry),
 };
 
 /* The declaration and the type at this use come from the same expected
@@ -181,11 +182,12 @@ type resolved = {
 let resolve =
     (~allow_poly=true, ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty)
     : resolved => {
-  let at = (typ, marks) => {
+  let at = (~entry=None, typ, marks) => {
     annotation: typ,
     type_args: [],
     typ,
     marks,
+    entry,
   };
   let free = () =>
     at(SynTy.unknown_internal(), [Mark.FreeConstructor(name)]);
@@ -207,7 +209,7 @@ let resolve =
     switch (entry, expected) {
     | (None, None) => free()
     | (None, Some(typ)) => at(typ, [])
-    | (Some({ typ: schema, _ }), _) =>
+    | (Some({ typ: schema, _ }) as entry, _) =>
       let syn = Option.value(expected, ~default=schema);
       switch (schema.term) {
       /* A pattern already given its type by the scrutinee needs no
@@ -224,9 +226,10 @@ let resolve =
           type_args,
           typ,
           marks: [],
+          entry,
         };
       /* Only a quantified schema takes arguments. */
-      | _ => at(syn, [])
+      | _ => at(~entry, syn, [])
       };
     };
   };

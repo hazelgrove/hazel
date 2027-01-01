@@ -286,7 +286,8 @@ and stepper_filter_kind = (acc, k: TermBase.stepper_filter_kind_t) =>
 and type_provenance = (acc, prov: TermBase.type_provenance) =>
   switch (prov) {
   | SynSwitch
-  | Internal => acc
+  | Internal
+  | Gap => acc
   | Hole(Invalid(_) | EmptyHole) => acc
   | Hole(MultiHole(l)) => list(any, acc, l)
   };

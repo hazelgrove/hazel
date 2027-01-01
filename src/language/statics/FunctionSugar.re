@@ -4,6 +4,45 @@ open Grammar;
    the info map is here. */
 include SugaredLet;
 
+let enclosing = (pat: Pat.t): list((Id.t, list(Id.t))) => {
+  let rec go = (outer, pat: Pat.t) => {
+    let here = Pat.rep_id(pat);
+    let within = [here, ...outer];
+    [
+      (here, outer),
+      ...switch (IdTagged.term_of(pat)) {
+         | Asc(inner, _) => go(within, inner)
+         | Ap(fn, written) => [
+             (Pat.rep_id(argument(fn, written)), within),
+             ...go(within, fn),
+           ]
+         | _ => []
+         },
+    ];
+  };
+  go([], pat);
+};
+
+let enclose = (~user_pat: Pat.t, m: StaticsBase.Map.t): StaticsBase.Map.t =>
+  List.fold(enclosing(user_pat), ~init=m, ~f=(m, (id, outer)) =>
+    switch (StaticsBase.Map.lookup_pat(id, m)) {
+    | Some({ ancestors: [first, ...rest], _ } as info) =>
+      let missing =
+        List.filter(outer, ~f=a =>
+          !Id.equal(a, first) && !List.mem(rest, a, ~equal=Id.equal)
+        );
+      StaticsBase.Map.add_info(
+        IdTagged.ids(info.user_term),
+        Info.InfoPat({
+          ...info,
+          ancestors: [first, ...missing] @ rest,
+        }),
+        m,
+      );
+    | _ => m
+    }
+  );
+
 /* After statics has processed the desugared `Let`, the info map is
    missing entries for ids that only exist in the original binder
    pattern -- the `Ap(f, args)` wrapper and the optional outer

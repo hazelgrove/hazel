@@ -233,6 +233,20 @@ module Set = {
     Core.Set.Tree.is_subset(~comparator=Key.comparator, s, ~of_);
   let is_empty = Core.Set.Tree.is_empty;
   let to_list = Core.Set.Tree.to_list;
+  let union = (a, b) =>
+    Core.Set.Tree.union(~comparator=Key.comparator, a, b);
+  let diff = (a, b) => Core.Set.Tree.diff(~comparator=Key.comparator, a, b);
+  let inter = (a, b) =>
+    Core.Set.Tree.inter(~comparator=Key.comparator, a, b);
+  let equal = (a, b) =>
+    Core.Set.Tree.equal(~comparator=Key.comparator, a, b);
+  let length = Core.Set.Tree.length;
+  let fold = Core.Set.Tree.fold;
+  let iter = Core.Set.Tree.iter;
+  let filter = Core.Set.Tree.filter;
+  let exists = Core.Set.Tree.exists;
+  let remove = (s, id) =>
+    Core.Set.Tree.remove(~comparator=Key.comparator, s, id);
 };
 
 module Map = {

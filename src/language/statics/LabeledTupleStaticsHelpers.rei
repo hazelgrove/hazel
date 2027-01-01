@@ -140,3 +140,5 @@ let apply_inferred_label_exp:
   (~inferred_label: option(string), Info.exp, Map.t) => (Info.exp, Map.t);
 let apply_inferred_label_pat:
   (~inferred_label: option(string), Info.pat, Map.t) => (Info.pat, Map.t);
+
+let value_leaves: Exp.t => list(Exp.t);

@@ -32,6 +32,7 @@ let upat_to_info_map:
     Map.t
   ) =>
   (Info.pat, Pat.t, Map.t);
+let unannotated: Pat.t => bool;
 /* Coverage of the values of a type, normalized, by patterns analyzed at it. */
 let check_coverage:
   (~ctx: Ctx.t, Typ.t, list(Info.pat)) => Coverage.CheckMatrix.t;
@@ -53,3 +54,5 @@ let mk:
     Exp.t
   ) =>
   (Map.t, Exp.t);
+let mk_uncached:
+  ((Typ.t, Ctx.t, Exp.t, Util.Id.Map.t(unit))) => (Map.t, Exp.t);

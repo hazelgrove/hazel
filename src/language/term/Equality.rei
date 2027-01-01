@@ -58,6 +58,8 @@ let syntactic_settings: settings;
 let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
+let slice: equality;
+let up_to_parens: equality;
 let ignoring_ascriptions: equality;
 let annotation_trace: Any.t => IdTagged.annotation_trace;
 let with_annotations: equality => equality;

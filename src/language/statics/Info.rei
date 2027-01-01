@@ -47,6 +47,8 @@ type exp = {
   warnings: list(Warning.list_item),
   label_inference: option(label_inference(exp)),
   inferred_label: option(LabeledTuple.label),
+  slicer: Slicer.t,
+  ana_slicer: Slicer.parent_ana,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type pat = {
@@ -66,6 +68,8 @@ type pat = {
   constraint_: Coverage.Constraint.t,
   label_inference: option(label_inference(pat)),
   inferred_label: option(LabeledTuple.label),
+  slicer: Slicer.t,
+  ana_slicer: Slicer.parent_ana,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
@@ -78,6 +82,8 @@ type typ = {
   marks: list(Mark.t),
   message: option(Message.t),
   warnings: list(Warning.list_item),
+  slicer: Slicer.t,
+  ana_slicer: Slicer.parent_ana,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat = {
@@ -88,6 +94,7 @@ type tpat = {
   marks: list(Mark.t),
   message: option(Message.t),
   warnings: list(Warning.list_item),
+  ana_slicer: Slicer.parent_ana,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_ = {
@@ -97,6 +104,8 @@ type mod_ = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  slicer: Slicer.t,
+  ana_slicer: Slicer.parent_ana,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type sig_ = {
@@ -107,6 +116,7 @@ type sig_ = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
+  ana_slicer: Slicer.parent_ana,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat = {
@@ -117,6 +127,7 @@ type mpat = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
+  ana_slicer: Slicer.parent_ana,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label = {
@@ -175,6 +186,9 @@ let ancestors_of: t => ancestors;
 let all_ancestors_of: t => ancestors;
 let parent_id_of: t => option(Util.Id.t);
 let id_of: t => Util.Id.t;
+let rule_slicer: t => option(Slicer.t);
+let ana_slicer_of: t => option(Slicer.parent_ana);
+let with_ana_slicer: (Slicer.parent_ana, t) => t;
 let marks_of: t => list(Mark.t);
 let is_error: t => bool;
 let warnings_of: t => list(Warning.list_item);

@@ -14,6 +14,7 @@ module Map: {
   /* The Info of an expression in place of an earlier one, whose `program` is
      kept: that may have been changed since `info` was made. */
   let replace_exp: (Id.t, Info.exp, t) => t;
+  let settle_ana_slicers: t => t;
   let error_ids: t => list(Id.t);
   let warning_ids: t => list(Id.t);
   let refs_in: (t, Id.t) => Binding.s;
@@ -181,6 +182,7 @@ module type ExpressionStatics = {
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,
+      ~slicer: Slicer.t=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);
