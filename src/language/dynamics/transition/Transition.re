@@ -696,7 +696,8 @@ module Transition = (EV: EV_MODE) => {
             FixF(dp, d1, Some(env)) |> rewrap,
             Some(env),
           )
-        | (Some(_), _)
+        | (Some(_), `Environment)
+        | (Some(_), `Substitution)
         | (None, `Substitution) => (d, fix_env)
         };
       /* `fix (p : T) -> d1` is of type T, so its names are what a `let` of p
