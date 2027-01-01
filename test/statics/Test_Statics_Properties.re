@@ -91,6 +91,9 @@ let signature_inside_type = {
   QCheck_Util.core_exps(QCheck.make(program));
 };
 
+let statics_of = (~ana=?, exp) =>
+  Statics.mk(~ana?, CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+
 /* Statics must succeed before the assertion about its map can hold. */
 let check_no_violations =
     (
@@ -512,12 +515,7 @@ let qcheck_types_resolved = (~name, ~count, ~exp_arb, ~prop_arb) =>
           alias("A", Exp.fresh(Theorem(Hyp.fresh(Var("t")), prop, exp))),
         );
       let (info_map, _) =
-        Statics.mk(
-          ~ana=Typ.fresh(Var(TyVar.of_written("JSON"))),
-          CoreSettings.on,
-          Builtins.ctx_init(Some(Int)),
-          program,
-        );
+        statics_of(~ana=Typ.fresh(Var(TyVar.of_written("JSON"))), program);
       switch (unresolved_types(info_map)) {
       | [] => true
       | unresolved =>
