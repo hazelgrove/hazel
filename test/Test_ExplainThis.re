@@ -2217,9 +2217,16 @@ let filter_examples = () => {
 
 let folded_types = () =>
   List.iter(
-    [("Int", "IntTyp"), ("Int -> Bool", "ArrowTyp")],
-    ~f=((ty, expected)) => {
-      let src = "let x : ^^fold(" ++ ty ++ ") = ? in x";
+    [
+      ("let x : ^^fold(Int) = ? in x", "IntTyp"),
+      ("let x : ^^fold(Int -> Bool) = ? in x", "ArrowTyp"),
+      (
+        "module M = { type T = Int } in let x : ^^fold(M).T = 1 in x",
+        "ModuleRefTyp",
+      ),
+      ("type T = A + ^^fold(B) in 1", "VarTyp"),
+    ],
+    ~f=((src, expected)) => {
       let forms =
         info_map_of(src)
         |> Id.Map.data
@@ -2231,6 +2238,7 @@ let folded_types = () =>
                  |> Option.map(~f=(d: ET.doc) =>
                       Web.ExplainThisForm.show_form_id(d.form.id)
                     )
+               /* Only the projector itself tests dispatch through a fold. */
                | _ => None,
            );
       Alcotest.(check(list(string)))(src, [expected], forms);
