@@ -788,17 +788,21 @@ let open_signatures_of = (term: Exp.t): list(string) => {
         ty,
       ),
     );
+  /* Each entry once: the builtins are in the ctx of every info. */
+  let seen = Language.ObjectTable.create();
   let check_ctx = (where, ctx: Language.Ctx.t) =>
     List.iter(ctx.entries, ~f=entry =>
-      switch (entry) {
-      | VarEntry({ typ, _ })
-      | ConstructorEntry({ typ, _ }) => check(where ++ " context", typ)
-      | TVarEntry({ kind: Singleton(typ), _ }) =>
-        check(where ++ " context", typ)
-      | TVarEntry({ kind: Abstract | Called(_), _ })
-      | TheoremEntry(_)
-      | LivelitEntry(_) => ()
-      }
+      Language.ObjectTable.find_or_add(seen, entry, () =>
+        switch (entry) {
+        | VarEntry({ typ, _ })
+        | ConstructorEntry({ typ, _ }) => check(where ++ " context", typ)
+        | TVarEntry({ kind: Singleton(typ), _ }) =>
+          check(where ++ " context", typ)
+        | TVarEntry({ kind: Abstract | Called(_), _ })
+        | TheoremEntry(_)
+        | LivelitEntry(_) => ()
+        }
+      )
     );
   Language.Id.Map.iteri(info_map, ~f=(~key as _, ~data as info) =>
     switch (info) {

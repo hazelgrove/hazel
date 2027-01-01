@@ -243,29 +243,39 @@ let presented_here =
         InfoPat({ user_term: { term: Var(_), _ }, _ })
       ) as name,
     ) as ci =>
-    let rec declaration = id =>
-      switch (Language.Statics.Map.parent_ci_of(info_map, id)) {
-      | Some(
-          (
-            InfoMPat({ user_term: { term: Asc(_), _ }, _ }) |
-            InfoTPat({ user_term: { term: Parens(_), _ }, _ }) |
-            InfoPat({
-              user_term: { term: Asc(_) | Parens(_) | Projector(_), _ },
-              _,
-            })
-          ) as parent,
-        ) =>
-        declaration(Language.Info.id_of(parent))
-      | Some(
-          InfoTPat({ user_term: { term: Param(head, _), _ }, _ }) as parent,
-        )
-          when Id.equal(id, Language.TPat.rep_id(head)) =>
-        declaration(Language.Info.id_of(parent))
-      | Some(InfoSig({ marks: [SigDuplicateMember(_), ..._], _ })) as item => item
-      /* No other parent declares this name. */
-      | _ => ci
+    /* Closing a pattern inside an unfinished label can give nested
+       wrappers the same id. Following parent pointers can then visit
+       one wrapper forever. Consume the name's finite path instead. */
+    let rec declaration = (id, ancestors) =>
+      switch (ancestors) {
+      | [] => ci
+      | [parent_id, ...rest] =>
+        switch (Id.Map.find(info_map, parent_id)) {
+        | Some(
+            (
+              InfoMPat({ user_term: { term: Asc(_), _ }, _ }) |
+              InfoTPat({ user_term: { term: Parens(_), _ }, _ }) |
+              InfoPat({
+                user_term: { term: Asc(_) | Parens(_) | Projector(_), _ },
+                _,
+              })
+            ) as parent,
+          ) =>
+          declaration(Language.Info.id_of(parent), rest)
+        | Some(
+            InfoTPat({ user_term: { term: Param(head, _), _ }, _ }) as parent,
+          )
+            when Id.equal(id, Language.TPat.rep_id(head)) =>
+          declaration(Language.Info.id_of(parent), rest)
+        | Some(InfoSig({ marks: [SigDuplicateMember(_), ..._], _ })) as item => item
+        /* No other parent declares this name. */
+        | _ => ci
+        }
       };
-    declaration(Language.Info.id_of(name));
+    declaration(
+      Language.Info.id_of(name),
+      Language.Info.ancestors_of(name),
+    );
   | Some(
       InfoExp({
         user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
