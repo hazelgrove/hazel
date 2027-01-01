@@ -60,15 +60,7 @@ module Update = {
   /* The crash screen hears no key releases, and drops the SetMetaDown that a
      window blur sends, so nothing counts as held on leaving it. */
   let release_modifier: Model.state => Model.state =
-    map_page(page =>
-      Page.Model.with_live(
-        {
-          ...page.globals.live,
-          meta_down: false,
-        },
-        page,
-      )
-    );
+    map_page(Page.Model.with_meta_down(false));
 
   let update =
       (

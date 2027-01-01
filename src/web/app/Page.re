@@ -51,6 +51,15 @@ module Model = {
         },
       };
 
+  let with_meta_down = (meta_down, page: t) =>
+    with_live(
+      {
+        ...page.globals.live,
+        meta_down,
+      },
+      page,
+    );
+
   /* Keep what belongs to the live page when replacing the whole model — on
      undo/redo, import, log import, or crash recovery. The culling range is
      the one exception: it belongs to the live editor, so it is kept only
@@ -382,14 +391,10 @@ module Update = {
       JsUtil.read_file(file, data =>
         schedule_action(Globals(FinishImportAll(data)))
       );
-      model |> return_quiet;
+      /* An inert page loses focus and cannot hear the key release. */
+      model |> Model.with_meta_down(false) |> return_quiet;
     | SetMetaDown(meta_down) =>
-      model
-      |> Model.with_live({
-           ...model.globals.live,
-           meta_down,
-         })
-      |> return_quiet
+      model |> Model.with_meta_down(meta_down) |> return_quiet
     | SetSettingsFilter(settings_filter) =>
       model
       |> Model.with_live({
