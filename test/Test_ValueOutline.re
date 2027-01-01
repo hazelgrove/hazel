@@ -314,6 +314,33 @@ let pretty_leaf_and_nested_overflow = () => {
   );
 };
 
+/* Auto-layout of any group stays within the row budget, and every non-brief
+   one-line row fits within the column width. */
+let auto_layout_respects_budget = ((v, width, max_rows)) => {
+  let out = layout(~width, ~rows=max_rows, ~folds=no_folds, value(v));
+  let cols = Util.Unicode.Width.columns_of_string;
+  let rec fits_width = (indent, o: out) =>
+    switch (o) {
+    | Row(label, Text(s), suffix) =>
+      indent + cols(label) + cols(s) + cols(suffix) <= width
+    | Row(label, Summary(_, s), suffix) =>
+      String.is_substring(s, ~substring="…")
+      || indent
+      + cols(label)
+      + cols(s)
+      + cols(suffix) <= width
+    | Row(_, Pretty(_, _, _) | More(_, _, _), _) => true
+    | Block(b) => List.for_all(b.kids, ~f=fits_width(indent + 2))
+    };
+  let root_pretty =
+    switch (out) {
+    | Row(_, Pretty(_, _, _), _) => true
+    | Row(_, Text(_) | Summary(_) | More(_), _)
+    | Block(_) => false
+    };
+  (root_pretty || rows(out) <= max_rows) && fits_width(0, out);
+};
+
 let tests = (
   "ValueOutline",
   [
@@ -355,5 +382,27 @@ let tests = (
         QCheck.Gen.(pair(Test_Abbreviate.gen_value, int_range(10, 45))),
       ),
       reopening_restores_the_rows,
+    )
+  @ QuickAndSlow.law(
+      ~quick=10,
+      ~count=120,
+      "auto_layout_respects_budget",
+      QCheck.make(
+        ~print=
+          ((v, w, r)) =>
+            Test_Abbreviate.probe_render(v)
+            ++ " / "
+            ++ Int.to_string(w)
+            ++ "x"
+            ++ Int.to_string(r),
+        QCheck.Gen.(
+          triple(
+            Test_Abbreviate.gen_value,
+            int_range(10, 45),
+            int_range(3, 15),
+          )
+        ),
+      ),
+      auto_layout_respects_budget,
     ),
 );
