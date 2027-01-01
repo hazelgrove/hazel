@@ -159,6 +159,14 @@ module Update = {
       )
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
+    /* A stream is live until its last action leaves the queue, whether or
+       not the page on screen takes it. */
+    switch (action) {
+    | Editors(Scratch(AgentAction(a))) =>
+      Option.iter(AgentAction.ends_stream(a), ~f=AgentFlight.finish)
+    /* Only agent actions come from streams. */
+    | _ => ()
+    };
     switch (action) {
     | Globals(Undo) =>
       switch (model.undo_stack) {

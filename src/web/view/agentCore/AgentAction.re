@@ -56,3 +56,33 @@ type t =
       string,
       string,
     );
+
+let ends_stream =
+  fun
+  | HandleLLMResponse(_, _, seq, _)
+  | HandleCompactionLLMReply(_, _, seq)
+  | ApiErrorResponse(_, _, MainRequest(seq) | CompactionRequest(seq))
+  | RetryApiError(_, _, seq) => Some(seq)
+  | ChatSystemAction(_)
+  | SendMessage(_)
+  | DispatchSend(_)
+  | HandleChatNamingResponse(_)
+  | DoRetryApiSend(_)
+  | RetryEmptyResponse(_)
+  | LoadTimelineSegment(_)
+  | RestoreOriginal
+  | LoadSegmentIntoEditor(_)
+  | SetActiveTimelineNode(_)
+  | SetToolEnabled(_)
+  | SetToolsInCategoryEnabled(_)
+  | ToggleToolsViewExpanded(_)
+  | RequestForcedCompaction(_)
+  | StopAgenticLoop
+  | FlushPendingSend(_)
+  | RunSlashCommandCost(_)
+  | RunSlashCommandHelp(_)
+  | RunSlashCommandShowKey(_)
+  | RunSlashCommandFetchCredits(_)
+  | RunSlashCommandFetchUsage(_)
+  | AppendSlashCommandOutput(_)
+  | StreamDelta(_) => None;

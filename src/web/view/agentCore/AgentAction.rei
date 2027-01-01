@@ -38,3 +38,6 @@ type t =
       Message.Model.slash_command_payload,
     )
   | StreamDelta(Haz3lcore.Id.t, int, string, string);
+
+/** The request whose stream queued this as its last action. */
+let ends_stream: t => option(int);

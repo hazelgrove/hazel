@@ -143,7 +143,6 @@ let send_llm_request =
     };
   };
   let on_done = (): unit => {
-    AgentFlight.finish(main_flight_seq);
     let elapsed_ms = int_of_float(JsUtil.timestamp() -. send_started_at);
     switch (OpenRouter.Utils.StreamAccumulator.finalize(acc)) {
     | OpenRouter.Model.Reply(reply) =>

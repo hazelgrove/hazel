@@ -56,7 +56,6 @@ let send_compaction_request =
     ();
   };
   let on_done = (): unit => {
-    AgentFlight.finish(compaction_flight_seq);
     switch (OpenRouter.Utils.StreamAccumulator.finalize(acc)) {
     | OpenRouter.Model.Reply(reply) =>
       schedule_action(

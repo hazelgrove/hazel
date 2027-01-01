@@ -1298,39 +1298,102 @@ let quick = (name, f) => test_case(name, `Quick, f);
 
 let agent_action = (a): Page.Update.t => Editors(Scratch(AgentAction(a)));
 
-/* Undo may return to an outstanding request, but never to a consumed one. */
-let undo_live_reply =
-  with_clean_store(() => {
-    let seq = AgentFlight.fresh();
-    let start = open_in(Scratch) |> busy(~seq);
-    let id = conversation(start).chat_system.current;
-    AgentFlight.register(seq, { abort: () => () });
-    let restored =
-      run_all(start, [paste, switch_mode(Tutorial), undo, redo, undo]);
-    AgentFlight.finish(seq);
-    let reply: Util.OpenRouter.Reply.Model.t = {
-      content: "after Undo",
-      tool_calls: [],
-      usage: None,
-      reasoning: None,
-    };
-    let received =
-      run(restored, agent_action(HandleLLMResponse(reply, id, seq, 0)));
-    let chat =
-      ChatSystem.Utils.find_chat(id, conversation(received).chat_system);
-    check(
-      string,
-      "original reply accepted",
-      reply.content,
-      Chat.Utils.current_tail(chat).content,
+/* A request sent from the conversation on screen, and its server's answer.
+   What either one schedules is added to `queue`. */
+let send = (~queue, m: History.Model.t): (History.Model.t, string => unit) => {
+  module J = Js_of_ocaml.Js;
+  let seq = AgentFlight.fresh();
+  let request =
+    J.Unsafe.eval_string(
+      {|({open(){}, setRequestHeader(){}, send(){}, abort(){},
+          answer(text){
+            this.status = 200;
+            this.readyState = 4;
+            this.responseText = text;
+            this.onreadystatechange();
+          }})|},
     );
-    let again = run(received, undo);
+  let m = busy(~seq, m);
+  let settings = m.current.globals.settings;
+  let m = {
+    ...m,
+    current: {
+      ...m.current,
+      globals: {
+        ...m.current.globals,
+        settings: {
+          ...settings,
+          agent_globals: Test_AgentControlFlow.stream_settings.agent_globals,
+        },
+      },
+    },
+  };
+  let m =
+    FakePage.with_props(
+      FakePage.window,
+      [("XMLHttpRequest", J.Unsafe.inject(J.wrap_callback(() => request)))],
+      () =>
+      run(
+        ~schedule_action=Queue.enqueue(queue),
+        m,
+        agent_action(
+          DoRetryApiSend(conversation(m).chat_system.current, 0, seq),
+        ),
+      )
+    );
+  let answer = content => {
+    let chunk =
+      {|data: {"choices": [{"delta": {"content": "|} ++ content ++ {|"}}]}|};
+    J.Unsafe.meth_call(
+      request,
+      "answer",
+      [|J.Unsafe.inject(J.string(chunk ++ "\n"))|],
+    );
+  };
+  (m, answer);
+};
+
+/* Undo may return to an outstanding request, but never to a consumed or
+   cancelled one. The reply joins the queue after `before` has run and
+   `ahead` is waiting. */
+let undo_reply = (~before, ~ahead, ~accepted) =>
+  with_clean_store(() => {
+    let queue = Queue.create();
+    let (m, answer) = send(~queue, open_in(Scratch));
+    let m = run_all(m, [paste, switch_mode(Tutorial), ...before]);
+    Queue.clear(queue);
+    Queue.enqueue_all(queue, ahead);
+    answer("after Undo");
+    /* As in the app, a page refuses the actions of another mode. */
+    let m =
+      Queue.fold(queue, ~init=m, ~f=(m, action) =>
+        try(run(m, action)) {
+        | Updated.InvalidAction => m
+        }
+      );
+    let m =
+      switch (m.current.editors) {
+      | Tutorial(_) => run(m, undo)
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_) => m
+      };
+    let agent = conversation(m);
+    let chat =
+      ChatSystem.Utils.find_chat(
+        agent.chat_system.current,
+        agent.chat_system,
+      );
     check(
       bool,
-      "consumed reply stays consumed",
-      true,
-      Option.is_none(conversation(again).awaiting_response),
+      "reply accepted",
+      accepted,
+      String.equal(Chat.Utils.current_tail(chat).content, "after Undo"),
     );
+    let waiting = m => Option.is_some(conversation(m).awaiting_response);
+    check(bool, "request settled", false, waiting(m));
+    check(bool, "request stays settled", false, waiting(run(m, undo)));
   });
 
 let undo_pending_dispatch =
@@ -1454,7 +1517,26 @@ let undo_delete =
 let tests = (
   "SaveLeft",
   [
-    quick("undo mode switch before reply", undo_live_reply),
+    quick(
+      "undo mode switch before reply",
+      undo_reply(~before=[undo, redo, undo], ~ahead=[], ~accepted=true),
+    ),
+    quick(
+      "undo mode switch queued ahead of reply",
+      undo_reply(~before=[], ~ahead=[undo], ~accepted=true),
+    ),
+    quick(
+      "undo mode switch after reply",
+      undo_reply(~before=[], ~ahead=[], ~accepted=false),
+    ),
+    quick(
+      "undo mode switch and stop queued ahead of reply",
+      undo_reply(
+        ~before=[],
+        ~ahead=[undo, agent_action(StopAgenticLoop)],
+        ~accepted=false,
+      ),
+    ),
     quick("undo mode switch before dispatch", undo_pending_dispatch),
     quick("undo mode switch during retry", undo_retry),
     quick("undo chat deletion", undo_delete),
