@@ -1421,6 +1421,31 @@ let branch_examples = [
   ),
 ];
 
+/* Small limits let us check both sides of the exact bit count.
+   Shifting the base also exercises rounding before multiplication. */
+let power_size =
+  QuickAndSlow.law(
+    ~quick=24,
+    ~count=120,
+    "A power fits in its exact bit count and no fewer bits",
+    QCheck.triple(
+      QCheck.int_range(2, 1000),
+      QCheck.int_range(0, 64),
+      QCheck.int_range(1, 24),
+    ),
+    ((x, shift, n)) => {
+      let base = Z.shift_left(Z.of_int(x), shift);
+      let bits = Z.numbits(Z.pow(base, n));
+      let too_big = limit =>
+        FinalOps.oversized_power(
+          ~limit,
+          Bigint.of_zarith_bigint(base),
+          Bigint.of_int(n),
+        );
+      !too_big(bits) && too_big(bits - 1);
+    },
+  );
+
 let operations = () => {
   /* Whether to stop here is right, before asking for the marks. */
   let expect_stop = (msg, expected, e) =>
@@ -1470,6 +1495,10 @@ let operations = () => {
   expect_stop("large power that fits", false, overflow(3, 677455664));
   expect_stop("first power too large", true, overflow(3, 677455665));
   expect_stop("negative base", true, overflow(-3, 1000000000));
+  /* Both 32-bit estimates straddle the limit. The logarithms to
+     base two lie about 0.00075 below and 0.0071 above it. */
+  expect_stop("fits after refinement", false, overflow(1830, 99075354));
+  expect_stop("too big after refinement", true, overflow(472, 120880893));
   /* The base fits but its cube would need one more bit than Node
      allows. Construct only the base, and test the size check directly. */
   let wide = Bigint.of_zarith_bigint(Z.shift_left(Z.of_int(3), 357913940));
@@ -3209,6 +3238,7 @@ module A : B = {
            ignore(check_client(client))
          ),
          operations_on_any_operands,
+         power_size,
          branch_examples,
          [
            holds_of(

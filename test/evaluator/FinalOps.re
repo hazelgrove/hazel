@@ -5,8 +5,7 @@ open Language;
 /* Node permits up to 2^30 bits. For q = floor(limit / n), only a
    base between 2^q and 2^(q+1) can need a closer look. Shifting to
    that bit avoids counting every bit of a very large base in JS. */
-let oversized_power = (base, exponent) => {
-  let limit = 1073741824;
+let oversized_power = (~limit=1073741824, base, exponent) => {
   let x = Z.abs(Bigint.to_zarith_bigint(base));
   /* The caller has already ruled out exponents outside machine range. */
   let n = Option.value_exn(Bigint.to_int(exponent));
