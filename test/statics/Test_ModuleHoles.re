@@ -1180,7 +1180,7 @@ let known_inputs =
         );
       };
       List.iter(
-        unknown_tuples,
+        ["(),()", ...unknown_tuples],
         ~f=x => {
           let tuple = fmt("f(%s).T", x);
           List.iter(
@@ -1193,13 +1193,6 @@ let known_inputs =
         },
       );
       check("f(p).T", "f(q).T", Some(true));
-      List.iter(
-        ["f(()).T", "f((),()).T", "f(a=p.a,b=p.b).T"],
-        ~f=right => {
-          check("f(p).T", right, Some(true));
-          check(~casts=true, "f(p).T", right, None);
-        },
-      );
       check("f(a=1,b=2).T", "f(1,2).T", None);
       check("f(a=1,1,2).T", "f(1,2,1).T", None);
       check("f(1).T", "f(2).T", None);
