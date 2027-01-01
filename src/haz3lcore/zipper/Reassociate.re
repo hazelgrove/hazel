@@ -1361,14 +1361,20 @@ let before_hash = (~writes_hash, action: Action.t, z: t) => {
               };
             at_edge && !has_incomplete_multi_deep(Zipper.zip(z));
           }
-        | _ => false,
+        | Secondary({ content: Whitespace(_), _ })
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => false,
     );
   };
   let target =
     switch (action) {
     | Destruct(Local(d, ByChar | BySmart)) => deleting(d)
+    /* Any command that writes '#' outside a string or label can move a
+       comment boundary at the neighbor. */
     | _ when writes_hash && !Zipper.within_string_or_label(z) =>
       neighbor(z.caret == Outer ? Left : Right)
+    /* No other command deletes a comment edge or writes '#'. */
     | _ => None
     };
   switch (target) {
@@ -1392,7 +1398,7 @@ let before_hash = (~writes_hash, action: Action.t, z: t) => {
             ancestors: [],
           }),
       };
-  | _ => z
+  | None => z
   };
 };
 
@@ -2044,7 +2050,7 @@ let go = (~was, ~join, ~root, ~writes_hash=false, ~d: Direction.t=Right, z) => {
   let changes = differences(was, code);
   switch (edit_of(changes)) {
   | Of_no_form => z
-  | edit =>
+  | (Of_no_delimiter | Of_one_token | Of_several) as edit =>
     let read =
       Option.value_map(
         comment_work(~writes_hash, changes), ~default=z, ~f=work =>

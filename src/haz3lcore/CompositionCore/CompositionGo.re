@@ -1159,8 +1159,8 @@ module Local = {
                   ~f=Token.comment,
                 )
               ) {
-              | Some(content) when Token.ends_line(content) => m ++ "\n"
-              | _ => m
+              | Some(content) => Token.ends_line(content) ? m ++ "\n" : m
+              | None => m
               };
             introduce(
               ~root,

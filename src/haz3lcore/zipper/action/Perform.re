@@ -1061,8 +1061,12 @@ let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
                  c == ")" ? ")#" : "#",
                ) =>
         Action.Move(Local(Right, ByChar))
+      /* Only a closed block comment right before its closing delimiter steps
+         over the close; any other neighbor leaves the command unchanged. */
       | _ => a
       }
+    /* Only typing ")" or "#" at an inner caret with no selection can advance
+       across a block close; every other command runs as given. */
     | _ => a
     };
   let apply = () => perform(~settings, ~statics, ~syntax, ~root, a, state);
@@ -1107,6 +1111,8 @@ let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
            }
          )
     };
+  /* Every other command or reversal state runs through perform before
+     updating reversal. */
   | _ =>
     apply()
     |> Result.map(~f=(after: Zipper.t) => {
@@ -1153,13 +1159,19 @@ let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
              switch (original.reversal) {
              | Some((`Paren, z)) when String.equal(source(z), written) =>
                restore(z)
+             /* Regardless of prior history, deleting one byte of a two-char
+                close leaves one half pending. */
              | _ when String.length(written) == String.length(previous) + 1 =>
                keep(`Half, original)
+             /* Any other remaining text no longer matches the pending inverse,
+                so drop it. */
              | _ => forget
              };
            };
          | (Select(_) | Move(_) | Unselect, Some((`Close | `Hash, original))) =>
            keep(`Close, original)
+         /* Any other command invalidates pending reversal; avoid allocating
+            when it is already None. */
          | _ when Option.is_none(after.reversal) => after
          | _ => {
              ...after,

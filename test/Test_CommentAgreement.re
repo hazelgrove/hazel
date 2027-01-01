@@ -32,7 +32,7 @@ let rec pieces = seg =>
     switch (Piece.token_of(p), p) {
     | (Some(t), _) => [t]
     | (None, Tile(t)) => pieces(Tile.disassemble(t))
-    | _ => []
+    | (None, Grout(_) | Secondary(_) | Projector(_)) => []
     }
   );
 

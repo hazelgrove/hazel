@@ -140,6 +140,8 @@ let cancel =
               && phys_equal(before.redo_stack, after.redo_stack),
             )
           );
+        /* Only the declined "#" wrap asserts unchanged stacks; observe checks
+           every step below. */
         | _ => ()
         };
         observe(before, key, text, after);
