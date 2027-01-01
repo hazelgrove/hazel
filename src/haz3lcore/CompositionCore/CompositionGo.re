@@ -638,9 +638,7 @@ module Local = {
       && !Token.is_potential_operand(token)
       /* A closed pattern can contain only an implicit hole, as in `( )`. */
       && !Token.is_closing_bracket(token)
-      && !Token.is_empty_tuple(token)
-      && !Token.is_empty_list(token)
-      && !Token.is_empty_module(token)
+      && !Token.is_empty_pair(token)
       && !Token.is_quoted_label(token)
       && !Token.is_string(token);
 
