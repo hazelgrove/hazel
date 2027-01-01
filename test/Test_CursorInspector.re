@@ -1209,6 +1209,11 @@ let warnings_switched_off = () => {
 let module_self_reference = () => {
   let cases = [
     ("M", true, "module M = { let f = fun n -> M.f(n) } in 1"),
+    (
+      "M",
+      false,
+      "module M = { let f = fun n -> case n | M.A => 1 end } in M",
+    ),
     ("m", true, "let m = ({ let f = fun n -> m.f(n) }) in m"),
     ("N", false, "{ module N = { module X = { let x = N } } }"),
     ("A", false, "module A : { let x : Int } = { let x = A.x } in A"),
