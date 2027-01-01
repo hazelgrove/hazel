@@ -186,7 +186,10 @@ let seen_through: QCheck.Gen.t(string) = rs => {
     | 1 => pick(["Int", ...vars])
     | 2 => "[" ++ sub() ++ "]"
     | 3 => Printf.sprintf("(l=%s, m=%s)", sub(), sub())
-    | 4 => Printf.sprintf("(%s).%s", sub(), pick(["l", "m"]))
+    | 4 =>
+      /* A type takes two dots. Also try a mistaken module selection. */
+      let dot = pick(["..", "..", "..", "."]);
+      Printf.sprintf("(%s)%s%s", sub(), dot, pick(["l", "m"]));
     | _ => List.is_empty(aliases) ? "Int" : use(pick(aliases), sub, sub)
     };
   };
@@ -226,6 +229,32 @@ let seen_through: QCheck.Gen.t(string) = rs => {
 
 let annotation = src => at_hole(statics(parse_menhir_exp(src)));
 
+/* Taking the head again leaves it unchanged. */
+let stable_head = (ctx, shape) => Typ.equal(shape, Typ.head(ctx, shape));
+
+/* Matching sees the same head. */
+let same_head = (ctx, ty, shape) =>
+  Typ.fast_equal(shape, MatchedTyp.head(ctx, ty));
+
+/* No unfolding, application or selection remains at the head. */
+let reduced = shape =>
+  switch (Typ.term_of(shape)) {
+  | Rec(_)
+  | TypParamAp(_)
+  | Path(_)
+  | ProdProjection(_)
+  | ProdExtension(_) => false
+  | _ => true
+  };
+
+/* There are no module values in these programs, so a single dot at the
+   head of the annotation must give an unknown type. */
+let wrong_dot_is_unknown = (ty, shape) =>
+  switch (Typ.strip_wrappers(ty).term) {
+  | Path(Select(_, TypeStep, _)) => Typ.is_unknown(shape)
+  | _ => true
+  };
+
 let exposed =
   QuickAndSlow.law(
     ~quick=30,
@@ -238,19 +267,16 @@ let exposed =
          the type it projects from. */
       ignore(Typ.normalize(ctx, ty): Typ.t);
       let shape = Typ.head(ctx, ty);
-      Typ.equal(shape, Typ.head(ctx, shape))
-      && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
-      && (
-        switch (Typ.term_of(shape)) {
-        | Rec(_)
-        | TypParamAp(_)
-        | Path(_)
-        | ProdProjection(_)
-        | ProdExtension(_) => false
-        /* Any form that does not reduce is a shape. */
-        | _ => true
-        }
-      );
+      let check = (name, ok) =>
+        ok
+        || QCheck.Test.fail_report(name ++ ": " ++ Typ.pretty_print(shape));
+      check("stable head", stable_head(ctx, shape))
+      && check("same head when matching", same_head(ctx, ty, shape))
+      && check("reduced head", reduced(shape))
+      && check(
+           "a single dot gives an unknown type",
+           wrong_dot_is_unknown(ty, shape),
+         );
     },
   );
 
@@ -428,7 +454,7 @@ let through_entries = {
 };
 
 /* A long way down a type is no error, wherever it is gone. */
-let long_chains = {
+let (long_chains, shorter_chains) = {
   let chain = (name, last, n) =>
     Printf.sprintf(
       "type %s = (%s, s%d=([%s], %s..s0)) in ",
@@ -463,7 +489,7 @@ let long_chains = {
       a,
       c,
     );
-  [
+  let long = [
     Alcotest.test_case(
       "an argument that is used nowhere in 24 calls", `Slow, () =>
       Alcotest.(check(list(string)))(
@@ -480,26 +506,52 @@ let long_chains = {
       "inconsistent",
     ),
     row(
+      ~speed=`Slow,
       "two types that differ after 50 entries",
       both(50) ++ "fun (x : A..s0) -> (x : B..s0)",
       "inconsistent",
     ),
     row(
+      ~speed=`Slow,
       "two types that differ after 95 entries",
       both(95) ++ "fun (x : A..s0) -> (x : B..s0)",
       "inconsistent",
     ),
     row(
+      ~speed=`Slow,
       "a function after 100 entries",
       chain("A", "Int -> Int", 100) ++ "fun (x : A..s0) -> x == x",
       "has no equality",
     ),
     row(
+      ~speed=`Slow,
       "a function after 200 entries",
       chain("A", "Int -> Int", 200) ++ "fun (x : A..s0) -> x == x",
       "has no equality",
     ),
   ];
+  /* The same at a size for the quick run. */
+  let shorter = [
+    /* Its message says where they differ, which takes as long again. */
+    Alcotest.test_case("two types that differ after 5 entries", `Quick, () =>
+      Alcotest.(check(int))(
+        "errors",
+        1,
+        both(5)
+        ++ "fun (x : A..s0) -> (x : B..s0)"
+        |> parse_menhir_exp
+        |> statics
+        |> Test_Statics_Prelude.errors
+        |> List.length,
+      )
+    ),
+    row(
+      "a function after 30 entries",
+      chain("A", "Int -> Int", 30) ++ "fun (x : A..s0) -> x == x",
+      "has no equality",
+    ),
+  ];
+  (long, shorter);
 };
 
 let tests = (
@@ -744,5 +796,6 @@ let x : mk(1).T = mk(1).cur in x|},
       ),
     ])
   @ through_entries
-  @ long_chains,
+  @ long_chains
+  @ shorter_chains,
 );
