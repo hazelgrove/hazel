@@ -253,7 +253,8 @@ let plus_is_checked = (~doubled, editor) => {
         /* Other errors alone cannot tell us whether the parser kept the second plus. */
         | _ => false,
     );
-  let pluses = EditingPrelude.find_tiles(t => Tile.has_label(t, ["+"]), seg);
+  let pluses =
+    EditingPrelude.find_tiles(t => Tile.has_label(t, ["+"]), seg);
   let checked =
     if (doubled) {
       switch (pluses, List.filter(marks, ~f=wrong_variant)) {
@@ -264,8 +265,7 @@ let plus_is_checked = (~doubled, editor) => {
     } else {
       List.is_empty(marks);
     };
-  checked
-  || QCheck.Test.fail_reportf("plus_is_checked: doubled=%b", doubled);
+  checked || QCheck.Test.fail_reportf("plus_is_checked: doubled=%b", doubled);
 };
 
 /* Check the diagnostic, both readings and both prints of the same definition. */
