@@ -750,6 +750,15 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Grow both dimensions so a walk per binder is quadratic. */
+    name: "poly placement",
+    text: n => EditorWork.poly_placement(~leaves=32 * n, n),
+    edit_after: _ => "1",
+    largest: 16,
+    by_typing: false,
+    probed: false,
+  },
+  {
     name: "nested derivations",
     text: nested_derivations,
     edit_after: middle_lit,
