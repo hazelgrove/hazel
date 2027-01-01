@@ -36,7 +36,25 @@ let bind_constructors = (ctx, decl: t) => {
       Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
         (groups, ConstructorMap.map_preserving(Typ.subst(ty, tp), ctrs))
       )
-    | _ => None
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | Deferral
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Poly(_)
+    | Path(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Sig(_)
+    | TypeMember(_) => None
     };
   };
   switch (declared_sum(decl.typ)) {
