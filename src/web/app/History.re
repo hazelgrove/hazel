@@ -15,7 +15,7 @@ let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
 };
 
 /* Dropping results keeps what is shown without being calculated again: test
-   results (EvalResult.Model.drop_results) and proof selections
+   results, result selections (EvalResult.Model.for_history) and proof selections
    (StepperBase.Stepper.drop_caches). */
 let slim_cell =
     (~drop_results: bool, c: CellEditor.Model.t): CellEditor.Model.t => {
@@ -27,7 +27,7 @@ let slim_cell =
   result:
     drop_results
       ? EvalResult.Model.drop_results(c.result)
-      : EvalResult.Model.ask_again(c.result),
+      : EvalResult.Model.for_history(~statics=c.editor.statics, c.result),
 };
 
 /* Slim every editor and cell in the page through one mode-agnostic pass.

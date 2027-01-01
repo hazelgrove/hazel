@@ -29,6 +29,7 @@ module Model = {
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: EvalWorklist.t,
     display,
+    pending_selection: option((Point.t, Point.t)),
     theorems: Theorems.Model.t,
   };
 
@@ -49,6 +50,7 @@ module Model = {
     streaming_state: Calc.Pending,
     pending_eval_ids: Id.Map.empty,
     display: Evaluation(Calc.Pending),
+    pending_selection: None,
     theorems: Theorems.Model.init,
   };
 
@@ -65,15 +67,7 @@ module Model = {
     let theorems = Theorems.Model.unpersist(p.theorems);
     switch (p.stepper) {
     | Some(stepper) => {
-        cached_settings: Calc.Pending,
-        elab: Calc.Pending,
-        cached_targets: Calc.Pending,
-        result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
-        dynamics: Calc.Pending,
-        incr_eval: Calc.Pending,
-        streaming_outbox: Calc.Pending,
-        streaming_state: Calc.Pending,
-        pending_eval_ids: Id.Map.empty,
+        ...init,
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -140,10 +134,24 @@ module Model = {
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
 
+  /* A fresh evaluation can assign new piece ids. Keep the two displayed
+     positions, including direction and offsets inside a token. */
+  let selection = (model: t) =>
+    switch (model.display, Calc.get_value(model.result)) {
+    | (Evaluation(Calculated(Some((_, e)))), ResultOk(_)) =>
+      let z = e.editor.state.zipper;
+      let measured = e.editor.syntax.measured;
+      Haz3lcore.Zipper.selection_anchor_point(measured, z)
+      |> Option.map(~f=anchor =>
+           (anchor, Haz3lcore.Zipper.Caret.point(measured, z))
+         );
+    | _ => model.pending_selection
+    };
+
   /* Drop derived evaluation caches (result, probe samples, elaboration,
      incremental state, evaluation display, theorem eval contexts, and what the
      steps of a stepper derive) while keeping user-authored state (an open
-     stepper or theorem proofs) and the test results: a page shows those of
+     stepper, theorem proofs or result selection) and the test results: a page shows those of
      slides it does not recalculate (the check marks on finished tutorial
      lessons). Proofs keep the settings they were calculated with, or their
      steps would all count as changed. Cells with none of these return [init]
@@ -166,6 +174,14 @@ module Model = {
         }
       | Some({ test_map: [], _ })
       | None => init
+      };
+    let init =
+      switch (model.pending_selection) {
+      | None => init
+      | Some(_) as pending_selection => {
+          ...init,
+          pending_selection,
+        }
       };
     let theorems =
       Id.Map.is_empty(model.theorems.thm_map)
@@ -211,6 +227,20 @@ module Model = {
         cached_targets: Calc.Pending,
       }
       : model;
+
+  /* Capture before History drops statics. During the typing delay the
+     visible value still belongs to the previous program. */
+  let for_history = (~statics: Haz3lcore.CachedStatics.t, model: t) => {
+    let model = ask_again(model);
+    let pending_selection =
+      Option.is_some(statics.catch_up) ? None : selection(model);
+    phys_equal(pending_selection, model.pending_selection)
+      ? model
+      : {
+        ...model,
+        pending_selection,
+      };
+  };
 
   /* The evaluated value, however the model came to hold it. `UpdateResult`
      announces a FRESH evaluation, which is the right signal for work that
@@ -333,6 +363,24 @@ module Update = {
     };
   };
 
+  let restore_selection = (selection, e: CodeSelectable.Model.t) =>
+    switch (selection) {
+    | None => e
+    | Some((anchor, focus)) =>
+      open Haz3lcore;
+      let measured = e.editor.syntax.measured;
+      let z = e.editor.state.zipper;
+      let z =
+        Move.to_point(~measured, ~goal=anchor, z) |> Option.value(~default=z);
+      let z =
+        Select.to_point(~measured, ~goal=focus, z)
+        |> Option.value(~default=z);
+      {
+        ...e,
+        editor: Editor.Model.mk(~root=e.editor.root, z),
+      };
+    };
+
   let calculate =
       (
         ~settings: CoreSettings.t,
@@ -350,6 +398,7 @@ module Update = {
           streaming_state,
           pending_eval_ids,
           display,
+          pending_selection,
           theorems,
         }: Model.t,
       ) => {
@@ -357,6 +406,7 @@ module Update = {
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
+    let rebuilding = Option.is_none(Calc.get_saved_opt(elab));
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
     let targets =
@@ -503,6 +553,9 @@ module Update = {
         };
       };
 
+    /* An edit can supersede a restore while the worker is running. */
+    let pending_selection =
+      !rebuilding && Calc.is_new(elab) ? None : pending_selection;
     // Calculate the display
     let display =
       switch (display) {
@@ -529,7 +582,8 @@ module Update = {
                      ~ctx,
                      ~settings,
                      ~root=Exp,
-                   ),
+                   )
+                |> restore_selection(pending_selection),
               ));
             | ResultFail(_)
             | ResultPending(_) =>
@@ -598,6 +652,11 @@ module Update = {
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
         display,
+        pending_selection:
+          switch (display, Calc.get_value(result)) {
+          | (Evaluation(_), ResultPending(_)) => pending_selection
+          | _ => None
+          },
         theorems,
       }: Model.t
     );

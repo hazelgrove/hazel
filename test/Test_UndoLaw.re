@@ -131,6 +131,7 @@ let finished = (page: Page.Model.t): Page.Model.t => {
         result: {
           ...EvalResult.Model.init,
           display: c.result.display,
+          pending_selection: c.result.pending_selection,
           theorems: c.result.theorems,
         },
       };
@@ -495,6 +496,17 @@ let proofs = (result: EvalResult.Model.t) => {
   (display, visible);
 };
 
+/* Compare the selection on the finished value, whose pieces can have new ids. */
+let result_selection = (result: EvalResult.Model.t) =>
+  switch (result.display) {
+  | Evaluation(Calculated(Some((_, editor)))) =>
+    let z = editor.editor.state.zipper;
+    Selection.is_empty(z.selection)
+      ? None : Some(Printer.of_zipper(~caret="|", ~selection_anchor="^", z));
+  | Evaluation(_)
+  | Stepper(_) => None
+  };
+
 /* What it shows when all is done. */
 let finished_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
   shown_faults(~kept, now)
@@ -503,6 +515,14 @@ let finished_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
       (a: CellEditor.Model.t, b: CellEditor.Model.t) => {
         let (due, now) = (probes(a), probes(b));
         outcome_faults(b.editor.statics.term, outcome_of(a), outcome_of(b))
+        @ (
+          Option.equal(
+            String.equal,
+            result_selection(a.result),
+            result_selection(b.result),
+          )
+            ? [] : ["different evaluation result selection"]
+        )
         @ (
           Poly.equal(proofs(a.result), proofs(b.result))
             ? [] : ["different steps, selections or verdict"]
@@ -529,6 +549,7 @@ type step =
   | ChangeMode
   | OpenStepper
   | SelectStep
+  | SelectResult
   | Forward
   | Prove
   | Pause
@@ -654,6 +675,14 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) => {
       act(w.model, Test_SaveLeft.switch_mode(Documentation)),
     )
   | (OpenStepper, _, _) => result(ToggleStepper)
+  | (SelectResult, _, _) =>
+    let (w, _) as next = result(EvalEditorAction(Select(All)));
+    if (Option.is_none(
+          result_selection(List.hd_exn(cells(w.model.current)).result),
+        )) {
+      failwith("expected a selected result");
+    };
+    next;
   | (SelectStep, _, _) =>
     let (w, _) as next = result(StepperAction(EditorAction(Select(All))));
     if (String.is_empty(selected_step(w.model))) {
@@ -874,9 +903,29 @@ let across = {
   );
 };
 
+/* Cross the result cache boundary with an ordinary selected value. */
+let selected_results = {
+  open QCheck.Gen;
+  let+ n = int_range(1, 9)
+  and+ depth = int_range(9, 12);
+  let repeat = a => List.init(depth, ~f=_ => a);
+  (
+    (depth mod 2 == 0 ? "1 + " : "") ++ Int.to_string(n),
+    [SelectResult, ...repeat(Edit(Insert("2")))] @ repeat(Undo),
+  );
+};
+
 let tests = (
   "UndoLaw",
-  [
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=6,
+    "undo restores the selection on the evaluated result",
+    QCheck.make(~print=show_steps, selected_results),
+    case =>
+    holds(page_of(Scratch(slides())), case)
+  )
+  @ [
     Alcotest.test_case(
       "nine undos restore the selection without a proof box",
       `Quick,

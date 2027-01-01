@@ -21,6 +21,7 @@ module Model: {
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: Language.EvalWorklist.t,
     display,
+    pending_selection: option((Util.Point.t, Util.Point.t)),
     theorems: Theorems.Model.t,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -50,6 +51,7 @@ module Model: {
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
   let drop_results: t => t;
+  let for_history: (~statics: Haz3lcore.CachedStatics.t, t) => t;
   let ask_again: t => t;
 };
 module Update: {
