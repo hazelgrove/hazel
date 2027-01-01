@@ -14,7 +14,6 @@ module Model: {
     list((string, option(CellEditor.Model.persistent))),
   );
   let get_current_config: t => (config_type, CellEditor.Model.t);
-  let get_current_config_type: t => config_type;
   let switch_config: (config_type, t) => t;
   let config_name_of_type: config_type => string;
   let persistence_key: config_type => string;

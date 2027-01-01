@@ -29,10 +29,6 @@ module Model = {
     List.nth_exn(model.configs, model.current);
   };
 
-  let get_current_config_type = (model: t): config_type => {
-    get_current_config(model) |> fst;
-  };
-
   let map_editors =
       (~cell: CellEditor.Model.t => CellEditor.Model.t, model: t): t => {
     current: model.current,

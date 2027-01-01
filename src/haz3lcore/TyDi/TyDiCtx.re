@@ -186,17 +186,19 @@ let bound_aps =
   List.filter_map(
     ~f=
       fun
-      | Ctx.VarEntry({ typ: ty_arr, name, _ }) =>
-        switch (Typ.written_term(ty_arr)) {
+      | Ctx.VarEntry({ typ, name, _ }) =>
+        switch (Typ.view(scope, typ)) {
         | Arrow(_, ty_out)
             when
               Typ.is_consistent(scope, ty_expect, ty_out)
-              && !Typ.is_consistent(scope, ty_expect, ty_arr) =>
+              && !Typ.is_consistent(scope, ty_expect, typ) =>
           Some({
             content: TyVar.written(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
           })
-        /* This misses aliases. The suggestion currently requires a written arrow and a compatible result. */
+        /* Only an arrow head supplies a result type for application,
+           and applying it helps only when the result fits but the name alone
+           does not. */
         | _ => None
         }
       | ConstructorEntry(_)
@@ -491,8 +493,8 @@ let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
       bound_aps(~scope, ty, ctx)
       @ bound_qualified_aps(~scope, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
-    /* Under a `poly`, a tuple type keeps its written parentheses. */
-    switch (Typ.strip_wrappers(ana_intro) |> Typ.written_term) {
+    /* Resolve aliases in the scope of the implicit type binders. */
+    switch (Typ.view(scope_intro, ana_intro)) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), exp_aps(~within=intro, ty))
       @ List.map(~f=restrategize("::"), exp_refs(~within=intro, ty))
@@ -517,30 +519,22 @@ let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
     | Atom(Int | SInt | Nat | Float | String)
     | Unknown(_)
     | DrvQuoteTy(_)
-    | Var(_)
+    | Variable(_)
+    | Hidden(_)
     | Arrow(_)
     | TypAbs(_)
-    | TypParamAp(_)
     | TypTuple(_)
-    | Deferral
     | Sum(_)
     | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
     | Poly(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_)
-    | TypeMember(_) => []
+    | Sig(_) => []
     };
   | InfoPat({ ana, co_ctx, _ }) =>
     let pat_refs = ty =>
       free_variables(~scope, ~prefix?, ty, co_ctx)
       @ bound_constructors(pat_position(scope), ty, ctx);
     let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
-    switch (ana |> Typ.written_term) {
+    switch (Typ.view(scope, ana)) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), pat_aps(ty))
       @ List.map(~f=restrategize("::"), pat_refs(ty))
@@ -554,23 +548,15 @@ let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | Var(_)
+    | Variable(_)
+    | Hidden(_)
     | Arrow(_)
     | TypAbs(_)
-    | TypParamAp(_)
     | TypTuple(_)
-    | Deferral
     | Sum(_)
     | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
     | Poly(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_)
-    | TypeMember(_) => []
+    | Sig(_) => []
     };
   | InfoTyp(_)
   | InfoDrv(_)

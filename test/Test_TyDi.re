@@ -339,6 +339,124 @@ let variable_tests = (
   ],
 );
 
+/* Replace a written type by a fresh chain of aliases in a partial program. */
+let alias_programs = {
+  let program = ((depth, list, width, (poly, flag, site))) => {
+    let (atom, definition, prefix, suffix) =
+      flag
+        ? ("Bool", "let myflag = true in ", "myf", "lag")
+        : ("Int", "let myint = 1 in ", "myi", "nt");
+    let binder = poly ? "poly a -> " : "";
+    let ty =
+      list
+        ? "[" ++ atom ++ "]"
+        : "("
+          ++ String.concat(~sep=", ", List.init(width, ~f=_ => atom))
+          ++ ")";
+    let expected =
+      suffix
+      ++ (
+        list
+          ? "::" : List.nth_exn([",", ", ,", ", , ,", ", , , ,"], width - 2)
+      );
+    let (intro, ty, body, expected) =
+      switch (site) {
+      | `Value => (
+          "",
+          ty,
+          (
+            ty =>
+              definition
+              ++ "let result : "
+              ++ binder
+              ++ ty
+              ++ " = "
+              ++ prefix
+              ++ "¦"
+          ),
+          expected,
+        )
+      | `Function => (
+          "",
+          atom ++ " -> Bool",
+          (
+            ty =>
+              "let isPos : " ++ ty ++ " = fun n -> true in let b : Bool = isP¦"
+          ),
+          "os(",
+        )
+      | `Pattern => (
+          "type O = +Nada +Uno(" ++ atom ++ ") in ",
+          "[O]",
+          (ty => "fun xs : " ++ ty ++ " -> case xs | Na¦"),
+          "da::",
+        )
+      };
+    let rec chain = (n, ty) =>
+      if (n == 0) {
+        body(ty);
+      } else {
+        let name = "Alias" ++ Int.to_string(n);
+        "type " ++ name ++ " = " ++ ty ++ " in " ++ chain(n - 1, name);
+      };
+    (
+      intro ++ body(ty),
+      intro ++ "type Alias1 = Bool in " ++ chain(depth, ty),
+      expected,
+    );
+  };
+  QCheck.make(
+    ~print=((_, named, _)) => named,
+    QCheck.Gen.(
+      map(
+        program,
+        quad(
+          int_range(1, 5),
+          bool,
+          int_range(2, 5),
+          triple(
+            bool,
+            bool,
+            Programs.pick([`Value, `Value, `Function, `Pattern]),
+          ),
+        ),
+      )
+    ),
+  );
+};
+
+/* Naming the type of a value, function or pattern must preserve the nonempty offer. */
+let alias_preserves_offer = ((direct, named, expected)) => {
+  let suggest = tydi_suggest(~with_ci=loaded_with_ci);
+  let offer = suggest(direct);
+  Option.equal(String.equal, Some(expected), offer)
+  && Option.equal(String.equal, offer, suggest(named));
+};
+
+/* Function and list types reached through a type alias are still function
+ * and list types: a Pred-typed function is applicable where Bool is
+ * expected, and an L-typed definition takes a cons lookahead. */
+let alias_tests = (
+  "TyDi.Aliases",
+  [
+    /* a guard, not a regression test: bound_qualified_aps fully normalizes
+       the record type, which already expands the field's alias */
+    tydi_loaded_test(
+      ~name="Function field through an alias: suggests qualified application",
+      ~code=
+        "type F = Int -> Int in let mm : (double=F) = (double=fun n -> n * 2) in let x : Int = mm¦",
+      ~expect=Some(".double("),
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=100,
+      "alias preserves offer",
+      alias_programs,
+      alias_preserves_offer,
+    ),
+);
+
 let constructor_tests = (
   "TyDi.Constructors",
   [
@@ -1786,6 +1904,7 @@ let tests = [
   dot_label_tests,
   entry_label_tests,
   variable_tests,
+  alias_tests,
   constructor_tests,
   operand_tests,
   leading_form_tests,

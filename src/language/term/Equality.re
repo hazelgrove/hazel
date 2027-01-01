@@ -2065,6 +2065,7 @@ let memory = () =>
     typs: PhysMemo.create(),
     suffixes: PhysMemo.create(),
   });
+[@for_tests]
 let syntactic_with_annotations_remembering = (): equality =>
   equality_with(memory(), syntactic_with_annotations_settings);
 let for_evaluation = (~remember, ~targets=?, ()): equality =>

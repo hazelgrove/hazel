@@ -232,6 +232,7 @@ let start = default_model => {
       )
       >= 0;
     JsUtil.focus_page();
+    Haz3lcore.FocusEffect.schedule_cell();
     JsUtil.install_text_selection_guards();
     Haz3lcore.ProbeProj.ResizeCursor.install();
     Haz3lcore.FocusEffect.install_press_tracking();

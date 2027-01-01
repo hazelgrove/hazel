@@ -913,6 +913,7 @@ let go =
     |> SampleFocusPerform.reset
   };
 
+[@for_tests]
 let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) =>
   Refractors.kind_at(id, z.refractors);
 

@@ -84,6 +84,7 @@ let close = ((e, env)) => {
     |> Option.all;
   e |> Substitution.in_exp(Environment.of_list(bindings));
 };
+[@for_tests]
 let closed_exp = (~info_map, ~samples, span) =>
   Option.bind(source(~info_map, ~samples, span), ~f=close);
 

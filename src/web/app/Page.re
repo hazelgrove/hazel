@@ -523,6 +523,25 @@ module Update = {
     | Editors(action) =>
       let* updated =
         update_editors(~globals, ~schedule_action, action, model);
+      let editors = updated.editors;
+      /* Keep a compatible selection. The final clamp below still checks
+         the path inside a derivation after the edit. */
+      let switched =
+        !
+          EditorMode.equal(
+            Editors.Model.mode_of(model.editors),
+            Editors.Model.mode_of(editors),
+          );
+      let keep = Editors.Selection.fits(~switched, model.selection, editors);
+      if (switched || !keep) {
+        Haz3lcore.FocusEffect.schedule_cell();
+      };
+      let selection =
+        keep ? model.selection : Editors.Selection.default_selection(editors);
+      let updated = {
+        ...updated,
+        selection,
+      };
       /* A different editor (mode/slide/exercise switch) invalidates the
        * culling range: stale bounds would hide its projectors until the next
        * scroll. View.follow_rows measures anew where they are tracked. */
