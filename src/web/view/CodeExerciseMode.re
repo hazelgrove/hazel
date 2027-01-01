@@ -246,6 +246,7 @@ module Update = {
         },
       })
     | DeleteBuggyImplementation(i) =>
+      WorkerClient.cancel();
       Updated.return({
         ...model,
         editors:
@@ -255,7 +256,7 @@ module Update = {
           hidden_bugs:
             List.filteri(~f=(j, _) => j != i, model.cells.hidden_bugs),
         },
-      })
+      });
     | UpdatePrompt(prompt) =>
       Updated.return({
         ...model,
@@ -470,11 +471,7 @@ module Update = {
       );
 
     let stitched_elabs = CodeExercise.stitch_term(model.editors);
-    let worker_request = ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request :=
-        worker_request^ @ [(pos |> CodeExercise.key_for_statics, req_value)];
-    };
+    let requests = EvalRequest.mk();
     let calculate_cell =
         (
           ~extra_probes=?,
@@ -497,7 +494,15 @@ module Update = {
            ~autoprobe_mode,
            ~is_edited,
            ~statics_mode,
-           ~queue_worker=use_worker ? Some(queue_worker(pos)) : None,
+           ~queue_worker=
+             use_worker
+               ? Some(
+                   EvalRequest.queue(
+                     requests,
+                     CodeExercise.key_for_statics(pos),
+                   ),
+                 )
+               : None,
            ~stitch=_ =>
            term
          );
@@ -538,26 +543,13 @@ module Update = {
         model.cells,
       );
 
-    EvalRequest.request(
-      worker_request^,
+    EvalRequest.send(
+      requests,
       ~pos_of_key=CodeExercise.pos_of_key,
+      ~asked=pos => CodeExercise.get_stitched(pos, cells).result.asked,
       ~dispatch=
         (pos, action) =>
           schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            CodeExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
     );
 
     /* The following section pulls statics back from cells into the editors

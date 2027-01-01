@@ -28,7 +28,7 @@ module Update: {
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
-      ~queue_worker: option(WorkerServer.Request.value => unit),
+      ~queue_worker: option(WorkerServer.Request.value => int),
       ~extra_probes: Util.Id.Map.t(unit)=?,
       ~probe_source: EvalResult.Model.t=?,
       ~stitch: Language.Exp.t => Language.Exp.t,
