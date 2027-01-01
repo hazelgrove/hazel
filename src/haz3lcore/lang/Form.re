@@ -415,6 +415,11 @@ let max_prefix_op_bytes: int =
     max(acc, String.length(op))
   );
 
+let at_lt_prefix_after_first: bool =
+  List.exists(prefix_operators, ~f=op =>
+    String.is_substring("<", ~substring=op)
+  );
+
 let ascii_table = (f: string => bool): array(bool) =>
   Array.init(128, ~f=i => f(String.of_char(Char.of_int_exn(i))));
 
@@ -546,161 +551,175 @@ let is_potential_token = (t: Token.t): bool => {
  *
  * Uses a single-pass state machine matching [is_potential_token] so long runs
  * take linear time rather than re-scanning each prefix. */
-let tokens_of_run = (run: string): list(Token.t) => {
-  let buf = Stdlib.Buffer.create(min(String.length(run), 64));
-  let tokens = ref([]);
-  let state = ref(Empty);
-  let flush = () =>
-    if (Stdlib.Buffer.length(buf) > 0) {
-      tokens := [Stdlib.Buffer.contents(buf), ...tokens^];
-      Stdlib.Buffer.clear(buf);
+let is_ascii_name_run = (s: string, len: int): bool => {
+  let rec go = i =>
+    i >= len
+    || {
+      let b = Char.to_int(String.unsafe_get(s, i));
+      b < 128 && ascii_is_name_cont[b] && go(i + 1);
     };
-  let start = (c: string) => {
-    Stdlib.Buffer.add_string(buf, c);
-    state :=
-      (
-        if (grapheme_is_op(c)) {
-          Op({
-            starts_gt: String.equal(c, ">"),
-            has_sep: String.equal(c, ",") || String.equal(c, ";"),
-            has_at_lt: false,
-            has_prefix_after_first: false,
-            rest_tail: "",
-            last_is_at: String.equal(c, "@"),
-          });
-        } else if (grapheme_is_digit(c)) {
-          Digits;
-        } else if (grapheme_is_name_start(c)) {
-          Name;
-        } else if (String.equal(c, "(")) {
-          SinglePair(")");
-        } else if (String.equal(c, "[")) {
-          SinglePair("]");
-        } else if (String.equal(c, "{")) {
-          SinglePair("}");
-        } else if (String.length(c) >= 1
-                   && (
-                     Char.equal(c.[0], '"')
-                     || Char.equal(c.[0], '#')
-                     || Char.equal(c.[0], '`')
-                   )) {
-          SinglePair(String.of_char(c.[0]));
-        } else {
-          Closed;
-        }
-      );
-  };
-  let restart = (c: string) => {
-    flush();
-    start(c);
-  };
-  let at_lt_prefix_after_first =
-    List.exists(prefix_operators, ~f=op =>
-      String.is_substring("<", ~substring=op)
-    );
-  List.iter(
-    Token.to_list(run),
-    ~f=c => {
-      token_work := token_work^ + String.length(c);
-      switch (state^) {
-      | Empty => start(c)
-      | Op(st) =>
-        /* The opening bracket of a type application stays whole even
-           when its first character had joined the preceding operator. */
-        if (String.equal(c, "<")
-            && Stdlib.Buffer.length(buf) > 1
-            && st.last_is_at) {
-          tokens :=
-            [
-              Stdlib.Buffer.sub(buf, 0, Stdlib.Buffer.length(buf) - 1),
-              ...tokens^,
-            ];
-          Stdlib.Buffer.clear(buf);
-          Stdlib.Buffer.add_string(buf, "@<");
-          state :=
+  go(0);
+};
+
+let tokens_of_run = (run: string): list(Token.t) => {
+  let len = String.length(run);
+  if (len == 0) {
+    [];
+  } else if (len == 1 || is_ascii_name_run(run, len)) {
+    token_work := token_work^ + len;
+    [run];
+  } else {
+    let buf = Stdlib.Buffer.create(min(len, 64));
+    let tokens = ref([]);
+    let state = ref(Empty);
+    let flush = () =>
+      if (Stdlib.Buffer.length(buf) > 0) {
+        tokens := [Stdlib.Buffer.contents(buf), ...tokens^];
+        Stdlib.Buffer.clear(buf);
+      };
+    let start = (c: string) => {
+      Stdlib.Buffer.add_string(buf, c);
+      state :=
+        (
+          if (grapheme_is_op(c)) {
             Op({
-              starts_gt: false,
-              has_sep: false,
-              has_at_lt: true,
-              has_prefix_after_first: at_lt_prefix_after_first,
-              rest_tail: keep_tail(max_prefix_op_bytes, "<"),
-              last_is_at: false,
+              starts_gt: String.equal(c, ">"),
+              has_sep: String.equal(c, ",") || String.equal(c, ";"),
+              has_at_lt: false,
+              has_prefix_after_first: false,
+              rest_tail: "",
+              last_is_at: String.equal(c, "@"),
             });
-        } else if (grapheme_is_op(c)) {
-          let has_sep =
-            st.has_sep || String.equal(c, ",") || String.equal(c, ";");
-          let has_at_lt =
-            st.has_at_lt || st.last_is_at && String.equal(c, "<");
-          let rest_tail_full = st.rest_tail ++ c;
-          let has_prefix_after_first =
-            st.has_prefix_after_first
-            || List.exists(prefix_operators, ~f=op =>
-                 String.is_suffix(rest_tail_full, ~suffix=op)
-               );
-          let can_extend =
-            !has_sep
-            && (
-              Stdlib.Buffer.length(buf)
-              + String.length(c) <= max_op_prefix_bytes
-              && is_operator_prefix(Stdlib.Buffer.contents(buf) ++ c)
-              || !st.starts_gt
-              && !has_at_lt
-              && !has_prefix_after_first
-            );
-          if (can_extend) {
-            Stdlib.Buffer.add_string(buf, c);
+          } else if (grapheme_is_digit(c)) {
+            Digits;
+          } else if (grapheme_is_name_start(c)) {
+            Name;
+          } else if (String.equal(c, "(")) {
+            SinglePair(")");
+          } else if (String.equal(c, "[")) {
+            SinglePair("]");
+          } else if (String.equal(c, "{")) {
+            SinglePair("}");
+          } else if (String.length(c) >= 1
+                     && (
+                       Char.equal(c.[0], '"')
+                       || Char.equal(c.[0], '#')
+                       || Char.equal(c.[0], '`')
+                     )) {
+            SinglePair(String.of_char(c.[0]));
+          } else {
+            Closed;
+          }
+        );
+    };
+    let restart = (c: string) => {
+      flush();
+      start(c);
+    };
+    List.iter(
+      Token.to_list(run),
+      ~f=c => {
+        token_work := token_work^ + String.length(c);
+        switch (state^) {
+        | Empty => start(c)
+        | Op(st) =>
+          /* The opening bracket of a type application stays whole even
+             when its first character had joined the preceding operator. */
+          if (String.equal(c, "<")
+              && Stdlib.Buffer.length(buf) > 1
+              && st.last_is_at) {
+            tokens :=
+              [
+                Stdlib.Buffer.sub(buf, 0, Stdlib.Buffer.length(buf) - 1),
+                ...tokens^,
+              ];
+            Stdlib.Buffer.clear(buf);
+            Stdlib.Buffer.add_string(buf, "@<");
             state :=
               Op({
-                starts_gt: st.starts_gt,
-                has_sep,
-                has_at_lt,
-                has_prefix_after_first,
-                rest_tail: keep_tail(max_prefix_op_bytes, rest_tail_full),
-                last_is_at: String.equal(c, "@"),
+                starts_gt: false,
+                has_sep: false,
+                has_at_lt: true,
+                has_prefix_after_first: at_lt_prefix_after_first,
+                rest_tail: keep_tail(max_prefix_op_bytes, "<"),
+                last_is_at: false,
               });
+          } else if (grapheme_is_op(c)) {
+            let has_sep =
+              st.has_sep || String.equal(c, ",") || String.equal(c, ";");
+            let has_at_lt =
+              st.has_at_lt || st.last_is_at && String.equal(c, "<");
+            let rest_tail_full = st.rest_tail ++ c;
+            let has_prefix_after_first =
+              st.has_prefix_after_first
+              || List.exists(prefix_operators, ~f=op =>
+                   String.is_suffix(rest_tail_full, ~suffix=op)
+                 );
+            let can_extend =
+              !has_sep
+              && (
+                Stdlib.Buffer.length(buf)
+                + String.length(c) <= max_op_prefix_bytes
+                && is_operator_prefix(Stdlib.Buffer.contents(buf) ++ c)
+                || !st.starts_gt
+                && !has_at_lt
+                && !has_prefix_after_first
+              );
+            if (can_extend) {
+              Stdlib.Buffer.add_string(buf, c);
+              state :=
+                Op({
+                  starts_gt: st.starts_gt,
+                  has_sep,
+                  has_at_lt,
+                  has_prefix_after_first,
+                  rest_tail: keep_tail(max_prefix_op_bytes, rest_tail_full),
+                  last_is_at: String.equal(c, "@"),
+                });
+            } else {
+              restart(c);
+            };
           } else {
             restart(c);
-          };
-        } else {
-          restart(c);
-        }
-      | Digits =>
-        if (grapheme_is_digit_or_us(c)) {
-          Stdlib.Buffer.add_string(buf, c);
-        } else if (grapheme_starts_dot_number(c)) {
-          Stdlib.Buffer.add_string(buf, c);
-          state := DotNumber;
-        } else if (grapheme_is_name_cont(c)) {
-          Stdlib.Buffer.add_string(buf, c);
-          state := Name;
-        } else {
-          restart(c);
-        }
-      | DotNumber =>
-        if (grapheme_is_dot_cont(c)) {
-          Stdlib.Buffer.add_string(buf, c);
-        } else {
-          restart(c);
-        }
-      | Name =>
-        if (grapheme_is_name_cont(c)) {
-          Stdlib.Buffer.add_string(buf, c);
-        } else {
-          restart(c);
-        }
-      | SinglePair(expected) =>
-        if (String.equal(c, expected)) {
-          Stdlib.Buffer.add_string(buf, c);
-          state := Closed;
-        } else {
-          restart(c);
-        }
-      | Closed => restart(c)
-      };
-    },
-  );
-  flush();
-  List.rev(tokens^);
+          }
+        | Digits =>
+          if (grapheme_is_digit_or_us(c)) {
+            Stdlib.Buffer.add_string(buf, c);
+          } else if (grapheme_starts_dot_number(c)) {
+            Stdlib.Buffer.add_string(buf, c);
+            state := DotNumber;
+          } else if (grapheme_is_name_cont(c)) {
+            Stdlib.Buffer.add_string(buf, c);
+            state := Name;
+          } else {
+            restart(c);
+          }
+        | DotNumber =>
+          if (grapheme_is_dot_cont(c)) {
+            Stdlib.Buffer.add_string(buf, c);
+          } else {
+            restart(c);
+          }
+        | Name =>
+          if (grapheme_is_name_cont(c)) {
+            Stdlib.Buffer.add_string(buf, c);
+          } else {
+            restart(c);
+          }
+        | SinglePair(expected) =>
+          if (String.equal(c, expected)) {
+            Stdlib.Buffer.add_string(buf, c);
+            state := Closed;
+          } else {
+            restart(c);
+          }
+        | Closed => restart(c)
+        };
+      },
+    );
+    flush();
+    List.rev(tokens^);
+  };
 };
 
 /* These are tokens that have proven annoying as TyDi suggestions.
