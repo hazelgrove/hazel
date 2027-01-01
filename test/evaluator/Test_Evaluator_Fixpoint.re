@@ -377,10 +377,11 @@ let tests = (
       "fix [(p, a=q)] -> [(a=1, b=2)]",
     ),
     runs(
-      "a single labeled entry lifting a value",
-      "(a=1)",
-      "fix (a=x) -> 1",
+      "a labeled tuple inside a cons",
+      "[(a=1, b=2)]",
+      "fix (p, a=q)::tl -> [(a=1, b=2)]",
     ),
+    runs("a single labeled entry lifting a value", "(a=1)", "fix (a=x) -> 1"),
     runs(
       "a single labeled entry lifting a value inside a tuple",
       "((a=1), 2)",
