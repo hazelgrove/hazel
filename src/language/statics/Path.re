@@ -1118,12 +1118,8 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
   let takes_argument = (fn, indices, { scope, _ } as part, place) => {
     let expected =
       Typ.path_value_type(scope, fn)
-      |> Option.bind(~f=ty =>
-           switch (Typ.view(scope, ty)) {
-           | Arrow(expected, _) => Some(expected)
-           | _ => None
-           }
-         );
+      |> Option.bind(~f=MatchedTyp.arrow(scope))
+      |> Option.map(~f=fst);
     let expected =
       List.fold_right(indices, ~init=expected, ~f=(i, ty) =>
         Option.bind(ty, ~f=ty =>
