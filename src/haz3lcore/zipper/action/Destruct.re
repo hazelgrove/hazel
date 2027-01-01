@@ -184,7 +184,8 @@ let delete_to_line_start = (z: t, ~root) => {
   let in_multiline_comment =
     switch (z.caret, Zipper.caret_token(z)) {
     | (Inner(idx), Some(token)) when Zipper.multiline_step(Left, z) =>
-      Some((idx, fst(Token.split_nth(token, idx + 1))))
+      let opener = Token.is_block(token) ? 2 : 1;
+      Some((idx + 1 - opener, fst(Token.split_nth(token, idx + 1))));
     | (Inner(_) | Outer, _) => None
     };
   let row_start = ((left, _) as neighbors) =>
@@ -198,7 +199,7 @@ let delete_to_line_start = (z: t, ~root) => {
     switch (in_multiline_comment) {
     | Some((_, before)) when String.contains(before, '\n') =>
       Select.to_linebreak(Left, z)
-    | Some((idx, _)) when idx > 1 => select_chars(idx - 1, z)
+    | Some((n, _)) when n > 0 => select_chars(n, z)
     | Some(_)
     | None =>
       let z =

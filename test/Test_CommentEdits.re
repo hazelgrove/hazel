@@ -95,6 +95,16 @@ let toggles = ((text, start, stop, expected)) => {
 };
 
 let cases = [
+  example("delete to the first column inside a multiline literal", () =>
+    List.iter(
+      ["\"", "`"],
+      ~f=q => {
+        let z =
+          perform(at(q ++ "abc\ndef" ++ q, 0, 3), [Destruct(Line(Left))]);
+        check(string, "keep just the opener", q ++ "c\ndef" ++ q, source(z));
+      },
+    )
+  ),
   example("a keycap is not a block opener", () => {
     let right = Move(Local(Right, ByChar));
     let z =
