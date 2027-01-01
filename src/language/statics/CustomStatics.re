@@ -59,7 +59,7 @@ let analyze_tuple_argument = (module S: ExpressionStatics, ~ctx, m, tup) => {
     ~error_override=BuiltinError(ArgumentMustBeTuple),
     ~extract_entries=
       typ =>
-        switch (Typ.tuple_type(typ)) {
+        switch (Typ.written_tuple(typ)) {
         | Entries(entries) => Success(entries)
         | MayBeTuple => Unknown
         | NoTuple => Failure
@@ -76,9 +76,9 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
     ~error_override=BuiltinError(ArgumentMustBeListOfTuples),
     ~extract_entries=
       typ =>
-        switch (typ.term) {
+        switch (Typ.written_term(typ)) {
         | List(row) =>
-          switch (Typ.tuple_type(MatchedTyp.head(ctx, row))) {
+          switch (Typ.tuple_type(ctx, row)) {
           | Entries(entries) => Success(entries)
           | MayBeTuple => Unknown
           | NoTuple => Failure
@@ -317,15 +317,28 @@ let keep_malformed_labels_in =
   );
 };
 
-/* The type of an argument tuple, given its entries' values and their types. They
-   are written without labels, so they have none, as in any tuple. */
-let type_of_arguments = (ctx, arguments: list((Exp.t, Typ.t))): Typ.t =>
-  Prod(
-    List.map(arguments, ~f=((e, ty)) =>
-      LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, e, ty)
-    ),
-  )
-  |> Typ.temp;
+/* Positional calls still have a tuple with its own type. Keep the slots
+   from tuple checking, including a written label rejected by the builtin.
+   A malformed argument may have no product type to start from. */
+let type_of_arguments =
+    (ctx, original, arguments: list((Exp.t, Typ.t))): Typ.t => {
+  let positional = ((e, ty)) =>
+    LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, e, ty);
+  let slots =
+    switch (Typ.written_tuple(original)) {
+    | Entries(entries) when List.length(entries) == List.length(arguments) =>
+      List.map2_exn(entries, arguments, ~f=(entry, arg) =>
+        switch (entry) {
+        | Labeled(_) => TupleEntry.map(_ => snd(arg), entry)
+        | Unlabeled(_) => positional(arg)
+        }
+      )
+    | Entries(_)
+    | MayBeTuple
+    | NoTuple => List.map(arguments, ~f=positional)
+    };
+  Typ.temp(Prod(slots));
+};
 
 /* A builtin reads its argument tuple's type and marks its own way. The rest of
    the tuple's info stands as the tuple rule made it. */
@@ -433,6 +446,7 @@ let handle_tuple_operation =
       let args_typ =
         type_of_arguments(
           ctx,
+          arg_info.elab_syn_ty,
           [
             (tup, tup_info.elab_syn_ty),
             ...List.map(labs, ~f=lab => (lab, unknown)),
@@ -625,11 +639,13 @@ let group_by_label_statics =
           ~elab_syn_ty=
             type_of_arguments(
               ctx,
+              arg_info.elab_syn_ty,
               [(table, table_info.elab_syn_ty), (pivot_label, unknown)],
             ),
           ~syn_ty=
             type_of_arguments(
               ctx,
+              arg_info.syn_ty,
               [(table, table_info.syn_ty), (pivot_label, unknown)],
             ),
           m,
@@ -694,7 +710,7 @@ let to_lvs_statics =
   let arg_ty = refined_by_ana(arg_info);
   let add = add_builtin_ap((module S), ~annotation, ~fn_info, ~arg_info);
 
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
+  switch (Typ.tuple_type(ctx, arg_ty)) {
   | Entries(entries) =>
     switch (entries_with_labels(entries)) {
     | Some(entries) =>
@@ -756,7 +772,7 @@ let omit_all_labels_statics =
     let arg_ty = refined_by_ana(arg_info);
     let add = add_builtin_ap((module S), ~annotation, ~fn_info, ~arg_info);
 
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
+    switch (Typ.tuple_type(ctx, arg_ty)) {
     | Entries(entries) =>
       add(
         ~elab_syn_ty=LabelOperations.(type_(omit_all(entries))),

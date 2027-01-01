@@ -261,7 +261,38 @@ let serialization_tests = [
   ),
 ];
 
+/* For any non-empty list of marks, Mark.highest picks an element whose rank is
+   less than or equal to every mark in the list. */
+let highest_is_minimum = (marks: list(Mark.t)): bool =>
+  switch (Mark.highest(marks)) {
+  | None => List.is_empty(marks)
+  | Some(best) =>
+    List.mem(marks, best, ~equal=Alcotest.equal(mark))
+    && List.for_all(marks, ~f=m => Mark.compare(best, m) <= 0)
+  };
+
+let highest_law =
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=500,
+    "highest picks the highest-priority mark in any list",
+    QCheck.make(
+      ~print=ms => String.concat(~sep=", ", List.map(ms, ~f=Mark.show)),
+      QCheck.Gen.(
+        list_size(
+          int_range(1, 8),
+          oneof_list([Mark.Free("y"), ...ordered()]),
+        )
+      ),
+    ),
+    highest_is_minimum,
+  );
+
 let tests = (
   "Statics.Mark",
-  compare_tests @ highest_tests @ syntax_error_tests @ serialization_tests,
+  compare_tests
+  @ highest_tests
+  @ highest_law
+  @ syntax_error_tests
+  @ serialization_tests,
 );

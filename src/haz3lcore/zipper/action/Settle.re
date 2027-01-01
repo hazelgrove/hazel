@@ -157,7 +157,15 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
     | [_, _, ..._] => List.exists(tokens, ~f=is_symbol)
     };
   let wanted = is_run ? Form.tokens_of_run(String.concat(tokens)) : tokens;
-  if (List.equal(String.equal, tokens, wanted)) {
+  /* Reassociate joins the number with its first tile's id. Retyping
+     the minus here would only split the number again and lose that id. */
+  if (List.equal(String.equal, tokens, wanted)
+      || (
+        switch (wanted) {
+        | [word] => Token.has_negative_exponent(word)
+        | _ => false
+        }
+      )) {
     z;
   } else {
     let length = List.sum((module Int), ~f=Token.length);
@@ -206,7 +214,12 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
       | (Left | Right, Outer | Inner(_), _) => z
       };
     };
-    Option.value(recut, ~default=z);
+    /* With a number before a symbol (cut the space in `1 ./x`),
+       difference may have to retype even the unchanged final word. */
+    switch (recut) {
+    | None => z
+    | Some(typed) => Reassociate.preserve_ids(~was=z, `Recut, typed)
+    };
   };
 };
 
@@ -380,11 +393,12 @@ let settle =
 let go = settle(~is_step=false);
 let step = (~was, z, ~root) => settle(~is_step=true, ~was, z, ~root);
 
-let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
+let trigger =
+    (~on_projector=?, ~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let expanded = Triggers.insert(~ci, z);
+    let expanded = Triggers.insert(~on_projector?, ~ci, z);
     loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
   };
 
@@ -395,6 +409,7 @@ let type_text =
       ~auto_indent=true,
       ~apart=false,
       ~defer_triggers=false,
+      ~on_projector=?,
       cs,
       z: Zipper.t,
       ~root,
@@ -406,7 +421,8 @@ let type_text =
         Insert.go(~auto_indent, ~apart, c, z, ~root)
         |> Option.map(~f=z' => {
              let z' = step(~was=z, z', ~root);
-             defer_triggers ? z' : trigger(~loading, z', ~root);
+             defer_triggers
+               ? z' : trigger(~on_projector?, ~loading, z', ~root);
            }),
       cs,
       Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),

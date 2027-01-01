@@ -182,6 +182,14 @@ let search_tests = {
       },
     ),
     test_case(
+      "string_search finds the end anchor only up to the last boundary",
+      `Quick,
+      () => {
+        check(int, "at end", 3, as_int(search("$", "abc", 3)));
+        check(int, "past end", -1, as_int(search("$", "abc", 4)));
+      },
+    ),
+    test_case(
       "string_sub(s, string_search(...), n) composes",
       `Quick,
       () => {

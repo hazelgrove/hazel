@@ -268,8 +268,8 @@ let rec constructor_type = (d: t): option(Typ.t) =>
   switch (term_of(d)) {
   | Constructor(_, Some(Some(ty))) => Some(ty)
   | TypAp(d, tau) =>
-    switch (constructor_type(d)) {
-    | Some({ term: Poly(tpat, body), _ }) =>
+    switch (Option.map(constructor_type(d), ~f=Typ.written_term)) {
+    | Some(Poly(tpat, body)) =>
       let (binders, args) = type_args(tpat, tau);
       Some(Typ.subst_many(args, binders, body));
     /* It takes no type. */
@@ -420,15 +420,12 @@ let rec comparable = (~labels_known, values: list(t)): bool =>
       let read = (term: term) =>
         switch (term) {
         | Constructor(_, Some(Some(ty))) => Some((ty, None))
-        | Ap(
-            _,
-            {
-              term: Constructor(c, Some(Some({ term: Arrow(_, ty), _ }))),
-              _,
-            },
-            arg,
-          ) =>
-          Some((ty, Some((c, arg))))
+        | Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, arg) =>
+          switch (Typ.written_term(schema)) {
+          | Arrow(_, ty) => Some((ty, Some((c, arg))))
+          /* Only an arrow schema gives the result of a constructor application. */
+          | _ => None
+          }
         | _ => None
         };
       Option.exists(
@@ -578,16 +575,7 @@ let rec poly_equal = (d1, d2): option(bool) => {
      values needs only the value members, matched by name. */
   | (Module(items1), Module(items2)) =>
     let* pairs = Mod.paired_bindings(items1, items2);
-    List.fold_left(
-      ~f=
-        (eq, (_, (v1, v2))) => {
-          let* eq = eq;
-          let+ v_eq = poly_equal(v1, v2);
-          eq && v_eq;
-        },
-      ~init=Some(true),
-      pairs,
-    );
+    ListUtil.forall_opt(((_, (v1, v2))) => poly_equal(v1, v2), pairs);
   | (Module(_), _) => None
   | (ModuleExp(_), _) => None
   };

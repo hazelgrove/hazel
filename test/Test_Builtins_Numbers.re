@@ -19,6 +19,14 @@ let integers = {
         (3, map(Bigint.of_int, int_range(-6, 6))),
         (2, map(Bigint.of_int, signed)),
         (2, map(n => Bigint.(of_int(n) * large * large), signed)),
+        (
+          2,
+          map2(
+            (edge, offset) => Bigint.(of_int(edge) + of_int(offset)),
+            oneof_list([Int.min_value, Int.max_value]),
+            int_range(-1, 1),
+          ),
+        ),
         (1, pure(Bigint.zero)),
       ])
     ),
@@ -61,6 +69,57 @@ let natural = n =>
   } else {
     expect("nat_of_int", big_int(n), nat(n));
   };
+
+/* Conversion to SInt preserves precisely the integers in its closed range. */
+let bounded_conversion = n => {
+  let check = (name, make, value) =>
+    if (Bigint.(
+          value < of_int(Int.min_value) || value > of_int(Int.max_value)
+        )) {
+      stopped(name, make(value), IntegerTooBig);
+    } else {
+      expect(
+        name,
+        make(value),
+        sint(Int.of_string(Bigint.to_string(value))),
+      );
+    };
+  check("sint_of_int", big_int, n);
+  check("sint_of_nat", nat, Bigint.abs(n));
+};
+
+/* At the largest machine exponent (odd), only 0 and the units fit on JS,
+   and each one is its own power. */
+let largest_power = n => {
+  let check = (name, kind, make, base) => {
+    let x = make(base);
+    let y = make(Bigint.of_int(Int.max_value));
+    let args = tuple([x, y]);
+    let op = bin_op(kind, x, y);
+    if (Bigint.(abs(base) <= one)) {
+      expect(name, args, x);
+      evaluation_test(name, x, op);
+    } else {
+      stopped(name, args, IntegerTooBig);
+      evaluation_test(name, dynamic_error_hole(op, IntegerTooBig), op);
+    };
+  };
+  check("int_power", Int(Power), big_int, n);
+  check("nat_power", Nat(Power), nat, Bigint.abs(n));
+};
+
+let limits =
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=200,
+    "bounded_conversion and largest_power on Int and Nat",
+    integers,
+    n => {
+      bounded_conversion(n);
+      largest_power(n);
+      true;
+    },
+  );
 
 let signed_arithmetic =
   QuickAndSlow.law(
@@ -207,7 +266,9 @@ let arithmetic = (kind, make, x, y) => {
   } else {
     let q = int_of_float(Float.of_int(x) /. Float.of_int(y));
     gives("divide", q);
-    if (!String.equal(kind, "int")) {
+    if (String.equal(kind, "int")) {
+      euclidean(Bigint.of_int(x), Bigint.of_int(y));
+    } else {
       gives("mod", x - q * y);
     };
   };
@@ -252,6 +313,7 @@ let small_operations =
 let tests = (
   "Builtins.Numbers",
   signed_arithmetic
+  @ limits
   @ small_operations
   @ conversions
   @ QuickAndSlow.law(

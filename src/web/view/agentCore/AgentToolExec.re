@@ -181,7 +181,7 @@ let execute_one_tool_call =
         Error(Failure.Info(Exn.to_string(exn)));
       }
     ) {
-    | Ok((model, editor)) =>
+    | Ok((updated_model, editor)) =>
       /* the context the agent reads is rebuilt right before each send
          (AgentSend); rebuilding it after every tool as well was most of a
          tool call's cost (statics + fold + print of the whole program) and
@@ -212,7 +212,7 @@ let execute_one_tool_call =
         };
       switch (diff_result) {
       | Error(exn) =>
-        /* mk_diff can raise (e.g. path_to_id); report to agent, keep state */
+        /* A failed diff rolls back both the edit and its expansion changes. */
         let msg = Exn.to_string(exn);
         let tool_result: AgentToolResult.tool_result = {
           tool_call,
@@ -259,7 +259,7 @@ let execute_one_tool_call =
           add_tool_result_to_active_subtask(
             ~tool_result,
             ~action,
-            ~model,
+            ~model=updated_model,
             ~chat_id,
           );
         (

@@ -46,7 +46,7 @@ type said = {
    check the types of the actual fields, even beneath inserted casts
    and implicit type functions. */
 let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>
-  switch (e.term, from.term) {
+  switch (e.term, Typ.written_term(from)) {
   | (Asc(v, _), Prod(ts)) when List.exists(ts, ~f=TupleEntry.label_unknown) =>
     let v = Exp.strip_wrappers(v);
     switch (v.term, Statics.Map.lookup_exp(Exp.rep_id(v), info)) {
@@ -55,19 +55,22 @@ let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>
         Some({
           label_inference:
             Some(MultiLabelInference({ introduced_labels, _ })),
-          elab_syn_ty: { term: Prod(recorded), _ },
+          elab_syn_ty,
           _,
         }),
-      )
-        when List.length(ts) == List.length(recorded) =>
-      let field = (t, label) =>
-        switch (t, TupleEntry.known_label_name(label)) {
-        | (Grammar.Unlabeled(ty), Some(name))
-            when List.mem(introduced_labels, name, ~equal=String.equal) =>
-          TupleEntry.labeled(name, ty)
-        | _ => t
-        };
-      Typ.temp(Prod(List.map2_exn(ts, recorded, ~f=field)));
+      ) =>
+      switch (Typ.written_term(elab_syn_ty)) {
+      | Prod(recorded) when List.length(ts) == List.length(recorded) =>
+        let field = (t, label) =>
+          switch (t, TupleEntry.known_label_name(label)) {
+          | (Grammar.Unlabeled(ty), Some(name))
+              when List.mem(introduced_labels, name, ~equal=String.equal) =>
+            TupleEntry.labeled(name, ty)
+          | _ => t
+          };
+        Typ.temp(Prod(List.map2_exn(ts, recorded, ~f=field)));
+      | _ => from
+      }
     | _ => from
     };
   | _ => from
@@ -151,7 +154,7 @@ let cast_fits = (e: Exp.t, from, to_) => {
                   Typ.type_function(params, Typ.temp(Unknown(Internal)));
                 Typ.somewhere(
                   ty =>
-                    switch (ty.term) {
+                    switch (Typ.written_term(ty)) {
                     | Unknown(Erased(_)) => true
                     | _ => false
                     },
@@ -293,7 +296,7 @@ type gaps = {
    Unknown arguments of that selection still count. */
 let has_gap =
   Typ.somewhere(t =>
-    switch (Typ.term_of(t)) {
+    switch (Typ.written_term(t)) {
     | Unknown(Erased(path)) => Typ.has_unknown(path)
     | Unknown(_) => true
     | Sig(s) =>
@@ -665,7 +668,7 @@ let result_keeps_type = (~complete, v, typ) =>
 let breaks = ({ at, why }) => Breaks(why ++ "\n" ++ Types.text(at));
 
 /* Check each step, up to the work limits, and progress when no step is offered. */
-let check_steps =
+let check_casts =
     (~order, ~max_steps, ~complete, ~evaluated, info_map, elab, typ) => {
   let other = ref(0);
   let choose =
@@ -743,7 +746,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
   | Holds =>
     switch (evaluate(~prev, info, exp, elab)) {
     | StepLimitExceeded => (
-        check_steps(
+        check_casts(
           ~order,
           ~max_steps,
           ~complete,
@@ -764,7 +767,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
         ) {
         | Fails(problem) => breaks(problem)
         | Holds =>
-          check_steps(
+          check_casts(
             ~order,
             ~max_steps,
             ~complete,
@@ -796,7 +799,7 @@ let applied = (elab: Exp.t): applied => {
   };
   ignore(Exp.map_term(~f_exp, elab));
   let has_label = (t: Typ.t) =>
-    switch (Typ.term_of(t)) {
+    switch (Typ.written_term(t)) {
     | Prod(entries) =>
       List.exists(entries, ~f=entry =>
         Option.is_some(TupleEntry.known_label_name(entry))
@@ -1854,6 +1857,28 @@ let module_casts = () => {
     false,
     Exp.fresh(Module([pending])),
   );
+  /* A module containing a hole or guarded by a signature can still lift
+     into a labeled singleton tuple (a=?). */
+  let prod_a_hole =
+    Typ.temp(
+      Prod([
+        Labeled(
+          IdTagged.IdTag.temp(),
+          Label.temp(Label("a")),
+          Typ.temp(Unknown(Hole(EmptyHole))),
+        ),
+      ]),
+    );
+  let mod_with_hole = Exp.fresh(Module([Mod.fresh(EmptyHole)]));
+  check_cast(~steps=true, Exp.fresh(Asc(mod_with_hole, prod_a_hole)));
+  let guarded_mod =
+    Exp.fresh(
+      Asc(
+        Exp.fresh(Module([member, Mod.fresh(EmptyHole)])),
+        Typ.any_module,
+      ),
+    );
+  check_cast(~steps=true, Exp.fresh(Asc(guarded_mod, prod_a_hole)));
 };
 
 /* Hiding T forgets its definition, but a client still knows how many
@@ -1976,6 +2001,15 @@ let observations = () => {
         ask(builtin, Exp.temp(LabelLit("b")), "a"),
       );
     },
+  );
+  let distinct =
+    Test_Evaluator_Prelude.parse_and_evaluate(
+      {|[(label="a", value=1), (label="b", value=1)]|},
+    );
+  expect_stop(
+    "equal values with distinct labels still form a tuple",
+    false,
+    Exp.temp(Ap(Forward, Exp.temp(BuiltinFun("from_lvs")), distinct)),
   );
   let omit = ask("omit_labels", row, _);
   expect_stop("the hole could supply b", true, omit("b"));
@@ -2282,6 +2316,23 @@ let undefined_marks = {
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "A hole can name a field in from_lvs but cannot supply a string",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar.Exp;
+        let call = (name, arg) => ap(Forward, builtin_fun(name), arg);
+        let row =
+          tuple_entries([
+            labeled("label", empty_hole()),
+            labeled("value", int(1)),
+          ]);
+        let rows =
+          list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), [row]);
+        check_cast(~steps=true, call("from_lvs", rows));
+        check_cast(~steps=false, call("string_length", empty_hole()));
+      },
+    ),
     Alcotest.test_case(
       "each wrong name of a theorem needs its own error",
       `Quick,
@@ -2940,6 +2991,10 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       "let t=(a=1,b=true) in (project_labels(t,`a`), omit_all_labels(t))",
     ),
     holds_of("to_lvs(1)"),
+    holds_of(
+      ~speed=`Quick,
+      {|from_lvs([(label="a", value=1), (label="a", value=2)])|},
+    ),
     holds_of("let (a=f,b=_):(c=(Int->Int),d=Int)=? in f(1)"),
     holds_of("let (b=x,b=y):(a=Int,b=Bool)=(a=1,b=true) in x"),
     holds_of(
@@ -3241,6 +3296,26 @@ module A : B = {
          power_size,
          branch_examples,
          [
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|module A : { type U; type G(a) = (x=U, z=a); let y : G(Int)..x } = { type U = Bool; type G(a) = (x=U, z=a); let y = true } in 1|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|module A : { module I : { type V; type P = (x=V) }; type W = I.P..x } = { module I = { type V = Bool; type P = (x=V) }; type W = Bool } in 1|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|type P = (x=Int) in module A : { type U; type P = (x=U); let y : P..x } = { type U = Bool; type P = (x=U); let y = true } in 1|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|module A : { type U; type P = (x=U); module N : { let y : P..x } } = { type U = Bool; type P = (x=U); module N = { let y = true } } in 1|},
+           ),
            holds_of(
              ~speed=`Quick,
              ~require_complete=true,

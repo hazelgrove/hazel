@@ -176,3 +176,21 @@ let links = (label: string, ids: list(Id.t)): string =>
       ),
     )
   };
+
+/* Only headings have a width limit. Keep both ends of long spellings
+   and supply the sort directly since the ellipsis is not a numeric token. */
+let number = (sort, s) => {
+  let text =
+    String.length(s) <= 32
+      ? s : String.prefix(s, 16) ++ Token.ellipsis ++ String.suffix(s, 15);
+  Piece.mk_tile((Form.Tok(text), sort), []);
+};
+
+/* The prose needs the full value, including digits omitted in the heading. */
+let literal_text = (~ctx, any: Language.Any.t): string =>
+  any
+  |> ExpToSegment.any_to_segment(
+       ~ctx,
+       ~settings=ExpToSegment.Settings.editable(~inline=true),
+     )
+  |> Printer.of_segment(~holes="?", _);
