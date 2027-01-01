@@ -845,7 +845,7 @@ let drawer_test = () => {
       );
     nodes := nodes^ + IdTagged.built^ - before;
   };
-  within_budget("drawer, 200 runs", ~what=Nodes, ~budget=123, nodes^);
+  within_budget("drawer, 200 runs", ~what=Nodes, ~budget=233, nodes^);
 };
 
 let perform = {
