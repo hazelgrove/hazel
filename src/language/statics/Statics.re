@@ -4989,6 +4989,8 @@ and uexp_to_info_map_core =
                 && Typ.equal_up_to_aliases(ctx, local, resolved)
                   ? local : resolved,
               );
+            /* Restoring a spelling requires an alternative declaration
+               containing a member reference. */
             | _ => Some(resolved)
             };
           };
