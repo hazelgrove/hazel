@@ -1024,6 +1024,7 @@ and uexp_to_info_map_core =
         ~elab_term as program_term: Exp.t,
         /* The casts that the rule puts around that, outermost first */
         ~casts: Exp.t => list(Exp.t)=_ => [],
+        ~casts_at_instance=false,
         ~elab_syn_ty: Typ.t,
         ~syn_ty=elab_syn_ty,
         ~disputed: Typ.t => option((Typ.t, Typ.t))=_ => None,
@@ -1157,12 +1158,18 @@ and uexp_to_info_map_core =
                     |> Typ.all_ids_temp
                   ),
               );
+            /* A cast giving a hole its poly is needed before applying
+               it. A constructor's own cast needs the instantiated type,
+               just as for written arguments in TypAp below. */
+            let none = _ => [];
+            let (head, instance) =
+              casts_at_instance ? (none, casts) : (casts, none);
             (
-              Inference.apply(~user_term, ~casts, program_term, args),
+              Inference.apply(~user_term, ~casts=head, program_term, args),
               ty,
               ty,
               Typ.meet(ctx, ana, ty),
-              (_ => []),
+              instance,
             );
           };
         }
@@ -1425,6 +1432,7 @@ and uexp_to_info_map_core =
             d =>
               directly_applied(ap_head)
                 ? [] : add_cast(ascribe_constructor, d, []),
+          ~casts_at_instance=true,
           ~elab_syn_ty=syn_ty,
           ~refined_by_ana=true,
           ~marks,
@@ -4207,6 +4215,7 @@ and uexp_to_info_map_core =
                  go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
                let add =
                  add(
+                   ~casts_at_instance=?None,
                    ~disputed=?None,
                    ~known=?None,
                    ~fits_without_marked=?None,
@@ -4347,6 +4356,7 @@ and uexp_to_info_map_core =
       add(
         ~elab_term,
         ~casts,
+        ~casts_at_instance=true,
         ~elab_syn_ty,
         ~known=Path.instantiate(ctx, fn.known, arg_ty),
         ~marks,
@@ -4429,6 +4439,7 @@ and uexp_to_info_map_core =
                  go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
                let add =
                  add(
+                   ~casts_at_instance=?None,
                    ~disputed=?None,
                    ~known=?None,
                    ~fits_without_marked=?None,

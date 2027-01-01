@@ -719,6 +719,30 @@ let acceptance = d => {
   };
 };
 
+/* Writing the type argument of a constructor preserves its own cast. */
+let constructor_instance = d => {
+  let t = List.hd_exn(d.types);
+  let at = (name, ty) => {
+    let use = arg => observe("(" ++ name ++ arg ++ " : " ++ ty ++ ")");
+    let (m, elab, _) as inferred = use("");
+    let (n, _, _) as written = use("@<" ++ t ++ ">");
+    let applied = ref(false);
+    Test_Statics_Prelude.iter_exp(
+      e =>
+        if (Test_Statics_ParameterizedTypes.is_typ_ap_of_constructor(name, e)) {
+          applied := true;
+        },
+      elab,
+    );
+    List.is_empty(messages(m))
+    && List.is_empty(messages(n))
+    && applied^
+    && same_observations(inferred, written);
+  };
+  let result = "Option(" ++ t ++ ")";
+  at("None", result) && at("Some", t ++ " -> " ++ result);
+};
+
 /* Keep both the multi-binder and nested forms of a fully written
    application. Constructor uses inside the arguments are written too. */
 let explicit_programs = {
@@ -2140,6 +2164,11 @@ let tests = (
   "Inference",
   List.map(rows, ~f=row(~ordered=true))
   @ law("acceptance", acceptance)
+  @ law(
+      ~quick=1,
+      "a constructor takes its type before its own cast",
+      constructor_instance,
+    )
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=100,
