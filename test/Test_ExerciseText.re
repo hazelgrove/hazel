@@ -493,9 +493,8 @@ let in_cell = (field, z): Exercise.t =>
     Code(CodeExercise.put_main_editor(~selection, blank, z));
   };
 
-let edited_export = (programs, action, (field, edits)) => {
-  let (_, z) =
-    Test_RoundtripFuzz.edited(programs, ~edit=n => [action(n)], edits);
+let edited_export = (programs, (field, edits)) => {
+  let (_, z) = Test_RoundtripFuzz.edited(programs, edits);
   warns_iff_lossy(in_cell(field, z));
 };
 
@@ -505,7 +504,7 @@ let edited_law =
     ~count=100,
     "warns_iff_lossy after edits in any exercise cell",
     edits(starters),
-    edited_export(starters, Test_RoundtripFuzz.action_of),
+    edited_export(starters),
   );
 
 let projector_law = {
@@ -515,7 +514,7 @@ let projector_law = {
     ~count=100,
     "warns_iff_lossy around probes and folds",
     edits(programs),
-    edited_export(programs, n => Test_RoundtripFuzz.wide_action_of(n)),
+    edited_export(programs),
   );
 };
 

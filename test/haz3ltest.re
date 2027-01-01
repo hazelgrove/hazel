@@ -169,6 +169,7 @@ let suites =
     @ Test_TextRoundtrip.tests
     @ Test_NegativeExponent.tests
     @ Test_RoundtripFuzz.tests
+    @ [Test_EditorKeys.tests]
     @ Test_TypingOrder.tests
     @ Test_TypingJudge.tests
     @ Test_LocalReformat.tests

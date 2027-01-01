@@ -551,18 +551,19 @@ type step =
   | Undo
   | Redo;
 
-/* What is waited for after a step, by a part of its seed that does not decide
-   what it does. */
-let waits = (n: int): list(step) =>
-  switch (n / 1000 mod 4) {
-  | 0 => [Wait]
-  | 1 => [Pause]
-  | _ => []
-  };
-let edits = (ns: list(int)): list(step) =>
-  List.concat_map(ns, ~f=n =>
-    [Edit(Test_RoundtripFuzz.wide_action_of(n)), ...waits(n)]
+/* Draw the delay independently of the edit so every key can be followed
+   by either a reply or a pause. */
+let with_wait = step =>
+  QCheck.Gen.(
+    pair(step, oneof_list([[], [], [Wait], [Pause]]))
+    >|= (((step, rest)) => [step, ...rest])
   );
+let row = (least, most, step) =>
+  QCheck.Gen.(
+    map(List.concat, list_size(int_range(least, most), with_wait(step)))
+  );
+let edits = (least, most) =>
+  row(least, most, QCheck.Gen.map(a => Edit(a), EditorKeys.action()));
 
 /* Edits, and then rows of undos and redos with some more edits after them. A
    row is often longer than the entries that keep their results, and so are the
@@ -570,30 +571,21 @@ let edits = (ns: list(int)): list(step) =>
 let gen_steps =
     (~most_edits, ~most_rows, programs): QCheck.Gen.t((string, list(step))) => {
   open QCheck.Gen;
-  let seeds = (least, most) =>
-    QCheck.gen(
-      Test_RoundtripFuzz.edit_seeds(~number=int_range(least, most), ()),
-    );
-  let row = (step, ns) => List.concat_map(ns, ~f=n => [step, ...waits(n)]);
-  let+ (program, left, ns) =
-    QCheck.gen(
-      Test_RoundtripFuzz.edits_of(
-        ~number=int_range(5, most_edits),
-        programs,
-      ),
-    )
-  and+ rows =
-    list_size(
-      int_range(1, most_rows),
-      triple(seeds(0, 14), seeds(0, 14), seeds(0, 6)),
-    );
+  let* program = oneof_list(Array.to_list(programs));
+  let* left = int_bound(24);
+  let* first = edits(5, most_edits);
+  let more = {
+    let* undo = row(0, 14, return(Undo));
+    let* redo = row(0, 14, return(Redo));
+    let+ after = edits(0, 6);
+    undo @ redo @ after;
+  };
+  let+ rows = list_size(int_range(1, most_rows), more);
   (
-    programs[program],
+    program,
     List.init(left, ~f=_ => Edit(Move(Local(Left, ByToken))))
-    @ edits(ns)
-    @ List.concat_map(rows, ~f=((undos, redos, ns)) =>
-        row(Undo, undos) @ row(Redo, redos) @ edits(ns)
-      ),
+    @ first
+    @ List.concat(rows),
   );
 };
 let show_steps = ((program, steps)): string =>
@@ -602,27 +594,11 @@ let show_steps = ((program, steps)): string =>
     program,
     String.concat(~sep="\n", List.map(steps, ~f=show_step)),
   );
-/* A failing case gets smaller by leaving out any row of steps, longer ones
-   first. (QCheck.Shrink.list_spine gives up with most of them left.) */
-let fewer_steps = (steps: list(step), try_) => {
-  let number = List.length(steps);
-  let rec leave_out = length =>
-    if (length > 0) {
-      for (last in number / length downto 1) {
-        let from = (last - 1) * length;
-        try_(
-          List.filteri(steps, ~f=(i, _) => i < from || i >= from + length),
-        );
-      };
-      leave_out(length / 2);
-    };
-  leave_out(number / 2);
-};
 let cases = (~most_edits=40, ~most_rows=3, programs) =>
   QCheck.(
     make(
       ~print=show_steps,
-      ~shrink=Shrink.(pair(nil, fewer_steps)),
+      ~shrink=Shrink.(pair(nil, EditorKeys.deletions)),
       gen_steps(~most_edits, ~most_rows, programs),
     )
   );
@@ -836,16 +812,11 @@ let slow_law = (~count, mode, page) => {
 };
 
 /* Start at the end of a short program and always try both undo and redo. */
-let short_cases = {
-  let draw = Test_RoundtripFuzz.edit_seeds(~number=QCheck.Gen.return(4), ());
+let short_cases =
   QCheck.make(
     ~print=show_steps,
-    QCheck.Gen.map(
-      ns => ("1 + 2", edits(ns) @ [Undo, Redo]),
-      QCheck.gen(draw),
-    ),
+    QCheck.Gen.map(steps => ("1 + 2", steps @ [Undo, Redo]), edits(4, 4)),
   );
-};
 
 let on_slides = (~other, case) =>
   Test_SaveLeft.with_clean_store(

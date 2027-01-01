@@ -793,23 +793,26 @@ let bodies = [|
 
 let clicks = speed => {
   module F = Test_RoundtripFuzz;
-  let example = ((mod_root, nested, (i, n, keys))) => {
+  let example = ((mod_root, nested, ((i, n, keys), col))) => {
     let root = mod_root ? Sort.Mod : Exp;
     let module_ = "module M = {" ++ bodies[i] ++ "}";
     let head = nested ? "module Outer = {" ++ module_ ++ "}" : module_;
     let text = head ++ (mod_root ? "; 2" : " in 2");
     let row = n mod 4;
-    let col = Option.value(List.hd(keys), ~default=0) mod 18;
     let at = Action.Move(Point(Util.Point.mk(~row, ~col), None));
     let keys =
       switch (speed) {
       | `Quick => List.take(keys, 1)
       | `Slow => keys
       };
-    let edits = List.map(keys, ~f=k => F.wide_action_of(k));
-    (root, nested, text, [at, ...edits]);
+    (root, nested, text, [at, ...keys]);
   };
-  QCheck.(map(example, triple(bool, bool, F.edits_of(bodies))))
+  QCheck.(
+    map(
+      example,
+      triple(bool, bool, pair(F.edits_of(bodies), int_bound(17))),
+    )
+  )
   |> QCheck.set_print(((root, _, text, actions)) =>
        String.concat(
          ~sep="\n",

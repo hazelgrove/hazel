@@ -26,8 +26,7 @@ let concave_char = "~";
 
 /* --- Test harness (adapted from Test_Editing) --- */
 
-let string_to_ltr_actions = (s: string): list(Action.t) =>
-  s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
+let string_to_ltr_actions = EditorKeys.typed;
 
 let mv_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));

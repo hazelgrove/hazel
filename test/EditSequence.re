@@ -417,12 +417,16 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   perform(~evaluate?, m, action);
 };
 
-let run = (~evaluate=?, ~observe, ~attempt, keys) => {
+let run = (~evaluate=?, ~observe, ~attempt, ~follow=_ => [], keys) => {
+  let focus = FocusEffect.scheduled^;
+  let input = FocusEffect.input_focus^;
   let cache = Parser.segment_cache^;
   let force = CodeWithStatics.StaticsDebounce.force_on_next^;
   Exn.protect(
     ~finally=
       () => {
+        FocusEffect.scheduled := focus;
+        FocusEffect.input_focus := input;
         Parser.segment_cache := cache;
         CodeWithStatics.StaticsDebounce.force_on_next := force;
       },
@@ -445,12 +449,13 @@ let run = (~evaluate=?, ~observe, ~attempt, keys) => {
             ~is_edited=false,
             Option.is_some(evaluate) ? elaborating(start) : start,
           );
-        ignore(List.fold(keys, ~init, ~f=edit));
+        let current = List.fold(keys, ~init, ~f=edit);
+        ignore(List.fold(follow(current), ~init=current, ~f=edit));
       },
   );
 };
 
-let type_keys = s => Token.to_list(s) |> List.map(~f=c => Edit(Insert(c)));
+let type_keys = s => List.map(EditorKeys.typed(s), ~f=a => Edit(a));
 let at = col => Util.Point.mk(~row=0, ~col);
 let backspace = Edit(Destruct(Local(Left, ByChar)));
 let left = Edit(Move(Local(Left, ByChar)));
@@ -497,48 +502,8 @@ let slide_texts: list(string) =
   Docslides.Slides.all_slides
   |> List.map(~f=((_, pz: PersistentZipper.t)) => pz.backup_text);
 
-let fragments = [
-  "x",
-  "a",
-  "1",
-  "12",
-  " ",
-  "\n",
-  "(",
-  ")",
-  "[",
-  "]",
-  "{",
-  "}",
-  ",",
-  "|",
-  ":",
-  ";",
-  "->",
-  ".",
-  "+",
-  "-",
-  "=",
-  "=>",
-  "?",
-  "!",
-  "\"",
-  "#",
-  "if",
-  "then",
-  "else",
-  "let",
-  "in",
-  "type",
-  "case",
-  "end",
-  "fun",
-];
-
-let projector_fragments =
-  fragments
-  @ ["::", "-.", "+.", "*.", "<.", "^slider "]
-  @ ["^^probe(1)", "^^statics(1)", "^^slider(3)", "^^fold(1)"];
+let fragments = EditorKeys.fragments;
+let projector_fragments = fragments @ EditorKeys.projected;
 
 let slide_slice = (~max_lines) => {
   open QCheck.Gen;
@@ -589,7 +554,7 @@ let point = s => {
   open QCheck.Gen;
   let rows = String.split(s, ~on='\n');
   let* row = int_bound(List.length(rows) - 1);
-  let+ col = int_bound(String.length(List.nth_exn(rows, row)));
+  let+ col = int_bound(Token.columns(List.nth_exn(rows, row)));
   Util.Point.mk(~row, ~col);
 };
 
@@ -673,34 +638,14 @@ let pastes = (~selection) => {
   ]);
 };
 
-let moves: list(Action.move) = [
-  Start,
-  End,
-  Local(Left, ByChar),
-  Local(Right, ByChar),
-  Local(Left, ByToken),
-  Local(Right, ByToken),
-  Vertical(Up, ByChar),
-  Vertical(Down, ByChar),
-  Line(Left),
-  Line(Right),
-];
-
 let block = (~slides, s) => {
   let fragments = slides ? projector_fragments : fragments;
   open QCheck.Gen;
-  let move = oneof_list(moves);
+  let move = oneof_list(EditorKeys.moves);
   let selection =
     oneof_weighted([
       (3, move >|= (m => [shift(m)])),
-      (
-        2,
-        oneof_list([
-          [Edit(Select(All))],
-          [Edit(Select(Term(Current)))],
-          [Edit(Select(Smart(2, Right)))],
-        ]),
-      ),
+      (2, EditorKeys.selection >|= (a => [Edit(a)])),
       (
         3,
         {
@@ -721,26 +666,11 @@ let block = (~slides, s) => {
     ]);
   let one = options => oneof_list(options) >|= (a => [a]);
   let delete =
-    one([
-      backspace,
-      Edit(Destruct(Local(Right, ByChar))),
-      Edit(Destruct(Local(Left, ByToken))),
-      Edit(Destruct(Local(Right, ByToken))),
-      Edit(Destruct(Line(Left))),
-      Edit(Cut),
-    ]);
-  let wrap = oneof_list(["(", "[", "{", "\"", "#"]);
+    one(List.map([Action.Cut, ...EditorKeys.deletes], ~f=a => Edit(a)));
+  let wrap = oneof_list(EditorKeys.wraps);
   oneof_weighted([
     (9, oneof_list(fragments) >|= type_keys),
-    (
-      5,
-      one([
-        backspace,
-        Edit(Destruct(Local(Right, ByChar))),
-        Edit(Insert("\n")),
-        Edit(Insert(" ")),
-      ]),
-    ),
+    (5, EditorKeys.plain >|= (a => [Edit(a)])),
     (4, delete),
     (6, one([Tab, Tab, Edit(ApplyCompletion(All))])),
     (6, move >|= (m => [Edit(Move(m))])),
@@ -766,52 +696,7 @@ let block = (~slides, s) => {
     (2, oneof_list(fragments) >|= (t => [Edit(Paste(t))])),
     (6, pastes(~selection)),
     (5, oneof_list([[Undo], [Redo], [Undo, Redo], [Undo, Undo]])),
-    (
-      3,
-      one([
-        Edit(Project(SetIndicated(Specific(Fold)))),
-        Edit(Project(RemoveIndicated)),
-        ...slides
-             ? [
-               Edit(Project(SetIndicated(Specific(Slider)))),
-               Edit(Project(SetIndicated(Specific(Checkbox)))),
-               Edit(Project(SetIndicated(Specific(TextArea)))),
-               Edit(Project(NewlineInString)),
-               Edit(Project(Focus(0, TextArea, Some(Left)))),
-               Edit(Project(Focus(0, TextArea, Some(Right)))),
-             ]
-             : [],
-      ]),
-    ),
-    (
-      3,
-      one([
-        Edit(Probe(ToggleManual)),
-        Edit(Probe(ToggleAuto)),
-        Edit(Probe(ToggleStatics)),
-        Edit(Probe(RemoveAll)),
-      ]),
-    ),
-    (
-      2,
-      one([
-        Edit(Format(Spacing)),
-        Edit(Format(Pretty)),
-        Edit(Format(Indent)),
-        Edit(AdjustIndent(Left, Always)),
-        Edit(AdjustIndent(Right, Always)),
-        Edit(ToggleLineComment),
-        ...slides
-             ? [
-               Edit(AdjustIndent(Left, AtBoundary)),
-               Edit(Buffer(Set(TyDi))),
-               Edit(Move(Goal(NextProblem(Left)))),
-               Edit(Move(Goal(NextProblem(Right)))),
-               Edit(Introduce),
-             ]
-             : [],
-      ]),
-    ),
+    (8, EditorKeys.action() >|= (a => [Edit(a)])),
     (
       2,
       {

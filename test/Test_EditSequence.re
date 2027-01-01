@@ -68,7 +68,7 @@ let gestures = {
 
 /* Delete within a quoted token, across two, or in the fragment left
    when wrapping some of its text in the same delimiters. */
-let quotes = ["#", "\"", "`"];
+let quotes = EditorKeys.quotes;
 let quoted_deletion = {
   open QCheck.Gen;
   let* q = oneof_list(quotes);
@@ -182,43 +182,17 @@ let check = (~start, ~evaluate=?, ~attempt, keys) => {
   };
 };
 
-/* Drop chunks anywhere, down to individual keys. Do the same inside
-   pasted text so an entire source file need not be a single step. */
-let deletions = (xs, yield) => {
-  let rec chunks = width =>
-    if (width > 0) {
-      let rec drop = (before, after) =>
-        if (!List.is_empty(after)) {
-          let (chunk, rest) = List.split_n(after, width);
-          yield(List.rev_append(before, rest));
-          drop(List.rev_append(chunk, before), rest);
-        };
-      drop([], xs);
-      chunks(width / 2);
-    };
-  chunks(List.length(xs));
-};
-
-let shrink = (keys, yield) => {
-  deletions(keys, yield);
-  let pasted = (key, give) =>
-    switch (key) {
-    | Edit(Paste(s)) =>
-      let lines = String.split(s, ~on='\n');
-      if (List.length(lines) > 1) {
-        deletions(lines, ls =>
-          give(Edit(Paste(String.concat(~sep="\n", ls))))
-        );
-      };
-      if (String.length(s) <= 200) {
-        deletions(Token.to_list(s), cs =>
-          give(Edit(Paste(String.concat(cs))))
-        );
-      };
-    | _ => ()
-    };
-  QCheck.Shrink.list_elems(pasted, keys, yield);
-};
+let shrink =
+  EditorKeys.shrink(
+    ~paste=
+      fun
+      /* Only a literal paste owns clipboard text here. PasteClipboard
+         reads an earlier copy and other keys have no paste to shrink. */
+      | Edit(Paste(s)) => Some(s)
+      | _ => None,
+    ~of_paste=s =>
+    Edit(Paste(s))
+  );
 
 /* Replaying a whole slide can be expensive. Stop shrinking when the
    replay budget runs out and keep the shortest prefix found so far. */
@@ -688,6 +662,21 @@ let evaluates =
     )
   );
 
+let wide_line_end =
+  Alcotest.test_case(
+    "A click can land after a wide character and the text following it",
+    `Quick,
+    () => {
+      let rand = Stdlib.Random.State.make([|42|]);
+      let points = QCheck.Gen.generate(~rand, ~n=64, point("😀x"));
+      Alcotest.(check(bool))(
+        "end of line",
+        true,
+        List.exists(points, ~f=(p: Util.Point.t) => p.col == 3),
+      );
+    },
+  );
+
 /* The function stands where the point's label should be, so the point's error
    mark is drawn at both. The result shows the function as a fold, which has
    the same id as the hidden `fun`: the mark must not look for the latter.
@@ -758,8 +747,8 @@ let inspect_unfinished_binding =
     },
   );
 
-/* The program's slider stands on 3, and the result's on the Float 3. that it is
-   beside `-.`, so the result has none. */
+/* The source slider stands on 3. Beside `-.` the result keeps a
+   slider for the promoted float, including after editing a line break. */
 let slider_beside_float =
   Alcotest.test_case("a slider beside a float operator, evaluated", `Quick, () =>
     List.iter(
@@ -767,7 +756,7 @@ let slider_beside_float =
         (
           [Edit(Paste("^^slider(3)i")), Edit(Move(Start))]
           @ type_keys("-."),
-          "? -. 3.0 i ?",
+          "? -. ^^sliderf(3.0) i ?",
         ),
         (
           [
@@ -775,7 +764,7 @@ let slider_beside_float =
             Edit(Move(Point(Util.Point.mk(~row=1, ~col=0), None))),
           ]
           @ type_keys("in-."),
-          "i in ? -. 3.0",
+          "i in ? -. ^^sliderf(3.0)",
         ),
       ],
       ~f=((keys, expected)) => {
@@ -924,6 +913,46 @@ let livelit_comment =
     },
   );
 
+/* A result can have a float where the source has an integer slider. */
+let promoted_slider =
+  Alcotest.test_case(
+    "The slider displays the literal in the result",
+    `Quick,
+    () => {
+      let has = (kind, z) =>
+        Segment.exists_deep(
+          Zipper.zip(z),
+          ~f=
+            fun
+            | Projector(p) => ProjectorCore.Kind.equal(p.kind, kind)
+            | Tile(_)
+            | Secondary(_)
+            | Grout(_) => false,
+        );
+      run(
+        ~attempt=_ => (),
+        ~evaluate=evaluate_scratch,
+        ~observe=
+          (_, _, _, m) => {
+            view_page(m);
+            Alcotest.(check(bool))("source", true, has(Slider, zipper(m)));
+            Alcotest.(check(bool))(
+              "result",
+              true,
+              Option.exists(
+                scratch_cell(m),
+                ~f=cell => {
+                  let (_, editor) = selectable_result(cell);
+                  has(SliderF, editor.editor.state.zipper);
+                },
+              ),
+            );
+          },
+        [Edit(Paste("^^slider(1)>.="))],
+      );
+    },
+  );
+
 let select_across_pastes =
   Alcotest.test_case(
     "select across two type declarations pasted one after the other",
@@ -1041,10 +1070,12 @@ let tests = (
     put_down_over_partial_string,
     select_across_pastes,
     evaluates,
+    wide_line_end,
     point_before_function,
     shown_twice,
     recut_caret,
     livelit_comment,
+    promoted_slider,
     shows_ended_constructors,
     slider_beside_float,
     unfinished_result,

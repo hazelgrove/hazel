@@ -107,8 +107,7 @@ let perform =
     actions,
   );
 
-let string_to_ltr_actions = (s: string): list(Action.t) =>
-  s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
+let string_to_ltr_actions = EditorKeys.typed;
 
 let mv_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
@@ -4096,7 +4095,7 @@ let break_and_restore_first_delimiter = ((form, _)) =>
     },
   );
 
-let arb_edits = (~show, ~most, ~place, edits, programs) =>
+let arb_edits = (~show, ~most, ~place, ~shrink, edits, programs) =>
   QCheck.make(
     ~print=
       ((form, n, edits)) =>
@@ -4108,10 +4107,7 @@ let arb_edits = (~show, ~most, ~place, edits, programs) =>
         ),
     ~shrink=
       ((form, n, edits)) =>
-        QCheck.Iter.map(
-          edits => (form, n, edits),
-          QCheck.Shrink.list(edits),
-        ),
+        QCheck.Iter.map(edits => (form, n, edits), shrink(edits)),
     QCheck.Gen.(
       oneof_list(programs)
       >>= (
@@ -4119,38 +4115,28 @@ let arb_edits = (~show, ~most, ~place, edits, programs) =>
           triple(
             return(form),
             place(form),
-            list_size(int_range(1, most), oneof_list(edits)),
+            list_size(int_range(1, most), edits),
           )
       )
     ),
   );
 
 let edit_unfinished_form = {
-  let edits = [
-    Insert("x"),
-    Insert("1"),
-    Insert("+"),
-    Insert(" "),
-    Destruct(Local(Left, ByChar)),
-    Destruct(Local(Right, ByChar)),
-    Move(Local(Left, ByChar)),
-    Move(Local(Right, ByChar)),
-  ];
-  let place = form =>
-    QCheck.Gen.(
-      /* Half of the places are at the first delimiter, whose letters
-         the other pieces depend on. */
-      oneof([
-        int_bound(String.length(first_word(form))),
-        int_bound(String.length(form)),
-      ])
-    );
   let cases =
     arb_edits(
       ~show=Action.show,
       ~most=4,
-      ~place,
-      edits,
+      ~place=
+        form =>
+          QCheck.Gen.(
+            /* Sample the first delimiter as often as the whole form. */
+            oneof([
+              int_bound(String.length(first_word(form))),
+              int_bound(String.length(form)),
+            ])
+          ),
+      ~shrink=EditorKeys.shrink_actions,
+      EditorKeys.action(),
       List.map(unfinished_forms, ~f=fst),
     );
   QuickAndSlow.law(

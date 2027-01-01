@@ -88,11 +88,11 @@ let proof_edits = ((i, left, edits)) => {
     ),
   );
   ignore(
-    List.fold(
+    List.foldi(
       edits,
       ~init=(z, opened),
-      ~f=((z, old), n) => {
-        let z = Fuzz.apply(z, Fuzz.wide_action_of(n));
+      ~f=(n, (z, old), key) => {
+        let z = Fuzz.apply(z, key);
         let current =
           CachedSyntax.calculate(
             ~show_implicit_quantifiers=false,

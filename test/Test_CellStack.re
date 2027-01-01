@@ -1249,7 +1249,7 @@ module Mixed = {
   };
   /* Run the command on a fresh buffer cut out of the control program.
      Put the result at its own address, with no call to CellStack.update. */
-  let in_view = (~settle=false, v, a) => {
+  let in_view = (~settle=false, ~deleted=false, v, a) => {
     let w = editor(v.plain);
     let (p, restore) = cut(v);
     let (z, segment, border) = Program.editor(p, Program.active(p));
@@ -1283,15 +1283,35 @@ module Mixed = {
     ) {
     | Error(e) => Error(Action.Failure.show(e))
     | Ok(changed) =>
+      /* Clearing this buffer leaves probes outside the pane intact. */
+      let changed_z =
+        switch (a) {
+        | Reparse
+        | Probe(RemoveAll) =>
+          let cleared =
+            ProbePerform.remove_in(
+              ~syntax,
+              Program.active(p).id,
+              segment,
+              z,
+            );
+          {
+            ...changed.state.zipper,
+            refractors: cleared.refractors,
+          };
+        /* Other commands keep the probes from the updated editor. */
+        | _ => changed.state.zipper
+        };
       let z =
-        changed.state.zipper
-        |> border
-        |> Program.place(p)
-        |> Option.value_exn
-        |> restore;
+        changed_z |> border |> Program.place(p) |> Option.value_exn |> restore;
       let z =
-        settle && List.length(Program.cells(p)) > 1
-          ? Settle.go(~root=w.editor.root, ~was=zipper(v.plain), z) : z;
+        /* A fresh buffer can end in a hole supplied by the next
+           member. Settle that boundary once the pieces are back. */
+        if (settle) {
+          Settle.go(~root=w.editor.root, ~was=zipper(v.plain), ~deleted, z);
+        } else {
+          z;
+        };
       Ok(relocated(v, z, changed.state.col_target));
     };
   };
@@ -1368,30 +1388,37 @@ module Mixed = {
       switch (a) {
       | _ when stops(z, a) => Ok(v.plain)
       | Move(Goal(_)) => whole()
+      /* Shift Backspace inside a word is ordinary Backspace. */
+      | AdjustIndent(_, AtBoundary)
+          when !Perform.at_line_leading_whitespace(z) =>
+        attempt(
+          v.plain,
+          Globals(ActiveEditor(Destruct(Local(Left, ByChar)))),
+        )
       | Move(_)
       | Select(_)
       | Unselect
       | Format(_)
-      | AdjustIndent(_, Always)
+      | AdjustIndent(_)
+      | Probe(RemoveAll)
       | ApplyCompletion(All | One(_)) => in_view(v, a)
-      | ToggleLineComment => in_view(~settle=true, v, a)
-      | Probe((ToggleManual | ToggleAuto) as which) => probe(v, which)
+      | Destruct(Line(_)) => in_view(~settle=true, ~deleted=true, v, a)
+      | Reparse => in_view(~settle=true, v, a)
+      | ToggleLineComment =>
+        in_view(~settle=List.length(Program.cells(fst(cut(v)))) > 1, v, a)
+      | Probe((ToggleManual | ToggleAuto | ToggleStatics) as which) =>
+        probe(v, which)
       | Project(SetIndicated(_))
           when Selection.is_empty(z.selection) && !fits(v.plain, shown) =>
         Error(Action.Failure.show(Cant_project))
-      | AdjustIndent(_, AtBoundary)
       | ApplyCompletion(Next)
-      | Probe(
-          ToggleStatics | ShowSteps(_) | HideSteps | StepInto(_) | Pin(_) |
-          RemoveAll,
-        )
-      | Reparse
+      | Probe(ShowSteps(_) | HideSteps | StepInto(_) | Pin(_))
       | Buffer(_)
       | Paste(_)
       | Copy
       | Cut
       | Project(_)
-      | Destruct(_)
+      | Destruct(Local(_))
       | Insert(_)
       | Put_down
       | Introduce

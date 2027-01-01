@@ -672,16 +672,19 @@ let programs = [|
 |];
 
 /* Any edit of the editor's laws, and often a fold */
-let edit = (n: int): list(Action.t) => {
-  let k = n / 3;
-  switch (n mod 3) {
-  | 0 => [
-      Unselect,
-      Move(Local(k mod 2 == 0 ? Left : Right, ByToken)),
-      Project(SetIndicated(Specific(Fold))),
-    ]
-  | _ => [Fuzz.wide_action_of(k)]
-  };
+let edit = {
+  open QCheck.Gen;
+  let fold =
+    map(
+      d =>
+        [
+          Action.Unselect,
+          Move(Local(d, ByToken)),
+          Project(SetIndicated(Specific(Fold))),
+        ],
+      oneof_list(EditorKeys.directions),
+    );
+  oneof_weighted([(1, fold), (2, EditorKeys.burst)]);
 };
 
 /* A covering projector gets its own explanation. Visible code with info gets a document. */
@@ -760,9 +763,9 @@ let random =
     ~quick=2,
     ~count=400,
     "every term is explained, and nothing hidden is colored",
-    Fuzz.edits_of(programs),
+    Fuzz.edits_of(~edits=EditorKeys.walk(~min=1, ~max=8, edit), programs),
     ((start, _, _) as case) => {
-      let (actions, z) = Fuzz.edited(programs, ~edit, case);
+      let (actions, z) = Fuzz.edited(programs, case);
       let e = editor_of(Zipper.unselect(z));
       switch (faults(e)) {
       | None => true

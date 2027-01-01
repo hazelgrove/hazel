@@ -75,26 +75,31 @@ let grouping =
 
 /* Add edits of member boundaries, comments and projector literals to
    the ordinary edits, probes, selections and both kinds of deletion. */
-let item_key = n =>
-  switch (n mod 20) {
-  | 3 => Action.Insert(List.nth_exn(["{", "}", ";", "#"], n / 20 mod 4))
-  | 8 =>
-    Paste(
-      List.nth_exn(
-        ["1 + 2", "let y = 2 in\ny", "#note#\n\n", "^^slider(42)"],
-        n / 20 mod 4,
-      ),
-    )
-  | _ => Fuzz.wide_action_of(n)
-  };
-
 let item_edits = (~root) => {
   let programs = item_programs(~root);
-  let actions = ((start, left, ns)) => (
-    programs[start],
-    left,
-    List.map(ns, ~f=item_key),
-  );
+  let draw =
+    QCheck.Gen.(
+      oneof_weighted([
+        (
+          1,
+          map(c => [Action.Insert(c)], oneof_list(["{", "}", ";", "#"])),
+        ),
+        (
+          1,
+          map(
+            s => [Action.Paste(s)],
+            oneof_list([
+              "1 + 2",
+              "let y = 2 in\ny",
+              "#note#\n\n",
+              "^^slider(42)",
+            ]),
+          ),
+        ),
+        (18, EditorKeys.burst),
+      ])
+    );
+  let actions = ((start, left, keys)) => (programs[start], left, keys);
   let show = case => {
     let (text, left, edits) = actions(case);
     Printf.sprintf(
@@ -109,12 +114,15 @@ let item_edits = (~root) => {
       triple(
         int_bound(5),
         int_bound(4),
-        list_size(Gen.int_range(1, 2), int_bound(1000000)),
+        EditorKeys.walk(~min=1, ~max=2, draw),
       )
     );
   (
     QCheck.set_print(show, small),
-    QCheck.set_print(show, Fuzz.edits_of(programs)),
+    QCheck.set_print(
+      show,
+      Fuzz.edits_of(~edits=EditorKeys.walk(~min=1, ~max=8, draw), programs),
+    ),
     actions,
   );
 };
@@ -509,6 +517,34 @@ let displays =
     presentation,
   );
 
+/* A drawer attached to the break itself adds height to the next row.
+   Check both a fresh measurement and reuse after clearing the drawer. */
+let at_break =
+  Alcotest.test_case(
+    "a newline carries its drawer into the next row",
+    `Quick,
+    () => {
+      let line = () => Piece.Secondary(Secondary.mk_newline(Id.mk()));
+      let middle = line();
+      let seg = [line(), middle, line()];
+      let empty = Id.Map.empty;
+      let update = (previous, rows) => {
+        let m = Measured.of_program_segment(~previous, seg, empty, rows);
+        Draw.check([], seg, empty, rows, m);
+        m;
+      };
+      let plain = Measured.of_segment(seg, empty, empty);
+      let before = update(plain, empty);
+      let shown = update(before, Id.Map.singleton(Piece.id(middle), 2));
+      Alcotest.(check(int))(
+        "drawer height",
+        Measured.total_rows(plain) + 2,
+        Measured.total_rows(shown),
+      );
+      ignore(update(shown, empty));
+    },
+  );
+
 let tests = (
   "ItemDrawing",
   [
@@ -519,6 +555,7 @@ let tests = (
   ]
   @ history
   @ displays
+  @ [at_break]
   @ grouping
   @ List.concat_map([Sort.Exp, Mod], ~f=root =>
       strays(~root) @ after_edits(~root)

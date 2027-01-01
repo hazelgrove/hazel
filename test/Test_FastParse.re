@@ -137,7 +137,7 @@ let hole_pieces = (name, program: string => string) =>
 let typed_at = (marked, typed) =>
   Test_Editing.perform(
     Test_TabDispatch.padding_zipper(marked),
-    Test_Editing.string_to_ltr_actions(typed),
+    EditorKeys.typed(typed),
   );
 
 /* typed key by key at the caret (¦) of a loaded program: each `(`, `[`

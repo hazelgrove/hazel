@@ -2103,6 +2103,7 @@ let fast_typing_tests = {
     let histories =
       Test_Editing.arb_edits(
         ~show,
+        ~shrink=xs => QCheck.Shrink.list(xs),
         ~most=5,
         ~place=
           s =>
@@ -2112,7 +2113,7 @@ let fast_typing_tests = {
                 return(String.length(s) - 1),
               ])
             ),
-        steps,
+        QCheck.Gen.oneof_list(steps),
         [
           "let geo = 1 in geo + geo",
           "let geo = fun gem -> gem in geo(1)",

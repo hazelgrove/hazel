@@ -731,7 +731,9 @@ let of_segment_inner =
       };
     }
   and after_break = (~top_level, acc: measure_acc, seg, take) =>
-    switch (take(acc.pos.row, seg)) {
+    /* A drawer on a newline belongs to the following row. Measure
+       that row with its incoming height instead of starting at zero. */
+    switch (DeferredLinebreaks.drawers^ > 0 ? None : take(acc.pos.row, seg)) {
     | None => go(~top_level, acc, seg)
     | Some((line, rest)) =>
       let start = acc.pos.row;
@@ -789,12 +791,15 @@ let of_segment_inner =
    column and the content bounds. The following pieces up to and
    including the next such break can be measured at (0,0). Enter
    multi-line children instead of making the enclosing module one run. */
-let between_breaks = seg => {
+let between_breaks = (drawers, seg) => {
   let rec loop = (rev, rest) =>
     switch (rest) {
     | [] => None
     | [p, ...tail] when Piece.is_linebreak(p) =>
-      Some((List.rev_append(rev, [p]), tail))
+      /* This line would leave state for the next row. Let the
+         enclosing measurement consume the break and queue the drawer. */
+      Id.Map.mem(drawers, Piece.id(p))
+        ? None : Some((List.rev_append(rev, [p]), tail))
     | [Piece.Tile(t), ..._]
         when
           List.exists(
@@ -938,7 +943,7 @@ let program = (~previous, seg, shapes, drawers) => {
       existing;
     | _ =>
       Option.map(
-        between_breaks(seg),
+        between_breaks(drawers, seg),
         ~f=((pieces, rest)) => {
           let local =
             of_segment_inner(~top_level=false, pieces, shapes, drawers);

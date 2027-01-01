@@ -204,14 +204,14 @@ let ends_where_walking_does =
     QCheck.(
       triple(
         int_bound(Array.length(programs) - 1),
-        list_size(Gen.int_range(0, 8), int_bound(1000000)),
+        EditorKeys.walk(~min=0, ~max=8, EditorKeys.burst),
         list_size(Gen.int_range(0, 5), int_bound(1000000)),
       )
       |> set_print(((start, edits, selects)) =>
            Printf.sprintf(
              "program %d, edits [%s], selects [%s]",
              start,
-             String.concat(~sep="; ", List.map(~f=string_of_int, edits)),
+             String.concat(~sep="; ", List.map(~f=Action.show, edits)),
              String.concat(~sep="; ", List.map(~f=string_of_int, selects)),
            )
          )
@@ -221,9 +221,7 @@ let ends_where_walking_does =
         String.equal(programs[start], "")
           ? Zipper.init()
           : Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
-      let actions =
-        List.map(~f=Test_RoundtripFuzz.wide_action_of, edits)
-        @ List.concat_map(~f=select_actions, selects);
+      let actions = edits @ List.concat_map(~f=select_actions, selects);
       let z = List.fold_left(~f=Test_RoundtripFuzz.apply, ~init=z, actions);
       switch (extreme_matches_walk(z)) {
       | None => true

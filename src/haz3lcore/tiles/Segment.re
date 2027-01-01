@@ -3178,7 +3178,7 @@ let rec map_deep = (f: t => t, seg: t): t => {
 
 /* A preview can forget the spaces at one level after it has dealt with
    the children. A committed edit can still redeem them. */
-let without_owed_spaces_here = (seg: t): t =>
+let rec without_owed_spaces_here = (seg: t): t =>
   ListUtil.map_keep(
     (p: Piece.t) =>
       switch (p) {
@@ -3187,15 +3187,24 @@ let without_owed_spaces_here = (seg: t): t =>
           ...g,
           spaces: 0,
         })
+      | Projector(pr) =>
+        /* map_deep leaves projectors alone. Their syntax is read as a
+           term too, so its holes owe no spaces in virtual completion.
+           This transform preserves the number of pieces. */
+        let syntax = List.hd_exn(without_owed_spaces([pr.syntax]));
+        phys_equal(syntax, pr.syntax)
+          ? p
+          : Piece.Projector({
+              ...pr,
+              syntax,
+            });
       | Grout(_)
       | Tile(_)
-      | Projector(_)
       | Secondary(_) => p
       },
     seg,
-  );
-
-let without_owed_spaces = map_deep(without_owed_spaces_here);
+  )
+and without_owed_spaces = seg => map_deep(without_owed_spaces_here, seg);
 
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
    Stack-safe along the segment, like [fold_right]. */

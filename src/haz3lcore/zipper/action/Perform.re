@@ -74,6 +74,7 @@ let comment_indent_prefix = (z: Zipper.t) =>
 /* Caret sits at its line's leading-whitespace boundary: everything
    left of it at its level, up to a linebreak (or buffer start), is
    spaces. True at first-content and inside the indentation run. */
+[@for_tests]
 let at_line_leading_whitespace = (z: Zipper.t): bool =>
   Option.is_some(comment_indent_prefix(z))
   || z.caret == Outer

@@ -68,12 +68,7 @@ let histories = (~root, shape, speed) => {
       String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
     );
   map(
-    ((e, (n, left, ns))) =>
-      (
-        surround(~root, shape(n), e),
-        left,
-        List.map(ns, ~f=i => Test_RoundtripFuzz.wide_action_of(i)),
-      ),
+    ((e, (n, left, ns))) => (surround(~root, shape(n), e), left, ns),
     draw,
   )
   |> set_print(print);

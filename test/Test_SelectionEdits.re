@@ -118,7 +118,7 @@ let without_selection = (z: Zipper.t) => {
 
 let deletions = [
   Action.Cut,
-  ...Test_RoundtripFuzz.(deletions(Left) @ deletions(Right)),
+  ...EditorKeys.(local_deletes(Left) @ local_deletes(Right)),
 ];
 /* With something selected, Cut and every deletion delete just that. */
 let selection_deletions = [Action.Destruct(Line(Left)), ...deletions];
@@ -142,7 +142,7 @@ let complete_cases = z =>
 /* The one exception: a deletion that completes a `case` (the last `d` of
    `endd`) indents the lines in it, as typing its `end` does. */
 let indents_the_completed_case = (before, expected, after) => {
-  let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
+  let flush = EditingPrelude.unindent;
   complete_cases(after) > complete_cases(before)
   && String.equal(flush(text(after)), flush(expected));
 };
@@ -167,11 +167,7 @@ let keeps_neighbors = (z: Zipper.t, a, after) => {
         when
           !Selection.is_empty(z.selection)
           || Option.is_some(inner_caret(z))
-          || List.mem(
-               Test_RoundtripFuzz.deletions(away),
-               a,
-               ~equal=Poly.equal,
-             ) =>
+          || List.mem(EditorKeys.local_deletes(away), a, ~equal=Poly.equal) =>
       QuickAndSlow.reach(neighbors);
       projector_is_kept(pr, after);
     | Some(Base.Projector(_) | Tile(_) | Grout(_) | Secondary(_))
@@ -218,11 +214,8 @@ let faults = (z: Zipper.t) => {
 };
 
 /* Check carets, deletion and projectors before and after extending the selection. */
-let selection_edits = (((start, _, _) as case, last)) => {
-  let (actions, z) =
-    Test_RoundtripFuzz.(
-      edited(programs, ~edit=n => [wide_action_of(n)], case)
-    );
+let selection_edits = (((start, _, _) as case, select)) => {
+  let (actions, z) = Test_RoundtripFuzz.edited(programs, case);
   let check = (actions, z) =>
     switch (faults(z)) {
     | [] => true
@@ -235,7 +228,6 @@ let selection_edits = (((start, _, _) as case, last)) => {
         text(z),
       )
     };
-  let select = Test_RoundtripFuzz.select_of(last);
   let before = neighbors.reached;
   let ok =
     check(actions, z)
@@ -255,7 +247,7 @@ let law =
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters and adjacent projectors",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
-      QCheck.int_bound(1000),
+      QCheck.make(~print=Action.show, EditorKeys.selection),
     ),
     selection_edits,
   );
@@ -347,10 +339,7 @@ let select_all_law =
     "Select All covers the source and keeps every piece of a walked selection",
     Test_RoundtripFuzz.edits_of(programs),
     ((start, _, _) as case) => {
-      let (actions, z) =
-        Test_RoundtripFuzz.(
-          edited(programs, ~edit=n => [wide_action_of(n)], case)
-        );
+      let (actions, z) = Test_RoundtripFuzz.(edited(programs, case));
       select_all_matches_walked_and_covers_source(z)
       || QCheck.Test.fail_reportf(
            "select_all_matches_walked_and_covers_source failed on %s, after %s: `%s`",

@@ -3,6 +3,7 @@ type state = {
   zipper: Zipper.t,
   col_target: option(int),
 };
+let at_line_leading_whitespace: Zipper.t => bool;
 let reindent_zipper: (~root: Sort.t=?, Zipper.t) => Zipper.t;
 /* A pane bounds the operands of a command. Its result still belongs
    to the program: put the pieces back before repairing syntax. */
