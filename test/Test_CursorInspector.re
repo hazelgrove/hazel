@@ -3856,9 +3856,30 @@ let tests = (
         let local_error = at_caret("fun (¦true : Int) -> 1");
         check(
           bool,
-          "local error preserved over coverage mark: " ++ local_error,
-          false,
-          String.is_substring(local_error, ~substring="missing pattern"),
+          local_error,
+          true,
+          in_order(
+            ["Bool", "inconsistent with expected type", "Int"],
+            local_error,
+          ),
+        );
+        /* A type mismatch alone can suppress the coverage check. Give a
+           known incomplete binder a local error so both compete. */
+        let z = Test_Editing.parse_zipper("fun (¦true) -> 1");
+        let map = editor_statics(z).info_map;
+        let term =
+          Haz3lcore.Indicated.ci_of(z, map)
+          |> Option.bind(~f=Info.any_of)
+          |> Option.value_exn;
+        let marked =
+          Statics.append_mark_any(map, term, [ExpectedConstructor]);
+        let shown = inspector_text(z, marked);
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring="Expected a constructor")
+          && !String.is_substring(shown, ~substring="missing pattern"),
         );
       },
     ),
