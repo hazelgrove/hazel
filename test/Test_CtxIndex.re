@@ -239,12 +239,22 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
     let atom = oneof_list([(Int: Atom.cls), Bool]) >|= Typ.fresh_atom;
     /* Values that may be modules and values that are not. */
     let typ = oneof([atom, return(Typ.fresh(Unknown(Internal)))]);
-    /* A local sum can have the same written name as a builtin. */
+    /* A local sum can have the same written name as a builtin, and its
+       constructors may carry the builtin `$Meta` as a payload. */
     let local_result =
       map(
         name => Typ.fresh(Var(TyVar.named_at(name, Id.mk()))),
         gen_tyvar,
       );
+    let ctr_typ =
+      oneof([
+        typ,
+        local_result,
+        map(
+          res => Typ.fresh(Arrow(Typ.fresh(Var(Ctx.stepper_meta)), res)),
+          local_result,
+        ),
+      ]);
     let var = (name, typ): Ctx.var_entry => {
       name: TyVar.of_written(name),
       id: Id.mk(),
@@ -272,17 +282,19 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
         map2(
           (c, ty) => Ctx.ConstructorEntry(var(c, ty)),
           gen_name,
-          oneof([typ, local_result]),
+          ctr_typ,
         ),
       ),
       (
         4,
         map3(
-          (name, in_term, ty) =>
+          ((name, at_site), in_term, ty) => {
+            let id = Id.mk();
+            let name = at_site ? TyVar.named_at(name, id) : name;
             Ctx.TVarEntry({
               name,
               in_term,
-              id: Id.mk(),
+              id,
               written_at: None,
               kind:
                 switch (ty) {
@@ -290,8 +302,9 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
                 | None => TyVar.equal(name, in_term) ? Abstract : Called("A")
                 },
               typ_kind: Type,
-            }),
-          gen_tyvar,
+            });
+          },
+          pair(gen_tyvar, bool),
           gen_tyvar,
           option(typ),
         ),
