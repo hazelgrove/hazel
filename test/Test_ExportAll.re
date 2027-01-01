@@ -339,6 +339,7 @@ let reject_other_formats = () => {
     switch (export() |> Export.yojson_of_all) {
     | `Assoc(fields) =>
       List.Assoc.remove(fields, "version", ~equal=String.equal)
+    /* Only a JSON object has a version field we can remove or replace. */
     | _ => fail("expected a JSON object")
     };
   let message = "Unsupported Hazel export format. Expected version 1.";
