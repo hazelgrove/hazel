@@ -2056,11 +2056,7 @@ let tests = (
       "Abstract type parameters in signatures are bound locally and alpha-equivalent",
       `Quick,
       () => {
-        let parse_typ = text =>
-          switch (parse("? : " ++ text).term) {
-          | Asc(_, ty) => ty
-          | _ => fail("expected type: " ++ text)
-          };
+        let parse_typ = Test_Statics_Prelude.parse_typ;
         let close = ty => TypeDecl.close(Ctx.empty, ty);
         let check_both = (label, expected, a, b) => {
           check(
@@ -2138,24 +2134,18 @@ let tests = (
   @ {
     let compare_equal = (t1, t2) =>
       switch (Compare.types(Equal, Ctx.empty, t1, t2)) {
-      | Yes(_) => Some(true)
-      | No => Some(false)
-      | Stopped => None
+      | Yes(_) => true
+      | No => false
+      | Stopped => fail("comparison stopped on a closed signature")
       };
     /* Renaming abstract type parameters leaves a closed hole-free type equal
        to itself under both Equality.semantic.typ and Compare.types. */
     let abstract_param_renaming_preserves_equality = (t, t') =>
-      switch (compare_equal(t, t')) {
-      | None => true
-      | Some(cmp) => cmp && Equality.semantic.typ(t, t')
-      };
+      compare_equal(t, t') && Equality.semantic.typ(t, t');
     /* On closed hole-free types with matching signature order and no manifest
        aliases, Equality.semantic.typ agrees with Compare.types(Equal). */
     let semantic_agrees_with_compare = (t1, t2) =>
-      switch (compare_equal(t1, t2)) {
-      | None => true
-      | Some(cmp) => Bool.equal(Equality.semantic.typ(t1, t2), cmp)
-      };
+      Bool.equal(Equality.semantic.typ(t1, t2), compare_equal(t1, t2));
     let fresh_tvar = name =>
       Language.TPat.fresh(Var(TyVar.of_written(name)));
     let param_tpat = (name, params) =>
@@ -2192,7 +2182,13 @@ let tests = (
             switch (item.term) {
             | SigType(tp, None) =>
               Language.Sig.fresh(SigType(go_tpat(tp), None))
-            | _ => continue(item)
+            | SigType(_, Some(_))
+            | SigLet(_)
+            | SigModule(_)
+            | SigHole(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => continue(item)
             },
         ty,
       );
@@ -2234,7 +2230,8 @@ let tests = (
       and gen_sig = (depth, scope) => {
         let gen_abs = name => {
           let* arity = int_bound(2);
-          let+ ps = list_size(return(arity), oneof_list(var_pool));
+          let+ names = shuffle_list(var_pool);
+          let ps = List.take(names, arity);
           Language.Sig.fresh(SigType(param_tpat(name, ps), None));
         };
         let* t_item = gen_abs("T");

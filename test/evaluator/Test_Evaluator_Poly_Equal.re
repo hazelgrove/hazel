@@ -203,6 +203,7 @@ let tests = (
             )
           ) {
           | BinOp(Poly(Equals), _, _) => true
+          /* Any other root means the comparison itself did not stay stuck. */
           | _ => false
           },
         );

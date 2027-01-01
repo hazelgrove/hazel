@@ -134,6 +134,8 @@ let guard = (t: Typ.t) =>
       ClosedSig.guard(s),
       Option.some_if(Typ.written_any_module(t), []),
     )
+  /* Both an explicit guard and the unknown module view are encoded
+     only by a closed signature. No other type can carry that evidence. */
   | _ => None
   };
 

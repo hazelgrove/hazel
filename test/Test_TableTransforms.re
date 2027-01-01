@@ -113,6 +113,10 @@ let parse_table_tests = {
               |> Option.map(~f=fst),
             ),
         [
+          (
+            "[(((a=[1], b=2) : (a=[Int], b=Int)) : (a=[?], b=Int))]",
+            Some([Some("a"), Some("b")]),
+          ),
           ("[{ let a = 1 } : { let a : Int }]", None),
           ("[({ let a = 1 } : { let a : Int }) : ?]", None),
           (
@@ -138,6 +142,8 @@ let parse_table_tests = {
                 (continue, ty) => {
                   switch (Typ.written_term(ty)) {
                   | Unknown(Hole(Invalid(_))) => found := true
+                  /* Only this invalid hole marks failed resolution.
+                     The walk still visits every type's children. */
                   | _ => ()
                   };
                   continue(ty);
@@ -171,6 +177,7 @@ let parse_table_tests = {
                 false,
                 has_invalid_typ(cell_a),
               );
+            /* Only a single pair of cells matches the written row. */
             | _ => fail("expected 1x2 table for: " ++ program)
             };
           },
@@ -198,6 +205,7 @@ let parse_table_tests = {
             false,
             has_invalid_typ(cell_a),
           )
+        /* Only the exact one-row, two-column fixture identifies cell a. */
         | _ => fail("expected 1x2 table for outer_scoped")
         };
       },
@@ -776,6 +784,49 @@ let packed_renderer_tests = {
 let tests = (
   "TableTransforms",
   parse_table_tests
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=30,
+      "Table rows close outer signatures and preserve written cell annotations",
+      QCheck.make(
+        ~print=QCheck.Print.(pair(bool, int)),
+        QCheck.Gen.(pair(bool, int_bound(3))),
+      ),
+      ((as_int, depth)) => {
+        let ty = as_int ? Typ.temp(Atom(Int)) : Typ.temp(Atom(Bool));
+        let ctx =
+          Ctx.extend_alias(Ctx.empty, TyVar.of_written("T"), Id.invalid, ty);
+        let cell = "(? : { let x : T })";
+        let row = "(a=" ++ cell ++ ", b=0) : (a={ let x : T }, b=Int)";
+        let source =
+          "["
+          ++ String.make(depth, '(')
+          ++ row
+          ++ String.make(depth, ')')
+          ++ "]";
+        let parse = text =>
+          Parser.to_term(text, ~root=Sort.Exp) |> Option.value_exn;
+        switch (TableCore.parse_table(~ctx, parse(source))) {
+        | Some((_, [[{ term: Asc(inner, row_ty), _ }, _]])) =>
+          switch (Typ.written_term(row_ty)) {
+          | Sig(Closed(s)) =>
+            Equality.syntactic.exp(
+              Exp.strip_wrappers(inner),
+              Exp.strip_wrappers(parse(cell)),
+            )
+            && Option.exists(
+                 Sig.find_value(Typ.sig_members(~ctx, Closed(s)), "x"),
+                 ~f=actual =>
+                 Typ.equal_up_to_aliases(ctx, actual, ty)
+               )
+          /* The outer signature must be closed, even around a written cell type. */
+          | _ => false
+          }
+        /* Each generated row must expose the first field under its closed cast. */
+        | _ => false
+        };
+      },
+    )
   @ transform_tests
   @ sort_tests
   @ type_utility_tests

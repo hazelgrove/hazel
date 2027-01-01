@@ -4,7 +4,11 @@ include SugaredLet;
 
 let sample_id = (id: Id.t, m: StaticsBase.Map.t): Id.t =>
   switch (StaticsBase.Map.lookup_pat(id, m)) {
-  | Some({ user_term, _ }) => Pat.rep_id(SugaredLet.binder(user_term))
+  | Some({ user_term, _ }) =>
+    switch (SugaredLet.detect(user_term)) {
+    | Some((name, _, _)) => Pat.rep_id(name)
+    | None => id
+    }
   | None => id
   };
 

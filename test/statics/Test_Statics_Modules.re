@@ -6619,6 +6619,7 @@ let tests = (
             List.exists(items, ~f=item =>
               List.mem(Language.Mod.labels(item), "x", ~equal=String.equal)
             )
+          /* Only the literal argument defining x carries the view we inspect. */
           | _ => false;
         let is_sealed_a0 =
           fun
@@ -6627,6 +6628,7 @@ let tests = (
               _,
             }) =>
             true
+          /* The only ascribed receiver in this fixture is the use of A0. */
           | _ => false;
         let int_arrow_int = arrow(int(), int());
         let check_resolved = (label, ~pred, src) => {

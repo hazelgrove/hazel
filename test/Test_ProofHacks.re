@@ -218,7 +218,7 @@ let tests = (
     test_case("exp_to_pat keeps every pattern-like form", `Quick, () =>
       List.iter(
         ~f=
-          src => {
+          ((src, lossless)) => {
             /* The same text read as a pattern: the parameter of a lambda */
             let pat =
               switch (parse_exp("fun " ++ src ++ " -> ?").term) {
@@ -240,7 +240,9 @@ let tests = (
               pat
               |> Language.ProofHacks.pat_to_exp
               |> Language.ProofHacks.exp_to_pat;
-            if (!String.contains(src, '_')) {
+            /* Wild becomes true in pat_to_exp. Only those fixtures
+               lose information on the way back to an expression. */
+            if (lossless) {
               check(
                 Alcotest.bool,
                 src ++ " round-trips through pat_to_exp |> exp_to_pat",
@@ -250,13 +252,14 @@ let tests = (
             };
           },
         [
-          "_",
-          "(a=x, _)",
-          "^^fold(x)",
-          "Some((x, _))",
-          "Nat.Z",
-          "Nat.S(n)",
-          "A.B.S(n)",
+          ("_", false),
+          ("(a=x, _)", false),
+          ("^^fold(x)", true),
+          ("Some((x, _))", false),
+          ("Nat.Z", true),
+          ("Nat.S(n)", true),
+          ("A.B.S(n)", true),
+          ("Nat.S(next_value)", true),
         ],
       )
     ),

@@ -208,21 +208,20 @@ let extract_entry =
   | Unlabeled(_) => None
   };
 
-/* Close open signatures only in outer row ascriptions, leaving cell
- * expressions untouched so scoped type names inside cells are not rewritten
- * against an incomplete context. */
-let rec close_outer_ascs = (~ctx: Ctx.t, e: Exp.t): Exp.t =>
+/* Two row casts need not merge. Expose the tuple from the inside out,
+ * closing each written row type in scope. A single nonrecursive step pushes
+ * a cast onto the fields without interpreting any cell in the row's scope. */
+let rec normalize_row = (~ctx: Ctx.t, e: Exp.t): Exp.t =>
   switch (e.term) {
-  | Parens(inner) => {
-      ...e,
-      term: Parens(close_outer_ascs(~ctx, inner)),
-    }
+  | Parens(inner) => normalize_row(~ctx, inner)
   | Asc(inner, ty) =>
     let ty = Typ.has_open_sig(ty) ? TypeDecl.close(ctx, ty) : ty;
-    {
+    let row: Exp.t = {
       ...e,
-      term: Asc(close_outer_ascs(~ctx, inner), ty),
+      term: Asc(normalize_row(~ctx, inner), ty),
     };
+    Ascriptions.transition(~recursive=false, row)
+    |> Option.value(~default=row);
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -266,66 +265,6 @@ let rec close_outer_ascs = (~ctx: Ctx.t, e: Exp.t): Exp.t =>
   | Module(_)
   | ModuleExp(_) => e
   };
-
-/* Peel Parens and push outer Asc wrappers one level into the tuple so labeled
- * entries surface in their normal shape without descending into cell
- * expressions. Revisit if elaboration changes how it adds ascriptions to list
- * rows. */
-let normalize_row = (~ctx: Ctx.t, e: Exp.t): Exp.t => {
-  let rec go = (e: Exp.t): Exp.t =>
-    switch (e.term) {
-    | Parens(inner) => go(inner)
-    | Asc(_, _) =>
-      switch (Ascriptions.transition(~recursive=false, e)) {
-      | Some(stepped) when !phys_equal(stepped, e) => go(stepped)
-      | Some(_)
-      | None => e
-      }
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Projector(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Module(_)
-    | ModuleExp(_) => e
-    };
-  go(close_outer_ascs(~ctx, e));
-};
 
 let parse_row =
     (~ctx, e: Exp.t): option((list(option(string)), list(Exp.t))) =>

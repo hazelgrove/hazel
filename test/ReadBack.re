@@ -465,14 +465,6 @@ let same_outside_excused =
     )
     : bool => {
   let sentinel = "__hazel_excused__";
-  let hole_token = (ann: IdTagged.IdTag.t) =>
-    Option.filter(ann.lexeme, ~f=lexeme =>
-      IdTagged.IdTag.is_hole_parens(ann)
-      || Token.is_potential_operator(lexeme)
-      || Token.is_keyword(lexeme)
-      || Token.is_var(lexeme)
-      || Token.is_llm_hole(lexeme)
-    );
   let mark =
     Exp.map_term(
       ~f_exp=
@@ -510,7 +502,7 @@ let same_outside_excused =
     Grammar.sexp_of_any_t(
       Tuple2.sexp_of_t(Option.sexp_of_t(String.sexp_of_t), Bool.sexp_of_t),
       Grammar.map_any_annotation(
-        ann => (hole_token(ann), Id.is_nullary_ap_flag(ann.ids)),
+        Printed.annotation_key,
         Printed.form(Exp(e')),
       ),
     );
