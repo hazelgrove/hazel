@@ -176,20 +176,20 @@ let render =
 /* A request is for the cell which issued it, even if two cells share ids. */
 let switch_cells = request =>
   on_page((main, box, _) => {
-    Js.Unsafe.set(main, "scrollTop", 97.);
-    Js.Unsafe.set(box, "scrollLeft", 14.);
+    Js.Unsafe.set(main, "scrollTop", Js.float(97.));
+    Js.Unsafe.set(box, "scrollLeft", Js.float(14.));
     request("first");
     render("second");
     FakePage.layout();
     close(
       "vertical position of second cell",
       97.,
-      Js.Unsafe.get(main, "scrollTop"),
+      Js.to_float(Js.Unsafe.get(main, "scrollTop")),
     );
     close(
       "horizontal position of second cell",
       14.,
-      Js.Unsafe.get(box, "scrollLeft"),
+      Js.to_float(Js.Unsafe.get(box, "scrollLeft")),
     );
   });
 
@@ -208,7 +208,7 @@ let requests_in_one_cell = () =>
     close(
       "last restore survives a redraw",
       97.,
-      Js.Unsafe.get(main, "scrollTop"),
+      Js.to_float(Js.Unsafe.get(main, "scrollTop")),
     );
     render(~restore=300., "here");
     render(~reveal=true, "here");
@@ -216,7 +216,7 @@ let requests_in_one_cell = () =>
     close(
       "typing supersedes restore",
       97.,
-      Js.Unsafe.get(main, "scrollTop"),
+      Js.to_float(Js.Unsafe.get(main, "scrollTop")),
     );
   });
 
@@ -224,17 +224,17 @@ let requests_in_one_cell = () =>
    drawer. Reveal it only when clipped, at the position it has at layout. */
 let focus_in_drawer = () =>
   on_page((main, box, _) => {
-    let scroll = (): float => Js.Unsafe.get(box, "scrollLeft");
-    Js.Unsafe.set(main, "scrollTop", 97.);
-    Js.Unsafe.set(box, "scrollLeft", 100.);
+    let scroll = (): float => Js.to_float(Js.Unsafe.get(box, "scrollLeft"));
+    Js.Unsafe.set(main, "scrollTop", Js.float(97.));
+    Js.Unsafe.set(box, "scrollLeft", Js.float(100.));
     let focus = x => {
       let id = Haz3lcore.Id.mk();
       Js.Unsafe.set(box, "probeId", Js.string(Haz3lcore.Id.cls(id)));
       Haz3lcore.FocusEffect.schedule(id);
       render("drawer");
-      Js.Unsafe.set(box, "sampleX", x);
+      Js.Unsafe.set(box, "sampleX", Js.float(x));
       FakePage.layout();
-      close("leave page still", 97., Js.Unsafe.get(main, "scrollTop"));
+      close("leave page still", 97., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
     };
     focus(170.);
     close("already visible beside line numbers", 100., scroll());
@@ -242,7 +242,7 @@ let focus_in_drawer = () =>
     close("visible in the drawer", 0., scroll());
     focus(800.);
     close("back on the line", 320., scroll());
-    Js.Unsafe.set(box, "scrollLeft", 100.);
+    Js.Unsafe.set(box, "scrollLeft", Js.float(100.));
     render("drawer");
     FakePage.layout();
     close("only when focus moved", 100., scroll());
@@ -255,13 +255,13 @@ let undo_drawer = () => {
   let drawer = apply(inline, probe_local(inline, ToggleDrawerMode));
   on_page((_, box, _) => {
     Js.Unsafe.set(box, "focused", Js._true);
-    Js.Unsafe.set(box, "scrollLeft", 100.);
-    let scroll = (): float => Js.Unsafe.get(box, "scrollLeft");
+    Js.Unsafe.set(box, "scrollLeft", Js.float(100.));
+    let scroll = (): float => Js.to_float(Js.Unsafe.get(box, "scrollLeft"));
     let follow = (state, action, x, expected) => {
       let m = apply(state, action);
       let before = scroll();
       render("drawer");
-      Js.Unsafe.set(box, "sampleX", x);
+      Js.Unsafe.set(box, "sampleX", Js.float(x));
       close("wait for layout", before, scroll());
       FakePage.layout();
       close("restored sample visible", expected, scroll());
@@ -271,7 +271,7 @@ let undo_drawer = () => {
     check(string, "inline", probe_model(inline), probe_model(undone));
     let redone = follow(undone, redo, 76., 0.);
     check(string, "drawer", probe_model(drawer), probe_model(redone));
-    Js.Unsafe.set(box, "scrollLeft", 100.);
+    Js.Unsafe.set(box, "scrollLeft", Js.float(100.));
     render("drawer");
     FakePage.layout();
     close("leave a later manual scroll alone", 100., scroll());
@@ -313,14 +313,14 @@ let viewport = () =>
     render(~follow_rows=() => follow_rows("shown"), "second");
     AfterLayout.schedule(() => {
       let pane = AfterLayout.bounds(Js.Unsafe.coerce(main));
-      let y: float = Js.Unsafe.get(pane, "bottom");
+      let y: float = Js.to_float(Js.Unsafe.get(pane, "bottom"));
       () => bottom := y;
     });
     check(int, "no early pane read", 0, Js.Unsafe.get(main, "reads"));
     /* Row zero starts below the pane top. Clamping the displayed scroll
        must not discard this offset for the first scroll event. */
-    Js.Unsafe.set(main, "inset", 150.);
-    Js.Unsafe.set(main, "scrollTop", 120.);
+    Js.Unsafe.set(main, "inset", Js.float(150.));
+    Js.Unsafe.set(main, "scrollTop", Js.float(120.));
     Js.Unsafe.set(main, "clientHeight", 300);
     FakePage.layout();
     check(
@@ -344,7 +344,7 @@ let viewport = () =>
     );
     let scroll = () =>
       JsUtil.code_viewport_geometry(~scrolled=Js.Unsafe.coerce(main), ());
-    Js.Unsafe.set(main, "scrollTop", 215.);
+    Js.Unsafe.set(main, "scrollTop", Js.float(215.));
     check(
       option(pair(float(0.), float(0.))),
       "scroll uses the previous origin",
@@ -359,7 +359,7 @@ let viewport = () =>
       scroll(),
     );
     check(int, "scroll reads no rectangle", 1, Js.Unsafe.get(main, "reads"));
-    Js.Unsafe.set(main, "inset", 40.);
+    Js.Unsafe.set(main, "inset", Js.float(40.));
     Js.Unsafe.set(main, "clientHeight", 240);
     check(
       option(pair(float(0.), float(0.))),
@@ -368,7 +368,7 @@ let viewport = () =>
       JsUtil.code_viewport_geometry(),
     );
     check(int, "one fresh rectangle", 2, Js.Unsafe.get(main, "reads"));
-    Js.Unsafe.set(main, "scrollTop", 300.);
+    Js.Unsafe.set(main, "scrollTop", Js.float(300.));
     check(
       option(pair(float(0.), float(0.))),
       "new origin on the next scroll",
@@ -384,29 +384,29 @@ let frame = () =>
     check(int, "no read at render", 0, Js.Unsafe.get(main, "reads"));
     FakePage.layout();
     check(int, "one read before paint", 1, Js.Unsafe.get(main, "reads"));
-    close("initially visible", 0., Js.Unsafe.get(main, "scrollTop"));
+    close("initially visible", 0., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
     close(
       "sticky numbers reduce the viewport",
       40.,
-      Js.Unsafe.get(box, "scrollLeft"),
+      Js.to_float(Js.Unsafe.get(box, "scrollLeft")),
     );
     /* The origin stays fixed. A side panel shortens the viewport in a burst. */
     Js.Unsafe.set(main, "clientHeight", 300);
     let menu_top = ref(0.);
     AfterLayout.schedule(() => {
-      menu_top := Js.Unsafe.get(main, "scrollTop");
+      menu_top := Js.to_float(Js.Unsafe.get(main, "scrollTop"));
       () => ();
     });
     render(~reveal=true, "here");
-    close("no synchronous scroll", 0., Js.Unsafe.get(main, "scrollTop"));
+    close("no synchronous scroll", 0., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
     FakePage.layout();
-    close("shorter viewport", 150., Js.Unsafe.get(main, "scrollTop"));
+    close("shorter viewport", 150., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
     close("a menu scheduled earlier sees the scroll", 150., menu_top^);
     Js.Unsafe.set(box, "overflowY", Js.string("auto"));
     render(~reveal=true, "here");
     FakePage.layout();
-    close("nearer scroller", 312., Js.Unsafe.get(box, "scrollTop"));
-    close("outer one stands still", 150., Js.Unsafe.get(main, "scrollTop"));
+    close("nearer scroller", 312., Js.to_float(Js.Unsafe.get(box, "scrollTop")));
+    close("outer one stands still", 150., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
     Js.Unsafe.set(box, "overflowY", Js.string("hidden"));
     Js.Unsafe.set(main, "scrollHeight", 300);
     Js.Unsafe.set(Js.Unsafe.get(caret, "style"), "left", Js.string("60px"));
@@ -430,8 +430,8 @@ let frame = () =>
         FakePage.layout();
       },
     );
-    close("horizontal only", 10., Js.Unsafe.get(box, "scrollLeft"));
-    close("no vertical scroller", 150., Js.Unsafe.get(main, "scrollTop"));
+    close("horizontal only", 10., Js.to_float(Js.Unsafe.get(box, "scrollLeft")));
+    close("no vertical scroller", 150., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
   });
 
 let glide = () => {
@@ -503,7 +503,7 @@ let nearest = (~before, ~top, ~height, ~pane) => {
 /* Neither render may read the old size. Measure exactly once at layout. */
 let draw = (main, caret, ~pane, ~top, ~height, ~again) => {
   let reads = (): int => Js.Unsafe.get(main, "reads");
-  let scroll = (): float => Js.Unsafe.get(main, "scrollTop");
+  let scroll = (): float => Js.to_float(Js.Unsafe.get(main, "scrollTop"));
   let n = reads();
   let before = scroll();
   render(~reveal=true, "here");
@@ -513,7 +513,7 @@ let draw = (main, caret, ~pane, ~top, ~height, ~again) => {
   let style = Js.Unsafe.get(caret, "style");
   Js.Unsafe.set(style, "top", px(top));
   Js.Unsafe.set(style, "height", px(height));
-  Js.Unsafe.set(main, "clientHeight", pane);
+  Js.Unsafe.set(main, "clientHeight", int_of_float(pane));
   FakePage.layout();
   if (!untouched || reads() != n + 1) {
     QCheck.Test.fail_reportf(

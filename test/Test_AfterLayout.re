@@ -72,7 +72,7 @@ let fresh_bounds = () => {
   let observed = ref([]);
   let see = () => {
     let r = AfterLayout.bounds(el);
-    observed := [Js.Unsafe.get(r, "left"), ...observed^];
+    observed := [Js.to_float(Js.Unsafe.get(r, "left")), ...observed^];
   };
   let read = () => {
     see();
@@ -579,7 +579,7 @@ let overlapping = () => {
       /* Allow up to a fifth of a row for the edge of a card. Exactly
          four pixels in a twenty-pixel row still belongs to the row above. */
       let boundary = (h, expected) => {
-        Js.Unsafe.set(top, "height", h);
+        Js.Unsafe.set(top, "height", Js.float(h));
         layout(~resized=[top], ());
         check(
           list(string),
@@ -631,10 +631,13 @@ let sample_step = (~remount=false, ()) => {
         const bar = count({height:0, reads:0,
           getBoundingClientRect(){this.reads++;return {width:830,height:this.height}}});
         const code = {isConnected:true, shift:0, reads:0,
-          getBoundingClientRect(){this.reads++;return {top:200+bar.height+this.shift-main.scrollTop}}};
+          getBoundingClientRect(){this.reads++;return {top:200+bar.height+this.shift-main.scrollTop,height:1000}}};
         const caret = {closest:()=>code};
         const top = () => 200+bar.height+code.shift-main.scrollTop;
         main.getBoundingClientRect=()=>({left:0,right:1000,top:bar.height,bottom:800});
+        // The code does not fit above the fold. Supply both metrics
+        // so a missing DOM property never serves as a machine int.
+        main.clientHeight=800;
         main.scrollTop=100;
         main.addEventListener=()=>{};
         box.set.add("code-scroll");
@@ -717,7 +720,7 @@ let sample_step = (~remount=false, ()) => {
     let reads: int = Js.Unsafe.get(prop("code"), "reads");
     let bar_reads: int = Js.Unsafe.get(prop("bar"), "reads");
     let display_reads: int = Js.Unsafe.get(display, "reads");
-    let left: float = Js.Unsafe.get(prop("box"), "scrollLeft");
+    let left: float = Js.to_float(Js.Unsafe.get(prop("box"), "scrollLeft"));
     Js.Unsafe.set(display, "height", height);
     Js.Unsafe.set(prop("code"), "shift", shift);
     Js.Unsafe.set(prop("bar"), "height", bar);
@@ -739,7 +742,7 @@ let sample_step = (~remount=false, ()) => {
       float(0.),
       "no immediate follow",
       left,
-      Js.Unsafe.get(prop("box"), "scrollLeft"),
+      Js.to_float(Js.Unsafe.get(prop("box"), "scrollLeft")),
     );
     layout(~resized=[display, prop("bar")], ());
     check(
@@ -769,8 +772,8 @@ let sample_step = (~remount=false, ()) => {
     check(
       float(0.01),
       "reserved width reaches the placed display and shrinks with it",
-      Js.Unsafe.fun_call(prop("required"), [||]),
-      Js.Unsafe.fun_call(prop("reserved"), [||]),
+      Js.to_float(Js.Unsafe.fun_call(prop("required"), [||])),
+      Js.to_float(Js.Unsafe.fun_call(prop("reserved"), [||])),
     );
   };
   with_props(
@@ -960,7 +963,7 @@ module Display = {
       display_size(a, first, Option.is_some(target), h, w);
     let changed =
       first
-      || !Float.equal(Js.Unsafe.get(a, "h"), height)
+      || !Float.equal(Js.to_float(Js.Unsafe.get(a, "h")), height)
       || !Int.equal(Js.Unsafe.get(a, "w"), width);
     if (Option.is_some(target) && !changed) {
       QCheck.Test.fail_report("no resize in this frame");
@@ -977,7 +980,7 @@ module Display = {
         Js.Unsafe.set(el, "row", row);
         Js.Unsafe.set(el, "origin", origin);
         Js.Unsafe.set(el, "w", width);
-        Js.Unsafe.set(el, "h", height);
+        Js.Unsafe.set(el, "h", Js.float(height));
       },
     );
     let expected = Js.Unsafe.get(a, "reads") + (changed ? 1 : 0);
@@ -1119,16 +1122,16 @@ let zoom = () => {
       let report = () => layout(~resized=[specimen], ());
       report();
       check(int, "initial font", 1, fired^);
-      Js.Unsafe.set(window, "devicePixelRatio", 1.25);
+      Js.Unsafe.set(window, "devicePixelRatio", Js.float(1.25));
       report();
       check(int, "one live zoom listener", 2, change());
       layout();
       check(int, "the earlier size report saw the zoom", 2, fired^);
-      Js.Unsafe.set(window, "devicePixelRatio", 1.);
+      Js.Unsafe.set(window, "devicePixelRatio", Js.float(1.));
       check(int, "return to an earlier zoom", 3, change());
       report();
       check(int, "both signals in one pass", 3, fired^);
-      Js.Unsafe.set(window, "devicePixelRatio", 1.25);
+      Js.Unsafe.set(window, "devicePixelRatio", Js.float(1.25));
       check(int, "a new listener only once", 4, change());
       layout();
       check(int, "zoom alone", 4, fired^);

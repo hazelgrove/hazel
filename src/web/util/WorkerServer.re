@@ -155,42 +155,41 @@ module DirectEncoding: ENCODING = {
   let size_response = (r: response) => size(r);
 };
 
+/* A flat string crosses structuredClone as a JS byte string on both
+   targets. A Wasm array cannot be cloned. See #3142 and #3736. */
+module WireString = {
+  type request = Js.t(Js.js_string);
+  type response = Js.t(Js.js_string);
+  let size_request = (w: request) => Core.Byte_units.of_bytes_int(w##.length);
+  let size_response = size_request;
+};
+
 /* jsoo Marshal (iterative → depth-safe) to a flat string clone copies without
  * recursing. The active encoding and the #2368 fix. */
 module MarshalEncoding: ENCODING = {
-  type request = string;
-  type response = string;
+  include WireString;
   let encode_request = (req: ClientMessage.t): request =>
-    Marshal.to_string(req, []);
+    Js.bytestring(Marshal.to_string(req, []));
   let decode_request = (w: request): ClientMessage.t =>
-    Marshal.from_string(w, 0);
+    Marshal.from_string(Js.to_bytestring(w), 0);
   let encode_response = (resp: ServerMessage.t): response =>
-    Marshal.to_string(resp, []);
+    Js.bytestring(Marshal.to_string(resp, []));
   let decode_response = (w: response): ServerMessage.t =>
-    Marshal.from_string(w, 0);
-  let size_request = (w: request) =>
-    Core.Byte_units.of_bytes_int(String.length(w));
-  let size_response = (w: response) =>
-    Core.Byte_units.of_bytes_int(String.length(w));
+    Marshal.from_string(Js.to_bytestring(w), 0);
 };
 
 /* Serialize via the derived sexp converters; recurses per AST level, so deep
  * expressions overflow — a benchmark comparison only. */
 module SexpEncoding: ENCODING = {
-  type request = string;
-  type response = string;
+  include WireString;
   let encode_request = (req: ClientMessage.t): request =>
-    Sexplib.Sexp.to_string(ClientMessage.sexp_of_t(req));
+    Js.bytestring(Sexplib.Sexp.to_string(ClientMessage.sexp_of_t(req)));
   let decode_request = (w: request): ClientMessage.t =>
-    ClientMessage.t_of_sexp(Sexplib.Sexp.of_string(w));
+    ClientMessage.t_of_sexp(Sexplib.Sexp.of_string(Js.to_bytestring(w)));
   let encode_response = (resp: ServerMessage.t): response =>
-    Sexplib.Sexp.to_string(ServerMessage.sexp_of_t(resp));
+    Js.bytestring(Sexplib.Sexp.to_string(ServerMessage.sexp_of_t(resp)));
   let decode_response = (w: response): ServerMessage.t =>
-    ServerMessage.t_of_sexp(Sexplib.Sexp.of_string(w));
-  let size_request = (w: request) =>
-    Core.Byte_units.of_bytes_int(String.length(w));
-  let size_response = (w: response) =>
-    Core.Byte_units.of_bytes_int(String.length(w));
+    ServerMessage.t_of_sexp(Sexplib.Sexp.of_string(Js.to_bytestring(w)));
 };
 
 /* Behavior for an encoding tag (exhaustive — a new variant must be added). */

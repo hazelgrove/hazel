@@ -129,7 +129,7 @@ module Page = {
         const at = (y, more) => ({
           getBoundingClientRect: () => {page.reads++; return {top: 50 + y(), height: 400};},
           get isConnected() { return page.connected; }, ...more});
-        page.main = at(() => 0);
+        page.main = at(() => 0, {clientHeight: 400});
         Object.defineProperty(page.main, "scrollTop", {
           get: () => page.scroll, set: y => { page.scroll = Math.round(y); }});
         const code = at(() => page.cell - page.scroll);

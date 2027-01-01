@@ -29,7 +29,7 @@ let call = (obj, key, args) =>
 let finite = n => Float.is_finite(n) ? n : 0.;
 let num = (obj, key): float => {
   let n = get(obj, key);
-  String.equal(kind(n), "number") ? finite(n) : 0.;
+  String.equal(kind(n), "number") ? finite(Js.float_of_number(n)) : 0.;
 };
 let int = (obj, key) => Exp.int(int_of_float(num(obj, key)));
 let float = (obj, key) => Exp.float(num(obj, key));

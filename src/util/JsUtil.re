@@ -402,7 +402,7 @@ let code_viewport_geometry =
     let last =
       PhysMemo.find_or_add(viewports, code, ~compute=() => ref(None));
     switch (scrolled, last^) {
-    | (Some(pane), Some((owner, origin))) when phys_equal(pane, owner) =>
+    | (Some(pane), Some((owner, origin))) when Js.strict_equals(pane, owner) =>
       Some(viewport(pane, Js.to_float(pane##.scrollTop) -. origin))
     | (Some(_), Some(_))
     | (Some(_), None)
@@ -502,8 +502,8 @@ module CodeScroll = {
    * setup_focus_bar_scroll_compensation. */
   let scroll_by = (scroller: Js.t(Dom_html.element), delta: float): unit =>
     if (Float.(delta != 0.)) {
-      let current: float = Js.Unsafe.get(scroller, Js.string("scrollLeft"));
-      Js.Unsafe.set(scroller, Js.string("scrollLeft"), current +. delta);
+      let current: float = Js.to_float(scroller##.scrollLeft);
+      scroller##.scrollLeft := Js.float(current +. delta);
     };
 };
 
@@ -712,10 +712,10 @@ let scroll_main_by = (dy: float): unit =>
   Js.Opt.iter(
     Dom_html.document##getElementById(Js.string("main")),
     main => {
-      let st: float = Js.Unsafe.get(main, Js.string("scrollTop"));
+      let st: float = Js.to_float(main##.scrollTop);
       let target = st +. dy +. main_scroll_carry^;
-      Js.Unsafe.set(main, Js.string("scrollTop"), target);
-      let landed: float = Js.Unsafe.get(main, Js.string("scrollTop"));
+      main##.scrollTop := Js.float(target);
+      let landed: float = Js.to_float(main##.scrollTop);
       /* rounding only; a clamp at either scroll end isn't carried */
       main_scroll_carry :=
         Float.(abs(target -. landed) < 1.) ? target -. landed : 0.;
@@ -746,7 +746,7 @@ let setup_focus_bar_scroll_compensation = {
   let watcher =
     AfterLayout.watcher(Compensate, els =>
       switch (current^) {
-      | Some(bar) when List.mem(els, bar, ~equal=phys_equal) => measure(bar)
+      | Some(bar) when List.mem(els, bar, ~equal=Js.strict_equals) => measure(bar)
       | Some(_)
       | None => (() => ())
       }
@@ -763,7 +763,7 @@ let setup_focus_bar_scroll_compensation = {
     );
   () => {
     let bar = get_elem_by_id_opt("sample-focus-bar");
-    if (!Option.equal(phys_equal, bar, current^)) {
+    if (!Option.equal(Js.strict_equals, bar, current^)) {
       Option.iter(current^, ~f=AfterLayout.unwatch(watcher));
       current := bar;
       height := None;

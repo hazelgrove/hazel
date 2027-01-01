@@ -302,7 +302,7 @@ let with_screen = f => {
         const el = (props) => Object.assign(
           Object.create(globalThis.HTMLElement.prototype),
           { nodeType: 1, tagName: 'DIV', parentNode: null }, props);
-        const box = el({ scrollHeight: 4000, clientHeight: 600, scrolled: 0,
+        const box = el({ scrollHeight: 4000, clientHeight: 600, scrollTop: 0, scrolled: 0,
           getBoundingClientRect: () => ({ top: 40, height: box.clientHeight }) });
         const code = el({ parentNode: box,
           getBoundingClientRect: () => ({ top: 40 - box.scrolled, height: 4000 }) });
