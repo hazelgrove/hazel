@@ -4498,16 +4498,38 @@ and uexp_to_info_map_core =
         m,
       );
     | FixF(p, e, env) =>
-      let (p', p_elab, m_pat) =
-        go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana, p, m);
+      /* Where the surrounding type leaves the order open, match a named
+         binder to the fields the body already supplies. Both pattern passes
+         need their order before checking any dependent annotations. A plain
+         literal still gets its labels (including holes) from the binder. */
+      let (ana, is_of_value) =
+        LabeledTupleStaticsHelpers.(
+          switch (labeled_pattern(p), label_source(ctx, e)) {
+          | (Some(ps), Literal([_, _, ..._] as es) as source)
+              when
+                List.length(ps) == List.length(es)
+                && !TupleEntry.may_add_labels(source)
+                && !List.exists(es, ~f=TupleEntry.label_unknown) =>
+            let open_entry =
+              Grammar.Unlabeled(Unknown(Internal) |> Typ.temp);
+            let fields =
+              List.map(es, ~f=e =>
+                TupleEntry.with_inferred_label(e, open_entry)
+              );
+            let ty = fixed_typ(ctx, ana, Prod(fields) |> Typ.temp);
+            (ty, !Typ.fast_equal(ty, ana));
+          | _ => (ana, false)
+          }
+        );
+      let check_binder = go_pat(~is_synswitch=false, ~is_of_value, ~ana);
+      let (p', p_elab, m_pat) = check_binder(~co_ctx=CoCtx.empty, p, m);
       /* The body is checked against ana refined by the outermost types written
          on the binder: a label marked on the binder does not change it. Where a
          written type conflicts with ana, it is marked there, and the body
          need not be marked again for it. */
       let body_ana = refined_by_binder(p'.ctx, m_pat, ana, p_elab);
       let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
-      let (p'', p_elab, m) =
-        go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
+      let (p'', p_elab, m) = check_binder(~co_ctx=e'.co_ctx, p, m);
       /* A later binder can mention an earlier module. Both the type
          embedded on the fixpoint and the one exported to the enclosing
          expression must be readable outside the binder. */
