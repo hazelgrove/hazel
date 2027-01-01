@@ -18,6 +18,7 @@ module Model = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
+    evaluation_id: Id.t,
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
     cached_targets: Calc.saved(Sample.targets), /* Input targets for cache invalidation */
@@ -39,6 +40,7 @@ module Model = {
   };
 
   let init = {
+    evaluation_id: Id.mk(),
     cached_settings: Calc.Pending,
     elab: Calc.Pending,
     cached_targets: Calc.Pending,
@@ -65,6 +67,7 @@ module Model = {
     let theorems = Theorems.Model.unpersist(p.theorems);
     switch (p.stepper) {
     | Some(stepper) => {
+        evaluation_id: Id.mk(),
         cached_settings: Calc.Pending,
         elab: Calc.Pending,
         cached_targets: Calc.Pending,
@@ -268,6 +271,7 @@ module Update = {
         ~is_edited: bool,
         statics: Haz3lcore.CachedStatics.t,
         {
+          evaluation_id,
           cached_settings,
           elab,
           cached_targets,
@@ -514,6 +518,10 @@ module Update = {
 
     (
       {
+        /* A restored snapshot can name the same slide but different inputs. */
+        evaluation_id:
+          Calc.is_new(elab) || Calc.is_new(settings) || Calc.is_new(targets)
+            ? Id.mk() : evaluation_id,
         cached_settings: settings |> Calc.save,
         elab: elab |> Calc.save,
         cached_targets: targets |> Calc.save,

@@ -4,15 +4,21 @@ module Model: {
     | ColorScheme
     | Shortcuts;
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type slide = AgentSlide.t;
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
-    configs: list((config_type, CellEditor.Model.t)),
+    configs: list((config_type, slide)),
+    dormant_agents: list(config_type),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (
     int,
     list((string, option(CellEditor.Model.persistent))),
   );
+  let mk_slide: CellEditor.Model.t => slide;
+  let get_current_slide: t => (config_type, slide);
+  let get_slide: (config_type, t) => slide;
   let get_current_config: t => (config_type, CellEditor.Model.t);
   let get_current_config_type: t => config_type;
   let switch_config: (config_type, t) => t;
@@ -23,6 +29,14 @@ module Model: {
   let expected_type: config_type => option(Language.Typ.t);
   let persist: t => persistent;
   let unpersist: (~settings: 'a, persistent) => t;
+};
+module AgentStore: {
+  let export_all: unit => string;
+  let import_all: string => unit;
+  let save: (~autosave: bool, Model.t) => unit;
+  let save_left: (~from: Model.t, Model.t) => unit;
+  let load: Model.t => Model.t;
+  let activate: Model.t => Model.t;
 };
 module StoreConfig: {
   type t = Model.persistent;
@@ -51,20 +65,22 @@ module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
+    | SlideResult(Model.config_type, Util.Id.t, EvalResult.Update.t)
+    | AgentAction(Model.config_type, Agent.Update.Action.t)
     | SwitchConfig(int)
     | ResetCurrent
     | RefreshStatics;
   let update:
     (
-      ~schedule_action: 'a,
+      ~schedule_action: t => unit,
       ~schedule_global: Globals.Update.t => unit,
       ~settings: Settings.t,
       t,
       Model.t
     ) =>
     Updated.t(Model.t);
-  let reconcile_colors:
-    (Model.config_type, Model.t, CellEditor.Model.t) => unit;
+  let restore:
+    (~settings: Settings.t, ~schedule_action: t => unit, Model.t) => Model.t;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,

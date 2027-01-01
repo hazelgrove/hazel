@@ -10,7 +10,7 @@ keeping the excerpt on the same line.
   $ sed -n 's/^SLOW PARSE (cli, .* | head: /head: /p' notes
   head: let x = f y in\nx
 
-A submission saved by an older Hazel loads from its backup text. The warning
+A submission with a damaged zipper loads from its backup text. The warning
 must stay out of the grades on stdout, which are read as JSON. The id is that
 of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
 
@@ -29,10 +29,20 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   > EOF
   $ node -e 'const fs = require("fs");
   > fs.writeFileSync("submission.json", JSON.stringify({
-  >   settings: "", explainThisModel: "", scratch: "", tutorial: "",
+  >   version: 1, configuration: "", settings: "", explainThisModel: "", scratch: "", tutorial: "",
   >   documentation: "", log: "",
   >   exercise: fs.readFileSync("exercise.sexp", "utf8") }))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
   $ node -e 'JSON.parse(require("fs").readFileSync("grades.json", "utf8"))'
   $ grep '^Warning' notes
   Warning: using backup text! Serialization may be for an older version of Hazel.
+
+Both grading commands reject an incompatible submission before reading its exercises.
+
+  $ sed 's/"version":1/"version":999/' submission.json > wrong.json
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json wrong.json
+  hazel: Unsupported Hazel export format. Expected version 1.
+  [124]
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report wrong.json
+  hazel: Unsupported Hazel export format. Expected version 1.
+  [124]

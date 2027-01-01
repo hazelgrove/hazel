@@ -170,9 +170,12 @@ module Store = {
     );
   };
 
-  let load_config = (~settings) =>
+  let config_editors = (~settings) =>
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.Model.unpersist(~settings);
+
+  let load_config = (~settings) =>
+    config_editors(~settings) |> ConfigurationMode.AgentStore.load;
 
   let has_share = () =>
     Option.is_some(JsUtil.QueryParams.get_param("share"));
@@ -227,6 +230,7 @@ module Store = {
     | Model.Config(m) =>
       StoreMode.save(Config);
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
+      ConfigurationMode.AgentStore.save(~autosave, m);
     };
   };
 
@@ -252,8 +256,8 @@ module Store = {
         TutorialsMode.Store.save_left(~from, to_)
       | (Exercises(from), Exercises(to_)) =>
         ExercisesMode.Store.save_left(~from, to_)
-      /* Autosave saves every config slide, on screen or not. */
-      | (Config(_), Config(_)) => ()
+      | (Config(from), Config(to_)) =>
+        ConfigurationMode.AgentStore.save_left(~from, to_)
       /* `_` is any mode but `from`'s, which the cases above took: that mode is
          gone from the screen, whatever replaced it. */
       | (
@@ -345,6 +349,17 @@ module Update = {
           m,
         );
       Model.Exercises(m');
+    /* Mode changes discard the old model. Its scheduled callbacks may
+       still arrive after the panel is gone. */
+    | (
+        Configuration(AgentAction(_) | SlideResult(_)),
+        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_),
+      )
+    | (
+        Scratch(AgentAction(_) | SlideResult(_)),
+        Config(_) | Tutorial(_) | Exercises(_),
+      ) =>
+      model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
     | (Tutorial(_), Documentation(_))
@@ -356,7 +371,10 @@ module Update = {
     | (Exercises(_), Config(_))
     | (Exercises(_), Tutorial(_))
     | (Exercises(_), Documentation(_))
-    | (Configuration(_), _) => model |> raise_invalid_action
+    | (Configuration(_), Scratch(_))
+    | (Configuration(_), Documentation(_))
+    | (Configuration(_), Tutorial(_))
+    | (Configuration(_), Exercises(_)) => model |> raise_invalid_action
     | (SwitchMode(Scratch), Scratch(_))
     | (SwitchMode(Documentation), Documentation(_))
     | (SwitchMode(Config), Config(_))
@@ -397,16 +415,16 @@ module Update = {
       )
       |> return;
     | (ShowConfig(config_type), Config(m)) =>
-      let next = ConfigurationMode.Model.switch_config(config_type, m);
-      if (next.current != m.current) {
-        WorkerClient.cancel();
-      };
+      let next =
+        ConfigurationMode.Model.switch_config(config_type, m)
+        |> ConfigurationMode.AgentStore.activate;
       Model.Config(next) |> return;
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
-      let config = Store.load_config(~settings=globals.settings.core);
+      let config = Store.config_editors(~settings=globals.settings.core);
       Model.Config(
-        ConfigurationMode.Model.switch_config(config_type, config),
+        ConfigurationMode.Model.switch_config(config_type, config)
+        |> ConfigurationMode.AgentStore.load,
       )
       |> return;
     };
@@ -424,6 +442,39 @@ module Update = {
       );
     Store.save_left(~from=model, updated.model);
     updated;
+  };
+
+  let restore = (~settings, ~schedule_action, model) => {
+    /* Preserve the snapshot itself when none of its slides needed work. */
+    let scratch = (wrap, m) => {
+      let next =
+        ScratchMode.Update.restore(
+          ~settings,
+          ~schedule_action=a => schedule_action(Scratch(a)),
+          m,
+        );
+      List.equal(phys_equal, m.scratchpads, next.scratchpads)
+        ? model : wrap(next);
+    };
+    switch (model) {
+    | Model.Scratch(m) => scratch(x => Model.Scratch(x), m)
+    | Model.Documentation(m) => scratch(x => Model.Documentation(x), m)
+    | Model.Config(m) =>
+      let next =
+        ConfigurationMode.Update.restore(
+          ~settings,
+          ~schedule_action=a => schedule_action(Configuration(a)),
+          m,
+        );
+      List.equal(
+        ((_, a), (_, b)) => phys_equal(a, b),
+        m.configs,
+        next.configs,
+      )
+        ? model : Model.Config(next);
+    | Model.Tutorial(_)
+    | Model.Exercises(_) => model
+    };
   };
 
   let calculate =

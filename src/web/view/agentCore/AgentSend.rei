@@ -4,7 +4,6 @@ module Action = AgentAction;
 let format_api_error_content: (~code: int, ~message: string) => string;
 let defer_dispatch_send: ref((unit => unit) => unit);
 let max_eval_wait_attempts: ref(int);
-let eval_wait_attempts: ref(int);
 let defer_eval_wait: ref((float, unit => unit) => unit);
 let eval_settled: EvalResult.Model.t => bool;
 let max_empty_retries: int;
@@ -25,6 +24,7 @@ let send_message:
   (AgentModel.Model.t, Updated.t(CellEditor.Model.t));
 let handle_dispatch_send:
   (
+    ~attempt: int,
     Haz3lcore.Id.t,
     AgentModel.Model.t,
     CellEditor.Model.t,

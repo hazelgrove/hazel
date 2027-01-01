@@ -1,15 +1,13 @@
 module Scratchpad: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type code = {
-    editor: CellEditor.Model.t,
-    agent: Agent.Model.t,
-  };
+  type code = AgentSlide.t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type kind =
     | Code(code)
     | Drv(DerivationExerciseMode.Model.t);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
+    id: Util.Id.t,
     name: string,
     kind,
     dormant: bool,
@@ -51,15 +49,10 @@ module Persist: {
   };
   let meta_key: string => string;
   let slide_key: (string, string) => string;
-  let agent_key: (string, string) => string;
   let save_meta: (string, slide_meta) => unit;
   let load_meta: string => option(slide_meta);
   let save_slide_kind: (string, string, Scratchpad.kind_persistent) => unit;
   let load_slide_kind: (string, string) => option(Scratchpad.kind_persistent);
-  let save_agent: (string, string, Agent.Persistent.t) => unit;
-  let load_agent: (string, string) => option(Agent.Persistent.t);
-  let last_saved_agent: Core.Hashtbl.t(string, Agent.Model.t);
-  let last_agent_save_ts: Core.Hashtbl.t(string, float);
   /* `~autosave` spaces out the saves of a conversation in progress. */
   let save_current: (~autosave: bool, string, Model.t) => unit;
   /* Saves what went off screen or changed there when `from` became the
@@ -93,8 +86,9 @@ module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
+    | SlideResult(Util.Id.t, Util.Id.t, EvalResult.Update.t)
     | RefreshStatics
-    | AgentAction(Agent.Update.Action.t)
+    | AgentAction(Util.Id.t, Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)
     | SwitchSlide(int)
     | ResetCurrent
@@ -130,6 +124,8 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
+  let restore:
+    (~settings: Settings.t, ~schedule_action: t => unit, Model.t) => Model.t;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,

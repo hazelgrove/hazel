@@ -367,7 +367,7 @@ let test_send_appends_user_message_before_dispatch = () => {
     bool,
     "dispatch pending for this chat",
     true,
-    after_phase1.pending_dispatch_send == Some(chat_id),
+    fst(Option.value_exn(after_phase1.pending_dispatch_send)) == chat_id,
   );
   check(
     bool,
@@ -375,7 +375,10 @@ let test_send_appends_user_message_before_dispatch = () => {
     true,
     List.mem(
       scheduled^,
-      Agent.Update.Action.DispatchSend(chat_id),
+      Agent.Update.Action.DispatchSend(
+        snd(Option.value_exn(after_phase1.pending_dispatch_send)),
+        0,
+      ),
       ~equal=Poly.equal,
     ),
   );
@@ -651,6 +654,7 @@ let test_stream_delta_accumulates_when_not_ignored = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 7,
     pending_ignore_main_reply_seq: None,
     pending_assistant_content: "pre_",
@@ -684,6 +688,7 @@ let test_stream_delta_accumulates_on_seq_mismatch = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 9,
     pending_ignore_main_reply_seq: Some(8),
     pending_assistant_content: "",
@@ -707,7 +712,7 @@ let test_stream_delta_accumulates_on_seq_mismatch = () => {
 
 let with_pending_dispatch = (agent: Agent.Model.t): Agent.Model.t => {
   ...agent,
-  pending_dispatch_send: Some(agent.chat_system.current),
+  pending_dispatch_send: Some((agent.chat_system.current, Id.mk())),
 };
 
 /* A dispatch arriving while evaluation is pending re-defers and keeps the
@@ -715,28 +720,26 @@ let with_pending_dispatch = (agent: Agent.Model.t): Agent.Model.t => {
 let test_eval_gate_waits_while_pending = () => {
   Agent.Update.max_eval_wait_attempts := 3;
   let agent = with_pending_dispatch(Agent.Utils.init());
-  let chat_id = agent.chat_system.current;
+  let (_, token) = Option.value_exn(agent.pending_dispatch_send);
   let scheduled = ref([]);
   /* init editor's result is ResultPending(AwaitingWorkerAck) */
   let agent' =
-    run_update(Agent.Update.Action.DispatchSend(chat_id), agent, scheduled);
+    run_update(Agent.Update.Action.DispatchSend(token, 0), agent, scheduled);
   Agent.Update.max_eval_wait_attempts := 0;
   check(
     bool,
     "pending flag survives the wait",
     true,
-    agent'.pending_dispatch_send == Some(chat_id),
+    agent'.pending_dispatch_send == agent.pending_dispatch_send,
   );
   check(
     bool,
     "a retry DispatchSend was scheduled",
     true,
-    List.exists(
-      ~f=
-        fun
-        | Agent.Update.Action.DispatchSend(id) => Id.equal(id, chat_id)
-        | _ => false,
+    List.mem(
       scheduled^,
+      Agent.Update.Action.DispatchSend(token, 1),
+      ~equal=Poly.equal,
     ),
   );
 };
@@ -745,10 +748,10 @@ let test_eval_gate_waits_while_pending = () => {
 let test_eval_gate_gives_up_after_budget = () => {
   /* budget 0 = give up immediately even though eval is pending */
   let agent = with_pending_dispatch(Agent.Utils.init());
-  let chat_id = agent.chat_system.current;
+  let (_, token) = Option.value_exn(agent.pending_dispatch_send);
   let scheduled = ref([]);
   let agent' =
-    run_update(Agent.Update.Action.DispatchSend(chat_id), agent, scheduled);
+    run_update(Agent.Update.Action.DispatchSend(token, 0), agent, scheduled);
   check(
     bool,
     "pending flag consumed",
@@ -765,7 +768,7 @@ let test_eval_gate_settled_dispatches = () => {
   CodeWithStatics.StaticsDebounce.force_on_next := false;
   Agent.Update.max_eval_wait_attempts := 3;
   let agent = with_pending_dispatch(Agent.Utils.init());
-  let chat_id = agent.chat_system.current;
+  let (_, token) = Option.value_exn(agent.pending_dispatch_send);
   let ce = cell_editor();
   let ce = {
     ...ce,
@@ -777,7 +780,7 @@ let test_eval_gate_settled_dispatches = () => {
   let scheduled = ref([]);
   let agent' =
     run_update_with_editor(
-      Agent.Update.Action.DispatchSend(chat_id),
+      Agent.Update.Action.DispatchSend(token, 0),
       agent,
       ce,
       scheduled,
@@ -799,10 +802,241 @@ let test_eval_gate_settled_dispatches = () => {
   );
 };
 
+let independent_waits = () => {
+  let start = () => {
+    let agent = Agent.Utils.init();
+    let actions = ref([]);
+    let pending =
+      AgentSend.defer_follow_up_llm(agent, agent.chat_system.current, a =>
+        actions := [a, ...actions^]
+      );
+    (pending, List.hd_exn(actions^));
+  };
+  let first = start();
+  let second = start();
+  let wait = ((agent, dispatch)) => {
+    let actions = ref([]);
+    let after = run_update(dispatch, agent, actions);
+    check(
+      bool,
+      "still pending",
+      true,
+      Option.is_some(after.pending_dispatch_send),
+    );
+    (after, List.hd_exn(actions^));
+  };
+  let budget = Agent.Update.max_eval_wait_attempts^;
+  Exn.protect(
+    ~finally=() => Agent.Update.max_eval_wait_attempts := budget,
+    ~f=
+      () => {
+        Agent.Update.max_eval_wait_attempts := 1;
+        let (agent, retry) = wait(first);
+        ignore(wait(second));
+        let stopped = run_update(StopAgenticLoop, agent, ref([]));
+        let next = ref([]);
+        let replacement =
+          run_update(
+            SendMessage(
+              Message.Utils.mk_user_message("again"),
+              stopped.chat_system.current,
+            ),
+            stopped,
+            next,
+          );
+        let stale = ref([]);
+        let untouched = run_update(retry, replacement, stale);
+        check(
+          bool,
+          "cancelled timer cannot dispatch the replacement",
+          true,
+          phys_equal(untouched, replacement) && List.is_empty(stale^),
+        );
+        ignore(wait((untouched, List.hd_exn(next^))));
+        let after = run_update(retry, agent, ref([]));
+        check(
+          bool,
+          "first send exhausted its own budget",
+          true,
+          Option.is_none(after.pending_dispatch_send),
+        );
+      },
+  );
+};
+
+/* Undo may retain a live timer but must never resurrect one after Stop. */
+let restore_timer = () => {
+  let original = Agent.Update.defer_dispatch_send^;
+  let fire = ref(() => fail("no timer"));
+  let scheduled = ref([]);
+  let agent = Agent.Utils.init();
+  let waiting =
+    Exn.protect(
+      ~finally=() => Agent.Update.defer_dispatch_send := original,
+      ~f=
+        () => {
+          Agent.Update.defer_dispatch_send := (f => fire := f);
+          AgentSend.defer_follow_up_llm(agent, agent.chat_system.current, a =>
+            scheduled := [a, ...scheduled^]
+          );
+        },
+    );
+  check(
+    bool,
+    "live timer",
+    true,
+    Option.is_some(AgentFlight.restore(waiting).pending_dispatch_send),
+  );
+  ignore(run_update(StopAgenticLoop, waiting, scheduled));
+  let restored = AgentFlight.restore(waiting);
+  fire^();
+  check(
+    bool,
+    "cancelled timer",
+    true,
+    Option.is_none(restored.pending_dispatch_send)
+    && List.is_empty(scheduled^),
+  );
+};
+
+let stop_after_tool = () => {
+  let busy = with_busy_main(~seq=1, Agent.Utils.init());
+  let id = busy.chat_system.current;
+  let scheduled = ref([]);
+  let waiting =
+    AgentSend.defer_follow_up_llm(busy, id, a =>
+      scheduled := [a, ...scheduled^]
+    );
+  check(
+    bool,
+    "dispatch scheduled",
+    true,
+    fst(Option.value_exn(waiting.pending_dispatch_send)) == id
+    && scheduled^ != [],
+  );
+  let stopped = run_update(StopAgenticLoop, waiting, scheduled);
+  check(
+    bool,
+    "no follow-up pending",
+    true,
+    Option.is_none(stopped.pending_dispatch_send),
+  );
+  let after = drain_scheduled(stopped, scheduled, ~max_rounds=8);
+  check(
+    int,
+    "no new request",
+    0,
+    count_substring("API key is required", linear_contents(after, id)),
+  );
+};
+
+let stream_settings = {
+  let settings = Settings.Model.init;
+  let llm: OpenRouter.AvailableLLMs.Model.llm_info = {
+    id: "fake",
+    name: "fake",
+    pricing: {
+      prompt: "0",
+      completion: "0",
+    },
+    context_length: None,
+    supports_reasoning: false,
+  };
+  {
+    ...settings,
+    agent_globals: {
+      ...settings.agent_globals,
+      api_key: Some("fake"),
+      active_llm: Some(llm),
+    },
+  };
+};
+
+let stream_owners = (~compact, ()) => {
+  module J = Js_of_ocaml.Js;
+  let xhr =
+    J.Unsafe.eval_string(
+      {|(function Request() {
+    Request.sent = Request.sent || [];
+    Request.sent.push(this);
+    this.open = this.setRequestHeader = this.send = function(){};
+    this.abort = function(){this.aborted = true;};
+    this.aborted = false;
+  })|},
+    );
+  let start = () => {
+    let a = Agent.Utils.init();
+    let chat_id = a.chat_system.current;
+    let (a, action: Agent.Update.Action.t) =
+      if (compact) {
+        (
+          Agent.Utils.append_message(
+            ~chat_id,
+            Message.Utils.mk_user_message("summarize"),
+            a,
+          ),
+          RequestForcedCompaction(chat_id),
+        );
+      } else {
+        (with_busy_main(~seq=1, a), DoRetryApiSend(chat_id, 0, 1));
+      };
+    Agent.Update.update(action, a, cell_editor(), stream_settings, _ => ())
+    |> fst;
+  };
+  FakePage.with_props(
+    FakePage.window,
+    [("XMLHttpRequest", xhr)],
+    () => {
+      let a = start();
+      let b = start();
+      let aborted = i =>
+        J.to_bool(
+          J.Unsafe.get(
+            J.Unsafe.get(J.Unsafe.get(xhr, "sent"), i),
+            "aborted",
+          ),
+        );
+      ignore(run_update(StopAgenticLoop, a, ref([])));
+      check(bool, "first request stopped", true, aborted(0));
+      check(bool, "other request still running", false, aborted(1));
+      ignore(run_update(StopAgenticLoop, b, ref([])));
+      check(bool, "second handle retained", true, aborted(1));
+    },
+  );
+};
+
+let pending_stop = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let agent = with_pending_dispatch(Agent.Utils.init());
+  let current = agent.chat_system.current;
+  let chat = ChatSystem.Utils.find_chat(current, agent.chat_system);
+  let bar =
+    ChatBottomBar.view(
+      ~globals=Globals.Model.init(),
+      ~agent_model=agent,
+      ~agent_inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~signal=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~chunked_chat=ChunkedUIChat.Utils.mk(chat),
+      ~current_chat_id=current,
+    )
+    |> H.unsafe_convert_exn;
+  ignore(H.select_first_exn(bar, ~selector=".chat-message-stop-button"));
+};
+
 let tests = [
   (
     "AgentControlFlow",
     [
+      test_case("Stop during the evaluation wait", `Quick, pending_stop),
+      test_case("separate evaluation waits", `Quick, independent_waits),
+      test_case("restore a timer after Stop", `Quick, restore_timer),
+      test_case("stop after a tool edit", `Quick, stop_after_tool),
+      test_case("separate streams", `Quick, stream_owners(~compact=false)),
+      test_case(
+        "separate compactions",
+        `Quick,
+        stream_owners(~compact=true),
+      ),
       test_case(
         "tool_allowed_in_mode: Edit allows edit/workbench/overlay tools",
         `Quick,

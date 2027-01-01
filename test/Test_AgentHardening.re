@@ -345,9 +345,10 @@ let tests = (
       () => {
         let agent = Agent.Utils.init();
         let chat_id = agent.chat_system.current;
+        let token = Id.mk();
         let agent = {
           ...agent,
-          pending_dispatch_send: Some(chat_id),
+          pending_dispatch_send: Some((chat_id, token)),
         };
         let ce =
           CellEditor.Model.mk(
@@ -363,12 +364,10 @@ let tests = (
             ce,
           );
         let saved_budget = AgentSend.max_eval_wait_attempts^;
-        let saved_attempts = AgentSend.eval_wait_attempts^;
         Fun.protect(
           ~finally=
             () => {
               AgentSend.max_eval_wait_attempts := saved_budget;
-              AgentSend.eval_wait_attempts := saved_attempts;
               CodeWithStatics.StaticsDebounce.force_on_next := false;
             },
           () => {
@@ -377,7 +376,6 @@ let tests = (
               ~f=
                 dynamics => {
                   CodeWithStatics.StaticsDebounce.force_on_next := true;
-                  AgentSend.eval_wait_attempts := 0;
                   let settings = {
                     ...Settings.Model.init,
                     core: {
@@ -388,7 +386,7 @@ let tests = (
                   let scheduled = ref([]);
                   let (agent, _) =
                     AgentSend.handle_dispatch_send(
-                      chat_id, agent, ce, settings, a =>
+                      ~attempt=0, token, agent, ce, settings, a =>
                       scheduled := [a, ...scheduled^]
                     );
                   check(
@@ -397,7 +395,7 @@ let tests = (
                     true,
                     Option.equal(
                       Id.equal,
-                      agent.pending_dispatch_send,
+                      Option.map(agent.pending_dispatch_send, ~f=fst),
                       Some(chat_id),
                     ),
                   );

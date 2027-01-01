@@ -30,10 +30,62 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = History.Update.t;
 
-  // let sexp = History.Update.sexp_of_t(action);
+  /* Only direct commands without a session-specific target can be replayed
+     on a recreated slide. Decide this for each new panel action. */
+  let replay_on_panel = (command: Agent.Update.Action.t) =>
+    switch (command) {
+    | LoadTimelineSegment(_)
+    | RestoreOriginal
+    | LoadSegmentIntoEditor(_)
+    | SetActiveTimelineNode(_)
+    | SetToolEnabled(_)
+    | SetToolsInCategoryEnabled(_)
+    | ToggleToolsViewExpanded(_)
+    | StopAgenticLoop
+    | ChatSystemAction(
+        NewChat(_) | SwitchScreen(_) | SaveTextBoxContent(_) |
+        SlashMenuAdjustSelection(_),
+      ) =>
+      true
+    | ChatSystemAction(SwitchChat(_) | DeleteChat(_) | ChatAction(_))
+    | SendMessage(_)
+    | DispatchSend(_)
+    | HandleLLMResponse(_)
+    | HandleCompactionLLMReply(_)
+    | HandleChatNamingResponse(_)
+    | ApiErrorResponse(_)
+    | RetryApiError(_)
+    | DoRetryApiSend(_)
+    | RetryEmptyResponse(_)
+    | RequestForcedCompaction(_)
+    | FlushPendingSend(_)
+    | RunSlashCommandCost(_)
+    | RunSlashCommandHelp(_)
+    | RunSlashCommandShowKey(_)
+    | RunSlashCommandFetchCredits(_)
+    | RunSlashCommandFetchUsage(_)
+    | AppendSlashCommandOutput(_)
+    | StreamDelta(_) => false
+    };
+
+  let replay_action = (editors: Editors.Model.t, action: t): t =>
+    switch (editors, action) {
+    | (
+        Scratch(_) | Documentation(_),
+        Editors(Scratch(AgentAction(_, command))),
+      )
+        when replay_on_panel(command) =>
+      switch (AgentView.availability(editors)) {
+      | Available(target) => Editors(target.action(command))
+      | Excluded(_) => action
+      }
+    /* Only Scratch agent commands on Scratch or Documentation slides can
+       use the visible panel to replace a session-local slide ID. */
+    | _ => action
+    };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  let update =
+  let apply =
       (
         ~import_log,
         ~get_log_and,
@@ -126,7 +178,7 @@ module Update = {
                 ~import_log,
                 ~get_log_and,
                 ~schedule_action,
-                next,
+                replay_action(model.current.current.editors, next),
                 model.current,
               );
             {
@@ -215,6 +267,15 @@ module Update = {
           replay_messages: model.replay_messages,
         },
       };
+    };
+
+  /* Both log replay and Import All enter here. On an unsupported format
+     the current page, its history and the replay cursor stay intact. */
+  let update = (~import_log, ~get_log_and, ~schedule_action, action, model) =>
+    try(apply(~import_log, ~get_log_and, ~schedule_action, action, model)) {
+    | Export.Unsupported_format(message) =>
+      Js_of_ocaml.Dom_html.window##alert(Js_of_ocaml.Js.string(message));
+      return_quiet(model);
     };
 
   let calculate =

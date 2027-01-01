@@ -136,7 +136,7 @@ let editor_gutters = () => {
 let configuration = () => {
   let configs =
     List.map(Web.ConfigurationMode.Model.all_of_config_type, ~f=ct =>
-      (ct, cell("1 + 2"))
+      (ct, Web.ConfigurationMode.Model.mk_slide(cell("1 + 2")))
     );
   let view = line_numbers =>
     Web.ConfigurationMode.View.view(
@@ -146,6 +146,7 @@ let configuration = () => {
       ~selected=None,
       {
         current: 0,
+        dormant_agents: [],
         configs,
       },
     );

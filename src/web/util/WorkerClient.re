@@ -351,3 +351,22 @@ let request =
     start_eval_timeout(latest);
     start_ack_timeout(~cold_start=false, latest);
   };
+
+/* When navigation invalidates part of a batch, give the remaining work a
+   new request id so replies from the discarded batch cannot get through. */
+let retain = keep =>
+  switch (latest_request^) {
+  | None => ()
+  | Some({ request: { batch, _ }, callbacks, _ }) =>
+    let retained = List.filter(batch, ~f=((key, _)) => keep(key));
+    if (List.length(retained) != List.length(batch)) {
+      cancel();
+      request(
+        retained,
+        ~on_result=callbacks.on_result,
+        ~on_timeout=callbacks.on_timeout,
+        ~on_ack=callbacks.on_ack,
+        ~on_stream=callbacks.on_stream,
+      );
+    };
+  };

@@ -134,8 +134,26 @@ let lesson_cell: Page.Update.t =
 
 /* Edit after `enter`, then leave by `leave`: the edit is stored. */
 let leaving_saves =
-    (~mode, ~enter: list(Page.Update.t)=[], ~leave: Page.Update.t, part) =>
+    (
+      ~mode: Editors.Model.mode,
+      ~enter: list(Page.Update.t)=[],
+      ~leave: Page.Update.t,
+      part,
+    ) =>
   with_clean_store(() => {
+    /* The save depends on which slide we leave, not the size of either
+       built-in program. Use the same small editors as the panel tests. */
+    switch (mode, leave) {
+    | (Editors.Model.Config, _)
+    | (_, Editors(ShowConfig(_))) =>
+      ConfigurationMode.StoreConfig.save(
+        ConfigurationMode.Model.persist(
+          Test_ConfigurationMode.config_model(),
+        ),
+      )
+    /* Other cases neither start in settings nor open a settings slide. */
+    | _ => ()
+    };
     let m = run_all(open_in(mode), enter);
     check(bool, "not there before", false, in_store(part));
     let _: History.Model.t = run_all(m, [paste, leave]);
@@ -248,16 +266,19 @@ let conversation = (m: History.Model.t): Agent.Model.t => {
   };
 };
 
-/* The mark, added to the conversation on screen */
-let say = (m: History.Model.t): History.Model.t => {
-  let chat_id = conversation(m).chat_system.current;
+/* Capture the same address as the panel before a response is scheduled. */
+let panel = (m: History.Model.t) =>
+  switch (AgentView.availability(m.current.editors)) {
+  | Available(target) => target
+  | Excluded(_) => fail("expected a code slide")
+  };
+
+let say = m => {
+  let target = panel(m);
+  let chat = target.agent.chat_system.current;
   run(
     m,
-    Editors(
-      Scratch(
-        AgentAction(AppendSlashCommandOutput(chat_id, Notice(mark))),
-      ),
-    ),
+    Editors(target.action(AppendSlashCommandOutput(chat, Notice(mark)))),
   );
 };
 
@@ -772,9 +793,7 @@ let busy = (m: History.Model.t): History.Model.t => {
 let leaving_a_busy_conversation =
   with_clean_store(() => {
     let stored = () =>
-      HazelDB.kv_get(
-        ScratchMode.Persist.agent_key("scratch", "Scratchpad 1"),
-      )
+      HazelDB.kv_get(AgentPersist.key("scratch", "Scratchpad 1"))
       |> Option.exists(~f=marked);
     let m = open_in(Scratch) |> busy;
     Page.Store.save(m.current);
@@ -1166,6 +1185,8 @@ module ConversationLaw = {
   [@deriving show({ with_path: false })]
   type step =
     | Say
+    | ReplyAfterAdd
+    | ReplyAfterUndo
     | Rename(string)
     | Add
     | GoTo(int)
@@ -1187,6 +1208,8 @@ module ConversationLaw = {
         (6, return(Undo)),
         (1, return(Redo)),
         (1, return(Say)),
+        (2, return(ReplyAfterAdd)),
+        (2, return(ReplyAfterUndo)),
         (1, return(Add)),
         (1, map(i => GoTo(i), int_bound(1))),
       ]);
@@ -1220,9 +1243,58 @@ module ConversationLaw = {
     );
   };
 
+  /* A delayed title belongs to the conversation open before AddSlide. */
+  let reply_follows_asker = (m: History.Model.t) => {
+    let target = panel(m);
+    let i = scratchpads(m).current;
+    let chat = target.agent.chat_system.current;
+    let title = agent =>
+      ChatSystem.Utils.find_chat(chat, (agent: Agent.Model.t).chat_system).
+        title;
+    let expected = title(target.agent) ++ "!";
+    let away = run(m, Editors(Scratch(AddSlide)));
+    let after =
+      run(
+        away,
+        Editors(target.action(HandleChatNamingResponse(expected, chat))),
+      );
+    switch (List.nth_exn(scratchpads(after).scratchpads, i).kind) {
+    | Code({ agent, _ })
+        when
+          String.equal(title(agent), expected)
+          && phys_equal(conversation(away), conversation(after)) => after
+    | Code(_)
+    | Drv(_) => QCheck.Test.fail_report("reply_follows_asker")
+    };
+  };
+
+  /* Undo removes the new chat, so its late title leaves the restored chat alone. */
+  let undo_drops_title = m => {
+    let added =
+      run(
+        m,
+        Editors(panel(m).action(ChatSystemAction(NewChat("s", "d")))),
+      );
+    let target = panel(added);
+    let id = target.agent.chat_system.current;
+    let restored = run(added, undo);
+    let after =
+      run(
+        restored,
+        Editors(target.action(HandleChatNamingResponse("late", id))),
+      );
+    if (Util.Id.Map.mem(conversation(restored).chat_system.chat_map, id)
+        || !phys_equal(conversation(restored), conversation(after))) {
+      QCheck.Test.fail_report("undo_drops_title");
+    };
+    after;
+  };
+
   let take = (m: History.Model.t, step) =>
     switch (step) {
+    | ReplyAfterUndo => undo_drops_title(m)
     | Say => say(m)
+    | ReplyAfterAdd => reply_follows_asker(m)
     | Rename(name) => renaming(m, name)
     | Add => run(m, Editors(Scratch(AddSlide)))
     | GoTo(i) => run(m, slide(i % List.length(scratchpads(m).scratchpads)))
@@ -1240,11 +1312,21 @@ module ConversationLaw = {
   let check = (m: History.Model.t) =>
     List.iter(scratchpads(m).scratchpads, ~f=sp =>
       switch (sp.kind) {
-      | Code({ agent, _ }) when !sp.dormant =>
+      | Code({ agent, _ }) =>
         let held = said(Agent.Persistent.persist(agent));
-        let stored =
-          ScratchMode.Persist.load_agent("scratch", sp.name)
-          |> Option.value_map(~f=said, ~default=0);
+        let saved = AgentPersist.load("scratch", sp.name);
+        let stored = Option.value_map(saved, ~f=said, ~default=0);
+        let titles = (a: Agent.Model.t) =>
+          Web.ChatSystem.Utils.chats_to_list(a.chat_system)
+          |> List.map(~f=(chat: Chat.Model.t) => chat.title);
+        if (!
+              List.equal(
+                String.equal,
+                titles(agent),
+                Option.value_map(saved, ~f=titles, ~default=["New Chat"]),
+              )) {
+          QCheck.Test.fail_report("stored titles");
+        };
         if (held != stored) {
           QCheck.Test.fail_reportf(
             "%s: %d messages in the page, %d in the store",
@@ -1253,7 +1335,6 @@ module ConversationLaw = {
             stored,
           );
         };
-      | Code(_)
       | Drv(_) => ()
       }
     );
@@ -1282,19 +1363,161 @@ module ConversationLaw = {
 
   let tests =
     QuickAndSlow.law(
-      ~quick=20,
+      ~quick=8,
       ~count=300,
-      "every conversation is stored",
+      "reply_follows_asker, undo_drops_title and every conversation is stored",
       steps,
       holds,
     );
 };
+
+/* The second undo restores a placeholder before the first can autosave. */
+let undo_config_chat =
+  with_clean_store(() => {
+    ConfigurationMode.StoreConfig.save(
+      ConfigurationMode.Model.persist(Test_ConfigurationMode.config_model()),
+    );
+    let show: Page.Update.t = Editors(ShowConfig(Shortcuts));
+    let opened = run(open_in(Config), show);
+    let added =
+      run(
+        opened,
+        Editors(
+          panel(opened).action(ChatSystemAction(NewChat("s", "d"))),
+        ),
+      );
+    let count = m =>
+      List.length(
+        ChatSystem.Utils.chats_to_list(panel(m).agent.chat_system),
+      );
+    check(int, "new chat", 2, count(added));
+    Page.Store.save(~autosave=true, added.current);
+    let reopened = run_all(added, [undo, undo, show]);
+    check(int, "undone chat stays gone", 1, count(reopened));
+  });
+
+/* Both directions must give a pending hidden program a worker again. */
+let restore_pending =
+  with_clean_store(() => {
+    WorkerClient.cancel();
+    let m = ref(open_in(Scratch));
+    let asker = panel(m^);
+    let rec send = a =>
+      m :=
+        History.Update.update(
+          ~import_log=_ => (),
+          ~get_log_and=_ => (),
+          ~schedule_action=send,
+          a,
+          m^,
+        ).
+          model;
+    send(Editors(Scratch(AddSlide)));
+    let load = text => {
+      let segment =
+        Haz3lcore.Parser.to_zipper(~root=Exp, text)
+        |> Option.value_exn
+        |> Haz3lcore.Zipper.zip;
+      send(Editors(asker.action(LoadSegmentIntoEditor(segment))));
+    };
+    load("test true end");
+    load("1 + 2");
+    let finish = (step, expected) => {
+      send(step);
+      Test_ScratchAgent.finish_worker();
+      switch (List.hd_exn(scratchpads(m^).scratchpads).kind) {
+      | Code({ editor, _ }) =>
+        check(
+          option(int),
+          "restored test count",
+          Some(expected),
+          Option.map(EvalResult.Model.test_results(editor.result), ~f=r =>
+            r.total
+          ),
+        )
+      | Drv(_) => fail("expected code")
+      };
+    };
+    finish(undo, 1);
+    finish(redo, 0);
+  });
+
+let busy_undo =
+  with_clean_store(() => {
+    let initial = open_in(Scratch);
+    let config = Test_ConfigurationMode.config_model();
+    let seq = AgentFlight.fresh();
+    let config = {
+      ...config,
+      configs:
+        List.map(config.configs, ~f=((ct, s: ConfigurationMode.Model.slide)) =>
+          switch (ct) {
+          | ColorScheme => (
+              ct,
+              {
+                ...s,
+                agent: Test_AgentControlFlow.with_busy_main(~seq, s.agent),
+              },
+            )
+          | Shortcuts => (ct, s)
+          }
+        ),
+    };
+    let start = {
+      ...initial,
+      current: {
+        ...initial.current,
+        editors: Config(config),
+      },
+    };
+    let owner = panel(start);
+    let id = owner.agent.chat_system.current;
+    AgentFlight.register(seq, { abort: () => () });
+    let away = run(start, switch_mode(Scratch));
+    Exn.protect(
+      ~finally=() => AgentFlight.finish(seq),
+      ~f=
+        () => {
+          let live = run(away, undo);
+          check(
+            bool,
+            "still awaiting a live stream",
+            true,
+            Option.is_some(panel(live).agent.awaiting_response),
+          );
+        },
+    );
+    let reply = Test_AgentControlFlow.mk_reply(~content="finished", []);
+    let late =
+      Editors.Update.Configuration(
+        AgentAction(ColorScheme, HandleLLMResponse(reply, id, seq, 1)),
+      );
+    let restored = run_all(away, [Editors(late), undo]);
+    let next =
+      run(
+        restored,
+        Editors(
+          panel(restored).action(
+            SendMessage(Message.Utils.mk_user_message("next"), id),
+          ),
+        ),
+      );
+    check(
+      bool,
+      "dispatch after undo",
+      true,
+      Option.is_some(panel(next).agent.pending_dispatch_send),
+    );
+  });
 
 let quick = (name, f) => test_case(name, `Quick, f);
 
 let tests = (
   "SaveLeft",
   [
+    quick("restore pending hidden evaluation", restore_pending),
+    quick("restore a finished request", busy_undo),
+    quick("undo chat before first opening a setting", undo_config_chat),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),

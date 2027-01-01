@@ -13,9 +13,11 @@ type t =
       Id.t,
     )
   | /** Phase 2 of a send, scheduled from SendMessage via a 0ms timeout so
-        the browser paints between the phases. */
+        the browser paints between the phases. The ID and poll count belong to this
+        send, since several slides may be waiting for evaluation at once. */
     DispatchSend(
       Id.t,
+      int,
     )
   | /** Last [int] is elapsed wall-time (ms) from send to reply,
         used to render "Thought for Ns" on reasoning-bearing turns. */
@@ -28,9 +30,9 @@ type t =
   | HandleCompactionLLMReply(OpenRouter.Reply.Model.t, Id.t, int)
   | HandleChatNamingResponse(string, Id.t)
   | ApiErrorResponse(Id.t, Message.Model.t, llm_error_origin)
-  | RetryApiError(Id.t, int)
-  | DoRetryApiSend(Id.t, int)
-  | RetryEmptyResponse(Id.t, int)
+  | RetryApiError(Id.t, int, int)
+  | DoRetryApiSend(Id.t, int, int)
+  | RetryEmptyResponse(Id.t, int, int)
   | LoadTimelineSegment(Segment.t, int)
   | RestoreOriginal
   | LoadSegmentIntoEditor(Segment.t)

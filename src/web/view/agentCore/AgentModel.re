@@ -39,15 +39,14 @@ module Model = {
     pending_ignore_main_reply_seq: option(int),
     [@yojson.default None]
     pending_ignore_compaction_reply_seq: option(int),
-    /* Chat whose just-appended user send (SendMessage, phase 1) still awaits
+    /* Chat and unique dispatch ID for a send awaiting
        its deferred context/payload dispatch (DispatchSend, phase 2). Treated
        as busy; cleared by DispatchSend and StopAgenticLoop. */
     [@yojson.default None]
-    pending_dispatch_send: option(Id.t),
+    pending_dispatch_send: option((Id.t, Id.t)),
     /* Accumulated SSE deltas for the in-flight main reply. Cleared on
        HandleLLMResponse, ApiErrorResponse, and StopAgenticLoop. The XHR
-       handle itself is not serializable and lives in a module-level ref
-       ([pending_main_stream_handle] inside Update). */
+       handle itself is not serializable and lives in a registry in AgentFlight. */
     [@yojson.default ""] [@sexp.default ""]
     pending_assistant_content: string,
     [@yojson.default ""] [@sexp.default ""]

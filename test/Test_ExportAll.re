@@ -283,9 +283,29 @@ let configuration_round_trips = () => {
     edited_slides(edited),
   );
   CM.StoreConfig.save(edited);
+  let key = CM.Model.persistence_key;
+  let chat = Agent.Persistent.persist(Agent.Utils.init());
+  AgentPersist.save("config", key(ColorScheme), chat);
   let all = export();
   HazelDB.kv_clear();
+  AgentPersist.save("config", key(Shortcuts), chat);
   import(all);
+  let restored = ct =>
+    AgentPersist.load("config", key(ct))
+    |> Option.value_exn
+    |> Agent.Persistent.unpersist;
+  let same_chat = ct =>
+    Haz3lcore.Id.equal(
+      restored(ct).chat_system.current,
+      chat.chat_system.current,
+    );
+  check(bool, "Colors conversation restored", true, same_chat(ColorScheme));
+  check(
+    bool,
+    "destination Shortcuts conversation replaced",
+    false,
+    same_chat(Shortcuts),
+  );
   check(
     string,
     "configuration survives export + import",
@@ -311,47 +331,36 @@ let untouched_configuration_stays_untouched = () => {
   );
 };
 
-let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
-  switch (json) {
-  | `Assoc(fields) =>
-    `Assoc(
-      List.filter(
-        ~f=((k, _)) => !String.equal(k, "configuration"),
-        fields,
-      ),
-    )
-  | _ => fail("export is not a JSON object")
-  };
-
-/* exports made before the configuration field existed still import */
-let pre_configuration_export_imports = () => {
+/* An unnumbered export and any other version must fail before import. */
+let reject_other_formats = () => {
   HazelDB.kv_clear();
   leave_out_lessons();
-  let all =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  check(string, "configuration defaults to empty", "", all.configuration);
-};
-
-/* ...and leave the Configuration already stored alone */
-let pre_configuration_import_keeps_configuration = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let old_export =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  let edited = edited_config();
-  CM.StoreConfig.save(edited);
-  import(old_export);
-  check(
-    string,
-    "stored configuration is unchanged",
-    CM.StoreConfig.serialize(edited),
-    CM.StoreConfig.export(),
+  let fields =
+    switch (export() |> Export.yojson_of_all) {
+    | `Assoc(fields) =>
+      List.Assoc.remove(fields, "version", ~equal=String.equal)
+    /* Only a JSON object has a version field we can remove or replace. */
+    | _ => fail("expected a JSON object")
+    };
+  let message = "Unsupported Hazel export format. Expected version 1.";
+  List.iter(
+    [fields, [("version", `Int(999)), ...fields]],
+    ~f=fields => {
+      let data = Yojson.Safe.to_string(`Assoc(fields));
+      check_raises(
+        "unsupported log version", Export.Unsupported_format(message), () =>
+        ignore(Export.import_just_log(data))
+      );
+      check_raises(
+        "unsupported import version", Export.Unsupported_format(message), () =>
+        Export.import_all(
+          ~import_log=_ => fail("imported log"),
+          data,
+          ~exercise_specs=[],
+          ~tutorial_lessons=[],
+        )
+      );
+    },
   );
 };
 
@@ -639,16 +648,7 @@ let tests = (
       `Quick,
       untouched_configuration_stays_untouched,
     ),
-    test_case(
-      "exports without a configuration field still parse",
-      `Quick,
-      pre_configuration_export_imports,
-    ),
-    test_case(
-      "importing an export without configuration keeps the stored one",
-      `Quick,
-      pre_configuration_import_keeps_configuration,
-    ),
+    test_case("reject other export formats", `Quick, reject_other_formats),
     test_case(
       "Share on a derivation slide removes the share params",
       `Quick,

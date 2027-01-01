@@ -574,13 +574,26 @@ let submission_arg = {
   );
 };
 
+let grade_term = grade => {
+  let run = (file, output) =>
+    try(
+      {
+        grade(file, output);
+        `Ok();
+      }
+    ) {
+    | Web.Export.Unsupported_format(message) => `Error((false, message))
+    };
+  Term.ret(Term.(const(run) $ submission_arg $ output_arg));
+};
+
 let grade_json_cmd = {
   let doc =
     "Grade a submission and emit the raw grading output as JSON. "
     ++ "The submission file is the JSON export produced by Hazel's export "
     ++ "feature (matching the schema of the in-app exercise store).";
   let info = Cmd.info("grade-json", ~doc);
-  Cmd.v(info, Term.(const(Grade.grade_json) $ submission_arg $ output_arg));
+  Cmd.v(info, grade_term(Grade.grade_json));
 };
 
 let grade_report_cmd = {
@@ -589,10 +602,7 @@ let grade_report_cmd = {
     ++ "For each exercise, prints the title, score, and summary. "
     ++ "Ends with a total across all exercises.";
   let info = Cmd.info("grade-report", ~doc);
-  Cmd.v(
-    info,
-    Term.(const(Grade.grade_report) $ submission_arg $ output_arg),
-  );
+  Cmd.v(info, grade_term(Grade.grade_report));
 };
 
 let bench_eval_cmd = {

@@ -151,11 +151,12 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
     autoprobe_mode: mode,
   });
   let all: Export.all = {
+    version: Export.version,
     settings: Settings.Store.export(),
     explainThisModel: ExplainThisModel.Store.export(),
     scratch: Lazy.force(empty_slide),
     documentation: Lazy.force(empty_slide),
-    configuration: "",
+    configuration: ConfigurationMode.AgentStore.export_all(),
     exercise:
       {
         ExercisesMode.Model.cur_exercise:

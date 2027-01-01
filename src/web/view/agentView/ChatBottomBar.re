@@ -30,10 +30,13 @@ let view =
     | _ => false
     };
   let is_awaiting_assistant =
-    switch (agent_model.awaiting_response) {
-    | Some(id) when Id.equal(id, current_chat_id) => true
-    | _ => false
-    };
+    Option.exists(
+      agent_model.awaiting_response,
+      ~f=Id.equal(current_chat_id),
+    )
+    || Option.exists(agent_model.pending_dispatch_send, ~f=((id, _)) =>
+         Id.equal(id, current_chat_id)
+       );
   let agent_busy = is_compacting || is_awaiting_assistant;
 
   let slash_menu = chat_system.ui.slash_menu;

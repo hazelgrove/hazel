@@ -59,6 +59,8 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
+  let restore:
+    (~settings: Settings.t, ~schedule_action: t => unit, Model.t) => Model.t;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,

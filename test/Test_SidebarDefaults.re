@@ -835,6 +835,7 @@ let import_log_from =
     |> Page.Model.with_live(live);
   let data =
     Export.yojson_of_all({
+      version: Export.version,
       settings: "",
       explainThisModel: "",
       scratch: "",
