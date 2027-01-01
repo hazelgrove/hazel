@@ -310,6 +310,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         /* The expression judgement reports an unrepresentable integer. */
         | Error(_) => x
         };
+      /* Only a product has entries to align and only an integer can change with
+         the numeric mode. Other arguments keep their spelling. */
       | _ => x
       }
     };
