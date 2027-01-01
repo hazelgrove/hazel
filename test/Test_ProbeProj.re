@@ -81,6 +81,19 @@ let tests = (
   argument_law
   @ [
     test_case(
+      "A label moves past both positional arguments",
+      `Quick,
+      () => {
+        let menu =
+          menu_of(
+            {|let x = 1 in let y = 2 in
+let f = fun (p, q, a=r) -> p * 100 + q * 10 + r in
+^^probe(f(a=3, x, y))|},
+          );
+        check(string, "call", "f ( 1 , 2 , a = 3 )", displayed_call(menu));
+      },
+    ),
+    test_case(
       "A variable names its binding in the environment only",
       `Quick,
       () => {
