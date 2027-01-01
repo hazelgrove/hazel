@@ -8,6 +8,12 @@ let value: t('e) => 'e =
   | Labeled(_, _, v)
   | Unlabeled(v) => v;
 
+let map = (f: 'e1 => 'e2, entry: t('e1)): t('e2) =>
+  switch (entry) {
+  | Labeled(eq, l, v) => Labeled(eq, l, f(v))
+  | Unlabeled(v) => Unlabeled(f(v))
+  };
+
 /* The entry's label name, if it is labeled with a well-formed one */
 let known_label_name: t('e) => option(LabeledTuple.label) =
   fun
@@ -96,9 +102,14 @@ let rec type_unknown = (ty: TermBase.Typ.t): option(TermBase.type_provenance) =>
   | Label(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | TypeMember(_)
   | Sig(_) => None
   };
 
@@ -117,6 +128,32 @@ let both_or_neither_open =
   | (Closed | Written(_), Closed | Written(_)) => true
   | (Open, Closed | Written(_))
   | (Closed | Written(_), Open) => false
+  };
+
+/* A `_` would close it too, but the program may have written none, and a cast
+   gives it to the value, which would then show it. */
+let close_type_if =
+    (closed: bool, entry: t(TermBase.Typ.t)): t(TermBase.Typ.t) =>
+  switch (type_claim(entry)) {
+  | Open when closed =>
+    map(
+      (ty): TermBase.Typ.t =>
+        {
+          term: Parens(ty),
+          annotation: IdTagged.IdTag.temp(),
+        },
+      entry,
+    )
+  | Open
+  | Closed
+  | Written(_) => entry
+  };
+
+let type_is_closed = (entry: t(TermBase.Typ.t)): bool =>
+  switch (type_claim(entry)) {
+  | Closed => true
+  | Open
+  | Written(_) => false
   };
 
 type lined_up =
@@ -175,8 +212,78 @@ type some_labels = {
 /* Whether one of the names is the given one, asked of many: they are put in a
    set once the first is asked for */
 let is_one_of = (names: unit => list(LabeledTuple.label)) => {
-  let set = lazy(String.Set.of_list(names()));
-  (name: LabeledTuple.label) => Set.mem(Lazy.force(set), name);
+  let contains =
+    lazy(
+      switch (names()) {
+      | [] => (_ => false)
+      | [name] => String.equal(name)
+      | names =>
+        let set = Hash_set.of_list((module String), names);
+        (name => Hash_set.mem(set, name));
+      }
+    );
+  name => Lazy.force(contains, name);
+};
+
+/* Whether a name is on several of the entries that have these names */
+let is_repeated_name = (names: unit => list(LabeledTuple.label)) =>
+  is_one_of(() => LabeledTuple.get_duplicate_labels_base(names()));
+
+let has_repeated_label = (entries: list(t('e))): (t('e) => bool) =>
+  switch (entries) {
+  | []
+  | [_] => (_ => false)
+  | [_, _, ..._] =>
+    let is_repeated =
+      is_repeated_name(() => List.filter_map(entries, ~f=known_label_name));
+    (entry => Option.exists(known_label_name(entry), ~f=is_repeated));
+  };
+
+let take_repeated_labels = (entries: list(t('e))): list(t((slot, 'e))) => {
+  let is_repeated = has_repeated_label(entries);
+  List.map(entries, ~f=entry =>
+    switch (entry) {
+    | Grammar.Labeled(eq, l, v) when is_repeated(entry) =>
+      Grammar.Unlabeled((Some((eq, l)), v))
+    | Labeled(_)
+    | Unlabeled(_) => map(v => (None, v), entry)
+    }
+  );
+};
+
+let without_repeated_labels = (entries: list(t('e))): list(t('e)) =>
+  List.exists(entries, ~f=has_repeated_label(entries))
+    ? List.map(take_repeated_labels(entries), ~f=map(snd)) : entries;
+
+let close_types_as =
+    (before: list(t(TermBase.Typ.t)), after: list(t(TermBase.Typ.t)))
+    : list(t(TermBase.Typ.t)) => {
+  let is_repeated = has_repeated_label(before);
+  let close = (before, after) =>
+    close_type_if(type_is_closed(before), after);
+  List.map2_exn(before, after, ~f=(entry, entry') =>
+    is_repeated(entry)
+      ? map(
+          ty => value(close(Unlabeled(value(entry)), Unlabeled(ty))),
+          entry',
+        )
+      : close(entry, entry')
+  );
+};
+
+let map_types =
+    (f: TermBase.Typ.t => TermBase.Typ.t, entries: list(t(TermBase.Typ.t)))
+    : list(t(TermBase.Typ.t)) =>
+  close_types_as(entries, List.map(entries, ~f=map(f)));
+
+/* The claims of a tuple's entries, as if those with a repeated label had
+   none */
+let without_repeated = (claims: list(claim)): list(claim) => {
+  let is_repeated =
+    is_repeated_name(() => List.filter_map(claims, ~f=claimed_name));
+  List.map(claims, ~f=c =>
+    Option.exists(claimed_name(c), ~f=is_repeated) ? Open : c
+  );
 };
 
 /* Whether some valid fill of the label holes makes one of the first tuple's
@@ -205,7 +312,17 @@ type all_lined_up =
   | MayFit(list(slot))
   | Misfit;
 
-let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
+let line_up_all =
+    (~shared_holes=false, cs1: list(claim), cs2: list(claim)): all_lined_up => {
+  /* Asked of two labels that are not known to agree. */
+  let is_shared_hole = (c1: claim, c2: claim): bool =>
+    shared_holes
+    && (
+      switch (c1, c2) {
+      | (Written(_, l1), Written(_, l2)) => Label.equal(l1, l2)
+      | (Open | Closed | Written(_), _) => false
+      }
+    );
   let has_name1 = is_one_of(() => List.filter_map(cs1, ~f=claimed_name));
   let has_name2 = is_one_of(() => List.filter_map(cs2, ~f=claimed_name));
   /* A label hole cannot be a name another entry of its own tuple has. */
@@ -274,7 +391,11 @@ let line_up_all = (cs1: list(claim), cs2: list(claim)): all_lined_up => {
       | Agree(slot) => go(~slots=[slot, ...slots], ~all_known)
       | NotKnownYet(slot) =>
         ruled_out(has_name1, c1, c2) || ruled_out(has_name2, c2, c1)
-          ? Misfit : go(~slots=[slot, ...slots], ~all_known=false)
+          ? Misfit
+          : go(
+              ~slots=[slot, ...slots],
+              ~all_known=all_known && is_shared_hole(c1, c2),
+            )
       };
     };
   let none = {
@@ -311,8 +432,8 @@ let arrange =
       entries: list('e),
     )
     : list('e) => {
-  let place_claims = List.map(places, ~f=place);
-  let entry_claims = List.map(entries, ~f=entry);
+  let place_claims = without_repeated(List.map(places, ~f=place));
+  let entry_claims = without_repeated(List.map(entries, ~f=entry));
   let freedoms = [AnyLabel, AnyLabelYet, OneName, NoName];
   /* How many entries have no place whatever the order, given how many places
      and entries there are of each freedom: a name fits only where any label
@@ -389,48 +510,18 @@ let arrange =
   | MayFit(_) => entries
   | Misfit when List.length(places) != List.length(entries) => entries
   | Misfit =>
-    /* Entries go to the places of their names first. Of a repeated name, one
-       that is at such a place already stays: what is arranged is to stay so
-       when it is arranged again. */
-    let indexed = List.mapi(entries, ~f=(i, e) => (i, e));
-    let staying =
-      List.map3_exn(place_claims, entry_claims, indexed, ~f=(place, claim, e) =>
-        switch (claimed_name(place), claimed_name(claim)) {
-        | (Some(name), Some(name'))
-            when LabeledTuple.equal_label(name, name') =>
-          Some(e)
-        | (Some(_) | None, _) => None
-        }
-      );
+    /* Entries go to the places of their names first. No name is left that is
+       on several of them. */
     let by_name =
-      List.map3_exn(entry_claims, staying, indexed, ~f=(claim, staying, e) =>
-        switch (claimed_name(claim), staying) {
-        | (Some(name), None) => Some((name, e))
-        | (_, Some(_))
-        | (None, _) => None
-        }
+      List.map2_exn(
+        entry_claims, List.mapi(entries, ~f=(i, e) => (i, e)), ~f=(claim, e) =>
+        claimed_name(claim) |> Option.map(~f=name => (name, e))
       )
       |> List.filter_opt
-      |> String.Map.of_alist_multi;
-    let (_, named) =
-      List.fold_map(
-        List.zip_exn(place_claims, staying),
-        ~init=by_name,
-        ~f=(by_name, (claim, staying)) =>
-        switch (
-          staying,
-          claimed_name(claim)
-          |> Option.bind(~f=name =>
-               Map.find(by_name, name) |> Option.map(~f=es => (name, es))
-             ),
-        ) {
-        | (Some(_), _) => (by_name, staying)
-        | (None, Some((name, [found, ...rest]))) => (
-            Map.set(by_name, ~key=name, ~data=rest),
-            Some(found),
-          )
-        | (None, Some((_, [])) | None) => (by_name, None)
-        }
+      |> String.Map.of_alist_exn;
+    let named =
+      List.map(place_claims, ~f=claim =>
+        claimed_name(claim) |> Option.bind(~f=Map.find(by_name))
       );
     let taken =
       Int.Set.of_list(List.filter_map(named, ~f=Option.map(~f=fst)));
@@ -483,6 +574,15 @@ let in_order_of_names =
   };
 };
 
+let cast_order = (~place, ~entry, places, entries) =>
+  switch (
+    line_up_all(List.map(places, ~f=place), List.map(entries, ~f=entry))
+  ) {
+  | Fit(_) => Some(entries)
+  | MayFit(_) => None
+  | Misfit => in_order_of_names(~place, ~entry, places, entries)
+  };
+
 let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) =>
   switch (line_up(value_claim(e1), value_claim(e2))) {
   | Agree(_) => Some(true)
@@ -496,6 +596,10 @@ let with_slot = (slot: slot, v: 'e): t('e) =>
   | None => Unlabeled(v)
   };
 
+let combined_type_entry = (slot, left, right, ty) =>
+  with_slot(slot, ty)
+  |> close_type_if(type_is_closed(left) || type_is_closed(right));
+
 let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
   switch (entry) {
   | Unlabeled(_) => Some(name)
@@ -505,12 +609,6 @@ let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
 /* known_label_name in the shape LabeledTuple's helpers take */
 let get_label = (entry: t('e)): option((LabeledTuple.label, t('e))) =>
   known_label_name(entry) |> Option.map(~f=name => (name, entry));
-
-let map = (f: 'e1 => 'e2, entry: t('e1)): t('e2) =>
-  switch (entry) {
-  | Labeled(eq, l, v) => Labeled(eq, l, f(v))
-  | Unlabeled(v) => Unlabeled(f(v))
-  };
 
 /* An entry labeled by statics or the evaluator rather than written by
    the user: its ids are fresh, so nothing in the syntax points at them. */

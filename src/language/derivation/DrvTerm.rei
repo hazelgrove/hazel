@@ -1,5 +1,5 @@
 module TypeHole: {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | AbbrNotVar
     | AbbrNotFound
@@ -10,7 +10,7 @@ module TypeHole: {
   let cls_of: DrvTermBase.type_hole => cls;
 };
 module Exp: {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | Hole(TypeHole.cls)
     | Var
@@ -65,7 +65,7 @@ module Exp: {
   let is_hole: term => bool;
 };
 module Pat: {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | Hole(TypeHole.cls)
     | Quote
@@ -85,7 +85,7 @@ module Pat: {
   let is_hole: term => bool;
 };
 module Typ: {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | Hole(TypeHole.cls)
     | Quote
@@ -108,7 +108,7 @@ module Typ: {
   let is_hole: term => bool;
 };
 module TPat: {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | Hole(TypeHole.cls)
     | Quote
@@ -122,7 +122,7 @@ module TPat: {
   let is_hole: term => bool;
 };
 module Any: {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | Exp(Exp.cls)
     | Pat(Pat.cls)
@@ -134,7 +134,4 @@ module Any: {
   let cls_of: t => cls;
   let is_hole: t => bool;
   let contains_hole: t => bool;
-  /* The variables that the term names in place of a part of it (`Quote`). A
-     quotation reads them from the environment when it is evaluated. */
-  let quoted_vars: t => list(Var.t);
 };

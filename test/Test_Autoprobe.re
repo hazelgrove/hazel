@@ -14,7 +14,13 @@ let probed_str = (z: Zipper.t): string => {
   switch (AutoProbePerform.current_toplevel_def(info_map, z)) {
   | None => "<none>"
   | Some(id) =>
-    let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
+    let syntax =
+      CachedSyntax.mk(
+        ~show_implicit_quantifiers=true,
+        ~info_map,
+        ~dyn_map=Id.Map.empty,
+        z,
+      );
     switch (TermData.segment(id, syntax.term_data)) {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<id not in term_data: " ++ Id.to_string(id) ++ ">"
@@ -48,7 +54,13 @@ let param_anchor_str = (z: Zipper.t): string => {
     switch (ProbePerform.function_sugar_param_anchors(info_map, def_id)) {
     | [] => "<none>"
     | ids =>
-      let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
+      let syntax =
+        CachedSyntax.mk(
+          ~show_implicit_quantifiers=true,
+          ~info_map,
+          ~dyn_map=Id.Map.empty,
+          z,
+        );
       ids
       |> List.map(~f=id =>
            switch (TermData.segment(id, syntax.term_data)) {
@@ -153,6 +165,21 @@ let bare_expression_tests = [
  * in AutoProbePerform.toplevel_def_body_id. */
 let function_sugar_tests = [
   auto(
+    ~name="a module member probes its definition",
+    ~input="module M = { let f(x) = ¦x + 1 } in M.f(2)",
+    ~probed="x + 1",
+  ),
+  auto(
+    ~name="the continuation probes the call",
+    ~input="module M = { let f(x) = x + 1 } in ¦M.f(2)",
+    ~probed="M.f(2)",
+  ),
+  auto(
+    ~name="a type member has no probe",
+    ~input="{ type T = ¦Int; let x = 1 }",
+    ~probed="<none>",
+  ),
+  auto(
     ~name="sugar: cursor in let body probes let body (not the function body)",
     ~input="let f(x: Int): Int = x + 1 in ¦f(5)",
     ~probed="f(5)",
@@ -195,6 +222,41 @@ let tyalias_tests = [
 /* fn-def sugar anchors the param pattern separately
  * (function_sugar_param_anchors) so params probe on the header line. */
 let param_anchor_tests = [
+  param(
+    ~name="only value parameters of a mixed header have probe anchors",
+    ~input="let f(x : Int)@<a>(y : a) = ¦x in f(1)@<Bool>(true)",
+    ~param="x : Int | y : a",
+  ),
+  param(
+    ~name="a module header anchors a module parameter in its definition",
+    ~input="module F@<a>(X : { let v : a }) = ¦X.v in F@<Int>({ let v = 1 })",
+    ~param="X : { let v : a }",
+  ),
+  param(
+    ~name="an inner module header anchors its parameters",
+    ~input="{ module F@<a>(X : { let v : a })(x : a) = ¦X.v }",
+    ~param="X : { let v : a } | x : a",
+  ),
+  param(
+    ~name="a module function anchors its parameter",
+    ~input="module M = { let f(x) = ¦x + 1 } in M.f(2)",
+    ~param="x",
+  ),
+  param(
+    ~name="a parenthesized module bound with let anchors its parameter",
+    ~input="let m = ({ let f(x) = ¦x + 1 }) in m.f(2)",
+    ~param="x",
+  ),
+  param(
+    ~name="a nested module function anchors each argument group",
+    ~input="{ module M = { let f(x: Int)(y: Int): Int = ¦x + y } }",
+    ~param="x: Int | y: Int",
+  ),
+  param(
+    ~name="a call in the continuation of a module has no parameter anchor",
+    ~input="module M = { let f(x) = x + 1 } in ¦M.f(2)",
+    ~param="<none>",
+  ),
   param(
     ~name="sugar one-line: param anchor is the param tuple",
     ~input="let f(x: Int, y: Int): Int = ¦x + y in f(1, 2)",
@@ -239,7 +301,13 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
   let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
+  let syntax =
+    CachedSyntax.mk(
+      ~show_implicit_quantifiers=true,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+      zipper,
+    );
   let render = id =>
     switch (TermData.segment(id, syntax.term_data)) {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
@@ -293,6 +361,20 @@ let step_into = (~name, ~fn, ~program, ~body, ~param) =>
 
 let step_into_tests = [
   step_into(
+    ~name="a module call resolves the definition through a short header",
+    ~fn="f",
+    ~program="module f(x: Int) = x + 1 in f(2)",
+    ~body="x + 1",
+    ~param="x: Int",
+  ),
+  step_into(
+    ~name="a call in a module resolves the definition and parameter",
+    ~fn="f",
+    ~program="{ let f(x) = x + 1; let y = f(2) }",
+    ~body="x + 1",
+    ~param="x",
+  ),
+  step_into(
     ~name="sugar: resolves body + params",
     ~fn="f",
     ~program="let f(x: Int, y: Int): Int = x + y in f(1, 2)",
@@ -329,6 +411,91 @@ let step_into_tests = [
   ),
 ];
 
+/* The syntax that each call in [program] records as the definition of what it
+   calls, for all expressions probed. */
+let called_definitions = (program: string): list(string) => {
+  let zipper =
+    switch (Parser.to_zipper(~root=Exp, program)) {
+    | Some(z) => z
+    | None => fail("parse: " ++ program)
+    };
+  let syntax = CachedSyntax.init(zipper);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(zipper, ~root=Exp);
+  let (info_map, elaborated) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let targets =
+    Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
+      switch (info) {
+      | InfoExp(_) =>
+        Some(Sample.{ refs: Statics.Map.refs_in(info_map, id) })
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoLabel(_)
+      | InfoHyp(_)
+      | InfoMPat(_)
+      | InfoDrv(_)
+      | Secondary(_) => None
+      }
+    );
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elaborated,
+    );
+  let ids =
+    Id.Map.fold(
+      EvaluatorState.get_probes(state),
+      ~init=[],
+      ~f=(~key as _, ~data as samples, ids) =>
+      List.concat_map(samples, ~f=(sample: Sample.t) =>
+        List.filter_map(sample.call_stack, ~f=(frame: CallStack.frame) =>
+          frame.fn_def_id
+        )
+      )
+      @ ids
+    );
+  List.map(ids, ~f=id =>
+    switch (TermData.segment(id, syntax.term_data)) {
+    | Some(seg) => Printer.of_segment(~holes="?", seg)
+    | None => "nowhere"
+    }
+  )
+  |> List.dedup_and_sort(~compare=String.compare);
+};
+
+let called_definition = (~name, ~program, ~definitions) =>
+  test_case(name, `Quick, () =>
+    check(list(string), program, definitions, called_definitions(program))
+  );
+
+let called_definition_tests = [
+  called_definition(
+    ~name="a value that is quantified implicitly",
+    ~program="let xs : [a] = [] in xs@<Int>",
+    ~definitions=["[]"],
+  ),
+  called_definition(
+    ~name="a function that is quantified implicitly",
+    ~program="let id : a -> a = fun x -> x in id@<Int>(1)",
+    ~definitions=["fun x -> x"],
+  ),
+  called_definition(
+    ~name="a recursive function that is quantified implicitly",
+    ~program=
+      "let last : [a] -> Int = fun x -> case x | [] => 0 | h :: t => last@<a>(t) end in last@<Int>([1])",
+    ~definitions=["fun x -> case x | [] => 0 | h :: t => last@<a>(t) end"],
+  ),
+  called_definition(
+    ~name="a written typfun and what is in it",
+    ~program="let id = typfun a -> fun (x : a) -> x in id@<Int>(1)",
+    ~definitions=["fun (x : a) -> x", "typfun a -> fun (x : a) -> x"],
+  ),
+];
+
 /* "All" mode: one root multiprobe expands to a probe per source row across
  * the whole program. Unlike Test_MultiProbe, which narrows via
  * target_subterm_ids (covering only the first definition). */
@@ -342,7 +509,13 @@ let all_probed_strs = (program: string): list(string) => {
   let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
+  let syntax =
+    CachedSyntax.mk(
+      ~show_implicit_quantifiers=true,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+      zipper,
+    );
   switch (AutoProbePerform.program_root_id(syntax)) {
   | None => []
   | Some(root_id) =>
@@ -371,6 +544,16 @@ let all_mode_tests = [
     ~name="sequence: each component, function body not the fun value",
     ~input="let f = fun x -> x + 1 in\nf(1);\nf(2)",
     ~probed=["x + 1", "f(1)", "f(2)"],
+  ),
+  all(
+    ~name="a function that is quantified implicitly: its body, too",
+    ~input="let f = fun (x : a) -> x in\nlet g : a -> a = fun x -> x in\n1",
+    ~probed=["x", "x", "1"],
+  ),
+  all(
+    ~name="a function with a written typfun: its body, too",
+    ~input="let f = typfun a -> fun (x : a) -> x in\n1",
+    ~probed=["x", "1"],
   ),
   all(
     ~name="bare expression: single probe on the whole expression",
@@ -490,35 +673,40 @@ let probe_on_new_term = (~probe_all, ()) => {
 };
 
 /* What the context menu shows */
-let menu_text = (cell: Web.CellEditor.Model.t): string => {
+let menu_view = (~inject_menu, cell: Web.CellEditor.Model.t) => {
   let { editor, statics, context_menu, _ }: Web.CodeWithStatics.Model.t =
     cell.editor;
   Web.ContextMenu.view(
     ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-    ~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~inject_menu,
     ~syntax=editor.syntax,
     ~info_map=statics.info_map,
     ~elaborated=statics.elaborated,
     ~font_metrics=Web.FontMetrics.init,
     ~model=context_menu,
     editor.state.zipper,
-  )
+  );
+};
+
+let menu_text = cell =>
+  menu_view(~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore, cell)
   |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
   |> Virtual_dom_test_helpers.Node_helpers.inner_text;
-};
+
+let toggle_menu = (~probe_all, cell) =>
+  Web.CellEditor.Update.update(
+    ~settings=probe_all_settings(probe_all),
+    MainEditor(ContextMenu(Toggle)),
+    cell,
+  ).
+    model;
 
 /* The right click toggles the menu. Opened on a term typed since statics
    last ran, it offers what it would after the pause. */
 let menu_on_new_term = (~probe_all, ()) => {
   let (_, waiting) =
     typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
-  let toggle = cell =>
-    Web.CellEditor.Update.update(
-      ~settings=probe_all_settings(probe_all),
-      MainEditor(ContextMenu(Toggle)),
-      cell,
-    ).
-      model;
+  let toggle = toggle_menu(~probe_all);
   let after_pause =
     waiting
     |> calculate_cell(~probe_all, ~is_edited=false, ~statics_mode=Force)
@@ -645,6 +833,7 @@ let tests = [
   ("Autoprobe.BasicLet", basic_let_tests),
   ("Autoprobe.ParamAnchor", param_anchor_tests),
   ("Autoprobe.StepInto", step_into_tests),
+  ("Autoprobe.CalledDefinition", called_definition_tests),
   ("Autoprobe.NestedLet", nested_let_tests),
   ("Autoprobe.Seq", seq_tests),
   ("Autoprobe.FunctionSugar", function_sugar_tests),

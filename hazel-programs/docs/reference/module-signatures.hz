@@ -1,0 +1,187 @@
+# MODULE SIGNATURES #
+
+# See Modules for an introduction. This slide covers signature details and errors. #
+
+
+# 1. SIGNATURE DETAILS #
+
+# Write a signature in curly braces in type position. #
+# { let name : Type; type T = Type; module Name : Type } #
+# Name can have any type, including another signature. #
+# A final `;` leaves a hole that can declare more members. #
+# To keep only x, write { let x : Int } with no final `;`. #
+
+# Empty signature #
+module M : {} = {} in
+
+# Type members in a signature are checked #
+module M : {
+  type T = Int;
+  let x : T
+} = {
+  type T = Int;
+  let x = 4
+} in
+
+# Nested module declared in a signature #
+module Outer : {
+  module Inner : {let x : Int};
+  let y : Int
+} = {
+  module Inner = {let x = 1};
+  let y = 2
+} in
+let v = Outer.Inner.x + Outer.y in
+
+# Lowercase nested module in a signature #
+let outer : {let inner : {let x : Int}} = {let inner = {let x = 1}} in
+
+# 2. SIGNATURE ERRORS #
+
+# Error: member type doesn't match signature #
+module M : {let x : Int} = {let x = true} in
+
+# Error: one matching, one non-matching member #
+module M : {
+  let x : Int;
+  let y : Bool
+} = {
+  let x = 1;
+  let y = 2
+} in
+
+# Error: module is missing a required member #
+module M : {
+  let x : Int;
+  let y : Bool;
+  let z : String
+} = {
+  let x = 1;
+  let y = true
+} in
+
+# Error: a nested module missing a member #
+module Outer : {module Inner : {let x : Int; let y : Int}} = {
+  module Inner = {let x = 1}
+} in
+
+# Error: a destructured member with the wrong type #
+module P : {let a : Int; let b : Int} = {let (a, b) = (1, "s")} in
+
+# A hole binder may still bind the missing member: nothing is reported #
+module M : {let x : Int; let y : Int} = {let x = 1; let ? = 2} in
+
+# Error: empty module missing all members #
+module M : {
+  let x : Int;
+  let y : Bool
+} = {} in
+
+# Error: type member differs from the signature's #
+module M : {
+  type T = Int;
+  let x : T
+} = {
+  type T = Bool;
+  let x = true
+} in
+
+# Error: a member declared twice in a signature #
+let d : {let x : Int; let x : Bool} = {let x = 1} in
+
+# Error: a signature declares a member by name #
+let e : {let (a, b) : (Int, Int)} = {} in
+
+# Error: a hole-typed member is still required #
+let m : {let x : ?} = {let y = 1} in
+
+# A type variable passed into a signature that declares a type member #
+# of the same name keeps its meaning: the member does not capture it. #
+let f : poly a -> {type X = Int; let v : a -> Int} =
+  typfun a -> {type X = Int; let v = fun x -> 1} in
+let g = typfun X -> f@<X> in
+
+
+# 3. MEMBERS A SIGNATURE DOES NOT LIST #
+
+# A module written out as an argument may have extra members. #
+let greet = fun (m : {let name : String}) -> "hello " ++ m.name in
+let g1 = greet({let first = "Ada"; let name = first ++ "!"}) in
+
+# Error: a variable must have exactly the members, so that none is #
+# dropped unseen #
+module Bob = {let name = "Bob"; let email = "bob@example.com"} in
+let g2 = greet(Bob) in
+
+# Writing the signature at the module leaves out the others #
+let g3 = greet(Bob : {let name : String}) in
+module Named : {let name : String} = Bob in
+let g4 = greet(Named) in
+
+# Bob keeps all of its own #
+let e = Bob.email in
+
+# 4. TYPES THAT LOSE THEIR NAME #
+
+# An abstract type is named after its module, as in A.T. A value can #
+# outlive that name. Hazel still knows its type, but there is no way left #
+# to write it. #
+type Key = {
+  type T;
+  let make : Int -> T;
+  let read : T -> Int
+} in
+module A : Key = {
+  type T = Int;
+  let make(n) = n;
+  let read(k) = k
+} in
+
+# Local exists only inside this definition. The cursor inspector shows #
+# the type of lost with a name like Local~1a2.T. #
+let lost =
+  module Local : Key = A in
+  Local.make(1) in
+
+# Error: no module in scope has this type, so nothing can read it #
+let k1 = A.read(lost) in
+
+# If the module has another name that is still in scope, nothing is lost #
+let kept =
+  module Local = A in
+  Local.make(1) in
+let k2 = A.read(kept) in
+
+# Return the module together with the value to keep the type usable #
+let (m, key) =
+  module Local : Key = A in
+  (Local, Local.make(1)) in
+let k3 = m.read(key) in
+
+# A shadowed module has lost its name too #
+module B : Key = A in
+let old = B.make(1) in
+module B : Key = A in
+
+# Error: B is the second module here, and old belongs to the first #
+let k4 = B.read(old) in
+
+# Error: each call of a function makes a new Local, so its types must not #
+# leave the function #
+let f1 = fun (n : Int) ->
+  module Local : Key = A in
+  Local.make(n) in
+
+# Error: the same holds for the types of a parameter #
+let f2 = fun (k : Key) -> k.make(1) in
+
+# The module can leave the function together with the value #
+let f3 = fun (n : Int) ->
+  module Local : Key = A in
+  {module M = Local; let key = Local.make(n)} in
+let p = f3(1) in
+let k5 = p.M.read(p.key) in
+
+# Error: another call gives another module #
+let k6 = p.M.read(f3(2).key) in
+¿

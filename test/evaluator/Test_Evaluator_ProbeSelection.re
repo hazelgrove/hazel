@@ -6,20 +6,6 @@ open Poly;
 /* Probe sample-selection over real evaluator output (vs Test_SampleSelection's
  * hand-crafted unit data) — catches evaluator/selection mismatches. */
 
-let get_probes_map = (code: string): Id.Map.t(list(Sample.t)) => {
-  let (_term, elaborated, _info_map, targets) = parse_with_probes(code);
-  let (_, state) =
-    Evaluator.evaluate(
-      ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
-      elaborated,
-    );
-  EvaluatorState.get_probes(state);
-};
-
-let get_all_samples = (code: string): list(Sample.t) =>
-  get_probes_map(code) |> Id.Map.to_alist |> List.concat_map(~f=snd);
-
 let partition_by_depth =
     (samples: list(Sample.t)): (list(Sample.t), list(Sample.t)) =>
   List.partition_tf(
@@ -101,6 +87,24 @@ in ^^probe(f(1)); ^^probe(f(2)); ^^probe(f(3))|},
 ];
 
 let step_into_tests = [
+  test_case("There is nothing to step into in a constructor", `Quick, () =>
+    List.iter(
+      [
+        "type T = + C(Int) in ^^probe(C(1))",
+        "type T = + C(Int) in let f = C in ^^probe(f(1))",
+        "let f : poly a -> a -> Option(a) = Some in ^^probe(f@<Int>(1))",
+        /* A probe on it samples it once, however often it is called. */
+        "type T = + C(Int) in let f = ^^probe(C) in (f(1), f(2), f(3))",
+        "let f : poly a -> a -> Option(a) = ^^probe(Some) in (f@<Int>(1), f@<Bool>(true))",
+        "let f : poly a -> a -> Option(a) = Some in ^^probe(f@<Int>)(1)",
+      ],
+      ~f=code =>
+      switch (get_all_samples(code)) {
+      | [s] => check(bool, code, true, Option.is_none(s.args))
+      | samples => failf("%s: %d samples", code, List.length(samples))
+      }
+    )
+  ),
   test_case(
     "Step-into: inner samples visible after pin (regression)",
     `Quick,

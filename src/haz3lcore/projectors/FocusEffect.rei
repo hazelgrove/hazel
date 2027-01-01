@@ -8,6 +8,7 @@ type target =
   | Cell
   | Probe(Util.Id.t)
   | TextArea(string, int, int, string)
+  | TextAreaEdge(string, Util.Direction.t)
   | EditorIfMissing(Util.Id.t)
   | Stay(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 /* Focus this projector's element after the next render, in the cell that is
@@ -22,6 +23,7 @@ let is_on:
 let schedule_editor: unit => unit;
 let schedule_cell: unit => unit;
 let schedule_textarea: (Util.Id.t, int) => unit;
+let schedule_textarea_edge: (Util.Id.t, Util.Direction.t) => unit;
 /* Undo can remove a focused projector; return keyboard control to its editor. */
 let schedule_editor_if_missing: Uuidm.t => unit;
 let capture: unit => option(snapshot);

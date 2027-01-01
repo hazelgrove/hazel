@@ -1,3 +1,4 @@
+open Js_of_ocaml;
 open Haz3lcore;
 open Util;
 open Util.OptUtil.Syntax;
@@ -151,8 +152,9 @@ let type_annotation_data =
   };
 
 let jump_to_binding_data =
-    (ci: option(Language.Info.t)): list(Menu.item(command)) =>
-  switch (Option.bind(ci, ~f=Language.Info.get_binding_site)) {
+    (info_map: Language.Statics.Map.t, ci: option(Language.Info.t))
+    : list(Menu.item(command)) =>
+  switch (Option.bind(ci, ~f=Language.Statics.Map.binding_site_of(info_map))) {
   | Some(_) => [
       action_item(
         ~shortcut=Shortcuts.goto_definition,
@@ -175,7 +177,7 @@ let introduce_data =
       }),
     )
       when
-        Introduce.can_introduce_exp_type(Language.MatchedTyp.head(ctx, ana)) => [
+        Introduce.can_introduce_exp_type(Introduce.introduced_type(ctx, ana)) => [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",
@@ -198,6 +200,8 @@ let introduce_data =
         Action.Introduce,
       ),
     ]
+  /* As in Introduce.introduce: only these holes have an expected type to go
+     by. */
   | _ => []
   };
 
@@ -423,7 +427,7 @@ let get_sections =
   let ci = Indicated.ci_of(z, info_map);
   [
     /* Section 1: Navigation & Selection */
-    jump_to_binding_data(ci) @ select_current_term_data(),
+    jump_to_binding_data(info_map, ci) @ select_current_term_data(),
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
@@ -499,6 +503,69 @@ module WithContext = {
  * View
  * ============================================================ */
 
+/* A result cell isolates its descendants, so even a fixed menu can paint
+ * behind a neighbouring panel. Lift the backdrop and menu together, keeping
+ * the editor ancestor that FloatingElement uses for the caret coordinates. */
+module Layer =
+  Attr.Hooks.Make_js_of_ocaml({
+    module State = Unit;
+    module Input = {
+      type t = unit;
+      let sexp_of_t = Sexplib0.Sexp_conv.sexp_of_unit;
+      let combine = ((), ()) => ();
+    };
+    let init = ((), _) => ();
+    let show = el =>
+      if (JsUtil.connected(el)
+          && Js.Optdef.test(Js.Unsafe.get(el, "showPopover"))
+          && !Js.to_bool(el##matches(Js.string(":popover-open")))) {
+        Js.Unsafe.meth_call(el, "showPopover", [||]) |> ignore;
+        /* A closed popover has no box for the first layout pass. */
+        FloatingElement.update_all();
+      };
+    let on_mount = `Schedule_animation_frame(((), (), el) => show(el));
+    let update = (~old_input as (), ~new_input as (), (), el) => show(el);
+    let destroy = ((), (), _) => ();
+  });
+
+/* Whether a press landed on the backdrop itself (not the menu) outside
+ * the editor that owns the menu. */
+let press_outside_editor = (evt: Js.t(Dom_html.pointerEvent)): bool =>
+  switch (
+    Js.Opt.to_option(evt##.target),
+    Js.Opt.to_option(evt##.currentTarget),
+  ) {
+  | (Some(target), Some(layer)) when target == layer =>
+    switch (JsUtil.find_ancestor_with_class(layer, "code-editor")) {
+    | None => true
+    | Some(editor) =>
+      /* The editor rectangle can extend behind panels and clips. Skip
+       * the backdrop and ask which editor owns the first visible hit. */
+      let hits: Js.t(Js.js_array(Js.t(Dom_html.element))) =
+        Js.Unsafe.meth_call(
+          Dom_html.document,
+          "elementsFromPoint",
+          [|
+            Js.Unsafe.inject(evt##.clientX),
+            Js.Unsafe.inject(evt##.clientY),
+          |],
+        );
+      switch (Js.Optdef.to_option(Js.array_get(hits, 1))) {
+      | None => true
+      | Some(hit) =>
+        !
+          Option.exists(
+            Js.Opt.to_option(hit##closest(Js.string(".code-editor"))),
+            ~f=phys_equal(editor),
+          )
+      };
+    }
+  | (Some(_), Some(_))
+  | (Some(_), None)
+  | (None, Some(_))
+  | (None, None) => false
+  };
+
 /* The selected cell draws the menu, and no other. */
 let element_id = "editor-context-menu";
 
@@ -530,11 +597,31 @@ let view =
   } else {
     div(
       ~attrs=[
-        Attr.id(element_id),
-        Attr.classes(["context-menu", "nut-menu", "floating-fixed"]),
-        ...pos_attrs(caret_point, font_metrics),
+        Attr.classes(["context-menu-backdrop"]),
+        Attr.create("popover", "manual"),
+        Attr.create_hook("context-menu-layer", Layer.create()),
+        Attr.on_wheel_js_of_ocaml(evt =>
+          phys_equal(evt##.target, evt##.currentTarget)
+            ? inject_menu(Menu.Close) : Virtual_dom.Vdom.Effect.Ignore
+        ),
+        /* The document listener closes on capture. Only clicks within
+         * this editor should continue to its caret handler. */
+        Attr.on_pointerdown_js_of_ocaml(evt =>
+          press_outside_editor(evt)
+            ? Virtual_dom.Vdom.Effect.Stop_propagation
+            : Virtual_dom.Vdom.Effect.Ignore
+        ),
       ],
-      [div_c("group", [div_c("contents", menu_items)])],
+      [
+        div(
+          ~attrs=[
+            Attr.id(element_id),
+            Attr.classes(["context-menu", "nut-menu", "floating-fixed"]),
+            ...pos_attrs(caret_point, font_metrics),
+          ],
+          [div_c("group", [div_c("contents", menu_items)])],
+        ),
+      ],
     );
   };
 };
