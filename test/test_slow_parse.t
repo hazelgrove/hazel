@@ -39,7 +39,10 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   >   exercise: "((format 2)(data " + answers + "))"}});
   > write("submission.json", submission(exercise));
   > const bad = "(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ()))";
-  > write("mixed.json", submission(exercise.trimEnd().slice(0, -3) + bad + ")))"))'
+  > const append = entry => submission(exercise.trimEnd().slice(0, -3) + entry + ")))");
+  > write("mixed.json", append(bad));
+  > const self = "(Node (Just ((starter ()) (rule ()))) ((Node (Abbr (0)) ())))";
+  > write("self.json", append("(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ((trees (" + self + ")))))"))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
   $ node -p 'require("./grades.json")[0].report.overall.join("/")'
   0/4
@@ -59,6 +62,14 @@ The first answer would warn on evaluation, so only the refusal should appear.
   [1]
   $ cat result
   unchanged
+
+The first tree has no earlier deduction to refer to. Reject the reference
+before the first answer runs, even though the derivation record parses.
+
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json self.json >partial
+  Could not read exercise Evaluation Derivation.
+  [1]
+  $ test ! -s partial
 
 Both grading commands must refuse old formats before opening the output.
 

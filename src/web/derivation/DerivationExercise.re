@@ -678,6 +678,25 @@ module Saved = {
     rule_set: option(Language.RuleImage.rule_set),
     trees: abbr_trees(deduction),
   };
+
+  /* Verification looks up references among earlier trees. Validate that
+     invariant while the reader can still reject this answer by ID. */
+  let t_of_sexp = sexp => {
+    let saved = t_of_sexp(sexp);
+    List.iteri(saved.trees, ~f=(i, tree) =>
+      Tree.fold_deep(
+        (node, _) =>
+          switch (node) {
+          | Abbr.Abbr(Some(j)) when j < 0 || j >= i =>
+            Sexplib.Conv.of_sexp_error("Invalid derivation reference", sexp)
+          | Abbr(_)
+          | Just(_) => ()
+          },
+        tree,
+      )
+    );
+    saved;
+  };
 };
 
 let own_cell = (spec: spec, ~trees, pos: pos, starter) =>
