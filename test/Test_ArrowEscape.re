@@ -72,6 +72,70 @@ let not_collapsing = (z: Zipper.t) => {
     };
 };
 
+/* A palette command and its advertised chord are one operation. */
+let chord_runs_command = () => {
+  let settings = Settings.Model.init;
+  let act = (model, action) =>
+    CodeEditable.Update.update(~settings, action, model).model;
+  let press = (model, key) =>
+    switch (CodeEditable.View.dispatch_key(model, key)) {
+    | Action(action) => act(model, action)
+    | Escape(_)
+    | Copy
+    | Cut
+    | Paste
+    | Ignore => fail("the editor ignores the key")
+    };
+  let choose = (model, id: ShortcutAction.t) => {
+    let chosen = ref(None);
+    let inject =
+      Ui_effect.of_sync_fun(action => chosen := Some(act(model, action)));
+    let cursor =
+      CodeEditable.Selection.get_cursor_info(~inject, ~selection=(), model);
+    List.find_exn(cursor.contextual_actions, ~f=a => Poly.equal(a.id, id)).
+      update_action
+    |> Option.value_exn
+    |> Ui_effect.Expert.handle(~on_exn=raise);
+    Option.value_exn(chosen^);
+  };
+  List.iter(
+    [
+      (ShortcutAction.ExtendSelectionLeftByToken, "left", "ArrowLeft", "hel"),
+      (ExtendSelectionRightByToken, "right", "ArrowRight", "lo"),
+    ],
+    ~f=((id, name, arrow, selected)) => {
+      check(
+        option(string),
+        "advertised chord",
+        Some("alt+shift+" ++ name),
+        ShortcutAction.default_hotkey(id),
+      );
+      let shift = {
+        ...plain_key(arrow),
+        shift: Down,
+      };
+      let model = press(model_of(zipper("foo + hel¦lo")), shift);
+      let copied = (model: CodeEditable.Model.t) =>
+        Test_Editing.copied_text(model.editor.state.zipper);
+      check(string, "palette", selected, copied(choose(model, id)));
+      check(
+        string,
+        "keyboard",
+        selected,
+        copied(
+          press(
+            model,
+            {
+              ...shift,
+              alt: Down,
+            },
+          ),
+        ),
+      );
+    },
+  );
+};
+
 let check_collapses = (label: string, z: Zipper.t, key: Util.Key.t) => {
   check(bool, label ++ ": selected", false, Selection.is_empty(z.selection));
   check(
@@ -200,6 +264,11 @@ let tests = (
           ),
         );
       },
+    ),
+    test_case(
+      "the chord of a token selection runs the palette's command",
+      `Quick,
+      chord_runs_command,
     ),
     test_case(
       "dispatch_key collapses a selected whole buffer on any arrow", `Quick, () => {

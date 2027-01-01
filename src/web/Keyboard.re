@@ -20,8 +20,8 @@ let mouse_modifier_chunk =
   settings.selection_chunkiness ? BySmart : ByChar;
 
 /* Keyboard chunkiness. The keyboard favors fine control, so bare
- * Shift+Arrow is always char-level; holding the modifier (Alt/Ctrl)
- * switches to smart rounding. Independent of the mouse setting. */
+ * Shift+Arrow is always char-level; holding the modifier (Alt on Mac /
+ * Ctrl on PC) switches to smart rounding. Independent of the mouse setting. */
 let kbd_default_chunk: Action.chunkiness = ByChar;
 let kbd_modifier_chunk: Action.chunkiness = BySmart;
 
@@ -166,10 +166,10 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | "ArrowRight" => now(Move(Local(Right, ByToken)))
     | _ => None
     }
-  | { key: D(key), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Down, _ } =>
+  | { key: D(key), sys: PC, shift: Down, meta: Up, ctrl: Up, alt: Down, _ } =>
     switch (key) {
-    | "ArrowLeft" => now(Select(Resize(Local(Left, modif))))
-    | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
+    | "ArrowLeft" => now(Select(Resize(Local(Left, ByToken))))
+    | "ArrowRight" => now(Select(Resize(Local(Right, ByToken))))
     | _ => None
     }
   | _ => None
