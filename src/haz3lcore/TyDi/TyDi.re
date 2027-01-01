@@ -93,7 +93,9 @@ let tuple_position = (z: Zipper.t) => {
         }
       );
     (label, comma);
-  | _ => (false, false)
+  | (Convex, Convex)
+  | (Convex, Concave(_))
+  | (Concave(_), Convex) => (false, false)
   };
 };
 
