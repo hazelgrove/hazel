@@ -266,6 +266,29 @@ module OfForms = {
       };
     keyword ++ " " ++ body ++ " end";
   };
+  /* Valid groups which evaluation can erase, unlike groups around a hole. */
+  let grouped_quotation = {
+    let typ = oneof_list(["Num", "Bool", "Unit"]);
+    let types = {
+      let* a = typ;
+      let* b = typ;
+      let* c = typ;
+      let+ sum = bool;
+      sum
+        ? Printf.sprintf("of_alfa_typ %s + (%s + %s) end", a, b, c)
+        : Printf.sprintf("of_alfa_typ (%s + (rec a -> %s)) * %s end", a, b, c);
+    };
+    let props = {
+      let* sign = oneof_list([":", "=>", "<="]);
+      let* t = typ;
+      let* op = oneof_list(["/\\", "\\/", "==>"]);
+      let+ left = bool;
+      let p = Printf.sprintf("(x %s %s)", sign, t);
+      let (l, r) = left ? (p, "A") : ("A", p);
+      Printf.sprintf("of_prop %s %s %s end", l, op, r);
+    };
+    oneof([Programs.grouped_sum, types, props]);
+  };
   let gen = run(Exp, 0);
   let including_misplaced =
     oneof_weighted([(19, gen), (1, map(token, misplaced))]);
@@ -405,9 +428,65 @@ let misplaced_law =
     check_quotation(src)
   );
 
+/* Reading a displayed quotation again gives an unmarked term with the
+   same evaluated tree, even when redundant parentheses have gone. */
+let result_reads_as_quotation = src => {
+  let read = text => {
+    let seg = Test_RoundtripFuzz.typed(text);
+    let (infos, elab) =
+      StandaloneProgram.statics_and_elab(Test_RoundtripFuzz.program_of(seg));
+    if (marked(infos)) {
+      QCheck.Test.fail_reportf("marked quotation: %s (from %s)", text, src);
+    };
+    Test_Evaluator_Prelude.evaluate(elab);
+  };
+  let result = read(src);
+  let display = ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on);
+  let shown = ReadBack.shown_text(display, result);
+  Printed.equal.exp(result, read(shown))
+  || QCheck.Test.fail_reportf(
+       "result_reads_as_quotation: %s became %s",
+       src,
+       shown,
+     );
+};
+
+let grouped_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=120,
+    "a displayed quotation reads back as the same unmarked tree",
+    QCheck.make(~print=Fn.id, OfForms.grouped_quotation),
+    result_reads_as_quotation,
+  );
+
+/* A reader can recover the same tree with fewer parentheses. */
+let read_again_examples =
+  List.map(
+    [
+      "of_alfa_exp (1+(fun x -> x))+2 end",
+      "of_alfa_exp (-(if a then b else c))+1 end",
+      "of_alfa_typ (Num + (rec a -> Num)) * Bool end",
+      "of_alfa_typ (Num + Bool) * Num end",
+    ],
+    ~f=src =>
+    Alcotest.test_case(src, `Quick, () =>
+      ignore(result_reads_as_quotation(src))
+    )
+  );
+
 let quotation_examples =
   List.map(
     [
+      (true, "of_alfa_exp (01)+1/x end"),
+      (true, "of_alfa_typ (Num -> Bool) -> (1/a) end"),
+      (false, "of_alfa_exp (1+fun x -> x)+2 end"),
+      (false, "of_alfa_exp 1*(2+3)+4 end"),
+      (false, "of_alfa_typ Num + (Bool + Num) end"),
+      (false, "of_prop (x : Num) /\\ A end"),
+      (false, "of_prop A /\\ (x : Num) end"),
+      (false, "of_prop (x => Num) \\/ A end"),
+      (false, "of_prop A ==> (x <= Num) end"),
       (true, "of_alfa_exp 1.0 end"),
       (true, "of_alfa_typ (a),b end"),
       (true, "of_alfa_typ ((a,b),c) end"),
@@ -758,6 +837,8 @@ let tests = (
         };
       },
     )
+  @ read_again_examples
+  @ grouped_law
   @ misplaced_law
   @ [borrowed_prefix, ...quotation_examples]
   @ place_tests
