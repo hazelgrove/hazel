@@ -1836,7 +1836,9 @@ let prettify = (~width=?, ~settings=?, seg) =>
    neighbors in a segment. */
 let spaced = (prev: Piece.t, next: Piece.t): bool =>
   !(
-    Piece.is_comma(next)
+    is_unary_minus(prev)
+    && is_unsigned_number(next)
+    || Piece.is_comma(next)
     || Piece.is_semi(next)
     || Piece.is_dot(next)
     || Piece.is_dot(prev)

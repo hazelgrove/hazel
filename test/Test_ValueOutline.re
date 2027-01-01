@@ -936,6 +936,7 @@ let test_one_line_of_source = () =>
         "let x = 1 in let y = 2 in x + y",
       ),
       ("[1,\n\n  # two #\n  2]", "[1, # two # 2]"),
+      ("if true then -4 else 1 - 4", "if true then -4 else 1 - 4"),
     ],
     ~f=((source, expected)) =>
     check(
@@ -2615,6 +2616,11 @@ let whole_line_is_printed =
           ? !String.mem(actual, '\n')
             && has_strings(v, ~printed=expected, actual)
             && String.equal(squash(expected), squash(actual))
+            || QCheck.Test.fail_reportf(
+                 "printer: %s\noutline: %s",
+                 expected,
+                 actual,
+               )
           : String.equal(expected, actual)
             || QCheck.Test.fail_reportf(
                  "printer: %s\noutline: %s",
