@@ -1717,6 +1717,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "path arguments in a bare ascription",
           [
             "x : A(1)",
+            /* A(a=1) applies A to the one labeled entry with literal
+               path 1. A(1, 2) supplies two literal paths to A. */
+            "x : A(a=1)",
+            "x : A(_=1)",
+            "x : A(a=1, b=2)",
+            "x : A(1, 2)",
+            "x : A(a=B.x)",
+            "x : A(a=1, b=2).T",
             "x : Int(1)",
             "x : A@<B>",
             "x : A -> B(1)",
@@ -1731,13 +1739,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         gives_up_on_each_test(
           "an expression argument after a bare ascription",
-          [
-            "x : A(a=1)",
-            "x : A(_=1)",
-            "x : A()",
-            "x : A -> B()",
-            "let x : A() = 1 in 2",
-          ],
+          ["x : A()", "x : A -> B()", "let x : A() = 1 in 2"],
         ),
         gives_up_on_each_test(
           "an operator after an ascription's binder type or leading-plus sum",
