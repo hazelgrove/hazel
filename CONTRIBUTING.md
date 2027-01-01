@@ -209,8 +209,9 @@ run in parallel:
 - **Full tests** — the [whole suite on four machines](test/README.md#3-running-in-parallel),
   with one report. It runs in the merge queue, on `dev` if the queue didn't
   already pass the commit, and on demand via `.github/workflows/pre-land-full-tests.yml`.
-  When several pull requests land in a row, only the run of the newest commit on
-  `dev` finishes.
+  When several pull requests land in a row, the run in progress on `dev`
+  finishes, then the newest commit's run starts; runs waiting in between are
+  dropped.
   A new push to the PR branch cancels the pre-land runs of its older commits.
   Use `make test` to run the suite locally.
 
