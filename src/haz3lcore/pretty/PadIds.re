@@ -65,6 +65,9 @@ let pad_ids =
   List.map(~f=replace, truncated);
 };
 
+let body_ids = (~items: int, ids: list(Id.t)): int =>
+  items == 0 ? 1 : List.length(ids) == items + 1 ? items + 1 : items;
+
 let necessary_ids: Typ.t => int = ty =>
   switch (ty.term) {
   /* "()", "Void" and "{}" print from rep_id */
@@ -75,8 +78,8 @@ let necessary_ids: Typ.t => int = ty =>
   | TypTuple(tys) => List.length(tys) - 1
   /* one id per variant; the single-variant form prints from rep_id */
   | Sum(tys) => max(1, List.length(tys))
-  /* rep_id for the braces, then one id per `;` between items */
-  | Sig(s) => max(1, List.length(Sig.items(s)))
+  /* rep_id for the braces, then one id per `;`, including a written final one */
+  | Sig(s) => body_ids(~items=List.length(Sig.items(s)), ty.annotation.ids)
   /* one grout id between entries */
   | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
   /* every other form prints from rep_id alone */
