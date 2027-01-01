@@ -192,8 +192,7 @@ let same_forms = (z, d, n, token, remainder, merged, after, fail) =>
   };
 
 /* Unchanged independent neighbors keep their IDs through the splice. */
-let keeps_neighbors =
-    (original, result, token, remainder, at, reference, fail) => {
+let keeps_neighbors = (original, result, token, remainder, at, fail) => {
   /* Track independent neighbors through the splice. Retokenization
      can join their text and delimiter pairing can change ownership. */
   let delta = String.length(remainder) - String.length(token);
@@ -201,13 +200,7 @@ let keeps_neighbors =
     original,
     ~f=((i, id, t, compound)) => {
       let index = i > at ? i + delta : i;
-      let survives =
-        switch (reference) {
-        | None => true
-        | Some(ps) =>
-          List.mem(ps, (index, id, t, compound), ~equal=Poly.equal)
-        };
-      if (i != at && !compound && survives) {
+      if (i != at && !compound) {
         switch (List.find(result, ~f=((j, _, s, _)) => j == index && s == t)) {
         | Some((_, now, _, false)) when id != now => fail("lost ID of " ++ t)
         | Some(_)
@@ -287,7 +280,7 @@ let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
   };
 
   keeps_remainder();
-  keeps_neighbors(original, result, token, remainder, at, reference, fail);
+  keeps_neighbors(original, result, token, remainder, at, fail);
   after;
 };
 

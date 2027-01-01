@@ -215,7 +215,16 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
 
 /* Merge adjacent tokens, if possible, before settling the edit. */
 let merging =
-    (~grout_id=?, ~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root)
+    (
+      ~grout_id=?,
+      ~deleted,
+      ~is_step,
+      ~was: Segment.t,
+      ~settled,
+      ~d,
+      z: Zipper.t,
+      ~root,
+    )
     : Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
   (
@@ -237,7 +246,9 @@ let merging =
       )
     }
   )
-  |> recut(~d, ~root);
+  /* Deletions go straight to Reassociate, which recuts runs by
+     position. Retyping here can give unchanged neighbors fresh IDs. */
+  |> (deleted && !is_step ? Fn.id : recut(~d, ~root));
 };
 
 /* Settle with nothing selected, and select again what is left of what was. */
@@ -364,7 +375,7 @@ let settle =
       let selection = z.selection;
       let local =
         merge_tokens
-          ? merging(~grout_id?, ~deleted)
+          ? merging(~grout_id?, ~deleted, ~is_step)
           : around_caret(~grout_id?, ~deleted);
       let z =
         {
