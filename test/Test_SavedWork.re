@@ -1571,11 +1571,38 @@ let empty_chats = () => {
   );
 };
 
+let conflicting_lessons = () => {
+  let file = Test_LivePage.small_export(Off);
+  let id = List.hd_exn(TutorialSettings.lessons).id;
+  let tutorial =
+    TutorialsMode.Model.{
+      cur_exercise: id,
+      exercise_data: [
+        (id, [(YourImpl, Haz3lcore.PersistentZipper.of_text("5"))]),
+        (id, []),
+      ],
+    }
+    |> TutorialsMode.Store.sexp_of_exercise_export
+    |> Sexplib.Sexp.to_string;
+  save("scratch", 0, [("keep", "1")]);
+  let before = HazelDB.cache^;
+  reported("tutorial", () =>
+    Test_HazelDB.commit(() =>
+      import({
+        ...file,
+        tutorial,
+      })
+    )
+  );
+  check(bool, "no partial writes", true, phys_equal(before, HazelDB.cache^));
+};
+
 let row = (~speed=`Quick, name, f) =>
   test_case(name, speed, TestStore.with_clean_store(f));
 let tests = (
   "Saved work",
   [
+    row("a repeated lesson rejects the whole import", conflicting_lessons),
     row(
       "an aborted log import keeps the old log and a new import replaces it",
       log_transactions,

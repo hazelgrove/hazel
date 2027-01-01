@@ -156,6 +156,14 @@ let prepare_exercises =
   let available = id => Option.is_some(lookup(specs, id_of, id));
   let (restored, skipped) =
     List.partition_tf(rows, ~f=((id, _)) => available(id));
+  /* Each available id names one storage key. Two rows for it would
+     silently discard the first answer, even in a single transaction. */
+  if (List.contains_dup(
+        List.map(restored, ~f=fst),
+        ~compare=Haz3lcore.Id.compare,
+      )) {
+    failwith("Conflicting " ++ name ++ " ids");
+  };
   let missing = List.map(skipped, ~f=fst);
   let selected = available(current);
   () => {
