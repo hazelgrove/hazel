@@ -712,7 +712,8 @@ let run = (~branching=?, s, question): answer => {
   let asked = Hash_set.Poly.create();
   /* The new variables are from 0 up. One below was in the question from the start. */
   let next = ref(0);
-  /* Of those that are the self of two signatures, these. */
+  /* A fresh path is typed by the two enclosing signatures or by
+     the two domains of the arrows whose results are being compared. */
   let selves = Hashtbl.create((module Int));
   let used = ref(false);
   let same_path = {
@@ -841,7 +842,7 @@ let run = (~branching=?, s, question): answer => {
      that a binder made only its place counts. So it does of a self, or a type that comes
      back to itself would not, but for a function that is called and its argument: these
      are told by their types too ([unique], [tuple_argument]). The form of the signature
-     says which types in it are, whatever its variables are. Two arguments that are asked
+     or argument type tells which types these are. Two arguments that are asked
      for alone have these types as their [inputs]: a pair can agree at `?` and differ at
      Int. */
   and told_by = (a, b) => {
@@ -909,7 +910,10 @@ let run = (~branching=?, s, question): answer => {
       };
       switch (head1, head2) {
       | (Sig(_), Sig(_)) => Hashtbl.set(selves, ~key=next^, ~data=(a, b))
-      /* No other head has a self. */
+      | (Arrow(x, At_argument(_)), Arrow(y, _))
+      | (Arrow(x, _), Arrow(y, At_argument(_))) =>
+        Hashtbl.set(selves, ~key=next^, ~data=(x, y))
+      /* No other head introduces a fresh path. */
       | _ => ()
       };
       switch (parts(s, ~next, ~same_path, judgment, head1, head2)) {

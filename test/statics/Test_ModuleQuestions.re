@@ -162,7 +162,8 @@ let two_tuples = (~second, written) =>
      ));
 
 /* What was asked is remembered from the 50th head on. */
-let many = String.concat(~sep=", ", List.init(60, ~f=_ => "Int"));
+let padding = make => List.init(60, ~f=_ => make());
+let many = String.concat(~sep=", ", padding(() => "Int"));
 let in_a_long_one = (~second, x, y) => {
   let part = (kind, x) =>
     fmt("{let a : %s; let b : %s; let x : [f(%s).T]}", kind, kind, x);
@@ -183,6 +184,28 @@ let functions_in_a_long_one = (~second, x, y) => {
   "type S = {type T; let v : T} in\n"
   ++ "let a : ? = () in let b : ? = () in\n"
   ++ fmt("let h : %s -> %s = fun p -> p in 1", whole(x), whole(y));
+};
+
+/* Two arguments may coincide at the first domain only. The result
+   comparison in the second arrow must use its own domain. */
+let at_parameter = (kind, x) =>
+  fmt(
+    "(p:{let a:%s; let b:%s; let f:%s -> S}) -> [p.f(p.%s).T]",
+    kind,
+    kind,
+    kind,
+    x,
+  );
+let at_two_domains = second => {
+  let whole = x =>
+    fmt(
+      "(%s, %s, %s)",
+      many,
+      at_parameter("()", x),
+      at_parameter(second, x),
+    );
+  things
+  ++ fmt("let h : %s -> %s = fun p -> p in 1", whole("a"), whole("b"));
 };
 
 let signatures = [
@@ -220,6 +243,15 @@ let signatures = [
     two_signatures(of_units, of_units)
     ++ "let p : A = ({let a = (); let b = (); let x = f(a).v}, {let a = (); let b = (); let x = f(a).v}) in\n"
     ++ "let (_, w) = h(p) in f(w.b).show(w.x)",
+    "1",
+  ),
+  refused(
+    "the arguments can differ in the second arrow",
+    at_two_domains("Int"),
+  ),
+  runs(
+    "both arrows have arguments of a single value",
+    at_two_domains("()"),
     "1",
   ),
 ];
@@ -299,6 +331,7 @@ type ty =
   | List(ty)
   | Pair(ty, ty)
   | Arrow(ty, ty)
+  | From_parameter(kind, bool)
   | Use(family, ty)
   | Sig(kind, list(ty));
 
@@ -319,6 +352,13 @@ let families = {
   ++ family("E", "?", "Int");
 };
 
+let field_type =
+  fun
+  | Unit => "()"
+  | Number => "Int"
+  | Two_fields => "(x=Int, y=Int)"
+  | Three_fields => "(x=Int, y=Int, z=Int)";
+
 let rec written = ty =>
   switch (ty) {
   | Int => "Int"
@@ -331,16 +371,12 @@ let rec written = ty =>
   | List(a) => fmt("[%s]", written(a))
   | Pair(a, b) => fmt("(%s, %s)", written(a), written(b))
   | Arrow(a, b) => fmt("(%s -> %s)", written(a), written(b))
+  | From_parameter(kind, first) =>
+    at_parameter(field_type(kind), first ? "a" : "b")
   | Use(D, a) => fmt("D(%s)", written(a))
   | Use(E, a) => fmt("E(%s)", written(a))
   | Sig(kind, items) =>
-    let kind =
-      switch (kind) {
-      | Unit => "()"
-      | Number => "Int"
-      | Two_fields => "(x=Int, y=Int)"
-      | Three_fields => "(x=Int, y=Int, z=Int)"
-      };
+    let kind = field_type(kind);
     let item = (i, ty) => fmt("; let m%d : %s", i, written(ty));
     fmt(
       "{ type T; let a : %s; let b : %s%s }",
@@ -394,7 +430,8 @@ let rec map_ty = (f, ty) => {
     | Bool
     | Hole
     | Own
-    | Made_from(_) => ty
+    | Made_from(_)
+    | From_parameter(_) => ty
     | List(a) => List(go(a))
     | Pair(a, b) => Pair(go(a), go(b))
     | Arrow(a, b) => Arrow(go(a), go(b))
@@ -412,6 +449,7 @@ let gen_near = (ty): Gen.t(ty) =>
           ? part
           : (
             switch (part) {
+            | From_parameter(k, first) => From_parameter(k, !first)
             | Made_from(A) => Made_from(B)
             | Made_from(B | Fields_of_a) => Made_from(A)
             | Use(D, a) => Use(E, a)
@@ -441,6 +479,7 @@ let at_kind = (kind, ty) => {
   map_ty(
     fun
     | Sig(_, items) => Sig(kind, items)
+    | From_parameter(_, first) => From_parameter(kind, first)
     | Made_from(Fields_of_a) => Made_from(has_fields ? Fields_of_a : B)
     | (
         Int | Bool | Hole | Own | Made_from(A | B) | List(_) | Pair(_) |
@@ -458,7 +497,11 @@ type drawn = {
 };
 let gen_drawn: Gen.t(drawn) =
   Gen.(
-    let* a = gen_sig(2);
+    let* a =
+      oneof_weighted([
+        (5, gen_sig(2)),
+        (1, map2((k, first) => From_parameter(k, first), gen_kind, bool)),
+      ]);
     let* b = gen_near(a);
     let+ kind = gen_kind;
     {
@@ -477,9 +520,9 @@ let print_drawn = ({ one: (a, b), other: (c, d) }) =>
 /* Where the definitions are in scope */
 let in_scope = lazy(fst(Laws.Show.last(families ++ "let it = 1 in it")));
 
-let type_law = (~count, name, holds) =>
+let type_law = (~quick=3, ~count, name, holds) =>
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick,
     ~count,
     ~parts=count / 250,
     name,
@@ -498,6 +541,21 @@ let below = (ctx, a, b) =>
   | Stopped => false
   };
 
+/* A pair of result questions has to agree with asking each on its own.
+   At arrows, put them where the comparison remembers its questions. */
+let consistent_in_pairs = (ctx, (a, b), (c, d)) => {
+  let pair = (x, y) => {
+    let entries: list(TupleEntry.t(Typ.t)) = [Unlabeled(x), Unlabeled(y)];
+    let before: list(TupleEntry.t(Typ.t)) =
+      Typ.is_arrow(x)
+        ? padding(() => Grammar.Unlabeled(Typ.fresh_atom(Int))) : [];
+    Typ.temp(Prod(before @ entries));
+  };
+  let parts = consistent(ctx, a, b) && consistent(ctx, c, d);
+  Bool.equal(parts, consistent(ctx, pair(a, c), pair(b, d)))
+  && Bool.equal(parts, consistent(ctx, pair(c, a), pair(d, b)));
+};
+
 let type_laws =
   List.concat([
     type_law(
@@ -505,14 +563,10 @@ let type_laws =
       Bool.equal(consistent(ctx, a, b), consistent(ctx, b, a))
     ),
     type_law(
+      ~quick=2,
       ~count=2000,
       "Two pairs are consistent just if their parts are, in either order",
-      (ctx, (a, b), (c, d)) => {
-        let pair = (x, y) => Typ.temp(Prod([Unlabeled(x), Unlabeled(y)]));
-        let parts = consistent(ctx, a, b) && consistent(ctx, c, d);
-        Bool.equal(parts, consistent(ctx, pair(a, c), pair(b, d)))
-        && Bool.equal(parts, consistent(ctx, pair(c, a), pair(d, b)));
-      },
+      consistent_in_pairs,
     ),
     type_law(
       ~count=2000,
