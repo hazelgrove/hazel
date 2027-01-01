@@ -26,6 +26,13 @@ open OptUtil.Syntax;
 /* Get the root term ID from a segment, if it's a well-formed term */
 let seg_root_id = Segment.root_id_opt;
 
+let init_as =
+    (~sort: Sort.t, kind: ProjectorCore.Kind.t, seg: Base.segment)
+    : option(syntax) =>
+  Option.bind(MakeTerm.for_projection_as(~sort, seg), ~f=any =>
+    ProjectorInit.init(kind, Segment.parenthesize(~sort, seg), any)
+  );
+
 /* Initialize a projector on a segment. For projectors with
  * elaborate_syntax=true, if the raw syntax doesn't pass init,
  * validates against the elaborated form but stores the original

@@ -55,7 +55,7 @@
   stroke: var(--border-success) !important;
 }
 .code-deco .refractors svg path.child-line.statics {
-  stroke: var(--statics-arm) !important;
+  stroke: var(--joint-ink) !important;
 }
 .code-deco .refractors svg path.child-line.repl {
   stroke: var(--border-success-muted) !important;
@@ -70,10 +70,6 @@
   fill: var(--exp-base) !important;
 }
 
-.code-deco .refractors svg.shard.refractor-indicated path {
-  opacity: 0.4;
-}
-
 .code-deco .refractors svg.shard.indicated {
   filter: drop-shadow(var(--off-x) var(--off-y) var(--blur) var(--shadow-success));
 }
@@ -86,17 +82,18 @@
   z-index: 2;
 }
 
-.refractors .child-line {
-  /* To make it align to shard shadows */
-  translate: 0 0.02px;
+.value-probe {
+  --joint-ink: var(--border-success);
 }
 
-.indication-refractored svg.shard.indicated > path {
-  fill: var(--exp-base);
+.indication-refractored {
+  display: none;
 }
 
-.indication-refractored.statics svg.shard.indicated > path {
-  fill: var(--main-base);
+.refractors .child-line.probe-frame {
+  stroke-width: 1.25px;
+  stroke-dasharray: 5 3;
+  stroke-linecap: butt;
 }
 
 /* INLINE VIEW */

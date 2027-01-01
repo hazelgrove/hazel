@@ -46,6 +46,10 @@ let problem_status_view = (~globals: Globals.t, ci: Language.Info.t): Node.t => 
   let globals = {
     ...globals,
     inert_type_sources: true,
+    settings: {
+      ...globals.settings,
+      inspector_expanded: false,
+    },
   };
   switch (ci) {
   /* Warnings share one rendering across all sorts. Errors take precedence. */

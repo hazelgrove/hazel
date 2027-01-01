@@ -35,6 +35,7 @@ let render = (entry: Ctx.entry): string =>
          |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
          |> String.strip
        )
+    |> List.filter(~f=column => !String.is_empty(column))
     |> String.concat(~sep=" ")
   /* Any other layout is not the one-entry panel under test. */
   | _ => fail("the context panel shows one entry")

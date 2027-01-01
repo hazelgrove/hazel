@@ -104,13 +104,13 @@ let apply =
     );
 
   latest_page := Some(model'.model.current.current);
-  if (updated.is_edit) {
+  if (updated.is_edit || updated.historic) {
     schedule_autosave(
       BonsaiUtil.Alarm.Action.SetAlarm(
         Core.Time_ns.add(Core.Time_ns.now(), Core.Time_ns.Span.of_sec(1.0)),
       ),
     );
-  } else {
+  } else if (!Poly.equal(action, Page.Update.JointRefresh)) {
     schedule_autosave(
       BonsaiUtil.Alarm.Action.SnoozeAlarm(
         Core.Time_ns.add(Core.Time_ns.now(), Core.Time_ns.Span.of_sec(1.0)),
@@ -247,6 +247,7 @@ let start = default_model => {
             SetFontMetrics({
               row_height,
               col_width,
+              short_rows: [],
             }),
           ),
         );

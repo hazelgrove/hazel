@@ -138,6 +138,7 @@ let padding_nodes =
              FontMetrics.{
                col_width: font_metrics.col_width *. chip_font_scale,
                row_height: font_metrics.row_height *. chip_font_scale,
+               short_rows: [],
              },
              shape,
            ))
@@ -244,12 +245,17 @@ let flagpole_geometry =
   let (side, shape) =
     Option.value(caret_form, ~default=(Direction.Right, None));
   let (edge_left, edge_width) = CaretDec.top_edge(side, shape);
-  let top = flagpole_top(~row, ~row_height=font_metrics.row_height);
+  let bottom = FontMetrics.top_of(font_metrics, float_of_int(row));
+  let top =
+    flagpole_top(~row, ~row_height=font_metrics.row_height)
+    +. bottom
+    -. float_of_int(row)
+    *. font_metrics.row_height;
   {
     top,
     left: (float_of_int(col) +. edge_left) *. font_metrics.col_width,
     width: edge_width *. font_metrics.col_width,
-    height: float_of_int(row) *. font_metrics.row_height -. top,
+    height: bottom -. top,
   };
 };
 
@@ -308,7 +314,7 @@ let chip_view =
     )
     : Node.t => {
   let x = float_of_int(col) *. font_metrics.col_width;
-  let y = float_of_int(row) *. font_metrics.row_height;
+  let y = FontMetrics.top_of(font_metrics, float_of_int(row));
   let body_left =
     switch (at_caret, caret_form) {
     | (true, Some((side, shape))) =>

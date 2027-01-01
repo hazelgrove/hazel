@@ -193,12 +193,36 @@ let view =
 
   let measure_of = p => Measured.find_p(~msg="Text", p, measured);
 
+  let breaks = (~row: int, ~count: int): list(Node.t) =>
+    switch (count, FontMetrics.short_row(font_metrics, row + 1)) {
+    | (2, Some(height)) => [
+        span(
+          ~attrs=[
+            Attr.create(
+              "style",
+              Printf.sprintf("display: block; height: %fpx;", height),
+            ),
+          ],
+          [],
+        ),
+      ]
+    | _ => [Node.text(String.make(count, '\n'))]
+    };
+
   let of_secondary = (secondary: Secondary.t) =>
     switch (secondary.content) {
     | Whitespace(str) when String.equal(str, Token.linebreak) =>
-      let indent = measure_of(Secondary(secondary)).last.col;
-      let token = whitespace_token(DeferredLinebreaks.of_secondary(), indent);
-      Node.text(lb_icon ++ token);
+      let measure = measure_of(Secondary(secondary));
+      let count = DeferredLinebreaks.of_secondary();
+      Option.is_none(
+        FontMetrics.short_row(font_metrics, measure.origin.row + 1),
+      )
+        ? Node.text(lb_icon ++ whitespace_token(count, measure.last.col))
+        : span(
+            [Node.text(lb_icon)]
+            @ breaks(~row=measure.origin.row, ~count)
+            @ [Node.text(String.make(measure.last.col, ' '))],
+          );
     | Whitespace(str) when String.equal(str, Token.space) =>
       Node.text(ws_icon)
     | Whitespace(_) => failwith("Code: Unrecognized Secondary")
@@ -212,11 +236,10 @@ let view =
           (
             i == 0
               ? []
-              : [
-                Node.text(
-                  String.make(DeferredLinebreaks.of_secondary(), '\n'),
-                ),
-              ]
+              : breaks(
+                  ~row=measure_of(Secondary(secondary)).origin.row,
+                  ~count=DeferredLinebreaks.of_secondary(),
+                )
           )
           @ [comment_text(~font_metrics, cls, line)]
         )

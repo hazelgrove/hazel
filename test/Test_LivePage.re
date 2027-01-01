@@ -64,6 +64,7 @@ let gen_steps = (~log_imports: bool): QCheck.Gen.t(list(step)) => {
               SetFontMetrics({
                 row_height: size *. 2.,
                 col_width: size,
+                short_rows: [],
               }),
             ),
           oneof_list([9., 12.]),
@@ -454,6 +455,7 @@ let calculate_crash_keeps_live_state = () => {
     font_metrics: {
       row_height: 24.5,
       col_width: 9.6,
+      short_rows: [],
     },
     meta_down: true,
     visible_rows:
@@ -463,6 +465,7 @@ let calculate_crash_keeps_live_state = () => {
       }),
     settings_filter: "probe",
     type_sources: Globals.TypeSources.init,
+    context_unfolded: [],
   };
   let page = page_of(previous) |> Page.Model.with_live(live);
   /* No tutorial has this index, so calculating it raises. */

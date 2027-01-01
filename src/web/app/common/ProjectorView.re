@@ -34,6 +34,7 @@ module ViewCache = {
     secondary_icons: bool,
     settings_version: int,
     open_menu: option((string, Menu.state)),
+    marks_version: int,
     status: View.status,
     model: string,
     actions: ref(Actions.t),
@@ -90,6 +91,7 @@ module ViewCache = {
       && e.secondary_icons == settings.secondary_icons
       && e.settings_version == ProbeProj.Settings.version^
       && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
+      && e.marks_version == JointProbeMarks.version^
       && Poly.equal(e.status, status)
       && String.equal(e.model, model);
     switch (
@@ -380,6 +382,7 @@ let simple_code =
       segment,
     )
     : Node.t => {
+  let font_metrics = FontMetrics.plain(font_metrics);
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
   let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
@@ -600,6 +603,7 @@ let mk_view =
         secondary_icons: settings.secondary_icons,
         settings_version: ProbeProj.Settings.version^,
         open_menu: OpenMenu.of_probe(p.id),
+        marks_version: JointProbeMarks.version^,
         status,
         model: p.model,
         actions,

@@ -156,6 +156,7 @@ module Live = {
     /* the settings panel's filter text */
     settings_filter: string,
     type_sources: TypeSources.t,
+    context_unfolded: list(string),
   };
 
   let init = {
@@ -164,6 +165,7 @@ module Live = {
     visible_rows: None,
     settings_filter: "",
     type_sources: TypeSources.init,
+    context_unfolded: [],
   };
 };
 
@@ -211,6 +213,7 @@ module Action = {
     | ClearTypeSources
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
+    | ToggleContextUnfold(string)
     | RethrowException
     | ClearException
     | RestoreLastKnownGood;
@@ -227,6 +230,8 @@ module Model = {
     color_highlights: option(ColorSteps.colorMap),
     inert_type_sources: bool,
     type_sources_of: list(Haz3lcore.Id.t) => list(Haz3lcore.Id.t),
+    joint_highlights: list((Util.Id.t, list(string))),
+    joint_highlight_class: list(string),
     // Other:
     inject_global: Action.t => Ui_effect.t(unit),
     /* inject_global is not really part of the model, but added here for
@@ -243,6 +248,8 @@ module Model = {
     color_highlights: None,
     inert_type_sources: false,
     type_sources_of: Fn.id,
+    joint_highlights: [],
+    joint_highlight_class: [],
     inject_global: _ =>
       failwith("Cannot use inject_global outside of the main view function!"),
     get_log_count: _ =>

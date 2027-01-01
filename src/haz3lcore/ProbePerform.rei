@@ -64,3 +64,20 @@ let go:
   Zipper.t;
 let refractor_kind: (Language.Id.t, Zipper.t) => option(ProjectorCore.Kind.t);
 let can_probe: (Language.Id.t, Language.Statics.Map.t) => bool;
+let statics_probes: (Id.t, Zipper.t) => option(list(TypeProj.probe));
+let put_statics: (Id.t, list(TypeProj.probe), Zipper.t) => Zipper.t;
+let statics_side_shown: (Id.t, Action.statics_side, Refractors.t) => bool;
+let remove_dynamic_type: (Id.t, Zipper.t) => Zipper.t;
+let set_statics:
+  (
+    list(
+      (
+        Id.t,
+        Language.Slicer.side,
+        option((bool, list(Language.TypFold.t))),
+      ),
+    ),
+    Language.Statics.Map.t,
+    Zipper.t
+  ) =>
+  Zipper.t;

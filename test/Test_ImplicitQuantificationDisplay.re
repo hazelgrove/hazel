@@ -40,6 +40,16 @@ let mk_globals =
   );
 };
 
+let draw_probe_types = (globals: Web.Globals.t): unit => {
+  Web.JointSlicing.live := None;
+  Web.SliceType.draw_in_probes(
+    ~globals,
+    ~held=[],
+    ~pick=(_, _) => Ui_effect.Ignore,
+    ~menu=(_, _, _, _) => Ui_effect.Ignore,
+  );
+};
+
 let inspect_exp =
     (~show_implicit_quantifiers: bool, ~show_type_colon=?, info: Info.exp)
     : H.t => {
@@ -1936,6 +1946,8 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         let (info_map, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
         let render_type_proj = (~show_implicit_quantifiers: bool) => {
+          let globals = mk_globals(~show_implicit_quantifiers, ());
+          draw_probe_types(globals);
           let syntax =
             CachedSyntax.mk(
               ~show_implicit_quantifiers,
@@ -1965,7 +1977,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
             Web.ProjectorView.mk_view(
               _ => Ui_effect.Ignore,
               Ui_effect.Ignore,
-              ~globals=mk_globals(~show_implicit_quantifiers, ()),
+              ~globals,
               pd,
               [pd.p.id],
             );

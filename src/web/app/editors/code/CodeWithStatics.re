@@ -199,8 +199,17 @@ module Update = {
           )
         )
       };
+    let type_probes_lack_statics =
+      settings.statics
+      && Id.Map.is_empty(statics.info_map)
+      && List.exists(
+           editor.state.zipper.refractors.manuals,
+           ~f=((_, { kind, _ }: Refractors.entry)) =>
+           ProjectorCore.Kind.equal(kind, Statics)
+         );
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      || type_probes_lack_statics
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;
@@ -272,7 +281,12 @@ module View = {
   type event;
 
   let view =
-      (~globals, ~overlays: list(Node.t)=[], ~cull=false, model: Model.t) => {
+      (
+        ~globals: Globals.t,
+        ~overlays: list(Node.t)=[],
+        ~cull=false,
+        model: Model.t,
+      ) => {
     let {
       editor:
         {
@@ -291,6 +305,17 @@ module View = {
         },
       _,
     }: Model.t = model;
+    let globals: Globals.t = {
+      ...globals,
+      live: {
+        ...globals.live,
+        font_metrics:
+          FontMetrics.with_short_rows(
+            model.editor.syntax.short_rows,
+            globals.live.font_metrics,
+          ),
+      },
+    };
     let info_map = model.statics.info_map;
     let refine_sort = (id, mold_out) =>
       Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);

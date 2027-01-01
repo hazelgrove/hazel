@@ -28,6 +28,7 @@ open Poly;
 
 let font_metrics: FontMetrics.t = {
   row_height: 20.0,
+  short_rows: [],
   col_width: 10.0,
 };
 

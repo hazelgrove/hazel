@@ -663,9 +663,13 @@ let svg_of_group =
             sprintf(
               "position: absolute; left: %fpx; top: %fpx; width: %fpx; height: %fpx;",
               bb.min_col *. font_metrics.col_width,
-              float_of_int(bb.min_row) *. font_metrics.row_height,
+              FontMetrics.top_of(font_metrics, float_of_int(bb.min_row)),
               width_f *. font_metrics.col_width,
-              height_f *. font_metrics.row_height,
+              FontMetrics.top_of(
+                font_metrics,
+                float_of_int(bb.min_row) +. height_f,
+              )
+              -. FontMetrics.top_of(font_metrics, float_of_int(bb.min_row)),
             ),
           ),
           Attr.create(
@@ -925,28 +929,6 @@ let selection_expanded =
     },
   );
 
-let indicated_refractor =
-    (
-      ~measured: Measured.t,
-      ~shape_map: ProjectorCore.Shape.Map.t,
-      ~font_metrics: FontMetrics.t,
-      ~kind: ProjectorCore.Kind.t,
-      seg: Segment.t,
-    ) => {
-  let kind_cls = ProjectorCore.Kind.name(kind);
-  div_c(
-    "refractor-backing",
-    of_segment(
-      ~measured,
-      ~shape_map,
-      ~font_metrics,
-      ~shape_init=Some(Convex),
-      ~clss=["refractor-indicated", kind_cls],
-      seg,
-    ),
-  );
-};
-
 let color =
     (
       ~syntax: CachedSyntax.t,
@@ -1099,7 +1081,11 @@ let colors =
             ? color_tile(
                 ~syntax,
                 ~font_metrics,
-                ["highlight-code-" ++ c],
+                [
+                  "highlight-code-" ++ c,
+                  ...Haz3lcore.JointProbeMarks.faded^(id)
+                       ? ["source-faded"] : [],
+                ],
                 id,
               )
             : color(~syntax, ~font_metrics, ["highlight-code-" ++ c], id),
@@ -1157,6 +1143,229 @@ let pending =
   };
 };
 
+let joint_edge_filter = (hue: string): Virtual_dom.Vdom.Node.t => {
+  open Virtual_dom.Vdom;
+  let el = (tag, attrs, children) =>
+    Node.create_svg(
+      tag,
+      ~attrs=List.map(attrs, ~f=((k, v)) => Attr.create(k, v)),
+      children,
+    );
+  el(
+    "svg",
+    [
+      ("class", "joint-edge-defs " ++ hue),
+      ("width", "0"),
+      ("height", "0"),
+    ],
+    [
+      el(
+        "filter",
+        [
+          ("id", "joint-edge-" ++ hue),
+          ("filterUnits", "userSpaceOnUse"),
+          ("x", "-200"),
+          ("y", "-200"),
+          ("width", "8000"),
+          ("height", "40000"),
+          ("color-interpolation-filters", "sRGB"),
+        ],
+        [
+          el(
+            "feMorphology",
+            [
+              ("in", "SourceAlpha"),
+              ("operator", "dilate"),
+              ("radius", "2 0"),
+              ("result", "bridged"),
+            ],
+            [],
+          ),
+          el(
+            "feMorphology",
+            [
+              ("in", "bridged"),
+              ("operator", "erode"),
+              ("radius", "2 0"),
+              ("result", "solid"),
+            ],
+            [],
+          ),
+          el(
+            "feMorphology",
+            [
+              ("in", "solid"),
+              ("operator", "dilate"),
+              ("radius", "1.4 0"),
+              ("result", "wide"),
+            ],
+            [],
+          ),
+          el(
+            "feComposite",
+            [
+              ("in", "wide"),
+              ("in2", "solid"),
+              ("operator", "out"),
+              ("result", "rim"),
+            ],
+            [],
+          ),
+          el("feFlood", [("class", "joint-edge-ink")], []),
+          el(
+            "feComposite",
+            [("in2", "rim"), ("operator", "in"), ("result", "edge")],
+            [],
+          ),
+          el(
+            "feComponentTransfer",
+            [("in", "SourceGraphic"), ("result", "fill")],
+            [el("feFuncA", [("type", "linear"), ("slope", "0.65")], [])],
+          ),
+          el(
+            "feMerge",
+            [],
+            [
+              el("feMergeNode", [("in", "fill")], []),
+              el("feMergeNode", [("in", "edge")], []),
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
+};
+
+let joint_gaps =
+    (marked: Id.Set.t, seg: Segment.t): list((ShardDec.tip, Segment.t)) => {
+  let right = (p: Piece.t): ShardDec.tip =>
+    Option.map(Piece.nibs(p), ~f=((_, r: Nib.t)) => r.shape);
+  let rec go = (left: ShardDec.tip, closed: bool, seg: Segment.t) => {
+    let emit = (prev: ShardDec.tip, run) =>
+      switch (prev, run) {
+      | (Some(_), [_, ..._]) => [(prev, List.rev(run))]
+      | _ => []
+      };
+    let (prev, run, acc) =
+      List.fold(
+        seg, ~init=(left, [], []), ~f=((prev, run, acc), p: Piece.t) =>
+        switch (p) {
+        | Secondary(w) when Secondary.is_space(w) =>
+          Option.is_none(prev)
+            ? (prev, run, acc) : (prev, [p, ...run], acc)
+        | Tile(t) when Id.Set.mem(marked, t.id) =>
+          let inner =
+            List.concat(
+              List.mapi(t.children, ~f=(i, c) =>
+                go(right(Tile(Tile.shard_of(t, i))), true, c)
+              ),
+            );
+          (right(p), [], acc @ emit(prev, run) @ inner);
+        | Tile(t) =>
+          let inner = List.concat_map(t.children, ~f=c => go(None, false, c));
+          (None, [], acc @ inner);
+        | Projector(pr) when Id.Set.mem(marked, pr.id) => (
+            right(p),
+            [],
+            acc @ emit(prev, run),
+          )
+        | _ => (None, [], acc)
+        }
+      );
+    closed ? acc @ emit(prev, run) : acc;
+  };
+  go(None, false, seg);
+};
+
+let joint_layers =
+    (
+      ~font_metrics: FontMetrics.t,
+      ~syntax: CachedSyntax.t,
+      ~hue: list(string),
+      marks: list((Id.t, list(string))),
+    )
+    : (Node.t, Node.t) => {
+  let own =
+    List.filter(marks, ~f=((_, clss)) =>
+      List.mem(clss, "joint-own", ~equal=String.equal)
+    );
+  let gaps = (~clss, marks) =>
+    List.concat_map(
+      joint_gaps(Id.Set.of_list(List.map(marks, ~f=fst)), syntax.segment),
+      ~f=((shape_init, run)) =>
+      of_segment(
+        ~measured=syntax.measured,
+        ~shape_map=syntax.shape_map,
+        ~font_metrics,
+        ~shape_init,
+        ~clss,
+        run,
+      )
+    );
+  let is_source = c => String.equal(c, "joint-qsrc");
+  let outlined =
+    List.filter(marks, ~f=((_, clss)) => List.exists(clss, ~f=is_source));
+  let layer = (name, nodes) =>
+    div_c(String.concat(~sep=" ", [name, ...hue]), nodes);
+  let fills =
+    layer(
+      "joint-highlights",
+      List.concat_map(marks, ~f=((id, clss)) =>
+        color_tile(~syntax, ~font_metrics, clss, id)
+      )
+      @ gaps(~clss=["joint-hl", "joint-gap"], marks)
+      @ (
+        switch (own) {
+        | [] => []
+        | [(_, clss), ..._] =>
+          gaps(
+            ~clss=[
+              "joint-gap",
+              ...List.filter(clss, ~f=c => !String.equal(c, "joint-qsrc")),
+            ],
+            own,
+          )
+        }
+      ),
+    );
+  let outlines =
+    layer(
+      "joint-outlines",
+      List.concat_map(outlined, ~f=((id, clss)) =>
+        color_tile(~syntax, ~font_metrics, clss, id)
+      ),
+    );
+  (fills, outlines);
+};
+
+let joint_hues = ["probe-syn", "probe-ana", "probe-mixed"];
+
+let joint =
+    (
+      ~font_metrics: FontMetrics.t,
+      ~syntax: CachedSyntax.t,
+      ~hue: list(string),
+      marks: list((Id.t, list(string))),
+    ) => {
+  let hue_of = clss =>
+    List.find(joint_hues, ~f=h => List.mem(clss, h, ~equal=String.equal));
+  let group = h =>
+    List.filter(marks, ~f=((_, clss)) =>
+      Option.equal(String.equal, hue_of(clss), h)
+    );
+  let layers = (hue, marks) =>
+    List.is_empty(marks)
+      ? None : Some(joint_layers(~font_metrics, ~syntax, ~hue, marks));
+  let groups =
+    [(hue, group(None))]
+    @ List.map(joint_hues, ~f=h => ([h], group(Some(h))));
+  let (fills, outlines) =
+    List.filter_map(groups, ~f=((hue, marks)) => layers(hue, marks))
+    |> List.unzip;
+  div_c("joint-layers", fills @ outlines);
+};
+
+/* `predicted_reuse` is the ReusePass plan (not the accumulating cache). */
 let incr_eval =
     (
       ~font_metrics: FontMetrics.t,

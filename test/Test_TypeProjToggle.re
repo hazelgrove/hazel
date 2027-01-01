@@ -1,6 +1,6 @@
-/* The type probe's mode glyph (⇐ ⇒ ⇓ ↔) as rendered: a click on it cycles the
-   reading, and its dblclick stops at the glyph, short of the offside's own
-   toggle. */
+/* The type probe's mode glyph (⇐ ⇒ ⇓) as rendered: a click on it cycles the
+   reading, and its dblclick stops at the glyph. The expected type and the type
+   a term has are asked apart even where they agree, as each has its own slice. */
 
 open Alcotest;
 open Language;
@@ -71,11 +71,9 @@ let render_glyph = (): (H.t, ref(list(string))) => {
   (H.select_first_exn(offside, ~selector=".mode"), sent);
 };
 
-/* Step the probe on `1` in [code] [steps] times (by clicking `.mode`, or by
-   double-clicking `.offside` when [via_offside_dblclick] is true) and return
-   the sequence of displayed arrow glyphs from initial state onward. */
-let cycle_glyphs =
-    (~via_offside_dblclick=false, ~steps=3, code: string): list(string) => {
+/* Step the probe on `1` in [code] [steps] times by clicking `.mode`, and
+   return the arrows shown from the first state onward. */
+let cycle_glyphs = (~steps=3, code: string): list(string) => {
   let (one, info) = probe_on_one(code);
   let rec go = (remaining, model, acc) => {
     let (offside, sent) = render_offside(~model, info);
@@ -84,11 +82,7 @@ let cycle_glyphs =
     if (remaining <= 0) {
       List.rev([shown, ...acc]);
     } else {
-      if (via_offside_dblclick) {
-        H.trigger(offside, ~event_name="ondblclick");
-      } else {
-        H.User_actions.click_on(glyph);
-      };
+      H.User_actions.click_on(glyph);
       let next_model =
         switch (sent^) {
         | [action] => Probe.update(model, info, action)
@@ -104,6 +98,11 @@ let cycle_glyphs =
 /* For each stored mode on each expression and pattern, a toggle changes the
    arrow. `Self` is stored by toggling while the types differ, and an edit can
    then make them agree, so it is asked of every term. */
+let stored =
+  List.map([Haz3lcore.TypeProj.Expected, Self, Dynamic], ~f=side =>
+    Haz3lcore.TypeProj.(encode([mk(side)]))
+  );
+
 let every_toggle_changes_the_arrow =
   QuickAndSlow.law(
     ~quick=50,
@@ -120,7 +119,7 @@ let every_toggle_changes_the_arrow =
             let info = probe_info(statics);
             /* Rendered once a mode: rendering is most of this law's time. */
             let glyphs =
-              List.map(["Expected", "Self", "Dynamic"], ~f=model =>
+              List.map(stored, ~f=model =>
                 (
                   model,
                   render_offside(~model, info)
@@ -134,7 +133,7 @@ let every_toggle_changes_the_arrow =
               !
                 String.equal(
                   shown,
-                  glyph(Probe.update(model, info, "ToggleDisplay")),
+                  glyph(Probe.update(model, info, "(ToggleDisplay 0)")),
                 )
               || QCheck.Test.fail_reportf(
                    "the arrow stays %s from the %s mode",
@@ -182,30 +181,9 @@ let tests = (
         check(bool, "dblclick stops at the glyph", true, stopped^);
       },
     ),
-    test_case(
-      "agreeing types cycle ↔ and ⇓ on every click or offside double-click",
-      `Quick,
-      () => {
-        check(
-          list(string),
-          "clicking the mode glyph",
-          ["↔", "⇓", "↔", "⇓"],
-          cycle_glyphs("let x : Int = 1 in x"),
-        );
-        check(
-          list(string),
-          "double-clicking the offside view",
-          ["↔", "⇓", "↔", "⇓"],
-          cycle_glyphs(~via_offside_dblclick=true, "let x : Int = 1 in x"),
-        );
-      },
-    ),
-    test_case("disagreeing types keep the ⇐, ⇒, ⇓ cycle", `Quick, () =>
-      check(
-        list(string),
-        "clicking the mode glyph",
-        ["⇐", "⇒", "⇓", "⇐"],
-        cycle_glyphs("let x : ? = 1 in x"),
+    test_case("an expected type gives the ⇐, ⇒, ⇓ cycle", `Quick, () =>
+      List.iter(["let x : Int = 1 in x", "let x : ? = 1 in x"], ~f=code =>
+        check(list(string), code, ["⇐", "⇒", "⇓", "⇐"], cycle_glyphs(code))
       )
     ),
     test_case("no expected type keeps the ⇒ and ⇓ cycle", `Quick, () =>

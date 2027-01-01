@@ -41,6 +41,7 @@ let after_display =
       ~follow_rows,
     ) => {
   ProbeStagger.update(~font_metrics);
+  ProbeShelf.fit();
   RefractorShift.update(
     ~editor_key,
     ~font_metrics,

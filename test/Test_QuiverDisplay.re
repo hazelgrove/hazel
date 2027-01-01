@@ -12,6 +12,7 @@ open Web;
 
 let font_metrics: FontMetrics.t = {
   row_height: 20.0,
+  short_rows: [],
   col_width: 10.0,
 };
 
@@ -132,6 +133,7 @@ let flagpole_edges =
         font_metrics,
         FontMetrics.{
           row_height: 25.135,
+          short_rows: [],
           col_width: 10.405,
         },
       ],

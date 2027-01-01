@@ -2410,7 +2410,7 @@ let tests = (
           List.filter_map(infos(src), ~f=info =>
             switch (info) {
             | InfoTPat({
-                message: Some(TPatOk(TypeAlias({ name: "F", kind }))),
+                message: Some(TPatOk(TypeAlias({ name: "F", kind, _ }))),
                 _,
               }) =>
               Some(TypKind.to_string(kind))

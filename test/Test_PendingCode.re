@@ -330,6 +330,7 @@ let rows_followed = () => {
     Web.FontMetrics.{
       row_height: 20.,
       col_width: 10.,
+      short_rows: [],
     };
   let (idle, waits) = scratch_pages();
   let with_rows = (rows, page: Web.Page.Model.t) =>

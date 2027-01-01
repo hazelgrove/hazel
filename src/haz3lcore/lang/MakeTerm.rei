@@ -53,6 +53,9 @@ let for_projection:
     Segment.t,
     option(Language.Grammar.any_t(Language.IdTagged.IdTag.t)),
   );
+let for_projection_as:
+  (~sort: Language.Sort.t, Segment.t) =>
+  option(Language.Grammar.any_t(Language.IdTagged.IdTag.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_snapshot = {
   source: Segment.t,

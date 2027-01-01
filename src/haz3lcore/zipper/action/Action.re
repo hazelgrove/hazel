@@ -129,10 +129,27 @@ module Structural = {
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type statics_side =
+  | Has
+  | Expects;
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type probe =
   | ToggleManual
   | ToggleAuto
   | ToggleStatics
+  | ToggleStaticsSide(statics_side)
+  | CycleStatics
+  | RemoveDynamicType(Id.t)
+  | SetStatics(
+      list(
+        (
+          Id.t,
+          Language.Slicer.side,
+          option((bool, list(Language.TypFold.t))),
+        ),
+      ),
+    )
   | StepInto(Language.CallStack.t, Language.CallStack.frame)
   | Pin(Language.CallStack.t, Id.t)
   | RemoveAll;
@@ -256,7 +273,19 @@ let is_edit: t => bool =
     | Escape(_)
     | EscapeToLineEnd(_) => false
     }
-  | Probe(_) => true;
+  | Probe(p) =>
+    switch (p) {
+    | ToggleStatics
+    | ToggleStaticsSide(_)
+    | CycleStatics
+    | RemoveDynamicType(_)
+    | SetStatics(_) => false
+    | ToggleManual
+    | ToggleAuto
+    | StepInto(_)
+    | Pin(_)
+    | RemoveAll => true
+    };
 
 /* Determines whether undo/redo skips action. CodeEditable.Update refines
  * two cases: pin_step makes SampleFocus historic when the pin changes, and

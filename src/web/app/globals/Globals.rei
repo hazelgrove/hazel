@@ -55,6 +55,7 @@ module Live: {
     visible_rows: option(VisibleRows.t),
     settings_filter: string,
     type_sources: TypeSources.t,
+    context_unfolded: list(string),
   };
 };
 module Action: {
@@ -96,6 +97,7 @@ module Action: {
     | ClearTypeSources
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
+    | ToggleContextUnfold(string)
     | RethrowException
     | ClearException
     | RestoreLastKnownGood;
@@ -108,6 +110,8 @@ module Model: {
     color_highlights: option(ColorSteps.colorMap),
     inert_type_sources: bool,
     type_sources_of: list(Haz3lcore.Id.t) => list(Haz3lcore.Id.t),
+    joint_highlights: list((Util.Id.t, list(string))),
+    joint_highlight_class: list(string),
     inject_global: Action.t => Ui_effect.t(unit),
     get_log_count: (int => unit) => unit,
     export_submission: (~filename: string) => unit,

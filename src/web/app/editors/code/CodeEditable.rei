@@ -50,6 +50,7 @@ let incr_eval_overlay_for:
 module View: {
   type event =
     | MakeActive;
+  let fold_at_caret: ref(unit => Ui_effect.t(unit));
   let container_target:
     Js_of_ocaml.Js.opt(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) =>
     Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element);

@@ -119,6 +119,8 @@ module Refractors: {
   let refractor_arms:
     (
       ~id: Haz3lcore.Id.t,
+      ~selected: bool,
+      ~probe_mark: Haz3lcore.Id.t => option((list(string), list(string))),
       ~kind: Haz3lcore.ProjectorCore.Kind.t,
       ~syntax: Haz3lcore.CachedSyntax.t,
       ~completion:
@@ -129,6 +131,7 @@ module Refractors: {
     list(Virtual_dom.Vdom.Node.t);
   let of_zipper:
     (
+      ~probe_mark: Haz3lcore.Id.t => option((list(string), list(string))),
       ~font_metrics: FontMetrics.t,
       ~syntax: Haz3lcore.CachedSyntax.t,
       ~completion:
@@ -138,6 +141,7 @@ module Refractors: {
     list(Util.WebUtil.Node.t);
   let all:
     (
+      ~probe_mark: Haz3lcore.Id.t => option((list(string), list(string))),
       ~font_metrics: FontMetrics.t,
       ~syntax: Haz3lcore.CachedSyntax.t,
       ~completion:

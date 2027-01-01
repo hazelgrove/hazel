@@ -129,9 +129,18 @@ let compute_targets =
 
 /* Extract probe IDs directly from zipper's refractors (manuals + ephemerals).
  * Map values to unit since we only need the IDs as keys. */
+let captures_samples = (entry: Refractors.entry): bool =>
+  !ProjectorCore.Kind.equal(entry.kind, Statics)
+  || List.exists(TypeProj.decode(entry.model), ~f=(p: TypeProj.probe) =>
+       TypeProj.equal_side(p.side, Dynamic)
+     );
+
 let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
   Id.Map.merge_skewed(
-    Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
+    z.refractors.manuals
+    |> List.filter(~f=((_, entry)) => captures_samples(entry))
+    |> Id.Map.of_list
+    |> Id.Map.map(~f=_ => ()),
     Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
     ~combine=(~key as _, _, _) =>
     ()

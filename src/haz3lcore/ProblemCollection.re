@@ -49,6 +49,25 @@ type problem_context = {
 /* `id`, or its nearest ancestor present in `measured`. */
 let nearest_measured_id = ErrorSites.located;
 
+/* Build row→display-line mapping: skip empty rows added by projectors */
+let display_lines = (measured: Measured.t): (int => option(int)) => {
+  let reversed = List.rev(measured.piece_rows);
+  let (line_numbers_rev, _) =
+    List.fold_left(
+      ~f=
+        ((acc, line_count), row) =>
+          switch (row) {
+          | [] => ([None, ...acc], line_count)
+          | _ => ([Some(line_count), ...acc], line_count + 1)
+          },
+      ~init=([], 1),
+      reversed,
+    );
+  let mapping = Array.of_list(List.rev(line_numbers_rev));
+  let num_rows = Array.length(mapping);
+  row => row >= 0 && row < num_rows ? mapping[row] : None;
+};
+
 let make_problem_context =
     (
       ~display_warnings: bool,
@@ -57,12 +76,7 @@ let make_problem_context =
     )
     : problem_context => {
   let measured = syntax.measured;
-  /* Build row→display-line mapping: skip empty rows added by projectors */
-  let row_to_line = {
-    let mapping = Array.of_list(Measured.line_numbers(measured));
-    let num_rows = Array.length(mapping);
-    row => row >= 0 && row < num_rows ? mapping[row] : None;
-  };
+  let row_to_line = display_lines(measured);
   let info_map = statics.info_map;
   let resolve_nearest = id => nearest_measured_id(~info_map, ~measured, id);
   let pos = id =>

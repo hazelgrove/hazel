@@ -91,10 +91,27 @@ module Structural: {
     | Insert(insert_target, path, code);
 };
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type statics_side =
+  | Has
+  | Expects;
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type probe =
   | ToggleManual
   | ToggleAuto
   | ToggleStatics
+  | ToggleStaticsSide(statics_side)
+  | CycleStatics
+  | RemoveDynamicType(Id.t)
+  | SetStatics(
+      list(
+        (
+          Id.t,
+          Language.Slicer.side,
+          option((bool, list(Language.TypFold.t))),
+        ),
+      ),
+    )
   | StepInto(Language.CallStack.t, Language.CallStack.frame)
   | Pin(Language.CallStack.t, Util.Id.t)
   | RemoveAll;

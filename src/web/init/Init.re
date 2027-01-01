@@ -8,6 +8,13 @@ let empty_cell_editor_persistent = (~root): CellEditor.Model.persistent => {
   result: EvalResult.Model.init |> EvalResult.Model.persist,
 };
 
+let cell_editor_of_source = (src: string): CellEditor.Model.persistent => {
+  editor:
+    PersistentZipper.of_slide_text(src)
+    |> Editor.Model.mk_persistent(~root=Exp),
+  result: EvalResult.Model.init |> EvalResult.Model.persist,
+};
+
 let documentation_slides: list((string, PersistentZipper.t)) =
   Docslides.Slides.all_slides @ B2t2.Slides.all_slides;
 
@@ -18,7 +25,12 @@ let startup: Lazy.t(PersistentData.t) =
   lazy({
     scratch: (
       0,
-      [("Scratchpad 1", empty_cell_editor_persistent(~root=Exp))],
+      [
+        ("Scratchpad 1", empty_cell_editor_persistent(~root=Exp)),
+        ...List.map(SlicingExamples.all, ~f=((name, src)) =>
+             (name, cell_editor_of_source(src))
+           ),
+      ],
     ),
     documentation: (
       0,
@@ -48,6 +60,31 @@ let default_documentation_slide_name =
     empty_cell_editor_persistent(~root=Exp)
   );
 };
+
+let find_scratch_slide = (name: string): option(CellEditor.Model.persistent) =>
+  Lazy.force(startup).scratch
+  |> snd
+  |> List.find(~f=((n, _)) => String.equal(n, name))
+  |> Option.map(~f=snd);
+
+let default_scratch_slide_name = (name: string): CellEditor.Model.persistent =>
+  Option.value_or_thunk(find_scratch_slide(name), ~default=() =>
+    empty_cell_editor_persistent(~root=Exp)
+  );
+
+let default_slide_name =
+    (prefix: string, name: string): CellEditor.Model.persistent =>
+  String.equal(prefix, "scratch")
+    ? default_scratch_slide_name(name)
+    : default_documentation_slide_name(name);
+
+let slide_is_blank = (slide: CellEditor.Model.persistent): bool =>
+  String.is_empty(String.strip(slide.editor.zipper.backup_text));
+
+let stored_slide_or_default =
+    (prefix: string, name: string, stored: CellEditor.Model.persistent)
+    : CellEditor.Model.persistent =>
+  slide_is_blank(stored) ? default_slide_name(prefix, name) : stored;
 
 /* Derivation slides included in the Documentation mode under the
    "Derivations" section. The folder prefix makes the slide names split into
