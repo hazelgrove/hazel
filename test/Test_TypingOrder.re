@@ -5080,7 +5080,7 @@ let tests = [
         () => {
           /* A marked hole counts as an operand, including its owed spaces.
              Rebuilding either parent would invalidate identity-based caches. */
-          let wrap = seg => Piece.mk_tile(Form.parens_form(Exp), [seg]);
+          let wrap = Segment.parenthesize(~sort=Exp);
           let hole = Grout.mk(~spaces=2, Convex);
           let check = seg => {
             let outer = wrap([wrap(seg)]);
