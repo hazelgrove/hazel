@@ -133,9 +133,10 @@ Where requested, the two margins share the spare space equally, up to
 with the near edge. Moving along the same row in a short window then
 leaves the vertical scroll still. Each request runs once.
 
-The caret SVG can overhang fully visible text by one pixel. For a local
-move or edit on a row that fits, the browser ignores a vertical correction
-of at most one pixel. Larger corrections use the full distance.
+The caret shadow scales with the font. Local moves and edits leave a fully
+visible row in place even when its shadow extends below the pane. For a
+row that fits, they also ignore corrections of at most one pixel at the
+edge. Larger corrections use the full distance.
 
 **Key files:**
 - `CodeEditable.re` — `scroll` in `Updated.return`

@@ -155,12 +155,19 @@ let editor =
   );
 
 let render =
-    (~reveal=?, ~restore=?, ~animate=false, ~follow_rows=((), ()) => (), key) =>
+    (
+      ~row_height=rh,
+      ~reveal=?,
+      ~restore=?,
+      ~animate=false,
+      ~follow_rows=((), ()) => (),
+      key,
+    ) =>
   Web.EditorLayout.after_display(
     ~editor_key=key,
     ~font_metrics=
       Web.FontMetrics.{
-        row_height: rh,
+        row_height,
         col_width: 10.,
       },
     ~cells=[],
@@ -376,6 +383,20 @@ let viewport = () =>
     );
   });
 
+let visible_above_shadow = () =>
+  on_page((main, _, caret) => {
+    let style = Js.Unsafe.get(caret, "style");
+    Js.Unsafe.set(style, "top", Js.string("465px"));
+    Js.Unsafe.set(style, "height", Js.string("36.4px"));
+    render(~row_height=35., ~reveal=Minimal, "here");
+    FakePage.layout();
+    close(
+      "the shadow alone cannot scroll",
+      0.,
+      Js.Unsafe.get(main, "scrollTop"),
+    );
+  });
+
 let frame = () =>
   on_page((main, box, caret) => {
     render(~reveal=WithMargin, "here");
@@ -539,8 +560,8 @@ let draw = (main, caret, ~pane, ~top, ~height, ~again, ~jump) => {
   let n = reads();
   let before = scroll();
   let reveal = jump ? JsUtil.WithMargin : Minimal;
-  render(~reveal=again ? Minimal : reveal, "here");
-  render(~reveal=?again ? Some(reveal) : None, "here");
+  render(~row_height=height, ~reveal=again ? Minimal : reveal, "here");
+  render(~row_height=height, ~reveal=?again ? Some(reveal) : None, "here");
   let untouched = reads() == n && Float.equal(scroll(), before);
   let px = v => Js.string(sprintf("%fpx", v));
   let style = Js.Unsafe.get(caret, "style");
@@ -764,6 +785,11 @@ let tests = (
         close("align its top", 30., reveal((40., 60.)));
         close("then stay put", 0., reveal((10., 30.)));
       },
+    ),
+    test_case(
+      "a large-font shadow at the bottom edge",
+      `Quick,
+      visible_above_shadow,
     ),
     test_case("the jump margin", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),

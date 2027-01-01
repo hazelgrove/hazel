@@ -582,7 +582,12 @@ let caret_in_view = (): bool =>
    the destination, in pixels relative to the code container, on the caret
    itself. Its inline position and size are unaffected by the transform. */
 let reveal_caret =
-    (mode, caret: Js.t(Dom_html.element), code: Js.t(Dom_html.element)) => {
+    (
+      ~row_height,
+      mode,
+      caret: Js.t(Dom_html.element),
+      code: Js.t(Dom_html.element),
+    ) => {
   let origin = code##getBoundingClientRect;
   let style = caret##.style;
   let span = (start, offset, size) => {
@@ -608,12 +613,12 @@ let reveal_caret =
       let (first, last) = span(origin##.top, style##.top, style##.height);
       let delta =
         reveal_delta(mode, ~viewport=(top, bottom), ~element=(first, last));
-      /* The caret SVG can extend a pixel beyond the visible text.
-         Match FloatingElement.clip_span at the edge, but scroll the
-         full distance when the row needs to move. */
-      let fits = Float.(last - first <= bottom - top);
+      /* The caret shadow scales with the font. Even a shadow taller
+         than the one-pixel edge tolerance must not move a visible row. */
+      let fits = Float.(row_height <= bottom - top);
+      let visible = Float.(first >= top && first + row_height <= bottom);
       switch (mode) {
-      | Minimal when fits && Float.(abs(delta) <= 1.) => ()
+      | Minimal when visible || fits && Float.(abs(delta) <= 1.) => ()
       | Minimal
       | WithMargin => adjust_scroll(container, delta)
       };
@@ -622,7 +627,7 @@ let reveal_caret =
 };
 
 /* Resolve the caret in the selected cell after layout. */
-let scroll_cursor_into_view_if_needed = (mode, ()) => {
+let scroll_cursor_into_view_if_needed = (~row_height, mode, ()) => {
   let caret =
     switch (get_elem_in_selected_cell("caret")) {
     | Some(_) as el => el
@@ -631,7 +636,7 @@ let scroll_cursor_into_view_if_needed = (mode, ()) => {
   Option.iter(caret, ~f=caret =>
     Option.iter(
       find_ancestor_with_class(caret, "code-container"),
-      ~f=reveal_caret(mode, caret),
+      ~f=reveal_caret(~row_height, mode, caret),
     )
   );
 };

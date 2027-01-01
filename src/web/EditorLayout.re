@@ -52,7 +52,14 @@ let after_display =
     editor_key,
     switch (restore) {
     | Some(_) => restore
-    | None => Option.map(reveal, ~f=JsUtil.scroll_cursor_into_view_if_needed)
+    | None =>
+      Option.map(
+        reveal,
+        ~f=
+          JsUtil.scroll_cursor_into_view_if_needed(
+            ~row_height=font_metrics.row_height,
+          ),
+      )
     },
   );
   /* Step-into can request focus. Moving a focused node during a

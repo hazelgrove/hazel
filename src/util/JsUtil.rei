@@ -65,7 +65,8 @@ let reveal_delta:
   (reveal, ~viewport: (float, float), ~element: (float, float)) => float;
 let caret_in_view: unit => bool;
 let connected: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => bool;
-let scroll_cursor_into_view_if_needed: (reveal, unit) => unit;
+let scroll_cursor_into_view_if_needed:
+  (~row_height: float, reveal, unit) => unit;
 let by_class:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) =>
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom.nodeList(Js_of_ocaml.Dom_html.element));
