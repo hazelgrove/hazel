@@ -101,7 +101,7 @@ let whole = (text: text): text =>
       hole: (-1),
       parts: 0,
     });
-let print = (~short, ~hole=-1, text: text) =>
+let print = (~short, ~hole=(-1), text: text) =>
   text({
     short,
     hole,
@@ -175,8 +175,7 @@ let own_module = ({ entries, _ }, x) =>
     entries,
     ~f=
       fun
-      | Module(m, members, _) when String.equal(m, x) =>
-        Some(members)
+      | Module(m, members, _) when String.equal(m, x) => Some(members)
       | _ => None,
   );
 let use_of = (~head, ~short, ~long, t: option(type_)) => {
@@ -266,9 +265,7 @@ let gen_use = (~but=_ => false, ~is=?, scope): Gen.t(option(use)) =>
   switch (
     List.filter(uses(scope), ~f=u =>
       !but(u)
-      && Option.value_map(is, ~default=true, ~f=is =>
-           String.equal(is, u.is)
-         )
+      && Option.value_map(is, ~default=true, ~f=is => String.equal(is, u.is))
     )
   ) {
   | [] => Gen.return(None)
@@ -284,9 +281,7 @@ let gen_use = (~but=_ => false, ~is=?, scope): Gen.t(option(use)) =>
   };
 let gen_base = Gen.oneof_list(List.map(bases, ~f=fst));
 let space = (sep, texts: list(text)): text =>
-  p =>
-    List.map(texts, ~f=t => t(p))
-    |> String.concat(~sep);
+  p => List.map(texts, ~f=t => t(p)) |> String.concat(~sep);
 
 let gen_type = (~own, scope): Gen.t(item) => {
   open Gen;
@@ -305,7 +300,8 @@ let gen_type = (~own, scope): Gen.t(item) => {
       scope,
     );
   let* by_name = oneof_list([None, by_name]);
-  let defined = Option.value_map(by_name, ~default=fixed(base), ~f=u => u.text);
+  let defined =
+    Option.value_map(by_name, ~default=fixed(base), ~f=u => u.text);
   let header = "type " ++ name ++ (has_parameter ? "(a)" : "");
   let definition =
     has_parameter
@@ -361,9 +357,7 @@ let gen_value = (~x, scope): Gen.t(item) => {
           (
             fixed("let " ++ x ++ " : ")
             ++++ Option.value_map(
-                   use,
-                   ~default=fixed(is),
-                   ~f=({ text, _ }: use) =>
+                   use, ~default=fixed(is), ~f=({ text, _ }: use) =>
                    text
                  ),
             Value(x, is),
@@ -426,7 +420,8 @@ let has_one_of_each = items =>
    counts as an item that is missing.
    [twice]: whether a module can have two items of one name. A hole in place of the second
    leaves the first, of another type, so that what follows is wrong with any spelling. */
-let rec gen_items = (~in_sealed, ~twice, ~depth, ~own, scope): Gen.t(list(item)) => {
+let rec gen_items =
+        (~in_sealed, ~twice, ~depth, ~own, scope): Gen.t(list(item)) => {
   open Gen;
   let rec go = (n, items, entries) =>
     if (n == 0) {
@@ -439,7 +434,13 @@ let rec gen_items = (~in_sealed, ~twice, ~depth, ~own, scope): Gen.t(list(item))
             (3, gen_type(~own, scope)),
             (3, gen_value(~x="x" ++ Int.to_string(n), scope)),
           ]
-          @ (depth > 0 ? [(4, gen_module(~in_sealed, ~twice, ~depth=depth - 1, scope))] : []),
+          @ (
+            depth > 0
+              ? [
+                (4, gen_module(~in_sealed, ~twice, ~depth=depth - 1, scope)),
+              ]
+              : []
+          ),
         );
       twice || has_one_of_each([item, ...items])
         ? go(n - 1, [item, ...items], [item.entry, ...entries])
@@ -458,16 +459,16 @@ and gen_module = (~in_sealed=false, ~twice, ~depth, scope): Gen.t(item) => {
       ++++ fixed(" = ")
       ++++ definition;
     {
-    text: in_sealed && Option.is_none(annotation) ? whole(text) : text,
-    entry: Module(m, members, true),
-    declares: scope => {
-      let+ (text, members) = signature(scope);
-      (
-        fixed("module " ++ m ++ " : ") ++++ text,
-        Module(m, members, true),
-      );
-    },
-  };
+      text: in_sealed && Option.is_none(annotation) ? whole(text) : text,
+      entry: Module(m, members, true),
+      declares: scope => {
+        let+ (text, members) = signature(scope);
+        (
+          fixed("module " ++ m ++ " : ") ++++ text,
+          Module(m, members, true),
+        );
+      },
+    };
   };
   let written_out = {
     let* is_sealed = bool;
@@ -488,17 +489,15 @@ and gen_module = (~in_sealed=false, ~twice, ~depth, scope): Gen.t(item) => {
     let last = List.length(items) - 1;
     let signature = scope => gen_signature(~outer=scope, items);
     let texts =
-      List.mapi(
-        items,
-        ~f=(i, { text, entry, _ }) =>
-          switch (entry) {
-          | Type(_)
-          | Value(_) when i == last => part(text)
-          /* A longer path, `G.M.T`, does not find the module in a hole. */
-          | Type(_)
-          | Value(_)
-          | Module(_) => text
-          },
+      List.mapi(items, ~f=(i, { text, entry, _ }) =>
+        switch (entry) {
+        | Type(_)
+        | Value(_) when i == last => part(text)
+        /* A longer path, `G.M.T`, does not find the module in a hole. */
+        | Type(_)
+        | Value(_)
+        | Module(_) => text
+        }
       )
       @ Option.value_map(hole, ~default=[], ~f=h => [fixed(h)]);
     let definition =
@@ -506,10 +505,7 @@ and gen_module = (~in_sealed=false, ~twice, ~depth, scope): Gen.t(item) => {
     if (is_sealed) {
       let+ (text, members) = signature(scope);
       module_item(
-        ~annotation=fixed(" : ") ++++ part(text),
-        definition,
-        members,
-        _ =>
+        ~annotation=fixed(" : ") ++++ part(text), definition, members, _ =>
         return((text, members))
       );
     } else {
@@ -572,8 +568,10 @@ type drawn = {
 /* [ill]: whether some uses are of another type. */
 let gen_program = (~ill): Gen.t(drawn) => {
   open Gen;
-  let* items = gen_items(~in_sealed=false, ~twice=ill, ~depth=2, ~own=None, []);
-  let* last = gen_module(~twice=ill, ~depth=1, List.rev_map(items, ~f=i => i.entry));
+  let* items =
+    gen_items(~in_sealed=false, ~twice=ill, ~depth=2, ~own=None, []);
+  let* last =
+    gen_module(~twice=ill, ~depth=1, List.rev_map(items, ~f=i => i.entry));
   let items = items @ [last];
   let scope = List.rev_map(items, ~f=item => item.entry);
   let found = uses(scope);
@@ -583,7 +581,8 @@ let gen_program = (~ill): Gen.t(drawn) => {
         List.map(found, ~f=u => (u.short_name ? 5 : 1, u)),
       );
     let* other = gen_base;
-    let* is_ill = ill ? oneof_list_weighted([(4, false), (1, true)]) : return(false);
+    let* is_ill =
+      ill ? oneof_list_weighted([(4, false), (1, true)]) : return(false);
     return(
       u.hidden
         ? fixed("(fun (v : ") ++++ u.text ++++ fixed(") -> v)")
@@ -669,9 +668,7 @@ let law_of_holes = {
         QuickAndSlow.reach(used);
       };
       a_hole_adds_no_error(~errors, correct, holed)
-      || fail(
-           String.concat(~sep="\n", [correct, holed, ...errors(holed)]),
-         );
+      || fail(String.concat(~sep="\n", [correct, holed, ...errors(holed)]));
     },
   );
 };

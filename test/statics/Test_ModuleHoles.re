@@ -71,6 +71,24 @@ let by_a_name = [
 ];
 let rows = [
   row(
+    "a module that may bring a type along",
+    "",
+    "type P = Bool in module P = □ in let x : P = 1 in x",
+    "{ type P = Int }",
+  ),
+  row(
+    "an item that may be the type that a module brings along",
+    "",
+    "type P = Bool in module P = { let y = 1; □ } in let x : P = 1 in x",
+    "type P = Int",
+  ),
+  row(
+    "a module in a signature that may bring a type along",
+    "",
+    "let m : { module P : □ } = { module P = { type P = Int } } in let x : m.P = 1 in x",
+    "{ type P = Int }",
+  ),
+  row(
     "a label in the view of a selected tuple",
     "",
     "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f(p).T=f(((a=p,b=q):(□=Int,b=Int)).a).x in 0",
@@ -954,6 +972,13 @@ let gen: Gen.t((string, list(int))) = {
       )
     )
     @ List.map(Test_ModuleDesign.programs, ~f=((_, program, _)) => program)
+    @ List.filter_map(
+        Test_ModuleTypeNames.examples, ~f=((_, program, gives)) =>
+        switch (gives) {
+        | Test_ModuleTypeNames.Gives(_) => Some(program)
+        | Error(_) => None
+        }
+      )
     @ List.concat_map(Test_ModuleCallsDesign.programs, ~f=((_, rows)) =>
         List.map(rows, ~f=(r: Test_ModuleCallsDesign.row) => r.program)
       );

@@ -385,12 +385,7 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    resolved by ImplicitQuantification.resolve_written. Resolving a resolved
    type changes nothing. */
 let resolve_vars:
-  (
-    ~on_line: (Ctx.t, Pat.t) => Pat.t=?,
-    ~close: (Ctx.t, t) => t=?,
-    Ctx.t,
-    t
-  ) =>
+  (~on_line: (Ctx.t, Pat.t) => Pat.t=?, ~close: (Ctx.t, t) => t=?, Ctx.t, t) =>
   t;
 
 /* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
@@ -734,8 +729,7 @@ let write_out_along:
 
 /* Whether the module at a path, of this signature, may still have types that the
    signature does not show, as an item of one of the two is a hole. */
-let may_declare_type:
-  (Ctx.t, t, Grammar.signature(IdTagged.IdTag.t)) => bool;
+let may_declare_type: (Ctx.t, t, Grammar.signature(IdTagged.IdTag.t)) => bool;
 
 /* RULE (#4106). Which type the module at a path brings along as the name that it is
    bound by, `M.M` for a module M. None if it has no such type. For an unknown module,
