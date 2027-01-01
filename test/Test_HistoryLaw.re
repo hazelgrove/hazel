@@ -302,6 +302,48 @@ let formatted_selection =
     },
   );
 
+/* A fresh frame makes each pin distinguishable on the way back. */
+let rec pin_frames = (n, page, past) => {
+  Test_Undo.(
+    if (n == 0) {
+      (page, past);
+    } else {
+      let stack = Language.CallStack.(extend(Id.mk(), empty));
+      let next = apply(page, focus_action(TogglePin(stack)));
+      pin_frames(n - 1, next, [page, ...past]);
+    }
+  );
+};
+
+/* With the cap on, undo visits the last 250 pre-edit states in reverse. */
+let capped_history =
+  Alcotest.test_case(
+    "Only the oldest edit falls off a full undo stack",
+    `Quick,
+    TestStore.with_clean_store(() => {
+      open Test_Undo;
+      let page = apply(mk_model(), Globals(Set(CapUndoStack)));
+      Alcotest.(check(bool))(
+        "cap enabled",
+        true,
+        page.current.globals.settings.cap_undo_stack,
+      );
+      let (full, past) = pin_frames(251, page, []);
+      Alcotest.(check(int))("undo depth", 250, undo_len(full));
+      let oldest =
+        List.fold(
+          List.take(past, 250),
+          ~init=full,
+          ~f=(m, saved) => {
+            let restored = apply(m, undo);
+            expect("capped undo", saved, restored);
+            restored;
+          },
+        );
+      Alcotest.(check(int))("no older entry", 0, undo_len(oldest));
+    }),
+  );
+
 /* Delete the newline from either side, including when the two probes
    have identical values. Copying a slide must keep the chosen renderer. */
 let join_inputs = {
@@ -421,6 +463,6 @@ let tests = (
          "Undo and redo restore every editor state",
        ),
   ]
-  @ [formatted_selection]
+  @ [formatted_selection, capped_history]
   @ probe_join_law,
 );
