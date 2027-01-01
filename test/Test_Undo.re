@@ -2111,5 +2111,21 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "opening a documentation slide is not undoable",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let docs = snd(Editors.Store.doc_defaults());
+        List.iteri(List.take(docs, 2), ~f=(i, name) =>
+          TestStore.save_code_slide("doc", name, Int.to_string(i))
+        );
+        let m0 = mk_model();
+        let m1 = apply(m0, Editors(SwitchMode(Documentation)));
+        let m2 = apply(m1, Editors(Scratch(SwitchSlide(1))));
+        check(string, "second documentation slide", "1", text_of(m2));
+        check(int, "opening it pushed no undo entry", 0, undo_len(m2));
+        check(bool, "empty undo leaves Documentation alone", true, phys_equal(m2, apply(m2, undo)));
+      }),
+    ),
   ],
 );

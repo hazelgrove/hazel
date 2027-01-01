@@ -192,8 +192,8 @@ let undo_past_opening =
     check(bool, "the undone edit is gone from the store", false, stored());
   });
 
-/* Undoing the switch takes the second mode off the screen. */
-let undo_of_a_mode_switch =
+/* After undo, the next mode switch saves the restored lesson. */
+let switch_after_undo =
   with_clean_store(() => {
     let m =
       run_all(
@@ -201,7 +201,7 @@ let undo_of_a_mode_switch =
         [switch_mode(Tutorial), lesson_cell, paste, Save],
       );
     check(bool, "saved", true, in_store(Lessons));
-    let _: History.Model.t = run_all(m, [undo, undo]);
+    let _: History.Model.t = run_all(m, [undo, switch_mode(Documentation)]);
     check(
       bool,
       "the undone edit is gone from the store",
@@ -844,7 +844,7 @@ let mode_menu_follows_undo =
     check(
       option(string),
       "after undo",
-      Some("Scratch"),
+      Some("Documentation"),
       mode_menu_value(run(m, undo)),
     );
   });
@@ -1412,7 +1412,7 @@ let tests = (
     ),
     quick("redo elsewhere saves what it redoes", redo_elsewhere),
     quick("undo past a slide's first opening", undo_past_opening),
-    quick("undo of a mode switch", undo_of_a_mode_switch),
+    quick("mode switch after undo", switch_after_undo),
     quick("an edit alone does not save", editing_does_not_save),
     quick("an export saves the page first", export_saves_the_page),
     quick("an export takes what is stored", export_takes_what_is_stored),

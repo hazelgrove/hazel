@@ -425,7 +425,7 @@ module Update = {
           ),
       };
     | SwitchConfig(i) =>
-      Updated.return({
+      Updated.return(~historic=false, {
         ...model,
         current: i,
       })
