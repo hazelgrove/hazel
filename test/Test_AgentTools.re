@@ -4507,6 +4507,25 @@ let rename_and_path_safety_tests = (
         ),
       )
     ),
+    test_case("a parenthesized alias parameter shadows an alias", `Quick, () =>
+      check_rendered(
+        "alias parameter",
+        "type a = Int in type T((b)) = b in fun (x : T(String)) -> x",
+        apply_and_render(
+          "type a = Int in type T((a)) = a in fun (x : T(String)) -> x",
+          Update(Pattern, "T", "T((b))"),
+        ),
+      )
+    ),
+    test_case(
+      "a parenthesized alias parameter cannot capture an alias", `Quick, () =>
+      expect_failure_mentioning(
+        "type b = Int in type T((a)) = b in fun (x : T(String)) -> x",
+        Update(Pattern, "T", "T((b))"),
+        ["use"],
+        "captured alias",
+      )
+    ),
     test_case("a function type parameter shadows an alias", `Quick, () =>
       check_rendered(
         "type parameter in the body",

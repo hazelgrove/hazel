@@ -843,9 +843,9 @@ let binding_site = (~written, info: t): option(Id.t) => {
     Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* { id, written_at, _ } = Ctx.lookup_tvar_entry(ctx, name);
-    let id =
-      written && Id.is_implicit(id)
-        ? Option.value(written_at, ~default=id) : id;
+    /* A parameter can bind at its parentheses even though the edit
+       addresses its name, just as an implicit binder has a written site. */
+    let id = written ? Option.value(written_at, ~default=id) : id;
     Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoDrv(_)
   /* The binders are not uses, and the other forms are not names. A livelit's
