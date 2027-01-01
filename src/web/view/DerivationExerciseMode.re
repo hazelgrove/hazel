@@ -759,12 +759,26 @@ module View = {
       ) => {
     let eds = model.editors;
 
+    /* Each edit button uses WebUtil.keep_focus because history snapshots
+       focus at click time. Undo can then return to the previous editor. */
+    let edit_and_select = (~edit, ~select) =>
+      Ui_effect.Many([
+        inject(MapEditor(edit)),
+        signal(MakeActive(InCell(select, MainEditor))),
+        /* The selected editor may only exist after the edit renders. */
+        Ui_effect.of_sync_fun(FocusEffect.schedule_cell, ()),
+      ]);
+
     let add_premise_btn_view = (~pos: DerivationExercise.pos, ~index: int) =>
       div(
         ~attrs=[
           Attr.class_("add-premise-btn"),
+          WebUtil.keep_focus,
           Attr.on_click_js_of_ocaml(_ =>
-            inject(MapEditor(DerivationExercise.add_premise(~pos, ~index)))
+            edit_and_select(
+              ~edit=DerivationExercise.add_premise(~pos, ~index),
+              ~select=DerivationExercise.pos_after_add_premise(~pos, ~index),
+            )
           ),
         ],
         [],
@@ -772,8 +786,13 @@ module View = {
 
     let del_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
+        ~attrs=[WebUtil.keep_focus],
         Icons.trash,
-        _ => inject(MapEditor(DerivationExercise.del_premise(~pos))),
+        _ =>
+          edit_and_select(
+            ~edit=DerivationExercise.del_premise(~pos),
+            ~select=DerivationExercise.pos_after_del_premise(eds, ~pos),
+          ),
         ~tooltip=
           switch (pos) {
           | Trees(_, Value) => "Delete Abbr"
@@ -783,15 +802,25 @@ module View = {
 
     let pop_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
+        ~attrs=[WebUtil.keep_focus],
         Icons.export,
-        _ => inject(MapEditor(DerivationExercise.pop_premise(~pos))),
+        _ =>
+          edit_and_select(
+            ~edit=DerivationExercise.pop_premise(~pos),
+            ~select=DerivationExercise.pos_after_pop_premise(~pos),
+          ),
         ~tooltip="Pop out to Abbr",
       );
 
     let push_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
+        ~attrs=[WebUtil.keep_focus],
         Icons.import,
-        _ => inject(MapEditor(DerivationExercise.push_premise(~pos))),
+        _ =>
+          edit_and_select(
+            ~edit=DerivationExercise.push_premise(~pos),
+            ~select=pos,
+          ),
         ~tooltip="Push back Abbr",
       );
 
@@ -863,7 +892,8 @@ module View = {
       | DerivationExercise.Trees(_, Value) => true
       | _ => false;
 
-    let dropdown_view = (~pos, ~res, ~index): t =>
+    let dropdown_view = (~pos, ~res, ~abbr): t => {
+      let index = Option.join(abbr);
       div(
         ~attrs=[
           Attr.class_("dropdown"),
@@ -882,8 +912,10 @@ module View = {
           }
         )
         @ (
-          switch (index) {
-          | Some(_) when !pos_is_value(pos) => [push_premise_btn_view(~pos)]
+          switch (abbr) {
+          | Some(Some(_)) when !pos_is_value(pos) => [
+              push_premise_btn_view(~pos),
+            ]
           | Some(_) => []
           | None when !pos_is_value(pos) => [pop_premise_btn_view(~pos)]
           | None => []
@@ -896,6 +928,7 @@ module View = {
         )
         @ [dropdown_switch_rule_view(~pos)],
       );
+    };
 
     let label_view = (~res, ~label) =>
       div(
@@ -917,10 +950,10 @@ module View = {
       div(~attrs=[Attr.classes(["test-result", status])], []);
     };
 
-    let label_view = (~pos, ~res, ~label, ~index) =>
+    let label_view = (~pos, ~res, ~label, ~abbr) =>
       div(
         ~attrs=[Attr.class_("deduction-label-wrapper")],
-        [label_view(~res, ~label), dropdown_view(~pos, ~res, ~index)],
+        [label_view(~res, ~label), dropdown_view(~pos, ~res, ~abbr)],
       );
 
     let premises_view = (~children_node, ~pos, ~res, ~rule) => {
@@ -956,7 +989,7 @@ module View = {
           ),
         ]
         @ [
-          label_view(~pos, ~res, ~label, ~index=None),
+          label_view(~pos, ~res, ~label, ~abbr=None),
           if (globals.settings.core.dynamics) {
             result_btn_view(~res);
           } else {
@@ -1025,7 +1058,7 @@ module View = {
               Attr.class_("deduction-prems"),
               Attr.class_(class_of_result(res)),
             ],
-            [label_view(~pos, ~res, ~label="•", ~index)],
+            [label_view(~pos, ~res, ~label="•", ~abbr=Some(index))],
           ),
           div(
             ~attrs=[Attr.class_("deduction-concl")],
@@ -1067,8 +1100,12 @@ module View = {
       div(
         ~attrs=[
           Attr.class_("add-abbr-btn"),
+          WebUtil.keep_focus,
           Attr.on_click_js_of_ocaml(_ =>
-            inject(MapEditor(DerivationExercise.add_abbr(~index)))
+            edit_and_select(
+              ~edit=DerivationExercise.add_abbr(~index),
+              ~select=Trees(index, Value),
+            )
           ),
         ],
         [
