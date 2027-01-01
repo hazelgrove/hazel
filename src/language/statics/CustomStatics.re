@@ -435,6 +435,8 @@ let read_call = (kind, call: Exp.t): Exp.term => {
           );
         Ap(Forward, fn, arg);
       };
+    /* Only written argument slots after a receiver are label positions. Never
+       look inside a computed argument. */
     | _ => call.term
     };
   };
