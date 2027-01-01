@@ -1444,6 +1444,7 @@ and uexp_to_info_map_core =
   };
   let go_pat =
     upat_to_info_map(
+      ~defining,
       ~only_type,
       ~ctx,
       ~ancestors=ancestors_inclusive,
@@ -1466,6 +1467,7 @@ and uexp_to_info_map_core =
       : (Info.pat, Map.t) => {
     let (info, _, m) =
       upat_to_info_map(
+        ~defining,
         ~only_type=true,
         ~ctx,
         ~ancestors,
@@ -2046,6 +2048,7 @@ and uexp_to_info_map_core =
       : (let_finished, Map.t) => {
     let (p_ana, p_elab, m) =
       upat_to_info_map(
+        ~defining,
         ~only_type,
         ~ctx,
         ~ancestors,
@@ -6268,7 +6271,9 @@ and uexp_to_info_map_core =
   };
 }
 and upat_to_info_map =
+    /* The qualifier of a constructor pattern is an expression. */
     (
+      ~defining=[],
       ~only_type,
       ~is_synswitch,
       ~ctx,
@@ -6482,6 +6487,7 @@ and upat_to_info_map =
         m: Map.t,
       ) => {
     upat_to_info_map(
+      ~defining,
       ~only_type,
       ~is_synswitch,
       ~ctx,
@@ -7298,6 +7304,7 @@ and upat_to_info_map =
     | Qualified(path, label) =>
       let (owner, _, m) =
         uexp_to_info_map(
+          ~defining,
           ~only_type,
           ~ctx,
           ~ap_head=BeforeDot,
@@ -10033,6 +10040,7 @@ let uexp_to_info_map =
    where in a rule a pattern stands: outside, it stands on its own. */
 let upat_to_info_map =
   upat_to_info_map(
+    ~defining=[],
     ~only_type=false,
     ~under_ascription=false,
     ~is_of_value=false,
