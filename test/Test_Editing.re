@@ -355,6 +355,21 @@ let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
 
 let basic_tests = [
   test(
+    ~name="Two sum signs leave a space for the missing variant",
+    ~acts=mk({|type  = + +C in ¦|}),
+    ~goal={|type?  = + ?+C in ¦?|},
+  ),
+  test(
+    ~name="Missing variant after an infix sum sign",
+    ~acts=mk({|type T = A + +C in 0¦|}),
+    ~goal={|type T = A + ?+C in 0¦|},
+  ),
+  test(
+    ~name="A comment between sum signs leaves the variant missing",
+    ~acts=mk({|type T = + #gap# +A in 0¦|}),
+    ~goal={|type T = + #gap# ?+A in 0¦|},
+  ),
+  test(
     ~name="Initialize caret position from string",
     ~acts=mk("¦foo"),
     ~goal="¦foo",
@@ -486,13 +501,12 @@ let basic_tests = [
   test(
     ~name="Delete leading constructor in sum type with prefix plus",
     ~acts=mk("1:(+A¦ +A)") @ [Destruct(Local(Left, ByChar))],
-    // suceeds but crashes later with split_kids
-    ~goal={|1:(+¦ +A)|},
+    ~goal={|1:(+¦? +A)|},
   ),
   test(
     ~name="Split ++ op in type sort context",
     ~acts=mk({|1:(++A)¦|}) @ mv_l(3) @ [Insert(" ")],
-    ~goal={|1:(+ ¦+A)|},
+    ~goal={|1:(+?¦+A)|},
   ),
   test(
     ~name="Split !! infix op !s into prefix ops !]",
@@ -505,10 +519,10 @@ let basic_tests = [
     ~acts=mk("! ! X¦") @ mv_l(3) @ [Destruct(Local(Left, ByChar))],
     ~goal={|!¦! X|},
   ),
-  // wrong caret placement (and its in weird escapee mode...)
   test(
     ~name="Merge + + ops in type sort context",
-    ~acts=mk({|1:(+ ¦+A)|}) @ [Destruct(Local(Left, ByChar))],
+    /* Cross the new hole to reach the space. */
+    ~acts=mk({|1:(+ +A)¦|}) @ mv_l(4) @ [Destruct(Local(Left, ByChar))],
     ~goal={|1:(?+¦+A)|},
   ),
 ];
@@ -880,9 +894,9 @@ let insertion_tests = [
     ~goal={|type T = A  +¦B|},
   ),
   test(
-    ~name="Amphibious Plus - Before - 4",
+    ~name="Inserting a leading plus before another leaves a missing variant",
     ~acts=mk({|type T = ¦ + A + B|}) @ [Insert("+")],
-    ~goal={|type T = +¦ + A + B|},
+    ~goal={|type T = +¦? + A + B|},
   ),
   /* DROPPING */
   test(
@@ -1401,10 +1415,9 @@ let destruct_tests = [
     ~goal={|type T = ¦ A + B + C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 8",
+    ~name="Deleting the first variant leaves a hole after the leading plus",
     ~acts=mk({|type T = + A¦ + B + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + ¦ + B + C|},
+    ~goal={|type T = + ¦? + B + C|},
   ),
   test(
     ~name="Amphibious Plus Destruct 9",
@@ -1412,10 +1425,9 @@ let destruct_tests = [
     ~goal={|type T = + A + B ¦~ C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 10",
+    ~name="Deleting a middle variant leaves a hole between the plus signs",
     ~acts=mk({|type T = + A + B¦ + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + A + ¦ + C|},
+    ~goal={|type T = + A + ¦? + C|},
   ),
   /* Regressions */
   test(
@@ -2333,6 +2345,28 @@ else f|});
       mk({|1 ¦+ 2|})
       @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
+  ),
+  test_from_parse(
+    ~name="Triple-click ends at the sequence separator",
+    ~init="test 2 + 2 == 4 end¦;\nlet x = 1 in\nx",
+    ~acts=[Select(Smart(2, Right)), Select(Smart(3, Right))],
+    ~goal="§test 2 + 2 == 4 end;¦\nlet x = 1 in\nx",
+  ),
+  test_from_parse(
+    ~name="Triple-click includes the whole preceding statement",
+    ~init="a; (b +\n c);¦ d",
+    ~acts=[Select(Smart(2, Left)), Select(Smart(3, Left))],
+    ~goal="a; §(b +\n c);¦ d",
+  ),
+  test_from_parse(
+    ~name="Expanding a statement selects its sequence",
+    ~init="a; b¦; c; d",
+    ~acts=[
+      Select(Smart(2, Right)),
+      Select(Smart(3, Right)),
+      Select(Term(Current)),
+    ],
+    ~goal="a; §b; c; d¦",
   ),
   /* --- Tile edge Smart(2): select indicated child, not delimiter --- */
   test(

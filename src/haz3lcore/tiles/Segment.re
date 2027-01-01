@@ -393,6 +393,14 @@ let qualifier = (pre: t) => {
   take(pre, []);
 };
 
+let skip_secondary_and_grout = (p: Piece.t): bool =>
+  switch (p) {
+  | Secondary(_)
+  | Grout(_) => true
+  | Tile(_)
+  | Projector(_) => false
+  };
+
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
    a segment can have tens of thousands of pieces, and a browser's stack does
@@ -815,6 +823,20 @@ and remold_template_uni =
     }
   };
 }
+/* Only the first + of a sum can be a prefix. After either kind of
+   +, read another as infix so regrouting supplies the missing entry. */
+and remold_type_operand = (acc, shape, t, tl) => {
+  let shape =
+    if (Tile.has_label_of(t, Plus)) {
+      switch (List.drop_while(acc, ~f=skip_secondary_and_grout)) {
+      | [Tile({ sort: Typ, form: Compound(Plus | SumSingle), _ }), ..._] => Nib.Shape.Convex
+      | _ => shape
+      };
+    } else {
+      shape;
+    };
+  remold_operand(Typ, shape, t, tl);
+}
 and remold_typ = (acc: t, shape, seg: t): t =>
   switch (seg) {
   | [] => acc
@@ -825,7 +847,7 @@ and remold_typ = (acc: t, shape, seg: t): t =>
     | Projector(p) =>
       remold_typ([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
-      switch (remold_operand(Typ, shape, t, tl)) {
+      switch (remold_type_operand(acc, shape, t, tl)) {
       | None => remold_after_tile(Typ, acc, remold_stray(shape, t), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(Typ, acc, t, tl)
@@ -852,7 +874,7 @@ and remold_typ_uni =
         parent_sorts,
       )
     | Tile(t) =>
-      switch (remold_operand(Typ, shape, t, tl)) {
+      switch (remold_type_operand(acc, shape, t, tl)) {
       | None when is_unmolded(t) =>
         remold_typ_uni(
           [Tile(t), ...acc],
@@ -2339,6 +2361,23 @@ let reopen_forms =
   Option.map(first^, ~f=n => (n, seg));
 };
 
+/* Only the new segment still has its spaces and holes. Count them in
+   the suffix without consuming a tile of the old segment. */
+let split_unchanged_suffix = (~before, seg) => {
+  let rec same_end = (n, seg: t, was: t) =>
+    switch (seg, was) {
+    | ([p, ...seg], _) when skip_secondary_and_grout(p) =>
+      same_end(n + 1, seg, was)
+    | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
+      same_end(n + 1, seg, was)
+    /* Stopping early for any other piece only sends more of the
+       segment through the ordinary traversal, which handles every kind. */
+    | _ => n
+    };
+  let n_same = same_end(0, List.rev(seg), List.rev(before));
+  List.split_n(seg, List.length(seg) - n_same);
+};
+
 /* `seg` with the molds of its place, where `was` is the code before it was
    edited, which had them. Tiles are molded from left to right, each by the form
    and sort of those before it. So at each level the first that is not as it was
@@ -2406,14 +2445,6 @@ let settle_reading =
       add(was);
       table;
     });
-  /* What has no part in the molding of others */
-  let is_gap = (p: Piece.t) =>
-    switch (p) {
-    | Grout(_)
-    | Secondary(_) => true
-    | Tile(_)
-    | Projector(_) => false
-    };
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
@@ -2439,7 +2470,7 @@ let settle_reading =
       | Grout(_)
       | Secondary(_) => false
       };
-    let next = List.drop_while(~f=is_gap);
+    let next = List.drop_while(~f=skip_secondary_and_grout);
     let alike = (seg, was) =>
       switch (next(seg), next(was)) {
       | ([], []) => true
@@ -2458,7 +2489,7 @@ let settle_reading =
   /* `pre`, reversed, without the token at its end that can be a label, and
      that token with what follows it, if there is one. */
   let split_label = (pre: t): option((t, t)) =>
-    switch (List.split_while(pre, ~f=is_gap)) {
+    switch (List.split_while(pre, ~f=skip_secondary_and_grout)) {
     | (gaps, [Tile(t) as p, ...pre]) when can_be_label(t) =>
       Some((pre, [p, ...List.rev(gaps)]))
     | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
@@ -2483,7 +2514,7 @@ let settle_reading =
     | _ => false
     };
   let split_operand = (pre: t, before: t, seg: t) =>
-    switch (List.split_while(pre, ~f=is_gap)) {
+    switch (List.split_while(pre, ~f=skip_secondary_and_grout)) {
     /* The token at the edit may itself be the preceding dot's label.
        Splitting A into A.C changes which dot finishes M.A.C. */
     | (
@@ -2514,7 +2545,7 @@ let settle_reading =
         ~keep_forms=_ => true,
         ~in_case,
         [],
-        List.filter(before, ~f=p => !is_gap(p)),
+        List.filter(before, ~f=p => !skip_secondary_and_grout(p)),
         seg,
         s,
       )
@@ -2588,7 +2619,7 @@ let settle_reading =
         let pre = List.rev(pre);
         pre @ remold_after(pre, label, s);
       }
-    | ([p, ...tl], _) when is_gap(p) =>
+    | ([p, ...tl], _) when skip_secondary_and_grout(p) =>
       settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s)
     | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
       let p =
@@ -2646,18 +2677,7 @@ let settle_reading =
         split_operand(pre, before, seg) |> Option.value(~default=(pre, []));
       let pre = List.rev(pre_rev);
       let old = seg;
-      /* What the code ends with as it did has nothing new inside. */
-      let rec same_end = (n, seg: t, was: t) =>
-        switch (seg, was) {
-        | ([p, ...seg], _) when is_gap(p) => same_end(n + 1, seg, was)
-        | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
-          same_end(n + 1, seg, was)
-        /* Stopping early for any other piece only sends more of the
-           segment through the ordinary traversal, which handles every kind. */
-        | _ => n
-        };
-      let n_same = same_end(0, List.rev(seg), List.rev(before));
-      let (changed, same) = List.split_n(seg, List.length(seg) - n_same);
+      let (changed, same) = split_unchanged_suffix(~before, seg);
       /* An enclosing delimiter can change what its children open.
          Settle the children at the sort of the remolded parent, so
          that a temporary sort cannot take their delimiters first. */
@@ -2767,7 +2787,7 @@ let settle_reading =
       ~keep_forms,
       ~in_case=lazy(false),
       [],
-      List.filter(was, ~f=p => !is_gap(p)),
+      List.filter(was, ~f=p => !skip_secondary_and_grout(p)),
       seg,
       s,
     );
@@ -3137,12 +3157,6 @@ let skip_space = (p: Piece.t): bool => Piece.is_space(p);
 let skip_secondary = (p: Piece.t): bool =>
   switch (p) {
   | Secondary(_) => true
-  | _ => false
-  };
-let skip_secondary_and_grout = (p: Piece.t): bool =>
-  switch (p) {
-  | Secondary(_)
-  | Grout(_) => true
   | _ => false
   };
 
