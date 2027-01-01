@@ -416,6 +416,8 @@ let simple_code =
           segment,
         )
       ) {
+      /* The optional backdrop needs both shapes and positions.
+         If either lookup fails, still show the projector's code. */
       | exception _ => []
       | view => view
       };

@@ -633,6 +633,9 @@ let opener_schedule =
     };
     let at_of = (idx: int) =>
       switch (Segment.skel(subseg)) {
+      /* Before regrouting, an empty level or a missing operand can
+         fail in different parts of Skel.mk. Without a span the opener
+         belongs at the start of this partition. */
       | exception _ => 0
       | skel =>
         /* Before regrouting, a closer can have a stray operand hole on
@@ -2476,6 +2479,8 @@ let rec complete_segment =
          to MakeTerm when there is none. */
       if (List.exists(subseg, ~f=Piece.is_case_rule)) {
         switch (Segment.skel(subseg)) {
+        /* As for an opener, a partition may still lack operands.
+           Without a skeleton we cannot infer any rule spans. */
         | exception _ => []
         | skel => rule_chain_spans(~reserve_id, subseg, skel)
         };
