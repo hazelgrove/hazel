@@ -46,7 +46,8 @@ let tests = (
       () =>
       parse_and_evaluate_test(
         ~ignore_constructor_types=true,
-        "<<(Some(a=1, b=2) == Some(a=3, c=2)) ? `Incomparable`>>",
+        ~error=Incomparable,
+        "Some(a=1, b=2) == Some(a=3, c=2)",
         "type T = + Some(?) in Some((a=1, b=2)) == Some((a=3, c=2))",
       )
     ),
@@ -190,10 +191,10 @@ let tests = (
           false,
           "type S = +A(?)+B(Int) in [A(1), B(0)] == [A(true), B(1)]",
         );
-        /* When the decided member is equal, an indeterminate sibling still leaves == stuck. */
+        /* With no unequal member, the conflicting payloads prevent a verdict. */
         check(
           Alcotest.bool,
-          "equal member + indeterminate member stays stuck",
+          "an equal member leaves the payload conflict marked",
           true,
           switch (
             DHExp.term_of(
@@ -202,8 +203,11 @@ let tests = (
               ),
             )
           ) {
-          | BinOp(Poly(Equals), _, _) => true
-          /* Any other root means the comparison itself did not stay stuck. */
+          | DynamicErrorHole(
+              { term: BinOp(Poly(Equals), _, _), _ },
+              Incomparable,
+            ) =>
+            true
           | _ => false
           },
         );

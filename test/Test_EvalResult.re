@@ -178,7 +178,8 @@ let check_result_hidden_by_settings = () => {
   );
 };
 
-let calculate = (~queue_worker=None, ~dynamics=true, ~incremental_eval=true, model, term) => {
+let calculate =
+    (~queue_worker=None, ~dynamics=true, ~incremental_eval=true, model, term) => {
   open Language;
   let settings = {
     ...CoreSettings.off,

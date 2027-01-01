@@ -354,8 +354,8 @@ case d | Nil => 0 | Cons(_) => 1 end|},
     test_case(
       "different specializations of an inline sum are incomparable", `Quick, () =>
       parse_and_evaluate_test(
-        ~ignore_dynamic_errors=true,
         ~ignore_constructor_types=true,
+        ~error=Incomparable,
         "Nil == Nil",
         {|let c : (+ Nil + Cons(a)) = Nil in (c@<Int> : ?) == (c@<Bool> : ?)|},
       )
@@ -369,8 +369,8 @@ case d | Nil => 0 | Cons(_) => 1 end|},
           [{|(None : ?) == (n@<F> : ?)|}, {|(n@<F> : ?) == (None : ?)|}],
           ~f=comparison =>
           parse_and_evaluate_test(
-            ~ignore_dynamic_errors=true,
             ~ignore_constructor_types=true,
+            ~error=Incomparable,
             "None == None",
             prefix ++ comparison,
           )

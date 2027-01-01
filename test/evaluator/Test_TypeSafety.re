@@ -1281,24 +1281,45 @@ let operations_on_any_operands = {
         "B",
       ]);
     let number = () => pick(["0", "1", "(-1)", "?"]);
+    let comparison = operand =>
+      Printf.sprintf(
+        "((%s) : ?) %s ((%s) : ?)",
+        operand(),
+        pick(["==", "!="]),
+        operand(),
+      );
     let operation = () =>
-      switch (pick([`Compare, `Compare, `ModuleComparison, `Arithmetic])) {
-      | `Compare =>
-        Printf.sprintf(
-          "((%s) : ?) %s ((%s) : ?)",
-          value(),
-          pick(["==", "!="]),
-          value(),
+      switch (pick([`Compare, `Compare, `Module, `List, `Arithmetic])) {
+      | `Compare => comparison(value)
+      | `Module =>
+        let label = () => pick(["?", "a", "b"]);
+        let member = () => "type U=(" ++ label() ++ "=Int)";
+        if (Programs.percent(50, st)) {
+          comparison(() => "{" ++ member() ++ "}");
+        } else {
+          /* Differing siblings can settle the data comparison even when
+             the payloads disagree. The label can then matter again. */
+          "(type S = + C(?) in "
+          ++ comparison(() =>
+               Printf.sprintf(
+                 "{%s; let x=C(%s); let y=%s}",
+                 member(),
+                 pick(["1", "true"]),
+                 pick(["0", "1"]),
+               )
+             )
+          ++ ")";
+        };
+      | `List =>
+        /* An empty list can supply the only evidence of a label or function. */
+        comparison(() =>
+          Test_Evaluator_ListTypes.empty(
+            pick(["?", "Int -> Int", "(?=Int)", "(a=Int)", "(b=Int)"]),
+          )
         )
-      | `ModuleComparison =>
-        let operand = () => "{type U=(" ++ pick(["?", "a", "b"]) ++ "=Int)}";
-        Printf.sprintf(
-          "(%s : ?) %s (%s : ?)",
-          operand(),
-          pick(["==", "!="]),
-          operand(),
-        );
-      | `Arithmetic => number() ++ pick([" / ", " ** "]) ++ number()
+      | `Arithmetic =>
+        let mode = pick(["", "use SInt in ", "use Nat in "]);
+        "(" ++ mode ++ number() ++ pick([" / ", " ** "]) ++ number() ++ ")";
       };
     let payload = pick(["?", "Int", "(a=Int)", "(?=Int)", "(?=Int)"]);
     Printf.sprintf("type T = + A + B(%s) in ", payload)
@@ -1727,6 +1748,13 @@ let operations = () => {
     "an earlier difference",
     false,
     eq(pair(1, left), pair(2, right)),
+  );
+  let reversed = (k, v) =>
+    Exp.temp(Tuple([Unlabeled(v), Unlabeled(n(k))]));
+  expect_stop(
+    "a later difference",
+    false,
+    eq(reversed(1, left), reversed(2, right)),
   );
   expect_stop("the same prefix", true, eq(pair(1, left), pair(1, right)));
   expect_stop(

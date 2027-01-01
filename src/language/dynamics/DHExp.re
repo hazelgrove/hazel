@@ -295,7 +295,8 @@ let common_type = (~labels_known, types) =>
 
 /* A hole in one stored type must not hide a function in another. */
 let comparable_type = (~labels_known, types) =>
-  List.exists(types, ~f=Typ.has_fun) ? None : common_type(~labels_known, types);
+  List.exists(types, ~f=Typ.has_fun)
+    ? None : common_type(~labels_known, types);
 
 /* A module retains type evidence, which can be observed by a cast
    after going through ?. Include it in the type of the group. */

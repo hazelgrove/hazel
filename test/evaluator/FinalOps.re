@@ -313,7 +313,8 @@ let rec data = (~labels_known, v: Exp.t): option(Typ.t) => {
   | ListLit((vs, stored)) =>
     let* _ = Option.some_if(!Typ.has_fun(stored), ());
     let* elements = common(~labels_known, vs);
-    let+ t = Typ.meet(~labels_known, Ctx.empty_post_elaboration, stored, elements);
+    let+ t =
+      Typ.meet(~labels_known, Ctx.empty_post_elaboration, stored, elements);
     Typ.temp(List(t));
   | Constructor(_, Some(Some(t)))
   | Ap(
@@ -412,72 +413,77 @@ let rec evidence_agrees = (~labels_known, ~payload=false, values) => {
   && !List.exists(evidence, ~f=Fn.id)
   || Option.is_some(common(~labels_known, values))
   && Hashtbl.for_all(payloads, ~f=args =>
-       List.length(args) == 1 || evidence_agrees(~labels_known, ~payload=true, args)
+       List.length(args) == 1
+       || evidence_agrees(~labels_known, ~payload=true, args)
      );
 };
 
-/* A constructor's declared payload can be ?. Only the data actually
-   compared have to support equality there. For example, B(1) and B(true)
-   give no answer, whereas B(1) and C(true) have different tags. A prior
-   difference, including two different list lengths, also settles it. */
-let same_data =
-  Equality.equality({
-    ...Equality.semantic_settings,
-    ignore_constructor_types: true,
-    ignore_ascriptions: true,
-  });
+/* The data determine equality if any sibling differs or all agree.
+   In particular, a difference can follow an incomparable payload. */
+type observation =
+  | Same
+  | Different
+  | Undecided;
 
-let rec observable = (a: Exp.t, b: Exp.t) => {
-  let rec prefix = (xs, ys) =>
-    switch (xs, ys) {
-    | ([x, ...xs], [y, ...ys]) =>
-      observable(x, y) && (!same_data.exp(x, y) || prefix(xs, ys))
-    /* The lists have the same length. */
-    | ([], _)
-    | (_, []) => true
-    };
+let together = answers =>
+  if (List.mem(answers, Different, ~equal=Poly.equal)) {
+    Different;
+  } else if (List.for_all(answers, ~f=Poly.equal(Same))) {
+    Same;
+  } else {
+    Undecided;
+  };
+
+/* A constructor can hide data at ?. Look only under matching tags. */
+let rec observable = (a: Exp.t, b: Exp.t): observation => {
+  let verdict = equal => equal ? Same : Different;
   switch (a.term, b.term) {
-  | (Atom(x), Atom(y)) =>
-    Atom.equal_cls(Atom.cls_of_t(x), Atom.cls_of_t(y))
-  | (LabelLit(x), LabelLit(y)) => String.equal(x, y)
-  | (DrvQuote(_), DrvQuote(_)) => true
+  | (Atom(x), Atom(y))
+      when Atom.equal_cls(Atom.cls_of_t(x), Atom.cls_of_t(y)) =>
+    verdict(Atom.equal(x, y))
+  | (LabelLit(x), LabelLit(y)) when String.equal(x, y) => Same
+  | (DrvQuote(_), DrvQuote(_)) => verdict(Equality.semantic.exp(a, b))
   | (ListLit((xs, _)), ListLit((ys, _))) =>
-    List.length(xs) != List.length(ys) || prefix(xs, ys)
+    List.length(xs) != List.length(ys)
+      ? Different : together(List.map2_exn(xs, ys, ~f=observable))
   | (Module(xs), Module(ys)) =>
-    switch (Mod.value_bindings(xs), Mod.value_bindings(ys)) {
-    | (Some(xs), Some(ys)) =>
-      List.for_all(xs, ~f=((name, x)) =>
-        Option.exists(
-          List.Assoc.find(ys, name, ~equal=String.equal),
-          ~f=observable(x),
-        )
-      )
-    | _ => false
+    switch (Mod.paired_bindings(xs, ys)) {
+    | Some(pairs) =>
+      together(List.map(pairs, ~f=((_, (x, y))) => observable(x, y)))
+    | None => Undecided
     }
-  | (Tuple(xs), Tuple(ys)) =>
-    List.equal(
-      (x, y) =>
-        Poly.equal(TupleEntry.label_status(x), TupleEntry.label_status(y)),
-      xs,
-      ys,
+  | (Tuple(xs), Tuple(ys))
+      when
+        List.equal(
+          (x, y) =>
+            Poly.equal(
+              TupleEntry.label_status(x),
+              TupleEntry.label_status(y),
+            ),
+          xs,
+          ys,
+        ) =>
+    together(
+      List.map2_exn(xs, ys, ~f=(x, y) =>
+        observable(TupleEntry.value(x), TupleEntry.value(y))
+      ),
     )
-    && prefix(
-         List.map(xs, ~f=TupleEntry.value),
-         List.map(ys, ~f=TupleEntry.value),
-       )
   | (
       Ap(_, { term: Constructor(c, _), _ }, x),
       Ap(_, { term: Constructor(d, _), _ }, y),
     ) =>
-    !String.equal(c, d) || observable(x, y)
-  | (Constructor(_), Constructor(_) | Ap(_, { term: Constructor(_), _ }, _))
-  | (Ap(_, { term: Constructor(_), _ }, _), Constructor(_)) => true
+    String.equal(c, d) ? observable(x, y) : Different
+  | (Constructor(c, _), Constructor(d, _)) => verdict(String.equal(c, d))
+  | (Constructor(_), Ap(_, { term: Constructor(_), _ }, _))
+  | (Ap(_, { term: Constructor(_), _ }, _), Constructor(_)) => Different
   /* The data disagree in shape, or one of them is a function. */
-  | _ => false
+  | _ => Undecided
   };
 };
 
-let comparable = (~labels_known=true, a, b) => evidence_agrees(~labels_known, [a, b]) && observable(a, b);
+let comparable = (~labels_known=true, a, b) =>
+  evidence_agrees(~labels_known, [a, b])
+  && !Poly.equal(observable(a, b), Undecided);
 
 /* Labels in the types of lists, constructors and module members count for
    equality, including when the module has no value members. */
