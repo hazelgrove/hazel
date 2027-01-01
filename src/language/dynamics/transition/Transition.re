@@ -1084,7 +1084,9 @@ module Transition = (EV: EV_MODE) => {
           expr:
             List.fold(
               results,
-              ~init=rewrap(Ap(dir, fn, arg)),
+              /* A result cast can bury this call inside data that runs
+                 again. Only the source call owns its probe. */
+              ~init=generated(Ap(dir, fn, arg)),
               ~f=Ascriptions.cast,
             ),
           side_effects: [],

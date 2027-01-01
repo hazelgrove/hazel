@@ -960,6 +960,21 @@ in f([1, 2])|},
  *    compound elements at a deeper call_stack */
 let duplicate_prevention_tests = [
   probe_line_test(
+    "A partial application consumes a stuck cast call once",
+    {|let h : Int -> Int = ? in
+let take = fun (x : Int, y : Int) -> y in
+let g : Int -> Int = take(0, _) in
+g(^^probe(h(1)))|},
+    [(3, ["?(1)"])],
+  ),
+  probe_line_test(
+    "A tuple builtin consumes a stuck cast call once",
+    {|let h : Int -> Int = ? in
+let fields = fun r -> to_lvs(r) in
+fields((a = ^^probe(h(1)), b = 2))|},
+    [(2, ["?(1)"])],
+  ),
+  probe_line_test(
     "A partial application consumes its argument once",
     {|let take = fun (x : Int, y : Int) -> y in
 let g : Int -> Int = take(0, _) in
