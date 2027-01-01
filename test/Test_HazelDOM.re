@@ -4224,7 +4224,10 @@ let other_event_tests = [
           dispatch(
             html,
             "ping",
-            [("currentTarget", target), (name, Js.Unsafe.inject(Js.float(35.)))],
+            [
+              ("currentTarget", target),
+              (name, Js.Unsafe.inject(Js.float(35.))),
+            ],
           );
         check(
           list(Test_Evaluator_Prelude.dhexp_typ),

@@ -402,7 +402,8 @@ let code_viewport_geometry =
     let last =
       PhysMemo.find_or_add(viewports, code, ~compute=() => ref(None));
     switch (scrolled, last^) {
-    | (Some(pane), Some((owner, origin))) when Js.strict_equals(pane, owner) =>
+    | (Some(pane), Some((owner, origin)))
+        when Js.strict_equals(pane, owner) =>
       Some(viewport(pane, Js.to_float(pane##.scrollTop) -. origin))
     | (Some(_), Some(_))
     | (Some(_), None)
@@ -746,7 +747,8 @@ let setup_focus_bar_scroll_compensation = {
   let watcher =
     AfterLayout.watcher(Compensate, els =>
       switch (current^) {
-      | Some(bar) when List.mem(els, bar, ~equal=Js.strict_equals) => measure(bar)
+      | Some(bar) when List.mem(els, bar, ~equal=Js.strict_equals) =>
+        measure(bar)
       | Some(_)
       | None => (() => ())
       }

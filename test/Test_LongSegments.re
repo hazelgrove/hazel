@@ -26,8 +26,9 @@ let filler: Js_of_ocaml.Js.Unsafe.any =
   );
 
 let on_limited_stack = (f: unit => unit): unit => {
-  open Js_of_ocaml.Js;
-  Unsafe.fun_call(filler, [|Unsafe.inject(wrap_callback(f))|]);
+  Js_of_ocaml.Js.(
+    Unsafe.fun_call(filler, [|Unsafe.inject(wrap_callback(f))|])
+  );
 };
 
 let tile = (~sort=Sort.Exp, label) =>

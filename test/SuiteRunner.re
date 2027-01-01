@@ -65,13 +65,20 @@ let note_run = (title, (name, speed, run)) => (
     let start = snapshot();
     let wall = now();
     let before = cpu_seconds();
-    Exn.protect(~f=run, ~finally=() => {
-      let cpu = cpu_seconds() -. before;
-      let elapsed = now() -. wall;
-      let diff = Array.mapi(snapshot(), ~f=(i, n) => n - start[i]);
-      times := [(title, name, cpu), ...times^];
-      rows := [(title, snd(QuickAndSlow.here^), name, cpu, elapsed, diff), ...rows^];
-    });
+    Exn.protect(
+      ~f=run,
+      ~finally=() => {
+        let cpu = cpu_seconds() -. before;
+        let elapsed = now() -. wall;
+        let diff = Array.mapi(snapshot(), ~f=(i, n) => n - start[i]);
+        times := [(title, name, cpu), ...times^];
+        rows :=
+          [
+            (title, snd(QuickAndSlow.here^), name, cpu, elapsed, diff),
+            ...rows^,
+          ];
+      },
+    );
   },
 );
 
@@ -79,11 +86,22 @@ let note_run = (title, (name, speed, run)) => (
 let write_times = file => {
   let plain = String.map(~f=c => Char.is_whitespace(c) ? ' ' : c);
   Stdlib.Out_channel.with_open_text(file ++ ".work", out =>
-    List.iter(List.rev(rows^), ~f=((title, i, name, cpu, elapsed, diff)) => {
-      Stdlib.Printf.fprintf(out, "%s\t%d\t%s\t%.9f\t%.9f", plain(title), i, plain(name), cpu, elapsed);
-      Array.iter(diff, ~f=n => Stdlib.Printf.fprintf(out, "\t%d", n));
-      Stdlib.output_char(out, '\n');
-    })
+    List.iter(
+      List.rev(rows^),
+      ~f=((title, i, name, cpu, elapsed, diff)) => {
+        Stdlib.Printf.fprintf(
+          out,
+          "%s\t%d\t%s\t%.9f\t%.9f",
+          plain(title),
+          i,
+          plain(name),
+          cpu,
+          elapsed,
+        );
+        Array.iter(diff, ~f=n => Stdlib.Printf.fprintf(out, "\t%d", n));
+        Stdlib.output_char(out, '\n');
+      },
+    )
   );
   Stdlib.Out_channel.with_open_text(file, out =>
     List.iter(List.rev(times^), ~f=((title, name, seconds)) =>
@@ -169,8 +187,13 @@ let select_part = suites =>
   | Some(("js" | "portable") as part) =>
     let js = String.equal(part, "js");
     List.map(suites, ~f=((title, cases)) =>
-      (title, List.filter(cases, ~f=((i, _)) => Bool.equal(needs_js(title, i), js)))
-    )
+      (
+        title,
+        List.filter(cases, ~f=((i, _)) =>
+          Bool.equal(needs_js(title, i), js)
+        ),
+      )
+    );
   | Some(_) => failwith("unknown HAZEL_STUDY_PART")
   };
 

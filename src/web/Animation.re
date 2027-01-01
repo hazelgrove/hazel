@@ -51,7 +51,9 @@ module Js = {
     Js.Optdef.get(v, () => Js.float(0.)) |> Js.to_float;
 
   let client_height = () =>
-    viewport_height(Js.Unsafe.get(Dom_html.document##.documentElement, "clientHeight"));
+    viewport_height(
+      Js.Unsafe.get(Dom_html.document##.documentElement, "clientHeight"),
+    );
 
   let inner_height = () =>
     viewport_height(Js.Unsafe.get(Dom_html.window, "innerHeight"));

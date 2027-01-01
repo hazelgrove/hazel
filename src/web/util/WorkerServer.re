@@ -160,7 +160,8 @@ module DirectEncoding: ENCODING = {
 module WireString = {
   type request = Js.t(Js.js_string);
   type response = Js.t(Js.js_string);
-  let size_request = (w: request) => Core.Byte_units.of_bytes_int(w##.length);
+  let size_request = (w: request) =>
+    Core.Byte_units.of_bytes_int(w##.length);
   let size_response = size_request;
 };
 

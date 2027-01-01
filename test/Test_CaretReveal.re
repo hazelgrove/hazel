@@ -234,7 +234,11 @@ let focus_in_drawer = () =>
       render("drawer");
       Js.Unsafe.set(box, "sampleX", Js.float(x));
       FakePage.layout();
-      close("leave page still", 97., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
+      close(
+        "leave page still",
+        97.,
+        Js.to_float(Js.Unsafe.get(main, "scrollTop")),
+      );
     };
     focus(170.);
     close("already visible beside line numbers", 100., scroll());
@@ -384,7 +388,11 @@ let frame = () =>
     check(int, "no read at render", 0, Js.Unsafe.get(main, "reads"));
     FakePage.layout();
     check(int, "one read before paint", 1, Js.Unsafe.get(main, "reads"));
-    close("initially visible", 0., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
+    close(
+      "initially visible",
+      0.,
+      Js.to_float(Js.Unsafe.get(main, "scrollTop")),
+    );
     close(
       "sticky numbers reduce the viewport",
       40.,
@@ -398,15 +406,31 @@ let frame = () =>
       () => ();
     });
     render(~reveal=true, "here");
-    close("no synchronous scroll", 0., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
+    close(
+      "no synchronous scroll",
+      0.,
+      Js.to_float(Js.Unsafe.get(main, "scrollTop")),
+    );
     FakePage.layout();
-    close("shorter viewport", 150., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
+    close(
+      "shorter viewport",
+      150.,
+      Js.to_float(Js.Unsafe.get(main, "scrollTop")),
+    );
     close("a menu scheduled earlier sees the scroll", 150., menu_top^);
     Js.Unsafe.set(box, "overflowY", Js.string("auto"));
     render(~reveal=true, "here");
     FakePage.layout();
-    close("nearer scroller", 312., Js.to_float(Js.Unsafe.get(box, "scrollTop")));
-    close("outer one stands still", 150., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
+    close(
+      "nearer scroller",
+      312.,
+      Js.to_float(Js.Unsafe.get(box, "scrollTop")),
+    );
+    close(
+      "outer one stands still",
+      150.,
+      Js.to_float(Js.Unsafe.get(main, "scrollTop")),
+    );
     Js.Unsafe.set(box, "overflowY", Js.string("hidden"));
     Js.Unsafe.set(main, "scrollHeight", 300);
     Js.Unsafe.set(Js.Unsafe.get(caret, "style"), "left", Js.string("60px"));
@@ -430,8 +454,16 @@ let frame = () =>
         FakePage.layout();
       },
     );
-    close("horizontal only", 10., Js.to_float(Js.Unsafe.get(box, "scrollLeft")));
-    close("no vertical scroller", 150., Js.to_float(Js.Unsafe.get(main, "scrollTop")));
+    close(
+      "horizontal only",
+      10.,
+      Js.to_float(Js.Unsafe.get(box, "scrollLeft")),
+    );
+    close(
+      "no vertical scroller",
+      150.,
+      Js.to_float(Js.Unsafe.get(main, "scrollTop")),
+    );
   });
 
 let glide = () => {

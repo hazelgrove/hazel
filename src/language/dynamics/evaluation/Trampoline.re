@@ -47,12 +47,18 @@ let work = ref(0);
 let rec run: type a b. (t(b), callstack(b, a)) => a =
         (t: t(b), callstack: callstack(b, a)) => {
   switch (t) {
-  | Bind(t, f) => {incr(work); run(t, Continue(f, callstack));}
-  | Next(f) => {incr(work); run(f(), callstack);}
+  | Bind(t, f) =>
+    incr(work);
+    run(t, Continue(f, callstack));
+  | Next(f) =>
+    incr(work);
+    run(f(), callstack);
   | Done(x) =>
     switch (callstack) {
     | Finished => x
-    | Continue(f, callstack) => {incr(work); run(f(x), callstack);}
+    | Continue(f, callstack) =>
+      incr(work);
+      run(f(x), callstack);
     }
   };
 };
@@ -129,7 +135,8 @@ module Yielding = {
 
   let run_slice = (~step_budget, continuation) => {
     let Continuation(t, callstack, step_counter) = continuation;
-    let slice = run_slice(~step_budget, ~step_counter, ~slice_counter=0, t, callstack);
+    let slice =
+      run_slice(~step_budget, ~step_counter, ~slice_counter=0, t, callstack);
     let total =
       switch (slice) {
       | SliceYielded(Continuation(_, _, total))
