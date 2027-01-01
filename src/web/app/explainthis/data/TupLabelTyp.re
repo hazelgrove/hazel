@@ -5,7 +5,7 @@ open Example;
 let labeled_example_1: example = {
   sub_id: Label1,
   term: mk_example("(x=1) : (x=Int)"),
-  message: "A singleton tuple with label x being ascribed to the type of a singleton tuple with the label x and value type Int.",
+  message: "A singleton tuple with label `x` being ascribed to the type of a singleton tuple with the label `x` and value type `Int`.",
 };
 let unlabeled_example: example = {
   sub_id: Label2,

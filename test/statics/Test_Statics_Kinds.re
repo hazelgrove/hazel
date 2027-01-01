@@ -2,8 +2,9 @@ open Language;
 open Test_Statics_Prelude;
 
 /* In an error-free program of hole-free types, an entry agrees with the
-   same entry after one unrolling. No type reduces to a hole. Normalization
-   preserves the type and a second pass leaves it unchanged.
+   same entry after one unrolling. Only an isolated deferred slot has a hole
+   as its head. Normalization preserves the type and a second pass leaves
+   it unchanged.
 
    An alias needs its own entries exactly when finding its head demands
    them. Each circle of entries that need one another's heads has one
@@ -421,7 +422,9 @@ module Gen = {
     );
     let under = t => List.is_empty(abs) ? t : Abs(abs, t);
     let arrows = (xs, kind) => TypKind.arrows(proper(xs), kind);
-    let direct = bool(rs);
+    /* A bare V = V re-exports the preceding V. In that case put
+       the loop under its own recursive binder. */
+    let direct = bool(rs) && !(List.is_empty(params) && List.is_empty(abs));
     {
       name,
       params,
@@ -483,6 +486,23 @@ module Gen = {
             (inside, [d, ...ds]);
           },
         );
+      /* The kind is fixed by the head even through a growing cycle. */
+      let ds =
+        if (one_in(3, rs)) {
+          let family = (name, other) => {
+            name,
+            params: ["a"],
+            def:
+              Tuple(
+                Var("a"),
+                List(Ap(Var(other), [Some(List(Var("a")))])),
+              ),
+            kind: TypKind.arrows([Type], Type),
+          };
+          [family("Even", "Odd"), family("Odd", "Even"), ...ds];
+        } else {
+          ds;
+        };
       let entries = List.map(ds, ~f=d => (ModuleEntry(m, d.name), d.kind));
       (
         Module(m, List.rev(ds)),
@@ -814,6 +834,57 @@ module Entries = {
 
   let program = t => uses(definition(t), t);
 
+  /* The same graph, one type member per entry. A one-edge alias
+     loop needs a second name here: a literal x = x re-exports x.
+     This leaves the number of circles and all their uses unchanged. */
+  let bridge = i => label(i) ++ "Again";
+  let module_items = ({ entries, family, extends } as t) => {
+    let arg = family ? Var("t") : Int;
+    let make = (name, def): decl => {
+      name,
+      def,
+      params: family ? ["t"] : [],
+      kind: family ? TypKind.arrows([Type], Type) : Type,
+    };
+    List.concat_mapi(
+      entries,
+      ~f=(i, entry) => {
+        let here = make(label(i));
+        let get = (j, arg) => at(t, Var(label(j)), arg);
+        switch (entry) {
+        | Given => [here(arg)]
+        /* Follow the same edge through a sibling field, or give a
+           whole family a parameterless alias. */
+        | Same(j) when extends => [
+            here(Entry(at(t, Var(bridge(i)), arg), "link")),
+            make(
+              bridge(i),
+              Record([("link", get(j, List(arg))), ("other", Int)]),
+            ),
+          ]
+        | Same(j) when family => [
+            {
+              ...here(Var(bridge(i))),
+              params: [],
+            },
+            make(bridge(i), get(j, List(arg))),
+          ]
+        | Same(j) when i == j => [
+            here(at(t, Var(bridge(i)), List(arg))),
+            make(bridge(i), get(i, arg)),
+          ]
+        | Same(j) => [here(get(j, List(arg)))]
+        | Lists(js) => [
+            here(
+              List.map(js, ~f=j => List(get(j, arg)))
+              |> List.reduce_exn(~f=(a, b) => Tuple(a, b)),
+            ),
+          ]
+        };
+      },
+    );
+  };
+
   /* The entries that finding the head of entry [i] comes to after it. */
   let on_the_way = ({ entries, _ }, i): list(int) => {
     let rec go = (seen, i) =>
@@ -867,11 +938,16 @@ module Entries = {
       };
     uses(definition(~via, t), t);
   };
+  let members = entries => [Module("M", module_items(entries))];
   let arb = (~most) =>
     QCheck.make(
       QCheck.Gen.pair(gen(~circles=true, ~most), QCheck.Gen.bool),
       ~shrink=((t, call)) => QCheck.Iter.map(t => (t, call), shrink(t)),
-      ~print=sample => Print.program(circle_program(sample)),
+      ~print=
+        sample =>
+          Print.program(circle_program(sample))
+          ++ "\n"
+          ++ Print.program(members(fst(sample))),
     );
 };
 
@@ -986,12 +1062,15 @@ let judged = (info: Info.typ) => {
   };
 };
 
-/* No reduction of a hole-free type with no error introduces a hole. */
+/* Among the nodes of a valid hole-free type, only a deferred slot read
+   apart from its application has an unknown head. */
 let no_silent_unknown = (info: Info.typ) => {
   let t = judged(info);
-  !Typ.has_unknown(Typ.head(info.ctx, t))
+  let slot = TypDeferral.is_deferral(t);
+  Bool.equal(Typ.has_unknown(Typ.head(info.ctx, t)), slot)
+  && Bool.equal(Typ.is_unknown(info.ctx, t), slot)
   && !Typ.has_unknown(Typ.normalize(info.ctx, t))
-  || says(info, "reduced to a type containing ?");
+  || says(info, "unexpected hole status in head, view or normal form");
 };
 
 /* A normal form is its own normal form. */
@@ -1078,7 +1157,7 @@ let entries = {
   let check = items => {
     let projections =
       List.filter_map(checked_types(items), ~f=info =>
-        switch (judged(info).term) {
+        switch (Typ.written_term(judged(info))) {
         | ProdProjection(operand, l) =>
           Option.map(Typ.folded(info.ctx, operand), ~f=ty =>
             (info.ctx, ty, l)
@@ -1164,7 +1243,7 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
   let field = (child, parent) => {
     open Util.OptUtil.Syntax;
     let* product = Statics.Map.lookup_typ(parent, m);
-    switch (product.user_term.term) {
+    switch (Typ.written_term(product.user_term)) {
     | Prod(fields) =>
       let* (name, _) =
         List.find_map(fields, ~f=entry =>
@@ -1179,20 +1258,36 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
     | _ => None
     };
   };
+  let member = parent =>
+    switch (Id.Map.find(m, parent)) {
+    | Some(InfoMod({ user_term: { term: ModType(tp, _), _ }, _ })) =>
+      Option.bind(TPat.head_name_of(tp), ~f=x =>
+        List.findi(entries.entries, ~f=(i, _) =>
+          String.equal(Entries.label(i), TyVar.written(x))
+          || String.equal(Entries.bridge(i), TyVar.written(x))
+        )
+        |> Option.map(~f=fst)
+      )
+    /* Only a type item can supply a vertex of this generated module graph. */
+    | _ => None
+    };
   /* The dot can be under another binder or in an entry of its own. */
   let rec defining = (child, ancestors) =>
     switch (ancestors) {
     | [] => None
     | [parent, ...rest] =>
-      switch (field(child, parent)) {
+      switch (Option.first_some(field(child, parent), member(parent))) {
       | Some(_) as entry => entry
       | None => defining(parent, rest)
       }
     };
   let marked =
     List.filter_map(types_in(m), ~f=info =>
-      switch (info.user_term.term, info.marks) {
-      | (ProdProjection(_), [TypEntryDependsOnItself(_)]) =>
+      switch (Typ.written_term(info.user_term), info.marks) {
+      | (
+          ProdProjection(_) | TypParamAp(_) | Var(_),
+          [TypEntryDependsOnItself(_)],
+        ) =>
         defining(Typ.rep_id(info.user_term), info.ancestors)
       /* Any other mark is counted below. */
       | _ => None
@@ -1204,8 +1299,8 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
   marked;
 };
 
-/* An entry has the error if and only if finding its head comes back to it: each
-   circle of entries has one mark, on a projection that is part of the circle. */
+/* Following the head of an entry can come back to it. Each such
+   circle has one mark, on a projection or type item on that circle. */
 let one_mark_per_circle = (entries: Entries.t, m) => {
   let marked = marked_entries(entries, m);
   let circles = Entries.circles(entries);
@@ -1219,11 +1314,12 @@ let entry_has_error_iff_head_needs_itself = ((entries, _) as sample) =>
   one_mark_per_circle(
     entries,
     statics(parse(Entries.circle_program(sample))),
-  );
+  )
+  && one_mark_per_circle(entries, statics(parse(Entries.members(entries))));
 
 let circles =
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=1,
     ~count=1000,
     "entry_has_error_iff_head_needs_itself",
     Entries.arb(~most=8),
@@ -1245,7 +1341,7 @@ let qcheck_well_kinded =
           says(info, "has a kind error");
         } else {
           /* A member's uses, including in later items, must know its kind. */
-          switch (info.user_term.term, info.typ_kind) {
+          switch (Typ.written_term(info.user_term), info.typ_kind) {
           | (Var(x), Unknown) when String.equal(TyVar.written(x), "Z") =>
             says(info, "lost the kind of the member")
           | _ => ()
@@ -1393,7 +1489,7 @@ let qcheck_one_mark = {
    ill-kinded part. */
 let has_hole =
   TypWalk.somewhere(ty =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Unknown(Hole(EmptyHole | MultiHole(_))) => true
     /* No other form stands for an ill-kinded type. */
     | _ => false
@@ -1531,7 +1627,7 @@ let qcheck_recorded =
             | [parent, ..._] =>
               Option.value_map(
                 Statics.Map.lookup_typ(parent, m), ~default=true, ~f=parent =>
-                Typ.is_sig(parent.user_term)
+                Typ.written_sig(parent.user_term)
               )
             | [] => true
             };
@@ -2024,7 +2120,7 @@ let only_itself = {
       "type Second(a, b) = b in type T"
       ++ (with_hole ? "(?)" : "")
       ++ " = "
-      ++ List.fold(ways, ~init="T", ~f=around)
+      ++ List.fold(ways, ~init=with_hole ? "T" : "Second(Int, T)", ~f=around)
       ++ " in 1"
       ++ (is_used && !with_hole ? " : T" : ""),
     );
@@ -2052,7 +2148,7 @@ let extension_is_explained =
       |> List.filter_map(~f=(info: Info.t) =>
            switch (info) {
            | InfoTyp({
-               user_term: { term: ProdExtension(_), _ } as ty,
+               user_term: ty,
                message:
                  Some(
                    TypOk(
@@ -2061,7 +2157,10 @@ let extension_is_explained =
                  ),
                _,
              }) =>
-             Some(Typ.rep_id(ty))
+             switch (Typ.written_term(ty)) {
+             | ProdExtension(_) => Some(Typ.rep_id(ty))
+             | _ => None
+             }
            /* Only the extension is sought. */
            | _ => None
            }
@@ -2808,6 +2907,9 @@ let tests = (
     check_type_errors(
       "A type that is only itself at more or fewer arguments is one error",
       [
+        ("type X(?) = X in 1", ["Parameterized type alias: TypOnlyItself"]),
+        ("type X = abs ? -> X in 1", ["Type alias: TypOnlyItself"]),
+        ("type X(?) = Int in 1", []),
         (
           "type X = X(Int) in let x : X ... (a=Int) = ? in x",
           ["Type alias: TypOnlyItself"],
@@ -3099,14 +3201,12 @@ let tests = (
             "(a=A..b,b=Int)",
             fun
             | Some(
-                Message.TypOk(
-                  WHNormalizedTo({
-                    whnormalized: lazy({ term: Atom(Int), _ }),
-                    _,
-                  }),
-                ),
+                Message.TypOk(WHNormalizedTo({ whnormalized: lazy(ty), _ })),
               ) =>
-              true
+              switch (Typ.written_term(ty)) {
+              | Atom(Int) => true
+              | _ => false
+              }
             /* Only the resolved entry explains this use. */
             | _ => false,
           ),

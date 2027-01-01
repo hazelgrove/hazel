@@ -94,7 +94,7 @@ let elab_binders =
         },
       ~f_typ=
         (continue, t) => {
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Poly(tp, _) => polys := [entry(tp), ...polys^]
           /* only these nodes are collected; map_term visits every node */
           | _ => ()
@@ -419,7 +419,7 @@ let tests = (
       () => {
         let not_poly =
           List.filter(typ_forms, ~f=((_, _, t)) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             | Poly(_) => false
             /* every form but the one this test leaves out */
             | _ => true
@@ -484,7 +484,7 @@ let tests = (
         ~f=((name, first_uses, t)) => {
           let expected =
             List.map(first_uses, ~f=use =>
-              switch (Typ.term_of(use)) {
+              switch (Typ.written_term(use)) {
               | Var(x) => TyVar.written(x)
               /* The first use of a variable is one. */
               | _ => fail("no variable")
@@ -500,10 +500,16 @@ let tests = (
           );
           /* The annotation of a `let` is quantified over just those. */
           let p = Pat.fresh(Asc(Pat.fresh(Var("x")), t));
-          switch (
-            fst(ImplicitQuantification.quantify_pat(~ctx=Ctx.empty, p)).term
-          ) {
-          | Asc(_, { term: Poly(tp, body), _ })
+          let annotation =
+            switch (
+              fst(ImplicitQuantification.quantify_pat(~ctx=Ctx.empty, p)).
+                term
+            ) {
+            | Asc(_, ty) => Some(Typ.written_term(ty))
+            | _ => None
+            };
+          switch (annotation) {
+          | Some(Poly(tp, body))
               when ImplicitQuantification.is_implicit_tpat(tp) =>
             check(
               list(string),
@@ -988,11 +994,13 @@ let tests = (
         let id = parse_exp({|let id : a -> a = fun x -> x in id|});
         let poly = Option.value_exn(type_of(~static_map=statics(id), id));
         switch (parse_exp({|? : ^^fold(Int)|}).term) {
-        | Asc(_, { term: Projector(data, _), _ } as folded) =>
-          let folded: Typ.t = {
-            ...folded,
-            term: Projector(data, poly),
-          };
+        | Asc(_, folded) =>
+          let data =
+            switch (Typ.written_term(folded)) {
+            | Projector(data, _) => data
+            | _ => fail("not a folded type")
+            };
+          let folded: Typ.t = Typ.with_term(folded, Projector(data, poly));
           check(
             string,
             "hidden",

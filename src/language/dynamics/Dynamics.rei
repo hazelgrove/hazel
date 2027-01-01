@@ -12,7 +12,6 @@ module Map: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Sample.Map.t;
   let empty: t;
-  let mk: t => t;
   let lookup: (Util.Id.Key.t, t) => option(list(Sample.sample));
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]

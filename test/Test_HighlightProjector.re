@@ -120,6 +120,9 @@ let tile = (token: string, segment: Segment.t): option(Piece.t) =>
     }
   );
 
+let tile_id = (token, segment) =>
+  Option.map(tile(token, segment), ~f=Piece.id);
+
 let explain = (~caret_on=shown_projector, source: string) => {
   let e = editor_of(parse(source));
   let p = Option.value_exn(caret_on(e.syntax.segment));
@@ -177,7 +180,7 @@ let fixed = [
     "definition of a folded pattern",
     ~caret_on=tile("let"),
     "let ^^fold((a, b)) = ? in 1",
-    colored(["?", "^^fold((a, b))"]),
+    colored(["1", "?", "^^fold((a, b))"]),
   ),
   case(
     "invalid pattern",
@@ -352,7 +355,10 @@ let sidebar = (e: editor, z: Zipper.t): string => {
       ...globals,
       settings,
     },
-    ~cursor=cursor_of(e, z),
+    ~cursor={
+      ...cursor_of(e, z),
+      editor: Some(cell.editor.editor),
+    },
     ~explain_this_inject=_ => Ui_effect.Ignore,
     ~explainThisModel=ExplainThisModel.init,
     ~log_model=Test_EditSequence.empty_log_model,
@@ -361,15 +367,23 @@ let sidebar = (e: editor, z: Zipper.t): string => {
     ~editors,
     ~selection=Editors.Selection.default_selection(editors),
     ~editor=cell.editor,
-    ~problem_editors=[],
+    ~problem_collection=
+      ProblemCollection.make(
+        ~display_warnings=
+          Language.CoreSettings.showing_warnings(settings.core),
+        [],
+      ),
     ~signal=_ => Ui_effect.Ignore,
     ~tutorial_reference=None,
   )
-  |> Test_CursorInspector.words_of;
+  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+  |> Test_CursorInspector.inspector_text;
 };
 
 let inspector = (~globals=globals, cursor): string =>
-  Web.CursorInspector.view(~globals, cursor) |> Test_CursorInspector.words_of;
+  Web.CursorInspector.view(~globals, cursor)
+  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+  |> Test_CursorInspector.inspector_text;
 
 let check_shows = (what: string, shown: string, part: string) =>
   check(
@@ -401,13 +415,25 @@ let sidebar_text = ((kind, sort, source, token, text)) =>
   );
 
 /* The caret on the first of these pieces: the sidebar's text */
-let sidebar_at = (source: string, find, text: string) =>
+let sidebar_at =
+    (~pinned: option(ProjectorKind.t)=?, source: string, find, text: string) =>
   test_case(
     source,
     `Quick,
     () => {
       let e = editor_of(parse(source));
       let p = Option.value_exn(find(e.syntax.segment));
+      Option.iter(pinned, ~f=kind =>
+        check(
+          option(string),
+          "refractor pinned to the indicated hole",
+          Some(ProjectorKind.show(kind)),
+          Option.map(
+            Refractors.kind_at(Piece.id(p), e.z.refractors),
+            ~f=ProjectorKind.show,
+          ),
+        )
+      );
       check_shows(source, sidebar(e, caret_at(Left, e.z, p)), text);
     },
   );
@@ -427,14 +453,15 @@ let in_parentheses = [
   ),
 ];
 
-/* `^^probe()` on an empty hole makes a projector of a kind that leaves its
-   code on screen, so the hole is explained */
+/* A refractor pins the hole and leaves it visible. */
+let pinned_hole = segment => List.find(shown(segment), ~f=Piece.is_grout);
 let refractor_on_hole = [
-  sidebar_at("^^probe()", shown_projector, "Expression hole"),
-  sidebar_at("^^statics()", shown_projector, "Expression hole"),
+  sidebar_at(~pinned=Probe, "^^probe()", pinned_hole, "Expression hole"),
+  sidebar_at(~pinned=Statics, "^^statics()", pinned_hole, "Expression hole"),
   sidebar_at(
+    ~pinned=Probe,
     "let ^^probe() = 1 in 2",
-    shown_projector,
+    pinned_hole,
     "Expressions are not matched against",
   ),
 ];
@@ -752,10 +779,57 @@ let random =
     },
   );
 
+/* A table gets a single overlay whether the explanation names the table
+   or a term enclosing it. Text beside it keeps its own backing. */
+let table_color = (~enclosed) => {
+  let table = "^^table([(a=1, b=2), (a=3, b=4)])";
+  let body = enclosed ? "(" ++ table ++ ")" : table;
+  let e = editor_of(parse("let t = " ++ body ++ " in t"));
+  let syntax = e.syntax;
+  let p = Option.value_exn(tile("let", syntax.segment));
+  let decision = decide(e, caret_at(Left, e.z, p));
+  let map = fst(Web.ExplainThis.color_map_of(~globals, decision));
+  let id =
+    Option.value_exn(
+      enclosed ? tile("(", syntax.segment) : shown_projector(syntax.segment),
+    )
+    |> Piece.id;
+  let clss = "highlight-code-" ++ Id.Map.find_exn(map, id);
+  let nodes =
+    Web.Highlight.color(
+      ~syntax,
+      ~font_metrics=Web.FontMetrics.init,
+      [clss],
+      id,
+    );
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let view = Virtual_dom.Vdom.Node.div(nodes) |> H.unsafe_convert_exn;
+  check(
+    int,
+    "one whole table",
+    1,
+    List.length(H.select(view, ~selector=".projector-highlight." ++ clss)),
+  );
+  check(
+    bool,
+    "surrounding text has its own backing",
+    enclosed,
+    List.length(nodes) > 1,
+  );
+};
+
 let tests = (
   "HighlightProjector",
   fixed
-  @ [every_kind, everywhere, inspector_label]
+  @ [
+    every_kind,
+    everywhere,
+    inspector_label,
+    test_case("a table", `Quick, () => table_color(~enclosed=false)),
+    test_case("a table inside parentheses", `Quick, () =>
+      table_color(~enclosed=true)
+    ),
+  ]
   @ List.map(places, ~f=sidebar_text)
   @ [
     sidebar_at(

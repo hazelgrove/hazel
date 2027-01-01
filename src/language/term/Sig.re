@@ -15,6 +15,7 @@ include TermBase.Sig;
    that ocamldep could take for Term's Pat or TPat would close a cycle. */
 module Build = TempGrammar;
 
+[@for_tests]
 let fresh: term => t = IdTagged.fresh;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
@@ -135,6 +136,7 @@ let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(p) => read_name(name_in_pat(p))
   | SigModule(mp) => read_name(name_in_mpat(mp))
+  | SigType({ term: Nonrec({ term: Var(name), _ }), _ }, Some(ty))
   | SigType({ term: Var(name), _ }, Some(ty)) =>
     Member(TypeManifest(TyVar.written(name), ty))
   | SigType(tp, None) =>
@@ -198,6 +200,7 @@ let rec has_hole_head = (tp: TermBase.TPat.t): bool =>
   switch (tp.term) {
   | EmptyHole
   | MultiHole(_) => true
+  | Nonrec(inner)
   | Parens(inner) => has_hole_head(inner)
   | Param(head, _) => has_hole_head(head)
   | Var(_)
@@ -349,11 +352,15 @@ let value_name_id = (items: list(t), name: Var.t): option(Id.t) =>
    is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed
    the result unless that is still `?`. */
 let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
-  let refined = (): option(TermBase.Typ.t) =>
-    switch (f(Build.Typ.unknown(Internal))) {
-    | { term: Unknown(_), _ } => None
-    | ty => Some(ty)
+  let refined = (): option(TermBase.Typ.t) => {
+    let ty = f(Build.Typ.unknown(Internal));
+    switch (TermBase.Typ.written_term(ty)) {
+    | Unknown(Dynamic) => Some(ty)
+    | Unknown(_) => None
+    /* Keep the annotation whenever the transformation learned more than a hole. */
+    | _ => Some(ty)
     };
+  };
   let rec pat_map = (p: TermBase.Pat.t): TermBase.Pat.t =>
     switch (p.term) {
     | Asc(p', ty) => {
@@ -535,6 +542,7 @@ let type_names =
 
 /* Whether two members are the same name of the same kind: values and
    modules share a namespace, type members have their own. */
+[@for_tests]
 let same_kind = (a: member, b: member) =>
   switch (a, b) {
   | (Val(x, _), Val(y, _))
@@ -609,30 +617,50 @@ let lookup = {
 
 /* Force only the declarations a lookup needs. Reading Next in
    { module Next : R; type U = ... Next.U ... } must not ask for U.
-   The index of an item limits its view to the prefix before it. */
+   A recursive equation stays folded where it is already being read. */
 type prefix = {
   items: Lazy.t(list(t)),
   lookup: Grammar.member_root => meaning,
 };
-let read_in_order = (items, ~f) => {
+let read_in_order = (~recursive=(~busy as _, _) => None, items, ~f) => {
   let table = Index.create(List.length(items));
   let read = (before, k) =>
     switch (Index.find_opt(table, k)) {
-    | Some((pos, m)) when pos < before => Lazy.force(m)
-    | _ => Missing
+    | Some((pos, reading, m)) =>
+      switch (k) {
+      | Grammar.TypeRoot(label) when pos >= before || reading^ =>
+        switch (recursive(~busy=reading^, label)) {
+        | Some(answer) => answer
+        | None => reading^ ? Missing : Lazy.force(m)
+        }
+      | ValueRoot(_) when pos >= before || reading^ => Missing
+      | TypeRoot(_)
+      | ValueRoot(_) => Lazy.force(m)
+      }
+    | None => Missing
     };
   let each =
     List.mapi(
       items,
       ~f=(pos, item) => {
-        let result = lazy(f(read(pos), item));
+        let reading = ref(false);
+        let result =
+          lazy(
+            {
+              reading := true;
+              Exn.protect(
+                ~f=() => f(read(pos), item),
+                ~finally=() => reading := false,
+              );
+            }
+          );
         Option.iter(
           member_of_item(item),
           ~f=m => {
             let k = key(m);
             if (!Index.mem(table, k)) {
               let m = lazy(meaning(member_of_item(Lazy.force(result))));
-              Index.add(table, k, (pos, m));
+              Index.add(table, k, (pos, reading, m));
             };
           },
         );

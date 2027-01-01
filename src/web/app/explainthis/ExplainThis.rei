@@ -87,6 +87,7 @@ type info = {
   projector: option(Haz3lcore.Base.projector),
   deduction: info_deduction,
 };
+let view_empty: (~globals: Globals.t) => Virtual_dom.Vdom.Node.t;
 let view:
   (
     ~globals: Globals.t,

@@ -84,8 +84,19 @@ let example_feedback_view =
   );
 };
 
-let code_node = text =>
-  Node.span(~attrs=[clss(["code"])], [Node.text(text)]);
+let code_node = (attrs, text) =>
+  switch (attrs) {
+  | [("class", name)] when String.equal(name, Example.multiline_class) =>
+    Node.span(
+      ~attrs=[
+        clss(["code"]),
+        Attr.style(Css_gen.create(~field="white-space", ~value="pre-wrap")),
+      ],
+      [Node.text(Util.StringUtil.decompress(text))],
+    )
+  /* Ordinary inline code is already literal. */
+  | _ => Node.span(~attrs=[clss(["code"])], [Node.text(text)])
+  };
 
 let highlight =
     (
@@ -126,8 +137,9 @@ let memo_parse =
  italics: *word*
  fenced code: ```hazel ... ``` (also hazelnoeval, hazelnostatics)
  */
-let mk_translation_doc =
-    (~globals, ~inject, omd: Omd.doc): (list(Node.t), ColorSteps.t) => {
+let translate =
+    (~globals, ~inject, ~initial, omd: Omd.doc)
+    : (list(Node.t), ColorSteps.t) => {
   let rec translate_inline =
           (inline: Omd.inline(_), msg, mapping: ColorSteps.t, ~inject)
           : (list(Node.t), ColorSteps.t) => {
@@ -146,7 +158,10 @@ let mk_translation_doc =
         );
       (List.append(msg, nodes), mapping);
     | Omd.Text(_, d) => (List.append(msg, [Node.text(d)]), mapping)
-    | Omd.Code(_, d) => (List.append(msg, [code_node(d)]), mapping)
+    | Omd.Code(attrs, d) => (
+        List.append(msg, [code_node(attrs, d)]),
+        mapping,
+      )
     | Omd.Link(_, { label, destination, _ }) =>
       let (d, mapping) = translate_inline(label, [], mapping, ~inject);
       let id = Option.value(Id.of_string(destination), ~default=Id.invalid);
@@ -226,7 +241,6 @@ let mk_translation_doc =
                 Some({
                   ...core,
                   statics: false,
-                  dynamics: false,
                 })
               | _ => None
               };
@@ -296,8 +310,11 @@ let mk_translation_doc =
     );
   };
 
-  translate_block(omd, ColorSteps.empty);
+  translate_block(omd, initial);
 };
+
+let mk_translation_doc = (~globals, ~inject, omd) =>
+  translate(~globals, ~inject, ~initial=ColorSteps.empty, omd);
 
 let mk_translation =
     (~globals, ~inject, text: string): (list(Node.t), ColorSteps.t) =>
@@ -318,6 +335,24 @@ let mk_explanation =
     globals.settings.explainThis.show_feedback
       ? [explanation_feedback_view(~inject, group_id, form_id, model)] : [];
   (div([div_c("explanation-contents", msg)] @ feedback), color_map);
+};
+
+/* Shared by the specificity menu and the expand arrow: both sit just
+   below the pattern. */
+let below_pattern_pos = (font_metrics: FontMetrics.t): string =>
+  sprintf("position: absolute; top: %fpx;", font_metrics.row_height);
+
+/* The expand arrow is a CSS triangle whose base is one character cell
+   wide, so it never extends past a single-character pattern like `x`. */
+let expand_arrow_style = (font_metrics: FontMetrics.t): string => {
+  let half = font_metrics.col_width /. 2.;
+  sprintf(
+    "%s border-style: solid solid none; border-left-width: %fpx; border-right-width: %fpx; border-top-width: %fpx;",
+    below_pattern_pos(font_metrics),
+    half,
+    half,
+    half,
+  );
 };
 
 let expander_deco =
@@ -348,8 +383,7 @@ let expander_deco =
           col: 0,
         }
       };
-    let specificity_pos =
-      sprintf("position: absolute; top: %fpx;", font_metrics.row_height);
+    let specificity_pos = below_pattern_pos(font_metrics);
 
     let specificity_style =
       Attr.create(
@@ -357,14 +391,6 @@ let expander_deco =
         specificity_pos
         ++ (docs.specificity_open ? "transform: scaleY(1);" : ""),
       );
-
-    let get_clss = segment =>
-      switch (List.hd_exn(segment)) {
-      | Base.Tile(t) => ["ci-header-" ++ Sort.to_string(Tile.mold(t).out)]
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => []
-      };
 
     let specificity_menu =
       Node.div(
@@ -376,9 +402,7 @@ let expander_deco =
           ~f=
             ((id: ExplainThisForm.form_id, segment: Segment.t)): Node.t => {
               let code_view = CodeViewable.view_segment(~globals, segment);
-              let classes =
-                id == doc.id
-                  ? ["selected"] @ get_clss(segment) : get_clss(segment);
+              let classes = id == doc.id ? ["selected"] : [];
               let update_group_selection = _ =>
                 inject(ExplainThisUpdate.UpdateGroupSelection(group.id, id));
               Node.div(
@@ -393,9 +417,14 @@ let expander_deco =
         ),
       );
 
-    let expand_arrow_style = Attr.create("style", specificity_pos);
     let expand_arrow =
-      Node.div(~attrs=[clss(["arrow"]), expand_arrow_style], []);
+      Node.div(
+        ~attrs=[
+          clss(["arrow"]),
+          Attr.create("style", expand_arrow_style(font_metrics)),
+        ],
+        [],
+      );
 
     let expandable_deco =
       div_c(
@@ -429,13 +458,31 @@ let expander_deco =
   };
 };
 
+/* Allocate link colors in reading order, continuing the explanation's map.
+   The sidebar and the editor both use this pass. */
+let translate_examples = (~globals, ~inject, initial, examples) =>
+  List.fold_map(
+    examples,
+    ~init=initial,
+    ~f=(colors, ex: ExplainThisForm.example) => {
+      let (nodes, colors) =
+        translate(
+          ~globals,
+          ~inject,
+          ~initial=colors,
+          Omd.of_string(ex.message),
+        );
+      (colors, (ex, nodes));
+    },
+  );
+
 let example_view =
     (
       ~globals: Globals.t,
       ~inject,
       ~group_id,
       ~form_id,
-      ~examples: list(ExplainThisForm.example),
+      ~examples,
       ~model: ExplainThisModel.t,
     ) => {
   List.is_empty(examples)
@@ -443,9 +490,9 @@ let example_view =
     : [
       div(
         ~attrs=[Attr.id("examples")],
-        List.mapi(
+        List.map(
           ~f=
-            (_, { term, message, sub_id, _ }: ExplainThisForm.example) => {
+            (({ term, sub_id, _ }: ExplainThisForm.example, nodes)) => {
               let feedback =
                 globals.settings.explainThis.show_feedback
                   ? [
@@ -482,7 +529,10 @@ let example_view =
                          );
                     },
                   ),
-                  div_c("explanation", [text(message)] @ feedback),
+                  div_c(
+                    "explanation",
+                    [div_c("explanation-contents", nodes), ...feedback],
+                  ),
                 ],
               );
             },
@@ -492,19 +542,26 @@ let example_view =
     ];
 };
 
-/* Curried function-definition sugar `f(x)(y)…` as `(f, [x, y, …])`: Some only
-   when there are at least two argument groups. */
-let curried_spine = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
-  let rec go = (p: Pat.t, args) =>
-    switch (p.term) {
-    | Ap(fn, arg) => go(fn, [arg, ...args])
-    | _ => (p, args)
+/* Statics recognizes the whole written header, including type parameters
+   between value arguments. Both sidebar views show its value slots in order. */
+let definition_header = (written: Pat.t) =>
+  switch (SugaredLet.detect(written)) {
+  | Some((head, parameters, _)) =>
+    let x_id = Pat.rep_id(head);
+    switch (List.map(SugaredLet.value_params(parameters), ~f=Pat.rep_id)) {
+    | [] => `Types(x_id)
+    | [arg_id] => `Function((x_id, arg_id))
+    | args => `Curried((x_id, args))
     };
-  switch (go(pat, [])) {
-  | (head, [_, _, ..._] as args) => Some((head, args))
-  | _ => None
+  | None =>
+    switch (Pat.unannotated(written).term) {
+    | Ap(x, arg) when Option.is_some(Pat.ctr_name(x)) =>
+      `Constructor((Pat.rep_id(x), Pat.rep_id(arg)))
+    /* Both callers pass only Ap or TypeParams headers. Once function
+       sugar is ruled out, only a constructor application can bind here. */
+    | _ => `Invalid
+    }
   };
-};
 
 /* Pat.strip_wrappers looks through projectors. The sidebar stops at
    what is visible, including a fold in an annotated binding. */
@@ -531,14 +588,6 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
        )
      );
 
-let rec bypass_parens_typ = (typ: Typ.t) => {
-  switch (typ.term) {
-  | Parens(t) => bypass_parens_typ(t)
-  /* Any form but parentheses is what they would be around. */
-  | _ => typ
-  };
-};
-
 /* The doc decision for one term: which group the cursor dispatched to, which of
    its forms is selected, that form's filled explanation, and the
    syntactic-form-piece -> user-term-id pairs used to highlight.
@@ -556,8 +605,8 @@ type doc = {
   explanation: string,
   colorings: list((Id.t, Id.t)),
   /* DeferredAp alone hand-builds its color map instead of deriving it from the
-     explanation's links; every other branch leaves this None. The view ignores
-     it — only the code highlighter reads it. */
+     explanation's links; every other branch leaves this None. The captions continue
+     from this map when present. */
   color_map: option(ColorSteps.t),
 };
 
@@ -587,6 +636,15 @@ type decision_deduction = {
 
 type info_deduction = option(DrvGrading.VerifiedTree.info);
 
+/* The student's term can itself contain backticks. Quote it as one
+   Markdown code span so it cannot create emphasis or links. */
+let deduction_term = term => {
+  let shown = ErrorPrint.Print.term(Drv(term));
+  let ticks = String.count(shown, ~f=Char.equal('`'));
+  let fence = String.make(ticks + 1, '`');
+  fence ++ " " ++ shown ++ " " ++ fence;
+};
+
 let decide_deduction =
     (
       ~globals: Globals.t,
@@ -610,26 +668,36 @@ let decide_deduction =
     | Some({ res: PartialCorrect(specced), _ }) =>
       if (globals.settings.explainThis.highlight == All) {
         sprintf(
-          "❓ Correct until stop at a hole %s)",
+          "❓ Correct until stop at a hole %s",
           RuleVerify.show_linked(specced),
         );
       } else {
         "❓ Correct until stop at a hole";
       }
-    | Some({ res: Incorrect(failure), _ }) =>
+    | Some({ res: Incorrect(failure), rule }) =>
+      let selected =
+        switch (rule) {
+        | Some({ rule, _ }) => "`" ++ Rule.show(rule) ++ "`"
+        | None => "This rule"
+        };
+
       (
         switch (failure) {
         | Mismatch(expected, actual) =>
           Printf.sprintf(
-            "Expected %d premises, but found %d",
+            "%s requires %d %s, but found %d. Check the rule or the premises.",
+            selected,
             expected,
+            expected == 1 ? "premise" : "premises",
             actual,
           )
-        | FailMatch((spec, _) as specced) =>
+        | FailMatch((spec, actual) as specced) =>
           Printf.sprintf(
-            "Could not match %s against expected form %s",
+            "%s requires %s here. You wrote %s at this %s. Check the rule or the conclusion and premises.",
+            selected,
+            deduction_term(spec),
+            deduction_term(actual),
             RuleVerify.show_linked(specced),
-            spec |> Drv.Any.cls_of |> Drv.Any.show_cls,
           )
         | NotEqual(specced1, specced2) =>
           Printf.sprintf(
@@ -647,7 +715,7 @@ let decide_deduction =
           Printf.sprintf(
             "Matched terms failed the test (hidden premise): %s",
             test
-            |> ExpToSegment.drv_formula_to_pretty(_, DrvSort.Jdmt)
+            |> ExpToSegment.drv_formula_to_segment(_, DrvSort.Jdmt)
             |> List.map(
                  ~f=
                    Base.map_piece(~f_piece=(cont, piece) => {
@@ -689,7 +757,7 @@ let decide_deduction =
           )
         }
       )
-      |> sprintf("❌ %s")
+      |> sprintf("❌ %s");
     };
   {
     group,
@@ -708,7 +776,7 @@ let view_deduction =
     )
     : (list(Node.t), (list(Node.t), ColorSteps.t), list(Node.t)) => {
   let (explanation_title, (explanation, color_map)) =
-    if (globals.settings.core.dynamics) {
+    if (CoreSettings.evaluating(globals.settings.core)) {
       (
         DrvExplainThis.mk_explanation_title(),
         mk_explanation(
@@ -866,15 +934,6 @@ let decide_code =
   let message_single = (e: ExplainThisForm.Simple.t) =>
     get_message(ExplainThisForm.Simple.to_group(e));
 
-  /* Is the user looking at the group's most specific form, or has it been
-     expanded down to a more general one? `forms` is ordered most-specific-first,
-     so no call site has to name the specific form's id to ask. */
-  let at_specific_level = (group: ExplainThisForm.group) =>
-    switch (group.forms) {
-    | [specific, ..._] => get_specificity_level(group) == Some(specific.id)
-    | [] => true
-    };
-
   /* Every form but the least specific one is built for this exact term, so it
      supplies its own colorings and explanation. The least specific form is
      shared across a whole family of groups — one `function_exp` backs all 19
@@ -898,7 +957,9 @@ let decide_code =
       Prose(
         "An expression in a module runs in order with its definitions. It defines no member.",
       )
-    | Mod(Invalid | EmptyHole | MultiHole | ModVal)
+    | Mod(MultiHole) =>
+      Prose(HoleTemplate.multi_hole_explanation("module item"))
+    | Mod(Invalid | EmptyHole | ModVal)
     | Drv(_)
     | Exp(_)
     | Pat(_)
@@ -917,7 +978,9 @@ let decide_code =
     | Sig(SigTypeAbstract) => message_single(SigTypeAbstractDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
     | Sig(SigModule) => message_single(SigModuleDecl.single)
-    | Sig(Invalid | EmptyHole | MultiHole)
+    | Sig(MultiHole) =>
+      Prose(HoleTemplate.multi_hole_explanation("signature item"))
+    | Sig(Invalid | EmptyHole)
     /* Not classes of a signature item. */
     | Drv(_)
     | Exp(_)
@@ -942,7 +1005,11 @@ let decide_code =
       }),
     ) =>
     message_single(SigModuleDecl.single)
+  | Some(InfoMPat({ user_term: { term: MultiHole(_), _ }, _ })) =>
+    Prose(HoleTemplate.multi_hole_explanation("module name"))
   | Some(InfoMPat(_)) => Prose("Module name")
+  | Some(InfoHyp({ user_term: { term: MultiHole(_), _ }, _ })) =>
+    Prose(HoleTemplate.multi_hole_explanation("theorem name"))
   | Some(InfoHyp(_)) => Prose("Theorem name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
     switch (user_term.term, cls) {
@@ -963,12 +1030,14 @@ let decide_code =
         ),
       )
     | (Label(name), _) => get_message(LabelTerm.labels(name))
-    | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) =>
-      Prose(Cls.show(cls))
+    | (MultiHole(_), _) =>
+      Prose(HoleTemplate.multi_hole_explanation("label"))
+    | (Invalid(_) | EmptyHole | ExplicitNonlabel, _) => Prose(Cls.show(cls))
     }
-  | Some(InfoExp({ user_term: term, cls, _ })) =>
-    let rec get_message_exp = (term): decision =>
-      switch ((term: Exp.term)) {
+  | Some(InfoExp({ user_term: term, cls, ctx, syn_ty, _ })) =>
+    let lit = Example.literal_text(~ctx);
+    let rec get_message_exp = (exp: Exp.t): decision =>
+      switch (exp.term) {
       | DrvQuote(_) =>
         Markdown(
           "A derivation-mode quotation embeds a derivation-mode term into a regular expression. There are 5 forms of quotation:\n1) `of_jdmt`\n2) `of_ctx`\n3) `of_prop`\n4) `of_alfa_exp`\n5) `of_alfa_typ`",
@@ -978,19 +1047,22 @@ let decide_code =
       | Closure(_) => Prose("Internal expression")
       | Asc(e, t) =>
         let exp_id = IdTagged.rep_id(e);
-        let typ_id = IdTagged.rep_id(t);
+        let typ_id = IdTagged.rep_id(Grammar.written(t));
         get_message(AscExp.ascriptions(~exp_id, ~typ_id));
       | Use(t, e) =>
         message_single(
           UseExp.single(~typ_id=Typ.rep_id(t), ~body_id=Exp.rep_id(e)),
         )
-      | BuiltinFun(_) => Prose("Internal expression")
       | LivelitName(n) => get_message(TerminalExp.livelit_name_exps(n))
       | EmptyHole => get_message(HoleExp.empty_hole_exps)
       | MultiHole(_children) => get_message(HoleExp.multi_hole_exps)
       | TyAlias(ty_pat, ty_def, _body) =>
-        let def_id = IdTagged.rep_id(ty_def);
+        let def_id = IdTagged.rep_id(Grammar.written(ty_def));
         switch (TPat.unwrap_parens(ty_pat).term) {
+        | Nonrec(_) =>
+          Prose(
+            "This type definition sees only the names in scope before it.",
+          )
         | Param(head, params) =>
           get_message(
             TyAliasExp.param_tyalias_exps(
@@ -1011,11 +1083,12 @@ let decide_code =
       | Undefined => get_message(UndefinedExp.undefined_exps)
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
-      | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))
-      | Atom(SInt(i)) => get_message(TerminalExp.sint_exps(i))
-      | Atom(Float(f)) => get_message(TerminalExp.float_exps(f))
+      | Atom(Int(_)) => get_message(TerminalExp.int_exps(lit(Exp(exp))))
+      | Atom(SInt(_)) => get_message(TerminalExp.sint_exps(lit(Exp(exp))))
+      | Atom(Float(_)) =>
+        get_message(TerminalExp.float_exps(lit(Exp(exp))))
       | Atom(String(s)) => get_message(TerminalExp.string_exps(s))
-      | Atom(Nat(i)) => get_message(TerminalExp.nat_exps(i))
+      | Atom(Nat(_)) => get_message(TerminalExp.nat_exps(lit(Exp(exp))))
       | ListLit((terms, _)) =>
         get_message(ListExp.listlits(~n=List.length(terms)))
       | TypFun(tpat, body, _) =>
@@ -1055,7 +1128,9 @@ let decide_code =
             ~fallback=basic,
             FunctionExp.functions_empty_hole(~pat_id, ~body_id),
           )
-        | MultiHole(_) =>
+        | MultiHole(_)
+        | Invalid(_)
+        | LabelLit(_) =>
           leveled(
             ~fallback=basic,
             FunctionExp.functions_multi_hole(~pat_id, ~body_id),
@@ -1065,20 +1140,24 @@ let decide_code =
             ~fallback=basic,
             FunctionExp.functions_wild(~pat_id, ~body_id),
           )
-        | Atom(SInt(i)) =>
+        | Atom(SInt(_)) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_sint(~pat_id, ~body_id, ~i),
+            FunctionExp.functions_sint(~pat_id, ~body_id, ~i=lit(Pat(pat))),
           )
-        | Atom(Int(i) | Nat(i)) =>
+        | Atom(Int(_) | Nat(_)) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_int(~pat_id, ~body_id, ~i),
+            FunctionExp.functions_int(~pat_id, ~body_id, ~i=lit(Pat(pat))),
           )
-        | Atom(Float(f)) =>
+        | Atom(Float(_)) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_float(~pat_id, ~body_id, ~f),
+            FunctionExp.functions_float(
+              ~pat_id,
+              ~body_id,
+              ~f=lit(Pat(pat)),
+            ),
           )
         | Atom(Bool(b)) =>
           leveled(
@@ -1181,8 +1260,6 @@ let decide_code =
           )
         /* Use the general form when no specific pattern applies. */
         | Projector(_)
-        | Invalid(_)
-        | LabelLit(_)
         | Qualified(_)
         | TypeParams(_)
         | Parens(_)
@@ -1203,6 +1280,7 @@ let decide_code =
                 ~tup_id=Exp.rep_id(left),
               ),
             )
+      | Tuple([]) => get_message(TerminalExp.triv_exps)
       | Tuple(entries) =>
         switch (indicated_labeled_entry(~indicated, entries)) {
         /* the cursor is on this labeled entry's `=` */
@@ -1240,115 +1318,105 @@ let decide_code =
           | _ => basic(TupleExp.tuples(~n))
           };
         }
-      | Var(n) => get_message(TerminalExp.var_exps(n))
-      | Let(pat, def, body) =>
-        let pat = visible_pattern(~binding=true, pat);
+      | Var(n)
+      | BuiltinFun(n) =>
+        switch (Info.builtin_function_type(~ctx, ~syn_ty, exp.term)) {
+        | Some(ty) =>
+          get_message(
+            ~explanation=
+              sprintf(
+                "`%s` is a built-in function of type `%s`. Hazel provides it without a definition in your program.",
+                n,
+                Typ.pretty_print(ty),
+              ),
+            TerminalExp.var_exps(n),
+          )
+        | None =>
+          switch (exp.term) {
+          | BuiltinFun(_) => Prose("Unknown built-in function")
+          /* The enclosing arm admits only Var and BuiltinFun, leaving
+             precisely the source variable here. */
+          | _ => get_message(TerminalExp.var_exps(n))
+          }
+        }
+      | Let(written, def, body) =>
+        let pat = visible_pattern(~binding=true, written);
         let pat_id = IdTagged.rep_id(pat);
         let def_id = IdTagged.rep_id(def);
         let body_id = IdTagged.rep_id(body);
-        let basic = group =>
-          get_message(
-            ~colorings=LetExp.let_base_exp_coloring_ids(~pat_id, ~def_id),
-            ~explanation=LetExp.let_base_exp_explanation(~def_id, ~pat_id),
-            group,
-          );
+        /* Every level, including the base form, is built with this let's
+           own ids. Select the filled form directly. */
         switch (pat.term) {
         /* TODO The coloring for the syntactic form is sometimes wrong when
            switching between forms and specificity levels... maybe a Safari
            issue... */
         | EmptyHole =>
-          leveled(~fallback=basic, LetExp.lets_emptyhole(~def_id, ~pat_id))
-        | MultiHole(_) =>
-          leveled(~fallback=basic, LetExp.lets_multihole(~def_id, ~pat_id))
-        | Wild =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_wild(~def_id, ~pat_id, ~body_id),
+          get_message(LetExp.lets_emptyhole(~def_id, ~pat_id, ~body_id))
+        | MultiHole(_)
+        | Invalid(_)
+        | LabelLit(_) =>
+          get_message(LetExp.lets_multihole(~def_id, ~pat_id, ~body_id))
+        | Wild => get_message(LetExp.lets_wild(~def_id, ~pat_id, ~body_id))
+        | Atom(Int(_) | Nat(_)) =>
+          get_message(
+            LetExp.lets_int(~def_id, ~pat_id, ~i=lit(Pat(pat)), ~body_id),
           )
-        | Atom(Int(i) | Nat(i)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_int(~def_id, ~pat_id, ~i, ~body_id),
+        | Atom(SInt(_)) =>
+          get_message(
+            LetExp.lets_sint(~def_id, ~pat_id, ~i=lit(Pat(pat)), ~body_id),
           )
-        | Atom(SInt(i)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_sint(~def_id, ~pat_id, ~i, ~body_id),
-          )
-        | Atom(Float(f)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_float(~def_id, ~pat_id, ~f, ~body_id),
+        | Atom(Float(_)) =>
+          get_message(
+            LetExp.lets_float(~def_id, ~pat_id, ~f=lit(Pat(pat)), ~body_id),
           )
         | Atom(Bool(b)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_bool(~def_id, ~pat_id, ~b, ~body_id),
-          )
+          get_message(LetExp.lets_bool(~def_id, ~pat_id, ~b, ~body_id))
         | Atom(String(s)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_str(~def_id, ~pat_id, ~s, ~body_id),
-          )
+          get_message(LetExp.lets_str(~def_id, ~pat_id, ~s, ~body_id))
         | Tuple([]) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_triv(~def_id, ~pat_id, ~body_id),
-          )
+          get_message(LetExp.lets_triv(~def_id, ~pat_id, ~body_id))
         | ListLit(elements) =>
           List.is_empty(elements)
-            ? leveled(
-                ~fallback=basic,
-                LetExp.lets_listnil(~def_id, ~pat_id, ~body_id),
-              )
-            : leveled(
-                ~fallback=basic,
+            ? get_message(LetExp.lets_listnil(~def_id, ~pat_id, ~body_id))
+            : get_message(
                 LetExp.lets_listlit(
                   ~def_id,
                   ~pat_id,
                   ~n=List.length(elements),
+                  ~body_id,
                 ),
               )
         | Cons(hd, tl) =>
           let hd_id = IdTagged.rep_id(hd);
           let tl_id = IdTagged.rep_id(tl);
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_cons(~def_id, ~hd_id, ~tl_id, ~pat_id),
+          get_message(
+            LetExp.lets_cons(~def_id, ~hd_id, ~tl_id, ~pat_id, ~body_id),
           );
         | Var(var) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_var(~def_id, ~pat_id, ~name=var, ~body_id),
-          )
+          get_message(LetExp.lets_var(~def_id, ~pat_id, ~name=var, ~body_id))
         | Tuple(entries) =>
           let elements = List.map(~f=TupleEntry.value, entries);
           let n = List.length(elements);
-          /* The middle level describes the tuple generically, so unlike the
-             other fallbacks it substitutes its own explanation. */
-          let tuple_level = group =>
-            get_message(
-              ~colorings=LetExp.let_tuple_exp_coloring_ids(~pat_id, ~def_id),
-              ~explanation=
-                LetExp.let_tuple_exp_explanation(~def_id, ~pat_id, ~n),
-              group,
-            );
-
           switch (n) {
           | 2 =>
             let pat1_id = nth_rep_id(elements, 0);
             let pat2_id = nth_rep_id(elements, 1);
-            leveled(
-              ~fallback=basic,
-              LetExp.lets_tuple2(~def_id, ~pat1_id, ~pat2_id, ~pat_id, ~n),
+            get_message(
+              LetExp.lets_tuple2(
+                ~def_id,
+                ~pat1_id,
+                ~pat2_id,
+                ~pat_id,
+                ~n,
+                ~body_id,
+              ),
             );
           | 3 =>
             let pat1_id = nth_rep_id(elements, 0);
             let pat2_id = nth_rep_id(elements, 1);
             let pat3_id = nth_rep_id(elements, 2);
             // TODO Syntactic form can go off page - so can examples - but can scroll, just can't see bottom scroll bar
-            leveled(
-              ~fallback=basic,
+            get_message(
               LetExp.lets_tuple3(
                 ~def_id,
                 ~pat1_id,
@@ -1356,44 +1424,42 @@ let decide_code =
                 ~pat3_id,
                 ~pat_id,
                 ~n,
+                ~body_id,
               ),
             );
           | _ =>
-            let group = LetExp.lets_tuple(~def_id, ~pat_id, ~n);
-            at_specific_level(group) ? tuple_level(group) : basic(group);
+            let group = LetExp.lets_tuple(~def_id, ~pat_id, ~n, ~body_id);
+            get_message(group);
           };
-        | Ap(x, arg) =>
-          let x_id = IdTagged.rep_id(x);
-          let arg_id = IdTagged.rep_id(arg);
-          let lets_ap =
-            switch (Pat.ctr_name(x), curried_spine(pat)) {
-            | (Some(_), _) =>
-              LetExp.lets_conap(~def_id, ~x_id, ~arg_id, ~pat_id)
-            | (None, Some((head, args))) =>
+        | Ap(_)
+        | TypeParams(_) =>
+          get_message(
+            switch (definition_header(written)) {
+            | `Constructor(x_id, arg_id) =>
+              LetExp.lets_conap(~def_id, ~x_id, ~arg_id, ~pat_id, ~body_id)
+            | `Function(x_id, arg_id) =>
+              LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id, ~body_id)
+            | `Curried(x_id, arg_ids) =>
               LetExp.lets_curried_funap(
                 ~def_id,
-                ~x_id=IdTagged.rep_id(head),
-                ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
+                ~x_id,
+                ~arg_ids,
                 ~pat_id,
+                ~body_id,
               )
-            | (None, None) =>
-              LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id)
-            };
-          leveled(~fallback=basic, lets_ap);
+            | `Types(x_id) =>
+              LetExp.lets_type_params(~def_id, ~pat_id, ~x_id, ~body_id)
+            | `Invalid => LetExp.lets_multihole(~def_id, ~pat_id, ~body_id)
+            },
+          )
         | Qualified(_, { term: Label(v), _ })
         | Constructor(v, _) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
-          )
-        /* Use the general form when no specific pattern applies. */
-        | Projector(_)
-        | Invalid(_)
-        | LabelLit(_)
+          get_message(LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id))
+        | Qualified(_) =>
+          get_message(LetExp.lets_multihole(~def_id, ~pat_id, ~body_id))
         | Parens(_)
-        | Qualified(_)
-        | TypeParams(_)
-        | Asc(_) => basic(LetExp.lets_base(~def_id, ~pat_id))
+        | Projector(_)
+        | Asc(_) => get_message(LetExp.lets_base(~def_id, ~pat_id, ~body_id))
         };
       | Theorem(name, thm, body) =>
         let name_id = IdTagged.rep_id(name);
@@ -1422,7 +1488,7 @@ let decide_code =
         get_message(
           TypAppExp.typfunaps(
             ~f_id=IdTagged.rep_id(f),
-            ~typ_ids=List.map(~f=IdTagged.rep_id, TypDeferral.slots(typ)),
+            ~typ_ids=List.map(~f=Typ.rep_id, TypDeferral.slots(typ)),
           ),
         )
 
@@ -1456,7 +1522,7 @@ let decide_code =
           };
           /* Unlike every other branch, this one hand-builds its color map rather
              than deriving it from the explanation's links, so it rides along on
-             the decision. Only the code highlighter reads it; the sidebar renders
+             the decision. Caption links continue from that map. The sidebar renders
              this doc exactly like any other. */
           let color_map = {
             let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
@@ -1528,7 +1594,7 @@ let decide_code =
       | Test(body) =>
         let body_id = IdTagged.rep_id(body);
         get_message(TestExp.tests(~body_id));
-      | Parens(term) => get_message_exp(term.term) // No Special message?
+      | Parens(inner) => get_message_exp(inner) // No Special message?
       | HintedTest(body, hint) =>
         let hint_id = IdTagged.rep_id(hint);
         let body_id = IdTagged.rep_id(body);
@@ -1619,22 +1685,24 @@ let decide_code =
           : get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
-      /* A refractor is kept beside the program, but `^^probe()` on an empty
-         hole makes a term (see Triggers.expand_projector) */
+      /* Refractors leave the operand visible even when represented by a
+         projector term. Triggers.expand_projector now pins empty holes. */
       | Projector({ kind, _ }, e) =>
         ProjectorKind.is_refractor(kind)
-          ? get_message_exp(e.term) : projected(kind, Some(Exp(e)))
+          ? get_message_exp(e) : projected(kind, Some(Exp(e)))
       };
-    get_message_exp(term.term);
-  | Some(InfoPat({ user_term: term, _ })) =>
+    get_message_exp(term);
+  | Some(InfoPat({ user_term: term, ctx, _ })) =>
+    let lit = Example.literal_text(~ctx);
     let pat = visible_pattern(~binding=false, term);
     switch (pat.term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
     | Wild => get_message(TerminalPat.wild)
-    | Atom(Int(i) | Nat(i)) => get_message(TerminalPat.intlit(i))
-    | Atom(SInt(i)) => get_message(TerminalPat.sintlit(i))
-    | Atom(Float(f)) => get_message(TerminalPat.floatlit(f))
+    | Atom(Int(_) | Nat(_)) =>
+      get_message(TerminalPat.intlit(lit(Pat(pat))))
+    | Atom(SInt(_)) => get_message(TerminalPat.sintlit(lit(Pat(pat))))
+    | Atom(Float(_)) => get_message(TerminalPat.floatlit(lit(Pat(pat))))
     | Atom(Bool(b)) => get_message(TerminalPat.boollit(b))
     | Atom(String(s)) => get_message(TerminalPat.strlit(s))
     | Tuple([]) => get_message(TerminalPat.triv)
@@ -1702,28 +1770,28 @@ let decide_code =
         | _ => basic(TuplePat.tuple(~n))
         };
       }
-    | TypeParams(_) => Prose("Type parameters of a definition")
-    | Ap(x, arg) =>
-      let x_id = IdTagged.rep_id(x);
-      let arg_id = IdTagged.rep_id(arg);
-      switch (Pat.ctr_name(x), curried_spine(pat)) {
-      | (Some(_), _) => get_message(AppPat.conaps(~x_id, ~arg_id))
-      | (None, Some((head, args))) =>
-        get_message(
-          AppPat.curried_funaps(
-            ~x_id=IdTagged.rep_id(head),
-            ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
-          ),
-        )
-      | (None, None) => get_message(AppPat.funaps(~x_id, ~arg_id))
-      };
+    | TypeParams(_)
+    | Ap(_) =>
+      switch (definition_header(term)) {
+      | `Constructor(x_id, arg_id) =>
+        get_message(AppPat.conaps(~x_id, ~arg_id))
+      | `Function(x_id, arg_id) =>
+        get_message(AppPat.funaps(~x_id, ~arg_id))
+      | `Curried(x_id, arg_ids) =>
+        get_message(AppPat.curried_funaps(~x_id, ~arg_ids))
+      | `Types(_) => Prose("Type parameters of a definition")
+      | `Invalid => Prose("Not a valid pattern")
+      }
     | Qualified(_, { term: Label(con), _ })
     | Constructor(con, _) => get_message(TerminalPat.ctr(con))
     | Qualified(_) => NoDoc
     | Asc(pat, typ) =>
       let pat_id = IdTagged.rep_id(pat);
       /* the annotation as written: an implicit `poly` is not on screen */
-      let typ_id = IdTagged.rep_id(ImplicitQuantification.strip_typ(typ));
+      let typ_id =
+        IdTagged.rep_id(
+          Grammar.written(ImplicitQuantification.strip_typ(typ)),
+        );
       get_message(TypAnnPat.typann(~pat_id, ~typ_id));
     | Invalid(_) => Prose("Not a valid pattern")
     | Projector({ kind, _ }, p) => projected(kind, Some(Pat(p)))
@@ -1732,9 +1800,23 @@ let decide_code =
       NoDoc
     };
   | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
-    let typ = bypass_parens_typ(term);
-    switch (typ.term) {
-    | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
+    /* A direct query describes the underlying type. At a written delimiter
+       the first visible form may itself be a covering projector. */
+    let rec visible_type = typ =>
+      switch (Typ.written_term(typ)) {
+      | Parens(inner) => visible_type(inner)
+      | _ => typ
+      };
+    let typ =
+      Option.is_some(indicated)
+        ? visible_type(term) : Typ.strip_wrappers(term);
+    switch (Typ.written_term(typ)) {
+    | _ when Typ.written_void(typ) => get_message(TerminalTyp.void)
+    | Unknown(Dynamic) =>
+      Prose(
+        BaseAtom.dynamic_token
+        ++ " accepts any value and checks its uses at run time.",
+      )
     | Unknown(SynSwitch)
     | Unknown(Erased(_) | Internal)
     | Unknown(Hole(EmptyHole)) => get_message(HoleTyp.empty_hole)
@@ -1746,30 +1828,33 @@ let decide_code =
     | Atom(String) => get_message(TerminalTyp.str)
     | Atom(Nat) => get_message(TerminalTyp.nat)
     | List(elem) =>
-      let elem_id = IdTagged.rep_id(elem);
+      let elem_id = IdTagged.rep_id(Grammar.written(elem));
       get_message(ListTyp.list(~elem_id));
     | Poly(tpat, body) =>
       get_message(
         PolyTyp.poly(
           ~binders=binder_names(tpat),
-          ~tbody_id=IdTagged.rep_id(body),
+          ~tbody_id=IdTagged.rep_id(Grammar.written(body)),
         ),
       )
     | TypAbs(tpat, body) =>
       get_message(
         TypAbsTyp.typabs(
           ~binders=binder_names(tpat),
-          ~tbody_id=IdTagged.rep_id(body),
+          ~tbody_id=IdTagged.rep_id(Grammar.written(body)),
           ~kind=TypKind.to_string(typ_info.typ_kind),
         ),
       )
     | TypParamAp(callee, arg) when TypDeferral.has_deferral(arg) =>
       get_message(
         TypParamApTyp.deferred_typ_param_aps(
-          ~callee_id=IdTagged.rep_id(callee),
+          ~callee_id=IdTagged.rep_id(Grammar.written(callee)),
           ~slots=
             List.map(TypDeferral.slots(arg), ~f=slot =>
-              (IdTagged.rep_id(slot), TypDeferral.is_deferral(slot))
+              (
+                IdTagged.rep_id(Grammar.written(slot)),
+                TypDeferral.is_deferral(slot),
+              )
             ),
           ~kind=TypKind.to_string(typ_info.typ_kind),
         ),
@@ -1777,30 +1862,30 @@ let decide_code =
     | TypParamAp(callee, arg) =>
       get_message(
         TypParamApTyp.typ_param_aps(
-          ~callee_id=IdTagged.rep_id(callee),
-          ~arg_ids=List.map(~f=IdTagged.rep_id, TypDeferral.slots(arg)),
+          ~callee_id=IdTagged.rep_id(Grammar.written(callee)),
+          ~arg_ids=List.map(~f=Typ.rep_id, TypDeferral.slots(arg)),
         ),
       )
     | TypTuple(args) =>
       get_message(
-        TypParamApTyp.typ_argss(~arg_ids=List.map(~f=IdTagged.rep_id, args)),
+        TypParamApTyp.typ_argss(~arg_ids=List.map(~f=Typ.rep_id, args)),
       )
     | Rec(tpat, typ) =>
       let tpat_id = IdTagged.rep_id(tpat);
-      let tbody_id = IdTagged.rep_id(typ);
+      let tbody_id = IdTagged.rep_id(Grammar.written(typ));
       get_message(RecTyp.rec_(~tpat_id, ~tbody_id, ~kind=typ_info.typ_kind));
     | Arrow(arg, result) =>
-      let arg_id = IdTagged.rep_id(arg);
-      let result_id = IdTagged.rep_id(result);
+      let arg_id = IdTagged.rep_id(Grammar.written(arg));
+      let result_id = IdTagged.rep_id(Grammar.written(result));
       let basic = doc =>
         get_message(
           ~explanation=ArrowTyp.arrow_typ_explanation(~arg_id, ~result_id),
           doc,
         );
-      switch (result.term) {
+      switch (Typ.written_term(result)) {
       | Arrow(arg2, result2) =>
-        let arg2_id = IdTagged.rep_id(arg2);
-        let result2_id = IdTagged.rep_id(result2);
+        let arg2_id = IdTagged.rep_id(Grammar.written(arg2));
+        let result2_id = IdTagged.rep_id(Grammar.written(result2));
         leveled(
           ~fallback=basic,
           ArrowTyp.arrow3(
@@ -1880,36 +1965,35 @@ let decide_code =
     | Deferral => get_message(TypParamApTyp.deferral_typs)
     | ProdExtension(_) =>
       Prose("A product type with the entries of another product type added")
-    /* bypassed above */
+    | Projector({ kind, _ }, t) => projected(kind, Some(Typ(t)))
     | Parens(_) => NoDoc
     | Sig(_) => message_single(SigTyp.single)
-    | Projector({ kind, _ }, t) => projected(kind, Some(Typ(t)))
     | DrvQuoteTy(Jdmt) =>
-      Prose(
+      Markdown(
         "`DrvJdmt` is the type of derivation-mode judgements. Quote a judgement with `of_jdmt` to embed it as an expression.",
       )
     | DrvQuoteTy(Ctx) =>
-      Prose(
+      Markdown(
         "`DrvCtx` is the type of derivation-mode typing contexts, mapping ALFA variables to ALFA types. Quote a context with `of_ctx`.",
       )
     | DrvQuoteTy(Prop) =>
-      Prose(
+      Markdown(
         "`DrvProp` is the type of derivation-mode propositions (e.g., equalities between ALFA terms or types). Quote a proposition with `of_prop`.",
       )
     | DrvQuoteTy(Exp) =>
-      Prose(
+      Markdown(
         "`ALFAExp` is the type of ALFA expressions: terms in the object language of the derivation. Quote an ALFA expression with `of_alfa_exp`.",
       )
     | DrvQuoteTy(Pat) =>
-      Prose(
+      Markdown(
         "`DrvPat` is the type of ALFA patterns, used in binding positions within ALFA expressions.",
       )
     | DrvQuoteTy(Typ) =>
-      Prose(
+      Markdown(
         "`ALFATyp` is the type of ALFA types: the types of the object language of the derivation. Quote an ALFA type with `of_alfa_typ`.",
       )
     | DrvQuoteTy(TPat) =>
-      Prose(
+      Markdown(
         "`DrvTPat` is the type of ALFA type patterns, used in binding positions within ALFA type abstractions.",
       )
     };
@@ -1925,11 +2009,9 @@ let decide_code =
             /* Only that mark is sought. */
             | _ => false,
         );
-      Prose(
-        is_parameter
-          ? "A type parameter must be a name, such as `a`."
-          : "This is not a valid type name.",
-      );
+      is_parameter
+        ? Markdown("A type parameter must be a name, such as `a`.")
+        : Prose("This is not a valid type name.");
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
     | Var(v) =>
@@ -1946,6 +2028,8 @@ let decide_code =
           ~param_ids=List.map(~f=IdTagged.rep_id, params),
         ),
       )
+    | Nonrec(_) =>
+      Prose("This type definition sees only the names in scope before it.")
     | Tuple(tps) =>
       get_message(
         TupleTPat.tuple_tpats(~binder_ids=List.map(~f=IdTagged.rep_id, tps)),
@@ -2002,11 +2086,9 @@ let view_doc =
   | NoDoc => ([], ([text("No docs available")], ColorSteps.empty), [])
   | Prose(msg) => ([], ([text(msg)], ColorSteps.empty), [])
   | Markdown(msg)
-  | Projected(_, msg) => (
-      [],
-      mk_translation(~globals, ~inject=_ => (), msg),
-      [],
-    )
+  | Projected(_, msg) =>
+    let (nodes, color_map) = mk_translation(~globals, ~inject=_ => (), msg);
+    ([], ([div_c("explanation-contents", nodes)], color_map), []);
   | DrvSyntax(syntax, msg) => (
       [syntax |> CodeViewable.view_segment(~globals)],
       (
@@ -2020,58 +2102,77 @@ let view_doc =
       ),
       [],
     )
-  | Doc({ group, form, options, explanation, colorings, _ }) =>
+  | Doc({ group, form, options, explanation, colorings, color_map: override }) =>
     let (explanation, color_map) =
       mk_explanation(~globals, ~inject, group.id, form.id, explanation, docs);
-    let root =
-      switch (info) {
-      | None => Sort.Any
-      | Some(ci) => Info.sort_of(ci)
-      };
-    let highlights =
-      colorings
-      |> List.map(~f=((syntactic_form_id: Id.t, code_id: Id.t)) => {
-           let (color, _) = ColorSteps.get_color(code_id, color_map);
-           (syntactic_form_id, color);
-         })
-      |> Id.Map.of_list
-      |> Option.some;
-    let editor = Editor.Model.mk(form.syntactic_form |> Zipper.unzip, ~root);
-    let expander_deco =
-      expander_deco(
+    let (color_map, examples) =
+      translate_examples(
         ~globals,
-        ~docs,
         ~inject,
-        ~options,
-        ~group,
-        ~doc=form,
-        editor,
+        Option.value(override, ~default=color_map),
+        form.examples,
       );
-    let highlight_deco = [
-      Highlight.colors(
-        ~font_metrics=globals.live.font_metrics,
-        ~syntax=editor.syntax,
-        highlights,
-      ),
-    ];
     let syntactic_form_view =
-      CodeWithStatics.View.view(
-        ~globals,
-        ~overlays=highlight_deco @ [expander_deco],
-        {
-          editor,
-          statics: CachedStatics.empty,
-          dynamics: Dynamics.Map.empty,
-          context_menu: None,
-        },
-      );
+      switch (form.id, colorings, form.expandable_id) {
+      /* The standalone pattern already has its sort. Reparsing it as
+         an editor program would give it an expression context. */
+      | (IntPat | SIntPat | FloatPat, [], None) =>
+        div_c(
+          "code-container",
+          [CodeViewable.view_segment(~globals, form.syntactic_form)],
+        )
+      /* Forms with overlays need editor measurements. */
+      | _ =>
+        let root =
+          switch (info) {
+          | None => Sort.Any
+          | Some(ci) => Info.sort_of(ci)
+          };
+        let highlights =
+          colorings
+          |> List.map(~f=((syntactic_form_id: Id.t, code_id: Id.t)) => {
+               let (color, _) = ColorSteps.get_color(code_id, color_map);
+               (syntactic_form_id, color);
+             })
+          |> Id.Map.of_list
+          |> Option.some;
+        let editor =
+          Editor.Model.mk(form.syntactic_form |> Zipper.unzip, ~root);
+        let expander_deco =
+          expander_deco(
+            ~globals,
+            ~docs,
+            ~inject,
+            ~options,
+            ~group,
+            ~doc=form,
+            editor,
+          );
+        let highlight_deco = [
+          Highlight.colors(
+            ~font_metrics=globals.live.font_metrics,
+            ~syntax=editor.syntax,
+            highlights,
+          ),
+        ];
+        CodeWithStatics.View.view(
+          ~globals,
+          ~overlays=highlight_deco @ [expander_deco],
+          {
+            editor,
+            statics: CachedStatics.empty,
+            dynamics: Dynamics.Map.empty,
+            context_menu: None,
+          },
+        );
+      };
     let example_view =
       example_view(
         ~globals,
         ~inject,
         ~group_id=group.id,
         ~form_id=form.id,
-        ~examples=form.examples,
+        ~examples,
         ~model=docs,
       );
     ([syntactic_form_view], ([explanation], color_map), example_view);
@@ -2087,9 +2188,13 @@ let color_map_of = (~globals: Globals.t, decision: decision): ColorSteps.t =>
   | DrvSyntax(_)
   | Projected(_) => ColorSteps.empty
   | Markdown(msg) => snd(mk_translation(~globals, ~inject=_ => (), msg))
-  | Doc({ color_map: Some(color_map), _ }) => color_map
-  | Doc({ explanation, _ }) =>
-    snd(mk_translation(~globals, ~inject=_ => (), explanation))
+  | Doc({ form, explanation, color_map, _ }) =>
+    let inject = _ => ();
+    let initial =
+      Option.value_or_thunk(color_map, ~default=() =>
+        snd(mk_translation(~globals, ~inject, explanation))
+      );
+    fst(translate_examples(~globals, ~inject, initial, form.examples));
   };
 
 let section = (~section_clss: string, ~title: string, contents: list(Node.t)) =>
@@ -2126,6 +2231,28 @@ type info = {
   deduction: info_deduction,
 };
 
+let panel = (~globals: Globals.t, sections) =>
+  div(
+    ~attrs=[Attr.id("explain-this")],
+    [
+      div_c(
+        "header",
+        [
+          Widgets.toggle(
+            ~tooltip="Toggle highlighting",
+            "🔆",
+            globals.settings.explainThis.highlight == All,
+            _ =>
+            globals.inject_global(Set(ExplainThis(SetHighlight(Toggle))))
+          ),
+        ],
+      ),
+    ]
+    @ sections,
+  );
+
+let view_empty = (~globals) => panel(~globals, []);
+
 let view =
     (
       ~globals: Globals.t,
@@ -2158,23 +2285,9 @@ let view =
       ~info=info.deduction,
       decide_deduction(~globals, ~docs=explainThisModel, info.deduction),
     );
-  div(
-    ~attrs=[Attr.id("explain-this")],
-    [
-      div_c(
-        "header",
-        [
-          Widgets.toggle(
-            ~tooltip="Toggle highlighting",
-            "🔆",
-            globals.settings.explainThis.highlight == All,
-            _ =>
-            globals.inject_global(Set(ExplainThis(SetHighlight(Toggle))))
-          ),
-        ],
-      ),
-    ]
-    @ (
+  panel(
+    ~globals,
+    (
       switch (info.deduction) {
       | Some({ rule, _ }) => [
           section(

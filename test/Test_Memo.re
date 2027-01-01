@@ -47,6 +47,13 @@ let of_delim' = (~token="let", ~plurality=3, ~is_complete=true, ()) =>
     FontMetrics.init,
   ));
 
+/* A read or write makes this the newest entry, with room for bound - 1 others. */
+let remember = (bound, recent, key, value) =>
+  List.take(
+    [(key, value), ...List.Assoc.remove(recent, ~equal=Int.equal, key)],
+    bound,
+  );
+
 /* A BoundedMemo matches an uncached run and follows exact LRU eviction,
    including when every key collides in one bucket and when keys are
    structurally equal without physical sharing. */
@@ -72,19 +79,14 @@ let bounded_memo_matches_lru = (~hash=?, ~bound: int, keys: list(int)): bool => 
         let key_ok = List.equal(Int.equal, returned_key, key);
         switch (List.Assoc.find(lru, ~equal=Int.equal, k)) {
         | Some(expected_tag) =>
-          let lru = [
-            (k, expected_tag),
-            ...List.Assoc.remove(lru, ~equal=Int.equal, k),
-          ];
+          let lru = remember(bound, lru, k, expected_tag);
           key_ok
           && tag == expected_tag
           && calls^ == expected_calls
           && check_seq(lru, expected_calls, rest);
         | None =>
           let expected_calls = expected_calls + 1;
-          let lru =
-            bound <= 0
-              ? [] : List.take([(k, expected_calls), ...lru], bound);
+          let lru = remember(bound, lru, k, expected_calls);
           key_ok
           && tag == expected_calls
           && calls^ == expected_calls
@@ -108,6 +110,126 @@ let fuzz_bounded_memo =
     ((bound, keys)) =>
     bounded_memo_matches_lru(~bound, keys)
     && bounded_memo_matches_lru(~hash=_ => 0, ~bound, keys)
+  );
+
+/* Reads return the last written value still in the bounded list. */
+let lru_matches_list = ((bound, steps)) => {
+  module Lru = Util.BoundedMemo.Lru;
+  let table = Lru.create(~bound, (module Int));
+  let rec run = (recent, steps) => {
+    let next = (model, rest) =>
+      Lru.length(table) == List.length(model)
+      && List.for_all(model, ~f=((key, _)) => Lru.mem(table, key))
+      && run(model, rest);
+    switch (steps) {
+    | [] => true
+    | [`Set(k), ...rest] =>
+      let value = List.length(rest);
+      Lru.set(table, ~key=k, ~data=value);
+      next(remember(bound, recent, k, value), rest);
+    | [`Find(k), ...rest] =>
+      let expected = List.Assoc.find(recent, ~equal=Int.equal, k);
+      Option.equal(Int.equal, expected, Lru.find(table, k))
+      && next(
+           Option.value_map(
+             expected,
+             ~default=recent,
+             ~f=remember(bound, recent, k),
+           ),
+           rest,
+         );
+    | [`Remove(k), ...rest] =>
+      Lru.remove(table, k);
+      next(List.Assoc.remove(recent, ~equal=Int.equal, k), rest);
+    | [`Clear, ...rest] =>
+      Lru.clear(table);
+      next([], rest);
+    };
+  };
+  run([], steps);
+};
+
+let lru_cases = {
+  open QCheck;
+  let key = Gen.int_range(0, 9);
+  let step =
+    make(
+      ~print=
+        fun
+        | `Set(k) => Printf.sprintf("Set(%d)", k)
+        | `Find(k) => Printf.sprintf("Find(%d)", k)
+        | `Remove(k) => Printf.sprintf("Remove(%d)", k)
+        | `Clear => "Clear",
+      Gen.oneof_weighted([
+        (10, Gen.map(k => `Set(k), key)),
+        (6, Gen.map(k => `Find(k), key)),
+        (4, Gen.map(k => `Remove(k), key)),
+        (1, Gen.return(`Clear)),
+      ]),
+    );
+  pair(int_range(0, 6), list_size(Gen.int_range(1, 40), step));
+};
+
+let fuzz_bounded_lru =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=400,
+    "BoundedMemo.Lru matches a list in order of last use",
+    lru_cases,
+    lru_matches_list,
+  );
+
+/* At capacity a hit saves the oldest entry from eviction. An input
+   in the other size class should neither take a slot nor be evicted. */
+let check_capacity = (~bound, ~fresh, ~other=?, run) => {
+  let kept = key => {
+    let saved = run(key);
+    () => phys_equal(saved, run(key));
+  };
+  let first = kept(fresh());
+  check(bool, "cached on repeat", true, first());
+  let other = Option.map(other, ~f=kept);
+  let second = kept(fresh());
+  for (_ in 1 to bound - 2) {
+    ignore(run(fresh()));
+  };
+  check(bool, "survives until the limit", true, first());
+  ignore(run(fresh()));
+  check(bool, "evicted at the limit", false, second());
+  Option.iter(other, ~f=still_cached =>
+    check(bool, "other size survives", true, still_cached())
+  );
+};
+
+let large_entries = (name, ~cutoff, ~bound, ~two_items=false, run) =>
+  test_case(
+    name ++ " keeps large entries separately",
+    `Quick,
+    () => {
+      /* Each extra " + n" adds four pieces. One space separates the
+         largest small input from the smallest large one. */
+      let prefix = {
+        /* The same live item can retain its own result even after the
+           editor entry is evicted. A second item makes the joined result
+           identify a hit on the whole editor. */
+        let sum = n =>
+          String.concat(~sep=" + ", List.init(n, ~f=string_of_int));
+        two_items ? "0 ; " ++ sum(cutoff / 4 - 1) : sum(cutoff / 4);
+      };
+      let input = (suffix, pieces) => {
+        let seg = AtOnce.zipper(prefix ++ suffix) |> Zipper.unselect_and_zip;
+        check(int, "pieces in the flat sum", pieces, List.length(seg));
+        seg;
+      };
+      let small = input("+ 1", cutoff);
+      let large = input(" + 1", cutoff + 1);
+      check_capacity(
+        ~bound,
+        ~other=small,
+        ~fresh=() => fst(Segment.IDs.replace(large)),
+        run,
+      );
+    },
   );
 
 let bounded_memo_by_size_test = () => {
@@ -252,6 +374,90 @@ let tests = (
         );
       },
     ),
+    /* A page recomputes its editors in turn, a Code exercise some ten of
+       them; a memo that holds fewer evicts each before its next use. */
+    test_case(
+      "terms and statics of a page's editors outlive a pass over them",
+      `Quick,
+      () => {
+        let segs =
+          List.init(24, ~f=i =>
+            parse_segment("let x = " ++ string_of_int(i) ++ " in x + 2")
+          );
+        let ctx = Language.Builtins.ctx_init(Some(Int));
+        let pass = () =>
+          List.map(
+            segs,
+            ~f=seg => {
+              let made = MakeTerm.go(seg);
+              let (info_map, _) =
+                Language.Statics.mk(Language.CoreSettings.on, ctx, made.term);
+              (made, info_map);
+            },
+          );
+        let (first, second) = (pass(), pass());
+        check(
+          bool,
+          "MakeTerm.go",
+          true,
+          List.equal(((a, _), (b, _)) => phys_equal(a, b), first, second),
+        );
+        check(
+          bool,
+          "Statics.mk",
+          true,
+          List.equal(((_, a), (_, b)) => phys_equal(a, b), first, second),
+        );
+      },
+    ),
+    test_case(
+      "completions of a page's unfinished editors outlive a pass over them",
+      `Quick,
+      () => {
+        let segs =
+          List.init(12, ~f=i =>
+            parse_segment("let x = (" ++ string_of_int(i) ++ " in x")
+          );
+        let pass = () => List.map(segs, ~f=CanonicalCompletion.for_editor);
+        let (first, second) = (pass(), pass());
+        check(
+          bool,
+          "each is completed",
+          true,
+          List.for_all(first, ~f=r => !List.is_empty(r.insertions)),
+        );
+        check(
+          bool,
+          "CanonicalCompletion.for_editor",
+          true,
+          List.equal(phys_equal, first, second),
+        );
+      },
+    ),
+    /* The bound has to be above the number of projectors on a slide: the color
+       slide has 147, and they are asked for in turn (2628/F25). */
+    test_case(
+      "terms of a slide's projectors outlive a pass over them",
+      `Quick,
+      () => {
+        let segs =
+          List.init(200, ~f=i => parse_segment(string_of_int(i) ++ " + 1"));
+        let pass = () => List.map(segs, ~f=MakeTerm.for_projection);
+        let (first, second) = (pass(), pass());
+        check(
+          bool,
+          "each has a term",
+          true,
+          List.for_all(first, ~f=Option.is_some),
+        );
+        check(
+          bool,
+          "MakeTerm.for_projection",
+          true,
+          List.equal(phys_equal, first, second),
+        );
+      },
+    ),
     test_case("Code token per token and styling", `Quick, () =>
       same("Code.of_delim'", () =>
         Code.of_delim'((
@@ -307,7 +513,10 @@ let tests = (
         check_misses("of_segment", (s, shapes, rows) =>
           Measured.of_segment(s, shapes, rows)
         );
-        check_misses("of_program_segment", Measured.of_program_segment);
+        check_misses(
+          "of_program_segment",
+          Measured.of_program_segment(~previous=Measured.empty),
+        );
       },
     ),
     test_case(
@@ -447,6 +656,20 @@ let tests = (
       `Quick,
       bounded_memo_reentrant_and_nan_test,
     ),
+    large_entries(
+      "CanonicalCompletion.for_editor",
+      ~cutoff=1000,
+      ~two_items=true,
+      ~bound=8,
+      CanonicalCompletion.for_editor,
+    ),
+    large_entries("Measured.of_segment", ~cutoff=500, ~bound=8, seg =>
+      Measured.of_segment(seg, Id.Map.empty, Id.Map.empty)
+    ),
+    large_entries("MakeTerm.for_projection", ~cutoff=200, ~bound=16, seg =>
+      Option.value_exn(MakeTerm.for_projection(seg))
+    ),
   ]
-  @ fuzz_bounded_memo,
+  @ fuzz_bounded_memo
+  @ fuzz_bounded_lru,
 );

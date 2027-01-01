@@ -60,5 +60,9 @@ let mpat_view:
   Virtual_dom.Vdom.Node.t;
 
 let view:
-  (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>
+  (
+    ~globals: Globals.t,
+    ~dynamics: Virtual_dom.Vdom.Node.t=?,
+    Cursor.cursor(Editors.Update.t)
+  ) =>
   Virtual_dom.Vdom.Node.t;
