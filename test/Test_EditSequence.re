@@ -797,6 +797,8 @@ let shrink =
   EditorKeys.shrink(
     ~paste=
       fun
+      /* Only a literal paste owns clipboard text here. PasteClipboard
+         reads an earlier copy and other keys have no paste to shrink. */
       | Edit(Paste(s)) => Some(s)
       | _ => None,
     ~of_paste=s =>
