@@ -38,7 +38,9 @@ let to_piece: tile => piece;
 /* the tile with its children mapped; the same tile when every child comes
    back as the same object */
 let map_children: (segment => segment, t) => t;
-let sorted_children: t => list((Sort.t, segment));
+/* Pair each child with its left slot. Only an indenter's shallow
+   completion may end before all the slots are filled. */
+let sorted_children: (~shallow: bool=?, t) => list((Sort.t, segment));
 let contained_children: t => list((t, Base.segment, t));
 let shard_of: (t, int) => t;
 let split_shards: (Util.Id.t, Form.t, Sort.t, list(int)) => list(tile);

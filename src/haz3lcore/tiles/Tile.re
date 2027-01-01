@@ -155,12 +155,19 @@ let map_children = (f: Base.segment => Base.segment, t: t): t => {
 
 /* Where a delimiter is missing, a child has the sort of the slot that it
    starts in, as for Segment.remold. */
-let sorted_children = (t: t) => {
-  let mold = mold(t);
-  Aba.mk(t.shards, t.children)
-  |> Aba.aba_triples
-  |> List.map(~f=((l, child, _)) => (Mold.child_sort(mold, l), child));
-};
+let sorted_children = (~shallow=false, t: t) =>
+  if (shallow && List.is_empty(t.children)) {
+    [];
+  } else {
+    /* Indentation supplies the remaining delimiters but only the first
+       missing child. Match that prefix. Check every slot on real tiles. */
+    let shards =
+      shallow ? List.take(t.shards, List.length(t.children) + 1) : t.shards;
+    let mold = mold(t);
+    Aba.mk(shards, t.children)
+    |> Aba.aba_triples
+    |> List.map(~f=((l, child, _)) => (Mold.child_sort(mold, l), child));
+  };
 
 let contained_children = (t: t): list((t, Base.segment, t)) =>
   Aba.mk(t.shards, t.children)

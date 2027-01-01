@@ -82,7 +82,7 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
           ...t,
           shards: List.range(0, Tile.arity(t)),
           children: t.children @ [shallow_complete_segment(rest)],
-          /* Note: Potentially wrong number of children */
+          /* Only this first missing slot gets a child. */
         }),
         ...acc,
       ])
@@ -325,25 +325,19 @@ and go_part =
             | _ => ()
             };
             let map =
-              List.foldi(
-                t.children,
+              List.fold(
+                Tile.sorted_children(~shallow=true, t),
                 ~init=map,
-                ~f=(i, into, child) => {
-                  let root =
-                    Mold.child_sort(
-                      Tile.mold(t),
-                      List.nth_exn(t.shards, i),
-                    );
-                  go(
-                    ~not_top=true,
-                    ~root,
-                    ~new_member,
-                    ~target_id?,
-                    ~into,
-                    level,
-                    child,
-                  );
-                },
+                ~f=(into, (root, child)) =>
+                go(
+                  ~not_top=true,
+                  ~root,
+                  ~new_member,
+                  ~target_id?,
+                  ~into,
+                  level,
+                  child,
+                )
               );
             (level, map);
           };
