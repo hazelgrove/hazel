@@ -1521,8 +1521,20 @@ let needed_names = (scope, ty) => {
    still needed may refer to the parameter itself. The same binder is
    available in known paths, even when the type needs no such name. */
 let result =
-    (~argument=?, ~ctx, ~ana, ~expected, ~typ as typ_of_all, k: Known.t)
+    (
+      ~argument=?,
+      ~leave=Fn.id,
+      ~ctx,
+      ~ana,
+      ~expected,
+      ~typ as typ_of_all,
+      k: Known.t,
+    )
     : ending => {
+  /* The type can name an argument by an exported member. Only that
+     question needs its hidden name. In known paths the name is still
+     bound, so keep them as they stood at the end of the body. */
+  let closed = lazy(leave(k));
   let is_argument = name => Option.exists(argument, ~f=TyVar.equal(name));
   let restore =
     lazy(
@@ -1543,7 +1555,7 @@ let result =
       (ty, None);
     } else {
       let (in_type, _, lost) = naming(ctx, ~own, ());
-      let { scope, _ } as part = part_in(ctx, ty, k);
+      let { scope, _ } as part = part_in(ctx, ty, Lazy.force(closed));
       let ty = in_type(part, ty);
       let needed = needed_names(scope, ty);
       let is_needed = path =>
@@ -1591,14 +1603,8 @@ let result =
      place itself it is said how the thing is made, as `F(ζ.K)`, if it is
      ([is_direct]). What has no place is forgotten. */
   let known = {
+    let k = Option.is_some(argument) ? k : Lazy.force(closed);
     let own = own_in(Known.paths(k));
-    let (own, k) =
-      List.exists(own, ~f=is_argument)
-        ? (
-          List.filter(own, ~f=x => !is_argument(x)),
-          Known.map(k, ~f=p => Some(Lazy.force(restore, p))),
-        )
-        : (own, k);
     let (_, of_path, _) = naming(ctx, ~own, ());
     let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));
     let rec of_part = (~inside=?, ctx, typ, k) => {

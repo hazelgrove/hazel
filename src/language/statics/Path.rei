@@ -85,6 +85,7 @@ type ending = {
 let result:
   (
     ~argument: TyVar.t=?,
+    ~leave: Known.t => Known.t=?,
     ~ctx: Ctx.t,
     ~ana: Typ.t,
     ~expected: Typ.t,

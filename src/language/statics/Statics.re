@@ -1281,7 +1281,8 @@ and uexp_to_info_map_core =
         ~ana,
         ~expected=leave.typ(e.ana),
         ~typ=elab,
-        leave.known(e.known),
+        ~leave=leave.known,
+        e.known,
       );
     let (elab_syn_ty, lost) = ending.typ(elab);
     let other = ty => fst(ending.typ(leave.typ(ty)));
@@ -1331,9 +1332,16 @@ and uexp_to_info_map_core =
   /* The type of a pattern outside of it. What it asks of its own names nothing
      there can say. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
-    Path.result(~ctx, ~ana=syn, ~expected=syn, ~typ=ty, Known.nothing).typ(
-      Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
-    );
+    /* leave_scope replaces names, and result accounts for hidden
+       paths. A type with neither can be used directly. */
+    if (List.is_empty(Typ.mentioned_vars(ty))
+        && List.is_empty(TypWalk.hidden_in(ty))) {
+      (ty, None);
+    } else {
+      Path.result(~ctx, ~ana=syn, ~expected=syn, ~typ=ty, Known.nothing).typ(
+        Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
+      );
+    };
   /* Both a function and a fixpoint bind a pattern. Check what
      leaves it in the body even if the pattern said nothing about
      that type. A dependent annotation already marks the escape. */
