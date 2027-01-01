@@ -50,7 +50,10 @@ module M: Projector = {
   let elaborate_syntax = false;
 
   let placeholder = (m, _) =>
-    ProjectorCore.Shape.inline(Unicode.Width.columns_of_string(m.text));
+    ProjectorCore.Shape.inline(
+      String.equal(m.text, default.text)
+        ? 2 : Unicode.Width.columns_of_string(m.text),
+    );
   let update = (m, _, _) => {
     ...m,
     expanded: !m.expanded,
@@ -79,6 +82,53 @@ module M: Projector = {
       ],
     );
   };
+
+  let rec seg_ids = (s: Base.segment): list(Id.t) =>
+    List.concat_map(s, ~f=piece_ids)
+  and piece_ids = (p: Base.piece): list(Id.t) =>
+    switch (p) {
+    | Tile(t) => [t.id, ...seg_ids(List.concat(t.children))]
+    | Projector(pr) => [pr.id, ...piece_ids(pr.syntax)]
+    | Grout(_)
+    | Secondary(_) => []
+    };
+
+  let hidden_probes = (info: info): list(Node.t) =>
+    switch (JointProbeMarks.folded^(seg_ids(info.syntax))) {
+    | [] => []
+    | [first, ..._] as ks =>
+      let n = List.length(ks);
+      [
+        div(
+          ~attrs=[
+            Attr.classes(["fold-probes"]),
+            Attr.title(
+              Printf.sprintf(
+                "%d unpinned probe%s folded away here; click to pin",
+                n,
+                n == 1 ? "" : "s",
+              ),
+            ),
+            Attr.on_mouseenter(_ => {
+              JointProbeMarks.hover^(Some(first));
+              Effect.Ignore;
+            }),
+            Attr.on_mouseleave(_ => {
+              JointProbeMarks.hover^(None);
+              Effect.Ignore;
+            }),
+            Attr.on_pointerdown_js_of_ocaml(evt => {
+              Js_of_ocaml.Dom.preventDefault(evt);
+              Effect.Many([
+                Effect.Stop_propagation,
+                JointProbeMarks.pin^(first),
+              ]);
+            }),
+          ],
+          [text(n == 1 ? "" : Int.to_string(n))],
+        ),
+      ];
+    };
 
   let view =
       (
@@ -116,7 +166,8 @@ module M: Projector = {
             ),
           ],
           [text(model.text)]
-          @ (model.expanded ? [hover_view(view_seg, model, info)] : []),
+          @ (model.expanded ? [hover_view(view_seg, model, info)] : [])
+          @ hidden_probes(info),
         );
       },
     );

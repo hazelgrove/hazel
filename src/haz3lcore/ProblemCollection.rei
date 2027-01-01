@@ -67,3 +67,4 @@ type problem_collection = {
 };
 let make:
   (~display_warnings: bool, list(editor_group_input)) => problem_collection;
+let display_lines: (Measured.t, int) => option(int);

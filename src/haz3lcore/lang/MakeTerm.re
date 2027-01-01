@@ -3004,6 +3004,36 @@ let for_projection =
     },
   );
 
+let for_projection_as =
+  Core.Memo.general(
+    ~cache_size_bound=1000, ((sort, seg): (Sort.t, Segment.t)) =>
+    if (!Segment.deep_tile_complete(seg) || Segment.is_padded(seg)) {
+      None;
+    } else {
+      switch (Segment.skel(~sort, seg)) {
+      | exception _ => None
+      | skel =>
+        let unsorted = unsorted(sort, skel, seg);
+        switch (sort) {
+        | Drv(_) => Some(Grammar.Drv(Exp(drv_exp(unsorted))))
+        | Exp => Some(Grammar.Exp(exp(unsorted)))
+        | Pat => Some(Pat(pat(unsorted)))
+        | Typ => Some(Typ(typ(unsorted)))
+        | TPat => Some(TPat(tpat(unsorted)))
+        | Rul => Some(Grammar.Any())
+        | Mod => Some(Mod(mod_(unsorted)))
+        | Sig => Some(Sig(sig_(unsorted)))
+        | MPat => Some(MPat(mpat(unsorted)))
+        | Label => None
+        | Any => Some(Any())
+        };
+      };
+    }
+  );
+
+let for_projection_as = (~sort, seg) =>
+  for_projection_as(~hashable=Core.Hashtbl.Hashable.poly, (sort, seg));
+
 /* Retain the exact completion that supplied semantic hole IDs. A separate
    completion run may mint different grout IDs, even for the same source. */
 [@deriving (show({ with_path: false }), sexp, yojson)]

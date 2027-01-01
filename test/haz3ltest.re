@@ -124,6 +124,9 @@ let suites =
     @ Test_LabelMarks.tests
     @ [Test_TermData.tests]
     @ [Test_FoldSpan.tests]
+    @ [Test_SlicingExamples.tests]
+    @ [Test_TypeSlicingUI.tests]
+    @ [Test_UnderlineLanes.tests]
     @ [Test_CtorShadowing.tests]
     @ [Test_LivelitProj.tests]
     @ Test_Introduce.tests
@@ -154,6 +157,8 @@ let suites =
     @ [Test_Arms.tests]
     @ Test_Autoprobe.tests
     @ [
+      Test_StaticsSideProbe.tests,
+      Test_TypeProbeRecheck.tests,
       Test_VarHighlight.tests,
       Test_Highlight.tests,
       Test_Evaluator_ProbeNav.tests,
@@ -182,6 +187,8 @@ let suites =
     @ [
       Test_CursorInspector.tests,
       Test_ContextInspector.tests,
+      Test_InspectorPanel.tests,
+      Test_ContextFolding.tests,
       Test_IncrEvalOverlay.tests,
     ]
     @ [

@@ -20,6 +20,15 @@ let view_segment:
     Haz3lcore.Segment.t
   ) =>
   Util.WebUtil.Node.t;
+/* What a segment is drawn with: view_segment, unless a caller draws more. */
+type draw =
+  (
+    ~classes: Util.Id.t => list(string)=?,
+    ~extras: Util.Id.t => option(Code.extras)=?,
+    ~globals: Globals.t,
+    Haz3lcore.Segment.t
+  ) =>
+  Util.WebUtil.Node.t;
 /* A type to view. [of_constructor]: it is a constructor's own, whose `poly` over
    its type's parameters nobody wrote either. */
 type own_typ = Haz3lcore.TypeReadings.own;
@@ -55,6 +64,7 @@ let view_typ:
       option(list(Virtual_dom.Vdom.Attr.t))
         =?,
     ~of_constructor: bool=?,
+    ~draw: draw=?,
     Language.Typ.t
   ) =>
   Util.WebUtil.Node.t;
@@ -81,6 +91,18 @@ let view_linked_typ:
       option(list(Virtual_dom.Vdom.Attr.t))
         =?,
     ~of_constructor: bool=?,
+    ~draw: draw=?,
     Language.Typ.t
   ) =>
   Util.WebUtil.Node.t;
+let view_shaped:
+  (
+    ~extras: Util.Id.t => option(Code.extras)=?,
+    ~slice: Util.Id.Set.t=?,
+    ~shapes: Util.Id.t => list(list(string)),
+    ~globals: Globals.t,
+    Haz3lcore.Segment.t
+  ) =>
+  Util.WebUtil.Node.t;
+let lay_out: (~width: int, Haz3lcore.Segment.t) => Haz3lcore.Segment.t;
+let window_columns: Globals.t => int;

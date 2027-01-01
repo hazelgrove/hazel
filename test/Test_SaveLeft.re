@@ -508,6 +508,12 @@ let import_all_ends_the_undo_history =
     check(int, "redo", 0, List.length(m.redo_stack));
   });
 
+let names_besides_examples = (m: ScratchMode.Model.t): list(string) =>
+  ScratchMode.Model.scratchpad_names(m)
+  |> List.filter(~f=name =>
+       !List.Assoc.mem(SlicingExamples.all, name, ~equal=String.equal)
+     );
+
 /* A share link named like a scratchpad leaves that one alone. */
 let share_link_keeps_the_scratchpad =
   with_clean_store(() => {
@@ -671,16 +677,21 @@ let slide_names_keep_the_keys_apart =
       list(string),
       "the names asked for again, and all slides after a reload",
       ["Scratchpad 1", "Mine"],
-      ScratchMode.Model.scratchpad_names(scratchpads(History.Model.load())),
+      names_besides_examples(scratchpads(History.Model.load())),
     );
     /* A name given by number is new in the same way. A slide can have such a
        name from before it was refused. */
-    let m = named(m, 1, "Scratchpad 2:agent");
+    let m =
+      named(
+        m,
+        List.length(scratchpads(m).scratchpads) - 1,
+        "Scratchpad 2:agent",
+      );
     check(
       list(string),
       "the number whose conversation has a slide's key is passed over",
       ["Scratchpad 1", "Scratchpad 2:agent", "Scratchpad 3"],
-      ScratchMode.Model.scratchpad_names(scratchpads(run(m, add))),
+      names_besides_examples(scratchpads(run(m, add))),
     );
   });
 
@@ -724,7 +735,7 @@ let renamed_and_undone = (~renames: list(string), ()) => {
     list(string),
     "the name is back",
     [name],
-    ScratchMode.Model.scratchpad_names(scratchpads(m)),
+    names_besides_examples(scratchpads(m)),
   );
   check(
     bool,

@@ -12,10 +12,10 @@ module H = Virtual_dom_test_helpers.Node_helpers;
    program, and those places as columns of its one line, in order. */
 let parse_places = (written: string): (string, list((int, int))) => {
   let split = (~on, s) => Util.StringUtil.plain_split(s, on);
-  /* A fold is drawn as one column. */
+  /* A fold is drawn as two columns. */
   let width = text =>
     String.is_prefix(text, ~prefix="^^fold(")
-      ? 1 : Util.Unicode.length(text);
+      ? 2 : Util.Unicode.length(text);
   switch (split(~on="⟦", written)) {
   | [] => (written, [])
   | [before, ...rest] =>

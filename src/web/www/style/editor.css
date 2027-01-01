@@ -517,12 +517,15 @@ svg.shard.selected.buffer-parsed > path {
 }
 
 .indication .child-line {
-  /* To make it align to shard shadows */
   translate: 0 0.02px;
 }
 
 svg:has(.child-line) {
   z-index: var(--err-hole-arms-z);
+}
+
+.indication svg:has(.child-line) {
+  z-index: 0;
 }
 
 .child-line.Any {

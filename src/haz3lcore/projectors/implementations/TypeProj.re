@@ -4,6 +4,13 @@ open ProjectorBase;
 open Language;
 open Util;
 
+let expected_ty = (info: Info.t): option(Typ.t) =>
+  switch (info) {
+  | InfoExp({ ana, _ })
+  | InfoPat({ ana, _ }) => Typ.is_syn(ana) ? None : Some(ana)
+  | _ => None
+  };
+
 /* The type of what is written: not its elab syn type, which is settled on
    the expected type exactly where the two disagree. */
 let self_ty = (info: Info.t): option(Typ.t) =>
@@ -21,22 +28,110 @@ let readings = (statics: Info.t) =>
   | _ => None
   };
 
-module M: Projector = {
+let analysable = (statics: option(Info.t)): bool =>
+  Option.bind(statics, ~f=expected_ty) |> Option.is_some;
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type side =
+  | Expected
+  | Self
+  | Dynamic;
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type probe = {
+  side,
+  pinned: bool,
+  folds: list(TypFold.t),
+};
+
+let mk = (side: side): probe => {
+  side,
+  pinned: false,
+  folds: [],
+};
+
+let to_side: side => option(Slicer.side) =
+  fun
+  | Expected => Some(Ana)
+  | Self => Some(Syn)
+  | Dynamic => None;
+
+let of_side: Slicer.side => side =
+  fun
+  | Ana => Expected
+  | Syn => Self;
+
+let is_binder = (info: Info.t): bool =>
+  switch (Info.cls_of(info)) {
+  | Pat(Var | Wild | ApFunc) => true
+  | _ => false
+  };
+
+let expects_nothing_of_its_own = (info: Info.t): bool =>
+  switch (readings(info), expected_ty(info)) {
+  | (Some({ types: Self(_), _ }), Some(ana)) =>
+    Typ.is_syn_plus(ana) || Typ.is_unknown(Typ.strip_wrappers(ana))
+  | _ => false
+  };
+
+let analysable = (statics: option(Info.t)): bool =>
+  analysable(statics)
+  && !Option.exists(statics, ~f=expects_nothing_of_its_own);
+
+let sides = (statics: option(Info.t)): list(side) =>
+  switch (analysable(statics), Option.exists(statics, ~f=is_binder)) {
+  | (true, true) => [Expected, Dynamic]
+  | (true, false) => [Expected, Self, Dynamic]
+  | (false, _) => [Self, Dynamic]
+  };
+
+let effective = (statics: option(Info.t), s: side): side =>
+  switch (s) {
+  | Dynamic => Dynamic
+  | Expected
+  | Self =>
+    let sides = sides(statics);
+    List.mem(sides, s, ~equal=Poly.equal) ? s : List.hd_exn(sides);
+  };
+
+let distinct =
+    (statics: option(Info.t), ps: list(probe)): list((int, probe)) =>
+  List.mapi(ps, ~f=(i, p) => (i, p))
+  |> List.fold(~init=[], ~f=(kept, (_, p: probe) as next) =>
+       List.exists(kept, ~f=((_, q: probe)) =>
+         Poly.equal(effective(statics, q.side), effective(statics, p.side))
+       )
+         ? kept : kept @ [next]
+     );
+
+let equal_side = (a: side, b: side): bool => Poly.equal(a, b);
+
+module M = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type model =
-    | Expected
-    | Self
-    | Dynamic;
+  type model = list(probe);
+
+  let model_of_sexp = s =>
+    try(model_of_sexp(s)) {
+    | _ => [
+        mk(
+          try(side_of_sexp(s)) {
+          | _ => Expected
+          },
+        ),
+      ]
+    };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
-    | ToggleDisplay;
+    | ToggleDisplay(int)
+    | TogglePin(int)
+    | SetFolds(int, list(TypFold.t));
 
   let init = (any: Any.t): option(model) => {
     switch (any) {
     | Exp(_)
-    | Pat(_) => Some(Expected)
-    | Any () => Some(Expected) /* Grout don't have sorts rn */
+    | Pat(_)
+    | Any () => Some([mk(Expected)]) /* Grout don't have sorts rn */
     | _ => None
     };
   };
@@ -44,93 +139,133 @@ module M: Projector = {
   let elaborate_syntax = false;
   let focusable = Focusable.non;
 
-  /* If the inspector gives only one reading, both stored modes show
-     it. An edit can leave either mode on the term. */
-  let static_reading = (model: model, types: TypeReadings.types) => {
-    let self = (own: TypeReadings.own) => ("⇒", "Self type", own);
+  type content =
+    | FromRuntime({
+        dynamic: option(Typ.t),
+        static: TypeReadings.own,
+      })
+    | OfTyp(TypeReadings.own);
+
+  /* The arrow, its tooltip and the content are one decision, so one cascade
+     settles all three and none can drift from the others. */
+  type reading = {
+    glyph: string,
+    description: string,
+    content,
+  };
+
+  let samples_of = (info: info): list(Sample.t) =>
+    switch (info.dynamics) {
+    | None => []
+    | Some(dynamics: Dynamics.Info.t) => dynamics.samples
+    };
+
+  let self_reading = (statics: Info.t): TypeReadings.own => {
     let plain = (typ): TypeReadings.own => {
       typ,
       of_constructor: false,
     };
-    let expected = typ => ("⇐", "Expected type", plain(typ));
-    switch (types) {
-    | Self(own) => self(own)
-    | Expected(ty) => expected(ty)
-    /* The bundled font has no bidirectional double arrow (proj-type.css). */
-    | Equal(ty) => ("↔", "Self type matches expected type", plain(ty))
-    | Consistent(own, ana) =>
-      Poly.equal(model, Expected) ? expected(ana) : self(own)
-    | Inconsistent(syn, ana) =>
-      Poly.equal(model, Expected) ? expected(ana) : self(plain(syn))
+    switch (readings(statics)) {
+    | Some({ types: Self(own) | Consistent(own, _), _ }) => own
+    | Some({ types: Equal(typ) | Inconsistent(typ, _), _ }) => plain(typ)
+    | Some({ types: Expected(_), _ })
+    | None =>
+      plain(
+        self_ty(statics)
+        |> Option.value(~default=Unknown(Internal) |> Typ.temp),
+      )
     };
   };
 
-  /* A click on the glyph cycles the reading. A double-click is two clicks, so
-     two toggles: its dblclick stops here, to keep the offside's own toggle out
-     of it however soon the page is drawn again. A click also focuses the
-     surrounding offside, which has a tabindex; Space and Enter still edit the
-     code, as neither it nor the glyph handles keys. */
-  let mode_view = (~local, glyph, description) =>
+  let expected_reading = (statics: Info.t): option(Typ.t) =>
+    switch (readings(statics)) {
+    | Some({
+        types:
+          Expected(typ) | Equal(typ) | Consistent(_, typ) |
+          Inconsistent(_, typ),
+        _,
+      }) =>
+      Some(typ)
+    | Some({ types: Self(_), _ })
+    | None => expected_ty(statics)
+    };
+
+  let reading =
+      (~samples: list(Sample.t), model: side, statics: Info.t): reading => {
+    let self = self_reading(statics);
+    let of_self = () => {
+      glyph: "⇒",
+      description: "Self type",
+      content: OfTyp(self),
+    };
+    switch (model) {
+    | Dynamic => {
+        glyph: "⇓",
+        description: "Dynamic type (from runtime values)",
+        content:
+          FromRuntime({
+            dynamic:
+              DynamicTypInfer.dynamic_typ_of_samples(
+                ~ctx=Info.ctx_of(statics),
+                samples,
+              ),
+            static: self,
+          }),
+      }
+    | Self => of_self()
+    | Expected =>
+      switch (expected_reading(statics)) {
+      | None => of_self()
+      | Some(typ) => {
+          glyph: "⇐",
+          description: "Expected type",
+          content:
+            OfTyp({
+              typ,
+              of_constructor: false,
+            }),
+        }
+      }
+    };
+  };
+
+  let mode_view = (~toggle, glyph, description) =>
     div(
       ~attrs=[
         Attr.classes(["mode"]),
         Attr.title(description),
-        Attr.on_click_js_of_ocaml(_ => local(ToggleDisplay)),
+        Attr.on_click_js_of_ocaml(_ => toggle()),
         Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
       ],
       [text(glyph)],
     );
 
-  let typ_view =
-      (
-        ~model,
-        ~local,
-        info: info,
-        statics,
-        readings: TypeReadings.t,
-        view_typ: View.typ,
-      ) => {
-    let (glyph, description, own) = static_reading(model, readings.types);
-    let from_statics = () =>
-      view_typ(
-        ~ctx=readings.ctx,
-        ~together=?TypeReadings.together(readings),
-        ~of_constructor=own.of_constructor,
-        own.typ,
-      );
-    let (glyph, description, cell) =
-      switch (model) {
-      | Self
-      | Expected => (glyph, description, from_statics())
-      | Dynamic =>
-        let samples =
-          Option.value_map(
-            info.dynamics, ~default=[], ~f=(d: Dynamics.Info.t) =>
-            d.samples
-          );
-        let cell =
-          switch (
-            DynamicTypInfer.dynamic_typ_of_samples(
-              ~ctx=Info.ctx_of(statics),
-              samples,
-            )
-          ) {
-          /* Compare against the inferred instance even if the declaration is
-             what shows. When nothing ran, keep the same names and links. */
-          | Some(typ) =>
-            view_typ(
-              ~ctx=Info.typ_ctx_of(statics),
-              ~against=?self_ty(statics),
-              typ,
-            )
-          | None => from_statics()
-          };
-        ("⇓", "Dynamic type (from runtime values)", cell);
+  let typ_view = (content, statics: Info.t, view_typ: View.typ): Node.t => {
+    let from_statics = (own: TypeReadings.own) =>
+      switch (readings(statics)) {
+      | Some(readings) =>
+        view_typ(
+          ~ctx=readings.ctx,
+          ~together=?TypeReadings.together(readings),
+          ~of_constructor=own.of_constructor,
+          own.typ,
+        )
+      | None => view_typ(~ctx=Info.typ_ctx_of(statics), own.typ)
       };
-    [
-      mode_view(~local, glyph, description),
-      div(~attrs=[Attr.classes(["type-cell"])], [cell]),
-    ];
+    let cell =
+      switch (content) {
+      /* Compare against the inferred instance even if the declaration is
+         what shows. When nothing ran, keep the same names and links. */
+      | FromRuntime({ dynamic: Some(typ), _ }) =>
+        view_typ(
+          ~ctx=Info.typ_ctx_of(statics),
+          ~against=?self_ty(statics),
+          typ,
+        )
+      | FromRuntime({ dynamic: None, static: own })
+      | OfTyp(own) => from_statics(own)
+      };
+    div(~attrs=[Attr.classes(["type-cell"])], [cell]);
   };
 
   /* Statics are absent when the user has turned them off, and briefly while
@@ -145,17 +280,194 @@ module M: Projector = {
       [text("unavailable")],
     );
 
-  /* Cycle over just the readings that the inspector distinguishes. */
-  let update = (model, info: info, ToggleDisplay) =>
-    switch (model, Option.bind(info.statics, ~f=readings)) {
-    | (Dynamic, _) => Expected
-    | (Expected, Some({ types: Consistent(_) | Inconsistent(_), _ })) => Self
-    | (Expected, Some({ types: Self(_) | Expected(_) | Equal(_), _ }) | None)
-    | (Self, _) => Dynamic
+  let at = (i: int, f: probe => probe, model: model): model =>
+    List.mapi(model, ~f=(j, p) => j == i ? f(p) : p);
+
+  let next_side = (statics: option(Info.t), side: side): side => {
+    let all = sides(statics);
+    let rest =
+      List.drop_while(all, ~f=s => !Poly.equal(s, effective(statics, side)));
+    switch (rest) {
+    | [_, next, ..._] => next
+    | _ => List.hd_exn(all)
     };
+  };
+
+  let update = (model, info, a: action) => {
+    switch (a) {
+    | ToggleDisplay(i) =>
+      let flipped =
+        at(
+          i,
+          p =>
+            {
+              ...p,
+              side: next_side(info.statics, p.side),
+              folds: [],
+            },
+          model,
+        );
+      let sides = List.map(flipped, ~f=p => p.side);
+      List.contains_dup(sides, ~compare=Poly.compare) ? model : flipped;
+    | TogglePin(i) =>
+      at(
+        i,
+        p =>
+          {
+            ...p,
+            pinned: !p.pinned,
+          },
+        model,
+      )
+    | SetFolds(i, folds) =>
+      at(
+        i,
+        p =>
+          {
+            ...p,
+            folds,
+          },
+        model,
+      )
+    };
+  };
 
   let placeholder = (_, _) => ProjectorCore.Shape.default;
   let error = (_, _): option(ProjectorBase.error) => None;
+
+  let pin_view = (~local, key: JointProbeMarks.key, i: int, p: probe): Node.t =>
+    div(
+      ~attrs=[
+        Attr.classes(["pin-dot"] @ (p.pinned ? ["on"] : [])),
+        Attr.title(
+          p.pinned
+            ? "pinned: part of the joint slice; click to unpin"
+            : "unpinned: click to pin into the joint slice",
+        ),
+        Attr.on_pointerdown(_ => {
+          JointProbeMarks.release^(p.pinned ? [key] : []);
+          Effect.Many([Effect.Stop_propagation, local(TogglePin(i))]);
+        }),
+      ],
+      [],
+    );
+
+  let remove_view = (key: option(JointProbeMarks.key), id: Id.t): Node.t =>
+    div(
+      ~attrs=[
+        Attr.classes(["probe-x"]),
+        Attr.title("remove this probe"),
+        Attr.on_pointerdown(_ =>
+          Effect.Many([
+            Effect.Stop_propagation,
+            switch (key) {
+            | Some(k) => JointProbeMarks.remove^(k)
+            | None => JointProbeMarks.remove_dynamic^(id)
+            },
+          ])
+        ),
+      ],
+      [text("×")],
+    );
+
+  let probe_view =
+      (~local, ~info: info, ~view_typ: View.typ, i: int, p: probe) => {
+    let side = effective(info.statics, p.side);
+    let key: option(JointProbeMarks.key) =
+      to_side(side) |> Option.map(~f=s => (info.id, s));
+    let look = Option.bind(key, ~f=JointProbeMarks.find);
+    let hover = k =>
+      switch (key) {
+      | Some(_) =>
+        JointProbeMarks.hover^(k);
+        Effect.Ignore;
+      | None => Effect.Ignore
+      };
+    let read =
+      Option.map(info.statics, ~f=statics =>
+        (statics, reading(~samples=samples_of(info), side, statics))
+      );
+    let cells =
+      switch (read) {
+      | None => [unavailable_view()]
+      | Some((statics, { glyph, description, content })) =>
+        let sliced =
+          switch (key, content) {
+          | (Some((_, probed) as k), OfTyp(own)) when !own.of_constructor =>
+            let typ =
+              (
+                switch (probed) {
+                | Slicer.Syn => self_ty(statics)
+                | Ana => expected_ty(statics)
+                }
+              )
+              |> Option.value(~default=own.typ);
+            let read = readings(statics);
+            JointProbeMarks.render^(
+              k,
+              {
+                typ: own.typ,
+                ctx:
+                  Option.value_map(
+                    read, ~default=Info.typ_ctx_of(statics), ~f=r =>
+                    r.ctx
+                  ),
+                together: Option.bind(read, ~f=TypeReadings.together),
+                of_constructor: own.of_constructor,
+              },
+              typ,
+              p.folds,
+              folds =>
+              local(SetFolds(i, folds))
+            );
+          | _ => None
+          };
+        [
+          mode_view(
+            ~toggle=() => local(ToggleDisplay(i)),
+            glyph,
+            description,
+          ),
+          switch (sliced) {
+          | Some(node) =>
+            div(~attrs=[Attr.classes(["type-cell"])], [node])
+          | None => typ_view(content, statics, view_typ)
+          },
+        ];
+      };
+    let pin = Option.to_list(key) |> List.map(~f=pin_view(~local, _, i, p));
+    let remove = [remove_view(key, info.id)];
+    div(
+      ~attrs=[
+        Attr.classes(
+          ["statics-probe"]
+          @ (
+            switch (to_side(side)) {
+            | Some(Syn) => ["probe-syn"]
+            | Some(Ana) => ["probe-ana"]
+            | None => []
+            }
+          )
+          @ (p.pinned ? ["probe-pinned"] : ["probe-unpinned"])
+          @ (
+            switch (look) {
+            | Some({ hovered: true, _ }) => ["probe-hovered"]
+            | _ => []
+            }
+          )
+          @ (
+            switch (look) {
+            | Some({ influenced: true, _ }) => ["joint-influenced"]
+            | _ => []
+            }
+          ),
+        ),
+        Attr.on_mouseenter(_ => hover(key)),
+        Attr.on_mouseleave(_ => hover(None)),
+      ],
+      cells @ pin @ remove,
+    );
+  };
 
   let view = ({ model, info, local, view_typ, _ }: View.args(model, action)) =>
     View.{
@@ -166,18 +478,12 @@ module M: Projector = {
             ~attrs=[
               Attr.id(Id.cls(info.id)),
               Attr.tabindex(0),
-              Attr.classes(["offside"]),
-              Attr.on_double_click_js_of_ocaml(_ => local(ToggleDisplay)),
+              Attr.classes(["offside", "statics-probes"]),
             ],
-            switch (info.statics) {
-            | None => [unavailable_view()]
-            | Some(statics) =>
-              switch (readings(statics)) {
-              | Some(readings) =>
-                typ_view(~model, ~local, info, statics, readings, view_typ)
-              | None => [unavailable_view()]
-              }
-            },
+            distinct(info.statics, model)
+            |> List.map(~f=((i, p)) =>
+                 probe_view(~local, ~info, ~view_typ, i, p)
+               ),
           ),
         ),
       overlay: None,
@@ -185,3 +491,30 @@ module M: Projector = {
       error: false,
     };
 };
+
+let decode = (model: string): list(probe) =>
+  try(model |> Sexplib.Sexp.of_string |> M.model_of_sexp) {
+  | _ => [mk(Expected)]
+  };
+
+let encode = (ps: list(probe)): string =>
+  ps |> M.sexp_of_model |> Sexplib.Sexp.to_string;
+
+let offside_cols = (model: string, statics: option(Info.t)): int =>
+  decode(model)
+  |> List.fold(~init=0, ~f=(acc, p: probe) =>
+       acc
+       + 4
+       + (
+         (
+           switch (effective(statics, p.side), statics) {
+           | (Expected, Some(info)) => expected_ty(info)
+           | (_, Some(info)) => self_ty(info)
+           | (_, None) => None
+           }
+         )
+         |> Option.value(~default=Typ.fresh(Unknown(Internal)))
+         |> Typ.pretty_print
+         |> String.length
+       )
+     );

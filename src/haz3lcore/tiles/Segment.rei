@@ -163,3 +163,4 @@ module SecondaryCollection: {
   let collect: (~levels: levels, t) => secondary_map;
 };
 let ptr_eq: (t, t) => bool;
+let take_while_secondary: t => (t, t);

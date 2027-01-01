@@ -151,7 +151,9 @@ let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =
             );
           | None => acc
           },
-      z.refractors.manuals,
+      List.filter(z.refractors.manuals, ~f=((_, e: Refractors.entry)) =>
+        !ProjectorCore.Kind.equal(e.kind, Statics)
+      ),
       ~init=IntMap.empty,
     );
 
@@ -203,7 +205,9 @@ let add_manual_targets =
             ]
           | _ => acc
           },
-      z.refractors.manuals,
+      List.filter(z.refractors.manuals, ~f=((_, e: Refractors.entry)) =>
+        !ProjectorCore.Kind.equal(e.kind, Statics)
+      ),
       ~init=[],
     );
 
@@ -726,6 +730,174 @@ let toggle_target =
     |> Option.map(~f=id => (id, Move.unselect_at_focus(z)))
   };
 
+let statics_probes = (id: Id.t, z: Zipper.t): option(list(TypeProj.probe)) =>
+  switch (List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)) {
+  | Some(entry: Refractors.entry)
+      when ProjectorCore.Kind.equal(entry.kind, Statics) =>
+    Some(TypeProj.decode(entry.model))
+  | _ => None
+  };
+
+let put_statics = (id: Id.t, ps: list(TypeProj.probe), z: Zipper.t) =>
+  switch (ps) {
+  | [] => rm_manual([id], z)
+  | _ =>
+    let entry: Refractors.entry = {
+      kind: Statics,
+      model: TypeProj.encode(ps),
+    };
+    Zipper.update_manuals(
+      m =>
+        List.Assoc.mem(m, id, ~equal=Id.equal)
+          ? List.map(m, ~f=((i, e)) =>
+              Id.equal(i, id) ? (i, entry) : (i, e)
+            )
+          : [(id, entry), ...m],
+      z,
+    );
+  };
+
+let clear_other_kind = (id: Id.t, z: Zipper.t): Zipper.t =>
+  switch (List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)) {
+  | Some(entry: Refractors.entry)
+      when !ProjectorCore.Kind.equal(entry.kind, Statics) =>
+    rm_manual([id], z)
+  | _ => z
+  };
+
+let probe_side: Action.statics_side => TypeProj.side =
+  fun
+  | Has => Self
+  | Expects => Expected;
+
+let statics_side_shown =
+    (id: Id.t, side: Action.statics_side, refractors: Refractors.t): bool =>
+  switch (List.Assoc.find(refractors.manuals, id, ~equal=Id.equal)) {
+  | Some({ kind: Statics, model }) =>
+    List.exists(TypeProj.decode(model), ~f=(p: TypeProj.probe) =>
+      TypeProj.equal_side(p.side, probe_side(side))
+    )
+  | _ => false
+  };
+
+let toggle_statics_side =
+    (
+      id: Id.t,
+      side: Action.statics_side,
+      info_map: Statics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t =>
+  if (!can_statics(id, info_map)) {
+    z;
+  } else {
+    let info = Statics.Map.lookup(id, info_map);
+    let s = TypeProj.effective(info, probe_side(side));
+    let z = clear_other_kind(id, z);
+    let ps = statics_probes(id, z) |> Option.value(~default=[]);
+    let ps =
+      List.exists(ps, ~f=(p: TypeProj.probe) =>
+        TypeProj.equal_side(TypeProj.effective(info, p.side), s)
+      )
+        ? List.filter(ps, ~f=(p: TypeProj.probe) =>
+            !TypeProj.equal_side(TypeProj.effective(info, p.side), s)
+          )
+        : ps @ [TypeProj.mk(s)];
+    put_statics(id, ps, z);
+  };
+
+let next_in_cycle =
+    (info: option(Info.t), side: TypeProj.side): option(TypeProj.side) => {
+  let rec after = (sides: list(TypeProj.side)) =>
+    switch (sides) {
+    | [] => None
+    | [s, ...rest] =>
+      TypeProj.equal_side(s, side) ? List.hd(rest) : after(rest)
+    };
+  after(TypeProj.sides(info));
+};
+
+let cycle_statics = (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+  if (!can_statics(id, info_map)) {
+    z;
+  } else {
+    let info = Statics.Map.lookup(id, info_map);
+    let z = clear_other_kind(id, z);
+    let ps: list(TypeProj.probe) =
+      switch (statics_probes(id, z)) {
+      | None
+      | Some([]) =>
+        TypeProj.sides(info)
+        |> List.hd
+        |> Option.map(~f=TypeProj.mk)
+        |> Option.to_list
+      | Some([p]) =>
+        next_in_cycle(info, TypeProj.effective(info, p.side))
+        |> Option.map(~f=(side): TypeProj.probe =>
+             {
+               ...p,
+               side,
+               folds: [],
+             }
+           )
+        |> Option.to_list
+      | Some([_, _, ..._]) => []
+      };
+    put_statics(id, ps, z);
+  };
+
+let remove_dynamic_type = (id: Id.t, z: Zipper.t): Zipper.t =>
+  switch (statics_probes(id, z)) {
+  | None => z
+  | Some(ps) =>
+    put_statics(
+      id,
+      List.filter(ps, ~f=(p: TypeProj.probe) =>
+        !TypeProj.equal_side(p.side, Dynamic)
+      ),
+      z,
+    )
+  };
+
+let set_statics =
+    (
+      edits: list((Id.t, Slicer.side, option((bool, list(TypFold.t))))),
+      info_map: Statics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t =>
+  List.fold(
+    edits,
+    ~init=z,
+    ~f=(z, (id, side, want)) => {
+      let info = Statics.Map.lookup(id, info_map);
+      let matches = (p: TypeProj.probe) =>
+        Option.equal(
+          Slicer.equal_side,
+          TypeProj.to_side(TypeProj.effective(info, p.side)),
+          Some(side),
+        );
+      let ps = statics_probes(id, z) |> Option.value(~default=[]);
+      let others = List.filter(ps, ~f=p => !matches(p));
+      switch (want) {
+      | None => put_statics(id, others, z)
+      | Some((pinned, folds)) when can_statics(id, info_map) =>
+        let p: TypeProj.probe = {
+          side: TypeProj.of_side(side),
+          pinned,
+          folds,
+        };
+        put_statics(
+          id,
+          List.exists(ps, ~f=matches)
+            ? List.map(ps, ~f=q => matches(q) ? p : q) : ps @ [p],
+          clear_other_kind(id, z),
+        );
+      | Some(_) => z
+      };
+    },
+  );
+
 let go =
     (
       ~statics as { info_map, _ }: CachedStatics.t,
@@ -750,6 +922,18 @@ let go =
     | Some((id, z)) => toggle_statics(~syntax, id, info_map, z)
     | None => z
     }
+  | ToggleStaticsSide(side) =>
+    switch (Indicated.index(z)) {
+    | Some(id) => toggle_statics_side(id, side, info_map, z)
+    | None => z
+    }
+  | CycleStatics =>
+    switch (Indicated.index(z)) {
+    | Some(id) => cycle_statics(id, info_map, z)
+    | None => z
+    }
+  | RemoveDynamicType(id) => remove_dynamic_type(id, z)
+  | SetStatics(edits) => set_statics(edits, info_map, z)
   | StepInto(call_stack, frame) =>
     step_into_call_stack(~syntax, ~call_stack, ~frame, info_map, z)
     |> Option.value(~default=z)

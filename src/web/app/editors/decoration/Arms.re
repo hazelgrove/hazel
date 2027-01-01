@@ -13,6 +13,58 @@ type path = list(Path.cmd);
 type positioned_path = (Point.t, path);
 type tile_data = list((Id.t, Mold.t, Shards.t));
 
+let row_offset =
+    (~font_metrics: FontMetrics.t, origin: Point.t, y: float): float => {
+  let top = row => FontMetrics.top_of(font_metrics, row);
+  let row = float_of_int(origin.row);
+  (top(row +. y) -. top(row)) /. font_metrics.row_height;
+};
+
+let on_rows = (~at: float => float, path: path): path =>
+  path
+  |> List.folding_map(
+       ~init=0.,
+       ~f=(y, cmd) => {
+         let by = (dy: float) => at(y +. dy) -. at(y);
+         switch (cmd) {
+         | M(p) => (
+             p.y,
+             M({
+               ...p,
+               y: at(p.y),
+             }),
+           )
+         | L(p) => (
+             p.y,
+             L({
+               ...p,
+               y: at(p.y),
+             }),
+           )
+         | V({ y: to_ }) => (to_, V({ y: at(to_) }))
+         | M_(d) => (
+             y +. d.dy,
+             M_({
+               ...d,
+               dy: by(d.dy),
+             }),
+           )
+         | L_(d) => (
+             y +. d.dy,
+             L_({
+               ...d,
+               dy: by(d.dy),
+             }),
+           )
+         | V_({ dy }) => (y +. dy, V_({ dy: by(dy) }))
+         | Z
+         | H(_)
+         | H_(_)
+         | A_(_) => (y, cmd)
+         };
+       },
+     );
+
 let svg =
     (
       ~font_metrics: FontMetrics.t,
@@ -20,7 +72,12 @@ let svg =
       (origin, path): positioned_path,
     )
     : Node.t =>
-  DecUtil.code_svg(~font_metrics, ~origin, ~path_cls, path);
+  DecUtil.code_svg(
+    ~font_metrics,
+    ~origin,
+    ~path_cls,
+    on_rows(~at=row_offset(~font_metrics, origin), path),
+  );
 
 let shards_of_tiles = (tiles: tile_data) =>
   tiles
@@ -579,6 +636,159 @@ let simple_arm =
   };
 };
 
+let lane_drop = (lane: int): float =>
+  UnderlineLanes.step *. float_of_int(lane);
+
+let frame =
+    (
+      ~hx: float,
+      ~min_col: int,
+      ~rows: Rows.t,
+      ~y: float,
+      ~top: float,
+      ~at: float => float,
+      (first, last): (Point.t, Point.t),
+    )
+    : path => {
+  let chamfer = hx /. 2.;
+  let one_line = first.row == last.row;
+  let end_col = float_of_int(last.col - first.col) +. hx;
+  let upper_col =
+    one_line
+      ? end_col
+      : float_of_int(
+          Rows.max_content_end(List.range(first.row, last.row), rows)
+          - first.col,
+        )
+        +. hx;
+  let start =
+    if (one_line) {
+      [
+        M({
+          x: -. hx,
+          y: 1. -. chamfer,
+        }),
+        V({ y: top }),
+      ];
+    } else if (first.col > min_col) {
+      [
+        M({
+          x: 0.,
+          y: 1. -. chamfer,
+        }),
+        V({ y: top }),
+      ];
+    } else {
+      [
+        M({
+          x: 0.,
+          y: top,
+        }),
+      ];
+    };
+  let finish =
+    one_line || upper_col <= end_col
+      ? [H({ x: end_col }), V({ y: at(y) -. chamfer })]
+      : [
+        H({ x: upper_col }),
+        V({ y: at(float_of_int(last.row - first.row)) +. top }),
+        H({ x: end_col }),
+        V({ y: at(y) -. chamfer }),
+      ];
+  start @ finish;
+};
+
+let marked_arm =
+    (
+      ~selected: bool,
+      ~drawn: option(UnderlineLanes.drawn),
+      ~font_metrics: FontMetrics.t,
+      ~rows: Rows.t,
+      ~path_cls: list(string),
+      ~mark_cls: list(string),
+      ~marks: list(string),
+      (first, last) as range: (Point.t, Point.t),
+    )
+    : list(Node.t) => {
+  let hx = Stdlib.abs_float(ShardDec.offset_of(Some(Left)));
+  let min_col = min_col(~first, ~last, ~rows);
+  switch (l_path(~flip=true, ~hx, ~min_col, ~first, ~last)) {
+  | None => []
+  | Some((orig, path)) =>
+    let underline = UnderlineLanes.underline_of(~rows, range);
+    let { lane, mark, gap }: UnderlineLanes.drawn =
+      Option.value(
+        drawn,
+        ~default=UnderlineLanes.alone(underline, List.length(marks)),
+      );
+    let from_first = (col: float) => col -. float_of_int(first.col);
+    let y =
+      float_of_int(
+        last.row
+        - first.row
+        + (last.row > first.row && last.col == min_col ? 0 : 1),
+      );
+    let solid =
+      UnderlineLanes.solid(underline, gap)
+      |> List.concat_map(~f=((a, b)) =>
+           [
+             M({
+               x: from_first(a),
+               y,
+             }),
+             H({ x: from_first(b) }),
+           ]
+         );
+    let finish = [
+      M({
+        x: from_first(float_of_int(underline.right)),
+        y,
+      }),
+    ];
+    let line =
+      underline.right > underline.left
+        ? List.drop_last_exn(path) @ solid @ finish : path;
+    let top = -. lane_drop(lane) /. font_metrics.row_height;
+    let framed =
+      selected
+        ? [
+          DecUtil.code_svg(
+            ~font_metrics,
+            ~origin=orig,
+            ~path_cls=path_cls @ ["probe-frame"],
+            frame(
+              ~hx,
+              ~min_col,
+              ~rows,
+              ~y,
+              ~top,
+              ~at=row_offset(~font_metrics, orig),
+              range,
+            ),
+          ),
+        ]
+        : [];
+    framed
+    @ [
+      svg(~font_metrics, ~path_cls, (orig, line @ [hook(hx, 1, -1)])),
+      Node.div(
+        ~attrs=[
+          Attr.classes(["probe-mark", ...mark_cls]),
+          Attr.create(
+            "style",
+            Printf.sprintf(
+              "left: %fpx; top: %fpx;",
+              mark *. font_metrics.col_width,
+              FontMetrics.top_of(font_metrics, float_of_int(first.row) +. y),
+            ),
+          ),
+        ],
+        [Node.text(String.concat(marks))],
+      ),
+    ];
+  };
+};
+
 open Util.WebUtil;
 
 module Errors = {
@@ -807,7 +1017,9 @@ module Indicated = {
       refractor_kind
       |> Option.value_map(~default="", ~f=ProjectorCore.Kind.name);
     let cls =
-      String.equal(kind_cls, "") ? base_cls : base_cls ++ " " ++ kind_cls;
+      [base_cls, kind_cls]
+      |> List.filter(~f=c => !String.is_empty(c))
+      |> String.concat(~sep=" ");
     /* Simplified style suppresses the shard hexagons: regular terms get just
      * the bare arm; refractor terms get nothing here, leaving only the
      * simplified arm and backing drawn by Arms.Refractors. */
@@ -824,65 +1036,106 @@ module Indicated = {
 };
 
 module Refractors = {
+  let range_of =
+      (
+        ~syntax: CachedSyntax.t,
+        ~completion: Lazy.t(CanonicalCompletion.completion_result),
+        id: Id.t,
+      )
+      : option((Piece.t, (Point.t, Point.t))) => {
+    open OptUtil.Syntax;
+    let* t = Id.Map.find(syntax.term_data, id);
+    let+ (first, last) = term_range(~syntax, t.root_piece);
+    let last =
+      switch (t.root_piece) {
+      | Tile(rt) =>
+        apply_clip(completion_clip(~syntax, ~completion, rt), last)
+      | Grout(_)
+      | Projector(_)
+      | Secondary(_) => last
+      };
+    (t.root_piece, (first, last));
+  };
+
   let refractor_arms =
       (
         ~id: Id.t,
+        ~selected: bool,
+        ~probe_mark: Id.t => option((list(string), list(string))),
         ~kind: ProjectorCore.Kind.t,
         ~syntax: CachedSyntax.t,
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         ~font_metrics: FontMetrics.t,
         ~cls: string,
       ) =>
-    switch (Id.Map.find(syntax.term_data, id)) {
-    | Some(t) =>
-      switch (term_range(~syntax, t.root_piece)) {
-      | Some((first, last)) =>
-        let last =
-          switch (t.root_piece) {
-          | Tile(rt) =>
-            apply_clip(completion_clip(~syntax, ~completion, rt), last)
-          | Grout(_)
-          | Projector(_)
-          | Secondary(_) => last
-          };
-        let range = (first, last);
-        let sort = Piece.sort(t.root_piece) |> fst;
-        let kind_cls = ProjectorCore.Kind.name(kind);
+    switch (range_of(~syntax, ~completion, id)) {
+    | Some((root, range)) =>
+      let path_cls = [
+        "child-line",
+        cls ++ " " ++ ProjectorCore.Kind.name(kind),
+        Sort.to_string(Piece.sort(root) |> fst),
+      ];
+      switch (probe_mark(id)) {
+      | Some((mark_cls, marks)) =>
+        marked_arm(
+          ~selected,
+          ~drawn=Id.Map.find(syntax.underline_lanes, id),
+          ~font_metrics,
+          ~rows=syntax.measured.rows,
+          ~path_cls=path_cls @ mark_cls,
+          ~mark_cls,
+          ~marks,
+          range,
+        )
+      | None =>
         simple_arm(
           ~font_metrics,
           ~rows=syntax.measured.rows,
-          ~path_cls=[
-            "child-line",
-            cls ++ " " ++ kind_cls,
-            Sort.to_string(sort),
-          ],
+          ~path_cls,
           range,
-        );
-      | None => []
-      }
+        )
+      };
     | None => []
     };
 
+  let in_lane = (lane: int, nodes: list(Node.t)): Node.t =>
+    Node.div(
+      ~attrs=[
+        Attr.classes(["underline-lane"]),
+        Attr.create("style", Printf.sprintf("top: %fpx;", lane_drop(lane))),
+      ],
+      nodes,
+    );
+
   let of_zipper =
       (
+        ~probe_mark: Id.t => option((list(string), list(string))),
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         z: Zipper.t,
       )
-      : list(Node.t) =>
-    (
-      z.refractors.manuals
-      |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
-           refractor_arms(
-             ~id,
-             ~kind=entry.kind,
-             ~syntax,
-             ~completion,
-             ~font_metrics,
-             ~cls="manual",
-           )
-         )
+      : list(Node.t) => {
+    let indicated =
+      z.selection.content == [] ? Haz3lcore.Indicated.index(z) : None;
+    let selected = id => Option.exists(indicated, ~f=Id.equal(id));
+    List.map(z.refractors.manuals, ~f=((id, entry: Refractors.entry)) =>
+      in_lane(
+        switch (Id.Map.find(syntax.underline_lanes, id)) {
+        | Some({ lane, _ }) => lane
+        | None => 0
+        },
+        refractor_arms(
+          ~id,
+          ~selected=selected(id),
+          ~probe_mark,
+          ~kind=entry.kind,
+          ~syntax,
+          ~completion,
+          ~font_metrics,
+          ~cls="manual",
+        ),
+      )
     )
     @ (
       z.refractors.multis.ephemerals
@@ -890,37 +1143,28 @@ module Refractors = {
       |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
            refractor_arms(
              ~id,
+             ~selected=selected(id),
+             ~probe_mark=selected(id) ? probe_mark : (_ => None),
              ~kind=entry.kind,
              ~syntax,
              ~completion,
              ~font_metrics,
-             ~cls=
-               Haz3lcore.Indicated.index(z) == Some(id)
-                 ? "repl-indicated" : "repl",
-           )
-           @ (
-             Haz3lcore.Indicated.index(z) == Some(id)
-               ? [
-                 Highlight.indicated_refractor(
-                   ~measured=syntax.measured,
-                   ~shape_map=syntax.shape_map,
-                   ~font_metrics,
-                   ~kind=entry.kind,
-                   TermData.segment(id, syntax.term_data)
-                   |> Option.value(~default=[Piece.mk_grout(Convex)]),
-                 ),
-               ]
-               : []
+             ~cls=selected(id) ? "repl-indicated" : "repl",
            )
          )
     );
+  };
 
   let all =
       (
+        ~probe_mark: Id.t => option((list(string), list(string))),
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         z: Zipper.t,
       ) =>
-    div_c("refractors", of_zipper(~font_metrics, ~syntax, ~completion, z));
+    div_c(
+      "refractors",
+      of_zipper(~probe_mark, ~font_metrics, ~syntax, ~completion, z),
+    );
 };

@@ -29,7 +29,7 @@ let caret_line_height = (font_metrics: FontMetrics.t): float => {
  * where the box a cell's code scrolls in (cell.css) would clip it. */
 let pos_attrs = (point: Point.t, font_metrics: FontMetrics.t): list(Attr.t) => {
   let left = Float.of_int(point.col) *. font_metrics.col_width;
-  let top = Float.of_int(point.row) *. font_metrics.row_height;
+  let top = FontMetrics.top_of(font_metrics, Float.of_int(point.row));
   let line_height = caret_line_height(font_metrics);
   [
     Attr.create("data-float-anchor-class", "code-container"),
@@ -126,28 +126,41 @@ let probe_data =
   | _ => []
   };
 
+let statics_side_items =
+    (~shown: Action.statics_side => bool, ci: option(Language.Info.t))
+    : list(Menu.item(command)) => {
+  let item = (side: Action.statics_side, what) =>
+    action_item(
+      (shown(side) ? "Hide " : "Probe ") ++ what,
+      Action.Probe(ToggleStaticsSide(side)),
+    );
+  [
+    action_item(
+      ~shortcut=Shortcuts.type_annotation(),
+      "Next type probe",
+      Action.Probe(CycleStatics),
+    ),
+  ]
+  @ List.filter_map(
+      TypeProj.sides(ci),
+      ~f=
+        fun
+        | Self => Some(item(Has, "the type it has"))
+        | Expected => Some(item(Expects, "the expected type"))
+        | Dynamic => None,
+    );
+};
+
 let type_annotation_data =
     (
       ~can_type: bool,
-      probe_status: ProbeTargets.probe_status,
+      ~shown: Action.statics_side => bool,
       ci: option(Language.Info.t),
     )
     : list(Menu.item(command)) =>
   switch (ci) {
-  | Some(InfoExp(_) | InfoPat(_) | InfoLabel(_)) when can_type => [
-      action_item(
-        ~shortcut=Shortcuts.type_annotation(),
-        switch (probe_status) {
-        | Statics(_) => "Remove type probe"
-        | Manual(_)
-        | Multi => "Switch to type probe"
-        | Ephemeral(_)
-        | Suppressed(_)
-        | Non => "Add type probe"
-        },
-        Action.Probe(ToggleStatics),
-      ),
-    ]
+  | Some(InfoExp(_) | InfoPat(_) | InfoLabel(_)) when can_type =>
+    statics_side_items(~shown, ci)
   | _ => []
   };
 
@@ -404,7 +417,11 @@ let refractor_actions_data =
   let can_statics = ProbePerform.can_statics(id, info_map);
   let is_def = ProbePerform.is_definition_form(id, info_map);
   probe_data(~can_probe, ~is_def, probe_status, ci)
-  @ type_annotation_data(~can_type=can_statics, probe_status, ci);
+  @ type_annotation_data(
+      ~can_type=can_statics,
+      ~shown=side => ProbePerform.statics_side_shown(id, side, z.refractors),
+      ci,
+    );
 };
 
 /* ============================================================

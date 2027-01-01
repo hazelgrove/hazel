@@ -40,6 +40,8 @@ module Update: {
     | MakeActive(selection)
     | Benchmark(benchmark_action)
     | Refresh
+    | JointRefresh
+    | FoldAtCaret
     | Start
     | Save;
   let equal: (t, t) => bool;

@@ -27,9 +27,12 @@ let pos_str = (~d: dims, ~fudge: fdims=fzero, font_metrics: FontMetrics.t) =>
   sprintf(
     "position: absolute; left: %fpx; top: %fpx; width: %fpx; height: %fpx;",
     Float.of_int(d.left) *. font_metrics.col_width +. fudge.left,
-    Float.of_int(d.top) *. font_metrics.row_height +. fudge.top,
+    FontMetrics.top_of(font_metrics, Float.of_int(d.top)) +. fudge.top,
     Float.of_int(d.width) *. (font_metrics.col_width +. fudge.width),
-    Float.of_int(d.height) *. (font_metrics.row_height +. fudge.height),
+    FontMetrics.top_of(font_metrics, Float.of_int(d.top + d.height))
+    -. FontMetrics.top_of(font_metrics, Float.of_int(d.top))
+    +. Float.of_int(d.height)
+    *. fudge.height,
   );
 
 let abs_dims = ({ origin, last }: Haz3lcore.Measured.measurement): dims => {
@@ -97,7 +100,7 @@ let position =
     ++ sprintf(
          "left: %fpx; top: %fpx; width: %fpx; height: %fpx;",
          Float.of_int(origin.col) *. font_metrics.col_width,
-         Float.of_int(origin.row) *. font_metrics.row_height,
+         FontMetrics.top_of(font_metrics, Float.of_int(origin.row)),
          scale *. (font_metrics.col_width *. Float.of_int(width)),
          scale
          *. (font_metrics.row_height *. Float.of_int(height) +. height_fudge),

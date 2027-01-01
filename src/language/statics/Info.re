@@ -110,6 +110,7 @@ type exp = {
   inferred_label: option(LabeledTuple.label), /* Inferred label for an expression within the tuple */
   slicer: Slicer.t,
   ana_slicer: Slicer.parent_ana,
+  sibling_ty: option(Typ.t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
