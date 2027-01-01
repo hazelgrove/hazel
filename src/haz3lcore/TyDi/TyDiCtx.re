@@ -195,7 +195,8 @@ let application = (~scope, expected, typ, name) =>
       content: name ++ "(",
       strategy: Exp(Common(FromCtxAp(result))),
     })
-  | _ => None
+  | Some(_)
+  | None => None
   };
 
 let bound_aps =
