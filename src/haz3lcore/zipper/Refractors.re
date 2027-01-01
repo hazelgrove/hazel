@@ -4,23 +4,25 @@ open Util;
  *
  * The probe system maintains state in several places:
  *
- * | State            | Location                       | Scope      | Persisted? |
- * |------------------|--------------------------------|------------|------------|
- * | Manual probes    | Refractors.manuals             | Per-editor | Yes        |
- * | Multi probe IDs  | Refractors.multis.ids           | Per-editor | No         |
- * | Multi ephemerals | Refractors.multis.ephemerals    | Per-editor | No         |
- * | Multi suppressed | Refractors.multis.suppressed    | Per-editor | No         |
- * | Auto probe target| Refractors.autoprobe_target    | Per-editor | No         |
- * | Sample focus    | Refractors.sample_focus       | Per-editor | No         |
- * | Display settings | ProbeProj.Settings.s           | Global     | No         |
- * | Window offsets   | ProbeProj.Settings.offset      | Per-probe  | No         |
- * | Sample lengths   | ProbeProj.SampleLength.lengths | Per-sample | No         |
+ * | State             | Location                        | Scope      | Counts as edit?   |
+ * |-------------------|---------------------------------|------------|-------------------|
+ * | Manual probes     | Refractors.manuals              | Per-editor | Yes               |
+ * | Multi probe IDs   | Refractors.multis.ids           | Per-editor | User anchors      |
+ * | Multi ephemerals  | Refractors.multis.ephemerals    | Per-editor | No                |
+ * | Multi suppressed  | Refractors.multis.suppressed    | Per-editor | With user anchors |
+ * | Auto probe target | Refractors.autoprobe_target     | Per-editor | No                |
+ * | Sample focus      | Refractors.sample_focus         | Per-editor | No                |
+ * | Pending cursor    | Refractors.pending_probe_cursor | Per-editor | No                |
+ * | Display settings  | ProbeProj.Settings.s            | Global     | No                |
+ * | Window offsets    | ProbeProj.Settings.offset       | Per-probe  | No                |
+ * | Sample lengths    | ProbeProj.SampleLength.lengths  | Per-sample | No                |
  *
  * Per-editor state is stored in the zipper and flows through model updates.
  * Global/per-probe state in ProbeProj.re uses mutable refs for simplicity.
  *
- * Only `manuals` is persisted (serialized to localStorage/files). Multi probes
- * are recomputed on each edit, and display state is transient. */
+ * PersistentZipper serializes the entire zipper. Only user choices count
+ * when deciding whether an instructor cell or config differs from its
+ * default. Automatic anchors follow the caret and ephemerals are rebuilt. */
 
 /* Simplified entry type for refractors.
  * Unlike projectors, we don't need to store the full ProjectorCore.t:
@@ -88,6 +90,9 @@ type t = {
   /* anchor ids of the top-level def being auto-probed; usually one (the body),
      but `let f(args) = body` sugar also anchors the param pattern, so it's a list. */
   autoprobe_target: list(Id.t),
+  /* A program's result and the exact sample being stepped are local to a cell. */
+  tail_target: option(Util.Id.t),
+  stepping: option(Language.Sample.span_ref),
   /* That anchor is the whole program's, which Auto Probe's All mode takes. */
   [@sexp.bool]
   autoprobe_all: bool,
@@ -107,13 +112,40 @@ let init = {
   sample_focus: Language.Sample.Focus.init,
   autoprobe_target: [],
   autoprobe_all: false,
+  tail_target: None,
+  stepping: None,
   pending_probe_cursor: None,
   line_edited: false,
 };
 
-/* Prepares refractors for serialization by resetting non-persistable state.
- * Only `manuals` is persisted - see state location docs at top of file.
- * Used by show serialization (Exercise export). */
+let entry_at = (id: Id.t, refractors: t): option(entry) =>
+  Option.first_some(
+    List.Assoc.find(refractors.manuals, id, ~equal=Id.equal),
+    Id.Map.find(refractors.multis.ephemerals, id),
+  );
+
+let kind_at = (id: Id.t, refractors: t): option(ProjectorCore.Kind.t) =>
+  entry_at(id, refractors) |> Option.map(~f=(entry: entry) => entry.kind);
+
+/* Whether the probe on this term takes part in choosing the sample focus.
+ * Every automatic choice of a call asks this, or draws from
+ * `focus_probe_ids`. */
+let chooses_focus = (id: Id.t, refractors: t): bool =>
+  Option.exists(
+    kind_at(id, refractors),
+    ~f=ProjectorCore.Kind.shows_samples_per_call,
+  );
+
+/* The probes for which `chooses_focus` holds, ephemerals first. */
+let focus_probe_ids = (refractors: t): list(Id.t) =>
+  Id.Map.to_alist(refractors.multis.ephemerals)
+  @ refractors.manuals
+  |> List.filter_map(~f=((id, entry: entry)) =>
+       ProjectorCore.Kind.shows_samples_per_call(entry.kind)
+         ? Some(id) : None
+     );
+
+/* Exercise source export and Zipper.refresh_ids retain only manuals. */
 let for_serialization = (refractors: t): t => {
   ...init,
   manuals: refractors.manuals,

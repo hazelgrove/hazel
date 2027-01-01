@@ -82,6 +82,58 @@ let semantic = (name, txt) =>
     },
   );
 
+/* Whether a piece of a loaded program satisfies `pred`, at any depth. The hole
+   tests look at pieces, as `print_seg` shows grout as `?` too. */
+let has = (pred: Piece.t => bool, txt: string): bool => {
+  let rec go = seg =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      pred(p)
+      || (
+        switch (p) {
+        | Tile({ children, _ }) => List.exists(~f=go, children)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false
+        }
+      )
+    );
+  go(Option.value_exn(FastParse.of_text(~root=Exp, txt)));
+};
+let is_grout = (p: Piece.t) =>
+  switch (p) {
+  | Grout(_) => true
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+let is_hole_tile = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) => Tile.is_explicit_hole(t)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
+/* `?` in `program` loads as a tile, and `¿` as grout. */
+let hole_pieces = (name, program: string => string) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let explicit = program("?");
+      check(bool, "? gives a tile", true, has(is_hole_tile, explicit));
+      check(bool, "? gives no Grout", false, has(is_grout, explicit));
+      let implicit = program("\xc2\xbf");
+      check(bool, "\xc2\xbf gives Grout", true, has(is_grout, implicit));
+      check(
+        bool,
+        "\xc2\xbf gives no hole tile",
+        false,
+        has(is_hole_tile, implicit),
+      );
+    },
+  );
+
 /* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
    or `{` typed opens its delimited form */
 let delims_typed_in = (name, marked, typed) =>
@@ -155,7 +207,7 @@ let reads_what_is_written =
     "what is read at once is the text, each written hole too",
     Test_MenhirFuzz.arb_fuzzed,
     ((text, choices)) => {
-      let text = Test_MenhirFuzz.fuzz_whitespace(choices, text);
+      let text = QCheck_Util.fuzz_whitespace(choices, text);
       switch (FastParse.of_text(~root=Exp, text)) {
       | Some(seg) =>
         String.equal(text, print_seg(seg))
@@ -173,6 +225,18 @@ let reads_what_is_written =
 let tests = (
   "FastParse",
   [
+    semantic("nullary module parameter", "module M () = x in x"),
+    semantic("last module parameter is empty", "module M(X)() = x in x"),
+    semantic("nullary module item", "{ module M() = x }"),
+    semantic("nullary signature item", "x : { module M() : S }"),
+    semantic("explicit unit parameter", "module M(()) = x in x"),
+    semantic("nullary binding and call", "let f() = 1 in f()"),
+    semantic("capitalized label", "x.A"),
+    semantic("ascribed module item", "{ x : Int }"),
+    verbatim(
+      "interleaved parameters",
+      "module F@<a>(X : S(a)) = { let k(x:a)@<b>(y:b) = x } in F",
+    ),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",
@@ -202,6 +266,14 @@ let tests = (
       )
     ),
     verbatim("hole", "let x = ? in x"),
+    semantic("whole signature item hole", "{} : { ? }"),
+    semantic(
+      "item and name holes",
+      "type S = { let ?; ?; type T = Int; module ? } in 1",
+    ),
+    hole_pieces("a signature item hole keeps its spelling", hole =>
+      "type S = { let x : Int; " ++ hole ++ " } in 1"
+    ),
     test_case(
       "float spellings match by the float they spell",
       `Quick,
@@ -217,51 +289,12 @@ let tests = (
         matches(false, "-0.0", "0.0");
       },
     ),
-    test_case(
-      "? lands as explicit tile, \xc2\xbf as Grout",
-      `Quick,
-      () => {
-        let has = (pred, seg) => {
-          let rec go = s =>
-            List.exists(
-              ~f=
-                (p: Piece.t) =>
-                  pred(p)
-                  || (
-                    switch (p) {
-                    | Tile({ children, _ }) => List.exists(~f=go, children)
-                    | _ => false
-                    }
-                  ),
-              s,
-            );
-          go(seg);
-        };
-        let is_grout = (p: Piece.t) =>
-          switch (p) {
-          | Grout(_) => true
-          | _ => false
-          };
-        let is_hole_tile = (p: Piece.t) =>
-          switch (p) {
-          | Tile(t) => Tile.is_explicit_hole(t)
-          | _ => false
-          };
-        let explicit =
-          FastParse.of_text(~root=Exp, "let x = ? in x") |> Option.value_exn;
-        check(bool, "? gives a tile", true, has(is_hole_tile, explicit));
-        check(bool, "? gives no Grout", false, has(is_grout, explicit));
-        let implicit =
-          FastParse.of_text(~root=Exp, "let x = \xc2\xbf in x")
-          |> Option.value_exn;
-        check(bool, "\xc2\xbf gives Grout", true, has(is_grout, implicit));
-        check(
-          bool,
-          "\xc2\xbf gives no hole tile",
-          false,
-          has(is_hole_tile, implicit),
-        );
-      },
+    hole_pieces("? lands as explicit tile, \xc2\xbf as Grout", hole =>
+      "let x = " ++ hole ++ " in x"
+    ),
+    hole_pieces(
+      "? as a module binder lands as explicit tile, \xc2\xbf as Grout", hole =>
+      "module " ++ hole ++ " = 1 in 2"
     ),
     verbatim("binding-chain fragment", "let helper = fun x -> x * 2 in"),
     verbatim(
@@ -613,6 +646,24 @@ let tests = (
           );
         let (before_caret, _) = z.relatives.siblings;
         check(bool, "nothing precedes the caret", true, before_caret == []);
+      },
+    ),
+    test_case(
+      "A long list is one flat segment, including in a module",
+      `Slow,
+      () => {
+        let entries = List.init(6001, ~f=i => Int.to_string(- i - 100));
+        let list = "[" ++ String.concat(~sep=", ", entries) ++ "]";
+        List.iter(
+          [(Language.Sort.Exp, list), (Mod, "let xs = " ++ list)],
+          ~f=((root, text)) =>
+          check(
+            option(string),
+            Language.Sort.show(root),
+            Some(text),
+            FastParse.of_text(~root, text) |> Option.map(~f=print_seg),
+          )
+        );
       },
     ),
     test_case("mod root wraps and unwraps", `Quick, () => {

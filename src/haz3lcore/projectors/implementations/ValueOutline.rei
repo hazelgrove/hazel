@@ -1,5 +1,5 @@
 /* Fold-aware layout of probe sample values in the drawer, with no DOM: which
-   of a value's lists, tuples and constructor applications are open, what
+   of a value's lists, tuples, modules and constructor applications are open, what
    fits the rows, and where a long list is cut. ValueOutlineView draws the
    result. */
 
@@ -17,13 +17,14 @@ let prints_same: (Language.Exp.t, Language.Exp.t) => bool;
    Copies nothing. */
 let fingerprint: Language.Exp.t => int;
 
-/* What an item is in: a list, a tuple (labeled or not), or the arguments of a
-   constructor or builtin function with this name. */
+/* What an item is in: a list, a tuple (labeled or not), the arguments of a
+   constructor or builtin function with this name, or a module. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type kind =
   | List
   | Tuple
-  | Ctor(string);
+  | Ctor(string)
+  | Module;
 /* The item with this label, or without one, in a group: the `nth` of those
    with the same, from 0. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]

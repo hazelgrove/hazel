@@ -344,10 +344,7 @@ module Update = {
              go-to-definition and the context menu read and write them. */
           let* new_code_editor =
             // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-            {
-              ...cell.editor,
-              editor,
-            }
+            CellEditor.Model.with_editor(editor, cell).editor
             |> CodeEditable.Update.update(~settings, action);
           {
             ...model,
@@ -395,6 +392,13 @@ module Update = {
             };
           | None => Updated.return_quiet(model)
           }
+        | DrawerRows(_) as action =>
+          let* new_cell = CellEditor.Update.update(~settings, action, cell);
+          {
+            ...model,
+            cells:
+              DerivationExercise.put_stitched(pos, model.cells, new_cell),
+          };
         | ResultAction(result_action) as action =>
           /* `EvalResult.Update.applies_to_read_only` classifies every
              constructor exhaustively, so any future result action must be
@@ -457,15 +461,7 @@ module Update = {
         (pos, { term, editor }: DerivationExercise.TermItem.t) => {
           (
             switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
-            | Some(cell) => {
-                editor: {
-                  editor,
-                  statics: cell.editor.statics,
-                  dynamics: cell.editor.dynamics,
-                  context_menu: cell.editor.context_menu,
-                },
-                result: cell.result,
-              }
+            | Some(cell) => CellEditor.Model.with_editor(editor, cell)
             | None => CellEditor.Model.mk(editor)
             }
           )
@@ -1020,6 +1016,7 @@ module View = {
           ~caption: option(string)=?,
           ~subcaption: option(string)=?,
           ~result_kind=`NoResults,
+          ~lines,
           ~scroll_code=?,
           this_pos: DerivationExercise.pos,
           cell: CellEditor.Model.t,
@@ -1042,6 +1039,7 @@ module View = {
           | Some(c) => CellCommon.caption(c, ~rest=?subcaption)
           | None => None
           },
+        ~lines,
         cell,
       );
     };
@@ -1049,7 +1047,8 @@ module View = {
     let conclusion_view = (~pos, ~editor) =>
       div(
         ~attrs=[Attr.class_("deduction-concl")],
-        [editor_view(~scroll_code=false, pos, editor)],
+        /* a judgment in the tree, not a program: no line numbers */
+        [editor_view(~lines=false, ~scroll_code=false, pos, editor)],
       );
 
     let deduction_view = (~children_node, ~pos, ~res, ~rule, ~editor) =>
@@ -1280,13 +1279,15 @@ module View = {
 
     let prelude_view =
       editor_view(
+        ~lines=true,
         Prelude,
         model.cells.prelude,
         ~subcaption=globals.settings.instructor_mode ? "" : " (Read-Only)",
         ~caption="Prelude",
       );
 
-    let setup_view = editor_view(Setup, model.cells.setup, ~caption="Setup");
+    let setup_view =
+      editor_view(~lines=true, Setup, model.cells.setup, ~caption="Setup");
 
     if (scratch_mode) {
       [rule_set_view, setup_view, derivations_view];

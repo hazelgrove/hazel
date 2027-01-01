@@ -18,8 +18,10 @@ module Model: {
     t;
   let mk_from_exp:
     (
+      ~ctx: Language.Ctx.t,
       ~settings: Language.CoreSettings.t,
       ~inline: bool=?,
+      ~width: int=?,
       ~root: Haz3lcore.Sort.t,
       Language.Exp.t
     ) =>
@@ -46,6 +48,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
+      ~tail_probe: bool=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
       ~ctx: Language.Ctx.t=?,

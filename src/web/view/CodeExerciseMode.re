@@ -354,10 +354,7 @@ module Update = {
         };
       let* new_code_editor =
         // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        {
-          ...cell.editor,
-          editor,
-        }
+        CellEditor.Model.with_editor(editor, cell).editor
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
@@ -399,9 +396,16 @@ module Update = {
       | None => Updated.return_quiet(model)
       }
     /* the answer for a mutant that has been deleted */
-    | Editor(HiddenBugs(i), ResultAction(_))
+    | Editor(HiddenBugs(i), ResultAction(_) | DrawerRows(_))
         when i >= List.length(model.cells.hidden_bugs) =>
       Updated.return_quiet(model)
+    | Editor(pos, DrawerRows(_) as action) =>
+      let cell = CodeExercise.get_stitched(pos, model.cells);
+      let* new_cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
+      };
     | Editor(pos, ResultAction(result_action) as action)
         when
           CodeExercise.is_editable(pos, ~instructor_mode)
@@ -457,15 +461,8 @@ module Update = {
           { term, editor }: CodeExercise.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          cell
+          |> CellEditor.Model.with_editor(editor)
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,
@@ -649,6 +646,7 @@ module View = {
               },
             ~inject=a => inject(Editor(this_pos, a)),
             ~result_kind=result_kind(),
+            ~lines=true,
             ~caption=
               switch (this_pos) {
               | HiddenBugs(n) =>
@@ -660,7 +658,6 @@ module View = {
                 )
               | _ => CellCommon.caption(caption, ~rest=?subcaption)
               },
-            ~lines=true,
             cell,
           ),
         ]
@@ -732,16 +729,13 @@ module View = {
             Some(correct_impl_trailing_hole_ctx),
             Some(prelude_trailing_hole_ctx),
           ) =>
+          /* The implementation comes after the prelude. */
           let specific_ctx =
-            Language.Ctx.subtract_prefix(
+            Language.Ctx.added_bindings(
               correct_impl_trailing_hole_ctx,
               prelude_trailing_hole_ctx,
             );
-          switch (specific_ctx) {
-          | None => Node.div([text("No context available")]) // TODO show exercise configuration error
-          | Some(specific_ctx) =>
-            ContextInspector.ctx_view(~globals, specific_ctx)
-          };
+          ContextInspector.ctx_view(~globals, specific_ctx);
         };
       };
       CellCommon.simple_cell_view([

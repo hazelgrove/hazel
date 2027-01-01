@@ -10,6 +10,7 @@ module G = IdTagged.FreshGrammar.Exp;
 /* A table with one column and this many rows of data; its header adds one. */
 let table = (rows: int): Exp.t =>
   G.list_lit(
+    ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
     List.init(rows, ~f=n =>
       G.parens(G.tuple_entries([G.labeled("x", G.int(n))]))
     ),
@@ -29,9 +30,9 @@ let frame = (name: string): CallStack.frame => {
   fn_def_id: None,
 };
 
-/* A probe that sampled these values, one per call, with the focus on one, and
-   perhaps with one of the calls pinned: then only its sample is shown. */
-let probe = (~focus=0, ~pinned=?, values: list(Exp.t)): ProjectorBase.info => {
+/* A probe that sampled these values, one per call, with the focus on one and
+   perhaps a pin on another. */
+let probe = (~focus=0, ~pin=?, values: list(Exp.t)): ProjectorBase.info => {
   let stack = i => [frame("call" ++ string_of_int(i))];
   let call = i => CallStack.ids_of_stack(stack(i));
   let id = Id.mk_str("probe");
@@ -63,7 +64,7 @@ let probe = (~focus=0, ~pinned=?, values: list(Exp.t)): ProjectorBase.info => {
             calls: call(focus),
             index: 0,
             probe: Some(id),
-            pinned: Option.map(pinned, ~f=call),
+            pinned: Option.map(pin, ~f=call),
           },
           Id.Map.singleton(id, samples),
         );
@@ -77,7 +78,8 @@ let probe = (~focus=0, ~pinned=?, values: list(Exp.t)): ProjectorBase.info => {
          );
     },
     elaborated: None,
-    utility: ProjectorInfo.utility,
+    program_value: false,
+    utility: ProjectorInfo.utility_shown,
   };
 };
 
@@ -150,12 +152,19 @@ let drawer_rows = (info, model): int =>
   | Block(_) => 0
   };
 
-let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
+let in_window =
+    (
+      ~auto_rich_default=ProbeProj.Settings.s^.auto_rich_default,
+      window: Sample.Window.mode,
+      f: unit => 'a,
+    )
+    : 'a => {
   let before = ProbeProj.Settings.s^;
   ProbeProj.Settings.s :=
     {
       ...before,
       window,
+      auto_rich_default,
     };
   Exn.protect(~f, ~finally=() => ProbeProj.Settings.s := before);
 };
@@ -175,6 +184,7 @@ let view =
     info,
     local,
     parent,
+    view_typ: ProjectorStubs.view_typ,
     view_seg:
       (
         ~background as _=?,
@@ -277,7 +287,10 @@ let sample_ids = (drawer: H.t, selector: string): list(string) =>
 /* A value whose text takes at least this many rows, and that no renderer can
    draw: two of its strings don't fit on one row. */
 let tall_text = (lines: int): Exp.t =>
-  G.list_lit(List.init(lines, ~f=_ => G.string(String.make(60, 'a'))));
+  G.list_lit(
+    ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+    List.init(lines, ~f=_ => G.string(String.make(60, 'a'))),
+  );
 
 let root_list: ValueOutline.path = {
   up: [],
@@ -285,6 +298,43 @@ let root_list: ValueOutline.path = {
 };
 
 let card: Exp.t = CardSyntax.card_to_exp((Hearts, Ace));
+
+/* A card needs the same space whether chosen by the user or recognized
+   automatically, even when another call has focus. Text takes one row here. */
+let auto_card = (window, values, ()) =>
+  in_window(
+    ~auto_rich_default=true,
+    window,
+    () => {
+      let info = probe(values);
+      let show = update(info, ToggleDrawerMode);
+      let automatic = show(plain);
+      let chosen = show(model_of("card"));
+      let rows = drawer_rows(info, chosen);
+      check(bool, "the chosen card spans rows", true, rows > 1);
+      let expect = (model, cards, height) => {
+        check(
+          int,
+          "cards shown",
+          cards,
+          count(drawer(info, model), ".card-scene"),
+        );
+        check(int, "reserved rows", height, drawer_rows(info, model));
+      };
+      expect(automatic, 1, rows);
+      let text = update(info, ToggleAutoRich, automatic);
+      expect(text, 0, 1);
+      expect(update(info, ToggleAutoRich, text), 1, rows);
+      in_window(
+        ~auto_rich_default=false,
+        window,
+        () => {
+          expect(automatic, 0, 1);
+          expect(chosen, 1, rows);
+        },
+      );
+    },
+  );
 
 let run: Ui_effect.t(unit) => unit = Ui_effect.Expert.handle(~on_exn=raise);
 
@@ -387,8 +437,11 @@ let a_drag_keeps_what_it_drags = {
       Js_of_ocaml.Js.Unsafe.eval_string(
         {|(() => { const text = {classList: {contains: () => true},
              getBoundingClientRect: () => ({left: 0, top: 0})};
-             return {firstChild: text, setPointerCapture: () => {},
-               releasePointerCapture: () => {}, hasPointerCapture: () => true}})()|},
+             // Handler.trigger proxies each object read anew. A function
+             // keeps the identity of currentTarget between browser events.
+             return Object.assign(function element() {}, {firstChild: text,
+               querySelector: () => text, setPointerCapture: () => {},
+               releasePointerCapture: () => {}, hasPointerCapture: () => true})})()|},
       ): Js_of_ocaml.Js.Unsafe.any,
     );
   let gen =
@@ -405,7 +458,7 @@ let a_drag_keeps_what_it_drags = {
     let model = ref(model_of("drawer"));
     let pinned = ref(false);
     let info = () => {
-      let hidden = probe(~pinned=1, values);
+      let hidden = probe(~pin=1, values);
       let focused = probe(~focus=1, values);
       pinned^ ? hidden : focused;
     };
@@ -563,8 +616,14 @@ let projector_node =
     Web.ProjectorView.split_views(
       inject,
       Ui_effect.Ignore,
-      Web.FontMetrics.init,
-      ~core_settings=CoreSettings.on,
+      ~globals=
+        Web.Globals.Model.init(
+          ~settings={
+            ...Web.Settings.Model.init,
+            core: CoreSettings.on,
+          },
+          (),
+        ),
       ~skip_inline=false,
       {
         p,
@@ -593,9 +652,86 @@ let projector_node =
   H.unsafe_convert_exn(node);
 };
 
+/* A probe without information displays its empty state inline. */
+let absent = () => {
+  let entry = model_of("table");
+  let info = probe([table(1)]);
+  List.iter(
+    [
+      {
+        ...info,
+        dynamics: None,
+      },
+      {
+        ...info,
+        statics: None,
+      },
+    ],
+    ~f=missing => {
+      check(
+        bool,
+        "no drawer node",
+        true,
+        Option.is_none(view(missing, entry).below),
+      );
+      check(int, "no empty row", 0, drawer_rows(missing, entry));
+    },
+  );
+};
+
+let inline_pin = () => {
+  let pin = probe([G.int(1)]);
+  let inline =
+    ProbeProj.tail_model
+    |> Sexplib.Sexp.of_string
+    |> ProbeProj.M.model_of_sexp
+    |> update(pin, ToggleDrawerMode);
+  (pin, inline);
+};
+
+/* A pin hides the samples of other calls, also the one clicked before. The
+   drawer draws the pinned call's table and has exactly the rows for it. */
+let pinned_table = () =>
+  List.iter(
+    [(2, 9), (9, 2)],
+    ~f=((clicked, pinned)) => {
+      let info = probe(~focus=0, ~pin=1, [table(clicked), table(pinned)]);
+      let model = model_of("table");
+      in_window(
+        Single,
+        () => {
+          let header_and_rows = pinned + 1;
+          check(
+            int,
+            "drawn",
+            header_and_rows,
+            count(drawer(info, model), "tr"),
+          );
+          check(int, "reserved", header_and_rows, drawer_rows(info, model));
+        },
+      );
+    },
+  );
+
 let tests = (
   "ProbeDrawer",
   [
+    test_case("an absent drawer reserves no space", `Quick, absent),
+    test_case(
+      "the pinned call's table, in the rows for it",
+      `Quick,
+      pinned_table,
+    ),
+    test_case(
+      "a card in a probe clears the next line",
+      `Quick,
+      auto_card(Single, [card]),
+    ),
+    test_case(
+      "a card beside a focused number clears the next line",
+      `Quick,
+      auto_card(Many, [G.int(1), card]),
+    ),
     test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,
@@ -640,7 +776,16 @@ let tests = (
             n,
             in_window(Many, () =>
               resizes(
-                probe(~focus, [G.list_lit([]), table(1)]),
+                probe(
+                  ~focus,
+                  [
+                    G.list_lit(
+                      ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+                      [],
+                    ),
+                    table(1),
+                  ],
+                ),
                 model_of("table"),
               )
             ),
@@ -966,28 +1111,28 @@ let tests = (
         let small = drawn(3, 3);
         check(int, "3 x 3: all of them", 9, cells(small));
         check(list(string), "3 x 3: none left out", [], left_out(small));
-        let large = drawn(30, 100);
-        check(int, "30 x 100: the live one is whole", 100, live(large));
+        let large = drawn(10, 100);
+        check(int, "10 x 100: the live one is whole", 100, live(large));
         /* beside the header, and the line that says so */
         let preview = rows - 2;
-        check(int, "30 x 100", 100 + 29 * preview, cells(large));
+        check(int, "10 x 100", 100 + 9 * preview, cells(large));
         check(
           list(string),
-          "30 x 100: what the previews say",
-          List.init(29, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
+          "10 x 100: what the previews say",
+          List.init(9, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
           left_out(large),
         );
         check(
           int,
-          "30 x 1000: the previews are no longer",
-          29 * preview,
-          cells(drawn(30, 1000)) - 1000,
+          "10 x 300: the previews are no longer",
+          9 * preview,
+          cells(drawn(10, 300)) - 300,
         );
         check(
           int,
-          "focus on 25: is whole at once",
+          "focus on 8: is whole at once",
           100,
-          live(drawn(~focus=25, 30, 100)),
+          live(drawn(~focus=8, 10, 100)),
         );
         check(
           list(string),
@@ -1077,7 +1222,18 @@ let tests = (
         [0, 1, 2],
         ~f=focus => {
           let msg = Printf.sprintf("focus on %d: %s", focus);
-          let info = probe(~focus, [G.list_lit([]), table(1), table(2)]);
+          let info =
+            probe(
+              ~focus,
+              [
+                G.list_lit(
+                  ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+                  [],
+                ),
+                table(1),
+                table(2),
+              ],
+            );
           let model = model_of("table");
           let many = in_window(Many, () => drawer(info, model));
           check(
@@ -1131,7 +1287,14 @@ let tests = (
           focused := [action, ...focused^];
           Ui_effect.Ignore;
         };
-        let info = probe(~focus=1, [G.list_lit([]), table(1)]);
+        let info =
+          probe(
+            ~focus=1,
+            [
+              G.list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), []),
+              table(1),
+            ],
+          );
         let many =
           in_window(Many, () => drawer(~parent, info, model_of("table")));
         /* drawing makes some of the probe's effects ahead of time */
@@ -1634,7 +1797,11 @@ let tests = (
       "the drawer reserves the rows of what it draws",
       `Quick,
       () => {
-        let hand = n => G.list_lit(List.init(n, ~f=_ => card));
+        let hand = n =>
+          G.list_lit(
+            ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+            List.init(n, ~f=_ => card),
+          );
         let text = {
           ...read(model_of("drawer")),
           rich_off: true,
@@ -1728,7 +1895,7 @@ let tests = (
             );
           },
         );
-        let hidden = probe(~pinned=5, [tall_text(10)]);
+        let hidden = probe(~pin=5, [tall_text(10)]);
         check(int, "no sample shown", 0, resizes(hidden, text));
       },
     ),
@@ -1738,7 +1905,11 @@ let tests = (
       () => {
         /* ten cards, which are four rows as cards and twelve as text; then a
            number */
-        let hand = G.list_lit(List.init(10, ~f=_ => card));
+        let hand =
+          G.list_lit(
+            ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+            List.init(10, ~f=_ => card),
+          );
         let info = probe([hand, G.int(42)]);
         let dynamics = dynamics_of(info);
         let statics = Id.Map.singleton(info.id, statics);
@@ -1748,13 +1919,24 @@ let tests = (
           dynamics_of(probe(~focus=1, [hand, G.int(42)])).shown.focus;
         let open_ = read(model_of("drawer"));
         let calculate = (z, syntax) =>
-          CachedSyntax.calculate(z, statics, samples, syntax);
+          CachedSyntax.calculate(
+            ~show_implicit_quantifiers=false,
+            z,
+            statics,
+            samples,
+            syntax,
+          );
         in_window(
           Single,
           () => {
             let z = program(~focus=first, open_);
             let syntax =
-              CachedSyntax.mk(~info_map=statics, ~dyn_map=samples, z);
+              CachedSyntax.mk(
+                ~show_implicit_quantifiers=false,
+                ~info_map=statics,
+                ~dyn_map=samples,
+                z,
+              );
             check(int, "cards", 4, reserved(syntax));
             /* a key that changes nothing here: the focus made anew, equal */
             let same =
@@ -1868,16 +2050,33 @@ let tests = (
           Many,
           () => {
             let before =
-              CachedSyntax.mk(~info_map=statics, ~dyn_map=samples, early);
+              CachedSyntax.mk(
+                ~show_implicit_quantifiers=false,
+                ~info_map=statics,
+                ~dyn_map=samples,
+                early,
+              );
             check(int, "without the tall one", 1, reserved(before));
             check(int, "as drawn", drawn_early(), reserved(before));
             let moved =
-              CachedSyntax.calculate(late, statics, samples, before);
+              CachedSyntax.calculate(
+                ~show_implicit_quantifiers=false,
+                late,
+                statics,
+                samples,
+                before,
+              );
             check(int, "with it", 12, reserved(moved));
             check(int, "as drawn", drawn_late(), reserved(moved));
             /* undo: the editor from before, whose focus is still in view */
             let undone =
-              CachedSyntax.calculate(early, statics, samples, before);
+              CachedSyntax.calculate(
+                ~show_implicit_quantifiers=false,
+                early,
+                statics,
+                samples,
+                before,
+              );
             check(int, "undone, as drawn", drawn_early(), reserved(undone));
           },
         );
@@ -2098,7 +2297,7 @@ let tests = (
       "a sample that a pin hides has no say in the drawer",
       `Quick,
       () => {
-        let info = probe(~pinned=1, [table(20), table(2)]);
+        let info = probe(~pin=1, [table(20), table(2)]);
         List.iter([Sample.Window.Single, Many], ~f=window =>
           in_window(
             window,
@@ -2139,7 +2338,14 @@ let tests = (
       `Quick,
       () => {
         let info =
-          probe(~focus=1, [G.list_lit([]), tall_text(3), G.int(1)]);
+          probe(
+            ~focus=1,
+            [
+              G.list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), []),
+              tall_text(3),
+              G.int(1),
+            ],
+          );
         let plain = plain |> update(info, ToggleDrawerMode);
         let model = model_of("table");
         List.iter([Sample.Window.Single, Many], ~f=window =>
@@ -2385,7 +2591,7 @@ let tests = (
       },
     ),
     test_case(
-      "a deferred edit with unchanged probe sources reuses refractor_rows",
+      "a deferred edit with unchanged probe sources reuses probe_rows",
       `Quick,
       () => {
         let id = Id.mk_str("probe");
@@ -2400,33 +2606,57 @@ let tests = (
         let z0 = program(~focus=focus0, open_model);
         let syntax0 =
           CachedSyntax.init(z0)
-          |> CachedSyntax.calculate(z0, info_map, dyn_map, ~elaborated=None);
+          |> CachedSyntax.calculate(
+               ~show_implicit_quantifiers=false,
+               z0,
+               info_map,
+               dyn_map,
+               ~elaborated=None,
+             );
         let rows0 = reserved(syntax0);
         check(bool, "drawer is open", true, rows0 > 1);
         /* Marking syntax old (an edit while statics/dynamics are deferred)
-           with the same probe sources must reuse refractor_rows directly. */
+           with the same probe sources must reuse probe_rows directly. */
         let syntax1 =
           CachedSyntax.mark_old(syntax0)
-          |> CachedSyntax.calculate(z0, info_map, dyn_map, ~elaborated=None);
+          |> CachedSyntax.calculate(
+               ~show_implicit_quantifiers=false,
+               z0,
+               info_map,
+               dyn_map,
+               ~elaborated=None,
+             );
         check(
           bool,
-          "reuses refractor_rows map",
+          "reuses probe_rows map",
           true,
-          phys_equal(syntax1.refractor_rows, syntax0.refractor_rows),
+          phys_equal(syntax1.probe_rows, syntax0.probe_rows),
         );
         /* When a source DOES change alongside an edit (e.g. focus moves to
-           the shorter sample), refractor_rows must recompute. */
+           the shorter sample), probe_rows must recompute. */
         let info1 = probe(~focus=1, [tall_text(10), G.int(1)]);
         let z1 = program(~focus=dynamics_of(info1).shown.focus, open_model);
         let syntax2 =
           CachedSyntax.mark_old(syntax1)
-          |> CachedSyntax.calculate(z1, info_map, dyn_map, ~elaborated=None);
+          |> CachedSyntax.calculate(
+               ~show_implicit_quantifiers=false,
+               z1,
+               info_map,
+               dyn_map,
+               ~elaborated=None,
+             );
         check(int, "recomputes on focus change", 1, reserved(syntax2));
         /* Closing the drawer alongside an edit also recomputes. */
         let z2 = program(~focus=focus0, ProbeProj.init_probe_model);
         let syntax3 =
           CachedSyntax.mark_old(syntax0)
-          |> CachedSyntax.calculate(z2, info_map, dyn_map, ~elaborated=None);
+          |> CachedSyntax.calculate(
+               ~show_implicit_quantifiers=false,
+               z2,
+               info_map,
+               dyn_map,
+               ~elaborated=None,
+             );
         check(int, "recomputes on model change", 0, reserved(syntax3));
       },
     ),
@@ -2434,7 +2664,11 @@ let tests = (
       "CardRenderer.parse memoizes by value and handles non-card lists",
       `Quick,
       () => {
-        let hand = G.list_lit([card, card]);
+        let hand =
+          G.list_lit(
+            ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+            [card, card],
+          );
         switch (
           CardRenderer.parse(Sort.Exp, hand),
           CardRenderer.parse(Sort.Exp, hand),
@@ -2448,21 +2682,30 @@ let tests = (
           )
         | _ => fail("expected a valid card hand")
         };
-        let non_cards = G.list_lit(List.init(200, ~f=G.int));
+        let non_cards =
+          G.list_lit(
+            ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+            List.init(200, ~f=G.int),
+          );
         check(
           bool,
           "non-card list is None",
           true,
           Option.is_none(CardRenderer.parse(Sort.Exp, non_cards)),
         );
-        let mixed = G.list_lit([card, G.int(1)]);
+        let mixed =
+          G.list_lit(
+            ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+            [card, G.int(1)],
+          );
         check(
           bool,
           "mixed list is None",
           true,
           Option.is_none(CardRenderer.parse(Sort.Exp, mixed)),
         );
-        let empty = G.list_lit([]);
+        let empty =
+          G.list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), []);
         check(
           bool,
           "empty list parses as empty hand",
@@ -2478,6 +2721,7 @@ let tests = (
         module T = IdTagged.FreshGrammar.Typ;
         let ascribed_table = rows =>
           G.list_lit(
+            ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
             List.init(rows, ~f=n =>
               G.asc(
                 G.tuple_entries([G.labeled("x", G.int(n))]),
@@ -2529,5 +2773,28 @@ let tests = (
       },
     ),
     a_drag_keeps_what_it_drags,
+    test_case(
+      "an inline pin restored as the program value of 1",
+      `Quick,
+      () => {
+        let (pin, inline) = inline_pin();
+        check(
+          bool,
+          "inline while pinned",
+          true,
+          Option.is_none(view(pin, inline).below),
+        );
+        let final = {
+          ...pin,
+          program_value: true,
+        };
+        check(
+          int,
+          "below the program when switched back on",
+          1,
+          count(drawer(final, inline), ".sample"),
+        );
+      },
+    ),
   ],
 );

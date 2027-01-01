@@ -5,9 +5,11 @@ module Model: {
   type t = {
     root: Language.Sort.t,
     state,
+    pending_edit: bool,
     syntax: CachedSyntax.t,
   };
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;
+  let refresh_ids: t => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     root: Language.Sort.t,
@@ -51,6 +53,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: AutoProbe.t,
+      ~tail_probe: bool=?,
       ~is_edited: bool,
       ~run: Language.Dynamics.run,
       CachedStatics.t,

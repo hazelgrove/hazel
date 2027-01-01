@@ -38,8 +38,54 @@ module Model = {
     | Config(_) => None
     };
 
-  let reset = (~font_metrics=?, ()) => {
-    let globals = Globals.Model.init(~font_metrics?, ());
+  /* The page itself if nothing changes, so that undo gives back the very
+     state it was taken from. */
+  let with_live = (live: Globals.Live.t, page: t): t =>
+    Globals.Live.equal(live, page.globals.live)
+      ? page
+      : {
+        ...page,
+        globals: {
+          ...page.globals,
+          live,
+        },
+      };
+
+  /* Keep what belongs to the live page when replacing the whole model — on
+     undo/redo, import, log import, or crash recovery. The culling range is
+     the one exception: it belongs to the live editor, so it is kept only
+     when the new state shows the same editor and tracks the range; otherwise
+     it is reset to None for View.follow_rows to re-measure, as
+     Page.Update.update_model does on a slide or mode switch. Without
+     [live_rows] the new state keeps its own range: an import or a crash
+     recovery can change what the same editor holds. */
+  let keep_environment = (~live_rows=true, ~from: t, state: t): t => {
+    let visible_rows =
+      if (!live_rows) {
+        state.globals.live.visible_rows;
+      } else if (Editors.Model.tracks_visible_rows(
+                   ~settings=state.globals.settings,
+                   state.editors,
+                 )
+                 && String.equal(
+                      Editors.Model.editor_key(from.editors),
+                      Editors.Model.editor_key(state.editors),
+                    )) {
+        from.globals.live.visible_rows;
+      } else {
+        None;
+      };
+    with_live(
+      {
+        ...from.globals.live,
+        visible_rows,
+      },
+      state,
+    );
+  };
+
+  let reset = () => {
+    let globals = Globals.Model.init();
     let settings = globals.settings;
     let instructor_mode = globals.settings.instructor_mode;
     let editors =
@@ -222,13 +268,11 @@ module Update = {
       /* Drawn with the metrics as they were */
       ProjectorView.ViewCache.clear();
       Haz3lcore.TableRenderer.forget_cells();
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          font_metrics: fm,
-        },
-      }
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           font_metrics: fm,
+         })
       |> Updated.return_quiet(~scroll=IfCaretVisible);
     | Set(action) =>
       let tutorial_reference_available =
@@ -309,33 +353,25 @@ module Update = {
       );
       model |> return_quiet;
     | SetMetaDown(meta_down) =>
-      Bool.equal(model.globals.meta_down, meta_down)
-        ? model |> return_quiet
-        : {
-            ...model,
-            globals: {
-              ...model.globals,
-              meta_down,
-            },
-          }
-          |> return_quiet
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           meta_down,
+         })
+      |> return_quiet
     | SetSettingsFilter(settings_filter) =>
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          settings_filter,
-        },
-      }
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           settings_filter,
+         })
       |> return_quiet
     | UpdateVisibleRows(visible_rows) =>
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          visible_rows: Some(visible_rows),
-        },
-      }
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           visible_rows,
+         })
       |> return_quiet
     | Redraw =>
       {
@@ -346,24 +382,37 @@ module Update = {
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
       /* A file need not replace everything that is open. */
-      Store.save(model);
-      Export.import_all(
-        ~import_log,
-        data,
-        ~exercise_specs=ExerciseSettings.exercises,
-        ~tutorial_lessons=TutorialSettings.lessons,
-      );
-      /* the imported color scheme: the theme is applied at startup, not
-         by whichever mode is open */
-      ConfigurationMode.apply_theme_at_startup();
-      let imported = Store.load();
-      /* Not before the file is read: if that fails, what runs goes on. */
-      WorkerClient.cancel();
-      /* In a Probes lesson, the choice to go back to on leaving it. */
-      TutorialSlideInit.set_user_autoprobe(
-        imported.globals.settings.autoprobe_mode,
-      );
-      imported |> return;
+      try(
+        {
+          Store.save(model);
+          Export.import_all(
+            ~import_log,
+            data,
+            ~exercise_specs=ExerciseSettings.exercises,
+            ~tutorial_lessons=TutorialSettings.lessons,
+          );
+          /* the imported color scheme: the theme is applied at startup, not
+             by whichever mode is open */
+          ConfigurationMode.apply_theme_at_startup();
+          /* Not the live culling range: the imported program may be shorter,
+             and the range would hide its probes until the scroll position
+             caught up. */
+          let imported =
+            Store.load()
+            |> Model.keep_environment(~live_rows=false, ~from=model);
+          /* Not before the file is read: if that fails, what runs goes on. */
+          WorkerClient.cancel();
+          /* In a Probes lesson, the choice to go back to on leaving it. */
+          TutorialSlideInit.set_user_autoprobe(
+            imported.globals.settings.autoprobe_mode,
+          );
+          imported |> return;
+        }
+      ) {
+      | Export.Invalid_format(message) =>
+        Export.report_invalid_format(message);
+        return_quiet(model);
+      }
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -486,13 +535,16 @@ module Update = {
         );
       /* A different editor (mode/slide/exercise switch) invalidates the
        * culling range: stale bounds would hide its projectors until the next
-       * scroll. Main.seed_visible_rows re-seeds where culling applies. */
+       * scroll. View.follow_rows measures anew where they are tracked. */
       let globals =
         Editors.Model.editor_key(editors)
         != Editors.Model.editor_key(model.editors)
           ? {
             ...model.globals,
-            visible_rows: None,
+            live: {
+              ...model.globals.live,
+              visible_rows: None,
+            },
           }
           : model.globals;
       {
@@ -548,6 +600,19 @@ module Update = {
     );
   };
 
+  /* A change of slide can remove the focused drawer during update,
+     a new result during calculate. In either case the browser loses
+     its focus when the drawer goes. Give it to the new editor. */
+  let clamp_selection = (selection, editors) => {
+    let active = Editors.Selection.clamp(~selection, editors);
+    switch (selection, active) {
+    | (Scratch(Cell(Result(_))), Scratch(Cell(MainEditor))) =>
+      Haz3lcore.FocusEffect.schedule_editor()
+    | _ => ()
+    };
+    active;
+  };
+
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
     let* model =
       update_model(
@@ -561,8 +626,7 @@ module Update = {
        edit or slide switch may strand it. */
     let model = {
       ...model,
-      selection:
-        Editors.Selection.clamp(~selection=model.selection, model.editors),
+      selection: clamp_selection(model.selection, model.editors),
     };
     sync_tutorial_settings(~schedule_action, model);
     model;
@@ -600,10 +664,18 @@ module Update = {
                 dynamics: false,
               },
           ~autoprobe_mode=model.globals.settings.autoprobe_mode,
+          ~tail_probe=model.globals.settings.tail_probe,
           ~schedule_action=a => schedule_action(Editors(a)),
           ~is_edited,
           model.editors,
         );
+      /* Only drawers can disappear during the calculation. */
+      let selection =
+        switch (model.selection) {
+        | Scratch(Cell(Result(_))) =>
+          clamp_selection(model.selection, editors)
+        | selection => selection
+        };
       /* Compute cursor info against the POST-calculate editors: some modes
          (e.g. CodeExerciseMode, DerivationExerciseMode) only resync their
          stitched `cells` during calculate, not during update. Reading cursor
@@ -614,7 +686,7 @@ module Update = {
         PerfMetrics.time_cursor(() =>
           Editors.Selection.get_cursor_info(
             ~inject=_ => Ui_effect.Ignore,
-            ~selection=model.selection,
+            ~selection,
             editors,
           )
         );
@@ -629,10 +701,7 @@ module Update = {
          ExplainThis.decide, so computing the generic one unconditionally and then
          discarding it cost a full pass on every frame with a derivation focused. */
       let derivation_info =
-        Editors.Selection.get_derivation_info(
-          ~selection=model.selection,
-          editors,
-        );
+        Editors.Selection.get_derivation_info(~selection, editors);
       let tutorial_reference_available =
         Option.is_some(Model.tutorial_reference_of(editors));
       let color_highlights =
@@ -658,9 +727,36 @@ module Update = {
           }
         );
       let globals = Globals.Update.calculate(color_highlights, model.globals);
+      /* The visible rows are known from the first view that asks for them, or
+         it would draw everything: by what the page shows now, which
+         View.follow_rows corrects after the view. Rows that are not followed
+         any more would soon be the wrong ones. */
+      let tracked =
+        Editors.Model.tracks_visible_rows(
+          ~settings=globals.settings,
+          editors,
+        );
+      let visible_rows =
+        switch (globals.live.visible_rows) {
+        | Some(_) as rows when tracked => rows
+        | None when tracked =>
+          JsUtil.code_viewport_geometry()
+          |> Globals.VisibleRows.of_viewport(
+               ~font_metrics=globals.live.font_metrics,
+             )
+        | Some(_)
+        | None => None
+        };
       {
         ...model,
-        globals,
+        selection,
+        globals: {
+          ...globals,
+          live: {
+            ...globals.live,
+            visible_rows,
+          },
+        },
         editors,
       };
     });
@@ -778,10 +874,10 @@ module View = {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
       let meta_effects =
-        Bool.equal(model.globals.meta_down, meta_down)
+        Bool.equal(model.globals.live.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
       /* Page-level keys only. Editor-specific keys are handled by
-       * each editor's own Key.handler and won't bubble here
+       * each editor's own Key.listener and won't bubble here
        * (they call Stop_propagation). */
       let page_action =
         switch (key) {
@@ -873,8 +969,10 @@ module View = {
       Key.listener(~f=handle_key_event),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
+      /* Focus can also leave for the command palette, which is outside #page:
+         the window then has no blur, and #page doesn't hear the release. */
       Attr.on_blur_js_of_ocaml(_ =>
-        model.globals.meta_down
+        model.globals.live.meta_down
           ? Effect.Many([inject(Globals(SetMetaDown(false)))])
           : Effect.Ignore
       ),
@@ -1013,6 +1111,31 @@ module View = {
       ],
     );
 
+  /* Calculate can still see the previous slide. Once the view is drawn,
+     a missing scroll container means the whole editor fits, so clear any
+     previous range, even if the editor key stayed the same. */
+  let follow =
+      (~scrolled=?, { globals, editors, _ }: Model.t): option(Update.t) =>
+    if (Editors.Model.tracks_visible_rows(~settings=globals.settings, editors)) {
+      let rows =
+        JsUtil.code_viewport_geometry(~scrolled?, ())
+        |> Globals.VisibleRows.of_viewport(
+             ~font_metrics=globals.live.font_metrics,
+           );
+      Globals.VisibleRows.changed(globals.live.visible_rows, rows)
+        ? Some(Update.Globals(UpdateVisibleRows(rows))) : None;
+    } else {
+      None;
+    };
+
+  /* A visible-row change already redraws the bar. Otherwise a resize
+     can be the only reason to refit the displayed call path. */
+  let follow_rows = page =>
+    switch (follow(page)) {
+    | None when SampleFocusBar.needs_reflow() => Some(Update.Globals(Redraw))
+    | action => action
+    };
+
   let main_view =
       (
         ~get_log_and: (string => unit) => unit,
@@ -1029,7 +1152,30 @@ module View = {
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };
-    let bottom_bar = CursorInspector.view(~globals, cursor);
+    /* the slide program's dynamics, at the inspector's right end */
+    let dynamics =
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        switch (List.nth(m.scratchpads, m.current)) {
+        | Some({ kind: Code({ editor, _ }), dormant: false, _ })
+            when globals.settings.core.dynamics =>
+          let tail = globals.settings.tail_probe;
+          Some(
+            CellEditor.View.dynamics(
+              ~tail,
+              ~toggle_tail=inject(Globals(Set(TailProbe))),
+              editor,
+            ),
+          );
+        | Some({ kind: Code(_) | Drv(_), _ })
+        | None => None
+        }
+      | Config(_)
+      | Tutorial(_)
+      | Exercises(_) => None
+      };
+    let bottom_bar = CursorInspector.view(~globals, ~dynamics?, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(
@@ -1050,18 +1196,9 @@ module View = {
         ~cursor,
         ~tutorial_reference,
       );
-    /* culling bounds apply only where the mode supports them (one
-       cull-scope cell); elsewhere every cell renders unculled */
-    let editors_globals =
-      Editors.Model.supports_viewport_culling(model.editors)
-        ? globals
-        : {
-          ...globals,
-          visible_rows: None,
-        };
     let editors_view =
       Editors.View.view(
-        ~globals=editors_globals,
+        ~globals,
         ~signal=
           fun
           | MakeActive(selection) => inject(MakeActive(selection)),
@@ -1085,32 +1222,12 @@ module View = {
         ~info_map=current_editor.statics.info_map,
       );
 
-    /* Cull only in auto-probe mode (hundreds of probe views) and only for
-     * single-code-editor modes. Measured against the editor's own container so
-     * it's correct whether the editor fills #main or sits below prompt cells. */
-    let on_scroll = (_evt: Js.t(Dom_html.event)) => {
-      let culling_enabled =
-        Editors.Model.supports_viewport_culling(editors)
-        && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off;
-      if (!culling_enabled) {
-        Effect.Ignore;
-      } else {
-        switch (JsUtil.code_viewport_geometry()) {
-        | None => Effect.Ignore
-        | Some((scroll_top, client_height)) =>
-          let new_visible =
-            Globals.VisibleRows.compute(
-              ~scroll_top,
-              ~client_height,
-              ~row_height=globals.font_metrics.row_height,
-              (),
-            );
-          Globals.VisibleRows.changed(globals.visible_rows, new_visible)
-            ? inject(Globals(UpdateVisibleRows(new_visible)))
-            : Effect.Ignore;
-        };
-      };
-    };
+    let on_scroll = (evt: Js.t(Dom_html.event)) =>
+      Option.value_map(
+        follow(~scrolled=?Js.Opt.to_option(evt##.currentTarget), model),
+        ~default=Effect.Ignore,
+        ~f=inject,
+      );
 
     [
       top_bar(~globals, ~inject, ~editors),
@@ -1140,6 +1257,7 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         model: Model.t,
       ) => {
+    ProjectorView.ViewCache.new_frame();
     /* projector views can only dispatch external_actions, so toggles that
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=

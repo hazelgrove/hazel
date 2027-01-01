@@ -61,9 +61,9 @@ let refresh_statics = (page): Page.Update.t =>
   switch (history(page).current.editors) {
   | Exercises(_) => Editors(Exercises(Exercise(RefreshStatics)))
   | Scratch(_)
-  | Documentation(_)
-  | Tutorial(_)
-  | Config(_) => Editors(Scratch(RefreshStatics))
+  | Documentation(_) => Editors(Scratch(RefreshStatics))
+  | Tutorial(_) => Editors(Tutorial(Tutorial(RefreshStatics)))
+  | Config(_) => Editors(Configuration(RefreshStatics))
   };
 let refresh = page => act(page, refresh_statics(page));
 
@@ -95,10 +95,17 @@ let with_page = f =>
           receive();
           settle(page);
         };
+        /* What comes before the pause that ends an edit is dropped, and asked
+           for again after it. */
         let finish = () => {
-          ignore(Test_WorkerServer.Loop.drain());
-          receive();
-          settle(page);
+          let drain = () => {
+            ignore(Test_WorkerServer.Loop.drain());
+            receive();
+            settle(page);
+          };
+          drain();
+          refresh(page);
+          drain();
         };
         Exn.protect(
           ~f=() => f(page, ~run, ~finish),
@@ -277,11 +284,11 @@ let check_cells = (page, ~seen, ~settled) => {
   List.iter(
     cells(page),
     ~f=((key, { editor, result, _ }: CellEditor.Model.t)) => {
-      let { elaborated, info_map, targets, outdated, _ }: Haz3lcore.CachedStatics.t =
+      let { elaborated, info_map, targets, catch_up, _ }: Haz3lcore.CachedStatics.t =
         editor.statics;
       switch (EvalResult.Model.get_value(result)) {
       /* the statics' debounce holds back the run as well */
-      | Some(_) when outdated => ()
+      | Some(_) when Option.is_some(catch_up) => ()
       | Some(_) when !evaluates =>
         fail(key ++ " has a value, but evaluation is off")
       | Some(value)
@@ -476,10 +483,7 @@ let tests = (
         refresh(page);
         let in_flight = () => Option.is_some(WorkerClient.latest_request^);
         check(bool, "in flight before", true, in_flight());
-        switch (act(page, Globals(FinishImportAll(Some("("))))) {
-        | () => fail("read a file that is none")
-        | exception (Crashed(_)) => ()
-        };
+        act(page, Globals(FinishImportAll(Some("("))));
         check(bool, "in flight after", true, in_flight());
         finish();
         check_shown("finished", ("1 + 1", "2"), page);
@@ -682,11 +686,11 @@ let tests = (
         check(string, "back on first config slide", "ok", config_status());
       })
     ),
-    /* A failure before ReusePlan arrives (e.g. ACK timeout) must clear the
-       previous version's probe/test dynamics rather than leaving them beside
-       the error. */
+    /* A run that fails before it has sent anything (the worker did not take
+       it) must clear the previous version's probes and tests rather than leave
+       them beside the error. */
     test_case(
-      "A failure before ReusePlan clears stale dynamics from the old program",
+      "A failure before the first samples clears those of the old program",
       `Quick,
       () =>
       with_page((page, ~run as _, ~finish) => {

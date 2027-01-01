@@ -19,6 +19,7 @@ type step_kind_model =
   | AlgebriteStep(AlgebriteStep.model'(step_model))
 
 and step_model = {
+  width: int,
   // Calculated
   expr: Calc.saved(Exp.t),
   editor: Calc.saved(CodeSelectable.Model.t), // Also Updated.
@@ -32,6 +33,7 @@ and step_model = {
 };
 
 let init_step = {
+  width: Haz3lcore.PrettySegment.default_settings.width,
   expr: Calc.Pending,
   editor: Calc.Pending,
   step_kind: MissingStep(MissingStep.Model.init),
@@ -65,6 +67,7 @@ type step_kind_action =
   | AlgebriteStep(AlgebriteStep.action'(step_action))
 
 and step_action =
+  | Resize(int)
   | StepKindAction(step_kind_action)
   | EditorAction(CodeSelectable.Update.t)
   | NextStep(step_action)
@@ -569,6 +572,7 @@ and Stepper: {
       type action = step_action and
       type focus = step_focus;
   let get_validity: step_model => option(bool);
+  let this_step_shown: (~settings: CoreSettings.t, step_model) => bool;
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = step_model;
@@ -579,15 +583,7 @@ and Stepper: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = step_focus;
 
-  let init = {
-    expr: Calc.Pending,
-    editor: Calc.Pending,
-    step_kind: MissingStep(MissingStep.Model.init),
-    next_step: None,
-    hidden: Calc.Pending,
-    proof_validity: Calc.Pending,
-    editor_info_map: Calc.Pending,
-  };
+  let init = init_step;
 
   let rec persist = (model: model): persistent => {
     {
@@ -597,15 +593,9 @@ and Stepper: {
   };
 
   let rec unpersist = (p: persistent): model => {
-    {
-      expr: Calc.Pending,
-      editor: Calc.Pending,
-      step_kind: StepKind.unpersist(p.step_kind),
-      next_step: p.next_step |> Option.map(~f=unpersist),
-      hidden: Calc.Pending,
-      proof_validity: Calc.Pending,
-      editor_info_map: Calc.Pending,
-    };
+    ...init,
+    step_kind: StepKind.unpersist(p.step_kind),
+    next_step: p.next_step |> Option.map(~f=unpersist),
   };
 
   let get_validity = (model: model) =>
@@ -614,11 +604,34 @@ and Stepper: {
          ~print="get_validity called before calculate on stepper",
        );
 
+  /* whether a trace shows [model]'s step: the current one always, earlier
+     ones with history on (skipped ones only while those show too) */
+  let this_step_shown = (~settings: CoreSettings.t, model: model): bool =>
+    StepKind.is_missing_step(model.step_kind)
+    || settings.evaluation.stepper_history
+    && (
+      model.hidden != Calc.Calculated(true)
+      || settings.evaluation.show_hidden_steps
+    );
+
   let rec update =
           (~settings, action: step_action, model: step_model)
           : Updated.t(step_model) => {
     Updated.(
       switch (action, model.step_kind, model.next_step) {
+      | (Resize(width), _, _) =>
+        /* A width changes this step’s presentation only. Its expression,
+           subsequent steps and the proof decisions stay in the trace. */
+        width == model.width
+          ? return_quiet(model)
+          : return_quiet(
+              ~recalculate=true,
+              {
+                ...model,
+                width,
+                editor: Calc.Pending,
+              },
+            )
       | (EditorAction(ea), _, _) =>
         switch (model.editor) {
         | Calc.Pending => model |> raise_invalid_action
@@ -732,6 +745,7 @@ and Stepper: {
             ~ana: Calc.t(Typ.t),
             {
               expr: _,
+              width,
               editor,
               step_kind,
               next_step,
@@ -746,9 +760,15 @@ and Stepper: {
       |> {
         let.calc settings = settings
         and.calc expr = expr
-        and.calc _ctx = ctx
+        and.calc scope = ctx
         and.calc _ana = ana;
-        expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
+        expr
+        |> CodeWithStatics.Model.mk_from_exp(
+             ~ctx=SemanticCtx.get_ctx(scope),
+             ~settings,
+             ~width,
+             ~root=Exp,
+           );
       };
     let info_map =
       info_map
@@ -811,12 +831,17 @@ and Stepper: {
       || Calc.is_new(settings)
       || Calc.is_new(ctx)
       || Calc.is_new(ana);
+    /* The expression is already elaborated, so its operators and literals are
+       decided. A theorem's context comes from the program's and has its use
+       mode, which would decide them again. */
+    let elaborated_ctx =
+      Ctx.set_use_mode(Calc.get_value(ctx) |> SemanticCtx.get_ctx, None);
     let editor =
       CodeSelectable.Update.calculate(
         ~is_dynamic_term=true,
         ~settings=Calc.get_value(settings),
         ~is_edited,
-        ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
+        ~ctx=elaborated_ctx,
         ~dynamics=Dynamics.Map.empty,
         ~run=Unsettled,
         ~ana=Calc.get_value(ana),
@@ -826,6 +851,7 @@ and Stepper: {
 
     (
       {
+        width,
         expr: expr |> Calc.save,
 
         editor: Calc.Calculated(editor),
@@ -885,17 +911,9 @@ and Stepper: {
             ~undo: option(Ui_effect.t(unit)),
             model: step_model,
           ) => {
-    let is_last_step = StepKind.is_missing_step(model.step_kind);
     let is_skipped_step = model.hidden == Calc.Calculated(true);
-    let showing_skiped_steps =
-      globals.settings.core.evaluation.show_hidden_steps;
-    let showing_history = globals.settings.core.evaluation.stepper_history;
-    let this_step_shown =
-      is_last_step
-      || showing_history
-      && (!is_skipped_step || showing_skiped_steps);
     let current_step =
-      if (!this_step_shown) {
+      if (!this_step_shown(~settings=globals.settings.core, model)) {
         [];
       } else {
         let taken_steps =
@@ -921,10 +939,10 @@ and Stepper: {
             |> List.map(~f=step => step |> EvaluatorStep.get_step_id)
           | _ => []
           };
-        let selected_exp =
+        let selected_id =
           switch (model.step_kind) {
           | MissingStep(m) =>
-            m.selected_exp |> Calc.get_saved_opt |> Option.join
+            m.selected_id |> Calc.get_saved_opt |> Option.join
           | _ => None
           };
         let refls =
@@ -935,6 +953,7 @@ and Stepper: {
             |> List.map(~f=Exp.rep_id)
           | _ => []
           };
+        let code = model.editor |> Calc.get_saved_exc(~print="Editor");
         let editor =
           StepperEditor.View.view(
             ~globals,
@@ -963,13 +982,23 @@ and Stepper: {
                     ),
                   );
                 },
-            ~inject=x => inject(EditorAction(x)),
+            ~inject=
+              fun
+              /* A step owns its own selection. With none left to clear,
+                 Escape belongs to the drawer around it. */
+              | Unselect
+                  when
+                    !is_toplevel
+                    && Haz3lcore.Selection.is_empty(
+                         code.editor.state.zipper.selection,
+                       ) => hide_stepper
+              | x => inject(EditorAction(x)),
             ~selected=
               switch (focus) {
               | Some(Here(_)) => true
               | _ => false
               },
-            ~selected_id=selected_exp |> Option.map(~f=Exp.rep_id),
+            ~selected_id,
             ~overlays=
               switch (model.step_kind) {
               | MissingStep(m)
@@ -1018,13 +1047,13 @@ and Stepper: {
                           ),
                         );
                       },
-                  ~editor=model.editor |> Calc.get_saved_exc(~print="Editor"),
+                  ~editor=code,
                   m,
                 )
               | _ => []
               },
             StepperEditor.Model.{
-              editor: model.editor |> Calc.get_saved_exc(~print="Editor"),
+              editor: code,
               taken_steps,
               next_steps,
               refls,
@@ -1070,7 +1099,26 @@ and Stepper: {
                 "step-display",
                 [
                   div_c("equiv", [Node.text("≡")]),
-                  div_c("step-output", [editor]),
+                  Node.div(
+                    ~attrs=[
+                      Attr.class_("step-output"),
+                      Attr.on_pointerdown_js_of_ocaml(e => {
+                        Haz3lcore.ProbeProj.ResizeCursor.start(
+                          ~drawer=true,
+                          e,
+                          Set(w => inject(Resize(w))),
+                        );
+                        Ui_effect.Ignore;
+                      }),
+                      Attr.on_pointerup_js_of_ocaml(
+                        Haz3lcore.ProbeProj.ResizeCursor.release,
+                      ),
+                      Attr.on_mousemove_js_of_ocaml(
+                        Haz3lcore.ProbeProj.ResizeCursor.move(_),
+                      ),
+                    ],
+                    [editor],
+                  ),
                   justification,
                 ],
               ),

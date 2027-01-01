@@ -440,12 +440,13 @@ in
       List.iter(
         [("recursion", go), ("map", map)],
         ~f=((name, f)) => {
-          let (at_200, at_800) = (f(200), f(800));
+          let n = QuickAndSlow.is_quick_run ? 20 : 200;
+          let (small, large) = (f(n), f(4 * n));
           check(
             bool,
-            sprintf("%s: %d at 200, %d at 800", name, at_200, at_800),
+            sprintf("%s: %d at %d, %d at %d", name, small, n, large, 4 * n),
             true,
-            at_200 > 200 && at_800 < 5 * at_200,
+            small > n && large < 5 * small,
           );
         },
       );

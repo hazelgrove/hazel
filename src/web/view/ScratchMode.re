@@ -45,53 +45,6 @@ module Scratchpad = {
     kind: kind_persistent,
   };
 
-  let persist = (s: t): persistent => {
-    switch (s.kind) {
-    | Code({ editor, agent }) =>
-      let current_zipper = editor.editor.editor.state.zipper;
-      let current_segment = Zipper.zip(current_zipper);
-      let original = Init.find_documentation_slide(s.name);
-      /* Originals are text-backed (committed .hz) and mint fresh ids on
-         every parse, so id-sensitive segment equality can never match;
-         compare by the text projection instead — FastParse loads the
-         text verbatim, so an unedited slide prints byte-identically
-         modulo the stored final newline (the writer's artifact, which
-         the print never carries). */
-      let unchanged =
-        switch (original) {
-        | None => false
-        | Some(pce) =>
-          String.equal(
-            MarkerParse.seg_to_text(
-              ~refractors=current_zipper.refractors.manuals,
-              current_segment,
-            ),
-            Util.StringUtil.strip_final_newline(
-              pce.editor.zipper.backup_text,
-            ),
-          )
-        };
-      let editor_persist =
-        if (unchanged) {
-          None;
-        } else {
-          Some(CellEditor.Model.persist(editor));
-        };
-      {
-        name: s.name,
-        kind:
-          CodePersist({
-            editor: editor_persist,
-            agent: Agent.Persistent.persist(agent),
-          }),
-      };
-    | Drv(m) => {
-        name: s.name,
-        kind: DrvPersist(DerivationExerciseMode.Model.persist(m)),
-      }
-    };
-  };
-
   let mk_code = (~name, ~editor, ()): t => {
     name,
     kind:
@@ -240,12 +193,15 @@ module Persist = {
 
   /* Whether a slide newly called `name` would write over nothing of the slides
      `names`. Distinct names are not enough: "_meta" is the roster's key, and
-     "A:agent" that of A's conversation. Every new name is to pass this. */
+     "A:agent" that of A's conversation. No new name ends ":agent", with a
+     slide "A" or without one: undo can bring "A" back, and its conversation,
+     unchanged, would not be written again. Every new name is to pass this. */
   let keys_are_free =
       (prefix: string, ~names: list(string), name: string): bool => {
     let keys = name => [slide_key(prefix, name), agent_key(prefix, name)];
     let used = [meta_key(prefix), ...List.concat_map(names, ~f=keys)];
-    !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
+    !String.is_suffix(name, ~suffix=":agent")
+    && !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
   };
 
   let save_meta = (prefix: string, m: slide_meta): unit => {
@@ -271,28 +227,24 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  /* Load a slide blob. Tries the new schema first; on parse failure,
-     falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
   let load_slide_kind =
       (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
     switch (HazelDB.kv_get(slide_key(prefix, name))) {
     | None => None
     | Some(data) =>
-      let sexp = Sexplib.Sexp.of_string(data);
-      switch (Scratchpad.kind_persistent_of_sexp(sexp)) {
-      | k => Some(k)
-      | exception _ =>
-        switch (CellEditor.Model.persistent_of_sexp(sexp)) {
-        | e =>
-          Some(
-            Scratchpad.CodePersist({
-              editor: Some(e),
-              agent: Agent.Persistent.persist(Agent.Utils.init()),
-            }),
-          )
-        | exception _ => None
-        }
-      };
+      try(
+        Some(
+          data |> Sexplib.Sexp.of_string |> Scratchpad.kind_persistent_of_sexp,
+        )
+      ) {
+      | _ =>
+        prerr_endline(
+          "Cannot read saved Hazel slide "
+          ++ name
+          ++ ". Expected current editor format.",
+        );
+        None;
+      }
     };
 
   let save_agent =
@@ -385,11 +337,12 @@ module Persist = {
           Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
         };
       };
-    | (false, Drv(_)) =>
-      switch (Scratchpad.persist(sp).kind) {
-      | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-      | CodePersist(_) => ()
-      }
+    | (false, Drv(m)) =>
+      save_slide_kind(
+        prefix,
+        sp.name,
+        DrvPersist(DerivationExerciseMode.Model.persist(m)),
+      )
     };
 
   let save_current = (~autosave: bool, prefix: string, model: Model.t): unit => {
@@ -698,23 +651,12 @@ let add_shared =
       model: Model.t,
     )
     : Model.t => {
-  /* zipper: "" = the intentional text path (share links carry only
-     text); a non-empty sentinel would take the sexp arm and print the
-     stale-serialization warning on every share-link load */
+  /* Share carries editor text. Supply the writer's newline that the
+     backup reader removes, even when the editor ends in a newline. */
   let editor =
-    CellEditor.Model.unpersist(
-      ~settings,
-      {
-        editor: {
-          root: Exp,
-          zipper: {
-            zipper: "",
-            backup_text: text,
-          },
-        },
-        result: EvalResult.Model.init |> EvalResult.Model.persist,
-      },
-    );
+    PersistentZipper.of_text(text ++ "\n")
+    |> CellEditor.Model.from_persistent_zipper(~root=Exp)
+    |> CellEditor.Model.unpersist(~settings);
   let shared = CellEditor.Model.to_string(editor);
   let holds_shared = (sp: Scratchpad.t) => {
     let sp =
@@ -761,16 +703,18 @@ let add_shared =
   place(0);
 };
 
-let integrate_share =
-    (~settings: Language.CoreSettings.t, model: Model.t): Model.t =>
-  switch (JsUtil.QueryParams.get_param("share")) {
-  | None => model
-  | Some(data) =>
-    let name =
-      JsUtil.QueryParams.get_param("name")
-      |> Option.value(~default="Unknown Share");
-    add_shared(~settings, ~name, ~text=StringUtil.decompress(data), model);
-  };
+let read_share = () =>
+  Option.bind(JsUtil.QueryParams.get_param("share"), ~f=data
+    /* A link cut short in the middle of an escape cannot be decoded. */
+    =>
+      Option.try_with(() => StringUtil.decompress(data))
+      |> Option.map(~f=text => {
+           let name =
+             JsUtil.QueryParams.get_param("name")
+             |> Option.value(~default="Unknown Share");
+           (name, text);
+         })
+    );
 
 module Update = {
   open Updated;
@@ -859,7 +803,7 @@ module Update = {
     switch (new_name) {
     | Some(name) when !is_free(name) =>
       prompt_slide_name(
-        ~error="Slide name already in use. Please choose a different name.",
+        ~error="Slide name not available. Please choose a different name.",
         ~is_free,
         name,
       )
@@ -1045,13 +989,15 @@ module Update = {
       let current = List.nth_exn(model.scratchpads, model.current);
       let new_name =
         prompt_slide_name(
+          /* The prompt offers the current name, to be kept as it is. */
           ~is_free=
-            Persist.keys_are_free(
-              key_prefix(~is_documentation),
-              ~names=
-                Model.scratchpad_names(model)
-                |> List.filteri(~f=(i, _) => i != model.current),
-            ),
+            name =>
+              String.equal(name, current.name)
+              || Persist.keys_are_free(
+                   key_prefix(~is_documentation),
+                   ~names=Model.scratchpad_names(model),
+                   name,
+                 ),
           current.name,
         );
 
@@ -1208,6 +1154,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode,
+        ~tail_probe=false,
         ~schedule_action,
         ~is_edited,
         model: Model.t,
@@ -1230,6 +1177,8 @@ module Update = {
         CellEditor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
+          ~drawers=true,
           ~is_edited,
           ~statics_mode,
           ~queue_worker=Some(EvalRequest.queue(requests, "")),
@@ -1298,6 +1247,27 @@ module Selection = {
       | Drv(m) =>
         Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
       | Code(_) => selection
+      }
+    /* A switch or a run can remove the selected drawer. */
+    | Cell(Result(ProbeSteps(span, _))) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Code({ editor, _ })
+          when
+            Option.exists(editor.editor.editor.syntax.drawers.steps, ~f=d =>
+              Language.Sample.equal_span_ref(d.content, span)
+            ) => selection
+      | _ => Cell(MainEditor)
+      }
+    | Cell(Result(Theorems((id, _)))) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Code({ editor, _ })
+          when
+            List.mem(
+              CellEditor.Model.mounted_proofs(editor),
+              id,
+              ~equal=Util.Id.equal,
+            ) => selection
+      | _ => Cell(MainEditor)
       }
     | Cell(_)
     | TextBox => selection
@@ -1412,6 +1382,7 @@ module View = {
             },
           ~locked=false,
           ~lines=true,
+          ~result_kind=`StatusLine,
           editor,
         ),
       ]
