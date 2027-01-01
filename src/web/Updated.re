@@ -15,12 +15,12 @@ type scroll =
 /* The stronger of two requests, for merging several actions' results */
 let merge_scroll = (a: scroll, b: scroll): scroll =>
   switch (a, b) {
-  | (Jump, _)
-  | (_, Jump) => Jump
-  | (Always, _)
-  | (_, Always) => Always
-  | (IfCaretVisible, _)
-  | (_, IfCaretVisible) => IfCaretVisible
+  | (Jump, Jump | Always | IfCaretVisible | Never)
+  | (Always | IfCaretVisible | Never, Jump) => Jump
+  | (Always, Always | IfCaretVisible | Never)
+  | (IfCaretVisible | Never, Always) => Always
+  | (IfCaretVisible, IfCaretVisible | Never)
+  | (Never, IfCaretVisible) => IfCaretVisible
   | (Never, Never) => Never
   };
 
