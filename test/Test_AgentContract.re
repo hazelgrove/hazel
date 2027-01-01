@@ -1019,6 +1019,46 @@ let tests = (
         check(string, "original text", input, code_of(removed));
       },
     ),
+    test_case(
+      "every disabled tool refuses before argument parsing",
+      `Quick,
+      () => {
+        let (agent, cell) = start("let x = 1 in x");
+        List.iter(
+          AgentToolUtils.registry,
+          ~f=((name, entry: AgentToolUtils.entry)) => {
+            let disabled = (
+              {
+                ...agent,
+                prompting: {
+                  ...agent.prompting,
+                  disabled_tool_names: [name],
+                },
+              },
+              cell,
+            );
+            List.iter(
+              [AgentGlobals.Model.Edit, Plan, Converse],
+              ~f=mode => {
+                let settings = in_mode(mode);
+                refusal(~settings, disabled, name, [], "disabled");
+                let blocked =
+                  switch (entry.gating, mode) {
+                  | (EditGated, Plan | Converse)
+                  | (WorkbenchGated | OverlayGated, Converse) => true
+                  | (EditGated, Edit)
+                  | (WorkbenchGated | OverlayGated, Edit | Plan)
+                  | (Ungated, Edit | Plan | Converse) => false
+                  };
+                if (blocked) {
+                  refusal(~settings, (agent, cell), name, [], "disabled");
+                };
+              },
+            );
+          },
+        );
+      },
+    ),
     test_case("refusal names the requested action", `Quick, reopen_absent),
     test_case("null path prepends", `Quick, () =>
       optional_path("insert_before", "1", "let a = 2 in\n1")
