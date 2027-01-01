@@ -294,7 +294,15 @@ let refine_sort_from_mold =
   | Exp =>
     switch (Id.Map.find(info_map, id)) {
     | Some(InfoLabel(_)) => Label
-    | _ => Exp
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+        InfoSig(_) |
+        InfoHyp(_) |
+        InfoMPat(_) |
+        InfoDrv(_) |
+        Secondary(_),
+      )
+    | None => Exp
     }
   | Any
   | Pat
