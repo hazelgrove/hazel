@@ -196,8 +196,7 @@ let payloads = (src, m) =>
       switch (MatchedTyp.arrow(ctx, syn_ty)) {
       | Some((payload, _)) =>
         let typ = Typ.normalize(ctx, payload);
-        if (Typ.has_unknown(typ)
-            || Typ.has_unknown(Typ.weak_head_normalize(ctx, payload))) {
+        if (Typ.has_unknown(typ) || Typ.has_unknown(Typ.head(ctx, payload))) {
           QCheck.Test.fail_reportf(
             "unknown payload at %s\n%s",
             Typ.pretty_print(payload),
@@ -300,7 +299,7 @@ let same_entry = ({ graph, index, bad, _ } as sample) => {
    another list at every edge makes unrolling until it repeats impossible.
    A second record leaves out the extra field and renames both binders. */
 let arguments_program = ((graph: E.t, index)) => {
-  let at = arg => "A(" ++ arg ++ ")." ++ E.label(index);
+  let at = arg => "A(" ++ arg ++ ").." ++ E.label(index);
   let shorter = {
     ...graph,
     entries: List.drop_last_exn(graph.entries),
@@ -349,7 +348,7 @@ let uses_argument = ((graph: E.t, index) as case) => {
   QuickAndSlow.reach(matters ? used : unused);
   let (ctx, ty) =
     Test_Statics_TypeLoops.annotation(arguments_program(case));
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  switch (Typ.head(ctx, ty).term) {
   | Prod([Unlabeled(a), Unlabeled(b), Unlabeled(h), Unlabeled(other)]) =>
     Typ.equal_up_to_aliases(ctx, a, other)
     && Typ.equal_up_to_aliases(ctx, other, a)
@@ -434,24 +433,50 @@ let extensions = most => {
   );
 };
 
-let same_message = ((_, _, _, meet) as sample) => {
+/* The one error of each program is of the same kind, at the same term, and between
+   the same types. A message calls a type as the program does, so it can say
+   `Int` of the one and `A(Int)..x1` of the other. */
+let same_error = ((_, _, _, meet) as sample) => {
   let expected_mark =
     meet
       ? "Variable reference: ExpectationMismatch"
       : "Boolean literal: ExpectationMismatch";
-  let message = src => {
+  let types = src => {
     let m =
       Test_Statics_Prelude.statics(
         Test_Statics_ParameterizedTypes.parse_menhir_exp(src),
       );
     switch (marks(m), Haz3lcore.ErrorPrint.all(m)) {
-    | ([mark], [message]) when String.equal(mark, expected_mark) => message
+    | ([mark], [_]) when String.equal(mark, expected_mark) => ()
     /* Only the single expected mismatch should be reported. */
     | _ => QCheck.Test.fail_reportf("expected one mismatch in %s", src)
     };
+    Id.Map.data(m)
+    |> List.filter_map(~f=(info: Info.t) =>
+         switch (info) {
+         | InfoExp({
+             user_term: { term: Var("u") | Atom(Bool(_)), _ },
+             ctx,
+             ana,
+             elab_syn_ty,
+             _,
+           }) =>
+           Some(
+             List.map([ana, elab_syn_ty], ~f=ty =>
+               Typ.pretty_print(Typ.normalize(ctx, ty))
+             ),
+           )
+         /* The error is at no other term. */
+         | _ => None
+         }
+       );
   };
   let (one, other) = extended(sample);
-  let (a, b) = (message(one), message(other));
+  let sorted = types =>
+    List.sort(types, ~compare=List.compare(String.compare))
+    |> List.map(~f=String.concat(~sep=" / "))
+    |> String.concat(~sep=", ");
+  let (a, b) = (sorted(types(one)), sorted(types(other)));
   String.equal(a, b) || QCheck.Test.fail_reportf("%s\n%s", a, b);
 };
 
@@ -481,6 +506,6 @@ let tests = (
       "an_unlabeled_field_in_an_extension_keeps_its_diagnostic",
       extensions(3),
       ~slow_cases=extensions(7),
-      same_message,
+      same_error,
     ),
 );

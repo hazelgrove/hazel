@@ -199,6 +199,8 @@ let introduce_data =
         Action.Introduce,
       ),
     ]
+  /* As in Introduce.introduce: only these holes have an expected type to go
+     by. */
   | _ => []
   };
 

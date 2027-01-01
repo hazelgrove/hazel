@@ -203,7 +203,7 @@ let regrout_debug_tests = [
             | Piece.Tile(t) =>
               print_endline(
                 "  ["
-                ++ string_of_int(i)
+                ++ Int.to_string(i)
                 ++ "]: Tile("
                 ++ String.concat(~sep=",", Tile.label(t))
                 ++ ") shards=["
@@ -222,7 +222,7 @@ let regrout_debug_tests = [
                   (ci, child) => {
                     print_endline(
                       "    child["
-                      ++ string_of_int(ci)
+                      ++ Int.to_string(ci)
                       ++ "]: "
                       ++ print_seg(child),
                     )
@@ -232,7 +232,7 @@ let regrout_debug_tests = [
             | Piece.Secondary(s) =>
               print_endline(
                 "  ["
-                ++ string_of_int(i)
+                ++ Int.to_string(i)
                 ++ "]: Secondary("
                 ++ (Secondary.is_linebreak(s) ? "linebreak" : "space/other")
                 ++ ")",
@@ -1674,6 +1674,37 @@ let ins_case = (~name, ~acts, ~expected) =>
     check(string_testable, name, expected, probe_ins(acts))
   );
 let ordering_tests = [
+  test_case(
+    "a declaration moved out of a signature keeps its equals sign",
+    `Quick,
+    () => {
+      let check_insertions = (text, expected) => {
+        let source = must_parse(text);
+        let r = CanonicalCompletion.for_editor(source);
+        let inserted =
+          List.concat_map(r.insertions, ~f=(i: CanonicalCompletion.insertion) =>
+            List.map(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+              d.text
+            )
+          );
+        check(list(string), text, expected, inserted);
+        switch (List.last(Segment.tiles(source)), List.last(r.insertions)) {
+        | (Some(t), Some(i)) when Tile.label(t) == ["="] =>
+          check(
+            bool,
+            "the brace follows the written =",
+            true,
+            Util.Id.equal(t.id, i.adjacent_id),
+          )
+        | _ => ()
+        };
+      };
+      check_insertions("use Int\n{ let x = 1; module N = {}", ["in", "}"]);
+      check_insertions("use Int\n{ let x; module N =", ["in", "=", "}"]);
+      check_insertions("use Int\n{ let x =", ["in", "}"]);
+      check_insertions("use Int\n{ module N", ["in", "=", "}"]);
+    },
+  ),
   ins_case(
     ~name="end witness + in coalesce in nesting order",
     /* backspace the in, then the d of end: the en witness completes
@@ -2172,9 +2203,14 @@ let clippable_guard_tests = {
            value-level `typfun` (Exp) from the type-level `abs` (now Typ),
            and gave tpats comma and application molds (`T(a, b)`).
            89 -> 90 labels, one more at each sort but Rul: a signature's
-           `module M`, whose bare `module` is an identifier's token too.
-           90 -> 88 labels, one fewer each at Exp and Typ. */
-        "Exp 67/88 | Pat 10/88 | Typ 16/88 | TPat 6/88 | Rul 1/88 | MPat 3/88 | Hyp 2/88",
+           `module M`, whose bare `module` is an identifier's token too. The same holds for the new single-token `type`.
+           Typ 18 -> 19 adds `@<...>` in a module path.
+           Pat 11 -> 12 adds type parameters in a definition.
+           Pat 12 -> 13 adds `.` for a qualified constructor. With 77
+           families still missing, patterns remain clippable. Module names
+           take parameter groups and fact names take identifiers. Neither
+           accepts anything close to the expression frontier. */
+        "Exp 68/90 | Pat 13/90 | Typ 19/90 | TPat 7/90 | Rul 1/90 | MPat 7/90 | Hyp 3/90",
         table,
       )
     ),
@@ -2237,8 +2273,9 @@ let severance_tests = [
   ),
 ];
 
-/* Completion recurses while the incomplete count strictly decreases —
-   no fixed pass ceiling. 30 obligations (the old fuel of 24 left 5). */
+/* Each pass either closes a form, wraps a rule, or reaches a
+   previously unseen opener. There is no fixed pass ceiling.
+   30 obligations (the old fuel of 24 left 5). */
 let depth_tests = [
   test(
     ~name="30 nested openers complete fully",
@@ -2247,6 +2284,37 @@ let depth_tests = [
   ),
 ];
 let depth_count_tests = [
+  test_case(
+    "a completed rule is wrapped even on the last pass",
+    `Quick,
+    () => {
+      let complete =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp);
+      List.iter(
+        [
+          "if a case b | x",
+          "test if a case b | x",
+          "test if a case b | x => 1",
+        ],
+        ~f=text => {
+          let r = complete(must_parse(text));
+          check(int, text, 0, count_incomplete_deep(r.completed_seg));
+          check(
+            bool,
+            "no rule outside a case",
+            false,
+            List.exists(r.completed_seg, ~f=Piece.is_case_rule),
+          );
+          check(
+            string_testable,
+            "already complete",
+            print_seg(r.completed_seg),
+            print_seg(complete(r.completed_seg).completed_seg),
+          );
+        },
+      );
+    },
+  ),
   /* Slow: completion grows faster than quadratically in this nesting, and
      parsing the prefixes with the typing parser costs more still */
   test_case(

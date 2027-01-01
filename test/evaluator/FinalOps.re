@@ -176,16 +176,25 @@ let rec data = (v: Exp.t): option(Typ.t) => {
         es,
       );
     Typ.temp(Prod(fields));
-  | ListLit((vs, _)) =>
-    let+ t =
-      Util.OptUtil.fold_left_opt(
-        (t, v) => {
-          let* next = data(v);
-          merge(t, next);
+  | Module(items) =>
+    let* values = Mod.value_bindings(items);
+    let+ fields =
+      Util.OptUtil.traverse(
+        ((name, v)) => {
+          let+ t = data(v);
+          Sig.val_item(name, t);
         },
-        vs,
-        Types.unknown,
+        values,
       );
+    let types =
+      Mod.type_bindings(items)
+      |> Map.to_alist
+      |> List.map(~f=((name, (_, ty))) =>
+           Sig.item_of_member(TypeManifest(name, ty))
+         );
+    Typ.temp(Sig(Closed(ClosedSig.of_items(types @ fields))));
+  | ListLit((vs, _)) =>
+    let+ t = common(vs);
     Typ.temp(List(t));
   | Constructor(_, Some(Some(t)))
   | Ap(
@@ -197,6 +206,52 @@ let rec data = (v: Exp.t): option(Typ.t) => {
   /* Nothing else is data for equality. */
   | _ => None
   };
+}
+and common = values =>
+  Util.OptUtil.fold_left_opt(
+    (t, v) => Option.bind(data(v), ~f=merge(t)),
+    values,
+    Types.unknown,
+  );
+
+/* A signature inside a constructor is evidence even at ?. Check the
+   arguments at the same position together. In a list the position is
+   shared by every element, including occurrences of a tag at different
+   indices. Only the data of that tag are compared here. */
+let signatures_agree = (a, b) => {
+  let payloads = Hashtbl.Poly.create();
+  let rec collect = (path, v: Exp.t) =>
+    switch (v.term) {
+    | Module(items) =>
+      Option.iter(
+        Mod.value_bindings(items),
+        ~f=
+          List.iter(~f=((x, v)) =>
+            ignore(collect([`Member(x), ...path], v))
+          ),
+      );
+      true;
+    | Tuple(es) =>
+      List.mapi(es, ~f=(i, e) =>
+        collect([`Field(i), ...path], TupleEntry.value(e))
+      )
+      |> List.exists(~f=Fn.id)
+    | ListLit((xs, _)) =>
+      List.map(xs, ~f=collect([`Element, ...path])) |> List.exists(~f=Fn.id)
+    | Ap(_, { term: Constructor(c, _), _ }, arg) =>
+      let key = [`Tag(c), ...path];
+      let has_module = collect(key, arg);
+      Hashtbl.add_multi(payloads, ~key, ~data=(has_module, arg));
+      has_module;
+    | _ => false
+    };
+  ignore(collect([], a));
+  ignore(collect([], b));
+  Hashtbl.for_all(payloads, ~f=args =>
+    !List.exists(args, ~f=fst)
+    || List.length(args) == 1
+    || Option.is_some(common(List.map(args, ~f=snd)))
+  );
 };
 
 /* A constructor's declared payload can be ?. Only the data actually
@@ -226,6 +281,17 @@ let rec observable = (a: Exp.t, b: Exp.t) => {
   | (DrvQuote(_), DrvQuote(_)) => true
   | (ListLit((xs, _)), ListLit((ys, _))) =>
     List.length(xs) != List.length(ys) || prefix(xs, ys)
+  | (Module(xs), Module(ys)) =>
+    switch (Mod.value_bindings(xs), Mod.value_bindings(ys)) {
+    | (Some(xs), Some(ys)) =>
+      List.for_all(xs, ~f=((name, x)) =>
+        Option.exists(
+          List.Assoc.find(ys, name, ~equal=String.equal),
+          ~f=observable(x),
+        )
+      )
+    | _ => false
+    }
   | (Tuple(xs), Tuple(ys)) =>
     List.equal(
       (x, y) =>
@@ -250,10 +316,9 @@ let rec observable = (a: Exp.t, b: Exp.t) => {
 };
 
 let comparable = (a, b) =>
-  switch (data(a), data(b)) {
-  | (Some(t), Some(u)) => Option.is_some(merge(t, u)) && observable(a, b)
-  | _ => false
-  };
+  Option.is_some(common([a, b]))
+  && signatures_agree(a, b)
+  && observable(a, b);
 
 type demand =
   | Ready
@@ -376,18 +441,17 @@ let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
     )
   | (
       SelectLabels | ProjectLabels | OmitLabels,
-      Tuple([Unlabeled(receiver), lab, ...labs]),
+      Tuple([Unlabeled({ term: Tuple(es), _ }), lab, ...labs]),
     ) =>
     List.for_all(
       [lab, ...labs],
       ~f=
         fun
         | Unlabeled({ term: LabelLit(name), _ }) =>
-          switch (kind, receiver.term) {
-          | (OmitLabels, Tuple(es)) => !may_hide(es, name)
-          | (OmitLabels, _) => false
-          /* Projection and selection return field accesses. Only
-             omission needs the actual set of remaining entries. */
+          /* All three operations need a tuple, even if a module would
+             support the same dots. Only omission needs the other names. */
+          switch (kind) {
+          | OmitLabels => !may_hide(es, name)
           | _ => true
           }
         /* Every requested label must be a bare label literal. */

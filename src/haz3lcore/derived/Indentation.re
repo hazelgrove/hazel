@@ -80,6 +80,10 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
     | [Tile(t), ...rest]
         when
           !Tile.is_complete(t)
+          /* An unfinished item still ends at its separator or closing
+             brace. Absorbing the rest would indent all its siblings. */
+          && t.sort != Mod
+          && t.sort != Sig
           && !Tile.is_case_rule(t)
           && Tile.l_shard(t) == 0 =>
       List.rev([
