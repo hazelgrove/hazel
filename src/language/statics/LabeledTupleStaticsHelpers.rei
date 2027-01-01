@@ -139,4 +139,5 @@ let match_entries:
 let apply_inferred_label_exp:
   (~inferred_label: option(string), Info.exp, Map.t) => (Info.exp, Map.t);
 let apply_inferred_label_pat:
-  (~inferred_label: option(string), Info.pat, Map.t) => (Info.pat, Map.t);
+  (~inferred_label: option(string), Pat.t, Info.pat, Map.t) =>
+  (Info.pat, Map.t);

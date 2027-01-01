@@ -7173,6 +7173,7 @@ and upat_to_info_map =
             let (info, m) =
               LabeledTupleStaticsHelpers.apply_inferred_label_pat(
                 ~inferred_label,
+                value,
                 info,
                 m,
               );
