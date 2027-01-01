@@ -1473,29 +1473,40 @@ let branch_examples = [
   ),
 ];
 
-/* Small limits let us check both sides of the exact bit count.
-   Shifting the base also exercises rounding before multiplication. */
+/* Compare against a small exact power. Every intermediate used by
+   the estimate must itself fit the simulated host limit. */
+let power_fits = ((x, shift, n)) => {
+  let base = Z.shift_left(Z.of_int(x), shift);
+  let bits = Z.numbits(Z.pow(base, n));
+  let too_big = limit => {
+    let multiply = (a, b) => {
+      let product = Z.mul(a, b);
+      if (Z.numbits(product) > limit) {
+        QCheck.Test.fail_reportf("a product exceeds the %d-bit limit", limit);
+      };
+      product;
+    };
+    FinalOps.oversized_power(
+      ~limit,
+      ~multiply,
+      Bigint.of_zarith_bigint(base),
+      Bigint.of_int(n),
+    );
+  };
+  !too_big(bits) && too_big(bits - 1);
+};
+
 let power_size =
   QuickAndSlow.law(
     ~quick=24,
     ~count=120,
-    "A power fits in its exact bit count and no fewer bits",
+    "A power fits in its exact bit count and testing it stays within the limit",
     QCheck.triple(
       QCheck.int_range(2, 1000),
       QCheck.int_range(0, 64),
       QCheck.int_range(1, 24),
     ),
-    ((x, shift, n)) => {
-      let base = Z.shift_left(Z.of_int(x), shift);
-      let bits = Z.numbits(Z.pow(base, n));
-      let too_big = limit =>
-        FinalOps.oversized_power(
-          ~limit,
-          Bigint.of_zarith_bigint(base),
-          Bigint.of_int(n),
-        );
-      !too_big(bits) && too_big(bits - 1);
-    },
+    power_fits,
   );
 
 let operations = () => {

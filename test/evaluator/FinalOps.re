@@ -5,13 +5,13 @@ open Language;
 /* Node permits up to 2^30 bits. For q = floor(limit / n), only a
    base between 2^q and 2^(q+1) can need a closer look. Shifting to
    that bit avoids counting every bit of a very large base in JS. */
-let oversized_power = (~limit=1073741824, base, exponent) => {
+let oversized_power = (~limit=1073741824, ~multiply=Z.mul, base, exponent) => {
   let x = Z.abs(Bigint.to_zarith_bigint(base));
   /* The caller has already ruled out exponents outside machine range. */
   let n = Option.value_exn(Bigint.to_int(exponent));
   let q = n == 0 ? 0 : limit / n;
   let leading = Z.shift_right(x, q);
-  if (n == 0 || Z.equal(leading, Z.zero)) {
+  if (n == 0 || Z.equal(x, Z.one) || Z.equal(leading, Z.zero)) {
     false;
   } else if (Z.gt(leading, Z.one) || limit mod n == 0) {
     true;
@@ -35,19 +35,36 @@ let oversized_power = (~limit=1073741824, base, exponent) => {
           (top, 0);
         } else {
           let (a, e) = power(k / 2);
-          let a = Z.mul(a, a);
-          let a = k mod 2 == 0 ? a : Z.mul(a, top);
+          let a = multiply(a, a);
+          let a = k mod 2 == 0 ? a : multiply(a, top);
           let drop = Int.max(0, Z.numbits(a) - precision);
           (round(a, drop), 2 * e + drop);
         };
       let (a, e) = power(n);
       Z.numbits(a) + e > limit - n * shift;
     };
-    /* Refine only when the two bounds straddle the limit. */
+    /* Rounding up can add a bit. Even before rounding the product,
+       the square times the top must fit. If the next refinement
+       could cross the limit, compare by division instead. */
+    let exact = () => {
+      /* x < 2^(q+1) and q >= 1, so x^(n/2) fits in q*n bits.
+         Build the largest allowed integer without forming 2^limit. */
+      let high = Z.shift_left(Z.one, limit - 1);
+      let largest = Z.logor(high, Z.pred(high));
+      let half = Z.pow(x, n / 2);
+      let room = Z.div(largest, half);
+      Z.gt(half, n mod 2 == 0 ? room : Z.div(room, x));
+    };
+    /* The JS implementation of numbits shifts one bit at a time.
+       Keep it on small mantissas even for a near tie at a huge limit. */
     let rec decide = precision =>
-      exceeds(precision, ~up=false)
-      || exceeds(precision, ~up=true)
-      && decide(precision * 2);
+      if (precision > 1024 || precision + 1 > limit / 3) {
+        exact();
+      } else {
+        exceeds(precision, ~up=false)
+        || exceeds(precision, ~up=true)
+        && decide(precision * 2);
+      };
     decide(32);
   };
 };
