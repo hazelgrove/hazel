@@ -46,6 +46,8 @@ let notes_test = (name, binding, expected: list((string, option(string)))) =>
 let a = Some("A");
 let inner = Some("A.Inner");
 
+/* A named call can have its own path or return the argument itself. */
+let new_module = "let f = fun m -> { type T = Int; let start = 2; module Inner = { type U = Int } } in ";
 let note_tests = [
   notes_test(
     "A local module carries an older alias through its own name",
@@ -161,13 +163,20 @@ let note_tests = [
   ),
   notes_test(
     "A named call, and what all branches or all elements are",
-    "let f = fun m -> m in let b = f(A) in let c = (if true then A else A) in let [d] = [A] in let e = (case 1 | _ => A end) in",
+    new_module
+    ++ "let b = f(A) in let c = (if true then A else A) in let [d] = [A] in let e = (case 1 | _ => A end) in",
     [("b", Some("f(A)")), ("c", a), ("d", a), ("e", a)],
   ),
   notes_test(
     "Branches or elements of two modules",
-    "let f = fun m -> m in let c = (if true then A else f(A)) in let [d] = [f(A), A] in let e = (case 1 | 1 => A | _ => f(A) end) in",
+    new_module
+    ++ "let c = (if true then A else f(A)) in let [d] = [f(A), A] in let e = (case 1 | 1 => A | _ => f(A) end) in",
     [("c", None), ("d", None), ("e", None)],
+  ),
+  notes_test(
+    "A returned argument, also through branches and a list",
+    "let f = fun m -> m in let b = f(A) in let c = (if true then A else f(A)) in let [d] = [f(A), A] in let e = (case 1 | 1 => A | _ => f(A) end) in",
+    [("b", a), ("c", a), ("d", a), ("e", a)],
   ),
   notes_test(
     "Constants and projections can stand in an argument",
