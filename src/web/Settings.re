@@ -156,10 +156,30 @@ module Model = {
   type persistent = t;
 };
 
+/* Only the show-all preference outlives the links on the current page. */
+let clear_link_targets =
+    (highlight: ExplainThisModel.Settings.highlight)
+    : ExplainThisModel.Settings.highlight =>
+  switch (highlight) {
+  | All => All
+  | NoHighlight
+  | One(_, _, _) => NoHighlight
+  };
+
 module Store =
   Store.F({
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
+    let sexp_of_t = (settings: t) => {
+      let explainThis = settings.explainThis;
+      sexp_of_t({
+        ...settings,
+        explainThis: {
+          ...explainThis,
+          highlight: clear_link_targets(explainThis.highlight),
+        },
+      });
+    };
     let key = Store.Settings;
     let default = () => Model.init;
   });
@@ -525,8 +545,8 @@ module Update = {
           switch (a, settings.explainThis.highlight) {
           | (Toggle, All) => NoHighlight
           | (Toggle, NoHighlight | One(_, _, _)) => All
-          | (Enter(_, _) | Leave(_) | Clear, All) => All
-          | (Clear, NoHighlight | One(_, _, _))
+          | (Clear, highlight) => clear_link_targets(highlight)
+          | (Enter(_, _) | Leave(_), All) => All
           | (Leave(_), NoHighlight) => NoHighlight
           | (Enter(input, id), NoHighlight) => One(input, id, None)
           | (Enter(input, id), One(active, current, other)) =>

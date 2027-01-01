@@ -1628,7 +1628,39 @@ let narrow_with = (~highlight, ~sidebar_show) => {
 let narrow_result =
   Alcotest.(pair(bool, option(list(pair(string, string)))));
 
+let saved_highlight = () => {
+  open Web;
+  let settings = Settings.Model.init;
+  let check = (highlight, expected) => {
+    let stored =
+      Settings.Store.serialize({
+        ...settings,
+        explainThis: {
+          ...settings.explainThis,
+          highlight,
+        },
+      })
+      |> Sexplib.Sexp.of_string
+      |> Settings.Store.t_of_sexp;
+    Alcotest.check(
+      Alcotest.testable(ExplainThisModel.Settings.pp_highlight, Poly.equal),
+      "highlight after reload",
+      expected,
+      stored.explainThis.highlight,
+    );
+  };
+  check(One(Focus, Id.mk(), None), NoHighlight);
+  check(One(Pointer, Id.mk(), Some(Id.mk())), NoHighlight);
+  check(All, All);
+  check(NoHighlight, NoHighlight);
+};
+
 let narrow_color_map_tests = [
+  Alcotest.test_case(
+    "only show all survives a reload",
+    `Quick,
+    saved_highlight,
+  ),
   Alcotest.test_case(
     "narrow_color_map One(id) keeps only that entry", `Quick, () =>
     Alcotest.check(
