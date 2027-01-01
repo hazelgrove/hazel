@@ -92,6 +92,8 @@ let binding_slots = (info: Info.t) => {
     | None => values_of(p) @ annotations(p)
     };
   switch (info) {
+  /* A theorem names a hypothesis, never a value or type use site. */
+  | InfoHyp(_) => []
   | InfoPat({ user_term, _ }) => values(user_term)
   | InfoMPat({ user_term, _ }) => values(MPat.to_pat(user_term))
   | InfoTPat({ user_term, _ }) => types(type_names(~params=true, user_term))
@@ -100,7 +102,6 @@ let binding_slots = (info: Info.t) => {
   | InfoLabel(_)
   | InfoMod(_)
   | InfoSig(_)
-  | InfoHyp(_)
   | InfoDrv(_)
   | Secondary(_) => raise(Failure("Expected a pattern"))
   };

@@ -152,10 +152,8 @@ let gen_string_literal: QCheck.Gen.t(string) =
   QCheck.Gen.(
     let* ascii =
       string_small_of(
-        oneof_weighted([
-          (9, char_range('a', 'z')),
-          (1, oneof_list(['`', '*', '_', '\n'])),
-        ]),
+        /* One draw per character keeps the quick grammar sample stable. */
+        oneof_list(String.to_list("abcdefghijklmnopqrstuvwxyz`*_\n")),
       );
     let+ extra = nonascii_name_suffix;
     ascii ++ extra

@@ -3855,16 +3855,17 @@ let rec project = (~original, ~records, completed) => {
    A hole gives its spaces back when it disappears on commit. In the
    virtual program they are still held by the hole, so leave those new
    spaces out of the view, without planning a different completion. */
-let virtual_segment = (source, landed) =>
-  if (Segment.exists_deep(
-        source,
-        ~f=
-          fun
-          | Piece.Grout(g) => g.spaces > 0
-          | Secondary(_)
-          | Tile(_)
-          | Projector(_) => false,
-      )) {
+let virtual_segment = (source, landed) => {
+  /* exists_deep walks tile children. Projector syntax can hold spaces
+     of its own, just as in Segment.without_owed_spaces_here. */
+  let rec owes = (p: Piece.t) =>
+    switch (p) {
+    | Grout(g) => g.spaces > 0
+    | Projector(pr) => Segment.exists_deep([pr.syntax], ~f=owes)
+    | Secondary(_)
+    | Tile(_) => false
+    };
+  if (Segment.exists_deep(source, ~f=owes)) {
     let original =
       Hash_set.of_list((module Id.Key), Segment.IDs.all(source));
     Segment.map_deep(
@@ -3882,7 +3883,7 @@ let virtual_segment = (source, landed) =>
   } else {
     landed;
   };
-
+};
 let visible = (seg, result) => {
   ...result,
   completed_seg: virtual_segment(seg, result.completed_seg),
