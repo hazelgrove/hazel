@@ -368,10 +368,7 @@ module Update = {
               );
             let* new_editor =
               // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-              {
-                ...cell.editor,
-                editor,
-              }
+              CellEditor.Model.with_editor(editor, cell).editor
               |> CodeSelectable.Update.update(~settings, action);
             {
               ...model,

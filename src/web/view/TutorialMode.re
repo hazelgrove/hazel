@@ -163,10 +163,10 @@ module Update = {
       | Some(action) =>
         let editor =
           Tutorial.main_editor_of_state(~selection=pos, model.editors);
+        let cell = Tutorial.get_stitched(pos, model.cells);
         let* new_editor =
           // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-          editor
-          |> CodeSelectable.Model.mk
+          CellEditor.Model.with_editor(editor, cell).editor
           |> CodeSelectable.Update.update(~settings, action);
         {
           ...model,

@@ -374,10 +374,14 @@ module Update = {
       | Some(action) =>
         let editor =
           CodeExercise.main_editor_of_state(~selection=pos, model.editors);
+        let cell =
+          switch (CodeExercise.get_stitched(pos, model.cells)) {
+          | cell_editor => cell_editor
+          | exception (Failure(_)) => CellEditor.Model.mk(editor)
+          };
         let* new_editor =
           // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-          editor
-          |> CodeSelectable.Model.mk
+          CellEditor.Model.with_editor(editor, cell).editor
           |> CodeSelectable.Update.update(~settings, action);
         {
           ...model,
