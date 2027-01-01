@@ -853,6 +853,18 @@ module Local = {
           ),
         )
       | None =>
+        /* A trailing note must not absorb a retained token, including a
+           delimiter of the surrounding form. Reuse an existing break. */
+        let rec code_follows = rs =>
+          switch (Relatives.pop(Right, rs)) {
+          | None => false
+          | Some((p, rest)) =>
+            Piece.is_gap(p) || Piece.is_space(p)
+              ? code_follows(rest) : !Piece.is_linebreak(p)
+          };
+        let segment =
+          code_follows(z.relatives)
+            ? Segment.before_close(segment) : segment;
         let kept = EditIdentity.reuse(z.selection.content, segment);
         /* Reused code keeps its own probes. Don't attach submitted
            probes to discarded ids. Projector contents aren't indexed

@@ -5377,6 +5377,16 @@ let whitespace_normalization_tests = (
         );
       },
     ),
+    test_case("a replacement note leaves the original body live", `Quick, () =>
+      check_rendered_exact(
+        "retained body",
+        "let x = 2 # note\nin x",
+        apply_and_render(
+          "let x = 1 in x",
+          Update(Definition, "x", "2 # note\n"),
+        ),
+      )
+    ),
     test_case(
       "top-level comment secondaries are preserved",
       `Quick,
