@@ -313,9 +313,6 @@ let reload_law =
         ++ QCheck_Util.fuzz_whitespace(choices, text)
         ++ ") in\n^^probe_table(^^fold(x)) + (^^fold(^^probe(2) + ^^fold(1)))";
       let original = parse(source);
-      QCheck.assume(
-        String.equal(PersistentZipper.to_string(original), source),
-      );
       let save = PersistentZipper.persist_changed(~original);
       let reloaded = parse(source);
       let reordered = ZipperBase.update_manuals(List.rev, reloaded);
@@ -361,9 +358,7 @@ let draw = (p: Piece.projector) => {
 /* A projector that survives printing must draw on the printed term. */
 let draws_on = (kind, model, term: Exp.t) => {
   let printed =
-    ExpToSegment.exp_to_segment(
-      ~ctx=ExpToSegment.in_scope_everywhere,
-      ~settings=ExpToSegment.Settings.editable(~inline=true),
+    QCheck_Util.editable_segment(
       Exp.fresh(
         Projector(
           {
@@ -374,6 +369,13 @@ let draws_on = (kind, model, term: Exp.t) => {
         ),
       ),
     );
+  let plain = MakeTerm.go(QCheck_Util.editable_segment(term)).term;
+  check(
+    bool,
+    "same operand",
+    true,
+    Test_MenhirFuzz.equal_terms(plain, MakeTerm.go(printed).term),
+  );
   switch (printed) {
   | [Projector(p)] =>
     check(string, "saved model", model, p.model);
@@ -389,6 +391,40 @@ let draws_on = (kind, model, term: Exp.t) => {
   | _ => false
   };
 };
+
+let control_samples =
+  IdTagged.FreshGrammar.Exp.[int(1), float(1.), bool(true), string("x")];
+
+/* A saved control can still draw exactly when a fresh one would
+   accept the displayed value. Either way the operand must survive. */
+let controls_follow_value = value => {
+  let plain = MakeTerm.go(QCheck_Util.editable_segment(value)).term;
+  List.for_all(
+    [ProjectorCore.Kind.Slider, SliderF, Checkbox, TextArea],
+    ~f=kind => {
+      let (module P) = ProjectorInit.to_module(kind);
+      let model =
+        List.find_map_exn(control_samples, ~f=sample => P.init(Exp(sample)));
+      Bool.equal(
+        draws_on(kind, model, value),
+        Option.is_some(P.init(Exp(plain))),
+      )
+      || QCheck.Test.fail_report(ProjectorCore.Kind.name(kind));
+    },
+  );
+};
+
+let control_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=150,
+    "controls_follow_value",
+    QCheck.make(
+      ~print=QCheck_Util.show_core_exp,
+      Test_Abbreviate.source_atom,
+    ),
+    controls_follow_value,
+  );
 
 let on_any_term =
   test_case(
@@ -449,7 +485,8 @@ let on_any_term =
 
 let tests = (
   "Projector edits",
-  [on_any_term, ...reload_law]
+  control_law
+  @ [on_any_term, ...reload_law]
   @ [
     case_(
       "single card can be changed repeatedly",

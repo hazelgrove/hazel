@@ -545,12 +545,12 @@ let gen_text =
     )
   );
 
-/* Mix split cases with repeated copies of a hole and a folded function. */
+/* Give shards of cases and lists the same pool of IDs, alongside repeated holes and folds. */
 let gen_pieces = {
   let ids = List.init(3, ~f=_ => Util.Id.mk());
-  let whole =
+  let whole = text =>
     lazy(
-      exp_to_seg(parse("case 1 end"))
+      exp_to_seg(parse(text))
       |> List.find_map_exn(
            ~f=
              fun
@@ -560,7 +560,8 @@ let gen_pieces = {
              | Projector(_) => None,
          )
     );
-  let tile = (id, shards): Piece.t => {
+  let forms = [whole("case 1 end"), whole("[1]")];
+  let tile = (whole, id, shards): Piece.t => {
     let whole = Lazy.force(whole);
     Tile({
       ...whole,
@@ -576,7 +577,12 @@ let gen_pieces = {
       oneof_weighted([
         (
           6,
-          map2(tile, int_range(0, 2), oneof_list([[0], [1], [0, 1]])),
+          map3(
+            tile,
+            oneof_list(forms),
+            int_range(0, 2),
+            oneof_list([[0], [1], [0, 1]]),
+          ),
         ),
         (2, map(_ => Lazy.force(fold), return())),
         (1, return(hole)),
