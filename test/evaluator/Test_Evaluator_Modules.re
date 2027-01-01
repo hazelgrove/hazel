@@ -1792,9 +1792,9 @@ let check_incomparable = (~blocked, program) => {
   };
 };
 
-let test_type_member_equality =
+let test_open_member_label =
   test_case(
-    "Module equality needs matching type members, also through ?",
+    "Module equality waits for a label in a type member",
     `Quick,
     () => {
       /* The two completions of this label give different answers. */
@@ -1810,6 +1810,14 @@ let test_type_member_equality =
         ~blocked=false,
         {|({type T=(b=Int)}:?) == ({type T=(a=Int)}:?)|},
       );
+    },
+  );
+
+let test_type_member_mismatch =
+  test_case(
+    "Module equality distinguishes failed casts from incompatible types",
+    `Quick,
+    () => {
       /* A failed cast blocks the comparison itself. */
       List.iter(
         [
@@ -1837,6 +1845,14 @@ let test_type_member_equality =
         ],
         ~f=check_incomparable(~blocked=false),
       );
+    },
+  );
+
+let test_type_member_equality =
+  test_case(
+    "Module equality needs matching type members, also through ?",
+    `Quick,
+    () => {
       List.iter(
         [
           {|let m = {type U=Int;type T=U} in (m:?) == ({type U=Int;type T=Int}:?)|},
@@ -2159,6 +2175,8 @@ let tests = (
     retained_type_stepper_regression,
     retained_type_visibility,
     test_empty_module,
+    test_open_member_label,
+    test_type_member_mismatch,
     test_type_member_equality,
     test_payload_equality,
     test_equal_module_values,
