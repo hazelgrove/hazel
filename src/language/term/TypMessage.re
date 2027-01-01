@@ -605,7 +605,7 @@ let all_ids = (ty: t): list(Id.t) => {
   let _: t =
     map_term(
       ~f_typ=
-        TypWalk.once((continue, t) => {
+        (continue, t) => {
           switch (written_term(t)) {
           | Sum(variants) =>
             List.iter(
@@ -619,7 +619,7 @@ let all_ids = (ty: t): list(Id.t) => {
           | _ => ()
           };
           continue(t);
-        }),
+        },
       ty,
     );
   ids^;

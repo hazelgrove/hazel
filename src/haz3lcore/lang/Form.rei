@@ -25,9 +25,6 @@ let is_potential_token: Token.t => bool;
 let tokens_of_run: string => list(Token.t);
 /* The quoted texts and runs from Language.QuotedText.split, as tokens. */
 let exposed_tokens: list(string) => list(Token.t);
-/* Run [f] and return its result with the number of bytes examined by
-   [is_potential_token] and [tokens_of_run] during the call. */
-let with_tokens_of_run_work: (unit => 'a) => ('a, int);
 let is_annoying_delim: string => bool;
 /* Returns a list of all strings which are proper prefixes of
  * a non-leading alphanumeric concave delimiter of a compount form.
