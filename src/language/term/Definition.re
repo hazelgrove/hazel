@@ -986,6 +986,8 @@ and as_argument = (s, p: path) =>
       }
     | None => p
     };
+  /* Only a product type supplies tuple entries. Any other path already
+     represents the entire argument. */
   | _ => p
   }
 and arguments
