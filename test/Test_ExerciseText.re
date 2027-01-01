@@ -509,7 +509,7 @@ let edited_law =
   );
 
 let projector_law = {
-  let programs = [|"^^probe(1)", "^^fold(1)"|];
+  let programs = [|"^^probe(1)", "^^fold(1)", "^^probe(f(x))"|];
   QuickAndSlow.law(
     ~quick=3,
     ~count=100,
@@ -630,6 +630,13 @@ let edit_tests = {
       edit("test 1 end", 3, Destruct(Local(Left, ByChar))),
     ),
     check_edit("expand a fold", "^^fold(1)", expanded),
+    /* The probe is on the remaining ')' but reload puts it on 'fx'.
+       Both placements print the same trigger and have the same model. */
+    check_edit(
+      "move a manual probe on reload",
+      "^^probe(fx))",
+      edit("^^probe(f(x))", 2, Destruct(Local(Left, ByChar))),
+    ),
     check_edit("change manual probe display", "^^probe(1)", () => {
       let before = Test_Undo.with_probe();
       let after =
