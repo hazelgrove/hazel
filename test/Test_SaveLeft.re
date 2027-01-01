@@ -8,15 +8,19 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 
 let with_clean_store = TestStore.with_clean_store;
 
-let run = (m: History.Model.t, action: Page.Update.t): History.Model.t =>
+let run_with_schedule =
+    (~schedule_action, m: History.Model.t, action: Page.Update.t)
+    : History.Model.t =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
-    ~schedule_action=_ => (),
+    ~schedule_action,
     action,
     m,
   ).
     model;
+let run = (m: History.Model.t, action: Page.Update.t): History.Model.t =>
+  run_with_schedule(~schedule_action=_ => (), m, action);
 let run_all = (m, actions) => List.fold(actions, ~init=m, ~f=run);
 
 /* As on a page load: the slide each mode opens at first, unless stored. */
@@ -1337,13 +1341,15 @@ let undo_pending_dispatch =
     let defer = Agent.Update.defer_dispatch_send;
     let saved = defer^;
     let callback = ref(() => ());
+    let scheduled = ref([]);
     defer := (f => callback := f);
     let sent =
       Exn.protect(
         ~finally=() => defer := saved,
         ~f=
           () =>
-            run(
+            run_with_schedule(
+              ~schedule_action=a => scheduled := scheduled^ @ [a],
               start,
               agent_action(
                 SendMessage(Message.Utils.mk_user_message("hi"), id),
@@ -1351,7 +1357,14 @@ let undo_pending_dispatch =
             ),
       );
     let restored = run_all(sent, [switch_mode(Tutorial), undo]);
+    scheduled := [];
     callback^();
+    check(
+      list(string),
+      "deferred callback schedules DispatchSend",
+      [Page.Update.show(agent_action(DispatchSend(id)))],
+      List.map(~f=Page.Update.show, scheduled^),
+    );
     check(
       bool,
       "dispatch still pending",
