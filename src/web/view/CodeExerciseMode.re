@@ -467,8 +467,12 @@ module Update = {
       );
 
     EvalRequest.send(
-      requests, ~pos_of_key=CodeExercise.pos_of_key, ~dispatch=(pos, action) =>
-      schedule_action(Editor(pos, ResultAction(action)))
+      requests,
+      ~pos_of_key=CodeExercise.pos_of_key,
+      ~asked=pos => CodeExercise.get_stitched(pos, cells).result.asked,
+      ~dispatch=
+        (pos, action) =>
+          schedule_action(Editor(pos, ResultAction(action))),
     );
 
     /* The cells have calculated the editors that they were given above. */

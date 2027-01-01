@@ -423,8 +423,14 @@ module Update = {
     EvalRequest.send(
       requests,
       ~pos_of_key=DerivationExercise.pos_of_key,
-      ~dispatch=(pos, action) =>
-      schedule_action(Editor(pos, ResultAction(action)))
+      ~asked=
+        pos =>
+          Option.bind(DerivationExercise.get_stitched_opt(pos, cells), ~f=c =>
+            c.result.asked
+          ),
+      ~dispatch=
+        (pos, action) =>
+          schedule_action(Editor(pos, ResultAction(action))),
     );
     /* The cells have calculated the editors that they were given above. */
     let editors =

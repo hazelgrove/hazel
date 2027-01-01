@@ -1193,7 +1193,12 @@ module Update = {
         );
       let dispatch = (_key, action) =>
         schedule_action(CellAction(ResultAction(action)));
-      EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
+      EvalRequest.send(
+        requests,
+        ~pos_of_key=Fn.id,
+        ~asked=_ => new_ed.result.asked,
+        ~dispatch,
+      );
       let new_sp =
         ListUtil.put_nth(
           model.current,

@@ -542,7 +542,14 @@ module Update = {
       | "theorem" => schedule_action(Theorem(ResultAction(action)))
       | _ => failwith("invalid key")
       };
-    EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
+    let asked =
+      fun
+      | "prelude" => prelude.result.asked
+      | "lemmas" => lemmas.result.asked
+      | "theorem" => theorem.result.asked
+      /* Worker keys are open strings; only these three cells exist here. */
+      | _ => None;
+    EvalRequest.send(requests, ~pos_of_key=Fn.id, ~asked, ~dispatch);
 
     {
       ...model,

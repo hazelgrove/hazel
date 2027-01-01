@@ -653,6 +653,7 @@ module Session = {
 
   /* A reply queued before a redefinition cannot advance the hidden goal. */
   let reply_to_hidden_goal = () => {
+    Web.WorkerClient.cancel();
     let open_goal = Mode.Model.of_spec(spec) |> calculate(~is_edited=true);
     let id = Option.value_exn(open_goal.cells.theorem.result.asked);
     let hidden =
@@ -665,6 +666,25 @@ module Session = {
       }
       |> calculate(~is_edited=true);
     check(bool, "goal hidden", true, refused(hidden));
+    let batch_keys =
+      Option.value_map(
+        Web.WorkerClient.latest_request^,
+        ~default=[],
+        ~f=(latest: Web.WorkerClient.latest) =>
+        List.map(latest.request.batch, ~f=fst)
+      );
+    check(
+      bool,
+      "hidden goal excluded from worker batch",
+      false,
+      List.mem(batch_keys, "theorem", ~equal=String.equal),
+    );
+    check(
+      bool,
+      "unchanged visible prelude stays in worker batch",
+      true,
+      List.mem(batch_keys, "prelude", ~equal=String.equal),
+    );
     let delivered =
       Mode.Update.update(
         ~settings,

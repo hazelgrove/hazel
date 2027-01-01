@@ -1002,6 +1002,10 @@ let regressions = [
   example("Repasting a hinted test", repaste({|hint "a" test false end|})),
   example("Repasting a theorem", repaste("theorem t = true in 1")),
   example(
+    "Repasting a variable updates a probe's captured binding",
+    repaste(~prefix="let ", ~suffix=" = 5 in ^^probe(x + 2)", "x"),
+  ),
+  example(
     ~speed=`Slow,
     "Repasting a call changes the probe stack",
     [

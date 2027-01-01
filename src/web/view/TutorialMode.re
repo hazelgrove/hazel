@@ -242,8 +242,12 @@ module Update = {
         model.cells,
       );
     EvalRequest.send(
-      requests, ~pos_of_key=Tutorial.pos_of_key, ~dispatch=(pos, action) =>
-      schedule_action(Editor(pos, ResultAction(action)))
+      requests,
+      ~pos_of_key=Tutorial.pos_of_key,
+      ~asked=pos => Tutorial.get_stitched(pos, cells).result.asked,
+      ~dispatch=
+        (pos, action) =>
+          schedule_action(Editor(pos, ResultAction(action))),
     );
     /* The cells have calculated the editors that they were given above. */
     let editors =
