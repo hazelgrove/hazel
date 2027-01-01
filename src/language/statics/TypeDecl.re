@@ -261,6 +261,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
           switch (term) {
           | Prod(es) => Some(es)
           | Path(Literal(_)) => Some([])
+          /* Only a product or literal tells its shape here. For any other path
+             the type determines whether it has fields. */
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
