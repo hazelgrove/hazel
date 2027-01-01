@@ -466,7 +466,7 @@ let bindings_are_warned_of =
 
 let lifted = {
   open QCheck.Gen;
-  let* name = MenhirParser.AST.gen_ident(~minimal_idents=true);
+  let* name = oneof_list(["x", "y"]);
   let* depth = int_range(1, 6);
   let+ used = bool;
   let label = Printf.sprintf("(%s=%s)", name);

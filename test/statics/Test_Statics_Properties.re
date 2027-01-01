@@ -1,18 +1,35 @@
 open Language;
 open Test_Statics_Prelude;
 
-/* Statics finishes even on broken programs. Any exception fails the law. */
-let statics_finishes = exp => {
-  ignore(statics(exp));
-  true;
+/* Every program elaborates and has static information at its root. */
+let statics_covers_root = exp => Id.Map.mem(statics(exp), Exp.rep_id(exp));
+
+/* The full grammar rarely calls a label builtin by name. Give those calls
+   arbitrary arguments, including holes and modules (see "Known fault"). */
+let label_calls = {
+  open MenhirParser.AST;
+  let call = {
+    open QCheck.Gen;
+    let* name =
+      oneof_list(["select_labels", "omit_labels", "project_labels"]);
+    let* arg = gen_exp_full();
+    let+ labels = list_size(int_range(1, 2), oneof_list(["x", "y"]));
+    ApExp(
+      Var(name),
+      TupleExp([arg, ...List.map(labels, ~f=l => Label(l))]),
+    );
+  };
+  QCheck_Util.core_exps(QCheck.make(~shrink=shrink_exp, call));
 };
 
-/* The whole grammar, and larger programs of arb_exp. Only those call the
-   builtins that take labels. */
+/* As before the switch to full syntax, half the draws use the full
+   generator at its default depth. One of the 35 choices for the other
+   half was a call to a label builtin. */
 let any_programs = () =>
-  QCheck.oneof([
-    QCheck_Util.arb_exp_full(),
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+  QCheck.oneof_weighted([
+    (35, QCheck_Util.arb_exp_full()),
+    (34, QCheck_Util.arb_exp(~minimal_idents=true, 50)),
+    (1, label_calls),
   ]);
 
 let all_syntax = (~quick, ~count, ~aims=[], name, holds) =>
@@ -50,29 +67,37 @@ let statics_does_not_crash_full =
       },
     );
 
-/* Statics closes every signature where the type it is part of is well
-   formed (see open_signatures_of): checked here on generated programs, which
-   write signatures in annotations, ascriptions and aliases. */
-let qcheck_statics_outputs_closed_signatures =
-  QCheck.Test.make(
-    ~name="Statics leaves no open signature where a type is well formed",
-    ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
-    exp => {
-    switch (open_signatures_of(exp)) {
-    | [] => true
-    | found =>
-      QCheck.Test.fail_reportf(
-        "open signatures in: %s",
-        String.concat(~sep=", ", found),
-      )
-    }
-  });
+/* Statics closes every signature where its enclosing type is well formed. */
+let signatures_are_closed = exp =>
+  switch (open_signatures_of(exp)) {
+  | [] => true
+  | found =>
+    QCheck.Test.fail_reportf(
+      "open signatures in: %s",
+      String.concat(~sep=", ", found),
+    )
+  };
 
-let statics_of = (~ana=?, exp) =>
-  Statics.mk(~ana?, CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+/* An alias of a sum with a signature as payload, or of a recursive type with
+   one in its body. A random program seldom has a signature there, and each of
+   the two types is closed in a place of its own. */
+let signature_inside_type = {
+  open MenhirParser.AST;
+  let program = {
+    open QCheck.Gen;
+    let* signature = gen_signature_member(~size=2, ~fuel=2, ());
+    let+ ty =
+      oneof_list([
+        SumTyp([Variant("C", Some(signature))]),
+        RecType(VarTPat("T"), signature),
+        RecType(VarTPat("T"), ArrayType(signature)),
+      ]);
+    TyAlias(VarTPat("T"), ty, EmptyHole);
+  };
+  QCheck_Util.core_exps(QCheck.make(program));
+};
 
-/* Assert that `violations` finds nothing in the info map `exp` produces. */
+/* Statics must succeed before the assertion about its map can hold. */
 let check_no_violations =
     (
       ~violations: (Statics.Map.t, Language.Exp.t) => list('a),
@@ -246,7 +271,7 @@ let elaboration_laws =
       ~count=2000,
       ~slow_cases=any_programs(),
       "any expressions",
-      QCheck_Util.arb_exp_full(~fuel=2, ()),
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     );
 
 /* Info gives an inserted typfun's type but stores its body in elab_term.
@@ -264,13 +289,25 @@ type syn_disagreement = {
   fresh_ty: Typ.t,
 };
 
-let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
-  Printf.sprintf(
-    "%s: parent %s, fresh %s",
-    QCheck_Util.show_core_exp(sub),
-    QCheck_Util.show_core_typ(parent_ty),
-    QCheck_Util.show_core_typ(fresh_ty),
-  );
+let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) => {
+  let parent_s = QCheck_Util.show_core_typ(parent_ty);
+  let fresh_s = QCheck_Util.show_core_typ(fresh_ty);
+  if (String.equal(parent_s, fresh_s)) {
+    Printf.sprintf(
+      "%s: parent %s, fresh %s",
+      Exp.show(sub),
+      Typ.show(parent_ty),
+      Typ.show(fresh_ty),
+    );
+  } else {
+    Printf.sprintf(
+      "%s: parent %s, fresh %s",
+      QCheck_Util.show_core_exp(sub),
+      parent_s,
+      fresh_s,
+    );
+  };
+};
 
 /* The disagreements that no label builtin accounts for: a part that does not
    hold the call is excused nothing. */
@@ -457,14 +494,11 @@ let alias = (name, body) =>
 
 /* Each program under two type aliases of the names it uses, another expression
    as a theorem statement, checked against a type from outside. */
-let qcheck_types_resolved = (~name, ~count) =>
+let qcheck_types_resolved = (~name, ~count, ~exp_arb, ~prop_arb) =>
   QCheck.Test.make(
     ~name,
     ~count,
-    QCheck.pair(
-      QCheck_Util.arb_exp(~minimal_idents=true, 40),
-      QCheck_Util.arb_exp(~minimal_idents=true, 10),
-    ),
+    QCheck.pair(exp_arb, prop_arb),
     ((exp, prop)) => {
       let program =
         alias(
@@ -472,7 +506,12 @@ let qcheck_types_resolved = (~name, ~count) =>
           alias("A", Exp.fresh(Theorem(Hyp.fresh(Var("t")), prop, exp))),
         );
       let (info_map, _) =
-        statics_of(~ana=Typ.fresh(Var(TyVar.of_written("JSON"))), program);
+        Statics.mk(
+          ~ana=Typ.fresh(Var(TyVar.of_written("JSON"))),
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          program,
+        );
       switch (unresolved_types(info_map)) {
       | [] => true
       | unresolved =>
@@ -776,7 +815,8 @@ let recursive_equality_checks =
    builtins' constructors, and variables such as modules. Returns the names of
    the constructors that are neither declared nor marked. */
 let unmarked_undeclared =
-    (info_map: Statics.Map.t, exp: Language.Exp.t): list(string) => {
+    (~parameter, ~checked, info_map: Statics.Map.t, exp: Language.Exp.t)
+    : list(string) => {
   let declared = ref(String.Set.empty);
   let f_typ = (continue, t: Typ.t) => {
     switch (t.term) {
@@ -797,23 +837,34 @@ let unmarked_undeclared =
   let unmarked = ref([]);
   let look = (~may_be_variable, name, id) =>
     switch (Statics.Map.lookup(id, info_map)) {
-    | None => ()
+    | None => Alcotest.failf("missing information for %s", name)
     | Some(info) =>
-      let ctx = Info.ctx_of(info);
-      /* Under an inserted label, the marks are on what the label is put on. */
-      let marks = Info.marks_of(Info.pre_labeled_info(info));
-      let is_declared =
-        Set.mem(declared^, name)
-        || Option.is_some(Ctx.lookup_ctr(ctx, name))
-        || may_be_variable
-        && Option.is_some(Ctx.lookup_var(ctx, name));
-      let is_marked =
-        List.exists(
-          [Mark.FreeConstructor(name), ExpectedSignatureName], ~f=mark =>
-          List.mem(marks, mark, ~equal=equal_mark)
-        );
-      if (!is_declared && !is_marked) {
-        unmarked := [name, ...unmarked^];
+      /* Under an inserted label, inspect the original occurrence. */
+      let info = Info.pre_labeled_info(info);
+      switch (info) {
+      /* In module M(C), MPat.parameter makes C a variable binding.
+         Inside a pattern such as Some(C), C remains a constructor. */
+      | InfoPat({ user_term: { term: Var(_), _ }, _ }) => parameter()
+      /* All other occurrences need either a declaration or a mark. */
+      | _ =>
+        let ctx = Info.ctx_of(info);
+        let marks = Info.marks_of(info);
+        let is_declared =
+          Set.mem(declared^, name)
+          || Option.is_some(Ctx.lookup_ctr(ctx, name))
+          || may_be_variable
+          && Option.is_some(Ctx.lookup_var(ctx, name));
+        let is_marked =
+          List.exists(
+            [Mark.FreeConstructor(name), ExpectedSignatureName], ~f=mark =>
+            List.mem(marks, mark, ~equal=equal_mark)
+          );
+        if (!is_declared) {
+          checked();
+          if (!is_marked) {
+            unmarked := [name, ...unmarked^];
+          };
+        };
       };
     };
   let f_exp = (continue, e: Language.Exp.t) => {
@@ -838,21 +889,61 @@ let unmarked_undeclared =
   unmarked^;
 };
 
-let qcheck_undeclared_constructors_are_marked =
-  QCheck.Test.make(
-    ~name="Every constructor that nothing declares is marked where it stands",
-    ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
-    exp => {
-      check_no_violations(
-        ~violations=unmarked_undeclared,
-        ~show=Fn.id,
-        ~msg="no undeclared constructor is without a mark",
-        exp,
-      );
-      true;
-    },
+/* Every undeclared constructor carries its error at its own site. */
+let undeclared_constructors_are_marked = (~parameter, ~checked, exp) => {
+  check_no_violations(
+    ~violations=unmarked_undeclared(~parameter, ~checked),
+    ~show=Fn.id,
+    ~msg="no undeclared constructor is without a mark",
+    exp,
   );
+  true;
+};
+
+let statics_laws = {
+  let parameter = QuickAndSlow.aim("capitalized module parameters");
+  let checked =
+    QuickAndSlow.aim(~minimum=50, "undeclared constructors checked");
+  let law = (~quick, ~aims=[], name, holds) =>
+    QuickAndSlow.law(
+      ~aims,
+      ~quick,
+      /* Deep modules cost more than shallow terms, even when very
+         few of the latter contain a constructor worth checking. */
+      ~parts=20,
+      ~count=1000,
+      ~slow_cases=QCheck_Util.arb_exp_full(),
+      name,
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+      holds,
+    );
+  law(
+    ~quick=10,
+    "Statics does not crash and covers the root",
+    statics_covers_root,
+  )
+  @ law(
+      ~quick=100,
+      ~aims=[parameter, checked],
+      "Every constructor that nothing declares is marked where it stands",
+      undeclared_constructors_are_marked(
+        ~parameter=() => QuickAndSlow.reach(parameter),
+        ~checked=() => QuickAndSlow.reach(checked),
+      ),
+    )
+  @ law(
+      ~quick=10,
+      "Statics leaves no open signature where a type is well formed",
+      signatures_are_closed,
+    )
+  @ QuickAndSlow.law(
+      ~quick=40,
+      ~count=500,
+      "Statics leaves no open signature inside a sum or a recursive type",
+      signature_inside_type,
+      signatures_are_closed,
+    );
+};
 
 /* The elaboration of `exp`, checked again, has just the type recorded. */
 let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
@@ -1096,13 +1187,17 @@ let tests = (
       qcheck_types_resolved(
         ~name="Statics resolves every type to the bindings it names",
         ~count=15,
+        ~exp_arb=QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+        ~prop_arb=QCheck_Util.arb_exp_full(~fuel=2, ~size=3, ()),
       ),
     ),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Slow,
       qcheck_types_resolved(
         ~name="Statics resolves every type to the bindings it names, more",
-        ~count=3000,
+        ~count=1000,
+        ~exp_arb=QCheck_Util.arb_exp_full(),
+        ~prop_arb=QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
       ),
     ),
     module_interface_preservation,
@@ -1379,8 +1474,9 @@ f|},
         );
       },
     ),
-    QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
-    QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
+  ]
+  @ statics_laws
+  @ [
     member_types(
       `Quick,
       "Each member recovers its type without the enclosing signature",
@@ -1471,13 +1567,7 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
       ],
     ),
   ]
-  @ all_syntax(
-      ~quick=30,
-      ~count=3000,
-      "Statics does not crash",
-      statics_finishes,
-    )
-  /* Complete clients must check. */
+  /* A complete client must have no static errors. */
   @ Programs.hidden_law(
       ~quick=2,
       ~count=100,
