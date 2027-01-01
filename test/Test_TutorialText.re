@@ -348,6 +348,21 @@ let export_tests =
       },
     ),
     test_case(
+      "a blank prompt uses the inline instructions",
+      `Quick,
+      () => {
+        let prompt = source =>
+          Lazy.force(TutorialText.lesson_of(0, ("sample.hzt", source)).spec).
+            prompt;
+        check(
+          string,
+          "instructions",
+          prompt("@code\n1"),
+          prompt("@prompt\n\n@code\n1"),
+        );
+      },
+    ),
+    test_case(
       "a blank lesson test still passes",
       `Quick,
       () => {
