@@ -96,6 +96,76 @@ let tests = (
       )
     ),
     test_case(
+      "Resizing a nested projector preserves the prefix and reflows the suffix",
+      `Quick,
+      () => {
+        let seg =
+          PersistentZipper.parse_text(
+            ~source="measurement",
+            ~root=Exp,
+            "let x = 1 in\nx + (^^fold(2)) +\n3",
+          )
+          |> Option.value_exn
+          |> Zipper.zip;
+        let id =
+          switch (Segment.frame_projector_ids(seg)) {
+          | [id] => id
+          | _ => fail("expected one fold")
+          };
+        let first = List.find_map_exn(seg, ~f=Piece.is_tile);
+        let measure = (seg, vertical, drawers) => {
+          let shapes =
+            Id.Map.singleton(
+              id,
+              ProjectorCore.Shape.{
+                horizontal: 7,
+                vertical,
+              },
+            );
+          let result = Measured.of_program_segment(seg, shapes, drawers);
+          let fresh = Measured.of_segment(seg, shapes, drawers);
+          /* A fresh measurement mints its own synthetic row endings. */
+          let geometry = (m: Measured.t) => (
+            m.tiles,
+            m.grout,
+            m.secondary,
+            m.projectors,
+            m.rows,
+            List.map(m.piece_rows, ~f=List.length),
+          );
+          check(
+            bool,
+            "same positions and rows as a fresh measurement",
+            true,
+            Poly.equal(geometry(result), geometry(fresh)),
+          );
+          result;
+        };
+        let inline = measure(seg, Inline, Id.Map.empty);
+        let block = measure(seg, Block(3), Id.Map.empty);
+        check(
+          bool,
+          "earlier tile keeps its measurements",
+          true,
+          phys_equal(
+            Measured.find_shards(first, inline),
+            Measured.find_shards(first, block),
+          ),
+        );
+        check(
+          bool,
+          "block pushes later text down",
+          true,
+          Measured.total_rows(block) > Measured.total_rows(inline),
+        );
+        ignore(measure(seg, Tab(2), Id.Map.empty));
+        ignore(measure(seg, Block(3), Id.Map.singleton(first.id, 4)));
+        let splice = [Piece.mk_splice(seg)];
+        ignore(measure(splice, Inline, Id.Map.empty));
+        ignore(measure(splice, Block(3), Id.Map.empty));
+      },
+    ),
+    test_case(
       "Measured misses on a different key",
       `Quick,
       () => {

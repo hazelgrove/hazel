@@ -1244,6 +1244,15 @@ two measurements before fonts settled gave the same row height and
 column width in different records. Comparing those dimensions by value
 lets the editor reuse the text until the font metrics really change.
 
+A livelit near the end of a slide can make the editor measure thousands
+of lines twice. Tree changes size when type information arrives. For
+the same source segment, the editor now keeps the measurements up to
+the first top-level piece containing a projector or splice. It keeps
+the unfinished row too. Measure the rest again, since a tab can add
+lines at the next line break. If a drawer reserves rows, measure from
+the start. Compare the positions with a fresh layout after resizing
+a nested projector and opening a drawer above it.
+
 When the handler is fast but the next frame is late, profile the main
 thread between those events. For Tree, even clearing a nonexistent
 completion could invalidate syntax. Matching probe selectors against the

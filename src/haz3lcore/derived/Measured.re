@@ -357,8 +357,26 @@ module MkDeferredLinebreaks = () => {
   let of_secondary = (): int => 1 + consume();
 };
 
+/* A projector can resize once statics are available. Everything before
+   its enclosing top-level piece has the same measurements, including
+   the unfinished row. A splice measures its own content with the same
+   shape map, so stop before it too. */
+let rec uses_shapes = (p: Piece.t) =>
+  switch (p) {
+  | Projector(_)
+  | Splice(_) => true
+  | Tile(t) =>
+    List.exists(t.children, ~f=child => List.exists(child, ~f=uses_shapes))
+  | Secondary(_)
+  | Grout(_) => false
+  };
+
+let program_prefix: PhysMemo.t(Segment.t, (measure_acc, Segment.t)) =
+  PhysMemo.create();
+
 let rec of_segment_inner =
         (
+          ~program=false,
           seg: Segment.t,
           shape_map: Id.Map.t(ProjectorCore.Shape.t),
           refractor_rows: Id.Map.t(int),
@@ -604,7 +622,31 @@ let rec of_segment_inner =
     map: empty,
     row_content: empty_row_content_,
   };
-  go(~top_level=true, initial_acc, seg).map;
+  /* Only projectors and refractors can defer linebreaks. Excluding both
+     from the prefix means the suffix always starts with an empty counter. */
+  let (start, rest) =
+    if (program
+        && !Id.Map.is_empty(shape_map)
+        && Id.Map.is_empty(refractor_rows)) {
+      PhysMemo.find_or_add(
+        program_prefix,
+        seg,
+        ~compute=() => {
+          /* Keep only the latest prefix, even if undo retains older segments. */
+          PhysMemo.clear(program_prefix);
+          let rec prefix = (acc, pieces) =>
+            switch (pieces) {
+            | [p, ...tail] when !uses_shapes(p) =>
+              prefix(of_piece(acc, p), tail)
+            | _ => (acc, pieces)
+            };
+          prefix(initial_acc, seg);
+        },
+      );
+    } else {
+      (initial_acc, seg);
+    };
+  go(~top_level=true, start, rest).map;
 };
 
 /* Separate LRU caches so small, high-churn callers (ProbeProj sample
@@ -639,7 +681,7 @@ let of_program_memo =
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=program_cache_bound,
     ((seg, shape_map, refractor_rows)) =>
-    of_segment_inner(seg, shape_map, refractor_rows)
+    of_segment_inner(~program=true, seg, shape_map, refractor_rows)
   );
 
 let of_segment =
