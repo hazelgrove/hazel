@@ -1120,7 +1120,12 @@ let gen = {
       )
     @ counters
     @ List.concat_map(Test_ModuleCallsDesign.programs, ~f=((_, rows)) =>
-        List.map(rows, ~f=(r: Test_ModuleCallsDesign.row) => r.program)
+        List.filter_map(rows, ~f=(r: Test_ModuleCallsDesign.row) =>
+          switch (r.gives) {
+          | Gives(_) => Some(r.program)
+          | Errors(_) => None
+          }
+        )
       );
   oneof([
     tuple_calls,

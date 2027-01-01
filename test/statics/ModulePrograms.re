@@ -267,7 +267,7 @@ A.n(f@<A.T>(A.s))|},
 type B = { let v : Int; module J : B } in fun (a : A) -> (a : B)|},
   ),
   (
-    `Slow,
+    `Quick,
     "negative literal in a type path",
     Says(
       "A call in a type needs a stable path. Give this argument a name with let first",
