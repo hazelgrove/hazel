@@ -4166,6 +4166,7 @@ let normalize_tests = (
             true,
             phys_equal(tail, original),
           );
+        /* Tail identity only applies to one unapplied name over a single-name tail. */
         | _ => fail("expected Y = X and X = Int to have names")
         };
       },
@@ -4191,8 +4192,10 @@ let normalize_tests = (
           check(typ, "Y refers to X", x, via_y);
           switch (Typ.names_of(via_y)) {
           | [{ name, args: [] }] => check(typ, "the alias", y, name)
+          /* Any other length or applied name violates the scope rule. */
           | _ => fail("only Y should name this occurrence")
           };
+        /* Only the recursive pair exposes the second occurrence under the binder. */
         | _ => fail("expected a recursive pair")
         };
       },
