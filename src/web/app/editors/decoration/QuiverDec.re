@@ -253,12 +253,6 @@ let flagpole_geometry =
   };
 };
 
-let anchor_attrs = (~left, ~top) => [
-  Attr.create("data-float-anchor-class", "code-container"),
-  Attr.create("data-float-local-top", Float.to_string(top)),
-  Attr.create("data-float-local-left", Float.to_string(left)),
-];
-
 let flagpole_view = (~font_metrics, ~row, ~col, ~caret_form, body) => {
   let { top, left, width, height }: DecUtil.fdims =
     flagpole_geometry(~font_metrics, ~row, ~col, ~caret_form);
@@ -273,7 +267,7 @@ let flagpole_view = (~font_metrics, ~row, ~col, ~caret_form, body) => {
       Attr.create("style", "visibility: hidden; top: 0; left: 0;"),
       Attr.create("data-float-min-top", "2"),
       Attr.create("data-float-local-bottom", Float.to_string(top +. height)),
-      ...anchor_attrs(~left, ~top),
+      ...FloatingElement.code_anchor(~left, ~top),
     ],
     [
       div(
@@ -340,7 +334,7 @@ let chip_view =
           Attr.classes(["quiver-chip-body"]),
           Attr.create("data-float-row", Int.to_string(row)),
           Attr.create("data-float-pass-through-above", "main"),
-          ...anchor_attrs(~left=x, ~top=y),
+          ...FloatingElement.code_anchor(~left=x, ~top=y),
         ],
         body,
       ),

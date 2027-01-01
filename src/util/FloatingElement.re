@@ -91,6 +91,15 @@
 
 open Js_of_ocaml;
 
+let code_anchor = (~left, ~top) => [
+  Virtual_dom.Vdom.Attr.create("data-float-anchor-class", "code-container"),
+  Virtual_dom.Vdom.Attr.create("data-float-local-top", Float.to_string(top)),
+  Virtual_dom.Vdom.Attr.create(
+    "data-float-local-left",
+    Float.to_string(left),
+  ),
+];
+
 /* Get a data attribute as a float */
 let get_data_float = (el: Js.t(Dom_html.element), name: string): float => {
   let value =
