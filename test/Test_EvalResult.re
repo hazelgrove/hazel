@@ -326,7 +326,12 @@ let test_errors_without_evaluation = () => {
   check(int, "with evaluation", 1, count(on));
   let edited =
     Test_Evaluator_Incremental.replace_int_lit(~from=0, ~to_=1, program);
-  let pending = calculate(~queue_worker=Some(_ => ()), on, edited);
+  let pending =
+    calculate(
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
+      on,
+      edited,
+    );
   let timed_out =
     Web.EvalResult.Update.update(
       ~settings=Web.Settings.Model.init,
@@ -334,7 +339,12 @@ let test_errors_without_evaluation = () => {
       pending,
     ).
       model;
-  let failed = calculate(~queue_worker=Some(_ => ()), timed_out, edited);
+  let failed =
+    calculate(
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
+      timed_out,
+      edited,
+    );
   let successful = calculate(on, edited);
   check(
     list(int),
@@ -442,7 +452,13 @@ let test_superseded_evaluation = () => {
   let requests = ref([]);
   let calculate =
     calculate(
-      ~queue_worker=Some(request => requests := [request, ...requests^]),
+      ~queue_worker=
+        Some(
+          request => {
+            requests := [request, ...requests^];
+            Web.WorkerClient.new_request_id();
+          },
+        ),
     );
   let update = (model, term, action) =>
     calculate(
@@ -544,7 +560,13 @@ module IncrementalSetting = {
     let request = ref(None);
     ignore(
       calculate(
-        ~queue_worker=Some(r => request := Some(r)),
+        ~queue_worker=
+          Some(
+            r => {
+              request := Some(r);
+              Web.WorkerClient.new_request_id();
+            },
+          ),
         ~incremental_eval,
         model,
         term,
