@@ -1847,6 +1847,54 @@ let incompatible_entry =
     );
   });
 
+let import_unmatched_exercises =
+  with_clean_store(() => {
+    let settings = Language.CoreSettings.on;
+    let proof = Exercise.id_of(spec_of(`Derivation));
+    let code = Exercise.id_of(spec_of(`Code));
+    let unknown = Haz3lcore.Id.mk();
+    let answer =
+      ExercisesMode.Store.load_exercise(
+        ~settings,
+        code,
+        spec_of(`Code),
+        ~instructor_mode=false,
+      );
+    let stored = id => HazelDB.kv_get(Store.key_to_string(Exercise(id)));
+    let warnings = ref([]);
+    let data =
+      ExercisesMode.Store.write_export({
+        cur_exercise: code,
+        exercise_data: [
+          (proof, answer),
+          (unknown, answer),
+          (code, answer),
+        ],
+      });
+    ExercisesMode.Store.import(
+      ~report=message => warnings := [message, ...warnings^],
+      data,
+      ~exercise_specs=ExerciseSettings.exercises,
+      ~settings,
+      ~instructor_mode=false,
+    );
+    let warning = id =>
+      "Could not import exercise " ++ Haz3lcore.Id.to_string(id) ++ ".";
+    check(
+      list(string),
+      "unmatched answers",
+      [warning(proof), warning(unknown)],
+      List.rev(warnings^),
+    );
+    check(option(string), "no replacement proof", None, stored(proof));
+    check(
+      bool,
+      "later answer restored",
+      true,
+      Option.is_some(stored(code)),
+    );
+  });
+
 let import_independent_exercises =
   with_clean_store(() => {
     let settings = Language.CoreSettings.on;
@@ -1909,6 +1957,7 @@ let quick = (name, f) => test_case(name, `Quick, f);
 let tests = (
   "SaveLeft",
   [
+    quick("skip unknown and mismatched answers", import_unmatched_exercises),
     quick("import exercises independently", import_independent_exercises),
     quick("reject incompatible local answers", incompatible_entry),
     quick("corrections reach existing answers", corrections_are_seen),

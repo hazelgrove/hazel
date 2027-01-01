@@ -58,35 +58,54 @@ module Model = {
     | Theorem(s) => s.id
     };
 
-  let unpersist_exercise =
+  let exercise_of_spec =
+      (~settings, ~instructor_mode, spec: exercise_spec): exercise =>
+    switch (spec) {
+    | Code(s) =>
+      Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
+    | Derivation(s) =>
+      Derivation(
+        DerivationExerciseMode.Model.of_spec(~settings, ~instructor_mode, s),
+      )
+    | Theorem(s) => Theorem(TheoremExerciseMode.Model.of_spec(s))
+    };
+
+  let restore_exercise =
       (
         ~settings,
         ~instructor_mode,
         spec: exercise_spec,
         persistent: persistent_exercise,
       )
-      : exercise =>
+      : option(exercise) =>
     switch (spec, persistent) {
-    | (Code(s), PCode(p)) => Code(CodeExerciseMode.Model.unpersist(s, p))
-    | (Code(s), _) =>
-      Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
+    | (Code(s), PCode(p)) =>
+      Some(Code(CodeExerciseMode.Model.unpersist(s, p)))
     | (Derivation(s), PDerivation(p)) =>
-      Derivation(
-        DerivationExerciseMode.Model.unpersist_exercise(
-          ~settings,
-          ~instructor_mode,
-          p,
-          s,
+      Some(
+        Derivation(
+          DerivationExerciseMode.Model.unpersist_exercise(
+            ~settings,
+            ~instructor_mode,
+            p,
+            s,
+          ),
         ),
       )
-    | (Derivation(s), _) =>
-      Derivation(
-        DerivationExerciseMode.Model.of_spec(~settings, ~instructor_mode, s),
-      )
     | (Theorem(s), PTheorem(p)) =>
-      Theorem(TheoremExerciseMode.Model.unpersist(s, p))
-    | (Theorem(s), _) => Theorem(TheoremExerciseMode.Model.of_spec(s))
+      Some(Theorem(TheoremExerciseMode.Model.unpersist(s, p)))
+    | (Code(_), PDerivation(_) | PTheorem(_))
+    | (Derivation(_), PCode(_) | PTheorem(_))
+    | (Theorem(_), PCode(_) | PDerivation(_)) => None
     };
+
+  /* Opening an exercise needs a default. Import must leave existing work
+     alone if the answer belongs to a different kind of exercise. */
+  let unpersist_exercise = (~settings, ~instructor_mode, spec, persistent) =>
+    restore_exercise(~settings, ~instructor_mode, spec, persistent)
+    |> Option.value_or_thunk(~default=() =>
+         exercise_of_spec(~settings, ~instructor_mode, spec)
+       );
 
   let unpersist = (~settings, ~instructor_mode, persistent: persistent) => {
     let exercises =
@@ -105,18 +124,6 @@ module Model = {
       exercises,
     };
   };
-
-  let exercise_of_spec =
-      (~settings, ~instructor_mode, spec: exercise_spec): exercise =>
-    switch (spec) {
-    | Code(s) =>
-      Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
-    | Derivation(s) =>
-      Derivation(
-        DerivationExerciseMode.Model.of_spec(~settings, ~instructor_mode, s),
-      )
-    | Theorem(s) => Theorem(TheoremExerciseMode.Model.of_spec(s))
-    };
 
   let get_current = (m: t) => List.nth_exn(m.exercises, m.current);
 
@@ -323,20 +330,30 @@ module Store = {
     let exercise_export = read_export(data);
     (~settings, ~instructor_mode) => {
       StoreExerciseKey.save(exercise_export.cur_exercise);
-      List.iter(exercise_export.exercise_data, ~f=((key, value)) =>
-        switch (decode_exercise(value)) {
-        | None =>
-          report("Could not import exercise " ++ Id.to_string(key) ++ ".")
-        | Some(value) =>
-          let spec =
-            List.find_exn(exercise_specs, ~f=spec =>
-              Id.equal(Model.id_of_spec(spec), key)
-            );
-          save_exercise(
-            value
-            |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
-          );
-        }
+      List.iter(
+        exercise_export.exercise_data,
+        ~f=((key, value)) => {
+          let restored =
+            List.find(exercise_specs, ~f=spec =>
+              Id.equal(Exercise.id_of(spec), key)
+            )
+            |> Option.bind(~f=spec =>
+                 decode_exercise(value)
+                 |> Option.bind(
+                      ~f=
+                        Model.restore_exercise(
+                          ~settings,
+                          ~instructor_mode,
+                          spec,
+                        ),
+                    )
+               );
+          switch (restored) {
+          | None =>
+            report("Could not import exercise " ++ Id.to_string(key) ++ ".")
+          | Some(exercise) => save_exercise(exercise)
+          };
+        },
       );
     };
   };
