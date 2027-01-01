@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 CLOCK = re.compile(
-    r"\b(Sys\s*\.\s*time|gettimeofday|hrtime|cpuUsage|resourceUsage|date_now|new\s+Date"
+    r"\b(Sys\s*\.\s*time|gettimeofday|hrtime|cpuUsage|resourceUsage|date_now|new\s+Date|Date(?=\s*\(\s*\))"
     r"|(performance|Date|Time_ns|Time_float|Time_unix|Time)\s*(\.|##)\s*now"
     r"|time\s*\.\s*time(_ns)?|(time|monotonic|perf_counter|process_time|thread_time)(_ns)?(?=\()"
     r"|datetime\.(utcnow|now)|Unix\.(times?|sleepf?|nanosleep)|Core_unix\.(sleep|nanosleep)"
@@ -60,6 +60,7 @@ if __name__ == "__main__":
     assert clocks("test/merge_junit.js", 'require("node:assert")(Date.now() < 1000, new Date().toISOString());')
     assert clocks("bench/t.re", "let t = Js.Unsafe.global##.performance##now();")
     assert clocks("bench/t.py", "assert time.perf_counter() - start < 1")
+    assert clocks("test/t.js", "const t = Date();") and clocks("test/t.js", "new\n  Date()")
     for path, line in ALLOWED:
         assert CLOCK.search(line) and clocks(path, line + "\n" + line) == [(2, line)]
     assert not clocks("T.re", "let time = count(steps);")
