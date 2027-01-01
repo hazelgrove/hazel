@@ -1164,7 +1164,9 @@ let add_cast =
         ? d : recast(d, rest, one);
     | None => apart()
     };
-  | None => apart()
+  /* The first cast has no middle to remove. In particular, there is
+     no need to search the argument type for a possible lift. */
+  | None => cast(d, t)
   };
 };
 
