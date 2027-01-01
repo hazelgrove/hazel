@@ -41,6 +41,35 @@ def timed(tag, cmd, cwd):
     if code:
         raise SystemExit(code)
 
+def mixed_quick(src):
+    # Only modify a disposable archive. Keep @test-quick's CLI, linkage,
+    # script and harness checks, the real shard logs and the original merge.
+    assert jobs >= 2
+    def change(name, before, after):
+        p = src/'test'/name
+        text = p.read_text()
+        assert text.count(before) == 1, before
+        p.write_text(text.replace(before, after))
+    action = '(run bash %{dep:run_node.sh} -q)'
+    change('dune', action, '(setenv HAZEL_QUICK_WASM %{dep:haz3ltest.bc.wasm.js} '+action+')')
+    change('dune', '(targets junit_tests_quick.xml)\n (deps',
+           '(targets junit_tests_quick.xml)\n (deps haz3ltest.bc.wasm.assets')
+    prefix = '  HAZEL_LAW_REPORT="$SHARD_DIR/$i.laws"'
+    change('run_node.sh', prefix, '''  slot="$i/$SHARDS"
+  if [[ -n "$HAZEL_QUICK_WASM" ]]; then
+    if (( i + 1 == SHARDS )); then
+      export HAZEL_STUDY_PART=js
+      TEST_CMD[4]="$TEST_JS"
+      slot=0/1
+    else
+      export HAZEL_STUDY_PART=portable
+      TEST_CMD[4]="$HAZEL_QUICK_WASM"
+      slot="$i/$((SHARDS - 1))"
+    fi
+  fi
+''' + prefix)
+    change('run_node.sh', 'HAZEL_TEST_SHARD="$i/$SHARDS"', 'HAZEL_TEST_SHARD="$slot"')
+
 def build(mode):
     d = out / mode
     d.mkdir()
@@ -58,6 +87,8 @@ def build(mode):
             if archive.wait():
                 raise RuntimeError('incomplete archive')
         (src/'node_modules').symlink_to(root/'node_modules')
+        if mode == 'push-mixed':
+            mixed_quick(src)
     for state in ['clean','edit']:
         tag = mode+'-'+state
         if state == 'edit':
@@ -68,6 +99,8 @@ def build(mode):
             p.write_text(s.replace(msg,'Invalid pattern sort.'))
         if mode == 'ci':
             timed(tag,['make','ci-test-quick'],src)
+        elif mode in ('push-js','push-mixed'):
+            timed(tag,['dune','build','@test-quick','--profile','release'],src)
         else:
             timed(tag,['dune','build','--profile','release',*modes[mode]],src)
             if mode in ('js','mixed'):
