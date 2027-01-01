@@ -21,8 +21,30 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
     Option.value(binding, ~default=Ctx.Singleton(decl.typ)),
   );
 
-let bind_constructors = (ctx, decl: t) =>
-  Typ.bind_constructors(ctx, decl.name, decl.typ);
+/* The binders in decl.typ are already resolved apart. Close recursive
+   payloads only after finding a written sum. */
+let bind_constructors = (ctx, decl: t) => {
+  let rec declared_sum = ty => {
+    let ty = Typ.strip_wrappers(ty);
+    switch (Typ.term_of(ty)) {
+    | Sum(ctrs) => Some(([], ctrs))
+    | TypAbs(tp, body) =>
+      Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
+        ([TPat.binders_of(tp), ...groups], ctrs)
+      )
+    | Rec(tp, body) =>
+      Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
+        (groups, ConstructorMap.map_preserving(Typ.subst(ty, tp), ctrs))
+      )
+    | _ => None
+    };
+  };
+  switch (declared_sum(decl.typ)) {
+  | Some((groups, ctrs)) =>
+    Ctx.add_ctrs_with_params(ctx, decl.name, groups, ctrs)
+  | None => ctx
+  };
+};
 
 let bind_params = (ctx, params) =>
   Typ.bind_binders(~skip_base=true, ctx, params);

@@ -486,7 +486,7 @@ constructor checking uses the instantiated sum so `A(3)` is checked against
 `Int -> Either(Int, Bool)`.
 
 Only a written sum brings constructors into scope
-(`Typ.bind_constructors`). This includes sums inside parentheses or
+(`TypeDecl.bind_constructors`). This includes sums inside parentheses or
 projectors and under `rec` or `abs`. For example, `type T(a) = + C(a)`
 introduces `C`. Each of `type U = T`, `type U(a) = T(a)`, `type U = M.T`
 and `type U = Option(Int)` introduces only `U`.

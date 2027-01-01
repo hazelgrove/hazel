@@ -2347,35 +2347,6 @@ let type_function = (params: list(TPat.t), body: t): t =>
   | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> temp
   };
 
-/* Read the declaration itself. Its binders are already resolved apart.
-   Close recursive payloads only after finding a written sum. In a hole
-   only the names matter and signatures may still be open. */
-let bind_constructors = (~in_hole=false, ctx, name, def) => {
-  let rec declared_sum = ty => {
-    let ty = strip_wrappers(ty);
-    switch (term_of(ty)) {
-    | Sum(ctrs) => Some(([], ctrs))
-    | TypAbs(tp, body) =>
-      Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
-        ([TPat.binders_of(tp), ...groups], ctrs)
-      )
-    | Rec(tp, body) =>
-      Option.map(declared_sum(body), ~f=((groups, ctrs)) =>
-        (
-          groups,
-          in_hole
-            ? ctrs : ConstructorMap.map_preserving(subst(ty, tp), ctrs),
-        )
-      )
-    | _ => None
-    };
-  };
-  switch (declared_sum(def)) {
-  | Some((groups, ctrs)) => Ctx.add_ctrs_with_params(ctx, name, groups, ctrs)
-  | None => ctx
-  };
-};
-
 /* The variable a selection (`m.T`, `m.P.T`, `S(Int)..T`) is rooted at. */
 let rec long_path_root = (ty: t): option(TyVar.t) =>
   switch (term_of(ty)) {
@@ -5311,18 +5282,9 @@ and resolve_vars_in_decl =
     | EmptyHole
     | MultiHole(_) => tp
     };
-  let below =
-    switch (TPat.tyvar_of_utpat(head)) {
-    | Some(name) =>
-      bind_constructors(
-        ~in_hole=true,
-        bound,
-        name,
-        type_function(params, def),
-      )
-    | None => bound
-    };
-  (below, with_params(tp), def);
+  /* Resolving annotations only needs type names and module roots.
+     Constructors bind neither. Statics checks the expression itself. */
+  (bound, with_params(tp), def);
 }
 /* Written items scope sequentially. A type member is in scope in its own
    definition; a value member roots the paths after it. Each is bound by its
