@@ -43,6 +43,25 @@ let tests = (
           "module F(N)= (x:f(g(N)).T) in F",
         );
         compare(true, "fun m -> (x:(f((m))).T)", "fun n -> (x:f(n).T)");
+        compare(
+          true,
+          "fun m -> (x:f((a=m, b=m)).T)",
+          "fun n -> (x:f((a=n, b=n)).T)",
+        );
+        compare(
+          false,
+          "fun m -> (x:f((a=m, b=m)).T)",
+          "fun n -> (x:f((a=m, b=m)).T)",
+        );
+        check(
+          bool,
+          "resolved parenthesized vs bare tuple call",
+          true,
+          Equality.semantic.exp(
+            resolve(parse("fun m -> (x:f((a=m, b=m)).T)")),
+            resolve(parse("fun n -> (x:f(a=n, b=n).T)")),
+          ),
+        );
         compare(false, "fun m -> (x:f(m).T)", "fun n -> (x:f(m).T)");
         compare(false, "typfun m -> (x:f(m).T)", "typfun n -> (x:f(n).T)");
         compare(

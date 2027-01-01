@@ -23,7 +23,7 @@ let repeat = (n: int, f: int => string): string =>
 
 /* A number for part i of a program, distinct from the others and from any
    the text has for another reason, so that edit_after can find it. */
-let lit = (i: int): string => string_of_int(1000 + i);
+let lit = EditorWork.edit_literal;
 let middle_lit = (n: int): string => lit(n / 2);
 
 /* let f0 : Int -> Int = fun x -> x + 1000 in
@@ -86,14 +86,6 @@ let module_patterns = (n: int): string =>
     | _ => Printf.sprintf("let x%d = %s", i, lit(i))
     }
   );
-
-/* A sum type of n constructors, and a match with a rule for each. */
-let sum_type = (n: int): string =>
-  "type T ="
-  ++ repeat(n, i => Printf.sprintf(" + C%d(Int)", i))
-  ++ " in\nlet f = fun t : T ->\ncase t\n"
-  ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
-  ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 
 /* let x = (0, 0) in case x | (0, ?) => 0 | (1000, 0) => 0 | (1001, 0) => 0
    | (1002, ?) => 0 | (1003, 0) => 0 ... | _ => 0 end
@@ -214,6 +206,32 @@ let module_exports = (n: int): string => {
     ),
   );
 };
+
+/* Both arguments name the previous call. Its path occurs twice but is one object. */
+let module_call_chain = (n: int): string =>
+  "type N = { type T; let x : T } in\n"
+  ++ "module F(a : N, b : N) : N = { type T = a.T; let x = a.x } in\n"
+  ++ "module M0 : N = { type T = Int; let x = 1000 } in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf("module M%d = F(M%d, M%d) in\n", i + 1, i, i)
+     )
+  ++ Printf.sprintf("let x : F(M%d, M%d).T = M%d.x in 1", n - 1, n - 1, n);
+
+/* Each named pair has two references to the previous argument. */
+let shared_tuple_argument = n =>
+  "type P0=Int in let p0=1000 in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf(
+         "type P%d=(P%d,P%d) in let p%d=(p%d,p%d) in\n",
+         i + 1,
+         i,
+         i,
+         i + 1,
+         i,
+         i,
+       )
+     )
+  ++ Printf.sprintf("fun (f:P%d -> Int) -> let _=f(p%d) in 0", n, n);
 
 /* module M0 = { type T = Int; let x : T = 1000 } in
    module M1 = { type T = M0.T; let x : T = M0.x + 1001 } in ... M{n-1}.x
@@ -755,7 +773,7 @@ let editor_families: list(t) = [
   },
   {
     name: "sum type",
-    text: sum_type,
+    text: EditorWork.sum_type,
     edit_after: middle_lit,
     largest: 64,
     by_typing: false,
@@ -949,6 +967,22 @@ let editor_families: list(t) = [
     text: module_exports,
     edit_after: middle_lit,
     largest: 1024,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module call chain",
+    text: module_call_chain,
+    edit_after: _ => lit(0),
+    largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "shared tuple argument",
+    text: shared_tuple_argument,
+    edit_after: _ => lit(0),
+    largest: 16,
     by_typing: false,
     probed: false,
   },
