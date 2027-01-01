@@ -663,10 +663,51 @@ let in_alias_def = bracket =>
     ...hole_seg(),
   ]);
 
+/* Removing the t releases the equals sign. The remaining in still owns it. */
+let copy_across_caret = () => {
+  open Haz3lcore;
+  let move = (dir, n) =>
+    List.init(n, ~f=_ => Action.Move(Local(dir, ByChar)));
+  let z =
+    EditorWork.perform(
+      EditorWork.zipper_of("let x = 1 in x"),
+      move(Left, 11) @ [Destruct(Local(Left, ByChar)), ...move(Right, 5)],
+    );
+  let complete = z =>
+    CanonicalCompletion.for_make_term(Zipper.zip(z)).completed_seg;
+  let (l, r) = z.relatives.siblings;
+  check(string, "left", "le x =", Test_RoundtripFuzz.print_g(l));
+  check(string, "right", " 1 in x", Test_RoundtripFuzz.print_g(r));
+  let expected = complete(z);
+  check(
+    string,
+    "owner took back =",
+    "let x = 1 in x",
+    Test_RoundtripFuzz.print_g(expected),
+  );
+  let check_copy = (name, z) =>
+    check(
+      EditingPrelude.segment,
+      name,
+      expected,
+      complete(EditorWork.fresh_copy(z)),
+    );
+  check_copy("caret after =", z);
+  check_copy(
+    "selected =",
+    EditorWork.perform(z, [Select(Resize(Local(Left, ByChar)))]),
+  );
+};
+
 let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
+      test_case(
+        "A fresh copy keeps the owner across the caret",
+        `Quick,
+        copy_across_caret,
+      ),
       test_case(
         "Two inner offsets in 123 hash differently",
         `Quick,
@@ -2478,6 +2519,49 @@ x",
           );
           check_no_errors(
             "type Pair(a, b) = (a, b) in type Partial = Pair(^^fold(_), _) in let x : Partial(Int, Bool) = (1, true) in x",
+          );
+        },
+      ),
+      test_case(
+        "A constructor payload and its slots have their final types in TermMap",
+        `Quick,
+        () => {
+          open Language;
+          let z = AtOnce.zipper("type T = + Int(_, ^^fold(_)) in ?");
+          let Haz3lcore.MakeTerm.{ term, terms, _ } =
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let payload =
+            switch (term.term) {
+            | TyAlias(_, { term: Sum([Variant("Int", _, Some(t))]), _ }, _) => t
+            /* A rejected entry has no payload to inspect. */
+            | _ => fail(Exp.show(term))
+            };
+          let types =
+            switch (payload.term) {
+            | Prod([
+                Unlabeled(
+                  { term: Unknown(Hole(Invalid("_"))), _ } as slot,
+                ),
+                Unlabeled({ term: Projector(_, inner), _ } as folded),
+              ])
+                when Poly.equal(slot.term, inner.term) => [
+                payload,
+                slot,
+                folded,
+                inner,
+              ]
+            /* A plain and a folded underscore must both be invalid types. */
+            | _ => fail(Typ.show(payload))
+            };
+          let at_tile = (t: Language.Typ.t) =>
+            Id.Map.find_exn(terms, Typ.rep_id(t));
+          check(
+            Alcotest.list(
+              Alcotest.testable(Fmt.using(Any.show, Fmt.string), Poly.equal),
+            ),
+            "the editor sees the parsed types",
+            List.map(types, ~f=t => Grammar.Typ(t)),
+            List.map(types, ~f=at_tile),
           );
         },
       ),

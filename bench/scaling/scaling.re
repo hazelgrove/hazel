@@ -135,6 +135,10 @@ let known: list(exception_) = {
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Definition.look). */
     hold(2., Statics, ["module type chain"]),
+    /* M_i uses M_(i/2) for i > 0, so a changing range of modules is free
+       in each remaining body. IncrEval.project reads all those names at
+       each let to record exactly which bindings its cached result needs. */
+    hold(2., Eval, ["modules beside each other"]),
     hold(2., Edit, nested),
     /* n scopes end, one in the other, and what is known of each module in them is
        written anew where a name that it has ends. */
@@ -755,13 +759,50 @@ let coverage_work = n => {
   snd(count(() => Coverage.check(arms, pair)));
 };
 
-let check_growth = (name, work, sizes) => {
-  let growth = exponent(List.map(work, sizes));
+/* Moving between a list and the next row must cost at most a linear
+   pass in either direction. Keep the semantic and drawing work outside. */
+let list_clicks = (~parse, ~sep, n) => {
+  let text = EditorWork.items(~sep, "let xs = [", "] in\n1", n);
+  let z = parse(text);
+  let measured =
+    Measured.of_segment(Zipper.zip(z), Id.Map.empty, Id.Map.empty);
+  let click = (z, goal) => {
+    skip_uncounted();
+    let (result, work) = count(() => Move.to_point(~measured, ~goal, z));
+    let z = Option.get(result);
+    if (!Util.Point.equals(Zipper.Caret.point(measured, z), goal)) {
+      failwith("List click missed its goal");
+    };
+    (z, work);
+  };
+  let outside = point_after(~sub="in\n1", text);
+  if (!Util.Point.equals(Zipper.Caret.point(measured, z), outside)) {
+    failwith("Expected the caret after the final 1");
+  };
+  let (inside, into) = click(z, point_after(~sub="[0", text));
+  let (_, out) = click(inside, outside);
+  (into, out);
+};
+
+let check_linear = (name, counts) => {
+  let growth = exponent(counts);
   if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, growth)) {
     Printf.eprintf("%s: work grows like %s\n", name, show_exponent(growth));
     exit(1);
   };
 };
+
+let check_clicks = (~parse=EditorWork.zipper_of, ~sep, name) => {
+  let clicks = List.map(list_clicks(~parse, ~sep), [32, 64, 128]);
+  check_linear("Click into " ++ name, List.map(fst, clicks));
+  check_linear("Click out of " ++ name, List.map(snd, clicks));
+};
+
+let check_read = (name, make, sizes) =>
+  check_linear(
+    "Reading " ++ name,
+    List.map(n => read_work(make(n)), sizes),
+  );
 
 /* Checks the check: if V8 stopped counting loops, say, every stage would
    look cheap and nothing would ever fail; and a stale entry would go unseen if
@@ -1025,6 +1066,14 @@ let () =
   | ["--list"] =>
     self_test();
     check_constant("Caret move: MakeTerm", caret_work);
+    check_clicks(~sep=", ", "single-line list");
+    check_clicks(~sep=",\n", "list with one number per line");
+    /* The typing parser puts implicit holes between adjacent commas. */
+    check_clicks(
+      ~parse=text => Option.get(Parser.to_zipper(~root=Exp, text)),
+      ~sep=", , ",
+      "list with missing entries",
+    );
     /* For four times the input allow 4^1.5 for the set of exports.
        With a signature most work is linear, so even a quadratic scan
        of remaining labels can hide under that limit. */
@@ -1045,21 +1094,16 @@ let () =
       [("exported_names", false, 8.), ("pattern expectations", true, 5.)],
     );
     check_constant("Finding the first occurrence in a proof", proof_work);
-    check_growth(
+    check_linear(
       "Checking pairs of constructors",
-      coverage_work,
-      [64, 128, 256],
+      List.map(coverage_work, [64, 128, 256]),
     );
-    check_growth(
-      "Reading unfinished definitions",
-      n => read_work(open_definitions(n)),
+    check_read(
+      "unfinished definitions",
+      open_definitions,
       [512, 1024, 2048],
     );
-    check_growth(
-      "Reading nested module expressions",
-      n => read_work(nested_members(n)),
-      [128, 256, 512],
-    );
+    check_read("nested module expressions", nested_members, [128, 256, 512]);
     print_endline(probe);
     print_endline(spaces);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
