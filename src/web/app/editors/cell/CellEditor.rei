@@ -55,6 +55,7 @@ module View: {
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
       ~caption: Virtual_dom.Vdom.Node.t=?,
+      ~pending: (Language.EvalWorklist.t, bool)=?,
       ~test_reports: list(Language.TestMap.report)=?,
       ~result_kind:
         [

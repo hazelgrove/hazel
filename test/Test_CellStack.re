@@ -2528,6 +2528,55 @@ let zoom_button = () =>
     ignore(selected_pane(outline(m, [zoom_m]), "let a = 1"))
   );
 
+let draw_stack = (~globals, panes, whole) =>
+  CellStack.View.view(
+    ~globals,
+    ~signal=_ => Ui_effect.Ignore,
+    ~stack_action=_ => Ui_effect.Ignore,
+    ~inject=_ => Ui_effect.Ignore,
+    ~selected=None,
+    panes,
+    whole,
+  )
+  |> Virtual_dom.Vdom.Node.div
+  |> H.unsafe_convert_exn;
+
+/* As with scrolling past the active expression, hiding the first
+   definition cannot promote the next waiting expression. */
+let pending_panes = () =>
+  with_slide("let x = 1 in let y = 2 in x + y", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let check_waiting = (opened, expected) => {
+      let whole =
+        CellEditor.Update.calculate(
+          ~settings=Language.CoreSettings.on,
+          ~is_edited=true,
+          ~queue_worker=Some(_ => ()),
+          ~stitch=Fn.id,
+          CellEditor.Model.mk(editor(opened).editor),
+        );
+      let panes = CellStack.refresh(stack(opened), whole);
+      let page = draw_stack(~globals=opened.current.globals, panes, whole);
+      let has = (node, selector) =>
+        !List.is_empty(H.select(node, ~selector));
+      check(
+        list(pair(bool, bool)),
+        "pending and active in source order",
+        expected,
+        List.map(H.select(page, ~selector=".program-cell"), ~f=node =>
+          (
+            has(node, ".incremental-pending"),
+            has(node, ".incremental-active"),
+          )
+        ),
+      );
+    };
+    let only = show(m, y);
+    check_waiting(show(only, x), [(true, true), (true, false)]);
+    check_waiting(only, [(true, false)]);
+  });
+
 /* Draw two tests, leaving another closed. Count lookups in the overlay
    itself so a scan of the whole result in each pane fails this check. */
 let test_overlays = () =>
@@ -2549,18 +2598,7 @@ let test_overlays = () =>
     check(int, "all tests ran", 3, results.total);
     let panes = CellStack.refresh(stack(opened), whole);
     let before = EvalResult.View.report_visits^;
-    let page =
-      CellStack.View.view(
-        ~globals,
-        ~signal=_ => Ui_effect.Ignore,
-        ~stack_action=_ => Ui_effect.Ignore,
-        ~inject=_ => Ui_effect.Ignore,
-        ~selected=None,
-        panes,
-        whole,
-      )
-      |> Virtual_dom.Vdom.Node.div
-      |> H.unsafe_convert_exn;
+    let page = draw_stack(~globals, panes, whole);
     let count = (node, selector) => List.length(H.select(node, ~selector));
     check(
       list(pair(int, int)),
@@ -2780,6 +2818,11 @@ let tests = (
       "test overlays visit only local reports",
       `Quick,
       test_overlays,
+    ),
+    test_case(
+      "only the first waiting expression is active",
+      `Quick,
+      pending_panes,
     ),
     test_case("pane buttons from the evaluation", `Quick, from_evaluation),
     test_case("zoom then jump between members", `Quick, jump_member),

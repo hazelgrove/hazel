@@ -5,6 +5,8 @@ type t = {
   zoom: option(Id.t),
   ids: list(Id.t),
   panes: list((Id.t, CodeEditable.Model.t)),
+  waiting: Id.Map.t(Language.EvalWorklist.t),
+  running: option(Id.t),
   reports:
     [@opaque] [@sexp.opaque] [@yojson.opaque]
     Id.Map.t(list(Language.TestMap.report)),

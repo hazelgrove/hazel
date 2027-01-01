@@ -9,6 +9,8 @@ type t = {
   zoom: option(Id.t),
   ids: list(Id.t),
   panes: list((Id.t, CodeEditable.Model.t)),
+  waiting: Id.Map.t(Language.EvalWorklist.t),
+  running: option(Id.t),
   reports:
     [@opaque] [@sexp.opaque] [@yojson.opaque]
     Id.Map.t(list(Language.TestMap.report)),
@@ -29,6 +31,8 @@ let restore = (~zoom=?, ids) => {
   ids,
   panes: [],
   reports: Id.Map.empty,
+  waiting: Id.Map.empty,
+  running: None,
   layout: Measured.empty,
 };
 let empty = restore([]);
@@ -306,6 +310,42 @@ let divide = (s, e: Editor.t) =>
     },
   );
 
+/* Like TermData.extreme_measures, a pane can display a term
+   only if it contains both ends. */
+let term_owner = (owner, terms, id) =>
+  Option.bind(TermData.extreme_ids(id, terms), ~f=((left, right)) =>
+    Option.filter(owner(left), ~f=pane =>
+      Option.exists(owner(right), ~f=Id.equal(pane))
+    )
+  );
+
+let terms_by_pane = (pane, terms) =>
+  Id.Map.fold(terms, ~init=Id.Map.empty, ~f=(~key as id, ~data, grouped) =>
+    switch (pane(id)) {
+    | None => grouped
+    | Some(key) =>
+      Id.Map.update(grouped, key, ~f=old =>
+        Id.Map.set(Option.value(old, ~default=Id.Map.empty), ~key=id, ~data)
+      )
+    }
+  );
+
+/* A pending expression is active by its place in the slide, even
+   when its pane is closed. A local measurement alone cannot tell. */
+let pending = (pane, whole: CellEditor.Model.t) => {
+  let syntax = whole.editor.editor.syntax;
+  let waiting = EvalResult.Model.pending_eval_ids(whole.result);
+  let first =
+    Highlight.pending(
+      ~syntax,
+      ~visible=None,
+      ~show_active=EvalResult.Model.eval_is_pending(whole.result),
+      waiting,
+    ).
+      active;
+  (terms_by_pane(pane, waiting), Option.bind(first, ~f=pane));
+};
+
 let refresh = (s, whole: CellEditor.Model.t) => {
   let w = whole.editor;
   switch (List.is_empty(s.ids) ? None : divide(s, w.editor)) {
@@ -338,11 +378,15 @@ let refresh = (s, whole: CellEditor.Model.t) => {
       | None => Id.Map.empty
       | Some(r) => by_pane(owner, ((id, _)) => Some(id), r.test_map)
       };
+    let pane = term_owner(owner, w.editor.syntax.term_data);
+    let (waiting, running) = pending(pane, whole);
     let previous = Id.Map.of_list(s.panes);
     let panes =
       List.map(views, ~f=project(w, root, wanted, previous, marks));
     {
       reports,
+      waiting,
+      running,
       layout: w.editor.syntax.measured,
       zoom: s.zoom,
       ids: ordered @ extra,
@@ -992,6 +1036,13 @@ module View = {
                 /* Only Paste carries raw clipboard text to prepare at the live caret.
                    Every other key already carries its complete editor action. */
                 | a => stack_action(Here(a)),
+              ~pending=(
+                Option.value(
+                  Id.Map.find(s.waiting, id),
+                  ~default=Id.Map.empty,
+                ),
+                Option.exists(s.running, ~f=Id.equal(id)),
+              ),
               ~test_reports=Id.Map.find_multi(s.reports, id),
               ~result_kind=last ? `EvalResults : `TestSigilsOnly,
               {
