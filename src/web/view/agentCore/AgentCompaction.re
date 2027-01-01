@@ -35,6 +35,7 @@ let compaction_context_snapshot_message =
   let curr_chat = ChatSystem.Utils.find_chat(chat_id, model.chat_system);
   Message.Utils.mk_context_system_message(
     Utils.llm_context_snapshot_text(
+      ~for_compaction=true,
       ~session_mode,
       ~cell_result=cell_editor.result,
       cell_editor.editor,

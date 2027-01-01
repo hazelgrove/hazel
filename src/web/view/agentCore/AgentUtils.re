@@ -81,10 +81,11 @@ let test_results_for_context =
 let program_digest = (cws: CodeWithStatics.Model.t) =>
   Chat.Utils.digest(PersistentZipper.to_string(cws.editor.state.zipper));
 
-/* The preview and compaction read the live snapshot. Only the main
-   request announces edits, once, when it advances the comparison. */
+/* Copy previews the next request without advancing the observation.
+   Compaction only needs the current program. */
 let llm_context_snapshot_text =
     (
+      ~for_compaction=false,
       ~session_mode: AgentGlobals.Model.session_mode,
       ~cell_result: EvalResult.Model.t,
       cws: CodeWithStatics.Model.t,
@@ -103,6 +104,8 @@ let llm_context_snapshot_text =
   let test_results_info_string =
     test_results_for_context(EvalResult.Model.test_results(cell_result));
   Message.Utils.context_snapshot_body_for_llm(
+    ~user_edited=
+      !for_compaction && Chat.Utils.user_edited(chat, program_digest(cws)),
     ~session_mode,
     agent_editor_view_string,
     static_errors_info_string,

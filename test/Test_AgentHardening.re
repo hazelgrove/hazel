@@ -170,14 +170,38 @@ let assistant_insert = (agent: Agent.Model.t, cell_editor) => {
 /* Only user changes since the previous snapshot appear, once, even across tool calls. */
 let user_edits_once = () => {
   let first = snapshot("initial", 0, Agent.Utils.init(), cell("1"));
+  let editor = cell("2");
+  let chat = (agent: Agent.Model.t) =>
+    ChatSystem.Utils.find_chat(agent.chat_system.current, agent.chat_system);
+  let preview = (~for_compaction=false, agent) =>
+    AgentUtils.llm_context_snapshot_text(
+      ~for_compaction,
+      ~session_mode=configured.agent_globals.session_mode,
+      ~cell_result=editor.result,
+      editor.editor,
+      chat(agent),
+    );
+  let copied = preview(first);
   let (unsent, _) =
     AgentSend.do_retry_api_send(
-      first.chat_system.current, 0, first, cell("2"), Settings.Model.init, _ =>
+      first.chat_system.current, 0, first, editor, Settings.Model.init, _ =>
       ()
     );
   let edited =
-    snapshot("user edit after unconfigured retry", 1, unsent, cell("2"));
-  let retry = snapshot("unchanged retry", 0, edited, cell("2"));
+    snapshot("user edit after unconfigured retry", 1, unsent, editor);
+  check(
+    string,
+    "copy previews the next request",
+    Option.value_exn(chat(edited).context).content,
+    copied,
+  );
+  check(
+    string,
+    "compaction omits the pending notice",
+    preview(edited),
+    preview(~for_compaction=true, first),
+  );
+  let retry = snapshot("unchanged retry", 0, edited, editor);
   let restored =
     Agent.Persistent.(persist(retry) |> sexp_of_t |> t_of_sexp |> unpersist);
   ignore(snapshot("edit after reload", 1, restored, cell("1")));
