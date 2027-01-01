@@ -1,29 +1,47 @@
 open Util;
 open Poly;
 
+/* Restore the invocation text with the original term IDs. As in
+   Base.segment_to_string, restore manual triggers before descending
+   into children. Each pin wraps its target only once. */
+let invocations =
+    (
+      ~refractors=[],
+      ~projector_to_segment=Triggers.projector_to_invoke,
+      segment: Segment.t,
+    ) => {
+  let pending = ref(refractors);
+  let render: Piece.t => Segment.t =
+    fun
+    | Projector(pr) => projector_to_segment(pr)
+    | x => [x];
+  segment
+  |> Segment.map_deep(seg => {
+       let (rest, seg) = Triggers.refractor_seg_to_seg(pending^, seg);
+       pending := rest;
+       List.concat_map(seg, ~f=render);
+     });
+};
+
 let measured_no_projectors =
     (~projector_to_segment=Triggers.projector_to_invoke, segment: Segment.t) => {
   /* A probe can be on the projector itself as well as inside it. Its
      end is the last tile of the printed invocation (or the fold marker). */
-  let render: Piece.t => Segment.t =
-    fun
-    | Projector(pr) => {
-        let printed = projector_to_segment(pr);
-        switch (ListUtil.split_last_opt(printed)) {
-        | Some((before, Tile(last))) =>
-          before
-          @ [
-            Piece.Tile({
-              ...last,
-              id: pr.id,
-            }),
-          ]
-        | _ => printed
-        };
-      }
-    | x => [x];
-  segment
-  |> ZipperBase.MapPiece.of_segment(render)
+  let projector_to_segment = (pr: Base.projector) => {
+    let printed = projector_to_segment(pr);
+    switch (ListUtil.split_last_opt(printed)) {
+    | Some((before, Tile(last))) =>
+      before
+      @ [
+        Piece.Tile({
+          ...last,
+          id: pr.id,
+        }),
+      ]
+    | _ => printed
+    };
+  };
+  invocations(~projector_to_segment, segment)
   |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 };
 
