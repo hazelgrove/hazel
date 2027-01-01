@@ -1456,7 +1456,11 @@ module Transition = (EV: EV_MODE) => {
                 LabelOperations.(
                   type_(List.map(ls, ~f=l => selected(l, field(l))))
                 )
-              | _ => field(l)
+              | Label(_) => field(l)
+              | Invalid(_)
+              | EmptyHole
+              | ExplicitNonlabel
+              | MultiHole(_) => assert(false)
               };
             };
           let ls = generated(ListLit((mapped, ty)));
