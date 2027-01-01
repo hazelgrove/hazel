@@ -30,7 +30,15 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = History.Update.t;
 
-  // let sexp = History.Update.sexp_of_t(action);
+  let log_control = (page: Page.Model.t) => {
+    let state =
+      SidebarModel.Settings.current(
+        ~mode=Editors.Model.mode_of(page.editors),
+        page.globals.settings.sidebar,
+      );
+    state.show && SidebarModel.Settings.equal_panel(state.panel, LogControl)
+      ? Some(state) : None;
+  };
 
   /* Worker replies, agent callbacks, and statics refreshes scheduled just
      before an import can arrive during Reading or Saving. Match every mode
@@ -175,25 +183,17 @@ module Update = {
             Page.Model.keep_environment(~from=previous, current.current);
           // Retain log panel after import
           let settings = previous.globals.settings;
-          let log_control =
-            SidebarModel.Settings.current(
-              ~mode=Editors.Model.mode_of(previous.editors),
-              settings.sidebar,
-            );
-          /* Sidebars are per mode and the reset may change mode, so an open
-             Log Control (and its replay controls) has to move with it. */
+          /* Move the replay controls to the mode opened by reset. */
           let sidebar =
-            log_control.show
-            && SidebarModel.Settings.equal_panel(
-                 log_control.panel,
-                 LogControl,
-               )
-              ? SidebarModel.Settings.set_current(
-                  ~mode=Editors.Model.mode_of(page.editors),
-                  log_control,
-                  settings.sidebar,
-                )
-              : settings.sidebar;
+            switch (log_control(previous)) {
+            | None => settings.sidebar
+            | Some(state) =>
+              SidebarModel.Settings.set_current(
+                ~mode=Editors.Model.mode_of(page.editors),
+                state,
+                settings.sidebar,
+              )
+            };
           let current = {
             ...current,
             current: {
@@ -297,17 +297,24 @@ module Update = {
         }
         |> return_quiet
       | ClearLog =>
-        Log.DB.clear_and(() => ());
+        let reply = Page.Update.schedule_reply(schedule_action);
+        Log.DB.clear_and(() => reply(Globals(Log(LogCleared))));
         {
           ...model,
           future_log: [],
           past_log: [],
+          replay_toggle: false,
+        }
+        |> return_quiet;
+      | LogCleared =>
+        {
+          ...model,
           replay_messages: [
             "Cleared all log entries",
             ...model.replay_messages,
           ],
         }
-        |> return_quiet;
+        |> return_quiet
       }
     /* The file has not changed storage while the reader is running.
        Let a pending save finish even if the reader later fails. */
@@ -327,7 +334,14 @@ module Update = {
           action,
           model.current,
         );
-      let _ = Log.update(action, current);
+      /* The count changes after rendering. Only an open log panel needs
+         another frame when the append commits. */
+      let page = current.model.current;
+      let redraw =
+        page.globals.settings.show_log_panel
+        && Option.is_some(log_control(page))
+          ? (() => schedule_action(Globals(Redraw))) : (() => ());
+      Log.update(~redraw, action, current);
       {
         ...current,
         model: {
@@ -343,6 +357,7 @@ module Update = {
     | (Reading | Saving, Editors(reply)) when is_deferred_reply(reply) =>
       Page.Update.schedule_reply(schedule_action, action);
       return_quiet(model);
+    | (Reading | Saving, Globals(Log(LogCleared)))
     | (Reading | Saving, Globals(SetAgentGlobals(SetAvailableLLMs(_)))) =>
       Page.Update.schedule_reply(schedule_action, action);
       return_quiet(model);

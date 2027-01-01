@@ -69,11 +69,15 @@ module Entry = {
   };
 
   let serialize = entry => entry |> sexp_of_t |> Sexplib.Sexp.to_string;
-  let save = (~editors, entry) =>
+  let save = (~redraw=() => (), ~editors, entry) =>
     HazelDB.log_append(
       ~header=header(editors),
       ~failed=() => Store.report("Could not save the latest action."),
-      ~committed=LogCount.increment,
+      ~committed=
+        () => {
+          LogCount.increment();
+          redraw();
+        },
       serialize(entry),
     );
 };
@@ -154,7 +158,12 @@ let import = (data: string): unit =>
   };
 
 let update =
-    (action: Page.Update.t, result: Updated.t(History.Model.t)): unit =>
+    (~redraw=?, action: Page.Update.t, result: Updated.t(History.Model.t))
+    : unit =>
   if (result.logged) {
-    Entry.save(~editors=result.model.current.editors, Entry.mk(action));
+    Entry.save(
+      ~redraw?,
+      ~editors=result.model.current.editors,
+      Entry.mk(action),
+    );
   };

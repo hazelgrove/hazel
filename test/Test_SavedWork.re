@@ -458,6 +458,34 @@ let log_clear = () =>
     check(int, "action count after clear", 1, LogCount.get());
   });
 
+let clear_confirmation = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let scheduled = ref([]);
+    let send = (action, page) =>
+      Logged.Update.update(
+        ~import_log=Log.import,
+        ~get_log_and=Log.get_and,
+        ~schedule_action=a => scheduled := [a, ...scheduled^],
+        action,
+        page,
+      ).
+        model;
+    let start = Logged.Model.load();
+    let pending = send(Globals(Log(ClearLog)), start);
+    check(list(string), "no premature success", [], pending.replay_messages);
+    reported("Could not clear", () => flush(~fail_open=true, ()));
+    check(int, "no confirmation on failure", 0, List.length(scheduled^));
+    let pending = send(Globals(Log(ClearLog)), pending);
+    flush();
+    let confirmed = send(List.hd_exn(scheduled^), pending);
+    check(
+      list(string),
+      "confirmed on commit",
+      ["Cleared all log entries"],
+      confirmed.replay_messages,
+    );
+  });
+
 let stored_actions = (~flush: Test_HazelDB.flush, expected) => {
   check_actions(
     expected,
@@ -1669,6 +1697,7 @@ let tests = (
       "pre-section rows do not poison exported logs",
       log_ignores_legacy_rows,
     ),
+    row("clear is confirmed only on commit", clear_confirmation),
     row("clearing starts a new run on the current exercise", log_clear),
     row(
       ~speed=`Slow,
