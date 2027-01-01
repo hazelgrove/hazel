@@ -1243,8 +1243,9 @@ module View = {
             ),
           ),
         ]);
-      | { button: Left, sys: PC, ctrl: Down, _ }
-      | { button: Left, sys: Mac, meta: Down, _ } =>
+      | { button: Left, sys, ctrl, meta, _ }
+          when
+            Keyboard.primary_modifier(sys, ~meta, ~ctrl) == Pointer.Event.Down =>
         let (point, jump) = Update.definition_actions(loc(mouse));
         Effect.Many([
           signal(MakeActive),

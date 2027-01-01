@@ -6,9 +6,7 @@ open Poly;
  * functions for dealing with Mouse and Pointer Events */
 
 module Event = {
-  type sys =
-    | Mac
-    | PC;
+  type sys = Util.Key.sys = | Mac | PC;
 
   type held =
     | Down
