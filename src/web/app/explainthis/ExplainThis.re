@@ -320,6 +320,24 @@ let mk_explanation =
   (div([div_c("explanation-contents", msg)] @ feedback), color_map);
 };
 
+/* Shared by the specificity menu and the expand arrow: both sit just
+   below the pattern. */
+let below_pattern_pos = (font_metrics: FontMetrics.t): string =>
+  sprintf("position: absolute; top: %fpx;", font_metrics.row_height);
+
+/* The expand arrow is a CSS triangle whose base is one character cell
+   wide, so it never extends past a single-character pattern like `x`. */
+let expand_arrow_style = (font_metrics: FontMetrics.t): string => {
+  let half = font_metrics.col_width /. 2.;
+  sprintf(
+    "%s border-style: solid solid none; border-left-width: %fpx; border-right-width: %fpx; border-top-width: %fpx;",
+    below_pattern_pos(font_metrics),
+    half,
+    half,
+    half,
+  );
+};
+
 let expander_deco =
     (
       ~globals as { live: { font_metrics, _ }, _ } as globals: Globals.t,
@@ -348,8 +366,7 @@ let expander_deco =
           col: 0,
         }
       };
-    let specificity_pos =
-      sprintf("position: absolute; top: %fpx;", font_metrics.row_height);
+    let specificity_pos = below_pattern_pos(font_metrics);
 
     let specificity_style =
       Attr.create(
@@ -393,9 +410,14 @@ let expander_deco =
         ),
       );
 
-    let expand_arrow_style = Attr.create("style", specificity_pos);
     let expand_arrow =
-      Node.div(~attrs=[clss(["arrow"]), expand_arrow_style], []);
+      Node.div(
+        ~attrs=[
+          clss(["arrow"]),
+          Attr.create("style", expand_arrow_style(font_metrics)),
+        ],
+        [],
+      );
 
     let expandable_deco =
       div_c(
@@ -575,6 +597,15 @@ type decision_deduction = {
 
 type info_deduction = option(DrvGrading.VerifiedTree.info);
 
+/* The student's term can itself contain backticks. Quote it as one
+   Markdown code span so it cannot create emphasis or links. */
+let deduction_term = term => {
+  let shown = ErrorPrint.Print.term(Drv(term));
+  let ticks = String.count(shown, ~f=Char.equal('`'));
+  let fence = String.make(ticks + 1, '`');
+  fence ++ " " ++ shown ++ " " ++ fence;
+};
+
 let decide_deduction =
     (
       ~globals: Globals.t,
@@ -604,20 +635,30 @@ let decide_deduction =
       } else {
         "❓ Correct until stop at a hole";
       }
-    | Some({ res: Incorrect(failure), _ }) =>
+    | Some({ res: Incorrect(failure), rule }) =>
+      let selected =
+        switch (rule) {
+        | Some({ rule, _ }) => "`" ++ Rule.show(rule) ++ "`"
+        | None => "This rule"
+        };
+
       (
         switch (failure) {
         | Mismatch(expected, actual) =>
           Printf.sprintf(
-            "Expected %d premises, but found %d",
+            "%s requires %d %s, but found %d. Check the rule or the premises.",
+            selected,
             expected,
+            expected == 1 ? "premise" : "premises",
             actual,
           )
-        | FailMatch((spec, _) as specced) =>
+        | FailMatch((spec, actual) as specced) =>
           Printf.sprintf(
-            "Could not match %s against expected form %s",
+            "%s requires %s here. You wrote %s at this %s. Check the rule or the conclusion and premises.",
+            selected,
+            deduction_term(spec),
+            deduction_term(actual),
             RuleVerify.show_linked(specced),
-            spec |> Drv.Any.cls_of |> Drv.Any.show_cls,
           )
         | NotEqual(specced1, specced2) =>
           Printf.sprintf(
@@ -635,7 +676,7 @@ let decide_deduction =
           Printf.sprintf(
             "Matched terms failed the test (hidden premise): %s",
             test
-            |> ExpToSegment.drv_formula_to_pretty(_, DrvSort.Jdmt)
+            |> ExpToSegment.drv_formula_to_segment(_, DrvSort.Jdmt)
             |> List.map(
                  ~f=
                    Base.map_piece(~f_piece=(cont, piece) => {
@@ -677,7 +718,7 @@ let decide_deduction =
           )
         }
       )
-      |> sprintf("❌ %s")
+      |> sprintf("❌ %s");
     };
   {
     group,
@@ -883,7 +924,9 @@ let decide =
       Prose(
         "An expression in a module runs in order with its definitions. It defines no member.",
       )
-    | Mod(Invalid | EmptyHole | MultiHole | ModVal)
+    | Mod(MultiHole) =>
+      Prose(HoleTemplate.multi_hole_explanation("module item"))
+    | Mod(Invalid | EmptyHole | ModVal)
     | Drv(_)
     | Exp(_)
     | Pat(_)
@@ -902,7 +945,9 @@ let decide =
     | Sig(SigTypeAbstract) => message_single(SigTypeAbstractDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
     | Sig(SigModule) => message_single(SigModuleDecl.single)
-    | Sig(Invalid | EmptyHole | MultiHole)
+    | Sig(MultiHole) =>
+      Prose(HoleTemplate.multi_hole_explanation("signature item"))
+    | Sig(Invalid | EmptyHole)
     /* Not classes of a signature item. */
     | Drv(_)
     | Exp(_)
@@ -927,7 +972,11 @@ let decide =
       }),
     ) =>
     message_single(SigModuleDecl.single)
+  | Some(InfoMPat({ user_term: { term: MultiHole(_), _ }, _ })) =>
+    Prose(HoleTemplate.multi_hole_explanation("module name"))
   | Some(InfoMPat(_)) => Prose("Module name")
+  | Some(InfoHyp({ user_term: { term: MultiHole(_), _ }, _ })) =>
+    Prose(HoleTemplate.multi_hole_explanation("theorem name"))
   | Some(InfoHyp(_)) => Prose("Theorem name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
     switch (user_term.term, cls) {
@@ -948,12 +997,14 @@ let decide =
         ),
       )
     | (Label(name), _) => get_message(LabelTerm.labels(name))
-    | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) =>
-      Prose(Cls.show(cls))
+    | (MultiHole(_), _) =>
+      Prose(HoleTemplate.multi_hole_explanation("label"))
+    | (Invalid(_) | EmptyHole | ExplicitNonlabel, _) => Prose(Cls.show(cls))
     }
-  | Some(InfoExp({ user_term: term, cls, _ })) =>
-    let rec get_message_exp = (term): decision =>
-      switch ((term: Exp.term)) {
+  | Some(InfoExp({ user_term: term, cls, ctx, syn_ty, _ })) =>
+    let lit = Example.literal_text(~ctx);
+    let rec get_message_exp = (exp: Exp.t): decision =>
+      switch (exp.term) {
       | DrvQuote(_) =>
         Markdown(
           "A derivation-mode quotation embeds a derivation-mode term into a regular expression. There are 5 forms of quotation:\n1) `of_jdmt`\n2) `of_ctx`\n3) `of_prop`\n4) `of_alfa_exp`\n5) `of_alfa_typ`",
@@ -969,7 +1020,6 @@ let decide =
         message_single(
           UseExp.single(~typ_id=Typ.rep_id(t), ~body_id=Exp.rep_id(e)),
         )
-      | BuiltinFun(_) => Prose("Internal expression")
       | LivelitName(n) => get_message(TerminalExp.livelit_name_exps(n))
       | EmptyHole => get_message(HoleExp.empty_hole_exps)
       | MultiHole(_children) => get_message(HoleExp.multi_hole_exps)
@@ -996,11 +1046,12 @@ let decide =
       | Undefined => get_message(UndefinedExp.undefined_exps)
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
-      | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))
-      | Atom(SInt(i)) => get_message(TerminalExp.sint_exps(i))
-      | Atom(Float(f)) => get_message(TerminalExp.float_exps(f))
+      | Atom(Int(_)) => get_message(TerminalExp.int_exps(lit(Exp(exp))))
+      | Atom(SInt(_)) => get_message(TerminalExp.sint_exps(lit(Exp(exp))))
+      | Atom(Float(_)) =>
+        get_message(TerminalExp.float_exps(lit(Exp(exp))))
       | Atom(String(s)) => get_message(TerminalExp.string_exps(s))
-      | Atom(Nat(i)) => get_message(TerminalExp.nat_exps(i))
+      | Atom(Nat(_)) => get_message(TerminalExp.nat_exps(lit(Exp(exp))))
       | ListLit((terms, _)) =>
         get_message(ListExp.listlits(~n=List.length(terms)))
       | TypFun(tpat, body, _) =>
@@ -1050,20 +1101,24 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_wild(~pat_id, ~body_id),
           )
-        | Atom(SInt(i)) =>
+        | Atom(SInt(_)) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_sint(~pat_id, ~body_id, ~i),
+            FunctionExp.functions_sint(~pat_id, ~body_id, ~i=lit(Pat(pat))),
           )
-        | Atom(Int(i) | Nat(i)) =>
+        | Atom(Int(_) | Nat(_)) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_int(~pat_id, ~body_id, ~i),
+            FunctionExp.functions_int(~pat_id, ~body_id, ~i=lit(Pat(pat))),
           )
-        | Atom(Float(f)) =>
+        | Atom(Float(_)) =>
           leveled(
             ~fallback=basic,
-            FunctionExp.functions_float(~pat_id, ~body_id, ~f),
+            FunctionExp.functions_float(
+              ~pat_id,
+              ~body_id,
+              ~f=lit(Pat(pat)),
+            ),
           )
         | Atom(Bool(b)) =>
           leveled(
@@ -1224,7 +1279,27 @@ let decide =
           | _ => basic(TupleExp.tuples(~n))
           };
         }
-      | Var(n) => get_message(TerminalExp.var_exps(n))
+      | Var(n)
+      | BuiltinFun(n) =>
+        switch (Info.builtin_function_type(~ctx, ~syn_ty, exp.term)) {
+        | Some(ty) =>
+          get_message(
+            ~explanation=
+              sprintf(
+                "`%s` is a built-in function of type `%s`. Hazel provides it without a definition in your program.",
+                n,
+                Typ.pretty_print(ty),
+              ),
+            TerminalExp.var_exps(n),
+          )
+        | None =>
+          switch (exp.term) {
+          | BuiltinFun(_) => Prose("Unknown built-in function")
+          /* The enclosing arm admits only Var and BuiltinFun, leaving
+             precisely the source variable here. */
+          | _ => get_message(TerminalExp.var_exps(n))
+          }
+        }
       | Let(pat, def, body) =>
         let pat = Pat.unannotated(pat);
         let pat_id = IdTagged.rep_id(pat);
@@ -1249,20 +1324,20 @@ let decide =
             ~fallback=basic,
             LetExp.lets_wild(~def_id, ~pat_id, ~body_id),
           )
-        | Atom(Int(i) | Nat(i)) =>
+        | Atom(Int(_) | Nat(_)) =>
           leveled(
             ~fallback=basic,
-            LetExp.lets_int(~def_id, ~pat_id, ~i, ~body_id),
+            LetExp.lets_int(~def_id, ~pat_id, ~i=lit(Pat(pat)), ~body_id),
           )
-        | Atom(SInt(i)) =>
+        | Atom(SInt(_)) =>
           leveled(
             ~fallback=basic,
-            LetExp.lets_sint(~def_id, ~pat_id, ~i, ~body_id),
+            LetExp.lets_sint(~def_id, ~pat_id, ~i=lit(Pat(pat)), ~body_id),
           )
-        | Atom(Float(f)) =>
+        | Atom(Float(_)) =>
           leveled(
             ~fallback=basic,
-            LetExp.lets_float(~def_id, ~pat_id, ~f, ~body_id),
+            LetExp.lets_float(~def_id, ~pat_id, ~f=lit(Pat(pat)), ~body_id),
           )
         | Atom(Bool(b)) =>
           leveled(
@@ -1511,7 +1586,7 @@ let decide =
       | Test(body) =>
         let body_id = IdTagged.rep_id(body);
         get_message(TestExp.tests(~body_id));
-      | Parens(term) => get_message_exp(term.term) // No Special message?
+      | Parens(inner) => get_message_exp(inner) // No Special message?
       | HintedTest(body, hint) =>
         let hint_id = IdTagged.rep_id(hint);
         let body_id = IdTagged.rep_id(body);
@@ -1602,18 +1677,20 @@ let decide =
           : get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
-      | Projector(_, e) => get_message_exp(e.term)
+      | Projector(_, e) => get_message_exp(e)
       };
-    get_message_exp(term.term);
-  | Some(InfoPat({ user_term: term, _ })) =>
+    get_message_exp(term);
+  | Some(InfoPat({ user_term: term, ctx, _ })) =>
+    let lit = Example.literal_text(~ctx);
     let pat = Pat.strip_wrappers(term);
     switch (pat.term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
     | Wild => get_message(TerminalPat.wild)
-    | Atom(Int(i) | Nat(i)) => get_message(TerminalPat.intlit(i))
-    | Atom(SInt(i)) => get_message(TerminalPat.sintlit(i))
-    | Atom(Float(f)) => get_message(TerminalPat.floatlit(f))
+    | Atom(Int(_) | Nat(_)) =>
+      get_message(TerminalPat.intlit(lit(Pat(pat))))
+    | Atom(SInt(_)) => get_message(TerminalPat.sintlit(lit(Pat(pat))))
+    | Atom(Float(_)) => get_message(TerminalPat.floatlit(lit(Pat(pat))))
     | Atom(Bool(b)) => get_message(TerminalPat.boollit(b))
     | Atom(String(s)) => get_message(TerminalPat.strlit(s))
     | Tuple([]) => get_message(TerminalPat.triv)
@@ -1986,48 +2063,60 @@ let view_doc =
   | Doc({ group, form, options, explanation, colorings, _ }) =>
     let (explanation, color_map) =
       mk_explanation(~globals, ~inject, group.id, form.id, explanation, docs);
-    let root =
-      switch (info) {
-      | None => Sort.Any
-      | Some(ci) => Info.sort_of(ci)
-      };
-    let highlights =
-      colorings
-      |> List.map(~f=((syntactic_form_id: Id.t, code_id: Id.t)) => {
-           let (color, _) = ColorSteps.get_color(code_id, color_map);
-           (syntactic_form_id, color);
-         })
-      |> Id.Map.of_list
-      |> Option.some;
-    let editor = Editor.Model.mk(form.syntactic_form |> Zipper.unzip, ~root);
-    let expander_deco =
-      expander_deco(
-        ~globals,
-        ~docs,
-        ~inject,
-        ~options,
-        ~group,
-        ~doc=form,
-        editor,
-      );
-    let highlight_deco = [
-      Highlight.colors(
-        ~font_metrics=globals.live.font_metrics,
-        ~syntax=editor.syntax,
-        highlights,
-      ),
-    ];
     let syntactic_form_view =
-      CodeWithStatics.View.view(
-        ~globals,
-        ~overlays=highlight_deco @ [expander_deco],
-        {
-          editor,
-          statics: CachedStatics.empty,
-          dynamics: Dynamics.Map.empty,
-          context_menu: None,
-        },
-      );
+      switch (form.id, colorings, form.expandable_id) {
+      /* The standalone pattern already has its sort. Reparsing it as
+         an editor program would give it an expression context. */
+      | (IntPat | SIntPat | FloatPat, [], None) =>
+        div_c(
+          "code-container",
+          [CodeViewable.view_segment(~globals, form.syntactic_form)],
+        )
+      /* Forms with overlays need editor measurements. */
+      | _ =>
+        let root =
+          switch (info) {
+          | None => Sort.Any
+          | Some(ci) => Info.sort_of(ci)
+          };
+        let highlights =
+          colorings
+          |> List.map(~f=((syntactic_form_id: Id.t, code_id: Id.t)) => {
+               let (color, _) = ColorSteps.get_color(code_id, color_map);
+               (syntactic_form_id, color);
+             })
+          |> Id.Map.of_list
+          |> Option.some;
+        let editor =
+          Editor.Model.mk(form.syntactic_form |> Zipper.unzip, ~root);
+        let expander_deco =
+          expander_deco(
+            ~globals,
+            ~docs,
+            ~inject,
+            ~options,
+            ~group,
+            ~doc=form,
+            editor,
+          );
+        let highlight_deco = [
+          Highlight.colors(
+            ~font_metrics=globals.live.font_metrics,
+            ~syntax=editor.syntax,
+            highlights,
+          ),
+        ];
+        CodeWithStatics.View.view(
+          ~globals,
+          ~overlays=highlight_deco @ [expander_deco],
+          {
+            editor,
+            statics: CachedStatics.empty,
+            dynamics: Dynamics.Map.empty,
+            context_menu: None,
+          },
+        );
+      };
     let example_view =
       example_view(
         ~globals,
@@ -2085,6 +2174,28 @@ type info = {
   deduction: info_deduction,
 };
 
+let panel = (~globals: Globals.t, sections) =>
+  div(
+    ~attrs=[Attr.id("explain-this")],
+    [
+      div_c(
+        "header",
+        [
+          Widgets.toggle(
+            ~tooltip="Toggle highlighting",
+            "🔆",
+            globals.settings.explainThis.highlight == All,
+            _ =>
+            globals.inject_global(Set(ExplainThis(SetHighlight(Toggle))))
+          ),
+        ],
+      ),
+    ]
+    @ sections,
+  );
+
+let view_empty = (~globals) => panel(~globals, []);
+
 let view =
     (
       ~globals: Globals.t,
@@ -2110,23 +2221,9 @@ let view =
       ~info=info.deduction,
       decide_deduction(~globals, ~docs=explainThisModel, info.deduction),
     );
-  div(
-    ~attrs=[Attr.id("explain-this")],
-    [
-      div_c(
-        "header",
-        [
-          Widgets.toggle(
-            ~tooltip="Toggle highlighting",
-            "🔆",
-            globals.settings.explainThis.highlight == All,
-            _ =>
-            globals.inject_global(Set(ExplainThis(SetHighlight(Toggle))))
-          ),
-        ],
-      ),
-    ]
-    @ (
+  panel(
+    ~globals,
+    (
       switch (info.deduction) {
       | Some({ rule, _ }) => [
           section(

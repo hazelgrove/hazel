@@ -48,6 +48,7 @@ let typ_to_segment_with_diff_ids:
    Preparing mints ids, so the diff and the names must use the same segment. */
 let shown_with_diff_ids:
   (
+    ~on_multi: Typ.t => unit=?,
     ~against: option((Ctx.t, Typ.t)),
     ~settings: ExpToSegment.Settings.t,
     ~show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)),

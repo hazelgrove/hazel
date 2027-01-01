@@ -664,10 +664,51 @@ let in_alias_def = bracket =>
     ...hole_seg(),
   ]);
 
+/* Removing the t releases the equals sign. The remaining in still owns it. */
+let copy_across_caret = () => {
+  open Haz3lcore;
+  let move = (dir, n) =>
+    List.init(n, ~f=_ => Action.Move(Local(dir, ByChar)));
+  let z =
+    EditorWork.perform(
+      EditorWork.zipper_of("let x = 1 in x"),
+      move(Left, 11) @ [Destruct(Local(Left, ByChar)), ...move(Right, 5)],
+    );
+  let complete = z =>
+    CanonicalCompletion.for_make_term(Zipper.zip(z)).completed_seg;
+  let (l, r) = z.relatives.siblings;
+  check(string, "left", "le x =", Test_RoundtripFuzz.print_g(l));
+  check(string, "right", " 1 in x", Test_RoundtripFuzz.print_g(r));
+  let expected = complete(z);
+  check(
+    string,
+    "owner took back =",
+    "let x = 1 in x",
+    Test_RoundtripFuzz.print_g(expected),
+  );
+  let check_copy = (name, z) =>
+    check(
+      EditingPrelude.segment,
+      name,
+      expected,
+      complete(EditorWork.fresh_copy(z)),
+    );
+  check_copy("caret after =", z);
+  check_copy(
+    "selected =",
+    EditorWork.perform(z, [Select(Resize(Local(Left, ByChar)))]),
+  );
+};
+
 let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
+      test_case(
+        "A fresh copy keeps the owner across the caret",
+        `Quick,
+        copy_across_caret,
+      ),
       test_case(
         "Two inner offsets in 123 hash differently",
         `Quick,
@@ -1238,6 +1279,37 @@ x",
       ),
       test_case("Scientific notation floating point", `Quick, () =>
         exp_check(float(1.2e30), "1.2e30")
+      ),
+      test_case("Scientific notation with negative exponent", `Quick, () =>
+        exp_check(float(1e-5), "1e-5")
+      ),
+      test_case(
+        "Scientific notation with fraction and negative exponent", `Quick, () =>
+        exp_check(float(2.5e-10), "2.5E-10")
+      ),
+      test_case("Negative exponent literal as subtraction operand", `Quick, () =>
+        exp_check(
+          bin_op(Float(Minus), float(1e-5), float(2.)),
+          "1e-5 -. 2.",
+        )
+      ),
+      test_case("Exponent-like variable minus int is subtraction", `Quick, () =>
+        exp_check(bin_op(Int(Minus), var("_1e"), int(1)), "_1e-1")
+      ),
+      test_case("Name after unfinished exponent is subtraction", `Quick, () =>
+        exp_check(bin_op(Int(Minus), invalid("1e"), var("x")), "1e-x")
+      ),
+      test_case("Letter after negative exponent is subtraction", `Quick, () =>
+        exp_check(
+          bin_op(Int(Minus), invalid("1e"), invalid("5a")),
+          "1e-5a",
+        )
+      ),
+      test_case("Parens after unfinished exponent are subtracted", `Quick, () =>
+        exp_check(
+          bin_op(Int(Minus), invalid("1e"), parens(var("x"))),
+          "1e-(x)",
+        )
       ),
       test_case("group_by_label flips variable to label sort", `Quick, () => {
         exp_check(
@@ -2481,6 +2553,55 @@ x",
           );
           check_no_errors(
             "type Pair(a, b) = (a, b) in type Partial = Pair(^^fold(_), _) in let x : Partial(Int, Bool) = (1, true) in x",
+          );
+        },
+      ),
+      test_case(
+        "A constructor payload and its slots have their final types in TermMap",
+        `Quick,
+        () => {
+          open Language;
+          let z = AtOnce.zipper("type T = + Int(_, ^^fold(_)) in ?");
+          let Haz3lcore.MakeTerm.{ term, terms, _ } =
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let payload =
+            switch (term.term) {
+            | TyAlias(_, ty, _) =>
+              switch (Typ.written_term(ty)) {
+              | Sum([Variant("Int", _, Some(t))]) => t
+              | _ => fail(Exp.show(term))
+              }
+            /* A rejected entry has no payload to inspect. */
+            | _ => fail(Exp.show(term))
+            };
+          let types =
+            switch (Typ.written_term(payload)) {
+            | Prod([Unlabeled(slot), Unlabeled(folded)]) =>
+              switch (Typ.written_term(slot), Typ.written_term(folded)) {
+              | (
+                  Unknown(Hole(Invalid("_"))) as invalid,
+                  Projector(_, inner),
+                )
+                  when Poly.equal(invalid, Typ.written_term(inner)) => [
+                  payload,
+                  slot,
+                  folded,
+                  inner,
+                ]
+              | _ => fail(Typ.show(payload))
+              }
+            /* A plain and a folded underscore must both be invalid types. */
+            | _ => fail(Typ.show(payload))
+            };
+          let at_tile = (t: Language.Typ.t) =>
+            Id.Map.find_exn(terms, Typ.rep_id(t));
+          check(
+            Alcotest.list(
+              Alcotest.testable(Fmt.using(Any.show, Fmt.string), Poly.equal),
+            ),
+            "the editor sees the parsed types",
+            List.map(types, ~f=t => Grammar.Typ(t)),
+            List.map(types, ~f=at_tile),
           );
         },
       ),

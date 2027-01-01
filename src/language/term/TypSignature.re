@@ -438,7 +438,7 @@ let rec resolve_vars =
         | Parens(_)
         | Projector(_) => go(p)
         | _ =>
-          switch (module_root_name(term)) {
+          switch (name_token(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)
           | Some(x) =>
             switch (Ctx.lookup_root_in_term(ctx, x)) {

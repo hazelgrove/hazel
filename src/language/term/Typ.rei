@@ -66,7 +66,9 @@ let temp: term => t;
 /* The element type of a list as the user writes it, which statics settles. */
 let unsettled: t;
 
+let name_token: term => option(TyVar.t);
 let all_ids_temp: t => t;
+let all_ids: t => list(Id.t);
 
 let replace_temp: t => t;
 
@@ -85,7 +87,7 @@ let cls_of_term: Grammar.typ_term('a) => cls;
 let show_cls: cls => string;
 
 /* The shape of a constructor schema built by statics. */
-let written_arrow: t => bool;
+let written_arrow: (~under_polys: bool=?, t) => bool;
 
 let has_fun: t => bool;
 
@@ -261,7 +263,8 @@ let names_of: t => list(IdTagged.IdTag.called);
    bound type shown beside it may be. One that stands for an ill-kinded
    type (ill_kinded) no longer says for which. Terms held in a multi-hole as the user
    wrote them keep theirs. */
-let forget_tokens: t => t;
+/* Report just the broken fragments whose tokens are still shown. */
+let forget_tokens: (~on_multi: t => unit=?, t) => t;
 
 /* [ty] without the projectors (a fold, say) wrapping any part of it: a
    projector is how the editor shows a written type, not part of the type
@@ -660,6 +663,10 @@ let written_head: (Ctx.t, t) => option(t);
    it comes to, if it is written, and as the operand that it is. */
 let operands_of_variable: (Ctx.t, TyVar.t, t) => (list(list(t)), t);
 
+/* How many normal forms this scope keeps by name or by hash, in tables that let go
+   of nothing. For the test that they do not grow with each type that comes by. */
+let forms_held: Ctx.t => int;
+
 /* The members of a closed signature, each read on its own: a reference to a
    sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
    given the module path [self] the signature is read through, by the member of
@@ -896,9 +903,9 @@ let hash_for_cast: t => option(TypHash.t);
 /* Each `?` that asks for synthesis made one that is not known */
 let synswitch_to_internal: t => t;
 
-/* REQUIRES NORMALIZED TYPES
-   Remove synswitches from t1 by matching against t2 */
-let match_synswitch: (t, t) => t;
+/* Fill synthesis requests from corresponding parts of the second type.
+   Supply ctx when its structure can be hidden by a name. */
+let match_synswitch: (~ctx: Ctx.t=?, t, t) => t;
 
 /* [met], the meet of the two, by the names that both were written by, or by those
    of the one that has any, at each place; the order of the two does not matter. */

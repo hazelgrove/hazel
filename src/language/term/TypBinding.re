@@ -25,7 +25,7 @@ let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
         )
   );
 
-let forget_tokens = (ty: t): t =>
+let forget_tokens = (~on_multi=ignore, ty: t): t =>
   map_term(
     ~f_typ=
       TypWalk.once((continue, ty: t) =>
@@ -33,7 +33,9 @@ let forget_tokens = (ty: t): t =>
         | Unknown(Hole(Invalid(_) | MultiHole([Typ(_)]))) =>
           with_term(ty, Unknown(Internal))
         /* Terms as the user wrote them, tokens included */
-        | Unknown(Hole(MultiHole(_))) => ty
+        | Unknown(Hole(MultiHole(_))) =>
+          on_multi(ty);
+          ty;
         | Unknown(Hole(EmptyHole) | SynSwitch | Erased(_) | Internal)
         | Atom(_)
         | DrvQuoteTy(_)
