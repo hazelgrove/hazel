@@ -1084,10 +1084,10 @@ let equality_with =
       | (Prod(xs), Prod(ys)) =>
         List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
       | (TypTuple(xs), TypTuple(ys)) => List.equal(receiver, xs, ys)
+      /* Only bare names need a change of namespace. Every other form
+         delegates to type equality, which sends nested receivers back
+         here. */
       | _ =>
-        /* In syntactic comparisons both correspondences are identities.
-           Do not rebuild the value correspondence for every path on
-           every name of a type when checking for evaluation reuse. */
         if (TypWalk.is_name(p) && TypWalk.is_name(q)) {
           let names =
             List.map(alphas_exp, ~f=((x, y)) =>
