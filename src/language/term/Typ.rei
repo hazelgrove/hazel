@@ -637,9 +637,9 @@ let written_head: (Ctx.t, t) => option(t);
    it comes to, if it is written, and as the operand that it is. */
 let operands_of_variable: (Ctx.t, TyVar.t, t) => (list(list(t)), t);
 
-/* A table for each meaning of the type names in scope (Ctx.normal_scope). */
-type normal_forms;
-let normal_forms_in: Ctx.t => normal_forms;
+/* How many normal forms this scope keeps by name or by hash, in tables that let go
+   of nothing. For the test that they do not grow with each type that comes by. */
+let forms_held: Ctx.t => int;
 
 /* The members of a closed signature, each read on its own: a reference to a
    sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
