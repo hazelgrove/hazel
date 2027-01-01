@@ -1643,10 +1643,10 @@ let nested_casts = () => {
   check_cast(~steps=false, twice(one, "Bool", "Int"));
   check_cast(~steps=true, twice(one, "(Int, ?)", "(?, Bool)"));
   check_cast(~steps=true, twice(one, "[Int]", "[?]"));
-  check_cast(~steps=false, twice(hole, "[Int]", "[?]"));
+  check_cast(~steps=true, twice(hole, "[Int]", "[?]"));
   check_cast(~steps=true, twice(hole, "[?]", "[Int]"));
   check_cast(~steps=true, twice(hole, "[Int] -> Int", "[?] -> Int"));
-  check_cast(~steps=false, twice(hole, "[?] -> Int", "[Int] -> Int"));
+  check_cast(~steps=true, twice(hole, "[?] -> Int", "[Int] -> Int"));
   check_cast(~steps=false, twice(hole, "(a=Int)", "(?=Int)"));
   check_cast(~steps=true, cast(twice(one, "Bool", "Int"), "Bool"));
   check_cast(~steps=false, cast(twice(hole, "Bool", "Int"), "Bool"));
@@ -1913,6 +1913,14 @@ let tests = (
       ~speed=`Quick,
       ~require_complete=true,
       "let f : Int -> () = fun n -> test if n / 0 == 0 then n == 0 else n == 1 end in f(1)",
+    ),
+    Alcotest.test_case(
+      "a failed cast marks the empty list with its stored type", `Quick, () =>
+      cast_mark(
+        ~expected="[Bool]",
+        ~actual="[Int]",
+        "let xs : [?] = ([] : [Int]) in xs : [Bool]",
+      )
     ),
     Alcotest.test_case(
       "a failed label cast marks the displayed tuple",
