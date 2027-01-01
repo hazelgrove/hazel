@@ -1135,7 +1135,7 @@ module Selection = {
       Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
     | (Cell(_), Drv(_))
     | (Drv(_), Code(_))
-    | (TextBox, _) => selection
+    | (TextBox, Code(_) | Drv(_)) => selection
     };
 
   let get_cursor_info =
