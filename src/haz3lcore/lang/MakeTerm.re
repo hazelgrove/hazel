@@ -2633,32 +2633,63 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     /* Only a bare sum can absorb the prefix. In `+ + A` the inner sum
        already has its plus, so it is a bad entry. `+ Void` names a constructor. */
     switch (Typ.written_term(t)) {
-    /* A gap left by regrouting has a space as its opening token. */
-    | Sum([BadEntry(gap), ...entries]) when !Equality.has_leading_plus(t) =>
-      switch (Grammar.written(gap)) {
-      | {
-          term: Unknown(Hole(EmptyHole)),
-          annotation: { lexeme: Some(" "), secondary: (before, after), _ },
-        } =>
+    | Sum([_, ..._] as entries) when !Equality.has_leading_plus(t) =>
+      /* Regrouting puts an empty operand before each extra prefix.
+         A written hole, in contrast, remains a real entry. */
+      let gap_before = (entry: ConstructorMap.variant(Typ.t)) =>
+        switch (entry) {
+        | BadEntry(gap) =>
+          switch (Grammar.written(gap)) {
+          | {
+              term: Unknown(Hole(EmptyHole)),
+              annotation:
+                { lexeme: Some(" "), secondary: (before, after), _ },
+            } =>
+            Some((before @ after, []))
+          | _ => None
+          }
+        | Variant(_) => None
+        };
+      let rec prefixes = (ids, entries, outer) =>
+        switch (ids, entries) {
+        | ([id, ...rest], [gap, ...tail]) =>
+          switch (gap_before(gap)) {
+          | Some(blank) => prefixes(rest, tail, [(id, blank), ...outer])
+          | None => (ids, entries, outer)
+          }
+        | _ => (ids, entries, outer)
+        };
+      switch (prefixes(Typ.ids(t), entries, [])) {
+      | (ids, entries, []) =>
+        adopt(ids);
+        (Sum(entries), ids);
+      | (ids, entries, [(id, secondary), ...outer]) =>
+        /* The innermost sum retains the argument masks and infix ids.
+           Each outer plus owns just its own tile and adjacent blanks. */
+        let ids = [id, ...ids];
         let inner =
           Grammar.typ({
             annotation: {
               ...Grammar.written(t).annotation,
-              secondary: (before @ after, []),
+              ids,
+              secondary,
             },
             term: Sum(entries),
           });
-        register(Typ.ids(inner), Typ(inner));
-        ret(Sum([BadEntry(inner)]));
-      | _ =>
-        let ids = Typ.ids(t);
-        adopt(ids);
-        (Typ.written_term(t), ids);
-      }
-    | Sum([_, ..._] as entries) when !Equality.has_leading_plus(t) =>
-      let ids = Typ.ids(t);
-      adopt(ids);
-      (Sum(entries), ids);
+        register(ids, Typ(inner));
+        let nested =
+          List.fold(outer, ~init=inner, ~f=(child, (id, secondary)) =>
+            Grammar.typ(
+              return_with_secondary(
+                ty => Typ(Grammar.typ(ty)),
+                ~secondary,
+                [id],
+                Sum([BadEntry(child)]),
+              ),
+            )
+          );
+        ret(Sum([BadEntry(nested)]));
+      };
     | _ => ret(Sum([parse_sum_term(t)]))
     }
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>

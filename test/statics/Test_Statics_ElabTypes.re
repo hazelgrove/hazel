@@ -1094,6 +1094,40 @@ let differing =
   );
 };
 
+/* Follow the environment just where [ill_held] looks. No binder is
+   crossed. A value taken from an environment has its own closures, as
+   in Substitution.prepare. Expanding the bodies of returned functions
+   here can take exponential space even for a chain of functions that
+   each mention the preceding one twice. */
+let rec for_payloads = (env, value: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, v) =>
+        switch (v.term) {
+        | Closure(captured, e) => for_payloads(captured, e)
+        | Var(x) =>
+          Option.value_map(
+            Environment.lookup(env, x),
+            ~default=v,
+            ~f=for_payloads(Environment.empty),
+          )
+        | Asc(_)
+        | Parens(_)
+        | ListLit(_)
+        | Tuple(_)
+        | Cons(_)
+        | BinOp(_)
+        | Ap(_) => continue(v)
+        /* No part of any other form is inspected for a payload. */
+        | _ => v
+        },
+    value,
+  );
+let evaluated = elab => {
+  let env = Builtins.env_init;
+  for_payloads(env, Evaluator.value_with_closures(~env, elab));
+};
+
 /* What a program ends in, with a mark or without: every argument that a
    constructor holds is of the type it takes, or under a cast that failed. A constructor holds it
    as it is, so this rests on who gives it. The first that is not, as text. */
@@ -2065,11 +2099,10 @@ let holds = (~closed=false, src: string): bool => {
   switch (differing(info_map, elab)) {
   | [first, ..._] => QCheck.Test.fail_report(first)
   | [] =>
-    let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-    switch (ill_held(result)) {
+    switch (ill_held(evaluated(elab))) {
     | Some(text) => QCheck.Test.fail_report("ill held: " ++ text)
     | None => true
-    };
+    }
   };
 };
 
@@ -2477,9 +2510,40 @@ let large_types =
     )
   );
 
+let captured_twice =
+  Alcotest.test_case(
+    "a constructor holding a function that uses a captured value twice",
+    `Quick,
+    () => {
+      let src = "type T = + C(?) in let x = 1 in C(fun _ -> (x, x))";
+      let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+      let (_, elab) = StandaloneProgram.statics_and_elab(exp);
+      let value = evaluated(elab);
+      Alcotest.(check(option(string), "payload", None, ill_held(value)));
+      /* Only the uses in the function body should remain. */
+      Alcotest.(
+        check(list(string), "unexpanded body", ["x"], Exp.free_vars(value))
+      );
+
+      /* An actual payload, even behind a closure, must still be checked. */
+      module E = IdTagged.FreshGrammar.Exp;
+      let ty = temp(Arrow(temp(Atom(Int)), unknown));
+      let c = E.constructor("C", Some(Some(ty)));
+      let env = Environment.of_bindings([("x", E.bool(false))]);
+      let bad = E.closure(env, E.ap(Forward, c, E.var("x")));
+      let fault = ill_held(for_payloads(Environment.empty, bad));
+      Alcotest.(check(bool))(
+        "captured Bool for Int",
+        true,
+        Option.is_some(fault),
+      );
+    },
+  );
+
 let tests = (
   "Statics.ElabTypes",
   [
+    captured_twice,
     large_types,
     parameter_binding_nothing,
     label_twice_in_fix,

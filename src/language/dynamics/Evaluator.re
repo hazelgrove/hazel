@@ -717,14 +717,13 @@ let evaluate_counting_work =
   | None => failwith("evaluate_counting_work: slice yielded")
   };
 
-let evaluate =
+let run =
     (
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
       d: DHExp.t,
-    )
-    : (Exp.t, EvaluatorState.t) => {
+    ) => {
   let (final_state, result) =
     prepare_evaluation(
       ~prev,
@@ -734,8 +733,14 @@ let evaluate =
       ~outbox=None,
       d,
     );
-  /* Must be sequenced before asking for the state: running the trampoline is what
-     populates it, and tuple components are evaluated right-to-left. */
-  let value = finish(~env, Trampoline.run(result));
+  /* Run the trampoline before asking for the state it populates. */
+  (Trampoline.run(result), final_state);
+};
+
+let value_with_closures = (~env, d) => fst(run(~env, d));
+
+let evaluate = (~prev=?, ~eval_info=?, ~env, d) => {
+  let (value, final_state) = run(~prev?, ~eval_info?, ~env, d);
+  let value = finish(~env, value);
   (value, final_state());
 };

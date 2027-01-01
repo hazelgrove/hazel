@@ -214,16 +214,6 @@ let rec has_constructor = (v: value): bool =>
   | Int(_)
   | Bool(_) => false
   };
-let rec has_tuple = (v: value): bool =>
-  switch (v) {
-  | Tuple(_) => true
-  | List(vs) => List.exists(vs, ~f=has_tuple)
-  | Constructor(_, Some(v))
-  | Fun(_, v) => has_tuple(v)
-  | Constructor(_, None)
-  | Int(_)
-  | Bool(_) => false
-  };
 let rec has_label = (ty: typ): bool =>
   switch (ty) {
   | Tuple(entries)
@@ -236,13 +226,13 @@ let rec has_label = (ty: typ): bool =>
   | _ => List.exists(parts(ty), ~f=has_label)
   };
 /* Whether a value can be written where nothing says its type. A constructor
-   would there be of the type declared last: one in another, or a tuple in it
-   that takes that type's labels, would not be the same value. */
+   would be of the type declared last. That can change another constructor
+   inside it, label a tuple or even put a scalar in a new tuple.
+   For instance, D(1) can mean D(x=1). */
 let stands_alone = (defs: list(def), v: value): bool =>
   switch (v) {
   | Constructor(_, Some(v)) =>
-    !has_constructor(v)
-    && !(has_tuple(v) && List.exists(defs, ~f=d => has_label(d.body)))
+    !has_constructor(v) && !List.exists(defs, ~f=d => has_label(d.body))
   | Constructor(_, None) => true
   | List(_)
   | Tuple(_)
@@ -301,7 +291,7 @@ let last_type = p =>
 
 let print_program = ({ defs, start, value, steps }) => {
   let v = print_value(value);
-  let again = stands_alone(defs, value) ? v : "m";
+  let bare = stands_alone(defs, value);
   let beside = (x, ty) =>
     Printf.sprintf(
       "let z : %s = %s in let m = if true then %s else z in ",
@@ -311,6 +301,9 @@ let print_program = ({ defs, start, value, steps }) => {
     );
   let step = (i, step) => {
     let (x, y) = (Printf.sprintf("x%d", i), Printf.sprintf("x%d", i + 1));
+    /* Use the original binding if spelling the value again can change
+       it. Even z can mean something else, as in D(N) at D(?). */
+    let again = bare ? v : x;
     let through = ty =>
       Printf.sprintf(
         "let h : ? = %s in let %s : %s = h in ",
@@ -761,6 +754,46 @@ let program = (rs): option(program) => {
      );
 };
 
+let beside_same_value =
+  Alcotest.test_case(
+    "another declaration can give a scalar a label or change a nested constructor",
+    `Quick,
+    () => {
+      let sum = fields => {
+        arity: 0,
+        body: Sum(fields),
+      };
+      let check = (defs, start, payload, ty) =>
+        List.iter(
+          [Beside_in_branch(ty), Beside_in_list(ty)],
+          ~f=step => {
+            let p = {
+              defs,
+              start,
+              value: Constructor("D", Some(payload)),
+              steps: [step],
+            };
+            Alcotest.(check(bool))(print_program(p), true, holds(p));
+          },
+        );
+      let d = (ty: typ) => ("D", Some(ty));
+      let n = ("N", None);
+      let t = i => Use(i, []);
+      check(
+        [sum([d(Hole)]), sum([d(Tuple([(Name("x"), Bool)]))])],
+        t(0),
+        Bool(false),
+        t(0),
+      );
+      check(
+        [sum([n]), sum([n, d(t(0))]), sum([n, d(Hole)])],
+        t(1),
+        Constructor("N", None),
+        t(2),
+      );
+    },
+  );
+
 /* Two recursive definitions with `?` in different places, joined by the branches. */
 let joined_branches = {
   let both = "type T(a) = + N + C((a, ?)) + D(T(a)) in type U(a) = + N + C((?, a)) + D(U(a)) in ";
@@ -840,5 +873,6 @@ let tests = (
       /* No finite inhabitant was found within value_of's depth limit. */
       | None => exclude(no_value)
       | Some(p) => holds(p),
-    ),
+    )
+  @ [beside_same_value],
 );

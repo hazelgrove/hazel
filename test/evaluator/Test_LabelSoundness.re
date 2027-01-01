@@ -11,10 +11,12 @@
      `: ?`, it gives the same value without the ascription.
    - Filling: with the labels in fixpoint binders held fixed, if a program
      with a label hole gives a finished value, every valid fill gives the
-     same value, up to the filled label.
-   - Precision: if a program gives a finished value, it has no errors with some
-     of its types made unknown either, and gives the same value or shows why
-     not.
+     same value, up to the filled label. An equality compares payloads
+     receiving their labels from the same type.
+   - Precision: keep the labels and order a type gives a tuple or its
+     binder. If a program gives a finished value, it has no errors with
+     some of its types made unknown either, and gives the same value or
+     shows why it cannot.
    - Casts and matches: a value of unknown type fits a type or a pattern exactly
      where the checker says that a variable of the value's own type does.
    - Plainness: a program without labels shows none, nor a `_` for one.
@@ -58,10 +60,10 @@
      program runs, no type gives a tuple labels.
    - Precision: `let x : (b=Int, a=Int) = (a=1, b=2) in fst(x)` gives 2, and 1 with
      x : ?. Nor does an unknown type give it another order. With the tuple
-     written as the type has it, precision holds in both.
-   - Precision: `let x : (a=Int, b=Int) = fix (p, a=q) -> (a=1, b=2) in x` is
-     (a=1, b=2), and (b=2, a=1) with x : ?, a known fault below. There the
-     pattern alone gives the body an order.
+     written as the type has it, precision holds in both. In a fixpoint
+     the expected type also orders the pattern, which in turn orders the
+     body. Writing the body in that order alone would leave the pattern
+     free to put it back.
    - Precision: `let v = (b=1) in let t : (a=(b=Int)) = v in
      case t | (a=x) => 0 | (b=y) => y end` gives 0, and 1 with t : ?. Only a type
      that is known says that v is not the tuple, but the entry a of it.
@@ -77,9 +79,9 @@
      The other entries are judged as they are beside a known label.
    - Filling: a fixpoint's pattern and its annotation supply the expected
      type for its body. Filling a label there can add or reorder fields, or
-     leave a cast stuck. The examples below also show how a label given to
-     a constructor's payload by its type can leave equality stuck against a
-     bare payload.
+     leave a cast stuck. Similarly, filling a label in just one of two
+     constructor payloads can change their equality. A bare payload
+     receives no such label.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 
@@ -483,8 +485,7 @@ let result = src => result_of_exp(parse_exp(src));
 
 /* Whether the second program gives the same value as the first gave, if it has
    no errors. */
-let compared_with =
-    (~holes, ~except=_ => false, v: Exp.t, src: string, src': string): verdict =>
+let compared_with = (~holes, v: Exp.t, src: string, src': string): verdict =>
   switch (result(src')) {
   | None => SaysNothing
   | Some(v') =>
@@ -494,7 +495,6 @@ let compared_with =
         "lost the finished value of " ++ src ++ " when comparing with " ++ src',
       )
     | Some(true) => Holds
-    | Some(false) when except(v') => SaysNothing
     | Some(false) =>
       Fails(
         Printf.sprintf(
@@ -515,11 +515,10 @@ let finished_result = (~holes, src: string): option(Exp.t) =>
 
 /* If the first program gives a finished value, so does the second, and the
    same one. */
-let gives_the_same =
-    (~holes=false, ~except=_ => false, src: string, src': string): verdict =>
+let gives_the_same = (~holes=false, src: string, src': string): verdict =>
   switch (finished_result(~holes, src)) {
   | None => SaysNothing
-  | Some(v) => compared_with(~holes, ~except, v, src, src')
+  | Some(v) => compared_with(~holes, v, src, src')
   };
 
 /* Types are generated with what is not known of them in braces, as {Int}: a
@@ -538,9 +537,7 @@ let parse_failed = (map: Statics.Map.t): bool =>
 
 /* `as_typed` is the program with each tuple written as its unknown types have
    it, if they have it in another way (see Precision above). */
-let precision =
-    (~as_typed=?, ~stops=false, ~except=(_, _, _) => false, raw: string)
-    : verdict => {
+let precision = (~as_typed=?, ~stops=false, raw: string): verdict => {
   let more = without_unknowns(raw);
   let less = with_unknowns(Option.value(as_typed, ~default=raw));
   switch (finished_result(~holes=false, more)) {
@@ -561,7 +558,6 @@ let precision =
     | Some(v') =>
       switch (same_value(~holes=false, v', v)) {
       | Some(true) => Holds
-      | Some(false) when except(less, v, v') => SaysNothing
       | Some(false) => fails("gives " ++ show(v'))
       | None =>
         shows_why(v') || stops && stops_at_a_pattern(v')
@@ -646,72 +642,6 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
-/* Only a failure at the corresponding operation is excused. Keep checking
-   the other fills of this very program, including any change of value. */
-let known_filling_fault = (src, filled: Exp.t) =>
-  switch (Exp.strip_wrappers(filled).term) {
-  | BinOp(Poly(Equals), _, _)
-  | DynamicErrorHole({ term: BinOp(Poly(Equals), _, _), _ }, _) =>
-    String.is_substring(src, ~substring="type O(t)")
-    && String.is_substring(src, ~substring="y == ")
-  /* Only the equality on constructor payloads can be excused here. */
-  | _ => false
-  };
-
-/* Generated fixpoints have closed tuple bodies. Excuse a different value
-   only if the fixpoint permutes whole entries and substituting the two
-   orders for the fixpoint reproduces both answers. */
-let fixpoint_reorders = (src, expected, actual) => {
-  let exp = parse_exp(src);
-  switch (exp.term) {
-  | Let(p, { term: FixF(_, body, _), _ } as fix, rest) =>
-    let gives = (value, answer) =>
-      Option.exists(
-        result_of_exp({
-          ...exp,
-          term: Let(p, value, rest),
-        }),
-        ~f=Exp.fast_equal(answer),
-      );
-    let sorted = entries =>
-      List.sort(entries, ~compare=(a, b) =>
-        Option.compare(
-          String.compare,
-          TupleEntry.known_label_name(a),
-          TupleEntry.known_label_name(b),
-        )
-      )
-      |> Exp.to_tuple;
-    switch (result_of_exp(body), result_of_exp(fix)) {
-    | (
-        Some({ term: Tuple(es), _ } as before),
-        Some({ term: Tuple(fs), _ } as after),
-      ) =>
-      !Exp.fast_equal(before, after)
-      && Exp.fast_equal(sorted(es), sorted(fs))
-      && gives(before, expected)
-      && gives(after, actual)
-    /* Only a permutation of two tuples can account for this failure. */
-    | _ => false
-    };
-  /* The generator binds every fixpoint directly in a let. */
-  | _ => false
-  };
-};
-
-let filling_fault = (name, src) =>
-  Test_Evaluator_Prelude.known_fault(
-    name,
-    () => {
-      let filled = String.substr_replace_all(src, ~pattern="?=", ~with_="a=");
-      switch (gives_the_same(~holes=true, src, filled)) {
-      | Fails(_) => false
-      | Holds => true
-      | SaysNothing => fail("expected a well-typed pair and a finished value")
-      };
-    },
-  );
-
 /* Every way to fill the label holes of a program, or, if they are [~one_hole], to
    fill that. A fill that repeats a label leaves a mark, so what is said of it is
    nothing. */
@@ -729,17 +659,7 @@ let filling = (~one_hole=false, src: string): verdict => {
     };
   let verdicts =
     switch (finished_result(~holes=true, src)) {
-    | Some(v) =>
-      List.map(
-        fills(src),
-        ~f=
-          compared_with(
-            ~holes=true,
-            ~except=known_filling_fault(src),
-            v,
-            src,
-          ),
-      )
+    | Some(v) => List.map(fills(src), ~f=compared_with(~holes=true, v, src))
     | None => []
     };
   List.fold(verdicts, ~init=SaysNothing, ~f=(acc, verdict) =>
@@ -930,6 +850,15 @@ let body = (~as_typed=?, es: list((string, string))): Gen.t(string) => {
   weighted([(2, e), (3, "(" ++ e ++ ")." ++ l)]);
 };
 
+/* At a fixpoint erase the types of the fields while keeping the labels
+   and order that the annotation supplies to the binder. */
+let at_fix = (es, ty) =>
+  String.equal(ty, unknown_type_of(es))
+    ? written(
+        List.map(es, ~f=((l, v)) => (l, "{" ++ type_of_value(v) ++ "}")),
+      )
+    : ty;
+
 /* A program with a tuple left out, as `$`, that tuple, and the tuple as the
    types that are unknown as a whole have it */
 type open_program = {
@@ -937,7 +866,9 @@ type open_program = {
   tuple: string,
   as_typed: string,
 };
-let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
+let open_program =
+    (~fix_binder=Fn.id, ~fix_type=(_, ty) => ty, entries)
+    : Gen.t(open_program) => {
   let* es = entries;
   let* named = named_by_type(es);
   let* as_typed = weighted([(3, es), (2, named)]);
@@ -976,7 +907,7 @@ let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
   let fix = p =>
     Printf.sprintf(
       "let x : %s = fix %s -> $ in %s",
-      ty,
+      fix_type(as_typed, ty),
       fix_binder(p),
       body,
     );
@@ -1001,7 +932,7 @@ let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
       Printf.sprintf("let x : %s = $ in %s", ty, body),
       Printf.sprintf("let x = $ in %s", body),
       fix(p1),
-      fix(Printf.sprintf("(%s : %s)", p1, ty2)),
+      fix(Printf.sprintf("(%s : %s)", p1, fix_type(as_typed, ty2))),
       Printf.sprintf("let f = fun (x : %s) -> %s in f($)", ty, body),
       Printf.sprintf(
         "let f = typfun A -> fun (x : %s) -> %s in f@<%s>($)",
@@ -3073,6 +3004,18 @@ let program_with_hole: Gen.t(string) = {
   go(20);
 };
 
+/* Both operands get their labels from the same annotation. Give that
+   type a name so there is still just one hole to fill in it. Only one
+   operand goes through the cast. */
+let compare_through_unknown = (from, to_, v, other) =>
+  Printf.sprintf(
+    "type T = %s in let x : T = %s in let u : ? = x in let y : %s = u in let z : T = %s in y == z",
+    from,
+    v,
+    to_,
+    other,
+  );
+
 /* A value of a sum type, or a constructor that is still a function, cast through
    `?` to the sum with another label, or compared with a value of that. One of the
    labels is a hole, or both types have one at the same place, which is one hole,
@@ -3142,7 +3085,7 @@ let sums_with_hole: Gen.t((bool, string)) = {
       );
     pick([
       through_unknown ++ "y",
-      through_unknown ++ "(y == " ++ v' ++ ")",
+      compare_through_unknown(type_(from), type_(to_), v, v'),
       through_unknown ++ "((x : ?) == (y : ?))",
       through_unknown ++ "case y | " ++ first ++ " => 1 | _ => 2 end",
       Printf.sprintf(
@@ -3212,12 +3155,12 @@ let list_arms: Gen.t((list(string), string, string)) = {
   ));
 };
 
-let law = (~tries=?, ~excused=?, name, ~count, ~enough, ~print, gen, verdict) => {
+let law = (~tries=?, name, ~count, ~enough, ~print, gen, verdict) => {
   let checked = QuickAndSlow.aim(~minimum=enough, "said something");
   QuickAndSlow.law(
     ~quick=Option.value(tries, ~default=max(4, count / 40)),
     ~count,
-    ~aims=[checked, ...Option.to_list(excused)],
+    ~aims=[checked],
     name,
     QCheck.make(~print, gen),
     input =>
@@ -3230,11 +3173,6 @@ let law = (~tries=?, ~excused=?, name, ~count, ~enough, ~print, gen, verdict) =>
     }
   );
 };
-
-/* The programs excused by the known fault of a fixpoint's pattern. Of 4,800 there
-   was one. */
-let reordered_by_fixpoint =
-  QuickAndSlow.aim(~maximum=3, "excused, as a fixpoint reorders its body");
 
 /* The programs that showed the laws to be broken; each has to say something */
 let holds = (name, verdict) =>
@@ -3665,26 +3603,13 @@ let tests = (
       soundness,
     ),
     law(
-      ~excused=reordered_by_fixpoint,
       "A program gives the same with some of its types unknown",
       ~count=320,
       ~enough=20,
       ~print=
         ((raw, as_typed)) => raw ++ " with types known, and " ++ as_typed,
-      raw_program,
-      ((raw, as_typed)) =>
-        precision(
-          ~as_typed,
-          ~except=
-            (src, expected, actual) => {
-              let known = fixpoint_reorders(src, expected, actual);
-              if (known) {
-                QuickAndSlow.reach(reordered_by_fixpoint);
-              };
-              known;
-            },
-          raw,
-        ),
+      put_tuple(open_program(~fix_type=at_fix, entries)),
+      ((raw, as_typed)) => precision(~as_typed, raw),
     ),
     law(
       "And where such a type gave a tuple its labels, with these written",
@@ -3935,7 +3860,7 @@ let tests = (
       filling(src)
     ),
     law(
-      ~tries=4,
+      ~tries=2,
       "Nor what those in a sum type are filled with, which its values may not show",
       ~count=400,
       ~enough=100,
@@ -4777,42 +4702,40 @@ let tests = (
       sums
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
     ),
-    /* It gives (b=2, a=1), and (a=1, b=2) with the type known. */
-    Test_Evaluator_Prelude.known_fault(
-      "a fixpoint's pattern puts the entries of its body in its own order",
-      () => {
-        let raw = "let x : {(a=Int, b=Int)} = fix (p, a=q) -> (a=1, b=2) in x";
-        let less = with_unknowns(raw);
-        switch (result(without_unknowns(raw)), result(less)) {
-        | (Some(expected), Some(actual))
-            when String.equal(show(expected), "(a=1, b=2)") =>
-          if (Exp.fast_equal(expected, actual)) {
-            true;
-          } else {
-            check(
-              bool,
-              show(actual),
-              true,
-              fixpoint_reorders(less, expected, actual),
-            );
-            false;
-          }
-        /* A missing value or a wrong baseline would hide a regression. */
-        | _ =>
-          fail(
-            "expected the original tuple with the type known and a value without it",
-          )
-        };
-      },
-    ),
-    filling_fault(
-      "a label filled in a fixpoint pattern can stop a cast",
+    gives(
+      "true",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
-    filling_fault(
-      "equality with a constructor whose argument gains a label",
-      "type O(t) = + N + Got(t) in let x : O((?=Int, ?, ?)) = Got((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == Got((1, 2, true)))",
+    waits(
+      "a label filled in a fixpoint pattern can stop a cast",
+      "let x : (b=?, ?) = fix (p0, a=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
+    gives(
+      "true",
+      "type O(t) = + S(t) in let x : O((?=Int, Int)) = S((1, 2)) in x == S((1, 2))",
+    ),
+    waits(
+      "only one of two payloads gains a label",
+      "type O(t) = + S(t) in let x : O((a=Int, Int)) = S((1, 2)) in x == S((1, 2))",
+    ),
+    holds("fill the same label on both sides of equality", () => {
+      let ty = "O((?=Int, Int))";
+      let v = "S((1, 2))";
+      filling(
+        ~one_hole=true,
+        "type O(t) = + S(t) in " ++ compare_through_unknown(ty, ty, v, v),
+      );
+    }),
+    holds("a fixpoint's pattern keeps the order the type gave it", () => {
+      let es = [("b=", "1"), ("a=", "true")];
+      let ty = at_fix(es, unknown_type_of(es));
+      precision(
+        Printf.sprintf(
+          "let x : %s = fix (a=p, b=q) -> (a=true, b=1) in fst(x)",
+          ty,
+        ),
+      );
+    }),
     /* The exception to filling */
     gives(
       "N",

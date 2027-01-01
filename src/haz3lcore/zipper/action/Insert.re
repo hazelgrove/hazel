@@ -366,8 +366,13 @@ let read_on = (z: t, ~root): t => {
     };
   /* It can open a form, as `@<` does. */
   let typed = (id, token) => Zipper.typed_piece(~id, token, z, ~root);
-  /* A hole that only stands for a missing operand keeps no symbols apart. */
-  let is_gap = p => Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p));
+  /* A missing operand between symbols need not keep them apart.
+     A missing operator separates two words. Leave it for Reassociate,
+     which knows whether either word changed. */
+  let is_gap = p =>
+    Piece.is_gap(p)
+    && Piece.is_convex(p)
+    && !Zipper.has_manual(z, Piece.id(p));
   let goes_on = (token, next) =>
     Token.is_potential_operator(token)
       ? Token.is_potential_operator(next)

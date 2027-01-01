@@ -826,6 +826,17 @@ let tests = (
       },
     ),
     test_case(
+      "delete the only operand and move",
+      `Quick,
+      () => {
+        /* In the walk, 3 deletes the token to the left. The next editor
+           action needs the hole that took its place. */
+        let z = Case.edit(Test_Editing.parse_zipper("1¦"), 3);
+        let z = Test_RoundtripFuzz.apply(z, Move(Local(Left, ByChar)));
+        check(string, "the empty program", "¦?", Test_Editing.printer(z));
+      },
+    ),
+    test_case(
       "one tile changed: only the piece holding it changes",
       `Quick,
       () => {

@@ -242,8 +242,8 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
-/* One leading plus is valid. A second must be marked as a bad variant. */
-let plus_is_checked = (~doubled, editor) => {
+/* Each extra prefix plus, and no infix plus, must be marked as a bad variant. */
+let plus_is_checked = (~extra, editor) => {
   let seg = Test_ParserAgreement.segment(editor);
   let term = Test_ParserAgreement.read(seg);
   let info = Test_Statics_Prelude.statics(term);
@@ -255,34 +255,38 @@ let plus_is_checked = (~doubled, editor) => {
       ~f=
         fun
         | Mark.TypWantConstructorFoundType(_) => true
-        /* Other errors alone cannot tell us whether the parser kept the second plus. */
+        /* Other errors alone cannot tell us whether the parser kept each extra plus. */
         | _ => false,
     );
   };
-  let checked =
-    if (doubled) {
-      let pluses =
-        EditingPrelude.find_tiles(t => Tile.has_label(t, ["+"]), seg);
-      /* The inner sum in + + A + B shares its info with the infix plus.
-         Only the representative ID marks the error in the editor. */
-      let sites = List.filter(Statics.Map.error_ids(info), ~f=wrong_variant);
-      switch (pluses, sites) {
-      | ([_, second, ..._], [id]) => Id.equal(id, second.id)
-      /* There must be two leading pluses and exactly one bad variant. */
-      | (_, _) => false
-      };
-    } else {
-      List.is_empty(Test_Statics_Prelude.errors(info));
-    };
-  checked || QCheck.Test.fail_reportf("plus_is_checked: doubled=%b", doubled);
+  let pluses =
+    EditingPrelude.find_tiles(t => Tile.has_label(t, ["+"]), seg);
+  /* Sum entries can share info with an infix plus. Only the
+     representative ID carries the diagnostic in the editor. */
+  let expected =
+    List.take(List.drop(pluses, 1), extra)
+    |> List.map(~f=(tile: Tile.t) => tile.id);
+  let sites = Statics.Map.error_ids(info);
+  (extra != 0 || List.is_empty(Test_Statics_Prelude.errors(info)))
+  && List.length(pluses) > extra
+  && List.length(expected) == extra
+  && List.length(sites) == extra
+  && List.for_all(expected, ~f=id =>
+       List.mem(sites, id, ~equal=Id.equal) && wrong_variant(id)
+     )
+  || QCheck.Test.fail_reportf(
+       "plus_is_checked: expected %d extra pluses, got %d marks",
+       extra,
+       List.length(sites),
+     );
 };
 
 /* Check the diagnostic, both readings and both prints of the same definition. */
-let sum_reads_back = (~doubled, text) => {
+let sum_reads_back = (~extra, text) => {
   open Test_ParserAgreement;
   let editor = Option.value_exn(editor_zipper(text));
   let term = Option.value_exn(menhir_term(text));
-  plus_is_checked(~doubled, editor)
+  plus_is_checked(~extra, editor)
   && (
     editor_keeps_the_text(~text, ~editor)
     || QCheck.Test.fail_report("editor_keeps_the_text")
@@ -316,12 +320,13 @@ let leading_plus = {
   QuickAndSlow.law(
     ~quick=3,
     ~count=40,
-    "a sum preserves argument spacing and reports a second leading plus",
+    "a sum preserves argument spacing and reports each extra leading plus",
     QCheck.make(~print=Fn.id, entries),
     entries => {
       let source = prefix => "type t = " ++ prefix ++ entries ++ " in 1";
-      sum_reads_back(~doubled=false, source("+ "))
-      && sum_reads_back(~doubled=true, source("+ + "));
+      sum_reads_back(~extra=0, source("+ "))
+      && sum_reads_back(~extra=1, source("+ + "))
+      && sum_reads_back(~extra=2, source("+ #c# + + "));
     },
   );
 };
@@ -578,6 +583,9 @@ let typed_regressions = (
     typed_case("An item inside an implied opener", "{let=1)"),
     typed_case("adjacent op run infix", "1 +=>+ 2"),
     typed_case("adjacent op run stars", "1 ***** 2"),
+    typed_case("two leading pluses in an unfinished sum", ":(+ +"),
+    typed_case("a sum with a leading plus as a bad entry", ":(+ +A+B)"),
+    typed_case("comments between leading pluses", ":(+ #c# + +A)"),
     typed_case("stranded prefix minus on typ side", ": -"),
     typed_case("keyword prefix in op position", "?]l"),
     typed_case("singleton labeled list element", "=]"),
@@ -1241,6 +1249,7 @@ module Written = {
    those that are open or that end something unfinished, nor those that apply a
    hole (IdTag.hole_parens), nor those of a label, which is a name without them,
    nor those around code of another sort, which are what is read at that sort,
+   nor those that keep a sum entry from declaring a constructor,
    nor those around a tuple with a `_`, which without them makes a call a partial
    one (`f((_, 1))`), nor those around nothing, `(  )`, whose text without them
    is a space. Patterns keep theirs: without them some have no spelling
@@ -1261,6 +1270,23 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   let kept = ref(Id.Set.empty);
   let keep = id => kept := Id.Set.add(kept^, id);
   let groups = id => Id.Set.mem(grouping^, id) && !Id.Set.mem(kept^, id);
+  /* In + (A), + (A(t)) and + (A)(t), parentheses on the entry
+     or its head keep it from declaring a constructor. Only the
+     remaining parentheses group the types inside that entry. */
+  let keep_entry = (v: ConstructorMap.variant(Typ.t)) =>
+    switch (v) {
+    | Variant(_) => ()
+    | BadEntry(t) =>
+      let head =
+        switch (Typ.written_term(Typ.strip_wrappers(t))) {
+        | TypParamAp(head, _) => head
+        | _ => t
+        };
+      if (Option.is_some(Typ.var_of(Typ.strip_wrappers(head)))) {
+        keep(Typ.rep_id(t));
+        keep(Typ.rep_id(head));
+      };
+    };
   Exp.map_term(
     /* what stands where a label should be shares its ids */
     ~f_label=
@@ -1282,6 +1308,10 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
         },
     ~f_typ=
       (continue, t) => {
+        switch (Typ.written_term(t)) {
+        | Sum(entries) => List.iter(entries, ~f=keep_entry)
+        | _ => ()
+        };
         let t = continue(t);
         switch (Typ.written_term(t)) {
         | Parens(inner) =>
@@ -1889,6 +1919,18 @@ let kept_promises =
       "{ module M = (a => ?) }",
       "1 : { let x; -> ? }",
       "{ ?; ? }",
+      /* A parenthesized name is a bad sum entry. */
+      ":(+(a))",
+      "type t = (A(Int)) + B in 1",
+      "{ type t = + (A)(Int) }",
+      /* The last = belongs to a piece read outside the type. */
+      "{ type == && = () }",
+      "{ type t = a = && = () }",
+      "x:{ type t = = :: = () }",
+      "{ type == = && = () }",
+      /* The field now has parentheses of its own on the first print. */
+      ":[a=debug in]",
+      ":[a=,b=theorem = in]",
       /* The pieces of an item's hole group as those of any other. */
       "{ type t = 1 = ( Int a.b ) ; x }",
       "{ type u = a |> rec u -> a; let x = 1 }",

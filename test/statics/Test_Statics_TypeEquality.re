@@ -1978,6 +1978,39 @@ let law_uses_a_hole = {
 
 let tests = {
   let examples = [
+    test_case(
+      "a recursive pair first met inside another meet",
+      `Quick,
+      () => {
+        /* Z ignores its argument. B writes out one more step of A.
+           Comparing that step meets P and Q before the last field does. */
+        let compare = (q, same) => {
+          let (ctx, a, b) =
+            pair_of(
+              "type Z(a) = [Z(a)] in type P = [P] in type Q = "
+              ++ q
+              ++ " in "
+              ++ "type A(a) = (Z([a]), A(a), P) in "
+              ++ "type B(a) = (Z([a]), (Z([a]), B(a), Q), Q) in "
+              ++ "let x : (A(Int), B(Int)) = ? in 0",
+            );
+          List.iter(
+            [(a, b), (b, a)],
+            ~f=((l, r)) => {
+              check(
+                bool,
+                "equality",
+                same,
+                Typ.equal_up_to_aliases(ctx, l, r),
+              );
+              check(bool, "precision", same, Typ.is_more_precise(ctx, l, r));
+            },
+          );
+        };
+        compare("[Q]", true);
+        compare("[(Int, Q)]", false);
+      },
+    ),
     names_in_two_scopes,
     used_in_entry,
     /* 2254/F171. */

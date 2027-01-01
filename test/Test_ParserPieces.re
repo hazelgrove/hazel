@@ -1075,10 +1075,180 @@ let same = (~min_segment_size=?, ~root=Sort.Exp, name, text) =>
 
 let long = c => String.make(100, c);
 
+/* A later key keeps the invocation around its original argument. */
+let keeps_boundary = (source, z: Zipper.t) => {
+  let written = Printer.of_zipper(~holes="", ~concave_holes="");
+  let later = Test_Editing.perform(z, [Move(End), Insert(" ")]);
+  switch (z.refractors.manuals, later.refractors.manuals) {
+  | ([(id, _)], [(id', _)]) =>
+    Id.equal(id, id')
+    && String.equal(written(z), source)
+    && String.equal(written(later), source ++ " ")
+  | _ => false
+  };
+};
+
+/* #3710: leave out pasting a lone # to cover the operand. The probe
+   boundary can be checked with a complete comment. */
+let by_probe = {
+  open QCheck.Gen;
+  let* n = int_range(0, 199);
+  let* gap = oneof_list(["", "", " ", "  "]);
+  let* left = oneof_list(["a", "abc", "x", "3"]);
+  let* op = oneof_list(["+", "-", "*", "/"]);
+  let* right = oneof_list(["b", "x", "1", ""]);
+  let+ body = oneof_list(["", "c", " 123", "memo "]);
+  (Int.to_string(n) ++ "." ++ gap, left, op, right, "#" ++ body ++ "#");
+};
+
+let probed_sum = ((prefix, left, op, right, _), l, r) =>
+  prefix ++ "^^probe(" ++ left ++ l ++ op ++ r ++ right ++ ")";
+
+/* A comment beside the sum or its operator keeps the same live probe. */
+let keeps_operator = (~edit, example, z: Zipper.t) => {
+  let (_, _, _, right, comment) = example;
+  let sum = probed_sum(example);
+  let id = fst(List.hd_exn(z.refractors.manuals));
+  let check = (at, expected) => {
+    let after = Test_Editing.perform(at, edit(comment));
+    let written = Printer.of_zipper(~holes="", ~concave_holes="", after);
+    String.equal(written, expected)
+    && Zipper.has_manual(after, id)
+    && List.length(after.refractors.manuals) == 1
+    || QCheck.Test.fail_reportf(
+         "keeps_operator expected one original probe in %S, got %S",
+         expected,
+         written,
+       );
+  };
+  let at_op = d => Option.value_exn(Move.jump_to_side_of_id(d, z, id));
+  check(Test_Editing.perform(z, [Move(Start)]), comment ++ sum("", ""))
+  && check(at_op(Left), sum(comment, ""))
+  /* Without a right operand this position is already at End. */
+  && (String.is_empty(right) || check(at_op(Right), sum("", comment)))
+  && check(Test_Editing.perform(z, [Move(End)]), sum("", "") ++ comment);
+};
+
+/* Typing, pasting and uncommenting give the same probe boundaries. */
+let probe_boundaries = example => {
+  let source = probed_sum(example, "", "");
+  let typed = Test_RoundtripFuzz.type_string("probe", source);
+  let check = (how, z) =>
+    keeps_boundary(source, z)
+    || QCheck.Test.fail_reportf(
+         "keeps_boundary failed after %s on %S",
+         how,
+         source,
+       );
+  check("typing", typed)
+  && keeps_operator(~edit=Test_Editing.string_to_ltr_actions, example, typed)
+  && check("paste", Test_Editing.perform(Zipper.init(), [Paste(source)]))
+  && check(
+       "uncomment",
+       Test_Editing.perform(
+         PersistentZipper.from_backup_text("#" ++ source ++ "#\n", ~root=Exp),
+         [ToggleLineComment],
+       ),
+     );
+};
+
 let tests = (
   "Parser: pieces read as the whole",
   after_a_cut
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=60,
+      "A later key keeps the boundary of a probe",
+      QCheck.make(
+        ~print=
+          ((_, _, _, _, mark) as example) => probed_sum(example, mark, ""),
+        by_probe,
+      ),
+      probe_boundaries,
+    )
   @ [
+    same(
+      "a fold after a probed operand",
+      ~min_segment_size=1,
+      "1.^^probe(a+) ^^fold()",
+    ),
+    same(
+      "a fold after a probed tuple",
+      ~min_segment_size=1,
+      "1.^^probe(x,y) ^^fold(t)",
+    ),
+    same(
+      "a pasted comment before and after a probed operand",
+      ~min_segment_size=1,
+      "#c#1.^^probe(a#d#+b)#e# ^^fold(2)",
+    ),
+    Alcotest.test_case(
+      "a later key keeps the boundary of a probed operand",
+      `Quick,
+      () => {
+        let z = Test_RoundtripFuzz.type_string("probe", "1.^^probe(a+b) ");
+        Alcotest.(check(string))(
+          "the two operands still lack an operator",
+          "1. a+b ",
+          EditingPrelude.print_seg(Zipper.zip(z)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "comments around a probed sum keep its operator", `Quick, () => {
+      List.iter(
+        ["b", ""],
+        ~f=right => {
+          let example = ("1.", "a", "+", right, "#c#");
+          let source = probed_sum(example, "", "");
+          let z = Test_RoundtripFuzz.type_string("probe", source);
+          Alcotest.(check(bool))(
+            "keeps_operator",
+            true,
+            keeps_operator(~edit=c => [Action.Paste(c)], example, z),
+          );
+        },
+      )
+    }),
+    Alcotest.test_case(
+      "a pasted probe keeps the following dots separate",
+      `Quick,
+      () => {
+        let source = "^^probe(a+1)...2";
+        let z = Test_Editing.perform(Zipper.init(), [Paste(source)]);
+        Alcotest.(check(bool))(
+          "keeps_boundary",
+          true,
+          keeps_boundary(source, z),
+        );
+        let after = Test_Editing.perform(z, [Move(Start), Paste("#c#")]);
+        Alcotest.(check(string))(
+          "after a comment",
+          "#c#" ++ source,
+          Printer.of_zipper(~holes="", ~concave_holes="", after),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "uncomment a long word following a probe",
+      `Slow,
+      () => {
+        let source = "^^probe(1)" ++ String.make(4096, 'x');
+        let z =
+          Test_Editing.perform(
+            PersistentZipper.from_backup_text(
+              "#" ++ source ++ "#\n",
+              ~root=Exp,
+            ),
+            [ToggleLineComment],
+          );
+        Alcotest.(check(string))(
+          "both operands",
+          source,
+          Printer.of_zipper(~holes="", ~concave_holes="", z),
+        );
+      },
+    ),
     same(
       "a module whose print binds a free name before the braces",
       ~root=Mod,
