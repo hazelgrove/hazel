@@ -6251,6 +6251,12 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
   };
 };
 
+/* A module may become visible only when a type argument is supplied.
+   Its declared members then need the same guard at an unknown as
+   they would have received during elaboration. */
+let needs_payload_guard = (written, stored) =>
+  has_hole_item(written) || has_unknown(written) && has_hole_item(stored);
+
 type meet_purpose =
   | Common
   | Refine_member
@@ -6354,7 +6360,8 @@ let meet_of =
     /* The payload has already been checked. Keep that meet except
        where the requested signature itself must still guard a hole. */
     | (Guard_payload, _, _) =>
-      has_hole_item(a) ? by_parts(~making, ~bound, ~depth, ctx, a, b) : b
+      needs_payload_guard(a, b)
+        ? by_parts(~making, ~bound, ~depth, ctx, a, b) : b
     | (Refine_member, _, _) =>
       member_application(a) || !has_unknown(a)
         ? a : by_parts(~making, ~bound, ~depth, ctx, a, b)
@@ -6855,14 +6862,18 @@ let refine_member = (ctx, declared, checked) =>
   |> Option.value(~default=declared);
 
 let guarded_payload = (ctx, written, stored) =>
-  meet_of(
-    ~labels_known=true,
-    ~purpose=Guard_payload,
-    ~joining=joining(ctx),
-    ctx,
-    written,
-    stored,
-  );
+  needs_payload_guard(written, stored)
+    ? meet_of(
+        ~labels_known=true,
+        ~purpose=Guard_payload,
+        ~joining=joining(ctx),
+        ~beside_a_hole=
+          ty => has_hole_item(ty) && is_module(ctx, ty) ? any_module : ty,
+        ctx,
+        written,
+        stored,
+      )
+    : Some(stored);
 
 /* Two types that are written alike need no reduction. */
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>

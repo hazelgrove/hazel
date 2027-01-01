@@ -876,7 +876,8 @@ let meet:
 let refine_member: (Ctx.t, t, t) => t;
 
 /* A checked payload type with the requested signature restored at
-   each signature hole. Other parts keep their refinements. */
+   each signature hole. An open module passing through an unknown
+   forgets its members. Other parts keep their refinements. */
 let guarded_payload: (Ctx.t, t, t) => option(t);
 
 /* As TypHash.hash, distinguishing signature and label holes by site as a cast does. */

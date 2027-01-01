@@ -954,17 +954,6 @@ let refined_type = (own, change) =>
   | To(met) => met
   };
 
-/* A signature with a hole must guard the payload even when the
-   stored type fills that hole. */
-let payload_type = (written, stored) =>
-  Typ.has_hole_item(written)
-    ? Typ.guarded_payload(
-        with_variables([written, stored]),
-        written,
-        stored,
-      )
-    : Some(stored);
-
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 
@@ -1005,7 +994,8 @@ let field_order = (entry, fields, entries) =>
 let rec list_element_type = (ds, from, ty) => {
   let at = from => {
     let* change = refinement(from, ty);
-    payload_type(ty, refined_type(from, change));
+    let stored = refined_type(from, change);
+    Typ.guarded_payload(with_variables([ty, stored]), ty, stored);
   };
   switch (at(from)) {
   | Some(_) as stored => stored
@@ -1522,7 +1512,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         | Some(Some(t')) =>
           let* ty_payload =
             switch (ConstructorMap.get_entry(c, ascribed)) {
-            | Some(Some(ty)) => payload_type(ty, t')
+            | Some(Some(ty)) =>
+              Typ.guarded_payload(with_variables([ty, t']), ty, t')
             | Some(None)
             | None => Some(t')
             };
