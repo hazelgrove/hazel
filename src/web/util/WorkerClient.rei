@@ -19,6 +19,8 @@ type deadline_check =
   | Expire
   | Postpone;
 let check_deadline: (~late_ms: float, ~postponed: int) => deadline_check;
+/* Pending evaluations from before the last cancel must be requested again. */
+let current_generation: unit => int;
 let cancel: unit => unit;
 let get_worker:
   unit =>

@@ -18,6 +18,7 @@ module Model = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
+    worker_generation: int,
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
     cached_targets: Calc.saved(Sample.targets), /* Input targets for cache invalidation */
@@ -39,6 +40,7 @@ module Model = {
   };
 
   let init = {
+    worker_generation: WorkerClient.current_generation(),
     cached_settings: Calc.Pending,
     elab: Calc.Pending,
     cached_targets: Calc.Pending,
@@ -65,6 +67,7 @@ module Model = {
     let theorems = Theorems.Model.unpersist(p.theorems);
     switch (p.stepper) {
     | Some(stepper) => {
+        worker_generation: WorkerClient.current_generation(),
         cached_settings: Calc.Pending,
         elab: Calc.Pending,
         cached_targets: Calc.Pending,
@@ -268,6 +271,7 @@ module Update = {
         ~is_edited: bool,
         statics: Haz3lcore.CachedStatics.t,
         {
+          worker_generation,
           cached_settings,
           elab,
           cached_targets,
@@ -279,7 +283,7 @@ module Update = {
           pending_eval_ids,
           display,
           theorems,
-        }: Model.t,
+        } as model: Model.t,
       ) => {
     // Check whether settings / elab / targets have changed
     let settings =
@@ -293,6 +297,16 @@ module Update = {
         statics.targets,
         cached_targets,
       );
+
+    /* History and inactive slides can retain a pending result after
+       navigation cancelled its worker. Only unfinished work needs restarting. */
+    let generation = WorkerClient.current_generation();
+    let restart =
+      generation != worker_generation
+      && Model.eval_is_pending(model)
+      && Option.is_some(queue_worker)
+      && Calc.get_value(settings).dynamics
+        ? Calc.NewValue() : Calc.OldValue();
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
@@ -318,7 +332,8 @@ module Update = {
         let.calc_t elab = elab
         // TODO[Matt]: We could make this more fine-grained, we only care about one setting
         and.calc settings = settings
-        and.calc _ = targets;
+        and.calc _ = targets
+        and.calc () = restart;
         switch (queue_worker) {
         // Dynamics is off:
         | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
@@ -504,6 +519,7 @@ module Update = {
 
     (
       {
+        worker_generation: generation,
         cached_settings: settings |> Calc.save,
         elab: elab |> Calc.save,
         cached_targets: targets |> Calc.save,

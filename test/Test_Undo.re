@@ -623,6 +623,53 @@ let tests = (
       },
     ),
     test_case(
+      "cross-mode redo drops the old worker and resumes pending work",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let calculate =
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=false,
+            ~dynamics=true,
+          );
+        let request_id = () =>
+          Option.value_exn(WorkerClient.latest_request^).request.request_id;
+        Exn.protect(
+          ~finally=WorkerClient.cancel,
+          ~f=() => {
+            let edited = calculate(apply(mk_model(), insert("7")));
+            let scratch = request_id();
+            let docs =
+              apply(
+                apply(edited, undo),
+                Editors(SwitchMode(Documentation)),
+              )
+              |> calculate;
+            let documentation = request_id();
+            check(bool, "different requests", true, scratch != documentation);
+            let restored = apply(docs, redo);
+            check(
+              bool,
+              "documentation replies can no longer arrive",
+              true,
+              Option.is_none(WorkerClient.latest_request^),
+            );
+            let restored = calculate(restored);
+            let resumed = request_id();
+            check(
+              bool,
+              "new request for Scratch",
+              true,
+              resumed != documentation,
+            );
+            check(string, "restored code", "7", text_of(restored));
+            let _ = calculate(restored);
+            check(int, "one request", resumed, request_id());
+          },
+        );
+      }),
+    ),
+    test_case(
       "opening a documentation slide is not undoable",
       `Quick,
       TestStore.with_clean_store(() => {
