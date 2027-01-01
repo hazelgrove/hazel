@@ -120,6 +120,34 @@ let exercises_dir = () =>
 let loading_tests =
   [
     test_case(
+      "a test-writing exercise scores a passing test without hidden tests",
+      `Quick,
+      () => {
+        let src =
+          "@title\nDouble It\n@flags\n"
+          ++ "id=920b3312-3898-4a43-9ad3-41cd7cfc5447 required_tests=1\n"
+          ++ "@points\ntest_validation=1\n"
+          ++ "@code\nlet twice = fun n -> ¿ in ¿\n"
+          ++ "@your-tests\ntest twice(3) == 6 end\n"
+          ++ "@solution\nlet twice = fun n -> n + n in ¿\n@test\n";
+        switch (ExerciseText.of_text(~rel="double-it.hzt", src)) {
+        | Code(s) =>
+          let score =
+            CodeExercise.eds_of_spec(s, ~settings=CoreSettings.on)
+            |> GradeExercise.grade_code
+            |> CodeGrading.GradingReport.overall_score;
+          check(
+            pair(float(0.), float(0.)),
+            "test validation",
+            (1., 1.),
+            score,
+          );
+        | Theorem(_)
+        | Derivation(_) => fail("expected a code exercise")
+        };
+      },
+    ),
+    test_case(
       "two files cannot share a saved exercise",
       `Quick,
       () => {

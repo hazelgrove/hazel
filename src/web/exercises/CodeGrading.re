@@ -879,7 +879,10 @@ module ImplGradingReport = {
 
   let percentage = (report: t, syntax_report: SyntaxReport.t): percentage => {
     syntax_report.percentage
-    *. (float_of_int(num_passed(report)) /. float_of_int(total(report)));
+    *. implementation_percentage(
+         ~passed=num_passed(report),
+         ~total=total(report),
+       );
   };
 
   let test_summary_str = (test_results: TestResults.t) => {

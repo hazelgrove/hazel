@@ -66,15 +66,11 @@ module ImplGradingReport = {
       Poly.equal(status, TestStatus.Pass)
     );
 
-  let percentage = (report: t): float => {
-    let passed = float_of_int(num_passed(report));
-    let total = float_of_int(total(report));
-    if (Float.equal(total, 0.0)) {
-      0.0; // Avoid division by zero
-    } else {
-      passed /. total; // Return percentage as a float
-    };
-  };
+  let percentage = (report: t): float =>
+    implementation_percentage(
+      ~passed=num_passed(report),
+      ~total=total(report),
+    );
 
   let test_summary_str = (test_results: TestResults.t) => {
     TestResults.result_summary_str(
