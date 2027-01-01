@@ -20,6 +20,7 @@ module Model: {
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: Language.EvalWorklist.t,
+    asked: option(int),
     display,
     pending_selection: option((Util.Point.t, Util.Point.t)),
     theorems: Theorems.Model.t,
@@ -48,11 +49,11 @@ module Model: {
   let latest_incr_eval: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
   let pending_eval_ids: t => Language.EvalWorklist.t;
+  let takes_answer: (int, t) => bool;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
   let drop_results: t => t;
   let for_history: (~statics: Haz3lcore.CachedStatics.t, t) => t;
-  let ask_again: t => t;
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -63,13 +64,15 @@ module Update: {
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
     | StartStreamingEval
     | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
+    /* Each worker action carries the number of the request it answers. */
+    | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
   let applies_to_read_only: t => bool;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
-      ~queue_worker: option(WorkerServer.Request.value => unit),
+      ~queue_worker: option(WorkerServer.Request.value => int),
       ~is_edited: bool,
       Haz3lcore.CachedStatics.t,
       Model.t

@@ -281,15 +281,81 @@ module Update = {
     // Exercises
     | Exercises(ExercisesMode.Update.t);
 
+  /* The path to the cell can disappear before its answer is applied.
+     Classify every route before lookup so adding one requires a decision. */
+  let cancelled_cell = (action: CellEditor.Update.t) =>
+    switch (action) {
+    | ResultAction(Answer(id, _)) => WorkerClient.is_abandoned(id)
+    | MainEditor(_)
+    | ResultAction(
+        ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+        UpdateResult(_) |
+        StartStreamingEval |
+        MergeStreamingEval(_) |
+        TheoremsAction(_),
+      ) =>
+      false
+    };
+
+  let cancelled = (action: t) =>
+    switch (action) {
+    | Scratch(CellAction(a))
+    | Configuration(CellAction(a))
+    | Tutorial(Tutorial(Editor(_, a)))
+    | Exercises(Exercise(Editor(_, a)))
+    | Exercises(TheoremExercise(Prelude(a) | Lemmas(a) | Theorem(a))) =>
+      cancelled_cell(a)
+    | Scratch(DrvAction(d))
+    | Exercises(Derivation(d)) =>
+      switch (d) {
+      | Editor(_, a) => cancelled_cell(a)
+      | MapEditor(_)
+      | Instructor(_)
+      | Refresh
+      | RefreshStatics => false
+      }
+    | SwitchMode(_)
+    | ShowConfig(_)
+    | Scratch(
+        RefreshStatics | AgentAction(_) | SwitchSlide(_) | ResetCurrent |
+        InitImportScratchpad(_) |
+        FinishImportScratchpad(_) |
+        Export |
+        Encode |
+        AddSlide |
+        AddDrvSlide |
+        RenameSlide |
+        DeleteSlide,
+      )
+    | Configuration(SwitchConfig(_) | ResetCurrent | RefreshStatics)
+    | Tutorial(
+        SwitchExercise(_) | ExportModule | ExportSubmission |
+        ExportTransitionary |
+        Tutorial(
+          RefreshStatics | ResetEditor(_) | ResetTutorial | MoveToNextExercise |
+          MoveToPrevExercise |
+          Change_report_view,
+        ),
+      )
+    | Exercises(
+        SwitchExercise(_) | ResetExercise | ExportModule | ExportSubmission |
+        ExportTransitionary |
+        Exercise(RefreshStatics | ResetEditor(_) | Instructor(_)) |
+        TheoremExercise(Instructor(_) | RefreshStatics),
+      ) =>
+      false
+    };
+
   let update_model =
       (
         ~globals: Globals.t,
         ~schedule_action: t => unit,
-        ~schedule_global: Globals.Update.t => unit,
+        ~apply_settings: Settings.Update.t => unit,
         action: t,
         model: Model.t,
       ) => {
     switch (action, model) {
+    | _ when cancelled(action) => return_quiet(model)
     | (Scratch(action), Scratch(m)) =>
       let* scratch =
         ScratchMode.Update.update(
@@ -304,7 +370,7 @@ module Update = {
       let* config =
         ConfigurationMode.Update.update(
           ~schedule_action=a => schedule_action(Configuration(a)),
-          ~schedule_global,
+          ~apply_settings,
           ~settings=globals.settings,
           action,
           m,
@@ -406,32 +472,17 @@ module Update = {
   };
 
   let update =
-      (~globals: Globals.t, ~schedule_action, ~schedule_global, action, model) => {
-    let evaluating = Option.is_some(WorkerClient.latest_request^);
+      (~globals: Globals.t, ~schedule_action, ~apply_settings, action, model) => {
     let updated =
       update_model(
         ~globals,
         ~schedule_action,
-        ~schedule_global,
+        ~apply_settings,
         action,
         model,
       );
     Store.save_left(~from=model, updated.model);
-    /* Slide switches cancel the worker during update, before calculate
-       queues the next batch. Even choosing the same slide can cancel it.
-       Any pending cells kept in this mode must ask again when shown. */
-    if (evaluating && Option.is_none(WorkerClient.latest_request^)) {
-      let retry = (cell: CellEditor.Model.t) => {
-        ...cell,
-        result: EvalResult.Model.ask_again(cell.result),
-      };
-      {
-        ...updated,
-        model: Model.map_editors(~cell=retry, updated.model),
-      };
-    } else {
-      updated;
-    };
+    updated;
   };
 
   let calculate =

@@ -69,14 +69,18 @@ let pause = (m: History.Model.t): History.Model.t => {
 let answer = (m: History.Model.t): History.Model.t =>
   switch (WorkerClient.latest_request^) {
   | None => m
-  | Some({ request: { batch, _ }, callbacks, _ }) =>
-    callbacks.on_ack(batch);
+  | Some({ request: { request_id, batch }, _ }) =>
+    PlayedWorker.receive(Ack({ request_id: request_id }));
     let m = act_scheduled(m);
-    WorkerClient.cancel();
-    callbacks.on_result(
-      List.map(batch, ~f=((key, value)) =>
-        (key, WorkerServer.evaluate_sync(value))
-      ),
+    PlayedWorker.receive(
+      Result({
+        request_id,
+        response:
+          List.map(batch, ~f=((key, value)) =>
+            (key, WorkerServer.evaluate_sync(value))
+          ),
+        eval_time: Time_ns.Span.zero,
+      }),
     );
     act_scheduled(m);
   };
@@ -911,7 +915,10 @@ let selected_results = {
   let repeat = a => List.init(depth, ~f=_ => a);
   (
     (depth mod 2 == 0 ? "1 + " : "") ++ Int.to_string(n),
-    [SelectResult, ...repeat(Edit(Insert("2")))] @ repeat(Undo),
+    [SelectResult, ...repeat(Edit(Insert("2")))]
+    @ repeat(Undo)
+    /* Leave while the selection awaits its rebuilt value, then return. */
+    @ [Redo, Undo],
   );
 };
 
