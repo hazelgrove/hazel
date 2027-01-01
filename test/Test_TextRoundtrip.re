@@ -824,8 +824,7 @@ let roundtrips_comments = ((text, _)) => {
   let saved = PersistentZipper.persist(loaded);
   /* Decode the stored pieces directly. Falling back to the backup
      text would mask a broken zipper. */
-  let restored =
-    Zipper.t_of_sexp(Sexplib.Sexp.of_string(saved.zipper));
+  let restored = Zipper.t_of_sexp(Sexplib.Sexp.of_string(saved.zipper));
   let open_comment = z =>
     Segment.exists_deep(Zipper.zip(z), ~f=Piece.is_unclosed_comment);
   String.equal(text, MarkerParse.to_text(restored))

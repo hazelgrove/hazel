@@ -1018,8 +1018,11 @@ let perform =
   let (a, resolved) = resolve(~settings, ~root, a, was);
   let has_hash = writes_hash(a);
   let z =
+    /* Only a caret edit starts from an intact term. Resolving a paste can
+       already have cut out the selection, leaving adjacent operands until
+       the pasted text connects them. */
     List.is_empty(resolved.refractors.manuals)
-    || !Selection.is_empty(resolved.selection)
+    || !Selection.is_empty(was.selection)
       ? resolved : Reassociate.before_hash(~writes_hash=has_hash, a, resolved);
   /* A written invocation can hide the edited hash inside a new argument
      in the difference. Read that boundary even for a deletion. */

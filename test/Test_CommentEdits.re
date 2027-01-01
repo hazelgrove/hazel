@@ -1067,10 +1067,30 @@ let restores = ((text, paste)) => {
   true;
 };
 
+/* The two operands beside the selection meet only until paste fills the cut. */
+let paste_over_cut = () => {
+  let text = "^^probe(1)+a#()#+bc";
+  List.iter(
+    [(3, 9), (9, 3)],
+    ~f=((a, b)) => {
+      let z = select(text, (0, a), (0, b));
+      let clip = Test_Editing.copy_selection(z);
+      check(string, "part of the last word", "#()#+b", clip);
+      let restored = perform(z, [Paste(clip)]);
+      same(text, restored);
+      check_probes("neighbouring probe", probes(load(text)), restored);
+    },
+  );
+};
+
 let tests = (
   "Comment Edits",
   cases
   @ [
+    example(
+      "Paste a hash over a partial selection beside a probe",
+      paste_over_cut,
+    ),
     example("Undo across a fold and probe", undo_restores),
     test_case("Work on the first of 1000 rows", `Slow, cost),
   ]
