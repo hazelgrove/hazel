@@ -614,7 +614,8 @@ let implicit_label = (entry: t('e)) =>
   switch (entry) {
   | Labeled(_, { term: EmptyHole, _ } as l, _) =>
     Id.is_implicit(IdTagged.hole_site(l))
-  | _ => false
+  | Labeled(_)
+  | Unlabeled(_) => false
   };
 
 let inferred_label = (field: t('ty), entry: t('e)): option(Label.t) =>
