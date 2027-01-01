@@ -509,6 +509,8 @@ let reuse_check =
       !definition_is_dirty(eval_info, scope, pat, rhs)
       && same_program()
       && same_bindings()
+    /* Every expression needs both checks. Only Let has the extra
+       rejection above, so the general order is safe for any other form. */
     | _ => same_bindings() && same_program()
     };
   Option.some_if(holds, entry);
