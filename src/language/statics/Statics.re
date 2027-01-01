@@ -6524,6 +6524,8 @@ and upat_to_info_map =
               )
                 when Id.equal(Pat.rep_id(pre_labeled_info.user_term), site) =>
               record_use(parent, m)
+            /* Only a parent pattern whose singleton lift wraps this site
+               received its moved warning. */
             | _ => m
             };
           };
