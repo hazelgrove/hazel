@@ -2313,6 +2313,23 @@ let reopen_forms =
   Option.map(first^, ~f=n => (n, seg));
 };
 
+/* Only the new segment still has its spaces and holes. Count them in
+   the suffix without consuming a tile of the old segment. */
+let split_unchanged_suffix = (~before, seg) => {
+  let rec same_end = (n, seg: t, was: t) =>
+    switch (seg, was) {
+    | ([p, ...seg], _) when skip_secondary_and_grout(p) =>
+      same_end(n + 1, seg, was)
+    | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
+      same_end(n + 1, seg, was)
+    /* Stopping early for any other piece only sends more of the
+       segment through the ordinary traversal, which handles every kind. */
+    | _ => n
+    };
+  let n_same = same_end(0, List.rev(seg), List.rev(before));
+  List.split_n(seg, List.length(seg) - n_same);
+};
+
 /* `seg` with the molds of its place, where `was` is the code before it was
    edited, which had them. Tiles are molded from left to right, each by the form
    and sort of those before it. So at each level the first that is not as it was
@@ -2612,19 +2629,7 @@ let settle_reading =
         split_operand(pre, before, seg) |> Option.value(~default=(pre, []));
       let pre = List.rev(pre_rev);
       let old = seg;
-      /* What the code ends with as it did has nothing new inside. */
-      let rec same_end = (n, seg: t, was: t) =>
-        switch (seg, was) {
-        | ([p, ...seg], _) when skip_secondary_and_grout(p) =>
-          same_end(n + 1, seg, was)
-        | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
-          same_end(n + 1, seg, was)
-        /* Stopping early for any other piece only sends more of the
-           segment through the ordinary traversal, which handles every kind. */
-        | _ => n
-        };
-      let n_same = same_end(0, List.rev(seg), List.rev(before));
-      let (changed, same) = List.split_n(seg, List.length(seg) - n_same);
+      let (changed, same) = split_unchanged_suffix(~before, seg);
       /* An enclosing delimiter can change what its children open.
          Settle the children at the sort of the remolded parent, so
          that a temporary sort cannot take their delimiters first. */

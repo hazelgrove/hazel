@@ -81,6 +81,9 @@ let member_in: Tile.t => Tile.t;
 let take_in: t => option((Tile.t, t));
 let count_tokens: t => int;
 let split_tokens: (int, t) => (t, t);
+/* Split off the suffix of shared tiles and intervening gaps.
+   [before] has already had secondary pieces and grout removed. */
+let split_unchanged_suffix: (~before: t, t) => (t, t);
 /* [joined] sees each token that becomes a shard of a different tile
    when a change of sort makes the enclosing forms read differently. */
 let settle:

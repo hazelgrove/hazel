@@ -3897,6 +3897,36 @@ let missing_variants = {
   );
 };
 
+/* Gaps anywhere in a shared suffix belong to it. A newly typed copy
+   of the preceding tile still needs to be visited. */
+let unchanged_suffix = () => {
+  let before = read_whole("a+b");
+  let shared = List.tl_exn(before);
+  let changed = read_whole("a");
+  let gaps = [
+    () => Piece.mk_secondary(Id.mk(), " "),
+    () => Piece.mk_grout(Convex),
+  ];
+  List.iter(
+    gaps,
+    ~f=gap => {
+      let suffix = [gap(), ...List.concat_map(shared, ~f=p => [p, gap()])];
+      let (prefix, tail) =
+        Segment.split_unchanged_suffix(~before, changed @ suffix);
+      Alcotest.(check(bool))(
+        "changed prefix",
+        true,
+        Segment.equal(changed, prefix),
+      );
+      Alcotest.(check(bool))(
+        "shared suffix",
+        true,
+        Segment.equal(suffix, tail),
+      );
+    },
+  );
+};
+
 let annotated_child = {
   open QCheck.Gen;
   let* term = oneof_list(["1", "a", "f()", string_over_lines]);
@@ -6041,13 +6071,20 @@ let tests = [
   ),
   (
     "Typing Order: Pieces In Any Order",
-    QuickAndSlow.law(
-      ~quick=4,
-      ~count=200,
-      "an annotation inside a form loads and pastes as typed",
-      QCheck.make(~print=snd, annotated_child),
-      annotated_child_reads_as_typed,
-    )
+    [
+      Alcotest.test_case(
+        "shared suffix spans spaces and holes",
+        `Quick,
+        unchanged_suffix,
+      ),
+    ]
+    @ QuickAndSlow.law(
+        ~quick=4,
+        ~count=200,
+        "an annotation inside a form loads and pastes as typed",
+        QCheck.make(~print=snd, annotated_child),
+        annotated_child_reads_as_typed,
+      )
     @ QuickAndSlow.law(
         ~quick=3,
         ~count=100,
