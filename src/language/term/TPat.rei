@@ -32,3 +32,6 @@ let binds_any_number: t => bool;
 /* The variables bound more than once in a binder list (`poly a, a -> …`)
    or alias head (`type E(a, a) = …`). */
 let duplicate_binders: list(t) => list(TyVar.t);
+
+/* Abstract the parameters of an alias head over its written body. */
+let type_function: (list(t), TermBase.Typ.t) => TermBase.Typ.t;

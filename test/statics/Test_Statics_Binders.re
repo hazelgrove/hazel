@@ -574,28 +574,44 @@ let tests = (
             let (_, below) = Typ.bind_alias(ctx, head, ~params);
             (below, tp, def);
           };
-          let program =
-            AtOnce.exp(
-              "type T = (a=Int -> Int,b=Int) in let (f,x) : T = (b=9,a=fun n -> if (true : Bool) then 1 else f(n)) in f",
-            );
-          ignore(
-            Typ.map_types_in_exp(
-              {
-                f_typ,
-                f_decl,
-                f_binder: (ctx, _) => ctx,
-              },
-              Ctx.empty,
-              program,
-            ),
-          );
-          Alcotest.(
-            check(
-              list(list(string)),
-              "only the function enters scope",
-              [["f"]],
-              seen^,
-            )
+          List.iter(
+            [
+              ("T", "(a=Int -> Int,b=Int)", "T"),
+              ("T(t)", "(a=t -> t,b=t)", "T(Int)"),
+              ("T(t)", "t", "T((a=Int -> Int,b=Int))"),
+              ("T(t)", "(a=t -> Int,b=Int)", "T({let y : Int})"),
+            ],
+            ~f=((head, body, ty)) => {
+              seen := [];
+              let program =
+                AtOnce.exp(
+                  Printf.sprintf(
+                    "type %s = %s in let (f,x) : %s = (b=9,a=fun n -> if (true : Bool) then 1 else f(n)) in f",
+                    head,
+                    body,
+                    ty,
+                  ),
+                );
+              ignore(
+                Typ.map_types_in_exp(
+                  {
+                    f_typ,
+                    f_decl,
+                    f_binder: (ctx, _) => ctx,
+                  },
+                  Ctx.empty,
+                  program,
+                ),
+              );
+              Alcotest.(
+                check(
+                  list(list(string)),
+                  "only the function enters scope at " ++ ty,
+                  [["f"]],
+                  seen^,
+                )
+              );
+            },
           );
         },
       ),

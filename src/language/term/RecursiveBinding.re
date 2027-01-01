@@ -1,38 +1,66 @@
-/* Before elaboration a written product can supply missing labels.
-   Reuse tuple matching and never replace a written label. */
-let product = (~lookup, ty) => {
-  let rec go = (seen, ty: TermBase.Typ.t) =>
-    switch (ty.term) {
-    | Prod(ts) => Some(ts)
-    | Parens(t)
-    | Projector(_, t) => go(seen, t)
-    | Var(x) when !List.mem(seen, x, ~equal=TyVar.equal) =>
-      Option.bind(lookup(x), ~f=go([x, ...seen]))
-    /* Unresolved names, alias cycles and other heads provide no fields. */
-    | _ => None
-    };
-  go([], ty);
+/* Source name walks keep aliases abstract. Give the ordinary type reducer
+   just the definitions reachable from this annotation. Keep each field
+   with its arguments so even a parameter itself can supply a product. */
+let annotation = (~lookup, ty) => {
+  /* Part reads only closed signatures. An unchecked signature cannot
+     supply tuple labels, but other fields can still supply them. */
+  let prepare =
+    TermBase.Typ.map_term(
+      ~f_typ=
+        TypWalk.once((go, ty) =>
+          switch (ty.term) {
+          | Sig(Open(_)) => {
+              ...ty,
+              term: Unknown(Internal),
+            }
+          /* Only open signatures have to wait for checking. */
+          | _ => go(ty)
+          }
+        ),
+    );
+  let ty = prepare(ty);
+  let seen = Hash_set.create((module TyVar));
+  let rec add = (ctx, ty) =>
+    List.fold(TypWalk.free_vars(ty), ~init=ctx, ~f=(ctx, x) =>
+      if (Hash_set.mem(seen, x)) {
+        ctx;
+      } else {
+        Hash_set.add(seen, x);
+        switch (lookup(x)) {
+        | None => ctx
+        | Some(body) =>
+          let body = prepare(body);
+          add(Ctx.extend_alias(ctx, x, IdTagged.rep_id(body), body), body);
+        };
+      }
+    );
+  let scope = Definition.scope(add(Ctx.empty, ty));
+  (scope, Definition.of_typ(scope, ty));
 };
 
-let labels = (~lookup, expected, ps) =>
-  switch (Option.bind(expected, ~f=product(~lookup))) {
-  | Some(ts) when List.length(ts) == List.length(ps) =>
+let product = ((scope, value)) =>
+  switch (Definition.head_of(scope, value)) {
+  | Prod(fields) => Some((scope, Lazy.force(fields.entries)))
+  /* Only a product head has tuple entries after reduction. */
+  | _ => None
+  };
+
+let labels = (expected, ps) =>
+  switch (Option.bind(expected, ~f=product)) {
+  | Some((scope, ts)) when List.length(ts) == List.length(ps) =>
+    let claim = ({ value, closed }: Part.entry(_)) =>
+      TupleEntry.claim(~unwritten=_ => closed ? Closed : Open, value);
     let ps =
-      TupleEntry.arrange(
-        ~place=TupleEntry.type_claim,
-        ~entry=TupleEntry.term_claim,
-        ts,
-        ps,
-      );
+      TupleEntry.arrange(~place=claim, ~entry=TupleEntry.term_claim, ts, ps);
     List.map2_exn(
       ps,
       ts,
-      ~f=(p, t) => {
+      ~f=(p, { value: t, _ }: Part.entry(_)) => {
         let p =
           Option.value_map(TupleEntry.known_label_name(t), ~default=p, ~f=l =>
             TupleEntry.with_inferred_label(l, p)
           );
-        (p, Some(TupleEntry.value(t)));
+        (p, Some((scope, TupleEntry.value(t))));
       },
     );
   /* Without a matching product the tuple has only its written labels. */
@@ -46,7 +74,8 @@ let rec head = (~lookup, e: TermBase.Exp.t): TermBase.Exp.t =>
   switch (e.term) {
   | Parens(inner)
   | Projector(_, inner) => head(~lookup, inner)
-  | Asc(inner, ty) => ascribed(~lookup, ty, head(~lookup, inner))
+  | Asc(inner, ty) =>
+    ascribed(~lookup, lazy(annotation(~lookup, ty)), head(~lookup, inner))
   | Dot(tuple, l) =>
     switch (head(~lookup, tuple).term) {
     | Tuple(entries) =>
@@ -103,12 +132,12 @@ and ascribed = (~lookup, ty, e: TermBase.Exp.t): TermBase.Exp.t =>
   switch (e.term) {
   | Tuple(es) =>
     let entries =
-      labels(~lookup, Some(ty), es)
+      labels(Some(Lazy.force(ty)), es)
       |> List.map(~f=((entry, expected)) =>
            TupleEntry.map(
              value =>
                Option.value_map(expected, ~default=value, ~f=ty =>
-                 ascribed(~lookup, ty, head(~lookup, value))
+                 ascribed(~lookup, lazy(ty), head(~lookup, value))
                ),
              entry,
            )
@@ -232,9 +261,10 @@ let rec functions = (~lookup, ~expected=None, p, def) => {
   let recur = functions(~lookup);
   let def = head(~lookup, def);
   switch (Pat.strip_wrappers(p).term, def.term) {
-  | (Asc(p, ty), _) => recur(~expected=Some(ty), p, def)
+  | (Asc(p, ty), _) =>
+    recur(~expected=Some(annotation(~lookup, ty)), p, def)
   | (Tuple(ps), Tuple(es)) when List.length(ps) == List.length(es) =>
-    let ps = labels(~lookup, expected, ps);
+    let ps = labels(expected, ps);
     let es =
       TupleEntry.arrange(
         ~place=TupleEntry.term_claim,
@@ -248,7 +278,7 @@ let rec functions = (~lookup, ~expected=None, p, def) => {
       ),
     );
   | (Tuple([p]), _) =>
-    let (_, expected) = List.hd_exn(labels(~lookup, expected, [p]));
+    let (_, expected) = List.hd_exn(labels(expected, [p]));
     recur(~expected, TupleEntry.value(p), def);
   | (_, Tuple([e])) => recur(~expected, p, TupleEntry.value(e))
   | (Var(x), _) when is_fun(def) => [(x, def)]

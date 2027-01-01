@@ -99,3 +99,15 @@ let duplicate_binders = (tps: list(t)): list(TyVar.t) => {
   List.filter(names, ~f=x => List.count(names, ~f=TyVar.equal(x)) > 1)
   |> List.dedup_and_sort(~compare=TyVar.compare);
 };
+
+let type_function = (params: list(t), body: TermBase.Typ.t): TermBase.Typ.t => {
+  let abstract = (p): TermBase.Typ.t => {
+    term: TypAbs(p, body),
+    annotation: IdTagged.IdTag.temp(),
+  };
+  switch (params) {
+  | [] => body
+  | [param] => abstract(param)
+  | [_, ..._] => abstract(fresh(Tuple(params)))
+  };
+};

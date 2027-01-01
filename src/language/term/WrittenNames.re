@@ -410,6 +410,12 @@ let apart =
        parameters belong to the definition alone. */
     let declaration =
         (~member=?, ~sibling=?, ~definition=?, scope, tp: TPat.t) => {
+      let definition =
+        Option.bind(definition, ~f=def =>
+          Option.map(TPat.alias_head(tp), ~f=((_, _, params)) =>
+            TPat.type_function(params, def)
+          )
+        );
       let rec head = (tp: TPat.t) =>
         switch (tp.term) {
         | Var(x) =>
