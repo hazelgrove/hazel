@@ -986,6 +986,7 @@ and as_argument = (s, p: path) =>
       }
     | None => p
     };
+  /* Expanding a path field by field requires a product head. */
   | _ => p
   }
 and arguments
