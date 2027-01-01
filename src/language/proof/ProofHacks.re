@@ -87,12 +87,12 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | Projector(data, e) => rewrap(Projector(data, exp_to_pat(e)))
   | Ap(_, e1, e2) => rewrap(Ap(exp_to_pat(e1), exp_to_pat(e2)))
   | Asc(e, t1) => rewrap(Asc(exp_to_pat(e), t1))
+  | Dot(e, l) => rewrap(Qualified(e, l))
   | DynamicErrorHole(_)
   | Undefined
   | DrvQuote(_)
   | Fun(_)
   | TypFun(_)
-  | Dot(_)
   | LivelitName(_)
   | Let(_)
   | Theorem(_)
