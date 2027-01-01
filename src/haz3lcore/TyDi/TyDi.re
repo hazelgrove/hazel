@@ -175,6 +175,7 @@ let suggest_with_gate =
   };
 };
 
+[@for_tests]
 let suggest = (~prefix=?, ci, z) =>
   suggest_with_gate(~long_enough=true, ~prefix?, ci, z);
 

@@ -619,6 +619,7 @@ let pos_of_key = (key: string): pos =>
   | _ => failwith("invalid key")
   };
 
+[@for_tests]
 let blank_spec =
     (
       ~title,

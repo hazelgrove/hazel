@@ -69,6 +69,7 @@ let optional = (sections, marker) =>
     },
   );
 
+[@for_tests]
 let program_lines = (~rel, raw) => {
   let sections = parse_sections(~rel, raw);
   let lines = marker =>

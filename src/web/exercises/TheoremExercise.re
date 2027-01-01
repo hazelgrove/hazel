@@ -12,6 +12,7 @@ type spec = {
   theorem: Haz3lcore.Zipper.t,
 };
 
+[@for_tests]
 let blank_spec = (~title, ~module_name): spec => {
   id: Haz3lcore.Id.mk(),
   title,

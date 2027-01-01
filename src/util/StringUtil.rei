@@ -27,7 +27,6 @@ let unescape_linebreaks: string => string;
     every line. */
 let trim_leading: string => string;
 let strip_final_newline: string => string;
-let isEmptyOrWhitespace: string => bool;
 /** URI-component encoding (`encodeURIComponent`); nothing is compressed. */
 let compress: string => string;
 /** Inverse of `compress`. */
