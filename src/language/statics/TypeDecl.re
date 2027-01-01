@@ -416,6 +416,8 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               | MayBeTuple
               | NoTuple => selection
               }
+            /* continue maps the children of this Select. It cannot
+               replace the outer constructor with any other form. */
             | _ => selection
             };
           | Path(Call(_)) =>
