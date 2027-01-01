@@ -3,6 +3,7 @@ let seg_to_text:
   (
     ~implicit_hole: string=?,
     ~refractors: list((Util.Id.t, Refractors.entry))=?,
+    ~projector_to_segment: Base.projector => Segment.t=?,
     Segment.t
   ) =>
   string;

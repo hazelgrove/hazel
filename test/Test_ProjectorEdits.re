@@ -336,10 +336,52 @@ let reload_law = {
   );
 };
 
+/* Instructor model edits survive a save even when the written text is unchanged. */
+let theorem_models = () => {
+  open Web;
+  let z = parse("^^fold(^^probe(1))");
+  let syntax = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let start =
+    TheoremExerciseMode.Model.of_spec({
+      ...TheoremExercise.blank_spec(~title="T", ~module_name="T"),
+      prelude: z,
+      theorem: Zipper.refresh_ids(z),
+    });
+  let save = (statement, edited) => {
+    let cell = CellEditor.Model.mk(Editor.Model.mk(~root=Exp, edited));
+    let cells =
+      statement
+        ? {
+          ...start.cells,
+          theorem: cell,
+        }
+        : {
+          ...start.cells,
+          prelude: cell,
+        };
+    let saved =
+      TheoremExerciseMode.Model.persist({
+        ...start,
+        cells,
+      });
+    statement ? saved.statement : saved.prelude;
+  };
+  List.iter(
+    [false, true],
+    ~f=statement => {
+      let label = statement ? "statement" : "Prelude";
+      let survives = model_survives(save(statement), z, syntax);
+      check(bool, label ++ " probe", true, survives(Probe, 0));
+      check(bool, label ++ " fold", true, survives(Fold, 0));
+    },
+  );
+};
+
 let tests = (
   "Projector edits",
   reload_law
   @ [
+    test_case("theorem instructor models", `Quick, theorem_models),
     case_(
       "single card can be changed repeatedly",
       "^^card((Spades, Jack))",

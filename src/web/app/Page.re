@@ -392,8 +392,8 @@ module Update = {
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
       /* A file need not replace everything that is open. */
-      Store.save(model);
       Export.import_all(
+        ~before=() => Store.save(model),
         ~import_log,
         data,
         ~exercise_specs=ExerciseSettings.exercises,
