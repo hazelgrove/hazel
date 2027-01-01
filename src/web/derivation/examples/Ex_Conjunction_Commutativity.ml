@@ -8,7 +8,7 @@ let exercise : DerivationExercise.spec =
       max_points = 10;
       prelude =
         {
-          format = 4;
+          format = 5;
           zipper =
             "((selection((focus Left)(content())(mode Normal)(anchor_caret \
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
@@ -20,7 +20,7 @@ let exercise : DerivationExercise.spec =
         };
       setup =
         {
-          format = 4;
+          format = 5;
           zipper =
             "((selection((focus Left)(content())(mode Normal)(anchor_caret \
              Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -67,7 +67,7 @@ let exercise : DerivationExercise.spec =
                 {
                   jdmt =
                     {
-                      format = 4;
+                      format = 5;
                       zipper =
                         "((selection((focus Left)(content())(mode \
                          Normal)(anchor_caret Outer)(smart_rounded \
@@ -102,7 +102,7 @@ let exercise : DerivationExercise.spec =
                 {
                   jdmt =
                     {
-                      format = 4;
+                      format = 5;
                       zipper =
                         "((selection((focus Left)(content())(mode \
                          Normal)(anchor_caret Outer)(smart_rounded \
@@ -159,7 +159,7 @@ let exercise : DerivationExercise.spec =
                       {
                         jdmt =
                           {
-                            format = 4;
+                            format = 5;
                             zipper =
                               "((selection((focus Left)(content())(mode \
                                Normal)(anchor_caret Outer)(smart_rounded \
@@ -194,7 +194,7 @@ let exercise : DerivationExercise.spec =
                             {
                               jdmt =
                                 {
-                                  format = 4;
+                                  format = 5;
                                   zipper =
                                     "((selection((focus Left)(content())(mode \
                                      Normal)(anchor_caret Outer)(smart_rounded \
@@ -222,7 +222,7 @@ let exercise : DerivationExercise.spec =
                             {
                               jdmt =
                                 {
-                                  format = 4;
+                                  format = 5;
                                   zipper =
                                     "((selection((focus Left)(content())(mode \
                                      Normal)(anchor_caret Outer)(smart_rounded \

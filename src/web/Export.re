@@ -66,13 +66,16 @@ let import_all =
       ~exercise_specs,
       ~tutorial_lessons,
     ) => {
-  let (all, exercises) =
+  let (all, settings, exercises) =
     read(file, all =>
-      (all, ExercisesMode.Store.import(all.exercise, ~exercise_specs))
+      (
+        all,
+        all.settings |> Sexplib.Sexp.of_string |> Settings.Store.t_of_sexp,
+        ExercisesMode.Store.import(all.exercise, ~exercise_specs),
+      )
     );
   before();
-  Settings.Store.import(all.settings);
-  let settings = Settings.Store.load();
+  Settings.Store.save(settings);
   ExplainThisModel.Store.import(all.explainThisModel);
   let instructor_mode = settings.instructor_mode;
   ScratchMode.Persist.import_all("scratch", all.scratch);

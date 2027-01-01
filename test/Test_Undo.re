@@ -1549,7 +1549,8 @@ let tests = (
           saved,
         );
         let read = blob =>
-          (blob |> Sexplib.Sexp.of_string |> Settings.t_of_sexp).explainThis.
+          (blob |> Sexplib.Sexp.of_string |> Settings.Store.t_of_sexp).
+            explainThis.
             highlight;
         let all =
           apply(mk_model(), set(ExplainThis(SetHighlight(Toggle))));

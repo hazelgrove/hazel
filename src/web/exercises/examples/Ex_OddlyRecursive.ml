@@ -13,7 +13,7 @@ let exercise : Exercise.t =
            { test_validation = 1; mutation_testing = 1; impl_grading = 2 };
          prelude =
            {
-             format = 4;
+             format = 5;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -88,7 +88,7 @@ let exercise : Exercise.t =
            };
          correct_impl =
            {
-             format = 4;
+             format = 5;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -228,7 +228,7 @@ let exercise : Exercise.t =
            {
              tests =
                {
-                 format = 4;
+                 format = 5;
                  zipper =
                    "((selection((focus Left)(content())(mode \
                     Normal)(anchor_caret Outer)(smart_rounded \
@@ -279,7 +279,7 @@ let exercise : Exercise.t =
            };
          your_impl =
            {
-             format = 4;
+             format = 5;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -330,7 +330,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
-                   format = 4;
+                   format = 5;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -389,7 +389,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
-                   format = 4;
+                   format = 5;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -448,7 +448,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
-                   format = 4;
+                   format = 5;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -613,7 +613,7 @@ let exercise : Exercise.t =
            {
              tests =
                {
-                 format = 4;
+                 format = 5;
                  zipper =
                    "((selection((focus Left)(content())(mode \
                     Normal)(anchor_caret Outer)(smart_rounded \

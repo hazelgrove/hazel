@@ -1,7 +1,7 @@
 /* Dev tool (nothing at runtime depends on this file): regenerates the
  * example exercise modules' shipped form. Each registered module is
  * reprinted with every editor as a PersistentZipper.t literal
- * ({format: 4, zipper: "<Zipper sexp>", backup_text: "<program text>"}) decoded via
+ * ({format: 5, zipper: "<Zipper sexp>", backup_text: "<program text>"}) decoded via
  * *.of_persistent at load time. On a format change update the bundled
  * editor literals to the new format and regenerate their sexps. Only
  * damaged editors in the current format can recover from backup_text.

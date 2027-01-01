@@ -11,7 +11,7 @@ let exercise : Exercise.t =
          max_points = 10;
          prelude =
            {
-             format = 4;
+             format = 5;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -219,7 +219,7 @@ let exercise : Exercise.t =
            };
          lemmas =
            {
-             format = 4;
+             format = 5;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
@@ -232,7 +232,7 @@ let exercise : Exercise.t =
            };
          theorem =
            {
-             format = 4;
+             format = 5;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \

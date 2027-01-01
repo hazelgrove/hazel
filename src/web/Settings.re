@@ -53,6 +53,7 @@ module Model = {
       assist: true,
       dynamics: true,
       probe_all: false,
+      incremental_eval: true,
       auto_reindent: true,
       format_shortcut: Language.CoreSettings.FormatShortcut.Spaces,
       indentation_ux: true,
@@ -209,13 +210,50 @@ module Model = {
   let sexp_of_persistent = settings => sexp_of_t(without_hover(settings));
 };
 
-module Store =
-  Store.F({
-    [@deriving (show({ with_path: false }), sexp, yojson)]
+module Store = {
+  exception Unsupported_format(string);
+  include Store.F({
+    [@deriving (show({ with_path: false }), yojson)]
     type t = Model.persistent;
+
+    /* The settings record is also the settings section of Export All.
+       Check its format before decoding any preferences. */
+    let format =
+      Sexplib.Sexp.List([
+        Atom("format"),
+        Haz3lcore.PersistentZipper.(sexp_of_format(current_format)),
+      ]);
+    let sexp_of_t = settings =>
+      switch (Model.sexp_of_persistent(settings)) {
+      | List(fields) => Sexplib.Sexp.List([format, ...fields])
+      /* The derived serializer for the settings record emits a field list. */
+      | Atom(_) => assert(false)
+      };
+    let t_of_sexp = (data: Sexplib.Sexp.t) =>
+      switch (data) {
+      | List([header, ...fields]) when Sexplib.Sexp.equal(header, format) =>
+        Model.persistent_of_sexp(List(fields))
+      | List(_)
+      | Atom(_) =>
+        raise(
+          Unsupported_format(
+            Printf.sprintf(
+              "Unsupported settings format. Expected format %d.",
+              Haz3lcore.PersistentZipper.current_format,
+            ),
+          ),
+        )
+      };
+
     let key = Store.Settings;
     let default = () => Model.init;
   });
+
+  /* The generic import saves defaults on decode failure. Reject the
+     import before it can replace the user's current settings. */
+  let import = data => data |> Sexplib.Sexp.of_string |> t_of_sexp |> save;
+  let export = () => serialize(load());
+};
 
 module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -242,6 +280,7 @@ module Update = {
     | Statics
     | Dynamics
     | ProbeAll
+    | IncrementalEval
     | AutoReindent
     | FormatShortcut(Language.CoreSettings.FormatShortcut.t)
     | SelectionChunkiness
@@ -352,6 +391,13 @@ module Update = {
             dynamics: !settings.core.probe_all || settings.core.dynamics,
             statics: !settings.core.probe_all || settings.core.statics,
             probe_all: !settings.core.probe_all,
+          },
+        }
+      | IncrementalEval => {
+          ...settings,
+          core: {
+            ...settings.core,
+            incremental_eval: !settings.core.incremental_eval,
           },
         }
       | AutoReindent => {

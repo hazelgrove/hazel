@@ -20,7 +20,7 @@ id is that of the Recursive Fibonacci exercise.
   >   ((12f5e34d-d211-4332-91e2-815e9e183885
   >     (PCode
   >      ((editors
-  >        ((YourImpl ((format 4) (zipper damaged) (backup_text "let x = 1 in x")))))
+  >        ((YourImpl ((format 5) (zipper damaged) (backup_text "let x = 1 in x")))))
   >       (title t) (hidden_bugs ()) (prompt p)
   >       (point_distribution
   >        ((test_validation 1) (mutation_testing 1) (impl_grading 1)))
@@ -33,10 +33,10 @@ id is that of the Recursive Fibonacci exercise.
   >   documentation: "", configuration: "", log: "", exercise};
   > const write = (name, value) => fs.writeFileSync(name, JSON.stringify(value));
   > write("old.json", data);
-  > write("wrong.json", {...data, format: 3});
-  > write("old-exercise.json", {...data, format: 4});
-  > const submission = answers => ({format: 4, ...data,
-  >   exercise: "((format 4)(data " + answers + "))"});
+  > write("wrong.json", {...data, format: 4});
+  > write("old-exercise.json", {...data, format: 5});
+  > const submission = answers => ({format: 5, ...data,
+  >   exercise: "((format 5)(data " + answers + "))"});
   > write("submission.json", submission(exercise));
   > const bad = "(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ()))";
   > write("mixed.json", submission(exercise.trimEnd().slice(0, -3) + bad + ")))"))'
@@ -77,9 +77,9 @@ Both grading commands must refuse old formats before opening the output.
 
 A readable backup cannot substitute for an editor saved in a different format.
 
-  $ sed 's/YourImpl ((format 4)/YourImpl ((format 3)/' submission.json > other.json
+  $ sed 's/YourImpl ((format 5)/YourImpl ((format 4)/' submission.json > other.json
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report other.json --output report
-  Unsupported Hazel editor format 3 (expected 4)
+  Unsupported Hazel editor format 4 (expected 5)
   [1]
   $ cat report
   untouched

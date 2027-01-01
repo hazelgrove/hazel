@@ -367,6 +367,10 @@ let incompatible_import =
       }),
       Export.to_json({
         ...all,
+        settings: "((format 0))",
+      }),
+      Export.to_json({
+        ...all,
         exercise: inner,
       }),
       Export.to_json({
