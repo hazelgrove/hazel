@@ -687,6 +687,28 @@ let commands_before_pause = () => {
   );
 };
 
+/* Keep the pending edit's statics while supplying the suggestion. Accept
+   needs the label info to replace the prefix with a backticked name. */
+let accept_label_before_pause = () => {
+  let cell = edited("let m : (`ab cd`=Int) = (`ab cd`=1) in m.ab¦");
+  let suggested = perform_cell(~probe_all=false, Buffer(Set(TyDi)), cell);
+  let waiting = {
+    ...suggested,
+    editor: {
+      ...suggested.editor,
+      statics: cell.editor.statics,
+    },
+  };
+  compare_actions(waiting, [Perform(Buffer(Accept)), TAB]);
+  let accepted = update_cell(~probe_all=false, TAB, waiting);
+  check(
+    string,
+    "the label replaces its prefix",
+    "let m : (`ab cd`=Int) = (`ab cd`=1) in m.`ab cd`¦",
+    Test_Editing.printer(accepted.editor.editor.state.zipper),
+  );
+};
+
 /* Only elaboration supplies the labels required by Table. */
 let table_before_pause = () => {
   compare_actions(
@@ -767,6 +789,11 @@ let pause_tests = [
     "commands before and after the pause agree",
     `Quick,
     commands_before_pause,
+  ),
+  test_case(
+    "accept a quoted label before the pause",
+    `Quick,
+    accept_label_before_pause,
   ),
   test_case(
     "a probe on a term typed before the pause",
