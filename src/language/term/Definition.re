@@ -1241,7 +1241,19 @@ let argument = (ctx, ty, k: Known.t) =>
         entries,
         k,
       )
-    | _ => None
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Variable(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Abs(_)
+    | Poly(_)
+    | Sig(_)
+    | Hidden(_)
+    | Applied(_) => None
     };
   | (Some(_), _)
   | (None, Nothing | Members(_) | Result(_) | Elements(_)) => k.at
