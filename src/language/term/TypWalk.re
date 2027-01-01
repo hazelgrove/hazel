@@ -46,7 +46,7 @@ let map_parts = (~made=?, f: t => t, ty: t): t => {
       let p = f(p);
       Path(Narrow(p, f(t)));
     | Path(This) => term
-    | Path(Hidden({ name, typ, known })) =>
+    | Path(Hidden({ name, thing, typ, known })) =>
       let typ = f(typ);
       let known' = Known.map(~made?, ~f=path => Some(f(path)), known);
       /* [made] can have it without asking [f]. */
@@ -56,6 +56,7 @@ let map_parts = (~made=?, f: t => t, ty: t): t => {
       Path(
         Hidden({
           name,
+          thing,
           typ,
           known: known',
         }),

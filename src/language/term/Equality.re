@@ -1080,12 +1080,21 @@ let equality_with =
       };
     let rec receiver = (p: Typ.t, q: Typ.t) =>
       switch (p.term, q.term) {
+      | (Parens(p), _) when ignore_parens => receiver(p, q)
+      | (_, Parens(q)) when ignore_parens => receiver(p, q)
+      | (Projector(_, p), _) when ignore_projectors => receiver(p, q)
+      | (_, Projector(_, q)) when ignore_projectors => receiver(p, q)
+      /* A syntactic comparison goes through typ', which also compares what is noted
+         on the brackets themselves. */
+      | (Parens(p), Parens(q)) when exp_alpha || type_alpha => receiver(p, q)
+      | (Projector(d1, p), Projector(d2, q)) when exp_alpha || type_alpha =>
+        d1 == d2 && receiver(p, q)
       | (Prod(xs), Prod(ys)) when exp_alpha || type_alpha =>
         List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
       | (TypTuple(xs), TypTuple(ys)) when exp_alpha || type_alpha =>
         List.equal(receiver, xs, ys)
-      /* Only matching tuple shapes need the value correspondence entry by
-         entry. General type equality handles everything else. */
+      /* Only corresponding tuples need the binder mapping entry by entry.
+         Other receivers are names, nested calls or non-tuple types. */
       | _ =>
         /* In syntactic comparisons both correspondences are identities.
            Do not rebuild the value correspondence for every path on

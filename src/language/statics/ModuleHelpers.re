@@ -2,12 +2,24 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* A labeled tuple projection can also name an argument. */
+/* Only a tuple field names a value. A list column computes a new list. */
 let is_module_dot = (m, id) =>
   switch (StaticsBase.Map.lookup_exp(id, m)) {
-  | Some({ cls: Exp(ModuleProjection | TupleProjection), _ }) => true
-  /* This test recognizes only the two projection judgments. Even a missing
-     judgment gives no evidence for a projection. */
+  | Some({ cls: Exp(ModuleProjection), _ }) => true
+  | Some({
+      cls: Exp(TupleProjection),
+      user_term: { term: Dot(receiver, _), _ },
+      _,
+    }) =>
+    switch (StaticsBase.Map.lookup_exp(Exp.rep_id(receiver), m)) {
+    | Some({ ctx, elab_syn_ty, _ }) =>
+      switch (MatchedTyp.head(ctx, elab_syn_ty).term) {
+      | List(_) => false
+      | _ => true
+      }
+    | None => true
+    }
+  /* Without a projection judgment there is no evidence for a path. */
   | _ => false
   };
 
