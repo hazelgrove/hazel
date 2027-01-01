@@ -3506,6 +3506,8 @@ and drv_exp_operand =
     drv_exp_operand(~settings, ~sort, ~beside, e);
   let go = (~beside=?, ~sort, e) =>
     fst(drv_exp_operand(~settings, ~sort, ~beside?, e));
+  let comma_operand = (~sort, side, e) =>
+    go(~sort, ~beside=(Precedence.comma, side), e);
   let try_newline = () =>
     settings.secondary == PreserveExact || settings.inline
       ? [] : [Secondary(mk_newline(Id.mk()))];
@@ -3621,8 +3623,11 @@ and drv_exp_operand =
   | Ctx([]) =>
     wrap_outer(text_to_pretty(id, Sort.Drv(Ctx), Token.empty_list))
   | Ctx([x, ...xs]) =>
-    let+ x = go(x, ~sort=Prop)
-    and+ xs = xs |> List.map(~f=e => go(~sort=Prop, e)) |> all;
+    /* A single proposition has no comma competing for its type. */
+    let+ x =
+      List.is_empty(xs)
+        ? go(~sort=Prop, x) : comma_operand(~sort=Prop, Left, x)
+    and+ xs = xs |> List.map(~f=comma_operand(~sort=Prop, Right)) |> all;
     wrap_outer([
       mk_form(
         ListLit,
@@ -3722,8 +3727,8 @@ and drv_exp_operand =
     and+ r = go(r, ~sort=Exp);
     wrap_outer(l @ [mk_form(Ap, id, [r])]);
   | Pair(l, r) =>
-    let+ l = go(l, ~sort=Exp)
-    and+ r = go(r, ~sort=Exp);
+    let+ l = comma_operand(~sort=Exp, Left, l)
+    and+ r = comma_operand(~sort=Exp, Right, r);
     wrap_outer([
       mk_form(
         Parens,

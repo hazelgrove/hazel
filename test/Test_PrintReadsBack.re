@@ -468,6 +468,12 @@ let read_again_examples =
       "of_alfa_exp (-(if a then b else c))+1 end",
       "of_alfa_typ (Num + (rec a -> Num)) * Bool end",
       "of_alfa_typ (Num + Bool) * Num end",
+      "of_alfa_exp ((let x = 1 in x),2) end",
+      "of_alfa_exp (1+(let x = 1 in x),2) end",
+      "of_ctx [(x : Num),A] end",
+      "of_ctx [A,(x : Num)] end",
+      "of_ctx [(x : Num), (y : Bool)] end",
+      "of_jdmt [(x : Num), (y : Bool)] |- (x : Num) end",
     ],
     ~f=src =>
     Alcotest.test_case(src, `Quick, () =>
