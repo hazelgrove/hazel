@@ -654,19 +654,51 @@ let drv_ap_empty_tests = [
     }
   ),
   reprint_test("drv f() reprints as f()", "of_jdmt f() end"),
-  test_case("empty derivation calls keep comments once", `Quick, () =>
-    List.iter(
-      ["L", "R", "roll", "unroll", "f"],
-      ~f=name => {
-        let call = head => "of_jdmt " ++ head ++ " #note# () #after# end";
-        check(string, name, call(name), reprint(call(name)));
+  test_case(
+    "derivation calls keep comments on their side of the parenthesis",
+    `Quick,
+    () => {
+      let keeps = (name, rest) => {
+        let source = "of_jdmt " ++ name ++ rest;
+        check(string, source, source, reprint(source));
         check(
           string,
-          name,
-          call(name),
-          reprint(call("^^fold(" ++ name ++ ")")),
+          "folded: " ++ source,
+          source,
+          reprint("of_jdmt ^^fold(" ++ name ++ ")" ++ rest),
         );
-      },
+      };
+      List.iter(["L", "R", "roll", "unroll", "f"], ~f=name =>
+        List.iter(["()", "(1)", "( #in# 1 #end# )"], ~f=arg =>
+          keeps(name, " #note# " ++ arg ++ " #after# end")
+        )
+      );
+      List.iter(["fst", "snd"], ~f=name =>
+        reprint("of_jdmt x. #note# " ++ name ++ " #after# end")
+        |> check(string, name, "of_jdmt x. #note# " ++ name ++ " #after# end")
+      );
+    },
+  ),
+  test_case(
+    "derivation patterns keep comments on their side of the parenthesis",
+    `Quick,
+    () =>
+    List.iter(["L", "R"], ~f=name =>
+      List.iter(
+        ["(x)", "( #in# x #end# )"],
+        ~f=arg => {
+          let pattern = head =>
+            "of_jdmt fun " ++ head ++ " #note# " ++ arg ++ " #after# -> x end";
+          let source = pattern(name);
+          check(string, source, source, reprint(source));
+          check(
+            string,
+            "folded: " ++ source,
+            source,
+            reprint(pattern("^^fold(" ++ name ++ ")")),
+          );
+        },
+      )
     )
   ),
 ];

@@ -551,14 +551,16 @@ let take_lexeme = (): option(string) => {
  * surface lexeme). Callers take_lexeme() BEFORE calling, never inside:
  * exp's Drv-reparse branch relies on the top-of-exp take to discard a
  * lexeme set by a discarded unknown-op parse. */
-let return_with_secondary =
-    (wrap, ~lexeme=None, ~secondary=?, ids, ~mask_ids=ids, term) => {
-  let secondary =
-    Option.value_or_thunk(secondary, ~default=() => get_secondary(ids));
+let return_with_gaps = (wrap, ~lexeme=None, ~gaps, ids, ~mask_ids=ids, term) => {
+  /* A term that absorbs a name takes over the text around it, also what
+     comes before the parenthesis (IdTag.after_name). */
+  let (secondary, after_name) =
+    Option.value_or_thunk(gaps, ~default=() => (get_secondary(ids), []));
   let tm =
     IdTagged.mk(
       ~incomplete=get_incomplete(mask_ids),
       ~lexeme,
+      ~after_name,
       ids,
       secondary,
       term,
@@ -567,8 +569,15 @@ let return_with_secondary =
   tm;
 };
 
+/* Around an application, and between its name and the parenthesis */
+type gaps = (IdTagged.IdTag.secondary_runs, list(Secondary.t));
+let absorbed_gaps = (name: IdTagged.t('a), ap: unsorted): gaps => {
+  let (before, after_name) = name.annotation.secondary;
+  ((before, snd(get_secondary(ids(ap)))), after_name);
+};
+
 let return = (wrap, ~lexeme=None, ids, ~mask_ids=ids, term) =>
-  return_with_secondary(wrap, ~lexeme, ids, ~mask_ids, term);
+  return_with_gaps(wrap, ~lexeme, ~gaps=None, ids, ~mask_ids, term);
 
 /* The items [flatten] splits a body into, and the ids of the `;`s between them.
  * One that is missing is masked like any delimiter that is, so that it is not
@@ -1388,13 +1397,11 @@ let rec go_s =
   };
 }
 and drv_exp = unsorted => {
-  let (term, inner_ids, secondary) = drv_exp_term(unsorted);
+  let (term, inner_ids, gaps) = drv_exp_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
-  return_with_secondary(e => Drv(Exp(e)), ~secondary?, ids, term);
+  return_with_gaps(e => Drv(Exp(e)), ~gaps, ids, term);
 }
-and drv_exp_term:
-  unsorted =>
-  (Drv.Exp.term, list(Id.t), option(IdTagged.IdTag.secondary_runs)) = {
+and drv_exp_term: unsorted => (Drv.Exp.term, list(Id.t), option(gaps)) = {
   let ret = (tm: Drv.Exp.term) => (tm, [], None);
   let absorbed = (tm: Drv.Exp.term, inner_ids) => (tm, inner_ids, None);
   let hole: unsorted => DrvTermBase.exp_term = unsorted =>
@@ -1470,12 +1477,12 @@ and drv_exp_term:
       | Var("fst") => (
           PrjL(l),
           IdTagged.ids(r),
-          Some(r.annotation.secondary),
+          Some((r.annotation.secondary, [])),
         )
       | Var("snd") => (
           PrjR(l),
           IdTagged.ids(r),
-          Some(r.annotation.secondary),
+          Some((r.annotation.secondary, [])),
         )
       | _ => ret(hole(tm))
       }
@@ -1532,51 +1539,37 @@ and drv_exp_term:
     | _ => ret(hole(tm))
     }
   | Post(Drv(Exp(l)), ([(_id, t)], [])) as tm => {
-      let ap = arg => {
-        /* When the name is absorbed, its trailing gap belongs before the
-           empty call. In an ordinary application the name prints it. */
-        let argument = before =>
-          switch (arg) {
-          | Some(r) => r
-          | None =>
-            IdTagged.mk(
-              [Id.nullary_ap_flag],
-              (before, []),
-              Triv: Drv.Exp.term,
-            )
-          };
-        let (before, gap) = l.annotation.secondary;
-        let head_ap = (make: Drv.Exp.t => Drv.Exp.term) => (
-          make(argument(gap)),
+      let ap = r => {
+        let head_ap = (term: Drv.Exp.term) => (
+          term,
           IdTagged.ids(l),
-          Some((before, snd(get_secondary(ids(tm))))),
+          Some(absorbed_gaps(l, tm)),
         );
         switch (l.term) {
-        | Var("L") => head_ap(r => InjL(r))
-        | Var("R") => head_ap(r => InjR(r))
-        | Var("roll") => head_ap(r => Roll(r))
-        | Var("unroll") => head_ap(r => Unroll(r))
+        | Var("L") => head_ap(InjL(r))
+        | Var("R") => head_ap(InjR(r))
+        | Var("roll") => head_ap(Roll(r))
+        | Var("unroll") => head_ap(Unroll(r))
         /* All other heads remain ordinary applications, including any
            future term that is not one of the four reserved names. */
-        | _ => ret(Ap(l, argument([])))
+        | _ => ret(Ap(l, r))
         };
       };
       switch (t) {
-      | (F(Compound(Ap)), [Drv(Exp(r))]) => ap(Some(r))
-      | (F(f), []) when is_empty_tuple_form(f) => ap(None)
+      | (F(Compound(Ap)), [Drv(Exp(r))]) => ap(r)
+      | (F(f), []) when is_empty_tuple_form(f) =>
+        ap(IdTagged.mk_internal([Id.nullary_ap_flag], Triv: Drv.Exp.term))
       | _ => ret(hole(tm))
       };
     }
   | _ as tm => ret(hole(tm));
 }
 and drv_pat = unsorted => {
-  let (term, inner_ids, secondary) = drv_pat_term(unsorted);
+  let (term, inner_ids, gaps) = drv_pat_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
-  return_with_secondary(p => Drv(Pat(p)), ~secondary?, ids, term);
+  return_with_gaps(p => Drv(Pat(p)), ~gaps, ids, term);
 }
-and drv_pat_term:
-  unsorted =>
-  (Drv.Pat.term, list(Id.t), option(IdTagged.IdTag.secondary_runs)) = {
+and drv_pat_term: unsorted => (Drv.Pat.term, list(Id.t), option(gaps)) = {
   let ret = (tm: Drv.Pat.term) => (tm, [], None);
   let hole: unsorted => DrvTermBase.pat_term = unsorted =>
     Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
@@ -1609,7 +1602,7 @@ and drv_pat_term:
       let head_ap = (term: Drv.Pat.term) => (
         term,
         IdTagged.ids(l),
-        Some((fst(l.annotation.secondary), snd(get_secondary(ids(tm))))),
+        Some(absorbed_gaps(l, tm)),
       );
       switch (l.term) {
       | Var("L") => head_ap(InjL(r))

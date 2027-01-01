@@ -20,6 +20,7 @@ module IdTag: {
   type t = {
     ids: list(Util.Id.t),
     secondary: secondary_runs,
+    after_name: list(Secondary.t),
     incomplete: incomplete_tiles,
     lexeme: option(string),
     /* Evidence from checking module paths. No runtime test or
@@ -61,6 +62,7 @@ module IdTag: {
     (
       ~incomplete: incomplete_tiles=?,
       ~lexeme: option(string)=?,
+      ~after_name: list(Secondary.t)=?,
       list(Util.Id.t),
       secondary_runs
     ) =>
@@ -94,6 +96,7 @@ let mk:
   (
     ~incomplete: IdTag.incomplete_tiles=?,
     ~lexeme: option(string)=?,
+    ~after_name: list(Secondary.t)=?,
     list(Util.Id.t),
     IdTag.secondary_runs,
     'a

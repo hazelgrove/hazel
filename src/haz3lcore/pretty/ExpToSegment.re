@@ -135,6 +135,13 @@ let wrap_with_secondary =
   | AutoFormat => content
   };
 
+let after_name_to_segment =
+    (~secondary: Settings.secondary_handling, after_name): Segment.t =>
+  switch (secondary) {
+  | PreserveExact => secondary_to_segment(after_name)
+  | AutoFormat => []
+  };
+
 /* Lexeme validation: annotations may carry the surface spelling of
    single-token terms (IdTag.lexeme). Use it verbatim only when it still
    denotes the term's value — terms rebuilt with stale annotations must
@@ -3351,7 +3358,7 @@ let rec drv_exp_to_pretty =
   let ap_suffix = (arg: Drv.Exp.t): pretty =>
     switch (arg.term) {
     | Triv when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
-      p_just(wrap(arg, [mk_form(ApEmpty, id, [])]))
+      p_just([mk_form(ApEmpty, id, [])])
     | _ =>
       let+ arg = go(arg, ~sort=Exp);
       [mk_form(Ap, id, [arg])];
@@ -3359,7 +3366,15 @@ let rec drv_exp_to_pretty =
   let inj = (name, e) => {
     let+ e = ap_suffix(e);
     let head_id = drv_part_id(syntax, "name");
-    wrap(syntax, text_to_pretty(head_id, Sort.Drv(Exp), name) @ e);
+    wrap(
+      syntax,
+      text_to_pretty(head_id, Sort.Drv(Exp), name)
+      @ after_name_to_segment(
+          ~secondary=settings.secondary,
+          syntax.annotation.after_name,
+        )
+      @ e,
+    );
   };
   let with_commas = (ids, es) => {
     let ids =
@@ -3593,7 +3608,12 @@ and drv_pat_to_pretty = (~settings: Settings.t, syntax: Drv.Pat.t): pretty => {
   let inj = (name, p) => {
     let+ p = go(p);
     let head_id = drv_part_id(syntax, "name");
-    text_to_pretty(head_id, Sort.Drv(Pat), name) @ [mk_form(Ap, id, [p])];
+    text_to_pretty(head_id, Sort.Drv(Pat), name)
+    @ after_name_to_segment(
+        ~secondary=settings.secondary,
+        syntax.annotation.after_name,
+      )
+    @ [mk_form(Ap, id, [p])];
   };
   let content =
     switch (syntax |> Drv.Pat.term_of) {
@@ -5056,10 +5076,10 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
             c,
           );
         let after_name =
-          switch (settings.secondary) {
-          | PreserveExact => secondary_to_segment(ann.after_name)
-          | AutoFormat => []
-          };
+          after_name_to_segment(
+            ~secondary=settings.secondary,
+            ann.after_name,
+          );
         wrap_variant_secondary(
           ann,
           constructor

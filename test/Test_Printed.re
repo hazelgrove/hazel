@@ -804,6 +804,7 @@ module Law = {
     Grammar.map_exp_annotation((ann: IdTagged.IdTag.t) =>
       {
         ...ann,
+        after_name: [],
         incomplete: [],
       }
     );

@@ -23,6 +23,7 @@ let annotation = {
         | {
             ids: [id],
             secondary: ([], []),
+            after_name: [],
             incomplete: [],
             lexeme: None,
             checked: Unchecked,
