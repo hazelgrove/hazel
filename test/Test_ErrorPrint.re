@@ -149,43 +149,73 @@ let error_on = (term: string, message: string): string =>
 let label_case = (name, code, message) =>
   test_case(name, `Quick, () => says(code, message));
 
-/* A name is missing precisely when it meets a closed entry in the same slot. */
-let expected_hint = entries => {
-  let has = List.mem(entries, ~equal=String.equal);
-  has("(?)") && has("a=Int") ? Some("missing label a") : None;
+/* Nested pairs may repeat a name elsewhere, even when it is missing here. */
+let tuple_columns = {
+  open QCheck.Gen;
+  let* height = int_range(2, 5);
+  let column = {
+    let* name = oneof([oneof_list(["x", "y"]), MenhirParser.AST.gen_ident]);
+    let entry = oneof_list(["?", "(?)", "?=Int", name ++ "=Int"]);
+    let+ entries = list_size(return(height), entry);
+    (name, entries);
+  };
+  list_size(int_range(2, 4), column);
 };
 
-/* Every triple of open, closed, label-hole and named entries. All three
-   types have an a elsewhere. Only the first has b, where the others are open. */
-let label_in_three = () => {
-  let types = other =>
-    List.map(
-      ["?", "(?)", "?=Int", "a=Int"],
-      ~f=entry => {
-        let ty =
-          "((" ++ entry ++ ", Int), (a=Int, Int), (" ++ other ++ ", Int))";
-        (entry, Test_Statics_Prelude.parse_typ(ty));
-      },
-    );
-  let rest = types("?");
-  List.iter(
-    List.cartesian_product(
-      types("b=Int"),
-      List.cartesian_product(rest, rest),
-    ),
-    ~f=(((x, tx), ((y, ty), (z, tz)))) => {
-      let hint =
-        LabeledTupleStaticsHelpers.hidden_label_message(
-          Ctx.empty,
-          [tx, ty, tz],
-        );
-      check(
-        option(string),
-        String.concat([x, y, z], ~sep=", "),
-        expected_hint([x, y, z]),
-        Option.map(hint, ~f=ErrorPrint.string_of_parts(Ctx.empty)),
-      );
+let rows = columns => List.map(columns, ~f=snd) |> List.transpose_exn;
+
+let tuple_types = columns =>
+  List.map(
+    rows(columns),
+    ~f=entries => {
+      let pair = e => "(" ++ e ++ ", Int)";
+      "(" ++ String.concat(~sep=", ", List.map(entries, ~f=pair)) ++ ")";
     },
+  );
+
+/* A label is missing exactly when it meets a closed entry in its own column. */
+let conflicting_labels = columns => {
+  let conflict = ((name, entries)) => {
+    let has = List.mem(entries, ~equal=String.equal);
+    has("(?)") && has(name ++ "=Int") ? Some(name) : None;
+  };
+  let refused = List.filter_map(columns, ~f=conflict);
+  let label = e =>
+    List.find(refused, ~f=name => String.equal(e, name ++ "=Int"));
+  List.concat(rows(columns))
+  |> List.filter_map(~f=label)
+  |> List.stable_dedup(~compare=String.compare);
+};
+
+let read_tuple = src =>
+  switch (AtOnce.exp("? : " ++ src).term) {
+  | Asc(_, ty) => ty
+  | _ => failf("Not an ascription: %s", src)
+  };
+
+/* The hint gives each conflicting label once in written order, or is absent. */
+let names_only_conflicting_labels = columns => {
+  let expected =
+    switch (conflicting_labels(columns)) {
+    | [] => None
+    | [name] => Some("missing label " ++ name)
+    | names => Some("missing labels " ++ String.concat(~sep=", ", names))
+    };
+  let types = List.map(tuple_types(columns), ~f=read_tuple);
+  let hint =
+    LabeledTupleStaticsHelpers.hidden_label_message(Ctx.empty, types);
+  let actual = Option.map(hint, ~f=ErrorPrint.string_of_parts(Ctx.empty));
+  Option.equal(String.equal, expected, actual);
+};
+
+let label_law = {
+  let print = cols => String.concat(~sep="\n", tuple_types(cols));
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=300,
+    "names_only_conflicting_labels",
+    QCheck.make(~print, tuple_columns),
+    names_only_conflicting_labels,
   );
 };
 
@@ -420,12 +450,8 @@ let unknown_entry_tests = (
       "Expecting type + Z((z=Int, Bool)) + A((a=Int, Bool)) but got "
       ++ "inconsistent type + Z((?, Bool)) + A((?, Bool)); missing labels z, a",
     ),
-    test_case(
-      "the label in three elements, in every order",
-      `Quick,
-      label_in_three,
-    ),
-  ],
+  ]
+  @ label_law,
 );
 
 let hint_case = (name, code, expected) =>
