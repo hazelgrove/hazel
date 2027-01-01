@@ -271,26 +271,19 @@ let type_at_focus =
    the offer (either gaining shard 0 or collapsing into an empty pair). */
 let pairs_with_shown_partner = (~partner, model, seg, name, offered, after) => {
   let actual = segment(after);
-  Option.iter(
-    partner,
-    ~f=tid => {
-      let existed =
-        List.exists(Segment.incomplete_tiles_deep(seg), ~f=(t: Tile.t) =>
-          Util.Id.equal(t.id, tid)
-        );
-      if (existed && !paired_with(~before=seg, ~offered, actual, tid)) {
-        wrong(
-          "partner",
-          name,
-          Printf.sprintf(
-            "%s, Tab %S did not pair with shown partner\n     got %S",
-            display(read(zipper(model))),
-            offered,
-            Printer.of_zipper(~holes="?", after),
-          ),
-        );
-      };
-    },
+  Option.iter(partner, ~f=tid =>
+    if (!paired_with(~before=seg, ~offered, actual, tid)) {
+      wrong(
+        "partner",
+        name,
+        Printf.sprintf(
+          "%s, Tab %S did not pair with shown partner\n     got %S",
+          display(read(zipper(model))),
+          offered,
+          Printer.of_zipper(~holes="?", after),
+        ),
+      );
+    }
   );
 };
 
@@ -389,22 +382,20 @@ let check_accept = (model, key, after) => {
           preserve();
         };
         insert_at(name, before, offered ++ after_space, after);
-        if (offered != "") {
-          tab_agrees_with_typing(
-            ~typed,
-            ~partner,
-            model,
-            seg,
-            name,
-            offered,
-            after,
-          );
-        };
+        tab_agrees_with_typing(
+          ~typed,
+          ~partner,
+          model,
+          seg,
+          name,
+          offered,
+          after,
+        );
       };
     };
     switch (z.selection.mode) {
     | Buffer(Unparsed) =>
-      Option.iter(TyDi.get_unparsed_buffer(z), ~f=insert("suggestion"))
+      insert("suggestion", Option.value_exn(TyDi.get_unparsed_buffer(z)))
     | Buffer(Parsed) => insert("suggestion", code(z.selection.content))
     | Normal =>
       switch (CompletionQuery.chip_at_caret(z)) {
@@ -1051,35 +1042,64 @@ let letter_law =
     letter_fills_operand,
   );
 
-let caret_examples =
-  Alcotest.test_case(
-    "Tab fills a condition then the branch",
-    `Quick,
-    () => {
-      let result = ref("");
-      run(
-        ~attempt=_ => (),
-        ~observe=
-          (_, _, _, after) =>
-            result :=
-              Test_Editing.printer(Zipper.clear_buffer(zipper(after))),
-        type_keys("if ") @ [Tab] @ type_keys("a") @ [Tab] @ type_keys("b"),
-      );
-      Alcotest.(check(string))("two Tabs", "if a then b¦", result^);
-      run(
-        ~attempt=_ => (),
-        ~observe=
-          (_, _, _, after) =>
-            result :=
-              Test_Editing.printer(Zipper.clear_buffer(zipper(after))),
-        type_keys("if  then a ") @ [Tab, Edit(Insert("Z"))],
-      );
-      Alcotest.(check(string))(
-        "keep the earlier condition empty",
-        "if?  then a else Z¦",
-        result^,
-      );
-    },
+let branch_cases = {
+  open QCheck.Gen;
+  let letter = oneof([char_range('a', 'z'), char_range('A', 'Z')]);
+  let expression = oneof([operand, map(String.make(1), letter)]);
+  let* word = expression;
+  let* branch = expression;
+  let+ spaces = int_range(1, 4);
+  (word, branch, String.make(spaces, ' '));
+};
+
+/* After filling one operand, Tab advances to the next and never goes back to an earlier gap. */
+let tab_advances = ((word, branch, gap)) => {
+  let check = (name, keys, expected) => {
+    let result = ref(None);
+    run(
+      ~attempt=_ => (),
+      ~observe=(_, _, _, after) => result := Some(zipper(after)),
+      keys @ type_keys(branch),
+    );
+    let final = Option.value_exn(result^) |> Zipper.clear_buffer;
+    Alcotest.(check(string))(
+      "tab_advances: " ++ name,
+      expected ++ branch ++ "¦",
+      Test_Editing.printer(final),
+    );
+  };
+  check(
+    "condition then branch",
+    type_keys("if ") @ [Tab] @ type_keys(word) @ [Tab],
+    "if " ++ word ++ " then ",
+  );
+  check(
+    "keep the earlier condition empty",
+    type_keys("if" ++ gap ++ "then " ++ word ++ " ") @ [Tab],
+    "if?" ++ gap ++ "then " ++ word ++ " else ",
+  );
+  true;
+};
+
+let branch_law =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    "Tab advances past the filled operand and any earlier empty condition",
+    QCheck.make(
+      ~print=
+        ((w, b, gap)) =>
+          Printf.sprintf(
+            "if Tab %s Tab %s / if%sthen %s Tab %s",
+            w,
+            b,
+            gap,
+            w,
+            b,
+          ),
+      branch_cases,
+    ),
+    tab_advances,
   );
 
 module Order = Test_TypingOrder;
@@ -1262,8 +1282,8 @@ let tests = (
     materialized_calls,
     opener_at_caret,
     opener_with_holes,
-    caret_examples,
-    ...sequence_law
+    ...branch_law
+       @ sequence_law
        @ letter_law
        @ caret_law
        @ law(

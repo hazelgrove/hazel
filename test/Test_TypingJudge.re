@@ -602,20 +602,21 @@ let offer = (z: Zipper.t): option(Segment.t) => {
 
 /* A single Tab can change what is offered next. Check each step,
    including when Tab cannot reach every offer from this caret. */
-let rec tab_steps = (~tries=30, z) =>
+let rec tab_steps = (~once=false, ~tries=30, z) =>
   switch (CompletionQuery.tab_action(z)) {
   | Some(a) when tries > 0 =>
     let next = Order.perform(z, a);
     if (phys_equal(z, next)) {
       Alcotest.fail("Tab did not apply the offer in " ++ text_in(z));
     };
-    [next, ...tab_steps(~tries=tries - 1, next)];
-  | Some(_)
+    once ? [next] : [next, ...tab_steps(~tries=tries - 1, next)];
+  | Some(_) =>
+    Alcotest.fail("Tab still offered after 30 steps in " ++ text_in(z))
   | None => []
   };
 
-let accept_by_tab = (~tries=?, z) =>
-  List.last(tab_steps(~tries?, z)) |> Option.value(~default=z);
+let accept_by_tab = (~once=false, z) =>
+  List.last(tab_steps(~once, z)) |> Option.value(~default=z);
 
 /* As it is saved, a hole is a space. */
 let saved_text = (z: Zipper.t): string =>
@@ -626,16 +627,16 @@ let saved_text = (z: Zipper.t): string =>
   );
 
 type acceptance =
-  /* No complete offer, or accepting all of it revealed a new obligation. */
+  /* No offer, or accepting all of it revealed a new obligation. */
   | Not_finished
   | Same
   | Another(string);
 
-let has_guess = z => Option.exists(offer(z), ~f=Segment.deep_tile_complete);
+let has_guess = z => Option.is_some(offer(z));
 
 /* All can expose a further obligation absent from the guess. On a
-   single Tab, other offers can remain. Compare what runs whenever
-   both sides have a complete guess, even with an operator hole. */
+   single Tab, other offers can remain. Compare what runs even with an
+   operator hole if the remaining preview is complete. */
 let compare_acceptance = (~partial, z, accepted): acceptance => {
   let more = offer(accepted);
   if (Option.exists(more, ~f=next =>
@@ -992,7 +993,7 @@ let rec with_plain_leaves = (Node(kind, parts): Order.tree): Order.tree =>
     )
   };
 
-/* Ends in a finished text, unless none of 20 trees gives one. */
+/* Only histories meant to finish need a tree with a complete final text. */
 let rec gen_history =
         (~tries=20, ~finish=true, ~forms, ~plain, ~size, ~upto, st): history => {
   let tree = Order.gen_tree(~forms, E, size, st);
@@ -1006,7 +1007,7 @@ let rec gen_history =
   let last =
     List.filter_map(texts, ~f=((s, _, last)) => last ? Some(s) : None)
     |> String.concat;
-  tries > 0 && !is_program(last)
+  finish && tries > 0 && !is_program(last)
     ? gen_history(
         ~tries=tries - 1,
         ~finish,
@@ -1906,7 +1907,7 @@ let rule_in_definition =
         };
       };
       check_offer(z);
-      let rule = accept_by_tab(~tries=1, z);
+      let rule = accept_by_tab(~once=true, z);
       Alcotest.(check(list(string)))(
         "Tab at the bar inserts just the arrow",
         ["case", "let", "=", "A", "|", "=>", "in"],
@@ -2171,7 +2172,7 @@ let tab_after_arrow =
     () => {
       let z = Order.enter(Typed, Zipper.init(), "@<rec-");
       /* The typed prefix puts the earlier operand behind the caret. */
-      let arrow = accept_by_tab(~tries=1, z);
+      let arrow = accept_by_tab(~once=true, z);
       Alcotest.(check(string))("arrow", "@<rec-> ", text_in(arrow));
       let closed = accept_by_tab(arrow);
       switch (compare_acceptance(~partial=false, z, closed)) {
@@ -2226,7 +2227,7 @@ let tab_over_a_selection =
       Alcotest.(check(string))(
         "after one Tab",
         "(if a then )",
-        text_in(accept_by_tab(~tries=1, z)),
+        text_in(accept_by_tab(~once=true, z)),
       );
       Alcotest.(check(string))(
         "after both Tabs",
