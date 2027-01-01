@@ -975,10 +975,41 @@ let read_nested_edit = n => {
   snd(count(() => MakeTerm.from_zip_for_sem(edited, ~root=Exp)));
 };
 
+/* Once the semantic pass has supplied the separators, count only
+   projecting its suggestions back onto the written program. */
+let missing_separators = "missing member separators";
+let show_separators = n => {
+  let lines = List.init(n, i => Printf.sprintf("let a%d =\n", i));
+  let text =
+    "module M = {\n" ++ String.concat("", lines) ++ "let z = 1 } in M.z";
+  let seg = Option.get(Parser.to_segment(~root=Exp, text));
+  let read = CanonicalCompletion.for_make_term(seg);
+  skip_uncounted();
+  let (shown, work) = count(() => CanonicalCompletion.for_editor(seg));
+  let separators =
+    List.map(
+      (i: CanonicalCompletion.insertion) =>
+        List.map(
+          (d: CanonicalCompletion.delimiter_info) => d.text,
+          i.delimiters,
+        ),
+      shown.insertions,
+    );
+  if (List.length(read.shard_records) != n
+      || separators != List.init(n, _ => [";"])) {
+    failwith(Printf.sprintf("Expected %d suggested semicolons", n));
+  };
+  work;
+};
+
 let check = (~verbose: bool, name: string) => {
   let rows =
     if (name == probe) {
       probe_rows();
+    } else if (name == missing_separators) {
+      [
+        measure_row(missing_separators, Syntax, [8, 16, 32], show_separators),
+      ];
     } else if (name == nested_edit) {
       [
         measure_row(nested_edit, MakeTerm, [64, 128, 256], read_nested_edit),
@@ -1120,6 +1151,7 @@ let () =
     print_endline(probe);
     print_endline(spaces);
     print_endline(nested_edit);
+    print_endline(missing_separators);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)

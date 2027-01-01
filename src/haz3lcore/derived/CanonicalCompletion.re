@@ -2836,7 +2836,12 @@ let rec complete_segment =
                (
                  Option.is_none(chosen_id)
                    ? []
-                   : leading_insertions(~sort, subseg, ~only=chosen_id, incomplete)
+                   : leading_insertions(
+                       ~sort,
+                       subseg,
+                       ~only=chosen_id,
+                       incomplete,
+                     )
                )
                @ middle_insertions(chosen)
                @ wrap_ins;
@@ -3275,25 +3280,27 @@ type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
 
-let derive_insertions =
+/* Projection takes the first record for each id. masks_of_records
+   keeps the last, so build it in reverse and share it across levels. */
+let projection_masks = records => masks_of_records(List.rev(records));
+
+let project_level =
     (
       ~original: Segment.t,
-      ~records: list(shard_record),
+      ~masks: Id.Map.t(Language.IdTagged.IdTag.incomplete_mask),
       completed: Segment.t,
     )
     : list(insertion) => {
   let orig_ids = EditIdentity.originals(original);
-  let rec_of = (tid: Id.t) =>
-    List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
   let originals_of = (t: Tile.t): list(int) =>
     Hashtbl.mem(orig_ids, t.id)
-      ? switch (rec_of(t.id)) {
-        | Some(r) => r.original_shards
+      ? switch (Id.Map.find(masks, t.id)) {
+        | Some(r) => r.present
         | None => t.shards
         }
       : [];
   let prefix_of = (t: Tile.t, i: int) =>
-    switch (rec_of(t.id)) {
+    switch (Id.Map.find(masks, t.id)) {
     | Some(r) =>
       List.find(
         ~f=(sp: Language.IdTagged.IdTag.shard_prefix) => sp.shard == i,
@@ -3307,7 +3314,7 @@ let derive_insertions =
     /* A delimiter read on its own can get a new id. Only an explicit
        repair record makes a single token (a supplied separator) new. */
     !Tile.is_multidelimiter(t)
-    && Option.is_none(rec_of(t.id))
+    && !Id.Map.mem(masks, t.id)
     || List.mem(originals_of(t), i, ~equal=Int.equal)
     || Option.exists(prefix_of(t, i), ~f=sp =>
          sp.len == Token.length(Tile.token(t, i))
@@ -3506,11 +3513,14 @@ let derive_insertions =
      });
 };
 
+let derive_insertions = (~original, ~records, completed) =>
+  project_level(~original, ~masks=projection_masks(records), completed);
+
 /* Inside a complete tile the shard on the left is never its last,
    and the shard on the right is never its first. Both stop the anchor
    search. If nothing changed outside it, project only its children.
    Otherwise the whole level decides, including across an item end. */
-let rec project = (~original, ~records, completed) => {
+let rec project = (~original, ~masks, completed) => {
   let rec inside = (before: Segment.t, after: Segment.t) =>
     switch (before, after) {
     | ([p, ...ps], [q, ...qs]) when phys_equal(p, q) => inside(ps, qs)
@@ -3519,21 +3529,18 @@ let rec project = (~original, ~records, completed) => {
           Id.equal(t.id, u.id)
           && Tile.same_header(t, u)
           && Tile.is_complete(t)
-          && !
-               List.exists(records, ~f=(r: shard_record) =>
-                 Id.equal(t.id, r.tile_id)
-               )
+          && !Id.Map.mem(masks, t.id)
           && Segment.ptr_eq(ps, qs) =>
       Some((t.children, u.children))
     | _ => None
     };
   switch (inside(original, completed)) {
-  | None => derive_insertions(~original, ~records, completed)
+  | None => project_level(~original, ~masks, completed)
   | Some((before, after)) =>
     List.zip_exn(before, after)
     |> List.concat_map(~f=((original, completed)) =>
          phys_equal(original, completed)
-           ? [] : project(~original, ~records, completed)
+           ? [] : project(~original, ~masks, completed)
        )
   };
 };
@@ -3689,7 +3696,7 @@ let preview = seg => {
           insertions:
             project(
               ~original=seg,
-              ~records=result.shard_records,
+              ~masks=projection_masks(result.shard_records),
               result.completed_seg,
             ),
         }
