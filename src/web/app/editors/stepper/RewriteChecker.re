@@ -106,7 +106,7 @@ let number_type = (info_map, e) =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
   | None => Error(NotEqual)
   | Some(info) =>
-    switch (Typ.term_of(Typ.head(info.ctx, info.syn_ty))) {
+    switch (Typ.view(info.ctx, info.syn_ty)) {
     | Atom((Int | SInt | Nat) as cls) => Ok(cls)
     | Atom(Float) => Error(Float)
     | Unknown(_) => Error(UnknownType)

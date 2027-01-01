@@ -61,19 +61,21 @@ let tests = (
       () => {
         let e = AtOnce.exp("type V = + Int(Int in ?");
         switch (e.term) {
-        | TyAlias(
-            _,
-            { term: Sum([Variant("Int", _, Some(payload))]), _ },
-            _,
-          ) =>
-          check(
-            list(list(int)),
-            "only the opening shard is present",
-            [[0]],
-            List.map(payload.annotation.incomplete, ~f=((_, mask)) =>
-              mask.present
-            ),
-          )
+        | TyAlias(_, ty, _) =>
+          switch (Typ.written_term(ty)) {
+          | Sum([Variant("Int", _, Some(payload))]) =>
+            check(
+              list(list(int)),
+              "only the opening shard is present",
+              [[0]],
+              List.map(
+                Grammar.written(payload).annotation.incomplete,
+                ~f=((_, mask)) =>
+                mask.present
+              ),
+            )
+          | _ => fail("expected a single applied Int constructor")
+          }
         /* Only this alias with one applied Int has the payload under test. */
         | _ => fail("expected a single applied Int constructor")
         };

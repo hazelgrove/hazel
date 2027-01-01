@@ -1772,13 +1772,13 @@ let tests = (
       () => {
         let spelled = (lexeme): Language.Typ.t => {
           let ty = Language.Typ.fresh(Atom(Int));
-          {
-            ...ty,
+          Grammar.typ({
+            ...Grammar.written(ty),
             annotation: {
-              ...ty.annotation,
+              ...Grammar.written(ty).annotation,
               lexeme,
             },
-          };
+          });
         };
         let pair = lexeme =>
           Language.Typ.fresh(

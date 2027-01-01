@@ -140,7 +140,7 @@ let parse_table_tests = {
             Exp.map_term(
               ~f_typ=
                 (continue, ty) => {
-                  switch (ty.term) {
+                  switch (Language.Typ.written_term(ty)) {
                   | Unknown(Hole(Invalid(_))) => found := true
                   /* Only this invalid hole marks failed resolution.
                      The walk still visits every type's children. */
@@ -433,7 +433,7 @@ let type_utility_tests = {
             bool,
             "is Float",
             true,
-            switch (col_ty.term) {
+            switch (Typ.written_term(col_ty)) {
             | Atom(Float) => true
             | _ => false
             },
@@ -806,19 +806,20 @@ let tests = (
         let parse = text =>
           Parser.to_term(text, ~root=Sort.Exp) |> Option.value_exn;
         switch (TableCore.parse_table(~ctx, parse(source))) {
-        | Some((
-            _,
-            [[{ term: Asc(inner, { term: Sig(Closed(s)), _ }), _ }, _]],
-          )) =>
-          Equality.syntactic.exp(
-            Exp.strip_wrappers(inner),
-            Exp.strip_wrappers(parse(cell)),
-          )
-          && Option.exists(
-               Sig.find_value(Typ.sig_members(~ctx, Closed(s)), "x"),
-               ~f=actual =>
-               Typ.equal_up_to_aliases(ctx, actual, ty)
-             )
+        | Some((_, [[{ term: Asc(inner, cast), _ }, _]])) =>
+          switch (Typ.written_term(cast)) {
+          | Sig(Closed(s)) =>
+            Equality.syntactic.exp(
+              Exp.strip_wrappers(inner),
+              Exp.strip_wrappers(parse(cell)),
+            )
+            && Option.exists(
+                 Sig.find_value(Typ.sig_members(~ctx, Closed(s)), "x"),
+                 ~f=actual =>
+                 Typ.equal_up_to_aliases(ctx, actual, ty)
+               )
+          | _ => false
+          }
         /* Each generated row must expose the first field under its closed cast. */
         | _ => false
         };

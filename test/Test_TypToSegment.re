@@ -474,7 +474,7 @@ let region_tests = [
       let src = "let f = fun (m : { module I : { type T = Int }; let x : I.T }) -> m in let it = f in it";
       let (ctx, ty) = Test_Statics_Naming.last(src);
       let ty =
-        switch (ty.term) {
+        switch (Typ.written_term(ty)) {
         | Arrow(arg, _) => arg
         | _ => fail("expected a function")
         };
@@ -624,12 +624,12 @@ let every_tile_is_green = (dynamic_typ: Typ.t): bool => {
    one, `(abs t -> ?)(Int)`: nothing there should be green. */
 let rec says_nothing = (typ: Typ.t): bool => {
   let is_unknown = (typ: Typ.t) =>
-    switch (Typ.term_of(typ)) {
+    switch (Typ.written_term(typ)) {
     | Unknown(_) => true
     /* A name or a projection says something, whatever it stands for. */
     | _ => false
     };
-  switch (Typ.term_of(typ)) {
+  switch (Typ.written_term(typ)) {
   | TypParamAp(_) => is_unknown(Typ.head(Ctx.empty, typ))
   | Parens(typ) => says_nothing(typ)
   /* As above. */
@@ -710,13 +710,13 @@ let count_tests =
             Some(int()),
           );
         let hole = unknown(Hole(MultiHole([Typ(sum([variant]))])));
-        switch (PadIds.pad_typ_ids(hole).term) {
-        | Unknown(
-            Hole(
-              MultiHole([Typ({ term: Sum([Variant(_, ann, _)]), _ })]),
-            ),
-          ) =>
-          check(Alcotest.int, "name and argument", 2, List.length(ann.ids))
+        switch (Typ.written_term(PadIds.pad_typ_ids(hole))) {
+        | Unknown(Hole(MultiHole([Typ(ty)]))) =>
+          switch (Language.Typ.written_term(ty)) {
+          | Sum([Variant(_, ann, _)]) =>
+            check(Alcotest.int, "name and argument", 2, List.length(ann.ids))
+          | _ => fail("lost the variant")
+          }
         | _ => fail("lost the sum inside the hole")
         };
       },
@@ -844,15 +844,17 @@ let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
 
 /* An implicit `poly a -> body`. */
 let implicit_poly = (body: Typ.t): Typ.t =>
-  IdTagged.mk_internal(
-    [Id.mk_implicit()],
-    Poly(
-      IdTagged.mk_internal(
-        [Id.mk_implicit()],
-        Var(TyVar.of_written("a")): TPat.term,
-      ),
-      body,
-    ): Typ.term,
+  Grammar.typ(
+    IdTagged.mk_internal(
+      [Id.mk_implicit()],
+      Poly(
+        IdTagged.mk_internal(
+          [Id.mk_implicit()],
+          Var(TyVar.of_written("a")): TPat.term,
+        ),
+        body,
+      ): Typ.term,
+    ),
   );
 
 let applied_tests = [
@@ -1031,18 +1033,22 @@ let shown_var_tests = [
     () => {
       /* An alias expanded twice repeats its rec binder node, ids and all. */
       let rec_e =
-        IdTagged.mk_internal(
-          [Id.mk()],
-          Rec(
-            IdTagged.mk_internal(
-              [Id.mk()],
-              Var(TyVar.of_written("E")): TPat.term,
-            ),
-            IdTagged.mk_internal(
-              [Id.mk()],
-              Var(TyVar.of_written("E")): Typ.term,
-            ),
-          ): Typ.term,
+        Grammar.typ(
+          IdTagged.mk_internal(
+            [Id.mk()],
+            Rec(
+              IdTagged.mk_internal(
+                [Id.mk()],
+                Var(TyVar.of_written("E")): TPat.term,
+              ),
+              Grammar.typ(
+                IdTagged.mk_internal(
+                  [Id.mk()],
+                  Var(TyVar.of_written("E")): Typ.term,
+                ),
+              ),
+            ): Typ.term,
+          ),
         );
       check(
         list(pair(string, string)),
@@ -1068,7 +1074,11 @@ let shown_var_tests = [
           IdTagged.mk_internal([binder], Var(bound): TPat.term),
           Prod([
             Unlabeled(arg),
-            Unlabeled(IdTagged.mk_internal([use], Var(bound): Typ.term)),
+            Unlabeled(
+              Grammar.typ(
+                IdTagged.mk_internal([use], Var(bound): Typ.term),
+              ),
+            ),
           ])
           |> Typ.temp,
         )

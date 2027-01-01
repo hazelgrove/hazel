@@ -244,7 +244,9 @@ let head_of: (scope, value) => head;
    these names. */
 let first_names: (scope, Typ.t) => ObjectTable.t(Typ.t, unit);
 /* The argument known at an application, with each tuple's labels. */
-let argument: (Ctx.t, Typ.t, Known.t) => option(Typ.t);
+let argument:
+  (~tuple: list(TupleEntry.t(Typ.t)) => Typ.t, Ctx.t, Typ.t, Known.t) =>
+  option(Typ.t);
 /* The module that a type names as a path, None if it is no path to one. */
 let path_of_typ: (scope, Typ.t) => option(path);
 /* How many types it takes, by its kind; None if that is not known. */
@@ -351,8 +353,15 @@ let hides: (~by_a_hole: bool=?, scope, value) => bool;
 /* Whether the labels around a value of this type come to an end: they do not in
    `type R = (x=R)`. */
 let labels_end: (scope, value) => bool;
-/* Whether this is the type of a function, or can be, also below `poly`s. */
-let is_function: (scope, value) => bool;
+/* Follow `poly` bodies and report an arrow, an unknown, or None for neither. */
+let function_form:
+  (scope, value) =>
+  option(
+    [
+      | `Arrow
+      | `Unknown
+    ],
+  );
 /* Whether a module is in a value of this type, or in what a function of it gives. */
 let may_have_module: (scope, value) => bool;
 /* Whether this head is a `?`, or has a hole itself: a name that is not written yet, or

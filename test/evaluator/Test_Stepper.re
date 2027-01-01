@@ -300,7 +300,7 @@ let cast_waits_for_guard = ((plain, filtered)) => {
   /* A bare ? directs elaboration but imposes no run-time check. */
   let expected =
     switch (close(elaborate(parse_exp(plain)))) {
-    | { term: Asc(inner, ty), _ } when Typ.is_unknown(ty) => inner
+    | { term: Asc(inner, ty), _ } when Typ.written_unknown(ty) => inner
     | e => e
     };
   check(

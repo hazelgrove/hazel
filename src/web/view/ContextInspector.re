@@ -4,7 +4,7 @@ open Util.WebUtil;
 
 /* Only the very alias being defined binds these recursive uses. */
 let alias_body = (tvar, id, ty) =>
-  switch (Language.Typ.term_of(ty)) {
+  switch (Language.Typ.written_term(ty)) {
   | Rec(binder, body)
       when
         Option.equal(
@@ -89,7 +89,7 @@ let context_entry_view =
       ]
     | Singleton(ty) =>
       let unwrapped = alias_body(tvar, id, ty);
-      switch (Language.Typ.term_of(unwrapped)) {
+      switch (Language.Typ.written_term(unwrapped)) {
       | TypAbs(binder, body) => [
           div_name([
             typ_keyword,

@@ -374,6 +374,43 @@ let constructor_tests = (
 let operand_tests = (
   "TyDi.Operands",
   [
+    test_case(
+      "completion reads the expectation in its type context",
+      `Quick,
+      () => {
+        /* Keep both candidates visible. Only the expectation knows R is Int. */
+        let with_ci = code => {
+          let (z, ci) = loaded_with_ci(code);
+          switch (ci) {
+          | Some(InfoExp(e)) =>
+            let r = Option.value_exn(Typ.var_of(e.ana));
+            let typ_ctx =
+              Ctx.extend_alias(e.typ_ctx, r, Id.mk(), Typ.fresh(Atom(Int)));
+            let data =
+              Info.InfoExp({
+                ...e,
+                typ_ctx,
+              });
+            (z, Some(data));
+          | _ => fail("expected expression at caret")
+          };
+        };
+        check(
+          option(string),
+          "prefer track to true",
+          Some("ack"),
+          tydi_suggest(
+            ~with_ci,
+            "type R = ? in let track = 1 in let x : R = tr¦",
+          ),
+        );
+      },
+    ),
+    tydi_loaded_test(
+      ~name="An unknown expectation by name still offers true before track",
+      ~code="type R = ? in let track = 1 in let x : R = tr¦",
+      ~expect=Some("ue"),
+    ),
     tydi_test(
       ~name="true for Bool",
       ~code="let x : Bool = tr¦",

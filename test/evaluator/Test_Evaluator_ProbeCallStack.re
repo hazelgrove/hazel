@@ -553,7 +553,7 @@ let ids_of_term = (e: Exp.t): list(Id.t) => {
     Exp.map_term(
       ~f_exp=f,
       ~f_pat=f,
-      ~f_typ=f,
+      ~f_typ=Grammar.map_written(f),
       ~f_tpat=f,
       ~f_rul=f,
       ~f_label=f,
@@ -585,7 +585,7 @@ let with_fresh_ids = (e: Exp.t): Exp.t => {
   Exp.map_term(
     ~f_exp=f,
     ~f_pat=f,
-    ~f_typ=f,
+    ~f_typ=Grammar.map_written(f),
     ~f_tpat=f,
     ~f_rul=f,
     ~f_label=f,

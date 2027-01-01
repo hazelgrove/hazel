@@ -41,7 +41,7 @@ let own = (unsaid, syn) => {
 };
 
 let is_label = (ty: Typ.t) =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Label(_) => true
   /* No other form is a label. */
   | _ => false
@@ -51,7 +51,7 @@ let is_label = (ty: Typ.t) =>
    Its first pass has synthesis switches, its second has internal unknowns.
    A written hole is neither. */
 let rec inferred_shape = (~pattern, ty: Typ.t) =>
-  switch (Typ.strip_wrappers(ty).term) {
+  switch (Typ.written_term(Typ.strip_wrappers(ty))) {
   | Unknown(SynSwitch) => !pattern
   | Unknown(Internal) => pattern
   | Prod([_, ..._] as entries) =>
@@ -83,7 +83,7 @@ let common =
         when
           !is_label(syn)
           && (
-            Typ.is_unknown(Typ.strip_wrappers(ana))
+            Typ.written_unknown(Typ.strip_wrappers(ana))
             || !changed_labels
             && Equality.semantic.typ(ana, syn)
           ) =>
@@ -144,7 +144,7 @@ let lifted_ty_exp = (~m: option(Mark.t)=?, info: Info.exp): option(Typ.t) => {
     | None => []
     };
   let rec has = (labels, ty: Typ.t) =>
-    switch (labels, Typ.term_of(Typ.strip_wrappers(ty))) {
+    switch (labels, Typ.written_term(Typ.strip_wrappers(ty))) {
     | ([], _) => true
     | ([label, ...labels], Prod([Labeled(_, { term: Label(l), _ }, ty)])) =>
       String.equal(l, label) && has(labels, ty)

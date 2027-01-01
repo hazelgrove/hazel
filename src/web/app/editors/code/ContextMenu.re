@@ -177,7 +177,9 @@ let introduce_data =
       }),
     )
       when
-        Introduce.can_introduce_exp_type(Introduce.introduced_type(ctx, ana)) => [
+        Introduce.can_introduce_exp_type(
+          Language.ImplicitQuantification.under_implicit_polys(ctx, ana),
+        ) => [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",
@@ -192,8 +194,7 @@ let introduce_data =
         _,
       }),
     )
-      when
-        Introduce.can_introduce_pat_type(Language.MatchedTyp.head(ctx, ana)) => [
+      when Introduce.can_introduce_pat_type(Language.Typ.view(ctx, ana)) => [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",

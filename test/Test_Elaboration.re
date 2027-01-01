@@ -1542,7 +1542,7 @@ module EmbeddedTypes = {
   let sums_with = (ctr, exp: Exp.t): list(Typ.t) => {
     let found = ref([]);
     let f_typ = (continue, ty: Typ.t) => {
-      switch (ty.term) {
+      switch (Language.Typ.written_term(ty)) {
       | Sum(variants)
           when
             List.exists(
@@ -1928,7 +1928,7 @@ module RuntimeSafeElaboration = {
       );
     let functor_type = () => T.arrow(signature(), signature());
     let named = (variant, ty: Typ.t, continue) =>
-      switch (variant, ty.term) {
+      switch (variant, Language.Typ.written_term(ty)) {
       | (`Builtin, Atom(Int)) => T.var("Ord")
       | (`Recursive, Atom(Int)) => T.var("Rec")
       | (`Module, Atom(Int)) => alias_path("T")

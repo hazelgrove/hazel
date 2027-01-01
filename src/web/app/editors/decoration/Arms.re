@@ -364,11 +364,16 @@ let tiles_data =
   };
   let is_projection =
     switch (any_term) {
-    | Language.Grammar.Exp({ term: Dot(_, _), _ })
-    | Typ({ term: ProdProjection(_) | Path(Select(_)), _ }) => true
+    | Language.Grammar.Exp({ term: Dot(_, _), _ }) => true
+    | Typ(ty) =>
+      switch (Language.Typ.written_term(ty)) {
+      | ProdProjection(_)
+      | Path(Select(_)) => true
+      /* Only selections and projections introduce a label arm here. */
+      | _ => false
+      }
     | Exp(_)
     | Pat(_)
-    | Typ(_)
     | TPat(_)
     | Rul(_)
     | Drv(_)

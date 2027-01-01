@@ -1697,7 +1697,7 @@ let bound_variables_keep_their_cast_under_unknown = ((src, atom, target)) => {
     switch (Exp.strip_wrappers(result).term) {
     | Asc({ term: Atom(value), _ }, ty) =>
       Atom.equal(value, atom)
-      && Typ.term_of(Typ.head(Ctx.empty, ty)) == Atom(target)
+      && Typ.written_term(Typ.head(Ctx.empty, ty)) == Atom(target)
     /* A stuck case, a different value and a bare atom all lose this evidence. */
     | _ => QCheck.Test.fail_report(Exp.show(result))
     }
@@ -2435,7 +2435,7 @@ let known_faults =
           /* Only the body reads x. */
           | _ => false,
         );
-      switch (Typ.term_of(Typ.head(x.ctx, x.syn_ty))) {
+      switch (Typ.written_term(Typ.head(x.ctx, x.syn_ty))) {
       | Unknown(_) => false
       | Atom(Int) => true
       /* There is only one element type supplied. */

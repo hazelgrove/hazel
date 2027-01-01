@@ -52,7 +52,7 @@ type sig_item_closed =
 let needs_entries_of_itself = (ctx, name, body) => {
   let rec go = (ctx, ty) => {
     let (operands, head) = Typ.operands_of_variable(ctx, name, ty);
-    switch (Typ.term_of(head)) {
+    switch (Typ.written_term(head)) {
     | TypAbs(params, body) =>
       let (ctx, _, body) = Typ.under_binder(ctx, params, body);
       operands @ go(ctx, body);
@@ -187,14 +187,20 @@ let close_recursive =
     let id = TPat.rep_id(binder);
     switch (Id.Map.find(scope.kinds, id)) {
     | Some((annotation, kind))
-        when independent && phys_equal(annotation, def.annotation) =>
+        when
+          independent
+          && phys_equal(annotation, Grammar.written(def).annotation) =>
       at(kind)
     | _ =>
       let first = read(bind(TypKind.Unknown));
       let kind = kind_of(first);
       if (independent) {
         scope.kinds =
-          Id.Map.set(scope.kinds, ~key=id, ~data=(def.annotation, kind));
+          Id.Map.set(
+            scope.kinds,
+            ~key=id,
+            ~data=(Grammar.written(def).annotation, kind),
+          );
       };
       TypKind.equal(kind, Unknown)
       || !
@@ -211,7 +217,7 @@ let close_recursive =
    member of this signature. Name resolution only binds its site. */
 let needs_closing =
   TypWalk.somewhere(t =>
-    switch (t.term) {
+    switch (Typ.written_term(t)) {
     | Sig(Open(_))
     | Path(Call(_))
     | Path(Literal(Int(_))) => true
@@ -219,7 +225,7 @@ let needs_closing =
     }
   );
 let rec argument = (ctx: Ctx.t, input, x) => {
-  let (term, wrap) = Typ.unwrap(x);
+  let (term, wrap) = Typ.unwrap_written(x);
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
@@ -237,7 +243,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
-                 switch (Typ.tuple_type(MatchedTyp.head(ctx, t))) {
+                 switch (Typ.tuple_type(ctx, t)) {
                  | Entries(es) => Some(es)
                  | NoTuple => Some([])
                  | MayBeTuple => None
@@ -392,7 +398,7 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
     Typ.map_term(
       ~f_typ=
         TypWalk.once((continue, ty) => {
-          let (term, rewrap) = Typ.unwrap(ty);
+          let (term, rewrap) = Typ.unwrap_written(ty);
           switch (term) {
           | Sig(Open(items)) =>
             Sig(
@@ -405,7 +411,7 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             |> rewrap
           | Path(Call(_)) =>
             let call = continue(ty);
-            switch (Typ.term_of(call)) {
+            switch (Typ.written_term(call)) {
             | Path(Call(f, x)) =>
               let input =
                 Typ.path_value_type(ctx, f)

@@ -348,7 +348,7 @@ let uses_argument = ((graph: E.t, index) as case) => {
   QuickAndSlow.reach(matters ? used : unused);
   let (ctx, ty) =
     Test_Statics_TypeLoops.annotation(arguments_program(case));
-  switch (Typ.head(ctx, ty).term) {
+  switch (Typ.written_term(Typ.head(ctx, ty))) {
   | Prod([Unlabeled(a), Unlabeled(b), Unlabeled(h), Unlabeled(other)]) =>
     Typ.equal_up_to_aliases(ctx, a, other)
     && Typ.equal_up_to_aliases(ctx, other, a)

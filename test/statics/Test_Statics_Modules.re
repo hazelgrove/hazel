@@ -157,7 +157,7 @@ let test_member_label_is_the_member =
       let projection =
         exp_infos_at(src, is_dot)
         |> List.for_all(~f=(info: Language.Info.exp) =>
-             switch (info.cls, Language.Typ.term_of(info.elab_syn_ty)) {
+             switch (info.cls, Language.Typ.written_term(info.elab_syn_ty)) {
              | (Exp(ModuleProjection), Atom(Int)) => true
              | _ => false
              }
@@ -569,12 +569,11 @@ let path_root_binding_site = (program: string, root: string): option(string) => 
     Language.Id.Map.fold(
       map, ~init=[], ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
       switch (info) {
-      | InfoTyp({
-          user_term: { term: Var(x), _ },
-          expects: ProjectionExpected,
-          _,
-        })
-          when String.equal(Language.TyVar.written(x), root) => [
+      | InfoTyp({ user_term, expects: ProjectionExpected, _ })
+          when
+            Option.exists(Language.Typ.var_of(user_term), ~f=x =>
+              String.equal(Language.TyVar.written(x), root)
+            ) => [
           info,
           ...acc,
         ]
@@ -882,7 +881,7 @@ let test_error_shorthand_parameter_hole_does_not_assume =
 let is_atom_vs = (ana_cls, syn_cls, m: Language.Mark.t) =>
   switch (m) {
   | ExpectationMismatch({ ana, syn, _ }) =>
-    switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
+    switch (Language.Typ.written_term(ana), Language.Typ.written_term(syn)) {
     | (Atom(a), Atom(s)) =>
       Language.Atom.equal_cls(a, ana_cls)
       && Language.Atom.equal_cls(s, syn_cls)
@@ -1244,7 +1243,7 @@ let last_bindings = {
         expected_typ(
           sig_(
             List.map(expected, ~f=((name, ty: Language.Typ.t)) =>
-              switch (ty.term) {
+              switch (Language.Typ.written_term(ty)) {
               | Sig(_) => mod_(name, ty)
               | _ => val_(name, ty)
               }
@@ -1710,7 +1709,11 @@ let test_type_member_mismatch_on_the_definition =
           marks_at(
             src,
             fun
-            | InfoTyp({ user_term: { term: Atom(Bool), _ }, _ }) => true
+            | InfoTyp({ user_term, _ }) =>
+              switch (Language.Typ.written_term(user_term)) {
+              | Atom(Bool) => true
+              | _ => false
+              }
             | _ => false,
           ),
         ),
@@ -2533,12 +2536,14 @@ let f : poly a -> {type T = Int; let v : a -> Int} =
 let m = f@<T> in
 m.v(1)|},
     fun
-    | ExpectationMismatch({
-        ana: { term: Var(t), _ },
-        syn: { term: Atom(Int), _ },
-        _,
-      }) =>
-      String.equal(Language.TyVar.written(t), "T")
+    | ExpectationMismatch({ ana, syn, _ }) =>
+      switch (
+        Language.Typ.written_term(ana),
+        Language.Typ.written_term(syn),
+      ) {
+      | (Var(t), Atom(Int)) => String.equal(Language.TyVar.written(t), "T")
+      | _ => false
+      }
     | _ => false,
   );
 
@@ -2774,7 +2779,10 @@ let test_member_before_type_member_mismatch =
     fun
     | ExpectationMismatch({ ana, syn, _ }) =>
       /* The outer `T`, by its name. */
-      switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
+      switch (
+        Language.Typ.written_term(ana),
+        Language.Typ.written_term(syn),
+      ) {
       | (Var(t), Atom(Int)) => String.equal(Language.TyVar.written(t), "T")
       | _ => false
       }
@@ -2782,29 +2790,26 @@ let test_member_before_type_member_mismatch =
   );
 
 /* `y : T` means the outer `U`, Bool, whatever the inner signature names U. */
+let is_t_of = (name, ty) =>
+  switch (Language.Typ.written_term(ty)) {
+  | Path(Select(root, TypeStep, { term: Label("T"), _ })) =>
+    Option.exists(Language.Typ.var_of(root), ~f=m =>
+      String.equal(Language.TyVar.written(m), name)
+    )
+  | _ => false
+  };
+
 let test_nested_member_keeps_outer_meaning =
   single_mark_test(
     "A nested signature's member keeps the outer meaning of a name it shadows",
     {|type U = Bool in let g = fun (m : { type T = U; let f : { type U = Int; let y : T } }) -> (m.f.y : Int) in g|},
     /* `m.f.y` is `m.T`: the outer signature's `T`, which is the outer `U` */
     fun
-    | ExpectationMismatch({
-        ana: { term: Atom(Int), _ },
-        syn:
-          {
-            term:
-              Path(
-                Select(
-                  { term: Var(m), _ },
-                  TypeStep,
-                  { term: Label("T"), _ },
-                ),
-              ),
-            _,
-          },
-        _,
-      }) =>
-      String.equal(Language.TyVar.written(m), "m")
+    | ExpectationMismatch({ ana, syn, _ }) =>
+      switch (Language.Typ.written_term(ana)) {
+      | Atom(Int) => is_t_of("m", syn)
+      | _ => false
+      }
     | _ => false,
   );
 
@@ -2867,14 +2872,13 @@ let f = fun (x : M.P.U) -> x in f|};
           (label: string, info: Language.Info.t)
           : option(option(Language.Message.t)) =>
         switch (info) {
-        | InfoTyp({
-            user_term:
-              { term: Path(Select(_, _, { term: Label(l), _ })), _ },
-            message,
-            _,
-          })
-            when String.equal(l, label) =>
-          Some(message)
+        | InfoTyp({ user_term, message, _ }) =>
+          switch (Language.Typ.written_term(user_term)) {
+          | Path(Select(_, _, { term: Label(l), _ }))
+              when String.equal(l, label) =>
+            Some(message)
+          | _ => None
+          }
         | _ => None
         };
       switch (
@@ -3177,7 +3181,11 @@ let test_rec_signature_binder_is_closed =
    not fit, here all of it. */
 let is_annotation: Language.Info.t => bool =
   fun
-  | InfoTyp({ user_term: { term: Atom(Bool), _ }, _ }) => true
+  | InfoTyp({ user_term, _ }) =>
+    switch (Language.Typ.written_term(user_term)) {
+    | Atom(Bool) => true
+    | _ => false
+    }
   | _ => false;
 
 let test_annotated_member_checked_against_signature =
@@ -3597,7 +3605,7 @@ let test_duplicate_value_member_on_later_item =
           |> Option.map(~f=Language.Sig.member_of_item)
         ) {
         | Some(Some(Val("x", ty))) =>
-          switch (Language.Typ.term_of(ty)) {
+          switch (Language.Typ.written_term(ty)) {
           | Atom(Bool) => true
           | _ => false
           }
@@ -3820,22 +3828,7 @@ let test_member_through_path_mismatch_names_path =
     "A member read through its path reports the path in a mismatch",
     {|module M = { type T = Bool; let x : T = true } in M.x + 1|},
     fun
-    | ExpectationMismatch({
-        syn:
-          {
-            term:
-              Path(
-                Select(
-                  { term: Var(m), _ },
-                  TypeStep,
-                  { term: Label("T"), _ },
-                ),
-              ),
-            _,
-          },
-        _,
-      }) =>
-      String.equal(Language.TyVar.written(m), "M")
+    | ExpectationMismatch({ syn, _ }) => is_t_of("M", syn)
     | _ => false,
   );
 
@@ -4060,13 +4053,13 @@ let typ_infos_at =
   | infos => infos
   };
 let is_root = (name, info: Language.Info.typ) =>
-  switch (info.user_term.term, info.expects) {
+  switch (Language.Typ.written_term(info.user_term), info.expects) {
   | (Var(x), ProjectionExpected | EntryExpected) =>
     String.equal(Language.TyVar.written(x), name)
   | _ => false
   };
 let is_path_to = (label, info: Language.Info.typ) =>
-  switch (info.user_term.term) {
+  switch (Language.Typ.written_term(info.user_term)) {
   | ProdProjection(_, { term: Label(l), _ })
   | Path(Select(_, _, { term: Label(l), _ })) => String.equal(l, label)
   | _ => false
@@ -4182,7 +4175,8 @@ let test_projection_carriers = [
     () => {
       let src = {|module M = { module P = ? } in let x : M.P.T = 1 in x|};
       switch (message_at(src, is_path_to("P"))) {
-      | Some(TypOk(ModulePath({ signature: { term: Unknown(_), _ }, _ }))) =>
+      | Some(TypOk(ModulePath({ signature, _ })))
+          when Language.Typ.written_unknown(signature) =>
         ()
       | _ => Alcotest.fail(src)
       };
@@ -4211,7 +4205,8 @@ let test_module_path_root_messages =
       | _ => Alcotest.fail("M is not described as a module")
       };
       switch (message_at({|fun m -> let x : m.T = 1 in x|}, is_root("m"))) {
-      | Some(TypOk(ModulePath({ signature: { term: Unknown(_), _ }, _ }))) =>
+      | Some(TypOk(ModulePath({ signature, _ })))
+          when Language.Typ.written_unknown(signature) =>
         ()
       | _ => Alcotest.fail("m is not described as a possible module")
       };
@@ -4221,7 +4216,13 @@ let test_module_path_root_messages =
           is_root("pt"),
         )
       ) {
-      | Some(TypOk(TypeAlias(_, { term: Prod(_), _ }))) => ()
+      | Some(TypOk(TypeAlias(_, ty)))
+          when
+            switch (Language.Typ.written_term(ty)) {
+            | Prod(_) => true
+            | _ => false
+            } =>
+        ()
       | _ => Alcotest.fail("pt is not described as an alias of a tuple")
       };
       switch (
@@ -4230,7 +4231,13 @@ let test_module_path_root_messages =
           is_root("MT"),
         )
       ) {
-      | Some(TypOk(TypeAlias(_, { term: Sig(_), _ }))) => ()
+      | Some(TypOk(TypeAlias(_, ty)))
+          when
+            switch (Language.Typ.written_term(ty)) {
+            | Sig(_) => true
+            | _ => false
+            } =>
+        ()
       | _ => Alcotest.fail("MT is not described as an alias of a signature")
       };
     },
@@ -4511,7 +4518,7 @@ let test_sig_type_members_by_definition =
         signature,
         parse_typ(field),
         {
-          switch (closed_typ(signature).term) {
+          switch (Language.Typ.written_term(closed_typ(signature))) {
           | Sig(s) =>
             Language.Sig.find_value(Language.Typ.sig_members(s), "x")
             |> Option.value_exn
@@ -5401,13 +5408,15 @@ let test_dependent_tuple_pattern_path_does_not_escape =
         );
       let has_embedded_int =
         switch (elab.term) {
-        | Fun(
-            _,
-            _,
-            Some({ term: Prod([_, Unlabeled({ term: Atom(Int), _ })]), _ }),
-            _,
-          ) =>
-          true
+        | Fun(_, _, Some(ty), _) =>
+          switch (Language.Typ.written_term(ty)) {
+          | Prod([_, Unlabeled(arg)]) =>
+            switch (Language.Typ.written_term(arg)) {
+            | Atom(Int) => true
+            | _ => false
+            }
+          | _ => false
+          }
         | _ => false
         };
       Alcotest.(check(bool))(
@@ -5618,7 +5627,7 @@ let test_name_twice_in_sig =
           Language.TermBase.Exp.map_term(
             ~f_typ=
               (continue, ty) => {
-                switch (ty.term) {
+                switch (Language.Typ.written_term(ty)) {
                 | Sig(Open([_, item, ..._])) =>
                   second := [Language.Sig.rep_id(item)]
                 /* Only the outer signature has more than one item. */
@@ -6521,7 +6530,7 @@ let tests = (
               Alcotest.(check(bool))(
                 source,
                 true,
-                switch (fn.elab_syn_ty.term) {
+                switch (Language.Typ.written_term(fn.elab_syn_ty)) {
                 | Arrow(_, result) =>
                   Typ.equal_up_to_aliases(fn.ctx, result, FTemp.Typ.int())
                 | _ => false
@@ -6552,12 +6561,14 @@ let tests = (
       "The type of a fixpoint leaves the scope of its tuple binder",
       {|let (_, y) = fix (m : { type T = Int }, x : m.T) -> ({ type T = Int }, 1) in let z : String = y in z|},
       fun
-      | Language.Mark.ExpectationMismatch({
-          ana: { term: Atom(String), _ },
-          syn: { term: Atom(Int), _ },
-          _,
-        }) =>
-        true
+      | Language.Mark.ExpectationMismatch({ ana, syn, _ }) =>
+        switch (
+          Language.Typ.written_term(ana),
+          Language.Typ.written_term(syn),
+        ) {
+        | (Atom(String), Atom(Int)) => true
+        | _ => false
+        }
       | _ => false,
     ),
     fully_consistent_typecheck(

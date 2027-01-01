@@ -1039,7 +1039,7 @@ let stored = (map: Statics.Map.t, item: item): list((string, string)) => {
       Typ.map_term(
         ~f_typ=
           (cont, ty: Typ.t) => {
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Var(x) => names := [TyVar.show(x), ...names^]
             /* Only a variable has a name. */
             | _ => ()
