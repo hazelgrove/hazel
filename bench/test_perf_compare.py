@@ -55,7 +55,7 @@ class PerfCompare(unittest.TestCase):
             (self.head / "bench" / name).write_text("")
         for name in ["dune", "HztText.re", "HztText.rei", "TutorialSections.re",
                      "TutorialSections.rei"]:
-            (self.head / "src/hzt" / name).write_text("head")
+            (self.head / "src/hzt" / name).write_text(f"head {name}")
         prefix, tools = root / "switch", root / "tools"
         (prefix / "bin").mkdir(parents=True)
         tools.mkdir()
@@ -88,12 +88,14 @@ class PerfCompare(unittest.TestCase):
             self.compare()
 
     def test_lesson_reader_goes_into_the_base_and_out_again(self):
-        seen = self.base.parent / "seen"
         dune = self.base.parent / "switch/bin/dune"
-        executable(dune, FAKE_DUNE + f'ls "$root/src/hzt" >>"{seen}"\n')
+        executable(dune, FAKE_DUNE + f"""
+if [ "$root" = "{self.base}" ]; then
+  diff -r "{self.head}/src/hzt" "$root/src/hzt"
+fi
+""")
         own = self.base / "src/hzt/HztText.re"
         self.compare()
-        self.assertIn("TutorialSections.re\n", seen.read_text())
         self.assertFalse(own.parent.exists())
         own.parent.mkdir(parents=True)
         own.write_text("base")
