@@ -1739,7 +1739,7 @@ let tests = (
     test_case(
       "a constructor error differs from the unknown type inside", `Quick, () =>
       check_fold(
-        {|type T = A + ¦^^fold(Nope) in 1|},
+        {|type T = A + ¦^^fold((Nope)) in 1|},
         ["Expected a constructor", "(+1 hidden error)"],
       )
     ),
