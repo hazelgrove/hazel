@@ -2,10 +2,7 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
-/* Which constructors a type declaration brings into scope
-   (TypeDecl.bind_constructors): those of the sum its definition leads to
-   through names and projections, and none once a type application is met. */
-
+/* Only a written sum introduces constructors. */
 let info_map = (program: string): Statics.Map.t =>
   statics(AtOnce.exp(program));
 
@@ -210,9 +207,8 @@ type chain = {
   steps: list(step),
 };
 
-/* `U` naming the sum S through the chain, or as DIRECT. The constructors
-   are used again before `U`, so that they are S's only if `U` brings them. */
-let program = (~direct=?, { family, steps }): string => {
+/* Insert a fresh alias after a second sum has reused the names. */
+let program = (~insert, { family, steps }, body): string => {
   let (_, declarations, path) =
     List.fold(
       steps,
@@ -227,11 +223,8 @@ let program = (~direct=?, { family, steps }): string => {
     family ? "type S(a) = + A + B(a) in " : "type S = + A + B(Int) in ",
     declarations,
     "type V = + A(Bool) + B([Bool]) in ",
-    "type U = ",
-    Option.value(direct, ~default=path),
-    " in (A, B(3), B(true), B([true]), A(true), fun B(n) -> n + 1, ",
-    uses,
-    ")",
+    insert ? "type U = " ++ path ++ " in " : "",
+    body,
   ]);
 };
 
@@ -253,67 +246,37 @@ let chain = (~apply: bool): QCheck.arbitrary(chain) => {
       steps: before @ (apply ? [Apply] : []) @ after,
     };
   };
-  QCheck.make(gen, ~print=program(~direct=?None));
+  QCheck.make(gen, ~print=c => program(~insert=true, c, "B(3)"));
 };
 
-let same_errors = (name, ~apply, ~direct) =>
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=30,
-    name,
-    chain(~apply),
-    chain => {
-      let through_chain = messages(program(chain));
-      let directly = messages(program(~direct=direct(chain), chain));
-      List.equal(String.equal, through_chain, directly)
-      || QCheck.Test.fail_reportf(
-           "through the chain:\n%s\ndirectly:\n%s",
-           String.concat(~sep="\n", through_chain),
-           String.concat(~sep="\n", directly),
-         );
-    },
-  );
+let observe = source => {
+  let exp = AtOnce.exp(source);
+  let (infos, elab) = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+  let errors = Haz3lcore.ErrorPrint.all(infos) |> List.sort(~compare=String.compare);
+  let typ = type_of(~static_map=infos, exp) |> Option.value_exn(~message=source);
+  (errors, typ, Test_Evaluator_Prelude.evaluate(elab));
+};
+
+/* Adding an unused alias preserves errors, inferred type and value. */
+let unused_alias = c => {
+  List.iter(["B(3)", "B([true])"], ~f=body => {
+    let read = insert => observe(program(~insert, c, body));
+    let (errors, typ, value) = read(false);
+    let (errors', typ', value') = read(true);
+    check(list(string), body ++ " errors", errors, errors');
+    check(testable_typ, body ++ " type", typ, typ');
+    check(Test_Evaluator_Prelude.dhexp_typ, body ++ " value", value, value');
+  });
+  true;
+};
 
 let tests = (
   "Statics.AliasConstructors",
   List.map(rows, ~f=row)
-  @ [
-    test_case(
-      "A module member naming another module's sum keeps its constructors",
-      `Quick,
-      () =>
-      List.iter(
-        [
-          (true, [Module, Module]),
-          (true, [InnerModule, LowercaseModule]),
-          (false, [Field, Module]),
-        ],
-        ~f=((family, steps)) => {
-          let declaration = {
-            family,
-            steps,
-          };
-          let direct = family ? "abs a -> + A + B(a)" : "+ A + B(Int)";
-          check(
-            list(string),
-            program(declaration),
-            messages(program(~direct, declaration)),
-            messages(program(declaration)),
-          );
-        },
-      )
-    ),
-  ]
-  @ same_errors(
-      "a sum named through a chain gives the errors of naming it directly",
-      ~apply=false,
-      ~direct=({ family, _ }) =>
-      family ? "abs a -> + A + B(a)" : "+ A + B(Int)"
+  @ QuickAndSlow.law(
+      ~quick=6, ~count=30, "unused_alias", chain(~apply=false), unused_alias,
     )
-  @ same_errors(
-      "an application on a chain gives the errors of naming no sum",
-      ~apply=true,
-      ~direct=_ =>
-      "Int"
+  @ QuickAndSlow.law(
+      ~quick=3, ~count=30, "unused_alias through an application", chain(~apply=true), unused_alias,
     ),
 );
