@@ -367,7 +367,38 @@ let label_source = (ctx: Ctx.t, e: Exp.t): TupleEntry.source(Exp.t) => {
   | Module(_) => Literal([])
   /* A reference, an ascription, a computation or an unfinished term
      supplies no literal to wrap here. */
-  | _ => Typed
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | ModuleExp(_)
+  | Parens(_)
+  | Projector(_) => Typed
   };
 };
 
