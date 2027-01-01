@@ -599,11 +599,13 @@ let malformed_share = () =>
 let replay_after_import =
   TestStore.with_clean_store(() => {
     let all = Test_LivePage.small_export(Off);
-    let export_log = entries =>
+    let with_log = log =>
       Export.to_json({
         ...all,
-        log: Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string,
+        log,
       });
+    let export_log = entries =>
+      Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string |> with_log;
     let file = export_log([(1., Page.Update.Start)]);
     let check_history = (embedded, expected) => {
       let history: Log.Entry.s = [
@@ -624,14 +626,18 @@ let replay_after_import =
       );
     };
     check_history(file, [1, 3]);
+    /* A single unreadable action must leave both its neighbors intact. */
+    let mixed =
+      Sexplib.Sexp.List([
+        Log.Entry.sexp_of_t((1., Page.Update.Start)),
+        Atom("bad"),
+        Log.Entry.sexp_of_t((2., Page.Update.Save)),
+      ]);
+    check_history(with_log(Sexplib.Sexp.to_string(mixed)), [1, 2, 3]);
     List.iter(
       ["(", "atom"],
       ~f=log => {
-        let damaged =
-          Export.to_json({
-            ...all,
-            log,
-          });
+        let damaged = with_log(log);
         check_raises("selected log", ExportFormat.Refused, () =>
           ignore(Log.read_for_replay(Yojson.Safe.to_string(damaged)))
         );
