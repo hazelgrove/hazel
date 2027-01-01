@@ -5441,8 +5441,7 @@ test m.read(three) == 3 end;
 # This A shadows the first one. The type of one is now shown as B.T. #
 module A : Counter = Tens in
 test B.read(one) == 1 end;
-test A.read(A.next(A.start)) == 10 end;
-
+test A.read(A.next(A.start)) == 10 end
 === polymorphism.hz
 # POLYMORPHISM #
 
