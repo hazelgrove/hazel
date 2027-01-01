@@ -29,35 +29,35 @@ let first_info_map = (m: Web.StepperView.Model.t) =>
   Util.Calc.get_saved_exc(~print="first step", m.root.editor).statics.
     info_map;
 
+let calc = (exp, m) =>
+  Web.StepperView.Update.calculate(
+    ~settings=Util.Calc.OldValue(Language.CoreSettings.on),
+    ~ctx=Util.Calc.OldValue(ctx),
+    exp,
+    m,
+  );
+let step = (e, a, m) =>
+  calc(
+    Util.Calc.OldValue(e),
+    Web.StepperView.Update.update(~settings=Web.Settings.Model.init, a, m).
+      model,
+  );
+
+/* Automatic steps are hidden. A click lands at the end of the trace. */
+let rec at_end =
+        (action, s: Web.StepperBase.step_model): Web.StepperBase.step_action =>
+  switch (s.next_step) {
+  | Some(n) => NextStep(at_end(action, n))
+  | None => action
+  };
+
 let passes = () => {
   let e = elab("(1 + 2) + (3 + 4)");
-  let calc = (exp, m) =>
-    Web.StepperView.Update.calculate(
-      ~settings=Util.Calc.OldValue(Language.CoreSettings.on),
-      ~ctx=Util.Calc.OldValue(ctx),
-      exp,
-      m,
-    );
-  let step = (a, m) =>
-    calc(
-      Util.Calc.OldValue(e),
-      Web.StepperView.Update.update(~settings=Web.Settings.Model.init, a, m).
-        model,
-    );
-  /* the first steps are taken automatically (hidden), so a click lands at
-     the end of the trace */
-  let take = (m: Web.StepperView.Model.t) => {
-    let rec at_end =
-            (s: Web.StepperBase.step_model): Web.StepperBase.step_action =>
-      switch (s.next_step) {
-      | Some(n) => NextStep(at_end(n))
-      | None => StepForward(0)
-      };
-    step(at_end(m.root), m);
-  };
+  let take = (m: Web.StepperView.Model.t) =>
+    step(e, at_end(StepForward(0), m.root), m);
   let one = take(calc(Util.Calc.NewValue(e), Web.StepperView.Model.init));
   let before = first_info_map(one);
-  let again = step(EditorAction(Select(All)), take(one));
+  let again = step(e, EditorAction(Select(All)), take(one));
   check(
     bool,
     "the first step's analysis kept",

@@ -640,6 +640,7 @@ let measurable_display = (name, segment) => {
     true,
     !List.is_empty(segment)
     && Test_AbbreviateCuts.distinct_ids(segment)
+    && MeasuredOnce.measured_once(~measured, segment)
     && List.for_all(segment, ~f=p =>
          Option.is_some(Measured.find_p_opt(p, measured))
        ),

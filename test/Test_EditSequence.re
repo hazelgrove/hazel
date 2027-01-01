@@ -519,7 +519,7 @@ let same_forms = [
   ["(a=1, b=2)", "(c=3, d=4)"],
   ["fun (x, y, z) -> x", "fun (a, b, c) -> (a, b)"],
   ["let f(x, y, z) = x in ", "let g(a, b, c) = f(a, b, c) in "],
-  ["f(1, 2, 3)", "f(_, 2, _)"],
+  ["f(1, 2, 3)", "f(_, 2, _)", "f(_)"],
   ["type S = + A(Int, Bool) + B in ", "type T = + C(Int, Bool) + D in "],
   ["type S = A + B + C in 0", "type T = D + E + F in 0"],
   [
@@ -683,10 +683,20 @@ let block = (~slides, s) => {
     (6, pastes(~selection)),
     /* Copy the whole program and paste inside the original, then reuse
        the same clipboard again after an undo and redo. */
-    (1, return([
-      Edit(Select(All)), Edit(Copy), Edit(Unselect), Edit(Move(Start)),
-      Edit(Move(Local(Right, ByChar))), PasteClipboard, Undo, Redo, PasteClipboard,
-    ])),
+    (
+      1,
+      return([
+        Edit(Select(All)),
+        Edit(Copy),
+        Edit(Unselect),
+        Edit(Move(Start)),
+        Edit(Move(Local(Right, ByChar))),
+        PasteClipboard,
+        Undo,
+        Redo,
+        PasteClipboard,
+      ]),
+    ),
     (5, oneof_list([[Undo], [Redo], [Undo, Redo], [Undo, Undo]])),
     (
       3,
