@@ -2227,25 +2227,26 @@ let tests = (
             Environment.of_list([("b", Exp.var("n"))]),
             Exp.var("b"),
           );
-        let expr = Exp.fn(Pat.var("n"), inner, None, None);
-        let result = Substitution.in_exp(Environment.empty, expr);
-        switch (result.term) {
-        | Fun({ term: Var(binder), _ }, _, _, _) =>
-          check(
-            bool,
-            "binder " ++ binder ++ " is not n",
-            true,
-            !String.equal(binder, "n"),
+        let expr =
+          Exp.fn(
+            Pat.var("n"),
+            Exp.tuple([Exp.var("n"), inner]),
+            None,
+            None,
           );
-          check(
-            bool,
-            "n stays free in " ++ Language.Exp.show(result),
-            true,
-            FreeVars.Names.mem("n", FreeVars.all(FreeVars.exp(result))),
+        let expected =
+          Exp.fn(
+            Pat.var("n'"),
+            Exp.tuple([Exp.var("n'"), Exp.var("n")]),
+            None,
+            None,
           );
-        /* A function must remain a function with a variable binder. */
-        | _ => fail("expected a function, got " ++ Language.Exp.show(result))
-        };
+        check(
+          named,
+          "only the bound use follows the renamed parameter",
+          expected,
+          Substitution.in_exp(Environment.empty, expr),
+        );
       },
     ),
     test_case(
