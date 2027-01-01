@@ -427,9 +427,8 @@ let test_argument_ascriptions = () => {
   );
 };
 
-/* A fixpoint is evaluated a second time under its id, with its environment. The
-   ascription that went into it still counts there: without that the entry of the
-   run before, of all of it, was taken for the second part alone. */
+/* Editing an ascription around a fixpoint preserves the samples of
+   the fixpoint, which is evaluated before the cast. */
 let test_ascribed_fixpoint = () => {
   /* Without the parentheses that its text needs */
   let program = t =>

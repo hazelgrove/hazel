@@ -65,7 +65,6 @@ let tests = (
           },
         [
           WrapClosure,
-          FixClosure,
           CompleteClosure,
           CompleteFilter,
           BuiltinWrap,
@@ -102,7 +101,6 @@ let tests = (
               FunAp(["x"]),
               DeferredAp,
               WrapClosure,
-              FixClosure,
               FixUnwrap(["f"]),
               CompleteClosure,
               RemoveParens,

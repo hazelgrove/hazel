@@ -107,7 +107,6 @@ type step_kind =
   | TheoremBind(list(string))
   | WrapClosure
   | FixUnwrap(list(string))
-  | FixClosure
   | UpdateTest
   | TypFunAp(list(string))
   | FunAp(list(string))
@@ -181,7 +180,6 @@ let provenance_of_kind: step_kind => provenance =
   | RemoveTypeAlias
   | RemoveUse => Proper
   | WrapClosure
-  | FixClosure
   | CompleteClosure
   | CompleteFilter
   | BuiltinWrap
@@ -221,7 +219,6 @@ let stays_in_place: step_kind => bool =
   | TheoremBind(_)
   | WrapClosure
   | FixUnwrap(_)
-  | FixClosure
   | UpdateTest
   | BuiltinWrap
   | UnOp(_)
@@ -746,17 +743,16 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       let.wrap_closure _ = (env, d);
       Value;
-    | FixF(dp, d1, None) when Poly.equal(mode, `Environment) =>
-      let. _ = otherwise(env, FixF(dp, d1, None) |> rewrap);
-      Step({
-        expr: FixF(dp, d1, Some(env)) |> rewrap,
-        side_effects: [],
-        kind: FixClosure,
-        is_value: false,
-        at: None,
-      });
     | FixF(dp, d1, fix_env) =>
       let. _ = otherwise(env, d);
+      /* Close the self binding as we unwrap. Memoize by the closed term:
+         different invocations can reach the same syntax in different scopes. */
+      let (self, fix_env) =
+        switch (fix_env, mode) {
+        | (None, `Environment) => (FixF(dp, d1, Some(env)) |> rewrap, Some(env))
+        | (Some(_), _)
+        | (None, `Substitution) => (d, fix_env)
+        };
       /* `fix (p : T) -> d1` is of type T, so its names are what a `let` of p
          gives them: each is `let p = d in` that name. */
       let unpack =
@@ -769,12 +765,12 @@ module Transition = (EV: EV_MODE) => {
         Environment.add_bindings(
           _,
           switch (Pat.strip_wrappers(unpack).term) {
-          | Var(v) => [(v, d)]
+          | Var(v) => [(v, self)]
           /* Only a variable is the whole itself. Whatever else a pattern is, a
              `let` of it says what its names are, if it has any. */
           | _ =>
             List.map(Pat.bindings(unpack), ~f=(Binding.{ name: v, id: _ }) =>
-              (v, let_(unpack, d, var(v)))
+              (v, let_(unpack, self, var(v)))
             )
           },
         );
@@ -784,7 +780,7 @@ module Transition = (EV: EV_MODE) => {
       let env'' =
         switch (fix_env) {
         | Some(closed) =>
-          PhysMemo.find_or_add(unwrapped_envs, term, ~compute=() =>
+          PhysMemo.find_or_add(unwrapped_envs, self.term, ~compute=() =>
             bind_self(closed)
           )
         | None => bind_self(env)
@@ -1894,7 +1890,6 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | CompleteFilter
   | BuiltinWrap
   | WrapClosure
-  | FixClosure
   | MarkIncomparable
   | RemoveParens
   | RemoveExplicitNonlabel => true;
@@ -1969,7 +1964,6 @@ let stepper_justification: step_kind => justification =
   | VarLookup => plain("variable lookup")
   | AscriptionAp
   | Ascription => plain("ascription transition")
-  | FixClosure => plain("fixpoint closure")
   | CompleteFilter => plain("complete filter")
   | CompleteClosure => plain("complete closure")
   | WrapClosure => plain("wrap closure")

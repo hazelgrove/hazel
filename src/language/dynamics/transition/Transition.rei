@@ -7,7 +7,6 @@ type step_kind =
   | TheoremBind(list(string))
   | WrapClosure
   | FixUnwrap(list(string))
-  | FixClosure
   | UpdateTest
   | TypFunAp(list(string))
   | FunAp(list(string))
