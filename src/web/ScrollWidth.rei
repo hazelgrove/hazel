@@ -1,18 +1,8 @@
-type key = (
-  Haz3lcore.Measured.t,
-  Haz3lcore.Id.Map.t(int),
-  int,
-  Language.Sample.Focus.t,
-  FontMetrics.t,
-  int,
-  option(Globals.VisibleRows.t),
-);
-let update:
-  (
-    ~measured: Haz3lcore.Measured.t,
-    ~refractor_rows: Haz3lcore.Id.Map.t(int),
-    ~sample_focus: Language.Sample.Focus.t,
-    ~font_metrics: FontMetrics.t,
-    ~visible_rows: option(Globals.VisibleRows.t)
-  ) =>
-  unit;
+/* Keep the last cell's scroll allowance in step with the current pane. */
+let watch_pane_height: unit => unit;
+
+/* Read each box with the shifts just solved for its displays. Its
+   reservation and their positions change in the same write batch. */
+let fit_code_boxes:
+  (~shift: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => float) =>
+  Util.AfterLayout.write;

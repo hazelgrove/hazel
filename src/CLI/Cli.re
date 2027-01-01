@@ -27,42 +27,35 @@ let parse_program = (s: string) =>
 let run_hazel = path => {
   let program = read_input(path);
   let parsed = parse_program(program);
-  let evaluated = Run.evaluate(parsed);
-  print_endline(Print.print(evaluated));
+  let (infos, evaluated) = Run.evaluate(parsed);
+  let ctx = Haz3lcore.ExpToSegment.result_context(parsed, infos);
+  print_endline(Print.print(~ctx, evaluated));
 };
 
-/* Code indentation is recomputed by the pretty printer; a multiline
-   comment's continuation rows keep their place relative to its `#`. */
-let strip_leading_whitespace = (s: string): string => {
-  let lines =
-    String.split(Haz3lcore.Token.trim_leading_code_whitespace(s), ~on='\n');
-  let stripped = List.map(~f=String.rstrip, lines);
-  String.concat(~sep="\n", stripped);
-};
-
-let format_hazel = (implicit_hole: string, width, path) => {
-  let program = read_input(path) |> strip_leading_whitespace;
-  /* Parse to a zipper (not just a segment) so we recover manual refractors
-     produced by `^^probe(...)` / `^^statics(...)` triggers in the input.
-     The refractors are then passed to Printer.of_segment so they round-trip
-     back to their trigger syntax. Convex Grout renders as `implicit_hole`;
-     concave Grout gets its own marker (an operator hole has no operand
-     spelling), so a decode|format|encode pipe stays fast-parseable. */
-  switch (parse_to_zipper(program)) {
+let format_hazel = (implicit_hole: string, width, path) =>
+  switch (
+    Haz3lcore.FormatSource.format(~implicit_hole, ~width, read_input(path))
+  ) {
   | None => failwith("Failed to parse: " ++ path)
-  | Some(zipper) =>
-    let segment =
-      Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
-    let pretty_seg = Haz3lcore.PrettySegment.prettify(~width, segment);
-    let output =
-      Haz3lcore.Printer.of_segment(
-        ~holes=implicit_hole,
-        ~concave_holes=Haz3lcore.Token.concave_hole_marker,
-        ~refractors=zipper.refractors.manuals,
-        pretty_seg,
-      );
-    print_endline(output);
+  | Some(output) => print_endline(output)
   };
+
+/* The file includes the text inside folds and the invocation delimiters
+   around projectors and probes. Measure that text for all CLI excerpts. */
+let source_positions = (source, zipper: Haz3lcore.Zipper.t) => {
+  open Haz3lcore;
+  let refractors = zipper.refractors.manuals;
+  let expanded =
+    Zipper.unselect_and_zip(~erase_buffer=true, zipper)
+    |> Printer.invocations(~refractors);
+  let segment =
+    List.is_empty(refractors)
+      ? expanded : FastParse.with_source_gaps(source, expanded);
+  Measured.of_segment(
+    segment,
+    ProjectorCore.Shape.Map.empty,
+    Util.Id.Map.empty,
+  );
 };
 
 let analyze_hazel =
@@ -80,18 +73,8 @@ let analyze_hazel =
   | Some(zipper) =>
     open Language;
     open Util;
-    /* Get segment and term */
-    let segment =
-      Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
     let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-
-    /* Compute measured positions */
-    let measured =
-      Haz3lcore.Measured.of_segment(
-        segment,
-        Haz3lcore.ProjectorCore.Shape.Map.empty,
-        Id.Map.empty,
-      );
+    let measured = source_positions(program, zipper);
 
     /* Run static analysis */
     let (static_map, _) =
@@ -101,49 +84,37 @@ let analyze_hazel =
         term,
       );
 
-    /* Get errors with their infos for line numbers. A term with several ids
-       is in the map once per id, so each diagnostic is kept once per term;
-       two terms under one fold print the same text, and both are kept. */
-    let formatted_errors =
-      Id.Map.fold(static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
-        switch (
-          Diagnostic.format_error_with_location(
-            ~source=program,
-            ~path,
-            ~info_map=static_map,
-            measured,
-            info,
-          )
-        ) {
-        | None => acc
-        | Some(err) => [(err, Info.id_of(info)), ...acc]
-        }
+    /* A term is in the map under each of its ids, a large tuple under many, and
+       is formatted once, for the one that stands for it (Map.error_ids). Distinct
+       terms with identical messages are both kept. */
+    let format_each = (format: Info.t => option(string)) =>
+      Id.Map.fold(static_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+        Id.equal(id, Info.id_of(info))
+          ? Option.to_list(format(info)) @ acc : acc
       )
-      |> List.dedup_and_sort(~compare=Poly.compare)
-      |> List.map(~f=fst);
+      |> List.sort(~compare=String.compare);
+
+    let formatted_errors =
+      format_each(
+        Diagnostic.format_error_with_location(
+          ~source=program,
+          ~path,
+          ~info_map=static_map,
+          measured,
+        ),
+      );
 
     let formatted_warnings =
-      if (show_warnings) {
-        Id.Map.fold(
-          static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
-          switch (
+      show_warnings
+        ? format_each(
             Diagnostic.format_warning_with_location(
               ~source=program,
               ~path,
               ~info_map=static_map,
               measured,
-              info,
-            )
-          ) {
-          | None => acc
-          | Some(w) => [(w, Info.id_of(info)), ...acc]
-          }
-        )
-        |> List.dedup_and_sort(~compare=Poly.compare)
-        |> List.map(~f=fst);
-      } else {
-        [];
-      };
+            ),
+          )
+        : [];
 
     let print_diagnostics = (label, items) =>
       switch (items) {
@@ -191,11 +162,11 @@ let analyze_hazel =
   };
 };
 
-/* Extract source text for a given ID from the source file */
+/* Extract the test at the same file position used for its line number. */
 let extract_source_text =
-    (~source: string, ~measured: Haz3lcore.Measured.t, id: Util.Id.t)
+    (~source: string, position: option(Haz3lcore.Measured.measurement))
     : option(string) => {
-  switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+  switch (position) {
   | Some({ origin, last }) =>
     let lines = Diagnostic.lines_of_string(source);
     if (origin.row >= 0 && origin.row < Array.length(lines)) {
@@ -232,8 +203,8 @@ let format_test_result =
   let status = TestMap.joint_status(reports);
   let hint =
     switch (reports) {
-    | [{ hint, _ }, ..._] when hint != "No hint available." => Some(hint)
-    | _ => None
+    | [{ hint, _ }, ..._] => hint
+    | [] => None
     };
 
   /* Skip passing tests unless verbose */
@@ -247,9 +218,9 @@ let format_test_result =
       | Indet => "INDET"
       };
 
-    /* Get line number */
+    let position = Haz3lcore.Measured.find_opt_by_id(id, measured);
     let location =
-      switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+      switch (position) {
       | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
       | None => "unknown location"
       };
@@ -263,7 +234,7 @@ let format_test_result =
 
     /* Get source text */
     let source_text =
-      extract_source_text(~source, ~measured, id)
+      extract_source_text(~source, position)
       |> Option.value(~default="<source unavailable>");
 
     Some(status_str ++ " [" ++ location ++ hint_str ++ "]: " ++ source_text);
@@ -284,19 +255,8 @@ let test_hazel =
     `Error((false, "Parse error"));
   | Some(zipper) =>
     open Language;
-    open Util;
-    /* Get segment and term */
-    let segment =
-      Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
     let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-
-    /* Compute measured positions for source text extraction */
-    let measured =
-      Haz3lcore.Measured.of_segment(
-        segment,
-        Haz3lcore.ProjectorCore.Shape.Map.empty,
-        Id.Map.empty,
-      );
+    let measured = source_positions(program, zipper);
 
     /* Evaluate and get test results */
     let (_, test_results) = Run.evaluate_with_tests(term);
@@ -368,7 +328,12 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
       if (auto) {
         /* Build syntax cache for MultiProbe */
         let syntax =
-          Haz3lcore.CachedSyntax.mk(zipper, ~info_map, ~dyn_map=Id.Map.empty);
+          Haz3lcore.CachedSyntax.mk(
+            ~show_implicit_quantifiers=false,
+            zipper,
+            ~info_map,
+            ~dyn_map=Id.Map.empty,
+          );
         let root_id =
           Haz3lcore.Segment.root_id(
             Haz3lcore.Segment.skel(segment),
@@ -412,6 +377,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
     let sample_map =
       Haz3lcore.CachedStatics.compute_targets(
         ~settings=CoreSettings.on,
+        ~term,
         ~info_map,
         ~probe_ids,
       );
@@ -447,6 +413,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
 
     let output =
       Haz3lcore.ProbeText.of_segment(
+        ~info_map,
         ~window,
         ~probe_map=Sample.Map.finalize(sample_map),
         ~refractors,

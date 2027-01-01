@@ -111,12 +111,12 @@ test
           name= String,
           age= Int,
           favorite_color= String,
-          quiz1= Option,
-          quiz2= Option,
-          midterm= Option,
-          quiz3= Option,
-          quiz4= Option,
-          final= Option
+          quiz1= Option(?),
+          quiz2= Option(?),
+          midterm= Option(?),
+          quiz3= Option(?),
+          quiz4= Option(?),
+          final= Option(?)
         )
       ]
     )

@@ -99,20 +99,20 @@ let combine_opt = (xs, ys) =>
  * if `xs` has `n` or more elements
  */
 let split_n_opt = (n: int, xs: list('x)): option((list('x), list('x))) => {
-  let rec go = (n: int, xs: list('x)) =>
+  /* [acc], the prefix reversed, keeps the recursion a tail call: long lists
+     would overflow the JS stack. */
+  let rec go = (acc: list('x), n: int, xs: list('x)) =>
     if (n < 0) {
       None;
     } else if (n == 0) {
-      Some(([], xs));
+      Some((List.rev(acc), xs));
     } else {
       switch (xs) {
       | [] => None
-      | [x, ...xs] =>
-        go(n - 1, xs)
-        |> Option.map(~f=((prefix, suffix)) => ([x, ...prefix], suffix))
+      | [x, ...xs] => go([x, ...acc], n - 1, xs)
       };
     };
-  go(n, xs);
+  go([], n, xs);
 };
 
 let split_n = (n: int, xs: list('x)): (list('x), list('x)) =>
@@ -284,7 +284,8 @@ let assoc_err = (x, xs, err: string) =>
   List.Assoc.find(~equal=Poly.equal, xs, x) |> OptUtil.get_or_fail(err);
 
 /* Give a list of optional 'a, split the
- * list up using the Nones as dividers */
+ * list up using the Nones as dividers;
+ * n Nones give n + 1 lists */
 let split_at_nones = (xs: list(option('a))): list(list('a)) => {
   let rec go = (xs, acc) =>
     switch (xs) {
@@ -296,20 +297,8 @@ let split_at_nones = (xs: list(option('a))): list(list('a)) => {
       | [] => go(xs, [[x]])
       }
     };
-  go(xs, []) |> List.map(~f=List.rev) |> List.rev;
+  go(xs, [[]]) |> List.map(~f=List.rev) |> List.rev;
 };
-
-/* Give a list of lists, return a list of pairs of
- * the first and last element of each list. */
-let first_and_last = (xss: list(list('a))): list(('a, 'a)) =>
-  xss
-  |> List.filter_map(
-       ~f=
-         fun
-         | [] => None
-         | [x] => Some((x, x))
-         | [x, ...xs] => Some((x, List.last_exn(xs))),
-     );
 
 /* Returns Some(depth) if xs is a suffix of ys at depth, None otherwise */
 
@@ -362,38 +351,40 @@ let rec remove_nth = (n: int, xs: list('a)): option(list('a)) =>
     remove_nth(n - 1, tl) |> Option.map(~f=tl' => [hd, ...tl'])
   };
 
-let map_with_history = (f: (list('y), 'x) => 'y, xs: list('x)): list('y) => {
-  let rec aux = (acc: list('y), remaining: list('x)) => {
-    switch (remaining) {
-    | [] => []
-    | [x, ...xs] =>
-      let y = f(acc, x);
-      let acc' = acc @ [y];
-      [y, ...aux(acc', xs)];
-    };
+/* Three-valued conjunction: `Some(false)` decides regardless of any `None`
+   before or after; `None` if no call gave `Some(false)` and at least one
+   gave `None`; `Some(true)` if all calls gave `Some(true)`. */
+let forall_step = (acc, answer) =>
+  switch (answer) {
+  | Some(false) => Container.Continue_or_stop.Stop(Some(false))
+  | Some(true) => Continue(acc)
+  | None => Continue(None)
   };
-  aux([], xs);
-};
 
-/**
- * Similar to List.for_all2 but for functions that return option(bool)
- * Returns None if any call returns None
- * Returns Some(false) if any call returns Some(false)
- * Returns Some(true) if all calls return Some(true)
- */
-let rec forall2_opt =
-        (f: ('a, 'b) => option(bool), l1: list('a), l2: list('b))
-        : option(bool) => {
-  switch (l1, l2) {
-  | ([], []) => Some(true)
-  | ([x1, ...rest1], [x2, ...rest2]) =>
-    switch (f(x1, x2)) {
-    | None => None
-    | Some(false) => Some(false)
-    | Some(true) => forall2_opt(f, rest1, rest2)
-    }
-  | _ => Some(false) // Different lengths
-  };
+let forall_opt = (f: 'a => option(bool), xs: list('a)): option(bool) =>
+  List.fold_until(
+    xs,
+    ~init=Some(true),
+    ~f=(acc, x) => forall_step(acc, f(x)),
+    ~finish=Fn.id,
+  );
+
+/* Walk in lockstep so a decisive difference also skips pairing the tail. */
+let forall2_opt =
+    (f: ('a, 'b) => option(bool), l1: list('a), l2: list('b))
+    : option(bool) => {
+  let rec go = (acc, xs, ys) =>
+    switch (xs, ys) {
+    | ([], []) => acc
+    | ([], [_, ..._])
+    | ([_, ..._], []) => Some(false)
+    | ([x, ...xs], [y, ...ys]) =>
+      switch (forall_step(acc, f(x, y))) {
+      | Stop(result) => result
+      | Continue(acc) => go(acc, xs, ys)
+      }
+    };
+  go(Some(true), l1, l2);
 };
 
 let assoc_opt_by = (eq, key, assoc) => {
@@ -424,6 +415,11 @@ let assoc_update = (key, f, assoc) => {
       }
     };
   go(assoc);
+};
+
+let map_keep = (f, xs) => {
+  let ys = List.map(~f, xs);
+  List.for_all2_exn(ys, xs, ~f=phys_equal) ? xs : ys;
 };
 
 let max = (cmp: ('a, 'a) => Direction.t, xs: list('a)): option('a) => {
