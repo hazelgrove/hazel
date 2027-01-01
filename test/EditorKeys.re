@@ -270,6 +270,8 @@ let shrink_actions =
   shrink(
     ~paste=
       fun
+      /* Only Paste supplies clipboard contents. Strings in any other
+         action belong to that action and must survive paste shrinking. */
       | Action.Paste(s) => Some(s)
       | _ => None,
     ~of_paste=s =>
