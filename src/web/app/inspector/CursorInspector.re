@@ -1974,8 +1974,9 @@ let view_of_info =
   };
 };
 
-/* The projector label and error belong to the indicated piece. They
-   disappear when the inspector describes an adjacent implied hole. */
+/* The projector label, its error and the errors that it hides belong to the
+   indicated piece. They disappear when the inspector describes an adjacent
+   implied hole. */
 let inspection =
     (~quiver, cursor: Cursor.cursor('action))
     : (option(Info.t), option(Haz3lcore.Base.projector)) =>
@@ -2064,7 +2065,8 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
           ~entry_value=cursor.entry_value,
           ~projector,
           ~projector_error=projector_err,
-          ~folded_error_ids=cursor.folded_error_ids,
+          ~folded_error_ids=
+            Option.is_some(projector) ? cursor.folded_error_ids : [],
           ci,
         ),
       ])

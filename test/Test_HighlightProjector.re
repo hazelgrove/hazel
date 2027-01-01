@@ -459,6 +459,7 @@ let check_inspector = (hole, (source, label)) => {
   };
   let cursor = {
     ...cursor,
+    folded_error_ids: [Piece.id(p)],
     editor:
       Some({
         ...Editor.Model.mk(z, ~root=Exp),
@@ -466,6 +467,7 @@ let check_inspector = (hole, (source, label)) => {
       }),
   };
   check_shows(source, inspector(cursor), error);
+  check_shows(source, inspector(cursor), "(+1 hidden error)");
   let globals = {
     ...globals,
     settings: {
