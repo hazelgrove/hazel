@@ -412,7 +412,7 @@ let share_query = pad =>
   ScratchMode.Update.share_params(pad)
   /* set_param prepends each field to the address. */
   |> List.rev
-  |> List.filter_map(~f=((k, v)) => Option.map(v, ~f=value => (k, value)))
+  |> List.map(~f=((k, v)) => (k, Option.value_exn(v)))
   |> Js_of_ocaml.Url.encode_arguments;
 
 let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
@@ -450,20 +450,19 @@ let generated_pad = (((text, choices), lines, nested)) => {
      expression has no suitable probe target. */
   let text = nested ? "let x = ^^probe(1 + ^^probe(2)) in " ++ text : text;
   let text = text ++ String.make(lines, '\n');
-  /* A bare segment would lose the manual probes before we even share it. */
-  switch (PersistentZipper.fast_load(~root=Exp, text)) {
-  | Ok((_, zipper)) =>
-    if (nested) {
-      check(
-        int,
-        "two manual probes before sharing",
-        2,
-        List.length(zipper.refractors.manuals),
-      );
-    };
-    code_pad("Mine", zipper);
-  | Error(_) => QCheck.assume_fail()
+  /* parse_text strips the writer's final newline. Keep the generated ones. */
+  let zipper =
+    PersistentZipper.parse_text(~source="share", ~root=Exp, text ++ "\n")
+    |> Option.value_exn;
+  if (nested) {
+    check(
+      int,
+      "two manual probes before sharing",
+      2,
+      List.length(zipper.refractors.manuals),
+    );
   };
+  code_pad("Mine", zipper);
 };
 
 /* Sharing preserves all the text and finds an existing identical pad. */
@@ -497,17 +496,22 @@ let reopens_text = input => {
   true;
 };
 
-/* Removing a nonempty suffix of the share value never opens a program. */
-let rejects_cut = ((input, cut, single_escape)) => {
+let cut_query = ((input, cut, single_escape)) => {
   let query = share_query(generated_pad(input));
   let (share, name) = String.lsplit2_exn(query, ~on='&');
   let value = String.chop_prefix_exn(share, ~prefix="share=");
   let value = single_escape ? Js_of_ocaml.Url.urldecode(value) : value;
   let prefix = String.prefix(value, cut mod String.length(value));
-  with_query("share=" ++ prefix ++ "&" ++ name, () =>
+  "share=" ++ prefix ++ "&" ++ name;
+};
+
+/* Removing a nonempty suffix of the share value never opens a program. */
+let rejects_cut = input =>
+  with_query(cut_query(input), () =>
     Option.is_none(ScratchMode.read_share())
   );
-};
+
+let cuts = QCheck.triple(share_cases, QCheck.int_bound(65535), QCheck.bool);
 
 let share_roundtrip =
   QuickAndSlow.law(
@@ -521,7 +525,7 @@ let share_roundtrip =
       ~quick=8,
       ~count=200,
       "a truncated share link never opens a program",
-      QCheck.triple(share_cases, QCheck.int_bound(65535), QCheck.bool),
+      cuts,
       rejects_cut,
     );
 
@@ -687,34 +691,48 @@ let rejected_in_tutorial = () =>
     },
   );
 
+/* A broken link leaves the original scratchpad and unrelated URL fields intact across reloads. */
+let rejects_at_startup = query =>
+  with_link(
+    ~warnings=["This share link is incomplete."],
+    "x&" ++ query ++ "&y=%20+#frag",
+    address => {
+      let loaded = load_pad();
+      check_current("Scratchpad 1", "42", loaded);
+      check(
+        list(string),
+        "no new pad",
+        ["Scratchpad 1"],
+        ScratchMode.Model.scratchpad_names(loaded),
+      );
+      check(
+        string,
+        "only link removed",
+        "https://hazel.org/?x&y=%20+#frag",
+        address(),
+      );
+      check_current("Scratchpad 1", "42", load_pad());
+    },
+  );
+
 let malformed_share = () =>
-  List.iter(["share=5%3A1%20%2B%20", "share", "share=%E0%A4%A"], ~f=param =>
-    with_link(
-      ~warnings=["This share link is incomplete."],
-      "x&name=bad&" ++ param ++ "&y=%20+#frag",
-      address => {
-        let loaded = load_pad();
-        check_current("Scratchpad 1", "42", loaded);
-        check(
-          list(string),
-          "no new pad",
-          ["Scratchpad 1"],
-          ScratchMode.Model.scratchpad_names(loaded),
-        );
-        check(
-          string,
-          "only link removed",
-          "https://hazel.org/?x&y=%20+#frag",
-          address(),
-        );
-        check_current("Scratchpad 1", "42", load_pad());
-      },
-    )
+  List.iter(["share", "share=%E0%A4%A"], ~f=param =>
+    rejects_at_startup("name=bad&" ++ param)
   );
 
 let tests = (
   "ExportAll",
   share_roundtrip
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=50,
+      "a truncated share leaves the saved pad and other URL fields intact",
+      cuts,
+      input => {
+        rejects_at_startup(cut_query(input));
+        true;
+      },
+    )
   @ [
     test_case(
       "reload keeps edits after opening a link",
