@@ -226,6 +226,29 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
+/* The same spans as loading. A line comment is complete at a newline.
+   A block can still need more than one close there. */
+let unclosed_at_end = s => {
+  let rec first = (offset, parts) =>
+    switch (parts) {
+    | [] => None
+    | [piece, ...rest] =>
+      switch (comment(piece)) {
+      | Some(UnclosedComment(_)) =>
+        Some((String.prefix(s, offset), comment_close(piece)))
+      | None
+          when
+            (Char.equal(piece.[0], '"') || Char.equal(piece.[0], '`'))
+            && !is_delimited_by(piece.[0], piece) =>
+        Some((String.prefix(s, offset), String.prefix(piece, 1)))
+      | None
+      | Some(Comment(_) | Whitespace(_)) =>
+        first(offset + String.length(piece), rest)
+      }
+    };
+  first(0, QuotedText.split(s));
+};
+
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
    its comment opened on, so it keeps its place relative to the `#`, and one of
