@@ -196,6 +196,7 @@ let grout = () => {
             ...g,
             shape: Concave,
           })
+        /* Change only hole shapes. Keep every surrounding piece intact. */
         | p => p,
     );
   let print = s =>

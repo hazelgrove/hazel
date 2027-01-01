@@ -124,6 +124,7 @@ let changed_item = () => {
         ...t,
         form: Tok("4"),
       })
+    /* Change just 2 to 4 so the other items retain their identity. */
     | _ => p
     };
   let changed = List.map(source, ~f=change);
@@ -246,6 +247,7 @@ let reserved_hole = () => {
             id: Id.next(binder.id),
           }),
         ]
+      /* Only the 2 takes the id reserved for the missing operand. */
       | p => [p],
       source,
     );

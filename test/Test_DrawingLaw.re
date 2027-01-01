@@ -583,6 +583,7 @@ let quantifiers = () => {
                id: Id.mk_implicit(),
              }),
            ]
+         /* Only the quantifier should acquire an implicit id. */
          | p => [p],
        )
     |> on_line;
@@ -841,6 +842,7 @@ let broken_body = () => {
             children: [prefix @ body],
           }),
         ]
+      /* Insert the sibling inside the braces. Preserve the outer pieces. */
       | p => [p],
       seg,
     );

@@ -69,6 +69,7 @@ let new_ids = text => {
     switch (p) {
     | Tile(t) =>
       Piece.Tile(Tile.map_children(s => fst(Segment.IDs.replace(s)), t))
+    /* Only children of the outer tiles should receive fresh ids. */
     | _ => p
     };
   let fresh =
