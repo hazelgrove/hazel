@@ -8,12 +8,16 @@ const url = process.argv[2];
 const seed = Number(process.env.BROWSER_SEED ?? 4197);
 const count = Number(process.env.BROWSER_COUNT ?? 48);
 
-function sequence([source, name, item, proof], index) {
-  let state = (seed + Math.imul(index, 2654435769)) >>> 0;
-  const below = n => {
+// One stream of gestures independent of the QCheck program stream.
+function random(seed) {
+  let state = (seed + 2654435769) >>> 0;
+  return n => {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0;
     return Math.floor(state / 2 ** 32 * n);
   };
+}
+
+function sequence([source, name, item, proof], below) {
   const pick = xs => xs[below(xs.length)];
   const size = () => [620 + below(600), 300 + below(460)];
   const viewport = size();
@@ -95,6 +99,7 @@ async function slide(page, index) {
 
 async function start(page, example) {
   const [width, height] = example.viewport;
+  await page.mouse.move(0, 0);
   await page.setViewportSize({width, height});
   if (example.exercise) {
     await mode(page, "Exercises");
@@ -181,7 +186,6 @@ async function hover(page, {hover, name, side}) {
     await page.mouse.click(x, y);
     await settle(page);
     const jumped = await insertion(page);
-    if (process.env.BROWSER_TRACE) console.log({underlined, expected, jumped, target});
     pointerLaws({underlined, expected, target, jumped, metaDown, modifier, kind: hover});
   } finally { await page.keyboard.up(modifier); }
 }
@@ -294,7 +298,7 @@ async function probe(page, example) {
   await settle(page);
   const actual = await read();
   await page.keyboard.press(shortcut("z"));
-  await settle(page);
+  await frames(page);
   return [actual, digit];
 }
 
@@ -308,7 +312,6 @@ async function run(page, example) {
       if (check) {
         await settle(page);
         const after = await page.evaluate(caret);
-        if (process.env.BROWSER_TRACE) console.log("key", step.key, before, after);
         afterKey(step.key, before, after);
       }
     }
@@ -319,7 +322,6 @@ async function run(page, example) {
       // as boot does, with new statics and a new worker request.
       const current = await page.inputValue(".mode-name select");
       await mode(page, "Tutorial");
-      await settle(page);
       await mode(page, current);
       await settle(page);
     });
@@ -356,7 +358,8 @@ function examples() {
       })
     .trim().split("\n").filter(s => s.startsWith('['));
   if (sources.length !== count) throw Error("Missing generated programs");
-  return sources.map((s,i) => sequence(JSON.parse(s), i + 1));
+  const below = random(seed);
+  return sources.map(s => sequence(JSON.parse(s), below));
 }
 
 async function main() {
