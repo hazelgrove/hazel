@@ -357,10 +357,8 @@ module rec Exp: {
     | ExplicitNonlabel => deferral(OutsideAp)
     | TupLabel(_) as tl => tuple_entries([entry_of_menhir_ast(tl)])
     | Dot(e1, e2) =>
-      let many = (ls): Language.Grammar.label_t(bool) => {
-        term: Many(List.map(ls, ~f=label_of_menhir_ast)),
-        annotation: false,
-      };
+      let many = ls =>
+        IndicatedG.Label.many(List.map(ls, ~f=label_of_menhir_ast));
       let label =
         switch (e2) {
         | TupleExp([]) => many([])
@@ -384,7 +382,7 @@ module rec Exp: {
         Typ.of_menhir_ast(ty),
         of_menhir_ast(e),
       )
-    | Import(s,e) => import(of_menhir_ast(s),of_menhir_ast(e))
+    | Import(s, e) => import(of_menhir_ast(s), of_menhir_ast(e))
     | Use(t, e) => use(Typ.of_menhir_ast(t), of_menhir_ast(e))
     | BuiltinFun(s) => builtin_fun(s)
     | Fun(p, e, name_opt) =>
@@ -751,7 +749,7 @@ module rec Exp: {
     | Undefined => Undefined
     | TyAlias(tp, ty, e) =>
       TyAlias(TPat.of_core(tp), Typ.of_core(ty), of_core(e))
-    | Import(s,e) => Import(of_core(s),of_core(e))
+    | Import(s, e) => Import(of_core(s), of_core(e))
     | Use(ty, e) => Use(Typ.of_core(ty), of_core(e))
     | BuiltinFun(s) => BuiltinFun(s)
     | Ap(Forward, e1, e2) => ApExp(of_core(e1), of_core(e2))

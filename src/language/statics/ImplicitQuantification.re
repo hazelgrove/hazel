@@ -547,8 +547,11 @@ and names_from_let = (p, def, after) => {
   names_from_def(Pat(p), written_type(p), def, after);
 }
 and names_from_import = (source, after) => {
-  let bound = Mod.import_bindings(source) |> Binding.variable_names |> List.map(~f=TyVar.of_written);
-  Names.union(names_in(Exp(source)), except(after, bound))
+  let bound =
+    Mod.import_bindings(source)
+    |> Binding.variable_names
+    |> List.map(~f=TyVar.of_written);
+  Names.union(names_in(Exp(source)), except(after, bound));
 }
 and names_from_module = (mp, def, after) =>
   names_from_let(MPat.to_pat(mp), def, after)
@@ -570,7 +573,8 @@ and compute_names_in = (part: Any.t): Names.t => {
       add(names_from_type(tp, Some(def), names_in(Exp(body))))
     | Let(p, def, body) =>
       add(names_from_let(p, def, names_in(Exp(body))))
-    | Import(source, body) => add(names_from_import(source, names_in(Exp(body))))
+    | Import(source, body) =>
+      add(names_from_import(source, names_in(Exp(body))))
     | ModuleExp(mp, def, body) =>
       add(names_from_module(mp, def, names_in(Exp(body))))
     | Asc(def, t) => add(names_from_def(Typ(t), t, def, Names.empty))

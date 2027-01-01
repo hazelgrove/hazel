@@ -776,7 +776,7 @@ let get_binding_site = (info: t): option(Id.t) => {
       ctx,
       _,
     }) =>
-    let* {id, _} = Ctx.lookup_var(ctx, name);
+    let* { id, _ } = Ctx.lookup_var(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoExp({
       user_term: { term: Constructor(name, _), _ },
@@ -811,7 +811,7 @@ let get_binding_site = (info: t): option(Id.t) => {
   | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
-  | InfoLabel({constructor_site: Some(_) as site, _}) => site
+  | InfoLabel({ constructor_site: Some(_) as site, _ }) => site
   | InfoDrv(_)
   | InfoExp(_)
   | InfoPat(_)

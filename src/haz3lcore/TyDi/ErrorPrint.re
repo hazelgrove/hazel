@@ -589,7 +589,8 @@ let core_mark_string =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
-  | ImportError(_) | ModuleMemberNotFound(_)
+  | ImportError(_)
+  | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
   | ModuleTypeMemberMismatch(_)
@@ -890,7 +891,8 @@ let typ_mark_string =
   | ExpectedStringLiteral
   | IsMulti
   | ModuleMissingMembers(_)
-  | ImportError(_) | ModuleMemberNotFound(_)
+  | ImportError(_)
+  | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
   | DuplicateVar(_) => "(static error)"
@@ -923,7 +925,8 @@ let sig_mark_string: Mark.t => string =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
-  | ImportError(_) | ModuleMemberNotFound(_)
+  | ImportError(_)
+  | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | BadOperator(_)
   | BadLivelitModel(_)
@@ -990,7 +993,8 @@ let tpat_mark_string: Mark.t => string =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
-  | ImportError(_) | ModuleMemberNotFound(_)
+  | ImportError(_)
+  | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | ModuleTypeMemberMismatch(_)
   | HiddenType(_)

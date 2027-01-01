@@ -377,7 +377,11 @@ let mark_argument_labels =
       set_marks_label(m, l, [InvalidLabel(name, [])])
     | Labeled(
         _,
-        { term: Many(_) | ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _ },
+        {
+          term:
+            Many(_) | ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_),
+          _,
+        },
         _,
       )
     | Unlabeled(_) => m

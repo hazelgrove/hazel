@@ -250,7 +250,7 @@ and mod_ = (acc, m: TermBase.mod_t) =>
   | ModRenamed(_, p, e) => exp(pat(acc, p), e)
   | ModType(tp, t) => typ(tpat(acc, tp), t)
   | ModExp(e) => exp(acc, e)
-  | ModImport(e) => exp(acc,e)
+  | ModImport(e) => exp(acc, e)
   | ModuleMod(mp, e) => exp(mpat(acc, mp), e)
   | ModVal(_, e) => exp(acc, e)
   }

@@ -239,6 +239,8 @@ let roundtrips = (seg: Segment.t): bool => {
 
 /* Programs with labels */
 let label_programs = [|
+  "import M.(a, b) in a",
+  "{ import N.M.(x); let y = x }",
   "(a=1, b=2)",
   "e.a",
   "f(a=x).b",
@@ -971,6 +973,7 @@ module Written = {
         (["type", "=", "in"], [TPat, Typ]),
         (["use", "in"], [Typ]),
         (["module M =", "in"], [Exp]),
+        (["import", "in"], [Exp]),
         (["eval", "in"], [Exp]),
         (["hide", "in"], [Exp]),
         (["pause", "in"], [Exp]),

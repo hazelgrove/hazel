@@ -236,7 +236,7 @@ let rec occurs = (~applied, name: string, uexp: Exp.t): bool => {
   | Projector(_, u)
   | UnOp(_, u)
   | TyAlias(_, _, u)
-  | Import(_,u)
+  | Import(_, u)
   | Use(_, u)
   | Asc(u, _)
   | Filter(_, u) => visit(u)
@@ -317,7 +317,7 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | Test(_) => false
   | HintedTest(_) => false
   | TyAlias(_, _, u)
-  | Import(_,u)
+  | Import(_, u)
   | Use(_, u)
   | Asc(u, _)
   | Filter(_, u)

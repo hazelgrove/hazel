@@ -334,6 +334,9 @@ module Factory:
         (~ann: DefaultAnnotation.t=?, string) => label_t(DefaultAnnotation.t);
       let label:
         (~ann: DefaultAnnotation.t=?, string) => label_t(DefaultAnnotation.t);
+      let many:
+        (~ann: DefaultAnnotation.t=?, list(label_t(DefaultAnnotation.t))) =>
+        label_t(DefaultAnnotation.t);
       let explicit_non_label:
         (~ann: DefaultAnnotation.t=?, unit) => label_t(DefaultAnnotation.t);
       let empty_hole:
@@ -642,7 +645,13 @@ module Factory:
       let module_:
         (~ann: DefaultAnnotation.t=?, list(mod_t(DefaultAnnotation.t))) =>
         exp_t(DefaultAnnotation.t);
-      let import: (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t), exp_t(DefaultAnnotation.t)) => exp_t(DefaultAnnotation.t);
+      let import:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          exp_t(DefaultAnnotation.t),
+          exp_t(DefaultAnnotation.t)
+        ) =>
+        exp_t(DefaultAnnotation.t);
       let module_exp:
         (
           ~ann: DefaultAnnotation.t=?,
@@ -944,7 +953,9 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         mod_t(DefaultAnnotation.t);
-      let mod_import: (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t)) => mod_t(DefaultAnnotation.t);
+      let mod_import:
+        (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t)) =>
+        mod_t(DefaultAnnotation.t);
       let mod_exp:
         (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t)) =>
         mod_t(DefaultAnnotation.t);

@@ -424,18 +424,32 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
     List.for_all(rest, ~f=p => Piece.is_secondary(p) || Piece.is_grout(p))
       ? List.rev_append(rest, name) : remold_pat(acc, shape, seg);
   | Label =>
-    /* The inside of .(a,b) is a sequence of names and commas. */
-    let rec names = (acc: t, shape, pieces: t) =>
-      switch (pieces) {
-      | [] => acc
+    /* Between commas, a single name has label sort. As for a fact
+       name, keep a larger term together for its error, including the
+       sorts of any dots of its own. */
+    let rec names = (acc, shape, pieces: t) => {
+      let (entry, rest) =
+        List.split_while(
+          pieces,
+          ~f=
+            fun
+            | Tile(t) => !Tile.is_comma(t)
+            | _ => true,
+        );
+      let (name, _, tail) = remold_one(Label, acc, shape, entry);
+      let acc =
+        List.for_all(tail, ~f=p =>
+          Piece.is_secondary(p) || Piece.is_grout(p)
+        )
+          ? List.rev_append(tail, name) : remold_exp(acc, shape, entry);
+      switch (rest) {
       | [Tile(t), ...tl] =>
-        let sort =
-          Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t)
-            ? Sort.Exp : Label;
-        let t = Option.value(remold_tile(sort, shape, t), ~default=t);
-        names([Tile(t), ...acc], snd(Tile.shapes(t)), tl);
-      | [p, ...tl] => names([p, ...acc], shape, tl)
+        let comma =
+          Option.value(remold_tile(Label, Nib.Shape.Convex, t), ~default=t);
+        names([Tile(comma), ...acc], snd(Tile.shapes(comma)), tl);
+      | _ => acc
       };
+    };
     names(acc, shape, seg);
   }
 /* Remolding runs left to right, but a tuple label is only known to be one

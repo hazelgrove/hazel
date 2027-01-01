@@ -243,7 +243,8 @@ let syntax_mark: t => option(syntax_mark) =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
-  | ImportError(_) | ModuleMemberNotFound(_)
+  | ImportError(_)
+  | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
   | BadOperator(_)

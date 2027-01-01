@@ -1771,7 +1771,11 @@ let rec parenthesize =
     )
     |> rewrap
   | Import(source, body) =>
-    Import(parenthesize(source), parenthesize(body) |> paren_assoc_at(Precedence.let_)) |> rewrap
+    Import(
+      parenthesize(source),
+      parenthesize(body) |> paren_assoc_at(Precedence.let_),
+    )
+    |> rewrap
   | ModuleExp(mp, def, body) =>
     ModuleExp(
       parenthesize_mpat(
@@ -2884,7 +2888,8 @@ and parenthesize_label =
             switch (open_at(Left), open_at(Right), kid) {
             /* After a dot a prefix form takes in all that follows the field:
                `x.fun y -> y; z`. */
-            | (None, Some(_), _) when beside != Precedence.lab => [
+            | (None, Some(_), _)
+                when beside != Precedence.lab && beside != Precedence.comma => [
                 enclose(kid),
               ]
             | (
@@ -3079,7 +3084,11 @@ let invalid_to_pretty = (~around=?, id, sort, str): pretty => {
   let (form, sort) =
     switch (
       List.find(
-        candidates(sort)
+        /* Empty parentheses are a selection only when printed by Many. */
+        (
+          Token.is_empty_tuple(str) && Sort.equal(sort, Label)
+            ? [] : candidates(sort)
+        )
         @ Option.value_map(around, ~default=[], ~f=candidates),
         ~f=((form, sort)) =>
         switch (Form.mold_of(form, sort).nibs) {
@@ -4707,7 +4716,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Import(source, body) =>
     let+ source = go(source)
     and+ body = go(body);
-    let body = settings.inline ? body : [Secondary(mk_newline(Id.mk()))] @ body;
+    let body =
+      settings.inline ? body : [Secondary(mk_newline(Id.mk()))] @ body;
     wrap(exp, [mk_form(Import, Exp.rep_id(exp), [source])] @ body);
   | ModuleExp(mp, def, body) =>
     let id = exp |> Exp.rep_id;

@@ -423,7 +423,8 @@ let core_mark_err_view =
     | TupleExtensionRequiresTuples
     | LabelNotFound(_)
     | ModuleMissingMembers(_)
-    | ImportError(_) | ModuleMemberNotFound(_)
+    | ImportError(_)
+    | ModuleMemberNotFound(_)
     | ModuleMemberIsType(_)
     | ModuleTypeMemberMismatch(_)
     | BadOperator(_)
@@ -907,7 +908,8 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | ExpectedStringLiteral
   | IsMulti
   | ModuleMissingMembers(_)
-  | ImportError(_) | ModuleMemberNotFound(_)
+  | ImportError(_)
+  | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
   | DuplicateVar(_) => [text("Type error")]
@@ -971,7 +973,8 @@ let exp_mark_err_view =
           TupleExtensionRequiresTuples |
           LabelNotFound(_) |
           ModuleMissingMembers(_) |
-          ImportError(_) | ModuleMemberNotFound(_) |
+          ImportError(_) |
+          ModuleMemberNotFound(_) |
           ModuleMemberIsType(_) |
           SigDuplicateMember(_) |
           ExpectedSignatureName |
@@ -1601,7 +1604,8 @@ let tpat_view =
       | ExpectedStringLiteral
       | IsMulti
       | ModuleMissingMembers(_)
-      | ImportError(_) | ModuleMemberNotFound(_)
+      | ImportError(_)
+      | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
       | ModuleTypeMemberMismatch(_)
       | HiddenType(_)
@@ -1800,7 +1804,8 @@ let sig_view =
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
       ModuleMissingMembers(_) |
-      ImportError(_) | ModuleMemberNotFound(_) |
+      ImportError(_) |
+      ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
@@ -1871,7 +1876,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       ModuleMissingMembers(_) |
-      ImportError(_) | ModuleMemberNotFound(_) |
+      ImportError(_) |
+      ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
       ExpectedSignatureName |

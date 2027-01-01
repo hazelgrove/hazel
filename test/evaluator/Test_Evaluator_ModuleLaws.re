@@ -1907,29 +1907,51 @@ module Imports = {
     open Gen;
     let* d = gen_drawn;
     let+ n = int_range(1, 9);
-    let leaves = List.map(d.leaves, ~f=((path, _)) => String.drop_prefix(path, 2));
+    let leaves =
+      List.map(d.leaves, ~f=((path, _)) => String.drop_prefix(path, 2));
     let names =
       List.map(leaves, ~f=path =>
         List.hd_exn(String.split_on_chars(path, ~on=['(', '.']))
-      ) |> List.dedup_and_sort(~compare=String.compare);
+      )
+      |> List.dedup_and_sort(~compare=String.compare);
     let items =
-      Printf.sprintf("%s; type Number = Int; let first = %d; let second = 11", d.items, n);
-    let module_ = {...d, items};
+      Printf.sprintf(
+        "%s; type Number = Int; let first = %d; let second = 11",
+        d.items,
+        n,
+      );
+    let module_ = {
+      ...d,
+      items,
+    };
     let body = q =>
-      tuple([q ++ "first - " ++ q ++ "second", "(1 : " ++ q ++ "Number)",
-        ...List.map(leaves, ~f=path => q ++ path)]);
-    (module_, ["Number", "first", "second", ...names], body("Q."), body(""));
+      tuple([
+        q ++ "first - " ++ q ++ "second",
+        "(1 : " ++ q ++ "Number)",
+        ...List.map(leaves, ~f=path => q ++ path),
+      ]);
+    (
+      module_,
+      ["Number", "first", "second", ...names],
+      body("Q."),
+      body(""),
+    );
   };
 
-  let header = names => "import Q.(" ++ String.concat(~sep=", ", names) ++ ") in ";
+  let header = names =>
+    "import Q.(" ++ String.concat(~sep=", ", names) ++ ") in ";
   let program = (d, body) =>
     among(~z="3", d, "module Q = { " ++ d.items ++ " } in " ++ body);
   let observe = (d, body) => {
     let text = program(d, body);
     let exp = parse_exp(text);
-    let (map, elab) = Statics.mk(CoreSettings.on, Lazy.force(builtins), exp);
+    let (map, elab) =
+      Statics.mk(CoreSettings.on, Lazy.force(builtins), exp);
     check(list(string), text, [], Haz3lcore.ErrorPrint.all(map));
-    (Typ.pretty_print(elaborated_type(map, exp)), printed_with_ascriptions(evaluate(elab)));
+    (
+      Typ.pretty_print(elaborated_type(map, exp)),
+      printed_with_ascriptions(evaluate(elab)),
+    );
   };
 
   let same = check(pair(string, string));
@@ -1942,7 +1964,8 @@ module Imports = {
   /* Asking for Bool at an imported integer still marks one type mismatch. */
   let mismatch = (d, start, name) => {
     let text = program(d, start ++ "(" ++ name ++ " : Bool)");
-    let (m, _) = Statics.mk(CoreSettings.on, Lazy.force(builtins), parse_exp(text));
+    let (m, _) =
+      Statics.mk(CoreSettings.on, Lazy.force(builtins), parse_exp(text));
     switch (Statics.Map.error_ids(m)) {
     | [id] =>
       switch (Info.marks_of(Option.value_exn(Statics.Map.lookup(id, m)))) {
@@ -1969,53 +1992,130 @@ module Imports = {
   };
 
   let example = (text, expected) =>
-    test_case(text, `Quick, () => check(option(string), text, Some(expected), result_of(text)));
+    test_case(text, `Quick, () =>
+      check(option(string), text, Some(expected), result_of(text))
+    );
   let marked = (text, expected) =>
-    test_case(text, `Quick, () => {
-      let (map, _) = Statics.mk(CoreSettings.on, Lazy.force(builtins), parse_exp(text));
-      let sites = Statics.Map.error_ids(map) |> List.map(~f=id =>
-        switch (Statics.Map.lookup(id, map)) {
-        | Some(InfoLabel({user_term: {term: Label(name), _}, _})) => name
-        | Some(InfoExp({user_term: {term: Var(name), _}, _})) => name
-        | Some(InfoExp({user_term: {term: Import(_), _}, _})) => "import"
-        | _ => "other"
-        }
-      );
-      check(list(string), text, expected, sites);
-    });
+    test_case(
+      text,
+      `Quick,
+      () => {
+        let (map, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Lazy.force(builtins),
+            parse_exp(text),
+          );
+        let sites =
+          Statics.Map.error_ids(map)
+          |> List.map(~f=id =>
+               switch (Statics.Map.lookup(id, map)) {
+               | Some(
+                   InfoLabel({ user_term: { term: Label(name), _ }, _ }),
+                 ) => name
+               | Some(InfoExp({ user_term: { term: Var(name), _ }, _ })) => name
+               | Some(InfoExp({ user_term: { term: Import(_), _ }, _ })) => "import"
+               | _ => "other"
+               }
+             );
+        check(list(string), text, expected, sites);
+      },
+    );
 
-  let tests = [
-    example("module M = { module M = {let x = 2}; let x = 1 } in import M.(M, x) in M.x + x", "3"),
-    example("module M = { type T = Int; module T = { let n = 6 } } in import M.(T) in let x : T = T.n in x", "6"),
-    example("module M = {let x = 3} in module N = { import M.(x); let y = x + 1 } in N.y", "4"),
-    example("module M = {let x = 3; ?} in import M.(unknown, x) in x + 1", "4"),
-    example("module M = {type T = + A(Int)} in import M.(A) in case A(7) | A(x) => x end", "7"),
-    marked("module M = {let x = 3} in import M.(x, bad) in x", ["bad"]),
-    test_case("Only the second x is a duplicate", `Quick, () => {
-      let e = parse_exp("module M = {let x = 3} in import M.(x, x) in x");
-      let (m, _) = Statics.mk(CoreSettings.on, Lazy.force(builtins), e);
-      let id = List.hd_exn(Statics.Map.error_ids(m));
-      switch (Statics.Map.parent_ci_of(m, id)) {
-      | Some(InfoLabel({user_term: {term: Many([_, second]), _}, _})) =>
-        check(bool, "second label", true, Id.equal(id, Label.rep_id(second)))
-      | _ => fail("Expected a duplicate on the list")
-      };
-      check(int, "no other errors", 1, List.length(Statics.Map.error_ids(m)));
-    }),
-    marked("module M = {} in import M in 0", ["import"]),
-    marked("let m = 1 in import m.(x, y) in x + y", ["m"]),
-    marked("module M = {let x = 3} in module N = {import M.(x)} in N.x", ["x"]),
-    test_case("An unresolved import waits exactly as its path does", `Quick, () => {
-      let prefix = "module M = {let x = 3; ?} in ";
-      let direct = result_of(prefix ++ "M.b");
-      check(bool, "the path checks", true, Option.is_some(direct));
-      check(option(string), "imported b", direct, result_of(prefix ++ "import M.(b) in b"));
-    }),
-    example("type U = + A(Int) in module M = {type T = + A(Bool)} in import M.(T) in case A(7) | A(x) => x end", "7"),
-    example("module M = {type T = Int; let x = 5} in module N = {import M.(T,x); let y : T = x} in N.y + 2", "7"),
-    example("module M = {module A = {let n = 2}; type T = + A(Int)} in import M.(A) in case A(7) | A(x) => x + A.n end", "9"),
-  ] @ QuickAndSlow.law(~quick=1, ~parts=7, ~count=70, "Imports agree with paths, reversal and splitting",
-       QCheck.make(draw, ~print=((d, names, _, body)) => program(d, header(names) ++ body)), holds);
+  let tests =
+    [
+      example(
+        "module M = { module M = {let x = 2}; let x = 1 } in import M.(M, x) in M.x + x",
+        "3",
+      ),
+      example(
+        "module M = { type T = Int; module T = { let n = 6 } } in import M.(T) in let x : T = T.n in x",
+        "6",
+      ),
+      example(
+        "module M = {let x = 3} in module N = { import M.(x); let y = x + 1 } in N.y",
+        "4",
+      ),
+      example(
+        "module M = {let x = 3; ?} in import M.(unknown, x) in x + 1",
+        "4",
+      ),
+      example(
+        "module M = {type T = + A(Int)} in import M.(A) in case A(7) | A(x) => x end",
+        "7",
+      ),
+      marked("module M = {let x = 3} in import M.(x, bad) in x", ["bad"]),
+      test_case(
+        "Only the second x is a duplicate",
+        `Quick,
+        () => {
+          let e = parse_exp("module M = {let x = 3} in import M.(x, x) in x");
+          let (m, _) = Statics.mk(CoreSettings.on, Lazy.force(builtins), e);
+          let id = List.hd_exn(Statics.Map.error_ids(m));
+          switch (Statics.Map.parent_ci_of(m, id)) {
+          | Some(
+              InfoLabel({ user_term: { term: Many([_, second]), _ }, _ }),
+            ) =>
+            check(
+              bool,
+              "second label",
+              true,
+              Id.equal(id, Label.rep_id(second)),
+            )
+          | _ => fail("Expected a duplicate on the list")
+          };
+          check(
+            int,
+            "no other errors",
+            1,
+            List.length(Statics.Map.error_ids(m)),
+          );
+        },
+      ),
+      marked("module M = {} in import M in 0", ["import"]),
+      marked("let m = 1 in import m.(x, y) in x + y", ["m"]),
+      marked(
+        "module M = {let x = 3} in module N = {import M.(x)} in N.x",
+        ["x"],
+      ),
+      test_case(
+        "An unresolved import waits exactly as its path does",
+        `Quick,
+        () => {
+          let prefix = "module M = {let x = 3; ?} in ";
+          let direct = result_of(prefix ++ "M.b");
+          check(bool, "the path checks", true, Option.is_some(direct));
+          check(
+            option(string),
+            "imported b",
+            direct,
+            result_of(prefix ++ "import M.(b) in b"),
+          );
+        },
+      ),
+      example(
+        "type U = + A(Int) in module M = {type T = + A(Bool)} in import M.(T) in case A(7) | A(x) => x end",
+        "7",
+      ),
+      example(
+        "module M = {type T = Int; let x = 5} in module N = {import M.(T,x); let y : T = x} in N.y + 2",
+        "7",
+      ),
+      example(
+        "module M = {module A = {let n = 2}; type T = + A(Int)} in import M.(A) in case A(7) | A(x) => x + A.n end",
+        "9",
+      ),
+    ]
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~parts=7,
+        ~count=70,
+        "Imports agree with paths, reversal and splitting",
+        QCheck.make(draw, ~print=((d, names, _, body)) =>
+          program(d, header(names) ++ body)
+        ),
+        holds,
+      );
 };
 
 let tests = (

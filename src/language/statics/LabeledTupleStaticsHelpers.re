@@ -41,7 +41,8 @@ let check_label =
     | None =>
       is_repeated ? [DuplicateLabel(name, Label(name) |> Typ.temp)] : []
     }
-  | Many(_) | ExplicitNonlabel
+  | Many(_)
+  | ExplicitNonlabel
   | EmptyHole
   | Invalid(_)
   | MultiHole(_) => []
@@ -275,7 +276,7 @@ let value_positions = (e: Exp.t): list(Exp.t) =>
   | Use(_, e)
   | Seq(_, e)
   | Filter(_, e)
-  | Import(_,e)
+  | Import(_, e)
   | ModuleExp(_, _, e) => [e]
   | Invalid(_)
   | EmptyHole

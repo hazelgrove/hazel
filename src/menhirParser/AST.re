@@ -1058,12 +1058,18 @@ let rec gen_exp_sized =
 
   let gen_import = {
     let* root = gen_constructor_ident;
-    let+ names = list_size(int_range(1, 3), oneof([gen_ident, gen_constructor_ident]));
+    let+ names =
+      list_size(int_range(1, 3), oneof([gen_ident, gen_constructor_ident]));
     let labels = List.map(names, ~f=name => Label(name));
-    Dot(Constructor(root, None), ParenExp(switch (labels) {
-      | [l] => l
-      | _ => TupleExp(labels)
-    }));
+    Dot(
+      Constructor(root, None),
+      ParenExp(
+        switch (labels) {
+        | [l] => l
+        | _ => TupleExp(labels)
+        },
+      ),
+    );
   };
   let gen_pat_sized = n => gen_pat_sized(~with_makers, ~minimal_idents, n);
   let gen_typ_sized = n => gen_typ_sized(~with_makers, ~minimal_idents, n);
@@ -2211,7 +2217,8 @@ and shrink_mod_item: QCheck.Shrink.t(mod_item) =
         | ModItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => ModItemType(tpat, t))
         | ModItemExp(e) => shrink_exp(e) >|= ((e: exp) => ModItemExp(e))
-        | ModItemImport(e) => shrink_exp(e) >|= ((e: exp) => ModItemImport(e))
+        | ModItemImport(e) =>
+          shrink_exp(e) >|= ((e: exp) => ModItemImport(e))
         | ModItemModule(mp, e) =>
           shrink_exp(e)
           >|= ((e: exp) => ModItemModule(mp, e))

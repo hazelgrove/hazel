@@ -377,6 +377,7 @@ module Programs = {
     | Mod => ["{ " ++ t ++ " }"]
     | Sig => ["type t = { " ++ t ++ " } in x"]
     | Rul => ["case " ++ t ++ " end"]
+    | Label => ["x.(" ++ t ++ ")"]
     /* No form of [forms] is of another sort. */
     | _ => []
     };

@@ -1449,7 +1449,11 @@ module Transition = (EV: EV_MODE) => {
         | DoesNotMatch => Indet
         }
 
-      | (Many(_) | Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) => Indet
+      | (
+          Many(_) | Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel,
+          _,
+        ) =>
+        Indet
       };
     | Tuple(ds) =>
       let unknown_label = List.exists(~f=TupleEntry.label_unknown, ds);
@@ -1827,13 +1831,15 @@ module Transition = (EV: EV_MODE) => {
           | Matches(_) when Pat.has_hole_binder(dp) => Indet
           | Matches(env') =>
             let prefix' =
-              Mod.is_local(item) ? prefix : List.fold_left(
-                ~f=
-                  (prefix, (x, v)) =>
-                    Mod.add_modval(~item, prefix, Mod.label(item, x), v),
-                ~init=prefix,
-                env',
-              );
+              Mod.is_local(item)
+                ? prefix
+                : List.fold_left(
+                    ~f=
+                      (prefix, (x, v)) =>
+                        Mod.add_modval(~item, prefix, Mod.label(item, x), v),
+                    ~init=prefix,
+                    env',
+                  );
             let env'' = Environment.add_bindings(env, env');
             let side_effects: list(EvaluatorState.effect) = [
               RecordPatMatch({

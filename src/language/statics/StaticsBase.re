@@ -74,19 +74,24 @@ module Map = {
   let type_name_id = (items, name) =>
     List.find_map(items, ~f=(item: Sig.t) =>
       switch (item.term) {
-      | SigType(tp, _) when Option.exists(TPat.head_name_of(tp), ~f=x =>
-          String.equal(TyVar.written(x), name)) => Some(TPat.rep_id(tp))
+      | SigType(tp, _)
+          when
+            Option.exists(TPat.head_name_of(tp), ~f=x =>
+              String.equal(TyVar.written(x), name)
+            ) =>
+        Some(TPat.rep_id(tp))
       | _ => None
       }
     );
 
   /* Where the member `x` of `m.x` is declared: the name of that item in the
      signature of the module, which is the module's own where it has none. */
-  let member_binding_site = (~type_use=false, m: t, info: Info.t): option(Id.t) => {
+  let member_binding_site =
+      (~type_use=false, m: t, info: Info.t): option(Id.t) => {
     let parent = parent_ci_of(m, Info.id_of(info));
     let parent =
       switch (parent) {
-      | Some(InfoLabel({user_term: {term: Many(_), _}, _}) as list) =>
+      | Some(InfoLabel({ user_term: { term: Many(_), _ }, _ }) as list) =>
         parent_ci_of(m, Info.id_of(list))
       | _ => parent
       };
@@ -179,7 +184,8 @@ module Map = {
           Option.exists(Sig.typ_of_item(item), ~f=Typ.is_module(ctx));
         switch (Typ.signature_selection(step, Sig.members(resolved), name)) {
         | TypeStep => type_name_id(resolved, name)
-        | ModuleStep => Sig.value_name_id(List.filter(resolved, ~f=is_module_item), name)
+        | ModuleStep =>
+          Sig.value_name_id(List.filter(resolved, ~f=is_module_item), name)
         };
       | None when Option.is_some(step) => None
       | None =>
@@ -214,11 +220,11 @@ module Map = {
       | Some(InfoLabel(_) as label) =>
         let type_use =
           switch (info) {
-          | InfoTyp({expects: ProjectionExpected, _}) => false
+          | InfoTyp({ expects: ProjectionExpected, _ }) => false
           | InfoTyp(_) => true
           | _ => false
           };
-        Option.first_some(member_binding_site(~type_use, m, label), b)
+        Option.first_some(member_binding_site(~type_use, m, label), b);
       | _ => b
       }
     | None =>
@@ -1096,7 +1102,11 @@ let rec refined_by_binder =
       }
     | Labeled(
         _,
-        { term: Many(_) | Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _ },
+        {
+          term:
+            Many(_) | Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel,
+          _,
+        },
         _,
       )
     | Unlabeled(_) => false

@@ -663,7 +663,8 @@ let is_def_body = (id, parent_id, info_map) =>
       user_term:
         {
           term:
-            Let(_, _, body) | TyAlias(_, _, body) | Import(_, body) | ModuleExp(_, _, body),
+            Let(_, _, body) | TyAlias(_, _, body) | Import(_, body) |
+            ModuleExp(_, _, body),
           _,
         },
       _,

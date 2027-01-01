@@ -416,7 +416,8 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
         map_typ_annotation(f, t),
         map_exp_annotation(f, e),
       )
-    | Import(s, e) => Import(map_exp_annotation(f, s), map_exp_annotation(f, e))
+    | Import(s, e) =>
+      Import(map_exp_annotation(f, s), map_exp_annotation(f, e))
     | Use(t, e) => Use(map_typ_annotation(f, t), map_exp_annotation(f, e))
     | Ap(d, e1, e2) =>
       Ap(d, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
@@ -846,6 +847,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let label = (~ann=?, name): label_t(DefaultAnnotation.t) => {
       term: Label(name),
+      annotation: default_annotation(ann),
+    };
+    let many = (~ann=?, ls): label_t(DefaultAnnotation.t) => {
+      term: Many(ls),
       annotation: default_annotation(ann),
     };
     let explicit_non_label = (~ann=?, ()): label_t(DefaultAnnotation.t) => {

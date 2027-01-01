@@ -77,8 +77,10 @@ type exported = {
 let selection_holes = (known: Known.t, items) => {
   let holes = Sig.holes(items);
   switch (known.parts) {
-  | Members(_) when Known.is_hole(Known.member(known, Known.any_name)) =>
-    {...holes, values: true}
+  | Members(_) when Known.is_hole(Known.member(known, Known.any_name)) => {
+      ...holes,
+      values: true,
+    }
   | _ => holes
   };
 };
