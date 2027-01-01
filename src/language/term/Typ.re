@@ -3638,6 +3638,8 @@ let same_path = (~same_type, a, b) => {
         )
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
+      /* Only corresponding path steps introduce subpaths or type arguments.
+         Compare the rest as ordinary terms. */
       | _ => fast_equal(a, b)
       }
     );
