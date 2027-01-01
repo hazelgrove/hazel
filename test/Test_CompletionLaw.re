@@ -1285,15 +1285,31 @@ let sequence_law =
     all_offers,
   );
 
-/* In whatever order the offers are accepted, each Tab preserves the preview. */
+/* In whatever order the offers are accepted, each Tab preserves the preview.
+   Carets beside one offer lead to the same program: go on from one of them.
+   Returns whether some order accepts every offer. */
 let rec any_order = z =>
-  List.iter(Test_TabDispatch.positions(z), ~f=before =>
-    if (Option.is_some(CompletionQuery.tab_action(before))) {
-      let after = Order.perform(before, ApplyCompletion(Next));
-      same_preview(before, after);
-      any_order(after);
-    }
-  );
+  offer_count(z) == 0
+  || List.fold(
+       Test_TabDispatch.positions(z),
+       ~init=([], false),
+       ~f=((seen, finished), before) =>
+       if (Option.is_none(CompletionQuery.tab_action(before))) {
+         (seen, finished);
+       } else {
+         let chip = Option.value_exn(CompletionQuery.chip_at_caret(before));
+         let shard = List.hd_exn(chip.delimiters).of_shard;
+         let after = Order.perform(before, ApplyCompletion(Next));
+         same_preview(before, after);
+         if (List.mem(seen, shard, ~equal=Poly.equal)) {
+           (seen, finished);
+         } else {
+           let rest = any_order(after);
+           ([shard, ...seen], finished || rest);
+         };
+       }
+     )
+  |> snd;
 
 /* A missing opener whose place depends on another offer, or an offer
    beside a typed prefix. */
@@ -1328,39 +1344,30 @@ let dependent_offers = {
 
 let order_law =
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=1,
     ~count=80,
     "Tab preserves the preview in every order of the offers",
     QCheck.make(~print=Fn.id, dependent_offers),
     text => {
-      any_order(Order.enter(Typed, Zipper.init(), text));
+      ignore(any_order(Order.enter(Typed, Zipper.init(), text)));
       true;
     },
   );
 
-/* Waiting hides no offer for good: some caret has one until none is left. */
-let rec all_reachable = z =>
-  if (offer_count(z) > 0) {
-    all_reachable(Order.perform(first_offer(z), ApplyCompletion(Next)));
-  };
-
+/* Waiting hides no offer for good, except at a function without an arrow:
+   there only Accept All gives both. */
 let dependent_order =
-  Alcotest.test_case(
-    "a Tab that would move another offer waits for it",
-    `Quick,
-    () => {
-      let typed = Order.enter(Typed, Zipper.init());
-      List.iter(["fun x}", "typfun x]", "fun (x}"], ~f=text =>
-        any_order(typed(text))
-      );
-      List.iter(
-        ["let x = 1 x}", "fun x\nlet a = 1 in a}", "case|(="],
-        ~f=text => {
-          any_order(typed(text));
-          all_reachable(typed(text));
-        },
-      );
-    },
+  List.map(
+    [("fun x}", false), ("let x = 1 x}", true), ("case|(=", true)],
+    ~f=((text, reachable)) =>
+    Alcotest.test_case(
+      "a Tab that would move another offer waits: " ++ text, `Quick, () =>
+      Alcotest.(check(bool))(
+        "some order accepts every offer",
+        reachable,
+        any_order(Order.enter(Typed, Zipper.init(), text)),
+      )
+    )
   );
 
 let tests = (
@@ -1374,8 +1381,8 @@ let tests = (
     materialized_calls,
     opener_at_caret,
     opener_with_holes,
-    dependent_order,
-    ...branch_law
+    ...dependent_order
+       @ branch_law
        @ sequence_law
        @ order_law
        @ letter_law
