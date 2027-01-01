@@ -65,14 +65,23 @@ let edited = (programs, (start, left, edits)) =>
   edit_program(programs[start], ~left, edits);
 
 /* A term cannot return spaces held by holes. Compare the remaining text. */
-let print_g = (seg: Segment.t): string =>
-  Segment.without_owed_spaces(seg)
-  |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
+let print_raw = (seg: Segment.t): string =>
+  Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[], seg);
+let print_g = seg => print_raw(Segment.without_owed_spaces(seg));
 
 /* An edit state as the semantic parse reads it: completed, and which of its
    tiles were unfinished */
 let complete = (seg: Segment.t) => {
   let result = CanonicalCompletion.for_make_term(seg);
+  /* Comparing two normalized prints alone can hide a hole whose spaces
+     survived virtual completion inside a projector. */
+  let completed = result.completed_seg;
+  if (!String.equal(print_raw(completed), print_g(completed))) {
+    QCheck.Test.fail_reportf(
+      "virtual completion left spaces owed by holes in %S",
+      print_raw(completed),
+    );
+  };
   (
     CanonicalCompletion.masks_of_records(result.shard_records),
     result.completed_seg,
