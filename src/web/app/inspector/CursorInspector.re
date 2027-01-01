@@ -1224,21 +1224,13 @@ let exp_mark_err_view =
 let exp_view = (~globals, ~show_type_colon=true, info: Info.exp) => {
   let cls = info.cls;
   let readings = Readings.exp(~with_subject=!show_type_colon, info);
-  switch (readings.mark) {
-  | Some(m) =>
-    let view = m =>
-      exp_mark_err_view(~globals, ~show_type_colon, cls, m, info, readings);
-    switch (Mark.beside_members(info.marks)) {
-    | [] => view(m)
-    | beside =>
-      div_err(
-        List.intersperse(
-          List.map([m, ...beside], ~f=view),
-          ~sep=text("; "),
-        ),
-      )
-    };
-  | None =>
+  let view = m =>
+    exp_mark_err_view(~globals, ~show_type_colon, cls, m, info, readings);
+  switch (Mark.for_display(~primary=?readings.mark, info.marks)) {
+  | [m] => view(m)
+  | [_, _, ..._] as ms =>
+    div_err(List.intersperse(List.map(ms, ~f=view), ~sep=text("; ")))
+  | [] =>
     switch (info.message, readings.types) {
     | (Exp(AnaDeferralConsistent(_)), Expected(ana)) =>
       div_ok([
@@ -1359,18 +1351,11 @@ let typ_view = (~globals: Globals.t, info: Info.typ): Node.t => {
       div_err([text("(internal) expected TypOk")])
     | None => div_err([text("(internal) missing type ok payload")])
     }
-  | ms =>
-    switch (Mark.highest(ms)) {
-    | Some(m) =>
-      List.map(
-        [m, ...Mark.beside_members(ms)],
-        ~f=typ_mark_err_view(~globals, info),
-      )
-      |> List.intersperse(~sep=[text("; ")])
-      |> List.concat
-      |> div_err
-    | None => div_err([text("(internal) missing type mark")])
-    }
+  | [_, ..._] as ms =>
+    List.map(Mark.for_display(ms), ~f=typ_mark_err_view(~globals, info))
+    |> List.intersperse(~sep=[text("; ")])
+    |> List.concat
+    |> div_err
   };
 };
 

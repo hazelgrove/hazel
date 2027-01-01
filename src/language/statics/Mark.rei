@@ -176,7 +176,7 @@ type t =
   | DuplicateVar(string, Typ.t);
 let compare: (t, t) => int;
 let highest: list(t) => option(t);
-/* Report a member mismatch alongside missing members, and a cycle in a
-   definition alongside a mismatch with the kind its signature requires. */
-let beside_members: list(t) => list(t);
+/* The highest mark and any independent member errors shown alongside it.
+   Pass [primary] when the highest mark was already selected. */
+let for_display: (~primary: t=?, list(t)) => list(t);
 let is_syntax_error: (Sort.t, list(t)) => bool;
