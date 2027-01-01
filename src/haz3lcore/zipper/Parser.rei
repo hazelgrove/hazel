@@ -17,6 +17,19 @@ let is_apart: (~loading: bool, ~last: string, Zipper.t, list(string)) => bool;
    it at most once. */
 let fast_paste_blocker:
   (~has_hash: bool, string, Zipper.t, ~root: Sort.t) => option(string);
+/* Type the next run and settle triggers with the same file boundaries
+   whether or not the reader keeps the whole program at the caret. */
+let type_run:
+  (
+    ~uncut: unit => bool,
+    ~loading: bool,
+    ~last: string,
+    Zipper.t,
+    list(string),
+    (list(string), list(string)),
+    ~root: Sort.t
+  ) =>
+  option(Zipper.t);
 /* What the pastes below leave is not settled: see Settle. */
 let try_segment_paste:
   (~blocker: Lazy.t(option(string))=?, string, Zipper.t, ~root: Sort.t) =>

@@ -439,14 +439,15 @@ let weave =
     | [_, ..._] when literal_triggers || !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
-      /* refractor decoration: consume the trigger, splice the wrapped
-         pieces bare, and record the target for the caller to re-pin */
+      let first = idx^ == 0;
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
-      refractors :=
-        [
-          (Segment.root_id(Segment.skel(inner), inner), trigger),
-          ...refractors^,
-        ];
+      let (inner, id) =
+        Segment.refractor_target(
+          ~first,
+          ~file_end=() => loading && idx^ == Array.length(toks),
+          inner,
+        );
+      refractors := [(id, trigger), ...refractors^];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
