@@ -1986,6 +1986,15 @@ let only_back_to_itself =
         "type I(a) = a in type T = I(T) ... (a=Int) in 1 : T",
         ["Type variable: TypWantProduct"],
       ),
+      /* A field can lead back to an extension even when it has no head. */
+      (
+        "type T = Int ... (a=T) in let x : T = ? in let y : T = x in 0",
+        ["Base type: TypWantProduct"],
+      ),
+      (
+        "type T = (?=Int) ... (a=T) in let x : T = ? in let y : T = x in 0",
+        [],
+      ),
       /* The extension has a tuple, whose entry comes back. */
       ("type P(a, b) = b in type T = P(Int, (x=T) ... (a=Int)) in ? : T", []),
     ],
