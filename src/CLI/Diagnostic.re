@@ -6,6 +6,7 @@
 // path string used in headers, a SourceSpans.t for id->position lookups, and
 // either an `Info.t` (for the error/warning variants) or a raw message.
 
+/* Use the same line endings as the parser that assigned the rows. */
 let lines_of_string = (s: string): array(string) =>
   Array.of_list(String.split(Util.StringUtil.unix_linebreaks(s), ~on='\n'));
 

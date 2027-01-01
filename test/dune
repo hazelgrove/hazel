@@ -206,8 +206,7 @@
   (alias ../scripts/test_check_test_linkage)))
 
 (cram
- (applies_to
-  (or test_slow_parse test_hazel_cli))
+ (applies_to test_slow_parse test_cli_lines test_hazel_cli)
  (deps
   ../src/CLI/cli.bc.js
   ../src/CLI/polyfill.js
@@ -230,6 +229,7 @@
  (name test-support)
  (deps
   (alias test-support-quick)
+  (alias test_cli_lines)
   (alias test_hazel_cli)))
 
 (alias
