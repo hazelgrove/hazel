@@ -656,9 +656,12 @@ let named_export =
       let (ctx, _) =
         Test_Statics_Naming.last("fun (m:{type T(a)}) -> let it = 0 in it");
       let family = Test_Statics_Naming.read(ctx, "m.T");
-      verify(arg =>
-        Typ.erase_hidden(ctx, Typ.temp(TypParamAp(family, arg)))
-      );
+      let erased = arg =>
+        Typ.erase_hidden(ctx, Typ.temp(TypParamAp(family, arg)));
+      verify(erased);
+      /* The enclosing list must not prune the search before it reaches
+         the erased application. */
+      verify(arg => Typ.temp(List(erased(arg))));
     },
   );
 
