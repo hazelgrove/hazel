@@ -757,41 +757,85 @@ let edits = (e: Exp.t) => {
       incr(next);
       it;
     };
-    let result =
-      Exp.map_term(
-        ~f_exp=
-          (continue, e) =>
-            switch (e.term) {
-            /* A deferral leaves the argument open. */
-            | EmptyHole
-            | Deferral(_) => e
-            | _ when is_next() =>
-              gone := [(Exp(e): Any.t), ...gone^];
-              {
-                ...e,
-                term: EmptyHole,
-              };
-            | _ => continue(e)
-            },
-        ~f_typ=
-          (continue, ty) =>
-            switch (ty.term) {
-            /* Lists have an unwritten element type. A deferred argument
-               keeps a parameter open and replacing it changes the arity. */
-            | Unknown(_)
-            | Deferral => ty
-            /* Visit the arguments, skipping their wrapper. */
-            | TypTuple(_) => continue(ty)
-            | _ when is_next() =>
-              gone := [(Typ(ty): Any.t), ...gone^];
-              {
-                ...ty,
-                term: Unknown(Hole(EmptyHole)),
-              };
-            | _ => continue(ty)
-            },
-        e,
-      );
+    let rec f_exp = (continue, e: Exp.t) =>
+      switch (e.term) {
+      /* A deferral leaves the argument open. */
+      | EmptyHole
+      | Deferral(_) => e
+      | _ when is_next() =>
+        gone := [(Exp(e): Any.t), ...gone^];
+        {
+          ...e,
+          term: EmptyHole,
+        };
+      | _ => continue(e)
+      }
+    and f_typ = (continue, ty: Typ.t) =>
+      switch (ty.term) {
+      /* Lists have an unwritten element type. A deferred argument
+         keeps a parameter open and replacing it changes the arity. */
+      | Unknown(_)
+      | Deferral => ty
+      /* Visit the arguments, skipping their wrapper. */
+      | TypTuple(_) => continue(ty)
+      | Sum(variants) =>
+        if (is_next()) {
+          gone := [(Typ(ty): Any.t), ...gone^];
+          {
+            ...ty,
+            term: Unknown(Hole(EmptyHole)),
+          };
+        } else {
+          /* Replacing a variant name turns it into a hole and drops its
+             payload, so record the whole variant in [gone]. */
+          let variants =
+            List.map(
+              variants,
+              ~f=
+                fun
+                | ConstructorMap.Variant(c, ann, payload) as v =>
+                  if (is_next()) {
+                    gone :=
+                      [
+                        (
+                          Typ({
+                            ...ty,
+                            term: Sum([v]),
+                          }): Any.t
+                        ),
+                        ...gone^,
+                      ];
+                    ConstructorMap.BadEntry(
+                      {
+                        term: Unknown(Hole(EmptyHole)),
+                        annotation: IdTagged.IdTag.mk_internal(ann.ids),
+                      }: Typ.t,
+                    );
+                  } else {
+                    ConstructorMap.Variant(
+                      c,
+                      ann,
+                      Option.map(~f=map_typ, payload),
+                    );
+                  }
+                | ConstructorMap.BadEntry(t) =>
+                  ConstructorMap.BadEntry(map_typ(t)),
+            );
+          {
+            ...ty,
+            term: Sum(variants),
+          };
+        }
+      | _ when is_next() =>
+        gone := [(Typ(ty): Any.t), ...gone^];
+        {
+          ...ty,
+          term: Unknown(Hole(EmptyHole)),
+        };
+      | _ => continue(ty)
+      }
+    and map_typ = ty => Typ.map_term(~f_exp, ~f_typ, ty);
+    let result = Exp.map_term(~f_exp, ~f_typ, e);
     (next^, (result, gone^));
   };
   let (n, _) = holed([]);
@@ -837,21 +881,25 @@ let removed_names = (before, gone: list(Any.t)) => {
 };
 
 /* A use can lose its implicit quantifier or start needing a type argument.
-   Compare the binder at that use with the variables in the erased parts. */
+   Compare the binder at that use before and after with the erased variables. */
 let changed_quantifier = (before, variables, exp: Info.exp, mark, ana, syn) => {
-  let affected = ty =>
+  let implicit_vars = ty =>
     switch (ImplicitQuantification.split_implicit_poly(ty)) {
-    | None => false
-    | Some((tp, _)) =>
-      List.exists(TPat.tyvars_of(tp), ~f=x =>
-        List.mem(variables, TyVar.written(x), ~equal=String.equal)
-      )
+    | None => []
+    | Some((tp, _)) => List.map(TPat.tyvars_of(tp), ~f=TyVar.written)
     };
+  let has = List.mem(~equal=String.equal);
   switch (Id.Map.find(before, Exp.rep_id(exp.user_term))) {
   | Some(Info.InfoExp(old)) =>
+    let old_vars = implicit_vars(old.syn_ty);
+    let new_vars = implicit_vars(syn);
+    let lost =
+      List.exists(variables, ~f=v => has(old_vars, v) && !has(new_vars, v));
+    let gained =
+      List.exists(variables, ~f=v => has(new_vars, v) && !has(old_vars, v));
     ConstructorStaticsHelpers.is_poly(ana)
-    && affected(old.syn_ty)
-    || affected(syn)
+    && lost
+    || gained
     && Option.is_some(
          ImplicitQuantification.type_arguments_message(
            Info.ctx_of_mark(exp, mark),
@@ -860,7 +908,7 @@ let changed_quantifier = (before, variables, exp: Info.exp, mark, ana, syn) => {
            ~ana,
            ~syn,
          ),
-       )
+       );
   | _ => false
   };
 };
@@ -1318,6 +1366,117 @@ let check_quantifier = () => {
     false,
     Id.Map.exists(marked, ~f=is_of_what_went(before, snd(erased("b")))),
   );
+  /* Erasing a in another binding cannot excuse an unrelated error on id
+     when id still keeps its own implicit poly a. */
+  let shared =
+    read(
+      "let other = fun (y : a) -> y in let id = fun (x : a) -> x in id@<Int>(1)",
+    );
+  let (before_shared, _) = StandaloneProgram.statics_and_elab(shared);
+  Alcotest.(check(list(string)))(
+    "shared before",
+    [],
+    Haz3lcore.ErrorPrint.all(before_shared),
+  );
+  let (holed_other, gone_other) =
+    List.find_exn(singles(shared), ~f=((holed, gone)) =>
+      switch (gone) {
+      | [Typ({ term: Var(x), _ })]
+          when
+            String.equal(TyVar.written(x), "a")
+            && List.is_empty(errors(holed)) =>
+        true
+      /* Filter to single type-variable erasures of [a]; any other erased form is ignored. */
+      | _ => false
+      }
+    );
+  let wrong_poly =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | TypAp(fn, _) => {
+              ...e,
+              term:
+                Asc(
+                  fn,
+                  Typ.temp(
+                    Poly(
+                      TPat.temp(Var(TyVar.of_written("c"))),
+                      Typ.temp(Atom(Bool)),
+                    ),
+                  ),
+                ),
+            }
+          /* Only the type application is replaced to check id under an incompatible poly expectation. */
+          | _ => continue(e)
+          },
+      holed_other,
+    );
+  let (poly_infos, _) = StandaloneProgram.statics_and_elab(wrong_poly);
+  let poly_marked = Id.Map.filter(poly_infos, ~f=Info.is_error);
+  Alcotest.(check(bool))(
+    "incompatible poly expectation",
+    true,
+    !Id.Map.is_empty(poly_marked),
+  );
+  Alcotest.(check(bool))(
+    "kept poly a is not lost",
+    false,
+    Id.Map.exists(
+      poly_marked,
+      ~f=is_of_what_went(before_shared, gone_other),
+    ),
+  );
+  let dropped_typap =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | TypAp(fn, _) => fn
+          /* Only the type application is stripped so id keeps its original id without type arguments. */
+          | _ => continue(e)
+          },
+      holed_other,
+    );
+  let (dropped_infos, _) = StandaloneProgram.statics_and_elab(dropped_typap);
+  let dropped_marked = Id.Map.filter(dropped_infos, ~f=Info.is_error);
+  Alcotest.(check(int))(
+    "missing type argument",
+    1,
+    Id.Map.length(dropped_marked),
+  );
+  Alcotest.(check(bool))(
+    "kept poly a is not gained",
+    false,
+    Id.Map.exists(
+      dropped_marked,
+      ~f=is_of_what_went(before_shared, gone_other),
+    ),
+  );
+};
+
+/* Replacing a sum constructor drops its payload too, so erased payload names
+   must be recorded in [gone]. */
+let check_sum_payload = () => {
+  let check_program = (name, program) => {
+    let e = read(program);
+    let (before, _) = StandaloneProgram.statics_and_elab(e);
+    Alcotest.(check(list(string)))(
+      name ++ " before",
+      [],
+      Haz3lcore.ErrorPrint.all(before),
+    );
+    check_edits(name, e, before);
+  };
+  check_program(
+    "sum payload type variable",
+    "let f = fun (x : + Ok(a)) -> x in f@<Int>(?)",
+  );
+  check_program(
+    "sum payload nested constructor",
+    "type T = + Ok(+ Inner) in fun (x : T) -> case x | Ok(Inner) => 1 end",
+  );
 };
 
 let checks = [
@@ -1352,6 +1511,11 @@ let checks = [
     "only the erased type variable loses its quantifier",
     `Quick,
     check_quantifier,
+  ),
+  Alcotest.test_case(
+    "replacing a sum constructor records its payload",
+    `Quick,
+    check_sum_payload,
   ),
   Alcotest.test_case(
     "each single edit, a pair and a triple are evaluated",
