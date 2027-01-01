@@ -119,10 +119,7 @@ let introduced_caret = (ty: Typ.t): option(string) =>
 
 let introduce_expression = (x: Typ.t): option(Exp.t) =>
   Haz3lcore.Introduce.IntroduceExp.introduce(
-    Typ.weak_head_normalize(
-      Builtins.ctx_init(Some(Operators.default_mode)),
-      x,
-    ),
+    Typ.head(Builtins.ctx_init(Some(Operators.default_mode)), x),
   )
   |> Option.map(~f=((a, _b, _c)) => a);
 
