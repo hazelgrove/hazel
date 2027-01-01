@@ -1243,6 +1243,8 @@ let argument = (ctx, ty, k: Known.t) =>
         entries,
         k,
       )
+    /* Only a product head supplies labels for the known positions of an
+       anonymous tuple. */
     | _ => None
     };
   | _ => k.at
