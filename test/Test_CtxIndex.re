@@ -621,29 +621,45 @@ let sample = ctxs => {
   List.filteri(ctxs, ~f=(i, _) => i mod step == 0);
 };
 
-let livelit_pair = () => {
-  let livelit = List.hd_exn(Livelit.livelits);
+/* Under any common bindings, probes may reuse a copy of an ordinary
+   binding but only the original livelit, even with the same callbacks. */
+let binding_identity = ((before, after, name, l: LivelitCtx.raw_livelit)) => {
+  let base = extend_all(Ctx.empty, before);
+  let context = middle => extend_all(extend_all(base, middle), after);
+  let x = var_entry(name);
   let copy = {
-    ...livelit,
-    expand: e => livelit.expand(e),
+    ...x,
+    typ: {
+      ...x.typ,
+      term: x.typ.term,
+    },
   };
-  (livelit, copy);
-};
-
-/* Adding a livelit below any common bindings changes the context. */
-let extra_livelit_differs = entries => {
-  let (livelit, copy) = livelit_pair();
-  let base = Ctx.extend(Ctx.empty, LivelitEntry(livelit));
-  let more = Ctx.extend(base, LivelitEntry(copy));
-  !Ctx.same_entries(extend_all(base, entries), extend_all(more, entries));
-};
-
-/* Changing a livelit still matters after extending both contexts alike. */
-let different_livelits = entries => {
-  let (livelit, copy) = livelit_pair();
-  let extend = l =>
-    extend_all(Ctx.extend(Ctx.empty, LivelitEntry(l)), entries);
-  !Ctx.same_entries(extend(livelit), extend(copy));
+  let other = {
+    ...l,
+    name: l.name,
+  };
+  let original = context([VarEntry(x), LivelitEntry(l)]);
+  let agrees = entries => {
+    let ctx = context(entries);
+    Ctx.same_entries(original, ctx) && Ctx.same_entries(ctx, original);
+  };
+  let differs = entries => {
+    let ctx = context(entries);
+    !Ctx.same_entries(original, ctx) && !Ctx.same_entries(ctx, original);
+  };
+  agrees([VarEntry(copy), LivelitEntry(l)])
+  && differs([VarEntry(x), LivelitEntry(other)])
+  && differs([
+       VarEntry(x),
+       LivelitEntry({
+         ...l,
+         expand: e => l.expand(e),
+       }),
+     ])
+  && differs([var(name), LivelitEntry(l)])
+  && differs([LivelitEntry(l), VarEntry(x)])
+  && differs([VarEntry(x)])
+  && differs([VarEntry(x), LivelitEntry(l), LivelitEntry(l)]);
 };
 
 let common_bindings =
@@ -652,87 +668,30 @@ let common_bindings =
     QCheck.Gen.(list_size(0 -- 8, gen_entry)),
   );
 
-let binding_law = QuickAndSlow.law(~quick=10, ~count=100);
+let binding_law =
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=1000,
+    "probe bindings distinguish sites, order and livelit identity under common extensions",
+    QCheck.quad(
+      common_bindings,
+      common_bindings,
+      QCheck.make(~print=Fn.id, gen_name),
+      QCheck.make(
+        ~print=(l: LivelitCtx.raw_livelit) => l.name,
+        QCheck.Gen.oneof_list(Livelit.livelits),
+      ),
+    ),
+    binding_identity,
+  );
 
 let tests = (
   "Ctx.Index",
   random_ctxs
-  @ binding_law(
-      "an extra livelit below common bindings changes the context",
-      common_bindings,
-      extra_livelit_differs,
-    )
-  @ binding_law(
-      "different livelits below common bindings change the context",
-      common_bindings,
-      different_livelits,
-    )
+  @ binding_law
   @ union_keeps_uses
   @ program_names_law
   @ [
-    test_case(
-      "same_entries: equal extensions of a ctx, and no others",
-      `Quick,
-      () => {
-        let ctx = Builtins.ctx_init(Some(Int));
-        let x = var_entry("x");
-        let y = var("$y");
-        let same = (es, es') =>
-          Ctx.same_entries(extend_all(ctx, es), extend_all(ctx, es'));
-        let copy = {
-          ...x,
-          typ: {
-            ...x.typ,
-            term: x.typ.term,
-          },
-        };
-        check(bool, "nothing bound", true, same([], []));
-        let (l, other) = livelit_pair();
-        let with_livelit = l => [Ctx.LivelitEntry(l)];
-        check(
-          bool,
-          "below a matching livelit",
-          false,
-          same([VarEntry(x), LivelitEntry(l)], [y, LivelitEntry(l)]),
-        );
-        check(
-          bool,
-          "same livelit",
-          true,
-          same(with_livelit(l), with_livelit(l)),
-        );
-        check(
-          bool,
-          "separate livelits",
-          false,
-          same(with_livelit(l), with_livelit(other)),
-        );
-        check(
-          bool,
-          "a copy of an entry",
-          true,
-          same([VarEntry(x), y], [VarEntry(copy), y]),
-        );
-        check(
-          bool,
-          "another order",
-          false,
-          same([VarEntry(x), y], [y, VarEntry(x)]),
-        );
-        check(
-          bool,
-          "one more",
-          false,
-          same([VarEntry(x)], [VarEntry(x), y]),
-        );
-        check(
-          bool,
-          "another binding of the name",
-          false,
-          same([VarEntry(x)], [var("x")]),
-        );
-      },
-    ),
     test_case(
       "local and builtin types keep distinct sites through shadowing",
       `Quick,
