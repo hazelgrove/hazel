@@ -32,12 +32,21 @@ let row_range =
     (
       ~measured,
       ~refractor_rows: Id.Map.t(int),
+      ~proof_rows_by_row=Util.IntMap.empty,
       id: Id.t,
       measurement: Measured.measurement,
     )
     : (int, int) => {
+  let own_rows = Id.Map.find(refractor_rows, id) |> Option.value(~default=0);
   let drawer_rows =
-    Id.Map.find(refractor_rows, id) |> Option.value(~default=0);
+    if (own_rows == 0) {
+      0;
+    } else {
+      let proof_rows =
+        Util.IntMap.find_opt(measurement.last.row, proof_rows_by_row)
+        |> Option.value(~default=0);
+      max(own_rows, proof_rows);
+    };
   let extra =
     drawer_rows == 0
       ? 0 : Measured.drawer_shift(measurement.last.row, measured);
@@ -59,7 +68,28 @@ let mk_data =
       (),
     )
     : list(ProjectorView.Model.projector_data) => {
-  let { measured, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
+  let { measured, term_data, selection_ids, drawers, _ }: CachedSyntax.t = syntax;
+  /* A short probe drawer sharing a row with a taller proof drawer must stay
+     mounted across the proof's rows so `all` keeps both in shared-line. */
+  let proof_rows_by_row =
+    Id.Map.fold(
+      drawers.proofs,
+      ~init=Util.IntMap.empty,
+      ~f=(~key as id, ~data as _, acc) =>
+      switch (
+        Id.Map.find(refractor_rows, id),
+        Measured.find_opt_by_id(id, measured),
+      ) {
+      | (Some(rows), Some(m)) =>
+        Util.IntMap.update(
+          m.last.row,
+          prev => Some(max(rows, Option.value(prev, ~default=0))),
+          acc,
+        )
+      | (None, _)
+      | (_, None) => acc
+      }
+    );
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
@@ -96,6 +126,7 @@ let mk_data =
          : row_range(
              ~measured,
              ~refractor_rows,
+             ~proof_rows_by_row,
              CachedSyntax.rows_key(id, term_data),
              measurement,
            )

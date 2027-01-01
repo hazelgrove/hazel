@@ -388,7 +388,6 @@ textarea {
   border-radius: 0.3em 1.5em 1.3em 1.3em;
   padding: 4px 8px;
   white-space: nowrap;
-  position: relative;
 }
 
 #sample-focus-bar:empty,
@@ -517,6 +516,12 @@ textarea {
 
 #sample-focus-bar .pin-icon:hover {
   filter: brightness(1.2);
+}
+
+/* Inside .title, overflow: hidden would clip the out-of-flow right: -0.75em pin. */
+#sample-focus-bar .title .pin-icon {
+  position: static;
+  scale: none;
 }
 
 #sample-focus-bar .breadcrumb-body {

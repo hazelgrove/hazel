@@ -913,6 +913,44 @@ module Drawn = {
     Alcotest.(check(int, "past the last row", 0, shown(3)));
   };
 
+  /* Scrolling past a short probe drawer that shares a row with a taller proof
+     drawer keeps both mounted so the proof keeps its shared-line column. */
+  let shared_line_viewport = () => {
+    let src = "let a = 1 in theorem two = 1 + 1 == 2 in\na";
+    let z = Test_TailProbe.zipper(src);
+    let syntax = CachedSyntax.init(z);
+    let id =
+      List.find_exn(Fuzz.drawer_sites(z), ~f=id =>
+        String.equal(Test_TailProbe.text(syntax, id), "1")
+      );
+    let ce = start(Fuzz.probes(z, [id]));
+    let proof =
+      snd(Id.Map.min_elt_exn(ce.editor.editor.syntax.drawers.proofs));
+    let ce = update(DrawerRows(proof.owner, 4), ce);
+    let node =
+      view(
+        ~visible=
+          Web.Globals.VisibleRows.{
+            first: 2,
+            last: 10,
+          },
+        ce,
+      );
+    let proof_shared =
+      H.select(
+        node,
+        ~selector=".projector.proof > .below-wrapper.shared-line",
+      );
+    Alcotest.(
+      check(
+        int,
+        "proof stays shared-line while visible",
+        1,
+        List.length(proof_shared),
+      )
+    );
+  };
+
   /* Break the expression and theorem across lines independently. */
   let columns = ((sum, between, goal)) => {
     let space = n => n == 0 ? " " : String.make(n, '\n');
@@ -2516,6 +2554,11 @@ let tests = (
       "the last row of a probe below a card",
       `Quick,
       Drawn.card_viewport,
+    ),
+    Alcotest.test_case(
+      "a proof keeps shared-line after scrolling past its shared probe",
+      `Quick,
+      Drawn.shared_line_viewport,
     ),
     Alcotest.test_case(
       "a proof on each side of a text box",
