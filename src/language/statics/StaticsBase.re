@@ -263,7 +263,7 @@ module Map = {
       switch (binding_site_of(m, ci)) {
       | Some(_) as b => b
       | None =>
-        switch (ci) {
+        switch (Info.pre_labeled_info(ci)) {
         | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ })

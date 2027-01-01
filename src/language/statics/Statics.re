@@ -6611,8 +6611,24 @@ and upat_to_info_map =
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
     /* The binding pass and the pass that records uses must give this
        entry the same site, including when a type path names it. */
-    let original =
-      IdTagged.derived(~salt="singleton-pattern", Pat.rep_id(upat), term);
+    let original = {
+      let salt = "singleton-pattern";
+      let id = Pat.rep_id(upat);
+      switch (term) {
+      | Var(_) =>
+        /* As on a copied binder, Typ.bind_local uses the occurrence for
+           paths and the written place for references in the editor. */
+        let ids = [
+          Id.derive_implicit(~salt, id),
+          ...Option.to_list(IdTagged.place(upat)),
+        ];
+        IdTagged.mk_internal(
+          MPat.renamed_ids(IdTagged.ids(upat), ids),
+          term,
+        );
+      | _ => IdTagged.derived(~salt, id, term)
+      };
+    };
     /* In a tuple of each inner label */
     let within = (~f, x) => List.fold_right(inner_labels, ~init=x, ~f);
     let singleton = p =>
