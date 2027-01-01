@@ -120,9 +120,36 @@ let waiting_row_aria_description = () => {
   );
 };
 
+let buttons_keep_focus = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let globals = Globals.Model.init();
+  let panel =
+    SettingsPanel.view(
+      ~globals={
+        ...globals,
+        inject_global: _ => Virtual_dom.Vdom.Effect.Ignore,
+      },
+      ~editors_inject=_ =>
+      Virtual_dom.Vdom.Effect.Ignore
+    )
+    |> H.unsafe_convert_exn;
+  List.iter(
+    [
+      ".settings-section-header",
+      ".settings-toggle",
+      ".segment",
+      ".settings-button",
+    ],
+    ~f=selector =>
+    H.select_first_exn(panel, ~selector)
+    |> FakePage.check_mousedown_keeps_focus
+  );
+};
+
 let tests = (
   "SettingsPanel",
   [
+    test_case("buttons preserve focus", `Quick, buttons_keep_focus),
     test_case("settings saved before the panel load", `Quick, old_blob),
     test_case(
       "view: waiting toggle sets aria-description and title",

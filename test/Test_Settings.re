@@ -291,7 +291,13 @@ let evaluation_requests = (actions: list(Settings.Update.t)): list(int) => {
       ~settings=settings.core,
       ~is_edited=false,
       ~statics_mode=StaticsMode.Force,
-      ~queue_worker=Some(_ => incr(requests)),
+      ~queue_worker=
+        Some(
+          _ => {
+            incr(requests);
+            WorkerClient.new_request_id();
+          },
+        ),
       ~stitch=x => x,
       cell,
     );
@@ -464,7 +470,13 @@ let resume_during_debounce = (~edit, on: Settings.Model.t, action) => {
       ~settings=settings.core,
       ~is_edited,
       ~statics_mode,
-      ~queue_worker=Some(req => requests := [req.expr, ...requests^]),
+      ~queue_worker=
+        Some(
+          req => {
+            requests := [req.expr, ...requests^];
+            WorkerClient.new_request_id();
+          },
+        ),
       ~stitch=Fn.id,
       cell,
     );
