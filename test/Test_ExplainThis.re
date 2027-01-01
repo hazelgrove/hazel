@@ -2293,6 +2293,7 @@ let funap_let_and_pat_explanations = () => {
     text(
       fun
       | InfoExp({ user_term: { term: Let(_), _ }, _ }) => true
+      /* Only the enclosing let explains the definition. */
       | _ => false,
     ),
   );
