@@ -1043,7 +1043,25 @@ let map_dependencies_at = (~f) => {
     | Parens(p)
     | Projector(_, p)
     | Path(Narrow(p, _)) => owner(~call, up, p, labels)
-    | _ => None
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | TypeMember(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Deferral
+    | Label(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | Sig(_)
+    | Path(Select(_) | Literal(_) | Hidden(_) | This) => None
     };
   map_refs_out(
     ~f=
