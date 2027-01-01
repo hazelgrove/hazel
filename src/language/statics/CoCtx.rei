@@ -8,6 +8,7 @@ type t = Util.VarMap.t_(list(entry));
 let empty: t;
 let mk: (Ctx.t, Ctx.t, t) => t;
 let union: list(t) => t;
+let program_names: (t, t) => t;
 let singleton: (string, Util.Id.t, Typ.t) => t;
 let meet: (Ctx.t, list(entry)) => Typ.t;
 let contains_hole: t => bool;

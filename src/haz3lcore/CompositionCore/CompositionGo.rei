@@ -60,7 +60,6 @@ module Local: {
     let materialize: (~before: Zipper.t, Zipper.t) => Zipper.t;
     let materialize_and_normalize: (~before: Zipper.t, Zipper.t) => Zipper.t;
     let reserved_words: list(Language.Token.t);
-    let identifier_words: string => list(string);
     let find_reserved_binder: string => option(string);
     let reserved_word_note: string => string;
     let max_chunk_chars: int;

@@ -11,6 +11,7 @@ type failure =
   | FailUnbox(specced, Drv.Any.cls)
   | FailTest(map, RuleSpec.test);
 exception Unreachable;
+let go_spec: ((map, list(failure)), specced) => (map, list(failure));
 let go_test: (map, RuleSpec.test) => option(failure);
 type res = list(failure);
 let all_partial_correct: res => option(specced);

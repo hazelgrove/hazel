@@ -66,7 +66,7 @@ let set_focus_index = (~globals: Globals.t, i: int, _) =>
 /* Remove a pin by toggling it off */
 let unpin = (~globals: Globals.t, pinned_stack: CallStack.t, _) =>
   globals.inject_global(
-    ActiveEditor(Project(SampleFocus(TogglePin(pinned_stack, None)))),
+    ActiveEditor(Project(SampleFocus(TogglePin(pinned_stack)))),
   );
 
 /* Walk up the call stack from a given index to find the nearest frame
@@ -164,6 +164,7 @@ let get_param_target =
 /* Windowed breadcrumb display: when the call stack has more entries than
  * fit in the available space, we show entry 0 (outermost call), a sliding
  * window around the focused entry, and ellipsis markers for collapsed ranges.
+ * If even that is too wide, keep the focused call alone.
  *
  * The window slides as the user navigates with arrow keys or clicks. */
 type visible_item =
@@ -198,20 +199,13 @@ let visible_char_cost =
 let bar_overhead_chars = 20;
 
 let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
-  if (n == 0) {
-    [];
-  } else if (n <= cap) {
+  if (n <= cap) {
     List.init(n, ~f=i => Entry(i));
-  } else if (cap <= 0) {
-    [];
-  } else if (cap == 1) {
-    [Entry(0)];
-  } else if (cap == 2) {
-    [Entry(0), Ellipsis];
   } else {
-    /* cap >= 3, n > cap */
-    let effective_focus = max(focus, 0);
-    if (effective_focus <= cap - 2) {
+    let effective_focus = min(n - 1, max(focus, 0));
+    if (cap < 3) {
+      [Entry(effective_focus)];
+    } else if (effective_focus <= cap - 2) {
       /* Case A: Focus near start — right ellipsis only */
       List.init(cap - 1, ~f=i => Entry(i)) @ [Ellipsis];
     } else if (effective_focus >= n - (cap - 2)) {
@@ -249,24 +243,22 @@ let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
     };
   };
 
-/* Find the largest cap where the selected entries fit within the budget.
- * Searches from n down to 3 — since higher cap always means more characters,
- * the first cap that fits is optimal. */
-let compute_dynamic_cap =
-    (~names: array(string), ~focus: int, ~budget: int): int => {
+/* Try the whole stack, then shorter windows. A partial path needs at
+   least three slots for the outer call, an ellipsis and the focus.
+   At top level (focus -1) the outer call is the first jump target. */
+let fit_calls = (~names, ~focus, ~budget) => {
   let n = Array.length(names);
-  let rec find = (cap: int): int =>
-    if (cap <= 2) {
-      max(1, min(3, n));
+  let rec fit = cap => {
+    let items = compute_visible(~n, ~focus, ~cap);
+    if (cap <= 1 || visible_char_cost(items, names) <= budget) {
+      items;
     } else {
-      let items = compute_visible(~n, ~focus, ~cap);
-      if (visible_char_cost(items, names) <= budget) {
-        cap;
-      } else {
-        find(cap - 1);
-      };
+      fit(cap - 1);
     };
-  find(n);
+  };
+  /* Every item costs at least its separator. Bound the search by the
+     pane even for a recursive call stack thousands of frames deep. */
+  fit(min(n, max(1, budget / separator_chars)));
 };
 
 /* Keyboard handler for navigation */
@@ -285,8 +277,8 @@ let key_handler =
   | D("ArrowLeft") =>
     /* Move to shallower level (toward top-level) */
     let new_index = max(-1, index - 1);
-    /* stash screen-y before dispatch for reflow compensation; only on an
-       actual index change (else an arrow at the clamp re-snaps the viewport) */
+    /* follow the indicated sample after the render; only on an actual
+       index change (else an arrow at the clamp re-snaps the viewport) */
     if (new_index != index) {
       SampleAnchor.capture();
     };
@@ -314,6 +306,12 @@ let key_handler =
   };
 };
 
+/* The measured bar can change width without another editor action.
+   Only a rendered stack has a window of calls to fit again. */
+let fitted_at = ref(None: option(int));
+let needs_reflow = () =>
+  Option.exists(fitted_at^, ~f=width => width != JsUtil.focus_bar_width());
+
 /* Main view function */
 let view =
     (
@@ -322,7 +320,8 @@ let view =
       ~info_map: Statics.Map.t,
       ~indicated_id as _: option(Id.t),
     )
-    : Node.t =>
+    : Node.t => {
+  fitted_at := None;
   /* Hide when call stack is empty, unless auto-probe mode keeps bar visible */
   if (refractors.sample_focus.call_stack == []
       && globals.settings.autoprobe_mode == AutoProbe.Off) {
@@ -362,15 +361,10 @@ let view =
       );
 
     /* Compute dynamic capacity based on actual bar width and entry names */
-    let bar_width_px =
-      try(
-        Js_of_ocaml.Dom_html.getElementById("sample-focus-bar")##.clientWidth
-      ) {
-      | _ => 600
-      };
+    let bar_width_px = Util.JsUtil.focus_bar_width();
     let available_chars =
       int_of_float(
-        float_of_int(bar_width_px) /. globals.font_metrics.col_width,
+        float_of_int(bar_width_px) /. globals.live.font_metrics.col_width,
       );
     let budget = available_chars - bar_overhead_chars;
 
@@ -450,10 +444,16 @@ let view =
         div(
           ~attrs=[
             Attr.classes(entry_classes),
-            Attr.title(entry_tooltip),
+            Attr.title(display_text ++ " — " ++ entry_tooltip),
             Attr.on_pointerdown_js_of_ocaml(on_entry_click),
           ],
-          pin_icon @ [text(display_text)],
+          pin_icon
+          @ [
+            span(
+              ~attrs=[Attr.class_("breadcrumb-name")],
+              [text(display_text)],
+            ),
+          ],
         );
 
       let sep_ghost = i > index + 1;
@@ -489,9 +489,8 @@ let view =
           ),
         ];
       } else {
-        let n = List.length(call_stack);
-        let cap = compute_dynamic_cap(~names, ~focus=index, ~budget);
-        let visible = compute_visible(~n, ~focus=index, ~cap);
+        fitted_at := Some(bar_width_px);
+        let visible = fit_calls(~names, ~focus=index, ~budget);
         List.concat_map(
           ~f=
             item =>
@@ -597,3 +596,4 @@ let view =
       ],
     );
   };
+};

@@ -16,6 +16,7 @@ let non_drv_sorts: list(Sort.t) = [
   Mod,
   Sig,
   MPat,
+  Hyp,
 ];
 
 let sort_strings = () =>
@@ -26,24 +27,6 @@ let sort_strings = () =>
       check(string, "class_of is show", Sort.show(s), Sort.class_of(s));
     },
   );
-
-let syntax_error_sorts = () => {
-  let is = Mark.is_syntax_error;
-  check(bool, "Exp BadToken", true, is(Exp, [BadToken("$")]));
-  check(bool, "Pat IsMulti", true, is(Pat, [IsMulti]));
-  check(bool, "Exp type error", false, is(Exp, [Free("x")]));
-  check(bool, "Typ parse failure", true, is(Typ, [TypParseFailure]));
-  check(bool, "Typ BadToken", true, is(Typ, [Free("x"), BadToken("$")]));
-  /* The remaining sorts never count as syntax errors, whatever the marks. */
-  List.iter([Sort.Any, TPat, Rul, Mod, Sig, MPat, Drv(Exp)], ~f=s =>
-    check(
-      bool,
-      Sort.show(s) ++ " never",
-      false,
-      is(s, [BadToken("$"), IsMulti, TypParseFailure]),
-    )
-  );
-};
 
 let irrefutable = () => {
   open Coverage.Constraint;
@@ -77,7 +60,7 @@ let color_lightness = () => {
   );
 };
 
-let bad_entry_ignored = () => {
+let bad_entries = () => {
   let arrow =
     Typ.temp(
       Arrow(Typ.temp(Atom(Int)), Typ.temp(Var(TyVar.of_written("a")))),
@@ -104,8 +87,8 @@ let bad_entry_ignored = () => {
   );
   check(
     list(string),
-    "free_variables skips BadEntry and nullary ctrs",
-    ["x"],
+    "free_variables has those of a BadEntry, and none of a nullary ctr",
+    ["x", "x"],
     ConstructorMap.free_variables(
       _ => ["x"],
       [
@@ -171,6 +154,24 @@ let constructor_map_pairs = () => {
   check(bool, "equal: bad entries", true, eq([bad(1)], [bad(1)]));
   check(bool, "equal: other bad", false, eq([bad(1)], [bad(2)]));
   check(bool, "equal: other ctr", false, eq([a(None)], [b(None)]));
+  /* The order doesn't matter, and of a repeated constructor's entries only
+     the first counts, whether or not the two list them in the same order. */
+  let one_two = [a(Some(1)), b(Some(2))];
+  check(bool, "equal: other order", true, eq(one_two, List.rev(one_two)));
+  let repeated = x => [a(Some(1)), a(Some(x)), b(None)];
+  check(bool, "equal: repeated", true, eq(repeated(2), repeated(3)));
+  check(
+    bool,
+    "equal: repeated, other order",
+    true,
+    eq(repeated(2), [b(None), ...List.take(repeated(3), 2)]),
+  );
+  check(
+    bool,
+    "equal: repeated, other first",
+    false,
+    eq(repeated(2), [a(Some(4)), a(Some(2)), b(None)]),
+  );
   let meet =
     ConstructorMap.meet(Int.equal, (x, y) => x == y ? Some(x) : None);
   check(
@@ -250,7 +251,9 @@ let info_kind: Info.t => string =
   | InfoTPat(_) => "tpat"
   | InfoMod(_) => "mod"
   | InfoSig(_) => "sig"
+  | InfoHyp(_) => "hyp"
   | InfoMPat(_) => "mpat"
+  | InfoLabel(_) => "label"
   | Secondary(_) => "secondary"
   | InfoDrv(_) => "drv";
 
@@ -373,10 +376,12 @@ let info_classes_modules = () => {
         | InfoMod(_)
         | InfoSig(_)
         | InfoMPat(_) => true
+        | InfoHyp(_)
         | InfoExp(_)
         | InfoPat(_)
         | InfoTyp(_)
         | InfoTPat(_)
+        | InfoLabel(_)
         | Secondary(_)
         | InfoDrv(_) => false,
     );
@@ -388,15 +393,15 @@ let info_classes_modules = () => {
     |> List.dedup_and_sort(~compare=String.compare),
   );
   check(
-    bool,
-    "module infos are never errors",
-    false,
-    List.exists(module_infos, ~f=Info.is_error),
+    list(string),
+    "of module infos, only the broken signature item is an error",
+    ["Sig"],
+    List.filter(module_infos, ~f=Info.is_error) |> List.map(~f=Info.class_of),
   );
 };
 
-/* has_fun_up_to_aliases looks through an alias into a sum, where only a
-   constructor carrying a function counts. */
+/* fun_in looks through an alias into a sum, where only a constructor
+   carrying a function counts. */
 let sum_up_to_aliases = () => {
   module F = IdTagged.FreshGrammar;
   let arrow = F.Typ.arrow(F.Typ.int(), F.Typ.int());
@@ -404,7 +409,7 @@ let sum_up_to_aliases = () => {
   let sum = (entries): Typ.t => Typ.temp(Sum(entries));
   let ctx =
     Ctx.extend_alias(Ctx.empty, TyVar.of_written("F"), Id.mk(), arrow);
-  let has = Typ.has_fun_up_to_aliases(ctx);
+  let has = ty => Option.is_some(Typ.fun_in(ctx, ty));
   check(
     bool,
     "BadEntry arrow",
@@ -437,7 +442,7 @@ let sum_up_to_aliases = () => {
   );
 };
 
-/* ReusePass.update_reuse_map_after_effects: only a pattern match binds;
+/* EvaluatorState.update_reuse_map_after_effects: only a pattern match binds;
    every other effect leaves the reuse map as it was. */
 let reuse_effects = () => {
   module F = IdTagged.FreshGrammar;
@@ -451,7 +456,7 @@ let reuse_effects = () => {
       ~reuse_map=IncrEval.empty_reuse_map,
     );
   let fold = (~rhs_reused=_ => true, effects) =>
-    ReusePass.update_reuse_map_after_effects(
+    EvaluatorState.update_reuse_map_after_effects(
       ~rhs_reused,
       ~reuse_map=seeded,
       effects,
@@ -461,7 +466,11 @@ let reuse_effects = () => {
       bool,
       name,
       true,
-      IncrEval.equal_reuse_map(seeded, fold(effects)),
+      IncrEval.equal_reuse_map(
+        ~same_typ=Equality.syntactic_with_annotations.typ,
+        seeded,
+        fold(effects),
+      ),
     );
   same("no effects", []);
   same(
@@ -470,7 +479,7 @@ let reuse_effects = () => {
       RecordTest({
         exp: rhs,
         status: TestStatus.Pass,
-        hint: "",
+        hint: None,
       }),
     ],
   );
@@ -494,7 +503,11 @@ let reuse_effects = () => {
     bool,
     "pattern match binds x",
     false,
-    IncrEval.equal_reuse_map(seeded, fold([pat_match])),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      seeded,
+      fold([pat_match]),
+    ),
   );
   List.iter([true, false], ~f=reused =>
     check(
@@ -502,6 +515,7 @@ let reuse_effects = () => {
       "pattern match binds as update_maps_after_binding",
       true,
       IncrEval.equal_reuse_map(
+        ~same_typ=Equality.syntactic_with_annotations.typ,
         bind(reused),
         fold(
           ~rhs_reused=id => Id.equal(id, DHExp.rep_id(rhs)) && reused,
@@ -511,7 +525,7 @@ let reuse_effects = () => {
             RecordTest({
               exp: rhs,
               status: Fail,
-              hint: "",
+              hint: None,
             }),
           ],
         ),
@@ -524,10 +538,9 @@ let tests = (
   "ExhaustiveLanguage",
   [
     test_case("Sort.to_string/class_of", `Quick, sort_strings),
-    test_case("Mark.is_syntax_error by sort", `Quick, syntax_error_sorts),
     test_case("Constraint.is_irrefutable", `Quick, irrefutable),
     test_case("BuiltinsColor.lightness", `Quick, color_lightness),
-    test_case("Sum BadEntry ignored", `Quick, bad_entry_ignored),
+    test_case("A sum's bad entries", `Quick, bad_entries),
     test_case(
       "ConstructorMap pairwise matches",
       `Quick,
@@ -539,7 +552,7 @@ let tests = (
       `Quick,
       info_classes_modules,
     ),
-    test_case("Typ.has_fun_up_to_aliases sums", `Quick, sum_up_to_aliases),
-    test_case("ReusePass effect fold", `Quick, reuse_effects),
+    test_case("Typ.fun_in sums", `Quick, sum_up_to_aliases),
+    test_case("EvaluatorState effect fold", `Quick, reuse_effects),
   ],
 );

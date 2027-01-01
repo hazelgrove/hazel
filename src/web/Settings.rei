@@ -50,6 +50,7 @@ module Model: {
   type persistent = t;
 };
 module Store: {
+  exception Unsupported_format(string);
   type t = Model.persistent;
   let pp: (Ppx_deriving_runtime.Format.formatter, t) => unit;
   let show: t => string;
@@ -61,7 +62,6 @@ module Store: {
   let key: Store.key;
   let key_string: string;
   let serialize: t => string;
-  let deserialize: (string, t) => t;
   let save: t => unit;
   let reset: unit => t;
   let load: unit => t;
@@ -92,6 +92,7 @@ module Update: {
     | Statics
     | Dynamics
     | ProbeAll
+    | IncrementalEval
     | AutoReindent
     | FormatShortcut(Language.CoreSettings.FormatShortcut.t)
     | SelectionChunkiness
@@ -106,6 +107,7 @@ module Update: {
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
+    | ShowImplicitQuantifiers
     | FlipAnimations
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
