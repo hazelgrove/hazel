@@ -995,26 +995,15 @@ let test_edit_while_running_keeps_what_finished = (): test_case(_) =>
       let calculate = (exp, model) => {
         let queued = ref(None);
         let model =
-          Web.EvalResult.Update.calculate(
+          Test_EvalResult.calculate(
             ~settings,
             ~queue_worker=Some(value => queued := Some(value)),
-            ~is_edited=true,
-            Haz3lcore.CachedStatics.init_from_term(
-              ~settings,
-              ~is_dynamic_term=false,
-              exp,
-            ),
             model,
+            exp,
           );
         (model, queued^);
       };
-      let update = (action, model) =>
-        Web.EvalResult.Update.update(
-          ~settings=Web.Settings.Model.init,
-          action,
-          model,
-        ).
-          model;
+      let update = Test_EvalResult.update_result;
       let edited =
         Test_Evaluator_Incremental.replace_int_lit(~from=18, ~to_=1, exp);
       let (page, first) = calculate(exp, Web.EvalResult.Model.init);

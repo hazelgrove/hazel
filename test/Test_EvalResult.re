@@ -178,14 +178,23 @@ let check_result_hidden_by_settings = () => {
   );
 };
 
-let calculate = (~queue_worker=None, model, term) => {
-  open Language;
-  let settings = {
-    ...CoreSettings.off,
-    statics: true,
-    elaborate: true,
-    dynamics: true,
-  };
+let update_result = (action, model) =>
+  Web.EvalResult.Update.update(
+    ~settings=Web.Settings.Model.init,
+    action,
+    model,
+  ).
+    model;
+
+let evaluation_settings = {
+  ...Language.CoreSettings.off,
+  statics: true,
+  elaborate: true,
+  dynamics: true,
+};
+
+let calculate =
+    (~settings=evaluation_settings, ~queue_worker=None, model, term) => {
   Web.EvalResult.Update.calculate(
     ~settings,
     ~queue_worker,
@@ -408,15 +417,7 @@ let test_superseded_evaluation = () => {
       ~queue_worker=Some(request => requests := [request, ...requests^]),
     );
   let update = (model, term, action) =>
-    calculate(
-      Web.EvalResult.Update.update(
-        ~settings=Web.Settings.Model.init,
-        action,
-        model,
-      ).
-        model,
-      term,
-    );
+    calculate(update_result(action, model), term);
   let last_request = (): WorkerServer.Request.value => List.hd_exn(requests^);
   let start = () => {
     let { expr, eval_info_map, prev }: WorkerServer.Request.value =
@@ -489,13 +490,7 @@ let test_superseded_evaluation = () => {
   /* The worker never sends an empty update. A nonempty one would replace
      the cache if accepted while waiting for an ack or after a result. */
   let check_late = (msg, model: Web.EvalResult.Model.t) => {
-    let late =
-      Web.EvalResult.Update.update(
-        ~settings=Web.Settings.Model.init,
-        MergeStreamingEval(stream),
-        model,
-      ).
-        model;
+    let late = update_result(MergeStreamingEval(stream), model);
     check(bool, msg, true, phys_equal(model, late));
   };
   check_late("ignores a stream before acknowledgement", superseding);
