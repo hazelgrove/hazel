@@ -625,7 +625,6 @@ let named_export =
     "a checked export keeps the sign of zero in a type alias argument",
     `Quick,
     () => {
-      let (mk_mod, read) = checked_export();
       let name = Typ.temp(Var(TyVar.of_written("Tag")));
       let make = x => {
         let called: IdTagged.IdTag.called = {
@@ -636,18 +635,30 @@ let named_export =
           List(IdTagged.with_called([called], Typ.temp(Atom(Int)))),
         );
       };
-      let a = make(0.0);
-      let b = make(-0.0);
-      check(
-        int,
-        "same polymorphic key",
-        0,
-        Poly.compare(mk_mod(a), mk_mod(b)),
+      let verify = wrap => {
+        let (mk_mod, read) = checked_export();
+        let a = wrap(make(0.0));
+        let b = wrap(make(-0.0));
+        check(
+          int,
+          "same polymorphic key",
+          0,
+          Poly.compare(mk_mod(a), mk_mod(b)),
+        );
+        let same = Typ.equal_with_annotations;
+        check(bool, "different arguments", false, same(a, b));
+        check(bool, "first +0.0", true, same(a, read(mk_mod(a))));
+        check(bool, "then -0.0", true, same(b, read(mk_mod(b))));
+      };
+      verify(Fn.id);
+      /* Erasing m.T keeps the application for rechecking, including
+         the name of the element in its argument. */
+      let (ctx, _) =
+        Test_Statics_Naming.last("fun (m:{type T(a)}) -> let it = 0 in it");
+      let family = Test_Statics_Naming.read(ctx, "m.T");
+      verify(arg =>
+        Typ.erase_hidden(ctx, Typ.temp(TypParamAp(family, arg)))
       );
-      let same = Typ.equal_with_annotations;
-      check(bool, "different arguments", false, same(a, b));
-      check(bool, "first +0.0", true, same(a, read(mk_mod(a))));
-      check(bool, "then -0.0", true, same(b, read(mk_mod(b))));
     },
   );
 

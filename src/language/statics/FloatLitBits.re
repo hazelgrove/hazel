@@ -93,13 +93,19 @@ let once = (table, acc: acc, node, visit) =>
 
 /* An expanded type can still be shown by a name like Tag(f(-0.0).T).
    Its arguments matter even if the expansion never uses its parameter. */
-let names_hold_terms =
-  TypWalk.somewhere(~in_names=true, t =>
-    List.exists(TypWalk.in_names_of(t), ~f=TermBase.holds_other_terms)
+let metadata_may_hold_terms =
+  TypWalk.somewhere(~in_names=true, (t: TermBase.typ_t) =>
+    switch (t.term) {
+    /* TypWalk.parts stops at erasure. Let the fold check the retained
+       path itself, since its type arguments can still have names. */
+    | Unknown(Erased(_)) => true
+    /* Any type can carry a name, independently of its constructor. */
+    | _ => List.exists(TypWalk.in_names_of(t), ~f=TermBase.holds_other_terms)
+    }
   );
 
 let rec typ = (children, acc: acc, t) =>
-  if (TermBase.holds_other_terms(t) || names_hold_terms(t)) {
+  if (TermBase.holds_other_terms(t) || metadata_may_hold_terms(t)) {
     once(
       acc.seen_typs,
       acc,
