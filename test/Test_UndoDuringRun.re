@@ -476,15 +476,20 @@ let cells_that_go = {
 let tests = (
   "Undo during a run",
   [
-    /* An import cancels what runs only once the file is read. */
+    /* An import cancels what runs, and ends the undo history, only once the
+       file is read. */
     test_case("An unreadable import leaves the run alone", `Quick, () =>
       with_page((page, ~run as _, ~finish) => {
         type_(page, "1 + 1");
         refresh(page);
         let in_flight = () => Option.is_some(WorkerClient.latest_request^);
         check(bool, "in flight before", true, in_flight());
+        let steps = () => undo_len(history(page));
+        let before = steps();
         act(page, Globals(FinishImportAll(Some("("))));
         check(bool, "in flight after", true, in_flight());
+        check(bool, "there is something to undo", true, before > 0);
+        check(int, "and still is", before, steps());
         finish();
         check_shown("finished", ("1 + 1", "2"), page);
       })
