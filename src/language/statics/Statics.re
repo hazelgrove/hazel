@@ -6463,7 +6463,9 @@ and upat_to_info_map =
       label_inference,
       inferred_label,
     };
-    (info, elab_term, add_info(Pat.info_ids(user_term), InfoPat(info), m));
+    /* Only a written tuple owns `=` tiles. The inferred label in
+       user_term has no tile to carry another copy of this info. */
+    (info, elab_term, add_info(Pat.info_ids(upat), InfoPat(info), m));
   };
   let constructor = (~qualified=?, ~typ_co_ctx=CoCtx.empty, ctr, ty, m) => {
     let (syn_ctr, cms_ctr) =
@@ -6566,8 +6568,10 @@ and upat_to_info_map =
                 List.filter(info.warnings, ~f=(Pat(UnusedVar(x))) =>
                   !String.equal(name, x)
                 );
+              /* The variable owns just its binding tile, even if the
+                 inferred pattern in its info is a tuple. */
               add_info(
-                Pat.info_ids(info.user_term),
+                [id],
                 InfoPat({
                   ...info,
                   co_ctx,
@@ -6648,14 +6652,15 @@ and upat_to_info_map =
     };
     let (entry, entry_elab, m) =
       go(~ana=entry_ty, ~duplicate_bindings, original, m);
-    /* The cursor is on the pattern as written, whose marks are those of the
-       entry. They are recorded there, below, and not also on the entry. */
+    /* Record marks and warnings once, on the written pattern. A use
+       in a sibling's type clears the warning there (in_pattern). */
     let m =
       add_info(
         Pat.info_ids(original),
         InfoPat({
           ...entry,
           marks: [],
+          warnings: [],
         }),
         m,
       );
@@ -6667,6 +6672,7 @@ and upat_to_info_map =
         ~rule_ty=singleton_type(entry.ty),
         ~syn_ty=singleton_type(entry.syn_ty),
         ~marks=entry.marks,
+        ~warnings=entry.warnings,
         ~message=entry.message,
         ~typ_co_ctx=entry.typ_co_ctx,
         ~probe_targets=entry.probe_targets,
