@@ -291,6 +291,16 @@ let tests = (
       [(IsRecursive("f"), false)],
     ),
     test_predicates(
+      "A quoted reference does not apply the name",
+      "of_alfa_exp $e end",
+      [(VarApplied("$e"), false)],
+    ),
+    test_predicates(
+      "A direct call applies the same name",
+      "$e(1)",
+      [(VarApplied("$e"), true)],
+    ),
+    test_predicates(
       "An ascription on the callee leaves the application",
       "(f : Int -> Int)(1)",
       [(VarApplied("f"), true)],

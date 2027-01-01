@@ -203,6 +203,8 @@ let var_applied = (name: string, uexp: Exp.t): bool => {
     | Ap(_, fn, _)
     | TypAp(fn, _)
     | DeferredAp(fn, _) when is_var(name, fn) => e
+    /* A derivation uses its quoted names without calling them. */
+    | DrvQuote(_) => hole(e)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -210,7 +212,6 @@ let var_applied = (name: string, uexp: Exp.t): bool => {
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | DrvQuote(_)
     | ListLit(_)
     | Constructor(_)
     | Fun(_)
