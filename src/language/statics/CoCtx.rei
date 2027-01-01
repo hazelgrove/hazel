@@ -19,4 +19,5 @@ let singleton: (string, Util.Id.t, Typ.t) => t;
 let meet: (Ctx.t, list(entry)) => Typ.t;
 let contains: (t, Var.t) => bool;
 let has_any: (t, list(Var.t)) => bool;
+let bindings: (Ctx.t, t) => Binding.s;
 let of_bindings: Binding.s => t;
