@@ -265,11 +265,16 @@ let update_autoprobe =
         )
       }
     | Caret =>
-      let current_def = current_toplevel_def(info_map, z);
+      /* Statics can lag an edit; ignore anchors from stale info_map whose
+         syntax was just deleted so autoprobe_target does not retain them. */
+      let live = ProbePerform.live_target(~syntax);
+      let current_def =
+        current_toplevel_def(info_map, z) |> Option.filter(~f=live);
       /* Function-sugar: also anchor the param patterns so params are probed on the header line(s). */
       let current_params =
         Option.value_map(current_def, ~default=[], ~f=def_id =>
           ProbePerform.function_sugar_param_anchors(info_map, def_id)
+          |> List.filter(~f=live)
         );
       let anchors = Option.to_list(current_def) @ current_params;
       /* def body carries cursor following (gated on auto_focus); the param anchor is added without it, keeping focus on the body's first sample. */
@@ -336,6 +341,71 @@ let update_autoprobe =
         ...r,
         autoprobe_target: current_anchors,
       }
+    );
+  };
+};
+
+let tail_id = (syntax: CachedSyntax.t) => syntax.last_expression;
+
+/* the ⇓ toggle: one probe on the last expression, an open drawer with no
+   marks on the code. it follows the expression as it changes; a previous
+   anchor the auto-probe still holds goes back to a plain probe */
+let update_tail =
+    (
+      ~on: bool,
+      ~syntax: CachedSyntax.t,
+      ~info_map: Statics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t => {
+  let target = on ? tail_id(syntax) : None;
+  let prev = z.refractors.tail_target;
+  /* its entry keeps the drawer's own state (a menu, a rich view) */
+  let placed =
+    switch (target) {
+    | Some(id) =>
+      /* A manual probe takes precedence. Rebuild if adding one left
+         both entries at this site, or removing it left neither. */
+      !
+        Bool.equal(
+          Id.Map.mem(z.refractors.multis.ephemerals, id),
+          List.Assoc.mem(z.refractors.manuals, ~equal=Id.equal, id),
+        )
+    | None => true
+    };
+  if (Option.equal(Id.equal, target, prev) && placed) {
+    z;
+  } else {
+    let z =
+      Zipper.update_refractors(z, r =>
+        {
+          ...r,
+          tail_target: target,
+        }
+      )
+      |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map);
+    Zipper.update_ephemerals(
+      eph => {
+        let eph =
+          switch (prev) {
+          | Some(old)
+              when
+                !Option.equal(Id.equal, Some(old), target)
+                && Id.Map.mem(eph, old) =>
+            Id.Map.set(eph, ~key=old, ~data=Refractors.mk_entry(Probe))
+          | _ => eph
+          };
+        switch (target) {
+        | Some(id) when Id.Map.mem(eph, id) =>
+          Id.Map.set(
+            eph,
+            ~key=id,
+            ~data=Refractors.mk_entry(~model=ProbeProj.tail_model, Probe),
+          )
+        | _ => eph
+        };
+      },
+      z,
     );
   };
 };

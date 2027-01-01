@@ -8,6 +8,9 @@
    part of it, and two objects that are alike are two keys. */
 type t('k, 'a);
 
+/* Whether the runtime supports JS object identity tables. */
+let on_js: bool;
+
 /* Costs nothing until something is asked of it. */
 let create: unit => t('k, 'a);
 let find: (t('k, 'a), 'k) => option('a);

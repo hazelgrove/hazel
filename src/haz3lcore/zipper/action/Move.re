@@ -90,13 +90,87 @@ let local = (chunkiness: Action.chunkiness, d: Direction.t, z: t): option(t) => 
   };
 };
 
+/* The caret at the start (Left) or end (Right) of the program: the zipper
+   that moving a token at a time until it gets there ends at, built outright.
+   Each of those steps is a Zipper.move, which reassembles what it passes, so
+   walking is quadratic in the length of the program. Test_Move checks the two
+   agree. As with the walk, a caret already there leaves [z] as it was. */
+let to_extreme = (d: Direction.t, z: t): t => {
+  let unselected = unselect(z);
+  let { siblings, ancestors }: Relatives.t = unselected.relatives;
+  let there =
+    List.is_empty(ancestors)
+    && List.is_empty((d == Left ? fst : snd)(siblings));
+  /* Except that a caret inside the first token moves out of it. */
+  there && (unselected.caret == Outer || d == Right)
+    ? z
+    /* unselect_and_zip reassembles; Zipper.zip would keep a multi-shard
+       tile split when directional_unselect popped its closing shard to
+       keep an Inner caret on its right. */
+    : {
+      ...Zipper.unzip(~direction=d, Zipper.unselect_and_zip(unselected)),
+      selection: unselected.selection,
+      refractors: z.refractors,
+    };
+};
+
+/* A complete token cannot join a sibling. Cross it if its characters
+   advance on one row and its far edge reaches or falls short of the goal.
+   Grout and line breaks have no inner caret, even when a break spans
+   reserved rows. Leave any overshoot to ByChar. */
+let towards = (~measured, ~goal, d: Direction.t, z: t) => {
+  let before_goal = p =>
+    Piece.is_complete(p)
+    && (Option.is_some(Piece.token_of(p)) || Piece.is_grout(p))
+    && {
+      let Measured.{ origin, last } = Measured.find_p(p, measured);
+      (origin.row == last.row ? origin.col < last.col : Piece.is_linebreak(p))
+      && (
+        switch (d) {
+        | Left => Point.compare(goal, origin) <= 0
+        | Right => Point.compare(last, goal) <= 0
+        }
+      );
+    };
+  let (l, r) = z.relatives.siblings;
+  switch (z.caret, z.selection.content) {
+  | (Outer, []) =>
+    let (crossed, rest) =
+      List.split_while(d == Left ? List.rev(l) : r, ~f=before_goal);
+    switch (crossed) {
+    | [] => local(ByChar, d, z)
+    | [_, ..._] =>
+      let siblings =
+        d == Left
+          ? (List.rev(rest), List.rev_append(crossed, r))
+          : (l @ crossed, rest);
+      Some({
+        ...z,
+        relatives:
+          Relatives.reassemble({
+            ...z.relatives,
+            siblings,
+          }),
+      });
+    };
+  | (Inner(_), _)
+  | (Outer, [_, ..._]) => local(ByChar, d, z)
+  };
+};
+
+let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
+  Some(
+    do_towards_point(~measured, towards(~measured, ~goal), goal, z)
+    |> Option.value(~default=z),
+  );
+
 /* Do move_action until the indicated piece is such that piece_p is true,
    restarting from the beginning/end if not found in forward direction.
    If no such piece is found, don't move. */
 let move_until_wrap = (p, d, z) =>
   switch (do_until(local(ByToken, d), p, z)) {
   | None =>
-    let z = do_to_extreme(local(ByToken, Direction.toggle(d)), z);
+    let z = to_extreme(Direction.toggle(d), z);
     do_until(local(ByToken, d), p, z);
   | Some(z) => Some(z)
   };
@@ -132,20 +206,23 @@ let jump_to_side_of_id_by_walking = (d: Direction.t, z, id): option(t) => {
  * side). That zipper is built here directly. A piece inside a projector's
  * syntax, or no such piece, is left to the walk. Test_Move checks the two
  * agree. */
-let rec has_id_deep = (id: Id.t, seg: Segment.t): bool =>
-  List.exists(
-    ~f=
-      (p: Piece.t) =>
-        Id.equal(Piece.id(p), id)
-        || (
-          switch (p) {
-          | Tile(t) => List.exists(t.children, ~f=has_id_deep(id))
-          | Projector(pr) => has_id_deep(id, [pr.syntax])
-          | Grout(_)
-          | Secondary(_) => false
-          }
-        ),
-    seg,
+/* The ordinary caret stops on the projector. An explicit jump into
+   folded code also needs to know which folds stand in the way. */
+let rec projector_path = (id: Id.t, seg: Segment.t) =>
+  List.find_map(seg, ~f=p =>
+    if (Id.equal(Piece.id(p), id)) {
+      Some([]);
+    } else {
+      switch (p) {
+      | Tile(t) => List.find_map(t.children, ~f=projector_path(id))
+      | Projector(pr) =>
+        Option.map(projector_path(id, [pr.syntax]), ~f=rest =>
+          [pr, ...rest]
+        )
+      | Grout(_)
+      | Secondary(_) => None
+      };
+    }
   );
 
 exception Not_through_tiles;
@@ -200,7 +277,8 @@ let relatives_beside_id =
         | Some(_) as found => found
         | None => go([p, ...pre_rev], rest)
         };
-      | [Projector(_) as p, ..._] when has_id_deep(id, [p]) =>
+      | [Projector(_) as p, ..._]
+          when Option.is_some(projector_path(id, [p])) =>
         raise(Not_through_tiles)
       | [p, ...rest] => go([p, ...pre_rev], rest)
       };
@@ -308,15 +386,9 @@ let vertical =
   do_towards_point(~force_progress=true, ~measured, local(ByChar), goal, z);
 };
 
-let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
-  Some(
-    do_towards_point(~measured, local(ByChar), goal, z)
-    |> Option.value(~default=z),
-  );
+let to_start: t => t = to_extreme(Left);
 
-let to_start: t => t = do_to_extreme(local(ByToken, Left));
-
-let to_end: t => t = do_to_extreme(local(ByToken, Right));
+let to_end: t => t = to_extreme(Right);
 
 /* Neighbor in direction d is horizontal whitespace (space, not linebreak) */
 let space_on = (d: Direction.t, z: t): bool =>

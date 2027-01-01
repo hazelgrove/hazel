@@ -117,6 +117,12 @@
   line-height: 1;
 }
 
+/* Inline literals in the prose can be wider than the sidebar. */
+#explain-this .section .explanation-contents span.code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 #explain-this .section .section-title {
   text-transform: uppercase;
   font-weight: bold;
@@ -141,14 +147,13 @@
 #explain-this .arrow {
   width: 0;
   height: 0;
-  border-left: 6px solid transparent;
-  border-right: 6px solid transparent;
-  border-top: 6px solid var(--explain-this-expander);
+  border-color: transparent;
+  border-top-color: var(--explain-this-expander);
 }
 
 #explain-this div.expandable-target:hover .arrow,
 #explain-this .arrow:hover {
-  border-top: 6px solid var(--border-strong);
+  border-top-color: var(--border-strong);
 }
 
 #explain-this svg.expandable {
@@ -183,6 +188,13 @@
 
 .highlight-a {
   background-color: var(--surface-highlight-a);
+}
+
+/* A table paints its own opaque card above ordinary code backings. */
+.color-highlights .projector-highlight {
+  z-index: calc(var(--projector-hover-z) + 1);
+  opacity: 0.45;
+  pointer-events: none;
 }
 
 .highlight-code-a {
