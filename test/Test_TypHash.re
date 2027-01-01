@@ -394,9 +394,9 @@ let consistency_law = {
       /* Signatures have been closed by the time they reach a cast. */
       let (a, b) = (close(x), close(y));
       if (is_function(a) || is_function(b)) {
-        /* A deferred application is a type function. Only its key is at issue. */
+        /* A deferred application is a type function, outside the runtime count. */
         QuickAndSlow.reach(deferred);
-        safe;
+        safe && remembered_is_direct(a, b);
       } else {
         QuickAndSlow.reach(compared);
         safe
@@ -435,6 +435,46 @@ let family = arg => {
     ]);
   let head = t(Rec(binder("R"), t(TypAbs(binder("a"), body))));
   t(TypParamAp(head, arg));
+};
+
+/* A surviving type and a fresh copy must still share a key after the
+   name tables turn over, including at cast sites. */
+let same_after_release = steps => {
+  let site = Sig.fresh(EmptyHole);
+  let drawn = QCheck_Util.shared_typ(steps);
+  let with_site = ty =>
+    arrow(ty, t(Sig(Closed(ClosedSig.of_items([site])))));
+  let live = with_site(drawn);
+  /* A second draw would mint independent holes in tuple labels.
+     Copy the type at the same written sites, as for the signature. */
+  let copy = () => with_site(twin(drawn));
+  let keys = ty => (hash(ty), Option.value_exn(Typ.hash_for_cast(ty)));
+  ignore(keys(live));
+  () => Poly.equal(keys(live), keys(copy()));
+};
+
+/* Share one release across a batch of types. */
+let release_law = {
+  let batch =
+    QCheck.list_size(
+      QCheck.Gen.pure(50),
+      QCheck_Util.arb_shared_typ(~steps=8),
+    );
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=20,
+    ~parts=1,
+    "live types and fresh copies agree after name release",
+    batch,
+    cases => {
+      let checks = List.map(cases, ~f=same_after_release);
+      for (i in 0 to TypHash.names_kept) {
+        ignore(TypHash.of_string("fill" ++ Int.to_string(i)));
+      };
+      TypHash.start_over();
+      TypHash.names_known() == 0 && List.for_all(checks, ~f=check => check());
+    },
+  );
 };
 
 let tests = (
@@ -627,11 +667,6 @@ let tests = (
       sum([("A", None), ("B", None)]),
     ),
     same(
-      "two copies of a type",
-      arrow(ty_int(), ty_bool()),
-      arrow(ty_int(), ty_bool()),
-    ),
-    same(
       "a copy with every id replaced",
       prod([labeled("x", ty_int()), labeled("y", ty_bool())]),
       prod([labeled("x", ty_int()), labeled("y", ty_bool())]),
@@ -806,6 +841,6 @@ let tests = (
         );
       },
     ),
-    ...consistency_law,
+    ...release_law @ consistency_law,
   ],
 );
