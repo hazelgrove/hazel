@@ -148,14 +148,25 @@ module Update = {
            ~recalculate=true,
            ~scroll={
              switch (action) {
-             | Move(Point(_)) => Updated.Never
+             | Move(move)
+             | Select(Resize(move)) =>
+               switch (move) {
+               | Point(_) => Updated.Never
+               /* Every goal names a destination independently of the
+                  local stepping rules, so it needs surrounding context. */
+               | Goal(_)
+               | Start
+               | End => Jump
+               | Local(_)
+               | Line(_)
+               | Vertical(_) => Always
+               }
              | Select(All) => Never
-             | Select(Resize(Point(_))) => Never
-             | Move(Goal(_) | Start | End)
-             | Select(Resize(Goal(_) | Start | End))
              | Probe(StepInto(_)) => Jump
-             | Move(_)
-             | Select(_)
+             | Select(
+                 PointToPoint(_) | Smart(_) | Tile(_) | Term(_) | ToggleFocus |
+                 SetFocus(_),
+               )
              | Destruct(_)
              | Insert(_)
              | Put_down
@@ -181,7 +192,10 @@ module Update = {
                )
              | Unselect
              | Structural(_)
-             | Probe(_) => Never
+             | Probe(
+                 ToggleManual | ToggleAuto | ToggleStatics | Pin(_) | RemoveAll,
+               ) =>
+               Never
              };
            },
          )
