@@ -661,9 +661,50 @@ let paste_law =
     same_as_paste,
   );
 
+let surviving_path = first => {
+  let path = first ? "x#1" : "x#2";
+  let (removed, kept) = first ? ("1", "2") : ("2", "1");
+  let clause = n => "let x = " ++ n ++ " in";
+  let state = start("let x = 1 in let x = 2 in 0");
+  let (next, diff) = edit(state, "delete_binding_clause", path, None);
+  check(string, "deleted clause", clause(removed), diff.old_text);
+  check(option(string), "no replacement", None, diff.new_text);
+  Test_AgentTools.check_rendered(
+    "surviving clause",
+    clause(kept) ++ " 0",
+    code_of(next),
+  );
+};
+
 let edit_tests =
   [test_case("splice separates a bare body", `Quick, bare_body)]
   @ [test_case("malformed paths refuse", `Quick, malformed_path)]
+  @ [
+    test_case("deletion preview excludes the surviving binding", `Quick, () =>
+      List.iter([true, false], ~f=surviving_path)
+    ),
+    test_case(
+      "renamed clause preview",
+      `Quick,
+      () => {
+        let input = "let x = 1 in 0";
+        let (_, diff) =
+          edit(
+            start(input),
+            "update_binding_clause",
+            "x",
+            Some("let y = 2 in"),
+          );
+        check(string, "original", input, diff.old_text);
+        check(
+          option(string),
+          "renamed",
+          Some("let y = 2 in 0"),
+          diff.new_text,
+        );
+      },
+    ),
+  ]
   @ previews
   @ QuickAndSlow.law(
       ~quick=3,
