@@ -3302,7 +3302,9 @@ module SecondaryCollection = {
       switch (a, b) {
       | (Tile(a), Tile(b)) => Tile.same_header(a, b)
       | (Secondary(_), Secondary(_)) => true
-      | _ => false
+      /* Different kinds, new grout and new projectors give no proof
+         of the same grouping. Build the skeleton again. */
+      | (Tile(_) | Secondary(_) | Grout(_) | Projector(_), _) => false
       }
     );
 

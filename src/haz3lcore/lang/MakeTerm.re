@@ -1341,7 +1341,10 @@ and same_piece = (a: Piece.t, b: Piece.t) =>
   || (
     switch (a, b) {
     | (Tile(a), Tile(b)) => same_tile(a, b)
-    | _ => Poly.equal(a, b)
+    | (Tile(_), _) => false
+    /* The reader needs every field, including ids in projector
+       syntax. Piece.equal deliberately ignores some of those ids. */
+    | (Grout(_) | Secondary(_) | Projector(_), _) => Poly.equal(a, b)
     }
   );
 
@@ -1445,8 +1448,13 @@ let rec go_s =
     | Tile(t) =>
       record_term_data(s, level, skel);
       operand(~inside, s, t, () => read(false));
-    | _ => read(true)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => read(true)
     }
+  /* Only a single tile at a supported sort has all the inputs to
+     replay. Every other shape and the full pass need the grammar
+     and its normal recording of term data. */
   | _ => read(true)
   };
 }
