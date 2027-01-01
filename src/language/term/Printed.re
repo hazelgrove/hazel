@@ -263,6 +263,8 @@ let form = (any: Any.t): Any.t => {
     | Var(_)
     | Tuple(_)
     | LabelLit(_)
+    | Qualified(_)
+    | TypeParams(_)
     | Ap(_)
     | Asc(_) => continue(rewrap(p.term))
     };
@@ -338,7 +340,7 @@ let form = (any: Any.t): Any.t => {
       | _ => formed
       };
     | Sum(variants) => rewrap(Sum(List.map(~f=variant, variants)))
-    | Unknown(Internal | SynSwitch | Hole(EmptyHole)) => {
+    | Unknown(Internal | Erased(_) | SynSwitch | Hole(EmptyHole)) => {
         ...t,
         term: Unknown(Hole(EmptyHole)),
       }
@@ -365,8 +367,10 @@ let form = (any: Any.t): Any.t => {
     | Label(_)
     | Rec(_)
     | Poly(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Sig(_) => continue(rewrap(t.term))
     };
   };
@@ -487,8 +491,14 @@ let equal: Equality.equality = {
       || Token.is_var(lexeme)
       || Token.is_llm_hole(lexeme)
     );
+  /* A nullary call and a call with the unit argument both carry
+     an empty tuple. Its flag is the spelling the printer keeps. */
   let same_annotation = (a, b) =>
-    Option.equal(String.equal, hole_token(a), hole_token(b));
+    Option.equal(String.equal, hole_token(a), hole_token(b))
+    && Bool.equal(
+         Id.is_nullary_ap_flag(a.ids),
+         Id.is_nullary_ap_flag(b.ids),
+       );
   let any = (a, b) =>
     Grammar.equal_any_t(same_annotation, form(a), form(b));
   {

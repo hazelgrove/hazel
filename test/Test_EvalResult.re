@@ -199,6 +199,80 @@ let calculate = (~queue_worker=None, model, term) => {
   );
 };
 
+/* Read the editor itself. A result is shown below the last binding
+   of the program. A sibling expression has its own scope. */
+let constructor_result = (program, expected) => {
+  open Haz3lcore;
+  let term = Test_Evaluator_Prelude.parse_exp(program);
+  let model = calculate(Web.EvalResult.Model.init, term);
+  switch (model.display) {
+  | Evaluation(Calculated(Some((_, editor)))) =>
+    let text =
+      Zipper.unselect_and_zip(~erase_buffer=true, editor.editor.state.zipper)
+      |> Printer.of_segment(~holes="?");
+    /* Layout may break a parenthesized type definition across lines. */
+    let spelling = text =>
+      String.filter(text, ~f=Fn.non(Char.is_whitespace));
+    check(string, program, spelling(expected), spelling(text));
+  | _ => fail("no result editor")
+  };
+};
+
+let constructor_names = () => {
+  let m = "module M={type T=+ C(Int)} in ";
+  let n = "module M={type T=+ C(Bool)} in ";
+  let local = "(" ++ m ++ "M.C(1))";
+  constructor_result(m ++ "M.C(1)", "M.C(1)");
+  constructor_result(
+    "module Shape={type T=+ Circle(Int)+Square(Int)} in [Shape.Circle(1),Shape.Square(2)]",
+    "[Shape.Circle(1), Shape.Square(2)]",
+  );
+  constructor_result("module M={type T=+ C(Int); let x=C(1)} in M.x", "C(1)");
+  constructor_result("type T=+ C(Int) in C(1)", "C(1)");
+  constructor_result("type A=Int in type T=+ C(A) in C(1)", "C(1)");
+  constructor_result("type R=(a=R -> Int) in type T=+ C(R) in C", "C");
+  constructor_result("let x=" ++ local ++ " in x", "C(1)");
+  constructor_result(n ++ "let x=" ++ local ++ " in x", "C(1)");
+  constructor_result(
+    "let f=fun (m:{type T=+ C(Int)}) -> m.C(1) in " ++ m ++ "f(M)",
+    "C(1)",
+  );
+  constructor_result(
+    m ++ "let v=M.C(1) in " ++ n ++ "(v,M.C(true))",
+    "(C(1), M.C(true))",
+  );
+};
+
+let constructor_collisions = () => {
+  let m = "module M={type T=+ C(Int)} in ";
+  constructor_result(
+    "let f=fun (x:Int) -> " ++ m ++ "M.C(x) in f(1)",
+    "C(1)",
+  );
+  constructor_result(
+    "module A : {let v : + C(Int)} = {module M={type T=+ C(Int)};let v=M.C(1)} in A.v",
+    "C(1)",
+  );
+  constructor_result(m ++ "module N=M in N.C(1)", "N.C(1)");
+  constructor_result(
+    m ++ "module N={type T=+ C(Bool)} in (M.C(1),N.C(true))",
+    "(M.C(1), N.C(true))",
+  );
+  constructor_result(
+    "type U=+ C(Bool) in (" ++ m ++ "M.C(1))",
+    "(type t = + C(Int) in C)(1)",
+  );
+  let both = "((type t = + C(Int) in C)(1), (type t' = + C(Bool) in C)(true))";
+  constructor_result(
+    "((" ++ m ++ "M.C(1)),(module M={type T=+ C(Bool)} in M.C(true)))",
+    both,
+  );
+  constructor_result(
+    "((type T=+ C(Int) in C(1)),(type T=+ C(Bool) in C(true)))",
+    both,
+  );
+};
+
 let result_statics = program =>
   switch (calculate(Web.EvalResult.Model.init, program).display) {
   | Evaluation(Calculated(Some((_, editor)))) => editor.statics
@@ -254,14 +328,21 @@ let test_unmatched = () => {
       List.length(Statics.Map.error_ids(info)),
     );
     let statics = result_statics(program);
+    let ctx = Haz3lcore.ExpToSegment.result_context(program, info);
     let witnesses =
       List.concat_map(statics.error_ids, ~f=id =>
         List.filter_map(
           Info.marks_of(Id.Map.find_exn(statics.info_map, id)),
           ~f=
             fun
-            | InexhaustiveMatch(_, _, Exp(v)) =>
-              Some(Test_Statics_ElabTypes.text(v))
+            | InexhaustiveMatch(_, Exp(v)) =>
+              Some(
+                ReadBack.text_in(
+                  ctx,
+                  Test_ShownReadsBack.shown_with(~casts=true, ()),
+                  v,
+                ),
+              )
             | _ => None,
         )
       );
@@ -281,6 +362,12 @@ let test_unmatched = () => {
   shown("((fun K : ? -> 3) : ? -> Int)(L(2))", ["L(2)"]);
   shown("case C(L(2)) | C(K) => 0 end", ["C(L(2))"]);
   shown("let C(K) = C(L(2)) in 0", ["C(L(2))"]);
+  /* Visit earlier values and the first pending binding, never its suffix. */
+  shown("{ let C(K) = C(L(2)); let C(K) = C(L(4)) }", ["C(L(2))"]);
+  shown(
+    "let f = fun x : T -> case x | C(K) => 3 end in { module N = { let x = f(C(L(2))) }; let C(K) = C(L(4)) }",
+    ["C(L(2))", "C(L(4))"],
+  );
   shown("case C(2) | C(1) => 0 | _ => 1 end", []);
   shown("case C(?) | C(1) => 0 | _ => 1 end", []);
   shown("fun x -> (fun K : ? -> 3)(L(2))", []);
@@ -471,6 +558,16 @@ let tests = (
       "with evaluation off, nothing is said of the last result's editor",
       `Quick,
       check_result_hidden_by_settings,
+    ),
+    test_case(
+      "Constructor names below the last binding",
+      `Quick,
+      constructor_names,
+    ),
+    test_case(
+      "Keep different sums apart in a result",
+      `Slow,
+      constructor_collisions,
     ),
     test_case(
       "unmatched values are identified at the result, including inside a tuple",

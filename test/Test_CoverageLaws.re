@@ -194,6 +194,8 @@ let rec of_example = (p: Pat.t): C.t =>
     List.fold_right(ps, ~init=C.nil, ~f=(p, tl) =>
       C.cons(of_example(p), tl)
     )
+  | Qualified(_)
+  | TypeParams(_)
   | Ap(_)
   | Invalid(_)
   | EmptyHole
@@ -1003,7 +1005,7 @@ let inspect = (src, arms) => {
            ~f=
              fun
              | Mark.Redundant
-             | InexhaustiveMatch(_, [], Pat(_)) => ()
+             | InexhaustiveMatch([], Pat(_)) => ()
              /* The generator supplies well-typed arms. Any other
                 diagnostic invalidates the comparison. */
              | mark => failwith(show_issue(Marks([mark]))),
@@ -1013,7 +1015,7 @@ let inspect = (src, arms) => {
   let missing =
     switch (info.marks) {
     | [] => None
-    | [InexhaustiveMatch(_, [], Pat(p))] => Some(p)
+    | [InexhaustiveMatch([], Pat(p))] => Some(p)
     /* Redundancy belongs on the arms and all branches return Int.
        Only a single missing-case mark can remain on the case. */
     | marks => failwith(show_issue(Marks(marks)))
@@ -1634,7 +1636,7 @@ module Said = {
     let (map, _) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
     List.find_map(fst(the_case(map)).marks, ~f=mark =>
       switch (mark) {
-      | InexhaustiveMatch(_, _, example) => Some(example)
+      | InexhaustiveMatch(_, example) => Some(example)
       /* The arms are of one type, so there is no other mark on it. */
       | mark => failwith(Mark.show(mark))
       }
