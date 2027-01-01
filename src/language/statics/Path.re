@@ -698,6 +698,9 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
+            /* Each row of the transpose must supply exactly these
+               product fields in this order. No other shape can supply
+               those columns. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
