@@ -2079,6 +2079,28 @@ type info = {
   deduction: info_deduction,
 };
 
+let panel = (~globals: Globals.t, sections) =>
+  div(
+    ~attrs=[Attr.id("explain-this")],
+    [
+      div_c(
+        "header",
+        [
+          Widgets.toggle(
+            ~tooltip="Toggle highlighting",
+            "🔆",
+            globals.settings.explainThis.highlight == All,
+            _ =>
+            globals.inject_global(Set(ExplainThis(SetHighlight(Toggle))))
+          ),
+        ],
+      ),
+    ]
+    @ sections,
+  );
+
+let view_empty = (~globals) => panel(~globals, []);
+
 let view =
     (
       ~globals: Globals.t,
@@ -2104,23 +2126,9 @@ let view =
       ~info=info.deduction,
       decide_deduction(~globals, ~docs=explainThisModel, info.deduction),
     );
-  div(
-    ~attrs=[Attr.id("explain-this")],
-    [
-      div_c(
-        "header",
-        [
-          Widgets.toggle(
-            ~tooltip="Toggle highlighting",
-            "🔆",
-            globals.settings.explainThis.highlight == All,
-            _ =>
-            globals.inject_global(Set(ExplainThis(SetHighlight(Toggle))))
-          ),
-        ],
-      ),
-    ]
-    @ (
+  panel(
+    ~globals,
+    (
       switch (info.deduction) {
       | Some({ rule, _ }) => [
           section(

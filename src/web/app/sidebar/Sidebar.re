@@ -472,6 +472,8 @@ let view =
         [
           resize_handle(),
           switch (panel) {
+          | LanguageDocumentation when !Cursor.has_caret(cursor) =>
+            ExplainThis.view_empty(~globals)
           | LanguageDocumentation =>
             ExplainThis.view(
               ~globals,
