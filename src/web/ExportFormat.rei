@@ -1,3 +1,5 @@
+let version: int;
+let alert: unit => unit;
 let message: string;
 exception Refused;
 let write: Yojson.Safe.t => Yojson.Safe.t;

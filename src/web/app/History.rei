@@ -23,7 +23,7 @@ module Update: {
   type t = Page.Update.t;
   let update:
     (
-      ~import_log: string => unit,
+      ~import_log: ActionLog.Entry.s => unit,
       ~get_log_and: (string => unit) => unit,
       ~schedule_action: t => unit,
       t,

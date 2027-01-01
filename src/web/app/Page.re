@@ -126,17 +126,19 @@ module Store = {
   let export_submission =
       (~get_log_and: (string => unit) => unit, m: Model.t, ~filename: string)
       : unit => {
-    save(m);
     let settings = m.globals.settings;
     get_log_and(log =>
-      JsUtil.download_json(
-        filename,
+      switch (
         Export.export_all(
+          ~save=() => save(m),
           ~settings=settings.core,
           ~instructor_mode=settings.instructor_mode,
           ~log,
-        ),
-      )
+        )
+      ) {
+      | exception ExportFormat.Refused => ExportFormat.alert()
+      | file => JsUtil.download_json(filename, file)
+      }
     );
   };
 };
@@ -201,21 +203,7 @@ module Update = {
     };
   };
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type benchmark_action =
-    | Start
-    | Finish;
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t =
-    | Globals(Globals.Update.t)
-    | Editors(Editors.Update.t)
-    | ExplainThis(ExplainThisUpdate.update)
-    | MakeActive(selection)
-    | Benchmark(benchmark_action)
-    | Refresh
-    | Start
-    | Save;
+  include ActionLog.Action;
 
   let equal = phys_equal;
 

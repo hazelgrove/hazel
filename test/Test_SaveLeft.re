@@ -74,7 +74,7 @@ let in_store = (part): bool => {
       Export.mk_all(
         ~core_settings=Language.CoreSettings.on,
         ~instructor_mode=true,
-        ~log="",
+        ~log="()",
       );
     let exported =
       switch (part) {
@@ -542,6 +542,15 @@ let incompatible_import =
         phys_equal(stored, HazelDB.cache^),
       );
     };
+    /* A current envelope cannot vouch for the saved actions inside it. */
+    List.iter(["((1 Start))", "((3 (1 Start)))", "((4 (1 Unknown)))"], ~f=log =>
+      refuse(
+        Export.to_json({
+          ...all,
+          log,
+        }),
+      )
+    );
     switch (Export.to_json(all)) {
     | `Assoc(fields) =>
       let payload = List.Assoc.find_exn(fields, "data", ~equal=String.equal);
@@ -555,6 +564,35 @@ let incompatible_import =
         settings: "(999 ())",
       }),
     );
+  });
+
+let saved_log_version =
+  with_clean_store(() => {
+    module Js = Js_of_ocaml.Js;
+    let all = Test_LivePage.small_export(Off);
+    let entries: Log.Entry.s = [(1., Start)];
+    let log = Log.Entry.sexp_of_s(entries) |> Sexplib.Sexp.to_string;
+    let file = log =>
+      Export.to_json({
+        ...all,
+        log,
+      })
+      |> Yojson.Safe.to_string;
+    check(bool, "replay", true, Poly.equal(entries, Log.read(file(log))));
+    let page = run(open_in(Scratch), paste).current;
+    let stored = HazelDB.cache^;
+    let alert = ref("");
+    let record = Js.wrap_callback(msg => alert := Js.to_string(msg));
+    FakePage.with_props(
+      FakePage.window, [("alert", Js.Unsafe.inject(record))], () =>
+      Page.Store.export_submission(
+        ~get_log_and=f => f("((4 (1 Start)) (3 (2 Save)))"),
+        page,
+        ~filename="refused.json",
+      )
+    );
+    check(string, "refused mixed log", ExportFormat.message, alert^);
+    check(bool, "before saving", true, phys_equal(stored, HazelDB.cache^));
   });
 
 let with_undo_and_redo = () => {
@@ -1708,6 +1746,7 @@ let tests = (
       "incompatible imports leave history and storage alone",
       incompatible_import,
     ),
+    quick("check stored actions before exporting", saved_log_version),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),

@@ -1,10 +1,12 @@
 open Util;
 
 /* Bump this once for an incompatible change to any downloadable data. */
-let version = 3;
+let version = 4;
 
 let message = "This file was exported by a different version of Hazel and can't be imported.";
 exception Refused;
+let alert = () =>
+  Js_of_ocaml.Dom_html.window##alert(Js_of_ocaml.Js.string(message));
 
 [@deriving yojson]
 type envelope('a) = {

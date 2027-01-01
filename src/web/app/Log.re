@@ -17,14 +17,7 @@ module DB = {
 };
 
 module Entry = {
-  [@deriving (show({ with_path: false }), yojson, sexp)]
-  type timestamp = float;
-
-  [@deriving (show({ with_path: false }), yojson, sexp)]
-  type t = (timestamp, Page.Update.t);
-
-  [@deriving (show({ with_path: false }), yojson, sexp)]
-  type s = list(t);
+  include ActionLog.Entry;
 
   let mk = (update): t => {
     (JsUtil.timestamp(), update);
@@ -44,18 +37,9 @@ let get_and = (f: string => unit): unit =>
 let sync_count = (): unit =>
   DB.get_all(entries => LogCount.set(List.length(entries)));
 
-let import = (data: string): unit =>
-  /* Should be fine to fire saves concurrently? */
+let import = entries =>
   DB.clear_and(() => {
-    try(
-      data
-      |> Sexplib.Sexp.of_string
-      |> Entry.s_of_sexp
-      |> List.iter(~f=Entry.save)
-    ) {
-    | _ => printf("Log.Entry.import: Deserialization error")
-    };
-    // Sync count after import completes
+    List.iter(entries, ~f=Entry.save);
     sync_count();
   });
 
@@ -64,36 +48,10 @@ let update = (action: Page.Update.t, result: Updated.t('a)): unit =>
     Entry.save(Entry.mk(action));
   };
 
-let to_actions = () => {
-  print_endline("HELLO??");
-  let actions = ref([]);
-  DB.get_all(entries => {
-    print_endline(
-      "num of entries: " ++ string_of_int(List.length(entries)),
-    );
-    entries
-    |> List.iter(~f=entry_str =>
-         try({
-           let (_ts, action) =
-             entry_str |> Sexplib.Sexp.of_string |> Entry.t_of_sexp;
-           actions := [action, ...actions^];
-         }) {
-         | _ => print_endline("Log.to_actions: Deserialization error")
-         }
-       );
-    actions := List.rev(actions^);
-  });
-  print_endline("num of actions: " ++ string_of_int(List.length(actions^)));
-  actions^;
-};
-
 /* An imported submission already contains the preceding actions. Follow
    that file through the same reader, before resetting for replay. */
 let read = file => {
-  let entries = data =>
-    Export.read(data, all =>
-      all.log |> Sexplib.Sexp.of_string |> Entry.s_of_sexp
-    );
+  let entries = data => Export.read(data, (_, entries) => entries);
   let rec inner = (log: Entry.s, acc: Entry.s) =>
     switch (log) {
     | [] => acc
