@@ -118,7 +118,16 @@ let apply_overlay_action =
                 ...editor.editor.state,
                 zipper: new_z,
               },
-              syntax: CachedSyntax.init(new_z),
+              syntax:
+                CachedSyntax.calculate(
+                  ~show_implicit_quantifiers=
+                    syntax.shape_show_implicit_quantifiers,
+                  new_z,
+                  syntax.shape_info_map,
+                  syntax.shape_dyn_map,
+                  ~elaborated=syntax.shape_elaborated,
+                  syntax,
+                ),
             },
           };
         };
