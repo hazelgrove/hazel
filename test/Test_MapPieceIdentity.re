@@ -754,32 +754,26 @@ let tests = (
       "only a regrouted child can be reused",
       `Quick,
       () => {
-        let only_child = (seg: Segment.t) =>
-          switch (seg) {
+        let inside = (~deep=?, child) =>
+          switch (
+            Segment.regrout(
+              ~deep?,
+              Nib.Shape.(concave(), concave()),
+              [Piece.mk_tile(Form.parens_form(Exp), [child])],
+            )
+          ) {
           | [Tile({ children: [child], _ })] => child
           /* Regrouting preserves the enclosing tile and its arity, so
              no other kind of piece can replace it here. */
           | _ => fail("expected parentheses")
           };
-        let inside = child =>
-          Segment.regrout(
-            Nib.Shape.(concave(), concave()),
-            [Piece.mk_tile(Form.parens_form(Exp), [child])],
-          )
-          |> only_child;
         let hole = child => List.hd_exn(Segment.convex_grout(child)).id;
         let blank = [Piece.mk_secondary(Id.mk(), Token.space)];
-        let shallow =
-          Segment.regrout(
-            ~deep=false,
-            Nib.Shape.(concave(), concave()),
-            [Piece.mk_tile(Form.parens_form(Exp), [blank])],
-          );
         check(
           bool,
           "shallow pass leaves the child alone",
           true,
-          phys_equal(blank, only_child(shallow)),
+          phys_equal(blank, inside(~deep=false, blank)),
         );
         let child = inside(blank);
         check(bool, "same child", true, phys_equal(child, inside(child)));
