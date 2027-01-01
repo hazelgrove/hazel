@@ -64,9 +64,7 @@ let find_anchor = (): option((anchor, Js.t(Dom_html.element))) => {
   let closest = (el: Js.t(Dom_html.element), selector: string) =>
     Js.Opt.to_option(el##closest(Js.string(selector)));
   let probe =
-    Js.Opt.to_option(Dom_html.document##.activeElement)
-    |> Option.bind(~f=closest(_, ".live-offside[data-probe-id]"))
-    |> Option.bind(~f=closest(_, ".projector"));
+    Util.JsUtil.focused_probe() |> Option.bind(~f=closest(_, ".projector"));
   switch (probe) {
   | Some(el) => Some((Probe, el))
   | None =>
