@@ -955,7 +955,9 @@ let export_work = (~signed, n) => {
         Typ.prod_entries(
           List.init(n, i => Typ.labeled("x" ++ string_of_int(i), Typ.int())),
         );
-      () => ModuleHelpers.lower(~ctx, ~ana, items).value_exports;
+      () =>
+        ModuleHelpers.lower(~module_id=Id.invalid, ~ctx, ~ana, items).
+          value_exports;
     } else {
       () => ModuleHelpers.value_exports(items);
     };
