@@ -112,13 +112,20 @@ let write = (~guard=?, ~dependencies=?, key, encode, value) =>
     value |> encode |> Sexplib.Sexp.to_string,
   );
 
+/* Every deck must open with a selected slide, even when the roster came
+   from a file or the browser's store. */
+let has_current = (current, slides) =>
+  current >= 0 && current < List.length(slides);
+
 let load_meta = mode =>
-  Option.map(read_index(mode), ~f=m =>
-    {
-      current: m.selected,
-      names: List.map(m.slots, ~f=snd),
-    }
-  );
+  read_index(mode)
+  |> Option.filter(~f=m => has_current(m.selected, m.slots))
+  |> Option.map(~f=m =>
+       {
+         current: m.selected,
+         names: List.map(m.slots, ~f=snd),
+       }
+     );
 let load_agent = (mode, name) =>
   read(agent_key(mode, name), Agent.Persistent.t_of_sexp);
 
@@ -874,7 +881,9 @@ let import_all = (mode: mode, data: string): unit =>
       }
     )
     |> ignore;
-    ignore(List.nth_exn(names, current));
+    if (!has_current(current, names)) {
+      failwith("no selected slide");
+    };
     HazelDB.kv_batch(() => {
       save_meta(
         mode,
