@@ -498,8 +498,11 @@ let same_outside_excused =
       };
     let e' = normalize(mark_it ? mark(e') : e');
     Grammar.sexp_of_any_t(
-      Option.sexp_of_t(String.sexp_of_t),
-      Grammar.map_any_annotation(hole_token, Printed.form(Exp(e'))),
+      Tuple2.sexp_of_t(Option.sexp_of_t(String.sexp_of_t), Bool.sexp_of_t),
+      Grammar.map_any_annotation(
+        ann => (hole_token(ann), Id.is_nullary_ap_flag(ann.ids)),
+        Printed.form(Exp(e')),
+      ),
     );
   };
   let is_sentinel = (s: Sexp.t) =>
