@@ -2130,6 +2130,7 @@ let quoted_labels = () => {
           src,
           fun
           | InfoLabel({ user_term: { term: Label(_), _ }, _ }) => true
+          /* Only a label name is a cursor target for this check. */
           | _ => false,
         );
       ignore(render_info(info));
