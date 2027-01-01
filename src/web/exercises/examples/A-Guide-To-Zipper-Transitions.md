@@ -2,13 +2,16 @@
 
 The shipped example modules (`src/web/exercises/examples/Ex_*.ml`,
 `src/web/derivation/examples/Ex_*.ml`) store each editor as a
-`PersistentZipper.t` literal — `{zipper = "<Zipper sexp>"; backup_text =
-"<program text>"}` — and load it through `<Kind>Exercise.of_persistent`.
-So when the `Zipper.t` datatype changes, they keep loading: the sexp
-decode fails and the loader re-parses `backup_text`, printing
-`Warning: using backup text! ...` once per editor. Nothing becomes
-ill-typed; what is lost until the sexp is refreshed is whatever the
-text does not carry (piece ids, projector state).
+`PersistentZipper.t` literal and load it through `<Kind>Exercise.of_persistent`.
+
+```ocaml
+{ format = 2; zipper = "<Zipper sexp>"; backup_text = "<program text>" }
+```
+
+The loader checks the format before attempting recovery. If the format
+is current but the zipper sexp fails to decode, the loader prints
+`Warning: damaged editor data, using backup text.` and parses `backup_text`.
+The text cannot restore piece IDs or projector state.
 
 To refresh the sexps after such a change, run the exporter described at
 the top of `src/web/Migrate_exercises.re`:

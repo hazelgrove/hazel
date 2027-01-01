@@ -1,11 +1,9 @@
 /* Dev tool (nothing at runtime depends on this file): regenerates the
  * example exercise modules' shipped form. Each registered module is
  * reprinted with every editor as a PersistentZipper.t literal
- * ({zipper: "<Zipper sexp>", backup_text: "<program text>"}) decoded via
- * *.of_persistent at load time: sexp decode is ~free at startup, and a
- * decode failure after a zipper representation change self-heals by
- * re-parsing backup_text (with a printed warning). Re-run this after such
- * a change to refresh the sexps and silence the warnings.
+ * (format, zipper sexp and backup text). Within the current format,
+ * *.of_persistent recovers a damaged sexp by parsing the backup text.
+ * Re-run this to refresh the sexps and silence the warnings.
  *
  * Output format (stdout):
  *   ===FILE: <path relative to repo root>===
