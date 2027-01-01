@@ -4,6 +4,9 @@ type secondary_runs = (list(Secondary.t), list(Secondary.t));
 type variant_ann = {
   ids: list(Util.Id.t),
   secondary: secondary_runs,
+  /* What stands between the constructor and the parentheses of its argument,
+     as in `A (Int)`. No term has it: the parentheses are the variant's own. */
+  before_argument: list(Secondary.t),
 };
 let empty_variant_ann: variant_ann;
 let mk_variant_ann:
@@ -29,18 +32,9 @@ let venn_regions:
 /* Whether the sum has a hole in it, for entries not said. */
 let has_bad_entry: t('a) => bool;
 
-/* [size]: of a payload. Those of the constructors both have are met smallest
-   first, then by name, so neither the answer nor the time depends on the order
-   the constructors are written in. The entries of the meet are in the first
-   sum's order. */
+/* The entries in the first sum's order, then those that only the second has. */
 let meet:
-  (
-    ~size: 'a => int,
-    ('a, 'a) => bool,
-    ('a, 'a) => option('a),
-    t('a),
-    t('a)
-  ) =>
+  (('a, 'a) => bool, ('a, 'a) => option('a), t('a), t('a)) =>
   option(t('a));
 /* `syn`, with each argument refined against the one `ana` gives the same
    constructor. An unknown entry of `syn` stands for the entries only `ana`

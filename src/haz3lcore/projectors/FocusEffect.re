@@ -62,7 +62,9 @@ type target =
   | Editor
   | Cell
   | Probe(Id.t)
+  | StayProbe(Id.t)
   | TextArea(string, int, int, string)
+  | TextAreaEdge(string, Direction.t)
   | EditorIfMissing(Id.t)
   | Stay(Js.t(Dom_html.element));
 
@@ -85,6 +87,10 @@ let schedule_textarea = (id: Id.t, offset: int): unit => {
   scheduled := Some(TextArea(Id.cls(id), offset, offset, "none"));
 };
 
+let schedule_textarea_edge = (id: Id.t, d: Direction.t): unit => {
+  scheduled := Some(TextAreaEdge(Id.cls(id), d));
+};
+
 let is_on = (id: Id.t, el: Js.t(Dom_html.element)): bool =>
   Js.Opt.to_option(Dom_html.document##.activeElement)
   |> Option.exists(~f=active =>
@@ -101,10 +107,16 @@ let is_on = (id: Id.t, el: Js.t(Dom_html.element)): bool =>
           )
      );
 
-let schedule_stay = (): unit =>
+let schedule_stay = (~probe=?, ()): unit =>
   scheduled :=
-    Js.Opt.to_option(Dom_html.document##.activeElement)
-    |> Option.map(~f=el => Stay(el));
+    (
+      switch (probe) {
+      | Some(id) => Some(StayProbe(id))
+      | None =>
+        Js.Opt.to_option(Dom_html.document##.activeElement)
+        |> Option.map(~f=el => Stay(el))
+      }
+    );
 
 let restore = (snapshot: option(snapshot)): unit =>
   switch (snapshot) {
@@ -130,6 +142,12 @@ let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
     |],
   );
 
+let fell_to_nothing = (active: option(Js.t(Dom_html.element))): bool =>
+  Option.for_all(active, ~f=el =>
+    String.equal(Js.to_string(el##.tagName), "BODY")
+    || String.equal(Js.to_string(el##.id), "page")
+  );
+
 let execute = (): bool =>
   switch (scheduled^) {
   | Some(Editor) =>
@@ -141,7 +159,13 @@ let execute = (): bool =>
   | Some(Cell) =>
     scheduled := None;
     JsUtil.focus_active_cell();
-  | Some(Probe(probe_id)) =>
+  /* A chevron restores dropped focus. Explicit focus requests still win. */
+  | Some(StayProbe(_) | Stay(_))
+      when
+        !fell_to_nothing(Js.Opt.to_option(Dom_html.document##.activeElement)) =>
+    scheduled := None;
+    false;
+  | Some(Probe(probe_id) | StayProbe(probe_id)) =>
     scheduled := None;
     let elem_id = Id.cls(probe_id);
     switch (JsUtil.get_elem_in_selected_cell(elem_id)) {
@@ -173,11 +197,24 @@ let execute = (): bool =>
       }
     | None => false
     };
+  | Some(TextAreaEdge(id, d)) =>
+    scheduled := None;
+    switch (JsUtil.get_elem_in_selected_cell(id)) {
+    | Some(elem) =>
+      switch (Js.Opt.to_option(Dom_html.CoerceTo.textarea(elem))) {
+      | Some(textarea) =>
+        switch (d) {
+        | Left => WebUtil.TextArea.set_caret_to_start(textarea)
+        | Right => WebUtil.TextArea.set_caret_to_end(textarea)
+        };
+        true;
+      | None => false
+      }
+    | None => false
+    };
   | Some(Stay(el)) =>
     scheduled := None;
-    let active = Js.Opt.to_option(Dom_html.document##.activeElement);
-    if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
-        && !Option.exists(active, ~f=phys_equal(el))) {
+    if (JsUtil.connected(el)) {
       focus_no_scroll(el);
       true;
     } else {
@@ -285,21 +322,14 @@ let keep_textarea_focus = (): unit => {
     | None => ()
     }
   | _ =>
-    let fell_to_nothing =
-      switch (active) {
-      | None => true
-      | Some(el) =>
-        let id = Js.to_string(el##.id);
-        String.equal(Js.to_string(el##.tagName), "BODY")
-        || String.equal(id, "page")
-        || String.equal(id, "clipboard-shim");
-      };
     switch (kept_textarea^) {
     | Some(TextAreaFocus(id, start, finish, direction))
         /* A press elsewhere (e.g. on the blank editor area) is a deliberate
            blur, not a vdom drop: let focus go. */
         when
-          fell_to_nothing && ! blur_expected^ && ! textarea_pressed_elsewhere^ =>
+          fell_to_nothing(active)
+          && ! blur_expected^
+          && ! textarea_pressed_elsewhere^ =>
       switch (
         JsUtil.get_elem_in_selected_cell(id)
         |> Option.bind(~f=el =>
@@ -316,7 +346,7 @@ let keep_textarea_focus = (): unit => {
     | Some(TextAreaFocus(_))
     | Some(EditorFocus)
     | None => kept_textarea := None
-    };
+    }
   };
 };
 
@@ -338,14 +368,10 @@ let keep_focus = (): unit => {
       switch (kept^) {
       | None => ()
       | Some(id) =>
-        let fell_to_nothing =
-          Option.for_all(active, ~f=el =>
-            String.equal(Js.to_string(el##.tagName), "BODY")
-            || String.equal(Js.to_string(el##.id), "page")
-          );
-        if (fell_to_nothing && pressed_elsewhere^) {
+        let dropped = fell_to_nothing(active);
+        if (dropped && pressed_elsewhere^) {
           kept := None;
-        } else if (fell_to_nothing) {
+        } else if (dropped) {
           switch (JsUtil.get_elem_in_selected_cell(id)) {
           | Some(elem) => focus_no_scroll(elem)
           | None => kept := None /* probe gone: culled out or deleted */

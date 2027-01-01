@@ -1,7 +1,6 @@
 /* String helpers. Lengths and positions are in grapheme clusters where
    noted, otherwise in bytes. Regexps are JavaScript's. */
 
-let repeat: (int, string) => string;
 /** Truncates to that many grapheme clusters and appends "...". */
 let abbreviate: (int, string) => string;
 type regexp = Js_of_ocaml.Regexp.regexp;
@@ -20,8 +19,8 @@ let plain_split: (string, string) => list(string);
 /** `plain_search(needle, s, from)`: the index of the first literal
     occurrence at or after `from`, or -1. */
 let plain_search: (string, string, int) => int;
-let to_lines: string => list(string);
 let num_linebreaks: string => int;
+let unix_linebreaks: string => string;
 let escape_linebreaks: string => string;
 let unescape_linebreaks: string => string;
 /** Normalizes line endings to `\n` and strips leading spaces and tabs from

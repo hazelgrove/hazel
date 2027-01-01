@@ -16,16 +16,18 @@ let hole_any = (): Any.t => Exp(Language.Exp.fresh(EmptyHole));
 /* One mark per constructor family we rely on, listed in declaration
    order, i.e. from highest to lowest priority. */
 let ordered = (): list(Mark.t) => [
+  DynamicError(DivideByZero),
   BuiltinError(ArgumentMustBeTuple),
   Free("x"),
   IsBadPartialAp(NoDeferredArgs),
-  InexhaustiveMatch(Typ.int(), [Redundant], hole_any()),
+  InexhaustiveMatch([Redundant], hole_any()),
   BadTrivAp(Typ.int()),
   BadOperator("+++"),
   ExpectationMismatch({
     ana: Typ.int(),
     syn: Typ.bool(),
     written_size: None,
+    is_undecided: false,
   }),
   BadToken("@"),
   BadLabel(hole_any()),
@@ -55,6 +57,8 @@ let ordered = (): list(Mark.t) => [
   ),
   Redundant,
   ExpectedConstructor,
+  ExpectedSignatureName,
+  ExpectedTheoremName,
   ExpectedStringLiteral,
   IsMulti,
   DuplicateLabel("a", Typ.int()),
@@ -93,11 +97,13 @@ let compare_tests = [
             ana: Typ.int(),
             syn: Typ.bool(),
             written_size: None,
+            is_undecided: false,
           }),
           ExpectationMismatch({
             ana: Typ.string(),
             syn: Typ.float(),
             written_size: None,
+            is_undecided: false,
           }),
         ),
       );
@@ -142,7 +148,7 @@ let highest_tests = [
       check(
         option(mark),
         "all",
-        Some(BuiltinError(ArgumentMustBeTuple)),
+        Some(DynamicError(DivideByZero)),
         Mark.highest(List.rev(ordered())),
       );
     },
@@ -158,12 +164,9 @@ let highest_tests = [
 ];
 
 let syntax_error_tests = [
-  test_case(
-    "Exp/Pat/Label: a bad token or multi-hole on top is a syntax error",
-    `Quick,
-    () => {
+  test_case("A bad token or multi-hole on top is a syntax error", `Quick, () => {
     List.iter(
-      [Sort.Exp, Sort.Pat, Sort.Label],
+      [Sort.Exp, Sort.Pat, Sort.Label, Sort.Sig, Sort.MPat],
       ~f=sort => {
         let s = Sort.show(sort);
         check(
@@ -233,8 +236,6 @@ let syntax_error_tests = [
         Sort.TPat,
         Sort.Rul,
         Sort.Mod,
-        Sort.Sig,
-        Sort.MPat,
       ],
       ~f=sort =>
       check(
@@ -260,7 +261,38 @@ let serialization_tests = [
   ),
 ];
 
+/* For any non-empty list of marks, Mark.highest picks an element whose rank is
+   less than or equal to every mark in the list. */
+let highest_is_minimum = (marks: list(Mark.t)): bool =>
+  switch (Mark.highest(marks)) {
+  | None => List.is_empty(marks)
+  | Some(best) =>
+    List.mem(marks, best, ~equal=Alcotest.equal(mark))
+    && List.for_all(marks, ~f=m => Mark.compare(best, m) <= 0)
+  };
+
+let highest_law =
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=500,
+    "highest picks the highest-priority mark in any list",
+    QCheck.make(
+      ~print=ms => String.concat(~sep=", ", List.map(ms, ~f=Mark.show)),
+      QCheck.Gen.(
+        list_size(
+          int_range(1, 8),
+          oneof_list([Mark.Free("y"), ...ordered()]),
+        )
+      ),
+    ),
+    highest_is_minimum,
+  );
+
 let tests = (
   "Statics.Mark",
-  compare_tests @ highest_tests @ syntax_error_tests @ serialization_tests,
+  compare_tests
+  @ highest_tests
+  @ highest_law
+  @ syntax_error_tests
+  @ serialization_tests,
 );

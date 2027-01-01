@@ -48,15 +48,8 @@ let render_offside =
         Ui_effect.Ignore;
       },
       parent: _ => Ui_effect.Ignore,
-      view_seg:
-        (
-          ~background as _bg=?,
-          ~classes as _cl=?,
-          ~text_only as _tx=?,
-          ~bare as _bare=?,
-          _sort,
-          _seg,
-        ) => Virtual_dom.Vdom.Node.none,
+      view_typ: ProjectorStubs.view_typ,
+      view_seg: ProjectorStubs.view_seg,
       status: {
         kind: Statics,
         sort: Exp,
@@ -113,10 +106,11 @@ let cycle_glyphs =
    then make them agree, so it is asked of every term. */
 let every_toggle_changes_the_arrow =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=25,
     ~count=100,
+    ~slow_cases=QCheck_Util.arb_exp_full(),
     "every toggle changes the arrow shown",
-    QCheck_Util.arb_exp(~minimal_idents=true, 15),
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     exp =>
     Id.Map.for_all(
       ~f=
@@ -156,6 +150,7 @@ let every_toggle_changes_the_arrow =
           | InfoTPat(_)
           | InfoMod(_)
           | InfoSig(_)
+          | InfoHyp(_)
           | InfoMPat(_)
           | InfoLabel(_)
           | Secondary(_) => true

@@ -7,25 +7,16 @@ open Haz3lcore;
  * binding/reference. Supports variables, constructors, and type variables. */
 
 /* Compute highlight IDs from an Info.t, excluding the source ID.
- * At the label of a projected type (`M.T`), indication points to the
+ * At the label of a projection (`M.x` or `M.T`), indication points to the
  * projection (`.`), while `var_highlight_ids` collects the label's id. */
 let ids_from_info =
     (~info_map: Language.Statics.Map.t, ci: Language.Info.t): list(Id.t) => {
   let current_id =
-    switch (ci) {
-    | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
-      Language.Label.rep_id(label)
-    | InfoTyp(_)
-    | InfoExp(_)
-    | InfoPat(_)
-    | InfoTPat(_)
-    | InfoDrv(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoMPat(_)
-    | InfoLabel(_)
-    | Secondary(_) => Language.Info.id_of(ci)
-    };
+    Option.value_map(
+      Language.Info.projection_label(ci),
+      ~default=Language.Info.id_of(ci),
+      ~f=Language.Label.rep_id,
+    );
   Language.Statics.Map.var_highlight_ids(info_map, ci)
   |> List.filter(~f=id => !Id.equal(id, current_id));
 };

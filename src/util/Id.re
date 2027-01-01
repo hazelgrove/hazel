@@ -237,6 +237,63 @@ module Set = {
 module Map = {
   include MapUtil.Make(Key);
 
+  /* Id.compare compares the sixteen bytes lexicographically. Splitting
+     by a byte at a time bounds the number of visits to each id even
+     for large tables. Compare small buckets directly. */
+  let ordered = bindings => {
+    let pairs = Array.of_list(bindings);
+    let rec order = (i, pos, n) =>
+      if (n <= 1 || i == 16) {
+        ();
+      } else if (n <= 8) {
+        Array.sort(~pos, ~len=n, pairs, ~compare=((a, _), (b, _)) =>
+          Key.compare(a, b)
+        );
+      } else {
+        /* The counter fills the low byte first. At the next byte a
+           bucket can hold just a few consecutive values. Visit only
+           the range they occupy, also for a common implicit prefix. */
+        let buckets = Array.create(~len=256, []);
+        let low = ref(255);
+        let high = ref(0);
+        for (j in pos to pos + n - 1) {
+          let (id, _) as pair = pairs[j];
+          let k = Char.to_int(Uuidm.unsafe_to_binary_string(id).[i]);
+          if (Int.(k < low^)) {
+            low := k;
+          };
+          if (Int.(k > high^)) {
+            high := k;
+          };
+          buckets[k] = [pair, ...buckets[k]];
+        };
+        let next = ref(pos);
+        for (k in low^ to high^) {
+          switch (buckets[k]) {
+          | [] => ()
+          | [_, ..._] as items =>
+            let start = next^;
+            List.iter(
+              items,
+              ~f=pair => {
+                pairs[next^] = pair;
+                incr(next);
+              },
+            );
+            order(i + 1, start, next^ - start);
+          };
+        };
+      };
+    order(0, 0, Array.length(pairs));
+    pairs;
+  };
+
+  let of_table = table =>
+    of_sorted_array_unchecked(ordered(Hashtbl.to_alist(table)));
+
+  let of_unique_keys = bindings =>
+    of_sorted_array(ordered(bindings)) |> Result.ok;
+
   /* Outputs valid OCaml code for empty maps only.
    * Non-empty maps will fail - this is intentional. Currently only empty maps
    * are serialized via show (see Refractors.for_serialization which resets

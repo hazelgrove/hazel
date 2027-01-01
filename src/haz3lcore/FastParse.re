@@ -3,9 +3,10 @@ open Poly;
 
 /* Linear-time text→segment for agent chunk inserts.
 
-   The simulated-typing parser (Parser.to_segment) is quadratic in chunk
-   size — each char pays a remold/regrout over the chunk-so-far — which
-   reads as a hung editor on multi-KB chunks. This fast path:
+   The simulated-typing parser (Parser.to_segment) settles the code after
+   each char. It sets finished pieces aside, but is still far slower, and
+   quadratic where there is no place to cut, as in one long expression
+   without blanks. This fast path:
 
      1. lexes the source once, keeping every token's text and the gap
         (whitespace/comments) before it;
@@ -36,20 +37,45 @@ type tok = {
   text: string,
 };
 
-/* Tokenize with the SAME lexer the Menhir parse uses, so tokenization
-   can not disagree with the parse. */
-let lex_with_gaps = (src: string): option((list(tok), string)) => {
-  MenhirParser.Lexer.reset_delims();
+let is_potential_token = Form.is_potential_token;
+let token = MenhirParser.Lexer.token(~is_potential_token);
+let parse_program = MenhirParser.Interface.parse_program(~is_potential_token);
+
+type lexed = {
+  toks: list(tok),
+  trailing_gap: string,
+  /* the same tokens as Menhir reads them */
+  for_menhir: list(MenhirParser.Interface.located_token),
+};
+
+/* Tokenize once, with Menhir's lexer, for the weave and the Menhir parse, so
+   tokenization can not disagree with the parse. */
+let lex_with_gaps = (src: string): option(lexed) => {
+  MenhirParser.Lexer.reset();
   let lexbuf = Lexing.from_string(src);
   let toks = ref([]);
+  let for_menhir = ref([]);
   let prev_end = ref(0);
+  let next = () => {
+    let token = token(lexbuf);
+    for_menhir :=
+      [(token, lexbuf.lex_start_p, lexbuf.lex_curr_p), ...for_menhir^];
+    token;
+  };
   let rec go = () => {
-    switch (MenhirParser.Lexer.token(lexbuf)) {
+    switch (next()) {
     | MenhirParser.Parser.EOF =>
-      Some((
-        List.rev(toks^),
-        String.sub(src, ~pos=prev_end^, ~len=String.length(src) - prev_end^),
-      ))
+      Some({
+        toks: List.rev(toks^),
+        trailing_gap:
+          String.sub(
+            src,
+            ~pos=prev_end^,
+            ~len=String.length(src) - prev_end^,
+          ),
+        for_menhir: List.rev(for_menhir^),
+      })
+    /* Keep the original spelling of every non-EOF token for the weave. */
     | _ =>
       let start = Lexing.lexeme_start(lexbuf);
       let stop = Lexing.lexeme_end(lexbuf);
@@ -71,6 +97,72 @@ let lex_with_gaps = (src: string): option((list(tok), string)) => {
   };
   go();
 };
+
+/* Menhir represents ?, ?? and ?a alike. A hole's spelling matters to
+   the editor. Recover it by matching the hole tiles to the lexer's tokens.
+   Structural layout puts them in source order, even in a pipeline where
+   the argument precedes the function. */
+let with_hole_tokens = (toks, term) => {
+  Language.(
+    if (!List.exists(toks, ~f=t => Token.is_llm_hole(t.text))) {
+      Some(term);
+    } else {
+      let holes =
+        List.filter_map(toks, ~f=t =>
+          Token.is_llm_hole(t.text)
+          || Token.is_explicit_hole(t.text)
+          || Token.is_implicit_hole_marker(t.text)
+            ? Some(t.text) : None
+        );
+      let rec ids = (seg: Segment.t, rest) =>
+        List.fold_right(Segment.tiles(seg), ~init=rest, ~f=(t, rest) =>
+          Tile.is_explicit_hole(t)
+            ? [t.id, ...rest]
+            : List.fold_right(t.children, ~init=rest, ~f=ids)
+        );
+      let tiles = ids(ExpToSegment.read_exp_to_segment(term), []);
+      switch (List.zip(tiles, holes)) {
+      | Unequal_lengths =>
+        note("hole tokens differ from the parse");
+        None;
+      | Ok(pairs) =>
+        let by_id = Id.Map.of_list(pairs);
+        Some(
+          Grammar.map_exp_annotation(
+            (ann: IdTagged.IdTag.t) =>
+              switch (Id.Map.find(by_id, IdTagged.IdTag.rep_id(ann))) {
+              | Some(token) when Token.is_llm_hole(token) => {
+                  ...ann,
+                  lexeme: Some(token),
+                }
+              | Some(_)
+              | None => ann
+              },
+            term,
+          ),
+        );
+      };
+    }
+  );
+};
+
+let term_of_lexed = ({ toks, for_menhir, _ }: lexed) =>
+  switch (MenhirParser.Interface.parse_lexed_program(for_menhir)) {
+  | exception e =>
+    note("menhir: " ++ Exn.to_string(e));
+    None;
+  | ast =>
+    Language.Grammar.map_exp_annotation(
+      _ => Language.IdTagged.IdTag.fresh(),
+      MenhirParser.Conversion.Exp.of_menhir_ast(ast),
+    )
+    |> with_hole_tokens(toks)
+  };
+
+let int_matches_print = (source, printed) =>
+  Option.exists(Token.int_value(source), ~f=i =>
+    String.equal(Language.Atom.to_literal(Int(i)), printed)
+  );
 
 /* Float literals lose their source spelling through the menhir AST (the
    printer emits e.g. "400.0" for source "400.000"). Accept spellings of the
@@ -149,6 +241,9 @@ type materialize = (string, Segment.t) => option(Piece.t);
 let weave =
     (
       ~materialize: materialize,
+      ~loading,
+      ~spans,
+      ~appended_hole,
       ~collect_refractors: bool,
       tokens: list(tok),
       seg: Segment.t,
@@ -169,7 +264,7 @@ let weave =
      printer setting) exist only because the menhir AST loses concrete
      syntax: atom spellings, optional tokens, display-flag ids. When
      provenance lands, each one deletes; if this list grows past a
-     handful, flip priorities and land provenance first. Members: float
+     handful, flip priorities and land provenance first. Members: number
      spellings, label quoting, optional leading sum +, nullary f() vs
      f(()). */
   /* The printer quotes labels only when necessary; a source label may
@@ -189,10 +284,21 @@ let weave =
     | (None, None)
     | (Some(_), Some(_)) => String.equal(src, printed)
     };
+  /* Count even the trigger tokens we consume without landing a piece.
+     A gapless pair accepted below has exactly the spelling of its tile. */
+  let record = Option.map(spans, ~f=SourceSpans.start);
+  let consume = (~id=?, ~count=1, gap, text) => {
+    idx := idx^ + count;
+    /* The retry's final " ?" is removed before loading and has no file span. */
+    if (!appended_hole || idx^ < Array.length(toks)) {
+      Option.iter(record, ~f=write => write(~gap, ~id?, text));
+    };
+    (gap, text);
+  };
   /* Returns (gap before the token, the SOURCE spelling that matched).
      The source spelling is what must land in the zipped piece: it equals
-     the segment's token except through the float-equivalence accept. */
-  let expect = (text: string): (string, string) => {
+     the segment's token except for number spellings and label quoting. */
+  let expect = (~id=?, text: string): (string, string) => {
     if (idx^ >= Array.length(toks)) {
       note(
         "segment expects '" ++ text ++ "' but source tokens are exhausted",
@@ -201,18 +307,22 @@ let weave =
     };
     let t = toks[idx^];
     if (String.equal(t.text, text)
+        || int_matches_print(t.text, text)
         || float_equal_toks(t.text, text)
         || label_equal_toks(t.text, text)) {
-      incr(idx);
-      (t.gap, t.text);
+      consume(~id?, t.gap, t.text);
     } else if (idx^
                + 1 < Array.length(toks)
                && String.equal(toks[idx^ + 1].gap, "")
                && String.equal(t.text ++ toks[idx^ + 1].text, text)) {
       /* the segment fuses adjacent source tokens into one (e.g. the
          empty list "[]" vs lexed "[", "]") — accept when gapless */
-      idx := idx^ + 2;
-      (t.gap, text);
+      consume(
+        ~id?,
+        ~count=2,
+        t.gap,
+        text,
+      );
     } else {
       note(
         "token "
@@ -230,7 +340,7 @@ let weave =
      recovering-parser half): markers become Grout directly in the weave. */
   let implicit_hole = Token.implicit_hole_marker;
   let concave_hole = Token.concave_hole_marker;
-  let expect_hole = (): (string, string) => {
+  let expect_hole = (id): (string, string) => {
     if (idx^ >= Array.length(toks)) {
       note("segment expects a hole but source tokens are exhausted");
       raise(Mismatch);
@@ -239,8 +349,7 @@ let weave =
     if (String.equal(t.text, "?")
         || String.equal(t.text, implicit_hole)
         || String.equal(t.text, concave_hole)) {
-      incr(idx);
-      (t.gap, t.text);
+      consume(~id, t.gap, t.text);
     } else {
       note(
         "token "
@@ -283,57 +392,85 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
-  let rec weave_seg = (seg: Segment.t): Segment.t => {
-    switch (weave_trigger(seg)) {
-    | Some((head, rest)) =>
-      /* bind before recursing: token consumption must follow order */
-      let tail = weave_seg(rest);
-      head @ tail;
-    | None =>
-      switch (seg) {
-      | [] => []
-      | [Tile(pt), ...rest]
-          when
-            Tile.has_label(pt, ["+"])
-            && Tile.mold(pt).out == Sort.Typ
-            && peek(0) != Some("+") =>
-        /* the printer emits a leading + on sums; the source may not have
-           one (both spellings read as the same Sum) — skip the piece */
-        weave_seg(rest)
-      | [Tile(t), ..._] as seg
-          when
-            Tile.mold(t).out == Sort.Typ
-            && !Tile.has_label(t, ["+"])
-            && peek(0) == Some("+") =>
-        /* the mirror case: the source spells the optional leading + on a
-           sum the printer omitted (menhir terms lose the leading-plus id
-           evidence this branch's printer reads) — land the prefix tile
-           the typing parser would make */
-        let (gap, _) = expect("+");
-        let tail = weave_seg(seg);
-        gap_pieces(gap)
-        @ [
-          Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
-          ...tail,
-        ];
-      | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
-          when
-            Tile.is_paren_shaped(ap_tile)
-            && Tile.is_empty_tuple_shaped(unit_tile)
-            && peek(0) == Some("()") =>
-        /* nullary ap: the term prints f(()) (the nullary flag id is lost
-           to fresh annotations); the source spells f() — land the POSTFIX
-           empty-ap tile (operand-molded unit would read as juxtaposition) */
-        let (gap, _) = expect("()");
-        let sort = Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
-        let tail = weave_seg(rest);
-        gap_pieces(gap)
-        @ [Piece.mk_tile((Form.Compound(ApEmpty), sort), []), ...tail];
-      | [p, ...rest] =>
-        let head = weave_piece(p);
-        head @ weave_seg(rest);
-      }
+  /* At file load the outer segment is remolded already. Inside a child,
+     a type sum or tuple extension can straddle an ascription, as in
+     (1 : A + B) and (a:A ... b). Paste settles children later. */
+  let annotation = ref(`Absent);
+  let operator = () =>
+    if (annotation^ == `Seen) {
+      annotation := `Ambiguous;
     };
+  let weave_child = (sort, read) => {
+    let outer = annotation^;
+    annotation := `Absent;
+    let (child, rest) = read();
+    let child =
+      annotation^ == `Ambiguous ? Segment.remold(child, sort()) : child;
+    annotation := outer;
+    (child, rest);
+  };
+  let rec weave_seg = (seg: Segment.t): Segment.t => {
+    /* A flat segment, such as a long list in a module member, can have
+       many more pieces than fit on the JS stack. Consume tokens in order,
+       recursing on the stack only to enter a child. */
+    let rec loop = (acc, seg) =>
+      switch (weave_trigger(seg)) {
+      | Some((head, rest)) => loop(List.rev_append(head, acc), rest)
+      | None =>
+        switch (seg) {
+        | [] => List.rev(acc)
+        /* A second prefix denotes a bad entry in the term. Only the
+           editor builds the editable grout between the two pluses. */
+        | [Tile({ form: Compound(SumSingle), sort: Typ, _ }), ..._]
+            when peek(0) == Some("+") && peek(1) == Some("+") =>
+          note("missing sum variant");
+          raise(Mismatch);
+        | [Tile(pt), ...rest]
+            when
+              Tile.has_label(pt, ["+"])
+              && Tile.mold(pt).out == Sort.Typ
+              && peek(0) != Some("+") =>
+          /* the printer emits a leading + on sums; the source may not have
+             one (both spellings read as the same Sum) — skip the piece */
+          loop(acc, rest)
+        | [Tile(t), ..._] as seg
+            when
+              Tile.mold(t).out == Sort.Typ
+              && !Tile.has_label(t, ["+"])
+              && peek(0) == Some("+") =>
+          /* the mirror case: the source spells the optional leading + on a
+             sum the printer omitted (menhir terms lose the leading-plus id
+             evidence this branch's printer reads) — land the prefix tile
+             the typing parser would make. An inserted prefix may follow
+             another plus. Let the same remolding as typing settle it. */
+          if (loading) {
+            annotation := `Ambiguous;
+          };
+          let plus =
+            Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
+          let (gap, _) = expect(~id=Piece.id(plus), "+");
+          loop([plus, ...List.rev_append(gap_pieces(gap), acc)], seg);
+        | [
+            Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile),
+            ...rest,
+          ]
+            when
+              Tile.is_paren_shaped(ap_tile)
+              && Tile.is_empty_tuple_shaped(unit_tile)
+              && peek(0) == Some("()") =>
+          /* nullary ap: the term prints f(()) (the nullary flag id is lost
+             to fresh annotations); the source spells f() — land the POSTFIX
+             empty-ap tile (operand-molded unit would read as juxtaposition) */
+          /* A module binder also takes a pattern here. The sort is
+             that of the application, not that of its argument. */
+          let sort = Tile.mold(ap_tile).out;
+          let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
+          let (gap, _) = expect(~id=Piece.id(ap), "()");
+          loop([ap, ...List.rev_append(gap_pieces(gap), acc)], rest);
+        | [p, ...rest] => loop(List.rev_append(weave_piece(p), acc), rest)
+        }
+      };
+    loop([], seg);
   }
   /* Trigger at the head of a segment, shared by weave_seg and by the
      grab inside consume_trigger — so triggers nest (^^probe(^^slider(1))).
@@ -355,9 +492,30 @@ let weave =
         ];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
-      let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
+      let id = Option.map(spans, ~f=_ => Util.Id.mk());
+      let (trigger, trig_gap, inner, rest) = consume_trigger(~id?, seg);
+      /* Turning a type hole into grout removes its sort. A projector
+         built from grout alone would wrap an expression hole. Let the
+         editor mold the hole in its enclosing type before folding it. */
+      if (switch (seg) {
+          | [Tile(t), ..._] =>
+            t.sort == Sort.Typ
+            && Tile.is_explicit_hole(t)
+            && List.for_all(inner, ~f=p =>
+                 Piece.is_grout(p) || Piece.is_secondary(p)
+               )
+          | []
+          | [_, ..._] => false
+          }) {
+        note("a projected type hole needs its enclosing sort");
+        raise(Mismatch);
+      };
       switch (materialize(trigger, inner)) {
-      | Some(proj) => Some((gap_pieces(trig_gap) @ [proj], rest))
+      | Some(proj) =>
+        Option.iter(Option.both(spans, id), ~f=((spans, id)) =>
+          SourceSpans.materialize(spans, id, Piece.id(proj))
+        );
+        Some((gap_pieces(trig_gap) @ [proj], rest));
       | None =>
         note("trigger '" ++ trigger ++ "' could not materialize");
         raise(Mismatch);
@@ -371,35 +529,61 @@ let weave =
     | Secondary(_) => []
     | Grout(g) =>
       /* residual structural grout: either hole spelling is acceptable */
-      let (gap, _) = expect_hole();
+      let (gap, _) = expect_hole(g.id);
       gap_pieces(gap) @ [Piece.Grout(g)];
     | Tile(t) when Tile.is_explicit_hole(t) =>
       /* source `?` keeps the explicit tile; `¿` means implicit Grout */
-      let (gap, tok) = expect_hole();
+      let (gap, tok) = expect_hole(t.id);
       gap_pieces(gap)
       @ [
         String.equal(tok, implicit_hole)
-          ? Piece.Grout({
-              id: t.id,
-              shape: Convex,
-            })
-          : Piece.Tile(t),
+          ? Piece.Grout(Grout.mk(~id=t.id, Convex)) : Piece.Tile(t),
       ];
     | Projector(_) => raise(Mismatch)
     | Tile(t) =>
       if (!Tile.is_complete(t)) {
         raise(Mismatch);
       };
+      if (loading) {
+        switch (t.form, t.sort) {
+        | (Compound(TypeAsc), _) when annotation^ == `Absent =>
+          annotation := `Seen
+        | (Compound(Plus | SumSingle), Typ)
+        | (Compound(TupleExtension), _) => operator()
+        /* Only these operators can disagree with Menhir about the end of the
+           type. One added to the grammar that does too fails the test "every
+           operator after a type in brackets" (Test_TypingOrder). */
+        | _ => ()
+        };
+      };
       let label = Tile.label(t);
-      let (gap0, tok0) = expect(List.hd_exn(label));
+      let (gap0, tok0) = expect(~id=t.id, List.hd_exn(label));
       let (children, label_rev) =
         List.fold2_exn(
           ~f=
             ((children_acc, label_acc), label_tok, child_seg) => {
               /* each child sits between consecutive shards; the gap
                  before the closing token belongs inside the child */
-              let child = weave_seg(child_seg);
-              let (gap, tok) = expect(label_tok);
+              let (child, (gap, tok)) =
+                weave_child(
+                  () =>
+                    Mold.child_sort(
+                      Tile.mold(t),
+                      List.length(children_acc),
+                    ),
+                  () => {
+                    let child = weave_seg(child_seg);
+                    (child, expect(~id=t.id, label_tok));
+                  },
+                );
+              /* Menhir has already grouped the next line into the
+                 current member. A missing semicolon restarts the sort,
+                 and can even split a form such as rec t -> t. Only
+                 the editor has read those tokens at their new sort. */
+              if (t.form == Compound(ModBody) && Segment.has_item_gap(child)) {
+                note("line break at a missing item separator");
+                raise(Mismatch);
+              };
               (
                 children_acc @ [child @ gap_pieces(gap)],
                 [tok, ...label_acc],
@@ -409,7 +593,7 @@ let weave =
           List.tl_exn(label),
           t.children,
         );
-      /* expect's float/backtick equivalence can accept a source token
+      /* expect's number/backtick equivalence can accept a source token
          that differs from the reference tile's label; the source text
          is what must land. Such mismatches arise only on single-token
          atoms, where reclassifying the source token at the tile's
@@ -435,9 +619,9 @@ let weave =
      segment). The first unmatched `)` closes the trigger: inner parens
      are consumed symmetrically by the wrapped pieces. */
   and consume_trigger =
-      (seg: Segment.t): (string, string, Segment.t, Segment.t) => {
+      (~id=?, seg: Segment.t): (string, string, Segment.t, Segment.t) => {
     let trigger = toks[idx^].text;
-    let (trig_gap, _) = expect(trigger);
+    let (trig_gap, _) = expect(~id?, trigger);
     let (paren_gap, _) = expect("(");
     if (!String.equal(paren_gap, "")) {
       raise(
@@ -458,7 +642,7 @@ let weave =
         };
       };
     let (wrapped, rest) = grab(seg, []);
-    let (close_gap, _) = expect(")");
+    let (close_gap, _) = expect(~id?, ")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };
   let woven = weave_seg(seg);
@@ -472,7 +656,9 @@ let weave =
     );
     raise(Mismatch);
   };
-  (woven, refractors^);
+  /* Apply pins as their closing parentheses were read, just as in the
+     editor. When two target the same id the last one replaces the first. */
+  (woven, List.rev(refractors^));
 };
 
 /* A successful fast parse: the woven segment plus the refractor triggers
@@ -484,35 +670,40 @@ type parsed = {
 };
 
 let attempt =
-    (~materialize: materialize, ~collect_refractors: bool, text: string)
+    (
+      ~materialize: materialize,
+      ~loading,
+      ~spans,
+      ~appended_hole=false,
+      ~collect_refractors: bool,
+      text: string,
+    )
     : option(parsed) =>
-  switch (lex_with_gaps(text)) {
+  switch (lex_with_gaps(appended_hole ? text ++ " ?" : text)) {
   | None => None
-  | Some((tokens, trailing_gap)) =>
-    switch (MenhirParser.Interface.parse_program(text)) {
-    | exception e =>
-      note("menhir: " ++ Exn.to_string(e));
+  | Some({ toks, trailing_gap, _ } as lexed) =>
+    switch (term_of_lexed(lexed)) {
+    /* Conversion to a term can run out of stack before the editor has
+       any tiles. Let the recovering parser read those, as below. */
+    | exception Stack_overflow =>
+      note("nested too deeply");
       None;
-    | ast =>
-      let term =
-        Language.Grammar.map_exp_annotation(
-          _ => Language.IdTagged.IdTag.fresh(),
-          MenhirParser.Conversion.Exp.of_menhir_ast(ast),
-        );
-      let settings =
-        ExpToSegment.Settings.{
-          ...ExpToSegment.Settings.editable(~inline=true),
-          secondary: PreserveExact,
-          parenthesization: Structural,
-          /* a source `?` lands as the explicit hole TILE; `¿` (the
-             MarkerParse marker, lexed like ?) becomes Grout in zip */
-          hole_tiles: true,
-          show_implicit_quantifiers: true,
-        };
-      switch (ExpToSegment.exp_to_segment(~settings, term)) {
+    | None => None
+    | Some(term) =>
+      switch (ExpToSegment.read_exp_to_segment(term)) {
       | exception _ => None
       | seg =>
-        switch (weave(~materialize, ~collect_refractors, tokens, seg)) {
+        switch (
+          weave(
+            ~materialize,
+            ~loading,
+            ~spans,
+            ~appended_hole,
+            ~collect_refractors,
+            toks,
+            seg,
+          )
+        ) {
         | exception _ => None
         | (woven, refractors) =>
           Some({
@@ -520,9 +711,94 @@ let attempt =
             refractors,
           })
         }
-      };
+      }
     }
   };
+
+/* `seg` as typing its text at `place`, from left to right, would give it, or
+   None if that has other tokens or forms. Typed, a character joins the token
+   before it if the two can be one: `in^x` is a name, and two to Menhir.
+   What a token opens is asked of the function that typing asks, so a `let` in a
+   signature opens a signature's; Menhir takes a word that it does not know for a
+   variable, as the derivations' `of_prop`.
+   Nor may there be a token that typing never makes.
+   What a symbol is where, remolding says: Menhir has another `+` in
+   `(1 : A + B)`. */
+let as_typed =
+    (~place: Form.Expansion.place, seg: Segment.t): option(Segment.t) => {
+  open OptUtil.Syntax;
+  /* `before` is the token that the next one would stand against, if any; and
+     `place.local` what comes after the last tile, as in Relatives.sort */
+  let rec go =
+          ((before, place: Form.Expansion.place), seg: Segment.t)
+          : option((option(Token.t), Form.Expansion.place)) =>
+    List.fold(
+      seg,
+      ~init=Some((before, place)),
+      ~f=(state, p) => {
+        let* (before, place) = state;
+        switch (p) {
+        | Piece.Secondary(_)
+        | Grout(_)
+        | Projector(_) => Some((None, place))
+        | Tile(t) =>
+          let shard = (before, i) => {
+            let token = Tile.token(t, i);
+            let is_token =
+              Tile.arity(t) > 1 || Form.is_potential_token(token);
+            let fused =
+              Option.exists(before, ~f=prev =>
+                SpaceNormalize.joins(prev, token)
+              );
+            fused || !is_token || i == 0 && !Segment.opens_as_typed(place, t)
+              ? None : Some(Some(token));
+          };
+          let+ (before, _) =
+            Aba.mk(t.shards, t.children)
+            |> Aba.fold_left(
+                 i => {
+                   let+ before = shard(before, i);
+                   (before, i);
+                 },
+                 (state, child, i) => {
+                   let* (before, last) = state;
+                   let* (before, _) =
+                     go(
+                       (
+                         before,
+                         Segment.place_inside(
+                           ~in_case=place.in_case,
+                           t,
+                           last,
+                         ),
+                       ),
+                       child,
+                     );
+                   let+ before = shard(before, i);
+                   (before, i);
+                 },
+               );
+          let local = Segment.next_sort(place.local, t);
+          (
+            before,
+            Sort.equal(local, place.local)
+              ? place
+              : {
+                ...place,
+                local,
+              },
+          );
+        };
+      },
+    );
+  let seg = Segment.settle(~was=[], seg, place.local);
+  switch (go((None, place), seg)) {
+  | Some(_) => Some(seg)
+  | None =>
+    note("typed, it has other tokens");
+    None;
+  };
+};
 
 /* Binding-chain fragments (agent insert convention: "let y = 2 in") are
    not complete programs; complete with a hole, then strip exactly the
@@ -543,13 +819,16 @@ let strip_appended_hole = (seg: Segment.t): option(Segment.t) =>
 let parsed_of_text =
     (
       ~materialize: materialize=(_, _) => None,
+      ~loading=false,
+      ~spans=?,
       ~collect_refractors: bool=false,
       ~root: Sort.t,
       text: string,
     )
     : result(parsed, string) => {
   bail_note := None;
-  let attempt = attempt(~collect_refractors);
+  let text = StringUtil.unix_linebreaks(text);
+  let attempt = attempt(~loading, ~spans, ~collect_refractors);
   let fail = (): result(parsed, string) =>
     Error(Option.value(bail_note^, ~default="no note"));
   if (root == Sort.Mod) {
@@ -585,7 +864,7 @@ let parsed_of_text =
       /* keep the first attempt's bail note: the retry's failure mode
          (usually "menhir: parse error on text + ?") is less telling */
       let first_note = bail_note^;
-      switch (attempt(~materialize, text ++ " ?")) {
+      switch (attempt(~materialize, ~appended_hole=true, text)) {
       | Some(p) =>
         switch (strip_appended_hole(p.segment)) {
         | Some(segment) =>

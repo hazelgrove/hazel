@@ -9,8 +9,16 @@ exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
 
+let same_header = (a: t, b: t): bool =>
+  (phys_equal(a.form, b.form) || Poly.equal(a.form, b.form))
+  && Sort.equal(a.sort, b.sort)
+  && List.equal(Int.equal, a.shards, b.shards);
+
 let label = (t: t): FormLabel.t => Form.label_of(t.form);
-let mold = (t: t): Mold.t => Form.mold_of(t.form, t.sort);
+let mold = (t: t): Mold.t => {
+  TypingWork.add(1);
+  Form.mold_of(t.form, t.sort);
+};
 let has_label = (t: t, lbl: FormLabel.t): bool => label(t) == lbl;
 let arity = (t: t): int => List.length(label(t));
 let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);
@@ -37,7 +45,8 @@ let is_case = (t: t): bool => t.form == Form.Compound(Case);
 
 let is_semi = (t: t): bool => t.form == Form.Compound(CellJoin);
 
-let is_dot = (t: t): bool => t.form == Form.Compound(Dot);
+let is_dot = (t: t): bool =>
+  t.form == Form.Compound(Dot) || t.form == Form.Compound(DoubleDot);
 
 let is_tuple_label_eq = (t: t): bool =>
   t.form == Form.Compound(TupleLabeled);
@@ -112,10 +121,25 @@ let has_end = (d: Direction.t, t) =>
   | Right => r_shard(t) == arity(t) - 1
   };
 
-let nibs = (t: t) => {
-  let (l, _) = Mold.nibs(~index=l_shard(t), mold(t));
-  let (_, r) = Mold.nibs(~index=r_shard(t), mold(t));
-  (l, r);
+let compute_nibs = (t: t) => {
+  let mold = mold(t);
+  switch (t.shards) {
+  | [index] => Mold.nibs(~index, mold)
+  | _ =>
+    let (l, _) = Mold.nibs(~index=l_shard(t), mold);
+    let (_, r) = Mold.nibs(~index=r_shard(t), mold);
+    (l, r);
+  };
+};
+
+/* A tile is immutable. Every change of form, sort or shards makes
+   a new key, even when it keeps the same id. */
+let nibs = {
+  let memo = PhysMemo.create();
+  t =>
+    TypingWork.incremental()
+      ? PhysMemo.find_or_add(memo, t, ~compute=() => compute_nibs(t))
+      : compute_nibs(t);
 };
 
 let shapes = (t: t) => {
@@ -139,15 +163,13 @@ let map_children = (f: Base.segment => Base.segment, t: t): t => {
     };
 };
 
+/* Where a delimiter is missing, a child has the sort of the slot that it
+   starts in, as for Segment.remold. */
 let sorted_children = (t: t) => {
   let mold = mold(t);
   Aba.mk(t.shards, t.children)
   |> Aba.aba_triples
-  |> List.map(~f=((l, child, r)) => {
-       let (_, l) = Mold.nibs(~index=l, mold);
-       let (r, _) = Mold.nibs(~index=r, mold);
-       (l.sort == r.sort ? l.sort : Any, child);
-     });
+  |> List.map(~f=((l, child, _)) => (Mold.child_sort(mold, l), child));
 };
 
 let contained_children = (t: t): list((t, Base.segment, t)) =>
@@ -201,6 +223,11 @@ let missing_shard_indices = (t: t): list(int) =>
 
 let missing_shards = (t: t): list(t) =>
   missing_shard_indices(t) |> split_shards(t.id, t.form, t.sort);
+
+/* The delimiters this tile's form has but it lacks, in label order:
+   `in` for `let x = 1`, `(` for an unmatched `)`. Empty iff complete. */
+let missing_tokens = (t: t): list(Token.t) =>
+  missing_shard_indices(t) |> List.map(~f=token(t));
 
 /* Index into t.children of the child preceding missing shard m
    (count of present shards < m, minus 1) */

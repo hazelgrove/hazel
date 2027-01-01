@@ -42,7 +42,8 @@ let typ_where = (infos, f) =>
     infos,
     ~f=
       fun
-      | InfoTyp({ user_term, _ }) => f(IdTagged.term_of(user_term))
+      | InfoTyp({ user_term, _ }) =>
+        f(IdTagged.term_of(Grammar.written(user_term)))
       | _ => false,
   );
 let tpat_where = (infos, f) =>
@@ -270,7 +271,7 @@ let drv_tests = [
     },
   ),
   test_case(
-    "sort_of is Mod for an expanded module item's InfoExp",
+    "sort_of is Mod for a module item's InfoMod",
     `Quick,
     () => {
       let info =
@@ -278,8 +279,8 @@ let drv_tests = [
           infos("module M = { let a = 1 } in M.a"),
           ~f=
             fun
-            | InfoExp({ cls: Mod(_), _ }) => true
-            /* Intentional: only module-classed expressions qualify. */
+            | InfoMod(_) => true
+            /* Intentional: only the module item qualifies. */
             | _ => false,
         );
       check(sort, "sort", Mod, Info.sort_of(info));
@@ -370,6 +371,28 @@ let structure_tests = [
 
 let error_tests = [
   test_case(
+    "A number in a malformed pattern of a derivation is a part of it",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "of_alfa_exp fun x - 1 -> x end",
+        "of_alfa_exp fun 1 - x -> x end",
+        "of_alfa_exp fun x - y - 1 -> x end",
+        "of_alfa_typ rec a - 1 -> Num end",
+      ],
+      ~f=code => {
+        let is_number = (info: Info.t) =>
+          switch (info) {
+          | InfoDrv({ term: Exp({ term: NumLit(_), _ }), _ }) => true
+          /* Intentional: only the number is of interest. */
+          | _ => false
+          };
+        check(int, code, 1, List.count(infos(code), ~f=is_number));
+      },
+    )
+  ),
+  test_case(
     "A free variable is an error with a Free mark",
     `Quick,
     () => {
@@ -426,6 +449,89 @@ let error_tests = [
       check(bool, "is_warning", true, Info.is_warning(x));
       let body = exp_where(is, is_int_atom(2));
       check(bool, "body has no warning", false, Info.is_warning(body));
+    },
+  ),
+  test_case(
+    "A quoted name in a malformed type still uses its binding",
+    `Quick,
+    () => {
+      let term =
+        infos("let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end");
+      let binder = pat_where(term, is_pat_var("$a"));
+      check(bool, "unused $a", false, Info.is_warning(binder));
+    },
+  ),
+  test_case(
+    "A part of a malformed derivation term has the sort of its place",
+    `Quick,
+    () => {
+      let errors = code =>
+        infos(code)
+        |> List.filter_map(
+             ~f=
+               fun
+               | Info.InfoDrv(info) => DrvInfo.error_of(info)
+               /* Intentional: only the derivation terms are of interest. */
+               | _ => None,
+           )
+        |> List.map(
+             ~f=
+               fun
+               | DrvInfo.MultiHole => "malformed"
+               | VarNoJoin(sort, _) => "no " ++ DrvSort.show(sort)
+               | (BadToken(_) | FreeVar | NoJoin(_)) as error =>
+                 DrvInfo.show_error(error),
+           )
+        |> List.sort(~compare=String.compare);
+      List.iter(
+        [
+          ("let $p = of_prop Truth end in of_prop $p $p end", ["malformed"]),
+          ("of_prop case Truth end end", ["malformed"]),
+          (
+            "let $c = of_ctx [] end in of_ctx case $c end end",
+            ["malformed"],
+          ),
+          (
+            "let $j = of_jdmt [] |- Truth end in of_jdmt case $j end end",
+            ["malformed"],
+          ),
+          (
+            "let $p = of_prop Truth end in of_jdmt [] |- case $p end end",
+            ["malformed"],
+          ),
+          (
+            "let $t = of_alfa_typ Num end in of_alfa_typ $t $t end",
+            ["malformed"],
+          ),
+          (
+            "let $e = of_alfa_exp 1 end in of_prop $e $e end",
+            ["malformed", "no Prop", "no Prop"],
+          ),
+          /* No expression has the sort of a pattern: there it is one of ALFA. */
+          ("of_alfa_exp fun x - 1 -> x end", ["malformed"]),
+          (
+            "let $e = of_alfa_exp 1 end in of_alfa_exp fun $e + $e -> x end",
+            ["malformed"],
+          ),
+          /* What follows a `->` is still in the pattern of the rule, where the
+             second `$e` is read as a pattern. */
+          (
+            "let $e = of_alfa_exp 1 end in of_alfa_exp case $e | L(x) -> $e end end",
+            ["malformed", "malformed", "malformed", "no Pat"],
+          ),
+          /* So are type patterns in a binder, but not beside an operator that
+             only expressions have. */
+          (
+            "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
+            ["malformed"],
+          ),
+          ("of_alfa_typ rec a + b -> Num end", ["malformed"]),
+          ("of_alfa_exp fun (x + y) -> x end", ["malformed"]),
+          ("of_alfa_exp fun case 1 end -> 2 end", ["malformed"]),
+        ],
+        ~f=((code, expected)) =>
+        check(list(string), code, expected, errors(code))
+      );
     },
   ),
 ];
@@ -890,6 +996,139 @@ let cls_label_tests = [
   ),
 ];
 
+let name_of = (info: Info.t): option(string) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Var(x) | Constructor(x, _), _ }, _ })
+  | InfoPat({ user_term: { term: Var(x) | Constructor(x, _), _ }, _ }) =>
+    Some(x)
+  | InfoTyp({ user_term, _ }) =>
+    Option.map(Typ.var_of(user_term), ~f=TyVar.written)
+  | InfoTPat({ user_term: { term: Var(x), _ }, _ }) =>
+    Some(TyVar.written(x))
+  /* Any other term has no name of its own. */
+  | _ => None
+  };
+
+/* A constructor in a sum type is where it is declared, and leads nowhere, also if
+   something else has its name. */
+let is_declared_here = (info: Info.t) =>
+  switch (info) {
+  | InfoTyp(t) => Info.typ_is_constructor_expected(t)
+  /* Only a type declares constructors. */
+  | _ => false
+  };
+
+/* What a name leads to is a term of the program with the same name, of the sort
+   that binds it. */
+let leads_to_its_binder = (map, info: Info.t, site: Id.t) =>
+  switch (Statics.Map.lookup(site, map)) {
+  | None => false
+  | Some(binder) =>
+    Option.equal(String.equal, name_of(info), name_of(binder))
+    && (
+      switch (info, binder) {
+      | (InfoExp({ user_term: { term: Var(_), _ }, _ }), InfoPat(_))
+      | (InfoTyp(_), InfoTPat(_)) => true
+      | (
+          InfoExp({ user_term: { term: Constructor(_), _ }, _ }) |
+          InfoPat({ user_term: { term: Constructor(_), _ }, _ }),
+          _,
+        ) =>
+        is_declared_here(binder)
+      /* Nothing else binds a name in these programs, which have no modules. */
+      | _ => false
+      }
+    )
+  };
+
+/* Every reference in these closed programs has a declaration, except the
+   built-in Int. A declaration itself has no outgoing link. */
+let needs_link = (info: Info.t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Var(_) | Constructor(_), _ }, _ })
+  | InfoPat({ user_term: { term: Constructor(_), _ }, _ }) => true
+  | InfoTyp(_) =>
+    !is_declared_here(info)
+    && Option.exists(name_of(info), ~f=x => !String.equal(x, "Int"))
+  /* Other terms are binders or have no name. */
+  | _ => false
+  };
+
+let each_name_leads_to_its_binder = (map: Statics.Map.t): bool =>
+  List.for_all(
+    Test_Statics_Prelude.infos_in(map),
+    ~f=info => {
+      let needed = needs_link(info);
+      (
+        switch (Info.get_binding_site(info)) {
+        | Some(site) => needed && leads_to_its_binder(map, info, site)
+        | None => !needed
+        }
+      )
+      || QCheck.Test.fail_reportf(
+           "%s, a %s, %s",
+           Option.value(name_of(info), ~default="a term without a name"),
+           Cls.show(Info.cls_of(info)),
+           needed ? "does not lead to its binder" : "has an unexpected link",
+         );
+    },
+  );
+
+/* Programs mixing outer type aliases with sums whose constructors may share
+   those alias names, plus variable and constructor references. */
+let gen_binding_program: QCheck.Gen.t(string) =
+  QCheck.Gen.(
+    let* alias_name = oneof_list(["A", "B", "T"]);
+    let* c1 = oneof_list(["A", "B", "C"]);
+    let* c2 = oneof_list(["B", "C", "D"]);
+    let* c1_payload = bool;
+    let* c2_payload = bool;
+    let* use_alias = bool;
+    let* use_ctr = oneof_list([c1, c2]);
+    let v1 = c1_payload ? Printf.sprintf("%s(%s)", c1, alias_name) : c1;
+    let v2 = c2_payload ? Printf.sprintf("%s(Int)", c2) : c2;
+    let val_expr =
+      String.equal(use_ctr, c1)
+      && c1_payload
+      || String.equal(use_ctr, c2)
+      && c2_payload
+        ? Printf.sprintf("%s(1)", use_ctr) : use_ctr;
+    let+ body =
+      oneof_list([
+        Printf.sprintf("let x : S = %s in x", val_expr),
+        Printf.sprintf(
+          "let x : %s = 1 in case (%s : S) | %s => x | _ => 0 end",
+          use_alias ? alias_name : "Int",
+          val_expr,
+          c1_payload ? Printf.sprintf("%s(y)", c1) : c1,
+        ),
+        Printf.sprintf(
+          "typfun %s -> fun (x : %s) -> (x, (%s : S))",
+          alias_name,
+          alias_name,
+          val_expr,
+        ),
+      ]);
+    Printf.sprintf(
+      "type %s = Int in type S = + %s + %s in %s",
+      alias_name,
+      v1,
+      v2,
+      body,
+    )
+  );
+
+let binding_site_law =
+  QuickAndSlow.law(
+    ~quick=15,
+    ~parts=2,
+    ~count=300,
+    "a name leads to its binder, and the declaration of a constructor nowhere",
+    QCheck.make(~print=Fn.id, gen_binding_program),
+    src =>
+    each_name_leads_to_its_binder(statics(AtOnce.exp(src)))
+  );
+
 let tests = (
   "Statics.Info",
   sort_tests
@@ -899,6 +1138,7 @@ let tests = (
   @ typable_tests
   @ label_tests
   @ binding_tests
+  @ binding_site_law
   @ typ_expectation_tests
   @ cls_label_tests,
 );

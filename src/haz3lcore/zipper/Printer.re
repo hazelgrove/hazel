@@ -4,11 +4,12 @@ open Poly;
 let remove_projector: Piece.t => Segment.t =
   fun
   | Projector(pr) => Triggers.projector_to_invoke(pr)
-  | x => [x];
+  | (Tile(_) | Grout(_) | Secondary(_)) as p => [p];
+
+let invocations = ZipperBase.MapPiece.of_segment(remove_projector);
 
 let measured_no_projectors = (segment: Segment.t) =>
-  segment
-  |> ZipperBase.MapPiece.of_segment(remove_projector)
+  invocations(segment)
   |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
 
 let insert_string = (s: string, point: Point.t, rows: list(string)) => {
@@ -82,7 +83,7 @@ type copied = {
   is_whole: bool,
 };
 
-let copied = (~holes=?, ~shown, z: Zipper.t): copied => {
+let copied = (~holes=?, ~concave_holes=?, ~shown, z: Zipper.t): copied => {
   let content = z.selection.content;
   let content = shown ? CutTypes.to_copy(content) : content;
   let segment =
@@ -92,7 +93,13 @@ let copied = (~holes=?, ~shown, z: Zipper.t): copied => {
           ~before=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
           content,
         );
-  let full = of_segment(~holes?, ~refractors=z.refractors.manuals, segment);
+  let full =
+    of_segment(
+      ~holes?,
+      ~concave_holes?,
+      ~refractors=z.refractors.manuals,
+      segment,
+    );
   let text = Zipper.trim_selected_text(~printed=segment, z, full);
   {
     segment,

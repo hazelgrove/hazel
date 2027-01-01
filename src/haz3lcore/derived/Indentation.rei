@@ -1,7 +1,8 @@
 let shallow_complete_segment: Segment.t => Segment.t;
 exception Found_indent(int);
-let level_map: Segment.t => Id.Map.t(int);
-let level_of: (~target_id: Id.t, Segment.t) => int;
+let level_map: (~root: Sort.t=?, Segment.t) => Id.Map.t(int);
+let level_of:
+  (~root: Sort.t=?, ~new_member: bool=?, ~target_id: Id.t, Segment.t) => int;
 /* Column of each multiline comment's opening `#` */
 let comment_columns:
   (~restart: Tile.piece => bool=?, Segment.t) => Id.Map.t(int);
@@ -14,6 +15,8 @@ let set_comment_texts: (Id.Map.t(string), Segment.t) => Segment.t;
 /* Move each multiline comment's continuation rows by how far its `#`
    moved since `before` (columns from comment_columns) */
 let follow_comments: (~before: Id.Map.t(int), Segment.t) => Segment.t;
+/* Only an explicit format also trims spaces before line breaks. */
+let fix_leading_indentation: (Id.Map.t(int), Segment.t) => Segment.t;
 let fix_indentation_in_segment: (Id.Map.t(int), Segment.t) => Segment.t;
 let make_indent_spaces: int => Segment.t;
 let reindent_segment: Segment.t => Segment.t;

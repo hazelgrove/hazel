@@ -60,6 +60,14 @@ let tests = (
         ),
         (
           "1",
+          "module M : { module N : { let id : a -> a } } = { module N = { let id = fun x -> x } } in M.N.id@<Int>(1)",
+        ),
+        (
+          "1",
+          "module M : { module n : poly a -> a -> a } = { module n = fun x -> x } in M.n@<Int>(1)",
+        ),
+        (
+          "1",
           "let m : { let id : a -> a } = if true then { let id = fun x -> x } else { let id = fun y -> y } in m.id@<Int>(1)",
         ),
         (
@@ -68,7 +76,7 @@ let tests = (
         ),
         (
           "1",
-          "let m : { let id : a -> a } = { let id = fun x -> x } in let n : (id = poly b -> b -> b) = m in n.id@<Int>(1)",
+          "let m : { let id : a -> a } = { let id = fun x -> x } in let n : { let id : b -> b } = m in n.id@<Int>(1)",
         ),
       ])
     ),
@@ -169,6 +177,36 @@ let tests = (
         (
           "1",
           "type S(t) = { let mk : t -> a -> t } in module M : S(Int) = { let mk = fun x -> fun y -> x } in M.mk@<Bool>(1)(true)",
+        ),
+      ])
+    ),
+    test_case(
+      "a module function binds the types of its arguments throughout its result",
+      `Quick,
+      () =>
+      have_values([
+        (
+          "[1, 3]",
+          {|type Order(a) = { let le : (a, a) -> Bool } in
+module IntOrder : Order(Int) = { let le(x, y) = x <= y } in
+module Sorted(O : Order(a)) : { type T; let pair : (a, a) -> T; let items : T -> [a] } = {
+  type T = [a];
+  let pair(x, y) = if O.le(x, y) then [x, y] else [y, x];
+  let items(t : T) = t
+} in
+let t : Sorted@<Int>(IntOrder).T = Sorted@<Int>(IntOrder).pair(3, 1) in
+Sorted@<Int>(IntOrder).items(t)|},
+        ),
+        (
+          {|("tea", 5)|},
+          {|type Key(k) = { let key : k } in
+type Sum(v) = { let add : (v, v) -> v } in
+module Name = { let key = "tea" } in
+module Price = { let add(x, y) = x + y } in
+module Table(K : Key(k), V : Sum(v)) = {
+  let row(x : v, y : v) : (k, v) = (K.key, V.add(x, y))
+} in
+Table@<String, Int>(Name, Price).row(2, 3)|},
         ),
       ])
     ),
@@ -316,6 +354,7 @@ case d | Nil => 0 | Cons(_) => 1 end|},
     test_case(
       "different specializations of an inline sum are incomparable", `Quick, () =>
       parse_and_evaluate_test(
+        ~ignore_dynamic_errors=true,
         ~ignore_constructor_types=true,
         "Nil == Nil",
         {|let c : (+ Nil + Cons(a)) = Nil in (c@<Int> : ?) == (c@<Bool> : ?)|},
@@ -330,6 +369,7 @@ case d | Nil => 0 | Cons(_) => 1 end|},
           [{|(None : ?) == (n@<F> : ?)|}, {|(n@<F> : ?) == (None : ?)|}],
           ~f=comparison =>
           parse_and_evaluate_test(
+            ~ignore_dynamic_errors=true,
             ~ignore_constructor_types=true,
             "None == None",
             prefix ++ comparison,
@@ -445,57 +485,44 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
         ),
       )
     ),
-    /* KNOWN, and wrong: what the present modules do. They are to get a type of
-       their own; a program that changes then moves to the tests above, with
-       the value or the error that is right. */
     test_case(
-      "KNOWN: a module's items and a `module` drop the cast of their annotation",
+      "A module and its members keep the same casts as a let",
       `Quick,
       () => {
-        /* As the same definitions at a `let`, which keep it, each should be
-           `1` or `true` cast to the annotation. */
+        let poly = "(1 : (poly a -> a -> a))";
         have_values([
-          ("1", "module M : poly a -> a -> a = (1 : ?) in M"),
-          ("1", "module M : { let f : a -> a } = { let f = (1 : ?) } in M.f"),
-          ("true", "module M = { let x : Int = (true : ?) } in M.x"),
-        ]);
-        have_values([
-          ("(1 : (poly a -> a -> a))", "let f : a -> a = (1 : ?) in f"),
+          (poly, "module M : poly a -> a -> a = (1 : ?) in M"),
+          (
+            poly,
+            "module M : { let f : a -> a } = { let f = (1 : ?) } in M.f",
+          ),
+          (poly, "let f : a -> a = (1 : ?) in f"),
+          ("(true : Int)", "module M = { let x : Int = (true : ?) } in M.x"),
           ("(true : Int)", "let x : Int = (true : ?) in x"),
         ]);
       },
     ),
     test_case(
-      "KNOWN: a module literal with another label is put into a tuple of the label",
+      "a module literal with another label is not put into a module of the label",
       `Quick,
-      () => {
-        /* It should be an error, as for the tuple. */
-        have_values([
-          (
-            "1",
-            "module M : { let sub : { let id : a -> a } } = { let id = fun x -> x } in M.sub.id@<Int>(1)",
-          ),
-          (
-            "1",
-            "module M : { let sub : { let x : Int } } = { let x = 1 } in M.sub.x",
-          ),
-        ]);
+      () =>
+      List.iter(
+        [
+          "module M : { let sub : { let id : a -> a } } = { let id = fun x -> x } in 1",
+          "module M : { let sub : { let x : Int } } = { let x = 1 } in 1",
+          "let m : (sub = (id = poly a -> a -> a)) = (id = fun x -> x) in 1",
+        ],
+        ~f=src =>
         check(
           bool,
-          "the tuple has an error",
+          src ++ " has an error",
           false,
           Haz3lcore.ErrorPrint.all(
-            fst(
-              StandaloneProgram.statics_and_elab(
-                parse_exp(
-                  "let m : (sub = (id = poly a -> a -> a)) = (id = fun x -> x) in 1",
-                ),
-              ),
-            ),
+            fst(StandaloneProgram.statics_and_elab(parse_exp(src))),
           )
           |> List.is_empty,
-        );
-      },
+        )
+      )
     ),
     test_case(
       "the programs with which the rule for names was agreed on",

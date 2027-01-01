@@ -7,12 +7,17 @@ type const = {
   imp: DHExp.t,
 };
 
+/* None if the argument doesn't (yet) determine the result, so the call is
+   indeterminate; Some(Error(_)) for a dynamic error, which the evaluator
+   reports by wrapping the call in an error hole. */
+type outcome = option(result(DHExp.t, InvalidOperationError.t));
+
 [@deriving (show({ with_path: false }), sexp)]
 type fn = {
   name: Var.t,
   arg: Typ.term,
   ret: Typ.term,
-  imp: DHExp.t => option(DHExp.t),
+  imp: DHExp.t => outcome,
   custom_statics: option(Ctx.custom_statics),
 };
 
@@ -38,7 +43,7 @@ type builtin =
   | HazelFn(hazel_fn);
 
 [@deriving (show({ with_path: false }), sexp)]
-type forms = VarMap.t_(DHExp.t => option(DHExp.t));
+type forms = VarMap.t_(DHExp.t => outcome);
 
 module Fresh = IdTagged.FreshGrammar;
 
@@ -55,28 +60,30 @@ let ctx_entry_of_builtin: builtin => Ctx.entry =
   fun
   | Const({ name, typ, _ }) =>
     Ctx.VarEntry({
-      name,
+      name: TyVar.of_written(name),
       typ: typ |> Typ.fresh,
       id: Id.invalid,
       custom_statics: None,
+      known: Known.nothing,
     })
   | Fn({ name, arg, ret, custom_statics, _ }) =>
     Ctx.VarEntry({
-      name,
+      name: TyVar.of_written(name),
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics,
+      known: Known.nothing,
     })
   | HazelFn({ name, arg, ret, _ }) =>
     Ctx.VarEntry({
-      name,
+      name: TyVar.of_written(name),
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics: None,
+      known: Known.nothing,
     });
 
-let form_of_builtin:
-  builtin => option((string, TermBase.exp_t => option(TermBase.exp_t))) =
+let form_of_builtin: builtin => option((string, DHExp.t => outcome)) =
   fun
   | Const(_) => None
   | Fn({ name, imp, _ }) => Some((name, imp))
@@ -117,7 +124,7 @@ let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
   Exp.map_term(
     ~f_exp=f,
     ~f_pat=f,
-    ~f_typ=f,
+    ~f_typ=Grammar.map_written(f),
     ~f_tpat=f,
     ~f_rul=f,
     ~f_label=f,
@@ -177,21 +184,21 @@ let (let-unbox) = ((request, v), f) =>
 
 [@warning "-8"]
 // let-unbox guarantees that the tuple will have length 2
-let binary = (f: (DHExp.t, DHExp.t) => option(DHExp.t), d: DHExp.t) => {
+let binary = (f: (DHExp.t, DHExp.t) => option('a), d: DHExp.t) => {
   let-unbox [d1, d2] = (Tuple(2), d);
   f(d1, d2);
 };
 
 [@warning "-8"]
-// let-unbox guarantees that the tuple will have length 3int
-let ternary = (f: (DHExp.t, DHExp.t, DHExp.t) => option(DHExp.t), d: DHExp.t) => {
+// let-unbox guarantees that the tuple will have length 3
+let ternary = (f: (DHExp.t, DHExp.t, DHExp.t) => option('a), d: DHExp.t) => {
   let-unbox [d1, d2, d3] = (Tuple(3), d);
   f(d1, d2, d3);
 };
 
 let float_op = (fn, d) => {
   let-unbox f = (Atom(Float), d);
-  Some(Fresh.Exp.float(fn(f)));
+  Some(Ok(Fresh.Exp.float(fn(f))));
 };
 
 let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
@@ -204,8 +211,8 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
       imp: (d: DHExp.t) => {
         let-unbox x = (Atom(k1), d);
         switch (f(x)) {
-        | Ok(x) => Some(Atom(Atom.repack(k2, x)) |> Exp.fresh)
-        | Error(_) => None
+        | Ok(x) => Some(Ok(Atom(Atom.repack(k2, x)) |> Exp.fresh))
+        | Error(err) => Some(Error(err))
         };
       },
       custom_statics: None,
@@ -227,12 +234,24 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
             let-unbox x = (Atom(k1), x);
             let-unbox y = (Atom(k2), y);
             switch (f(x, y)) {
-            | Ok(x) => Some(Atom(Atom.repack(k3, x)) |> Exp.fresh)
-            | Error(_) => None
+            | Ok(x) => Some(Ok(Atom(Atom.repack(k3, x)) |> Exp.fresh))
+            | Error(err) => Some(Error(err))
             };
           }
         ),
       custom_statics: None,
     })
   };
+};
+
+let constructor_type = ty => {
+  let variants = Typ.get_sum_constructors(Ctx.empty, ty) |> Option.value_exn;
+  name =>
+    Option.map(
+      ConstructorMap.get_entry(name, variants),
+      ~f=
+        fun
+        | None => ty
+        | Some(arg) => Fresh.Typ.arrow(arg, ty),
+    );
 };

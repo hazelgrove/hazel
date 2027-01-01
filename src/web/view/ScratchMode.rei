@@ -28,7 +28,6 @@ module Scratchpad: {
     name: string,
     kind: kind_persistent,
   };
-  let persist: t => persistent;
   let mk_code: (~name: string, ~editor: CellEditor.Model.t, unit) => t;
   let blank_code: string => t;
   let dormant_code: string => t;
@@ -96,7 +95,7 @@ let add_shared:
     Model.t
   ) =>
   Model.t;
-let integrate_share: (~settings: Language.CoreSettings.t, Model.t) => Model.t;
+let read_share: unit => option((string, string));
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =

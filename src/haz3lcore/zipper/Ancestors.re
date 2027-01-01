@@ -23,17 +23,22 @@ let zip_gen = (seg: Segment.t, (a, (pre, suf)): generation): Segment.t =>
 let zip = (seg: Segment.t, ancs: t) =>
   ancs |> List.fold_left(~f=zip_gen, ~init=seg);
 
-let regrout = (ancs: t) =>
+let regrout = (~protect, ancs: t) =>
   List.fold_right(
     ~f=
       ((a, sibs): generation, regrouted) => {
-        let regrouted = regrouted;
-        let ((pre, l, trim_l), (trim_r, r, suf)) = Siblings.regrout(sibs);
+        let ((pre, l, trim_l), (trim_r, r, suf)) =
+          Siblings.regrout(~protect, sibs);
         let (l', r') = Tuple2.map(Ancestor.nibs(a), ~f=Nib.shape);
         let trim_l = Segment.Trim.regrout((l, l'), trim_l);
         let trim_r = Segment.Trim.regrout((r', r), trim_r);
         let pre = pre @ Segment.Trim.to_seg(trim_l);
         let suf = Segment.Trim.to_seg(trim_r) @ suf;
+        let a = {
+          ...a,
+          children:
+            Tuple2.map(~f=Segment.inner_regrout(~protect?), a.children),
+        };
         [(a, (pre, suf)), ...regrouted];
       },
     ~init=empty,

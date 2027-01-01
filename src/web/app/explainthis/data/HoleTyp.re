@@ -6,12 +6,7 @@ let empty_hole_typ: form = {
   let explanation = "This marks a type that needs to be filled in.";
   {
     id: EmptyHoleTyp,
-    syntactic_form: [
-      Grout({
-        id: Id.mk(),
-        shape: Convex,
-      }),
-    ],
+    syntactic_form: [Grout(Grout.mk(Convex))],
     colorings: [],
     expandable_id: None,
     explanation,
@@ -19,18 +14,8 @@ let empty_hole_typ: form = {
   };
 };
 
-// TODO Did get a case where in type position had space between two variables where got into weird state
-let multi_hole_typ: form = {
-  let explanation = "This is an invalid type.";
-  {
-    id: MultiHoleTyp,
-    syntactic_form: [typ("Invalid")],
-    colorings: [],
-    expandable_id: None,
-    explanation,
-    examples: [],
-  };
-};
+let multi_hole_typ: form =
+  HoleTemplate.multi_hole_template(typ, "type", MultiHoleTyp);
 
 let empty_hole: group = {
   id: EmptyHoleTyp,

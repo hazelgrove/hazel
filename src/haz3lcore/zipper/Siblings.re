@@ -7,10 +7,14 @@ let unzip: (int, Segment.t) => t = ListUtil.split_n;
 let zip = (~sel=Segment.empty, (pre, suf): t) =>
   Segment.concat([pre, sel, suf]);
 
-let prepend = (d: Direction.t, seg: Segment.t, (l, r): t): t =>
-  switch (d) {
-  | Left => (l @ seg, r)
-  | Right => (l, seg @ r)
+let prepend = (d: Direction.t, seg: Segment.t, (l, r) as sides: t): t =>
+  if (List.is_empty(seg)) {
+    sides;
+  } else {
+    switch (d) {
+    | Left => (l @ seg, r)
+    | Right => (l, seg @ r)
+    };
   };
 
 let concat = (sibss: list(t)): t =>
@@ -69,19 +73,21 @@ let reassemble = Tuple2.map(~f=Segment.reassemble);
 /* Rescan: run label-based conversion across the combined siblings
  * (so incomplete tiles on one side can match monotiles on the other),
  * then split back. Pre-split multi-shard orphans into singletons
- * first so each shard can be matched independently. */
-let rescan = ((pre, suf): t): t => {
+ * first so each shard can be matched independently. None if nothing was
+ * converted: reassembling would only undo the split. */
+let rescan = ((pre, suf): t): option(t) => {
   let pre = Segment.presplit_orphans(pre);
   let suf = Segment.presplit_orphans(suf);
-  let n = List.length(pre);
-  let combined = Segment.rescan(pre @ suf);
-  ListUtil.split_n(n, combined);
+  let split = pre @ suf;
+  let combined = Segment.rescan(split);
+  phys_equal(combined, split)
+    ? None : Some(ListUtil.split_n(List.length(pre), combined));
 };
 
-let regrout = ((pre, suf): t) => {
+let regrout = (~protect, (pre, suf): t) => {
   let s = Nib.Shape.concave();
-  let suf = Segment.regrout_affix(Right, suf, s);
-  let (trim_l, s_l, pre) = Segment.regrout_affix(Left, pre, s);
+  let suf = Segment.regrout_affix(~protect, Right, suf, s);
+  let (trim_l, s_l, pre) = Segment.regrout_affix(~protect, Left, pre, s);
   ((pre, s_l, trim_l), suf);
 };
 

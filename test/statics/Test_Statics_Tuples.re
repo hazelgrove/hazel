@@ -87,8 +87,33 @@ module LetPatternLabels = {
       )
     );
   let no_marks = (name, src) => marks(name, src, []);
+  let missing_labels =
+    "All entries in the argument must have labels, but some were not provided: [(label=String, value="
+    ++ BaseAtom.dynamic_token
+    ++ ")]";
 
   let tests = [
+    no_marks(
+      "A module literal can be the value of one field",
+      "let p : (a = { let x : Int }) = { let x = 2 } in p",
+    ),
+    no_marks(
+      "A branch can supply a module to a field",
+      "let f = fun (p : (a = { let x : Int })) -> p.a in f(if true then { let x = 2 } else { let x = 3 })",
+    ),
+    marks(
+      "A module is not a labeled tuple in the value of a field",
+      "let v = (n={ let a = 1 }) in let x : (m={ let a : Int }) = v in x",
+      ["Missing label m; expecting label m"],
+    ),
+    marks(
+      "A field checked against a signature checks its value",
+      {|let x : { let a : Int } = (n={ let a = "wrong" }) in x|},
+      [
+        "Expecting type Int but got inconsistent type String",
+        "Unexpected label n; no labels were expected",
+      ],
+    ),
     /* Each level analyzes the value twice, to see whether it has the label
        and as the entry's value, so the work may double with the depth but not
        more. It is counted in nodes built. */
@@ -273,7 +298,12 @@ module LetPatternLabels = {
     marks(
       "A label twice in a pattern and its value is only that",
       "let (a=x, a=y) = (a=1, a=2) in x",
-      ["Duplicate label", "Duplicate label"],
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Duplicate label",
+        "Duplicate label",
+      ],
     ),
     /* 2782/F133: this stopped as it ran */
     marks(
@@ -289,9 +319,7 @@ module LetPatternLabels = {
     marks(
       "Also for to_lvs, wherever the tuple is written",
       "let v : ? = 2 in to_lvs(let x = 1 in (a=x, v))",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
     /* With a tuple for a binder, the body's label had no error. */
     marks(
@@ -313,20 +341,12 @@ module LetPatternLabels = {
       ],
     ),
     /* 2782/F149 */
-    marks(
-      "Also with a `_` alone",
-      "to_lvs(_=_)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
-    ),
+    marks("Also with a `_` alone", "to_lvs(_=_)", [missing_labels]),
     no_marks("But without one the argument is the tuple", "to_lvs(_)"),
     marks(
       "And in its partial application",
       "to_lvs(_=?, a=_)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
     /* 2782/F136: it was also said to be of the wrong size */
     marks(
@@ -343,7 +363,7 @@ module LetPatternLabels = {
     marks(
       "A rule after one that ascribes a label is still marked, as on dev",
       "let v : ? = (b=1) in case v | ((a=x) : (a=Int)) => x | (b=y) => y end",
-      ["Redundant"],
+      ["Match is not exhaustive", "Redundant"],
     ),
     /* 2782/F127: true was put at a, and 1 at the Bool */
     marks(
@@ -387,38 +407,24 @@ module LetPatternLabels = {
     marks(
       "An argument left to to_lvs has to have a label",
       "to_lvs(_, _)(1, 2)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
-    marks(
-      "So has one that is there",
-      "to_lvs(a=_, 0)(1)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
-    ),
+    marks("So has one that is there", "to_lvs(a=_, 0)(1)", [missing_labels]),
     /* 2782/F126: nor did these, as x may be anything */
     marks(
       "An entry written without a label has none, whatever its value is",
       "let x : ? = 1 in to_lvs(x, b=2)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
     marks(
       "Also in a tuple in parentheses, and if its value is a tuple that has one",
       "let x : ? = (a=1) in to_lvs(((x, b=2)))",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
     marks(
       "Also beside an argument left",
       "let x : ? = 1 in to_lvs(x, b=_)(2)",
-      [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
-      ],
+      [missing_labels],
     ),
     no_marks(
       "But an entry of a tuple that is not written there may have one",
@@ -430,7 +436,11 @@ module LetPatternLabels = {
     marks(
       "The table left to group_by_label has to be a list",
       "group_by_label(_, `k`)(1)",
-      ["Expecting type [?] but got inconsistent type Int"],
+      [
+        "Expecting type ["
+        ++ BaseAtom.dynamic_token
+        ++ "] but got inconsistent type Int",
+      ],
     ),
     no_marks(
       "And may be any list",
@@ -482,9 +492,13 @@ module LetPatternLabels = {
     marks(
       "A dot without a label on what is no tuple",
       "fun (r : Int) -> r.?",
-      ["Expected a tuple"],
+      ["Expected a module or tuple on the left of the dot"],
     ),
-    marks("A dot on rows that are no tuples", "[2].a", ["Expected a tuple"]),
+    marks(
+      "A dot on rows that are no tuples",
+      "[2].a",
+      ["Expected a module or tuple on the left of the dot"],
+    ),
     /* A recursive type is unrolled wherever a tuple type is taken apart. */
     no_marks(
       "A dot on a recursive record",
@@ -644,6 +658,7 @@ module ProbesInLabels = {
             | InfoTPat(_)
             | InfoMod(_)
             | InfoSig(_)
+            | InfoHyp(_)
             | InfoMPat(_)
             | InfoLabel(_)
             | Secondary(_) => acc
@@ -784,7 +799,7 @@ module OpenEntries = {
     ),
     typed(
       "A field type may be behind a label hole",
-      "? : (?=Int).a",
+      "? : (?=Int)..a",
       unknown(Internal),
     ),
     typed(
@@ -800,7 +815,7 @@ module OpenEntries = {
     LetPatternLabels.marks(
       "A field is missing where every label is known",
       "(_=1, b=2).a",
-      ["Label not found"],
+      ["Label a not found; the tuple's labels are b"],
     ),
     /* 2782/F77 */
     LetPatternLabels.no_marks(
@@ -836,6 +851,11 @@ module OpenEntries = {
     LetPatternLabels.no_marks(
       "Pattern entries go where their labels let them",
       "fun ((b=x, y) : (Int, ?)) -> (x, y)",
+    ),
+    LetPatternLabels.marks(
+      "An entry that takes two labels keeps its error",
+      "let x : (a=(a=Int), b=Int) = (true, 1) in x.a.a + 1",
+      ["Expecting type Int but got inconsistent type Bool"],
     ),
     LetPatternLabels.no_marks(
       "Arguments go where their labels let them",
@@ -896,6 +916,7 @@ module InferredLabels = {
           | InfoTPat(_)
           | InfoMod(_)
           | InfoSig(_)
+          | InfoHyp(_)
           | InfoMPat(_)
           | Secondary(_) => found
           }
@@ -1029,23 +1050,13 @@ module ProductProjection = {
   let tests = [
     fully_consistent_typecheck(
       "Consistent Type-level product projection",
-      {|type T = (a=Int, String) in 1 : T.a |},
-      Some(
-        prod_projection(
-          prod_entries([labeled("a", int()), Unlabeled(string())]),
-          Label.label("a"),
-        ),
-      ),
+      {|type T = (a=Int, String) in 1 : T..a |},
+      Some(int()),
     ),
     test_case("Inconsistent Type-level product projection", `Quick, () => {
       annotated_tree_test(
-        {|type T = (a=Int, String) in "" : T.a |},
-        Typ.(
-          prod_projection(
-            prod_entries([labeled("a", int()), Unlabeled(string())]),
-            Label.label("a"),
-          )
-        ),
+        {|type T = (a=Int, String) in "" : T..a |},
+        int(),
         FIError.(
           Exp.(
             ty_alias(
@@ -1067,6 +1078,7 @@ module ProductProjection = {
                               ),
                             syn: string(),
                             written_size: None,
+                            is_undecided: false,
                           }),
                         ]),
                       )
@@ -1083,11 +1095,8 @@ module ProductProjection = {
     test_case("Missing label projection", `Quick, () => {
       FIError.(
         annotated_tree_test(
-          {|type T = (a=Int, String) in 1 : T.b |},
-          prod_projection(
-            prod_entries([labeled("a", int()), Unlabeled(string())]),
-            IdTagged.FreshGrammar.Label.label("b"),
-          ),
+          {|type T = (a=Int, String) in 1 : T..b |},
+          unknown(Internal),
           FIError.Exp.(
             ty_alias(
               TPat.var("T"),
@@ -1159,6 +1168,7 @@ module ExplicitlyUnlabeledTuples = {
                               ana: string(),
                               syn: int(),
                               written_size: None,
+                              is_undecided: false,
                             }),
                           ])
                         ),
@@ -1196,8 +1206,8 @@ let tests = (
           "(a=1)._",
           "[(a=1)]._",
           "[?]._",
-          {|let x : (a=Int)._ = "wrong" in x|},
-          "let x : ?._ = 1 in x",
+          {|let x : (a=Int).._ = "wrong" in x|},
+          "let x : ?.._ = 1 in x",
         ],
         ~f=program =>
         check(
@@ -1316,6 +1326,7 @@ let tests = (
                               ),
                             syn: prod([int(), int()]),
                             written_size: None,
+                            is_undecided: false,
                           }),
                         ])
                       ),
@@ -1364,6 +1375,7 @@ let tests = (
                           ana: string(),
                           syn: int(),
                           written_size: None,
+                          is_undecided: false,
                         }),
                       ])
                     ),
@@ -1540,12 +1552,12 @@ let tests = (
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|(a="hello", a=3)|},
-          prod_entries([labeled("a", unknown(Internal))]),
+          prod([string(), int()]),
           FIError.(
             Exp.(
               parens(
                 tuple_entries([
-                  labeled("a", string("hello")),
+                  labeled(~label_ann=label_error, "a", string("hello")),
                   labeled(~label_ann=label_error, "a", int(3)),
                 ]),
               )
@@ -1677,6 +1689,7 @@ let tests = (
                     prod_entries([labeled("a", int()), labeled("b", int())])
                   ),
                 written_size: Some(2),
+                is_undecided: false,
               }),
             ]),
           );
@@ -1793,13 +1806,17 @@ let tests = (
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|((a=1,a=2), 3)|},
-          prod([prod_entries([labeled("a", unknown(Internal))]), int()]),
+          prod([prod([int(), int()]), int()]),
           FIError.(
             Exp.(
               tuple([
                 parens(
                   tuple_entries([
-                    labeled("a", int(1)),
+                    labeled(
+                      ~label_ann=duplicate_a_label_exp_ann,
+                      "a",
+                      int(1),
+                    ),
                     labeled(
                       ~label_ann=duplicate_a_label_exp_ann,
                       "a",
@@ -1815,14 +1832,14 @@ let tests = (
       },
     ),
     test_case(
-      "Duplicate labels in patterns collapse duplicates",
+      "Duplicate labels in patterns count as none",
       `Quick,
       () => {
         let duplicate_a_label_pat_ann: option(issue) =
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|fun (a=a, a=b) -> 1|},
-          arrow(prod_entries([labeled("a", unknown(Internal))]), int()),
+          arrow(prod([unknown(Internal), unknown(Internal)]), int()),
           FIError.(
             Exp.(
               fn(
@@ -1830,6 +1847,7 @@ let tests = (
                   parens(
                     tuple_entries([
                       labeled(
+                        ~label_ann=duplicate_a_label_pat_ann,
                         "a",
                         var(
                           ~ann=Some(Warnings([Pat(UnusedVar("a"))])),
@@ -1863,15 +1881,15 @@ let tests = (
         let duplicate_a: option(issue) =
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
-          "(a=?) : (a=Int, a=String)",
+          "(?, ?) : (a=Int, a=String)",
           Typ.prod_entries([labeled("a", int()), labeled("a", string())]),
           FIError.(
             Exp.(
               asc(
-                tuple_entries([labeled("a", empty_hole())]),
+                tuple([empty_hole(), empty_hole()]),
                 Typ.(
                   prod_entries([
-                    labeled("a", int()),
+                    labeled(~label_ann=duplicate_a, "a", int()),
                     labeled(~label_ann=duplicate_a, "a", string()),
                   ])
                 ),
@@ -1900,7 +1918,7 @@ let tests = (
                 empty_hole(),
                 Typ.(
                   prod_entries([
-                    labeled("a", int()),
+                    labeled(~label_ann=duplicate_a, "a", int()),
                     labeled(~label_ann=duplicate_a, "a", string()),
                     Unlabeled(float()),
                   ])
@@ -1928,7 +1946,7 @@ let tests = (
     reports_errors(
       0,
       "A labeled pattern against a tuple whose label is a hole has no invalid label",
-      "case (?=?) | (a=1) => ? end",
+      "case (?=?) | (a=1) => ? | _ => ? end",
     ),
     reports_errors(
       0,

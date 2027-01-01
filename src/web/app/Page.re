@@ -169,13 +169,13 @@ module Update = {
      RefractorShift, paired with display labels.
      `None` labels indicate no section header. */
   let get_problem_editors =
-      (model: Model.t): list((option(string), list(CodeEditable.Model.t))) => {
+      (model: Model.t): list((option(string), list(CellEditor.Model.t))) => {
     let scratchpad_editors =
         (m: ScratchMode.Model.t)
-        : list((option(string), list(CodeEditable.Model.t))) => {
+        : list((option(string), list(CellEditor.Model.t))) => {
       let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({ editor, _ }) => [(None, [editor.editor])]
+      | Code({ editor: cell, _ }) => [(None, [cell])]
       | Drv(dm) =>
         /* Scratch/documentation Drv slides don't render the Prelude. */
         DerivationExerciseMode.Model.get_problem_editors(
@@ -188,16 +188,14 @@ module Update = {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
     | Tutorial(m) => [
-        (None, [TutorialsMode.Model.get_current(m).cells.user_impl.editor]),
+        (None, [TutorialsMode.Model.get_current(m).cells.user_impl]),
       ]
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
         ~instructor_mode=model.globals.settings.instructor_mode,
         m,
       )
-    | Config(m) => [
-        (None, [(List.nth_exn(m.configs, m.current) |> snd).editor]),
-      ]
+    | Config(m) => [(None, [List.nth_exn(m.configs, m.current) |> snd])]
     };
   };
 
@@ -618,18 +616,21 @@ module Update = {
     /* Everything below is one frame for the telemetry panels. */
     PerfMetrics.time_frame(() => {
       let editors =
-        Editors.Update.calculate(
-          ~settings=
-            dynamics
-              ? model.globals.settings.core
-              : {
-                ...model.globals.settings.core,
-                dynamics: false,
-              },
-          ~autoprobe_mode=model.globals.settings.autoprobe_mode,
-          ~schedule_action=a => schedule_action(Editors(a)),
-          ~is_edited,
-          model.editors,
+        Haz3lcore.CachedStatics.Walks.during(
+          ~key=Editors.Model.editor_key(model.editors), () =>
+          Editors.Update.calculate(
+            ~settings=
+              dynamics
+                ? model.globals.settings.core
+                : {
+                  ...model.globals.settings.core,
+                  dynamics: false,
+                },
+            ~autoprobe_mode=model.globals.settings.autoprobe_mode,
+            ~schedule_action=a => schedule_action(Editors(a)),
+            ~is_edited,
+            model.editors,
+          )
         );
       /* Compute cursor info against the POST-calculate editors: some modes
          (e.g. CodeExerciseMode, DerivationExerciseMode) only resync their
@@ -698,7 +699,10 @@ module Update = {
         switch (globals.live.visible_rows) {
         | Some(_) as rows when tracked => rows
         | None when tracked =>
-          Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics)
+          JsUtil.code_viewport_geometry()
+          |> Globals.VisibleRows.of_viewport(
+               ~font_metrics=globals.live.font_metrics,
+             )
         | Some(_)
         | None => None
         };
@@ -831,7 +835,7 @@ module View = {
         Bool.equal(model.globals.live.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
       /* Page-level keys only. Editor-specific keys are handled by
-       * each editor's own Key.handler and won't bubble here
+       * each editor's own Key.listener and won't bubble here
        * (they call Stop_propagation). */
       let page_action =
         switch (key) {
@@ -1068,14 +1072,26 @@ module View = {
   /* Calculate can still see the previous slide. Once the view is drawn,
      a missing scroll container means the whole editor fits, so clear any
      previous range, even if the editor key stayed the same. */
-  let follow_rows = ({ globals, editors, _ }: Model.t): option(Update.t) =>
+  let follow =
+      (~scrolled=?, { globals, editors, _ }: Model.t): option(Update.t) =>
     if (Editors.Model.tracks_visible_rows(~settings=globals.settings, editors)) {
       let rows =
-        Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics);
+        JsUtil.code_viewport_geometry(~scrolled?, ())
+        |> Globals.VisibleRows.of_viewport(
+             ~font_metrics=globals.live.font_metrics,
+           );
       Globals.VisibleRows.changed(globals.live.visible_rows, rows)
         ? Some(Update.Globals(UpdateVisibleRows(rows))) : None;
     } else {
       None;
+    };
+
+  /* A visible-row change already redraws the bar. Otherwise a resize
+     can be the only reason to refit the displayed call path. */
+  let follow_rows = page =>
+    switch (follow(page)) {
+    | None when SampleFocusBar.needs_reflow() => Some(Update.Globals(Redraw))
+    | action => action
     };
 
   let main_view =
@@ -1139,14 +1155,15 @@ module View = {
         ~indicated_id,
       );
 
-    let on_scroll = (_evt: Js.t(Dom_html.event)) =>
+    let on_scroll = (evt: Js.t(Dom_html.event)) =>
       Option.value_map(
-        follow_rows(model),
+        follow(~scrolled=?Js.Opt.to_option(evt##.currentTarget), model),
         ~default=Effect.Ignore,
         ~f=inject,
       );
 
-    [
+    let contents = [
+      FontSpecimen.view,
       top_bar(~globals, ~inject, ~editors),
       closure_cursor_bar,
       div(
@@ -1162,7 +1179,16 @@ module View = {
       ),
       sidebar,
       bottom_bar,
+      div(
+        ~attrs=[Attr.id("copy-toast"), Attr.create("role", "status")],
+        [],
+      ),
       ContextInspector.view(~globals, cursor.info),
+    ];
+    /* The fixed page is its own stacking context. A preview inside it
+       would receive neither clicks nor scrolls through the palette. */
+    [
+      div(~attrs=[Attr.id("page-layout")], contents),
       HoverRuleSpec.view(~globals),
     ];
   };
@@ -1174,6 +1200,7 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         model: Model.t,
       ) => {
+    ProjectorView.ViewCache.new_frame();
     /* projector views can only dispatch external_actions, so toggles that
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=
@@ -1185,10 +1212,11 @@ module View = {
       ~overrides=model.globals.settings.shortcut_overrides,
       cursor.contextual_actions,
     );
+    /* incr_dom makes the root focusable. Keep the focus target and its
+       keyboard handlers together, outside the fixed grid. */
     div(
       ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
-      [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+      main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
     );
   };
 };

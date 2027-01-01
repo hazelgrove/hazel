@@ -535,14 +535,16 @@ module View = {
         ~on_apply: option(Id.t => Ui_effect.t(unit))=None,
         z: Zipper.t,
       ) => {
-    /* one flatten + one completion shared by every completion-aware
-       decoration; lazy so healthy-code renders with quiver off never
-       pay them */
+    /* The displayed segment is already zipped. An unparsed suggestion
+       is visible there but absent from the completion input. */
     let engine_seg =
-      Lazy.from_fun(() => Zipper.unselect_and_zip(~erase_buffer=true, z));
+      lazy(
+        !syntax.old && phys_equal(z, Zipper.clear_unparsed_buffer(z))
+          ? syntax.segment : Zipper.unselect_and_zip(~erase_buffer=true, z)
+      );
     let completion =
       Lazy.from_fun(() =>
-        CanonicalCompletion.for_editor(Lazy.force(engine_seg))
+        CanonicalCompletion.for_query(Lazy.force(engine_seg))
       );
     [
       CaretDec.view(
@@ -584,40 +586,43 @@ module View = {
     ]
     @ (
       globals.settings.quiver
-        ? [
-          QuiverDec.view(
-            ~flagpole=globals.settings.quiver_flagpole,
-            ~head_padding=
-              CompletionQuery.chip_at_caret(~seg=Lazy.force(engine_seg), z)
-              |> Option.bind(_, ~f=(i: CanonicalCompletion.insertion) =>
-                   List.hd(i.delimiters)
-                 )
-              |> Option.bind(_, ~f=(d: CanonicalCompletion.delimiter_info) =>
-                   d.typed_len == None
-                     ? Some(CompletionQuery.padding(z, d)) : None
-                 ),
-            ~measured=syntax.measured,
-            ~font_metrics=globals.live.font_metrics,
-            ~caret_pos={
-              let p = Zipper.Caret.point(syntax.measured, z);
-              Some((p.row, p.col));
-            },
-            ~caret_form=
-              Some((CaretDec.side_of(z), Zipper.Caret.direction(z))),
-            ~on_apply,
-            ~droppable=
-              z.caret == Outer
-                ? Zipper.missing_shards_hd(z)
-                  |> Option.map(~f=(t: Haz3lcore.Tile.t) =>
-                       (t.id, Haz3lcore.Tile.l_shard(t))
-                     )
-                : None,
-            /* the caret's chips — the same query Tab dispatches */
-            ~owned=
-              CompletionQuery.chips_at_caret(~seg=Lazy.force(engine_seg), z),
-            Lazy.force(engine_seg),
-          ),
-        ]
+        ? {
+          let seg = Lazy.force(engine_seg);
+          let owned = CompletionQuery.chips_at_caret(~seg, z);
+          [
+            QuiverDec.view(
+              ~flagpole=globals.settings.quiver_flagpole,
+              ~head_padding=
+                List.hd(owned)
+                |> Option.bind(_, ~f=(i: CanonicalCompletion.insertion) =>
+                     List.hd(i.delimiters)
+                   )
+                |> Option.bind(_, ~f=(d: CanonicalCompletion.delimiter_info) =>
+                     d.typed_len == None
+                       ? Some(CompletionQuery.padding(z, d)) : None
+                   ),
+              ~measured=syntax.measured,
+              ~font_metrics=globals.live.font_metrics,
+              ~caret_pos={
+                let p = Zipper.Caret.point(syntax.measured, z);
+                Some((p.row, p.col));
+              },
+              ~caret_form=
+                Some((CaretDec.side_of(z), Zipper.Caret.direction(z))),
+              ~on_apply,
+              ~droppable=
+                z.caret == Outer
+                  ? Zipper.missing_shards_hd(z)
+                    |> Option.map(~f=(t: Haz3lcore.Tile.t) =>
+                         (t.id, Haz3lcore.Tile.l_shard(t))
+                       )
+                  : None,
+              /* the caret's chips — the same query Tab dispatches */
+              ~owned,
+              seg,
+            ),
+          ];
+        }
         : []
     );
   };
@@ -784,6 +789,22 @@ module View = {
       }
     };
 
+  /* True when a click location falls within the measured extent of
+     the current selection (approximated by its first/last pieces).
+     Right-click uses this to keep the selection alive so the context
+     menu's Cut/Copy can act on it. */
+  let click_in_selection =
+      (~selection: Segment.t, ~measured: Measured.t, click: Point.t): bool =>
+    switch (selection) {
+    | [] => false
+    | [first, ..._] as content =>
+      switch (Measured.extent(first, List.last_exn(content), measured)) {
+      | None => false
+      | Some({ origin, last }) =>
+        Point.compare(click, origin) >= 0 && Point.compare(click, last) <= 0
+      }
+    };
+
   let view =
       (
         ~globals: Globals.t,
@@ -791,6 +812,9 @@ module View = {
         ~edit_mode: EditMode.t(Update.t, unit),
         ~overlays: list(Node.t)=[],
         ~lines: bool,
+        /* Reserve a cell's left margin when there are no line numbers.
+           An inline editor, e.g. a case pattern, has its own padding. */
+        ~gutter: bool=false,
         ~cull: bool=false,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
@@ -923,17 +947,6 @@ module View = {
           @ (
             switch (model.context_menu) {
             | Some(_) => [
-                /* Backdrop for scroll-close. Click handling is done via
-                   ContextMenuListener's document-level event listener. */
-                Node.div(
-                  ~attrs=[
-                    Attr.classes(["context-menu-backdrop"]),
-                    Attr.on_wheel_js_of_ocaml(_ =>
-                      inject(ContextMenu(ContextMenu.Model.Close))
-                    ),
-                  ],
-                  [],
-                ),
                 ContextMenu.view(
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
@@ -976,8 +989,7 @@ module View = {
       RefractorView.all(
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.live.font_metrics,
-        ~core_settings=globals.settings.core,
+        ~globals,
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
@@ -991,8 +1003,7 @@ module View = {
       ProjectorView.all(
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.live.font_metrics,
-        ~core_settings=globals.settings.core,
+        ~globals,
         ~visible?,
         ProjectorView.Model.mk(
           ~syntax=model.editor.syntax,
@@ -1007,7 +1018,6 @@ module View = {
         ),
         model.editor.syntax.projector_list,
       );
-    ProjectorView.ViewCache.log_frame();
     /* The nut-menu setting paints what was reused (frozen tint). Pending
      * evaluation highlights are transient progress feedback, so keep them on
      * while the worker is running. */
@@ -1060,34 +1070,6 @@ module View = {
         ? Some(Keyboard.mouse_modifier_chunk(globals.settings.core)) : None;
     };
 
-    /* True when a click location falls within the measured extent of
-       the current selection (approximated by its first/last pieces).
-       Right-click uses this to keep the selection alive so the context
-       menu's Cut/Copy can act on it. */
-    let click_in_selection = (click: Point.t): bool => {
-      let z = model.editor.state.zipper;
-      switch (z.selection.content) {
-      | [] => false
-      | [first, ..._] as content =>
-        let measured = model.editor.syntax.measured;
-        switch (
-          try(
-            Some((
-              Measured.find_p(first, measured),
-              Measured.find_p(List.last_exn(content), measured),
-            ))
-          ) {
-          | _ => None
-          }
-        ) {
-        | None => false
-        | Some((head, tail)) =>
-          Point.compare(click, head.origin) >= 0
-          && Point.compare(click, tail.last) <= 0
-        };
-      };
-    };
-
     let move_or_select = (mouse: Pointer.Event.t, pointer_id: int) =>
       switch (mouse) {
       | { button: Left, shift: Down, _ } =>
@@ -1134,7 +1116,11 @@ module View = {
             ),
           ]
           @ (
-            click_in_selection(loc(mouse))
+            click_in_selection(
+              ~selection=model.editor.state.zipper.selection.content,
+              ~measured=model.editor.syntax.measured,
+              loc(mouse),
+            )
               ? [] : [inject(Perform(Move(Point(loc(mouse), None))))]
           )
           @ [inject(ContextMenu(ContextMenu.Model.Toggle))],
@@ -1147,6 +1133,16 @@ module View = {
         /* Check how many clicks have happened recently
          * and cycle between options on-click */
         switch (click_count mod 3 + 1) {
+        | 1
+            when
+              click_count > 0
+              && Option.exists(
+                   List.last(model.editor.state.zipper.selection.content),
+                   ~f=Piece.is_sequence_separator,
+                 ) =>
+          /* A fourth click extends the statement to its sequence. */
+          MouseState.pointerdown_no_count(loc(mouse));
+          inject(Perform(Select(Term(Current))));
         | 1 =>
           /* prepare to drag if the mouse moves */
           PointerCapture.set(mouse.current_target, pointer_id);
@@ -1237,11 +1233,18 @@ module View = {
         /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
         Attr.empty;
       } else {
-        /* Key.listener (not Key.handler): handler adds its own tabindex(0),
-           duplicating this div's tabindex — vdom warns every render */
+        /* This div already has a tabindex. A second one makes vdom warn
+           on every render. */
         Key.listener(~f=key =>
           switch (dispatch_key(model, key)) {
           | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
+          | Copy
+          | Cut
+              when
+                Haz3lcore.Selection.is_empty(
+                  model.editor.state.zipper.selection,
+                ) =>
+            Effect.Many([Effect.Prevent_default, Effect.Stop_propagation])
           | Copy =>
             Effect.Many([
               copy_selection(),
@@ -1261,6 +1264,9 @@ module View = {
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
+          /* CodeSelectable drops TAB. Let it reach the next control,
+           * including an abbreviated step label. */
+          | Action(TAB) when read_only => Effect.Ignore
           | Action(action) =>
             Effect.Many([
               Effect.Prevent_default,
@@ -1282,13 +1288,14 @@ module View = {
             | Editable(_) => read_only ? ["drops-edits"] : []
             }
           )
-          @ (display_line_numbers ? ["has-line-numbers"] : []),
+          @ (gutter && !display_line_numbers ? ["with-gutter"] : []),
         ),
         /* always focusable so a click gives DOM focus (caret/accent gated on :focus) */
         Attr.tabindex(0),
         /* Tag the active cell so a sidebar jump can move DOM focus to it
            (see JsUtil.active_cell_id / FocusEffect). */
         selected ? Attr.id(JsUtil.active_cell_id) : Attr.empty,
+        WebUtil.writing_assistant_opt_out,
         key_handler_attr,
         Attr.on_contextmenu_js_of_ocaml(evt =>
           switch (Pointer.Event.mk(evt)) {

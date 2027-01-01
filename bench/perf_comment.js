@@ -74,7 +74,7 @@ function reportBody(report, sha, run, verdict) {
     END,
     '',
     `<sub>As of ${sha}. Full tables in the [job summary](${run}). ` +
-      'Editor work counts calls independently of wall time. ' +
+      'Only counts are compared here, never times. ' +
       'This comment is updated on each push, and marked resolved once ' +
       'everything was compared and nothing changed significantly.</sub>',
   ].join('\n');

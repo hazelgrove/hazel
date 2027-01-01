@@ -4,8 +4,6 @@
    site from the correct `Unicode.to_list` and silently splits any
    non-ASCII character into its bytes. */
 
-let repeat = (n, s) => String.concat(~sep="", List.init(n, ~f=_ => s));
-
 /* Truncates on a grapheme boundary: cutting mid-cluster would emit
    invalid UTF-8. */
 let abbreviate = (max_len, s) =>
@@ -67,11 +65,17 @@ let plain_search: (string, string, int) => int = (needle, str, idx) =>
   | None => (-1)
   };
 
-let to_lines = s => String.split(s, ~on='\n');
-
 let num_linebreaks = (s: string) => {
   String.count(s, ~f=Char.equal('\n'));
 };
+
+/* The line ends of Windows and of old Macs, as `\n` */
+let unix_linebreaks = (s: string): string =>
+  String.contains(s, '\r')
+    ? s
+      |> replace(regexp("\r\n"), _, "\n")
+      |> replace(regexp("\r"), _, "\n")
+    : s;
 
 let escape_linebreaks: string => string = replace(regexp("\n"), _, "\\n");
 
@@ -80,8 +84,7 @@ let unescape_linebreaks: string => string =
 
 let trim_leading = (s: string): string => {
   s
-  |> replace(regexp("\r\n"), _, "\n")  // Normalize Windows line breaks
-  |> replace(regexp("\r"), _, "\n")  // Normalize old Mac line breaks
+  |> unix_linebreaks
   |> replace(regexp("^[\\t \\r]*"), _, "")  // Leading horizontal WS at start
   |> replace(regexp("\n[\\t \\r]*"), _, "\n"); // After each newline
 };
@@ -116,6 +119,7 @@ let sanitize_filename = (s: string): string => {
 
 /* Trailing whitespace per line, which String.rstrip alone does not do
    (it would only strip the end of the whole string). */
+[@for_tests]
 let trim_trailing_whitespace = (str: string): string => {
   let is_trailing_ws = (c: char): bool =>
     Char.equal(c, ' ') || Char.equal(c, '\t') || Char.equal(c, '\r');

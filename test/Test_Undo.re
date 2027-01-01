@@ -62,15 +62,16 @@ let in_exercise =
   | Theorem(e) => theorem(e)
   };
 
-let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
+let update = (model: History.Model.t, action: Page.Update.t) =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,
     model,
-  ).
-    model;
+  );
+
+let apply = (model, action) => update(model, action).model;
 
 let insert = (s: string): Page.Update.t =>
   Globals(ActiveEditor(Insert(s)));
@@ -139,7 +140,9 @@ let repeat = (m: History.Model.t, action: Page.Update.t, n: int) =>
    a cache that calculate doesn't know it must rebuild. */
 let check_rebuild = (page: Page.Model.t) => {
   let visible = p =>
-    Page.Update.get_problem_editors(p) |> List.concat_map(~f=snd);
+    Page.Update.get_problem_editors(p)
+    |> List.concat_map(~f=snd)
+    |> List.map(~f=(c: CellEditor.Model.t) => c.editor);
   let settings = page.globals.settings;
   let settings = {
     ...settings,
@@ -382,7 +385,7 @@ let caches_dropped = (m: StepperView.Model.t): bool => {
            && pending(case.last_exp)
            && pending(case.inner_ctx)
            && pending(case.hypotheses)
-           && pending(case.constraint_)
+           && pending(case.pattern_info)
            && step(case.step)
          )
     | ForallStep(s) =>
@@ -396,8 +399,7 @@ let caches_dropped = (m: StepperView.Model.t): bool => {
       && pending(s.selected_id)
       && pending(s.selected_exp)
       && pending(s.full_exp)
-      && pending(s.assumptions)
-      && pending(s.cached_env)
+      && pending(s.cached_ctx)
     | AxiomStep(s) => pending(s.next_exp)
     | AlgebriteStep(s) => pending(s.next_exp)
     };
@@ -415,9 +417,80 @@ let rewrite_editor = (m: StepperView.Model.t): CodeEditable.Model.t =>
   };
 let rewrite_text = m => CodeEditable.Model.to_string(rewrite_editor(m));
 
+let edit = (a: Haz3lcore.Action.t): Page.Update.t =>
+  Globals(ActiveEditor(a));
+
+let zipper = (m: History.Model.t) =>
+  Page.Update.get_editor(m.current).editor.state.zipper;
+
+let ids = m =>
+  Haz3lcore.(Segment.IDs.all(Zipper.unselect_and_zip(zipper(m))));
+
+let back = edit(Move(Local(Left, ByChar)));
+let backspace = edit(Destruct(Local(Left, ByChar)));
+
+let hole_identity =
+  test_case(
+    "only the replacement hole inherits the deleted id, until refill",
+    `Quick,
+    () => {
+      let typed = apply(mk_model(), insert("a"));
+      let hole = apply(typed, backspace);
+      let filled = apply(hole, insert("b"));
+      let same = List.equal(Haz3lcore.Id.equal, ids(typed));
+      check(bool, "deletion", true, same(ids(hole)));
+      check(bool, "refill", true, same(ids(filled)));
+    },
+  );
+
+/* Deleting the [ left its id for the next hole, but undo brought the [
+   back first. The new ( and the old [ looked like parts of one form. */
+let undone_deletion =
+  test_case(
+    "type beside a delimiter that undo brought back",
+    `Quick,
+    () => {
+      let m =
+        [
+          insert("["),
+          insert("a"),
+          back,
+          backspace,
+          undo,
+          back,
+          insert("f"),
+        ]
+        |> List.fold_left(~init=mk_model(), ~f=apply);
+      check(
+        bool,
+        "distinct pieces after f",
+        false,
+        List.contains_dup(ids(m), ~compare=Haz3lcore.Id.compare),
+      );
+      check(string, "program", "f([a", text_of(apply(m, insert("("))));
+    },
+  );
+
+let undo_space =
+  test_case(
+    "a hole restored by undo still stands for the typed space",
+    `Quick,
+    () => {
+      let m =
+        [insert("1"), insert("2"), back, insert(" "), insert("+")]
+        |> List.fold_left(~init=mk_model(), ~f=apply);
+      check(string, "first time", "1 +2", text_of(m));
+      let again = apply(apply(m, undo), insert("+"));
+      check(string, "after undo", text_of(m), text_of(again));
+    },
+  );
+
 let tests = (
   "Undo",
   [
+    hole_identity,
+    undone_deletion,
+    undo_space,
     test_case(
       "undo entries don't keep syntax; it is rebuilt on restore",
       `Quick,

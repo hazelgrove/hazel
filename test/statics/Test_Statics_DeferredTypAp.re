@@ -79,14 +79,14 @@ let the_info = (src, pred): Info.typ =>
   };
 
 let is_deferred_ap = (info: Info.typ) =>
-  switch (info.user_term.term) {
+  switch (Typ.written_term(info.user_term)) {
   | TypParamAp(_, arg) => TypDeferral.has_deferral(arg)
   /* Only an application has arguments to defer. */
   | _ => false
   };
 
 let is_deferral_slot = (info: Info.typ) =>
-  switch (info.user_term.term) {
+  switch (Typ.written_term(info.user_term)) {
   | Deferral => true
   /* Only the `_` node itself matches. */
   | _ => false
@@ -144,6 +144,7 @@ let mismatch = (ana: Typ.t, syn: Typ.t): Mark.t =>
     ana,
     syn,
     written_size: None,
+    is_undecided: false,
   });
 
 /* The marks on the types of [src] (MakeTerm), each with the type it is
@@ -366,6 +367,10 @@ let tests = (
       `Quick,
       () => {
         no_errors("hole callee", "let x : ?(Int, _) = 1 in x");
+        no_errors(
+          "recursive hole callee",
+          "let x : (rec R -> ?)(_) = 1 in x",
+        );
         check_marks(
           "free callee: only the free variable",
           [TypFreeTypeVariable("L")],
@@ -439,6 +444,65 @@ let tests = (
       },
     ),
     test_case(
+      "Explicit type arguments select the constructor in the expected module type",
+      `Quick,
+      () => {
+        let box = "module M = { type Box(a) = + Box(a) } in ";
+        let result = "module M = { type Res(e, a) = + Err(e) + Ok(a) } in ";
+        no_errors(
+          "a payload",
+          box ++ "let x : M.Box(Int) = Box@<Int>(5) in x",
+        );
+        no_errors(
+          "no payload",
+          "module M = { type Opt(a) = + Empty + Full(a) } in let x : M.Opt(Int) = Empty@<Int> in x",
+        );
+        no_errors(
+          "also declared outside",
+          "type U = + Box(Bool) in "
+          ++ box
+          ++ "let f : Int -> M.Box(Int) = Box@<Int> in f(1)",
+        );
+        no_errors(
+          "implicit label",
+          box ++ "let x : (a=M.Box(Int)) = Box@<Int>(5) in x.a",
+        );
+        no_errors(
+          "an explicit instantiation in scope at a structural sum",
+          "let x : (+Some(Int) + None) = Some@<Int>(1) in x",
+        );
+        no_errors(
+          "through a family alias",
+          box
+          ++ "type T(a) = M.Box([a]) in let x : T(Int) = Box@<[Int]>([5]) in x",
+        );
+        no_errors(
+          "deferred family",
+          result
+          ++ "type S = M.Res(String, _) in let x : S(Int) = Ok@<String, Int>(5) in x",
+        );
+        check_marks(
+          "the family takes two arguments",
+          [
+            TypFunApplyArityMismatch({
+              expected: 2,
+              actual: 1,
+            }),
+          ],
+          result ++ "let x : M.Res(String, Int) = Ok@<Int>(5) in x",
+        );
+        check_marks(
+          "the payload must fit the explicit argument",
+          [mismatch(int_t, bool_t)],
+          box ++ "let x : M.Box(Int) = Box@<Int>(true) in x",
+        );
+        has_errors(
+          "the instance must fit the result",
+          box ++ "let x : M.Box(Int) = Box@<Bool>(true) in x",
+        );
+      },
+    ),
+    test_case(
       "exhaustiveness of a deferred application",
       `Quick,
       () => {
@@ -504,9 +568,11 @@ let tests = (
         let callee_is = (name, info: Info.typ) =>
           is_deferred_ap(info)
           && (
-            switch (info.user_term.term) {
-            | TypParamAp({ term: Var(x), _ }, _) =>
-              String.equal(TyVar.written(x), name)
+            switch (Typ.written_term(info.user_term)) {
+            | TypParamAp(callee, _) =>
+              Option.exists(Language.Typ.var_of(callee), ~f=x =>
+                String.equal(TyVar.written(x), name)
+              )
             /* Only an application of the named variable is sought. */
             | _ => false
             }
@@ -598,7 +664,7 @@ let tests = (
           List.sort(
             ~compare=String.compare,
             [
-              "ExpectationMismatch",
+              "CtrExtraArg",
               "InexhaustiveMatch",
               "Redundant",
               "TypKindMismatch",
@@ -665,11 +731,12 @@ let tests = (
               name: TyVar.of_written("F"),
               in_term: TyVar.of_written("F"),
               id: Id.mk(),
+              written_at: None,
               kind: Ctx.Abstract,
               typ_kind: pair_to_type,
             },
           );
-        let whnf = Typ.weak_head_normalize(ctx);
+        let whnf = Typ.head(ctx);
         let f = var("F");
         let applied = (g, args) =>
           whnf(ap(whnf(ap(g, [List.hd_exn(args)])), List.tl_exn(args)));
@@ -1097,9 +1164,11 @@ let tests = (
           Kinding.kind_of_typ(app.ctx, app.user_term),
         );
         let is_bad_ap = (info: Info.typ) =>
-          switch (info.user_term.term) {
-          | TypParamAp({ term: Var(x), _ }, _) =>
-            String.equal(TyVar.written(x), "Bad")
+          switch (Typ.written_term(info.user_term)) {
+          | TypParamAp(callee, _) =>
+            Option.exists(Language.Typ.var_of(callee), ~f=x =>
+              String.equal(TyVar.written(x), "Bad")
+            )
           /* Only an application of `Bad` is sought. */
           | _ => false
           };

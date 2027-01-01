@@ -40,6 +40,9 @@ let of_env =
     | Some(shard) => Ok(Option.some_if(shard.count > 1, shard))
     };
 
+let has = (shard, i) =>
+  Option.for_all(shard, ~f=({ index, count }) => i % count == index);
+
 let select = ({ index, count }, suites) => {
   let (_total, kept) =
     List.fold_map(
@@ -66,26 +69,32 @@ let quote_regex = title =>
      )
   |> String.concat;
 
-/* What QCheck reads to decide which cases it draws, and how many. */
-let qcheck_variables = [
+/* What decides which cases a law draws, and how many. */
+let draw_variables = [
   "QCHECK_SEED",
   "QCHECK_LONG",
   "QCHECK_LONG_FACTOR",
   "QCHECK_COUNT",
+  "HAZEL_FRESH",
 ];
 
 let rerun_command = (~getenv, ~title, ~index) => {
   let env =
-    List.filter_map(qcheck_variables, ~f=name =>
+    List.filter_map(draw_variables, ~f=name =>
       Option.map(getenv(name), ~f=value =>
         name ++ "=" ++ Filename.quote(value) ++ " "
       )
     )
     |> String.concat;
+  let runner =
+    String.equal(Filename.basename(Stdlib.Sys.argv[0]), "small_stack.bc.js")
+      ? "node --stack-size=768 -r ./test/idb_stub.js _build/default/test/small_stack.bc.js"
+      : "./run_tests";
   /* HAZEL_TEST_SHARD is cleared: an exported one would renumber the cases. */
   Printf.sprintf(
-    "HAZEL_TEST_SHARD= %s./run_tests test %s %d",
+    "HAZEL_TEST_SHARD= %s%s test %s %d",
     env,
+    runner,
     Filename.quote("^" ++ quote_regex(title) ++ "$"),
     index,
   );

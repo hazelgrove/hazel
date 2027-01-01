@@ -61,6 +61,7 @@ type family =
   | TypeAsc
   | TupleLabeled
   | Dot
+  | DoubleDot
   | TupleExtension
   | Not
   | SumSingle
@@ -73,8 +74,6 @@ type family =
   | ApExpTyp
   | Case
   | Test
-  | ProofOf
-  | ProofObject
   | HintedTest
   | Fun
   | Fix
@@ -115,12 +114,15 @@ type family =
   | Let
   | Theorem
   | TypeAlias
+  | Nonrec
   | ModBody
   | ModLet
+  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod
-  | SigLet;
+  | SigLet
+  | SigModule;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Compound(family)

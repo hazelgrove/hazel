@@ -308,6 +308,27 @@ let operator_tests = [
       check(bool, "++", true, Token.is_potential_operator("++"));
     },
   ),
+  test_case("negative exponents are joined from their parts", `Quick, () => {
+    List.iter(
+      [
+        ("1e-5", ["1e-5"]),
+        ("2.5E-10", ["2.5E-10"]),
+        ("1e-x", ["1e", "-", "x"]),
+        ("1e-5a", ["1e", "-", "5a"]),
+        ("_1e-1", ["_1e", "-", "1"]),
+        ("1-5", ["1", "-", "5"]),
+        ("1e-", ["1e", "-"]),
+        ("->", ["->"]),
+      ],
+      ~f=((text, expected)) => {
+      check(
+        list(string),
+        text,
+        expected,
+        Haz3lcore.Form.tokens_of_run(text),
+      )
+    })
+  }),
   test_case(
     "the non-ASCII whitelist is operator, and it is the Drv vocabulary",
     `Quick,
@@ -326,7 +347,7 @@ let operator_tests = [
     },
   ),
   test_case(
-    "every other non-ASCII character is a name character",
+    "every other non-ASCII character can begin a name",
     `Quick,
     () => {
       /* THE CHANGE: membership is no longer a Unicode-category question, so
@@ -343,19 +364,42 @@ let operator_tests = [
       name("\xce\xbb"); /* λ */
       name("\xc5\xbf"); /* ſ -- trailing byte 0xBF, same as ¿ */
       name("\xc3\xa0"); /* à -- trailing byte 0xA0, which \s matches */
-      name("\xcc\x81"); /* combining acute */
-      name("\xe2\x80\x8d"); /* ZWJ, the emoji-sequence glue */
     },
+  ),
+  test_case(
+    "what joins the character before it is in a name, and begins none",
+    `Quick,
+    () =>
+    List.iter(
+      ~f=
+        mark => {
+          let is_name = (expected, s) => {
+            check(bool, s, expected, Token.is_potential_operand(s));
+            check(bool, s, expected, Token.is_var(s));
+          };
+          check(int, mark, 1, Token.length(" " ++ mark));
+          is_name(true, "x" ++ mark);
+          is_name(true, "x" ++ mark ++ "y");
+          is_name(false, mark);
+          is_name(false, mark ++ "x");
+          check(bool, mark, false, Token.is_var("$" ++ mark));
+          check(bool, mark, false, Token.is_livelit("^" ++ mark));
+        },
+      [
+        "\xcc\x81", /* combining acute */
+        "\xe2\x80\x8d", /* ZWJ, the emoji-sequence glue */
+        "\xe0\xa4\xbe", /* a Devanagari vowel sign */
+        "\xf0\x9f\x8f\xbb" /* a skin tone */,
+        "\xe0\xb8\xb3" /* Thai sara am */,
+      ],
+    )
   ),
   test_case(
     "the ellipsis is a name character, not an operator",
     `Quick,
     () => {
-      /* Hazel prints … all over the place (Language.Abbreviate truncation
-       * markers, probe-projector abbreviations), but being printed is not
-       * the test: it never occupies an operator position, and it is a
-       * placeholder OPERAND on another branch. Pinned so nobody adds it to
-       * the whitelist on the grounds that ExpToSegment emits it. */
+      /* Haz3lcore.Abbreviate prints … as a placeholder operand. It
+         never occupies an operator position. */
       let ellipsis = "\xe2\x80\xa6";
       check(
         bool,
@@ -472,7 +516,8 @@ let operator_tests = [
     "potential tokens agree for a representative set",
     `Quick,
     () => {
-      let potential = s => check(bool, s, true, Token.is_potential_token(s));
+      let potential = s =>
+        check(bool, s, true, Haz3lcore.Form.is_potential_token(s));
       potential("\xc2\xa2"); /* ¢ */
       potential("\xc5\xbf"); /* ſ */
       potential("\xe2\x86\x92"); /* → */

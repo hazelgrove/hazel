@@ -327,7 +327,7 @@ let select_samples =
   };
 };
 
-let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
+let marked_seg_of = ProbeUtil.marked_seg_of;
 
 let pretty_seg_of_value =
     (utility: utility, ~width: int, exp: Exp.t): Segment.t => {
@@ -539,6 +539,7 @@ module Debug = {
     |> List.map(~f=(f: CallStack.frame) => Id.str3(f.id))
     |> String.concat(~sep="\n");
 
+  [@keep "inspect probe samples by hand"]
   let str = (~ap_id: option(Id.t), sample: Sample.t): string =>
     "sample id: "
     ++ string_of_int(sample.id)
@@ -734,7 +735,7 @@ let value_view =
     };
   };
 
-  let (seg, length_class) =
+  let (seg, classes, length_class) =
     switch (display) {
     | Inline =>
       let length =
@@ -743,15 +744,30 @@ let value_view =
         } else {
           SampleLength.get(settings.window, sample);
         };
-      let (seg, length) = abbreviated_seg_of(utility, length, sample.value);
-      (seg, [length_cls(length)]);
+      let (seg, length, classes) =
+        marked_seg_of(utility, length, sample.value);
+      (seg, classes, [length_cls(length)]);
     | Block =>
       let width =
         Hashtbl.find(SampleLength.lengths, sample.id)
         |> Option.value(~default=settings.drawer.width);
-      (pretty_seg_of_value(utility, ~width, sample.value), []);
+      let value = Abbreviate.own_error_ids(sample.value);
+      (
+        pretty_seg_of_value(utility, ~width, value),
+        ProbeUtil.error_classes(value),
+        [],
+      );
     };
 
+  let (failure_classes, explanation) =
+    switch (List.last_exn(Exp.value_path(sample.value)).term) {
+    | DynamicErrorHole(_, err) => (
+        ["failed"],
+        Attr.title(InvalidOperationError.err_msg(err)),
+      )
+    /* Only a failure of the whole sample describes the whole chip. */
+    | _ => ([], Attr.empty)
+    };
   div(
     ~attrs=[
       Attr.classes(
@@ -763,8 +779,10 @@ let value_view =
             sample,
           )
         @ (Option.is_some(ap_id) ? ["ap"] : [])
-        @ (!ValueChecker.is_value(sample.value) ? ["indet"] : []),
+        @ (!ValueChecker.is_value(sample.value) ? ["indet"] : [])
+        @ failure_classes,
       ),
+      explanation,
       Attr.on_double_click_js_of_ocaml(_ =>
         ctx.auto_rich_ready ? local(ToggleAutoRich) : local(ToggleWindowMode)
       ),
@@ -820,7 +838,8 @@ let value_view =
           ~editor_active=ctx.editor_active,
           ~info=ctx.p_info,
           ~exp=sample.value,
-          ~view_seg=(_, sg) => view_seg(~text_only=false, sg),
+          ~view_seg=
+            (~classes, _, sg) => view_seg(~classes, ~text_only=false, sg),
           ~local=pa => local(RendererAction(pa)),
           ~parent=ctx.parent,
           ~sort=ctx.sort,
@@ -871,7 +890,7 @@ let value_view =
         };
       switch (rich_node) {
       | Some(n) => [div(~attrs=[Attr.classes(["value-rich"])], [n])]
-      | None => [view_seg(~text_only=false, seg)]
+      | None => [view_seg(~classes, ~text_only=false, seg)]
       };
     },
   );
@@ -890,9 +909,9 @@ let env_val =
       switch (en.value) {
       | Opaque => Node.text("Opaque")
       | Val(d) =>
-        let (seg, _) =
-          abbreviated_seg_of(ctx.utility, dropdown_value_width, d);
-        view_seg(~text_only=false, seg);
+        let (seg, _, classes) =
+          marked_seg_of(ctx.utility, dropdown_value_width, d);
+        view_seg(~classes, ~text_only=false, seg);
       },
     ],
   );
@@ -1182,8 +1201,8 @@ let sample_call_display =
     let length = dropdown_value_width;
     let arg_var_info = get_arg_var_info(ctx.statics);
     let render_exp = (exp: Exp.t) => {
-      let (seg, _) = abbreviated_seg_of(ctx.utility, length, exp);
-      view_seg(~text_only=false, seg);
+      let (seg, _, classes) = marked_seg_of(ctx.utility, length, exp);
+      view_seg(~classes, ~text_only=false, seg);
     };
     switch (arg_val) {
     | Opaque => [
@@ -1451,20 +1470,7 @@ let sample_view =
  * sample focus. */
 let mv_least_distant_sample = (ctx: probe_ctx, _evt): Effect.t(unit) => {
   let { ap_id, dynamics, parent, _ } = ctx;
-  let samples =
-    Sample.Selection.filter_by_pin(
-      ~ap_id,
-      ~pinned=dynamics.sample_focus.pinned_stack,
-      ~pinned_interval=dynamics.pinned_interval,
-      dynamics.samples,
-    );
-  switch (
-    Sample.Selection.most_aligned_sample(
-      ~ap_id,
-      ~cursor=dynamics.sample_focus,
-      samples,
-    )
-  ) {
+  switch (Dynamics.Info.most_aligned_sample(ap_id, dynamics)) {
   | Some(selected) =>
     parent(SampleFocus(Capture(Sample.capture_of_sample(selected), ap_id)))
   | None => Effect.Ignore
@@ -1633,7 +1639,7 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
             Js.Opt.to_option(evt##.target)
             |> Option.exists(~f=FocusEffect.is_on(ctx.id));
           if (has_focus) {
-            FocusEffect.schedule(ctx.id);
+            FocusEffect.schedule_stay(~probe=ctx.id, ());
           } else {
             FocusEffect.schedule_stay();
           };
@@ -1643,7 +1649,7 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
           ]);
         }),
         /* The browser would focus this probe's editor */
-        Attr.on_mousedown_js_of_ocaml(_ => Effect.Prevent_default),
+        WebUtil.keep_focus,
       ],
       [
         title(
@@ -1837,9 +1843,7 @@ let key_handler =
       let seg =
         ctx.utility.exp_to_seg(~inline=true, sample.value) |> CutTypes.to_copy;
       let str = ctx.utility.seg_to_string(seg);
-      let _ =
-        Js.Unsafe.global##.navigator##.clipboard##writeText(Js.string(str));
-      Many([Stop_propagation, Prevent_default]);
+      Many([JsUtil.write_clipboard(str), Stop_propagation, Prevent_default]);
     | None => Many([Stop_propagation, Prevent_default])
     }
   | D("z" | "Z") when Key.ctrl_held(evt) || Key.meta_held(evt) => Ignore // Defer to parent editor undo for now
@@ -2071,8 +2075,8 @@ let sample_chip =
     data.ctx,
     ~indicated_sample_id,
     ~num_total=data.num_total,
-    (~text_only, segment) =>
-      view_seg(~background=false, ~text_only, Sort.Exp, segment),
+    (~classes, ~text_only, segment) =>
+      view_seg(~background=false, ~classes, ~text_only, Sort.Exp, segment),
     local,
   );
 
@@ -2161,19 +2165,14 @@ let live_offside_view =
   );
 };
 
-let get_current = (~settings, info: info) => {
+let get_current = (info: info) =>
   switch (info.dynamics, info.statics) {
   | (Some(di), Some(statics)) =>
-    let ap_id = Sample.Focus.cur_var_ap(statics);
-    switch (Dynamics.Info.most_aligned_sample(ap_id, di)) {
-    | Some(closure) => Some(closure.value)
-    | None =>
-      let samples = select_samples(~settings, ~id=info.id, ~ap_id, di);
-      List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.value);
-    };
-  | _ => None
+    Dynamics.Info.most_aligned_sample(Sample.Focus.cur_var_ap(statics), di)
+    |> Option.map(~f=(s: Sample.t) => s.value)
+  | (None, _)
+  | (Some(_), None) => None
   };
-};
 
 /* A new evaluation makes every value anew, though most come out as they were.
    This gives a probe's samples the values they had if those are equal, so that
@@ -2185,9 +2184,9 @@ module SteadyValues = {
     Hashtbl.create((module Id.Key));
   let steady: PhysMemo.t(Exp.t, Exp.t) = PhysMemo.create();
 
-  /* As Equality.syntactic_with_annotations, whose traces of all annotations
-     took ten times as long as the rest on a large table. The forms of a table
-     are gone through here; anything else is left to the traces. */
+  /* As Equality.syntactic_with_annotations, which took ten times as long
+     for the annotations as for the rest on a large table. The forms of a table
+     are gone through here; anything else is left to it. */
   let rec same_annotations = (a: Exp.t, b: Exp.t): bool => {
     let all = (same, xs, ys) =>
       switch (List.for_all2(xs, ys, ~f=same)) {
@@ -2202,11 +2201,7 @@ module SteadyValues = {
       | (Tuple(xs), Tuple(ys)) => all(same_entry_annotations, xs, ys)
       | (Parens(x), Parens(y)) => same_annotations(x, y)
       | (LabelLit(_), LabelLit(_)) => true
-      | _ =>
-        IdTagged.equal_annotation_trace(
-          Exp.annotation_trace(a),
-          Exp.annotation_trace(b),
-        )
+      | _ => Equality.same_annotations(Exp(a), Exp(b))
       };
     below && IdTagged.same_annotation_entry(a, b);
   }
@@ -2215,10 +2210,7 @@ module SteadyValues = {
     switch (a, b) {
     | (Unlabeled(x), Unlabeled(y)) => same_annotations(x, y)
     | (Labeled(_, l, x), Labeled(_, m, y)) =>
-      IdTagged.equal_annotation_trace(
-        Equality.annotation_trace(Label(l)),
-        Equality.annotation_trace(Label(m)),
-      )
+      Equality.same_annotations(Label(l), Label(m))
       && same_annotations(x, y)
     | (Unlabeled(_), Labeled(_))
     | (Labeled(_), Unlabeled(_)) => false
@@ -2276,7 +2268,6 @@ let many_samples = (~settings, info: info): option(list(Sample.t)) =>
  * renderer's empty model, and draws no menu, as in a cell that isn't active. */
 let rich_content =
     (
-      ~settings,
       ~editor_active,
       ~exp=?,
       ~scope="",
@@ -2290,10 +2281,7 @@ let rich_content =
       ~sort,
     )
     : option(Node.t) =>
-  switch (
-    model.active_renderer,
-    exp == None ? get_current(~settings, info) : exp,
-  ) {
+  switch (model.active_renderer, exp == None ? get_current(info) : exp) {
   | (Some(pm), Some(exp)) =>
     switch (find(RichProbe.renderer_id_of_model(pm))) {
     | Some(renderer) when renderer.can_handle(sort, exp) =>
@@ -2367,7 +2355,7 @@ let rich_renderer_rows =
     switch (
       find(RichProbe.renderer_id_of_model(pm)),
       many_samples(~settings=Settings.s^, info),
-      get_current(~settings=Settings.s^, info),
+      get_current(info),
     ) {
     | (Some(r), Some(samples), _) =>
       let rows = (s: Sample.t) => r.drawer_rows(sort, s.value);
@@ -2380,7 +2368,7 @@ let rich_renderer_rows =
     | (Some(_), None, None) => None
     }
   | None when model.auto_rich =>
-    switch (get_current(~settings=Settings.s^, info)) {
+    switch (get_current(info)) {
     | Some(exp) =>
       List.find(renderers, ~f=(r: packed_renderer) =>
         r.auto_applies(sort, exp)
@@ -2613,7 +2601,6 @@ module M: Projector = {
      * the drawer itself; inline mode embeds small rich views in the chip. */
     let rich_of = (~exp=?, ~scope=?, ~max_rows=?, ~preview=?, ()) =>
       rich_content(
-        ~settings,
         ~editor_active=status.editor_active,
         ~exp?,
         ~scope?,
@@ -2623,7 +2610,8 @@ module M: Projector = {
         info,
         ~local,
         ~parent,
-        ~view_seg=(sort, seg) => view_seg(~bare=true, sort, seg),
+        ~view_seg=
+          (~classes, sort, seg) => view_seg(~bare=true, ~classes, sort, seg),
         ~sort,
       );
     /* Many mode: every sample side by side, those the renderer can't draw as

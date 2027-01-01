@@ -103,6 +103,16 @@ module Model = {
     | Shortcuts => Some(ShortcutConfiguration.expected_type)
     };
 
+  let changed = {
+    let against = ct =>
+      PersistentZipper.changed_from_source(~root=Exp, default_source(ct));
+    let colors = against(ColorScheme);
+    let shortcuts = against(Shortcuts);
+    fun
+    | ColorScheme => colors
+    | Shortcuts => shortcuts;
+  };
+
   let persist = (model: t): persistent => (
     model.current,
     List.map(
@@ -110,23 +120,11 @@ module Model = {
         ((config_type: config_type, m: CellEditor.Model.t)) => {
           let name = persistence_key(config_type);
           let current_zipper = m.editor.editor.state.zipper;
-          /* Built-in sources are text-backed and mint fresh ids on every
-             parse, so id-sensitive segment equality can never match (same
-             reasoning as ScratchMode.Scratchpad.persist). Compare the text
-             projection instead, and store nothing for an untouched slide
-             so a later change to the default is picked up. */
-          let default_text =
-            default_source(config_type).backup_text
-            |> StringUtil.strip_final_newline;
-          let unchanged =
-            String.equal(
-              MarkerParse.seg_to_text(
-                ~refractors=current_zipper.refractors.manuals,
-                Zipper.zip(current_zipper),
-              ),
-              default_text,
-            );
-          (name, unchanged ? None : Some(CellEditor.Model.persist(m)));
+          (
+            name,
+            changed(config_type, current_zipper)
+              ? Some(CellEditor.Model.persist(m)) : None,
+          );
         },
       model.configs,
     ),
