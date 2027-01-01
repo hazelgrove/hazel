@@ -3435,15 +3435,16 @@ let shows_labels_asked_for = ((src, expected)): verdict => {
     | {
         status: Indeterminate(Failed_cast),
         /* In a list the cast that fails is the whole list's. */
-        required: [
-          (
-            _,
-            Failed_ascription({
-              term: Prod(fields) | List({ term: Prod(fields), _ }),
+        required:
+          [
+            (
               _,
-            }),
-          ),
-        ],
+              Failed_ascription({
+                term: Prod(fields) | List({ term: Prod(fields), _ }),
+                _,
+              }),
+            ),
+          ],
       }
         when
           Poly.equal(List.map(fields, ~f=TupleEntry.label_status), expected) =>
