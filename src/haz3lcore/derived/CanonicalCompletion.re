@@ -1241,18 +1241,31 @@ let level =
   fun
   | Spaces(n)
   | Content(n) => n;
+/* The editor can leave the missing operator between two operands
+   before or among the spaces. It occupies no column. A missing
+   operand starts the content of the line. */
+let junction = (p: Piece.t) =>
+  switch (p) {
+  | Grout({ shape: Concave, _ }) => true
+  | Grout(_)
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
 let next_line = (line, p) =>
   Piece.is_linebreak(p)
     ? Spaces(0)
     : (
       switch (line) {
-      | Spaces(n) => Piece.is_space(p) ? Spaces(n + 1) : Content(n)
+      | Spaces(n) =>
+        Piece.is_space(p) ? Spaces(n + 1) : junction(p) ? line : Content(n)
       | Content(_) => line
       }
     );
 
 let after_break = (~skip=Piece.is_secondary, rest) => {
-  let (gap, next) = List.split_while(rest, ~f=skip);
+  let (gap, next) = List.split_while(rest, ~f=p => skip(p) || junction(p));
   (gap, level(List.fold(gap, ~init=Spaces(0), ~f=next_line)), next);
 };
 
@@ -1322,7 +1335,8 @@ let partition_segment =
     | [] => List.rev([(List.rev(acc), List.rev(incomplete_acc)), ...parts])
 
     | [Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
-      let (spaces, after_spaces) = Segment.split_space_run(rest);
+      let (spaces, width, after_spaces) =
+        after_break(~skip=Piece.is_space, rest);
       /* A blank line can end a partition. While indenting an open body,
          let the next line with content decide where the body ends. */
       let blank =
@@ -1333,7 +1347,7 @@ let partition_segment =
           when
             blank
             || use_indent_heuristic
-            && List.length(spaces) <= indent
+            && width <= indent
             && (!absorb_empty_lines || line_has_content(after_spaces))
             && !continuation_line(incomplete_acc, after_spaces) =>
         switch (across_gap(~blank, ~indent, incomplete_acc, rest)) {
@@ -1401,7 +1415,7 @@ let partition_segment =
         incomplete_indent,
       )
 
-    | [Secondary(_) as p, ...rest] =>
+    | [p, ...rest] when Piece.is_secondary(p) || junction(p) =>
       go(
         parts,
         rest,
@@ -1721,7 +1735,11 @@ let place_trailing_shards =
       | [_, ...rest] => scan(i + 1, own, rest)
       };
     List.exists(List.take(seg, pos), ~f=Segment.is_open_case)
-      ? scan(0, List.length(fst(Segment.split_space_run(seg))), seg) : None;
+      ? {
+        let (_, width, _) = after_break(~skip=Piece.is_space, seg);
+        scan(0, width, seg);
+      }
+      : None;
   };
   /* the viz anchor must be a piece of the ORIGINAL program: shards
      synthesized earlier in this same fold carry the tile's id, and
