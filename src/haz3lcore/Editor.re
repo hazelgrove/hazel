@@ -266,6 +266,7 @@ module Update = {
         let base = Zipper.clear_unparsed_buffer(state.zipper);
         let next =
           Buffer.set_tydi_buffer(
+            ~info_map=statics.info_map,
             Indicated.ci_for_completion(base, statics.info_map),
             base,
           );

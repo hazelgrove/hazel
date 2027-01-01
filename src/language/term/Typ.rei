@@ -985,6 +985,9 @@ let pretty_print_short: t => string;
    argument is written in its own parentheses: `T((a, b))`. */
 let tuple_elements: t => option(list(TupleEntry.t(t)));
 
+/* The argument of a type application with these slots. */
+let argument_group: list(t) => t;
+
 /* Recover the labeled entry from a single-entry tuple argument. */
 let entry_of_arg: t => TupleEntry.t(t);
 

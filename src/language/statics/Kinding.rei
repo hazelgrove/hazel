@@ -12,6 +12,14 @@
 let kind_of_typ:
   (~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) => TypKind.t;
 
+/* A deferred slot has no kind to check and keeps the application a
+   type function. A supplied argument with no recorded kind is unknown. */
+let slot_kinds:
+  (~known: Typ.t => option(TypKind.t), Typ.t) => list(option(TypKind.t));
+
+/* Supply a hole for each argument, including successive argument lists. */
+let apply_unknown_args: (Typ.t, TypKind.t) => Typ.t;
+
 /* The entries `T..l`, by their ids, that a judged type needs for its own head and
    that need themselves for theirs (Definition.circle). */
 let circle: (Ctx.t, Typ.t) => list(Id.t);

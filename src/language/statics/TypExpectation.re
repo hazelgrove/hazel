@@ -34,3 +34,12 @@ type t =
   | EntryExpected
   | ConstructorExpected(status_variant, Typ.t)
   | VariantExpected(status_variant, Typ.t);
+
+/* Both sides of an extension need products. A projection can also
+   take an entry from a signature. */
+let accepts_entries = (expects, head) =>
+  switch (Typ.written_tuple(head)) {
+  | Entries(_)
+  | MayBeTuple => true
+  | NoTuple => equal(expects, EntryExpected) && Typ.written_sig(head)
+  };

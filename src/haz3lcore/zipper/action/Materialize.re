@@ -14,7 +14,18 @@ let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   switch (anchor) {
   | Some((p, d)) =>
     Move.jump_to_side_of_id(Direction.toggle(d), z0, Piece.id(p))
-    |> Option.value(~default=z0)
+    |> Option.value_or_thunk(~default=() => {
+         /* A witness or junction can disappear. Use the same surviving
+            neighbors and enclosing child as formatting, with the selection
+            already committed and no inner offset into the lost token. */
+         let before = Zipper.unselect(Zipper.clear_unparsed_buffer(z));
+         CaretPreserving.transform(
+           {
+             ...before,
+             caret: Outer,
+           },
+           _ => seg);
+       })
   | None => z0
   };
 };
