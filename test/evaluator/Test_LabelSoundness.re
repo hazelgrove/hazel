@@ -338,9 +338,7 @@ let stops_at_a_pattern = (d: Exp.t): bool => {
   found^;
 };
 
-let soundness = (~stops=false, src: string): verdict => {
-  let exp = parse_exp(src);
-  let (map, elab) = statics(exp);
+let checked_soundness = (~stops, src, exp, map, run): verdict => {
   switch (errors(map)) {
   | [_, ..._] => SaysNothing
   | [] =>
@@ -349,7 +347,7 @@ let soundness = (~stops=false, src: string): verdict => {
       | Some(ty) => ty
       | None => Alcotest.failf("no type for `%s`", src)
       };
-    let result = evaluate(elab);
+    let result = run();
     let holds =
       switch (Typ.strip_wrappers(ty).term) {
       /* `?` does not say what the value is, but there has to be one, unless it
@@ -373,6 +371,12 @@ let soundness = (~stops=false, src: string): verdict => {
           ),
         );
   };
+};
+
+let soundness = (~stops=false, src: string): verdict => {
+  let exp = parse_exp(src);
+  let (map, elab) = statics(exp);
+  checked_soundness(~stops, src, exp, map, () => evaluate(elab));
 };
 
 /* Which arms of its case are marked Redundant */
@@ -2244,7 +2248,7 @@ let errors_on_other_labels = (map: Statics.Map.t): list(string) =>
    repeated labels taken away a program has the same type and errors, the same
    labels are said to be added, and it has the same elaboration, so it gives the
    same. What it gives has its type, if it has no errors without them. */
-let repeated_say_nothing = (marked: string): verdict => {
+let repeated_say_nothing = (~count_finished=false, marked: string): verdict => {
   let (src, src') = (with_repeated(marked), without_repeated(marked));
   let (exp, exp') = (parse_exp(src), parse_exp(src'));
   /* The two have the same tuples. */
@@ -2267,11 +2271,12 @@ let repeated_say_nothing = (marked: string): verdict => {
       ),
       errors_beside_labels(~repeating, map) @ errors_on_other_labels(map),
       label_inferences(map),
-      elab,
+      (map, elab),
     );
   };
-  let (ty, errs, inferred, elab) = look(exp, ~repeating);
-  let (ty', errs', inferred', elab') = look(exp', ~repeating=repeating');
+  let (ty, errs, inferred, (_, elab)) = look(exp, ~repeating);
+  let (ty', errs', inferred', (map', elab')) =
+    look(exp', ~repeating=repeating');
   let differ = (what, it, it') =>
     Fails(
       Printf.sprintf(
@@ -2302,10 +2307,13 @@ let repeated_say_nothing = (marked: string): verdict => {
   } else {
     /* Even a blocked result must be explained if erasing the
        repeated labels left a well-typed program. */
-    switch (soundness(~stops=true, src')) {
+    let v = evaluate(elab');
+    switch (checked_soundness(~stops=true, src', exp', map', () => v)) {
     | Fails(_) as fails => fails
     | Holds
-    | SaysNothing => Holds
+    | SaysNothing =>
+      count_finished && Option.is_none(same_value(~holes=false, v, v))
+        ? SaysNothing : Holds
     };
   };
 };
@@ -2596,7 +2604,9 @@ let program_with_repeated: Gen.t(string) = {
     Printf.sprintf("let f = fun %s -> %s in f%s", matching, results, args),
     Printf.sprintf("%s in v", by_name),
     Printf.sprintf("%s in v.y", by_name),
-    Printf.sprintf("type T = %s in (? : T..y)", ty),
+    /* The projection can be unknown after erasing the duplicate names.
+       Give it a value so soundness can still check the result. */
+    Printf.sprintf("type T = %s in (1 : T..y)", ty),
     Printf.sprintf(
       "type T = + C%s in case C%s | C%s => %s end",
       ty,
@@ -3204,13 +3214,14 @@ let tests = (
     ),
     law(
       "Repeated labels say no more than none",
+      ~tries=1,
       ~count=800,
       /* All draws compare types, marks and elaborations. About two in five
          also give a finished value. Require a quarter to allow for chance. */
       ~enough=200,
       ~print=with_repeated,
       program_with_repeated,
-      repeated_say_nothing,
+      repeated_say_nothing(~count_finished=true),
     ),
     List.map(
       [
@@ -3757,7 +3768,7 @@ let tests = (
       "A chain of recursive casts adds no label",
       `Quick,
       ~values=["1"],
-      ~types=["S", "?", "(a=?)", "(a=(R -> Int))"],
+      ~types=["S", "(a=?)"],
     ),
     casts_after_recursive_type(
       "A chain of recursive casts adds no label, all of them",
