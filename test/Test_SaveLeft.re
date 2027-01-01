@@ -1396,6 +1396,31 @@ let undo_reply = (~before, ~ahead, ~accepted) =>
     check(bool, "request stays settled", false, waiting(run(m, undo)));
   });
 
+/* Adding a slide retains the original slide in the page. Its copy of
+   the request cannot tell us whether the reply has already been dropped. */
+let undo_slide_reply =
+  with_clean_store(() => {
+    let queue = Queue.create();
+    let (m, answer) = send(~queue, open_in(Scratch));
+    let original = conversation(m).chat_system.current;
+    let away = run(m, Editors(Scratch(AddSlide)));
+    answer("while on slide two");
+    let delivered = Queue.fold(queue, ~init=away, ~f=(m, a) => run(m, a));
+    let restored = conversation(run(delivered, undo));
+    check(
+      bool,
+      "original slide restored",
+      true,
+      Util.Id.equal(original, restored.chat_system.current),
+    );
+    check(
+      bool,
+      "discarded reply is settled",
+      false,
+      AgentSend.busy_for_send(restored),
+    );
+  });
+
 let undo_pending_dispatch = (~queued) =>
   with_clean_store(() => {
     let start = open_in(Scratch);
@@ -1601,6 +1626,7 @@ let tests = (
     quick("undo mode switch during retry", undo_retry(~queued=false)),
     quick("undo queued ahead of retry", undo_retry(~queued=true)),
     quick("undo chat deletion", undo_delete),
+    quick("undo adding a slide after a discarded reply", undo_slide_reply),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),

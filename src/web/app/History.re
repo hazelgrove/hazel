@@ -39,30 +39,16 @@ module Update = {
 
   /* Undo restores transcripts. A timer or HTTP callback that was
      consumed or cancelled since the snapshot cannot be recreated. */
-  let restore_agent = (~live, agent: Agent.Model.t) => {
-    let matches = (other: Agent.Model.t) =>
-      Option.equal(Id.equal, agent.awaiting_response, other.awaiting_response)
-      && Option.equal(
-           Id.equal,
-           agent.pending_dispatch_send,
-           other.pending_dispatch_send,
-         )
-      && Option.equal(
-           Id.equal,
-           agent.compaction_in_progress,
-           other.compaction_in_progress,
-         )
-      && Int.equal(agent.main_llm_seq, other.main_llm_seq)
-      && Int.equal(agent.compaction_llm_seq, other.compaction_llm_seq);
+  let restore_agent = (agent: Agent.Model.t) => {
     let chat_system = ChatSystem.Utils.dismiss(agent.chat_system);
-    /* On a mode switch the source page can no longer vouch for the
-       request. Queued work stays live until consumed or stopped. */
+    /* Another slide may still hold the same waiting flag after its reply
+       was discarded. Only registered work can still deliver an action. */
     let outstanding =
       Option.is_some(agent.compaction_in_progress)
       && AgentFlight.live(agent.compaction_llm_seq)
       || Agent.Model.main_request_pending(agent)
       && AgentFlight.live(agent.main_llm_seq);
-    if (AgentSend.busy_for_send(agent) && !outstanding && !live(matches)) {
+    if (AgentSend.busy_for_send(agent) && !outstanding) {
       {
         ...Agent.Model.reset_transients(agent),
         awaiting_response: None,
@@ -79,49 +65,32 @@ module Update = {
     };
   };
 
-  let restore_scratch = (~from: Editors.Model.t, model: ScratchMode.Model.t) => {
-    let live = matches =>
-      switch (from) {
-      | Scratch(m)
-      | Documentation(m) =>
-        List.exists(m.scratchpads, ~f=sp =>
-          switch (sp.kind) {
-          | Code({ agent, _ }) => matches(agent)
-          | Drv(_) => false
-          }
-        )
-      | Exercises(_)
-      | Config(_)
-      | Tutorial(_) => false
-      };
-    let scratchpads =
-      ListUtil.map_keep(
-        (sp: ScratchMode.Scratchpad.t) =>
-          switch (sp.kind) {
-          | Code(code) =>
-            let agent = restore_agent(~live, code.agent);
-            phys_equal(agent, code.agent)
-              ? sp
-              : {
-                ...sp,
-                kind:
-                  Code({
-                    ...code,
-                    agent,
-                  }),
-              };
-          | Drv(_) => sp
-          },
-        model.scratchpads,
-      );
-    scratchpads;
-  };
+  let restore_scratch = (model: ScratchMode.Model.t) =>
+    ListUtil.map_keep(
+      (sp: ScratchMode.Scratchpad.t) =>
+        switch (sp.kind) {
+        | Code(code) =>
+          let agent = restore_agent(code.agent);
+          phys_equal(agent, code.agent)
+            ? sp
+            : {
+              ...sp,
+              kind:
+                Code({
+                  ...code,
+                  agent,
+                }),
+            };
+        | Drv(_) => sp
+        },
+      model.scratchpads,
+    );
 
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
     SampleAnchor.restore_focus();
     let restore_mode = (m: ScratchMode.Model.t, wrap) => {
-      let scratchpads = restore_scratch(~from=from.editors, m);
+      let scratchpads = restore_scratch(m);
       phys_equal(scratchpads, m.scratchpads)
         ? state
         : {
