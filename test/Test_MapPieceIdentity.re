@@ -754,10 +754,11 @@ let tests = (
       "only a regrouted child can be reused",
       `Quick,
       () => {
-        let inside = (~deep=?, child) =>
+        let inside = (~deep=?, ~protect=?, child) =>
           switch (
             Segment.regrout(
               ~deep?,
+              ~protect?,
               Nib.Shape.(concave(), concave()),
               [Piece.mk_tile(Form.parens_form(Exp), [child])],
             )
@@ -784,6 +785,19 @@ let tests = (
           Id.equal(hole(child), hole(inside(blank))),
         );
         let filled = segment_of("1") @ child;
+        let pinned = inside(~protect=Id.equal(hole(child)), filled);
+        check(
+          bool,
+          "pin keeps the operand",
+          true,
+          Id.equal(hole(child), hole(pinned)),
+        );
+        check(
+          int,
+          "removing the pin releases the operand",
+          0,
+          List.length(Segment.convex_grout(inside(pinned))),
+        );
         check(
           int,
           "hole filled",

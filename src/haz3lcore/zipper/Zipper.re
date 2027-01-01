@@ -37,16 +37,16 @@ let caret_to_start = (z: t): t => {
   refractors: z.refractors,
 };
 
-/* During completion and regrouting a protected operand hole must count
+/* During completion a protected operand hole must count
    as an operand in its own right. Keep its id through the substitution. */
 let hole_markers = (~protect, ~added=?, ()) => {
   let holes = ref(Id.Map.empty);
   let mark = (p: Piece.t) =>
     switch (p) {
-    | Grout({ shape: Convex, id, _ }) when protect(id) =>
-      holes := Id.Map.set(holes^, ~key=id, ~data=p);
+    | Grout(g) when Grout.is_protected_operand(~protect, g) =>
+      holes := Id.Map.set(holes^, ~key=g.id, ~data=p);
       Piece.Tile({
-        id,
+        id: g.id,
         form: Tok(Token.implicit_hole_marker),
         sort: Exp,
         shards: [0],
@@ -81,15 +81,20 @@ let hole_markers = (~protect, ~added=?, ()) => {
   (mark, restore);
 };
 
-let has_manual = (z: t, id) =>
+let manual_in = (refractors: Refractors.t, id) =>
   List.Assoc.mem(
-    z.refractors.manuals,
+    refractors.manuals,
     id,
     ~equal=(a, b) => {
       TypingWork.add(1);
       Id.equal(a, b);
     },
   );
+
+let has_manual = (z: t, id) => manual_in(z.refractors, id);
+
+let protection = (r: Refractors.t) =>
+  List.is_empty(r.manuals) ? None : Some(manual_in(r));
 
 /* A trigger name or delimiter prefix may have filled a pinned hole.
    When the token disappears, give the pin its operand back. */
@@ -99,35 +104,25 @@ let restore_pinned_hole = (z, id, pieces): Segment.t =>
 /* The i in "let x = ^^probe() in x" briefly occupies the same operand
    position as the hole. Leave a missing operator between them until the
    rest of the delimiter arrives. */
-let keep_probed_holes = (f, z: t) =>
-  if (List.is_empty(z.refractors.manuals)) {
-    f(z);
-  } else {
-    let (mark, restore) = hole_markers(~protect=has_manual(z), ());
-    MapPiece.go(p => [mark(p)], z) |> f |> restore;
-  };
-
-/* Joining pieces regrouts the entire segment, including children. */
-let regrout_segment = (refractors, seg) => {
-  let regrout = Segment.regrout(Nib.Shape.(concave(), concave()));
-  let z = {
-    ...unzip(~direction=Left, seg),
-    refractors,
-  };
-  keep_probed_holes(update_siblings(((l, r)) => (l, regrout(r))), z)
-  |> zip;
-};
+let regrout_segment = (refractors, seg) =>
+  Segment.regrout(
+    ~protect=?protection(refractors),
+    Nib.Shape.(concave(), concave()),
+    seg,
+  );
 
 let regrout = (~grout_id=?, d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
-  keep_probed_holes(
-    (z: t) =>
-      {
-        ...z,
-        relatives: Relatives.regrout(~grout_id?, d, z.relatives),
-      },
-    z,
-  );
+  {
+    ...z,
+    relatives:
+      Relatives.regrout(
+        ~grout_id?,
+        ~protect=protection(z.refractors),
+        d,
+        z.relatives,
+      ),
+  };
 };
 
 let remold = (z: t, ~root): t => {

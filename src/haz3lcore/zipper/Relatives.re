@@ -77,13 +77,14 @@ let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   ancestors,
 };
 
-let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
+let regrout =
+    (~grout_id=?, ~protect, d: Direction.t, { siblings, ancestors }: t): t => {
   /* Direction is side of grout caret will end up on */
 
-  let ancestors = Ancestors.regrout(ancestors);
+  let ancestors = Ancestors.regrout(~protect, ancestors);
   let siblings = {
     let ((pre, s_l, trim_l), (trim_r, s_r, suf)) =
-      Siblings.regrout(siblings);
+      Siblings.regrout(~protect, siblings);
     let (trim_l, trim_r) = {
       open Segment.Trim;
       let ((_, gs_l), (_, gs_r)) = (trim_l, trim_r);
