@@ -129,20 +129,34 @@ let known: list(exception_) = {
     "nested labeled result",
     "nested labeled parameter",
     "nested annotated functions",
-    "nested signatures",
     "nested derivations",
   ];
   List.concat([
+    /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
+       all of them are gone through (Definition.look). */
+    hold(2., Statics, ["module type chain"]),
     hold(2., Edit, nested),
-    hold(2., Statics, nested),
+    /* n scopes end, one in the other, and what is known of each module in them is
+       written anew where a name that it has ends. */
+    hold(2., Statics, ["modules in modules"]),
+    hold(2., Edit, ["modules in modules"]),
+    /* What is known of a module is one object for each that is in it, and all of
+       them are gone through where it gets a name (Path.bind). */
+    hold(2., Statics, ["module held twice", "hidden module held twice"]),
+    /* Even before the call, each binding has the nested type of the
+       preceding pairs. The call must not visit both copies recursively. */
+    hold(2., Statics, ["shared tuple argument"]),
+    /* The same where the function ends (Path.result), and an edit runs statics again. */
+    hold(2., Statics, ["functor of two parameters holds twice"]),
+    hold(2., Edit, ["functor of two parameters holds twice"]),
+    /* The edit of nested signatures no longer doubles back through the
+       signatures. Statics still repairs every inner context. */
+    hold(2., Statics, ["nested signatures", ...nested]),
     /* The fast parser (menhirParser) has no derivations, so these are typed in a
        character at a time. */
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* Each enclosing let visits a growing list of uses in CoCtx.union
-       and of names in CoCtx.program_names, quadratic over the module. */
-    hold(2., Statics, ["module members", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -161,7 +175,7 @@ let known: list(exception_) = {
       ["circle of entries", "circle with growing arguments"],
     ),
     /* Statics judges the type at each level (Kinding.recursive_body), and there
-       the head of `T.x` goes through every level around it. */
+       the head of `T..x` goes through every level around it. */
     hold(3., Statics, ["nested mistakes"]),
   ]);
 };
@@ -172,15 +186,18 @@ let known: list(exception_) = {
    goes into a type hole. And those that are one type, and a use of it. */
 let statics_only = [
   "nested type holes",
+  "shared tuple argument",
   "doubled entries",
   "doubled entries, of a hole",
   "doubled entries, of a variable",
+  "endless entries",
   "mutual entries",
   "mutual entries at arguments",
   "nested entries",
   "circle of entries",
   "circle with growing arguments",
   "nested mistakes",
+  "nested mismatched members",
 ];
 
 /* Families of which only the evaluation is measured: their text is as long at
@@ -938,32 +955,44 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
-/* Isolate export collection and lowering. The rest of statics still
-   does quadratic work, which can hide a walk over every suffix here. */
+/* Isolate export collection and assigning each pattern its expected
+   type. A module now has a signature and no intermediate tuple of lets. */
 let export_work = (~signed, n) => {
-  open IdTagged.FreshGrammar;
+  module F = IdTagged.FreshGrammar;
+  let name = i => "x" ++ string_of_int(i);
   let items =
-    List.init(n, i =>
-      Mod.mod_let(Pat.var("x" ++ string_of_int(i)), Exp.int(i))
+    List.init(n, i => F.Mod.mod_let(F.Pat.var(name(i)), F.Exp.int(i)));
+  let members = List.init(n, i => Sig.Val(name(i), F.Typ.int()));
+  let ctx = Builtins.ctx_init(Some(Int));
+  let collect = () => {
+    let by_item = ModuleHelpers.exported_names(items);
+    let lookup = Sig.find_value(signed ? members : []);
+    List.concat_map(
+      ((item, exports: ModuleHelpers.exported)) =>
+        if (signed) {
+          let expected =
+            List.map(
+              ((x, label)) => Sig.Val(x, Option.get(lookup(label))),
+              exports.values,
+            );
+          let exp =
+            ModuleHelpers.expected_pat_type(
+              ~ctx,
+              expected,
+              Option.get(Mod.binder(item)),
+            );
+          Option.get(exp).names;
+        } else {
+          List.map(fst, exports.values);
+        },
+      by_item,
     );
-  /* With a signature, lowering must also give each visible binding
-     its line without revisiting the pattern for every remaining field. */
-  let collect =
-    if (signed) {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ana =
-        Typ.prod_entries(
-          List.init(n, i => Typ.labeled("x" ++ string_of_int(i), Typ.int())),
-        );
-      () => ModuleHelpers.lower(~ctx, ~ana, items).value_exports;
-    } else {
-      () => ModuleHelpers.value_exports(items);
-    };
+  };
   skip_uncounted();
   let (exports, work) = count(collect);
   if (List.length(exports) != n) {
     Printf.eprintf(
-      "value_exports (n=%d): expected %d exports, got %d\n",
+      "exported_names (n=%d): expected %d exports, got %d\n",
       n,
       n,
       List.length(exports),
@@ -995,7 +1024,7 @@ let () =
           exit(1);
         };
       },
-      [("value_exports", false, 8.), ("lower with signature", true, 5.)],
+      [("exported_names", false, 8.), ("pattern expectations", true, 5.)],
     );
     check_constant("Finding the first occurrence in a proof", proof_work);
     check_read(
