@@ -19,8 +19,8 @@ let run =
     m,
   ).
     model;
-let run_all = (m, actions) =>
-  List.fold(actions, ~init=m, ~f=(m, action) => run(m, action));
+let run_all = (~schedule_action=ignore, m, actions) =>
+  List.fold(actions, ~init=m, ~f=run(~schedule_action));
 
 /* As on a page load: the slide each mode opens at first, unless stored. */
 let open_in = (mode: Editors.Model.mode): History.Model.t => {
@@ -1342,20 +1342,23 @@ let undo_pending_dispatch =
     let callback = ref(() => ());
     let scheduled = ref([]);
     defer := (f => callback := f);
-    let sent =
+    let restored =
       Exn.protect(
         ~finally=() => defer := saved,
         ~f=
           () =>
-            run(
+            run_all(
               ~schedule_action=action => scheduled := [action, ...scheduled^],
               start,
-              agent_action(
-                SendMessage(Message.Utils.mk_user_message("hi"), id),
-              ),
+              [
+                agent_action(
+                  SendMessage(Message.Utils.mk_user_message("hi"), id),
+                ),
+                switch_mode(Tutorial),
+                undo,
+              ],
             ),
       );
-    let restored = run_all(sent, [switch_mode(Tutorial), undo]);
 
     check(
       bool,
