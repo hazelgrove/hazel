@@ -4353,6 +4353,17 @@ let normal_forms_in: Ctx.t => normal_forms = {
       ObjectTable.find_or_add(of_scope, scope, () => new_normal_forms([]))
     };
 };
+let forms_held = (ctx: Ctx.t): int => {
+  let held = ({ named, applied, applied_to_own, _ }: normal_forms) =>
+    Hashtbl.length(named)
+    + Hashtbl.length(applied)
+    + Hashtbl.length(applied_to_own);
+  let forms = normal_forms_in(ctx);
+  held(forms)
+  + Option.value_map(forms.in_names, ~default=0, ~f=forms =>
+      held(Lazy.force(forms))
+    );
+};
 /* The forms of a scope, for one call of [normalize]. */
 let for_one_call = (forms: normal_forms): normal_forms => {
   let fresh = forms => {

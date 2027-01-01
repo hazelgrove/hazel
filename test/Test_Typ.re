@@ -4081,77 +4081,50 @@ let meet_out_of_phase_tests = {
   );
 };
 
-/* PROPERTY. What was found of a type is forgotten with the type: after many types
-   in one scope, as many again leave no more behind. */
-let leaves_nothing = (~types: int, normalize: int => unit): bool => {
-  open Js_of_ocaml;
-  let collect: Js.Unsafe.any =
-    Js.Unsafe.pure_js_expr(
-      {|(require("node:v8").setFlagsFromString("--expose_gc"),
-         require("node:vm").runInNewContext("gc"))|},
-    );
-  let held_mb = (): float => {
-    ignore(Js.Unsafe.fun_call(collect, [||]): Js.Unsafe.any);
-    Js.Unsafe.eval_string("process.memoryUsage().heapUsed / 1e6");
-  };
-  let run = (~from) =>
-    for (i in from to from + types - 1) {
-      normalize(i);
-    };
-  /* The first ones also make the tables larger, and compile the code. */
-  run(~from=0);
-  let before = held_mb();
-  run(~from=types);
-  let more = held_mb() -. before;
-  Printf.printf("%.2f MB more\n", more);
-  /* The bound names alone are some 3.5 MB, the entries 20 MB. */
-  Float.(more < 2.);
+/* PROPERTY. A scope keeps no normal form for good of a type that only came by. The
+   scope without names and that of the builtins last as long as the page. */
+let keeps_none_of = (types: list(Typ.t), ctx: Ctx.t): bool => {
+  let before = Typ.forms_held(ctx);
+  List.iter(types, ~f=ty => ignore(Typ.normalize(ctx, ty): Typ.t));
+  Typ.forms_held(ctx) == before;
 };
-let forgotten_tests = (
-  "Typ.normalize forgets",
-  IdTagged.FreshGrammar.Typ.[
-    test_case(
-      "bound names and entries, in scopes that never end",
-      `Quick,
-      () => {
-        let large = () => prod(List.init(60, ~f=_ => list(int())));
-        /* No two are alike, as what is written alike would be found again. Each
-           reading of a program has other variables. */
-        let bound = i => {
-          let a = TyVar.of_written("a" ++ Int.to_string(i));
-          let called: IdTagged.IdTag.called = {
-            name: var("N"),
-            args: [large()],
-          };
-          poly(
-            TPat.temp(Var(a)),
-            IdTagged.with_called([called], Typ.temp(Var(a))),
-          );
-        };
-        let entry = i => {
-          let l = "l" ++ Int.to_string(i);
-          prod_projection(
-            prod_entries([labeled(l, large()), labeled("m", int())]),
-            IdTagged.FreshGrammar.Label.label(l),
-          );
-        };
-        let scopes = [Ctx.empty, Builtins.ctx_init(None)];
-        check(
-          Alcotest.bool,
-          "nothing is left",
-          true,
-          leaves_nothing(~types=30, i =>
-            List.iter(scopes, ~f=ctx =>
-              List.iter([bound(i), entry(i)], ~f=ty =>
-                ignore(Typ.normalize(ctx, ty): Typ.t)
-              )
-            )
-          ),
-        );
-      },
+let forgotten_tests = {
+  open IdTagged.FreshGrammar.Typ;
+  /* No two are alike, as what is written alike is found again: each reading of a
+     program has other variables. */
+  let many = make => List.init(30, ~f=i => make(Int.to_string(i)));
+  let bound = i => {
+    let a = TyVar.of_written("a" ++ i);
+    poly(TPat.temp(Var(a)), Typ.temp(Var(a)));
+  };
+  let entry = i =>
+    prod_projection(
+      prod_entries([labeled("l" ++ i, int()), labeled("m", bool())]),
+      IdTagged.FreshGrammar.Label.label("l" ++ i),
+    );
+  (
+    "Typ.normalize forgets",
+    List.concat_map(
+      [
+        ("without names", Ctx.empty),
+        ("of the builtins", Builtins.ctx_init(None)),
+      ],
+      ~f=((scope, ctx)) =>
+      List.map(
+        [("names that the type binds", bound), ("entries", entry)],
+        ~f=((what, make)) =>
+        test_case(what ++ ", in the scope " ++ scope, `Quick, () =>
+          check(
+            Alcotest.bool,
+            "keeps none",
+            true,
+            keeps_none_of(many(make), ctx),
+          )
+        )
+      )
     ),
-  ],
-);
+  );
+};
 
 let normalize_tests = (
   "Typ.normalize",
