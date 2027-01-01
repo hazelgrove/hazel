@@ -188,94 +188,75 @@ let test_add_stream_keeps_the_streams_entry = () => {
   );
 };
 
-/* The same for append and the probes: newest sample first, and shifted onto
-   the base's timeline, whichever state holds more of them. */
-let test_append_keeps_the_order_of_samples = () => {
-  let ids = List.init(5, ~f=_ => Id.mk());
-  let state = (~step_count: int, step: int, ids): EvaluatorState.t => {
-    ...EvaluatorState.empty,
-    step_count,
-    probes:
-      List.fold_left(ids, ~init=Sample.Log.empty, ~f=(probes, id) =>
-        Sample.Log.add(
-          Sample.mk(
-            ~step_start=step,
-            ~step_end=step + 1,
-            id,
-            parse_exp("1"),
-            Environment.empty,
-            CallStack.empty,
-            Sample.empty_capture_spec,
-          ),
-          probes,
-        )
-      ),
-  };
-  let steps = (base, ext) => {
-    let joined = EvaluatorState.append(base, ext);
-    let probes = EvaluatorState.get_probes(joined);
-    let display = EvaluatorState.finalized_probes(joined);
-    let bounds = map =>
-      List.map(ids, ~f=id =>
-        Id.Map.find_exn(map, id)
-        |> List.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
-      );
-    check(
-      list(list(pair(int, int))),
-      "display order",
-      bounds(Sample.Map.finalize(probes)),
-      bounds(display),
+/* Record one sample and one theorem per step, with repeated probe ids. */
+let recorded = (ids, exp, initial_step_count, events): EvaluatorState.t => {
+  let samples =
+    List.mapi(events, ~f=(i, probe) =>
+      Sample.mk(
+        ~step_start=initial_step_count + i,
+        ~step_end=initial_step_count + i + 1,
+        ids[probe],
+        exp,
+        Environment.empty,
+        CallStack.empty,
+        Sample.empty_capture_spec,
+      )
     );
-    bounds(probes);
-  };
-  let earlier = [(1, 2)];
-  let shifted = [(12, 13)];
-  let later = [(2, 3)];
-  let shared = List.take(ids, 1);
-  check(
-    list(list(pair(int, int))),
-    "to a larger state",
-    [shifted @ earlier, earlier, earlier, earlier, earlier],
-    steps(state(~step_count=10, 1, ids), state(~step_count=5, 2, shared)),
-  );
-  check(
-    list(list(pair(int, int))),
-    "to a smaller state",
-    [shifted @ earlier, shifted, shifted, shifted, shifted],
-    steps(state(~step_count=10, 1, shared), state(~step_count=5, 2, ids)),
-  );
-  check(
-    list(list(pair(int, int))),
-    "to a smaller state, on the same timeline",
-    [later @ earlier, later, later, later, later],
-    steps(state(~step_count=0, 1, shared), state(~step_count=5, 2, ids)),
-  );
-};
-
-/* The newest theorem comes first. */
-let test_append_keeps_the_order_of_theorems = () => {
-  let state = (names): EvaluatorState.t => {
+  {
     ...EvaluatorState.empty,
+    initial_step_count,
+    step_count: initial_step_count + List.length(events),
+    probes:
+      List.fold(samples, ~init=Sample.Log.empty, ~f=(log, s) =>
+        Sample.Log.add(s, log)
+      ),
     theorems:
-      List.map(names, ~f=name =>
-        (Id.mk(), name, Environment.empty, parse_exp("1"))
+      List.map(events, ~f=i =>
+        (ids[i], Int.to_string(i), Environment.empty, exp)
       )
       |> Util.JoinList.of_list,
   };
-  let names = (base, ext) =>
-    EvaluatorState.(get_theorems(append(state(base), state(ext))))
-    |> List.map(~f=((_, name, _, _)) => name);
-  check(
-    list(string),
-    "to one",
-    ["c", "b", "a"],
-    names(["a"], ["b", "c"]),
-  );
-  check(
-    list(string),
-    "of one",
-    ["c", "b", "a"],
-    names(["a", "b"], ["c"]),
+};
+
+/* Joining states from any starting steps is recording both on the first timeline. */
+let append_is_replay = ((start, a, offset, b)) => {
+  let ids = Array.init(5, ~f=_ => Id.mk());
+  let state = recorded(ids, parse_exp("1"));
+  let joined = EvaluatorState.append(state(start, a), state(offset, b));
+  let replay = state(start, a @ b);
+  let bounds = map =>
+    Id.Map.map(
+      map,
+      ~f=List.map(~f=(s: Sample.t) => (s.step_start, s.step_end)),
+    );
+  let same = (a, b) => Id.Map.equal(Poly.equal, bounds(a), bounds(b));
+  let probes = EvaluatorState.get_probes(replay);
+  joined.initial_step_count == start
+  && joined.step_count == replay.step_count
+  && same(probes, EvaluatorState.get_probes(joined))
+  && same(
+       Sample.Map.finalize(probes),
+       EvaluatorState.finalized_probes(joined),
+     )
+  && List.equal(
+       Id.equal,
+       List.rev_map(a @ b, ~f=i => ids[i]),
+       List.map(EvaluatorState.get_theorems(joined), ~f=((id, _, _, _)) =>
+         id
+       ),
+     );
+};
+
+let append_law = {
+  let events =
+    QCheck.list_size(QCheck.Gen.int_bound(12), QCheck.int_bound(4));
+  let start = QCheck.int_bound(15);
+  QuickAndSlow.law(
+    ~quick=25,
+    ~count=1000,
+    "appending probe samples and theorems agrees with one continuous run",
+    QCheck.quad(start, events, start, events),
+    append_is_replay,
   );
 };
 
@@ -4863,11 +4844,6 @@ let tests = (
       test_append_keeps_dominance,
     ),
     test_case(
-      "append keeps the order of theorems",
-      `Quick,
-      test_append_keeps_the_order_of_theorems,
-    ),
-    test_case(
       "Editing a type application preserves specialization",
       `Quick,
       test_edit_type_application,
@@ -5067,11 +5043,6 @@ let tests = (
       "add_stream keeps the stream's entry, whichever cache is larger",
       `Quick,
       test_add_stream_keeps_the_streams_entry,
-    ),
-    test_case(
-      "append keeps the order of samples, whichever state is larger",
-      `Quick,
-      test_append_keeps_the_order_of_samples,
     ),
     test_case(
       "Reversing the entries of a sum type re-evaluates what shows it",
@@ -5425,6 +5396,7 @@ let tests = (
     )
   @ qcheck_append_keeps_the_order_of_tests
   @ closure_edits
+  @ append_law
   @ qcheck_sample_log_matches_map
   @ qcheck_remembering_equality_agrees
   @ qcheck_dependencies
