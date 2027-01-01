@@ -74,6 +74,8 @@ module Map = {
   let lookup_exp = (id: Id.t, m: t): option(Info.exp) =>
     switch (lookup(id, m)) {
     | Some(InfoExp(info)) => Some(info)
+    /* This lookup unpacks InfoExp. No other sort can supply the
+       expression record stored at this id. */
     | Some(_)
     | None => None
     };
