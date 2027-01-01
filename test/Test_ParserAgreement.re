@@ -485,25 +485,24 @@ let same_with_bare_tokens = (editor, ~agrees) => {
 let local_disagreement = (text, term, editor) => {
   let seg = segment(editor);
   let typed = read(seg);
-  /* Independent differences can occur together. Check each rereading
-     against the grammar with the remaining local exceptions, keeping
-     the original words and the editor's bare probe reading strict. */
+  /* Compare the words in the same reading as the tree. In x.^^fold(`a`)
+     the bare token is a projection label, but the fold's body on its
+     own is a literal and must keep its quotes. */
+  let keeps_words = e => same_words(words(term), words(e));
   let at_hole = (seg, e) =>
     hole_after_a_type_or_in_braces(text) && same_beside_hole(seg, term, e);
   let agrees = z => {
     let seg = segment(z);
     let e = read(seg);
-    same_term(term, e) || at_hole(seg, e);
+    (same_term(term, e) || at_hole(seg, e)) && keeps_words(e);
   };
   let at_fold = z =>
     folded_entry_or_label(text) && same_with_bare_tokens(z, ~agrees);
-  (
-    at_hole(seg, typed)
-    || at_fold(editor)
-    || probe_around_an_operator(text)
-    && only_probe_grouping(text, typed, ~agrees=z => agrees(z) || at_fold(z))
-  )
-  && same_words(words(term), words(typed));
+  at_hole(seg, typed)
+  && keeps_words(typed)
+  || at_fold(editor)
+  || probe_around_an_operator(text)
+  && only_probe_grouping(text, typed, ~agrees=z => agrees(z) || at_fold(z));
 };
 
 /* Moving a probe can move its parentheses and its trigger. It must keep
@@ -1557,10 +1556,14 @@ let tests = (
         let entry = "type t = A + ^^fold(B) in 1 + 2 * 3";
         check_disagreement(~allowed=true, label, label);
         check_disagreement(~allowed=true, "x.^^fold(1)", "x.^^fold(1)");
+        check_disagreement("x.^^fold(`a`)", "x.^^fold(`b`)");
         check_disagreement(~allowed=true, entry, entry);
         List.iter(
           [
             "let x = y.^^fold(a)in x",
+            "x.^^fold(`a`)",
+            "x : A.^^fold(`a`)",
+            "^^probe(x + 1) * x.^^fold(`a`)",
             "let x = y.^^fold(a) in x",
             "type t = A + ^^fold(B)in 1",
             "let x = 1 in^^fold(y) + z.^^fold(a)",
