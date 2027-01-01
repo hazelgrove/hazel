@@ -2715,9 +2715,9 @@ let complete_segment_deep =
   );
 };
 
-/* Comments do not affect a term. Keep their original spelling there
-   (including for printing and saving). Only the editor's preview and
-   committing that preview supply their missing delimiter. */
+/* Comments do not affect a term. Keep their original spelling for
+   printing and saving. Supply missing delimiters on completion or
+   when committing a structural edit. */
 let close_comments = (~only=?, seg) =>
   Segment.map_deep(
     List.map(~f=(p: Piece.t) =>

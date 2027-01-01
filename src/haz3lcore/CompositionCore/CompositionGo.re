@@ -860,6 +860,11 @@ module Local = {
           ),
         )
       | None =>
+        /* A block can pair across a newline with a close in retained
+           code. Complete it while the submitted text is still isolated. */
+        let segment =
+          Segment.exists_deep(~f=Piece.is_unclosed_comment, segment)
+            ? CanonicalCompletion.close_comments(segment) : segment;
         /* A trailing note must not absorb a retained token, including a
            delimiter of the surrounding form. Reuse an existing break. */
         let rec code_follows = rs =>

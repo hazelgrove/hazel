@@ -5465,6 +5465,25 @@ let module_member_tests = (
       )
     ),
     test_case(
+      "an unfinished block in an update cannot absorb the next member",
+      `Quick,
+      () => {
+        let code = "module M = { let x = 1; let y = 3 # )#\n; let z = 4 } in M.x";
+        let z =
+          run_agent_action(code, Update(Definition, "M/x", "2 #( note"))
+          |> Result.ok
+          |> Option.value_exn;
+        let nodes =
+          HighLevelNodeMap.build(z, mk_statics(z)) |> Option.value_exn;
+        check(
+          bool,
+          render_zipper(z),
+          true,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(nodes, "M/y")),
+        );
+      },
+    ),
+    test_case(
       "semicolons and keywords in notes stay inert",
       `Quick,
       () => {
