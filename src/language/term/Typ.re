@@ -5184,6 +5184,8 @@ let rec resolve_vars =
         | Path(_)
         | Parens(_)
         | Projector(_) => go(p)
+        /* The remaining terms are potential roots. Let name resolution decide
+           which namespace applies. */
         | _ =>
           switch (module_root_name(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)
