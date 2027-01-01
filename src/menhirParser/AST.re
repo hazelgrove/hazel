@@ -220,8 +220,9 @@ module Constructor = {
     );
 };
 
-/* Names that only backticks make a label: with a space, a keyword, a number, an
-   operator, a constructor's, a quotation mark, and none at all. */
+/* Edge-case label names, including ones that require backticks: with a space,
+   a keyword, a number, an operator, a constructor-shaped name, a quotation
+   mark, and none at all. */
 let quoted_names = [
   "a b",
   "let",

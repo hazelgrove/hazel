@@ -1839,8 +1839,7 @@ let decide =
        wrappers. */
     | Var(c) when Cls.equal(cls, Typ(Constructor)) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
-    | Var(v)
-        when TypExpectation.equal(typ_info.expects, ProjectionExpected) =>
+    | Var(v) when TypExpectation.equal(typ_info.expects, ProjectionExpected) =>
       get_message(ModulePathTyp.module_ref(TyVar.written(v)))
     | Var(v) =>
       get_message(
