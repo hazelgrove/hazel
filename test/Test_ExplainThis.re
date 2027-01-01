@@ -1977,7 +1977,28 @@ let float_spelling = () =>
 
 module HoverNode = Virtual_dom_test_helpers.Node_helpers;
 
-let syntax_form_hover = () => {
+/* An event on a link, which has the pointer and the focus as the page does once
+   the event has happened. */
+let trigger_on_link = (~hovered=false, ~focused=false, link, event_name) => {
+  module Js = Js_of_ocaml.Js;
+  let matches = selector =>
+    Js.bool(
+      switch (Js.to_string(selector)) {
+      | ":hover" => hovered
+      | ":focus" => focused
+      /* A selector can be any string. */
+      | other => Alcotest.fail("unexpected selector " ++ other)
+      },
+    );
+  let element =
+    Js.Unsafe.obj([|
+      ("matches", Js.Unsafe.inject(Js.wrap_callback(matches))),
+    |]);
+  HoverNode.trigger(link, ~event_name, ~extra_fields=[("target", element)]);
+};
+
+/* The sidebar for `let x = 1 in x`, on its `let`, and what its links do. */
+let let_sidebar = () => {
   let injected = ref([]);
   let globals = {
     ...globals,
@@ -1999,6 +2020,71 @@ let syntax_form_hover = () => {
       },
     )
     |> HoverNode.unsafe_convert_exn;
+  (node, d, injected);
+};
+
+/* A link's term stays highlighted until both the pointer and the focus have
+   left the link, in whatever order they come and go. */
+let link_highlight_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=200,
+    "a link is highlighted while the pointer or the focus is on it",
+    QCheck.pair(QCheck.bool, QCheck.list_small(QCheck.bool)),
+    ((in_diagram, moves)) => {
+      let (node, _, injected) = let_sidebar();
+      let link =
+        HoverNode.select_first_exn(
+          node,
+          ~selector=
+            in_diagram
+              ? ".syntactic-form svg > path"
+              : ".explanation-contents .clickable",
+        );
+      let highlighted = () =>
+        switch (injected^) {
+        | [
+            Web.Globals.Action.Set(ExplainThis(SetHighlight(Hover(_)))),
+            ..._,
+          ] =>
+          true
+        | []
+        | [Set(ExplainThis(SetHighlight(UnsetHover))), ..._] => false
+        /* A link does nothing else without a click or a key. */
+        | _ => Alcotest.fail("not a highlight")
+        };
+      let _: (bool, bool) =
+        List.fold(
+          moves,
+          ~init=(false, false),
+          ~f=((hovered, focused), of_pointer) => {
+            let (hovered, focused) =
+              of_pointer ? (!hovered, focused) : (hovered, !focused);
+            trigger_on_link(
+              ~hovered,
+              ~focused,
+              link,
+              switch (of_pointer, hovered, focused) {
+              | (true, true, _) => "onmouseenter"
+              | (true, false, _) => "onmouseleave"
+              | (false, _, true) => "onfocus"
+              | (false, _, false) => "onblur"
+              },
+            );
+            Alcotest.(check(bool))(
+              "highlighted",
+              hovered || focused,
+              highlighted(),
+            );
+            (hovered, focused);
+          },
+        );
+      true;
+    },
+  );
+
+let syntax_form_hover = () => {
+  let (node, d, injected) = let_sidebar();
   Alcotest.(check(int))("colored pieces", 3, List.length(d.colorings));
   let colors = ET.color_map_of(~globals, Doc(d));
   List.iter(
@@ -2013,9 +2099,7 @@ let syntax_form_hover = () => {
         );
       let check_events = (events, expected) => {
         injected := [];
-        List.iter(events, ~f=event_name =>
-          HoverNode.trigger(piece, ~event_name)
-        );
+        List.iter(events, ~f=trigger_on_link(piece));
         let action =
           Alcotest.testable(
             Fmt.of_to_string(Web.Globals.Action.show),
@@ -2046,6 +2130,7 @@ let syntax_form_hover = () => {
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
+  @ link_highlight_law
   @ [
     Alcotest.test_case("syntax form hover", `Quick, syntax_form_hover),
     Alcotest.test_case(

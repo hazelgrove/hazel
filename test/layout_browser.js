@@ -709,6 +709,18 @@ async function diagramKeyboard(page, form, highlights) {
   await links.first().focus();
   await settle(page);
   assert.equal(await highlights.count(), 1, "focus highlights the term");
+  await links.first().hover();
+  await page.mouse.move(0, 0);
+  await settle(page);
+  assert.equal(await highlights.count(), 1, "the pointer leaves, the focus stays");
+  await links.first().hover();
+  await links.first().blur();
+  await settle(page);
+  assert.equal(await highlights.count(), 1, "the focus leaves, the pointer stays");
+  await page.mouse.move(0, 0);
+  await settle(page);
+  assert.equal(await highlights.count(), 0, "both have left");
+  await links.first().focus();
   await links.first().blur();
   await settle(page);
   assert.equal(await highlights.count(), 0, "blur clears the highlight");
