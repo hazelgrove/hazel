@@ -4,17 +4,14 @@ open Alcotest;
 open Typ;
 
 let var_use_type = (map, name) =>
-  Language.Id.Map.fold(
-    map, ~init=None, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
-    switch (info) {
-    | InfoExp({ user_term: { term: Var(v), _ }, elab_syn_ty, _ })
-        when String.equal(v, name) =>
-      Some(elab_syn_ty)
+  info_where(
+    map,
+    fun
+    | Var(v) => String.equal(v, name)
     /* Only a variable expression can be a use of this name. */
-    | _ => acc
-    }
-  )
-  |> Option.value_exn;
+    | _ => false,
+  ).
+    elab_syn_ty;
 
 /* For compatible elements, splitting the list preserves the type of x
    inside the arm, and non-wildcard constraints refine x beyond ?. */
