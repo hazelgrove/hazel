@@ -778,6 +778,27 @@ let nullary_call = (~name, ~program, ~row) =>
         "()",
         Test_Indication.piece_to_string(indicated.piece),
       );
+      /* These calls consume the last group. Earlier groups can also
+         read () on the same line. */
+      check(
+        int,
+        "position of the called parameter",
+        String.substr_index_exn(program, ~pattern="() ="),
+        Measured.find_p(indicated.piece, syntax.measured).origin.col,
+      );
+    },
+  );
+
+let recorded_nullary_calls =
+  List.map(
+    ["", "()", "()()"],
+    ~f=applied => {
+      let alias = "let g = f" ++ applied;
+      nullary_call(
+        ~name=alias ++ " leaves the final empty parameter for g",
+        ~program="let f" ++ applied ++ "() = 42 in\n" ++ alias ++ " in\n(g)()",
+        ~row=2,
+      );
     },
   );
 
@@ -788,11 +809,6 @@ let step_into_tests = [
     ~row=1,
   ),
   nullary_call(
-    ~name="a recorded alias enters the original empty parameter",
-    ~program="let f() = 42 in\nlet g = f in\n(g)()",
-    ~row=2,
-  ),
-  nullary_call(
     ~name="a module alias enters the original empty parameter",
     ~program="module M = { let f() = 42;\nlet g = f } in\n(M.g)()",
     ~row=2,
@@ -800,6 +816,12 @@ let step_into_tests = [
   no_definition(
     ~name="a recording cannot enter an empty parameter inside a fold",
     ~program="module M = ^^fold({ let f() = 42; let g = f }) in\n(M.g)()",
+    ~recording=`Unreachable,
+    (),
+  ),
+  no_definition(
+    ~name="a folded function cannot borrow its creator's empty parameter",
+    ~program="let f() = ^^fold(fun y -> y) in let g = f() in\n(g)(42)",
     ~recording=`Unreachable,
     (),
   ),
@@ -1477,6 +1499,7 @@ let tests = [
   (
     "Autoprobe.StepInto",
     step_into_tests
+    @ recorded_nullary_calls
     @ recorded_calls
     @ wrapped_calls
     @ wrapped_definitions
