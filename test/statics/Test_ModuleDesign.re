@@ -3546,6 +3546,21 @@ let gen_members: QCheck.Gen.t(list(member)) = {
   oneof_weighted([
     (9, int_range(1, 4) >>= members(~depth=1, ~types=[], ~i=0)),
     (1, siblings),
+    /* Repeat the names in a fresh scope. Choose its type and faults
+       independently, so looking up a member one level out can matter. */
+    (
+      1,
+      {
+        let+ outer = siblings
+        and+ inner = siblings;
+        let nested = {
+          keyword: "module",
+          name: "N",
+          typed: true,
+        };
+        outer @ [Module(nested, inner, Right)];
+      },
+    ),
   ]);
 };
 
