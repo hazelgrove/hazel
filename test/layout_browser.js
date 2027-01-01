@@ -755,7 +755,11 @@ async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
     const h = await harness(browser, url, check);
-    if (process.argv[3] === "--diagram") return await diagramLinks(h.page);
+    if (process.argv[3] === "--diagram") {
+      await diagramLinks(h.page);
+      assert.deepEqual(h.errors, [], "page errors");
+      return;
+    }
     await editing(h);
     await fontAndScroll(h);
     await samples(h);
