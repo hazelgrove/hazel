@@ -29,7 +29,13 @@ let some_of:
 let label_not_found_parts: (string, list(string)) => list(part);
 let dot_requires_module_or_tuple_parts: list(part);
 let correction:
-  (~ctx: Language.Ctx.t, ~ana: Language.Typ.t=?, Language.Cls.t, string) =>
+  (
+    ~ctx: Language.Ctx.t,
+    ~ana: Language.Typ.t=?,
+    ~is_ap_head: bool=?,
+    Language.Cls.t,
+    string
+  ) =>
   list(part);
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts: string => list(part);

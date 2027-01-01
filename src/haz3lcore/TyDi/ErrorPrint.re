@@ -293,7 +293,8 @@ let closest = (~accept, name, candidates) => {
       | Some(d) when d <= distance && !accept(candidate) => best
       | Some(d) when d < distance => (d, Some(candidate))
       | Some(d) when d == distance => (d, None)
-      | _ => best
+      | None
+      | Some(_) => best
       }
     );
   Option.filter(best, ~f=candidate => !String.equal(name, candidate));
@@ -304,36 +305,59 @@ let closest = (~accept, name, candidates) => {
 let spellings = (cls: Cls.t, ctx) =>
   List.filter_map(Ctx.filter_shadowed(ctx).entries, ~f=entry =>
     switch (cls, entry) {
-    | (Typ(_), Ctx.TVarEntry({ kind: Abstract | Singleton(_), name, _ }))
-        when Token.is_typ_var(TyVar.written(name)) =>
-      Some(TyVar.written(name))
+    | (Typ(_), Ctx.TVarEntry({ kind: Abstract | Singleton(_), name, _ })) =>
+      let name = TyVar.written(name);
+      Token.is_typ_var(name) ? Some(name) : None;
     | (Exp(_), VarEntry({ name, _ })) => Some(TyVar.written(name))
-    | (Exp(_) | Pat(_), ConstructorEntry({ name, _ }))
-        when Token.is_ctr(TyVar.written(name)) =>
-      Some(TyVar.written(name))
-    | _ => None
+    | (Exp(_) | Pat(_), ConstructorEntry({ name, _ })) =>
+      let name = TyVar.written(name);
+      Token.is_ctr(name) ? Some(name) : None;
+    | (
+        Typ(_),
+        TVarEntry({ kind: Called(_), _ }) | VarEntry(_) | ConstructorEntry(_),
+      )
+    | (Pat(_), VarEntry(_))
+    | (Exp(_) | Pat(_), TVarEntry(_))
+    | (Exp(_) | Pat(_) | Typ(_), TheoremEntry(_) | LivelitEntry(_))
+    | (
+        Drv(_) | TPat(_) | Rul(_) | Secondary(_) | Mod(_) | Sig(_) | MPat(_) |
+        Label(_) |
+        Hyp(_),
+        VarEntry(_) | ConstructorEntry(_) | TVarEntry(_) | TheoremEntry(_) |
+        LivelitEntry(_),
+      ) =>
+      None
     }
   );
 
-let correction = (~ctx, ~ana=?, cls: Cls.t, name): list(part) => {
-  let accept = candidate =>
-    switch (ana, cls) {
-    | (Some(ty), Exp(_)) =>
-      TyDiCtx.accepts_name(~pattern=false, ctx, candidate, ty)
-    | (Some(ty), Pat(_)) =>
-      TyDiCtx.accepts_name(~pattern=true, ctx, candidate, ty)
-    | _ => true
+let correction =
+    (~ctx, ~ana=?, ~is_ap_head=false, cls: Cls.t, name): list(part) => {
+  let fits = (~pattern, candidate) =>
+    switch (ana) {
+    | None => true
+    | Some(ty) =>
+      TyDiCtx.accepts_name(~pattern, ~is_ap_head, ctx, candidate, ty)
     };
-  let literals =
-    switch (cls) {
-    | Typ(_) => Token.base_typs
-    | Exp(_)
-    | Pat(_) => Token.bools
-    | _ => []
+  let offer = (literals, accept) =>
+    switch (closest(~accept, name, literals @ spellings(cls, ctx))) {
+    | Some(found) => [Text(". Did you mean "), Code(found), Text("?")]
+    | None => []
     };
-  switch (closest(~accept, name, literals @ spellings(cls, ctx))) {
-  | Some(found) => [Text(". Did you mean "), Code(found), Text("?")]
-  | None => []
+  switch (cls) {
+  /* An unknown ^name cannot be repaired by an ordinary binding. */
+  | Exp(LivelitName) => []
+  | Exp(_) => offer(Token.bools, fits(~pattern=false))
+  | Pat(_) => offer(Token.bools, fits(~pattern=true))
+  | Typ(_) => offer(Token.base_typs, _ => true)
+  | Drv(_)
+  | TPat(_)
+  | Rul(_)
+  | Secondary(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Label(_)
+  | Hyp(_) => []
   };
 };
 
@@ -593,7 +617,8 @@ let hidden_type = (error: Mark.hidden_error) =>
   };
 
 let core_mark_string =
-    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+    (~is_ap_head=false, ~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
+    : string => {
   switch (m) {
   | BadLabel(_) => "Invalid label"
   | InvalidLabel(name, []) =>
@@ -621,7 +646,7 @@ let core_mark_string =
   | CompareFun(c) => string_of_parts(ctx, compare_fun_parts(c))
   | FreeConstructor(name) =>
     "Constructor is not defined"
-    ++ string_of_parts(ctx, correction(~ctx, ~ana, cls, name))
+    ++ string_of_parts(ctx, correction(~ctx, ~ana, ~is_ap_head, cls, name))
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
@@ -847,13 +872,15 @@ let exp_mark_to_string =
 };
 
 let pat_marks_to_string =
-    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t)): string =>
+    (~is_ap_head, ~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, marks: list(Mark.t))
+    : string =>
   switch (marks) {
   | [Redundant, ...tl] =>
     switch (Mark.highest(tl)) {
     | None => "Redundant"
     | Some(m) =>
-      core_mark_string(~cls, ctx, ana, m) ++ "; pattern is redundant"
+      core_mark_string(~is_ap_head, ~cls, ctx, ana, m)
+      ++ "; pattern is redundant"
     }
   | [ExpectedConstructor, ..._] => "Expected a constructor"
   /* As in the cursor inspector: any other mark is said by itself, the
@@ -861,7 +888,7 @@ let pat_marks_to_string =
   | _ =>
     switch (Mark.highest(marks)) {
     | None => "(static error)"
-    | Some(m) => core_mark_string(~cls, ctx, ana, m)
+    | Some(m) => core_mark_string(~is_ap_head, ~cls, ctx, ana, m)
     }
   };
 
@@ -1136,8 +1163,8 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       )
     | None => "(static error)"
     }
-  | InfoPat({ ctx, ana, cls, _ }) =>
-    pat_marks_to_string(~cls, ctx, ana, marks)
+  | InfoPat({ ctx, ana, cls, is_ap_head, _ }) =>
+    pat_marks_to_string(~is_ap_head, ~cls, ctx, ana, marks)
   | InfoTyp({ ctx, cls, expects, _ }) =>
     switch (marks) {
     | [] => "(static error)"

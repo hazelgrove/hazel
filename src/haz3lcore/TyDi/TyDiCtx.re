@@ -124,10 +124,12 @@ let pat_position = (scope: Ctx.t): ctr_position => {
     ConstructorStaticsHelpers.pat_typ(~is_ap_head, scope, name, ana, None),
 };
 
-/* Whether statics accepts constructor [name] on its own where [ty] is
-   expected. */
-let ctr_fits = ({ ctr_typ, scope, _ }: ctr_position, name, ty: Typ.t): bool => {
-  let (typ, marks) = ctr_typ(~is_ap_head=false, name, ty);
+/* Completion tries a bare constructor. Spelling can also correct the
+   head of a pattern whose argument is already present. */
+let ctr_fits =
+    (~is_ap_head=false, { ctr_typ, scope, _ }: ctr_position, name, ty: Typ.t)
+    : bool => {
+  let (typ, marks) = ctr_typ(~is_ap_head, name, ty);
   List.is_empty(marks) && Typ.is_consistent(scope, ty, typ);
 };
 
@@ -236,12 +238,15 @@ module For_testing = {
 };
 
 /* Check only the names that already match the spelling. As in direct,
-   only expression constructors are checked under implicit typfuns. */
-let accepts_name = (~pattern, scope, name, ty) =>
+   Boolean literals and constructors in expressions admit implicit typfuns. */
+let accepts_name = (~pattern, ~is_ap_head, scope, name, ty) =>
   if (Token.is_bool(name)) {
+    let (scope, ty) =
+      pattern
+        ? (scope, ty) : ImplicitQuantification.under_typfuns(scope, ty);
     Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)));
   } else if (pattern) {
-    ctr_fits(pat_position(scope), name, ty);
+    ctr_fits(~is_ap_head, pat_position(scope), name, ty);
   } else {
     switch (Ctx.lookup_value(scope, name)) {
     | Some(Variable({ typ, _ })) => Typ.is_consistent(scope, ty, typ)

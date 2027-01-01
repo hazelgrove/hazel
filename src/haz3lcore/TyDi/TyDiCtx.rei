@@ -4,7 +4,14 @@ let suggest_variable:
 
 /* Whether a name can be used as a term where the type is expected. */
 let accepts_name:
-  (~pattern: bool, Language.Ctx.t, string, Language.Typ.t) => bool;
+  (
+    ~pattern: bool,
+    ~is_ap_head: bool,
+    Language.Ctx.t,
+    string,
+    Language.Typ.t
+  ) =>
+  bool;
 
 module For_testing: {
   open Language;

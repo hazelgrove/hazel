@@ -421,7 +421,8 @@ let a_missing_letter_finds_the_binding = ((stem, pos)) => {
   let messages = errors_of("let " ++ name ++ " = 1 in " ++ misspelled);
   switch (messages) {
   | [message] => contains("Did you mean " ++ name ++ "?", message)
-  | _ => false
+  | []
+  | [_, _, ..._] => false
   };
 };
 
@@ -444,6 +445,34 @@ let missing_letter_law =
     a_missing_letter_finds_the_binding,
   );
 
+/* A deletion after the capital still finds the constructor when its argument is present. */
+let an_applied_pattern_finds_the_constructor = ((stem, pos)) => {
+  let name = "StudentX_" ++ stem;
+  let typo = Token.rm_nth(name, pos + 1);
+  let code =
+    "type T = + "
+    ++ name
+    ++ "(Int) in case "
+    ++ name
+    ++ "(1) | "
+    ++ typo
+    ++ "(x) => x end";
+  switch (errors_of(code)) {
+  | [message] => contains("Did you mean " ++ name ++ "?", message)
+  | []
+  | [_, _, ..._] => false
+  };
+};
+
+let applied_pattern_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=60,
+    "an_applied_pattern_finds_the_constructor",
+    omitted_letter,
+    an_applied_pattern_finds_the_constructor,
+  );
+
 let tests = [
   unknown_entry_tests,
   hint_tests,
@@ -451,7 +480,27 @@ let tests = [
   (
     "ErrorPrint.TypeNames",
     missing_letter_law
+    @ applied_pattern_law
     @ [
+      test_case("livelits have their own names", `Quick, () =>
+        says("let foo = 1 in ^fo(2)", "Variable fo is not bound")
+      ),
+      test_case(
+        "Boolean expressions under implicit type functions", `Quick, () =>
+        check_has("let b : poly a -> Bool = tru in b", "Did you mean true?")
+      ),
+      test_case("parenthesized patterns pass on the application", `Quick, () =>
+        check_has(
+          "type T = + Read(Int) in case Read(1) | (Reed)(x) => x end",
+          "Did you mean Read?",
+        )
+      ),
+      test_case("a function scrutinee does not supply an argument", `Quick, () =>
+        says(
+          "type T = + Read(Int) in case Read | Reed => 1 end",
+          "Constructor is not defined",
+        )
+      ),
       test_case(
         "an unbound name suggests only a unique nearby spelling in scope",
         `Quick,

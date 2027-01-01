@@ -1671,6 +1671,11 @@ let tests = (
       List.iter(
         [
           ("let foo = 1 in ¦fo", "foo"),
+          (
+            "type T = + Read(Int) in case Read(1) | ¦Reed(x) => x end",
+            "Read",
+          ),
+          ("let b : poly a -> Bool = ¦tru in b", "true"),
           ("true && ¦True", "true"),
           ("let f : ¦int -> int = ? in f", "Int"),
         ],

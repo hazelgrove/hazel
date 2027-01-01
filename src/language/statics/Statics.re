@@ -6291,6 +6291,7 @@ and upat_to_info_map =
     )
     : (Info.pat, Pat.t, Map.t) => {
   let (term, rewrap) = Pat.unwrap(upat);
+  let is_ap_head = directly_applied(ap_head);
   let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
   let duplicate_bindings =
     switch (duplicate_bindings) {
@@ -6381,6 +6382,7 @@ and upat_to_info_map =
       );
     let info: Info.pat = {
       cls,
+      is_ap_head,
       syn_ty,
       marks,
       ana,
@@ -6404,7 +6406,7 @@ and upat_to_info_map =
     let (syn_ctr, cms_ctr) =
       ConstructorStaticsHelpers.pat_typ(
         ~qualified?,
-        ~is_ap_head=directly_applied(ap_head),
+        ~is_ap_head,
         ctx,
         ctr,
         constructor_target(ap_head, ana),
