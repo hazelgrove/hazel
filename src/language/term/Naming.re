@@ -101,16 +101,33 @@ let definitions_in =
         /* Prefer the owner's own name to a longer route to it. */
         let (own, children) =
           List.fold_right(
-            Typ.sig_members(~ctx, ~self=path, s),
+            Typ.resolved_items(~ctx, ~self=path, s),
             ~init=([], []),
-            ~f=(member: Sig.member, (own, children) as both) =>
-            switch (member) {
-            | TypeManifest(label, def) => (
-                [(Typ.project(path, [label]), def), ...own],
-                children,
-              )
-            | Val(label, typ) => (own, [(label, typ), ...children])
-            | TypeAbstract(_) => both
+            ~f=(item, (own, children) as both) =>
+            switch (Sig.member_of_item(item)) {
+            | Some(TypeManifest(label, def)) =>
+              let member = Typ.project(path, [label]);
+              /* An elaborated value from M remembers T by its declaration
+                 inside M. M.T names that binder, even when the definition
+                 itself is not a name. */
+              let own = [(member, def), ...own];
+              let own =
+                switch (Sig.declared_by(item)) {
+                | Some((_, name)) =>
+                  switch (TyVar.site(name)) {
+                  | Some(Binder(id)) when !Id.equal(id, Id.invalid) => [
+                      (member, Typ.temp(Var(name))),
+                      ...own,
+                    ]
+                  | Some(Binder(_) | Builtin | PathRoot(_))
+                  | None => own
+                  }
+                | None => own
+                };
+              (own, children);
+            | Some(Val(label, typ)) => (own, [(label, typ), ...children])
+            | Some(TypeAbstract(_))
+            | None => both
             }
           );
         repeated
@@ -457,6 +474,8 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
      and no type to be written out. */
   let rec argument = (x: Typ.t): Typ.t =>
     switch (x.term) {
+    | Prod(_) =>
+      TypWalk.map_parts(t => argument(Typ.written_spelling(ctx, t)), x)
     | Path(Select(owner, ModuleStep, label))
         when !List.is_empty(TypWalk.hidden_in(Typ.hidden_in_scope(ctx, x))) => {
         ...x,
@@ -757,8 +776,28 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
       f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
       f_decl: (ctx, tp, def) => {
         let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
-        (ctx, tp, called_here(inside, def));
+        let (inside, below) = Typ.bind_alias(ctx, head, ~params);
+        /* In an elaborated module even a type function is a plain binder
+           followed by its closed definition. Its original binding site is
+           still on the pattern. The definition itself cannot use this name. */
+        let below =
+          switch (tp.term) {
+          | Var(x) when !IdTagged.is_temp(tp) =>
+            Typ.bind_named(
+              ctx,
+              ~name=TPat.declared_name(tp, x),
+              tp,
+              Singleton(def),
+            )
+          | Var(_)
+          | Param(_)
+          | Tuple(_)
+          | Parens(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => below
+          };
+        (below, tp, called_here(inside, def));
       },
     },
     ctx,

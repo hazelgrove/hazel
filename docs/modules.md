@@ -12,8 +12,8 @@ publish the definition with `type T = Int` or keep it private with `type T`.
 Writing `type T = ?` leaves the definition unknown.
 
 Signatures and labeled tuple types are distinct. For example, `{ let x : Int }`
-and `(x=Int)` are inconsistent. The slides `modules.hz`, `module-signatures.hz`
-and `hidden-types.hz` in `hazel-programs/docs/reference/` give examples.
+and `(x=Int)` are inconsistent. The slides `modules.hz` and `module-signatures.hz`
+in `hazel-programs/docs/reference/` give examples.
 
 ## Modules
 
@@ -168,9 +168,10 @@ line's own binder, and closing never sees it as a free name:
 module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)
 ```
 
-`M.id` has the type `poly a -> a -> a`. A `module` quantifies nothing, neither
-an item nor a line `module N : S(a)`: there `a` is not found, and a polymorphic
-module is written `module N : poly a -> S(a)`. A free name in a `type` line is
+`M.id` has the type `poly a -> a -> a`. In a declaration or definition
+`module N : S(a)`, an unbound `a` is an error. Write
+`module N : poly a -> S(a)` to give `N` a type parameter.
+A free name in a `type` line is
 unbound too, and an item cannot name the type variables of its line (see *Implicit
 quantification* in `parameterized-types.md`).
 
@@ -264,12 +265,15 @@ parameters in parentheses, including on items of another module.
 
 ```hazel
 type Source(a) = { let value : a } in
-module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) } in
+module Twice(X : Source(a)) = { let pair = (X.value, X.value) } in
 module One = { let value = 1 } in
 Twice@<Int>(One).pair
 ```
 
-The result is `(1, 1)`. Each group supplies one `typfun` or `fun`.
+The result is `(1, 1)`. A module function quantifies the same names as a
+`let`, including when it is a member. Here `Source(a)` supplies the first use
+of `a`, so the definition means `module Twice@<a>(X : Source(a)) = …`.
+Each group supplies one `typfun` or `fun`.
 A capitalized name such as `X` binds a parameter on a `module` header.
 In an ordinary `fun` pattern a capitalized name means a constructor,
 so use a lowercase name for the same binding when expanding the definition.
@@ -310,6 +314,21 @@ start at the same number. A second name for `tickets` works too. If the
 function has type parameters, the type arguments also count. For instance,
 when `type N = Int`, `make@<N>(Red).T` and `make@<Int>(Alias).T` agree.
 
+Hazel compares the arguments of a module function **after label inference**.
+It compares the labels and paths in order, whether the tuple is written in
+the call or named first. For example, suppose `f` returns a module with
+signature `{ type T; let x : T }`.
+
+- With parameter type `(a=Int, b=Int)`, both `f(a=1, 2)` and `f(b=2, 1)`
+  pass `(a=1, b=2)`. So `f(b=2, 1).x` has type `f(a=1, 2).T`.
+- With parameter type `?`, Hazel infers no labels. The two tuples differ
+  and that use of `x` is an error. An unlabeled entry stays positional.
+  A hole in a label, as in `?=1`, can still stand for any label.
+
+To tell which module an expression stands for, Hazel follows names through
+`let`, looks inside known tuples and modules, and uses what all branches
+agree on. It never runs a function or chooses a branch of an `if` to decide.
+
 A path may contain further calls, selections from modules and constants.
 A signature view such as `(Big : Desk)` can explicitly drop extra members.
 A computed argument, including a choice between desks, needs a name first.
@@ -334,6 +353,11 @@ alone can mention a function, but it cannot expose a hidden representation
 to comparison.
 
 ### Modules with holes
+
+The hole law applies **after label inference**. Filling a hole cannot
+remove an error. Making a hole in a correct program adds no error. Filling the parameter type in the example above makes
+Hazel infer labels, so it gives a different program. To see the rule at
+work, write `f(a=1, b=2)` in both calls before replacing the type by `?`.
 
 A hole item may still become an item of any name and type, and so may a hole that
 an item binds, as in `let ? = 1`. So where a module goes through `?`, a cast or a

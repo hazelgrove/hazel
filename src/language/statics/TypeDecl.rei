@@ -92,10 +92,6 @@ let sig_item_scopes:
 /* The closed items of [scopes], as a closed signature. */
 let closed_of_scopes: list(sig_item_scope) => ClosedSig.t(Sig.t);
 
-/* The receiver of a single dot when it names only a type. A selection
-   from it is unknown, both when closing and when recording diagnostics. */
-let type_before_dot: (Ctx.t, Typ.t) => option(Typ.t);
-
 /* [ty], its names resolved, with every signature in it closed. In a closed
    signature an item refers to a member before it by where it is, `this.T` or
    `this.I.T` (Grammar.member_ref), and never by name, so a signature can be
