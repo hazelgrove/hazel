@@ -90,7 +90,7 @@ from mouse position — do not scroll.** Everything else does:
   - Next/previous problem (`Move(Goal(NextProblem(Right/Left)))`) — Tab key
     or keyboard shortcuts. Jumps to the nearest problem in the given direction.
   - Moving to a hole, stepping into a probe, and moving to the start or end
-    of the program. Extending a selection to a goal or program boundary
+    of the program. Extending a selection to either program boundary
     counts as a jump too. Tab completing syntax is an edit.
 
   Jump commands are the most important case for scroll-to-caret because
