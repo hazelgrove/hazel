@@ -1,7 +1,6 @@
 open Util;
 open Language;
 open Language.Statics;
-open OptUtil.Syntax;
 open Poly;
 
 module Utils = {
@@ -67,106 +66,6 @@ module Utils = {
     | ModuleExp(_, def, body) => [def, body]
     | DrvQuote(_) => []
     };
-  };
-
-  let top_level_term_of =
-      (~start_point: Info.t, ~info_map: Id.Map.t(Info.t)): option(Info.t) => {
-    let initial_nominee =
-      switch (start_point) {
-      | InfoExp({ user_term: term, _ }) =>
-        switch (Exp.term_of(term)) {
-        | Let(_) => Some(start_point) // if it is a let binding, then this term is a nominee
-        | TyAlias(_) => Some(start_point) // if it is a type binding, then this term is a nominee
-        | ModuleExp(_) => Some(start_point) // if it is a module binding, then this term is a nominee
-        | Module(_) => Some(start_point)
-        | _ => None
-        }
-      | _ => None
-      };
-
-    let rec search_for_top_level_node =
-            (
-              ~candidates: list(Id.t),
-              ~departure_point: Info.t,
-              ~nominee: option(Info.t),
-            ) => {
-      switch (candidates) {
-      | [candidate, ...rest] =>
-        let candidate = Id.Map.find_exn(info_map, candidate);
-        let nominee =
-          switch (candidate) {
-          | InfoExp({ user_term: term, _ }) =>
-            switch (Exp.term_of(term)) {
-            | Let(pat, def, body) =>
-              let pat_id = Pat.rep_id(pat);
-              let def_id = Exp.rep_id(def);
-              let body_id = Exp.rep_id(body);
-              /* Fn-sugar lets desugar to Let(f, Fun(args, def), body) in
-                 statics, so the ancestor chain reaches this Let via the
-                 synthetic Fun wrapper rather than pat/def/body directly;
-                 any chain position is necessarily inside the binding. */
-              if (Option.is_some(SugaredLet.detect(pat))
-                  || Id.equal(def_id, Info.id_of(departure_point))
-                  || Id.equal(body_id, Info.id_of(departure_point))
-                  || Id.equal(pat_id, Info.id_of(departure_point))) {
-                // if it is, then set this is as the new nominee for the top-level node
-                Some(
-                  candidate,
-                );
-              } else {
-                nominee;
-              };
-            | TyAlias(tpat, tdef, body) =>
-              let tpat_id = TPat.rep_id(tpat);
-              let tdef_id = Typ.rep_id(tdef);
-              let body_id = Exp.rep_id(body);
-              if (Id.equal(tdef_id, Info.id_of(departure_point))
-                  || Id.equal(body_id, Info.id_of(departure_point))
-                  || Id.equal(tpat_id, Info.id_of(departure_point))) {
-                Some(candidate);
-              } else {
-                nominee;
-              };
-            /* A literal holds the items that build_children puts in the
-               outline. The caret may also be on the braces themselves. */
-            | Module(_) => Some(candidate)
-            | ModuleExp(mp, def, body) =>
-              let mp_id = MPat.rep_id(mp);
-              let def_id = Exp.rep_id(def);
-              let body_id = Exp.rep_id(body);
-              if (Option.is_some(SugaredLet.detect(MPat.to_pat(mp)))
-                  || Id.equal(def_id, Info.id_of(departure_point))
-                  || Id.equal(body_id, Info.id_of(departure_point))
-                  || Id.equal(mp_id, Info.id_of(departure_point))) {
-                Some(candidate);
-              } else {
-                nominee;
-              };
-            | _ => nominee
-            }
-          | _ => nominee
-          };
-        search_for_top_level_node(
-          ~candidates=rest,
-          ~departure_point=candidate,
-          ~nominee,
-        );
-      | [] => nominee
-      };
-    };
-
-    search_for_top_level_node(
-      ~candidates=Info.ancestors_of(start_point),
-      ~departure_point=start_point,
-      ~nominee=initial_nominee,
-    );
-  };
-
-  let get_oldest_ancestor =
-      (info: Info.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    List.last(Info.ancestors_of(info))
-    |> Option.bind(~f=Id.Map.find(info_map))
-    |> Option.value(~default=info);
   };
 };
 
@@ -874,16 +773,12 @@ let node_of_cursor =
 };
 
 let build = (zipper: Zipper.t, info_map: Id.Map.t(Info.t)): option(t) => {
-  // Move to a valid, non-secondary, non-grout, non-convex term
-  switch (
-    {
-      let* current_term = nearest_form(zipper, info_map, Left);
-      Utils.top_level_term_of(~start_point=current_term, ~info_map);
-    }
-  ) {
+  /* The caret can be outside every binding even when another branch
+     contains one. Use the same program root that statics checked. */
+  let root = MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
+  switch (Id.Map.find(info_map, Exp.rep_id(root))) {
   | None => None
-  | Some(top_level_term) =>
-    let oldest_ancestor = Utils.get_oldest_ancestor(top_level_term, info_map);
+  | Some(oldest_ancestor) =>
     let dummy_root = Id.mk();
     // This info is NEVER used, just for the sake of the algorithm and
     // to avoid making this an optional type solely for the dummy root...
