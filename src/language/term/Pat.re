@@ -297,7 +297,7 @@ let info_ids = (p: t): list(Id.t) =>
    a different part of the value. */
 [@deriving eq]
 type step =
-  | Entry(int, Label.status)
+  | Entry(int, option(Label.status))
   | Element(int)
   | Head
   | Tail
@@ -324,12 +324,16 @@ let map_slots = (~root, ~descend, ~unnamed, ~f, dp) => {
     | Ap(_, y) => walk(descend(at, Payload), y)
     | Var(name) => [f(at, name, dp)]
     | Tuple(dps) =>
-      List.concat_mapi(dps, ~f=(i, entry) =>
-        walk(
-          descend(at, Entry(i, TupleEntry.label_status(entry))),
-          TupleEntry.value(entry),
+      List.concat_mapi(dps, ~f=(i, entry)
+        /* An omitted label can take a name from the value. A written
+           `_=` must match an entry without a label. */
+        =>
+          switch (entry) {
+          | Unlabeled(p) => walk(descend(at, Entry(i, None)), p)
+          | Labeled(_, l, p) =>
+            walk(descend(at, Entry(i, Some(Label.status(l)))), p)
+          }
         )
-      )
     | Cons(dp1, dp2) =>
       walk(descend(at, Head), dp1) @ walk(descend(at, Tail), dp2)
     | ListLit(dps) =>

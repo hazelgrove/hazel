@@ -4582,6 +4582,26 @@ let rename_and_path_safety_tests = (
         );
       },
     ),
+    test_case(
+      "an omitted label can take the caller's label",
+      `Quick,
+      () => {
+        expect_failure_mentioning(
+          "let f(x, y) = x in f(a=1, 2)",
+          Update(Pattern, "f", "f(_=p, q)"),
+          ["tuple labels"],
+          "closing a label",
+        );
+        check_rendered(
+          "keeping an explicit nonlabel",
+          "let f(_=p, q) = p in f(a=1, 2)",
+          apply_and_render(
+            "let f(_=x, y) = x in f(a=1, 2)",
+            Update(Pattern, "f", "f(_=p, q)"),
+          ),
+        );
+      },
+    ),
     test_case("a wildcard or hole keeps its argument position", `Quick, () =>
       List.iter(
         ["_", "?"],
