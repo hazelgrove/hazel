@@ -1611,7 +1611,8 @@ and uexp_to_info_map_core =
         let ty = fst(outside_pattern(~ctx, ~inner=pattern.ctx, pattern.ty));
         let group =
           if (fn_shaped) {
-            let g = RecursiveBinding.group(pattern.elab_term, def);
+            let read = ty => (ctx, Typ.resolve_vars(ctx, ty));
+            let g = RecursiveBinding.group(~read, pattern.elab_term, def);
             Option.some_if(
               !List.is_empty(g.plain)
               || List.length(g.delayed) > 1

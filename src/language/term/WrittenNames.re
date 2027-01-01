@@ -410,6 +410,13 @@ let apart =
        parameters belong to the definition alone. */
     let declaration =
         (~member=?, ~sibling=?, ~definition=?, scope, tp: TPat.t) => {
+      let definition =
+        Option.map(definition, ~f=body =>
+          Option.value_map(
+            TPat.alias_head(tp), ~default=body, ~f=((_, _, params)) =>
+            TPat.type_function(params, body)
+          )
+        );
       let rec head = (tp: TPat.t) =>
         switch (tp.term) {
         | Var(x) =>
@@ -710,7 +717,14 @@ let apart =
         };
       let group =
         RecursiveBinding.possible(Pat.get_num_of_vars(p), d)
-          ? Some(RecursiveBinding.group(~lookup=alias, p, d)) : None;
+          ? Some(
+              RecursiveBinding.group(
+                ~read=RecursiveBinding.source(alias),
+                p,
+                d,
+              ),
+            )
+          : None;
       let inside = ref(scope);
       let bound = bs =>
         Option.iter(group, ~f=g =>

@@ -483,7 +483,7 @@ let groups = rs => {
   let plain = pick(["x + 1", "f(0)", "x + f(1)"], rs);
   let other = Programs.gen_int(rs);
   let pair = (a, b) => "(" ++ a ++ ", " ++ b ++ ")";
-  let shape = below(3, rs);
+  let shape = below(4, rs);
   let wrap =
     pick(
       [Fn.id, x => "(outer=" ++ x ++ ")", x => "(outer=(inner=" ++ x ++ "))"],
@@ -498,6 +498,21 @@ let groups = rs => {
         (v => wrap("(b=" ++ v ++ ", c=" ++ g ++ ", a=" ++ f ++ ")")),
       )
     | 1 => ("((x, f), g)", (v => pair(pair(v, f), g)))
+    | 2 => (
+        "(f,x,g)",
+        (
+          v =>
+            wrap(
+              "((b="
+              ++ v
+              ++ ",c="
+              ++ g
+              ++ ",a="
+              ++ f
+              ++ ") : (a=Int -> Int,b=Int,c=Int -> Int))",
+            )
+        ),
+      )
     | _ => ("(f, x, g)", (v => "( " ++ f ++ ", " ++ v ++ ", " ++ g ++ ")"))
     };
   let pattern = wrap(pattern);
@@ -559,33 +574,53 @@ let tests = (
             let (_, below) = Typ.bind_alias(ctx, head, ~params);
             (below, tp, def);
           };
-          let program =
-            AtOnce.exp(
-              "type T = (a=Int -> Int,b=Int) in let (f,x) : T = (b=9,a=fun n -> if (true : Bool) then 1 else f(n)) in f",
+          let check_source = source => {
+            seen := [];
+            let program = AtOnce.exp(source);
+            ignore(
+              Typ.map_types_in_exp(
+                {
+                  f_typ,
+                  f_decl,
+                  f_binder: (ctx, _) => ctx,
+                },
+                Ctx.empty,
+                program,
+              ),
             );
-          ignore(
-            Typ.map_types_in_exp(
-              {
-                f_typ,
-                f_decl,
-                f_binder: (ctx, _) => ctx,
-              },
-              Ctx.empty,
-              program,
-            ),
-          );
-          Alcotest.(
-            check(
-              list(list(string)),
-              "only the function enters scope",
-              [["f"]],
-              seen^,
-            )
-          );
+            Alcotest.(
+              check(
+                list(list(string)),
+                "only the function enters scope",
+                [["f"]],
+                seen^,
+              )
+            );
+          };
+          let use = t =>
+            " in let (f,x) : "
+            ++ t
+            ++ " = (b=9,a=fun n -> if (true : Bool) then 1 else f(n)) in f";
+          check_source("type T = (a=Int -> Int,b=Int)" ++ use("T"));
+          check_source("type T(t) = (a=t -> t,b=t)" ++ use("T(Int)"));
         },
       ),
     ],
     [
+      Alcotest.test_case(
+        "Definition annotations order recursive names",
+        `Quick,
+        () => {
+          let check = src =>
+            Alcotest.(check(string))(src, "7", group_result(src));
+          check(
+            "let x = 7 in let (f,x) = ((b=9,a=fun n -> x) : (a=Int -> Int,b=Int)) in f(0)",
+          );
+          check(
+            "type T = (a=Int -> Int,b=Int) in let x = 7 in let ((f,x),z) = (((b=9,a=fun n -> x),0) : (T,Int)) in f(0)",
+          );
+        },
+      ),
       Alcotest.test_case(
         "Source grouping follows nested type labels", `Quick, () =>
         switch (

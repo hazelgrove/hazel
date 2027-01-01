@@ -1,17 +1,18 @@
 /* Which definition a let sees. A projection takes its shape from the
    selected entry, even though evaluation visits every entry. */
-let rec definition_head = (e: TermBase.Exp.t): TermBase.Exp.t =>
+let rec definition =
+        (e: TermBase.Exp.t): (TermBase.Exp.t, option(TermBase.Typ.t)) =>
   switch (e.term) {
   | Parens(inner)
-  | Projector(_, inner)
-  | Asc(inner, _) => definition_head(inner)
+  | Projector(_, inner) => definition(inner)
+  | Asc(inner, ty) => (fst(definition(inner)), Some(ty))
   | Dot(tuple, l) =>
-    switch (definition_head(tuple).term) {
+    switch (fst(definition(tuple)).term) {
     | Tuple(entries) =>
       Option.bind(Label.name(l), ~f=name => TupleEntry.find(name, entries))
-      |> Option.value_map(~default=e, ~f=definition_head)
+      |> Option.value_map(~default=(e, None), ~f=definition)
     /* Only a literal tuple identifies a selected definition. */
-    | _ => e
+    | _ => (e, None)
     }
   | TypFun(_)
   | Fun(_)
@@ -52,8 +53,10 @@ let rec definition_head = (e: TermBase.Exp.t): TermBase.Exp.t =>
   | LivelitName(_)
   | Constructor(_)
   | Module(_)
-  | ModuleExp(_) => e
+  | ModuleExp(_) => (e, None)
   };
+
+let definition_head = e => fst(definition(e));
 
 let is_fun = (e: TermBase.Exp.t) => {
   switch (definition_head(e).term) {
@@ -158,73 +161,123 @@ let rec possible = (arity, def) =>
   | _ => false
   };
 
-/* Before elaboration a written product can supply missing pattern labels.
-   Reuse tuple matching and never replace a written label. */
-let product = (~lookup, ty) => {
-  let rec go = (seen, ty: TermBase.Typ.t) =>
-    switch (ty.term) {
-    | Prod(ts) => Some(ts)
-    | Parens(t)
-    | Projector(_, t) => go(seen, t)
-    | Var(x) when !List.mem(seen, x, ~equal=TyVar.equal) =>
-      Option.bind(lookup(x), ~f=go([x, ...seen]))
-    /* Unresolved names, alias cycles and other heads provide no fields. */
-    | _ => None
+/* The source walks keep declarations by site. Give head reduction the
+   aliases reachable from this annotation, including applied families. */
+let source = (lookup, ty) => {
+  let rec add = (ctx, x) =>
+    if (Option.is_some(Ctx.lookup_tvar(ctx, x))) {
+      ctx;
+    } else {
+      switch (lookup(x)) {
+      | None => ctx
+      | Some(body) =>
+        let ctx = Ctx.extend_alias(ctx, x, IdTagged.rep_id(body), body);
+        List.fold(TypWalk.free_vars(body), ~init=ctx, ~f=add);
+      };
     };
-  go([], ty);
+  let ctx = List.fold(TypWalk.free_vars(ty), ~init=Ctx.empty, ~f=add);
+  (ctx, ty);
 };
 
-let labels = (~lookup, expected, ps) =>
-  switch (Option.bind(expected, ~f=product(~lookup))) {
-  | Some(ts) when List.length(ts) == List.length(ps) =>
-    let ts =
-      TupleEntry.arrange(
-        ~place=TupleEntry.term_claim,
-        ~entry=TupleEntry.type_claim,
-        ps,
-        ts,
-      );
+let annotation = (read, ty) =>
+  lazy({
+    let (ctx, ty) = read(ty);
+    let s = Definition.scope(ctx);
+    (s, Definition.of_typ(s, ty));
+  });
+
+let product = expected => {
+  let (s, value) = Lazy.force(expected);
+  switch (Definition.head_of(s, value)) {
+  | Prod(tuple) => Some((s, Lazy.force(tuple.entries)))
+  /* Only products supply labels for the next tuple. */
+  | _ => None
+  };
+};
+
+let claim = ({ value, closed }: Part.entry(_)) =>
+  closed ? TupleEntry.value_claim(value) : TupleEntry.term_claim(value);
+
+/* An ascription puts a definition in type order. A pattern instead
+   asks for the matching type at each of its written positions. */
+let fields = (~definition, expected, entries) =>
+  switch (Option.bind(expected, ~f=product)) {
+  | Some((s, ts)) when List.length(ts) == List.length(entries) =>
+    let (entries, ts) =
+      definition
+        ? (
+          TupleEntry.arrange(
+            ~place=claim,
+            ~entry=TupleEntry.term_claim,
+            ts,
+            entries,
+          ),
+          ts,
+        )
+        : (
+          entries,
+          TupleEntry.arrange(
+            ~place=TupleEntry.term_claim,
+            ~entry=claim,
+            entries,
+            ts,
+          ),
+        );
     List.map2_exn(
-      ps,
+      entries,
       ts,
-      ~f=(p, t) => {
-        let p =
-          Option.value_map(TupleEntry.known_label_name(t), ~default=p, ~f=l =>
-            TupleEntry.with_inferred_label(l, p)
+      ~f=(e, t: Part.entry(_)) => {
+        let e =
+          Option.value_map(
+            TupleEntry.known_label_name(t.value), ~default=e, ~f=l =>
+            TupleEntry.with_inferred_label(l, e)
           );
-        (p, Some(TupleEntry.value(t)));
+        TupleEntry.map(
+          x => (x, Some(lazy((s, TupleEntry.value(t.value))))),
+          e,
+        );
       },
     );
-  /* Without a matching product the pattern has only its written labels. */
   | Some(_)
-  | None => List.map(ps, ~f=p => (p, None))
+  | None => List.map(entries, ~f=TupleEntry.map(x => (x, None)))
   };
 
-/* Pair fields in the inferred order and carry each field's expected
-   type down to the next pattern, where a local annotation takes over. */
-let rec functions = (~lookup, ~expected=None, p, def) => {
-  let recur = functions(~lookup);
-  switch (Pat.strip_wrappers(p).term, definition_head(def).term) {
-  | (Asc(p, ty), _) => recur(~expected=Some(ty), p, def)
+let rec functions = (~read, ~expected=None, ~given=None, p, def) => {
+  let recur = functions(~read);
+  let (head, ty) = definition(def);
+  let given = Option.first_some(Option.map(ty, ~f=annotation(read)), given);
+  let patterns = fields(~definition=false, expected);
+  let definitions = fields(~definition=true, given);
+  switch (Pat.strip_wrappers(p).term, head.term) {
+  | (Asc(p, ty), _) =>
+    recur(~expected=Some(annotation(read, ty)), ~given, p, head)
   | (Tuple(ps), Tuple(es)) when List.length(ps) == List.length(es) =>
-    let ps = labels(~lookup, expected, ps);
+    let ps = patterns(ps);
     let es =
       TupleEntry.arrange(
         ~place=TupleEntry.term_claim,
         ~entry=TupleEntry.term_claim,
-        List.map(ps, ~f=fst),
-        es,
+        ps,
+        definitions(es),
       );
     List.concat(
-      List.map2_exn(ps, es, ~f=((p, expected), e) =>
-        recur(~expected, TupleEntry.value(p), TupleEntry.value(e))
+      List.map2_exn(
+        ps,
+        es,
+        ~f=(p, e) => {
+          let (p, expected) = TupleEntry.value(p);
+          let (e, given) = TupleEntry.value(e);
+          recur(~expected, ~given, p, e);
+        },
       ),
     );
   | (Tuple([p]), _) =>
-    let (_, expected) = List.hd_exn(labels(~lookup, expected, [p]));
-    recur(~expected, TupleEntry.value(p), def);
-  | (_, Tuple([e])) => recur(~expected, p, TupleEntry.value(e))
-  | (Var(x), _) when is_fun(def) => [(x, definition_head(def))]
+    let (p, expected) = TupleEntry.value(List.hd_exn(patterns([p])));
+    recur(~expected, ~given, p, head);
+  | (_, Tuple([e])) =>
+    let (e, given) = TupleEntry.value(List.hd_exn(definitions([e])));
+    recur(~expected, ~given, p, e);
+  | (Var(x), _) when is_fun(head) => [(x, head)]
   /* Wildcards and unmatched or non-function entries bind no recursive name. */
   | _ => []
   };
@@ -236,7 +289,7 @@ type group = {
   delayed: list(TermBase.Exp.t),
 };
 
-let group = (~lookup=_ => None, p, def) => {
+let group = (~read=ty => (Ctx.empty, ty), p, def) => {
   let plain = ref([]);
   let delayed = ref([]);
   ignore(
@@ -252,7 +305,7 @@ let group = (~lookup=_ => None, p, def) => {
     ),
   );
   {
-    functions: functions(~lookup, p, def),
+    functions: functions(~read, p, def),
     plain: plain^,
     delayed: delayed^,
   };

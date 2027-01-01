@@ -2088,9 +2088,14 @@ let map_types_in_exp =
   let aliases = ref(Id.Map.empty);
   let f_decl = (ctx, tp, def) => {
     let (below, tp, def) = f_decl(ctx, tp, def);
-    Option.iter(TPat.tyvar_of_utpat(tp), ~f=x =>
+    Option.iter(TPat.alias_head(tp), ~f=((x, _, params)) =>
       Option.iter(Ctx.lookup_tvar_id(below, x), ~f=id =>
-        aliases := Id.Map.set(aliases^, ~key=id, ~data=def)
+        aliases :=
+          Id.Map.set(
+            aliases^,
+            ~key=id,
+            ~data=TPat.type_function(params, def),
+          )
       )
     );
     (below, tp, def);
@@ -2284,7 +2289,12 @@ let map_types_in_exp =
       let (below, p) = pat(ctx, p);
       let def =
         if (RecursiveBinding.possible(Pat.get_num_of_vars(p), def)) {
-          let group = RecursiveBinding.group(~lookup=lookup(ctx), p, def);
+          let group =
+            RecursiveBinding.group(
+              ~read=RecursiveBinding.source(lookup(ctx)),
+              p,
+              def,
+            );
           let inside =
             keep_values_written(ctx, List.map(group.functions, ~f=fst));
           TermBase.Exp.map_term(
@@ -2325,12 +2335,7 @@ let map_types_in_exp =
   go(ctx, exp);
 };
 
-let type_function = (params: list(TPat.t), body: t): t =>
-  switch (params) {
-  | [] => body
-  | [param] => TypAbs(param, body) |> temp
-  | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> temp
-  };
+let type_function = TPat.type_function;
 
 /* A declaration in a malformed type can itself introduce constructors,
    hiding earlier module names. Only their names are needed here.

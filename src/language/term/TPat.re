@@ -17,6 +17,16 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
 
+let type_function = (params: list(t), body: TermBase.Typ.t) => {
+  let abstract = tp =>
+    IdTagged.FreshGrammar.Typ.typ_abs(~ann=IdTagged.IdTag.temp(), tp, body);
+  switch (params) {
+  | [] => body
+  | [param] => abstract(param)
+  | [_, ..._] => abstract(fresh(Tuple(params)))
+  };
+};
+
 /* The pattern with its variable named `x`; holes are unchanged. */
 let rec rename = (x: TyVar.t, tp: t): t => {
   let (term, rewrap) = IdTagged.unwrap(tp);

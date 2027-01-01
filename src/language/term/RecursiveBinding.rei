@@ -11,8 +11,16 @@ type group = {
   delayed: list(TermBase.Exp.t),
 };
 
+/* Source walks have the written aliases of their local declarations. */
+let source:
+  (TyVar.t => option(TermBase.Typ.t), TermBase.Typ.t) =>
+  (Ctx.t, TermBase.Typ.t);
 let group:
-  (~lookup: TyVar.t => option(TermBase.Typ.t)=?, Pat.t, TermBase.Exp.t) =>
+  (
+    ~read: TermBase.Typ.t => (Ctx.t, TermBase.Typ.t)=?,
+    Pat.t,
+    TermBase.Exp.t
+  ) =>
   group;
 let outside: (group, TermBase.Exp.t) => bool;
 let binds: (~except: TermBase.Exp.t=?, group, string) => bool;
