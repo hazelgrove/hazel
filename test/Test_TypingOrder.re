@@ -152,6 +152,8 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
     ]
   | (ListLit | ModBody | Parens, _) => [String.concat(body())]
   | (Cons, _) => [String.concat(outside(l) @ body() @ outside(r))]
+  /* The mold supplies the delimiters and operands of every form. Only the
+     exceptions above need a different spelling. */
   | _ => [spaced(outside(l) @ body() @ outside(r))]
   };
 };
