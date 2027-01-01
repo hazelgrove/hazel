@@ -2798,6 +2798,8 @@ and label_term = (root: Sort.t, unsorted): TermBase.Label.term => {
       set_lexeme(t);
       ret(hole(tm));
     | ([(_id, (F(Tok(t)), []))], []) => ret(Invalid(t))
+    /* A label is one token or a parenthesized selection. Any other operator
+       belongs intact in a hole. */
     | _ => ret(hole(tm))
     }
   | Bin(Label(left), tiles, Label(right)) as tm =>
