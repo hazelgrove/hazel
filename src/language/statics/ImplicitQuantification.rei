@@ -183,6 +183,7 @@ let strip_any: (~keep: TPat.t => bool=?, Any.t) => Any.t;
    supply. Exposed function headers need their names when types show. */
 let as_written:
   (
+    ~restored: Typ.t => Typ.t=?,
     ~ctx: Ctx.t,
     ~show_ascriptions: bool,
     ~show_implicit_quantifiers: bool,

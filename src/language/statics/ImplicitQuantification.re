@@ -1500,9 +1500,11 @@ let strip_exp = (e: Exp.t): Exp.t =>
 /* Make the choice before taking out any binder. The scope walk
    reports a binder a declaration would capture, or one exposed
    outside the let that would quantify its header. */
-let as_written = (~ctx, ~show_ascriptions, ~show_implicit_quantifiers, any) =>
+let as_written =
+    (~restored=?, ~ctx, ~show_ascriptions, ~show_implicit_quantifiers, any) =>
   if (show_implicit_quantifiers) {
     WrittenNames.apart(
+      ~restored?,
       ~ctx,
       ~same_type=Typ.equal_up_to_aliases(ctx),
       ~functions=Exp.get_num_of_functions,
@@ -1515,6 +1517,7 @@ let as_written = (~ctx, ~show_ascriptions, ~show_implicit_quantifiers, any) =>
         ObjectTable.set(needed, p, ());
       };
     WrittenNames.apart(
+      ~restored?,
       ~ctx,
       ~same_type=Typ.equal_up_to_aliases(ctx),
       ~functions=Exp.get_num_of_functions,

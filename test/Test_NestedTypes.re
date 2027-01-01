@@ -1516,6 +1516,44 @@ let messages =
     },
   );
 
+/* A shadowed constructor needs a declaration. In a result the inserted
+   definition must fit on screen, in editable text it must be complete. */
+let restored =
+  test_case(
+    "A shadowed HTML constructor",
+    `Slow,
+    () => {
+      let program = parse("let b = B in type S = + B in b");
+      let (infos, elab) = StandaloneProgram.statics_and_elab(program);
+      let ctx = ExpToSegment.result_context(program, infos);
+      let value = evaluate(elab);
+      let declaration = cut_types =>
+        switch (
+          ExpToSegment.displayed(
+            ~ctx,
+            ~settings={
+              ...ExpToSegment.Settings.editable(~inline=true),
+              cut_types,
+            },
+            Exp(value),
+          )
+        ) {
+        | Exp({ term: TyAlias(_, def, _), _ }) => def
+        | _ => fail("missing declaration for the hidden B")
+        };
+      let whole = declaration(false);
+      let shown = declaration(true);
+      check(bool, "whole definition", false, is_short(whole));
+      check(bool, "bounded result", true, is_short(shown));
+      check(
+        bool,
+        "same down to the cuts",
+        true,
+        is_whole_down_to_cuts(shown, whole),
+      );
+    },
+  );
+
 let tests = (
   "NestedTypes",
   deep
@@ -1526,5 +1564,5 @@ let tests = (
   @ cut_law
   @ walks
   @ copied
-  @ [messages],
+  @ [messages, restored],
 );

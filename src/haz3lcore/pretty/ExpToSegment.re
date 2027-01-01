@@ -7287,6 +7287,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
   |> Naming.any(ctx)
   |> (any => settings.cut_types ? Any.with_types_cut(any) : any)
   |> ImplicitQuantification.as_written(
+       ~restored=settings.cut_types ? Typ.cut_restored : Fn.id,
        ~ctx,
        ~show_ascriptions=settings.show_ascriptions,
        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,

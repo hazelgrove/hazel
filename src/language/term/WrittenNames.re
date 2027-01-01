@@ -149,6 +149,7 @@ let apart =
     (
       ~ctx=?,
       ~same_type=Equality.semantic.typ,
+      ~restored=Fn.id,
       ~functions,
       ~keep=(~exposed as _, _) => (),
       any: TermBase.Any.t,
@@ -785,7 +786,7 @@ let apart =
               );
             Make.Exp.ty_alias(
               Make.TPat.var(fresh("t")),
-              def,
+              restored(def),
               apply(plain),
             );
           } else {
