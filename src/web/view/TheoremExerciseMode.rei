@@ -14,23 +14,32 @@ module Model: {
   let editing_flags_false: editing_flags;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
-    id: Util.Id.t,
     title: string,
     module_name: string,
     prompt: string,
-    max_points: int,
-    original_lemmas: Haz3lcore.Zipper.t,
+    spec: TheoremExercise.spec,
     cells,
     editing_flags,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     [@sexp.option]
+    title: option(string),
+    [@sexp.option]
+    module_name: option(string),
+    [@sexp.option]
+    prompt: option(string),
+    [@sexp.option]
+    prelude: option(Haz3lcore.PersistentZipper.t),
+    [@sexp.option]
+    statement: option(Haz3lcore.PersistentZipper.t),
+    [@sexp.option]
     lemmas: option(Haz3lcore.PersistentZipper.t),
     lemmas_result: EvalResult.Model.persistent,
     theorem: EvalResult.Model.persistent,
   };
   let persist: t => persistent;
+  let students_part: persistent => persistent;
   let unpersist: (TheoremExercise.spec, persistent) => t;
   let of_spec: TheoremExercise.spec => t;
   let spec_of_t: t => TheoremExercise.spec;

@@ -48,7 +48,7 @@ module Model = {
     switch (exercise) {
     | Code(e: CodeExerciseMode.Model.t) => e.editors.id
     | Derivation(e: DerivationExerciseMode.Model.t) => e.editors.id
-    | Theorem(e: TheoremExerciseMode.Model.t) => e.id
+    | Theorem(e: TheoremExerciseMode.Model.t) => e.spec.id
     };
 
   let id_of_spec = (spec: exercise_spec): Haz3lcore.Id.t =>
@@ -70,42 +70,60 @@ module Model = {
     | Theorem(s) => Theorem(TheoremExerciseMode.Model.of_spec(s))
     };
 
-  let restore_exercise =
+  /* Once paired, every consumer sees the assignment and answer of the same kind. */
+  type matched_answer =
+    | CodeAnswer(CodeExercise.spec, CodeExerciseMode.Model.persistent)
+    | DerivationAnswer(
+        DerivationExercise.spec,
+        DerivationExerciseMode.Model.persistent_exercise,
+      )
+    | TheoremAnswer(
+        TheoremExercise.spec,
+        TheoremExerciseMode.Model.persistent,
+      );
+
+  let match_answer = (spec: exercise_spec, answer: persistent_exercise) =>
+    switch (spec, answer) {
+    | (Code(s), PCode(p)) => Some(CodeAnswer(s, p))
+    | (Derivation(s), PDerivation(p)) => Some(DerivationAnswer(s, p))
+    | (Theorem(s), PTheorem(p)) => Some(TheoremAnswer(s, p))
+    | (Code(_), PDerivation(_) | PTheorem(_))
+    | (Derivation(_), PCode(_) | PTheorem(_))
+    | (Theorem(_), PCode(_) | PDerivation(_)) => None
+    };
+
+  let unpersist_matching = (~settings, ~instructor_mode, spec, answer) =>
+    match_answer(spec, answer)
+    |> Option.map(
+         ~f=
+           fun
+           | CodeAnswer(s, p) =>
+             Code(CodeExerciseMode.Model.unpersist(s, p))
+           | DerivationAnswer(s, p) =>
+             Derivation(
+               DerivationExerciseMode.Model.unpersist_exercise(
+                 ~settings,
+                 ~instructor_mode,
+                 p,
+                 s,
+               ),
+             )
+           | TheoremAnswer(s, p) =>
+             Theorem(TheoremExerciseMode.Model.unpersist(s, p)),
+       );
+
+  let unpersist_exercise =
       (
         ~settings,
         ~instructor_mode,
         spec: exercise_spec,
         persistent: persistent_exercise,
       )
-      : option(exercise) =>
-    switch (spec, persistent) {
-    | (Code(s), PCode(p)) =>
-      Some(Code(CodeExerciseMode.Model.unpersist(s, p)))
-    | (Derivation(s), PDerivation(p)) =>
-      Some(
-        Derivation(
-          DerivationExerciseMode.Model.unpersist_exercise(
-            ~settings,
-            ~instructor_mode,
-            p,
-            s,
-          ),
-        ),
-      )
-    | (Theorem(s), PTheorem(p)) =>
-      Some(Theorem(TheoremExerciseMode.Model.unpersist(s, p)))
-    | (Code(_), PDerivation(_) | PTheorem(_))
-    | (Derivation(_), PCode(_) | PTheorem(_))
-    | (Theorem(_), PCode(_) | PDerivation(_)) => None
+      : exercise =>
+    switch (unpersist_matching(~settings, ~instructor_mode, spec, persistent)) {
+    | Some(exercise) => exercise
+    | None => exercise_of_spec(~settings, ~instructor_mode, spec)
     };
-
-  /* Opening an exercise needs a default. Import must leave existing work
-     alone if the answer belongs to a different kind of exercise. */
-  let unpersist_exercise = (~settings, ~instructor_mode, spec, persistent) =>
-    restore_exercise(~settings, ~instructor_mode, spec, persistent)
-    |> Option.value_or_thunk(~default=() =>
-         exercise_of_spec(~settings, ~instructor_mode, spec)
-       );
 
   let unpersist = (~settings, ~instructor_mode, persistent: persistent) => {
     let exercises =
@@ -285,20 +303,19 @@ module Store = {
     let exported =
         (spec: Model.exercise_spec, saved: Model.persistent_exercise)
         : Model.persistent_exercise =>
-      switch (spec, saved) {
-      | _ when instructor_mode => saved
-      | (Code(_), PCode(saved)) => PCode(CodeExercise.students_part(saved))
-      | (Derivation(_), PDerivation(saved)) =>
-        PDerivation(DerivationExercise.students_part(saved))
-      /* no instructor's edits to a theorem are saved */
-      | (Theorem(_), PTheorem(_)) => saved
-      /* saved work of another kind than the exercise's */
-      | (
-          Code(_) | Derivation(_) | Theorem(_),
-          PCode(_) | PDerivation(_) | PTheorem(_),
-        ) =>
-        Model.exercise_of_spec(~settings, ~instructor_mode, spec)
-        |> Model.persist_exercise
+      if (instructor_mode) {
+        saved;
+      } else {
+        switch (Model.match_answer(spec, saved)) {
+        | Some(CodeAnswer(_, p)) => PCode(CodeExercise.students_part(p))
+        | Some(DerivationAnswer(_, p)) =>
+          PDerivation(DerivationExercise.students_part(p))
+        | Some(TheoremAnswer(_, p)) =>
+          PTheorem(TheoremExerciseMode.Model.students_part(p))
+        | None =>
+          Model.exercise_of_spec(~settings, ~instructor_mode, spec)
+          |> Model.persist_exercise
+        };
       };
     {
       cur_exercise: StoreExerciseKey.load(),
@@ -335,13 +352,13 @@ module Store = {
         ~f=((key, value)) => {
           let restored =
             List.find(exercise_specs, ~f=spec =>
-              Id.equal(Exercise.id_of(spec), key)
+              Id.equal(Model.id_of_spec(spec), key)
             )
             |> Option.bind(~f=spec =>
                  decode_exercise(value)
                  |> Option.bind(
                       ~f=
-                        Model.restore_exercise(
+                        Model.unpersist_matching(
                           ~settings,
                           ~instructor_mode,
                           spec,

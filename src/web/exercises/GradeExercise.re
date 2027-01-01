@@ -88,7 +88,11 @@ let grade_derivation =
 let grade_theorem = (spec: TheoremExercise.spec, persistent_state): report => {
   let max = float_of_int(spec.max_points);
   let { prelude, lemmas, theorem }: TheoremExerciseMode.Model.cells =
-    TheoremExerciseMode.Model.unpersist(spec, persistent_state).cells;
+    TheoremExerciseMode.Model.unpersist(
+      spec,
+      TheoremExerciseMode.Model.students_part(persistent_state),
+    ).
+      cells;
   let term = (cell: CellEditor.Model.t) =>
     MakeTerm.from_zip_for_sem(cell.editor.editor.state.zipper, ~root=Exp).
       term;
