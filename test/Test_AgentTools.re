@@ -6870,6 +6870,88 @@ module RenameLaw = {
     parameter_preserved(code, "f", header("@<b>", "selected", "p"));
   };
 
+  /* Each outermost poly group keeps its position and enclosing tuple
+     entry (and label) across an annotation rename. */
+  let annotation_groups = ((left, right)) => {
+    let prefix = (count, start) =>
+      List.init(count, ~f=i => "t" ++ Int.to_string(start + i));
+    let curried = middle => {
+      let lead =
+        prefix(left, 0)
+        |> List.map(~f=n => "poly " ++ n ++ " -> ")
+        |> String.concat;
+      let tail =
+        prefix(right, left)
+        |> List.map(~f=n => "poly " ++ n ++ " -> ")
+        |> String.concat;
+      "f : " ++ lead ++ middle ++ tail ++ "?";
+    };
+    let curried_code = middle =>
+      "let " ++ curried(middle) ++ " = fun (x : b) -> x in f";
+    let refuses = (code, pat, why) =>
+      expect_failure_mentioning(
+        code,
+        Update(Pattern, "f", pat),
+        ["same positions"],
+        why,
+      );
+    let split = curried_code("poly a -> poly b -> ");
+    let combined = curried_code("poly a, b -> ");
+    refuses(split, curried("poly p, q -> "), "combining poly groups");
+    refuses(
+      combined,
+      curried("poly p -> poly q -> "),
+      "splitting a poly group",
+    );
+    let entries = (a, b, label_a, label_b) =>
+      parameter_list(left + right + 2, i =>
+        i == left
+          ? label_a ++ "= poly " ++ a ++ " -> " ++ a ++ " -> " ++ a
+          : i == left + 1
+              ? label_b ++ "= poly " ++ b ++ " -> " ++ b ++ " -> " ++ b : "?"
+      );
+    let values =
+      parameter_list(left + right + 2, i =>
+        i == left
+          ? "selected=typfun t -> fun v -> v"
+          : i == left + 1 ? "other=typfun u -> fun w -> w" : "0"
+      );
+    let tuple_def = (a, b, la, lb) =>
+      "let f : ("
+      ++ entries(a, b, la, lb)
+      ++ ") = ("
+      ++ values
+      ++ ") in f.selected@<Int>(1)";
+    let moved_entries = (p, q) =>
+      parameter_list(left + right + 2, i =>
+        i == left
+          ? "selected= poly " ++ p ++ " -> poly " ++ q ++ " -> ?"
+          : i == left + 1 ? "other= ?" : "?"
+      );
+    let tuple_code = tuple_def("a", "b", "selected", "other");
+    refuses(
+      tuple_code,
+      "f : (" ++ entries("p", "q", "other", "selected") ++ ")",
+      "swapping tuple annotation labels",
+    );
+    refuses(
+      tuple_code,
+      "f : (" ++ moved_entries("p", "q") ++ ")",
+      "moving a poly group across tuple entries",
+    );
+    refuses(
+      tuple_code,
+      "f : poly p -> poly q -> ?",
+      "flattening a tuple of polys into a curried poly",
+    );
+    parameter_preserved(
+      tuple_code,
+      "f",
+      "f : (" ++ entries("p", "q", "selected", "other") ++ ")",
+    )
+    && parameter_preserved(split, "f", curried("poly p -> poly q -> "));
+  };
+
   /* Either rename merges the two spellings. Only a use of the outer x
      under the inner y would change its binding. */
   let capture_iff_outer_used = ((uses, outer, read)) => {
@@ -6966,6 +7048,13 @@ module RenameLaw = {
         "a mixed header keeps argument kinds and tuple labels",
         QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
         mixed_header,
+      )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "annotation poly groups keep their positions and tuple labels",
+        QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+        annotation_groups,
       )
     @ QuickAndSlow.law(
         ~quick=8,
