@@ -137,7 +137,6 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
   | (SigModule, _) => ["module %n : %t"]
   | (SigLet, _) => ["let %p : %t"]
   | (UnaryMinus, Pat) => ["-1"]
-  | (Comma | Parens, Label) => []
   | (Dot, Exp) => [
       "(%e).a",
       "(%e).()",
