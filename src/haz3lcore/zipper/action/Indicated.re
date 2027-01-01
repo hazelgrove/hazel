@@ -229,10 +229,53 @@ let ci_of =
    written yet, and what stands around a pattern where a signature needs a name
    (parentheses, projectors, annotations) presents that pattern, which has the
    error. */
-let presented =
+let presented_here =
     (info_map: Language.Statics.Map.t, ci: option(Language.Statics.Info.t))
     : option(Language.Statics.Info.t) =>
   switch (ci) {
+  /* A duplicate member is marked once, on its declaration. Show that
+     same error at the name, through wrappers and the head of a type
+     declaration. Its parameters are separate binders. */
+  | Some(
+      (
+        InfoMPat({ user_term: { term: Var(_), _ }, _ }) |
+        InfoTPat({ user_term: { term: Var(_), _ }, _ }) |
+        InfoPat({ user_term: { term: Var(_), _ }, _ })
+      ) as name,
+    ) as ci =>
+    /* Closing a pattern inside an unfinished label can give nested
+       wrappers the same id. Following parent pointers can then visit
+       one wrapper forever. Consume the name's finite path instead. */
+    let rec declaration = (id, ancestors) =>
+      switch (ancestors) {
+      | [] => ci
+      | [parent_id, ...rest] =>
+        switch (Id.Map.find(info_map, parent_id)) {
+        | Some(
+            (
+              InfoMPat({ user_term: { term: Asc(_), _ }, _ }) |
+              InfoTPat({ user_term: { term: Parens(_), _ }, _ }) |
+              InfoPat({
+                user_term: { term: Asc(_) | Parens(_) | Projector(_), _ },
+                _,
+              })
+            ) as parent,
+          ) =>
+          declaration(Language.Info.id_of(parent), rest)
+        | Some(
+            InfoTPat({ user_term: { term: Param(head, _), _ }, _ }) as parent,
+          )
+            when Id.equal(id, Language.TPat.rep_id(head)) =>
+          declaration(Language.Info.id_of(parent), rest)
+        | Some(InfoSig({ marks: [SigDuplicateMember(_), ..._], _ })) as item => item
+        /* No other parent declares this name. */
+        | _ => ci
+        }
+      };
+    declaration(
+      Language.Info.id_of(name),
+      Language.Info.ancestors_of(name),
+    );
   | Some(
       InfoExp({
         user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
@@ -242,7 +285,14 @@ let presented =
     Id.Map.find(info_map, Language.Exp.rep_id(tuple))
   | Some(
       InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
-      InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }),
+      InfoTyp({
+        user_term:
+          {
+            term: ProdProjection(_, label) | Path(Select(_, _, label)),
+            _,
+          },
+        _,
+      }),
     ) as ci =>
     switch (Id.Map.find(info_map, Language.Label.rep_id(label))) {
     | Some(InfoLabel({ marks, _ })) as label_ci
@@ -253,6 +303,7 @@ let presented =
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
@@ -270,12 +321,31 @@ let presented =
   | Some(
       InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       InfoLabel(_) |
       Secondary(_),
     )
   | None => ci
   };
+
+/* Inside a misplaced pattern, present the error on the enclosing theorem
+   name even when the indicated piece has its own pattern or type info. */
+let presented = (info_map, ci) => {
+  let name =
+    Option.bind(ci, ~f=info =>
+      List.find_map(Language.Info.all_ancestors_of(info), ~f=id =>
+        switch (Id.Map.find(info_map, id)) {
+        | Some(Language.Info.InfoHyp({ marks: [ExpectedTheoremName], _ })) as name => name
+        | _ => None
+        }
+      )
+    );
+  switch (name) {
+  | Some(_) => name
+  | None => presented_here(info_map, ci)
+  };
+};
 
 let presented_ci =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
@@ -292,6 +362,30 @@ let entry_value =
   Id.Map.find(info_map, Language.Any.rep_id(value));
 };
 
+/* While typing the last label of a type path one can still extend it. Offer
+   `Inner.` after `M.` as well as the types that end the path. Keep this out
+   of the list of legal final names used by the inspector and diagnostics. */
+let complete_type_path = (info_map, id, label: Language.Info.label) => {
+  open Language;
+  let paths =
+    switch (Statics.Map.parent_ci_of(info_map, id)) {
+    | Some(InfoTyp({ ty: { term: Path(Select(carrier, _, _)), _ }, _ })) =>
+      Option.value_map(
+        Typ.path_sig(label.ctx, carrier), ~default=[], ~f=items =>
+        Typ.sig_module_member_names(
+          label.ctx,
+          Typ.resolved_items(~ctx=label.ctx, ~self=carrier, Closed(items)),
+        )
+      )
+    | _ => []
+    };
+  let more = List.map(paths, ~f=name => name ++ ".");
+  Info.InfoLabel({
+    ...label,
+    dot_labels: lazy(Lazy.force(label.dot_labels) @ more),
+  });
+};
+
 /* For type-directed completion (TyDi): returns the ci of the
  * left neighbor tile, which is the token being completed.
  * Falls back to ci_of when no suitable left neighbor exists. */
@@ -301,6 +395,8 @@ let ci_for_completion =
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
     switch (Id.Map.find(info_map, Piece.id(p))) {
+    | Some(InfoLabel({ cls: Typ(ModuleMember), _ } as label)) =>
+      Some(complete_type_path(info_map, Piece.id(p), label))
     | Some(_) as ci => ci
     /* completion may have consumed the neighbor token (witness
        prefix), leaving no info at its id — fall back to indication */

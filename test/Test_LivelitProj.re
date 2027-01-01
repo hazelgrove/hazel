@@ -6,10 +6,7 @@ open Language;
    and a text-loaded use adds a Parens layer; the model lookup has to see
    through both, or the livelit renders "No livelit found". The placeholder
    width comes from the livelit's own size only when the lookup succeeds. */
-let infos_of_projectors = (source: string) => {
-  let z =
-    PersistentZipper.parse_text(~source="livelit test", ~root=Exp, source)
-    |> Option.value_exn;
+let infos_at = (z: Zipper.t) => {
   let statics =
     CachedStatics.init(
       ~settings=CoreSettings.on,
@@ -37,6 +34,13 @@ let infos_of_projectors = (source: string) => {
   );
 };
 
+let infos_of_projectors = (source: string) => {
+  let z =
+    PersistentZipper.parse_text(~source="livelit test", ~root=Exp, source)
+    |> Option.value_exn;
+  infos_at(z);
+};
+
 let info_of_first_projector = (source: string) =>
   switch (infos_of_projectors(source)) {
   | [first, ..._] => first
@@ -61,6 +65,7 @@ let exp_info = (info: ProjectorBase.info): Info.exp =>
   | Some(InfoTPat(_))
   | Some(InfoMod(_))
   | Some(InfoSig(_))
+  | Some(InfoHyp(_))
   | Some(InfoMPat(_))
   | Some(InfoLabel(_))
   | Some(Secondary(_))
@@ -94,6 +99,7 @@ let model_of = (any: Any.t): option(Exp.t) =>
   | TPat(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Drv(_)
   | Label(_)
@@ -128,15 +134,8 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       };
       Ui_effect.Ignore;
     },
-    view_seg:
-      (
-        ~background as _=?,
-        ~classes as _=?,
-        ~text_only as _=?,
-        ~bare as _=?,
-        _,
-        _,
-      ) => Virtual_dom.Vdom.Node.none,
+    view_typ: ProjectorStubs.view_typ,
+    view_seg: ProjectorStubs.view_seg,
     status: {
       kind: p.kind,
       sort: Exp,
@@ -407,9 +406,11 @@ let tests = (
         let sent = ref(None);
         let view = view_of(~on_syntax=s => sent := Some(s), info, p);
         Virtual_dom_test_helpers.Node_helpers.(
-          User_actions.input_text(
+          FakePage.control_hazel(
             select_first_exn(view, ~selector="input"),
-            ~text="9",
+            [],
+            "oninput",
+            "9",
           )
         );
         check(
@@ -418,6 +419,61 @@ let tests = (
           Some("((^slider(9)))"),
           Option.map(sent^, ~f=s => Printer.of_segment(s)),
         );
+      },
+    ),
+    test_case(
+      "a click on js's Compute writes the result into the program",
+      `Quick,
+      () => {
+        let (p, info) =
+          info_of_first_projector({|^^livelit(^js("1 + 1", ""))|});
+        let sent = ref([]);
+        let view = view_of(~on_syntax=s => sent := [s, ...sent^], info, p);
+        Virtual_dom_test_helpers.Node_helpers.(
+          User_actions.click_on(select_first_exn(view, ~selector="button"))
+        );
+        check(
+          list(string),
+          "syntax sent to the editor",
+          [{|^js("1 + 1", "2")|}],
+          List.map(sent^, ~f=s => Printer.of_segment(s)),
+        );
+      },
+    ),
+    /* After a drag the slider keeps focus, and Ctrl+Z must reach the
+       editor: the box around the livelit lets it bubble. */
+    test_case(
+      "the livelit's box lets Ctrl+Z on its slider bubble",
+      `Quick,
+      () => {
+        let (p, info) = info_of_first_projector("^^livelit(^slider(50))");
+        let view = view_of(~on_syntax=_ => (), info, p);
+        let stopped = ref(false);
+        Js_of_ocaml.Js.(
+          Virtual_dom_test_helpers.Node_helpers.(
+            trigger(
+              select_first_exn(view, ~selector=".slider"),
+              ~event_name="onkeydown",
+              ~extra_fields=[
+                ("ctrlKey", Unsafe.inject(_true)),
+                ("metaKey", Unsafe.inject(_false)),
+                (
+                  "target",
+                  Unsafe.inject(
+                    Unsafe.obj([|
+                      ("matches", Unsafe.inject(wrap_callback(_ => _false))),
+                    |]),
+                  ),
+                ),
+                (
+                  "stopPropagation",
+                  Unsafe.inject(wrap_callback(() => stopped := true)),
+                ),
+              ],
+            )
+          )
+        );
+        check(bool, "propagation stopped", false, stopped^);
       },
     ),
     /* A negative number is typed as a minus sign applied to a literal. */
@@ -430,9 +486,11 @@ let tests = (
           let sent = ref(None);
           let view = view_of(~on_syntax=s => sent := Some(s), info, p);
           Virtual_dom_test_helpers.Node_helpers.(
-            User_actions.input_text(
+            FakePage.control_hazel(
               select_first_exn(view, ~selector="input"),
-              ~text="9",
+              [],
+              "oninput",
+              "9",
             )
           );
           check(

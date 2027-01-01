@@ -28,6 +28,8 @@ module Model = {
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: EvalWorklist.t,
+    /* The request still able to change this result, until its first final answer. */
+    asked: option(int),
     display,
     theorems: Theorems.Model.t,
   };
@@ -48,6 +50,7 @@ module Model = {
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: Id.Map.empty,
+    asked: None,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
@@ -65,15 +68,7 @@ module Model = {
     let theorems = Theorems.Model.unpersist(p.theorems);
     switch (p.stepper) {
     | Some(stepper) => {
-        cached_settings: Calc.Pending,
-        elab: Calc.Pending,
-        cached_targets: Calc.Pending,
-        result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
-        dynamics: Calc.Pending,
-        incr_eval: Calc.Pending,
-        streaming_outbox: Calc.Pending,
-        streaming_state: Calc.Pending,
-        pending_eval_ids: Id.Map.empty,
+        ...init,
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -116,11 +111,21 @@ module Model = {
     | ResultOk(_) => Editor(None)
     };
 
+  let current = (model: t) => {
+    let dynamics =
+      switch (model.cached_settings) {
+      | Calculated(settings) => settings.dynamics
+      | Pending => true
+      };
+    shown(~dynamics, Calc.get_value(model.result));
+  };
+
   let eval_is_pending = (model: t): bool =>
-    switch (Calc.get_value(model.result)) {
-    | ProgramResult.ResultPending(_) => true
-    | ProgramResult.ResultOk(_)
-    | ProgramResult.ResultFail(_) => false
+    switch (current(model)) {
+    | Editor(Some(_)) => true
+    | Editor(None)
+    | Nothing
+    | Message(_) => false
     };
 
   /* The entries of the current evaluation so far, or of the last one if it
@@ -134,8 +139,24 @@ module Model = {
            )
       : model.incr_eval |> Calc.get_saved(IncrEval.empty);
 
-  let pending_eval_ids = (model: t): EvalWorklist.t =>
-    eval_is_pending(model) ? model.pending_eval_ids : Id.Map.empty;
+  /* Viewport tracking follows the worklist itself. Finishing a run or
+     switching evaluation off already empties it. */
+  let pending_eval_ids = (model: t): EvalWorklist.t => model.pending_eval_ids;
+
+  /* An answer can come to a state that did not ask for it: the page has gone
+     back to an earlier state meanwhile (undo), or on to a later one. */
+  let takes_answer = (request_id: int, model: t): bool =>
+    Option.equal(Int.equal, Some(request_id), model.asked);
+
+  /* A deferred edit revoked its run, or undo brought back a state waiting
+     on a cancelled one. The checked program can be unchanged in both cases. */
+  let must_ask_again = (model: t): bool =>
+    eval_is_pending(model)
+    && Option.value_map(
+         model.asked,
+         ~default=true,
+         ~f=WorkerClient.is_abandoned,
+       );
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
@@ -165,16 +186,18 @@ module Update = {
     /* The worker has taken the request. */
     | StartStreamingEval
     | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
+    | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
 
   /* Whether a cell the user can't edit still takes this action: evaluation
      results arrive as these whether or not the cell is editable. Exhaustive on
      purpose, so a new action has to be classified here. */
-  let applies_to_read_only = (action: t): bool =>
+  let rec applies_to_read_only = (action: t): bool =>
     switch (action) {
     | UpdateResult(_)
     | StartStreamingEval
     | MergeStreamingEval(_) => true
+    | Answer(_, action) => applies_to_read_only(action)
     | ToggleStepper
     | StepperAction(_)
     | EvalEditorAction(_)
@@ -182,7 +205,7 @@ module Update = {
     };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
-  let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
+  let rec update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
     | (ToggleStepper, { display: Stepper(_), _ }) =>
       {
@@ -220,18 +243,31 @@ module Update = {
         ...model,
         theorems,
       };
+    | (Answer(request_id, action), _) =>
+      Model.takes_answer(request_id, model)
+        ? update(~settings, action, model) : Updated.return_quiet(model)
     | (UpdateResult(result), _) =>
+      let (asked, pending_eval_ids) =
+        switch (result) {
+        | ProgramResult.ResultPending(_) => (
+            model.asked,
+            model.pending_eval_ids,
+          )
+        | ProgramResult.ResultOk(_)
+        | ProgramResult.ResultFail(_) => (None, Id.Map.empty)
+        };
       {
         ...model,
         result: Calc.NewValue(result),
-        pending_eval_ids:
-          switch (result) {
-          | ProgramResult.ResultPending(_) => model.pending_eval_ids
-          | ProgramResult.ResultOk(_)
-          | ProgramResult.ResultFail(_) => Id.Map.empty
-          },
+        asked,
+        pending_eval_ids,
       }
-      |> Updated.return_quiet
+      |> Updated.return_quiet;
+    /* A slice can reach the page first. Start the stream only once so
+       a delayed or repeated acknowledgement cannot erase it. */
+    | (StartStreamingEval, _)
+        when Calc.get_value(model.result) != ProgramResult.awaiting_worker_ack =>
+      Updated.return_quiet(model)
     | (StartStreamingEval, _) =>
       {
         ...model,
@@ -247,6 +283,7 @@ module Update = {
         |> Option.value(~default=IncrEval.empty_outbox);
       {
         ...model,
+        result: Calc.NewValue(ProgramResult.evaluating),
         streaming_outbox:
           Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
         streaming_state: Calc.Pending,
@@ -261,10 +298,12 @@ module Update = {
     };
   };
 
+  let same_program = Equality.for_evaluation(~remember=false, ()).exp;
+
   let calculate =
       (
         ~settings: CoreSettings.t,
-        ~queue_worker: option(WorkerServer.Request.value => unit),
+        ~queue_worker: option(WorkerServer.Request.value => int),
         ~is_edited: bool,
         statics: Haz3lcore.CachedStatics.t,
         {
@@ -277,29 +316,36 @@ module Update = {
           streaming_outbox,
           streaming_state,
           pending_eval_ids,
+          asked,
           display,
           theorems,
-        }: Model.t,
+        } as model: Model.t,
       ) => {
     // Check whether settings / elab / targets have changed
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
+    /* During the typing debounce, the old elaboration is still here. No
+       reply for it belongs to the editor now, even before the next request. */
+    let checked = Option.is_none(statics.catch_up);
+    let reask =
+      checked
+      && Calc.get_value(settings).dynamics
+      && Model.must_ask_again(model);
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
+      Calc.set(~eq=same_program, statics.elaborated, elab)
+      |> (reask ? Calc.make_new : Fn.id);
     let targets =
-      Calc.set(
-        ~eq=Id.Map.equal(Sample.equal_capture_spec),
-        statics.targets,
-        cached_targets,
-      );
+      Calc.set(~eq=Sample.equal_targets, statics.targets, cached_targets);
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
      * (during which `result` itself is ResultPending). What an evaluation
      * that an edit cut short has sent is not added: entries hold for each
      * other only when one evaluation made or reused them all. */
-    let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
+    let prev_incr =
+      Calc.get_value(settings).incremental_eval
+        ? Calc.get_saved(IncrEval.empty, incr_eval) : IncrEval.empty;
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
      * entries contain OCaml closures. Lazy so unchanged updates skip
@@ -312,6 +358,7 @@ module Update = {
           statics.info_map,
         )
       );
+    let asked = ref(checked ? asked : None);
     let result =
       result
       |> {
@@ -320,18 +367,23 @@ module Update = {
         and.calc settings = settings
         and.calc _ = targets;
         switch (queue_worker) {
-        // Dynamics is off:
-        | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
+        | _ when !checked || !settings.dynamics =>
+          asked := None;
+          ProgramResult.awaiting_worker_ack;
         // Using the webworker:
         | Some(queue_worker) =>
-          queue_worker({
-            expr: elab,
-            eval_info_map: Lazy.force(eval_info_map),
-            prev: prev_incr,
-          });
+          asked :=
+            Some(
+              queue_worker({
+                expr: elab,
+                eval_info_map: Lazy.force(eval_info_map),
+                prev: prev_incr,
+              }),
+            );
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
         | None =>
+          asked := None;
           switch (
             WorkerServer.evaluate_sync({
               expr: elab,
@@ -347,7 +399,7 @@ module Update = {
               },
             )
           | Error(e) => ProgramResult.ResultFail(e)
-          }
+          };
         };
       };
 
@@ -409,9 +461,15 @@ module Update = {
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
-        | (ProgramResult.ResultPending(_), None)
+        | (ProgramResult.ResultPending(_), None) =>
+          /* Only keep the last samples while waiting for a new run. */
+          Calc.get_value(settings).dynamics
+            ? dynamics |> Calc.get_saved(None) : None
         | (ProgramResult.ResultFail(_), _) =>
-          dynamics |> Calc.get_saved(None)
+          /* Before the first acknowledgement, the saved dynamics still
+             belong to the previous program. */
+          Option.is_some(Calc.get_saved(None, model.streaming_outbox))
+            ? dynamics |> Calc.get_saved(None) : None
         | (ProgramResult.ResultOk({ state, _ }), _) =>
           Some(dynamics_of_state(state))
         };
@@ -443,10 +501,20 @@ module Update = {
               /* Evaluation always produces an Exp-sorted value (Drv-sorted
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
                  so the result editor is rooted at Exp. */
+              let ctx =
+                Haz3lcore.ExpToSegment.result_context(
+                  statics.term,
+                  statics.info_map,
+                );
               Some((
                 exp,
-                exp |> CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp),
-              ))
+                exp
+                |> CodeSelectable.Model.mk_from_exp(
+                     ~ctx,
+                     ~settings,
+                     ~root=Exp,
+                   ),
+              ));
             | ResultFail(_)
             | ResultPending(_) =>
               ev_display |> Calc.get_saved_opt |> Option.join
@@ -513,6 +581,7 @@ module Update = {
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
+        asked: asked^,
         display,
         theorems,
       }: Model.t
@@ -559,16 +628,7 @@ module Selection = {
           );
         Update.TheoremsAction(ci);
       };
-    let dynamics =
-      switch (Calc.get_saved_opt(mr.cached_settings)) {
-      | Some(settings) => settings.dynamics
-      | None => true
-      };
-    switch (
-      Model.shown(~dynamics, Calc.get_value(mr.result)),
-      selection,
-      mr.display,
-    ) {
+    switch (Model.current(mr), selection, mr.display) {
     | (Nothing, _, _)
     | (Message(_), Evaluation(_), Evaluation(_)) => Cursor.empty
     | (Message(_) | Editor(_), _, _) => of_selection()
@@ -836,6 +896,7 @@ module View = {
           elab
           |> Haz3lcore.ExpToSegment.(
                exp_to_segment(
+                 ~ctx=in_scope_everywhere,
                  ~settings=
                    Settings.of_core(~inline=false, globals.settings.core),
                )

@@ -9,42 +9,48 @@ let find_exp_id = Exp.find_by_id;
    one meant: `x : Int` and the `x` in it are both occurrences of `x`, and so
    are a `pause` filter directly around a redex and the redex (#2331), or the
    `e : t` that substitution into a mismatched annotation leaves around a copy
-   of `e` (#2790). */
-let occurrences = (e1: Exp.t, e2: Exp.t): list(Exp.t) => {
-  let found = ref([]);
-  let _: Exp.t =
-    Exp.map_term(
-      ~f_exp=
-        (cont, exp) => {
-          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-            found := [exp, ...found^];
-          };
-          cont(exp);
-        },
-      e2,
-    );
-  List.rev(found^);
+   of `e` (#2790).
+
+   The first of them that [f] holds of, given its number too, with that number;
+   if there is none, how many there are. */
+let find_occurrence = (e1: Exp.t, e2: Exp.t, ~f) => {
+  let index = ref(0);
+  let is_meant = exp =>
+    if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+      let found = f(index^, exp);
+      if (!found) {
+        incr(index);
+      };
+      found;
+    } else {
+      false;
+    };
+  switch (Exp.find_subterm(~f=is_meant, e2)) {
+  | Some(exp) => Ok((index^, exp))
+  | None => Error(index^)
+  };
 };
 
 let exp_idx = (e1: Exp.t, e2: Exp.t): int => {
-  let occurrences = occurrences(e1, e2);
+  let id = Exp.rep_id(e1);
   switch (
-    List.findi(occurrences, ~f=(_, exp) =>
-      Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))
-    )
+    find_occurrence(e1, e2, ~f=(_, exp) => Id.equal(Exp.rep_id(exp), id))
   ) {
-  | Some((idx, _)) => idx
-  | None =>
+  | Ok((idx, _)) => idx
+  | Error(count) =>
     failwith(
       "exp_idx: e1 not found in e2 (found "
-      ++ string_of_int(List.length(occurrences))
+      ++ string_of_int(count)
       ++ " matches)",
     )
   };
 };
 
 let nth_exp = (e1: Exp.t, n: int, e2: Exp.t): option(Exp.t) =>
-  List.nth(occurrences(e1, e2), n);
+  switch (find_occurrence(e1, e2, ~f=(i, _) => i == n)) {
+  | Ok((_, exp)) => Some(exp)
+  | Error(_) => None
+  };
 
 let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
   Exp.map_term(
@@ -81,16 +87,15 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | Projector(data, e) => rewrap(Projector(data, exp_to_pat(e)))
   | Ap(_, e1, e2) => rewrap(Ap(exp_to_pat(e1), exp_to_pat(e2)))
   | Asc(e, t1) => rewrap(Asc(exp_to_pat(e), t1))
+  | Dot(e, l) => rewrap(Qualified(e, l))
   | DynamicErrorHole(_)
   | Undefined
   | DrvQuote(_)
   | Fun(_)
   | TypFun(_)
-  | Dot(_)
   | LivelitName(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -128,6 +133,7 @@ let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   | Atom(a) => rewrap(Atom(a))
   | ListLit(xs) =>
     rewrap(ListLit((List.map(~f=pat_to_exp, xs), Typ.unsettled)))
+  | Qualified(e, l) => rewrap(Dot(e, l))
   | Constructor(c, t) => rewrap(Constructor(c, t))
   | Cons(e1, e2) =>
     rewrap(Cons(pat_to_exp(e1), pat_to_exp(e2), Typ.unsettled))
@@ -135,6 +141,7 @@ let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   | Tuple(xs) => rewrap(Tuple(List.map(~f=TupleEntry.map(pat_to_exp), xs)))
   | Parens(e) => rewrap(Parens(pat_to_exp(e)))
   | Projector(data, e) => rewrap(Projector(data, pat_to_exp(e)))
+  | TypeParams(_) => rewrap(EmptyHole)
   | Ap(e1, e2) => rewrap(Ap(Forward, pat_to_exp(e1), pat_to_exp(e2)))
   | Asc(e, t1) => rewrap(Asc(pat_to_exp(e), t1))
   | LabelLit(l) => rewrap(LabelLit(l))
@@ -160,10 +167,11 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
     | Var(name) =>
       let entry =
         Ctx.VarEntry({
-          name,
+          name: TyVar.of_written(name),
           id: Id.invalid,
           typ: ty,
           custom_statics: None,
+          known: Known.nothing,
         });
       Some([entry]);
     | LabelLit(name) =>
@@ -206,6 +214,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
       let* typ = ConstructorMap.get_entry(name, ctrs);
       let* typ' = typ;
       dhpat_var_entry(dhp, typ');
+    | TypeParams(_)
     | EmptyHole
     | Wild
     | Invalid(_)
@@ -214,6 +223,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
     | Projector(_, dhp) => dhpat_var_entry(dhp, ty)
     | Atom(c) =>
       Typ.equal(ty, Atom(Atom.cls_of_t(c)) |> Typ.temp) ? Some([]) : None
+    | Qualified(_)
     | Constructor(_) => Some([]) // TODO: make this stricter
     | Asc(dhp, ty1) => dhpat_var_entry(dhp, ty1)
     };
@@ -237,6 +247,7 @@ let rec get_inductive_hypotheses = (m, t, pat) => {
   | Atom(_) => []
   | ListLit(xs) =>
     List.concat_map(~f=get_inductive_hypotheses_inner(m, t, _), xs)
+  | Qualified(_)
   | Constructor(_) => []
   | Cons(e1, e2) =>
     get_inductive_hypotheses_inner(m, t, e1)
@@ -249,6 +260,7 @@ let rec get_inductive_hypotheses = (m, t, pat) => {
     )
   | Parens(e)
   | Projector(_, e) => get_inductive_hypotheses_inner(m, t, e)
+  | TypeParams(_) => []
   | Ap(e1, e2) =>
     get_inductive_hypotheses_inner(m, t, e1)
     @ get_inductive_hypotheses_inner(m, t, e2)
@@ -275,11 +287,13 @@ and get_inductive_hypotheses_inner = (m, t, pat) =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => get_inductive_hypotheses_inner'(m, t, pat)
   };
 
@@ -414,18 +428,6 @@ let rec replace_exp =
             ),
           )
           |> rewrap
-        | Theorem(p, e1, e2) =>
-          if (is_bound(p)) {
-            if (uses_blacklist_var(
-                  exp,
-                  restrict_blacklist(p, blacklist_vars),
-                )) {
-              raise(BlacklistVarFound);
-            };
-            Theorem(p, replace_exp(e1, blacklist_vars), e2) |> rewrap;
-          } else {
-            continue(exp);
-          }
         | Forall(p, e) =>
           if (is_bound(p)) {
             if (uses_blacklist_var(
@@ -450,6 +452,7 @@ let rec replace_exp =
         | MultiHole(_)
         | DynamicErrorHole(_, _)
         | Deferral(_)
+        | Theorem(_)
         | Atom(_)
         | DrvQuote(_, _)
         | ListLit(_)
@@ -478,7 +481,6 @@ let rec replace_exp =
         | UnOp(_, _)
         | BinOp(_, _, _)
         | BuiltinFun(_)
-        | ProofObject(_)
         | Asc(_, _)
         | Module(_)
         | ModuleExp(_) => continue(exp)
@@ -539,17 +541,4 @@ let find_refls = (~info_map, ~env, e) => {
       e,
     );
   refls^;
-};
-
-let strip_theorems = (exp: Exp.t): Exp.t => {
-  Exp.map_term(
-    ~f_exp=
-      (cont, exp) => {
-        switch (exp |> Exp.term_of) {
-        | Theorem(_, _, e2) => cont(e2)
-        | _ => cont(exp)
-        }
-      },
-    exp,
-  );
 };

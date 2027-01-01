@@ -35,6 +35,7 @@ module Map: {
   /* The kind recorded of this very type, not of another with its id: a type
      made from a written one, by reducing it or renaming in it, can keep its
      ids. */
+  let kind_found: (Id.t => option(Info.typ), Typ.t) => option(TypKind.t);
   let kind_of: (t, Typ.t) => option(TypKind.t);
   let ty_of: (Id.t, t) => option(Typ.t);
   let ctx_of: (Id.t, t) => option(Ctx.t);
@@ -49,6 +50,7 @@ let set_marks_label: (Map.t, Label.t, list(Mark.t)) => Map.t;
 let append_mark_any: (Map.t, Any.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for a type; None if it has no info of its own */
 let append_mark_typ: (Map.t, Typ.t, list(Mark.t)) => option(Map.t);
+
 let map_m:
   (('a, Map.t) => Core.Tuple2.t('b, Map.t), list('a), Map.t) =>
   Core.Tuple2.t(list('b), Map.t);
@@ -60,11 +62,13 @@ let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
 /* Whether two callees of type applications are the same type function, though
    possibly at other arguments */
 let same_type_function: (Ctx.t, Typ.t, Typ.t) => bool;
-let refined_where_consistent: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let refined_where_consistent:
+  (~only_conflicts: bool=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
 let binder_typ: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_binder: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
-let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
+let meet_syn_types:
+  (~joining: Typ.joining=?, Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
 let should_emit_nomeet_mark: (Ctx.t, Typ.t, Typ.t) => bool;
 /* Three things that follow from how a node's type (the last) fits what is
@@ -75,10 +79,20 @@ let settled_typ: (~met: option(Typ.t), Typ.t, Typ.t) => Typ.t;
 let syn_ana_ok_common:
   (~met: option(Typ.t), Typ.t, Typ.t) => Message.ok_common;
 let expectation_mismatch_mark:
-  (~written_size: int=?, ~met: option(Typ.t), Typ.t, Typ.t) => option(Mark.t);
+  (
+    ~written_size: int=?,
+    ~is_undecided: bool=?,
+    ~met: option(Typ.t),
+    Typ.t,
+    Typ.t
+  ) =>
+  option(Mark.t);
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
+/* Whether [holds] is true of a type, or of what a name in it stands for. */
+let holds_of_definitions: (Ctx.t, ~holds: Typ.t => bool, Typ.t) => bool;
+
 let put_exp: (Id.t, Info.exp, Map.t) => Map.t;
 let record_program:
   (
@@ -103,24 +117,33 @@ let in_program:
 /* These expand the type at most once: apply to it, then to each part. */
 let ascribe: (Ctx.t, option(Typ.t), Exp.t, Typ.t) => Exp.t;
 let cast_unless_equal: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
+/* An expression of the given type where [ana] is expected, if that leaves unknown
+   what the members of a module are: the type it has there, and the expression cast
+   to it, for evaluation to know. */
+let at_unknown: (Ctx.t, ~ana: Typ.t, Exp.t, Typ.t) => option((Typ.t, Exp.t));
 let ascribe_argument: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_argument_of: (Ctx.t, ~fn: Exp.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_element: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
+let cast_in_program:
+  ((Exp.t, Typ.t) => Exp.t, Exp.t, Typ.t, Map.t) => (Exp.t, Map.t);
+let cast_arguments:
+  (Ctx.t, list(Typ.t), list(Info.exp), list(Exp.t), Map.t) =>
+  (list(Exp.t), Map.t);
 let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
+/* The guards of at_unknown, as applied by a pattern to the incoming value. */
+let guard_pattern: (Ctx.t, ~ana: Typ.t, Pat.t, Typ.t) => Pat.t;
 let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let fixpoint:
   (
     Ctx.t,
-    Map.t,
     ~whole: Typ.t,
     Pat.t,
     Exp.t,
     Typ.t,
     option(Environment.t(Exp.t))
   ) =>
-  (Pat.t, Exp.term, Typ.t);
-let settled_elem_typ: (Ctx.t, Typ.t) => option(Typ.t);
+  Exp.term;
 let carried_elem_typ: (Ctx.t, Typ.t, list(Typ.t)) => option(Typ.t);
 let without_inserted_casts: Pat.t => Pat.t;
 let ascribe_branch:
@@ -145,6 +168,13 @@ let fold_patterns_with_modes:
     list(Info.pat),
     list(Pat.t),
   );
+/* Whether a module's members that the expected signature does not list are left
+   out ([ModuleHelpers.fits]). */
+type leaves_out =
+  | Nothing
+  | At_signature
+  | If_written_out(Sig.holes);
+
 module type ExpressionStatics = {
   let uexp_to_info_map:
     (
@@ -173,9 +203,11 @@ module type ExpressionStatics = {
       ~message: Message.t=?,
       ~label_inference: option(Info.label_inference(Info.exp))=?,
       ~inferred_label: option(string)=?,
+      ~cls: Cls.t=?,
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,
+      ~leaves_out: leaves_out=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

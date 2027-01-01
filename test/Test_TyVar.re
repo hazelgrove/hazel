@@ -35,6 +35,31 @@ let law = (name, arb, holds) =>
 let tests = (
   "TyVar",
   [
+    Alcotest.test_case(
+      "test expectations distinguish the outer and inner binder of the same name",
+      `Quick,
+      () => {
+        let a = TyVar.at("a", Binder(Id.mk()));
+        let b = TyVar.at("a", Binder(Id.mk()));
+        let c = TyVar.at("a", Binder(Id.mk()));
+        let var = x => Typ.temp(Var(x));
+        let binder = x => TPat.temp(Var(x));
+        let bind = (x, t) => Typ.temp(Poly(binder(x), t));
+        let poly = (x, y) => bind(x, bind(b, var(y)));
+        let term = t => Exp.temp(Asc(Exp.temp(Var("v")), t));
+        let fn = (x, e) => Exp.temp(TypFun(binder(x), e, None));
+        let nested = x => fn(a, fn(b, term(var(x))));
+        let same = Test_Statics_Prelude.typ_equal;
+        let result = Alcotest.equal(Test_Evaluator_Prelude.testable_exp());
+        let check = Alcotest.check(Alcotest.bool);
+        let outer = poly(a, a);
+        let inner = poly(a, b);
+        check("bound type", false, same(outer, inner));
+        check("corresponding binders", true, same(outer, poly(c, c)));
+        check("ascription", false, result(term(outer), term(inner)));
+        check("type functions", false, result(nested(a), nested(b)));
+      },
+    ),
     law(
       "equal variables hash alike",
       QCheck.pair(arb_tyvar, arb_tyvar),

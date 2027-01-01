@@ -1,3 +1,5 @@
+let invocations:
+  (~refractors: list((Id.t, Refractors.entry))=?, Segment.t) => Segment.t;
 let measured_no_projectors: Segment.t => Measured.t;
 let of_segment:
   (
@@ -24,7 +26,9 @@ type copied = {
   is_whole: bool,
 };
 /* [shown]: the zipper holds a result, not a program (see CutTypes). */
-let copied: (~holes: string=?, ~shown: bool, ZipperBase.t) => copied;
+let copied:
+  (~holes: string=?, ~concave_holes: string=?, ~shown: bool, ZipperBase.t) =>
+  copied;
 let of_zipper:
   (
     ~holes: string=?,

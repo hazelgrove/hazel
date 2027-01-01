@@ -14,6 +14,19 @@ let accepted = (name, program) =>
     check(list(string), "no static errors", [], errors(program))
   );
 
+let stopped = (name, program) =>
+  test_case(name, `Quick, () =>
+    check(
+      bool,
+      "the comparison is stopped, and says so",
+      true,
+      List.exists(
+        errors(program),
+        ~f=String.is_substring(~substring="Hazel stopped comparing them"),
+      ),
+    )
+  );
+
 let rejected = (~speed=`Quick, name, program) =>
   test_case(name, speed, () =>
     check(bool, "a static error", false, List.is_empty(errors(program)))
@@ -30,50 +43,221 @@ let two_lists = (~aliases="", n, o, ty) =>
     ty,
   );
 
-/* Two chains of [depth] families, each a list that holds the one before it
-   twice, equal but for the entries of the first. */
-let two_chains = (~depth: int): (Ctx.t, Typ.t, Typ.t) => {
-  let family = (name, entry, i) => {
-    let entries =
-      i == 0
-        ? entry : Printf.sprintf("%s%d(a), %s%d(a)", name, i - 1, name, i - 1);
-    Printf.sprintf(
-      "type %s%d(a) = + Nil + Cons(%s, %s%d(a)) in ",
-      name,
-      i,
-      entries,
-      name,
-      i,
-    );
-  };
-  let chain = (name, entry) =>
-    String.concat(List.init(depth, ~f=family(name, entry)));
-  let ctx =
-    Test_Evaluator_Prelude.parse_exp(
-      chain("A", "Int") ++ chain("B", "?") ++ "1",
+/* Two chains of families. Each holds two copies of the preceding
+   one, so comparing them by unfolding can take exponential work. */
+let two_chains = (~depth: int, left, right): (Ctx.t, Typ.t, Typ.t) => {
+  let chain = (letter, family) => {
+    let name = i => letter ++ Int.to_string(i);
+    List.init(
+      depth,
+      ~f=i => {
+        let entry = (leaf, arg) =>
+          if (i == 0) {
+            leaf;
+          } else {
+            let prev = name(i - 1) ++ "(" ++ arg ++ ")";
+            prev ++ ", " ++ prev;
+          };
+        "type " ++ name(i) ++ "(a) = " ++ family(name(i), entry) ++ " in ";
+      },
     )
-    |> StandaloneProgram.statics_and_elab
-    |> fst
-    |> Id.Map.data
-    |> List.find_map(~f=info =>
-         switch (info) {
-         | Info.InfoExp({ user_term: { term: Atom(_), _ }, ctx, _ }) =>
-           Some(ctx)
-         /* Only the program's body has every type in scope. */
-         | _ => None
-         }
-       );
-  let last = name =>
-    IdTagged.FreshGrammar.Typ.typ_param_ap(
-      Var(TyVar.of_written(name ++ Int.to_string(depth - 1))) |> Typ.fresh,
-      Atom(Int) |> Typ.fresh,
-    );
-  (Option.value_exn(ctx), last("A"), last("B"));
+    |> String.concat;
+  };
+  let last = name => name ++ Int.to_string(depth - 1) ++ "(Int)";
+  Test_Statics_TypeEquality.pair_of(
+    chain("A", left)
+    ++ chain("B", right)
+    ++ "let x : ("
+    ++ last("A")
+    ++ ", "
+    ++ last("B")
+    ++ ") = ? in 1",
+  );
 };
+
+/* What a definition has at a place: `?`, a type, its parameter of that number, or a
+   list of one of these. Where a parameter is used at `?`, a tuple has an entry of
+   which it is said that it has no label, `(?)`. A `?` there does not say so. */
+type element =
+  | Hole
+  | Unlabeled_hole
+  | Base(string)
+  | Parameter(int)
+  | Items(element);
+
+let rec text = (names, element) =>
+  switch (element) {
+  | Hole => "?"
+  | Unlabeled_hole => "(?)"
+  | Base(name) => name
+  | Parameter(i) => List.nth_exn(names, i)
+  | Items(element) => "[" ++ text(names, element) ++ "]"
+  };
+let rec at = (args, element) =>
+  switch (element) {
+  | Hole
+  | Unlabeled_hole
+  | Base(_) => element
+  | Parameter(i) =>
+    switch (List.nth_exn(args, i)) {
+    | Hole => Unlabeled_hole
+    | arg => arg
+    }
+  | Items(element) => Items(at(args, element))
+  };
+let rec joined = (x, y): option(element) =>
+  switch (x, y) {
+  | (Hole, it)
+  | (it, Hole)
+  | (Unlabeled_hole, it)
+  | (it, Unlabeled_hole) => Some(it)
+  | (Base(x), Base(y)) => Option.some_if(String.equal(x, y), Base(x))
+  | (Items(x), Items(y)) =>
+    Option.map(joined(x, y), ~f=element => Items(element))
+  | (Parameter(i), Parameter(j)) => Option.some_if(i == j, Parameter(i))
+  | (Base(_) | Parameter(_), Items(_) | Parameter(_))
+  | (Items(_), Base(_) | Parameter(_))
+  | (Parameter(_), Base(_)) => None
+  };
+
+/* `type T(a, b) = + N + C((..)) + D(T(b, a))`, used at two arguments. */
+type family = {
+  parameters: list(string),
+  payload: list(element),
+  swaps: bool,
+  args: list(element),
+};
+
+let sum = (names, payload, next) =>
+  Printf.sprintf(
+    "+ N + C((%s)) + D(%s)",
+    String.concat(~sep=", ", List.map(payload, ~f=text(names))),
+    next,
+  );
+let use = (name, args) =>
+  name ++ "(" ++ String.concat(~sep=", ", args) ++ ")";
+let define = (name, { parameters, payload, swaps, _ }) =>
+  Printf.sprintf(
+    "type %s = %s in ",
+    use(name, parameters),
+    sum(
+      parameters,
+      payload,
+      use(name, swaps ? List.rev(parameters) : parameters),
+    ),
+  );
+let used = (name, { args, _ }) => use(name, List.map(args, ~f=text([])));
+
+/* What C has at an even depth, and at an odd one. */
+let layers = ({ payload, swaps, args, _ }) =>
+  List.map([args, swaps ? List.rev(args) : args], ~f=args =>
+    List.map(payload, ~f=at(args))
+  );
+
+/* The join, layer by layer, as a type without parameters. */
+let join_of_layers = (t, u) =>
+  List.map2_exn(layers(t), layers(u), ~f=(xs, ys) =>
+    Option.all(List.map2_exn(xs, ys, ~f=joined))
+  )
+  |> Option.all
+  |> Option.map(
+       ~f=
+         fun
+         | [even, odd] =>
+           "type J = " ++ sum([], even, sum([], odd, "J")) ++ " in "
+         | _ => fail("a family has two layers"),
+     );
+
+let gen_families = rs => {
+  let one_of = xs => QCheck.Gen.oneof_list(xs, rs);
+  let base = () => one_of([Hole, Base("Int"), Base("Int"), Base("Bool")]);
+  let width = one_of([1, 2, 3]);
+  let family = parameters => {
+    parameters,
+    payload:
+      List.init(width, ~f=_ =>
+        switch (QCheck.Gen.int_bound(5, rs)) {
+        | 0 => Items(Parameter(one_of([0, 1])))
+        | 1 => base()
+        | 2 => Hole
+        /* 3, 4 and 5 */
+        | _ => Parameter(one_of([0, 1]))
+        }
+      ),
+    swaps: QCheck.Gen.bool(rs),
+    args: [base(), base()],
+  };
+  let t = family(["a", "b"]);
+  (t, family(one_of([["a", "b"], ["b", "a"], ["b", "c"], ["c", "d"]])));
+};
+
+let program_of = ((t, u)) =>
+  define("T", t)
+  ++ define("U", u)
+  ++ Option.value(join_of_layers(t, u), ~default="type J = Int in ")
+  ++ Printf.sprintf(
+       "let x : ((%s, %s), J) = ? in 0",
+       used("T", t),
+       used("U", u),
+     );
+
+let neither = QuickAndSlow.aim(~minimum=100, "joins that are neither type");
+
+/* RULE. The join of `D(s)` and `E(t)` is that of what they unfold to: a parameter
+   stands for the argument of its own definition. So it has no name of a parameter,
+   and at a place where one of the two has `?` it says what the other does. */
+let joins_by_layers = families => {
+  let (t, u) = families;
+  let (ctx, both, expected) =
+    Test_Statics_TypeEquality.pair_of(program_of(families));
+  let (a, b) =
+    switch (Typ.term_of(Typ.strip_wrappers(both))) {
+    | Prod([a, b]) => TupleEntry.(value(a), value(b))
+    | _ => QCheck.Test.fail_report("not a pair")
+    };
+  let holds = (a, b) =>
+    switch (
+      Typ.meet_all(~empty=Typ.temp(Unknown(Internal)), ctx, [a, b]),
+      join_of_layers(t, u),
+    ) {
+    | (None, None) => true
+    | (Some(ty), Some(_)) =>
+      let says_all = (x, y) => Typ.is_more_precise(ctx, x, y);
+      if (!says_all(a, b) && !says_all(b, a)) {
+        QuickAndSlow.reach(neither);
+      };
+      let known = Typ.free_vars(a) @ Typ.free_vars(b);
+      List.for_all(
+        Typ.free_vars(ty),
+        ~f=List.mem(known, ~equal=TyVar.equal),
+      )
+      && says_all(ty, expected)
+      && says_all(expected, ty)
+      || QCheck.Test.fail_reportf("joined to %s", Typ.pretty_print(ty));
+    | (Some(ty), None) =>
+      QCheck.Test.fail_reportf(
+        "joined, though they differ, to %s",
+        Typ.pretty_print(ty),
+      )
+    | (None, Some(_)) => QCheck.Test.fail_report("not joined")
+    };
+  holds(a, b) && holds(b, a);
+};
+
+let join_laws =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=2000,
+    ~aims=[neither],
+    "the join of two recursive definitions is that of what they unfold to",
+    QCheck.make(gen_families, ~print=program_of),
+    joins_by_layers,
+  );
 
 let tests = (
   "Statics.FamilyMeet",
-  [
+  join_laws
+  @ [
     /* 2254/F201: one family, its head written in two ways. */
     accepted(
       "a payload named by an alias",
@@ -111,13 +295,21 @@ let tests = (
         "Bool",
       ),
     ),
-    /* The same lists, but no step of the comparison finds it out: the bound
-       ends it, on the side that rejects. */
-    rejected(
+    /* At arbitrary a the two definitions meet again after two steps. */
+    /* Two definitions whose parameter grows, equal at every argument. */
+    stopped(
       "one family, its recursive call written out once in the other",
       two_lists(
         "N((a, a))",
         "+ Nil + Cons((a, a), O(((a, a), (a, a))))",
+        "Int",
+      ),
+    ),
+    rejected(
+      "a step written out with the wrong second argument",
+      two_lists(
+        "N((a, a))",
+        "+ Nil + Cons((a, a), O(((a, a), (a, Int))))",
         "Int",
       ),
     ),
@@ -149,7 +341,9 @@ let tests = (
       "two chains of families, their heads compared once a pair",
       `Quick,
       () => {
-        let (ctx, a, b) = two_chains(~depth=7);
+        let family = (leaf, name, entry) =>
+          "+ Nil + Cons(" ++ entry(leaf, "a") ++ ", " ++ name ++ "(a))";
+        let (ctx, a, b) = two_chains(~depth=7, family("Int"), family("?"));
         let before = IdTagged.built^;
         check(bool, "they meet", true, Typ.is_consistent(ctx, a, b));
         let built = IdTagged.built^ - before;
@@ -159,6 +353,94 @@ let tests = (
           Printf.sprintf("%d nodes built", built),
           true,
           built < 6000,
+        );
+      },
+    ),
+    test_case(
+      "definitions in a chain, each unrolled an extra step",
+      `Quick,
+      () => {
+        let layer = (entry, next) =>
+          "+ Z + C(" ++ entry ++ ") + D(" ++ next ++ ")";
+        let one = (name, entry) => layer(entry("a", "a"), name ++ "([a])");
+        let twice = (leaf, name, entry) =>
+          layer(
+            entry("a", "a"),
+            layer(entry(leaf, "[a]"), name ++ "([[a]])"),
+          );
+        let compare = (~depth, leaf, expected: Compare.answer) => {
+          let (ctx, a, b) = two_chains(~depth, one, twice(leaf));
+          let before = TypWalk.work^;
+          let answer = Typ.compare(ctx, a, b);
+          let work = TypWalk.work^ - before;
+          check(bool, leaf, true, Poly.equal(answer, expected));
+          check(
+            bool,
+            Printf.sprintf("%d steps", work),
+            true,
+            work < 100_000,
+          );
+        };
+        /* As the parameter grows, equal ones are not told, nor is what they
+           differ in where it is further away than the limit. */
+        compare(~depth=13, "[a]", Stopped);
+        compare(~depth=13, "a", Stopped);
+        compare(~depth=2, "a", No);
+      },
+    ),
+    test_case(
+      "one unrolling says less about a payload",
+      `Quick,
+      () => {
+        let stopped = src => {
+          let (ctx, a, b) = Test_Statics_TypeEquality.pair_of(src);
+          let is = (a, b) => Poly.equal(Typ.compare(ctx, a, b), Stopped);
+          check(bool, "meet", true, is(a, b));
+          check(bool, "swapped", true, is(b, a));
+          check(bool, "more", false, Typ.is_more_precise(ctx, a, b));
+          check(bool, "less", false, Typ.is_more_precise(ctx, b, a));
+        };
+        stopped(
+          "type F(a) = + Z + C(a) + D(F([a])) in type G(a) = + Z + C(a) + D(+ Z + C(?) + D(G([[a]]))) in let x : (F(Int), G(Int)) = ? in 0",
+        );
+        stopped(
+          "type F(a) = (x=(a, F([a])..x), b=a) in type G(a) = (y=(a, (?, G([[a]])..y)), u=Bool) in let x : (F(Int)..x, G(Int)..y) = ? in 0",
+        );
+      },
+    ),
+    rejected(
+      "a hole in one step does not hide a different argument two steps later",
+      two_lists("N([a])", "+ Nil + Cons(?, O([a]))", "Int"),
+    ),
+    test_case(
+      "a binder inside a repeated argument can change its name",
+      `Quick,
+      () => {
+        let (ctx, left, right) =
+          Test_Statics_TypeEquality.pair_of(
+            "type A = (A, ?) in type B(a) = (B(B(Int)), a) in let x : (A, B(Int)) = ? in 0",
+          );
+        let forms = t => [t, Typ.normalize(ctx, t)];
+        List.iter(forms(left), ~f=a =>
+          List.iter(
+            forms(right),
+            ~f=b => {
+              check(bool, "meet", true, Typ.is_consistent(ctx, a, b));
+              check(bool, "swapped", true, Typ.is_consistent(ctx, b, a));
+              check(
+                bool,
+                "B refines A",
+                true,
+                Typ.is_more_precise(ctx, b, a),
+              );
+              check(
+                bool,
+                "a hole in A",
+                false,
+                Typ.equal_up_to_aliases(ctx, a, b),
+              );
+            },
+          )
         );
       },
     ),
@@ -176,7 +458,6 @@ let tests = (
           );
         let meet = (a, b) =>
           ConstructorMap.meet(
-            ~size=Fn.id,
             Int.equal,
             (_, _) => fail("met a payload"),
             sum(a),
