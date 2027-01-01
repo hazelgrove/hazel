@@ -666,7 +666,12 @@ module Local = {
           oversized ? String.prefix(code, note_bytes) : code,
         );
       let parts = oversized ? List.drop_last_exn(parts) : parts;
-      Form.exposed_tokens(parts)
+      /* The last part can be an unfinished literal containing spaces
+         and keywords. Only runs of code can introduce binders. */
+      List.concat_map(parts, ~f=part =>
+        Token.is_quote_delim(String.prefix(part, 1))
+          ? [part] : Form.exposed_tokens([part])
+      )
       |> List.filter(~f=part => !Token.is_secondary(part) && part != "\r");
     };
 

@@ -4755,6 +4755,17 @@ let paste_funnel_tests = (
       },
     ),
     test_case(
+      "keywords inside unfinished literals are not binders", `Quick, () =>
+      List.iter(["\"let eval", "`let eval"], ~f=code =>
+        check(
+          option(string),
+          code,
+          None,
+          CompositionGo.Local.PerformUtils.find_reserved_binder(code),
+        )
+      )
+    ),
+    test_case(
       "missing binder before = or -> does not flag body keywords as reserved binders",
       `Quick,
       () =>
