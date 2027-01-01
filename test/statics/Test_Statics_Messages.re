@@ -581,6 +581,7 @@ let names_both_types = source => {
       | Some(NoMeet(_)) =>
         both(Haz3lcore.ErrorPrint.string_of_marks(info, marks))
         && List.exists(statuses(info), ~f=at_cursor)
+      /* Only NoMeet errors are checked by this property. */
       | _ => false
       };
     },
