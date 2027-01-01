@@ -1135,29 +1135,13 @@ module View = {
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };
-    /* the slide program's dynamics, at the inspector's right end */
+    /* the active slide's dynamics, at the inspector's right end */
     let dynamics =
-      switch (editors) {
-      | Scratch(m)
-      | Documentation(m) =>
-        switch (List.nth(m.scratchpads, m.current)) {
-        | Some({ kind: Code({ editor, _ }), dormant: false, _ })
-            when globals.settings.core.dynamics =>
-          let tail = globals.settings.tail_probe;
-          Some(
-            CellEditor.View.dynamics(
-              ~tail,
-              ~toggle_tail=inject(Globals(Set(TailProbe))),
-              editor,
-            ),
-          );
-        | Some({ kind: Code(_) | Drv(_), _ })
-        | None => None
-        }
-      | Config(_)
-      | Tutorial(_)
-      | Exercises(_) => None
-      };
+      Editors.View.dynamics(
+        ~globals,
+        ~toggle_tail=inject(Globals(Set(TailProbe))),
+        editors,
+      );
     let bottom_bar = CursorInspector.view(~globals, ~dynamics?, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =

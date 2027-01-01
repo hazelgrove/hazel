@@ -368,10 +368,7 @@ module Update = {
               );
             let* new_editor =
               // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-              {
-                ...cell.editor,
-                editor,
-              }
+              CellEditor.Model.with_editor(editor, cell).editor
               |> CodeSelectable.Update.update(~settings, action);
             {
               ...model,
@@ -474,27 +471,22 @@ module Update = {
         stitched_elabs,
       );
 
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=DerivationExercise.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            DerivationExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
+    let ticket_of =
+      EvalRequest.request(
+        worker_request^,
+        ~pos_of_key=DerivationExercise.pos_of_key,
+        ~dispatch=(pos, action) =>
+        schedule_action(Editor(pos, ResultAction(action)))
+      );
+    let cells =
+      DerivationExercise.map_stitched(
+        (pos, cell) =>
+          CellEditor.Model.with_asked(
+            ticket_of(DerivationExercise.key_for_statics(pos)),
+            cell,
           ),
-    );
+        cells,
+      );
     /* The cells have calculated the editors that they were given above. */
     let editors =
       DerivationExercise.unstitch(

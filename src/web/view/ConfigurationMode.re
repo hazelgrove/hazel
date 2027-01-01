@@ -494,17 +494,12 @@ module Update = {
         ~stitch=Fn.id,
         ed,
       );
-    let dispatch = (_key, action) =>
-      schedule_action(CellAction(ResultAction(action)));
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=Fn.id,
-      ~dispatch,
-      ~on_timeout=
-        List.iter(~f=((key, _)) =>
-          dispatch(key, UpdateResult(ResultFail(Timeout)))
-        ),
-    );
+    let ticket_of =
+      EvalRequest.request(
+        worker_request^, ~pos_of_key=Fn.id, ~dispatch=(_key, action) =>
+        schedule_action(CellAction(ResultAction(action)))
+      );
+    let new_ed = CellEditor.Model.with_asked(ticket_of(""), new_ed);
     let model = {
       ...model,
       configs:

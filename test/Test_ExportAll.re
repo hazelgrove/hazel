@@ -603,6 +603,34 @@ let malformed_share = () =>
     );
   });
 
+let reject_invalid_scratchpad_import = () => {
+  let editor =
+    CellEditor.Model.mk(
+      Haz3lcore.Editor.Model.mk(~root=Exp, Test_TailProbe.zipper("42")),
+    );
+  let pad = ScratchMode.Scratchpad.mk_code(~name="Scratchpad 1", ~editor, ());
+  let model: ScratchMode.Model.t = {
+    scratchpads: [pad],
+    current: 0,
+  };
+  let full_settings = Settings.Model.init;
+  let try_import = data => {
+    let updated =
+      ScratchMode.Update.update(
+        ~settings=full_settings,
+        ~schedule_action=_ => (),
+        ~is_documentation=false,
+        FinishImportScratchpad(Some(data)),
+        model,
+      );
+    check_current("Scratchpad 1", "42", updated.model);
+  };
+  try_import("((not a valid scratchpad");
+  try_import(
+    "((editor ((zipper ((format 1) (text \"1\"))))) (result ((stepper ()) (theorems ((thm_map ()))))))",
+  );
+};
+
 let tests = (
   "ExportAll",
   share_roundtrip
@@ -662,6 +690,11 @@ let tests = (
       "saved editors require the current version",
       `Quick,
       reject_old_editors,
+    ),
+    test_case(
+      "importing a malformed or old scratchpad leaves the slide intact",
+      `Quick,
+      reject_invalid_scratchpad_import,
     ),
     test_case(
       "Share on a derivation slide removes the share params",

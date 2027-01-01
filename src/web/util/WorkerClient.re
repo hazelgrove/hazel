@@ -32,12 +32,32 @@ let worker_coverage = (): list(string) =>
   Option.to_list(live_coverage^) @ retired_coverage^;
 
 let next_request_id = ref(0);
-/* The worker can finish while its acknowledgement is still queued.
-   A request is live until the page consumes the final message (even
-   if it drops it), cancels it, or sends a newer request. */
-let finished_through = ref(0);
-let abandoned = id => id < next_request_id^ || id <= finished_through^;
-let consumed = id => finished_through := max(id, finished_through^);
+/* Each queued cell evaluation gets a unique ticket, live until its final
+   Answer is consumed, another request supersedes its key, or cancel()
+   drops all in-flight work. Carrying an unchanged key in `supersede`
+   leaves its ticket live so multi-cell batches never spuriously retry. */
+let next_ticket = ref(0);
+let live_tickets: Hashtbl.t(int, unit) =
+  Hashtbl.create(~size=16, (module Int));
+let key_tickets: Hashtbl.t(string, int) =
+  Hashtbl.create(~size=16, (module String));
+let issue_tickets = (batch: Request.batch): list((key, int)) =>
+  List.map(
+    batch,
+    ~f=((key, _)) => {
+      Option.iter(
+        Hashtbl.find(key_tickets, key),
+        ~f=Hashtbl.remove(live_tickets),
+      );
+      next_ticket := next_ticket^ + 1;
+      let id = next_ticket^;
+      Hashtbl.set(live_tickets, ~key=id, ~data=());
+      Hashtbl.set(key_tickets, ~key, ~data=id);
+      (key, id);
+    },
+  );
+let abandoned = id => !Hashtbl.mem(live_tickets, id);
+let consumed = id => Hashtbl.remove(live_tickets, id);
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
@@ -147,7 +167,8 @@ let fail_latest = latest => {
  * abandoned request; client-side with_latest ignores its messages. A
  * subsequent request() posts Evaluate and the server abandons stale slices. */
 let cancel = (): unit => {
-  consumed(next_request_id^);
+  Hashtbl.clear(live_tickets);
+  Hashtbl.clear(key_tickets);
   clear_timeouts();
   latest_request := None;
 };

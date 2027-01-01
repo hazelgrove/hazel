@@ -396,6 +396,13 @@ module Update = {
         current: model.current,
         exercises: new_exercises,
       };
+    | (
+        _,
+        Exercise(
+          Editor(_, ResultAction(Answer(_, _)) | DrawerRows(_, _)),
+        ),
+      ) =>
+      model |> return_quiet
     | (_, Exercise(_)) => model |> raise_invalid_action
     | (Theorem(ex), TheoremExercise(action)) =>
       let* new_current =
@@ -414,6 +421,15 @@ module Update = {
         current: model.current,
         exercises: new_exercises,
       };
+    | (
+        _,
+        TheoremExercise(
+          Prelude(ResultAction(Answer(_, _)) | DrawerRows(_, _)) |
+          Lemmas(ResultAction(Answer(_, _)) | DrawerRows(_, _)) |
+          Theorem(ResultAction(Answer(_, _)) | DrawerRows(_, _)),
+        ),
+      ) =>
+      model |> return_quiet
     | (_, TheoremExercise(_)) => model |> raise_invalid_action
     | (Derivation(ex), Derivation(action)) =>
       let* new_current =
@@ -433,6 +449,13 @@ module Update = {
         current: model.current,
         exercises: new_exercises,
       };
+    | (
+        _,
+        Derivation(
+          Editor(_, ResultAction(Answer(_, _)) | DrawerRows(_, _)),
+        ),
+      ) =>
+      model |> return_quiet
     | (_, Derivation(_)) => model |> raise_invalid_action
     | (Code(_) | Derivation(_) | Theorem(_), ResetExercise) =>
       /* Rebuild the current exercise from its registered spec, whatever

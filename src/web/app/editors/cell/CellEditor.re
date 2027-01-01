@@ -72,6 +72,18 @@ module Model = {
       ),
   };
 
+  let with_asked = (asked: option(int), cell: t): t =>
+    switch (asked) {
+    | None => cell
+    | Some(_) => {
+        ...cell,
+        result: {
+          ...cell.result,
+          asked,
+        },
+      }
+    };
+
   /* One drawer holds every proof on its line. A folded line has none,
      even though its proof steps are kept for when it opens again. */
   let mounted_proofs = (model: t) =>
@@ -138,10 +150,30 @@ module Update = {
         /* Only the cell that received the step knows which opening
            should follow it when the page has its new rows. */
         scroll:
-          switch (action, model.editor.editor.syntax.drawers.steps) {
-          | (ProbeStepperAction(a), Some(d)) when ProbeSteps.steps(a) =>
-            NewStep(d.owner)
-          | _ => updated.scroll
+          switch (action) {
+          | ProbeStepperAction(a) when ProbeSteps.steps(a) =>
+            switch (model.editor.editor.syntax.drawers.steps) {
+            | Some(d) => NewStep(d.owner)
+            | None => updated.scroll
+            }
+          | TheoremsAction(TheoremUpdate(id, a)) when ProbeSteps.steps(a) =>
+            model.editor.editor.syntax.drawers.proofs
+            |> Id.Map.data
+            |> List.find(~f=(d: CachedSyntax.drawer(_)) =>
+                 List.mem(d.content, id, ~equal=Id.equal)
+               )
+            |> Option.value_map(~default=updated.scroll, ~f=d =>
+                 NewStep(d.CachedSyntax.owner)
+               )
+          | ProbeStepperAction(_)
+          | TheoremsAction(_)
+          | ToggleStepper
+          | StepperAction(_)
+          | EvalEditorAction(_)
+          | UpdateResult(_)
+          | Answer(_, _)
+          | StartStreamingEval
+          | MergeStreamingEval(_) => updated.scroll
           },
         recalculate: updated.recalculate || needs_recalc,
         model: {

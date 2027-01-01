@@ -103,6 +103,13 @@ module View: {
       Model.t
     ) =>
     list(Virtual_dom.Vdom.Node.t);
+  let dynamics:
+    (
+      ~globals: Globals.t,
+      ~toggle_tail: Virtual_dom__.Effect.t(unit),
+      Model.t
+    ) =>
+    option(Util.WebUtil.Node.t);
   let file_menu:
     (
       ~globals: Globals.t,

@@ -288,6 +288,78 @@ module Update = {
     // Exercises
     | Exercises(ExercisesMode.Update.t);
 
+  /* Extract any cell-level action carried by a mode action, exhaustively so
+     new modes or cell-carrying actions must be classified here. */
+  let cell_action_of = (action: t): option(CellEditor.Update.t) =>
+    switch (action) {
+    | Scratch(CellAction(a))
+    | Scratch(DrvAction(Editor(_, a))) => Some(a)
+    | Scratch(
+        RefreshStatics | AgentAction(_) |
+        DrvAction(MapEditor(_) | Instructor(_) | Refresh | RefreshStatics) |
+        SwitchSlide(_) |
+        ResetCurrent |
+        InitImportScratchpad(_) |
+        FinishImportScratchpad(_) |
+        Export |
+        Encode |
+        AddSlide |
+        AddDrvSlide |
+        RenameSlide |
+        DeleteSlide,
+      ) =>
+      None
+    | Configuration(CellAction(a)) => Some(a)
+    | Configuration(SwitchConfig(_) | ResetCurrent | RefreshStatics) => None
+    | Tutorial(Tutorial(Editor(_, a))) => Some(a)
+    | Tutorial(
+        SwitchExercise(_) |
+        Tutorial(
+          RefreshStatics | ResetEditor(_) | ResetTutorial | MoveToNextExercise |
+          MoveToPrevExercise |
+          Change_report_view,
+        ) |
+        ExportModule |
+        ExportSubmission |
+        ExportTransitionary,
+      ) =>
+      None
+    | Exercises(Exercise(Editor(_, a)))
+    | Exercises(Derivation(Editor(_, a)))
+    | Exercises(TheoremExercise(Prelude(a) | Lemmas(a) | Theorem(a))) =>
+      Some(a)
+    | Exercises(
+        SwitchExercise(_) |
+        Exercise(RefreshStatics | ResetEditor(_) | Instructor(_)) |
+        Derivation(MapEditor(_) | Instructor(_) | Refresh | RefreshStatics) |
+        TheoremExercise(Instructor(_) | RefreshStatics) |
+        ResetExercise |
+        ExportModule |
+        ExportSubmission |
+        ExportTransitionary,
+      ) =>
+      None
+    | SwitchMode(_)
+    | ShowConfig(_) => None
+    };
+
+  let is_cross_mode_droppable = (action: t): bool =>
+    switch (cell_action_of(action)) {
+    | Some(ResultAction(Answer(_, _)) | DrawerRows(_, _)) => true
+    | Some(
+        MainEditor(_) |
+        ResultAction(
+          ToggleStepper | StepperAction(_) | ProbeStepperAction(_) |
+          EvalEditorAction(_) |
+          UpdateResult(_) |
+          StartStreamingEval |
+          MergeStreamingEval(_) |
+          TheoremsAction(_),
+        ),
+      )
+    | None => false
+    };
+
   let update_model =
       (
         ~globals: Globals.t,
@@ -298,10 +370,30 @@ module Update = {
       ) => {
     /* A final message leaves the queue once, even if undo has replaced
        the cell or mode. Redo cannot wait for that message again. */
-    switch (action) {
-    | Scratch(CellAction(ResultAction(Answer(id, UpdateResult(_))))) =>
+    switch (cell_action_of(action)) {
+    | Some(ResultAction(Answer(id, UpdateResult(_)))) =>
       WorkerClient.consumed(id)
-    | _ => ()
+    | Some(
+        MainEditor(_) | DrawerRows(_, _) |
+        ResultAction(
+          ToggleStepper | StepperAction(_) | ProbeStepperAction(_) |
+          EvalEditorAction(_) |
+          UpdateResult(_) |
+          StartStreamingEval |
+          MergeStreamingEval(_) |
+          TheoremsAction(_) |
+          Answer(
+            _,
+            ToggleStepper | StepperAction(_) | ProbeStepperAction(_) |
+            EvalEditorAction(_) |
+            StartStreamingEval |
+            MergeStreamingEval(_) |
+            TheoremsAction(_) |
+            Answer(_, _),
+          ),
+        ),
+      )
+    | None => ()
     };
     switch (action, model) {
     | (Scratch(action), Scratch(m)) =>
@@ -352,7 +444,7 @@ module Update = {
           m,
         );
       Model.Exercises(m');
-    | (Scratch(CellAction(ResultAction(Answer(_, _)))), _) =>
+    | (action, _) when is_cross_mode_droppable(action) =>
       model |> return_quiet
     | (Tutorial(_), Exercises(_))
     | (Tutorial(_), Scratch(_))
@@ -745,6 +837,18 @@ module View = {
         ~inject_explainthis: ExplainThisUpdate.update => 'b,
         m,
       )
+    };
+
+  /* The active cell's bottom-bar dynamics (status line and tail-probe toggle),
+     for modes whose cells show results in the bar rather than an inline footer. */
+  let dynamics =
+      (~globals: Globals.t, ~toggle_tail, editors: Model.t): option(Node.t) =>
+    switch (editors) {
+    | Scratch(m)
+    | Documentation(m) => ScratchMode.View.dynamics(~globals, ~toggle_tail, m)
+    | Config(_)
+    | Tutorial(_)
+    | Exercises(_) => None
     };
 
   let file_menu = (~globals, ~inject, editors: Model.t) =>

@@ -42,7 +42,26 @@ let old_blob = () => {
   );
 };
 
+let show_settings_not_edit = () => {
+  let updated =
+    Settings.Update.update(
+      ~mode=Scratch,
+      ~tutorial_reference_available=false,
+      ~action=Evaluation(ShowSettings),
+      ~settings=Settings.Model.init,
+    );
+  check(bool, "ShowSettings is not an edit", false, updated.is_edit);
+  check(bool, "ShowSettings is not historic", false, updated.historic);
+};
+
 let tests = (
   "SettingsPanel",
-  [test_case("settings saved before the panel load", `Quick, old_blob)],
+  [
+    test_case("settings saved before the panel load", `Quick, old_blob),
+    test_case(
+      "toggling stepper settings is not an edit",
+      `Quick,
+      show_settings_not_edit,
+    ),
+  ],
 );

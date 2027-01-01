@@ -246,6 +246,7 @@ module Update = {
         },
       })
     | DeleteBuggyImplementation(i) =>
+      WorkerClient.cancel();
       let editors =
         CodeExercise.delete_buggy_impl({ eds: model.editors }, i).eds;
       Updated.return({
@@ -371,10 +372,14 @@ module Update = {
       | Some(action) =>
         let editor =
           CodeExercise.main_editor_of_state(~selection=pos, model.editors);
+        let cell =
+          switch (CodeExercise.get_stitched(pos, model.cells)) {
+          | cell_editor => cell_editor
+          | exception (Failure(_)) => CellEditor.Model.mk(editor)
+          };
         let* new_editor =
           // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-          editor
-          |> CodeSelectable.Model.mk
+          CellEditor.Model.with_editor(editor, cell).editor
           |> CodeSelectable.Update.update(~settings, action);
         {
           ...model,
@@ -472,27 +477,22 @@ module Update = {
         model.cells,
       );
 
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=CodeExercise.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            CodeExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
+    let ticket_of =
+      EvalRequest.request(
+        worker_request^,
+        ~pos_of_key=CodeExercise.pos_of_key,
+        ~dispatch=(pos, action) =>
+        schedule_action(Editor(pos, ResultAction(action)))
+      );
+    let cells =
+      CodeExercise.map_stitched(
+        (pos, cell) =>
+          CellEditor.Model.with_asked(
+            ticket_of(CodeExercise.key_for_statics(pos)),
+            cell,
           ),
-    );
+        cells,
+      );
 
     /* The cells have calculated the editors that they were given above. */
     let editors =

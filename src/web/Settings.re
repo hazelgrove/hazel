@@ -232,6 +232,54 @@ module Update = {
         ~settings: Model.t,
       )
       : Updated.t(Model.t) => {
+    let is_edit =
+      switch (action) {
+      | SampleStickyInPlace
+      | Evaluation(ShowSettings) => false
+      | Evaluation(
+          ShowRecord | ForceShowRecord | EnableProof | ShowCaseClauses |
+          ShowFnBodies |
+          ShowAscriptionSteps |
+          ShowAscriptions |
+          ShowCaseSteps |
+          ShowFixpoints |
+          ShowLookups |
+          ShowFilters |
+          ShowHiddenSteps |
+          ProjectTables,
+        )
+      | Captions
+      | SecondaryIcons
+      | Statics
+      | Dynamics
+      | ProbeAll
+      | AutoReindent
+      | FormatShortcut(_)
+      | SelectionChunkiness
+      | Assist
+      | Elaborate
+      | Benchmark
+      | ContextInspector
+      | InstructorMode
+      | ShowLogPanel
+      | ShowDebugPanel
+      | Sidebar(_)
+      | ExplainThis(_)
+      | DisplayWarnings
+      | ShowImplicitQuantifiers
+      | FlipAnimations
+      | CompletionDisplay(_)
+      | AutoprobeMode
+      | SetAutoprobe(_)
+      | ToggleLineNumbers
+      | ToggleRelativeLineNumbers
+      | CapUndoStack
+      | ShowRowLines
+      | ShowIncrementalDeco
+      | SetShortcutOverrides(_)
+      | SimpleIndication
+      | TailProbe => true
+      };
     (
       switch (action) {
       | Statics => {
@@ -639,19 +687,10 @@ module Update = {
     )
     |> Updated.return(
          ~scroll=Never,
-         /* The sample menu lives entirely in the view. Opening it
-            changes neither the program nor the owner of a measurement. */
-         ~is_edit=
-           switch (action) {
-           | SampleStickyInPlace => false
-           | _ => true
-           },
-         ~historic=
-           switch (action) {
-           | SampleStickyInPlace
-           | Evaluation(ShowSettings) => false
-           | _ => true
-           },
+         /* The sample menu and stepper settings live entirely in the view:
+            toggling them changes neither the program nor a drawer's owner. */
+         ~is_edit,
+         ~historic=is_edit,
        );
   };
 };

@@ -419,20 +419,17 @@ module Update = {
       | "theorem" => schedule_action(Theorem(ResultAction(action)))
       | _ => failwith("invalid key")
       };
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=Fn.id,
-      ~dispatch,
-      ~on_timeout=
-        List.iter(~f=((key, _)) =>
-          dispatch(key, UpdateResult(ResultFail(Timeout)))
-        ),
-    );
+    let ticket_of =
+      EvalRequest.request(worker_request^, ~pos_of_key=Fn.id, ~dispatch);
+    let prelude = CellEditor.Model.with_asked(ticket_of("prelude"), prelude);
+    let lemmas = CellEditor.Model.with_asked(ticket_of("lemmas"), lemmas);
+    let theorem = CellEditor.Model.with_asked(ticket_of("theorem"), theorem);
 
     {
       ...model,
       cells: {
-        ...model.cells,
+        prelude,
+        lemmas,
         theorem,
       },
     };

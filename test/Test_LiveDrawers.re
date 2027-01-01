@@ -1274,6 +1274,60 @@ module Replay = {
       true;
     });
 
+  /* Late DrawerRows from another mode must be dropped quietly. */
+  let cross_mode_drawer_rows = () => {
+    let globals = Globals.Model.init();
+    let blank_cell =
+      CellEditor.Model.mk(Editor.Model.mk(~root=Exp, Zipper.init()));
+    let scratch_model =
+      Editors.Model.Scratch(
+        ScratchMode.Model.{
+          scratchpads: [
+            ScratchMode.Scratchpad.mk_code(~name="S", ~editor=blank_cell, ()),
+          ],
+          current: 0,
+        },
+      );
+    let config_model =
+      Editors.Model.Config(
+        ConfigurationMode.Model.{
+          current: 0,
+          configs: [(ColorScheme, blank_cell)],
+        },
+      );
+    let owner = CachedSyntax.StepDrawer(Id.mk());
+    let check_quiet = (label, action, model) =>
+      try({
+        let updated =
+          Editors.Update.update(
+            ~globals,
+            ~schedule_action=_ => (),
+            ~schedule_global=_ => (),
+            action,
+            model,
+          );
+        require(label ++ ": quiet", !updated.recalculate);
+      }) {
+      | Updated.InvalidAction =>
+        Alcotest.fail(label ++ ": raised InvalidAction")
+      };
+    check_quiet(
+      "Scratch DrawerRows on Config",
+      Scratch(CellAction(DrawerRows(owner, 4))),
+      config_model,
+    );
+    check_quiet(
+      "Tutorial DrawerRows on Scratch",
+      Tutorial(Tutorial(Editor(YourImpl, DrawerRows(owner, 4)))),
+      scratch_model,
+    );
+    check_quiet(
+      "Exercises DrawerRows on Scratch",
+      Exercises(Exercise(Editor(Prelude, DrawerRows(owner, 4)))),
+      scratch_model,
+    );
+  };
+
   /* Undo can hide an unfinished cell. If its answer is spent while it
      is hidden, redo has to ask again and show the edited value. */
   let redo_after_answer = () =>
@@ -2641,6 +2695,11 @@ let tests = (
       "the same pin switches between inline and final",
       `Quick,
       Drawn.switch_pin,
+    ),
+    Alcotest.test_case(
+      "cross-mode late DrawerRows are dropped quietly",
+      `Quick,
+      Replay.cross_mode_drawer_rows,
     ),
   ],
 );

@@ -66,7 +66,7 @@ let unwatch = el => {
 };
 let follow_last_step = (owner, ()) =>
   Dom_html.document##querySelectorAll(
-    Js.string(".steps-drawer > .drawer-height"),
+    Js.string(":is(.steps-drawer, .proof-drawer) > .drawer-height"),
   )
   |> Dom.list_of_nodeList
   |> List.find(~f=el =>
@@ -75,7 +75,9 @@ let follow_last_step = (owner, ()) =>
        )
      )
   |> Option.bind(~f=el =>
-       Js.Opt.to_option(el##closest(Js.string(".steps-drawer")))
+       Js.Opt.to_option(
+         el##closest(Js.string(":is(.steps-drawer, .proof-drawer)")),
+       )
      )
   |> Option.iter(~f=drawer => {
        let steps = drawer##querySelectorAll(Js.string(".step-display"));

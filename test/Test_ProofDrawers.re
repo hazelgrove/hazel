@@ -118,6 +118,30 @@ let step = (id, c) =>
     model
   |> calc(~edited=false);
 
+let proof_step_scrolls = () => {
+  let c = cell("theorem a = 1 + 1 == 2 in\n1");
+  let id = List.hd(Util.Calc.get_saved([], c.result.theorems.thms));
+  let proof = snd(Id.Map.min_elt_exn(c.editor.editor.syntax.drawers.proofs));
+  let updated =
+    Web.CellEditor.Update.update(
+      ~settings=Web.Settings.Model.init,
+      ResultAction(TheoremsAction(TheoremUpdate(id, StepForward(0)))),
+      c,
+    );
+  check(
+    bool,
+    "proof step scrolls drawer to new step",
+    true,
+    switch (updated.scroll) {
+    | Web.Updated.NewStep(owner) =>
+      CachedSyntax.equal_owner(owner, proof.owner)
+    | Never
+    | Always
+    | IfCaretVisible => false
+    },
+  );
+};
+
 /* The first call supplies the one proof. Its step must survive the next
    calculation even when later calls bound x to a different value. */
 let step_at_first_call = (src, expected) => {
@@ -223,6 +247,11 @@ let tests = (
     ),
     test_case("a probe on a theorem", `Quick, probed),
     test_case("a proof step takes focus", `Quick, step_focus),
+    test_case(
+      "a proof step triggers NewStep scroll",
+      `Quick,
+      proof_step_scrolls,
+    ),
   ]
   @ QuickAndSlow.law(
       ~quick=1,

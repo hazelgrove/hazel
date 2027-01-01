@@ -13,16 +13,7 @@ type all = {
   log: string,
 };
 exception Invalid_format(string);
-let report_invalid_format = message => {
-  open Js_of_ocaml;
-  let alert: Js.optdef(Js.Unsafe.any) =
-    Js.Unsafe.get(Dom_html.window, "alert");
-  if (Js.Optdef.test(alert)) {
-    Dom_html.window##alert(Js.string(message));
-  } else {
-    prerr_endline(message);
-  };
-};
+let report_invalid_format = Util.JsUtil.alert;
 let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   let settings = Settings.Store.export();
   let explainThisModel = ExplainThisModel.Store.export();

@@ -986,30 +986,40 @@ module Update = {
         let scratchpad = List.nth_exn(model.scratchpads, model.current);
         switch (scratchpad.kind) {
         | Code({ agent, _ }) =>
-          let new_data =
+          switch (
             data
             |> Sexplib.Sexp.of_string
             |> CellEditor.Model.persistent_of_sexp
-            |> CellEditor.Model.unpersist(~settings=settings.core);
-
-          let scratchpads =
-            ListUtil.put_nth(
-              model.current,
-              {
-                ...scratchpad,
-                kind:
-                  Code({
-                    editor: new_data,
-                    agent,
-                  }),
-              },
-              model.scratchpads,
+            |> CellEditor.Model.unpersist(~settings=settings.core)
+          ) {
+          | new_data =>
+            let scratchpads =
+              ListUtil.put_nth(
+                model.current,
+                {
+                  ...scratchpad,
+                  kind:
+                    Code({
+                      editor: new_data,
+                      agent,
+                    }),
+                },
+                model.scratchpads,
+              );
+            {
+              ...model,
+              scratchpads,
+            }
+            |> Updated.return;
+          | exception _ =>
+            JsUtil.alert(
+              Printf.sprintf(
+                "Cannot read this file. Expected Hazel export format %d.",
+                Haz3lcore.PersistentZipper.current_format,
+              ),
             );
-          {
-            ...model,
-            scratchpads,
+            model |> return_quiet;
           }
-          |> Updated.return;
         | Drv(_) => model |> return_quiet
         };
       };
@@ -1063,37 +1073,12 @@ module Update = {
           ~stitch=Fn.id,
           editor,
         );
-      let sent = ref(None);
-      let dispatch = (_key, action) =>
-        Option.iter(sent^, ~f=id =>
-          schedule_action(CellAction(ResultAction(Answer(id, action))))
+      let ticket_of =
+        EvalRequest.request(
+          worker_request^, ~pos_of_key=Fn.id, ~dispatch=(_key, action) =>
+          schedule_action(CellAction(ResultAction(action)))
         );
-      EvalRequest.request(
-        worker_request^,
-        ~pos_of_key=Fn.id,
-        ~dispatch,
-        ~on_timeout=
-          List.iter(~f=((key, _)) =>
-            dispatch(key, UpdateResult(ResultFail(Timeout)))
-          ),
-      );
-      /* A nonempty request installs its id before any callback can run. */
-      let new_ed =
-        if (List.is_empty(worker_request^)) {
-          new_ed;
-        } else {
-          sent :=
-            Option.map(WorkerClient.latest_request^, ~f=req =>
-              req.request.request_id
-            );
-          {
-            ...new_ed,
-            result: {
-              ...new_ed.result,
-              asked: sent^,
-            },
-          };
-        };
+      let new_ed = CellEditor.Model.with_asked(ticket_of(""), new_ed);
       let new_sp =
         ListUtil.put_nth(
           model.current,
@@ -1310,6 +1295,23 @@ module View = {
       )
     };
   };
+
+  let dynamics =
+      (~globals: Globals.t, ~toggle_tail, model: Model.t)
+      : option(Util.WebUtil.Node.t) =>
+    switch (List.nth(model.scratchpads, model.current)) {
+    | Some({ kind: Code({ editor, _ }), dormant: false, _ })
+        when globals.settings.core.dynamics =>
+      Some(
+        CellEditor.View.dynamics(
+          ~tail=globals.settings.tail_probe,
+          ~toggle_tail,
+          editor,
+        ),
+      )
+    | Some({ kind: Code(_) | Drv(_), _ })
+    | None => None
+    };
 
   let file_menu = (~globals: Globals.t, ~inject: Update.t => 'a, _: Model.t) => {
     let export_button =

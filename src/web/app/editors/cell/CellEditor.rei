@@ -17,6 +17,8 @@ module Model: {
   /* The cell with its editor as an exercise mode stores it. The open drawers
      and their heights are the cell's, not the stored editor's. */
   let with_editor: (Haz3lcore.Editor.t, t) => t;
+  /* Record the worker ticket for a queued evaluation on this cell. */
+  let with_asked: (option(int), t) => t;
   let mounted_proofs: t => list(Util.Id.t);
   let to_string: t => string;
 };
