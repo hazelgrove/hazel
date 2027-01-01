@@ -81,6 +81,7 @@ let chars = [|
   "?",
   "{",
   "}",
+  ";",
 |];
 
 let action_of = (n: int): Action.t => {
@@ -428,27 +429,35 @@ let assume_one_lacking = (left_out: QuickAndSlow.aim, seg: Segment.t): unit => {
 let two_forms_lacking = () =>
   QuickAndSlow.aim("left out: two forms that lack a delimiter");
 
-/* Asks for the text itself, to the blank, which no print promises. */
+/* Unrestricted walks can take many draws to reach a program with at
+   most one unfinished form. The quick walk types a short signature with
+   a written separator between unfinished entries. */
+let signature_walk = {
+  open QCheck.Gen;
+  let+ items = list_size(int_range(2, 3), oneof_list(["=", "a=", "=b"]));
+  Test_Editing.string_to_ltr_actions(
+    ":{" ++ String.concat(~sep=";", items) ++ "}",
+  );
+};
+
 let fuzz_roundtrip = {
   let left_out = two_forms_lacking();
+  let walks =
+    QCheck.Gen.(
+      list_size(int_range(10, 60), map(action_of, int_bound(1000000)))
+    );
   QuickAndSlow.law(
     ~fixed=true,
     ~aims=[left_out],
-    ~quick=2,
+    ~quick=1,
     ~count=200,
+    ~parts=20,
+    ~slow_cases=
+      QCheck.make(~print=show_actions, ~shrink=QCheck.Shrink.list, walks),
     "a random walk comes back from its term",
-    QCheck.(
-      list_size(Gen.int_range(10, 60), int_bound(1000000))
-      |> set_shrink(Shrink.list)
-      |> set_print(ns => show_actions(List.map(ns, ~f=action_of)))
-    ),
-    ns => {
-      let z =
-        List.fold_left(
-          ~f=(z, n) => apply(z, action_of(n)),
-          ~init=Zipper.init(),
-          ns,
-        );
+    QCheck.make(~print=show_actions, signature_walk),
+    actions => {
+      let z = List.fold_left(~f=apply, ~init=Zipper.init(), actions);
       let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
       assume_one_lacking(left_out, seg);
       switch (lost_in_walk(seg)) {
@@ -721,34 +730,21 @@ let replay_regressions = (
       [250, 147, 270, 0, 0, 0, 240, 160],
     ),
     /* From fuzz seed 108 */
-    replay_case(
-      "operator in two unclosed parens at typ",
-      [
-        768193,
-        393873,
-        636646,
-        264504,
-        982623,
-        138554,
-        143124,
-        681723,
-        878011,
-      ],
-    ),
+    typed_case("operator in two unclosed parens at typ", ":f\ntd(+(>"),
     /* From fuzz seed 116: `:\n2():i` */
-    replay_case(
+    actions_case(
       "a call in a type, on a line of its own",
       [
-        920151,
-        293981,
-        38549,
-        53136,
-        369602,
-        682984,
-        287457,
-        954320,
-        142622,
-        592452,
+        Insert(":"),
+        Insert(","),
+        Destruct(Local(Left, ByChar)),
+        Insert("\n"),
+        Insert("2"),
+        Insert("i"),
+        Move(Local(Left, ByChar)),
+        Insert("("),
+        Insert(")"),
+        Insert(":"),
       ],
     ),
     deleted_in_an_unfinished_form,
@@ -1736,10 +1732,23 @@ let items_on_lines =
     )
   );
 
+let pasted_signature =
+  Alcotest.test_case(
+    "A separator between unfinished labels",
+    `Quick,
+    () => {
+      let text = ":{=;=}";
+      let seg =
+        apply_all_exn(text, [Paste(text)]) |> Zipper.unselect_and_zip;
+      Alcotest.(check(string))("paste", text, print_g(seg));
+      Alcotest.(check(option(string)))(text, None, lost_in_walk(seg));
+    },
+  );
+
 let labels_in_a_signature =
   Alcotest.test_case(
     "a labeled entry among a signature's comes back from its term", `Quick, () =>
-    List.iter([":{s=ls[", ":{s=l x"], ~f=text =>
+    List.iter([":{a=;=b;=}", ":{s=ls[", ":{s=l x"], ~f=text =>
       Alcotest.(check(option(string)))(
         text,
         None,
@@ -2246,7 +2255,12 @@ let tests = [
   (
     "Round-Trip: Printed Programs",
     [stray_operators, ...needed_parentheses @ kept_promises]
-    @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
+    @ [
+      items_on_lines,
+      pasted_signature,
+      labels_in_a_signature,
+      ...known_to_fail,
+    ]
     @ Unfinished.tests
     @ [nested_signs, spaced_type_ap_not_excused, ...sign_runs]
     @ printed_programs

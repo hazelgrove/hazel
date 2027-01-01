@@ -61,6 +61,101 @@ let check_extents = (expected, z) =>
          (r.row_num, r.left_col, r.right_col)
        ),
   );
+
+let source = z => Printer.of_zipper(~holes="", ~concave_holes="", z);
+
+/* Every generated line contains code, so the first toggle must comment it. */
+let comments_code = commented =>
+  if (!String.contains(source(commented), '#')) {
+    failf("comments_code: no comment in %S", source(commented));
+  };
+
+/* Immediately uncommenting restores the exact printed program. */
+let toggle_twice = z => {
+  let commented = perform(z, [ToggleLineComment]);
+  comments_code(commented);
+  let after = perform(commented, [ToggleLineComment]);
+  if (!String.equal(source(z), source(after))) {
+    failf(
+      "toggle_twice: %s gave %S then %S",
+      Test_Editing.printer(z),
+      source(commented),
+      source(after),
+    );
+  };
+};
+
+/* Every caret and every ordered pair of distinct endpoints, including
+   selections starting or ending inside a token. */
+let every_range = start => {
+  let positions = Test_TabDispatch.positions(start);
+  let points = List.map(positions, ~f=point);
+  List.iter2_exn(
+    positions,
+    points,
+    ~f=(z, a) => {
+      toggle_twice(z);
+      List.iter(points, ~f=b =>
+        if (!Poly.equal(a, b)) {
+          let range = perform(z, [Select(PointToPoint((a, b)))]);
+          if (Selection.is_empty(range.selection)) {
+            fail("expected a selection");
+          };
+          toggle_twice(range);
+        }
+      );
+    },
+  );
+  true;
+};
+
+/* Inserting a space inside a token can leave it on a hole. Reading the
+   same text from scratch can put it on a separate whitespace piece. */
+let split_number =
+  QCheck.Gen.(
+    int_range(10, 99)
+    >|= (
+      n =>
+        Test_Editing.string_to_ltr_actions(Int.to_string(n))
+        @ [Move(Local(Left, ByChar)), Insert(" ")]
+    )
+  );
+
+let comment_programs = {
+  open QCheck.Gen;
+  let lines = {
+    let* lhs = oneof_list(Test_TypingOrder.leaves(E));
+    let* op = oneof_array(Test_RoundtripFuzz.Written.operators);
+    let* gap = oneof_list(["", " ", "\n", "\n  "]);
+    let+ rhs = oneof_list(["", " ", "x"]);
+    [Action.Paste(lhs ++ gap ++ op ++ rhs)];
+  };
+  let indented =
+    int_bound(9)
+    >|= (n => [Action.Paste("let x =\n  " ++ Int.to_string(n))]);
+  oneof_weighted([(4, lines), (3, split_number), (1, indented)]);
+};
+
+let comment_ranges = {
+  let owing = QuickAndSlow.aim(~minimum=1, "a hole holds a written space");
+  let cases = gen => QCheck.make(~print=Test_RoundtripFuzz.show_actions, gen);
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=24,
+    ~aims=[owing],
+    ~slow_cases=cases(comment_programs),
+    "toggle_twice restores code at every selection",
+    cases(split_number),
+    actions => {
+      let z = perform(Zipper.init(), actions);
+      if (Test_ParserPieces.owes_space(z)) {
+        QuickAndSlow.reach(owing);
+      };
+      every_range(z);
+    },
+  );
+};
+
 let tests = (
   "MultilineComments",
   [
@@ -291,12 +386,7 @@ let tests = (
           z,
         )
         |> Option.value_exn;
-      check(
-        string,
-        "copied text",
-        "irst\n  sec",
-        Insert.selected_text("#", z),
-      );
+      check(string, "copied text", "irst\n  sec", Insert.selected_text(z));
       check_extents([(0, 3, 7), (1, 2, 5)], z);
       let z = perform(z, [Destruct(Local(Left, ByChar))]);
       check(string, "deleted", "# fond\nthird # 1", printed(z));
@@ -413,12 +503,7 @@ let tests = (
         printed(z),
       );
       check_point(2, 5, z);
-      check(
-        string,
-        "selection",
-        "cond\n  thi",
-        Insert.selected_text("#", z),
-      );
+      check(string, "selection", "cond\n  thi", Insert.selected_text(z));
     }),
     run("toggle from an interior row unwraps the entire comment", () => {
       let z = at("#1 +\n2#", 1, 1) |> perform(_, [ToggleLineComment]);
@@ -456,15 +541,13 @@ let tests = (
         "let f = fun x ->\n  1 +\n  2 in f",
         printed(z),
       );
-      /* Rows after the first take auto-indent, so compare without spaces */
-      let unspaced = z =>
-        String.filter(printed(z), ~f=c => !Char.equal(c, ' '));
+
       let z = at("  #a\nb# + 1", 0, 1) |> perform(_, [ToggleLineComment]);
-      check(string, "inside leading indent", "a\nb+1", unspaced(z));
+      check(string, "inside leading indent", "  a\nb + 1", source(z));
       let z = at("  #a\nb#", 0, 0) |> perform(_, [ToggleLineComment]);
-      check(string, "comment at end of buffer", "a\nb", unspaced(z));
+      check(string, "comment at end of buffer", "  a\nb", source(z));
       let z = at("#a\nb#", 1, 2) |> perform(_, [ToggleLineComment]);
-      check(string, "after the closing delimiter", "a\nb", unspaced(z));
+      check(string, "after the closing delimiter", "a\nb", source(z));
     }),
     run("uncommenting selected comment rows keeps row indent", () => {
       let uncomment = (text, col) => {
@@ -835,6 +918,19 @@ let tests = (
         after(Line(Left)),
       );
     }),
+    run("a missing operand adds no space inside a comment", () => {
+      let z = parse("1 +");
+      check(
+        string,
+        "comment",
+        "#1 +#",
+        source(perform(z, [ToggleLineComment])),
+      );
+      toggle_twice(perform(z, [Select(All)]));
+    }),
+    run("toggle twice across an indented definition", () =>
+      toggle_twice(perform(parse("let x =\n  1 in\nx"), [Select(All)]))
+    ),
     run("uncommenting juxtaposed rows adds holes, not spaces", () => {
       /* `a b 1` needs operator holes, which print as spaces. Like typing or
          parsing the same text, the toggle adds holes rather than space
@@ -866,5 +962,6 @@ let tests = (
       "fast and typing parsers agree on multiline comment",
       "let x = # a\n\n  b # 1 in x",
     ),
+    ...comment_ranges,
   ],
 );

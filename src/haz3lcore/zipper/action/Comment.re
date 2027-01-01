@@ -32,41 +32,21 @@ let classify = (seg: Segment.t): line_class => {
   };
 };
 
-/* Extract text from a comment-classified selection, stripping comment
- * delimiters. Settle.type_text auto-indents each linebreak it inserts, so row
- * indentation after a linebreak is dropped: both the space pieces and the
- * leading spaces of a multiline comment's continuation rows. Spaces just
- * inside a delimiter are content and stay. */
-let uncommented_text = (seg: Segment.t): string => {
-  let dedent_rows = text =>
-    String.split(text, ~on='\n')
-    |> List.mapi(~f=(i, line) =>
-         i == 0 ? line : String.lstrip(~drop=Char.equal(' '), line)
-       )
-    |> String.concat(~sep="\n");
-  let (_, parts) =
-    List.fold_map(seg, ~init=false, ~f=(row_start, p: Piece.t) =>
-      switch (p) {
-      | Secondary({ content: Language.Secondary.Comment(text), _ }) => (
-          false,
-          dedent_rows(
-            String.sub(text, ~pos=1, ~len=String.length(text) - 2),
-          ),
-        )
-      | Secondary({ content: Whitespace(ws), _ })
-          when String.equal(ws, Token.linebreak) => (
-          true,
-          ws,
-        )
-      | Secondary({ content: Whitespace(_), _ }) when row_start => (true, "")
-      | Secondary({ content: Whitespace(ws), _ }) => (false, ws)
-      | Tile(_)
-      | Grout(_)
-      | Projector(_) => (row_start, "")
-      }
-    );
-  String.concat(parts, ~sep="");
-};
+/* Strip only the comment delimiters. Both the indentation inside a
+ * comment and whitespace between comments belong to the text. */
+let uncommented_text = (seg: Segment.t): string =>
+  seg
+  |> List.map(~f=(p: Piece.t) =>
+       switch (p) {
+       | Secondary({ content: Language.Secondary.Comment(text), _ }) =>
+         Token.strip_quotes(~quote="#", text)
+       | Secondary({ content: Whitespace(ws), _ }) => ws
+       | Tile(_)
+       | Grout(_)
+       | Projector(_) => ""
+       }
+     )
+  |> String.concat;
 
 /* Select the current line's content, excluding line breaks.
  * Unselects first, moves to line start, then selects to line end.
@@ -85,6 +65,7 @@ let select_line = (z: t): t => {
 let retype = (z: t, text: string, ~root): option(t) =>
   Settle.type_text(
     ~was=z,
+    ~auto_indent=false,
     Token.to_list(text),
     Zipper.destroy_selection(z) |> Zipper.Caret.set(Outer),
     ~root,
@@ -205,12 +186,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
   | Code =>
     /* Comment each line: destroy selection, split on newlines,
      * wrap each line in #...#, re-insert with newlines between */
-    let text =
-      Segment.to_string(
-        ~refractor_seg_to_seg=Triggers.refractor_seg_to_seg,
-        ~projector_to_segment=Triggers.projector_to_invoke,
-        content,
-      );
+    let text = Insert.selected_text(z);
     let* () = Insert.is_valid_quote_content("#", text) ? Some() : None;
     let lines = String.split(text, ~on='\n');
     let num_newlines = List.length(lines) - 1;

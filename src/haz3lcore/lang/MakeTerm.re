@@ -195,6 +195,11 @@ let rec flatten_mod = (~separator, m: TermBase.Mod.t): list(TermBase.Mod.t) => {
   };
 };
 
+/* The grout between two items of one line, where a `;` is missing. Written only
+ * by item_body; read where a run of items is split. Between lines
+ * a `;` is printed: there a hole in one item would read the same. */
+let gaps: ref(Id.Set.t) = ref(Id.Set.empty);
+
 /* An expression beside a gap in a signature, or a bare labeled entry there, which
    is read as a signature's (operand_sort). */
 let is_no_item = (kid: TermBase.Any.t): bool =>
@@ -223,9 +228,12 @@ let is_no_item = (kid: TermBase.Any.t): bool =>
 let rec flatten_sig = (~separator, s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
   | MultiHole(_) when Option.is_some(s.annotation.lexeme) => [s]
-  /* A gap between expressions in a signature is a hole in one item.
-     There is no declaration to recover by splitting it (as in as_mod_exp). */
-  | MultiHole([_, _, ..._] as kids) when List.for_all(kids, ~f=is_no_item) => [
+  /* Only gaps within a line can join stray expressions into one item.
+     A written semicolon separates even two unfinished labeled entries. */
+  | MultiHole([_, _, ..._] as kids)
+      when
+        List.for_all(kids, ~f=is_no_item)
+        && List.for_all(s.annotation.ids, ~f=Id.Set.mem(gaps^)) => [
       s,
     ]
   | MultiHole(kids) =>
@@ -338,11 +346,6 @@ let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
       |> List.filter_map(~f=id =>
            Id.Map.find(shard_masks^, id) |> Option.map(~f=mask => (id, mask))
          );
-
-/* The grout between two items of one line, where a `;` is missing. Written only
- * by item_body; read where a run of items is split (split_items). Between lines
- * a `;` is printed: there a hole in one item would read the same. */
-let gaps: ref(Id.Set.t) = ref(Id.Set.empty);
 
 /* The parens a hole keeps for a postfix `(…)` carry the paren tile's incomplete
    mask under that tile's id, so a `)` not yet typed isn't printed. */
@@ -2912,6 +2915,8 @@ and unsorted =
     switch (Aba.first_a(root)) {
     | Tile({ form: Compound(Comma | TupleLabeled), _ })
         when inside == `Argument => `Argument
+    /* Only a comma or a label makes a list of arguments. Any other root is
+       one argument, whatever its form. */
     | _ => `Other
     };
   // maintaining this alternating ordered structure
