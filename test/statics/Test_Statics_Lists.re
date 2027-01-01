@@ -226,9 +226,13 @@ let tests = (
       "case ? | _ :: ((m : { type T = Int }), x) :: [(_, (_ : m.T))] => x | _ => ? end",
       Some(int()),
     ),
-    inconsistent_typecheck(
+    Test_Statics_Settling.marked_shown(
       "An abstract type member bound in the head stays in scope in the tail",
       "case ? | ((m : { type T }), (y : m.T)) :: [(_, x)] => (x : Bool) | _ => ? end",
+      ~show=
+        (info, message) =>
+          Haz3lcore.ErrorPrint.term_string_of(info) ++ ": " ++ message,
+      ["x: Expecting type Bool but got inconsistent type m.T"],
     ),
     test_case(
       "Wrapped cons chains check their tails once",
