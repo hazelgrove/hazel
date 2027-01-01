@@ -224,13 +224,19 @@ rules are in `.github/scripts/plan-checks.js`, tested by
 `node --test .github/scripts/plan-checks.test.js` (part of Static checks). Test
 results are in each job's summary.
 
-Static and Fast checks share one runner pool, picked by the **Choose runner** job
-in `ci.yml`: the self-hosted `batcat` ARM64 runners if enough of them are idle to
-run the planned checks in parallel, else the self-hosted `fplab` X64 runners on
-the same condition, else GitHub's `ubuntu-24.04-arm`. Coverage, Full tests, fork
-PRs and pre-land runs always use `ubuntu-24.04-arm`. The choice is tested by
-`.github/scripts/choose-runner.test.js`, which the planner's test command above
-also runs.
+On the first run of a push, **Choose runner** in `ci.yml` gives GitHub's runner
+API five seconds to list our machines. It picks the first pool with enough
+online, idle runners for the planned Static and Fast checks, preferring
+`batcat` (ARM64) over `fplab` (X64). If neither pool qualifies or the lookup
+fails, both use GitHub's `ubuntu-24.04-arm`. Fork PRs, merge groups, re-runs,
+Coverage and Full tests always use GitHub. The planner's test command above
+also runs `.github/scripts/choose-runner.test.js`.
+
+If a runner disappears during a check, the job can fail early or time out
+45 minutes after it started. GitHub does not move the running job to another
+machine. The lookup reserves no runner, so a job can also get stuck
+[in the queue for up to 24 hours](https://docs.github.com/en/actions/reference/limits)
+before it starts. Cancel a stranded run and re-run it on GitHub.
 
 `.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
 forks**, without coverage (forks get no secrets for the Codecov upload).
