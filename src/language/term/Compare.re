@@ -81,6 +81,8 @@ let same_path = (s, ~of_branches, p: path, q: path): option(list(question)) => {
         | Unequal_lengths => None
       )
     | (Nobody, Nobody) => Some([])
+    /* Only matching root constructors can identify the same thing.
+       The exhaustive left column requires a rule for each new root. */
     | (
         Module(_) | Ended(_) | The(_) | Literal(_) | Tuple(_) | Unfinished(_) |
         Nobody,
