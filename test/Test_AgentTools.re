@@ -6420,6 +6420,18 @@ module RenameLaw = {
       None;
     };
 
+  let pattern_of = (z, node) => {
+    let pat = CompositionGo.Local.Utils.get_inner_term_id(Pat, node);
+    let seg =
+      CompositionGo.Local.segment_of_term(
+        z,
+        Some(pat),
+        CachedSyntax.init(z),
+      )
+      |> Option.value_exn;
+    Printer.of_segment(~holes="?", seg);
+  };
+
   let choose = (~comparison, z, index, collide) => {
     let ns = nodes(z);
     let available =
@@ -6436,15 +6448,7 @@ module RenameLaw = {
     };
     let (id, node, member, (name, by, fresh)) =
       List.nth_exn(available, index mod List.length(available));
-    let pat = CompositionGo.Local.Utils.get_inner_term_id(Pat, node);
-    let seg =
-      CompositionGo.Local.segment_of_term(
-        z,
-        Some(pat),
-        CachedSyntax.init(z),
-      )
-      |> Option.value_exn;
-    let pattern = Printer.of_segment(~holes="?", seg);
+    let pattern = pattern_of(z, node);
     let rest =
       String.chop_prefix(pattern, ~prefix=name)
       |> Option.value_or_thunk(~default=QCheck.assume_fail);
@@ -6646,16 +6650,18 @@ module RenameLaw = {
         arguments("String", _ => "Bool"),
         annotation ? "0" : {|"s"|},
       );
-    let action: Action.Structural.t = Update(Pattern, "f", pattern("b"));
-    (program("a"), program("b"), action);
+    (program("a"), program("b"), pattern("b"));
   };
 
   /* Renaming a parameter preserves the definition's uses and its result. */
-  let parameter_preserved = (code, action) => {
+  let parameter_preserved = (code, path, pattern) => {
     let z = mk_zipper(code);
-    switch (run_agent_action_on(z, action)) {
+    switch (run_agent_action_on(z, Update(Pattern, path, pattern))) {
     | Error(e) => QCheck.Test.fail_report(Action.Failure.show(e))
-    | Ok(after) => preserved(Fn.id, z, after)
+    | Ok(after) =>
+      let node = HighLevelNodeMap.path_to_node(nodes(after), path);
+      same("pattern", pattern, pattern_of(after, node))
+      && preserved(Fn.id, z, after);
     };
   };
 
@@ -6666,8 +6672,9 @@ module RenameLaw = {
   };
 
   let type_parameter = (~annotation, positions) => {
-    let (code, capture, action) = parameter_case(~annotation, positions);
-    parameter_preserved(code, action) && alias_protected(capture, action);
+    let (code, capture, pattern) = parameter_case(~annotation, positions);
+    parameter_preserved(code, "f", pattern)
+    && alias_protected(capture, Update(Pattern, "f", pattern));
   };
 
   /* Give one parameter String and every other argument Bool. The outer
@@ -6696,14 +6703,15 @@ module RenameLaw = {
       ["type parameter holes"],
       "a hole changed places with a parameter",
     );
-    parameter_preserved(code, Update(Pattern, "f", header(index, "b")))
+    parameter_preserved(code, "f", header(index, "b"))
     && parameter_preserved(
          "type a = Int in type "
          ++ alias("a")
          ++ " = a in fun (x : T("
          ++ types
          ++ ")) -> x",
-         Update(Pattern, "T", alias("b")),
+         "T",
+         alias("b"),
        );
   };
 
