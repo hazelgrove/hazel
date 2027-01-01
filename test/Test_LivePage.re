@@ -592,19 +592,18 @@ let rejected_imports = () => {
       phys_equal(m, after),
     );
   };
+  let current = small_export(Off);
   let saved = {
-    ...small_export(Off),
+    ...current,
     format: 1,
   };
   let file = saved |> Export.yojson_of_all |> Yojson.Safe.to_string;
+  let unsupported = {
+    ...Haz3lcore.PersistentZipper.of_text("1"),
+    format: 1,
+  };
   let scratch =
-    CellEditor.Model.from_persistent_zipper(
-      ~root=Exp,
-      {
-        ...Haz3lcore.PersistentZipper.of_text("1"),
-        format: 1,
-      },
-    )
+    CellEditor.Model.from_persistent_zipper(~root=Exp, unsupported)
     |> CellEditor.Model.sexp_of_persistent
     |> Sexplib.Sexp.to_string;
   rejected("submission", Globals(FinishImportAll(Some(file))));
@@ -612,6 +611,49 @@ let rejected_imports = () => {
   rejected(
     "scratchpad",
     Editors(Scratch(FinishImportScratchpad(Some(scratch)))),
+  );
+  /* The outer format can be current even when one editor is not. A late
+     rejection would already have overwritten the stored scratchpads. */
+  Page.Store.save(page_of(m));
+  let slides = () => HazelDB.kv_get(ScratchMode.Persist.meta_key("scratch"));
+  let before = slides();
+  let nested = (label, submission) => {
+    let data = submission |> Export.yojson_of_all |> Yojson.Safe.to_string;
+    rejected(label, Globals(FinishImportAll(Some(data))));
+    check(
+      option(string),
+      label ++ " kept the saved slides",
+      before,
+      slides(),
+    );
+  };
+  let exercise =
+    ExercisesMode.Store.export(
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=false,
+    )
+    |> String.substr_replace_first(~pattern="(format 2)", ~with_="(format 1)");
+  nested(
+    "exercise editor",
+    {
+      ...current,
+      exercise,
+    },
+  );
+  let lesson = List.hd_exn(TutorialSettings.lessons);
+  let tutorial =
+    {
+      TutorialsMode.Model.cur_exercise: lesson.id,
+      exercise_data: [(lesson.id, [(Tutorial.YourImpl, unsupported)])],
+    }
+    |> TutorialsMode.Store.sexp_of_exercise_export
+    |> Sexplib.Sexp.to_string;
+  nested(
+    "tutorial editor",
+    {
+      ...current,
+      tutorial,
+    },
   );
 };
 

@@ -192,9 +192,13 @@ module Store = {
     |> sexp_of_exercise_export
     |> Sexplib.Sexp.to_string;
 
-  let import = (~settings, data, ~tutorial_lessons, ~instructor_mode) => {
-    let exercise_export =
-      data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
+  let import =
+      (
+        ~settings,
+        exercise_export: exercise_export,
+        ~tutorial_lessons,
+        ~instructor_mode,
+      ) => {
     StoreTutorialKey.save(exercise_export.cur_exercise);
     List.iter(
       ~f=

@@ -992,10 +992,8 @@ module Update = {
         | Code({ agent, _ }) =>
           let new_data =
             data
-            |> Updated.decode_import(data =>
-                 data
-                 |> Sexplib.Sexp.of_string
-                 |> CellEditor.Model.persistent_of_sexp
+            |> Updated.decode_sexp_import(
+                 CellEditor.Model.persistent_of_sexp,
                )
             |> CellEditor.Model.unpersist(~settings=settings.core);
 

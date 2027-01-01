@@ -63,6 +63,18 @@ let parse_all = (data: string): all =>
 let import_all =
     (~import_log: string => unit, data, ~exercise_specs, ~tutorial_lessons) => {
   let all = parse_all(data);
+  /* The JSON holds these sections as strings. Check the embedded editor
+     formats before any part of the submission replaces saved work. */
+  let exercise =
+    Updated.decode_sexp_import(
+      ExercisesMode.Store.exercise_export_of_sexp,
+      all.exercise,
+    );
+  let tutorial =
+    Updated.decode_sexp_import(
+      TutorialsMode.Store.exercise_export_of_sexp,
+      all.tutorial,
+    );
   Settings.Store.import(all.settings);
   let settings = Settings.Store.load();
   ExplainThisModel.Store.import(all.explainThisModel);
@@ -76,13 +88,13 @@ let import_all =
   };
   ExercisesMode.Store.import(
     ~settings,
-    all.exercise,
+    exercise,
     ~exercise_specs,
     ~instructor_mode,
   );
   TutorialsMode.Store.import(
     ~settings=settings.core,
-    all.tutorial,
+    tutorial,
     ~tutorial_lessons,
     ~instructor_mode,
   );

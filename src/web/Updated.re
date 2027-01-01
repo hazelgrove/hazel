@@ -89,3 +89,6 @@ let decode_import = (decode, data) =>
   /* Exceptions are open. Any failure to decode the file rejects the import. */
   | _ => raise(InvalidAction)
   };
+
+let decode_sexp_import = (of_sexp, data) =>
+  decode_import(text => of_sexp(Sexplib.Sexp.of_string(text)), data);

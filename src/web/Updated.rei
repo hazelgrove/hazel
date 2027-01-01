@@ -37,3 +37,4 @@ let return_quiet:
 exception InvalidAction;
 let raise_invalid_action: 'a => 'b;
 let decode_import: (string => 'a, string) => 'a;
+let decode_sexp_import: (Sexplib.Sexp.t => 'a, string) => 'a;
