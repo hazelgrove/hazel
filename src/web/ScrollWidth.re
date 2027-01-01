@@ -12,7 +12,7 @@ let code_editor =
     (box: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) =>
   box##querySelector(Js.string(":scope > .code-editor")) |> Js.Opt.to_option;
 
-/* Set a CSS variable on a code box, for what is rendered inside it to
+/* Set a CSS variable on a box, for what is rendered inside it to
  * inherit. Written only when it changes, so an idle frame stays clean. */
 let set_box_var =
     (box: Js.t(Dom_html.element), name: string, px: float): unit => {
@@ -21,6 +21,31 @@ let set_box_var =
   if (!Js.equals(box##.style##getPropertyValue(name), value)) {
     box##.style##setProperty(name, value, Js.undefined) |> ignore;
   };
+};
+
+/* A size query container would make fixed menus relative to the pane
+   in older browsers. Give the last cell the pane height on resize instead. */
+let watch_pane_height = {
+  let watcher =
+    Util.AfterLayout.watcher(
+      Place,
+      panes => {
+        let writes =
+          List.map(
+            panes,
+            ~f=pane => {
+              let height = Float.of_int(pane##.clientHeight);
+              () => set_box_var(pane, "--pane-height", height);
+            },
+          );
+        () => List.iter(writes, ~f=write => write());
+      },
+    );
+  () =>
+    Option.iter(
+      Util.JsUtil.get_elem_by_id_opt("main"),
+      ~f=Util.AfterLayout.watch(watcher),
+    );
 };
 
 let right_and_bottom = (~shift, el: Js.t(Dom_html.element)): (float, float) => {
