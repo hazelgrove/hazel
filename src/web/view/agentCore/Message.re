@@ -470,14 +470,16 @@ module Utils = {
               "diff",
               switch (tool_result.diff) {
               | Some(diff) =>
-                switch (diff.new_text) {
-                | Some(new_text) =>
-                  `Assoc([
-                    ("old", `String(diff.old_text)),
-                    ("new", `String(new_text)),
-                  ])
-                | None => `Null
-                }
+                `Assoc([
+                  ("old", `String(diff.old_text)),
+                  (
+                    "new",
+                    switch (diff.new_text) {
+                    | Some(new_text) => `String(new_text)
+                    | None => `Null
+                    },
+                  ),
+                ])
               | None => `Null
               },
             ),

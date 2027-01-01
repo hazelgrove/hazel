@@ -137,6 +137,12 @@ module Local = {
         ~new_syntax: CachedSyntax.t,
       )
       : option((Segment.t, option(Segment.t))) => {
+    let clause_old = path => {
+      let* old_node_map =
+        HighLevelNodeMap.build(old_zipper, mk_statics(old_zipper));
+      let old_target_id = path_to_id(old_node_map, path);
+      segment_of_term(old_zipper, Some(old_target_id), old_syntax);
+    };
     switch (action) {
     /* A body is outside the selected clause. A rename changes both its
        path and its uses. Show both programs for those edits, as for
@@ -147,25 +153,20 @@ module Local = {
       let* old_segment = segment_of_term(old_zipper, None, old_syntax);
       let new_segment = segment_of_term(new_zipper, None, new_syntax);
       Some((old_segment, new_segment));
-    | Update(Definition, path, _)
-    | Delete(_, path) =>
-      let* old_node_map =
-        HighLevelNodeMap.build(old_zipper, mk_statics(old_zipper));
-      let old_target_id = path_to_id(old_node_map, path);
-      let* old_segment =
-        segment_of_term(old_zipper, Some(old_target_id), old_syntax);
-      let new_segment =
-        switch (action) {
-        /* Deleting the last binding leaves no map. A surviving path
-           after deletion names a different binding. */
-        | Delete(_, _) => None
-        | _ =>
-          let* new_node_map =
-            HighLevelNodeMap.build(new_zipper, mk_statics(new_zipper));
-          let* id = path_to_id_opt(new_node_map, path);
-          segment_of_term(new_zipper, Some(id), new_syntax);
-        };
+    | Update(Definition, path, _) =>
+      let* old_segment = clause_old(path);
+      let new_segment = {
+        let* new_node_map =
+          HighLevelNodeMap.build(new_zipper, mk_statics(new_zipper));
+        let* id = path_to_id_opt(new_node_map, path);
+        segment_of_term(new_zipper, Some(id), new_syntax);
+      };
       Some((old_segment, new_segment));
+    /* Deleting the last binding leaves no map. A surviving path
+       after deletion names a different binding. */
+    | Delete(BindingClause | Definition | Pattern, path) =>
+      let* old_segment = clause_old(path);
+      Some((old_segment, None));
     };
   };
 

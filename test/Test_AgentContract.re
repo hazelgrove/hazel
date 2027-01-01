@@ -339,19 +339,96 @@ let preview = (name, replacement, expected, removed) => {
   );
 };
 
+/* Deleting the first shadowed binding keeps new_text absent even when the path still resolves. */
+let preview_shadowed_delete = () => {
+  let (next, diff) =
+    edit(
+      start("let x = 1 in let x = 2 in x"),
+      "delete_binding_clause",
+      "x#1",
+      None,
+    );
+  check(
+    string,
+    "remaining binding",
+    "let x = 2 in x",
+    String.strip(code_of(next)),
+  );
+  check(string, "deleted clause old", "let x = 1 in", diff.old_text);
+  check(
+    option(string),
+    "deleted clause has no replacement",
+    None,
+    diff.new_text,
+  );
+};
+
+/* Exporting a deletion result keeps old_text and encodes absent new_text as null. */
+let exported_deletion_diff = () => {
+  let (model, cell_editor) = start("let x = 1 in x");
+  let tool_call =
+    Test_AgentMultiTool.tool_call(
+      "export-del",
+      "delete_binding_clause",
+      `Assoc([("path", `String("x"))]),
+    );
+  let (_, _, message) =
+    Test_AgentTools.with_tool_state(() =>
+      AgentToolExec.execute_one_tool_call(
+        ~tool_call,
+        ~model,
+        ~cell_editor,
+        ~settings=Settings.Model.init,
+        ~chat_id=model.chat_system.current,
+      )
+    );
+  let exported = Message.Utils.json_of_message(message);
+  let diff =
+    Util.API.Json.dot("details", exported)
+    |> Option.bind(~f=Util.API.Json.dot("diff"));
+  check(
+    option(string),
+    "exported deletion diff keeps old and null new",
+    Some(
+      Yojson.Safe.to_string(
+        `Assoc([("old", `String("let x = 1 in")), ("new", `Null)]),
+      ),
+    ),
+    Option.map(diff, ~f=Yojson.Safe.to_string),
+  );
+};
+
 let previews =
   List.map(
     [
       ("update_body", Some("2"), "let x = 1 in 2", false),
       ("delete_body", None, "let x = 1 in ?", false),
       ("update_pattern", Some("y"), "let y = 1 in y", false),
+      (
+        "update_binding_clause",
+        Some("let y = 2 in"),
+        "let y = 2 in x",
+        false,
+      ),
       ("delete_binding_clause", None, "x", true),
     ],
     ~f=((name, replacement, expected, removed)) =>
     test_case("preview " ++ name, `Quick, () =>
       preview(name, replacement, expected, removed)
     )
-  );
+  )
+  @ [
+    test_case(
+      "preview delete_binding_clause with surviving path",
+      `Quick,
+      preview_shadowed_delete,
+    ),
+    test_case(
+      "exported deletion preview keeps old and null new",
+      `Quick,
+      exported_deletion_diff,
+    ),
+  ];
 
 let shadowed = (count, a, b) => {
   let prefix =
