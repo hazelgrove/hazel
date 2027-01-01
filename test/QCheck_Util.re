@@ -47,7 +47,7 @@ let same_reading: (Exp.t, Exp.t) => bool =
 /* Strip forms that Menhir intentionally leaves to the editor's parser
    (Invalid tokens in any sort, and `test`/`hint` inside a `hint`), replacing
    them with empty holes. Shared by Test_Menhir and Test_MenhirFuzz. */
-let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
+let without_unsupported_syntax = (e: Any.t): Any.t => {
   let no_test =
     Exp.map_term(
       ~f_exp=
@@ -64,7 +64,7 @@ let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
       _,
     );
   /* Below, no other form is one Menhir leaves. */
-  Exp.map_term(
+  Any.map_term(
     ~f_exp=
       (continue, e) =>
         switch (e.term) {
@@ -118,6 +118,12 @@ let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
     e,
   );
 };
+
+let without_reasons_to_give_up = e =>
+  without_unsupported_syntax(Exp(e)) |> Any.is_exp |> Option.value_exn;
+
+let printable_field = ty =>
+  without_unsupported_syntax(Typ(ty)) |> Any.is_typ |> Option.value_exn;
 
 /* Draw the forms the grammar can write. The recursive AST can put
    a parameter after a result annotation. In M:A(x) it belongs to A.
