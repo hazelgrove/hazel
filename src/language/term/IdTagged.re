@@ -41,8 +41,8 @@ module IdTag = {
   /* Copy semantics: every field must declare what happens under the
      copy/re-id operations (fast_copy, Exp.replace_all_ids, replace_temp).
      Two axes decide it:
-     - id-bearing? secondary entries and incomplete masks reference ids,
-       so value copies must DROP them (or remap, which nothing needs yet);
+     - id-bearing? secondary entries (also after_name) and incomplete
+       masks reference ids, so value copies must DROP them (or remap, which nothing needs yet);
        naively preserving them would duplicate ids one level down.
      - source- or value-meaning? lexeme is id-free and carries semantics
        into values (hole flavor, stuck unknown ops), so copies KEEP it;
@@ -58,6 +58,9 @@ module IdTag = {
     [@show.opaque]
     ids: list(Id.t),
     secondary: secondary_runs,
+    /* Between a name and the parentheses after it, where the two are one
+       term with no node for the name, as in a derivation's L(e). */
+    after_name: list(Secondary.t),
     incomplete: incomplete_tiles,
     /* Surface spelling of single-token terms whose canonical print
        differs (int/float spellings, quoted labels, explicit/LLM hole
@@ -107,6 +110,7 @@ module IdTag = {
   let fresh = (): t => {
     ids: [Id.mk()],
     secondary: empty_secondary,
+    after_name: [],
     incomplete: [],
     lexeme: None,
     checked: Unchecked,
@@ -118,6 +122,7 @@ module IdTag = {
     //TODO(andrew): understand why this is thunked
     ids: [Id.invalid],
     secondary: empty_secondary,
+    after_name: [],
     incomplete: [],
     lexeme: None,
     checked: Unchecked,
@@ -138,6 +143,7 @@ module IdTag = {
   let mk_internal = (ids: list(Id.t)): t => {
     ids,
     secondary: empty_secondary,
+    after_name: [],
     incomplete: [],
     lexeme: None,
     checked: Unchecked,
@@ -150,12 +156,14 @@ module IdTag = {
       (
         ~incomplete: incomplete_tiles=[],
         ~lexeme: option(string)=None,
+        ~after_name=[],
         ids: list(Id.t),
         secondary,
       )
       : t => {
     ids,
     secondary,
+    after_name,
     incomplete,
     lexeme,
     checked: Unchecked,
@@ -314,13 +322,14 @@ let mk =
     (
       ~incomplete: IdTag.incomplete_tiles=[],
       ~lexeme: option(string)=None,
+      ~after_name=[],
       ids: list(Id.t),
       secondary: IdTag.secondary_runs,
       term: 'a,
     )
     : t('a) => {
   term,
-  annotation: IdTag.mk(~incomplete, ~lexeme, ids, secondary),
+  annotation: IdTag.mk(~incomplete, ~lexeme, ~after_name, ids, secondary),
 };
 
 let term_of = (x: Annotated.t('a, 'b)) => x.term;
@@ -361,6 +370,7 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
     annotation: {
       ids: [id],
       secondary: IdTag.empty_secondary,
+      after_name: [],
       incomplete: [],
       lexeme: annotation.lexeme,
       checked: annotation.checked,

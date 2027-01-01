@@ -138,6 +138,13 @@ let wrap_with_secondary =
   | AutoFormat => content
   };
 
+let after_name_to_segment =
+    (~secondary: Settings.secondary_handling, after_name): Segment.t =>
+  switch (secondary) {
+  | PreserveExact => secondary_to_segment(after_name)
+  | AutoFormat => []
+  };
+
 /* Lexeme validation: annotations may carry the surface spelling of
    single-token terms (IdTag.lexeme). Use it verbatim only when it still
    denotes the term's value — terms rebuilt with stale annotations must
@@ -3690,13 +3697,25 @@ and drv_exp_operand =
     @ [mk_form(Dot, id, [])]
     @ wrap(syntax, text_to_pretty(name_id, Sort.Drv(Exp), name));
   };
+  let ap_suffix = (arg: Drv.Exp.t): pretty =>
+    switch (arg.term) {
+    | Triv when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
+      p_just([mk_form(ApEmpty, id, [])])
+    | _ =>
+      let+ arg = go(arg, ~sort=Exp);
+      [mk_form(Ap, id, [arg])];
+    };
   let inj = (name, e) => {
-    let+ e = go(e, ~sort=Exp);
+    let+ e = ap_suffix(e);
     let head_id = drv_part_id(syntax, "name");
     wrap(
       syntax,
       text_to_pretty(head_id, Sort.Drv(Exp), name)
-      @ [mk_form(Ap, id, [e])],
+      @ after_name_to_segment(
+          ~secondary=settings.secondary,
+          syntax.annotation.after_name,
+        )
+      @ e,
     );
   };
   let with_commas = (ids, es) => {
@@ -3855,7 +3874,7 @@ and drv_exp_operand =
     );
   | Ap(l, r) =>
     let+ head = go(~sort=Exp, ~beside=(Precedence.ap, Left), l)
-    and+ r = go(r, ~sort=Exp);
+    and+ r = ap_suffix(r);
     /* Without its group, the variable in (L)(x) becomes an injection. */
     let head =
       settings.parenthesization == Defensive
@@ -3867,7 +3886,7 @@ and drv_exp_operand =
             head,
           )
         : head;
-    wrap_outer(head @ [mk_form(Ap, id, [r])]);
+    wrap_outer(head @ r);
   | Pair(l, r) =>
     let+ l = comma_operand(~sort=Exp, Left, l)
     and+ r = comma_operand(~sort=Exp, Right, r);
@@ -3941,7 +3960,12 @@ and drv_pat_to_pretty = (~settings: Settings.t, syntax: Drv.Pat.t): pretty => {
   let inj = (name, p) => {
     let+ p = go(p);
     let head_id = drv_part_id(syntax, "name");
-    text_to_pretty(head_id, Sort.Drv(Pat), name) @ [mk_form(Ap, id, [p])];
+    text_to_pretty(head_id, Sort.Drv(Pat), name)
+    @ after_name_to_segment(
+        ~secondary=settings.secondary,
+        syntax.annotation.after_name,
+      )
+    @ [mk_form(Ap, id, [p])];
   };
   let content =
     switch (syntax |> Drv.Pat.term_of) {
@@ -5026,10 +5050,47 @@ and mpat_to_seg =
     (~settings: Settings.t, ~in_module=false, mp: MPat.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   let (@) = concat_segment(~secondary=settings.secondary);
-  let post = (inner, form, children) =>
+  let head = (~right, inner: MPat.t) => {
+    let render = mpat_to_seg(~settings, ~in_module);
+    /* MPat has no parentheses. A suffix would bind to the last
+       operand of a broken name, or a parameter to the ascribed type.
+       Keep the visible id and outer spacing on the grouping fold. */
+    let needs_fold =
+      switch (inner.term) {
+      | Asc(_) => Precedence.right_takes_operand(~left=Precedence.asc, ~right)
+      | MultiHole(pieces) =>
+        Option.exists(
+          hole_sides(MPat, inner.annotation, pieces).open_at(Right), ~f=left =>
+          Precedence.right_takes_operand(~left, ~right)
+        )
+      | Var(_)
+      | Invalid(_)
+      | EmptyHole
+      | Arguments(_)
+      | TypeParams(_) => false
+      };
+    if (needs_fold) {
+      let syntax =
+        Segment.parenthesize(
+          ~sort=Exp,
+          render(IdTagged.fast_copy(Id.mk(), inner)),
+        );
+      wrap(
+        inner,
+        [
+          Projector(
+            ProjectorCore.mk(~id=MPat.rep_id(inner), Fold, syntax, ""),
+          ),
+        ],
+      );
+    } else {
+      render(inner);
+    };
+  };
+  let post = (inner, form, children) => {
     wrap(
       mp,
-      mpat_to_seg(~settings, ~in_module, inner)
+      head(~right=Precedence.ap, inner)
       @ [
         mk_form(
           ~secondary=settings.secondary,
@@ -5040,6 +5101,7 @@ and mpat_to_seg =
         ),
       ],
     );
+  };
   switch (mp.term) {
   | TypeParams(inner, tp) =>
     post(inner, ApExpTyp, [tpat_to_pretty(~settings, tp)])
@@ -5049,7 +5111,7 @@ and mpat_to_seg =
   | Var(name) =>
     wrap(mp, text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name))
   | Asc(inner, typ) =>
-    let inner_seg = mpat_to_seg(~settings, ~in_module, inner);
+    let inner_seg = head(~right=Precedence.asc, inner);
     let typ_seg = typ_to_pretty(~settings, typ);
     let typ_seg =
       in_module
@@ -5339,7 +5401,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       }
     | Variant(c, ann, Some(x)) => {
         /* MakeTerm.parse_sum_term builds ids as ids_ctr @ ids_ap:
-           hd is the constructor tile, nth 1 the ap tile */
+           folds prepend their ids. The visible head is first, the application last. */
         let+ constructor =
           text_to_pretty(
             Option.value_or_thunk(List.hd(ann.ids), ~default=Id.mk),
@@ -5358,7 +5420,10 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           @ [
             mk_form(
               Ap,
-              Option.value_or_thunk(List.nth(ann.ids, 1), ~default=Id.mk),
+              Option.value_or_thunk(
+                Option.bind(List.tl(ann.ids), ~f=List.last),
+                ~default=Id.mk,
+              ),
               [go(x)],
             ),
           ],
