@@ -11,6 +11,7 @@
    have, and the branches of an `if` or `case` what all of them have. */
 
 let of_var: Ctx.var_entry => Known.t;
+let function_result: (~bound: option(TyVar.t), Known.t) => Known.t;
 let function_path:
   (
     ~outer: Ctx.t,

@@ -630,6 +630,20 @@ let from_inside = (ctx, ~ana) => {
   List.filter(~f=x => !Ctx.TyVarMap.mem(Lazy.force(outside), x));
 };
 
+/* Deferring arguments makes a function too. Only the parts of its
+   result that still name the parameter need it at the next call. */
+let function_result = (~bound, returned) => {
+  let bound =
+    Option.filter(bound, ~f=x =>
+      List.mem(
+        TypWalk.mentioned_vars_in_known(returned),
+        x,
+        ~equal=TyVar.equal,
+      )
+    );
+  Known.result(~parameter=?bound, returned);
+};
+
 /* A function has the path of the function it calls exactly where the
    two give equal paths at a fresh argument. The callee must be outside. */
 let function_path =
@@ -644,15 +658,7 @@ let function_path =
       ~body: Known.t,
       returned,
     ) => {
-  let bound =
-    Option.filter(bound, ~f=x =>
-      List.mem(
-        TypWalk.mentioned_vars_in_known(returned),
-        x,
-        ~equal=TyVar.equal,
-      )
-    );
-  let known = Known.result(~parameter=?bound, returned);
+  let known = function_result(~bound, returned);
   let candidate =
     Option.bind(body.at, ~f=result =>
       switch (Typ.term_of(Typ.written_spelling(inner, result))) {

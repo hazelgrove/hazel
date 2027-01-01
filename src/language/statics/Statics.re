@@ -4288,9 +4288,20 @@ and uexp_to_info_map_core =
                   ]
                   : []
               };
-            let arrow = left =>
+            /* A returned member can still be the argument even if the
+               result type needs no name for it. The pending entries
+               supply one argument to both the type and the paths. */
+            let parameter =
               switch (binder) {
-              | None => (Typ.temp(Arrow(left, ty_out)), [])
+              | Some(_) => binder
+              | None =>
+                Option.map(Known.parameter(fn.known), ~f=x =>
+                  (x, Typ.temp(Var(x)))
+                )
+              };
+            let arrow = left =>
+              switch (parameter) {
+              | None => (Typ.temp(Arrow(left, ty_out)), ([], None))
               | Some((x, node)) =>
                 let inner = Typ.under_argument(ctx, x, node, left);
                 let argument =
@@ -4302,6 +4313,7 @@ and uexp_to_info_map_core =
                     partial,
                     args_infos,
                   );
+                let at = Option.map(argument, ~f=Typ.at_argument(inner));
                 let (body, marks) =
                   applied(
                     ~expected=snd(MatchedTyp.arrow_tolerant(ctx, ana)),
@@ -4309,14 +4321,19 @@ and uexp_to_info_map_core =
                     binder,
                     ty_in,
                     ty_out,
-                    Option.map(argument, ~f=Typ.at_argument(inner)),
+                    at,
                   );
                 let left =
                   List.mem(Typ.free_vars(body), x, ~equal=TyVar.equal)
                     ? Typ.domain(node, left) : left;
-                (Typ.temp(Arrow(left, body)), marks);
+                (Typ.temp(Arrow(left, body)), (marks, at));
               };
-            let (elab_syn_ty, missing) = arrow(partial.left);
+            let (elab_syn_ty, (missing, at)) = arrow(partial.left);
+            let known =
+              Path.function_result(
+                ~bound=Option.map(parameter, ~f=fst),
+                Typ.known_result(at, fn.known),
+              );
             let from = left =>
               phys_equal(left, partial.left)
                 ? elab_syn_ty : fst(arrow(left));
@@ -4331,6 +4348,7 @@ and uexp_to_info_map_core =
                   partial,
                 ),
               ~elab_syn_ty,
+              ~known,
               ~marks=marks @ missing,
               ~co_ctx=CoCtx.union([fn_co_ctx, arg_co_ctx]),
               ~probe_targets=

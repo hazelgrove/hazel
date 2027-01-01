@@ -3718,8 +3718,8 @@ let eta_pair =
     },
   );
 
-/* A projection of a supplied or deferred tuple argument has its own
-   entry's type. Mere consistency would let an unknown pass here. */
+/* A supplied or deferred field has the same type when selected
+   directly or through a returned module member. */
 let tuple_result = (d: Laws.draw) => {
   let (field, call) =
     switch (d.head) {
@@ -3730,16 +3730,20 @@ let tuple_result = (d: Laws.draw) => {
     | Member => ("a", "let pair=(a=A,b=B) in f(pair)")
     | Both => ("b", "f(a=_,b=_)(a=A,b=B)")
     };
+  let (body, result) =
+    d.shadow
+      ? (fmt("{module M=p.%s}", field), fmt("(%s).M.x", call))
+      : (fmt("p.%s.x", field), call);
   let source =
     decl_a0
     ++ fmt(
-         "module B:%s=%s in let f=fun (p:(a=%s,b=%s)) -> p.%s.x in let it=%s in it",
+         "module B:%s=%s in let f=fun (p:(a=%s,b=%s)) -> %s in let it=%s in it",
          sig0,
          mod0,
          sig0,
          sig0,
-         field,
-         call,
+         body,
+         result,
        );
   let (ctx, ty) = Laws.at_it(Laws.clean(source));
   let want = String.equal(field, "a") ? "A.T" : "B.T";
