@@ -8877,6 +8877,259 @@ let check_printed_end = (~projector_to_segment=?, z) => {
   );
 };
 
+/* Stripping markers from Printer.of_zipper equals the marker-free rendering. */
+let stripping_markers_matches_unmarked =
+    (
+      ~holes,
+      ~concave_holes,
+      ~projector_to_segment,
+      ~caret,
+      ~selection_anchor,
+      z,
+    ) => {
+  let plain =
+    Printer.of_zipper(~holes, ~concave_holes, ~projector_to_segment, z);
+  let marked =
+    Printer.of_zipper(
+      ~holes,
+      ~concave_holes,
+      ~projector_to_segment,
+      ~caret?,
+      ~selection_anchor?,
+      z,
+    );
+  let stripped =
+    marked
+    |> String.substr_replace_all(~pattern=caret_char, ~with_="")
+    |> String.substr_replace_all(~pattern=selection_char, ~with_="");
+  String.equal(stripped, plain);
+};
+
+/* An inner-token marker sits at that token's grapheme offset, regardless of
+   the hole strings or projector renderer. */
+let inner_marker_sits_at_token_offset =
+    (~holes, ~concave_holes, ~projector_to_segment, z: Zipper.t) => {
+  let split_once = (marker, s) =>
+    switch (StringUtil.plain_split(s, marker)) {
+    | [before, after] => Some((before, after))
+    | []
+    | [_]
+    | [_, _, _, ..._] => None
+    };
+  let check_piece_offset = (marker, rendered, piece, idx) =>
+    switch (Piece.token_of(piece), split_once(marker, rendered)) {
+    | (Some(tok), Some((before, after))) =>
+      let (prefix, suffix) = Token.split_nth(tok, idx + 1);
+      String.is_suffix(before, ~suffix=prefix)
+      && String.is_prefix(after, ~prefix=suffix);
+    | (None, _)
+    | (_, None) => false
+    };
+  let caret_ok =
+    switch (z.caret, z.selection.content) {
+    | (Outer, _) => true
+    | (Inner(idx), [_, ..._]) =>
+      switch (Selection.focus_piece(z.selection)) {
+      | None => false
+      | Some(piece) =>
+        let rendered =
+          Printer.of_zipper(
+            ~holes,
+            ~concave_holes,
+            ~projector_to_segment,
+            ~caret=caret_char,
+            z,
+          );
+        check_piece_offset(caret_char, rendered, piece, idx);
+      }
+    | (Inner(idx), []) =>
+      switch (Zipper.generalized_neighbor(Right, z)) {
+      | None => true
+      | Some(piece) =>
+        let rendered =
+          Printer.of_zipper(
+            ~holes,
+            ~concave_holes,
+            ~projector_to_segment,
+            ~caret=caret_char,
+            z,
+          );
+        let token_ok = check_piece_offset(caret_char, rendered, piece, idx);
+        let outer_ok =
+          if (List.is_empty(z.refractors.manuals)) {
+            let outer_rendered =
+              Printer.of_zipper(
+                ~holes,
+                ~concave_holes,
+                ~projector_to_segment,
+                ~caret=caret_char,
+                {
+                  ...z,
+                  caret: Outer,
+                },
+              );
+            switch (
+              split_once(caret_char, outer_rendered),
+              split_once(caret_char, rendered),
+            ) {
+            | (Some((outer_before, _)), Some((inner_before, _))) =>
+              Token.length(inner_before) == Token.length(outer_before)
+              + idx
+              + 1
+            | (None, _)
+            | (_, None) => false
+            };
+          } else {
+            true;
+          };
+        token_ok && outer_ok;
+      }
+    };
+  let anchor_ok =
+    switch (
+      Selection.is_empty(z.selection)
+        ? CaretBase.Outer : z.selection.anchor_caret,
+      Selection.anchor_piece(z.selection),
+    ) {
+    | (Inner(idx), Some(piece)) when !z.selection.smart_rounded =>
+      let rendered =
+        Printer.of_zipper(
+          ~holes,
+          ~concave_holes,
+          ~projector_to_segment,
+          ~selection_anchor=selection_char,
+          z,
+        );
+      check_piece_offset(selection_char, rendered, piece, idx);
+    | (Outer, _)
+    | (Inner(_), None)
+    | (Inner(_), Some(_)) => true
+    };
+  caret_ok && anchor_ok;
+};
+
+let printer_marker_law = {
+  open QCheck.Gen;
+  let mk_grout = (shape, spaces) =>
+    Piece.Grout({
+      id: Id.mk(),
+      shape,
+      spaces,
+    });
+  let base_zippers = [
+    parse_zipper("1¦ + 234"),
+    parse_zipper("let abc = 123 + ¦ in 456"),
+    parse_zipper("1 + §234¦"),
+    parse_zipper("let x = 1 in\n234 + ¦567"),
+    perform(parse_zipper("1¦ + 234"), [Probe(ToggleManual), Move(End)]),
+    perform(parse_zipper("1 + §2¦ + 345"), [fold, Move(End)]),
+    perform(
+      parse_zipper("1 + §2¦"),
+      [fold, Select(All), fold, Move(End)],
+    ),
+    Zipper.unzip(
+      ~direction=Left,
+      [mk_grout(Convex, 0), Piece.mk_tile((Tok("234"), Exp), [])],
+    ),
+    Zipper.unzip(
+      ~direction=Left,
+      [mk_grout(Convex, 2), Piece.mk_tile((Tok("234"), Exp), [])],
+    ),
+    Zipper.unzip(
+      ~direction=Left,
+      [
+        Piece.mk_tile((Tok("12"), Exp), []),
+        mk_grout(Concave, 0),
+        Piece.mk_tile((Tok("345"), Exp), []),
+      ],
+    ),
+  ];
+  let step =
+    oneof_list([
+      Action.Move(Local(Left, ByChar)),
+      Move(Local(Right, ByChar)),
+      Move(Local(Left, ByToken)),
+      Move(Local(Right, ByToken)),
+      Select(Resize(Local(Left, ByChar))),
+      Select(Resize(Local(Right, ByChar))),
+      Select(Resize(Local(Left, ByToken))),
+      Select(Resize(Local(Right, ByToken))),
+      Unselect,
+    ]);
+  let hole_str = oneof_list(["", " ", "?", "~", "⟨⟩", "  ", "<hole>"]);
+  let renderers =
+    oneof_list([
+      ("invoke", Triggers.projector_to_invoke),
+      ("unwrap", pr => Piece.unparenthesize(pr.ProjectorCore.syntax)),
+      ("empty", _ => []),
+    ]);
+  let marker_modes =
+    oneof_list([
+      ("caret", Some(caret_char), None),
+      ("anchor", None, Some(selection_char)),
+      ("both", Some(caret_char), Some(selection_char)),
+    ]);
+  let gen = {
+    let* base = oneof_list(base_zippers);
+    let* acts = list_size(int_range(0, 8), step);
+    let* holes = hole_str;
+    let* concave_holes = hole_str;
+    let* renderer = renderers;
+    let+ markers = marker_modes;
+    let z =
+      List.fold(acts, ~init=base, ~f=(z, a) =>
+        switch (perform_one(a, z)) {
+        | Ok(z) => z
+        | Error(_) => z
+        }
+      );
+    (z, holes, concave_holes, renderer, markers);
+  };
+  let cases =
+    QCheck.make(
+      ~print=
+        ((z, holes, concave_holes, (r_name, _), (m_name, _, _))) =>
+          Printf.sprintf(
+            "holes=%S concave=%S renderer=%s mode=%s zipper=%s",
+            holes,
+            concave_holes,
+            r_name,
+            m_name,
+            printer(z),
+          ),
+      gen,
+    );
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=200,
+    "Printer.of_zipper strips cleanly and places inner markers at token offsets",
+    cases,
+    (
+      (
+        z,
+        holes,
+        concave_holes,
+        (_, projector_to_segment),
+        (_, caret, selection_anchor),
+      ),
+    ) => {
+    stripping_markers_matches_unmarked(
+      ~holes,
+      ~concave_holes,
+      ~projector_to_segment,
+      ~caret,
+      ~selection_anchor,
+      z,
+    )
+    && inner_marker_sits_at_token_offset(
+         ~holes,
+         ~concave_holes,
+         ~projector_to_segment,
+         z,
+       )
+  });
+};
+
 let fold_tests = [
   test_case(
     "End after a renderer returns another fold",
@@ -9205,7 +9458,7 @@ let hole_parens_tests = {
 
 let tests = [
   ("Editing.TokenSplitting", token_splitting_tests),
-  ("Editing.Fold", fold_tests),
+  ("Editing.Fold", fold_tests @ printer_marker_law),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),
   ("Editing.DragToZeroWidth", drag_to_zero_width_tests),
