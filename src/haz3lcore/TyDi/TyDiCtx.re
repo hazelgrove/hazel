@@ -207,10 +207,13 @@ let bound_aps =
     ctx.entries,
   );
 
+let head_type = result =>
+  Arrow(Unknown(SynSwitch) |> Typ.temp, result) |> Typ.temp;
+
 /* `C(` is suggested only when applying `C` is what yields the expected type:
    where `C` already fits unapplied, it is suggested as it is. */
 let applied_result = (position: ctr_position, name, ty) => {
-  let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
+  let ana = head_type(ty);
   let (typ, marks) = position.ctr_typ(~is_ap_head=true, name, ana);
   switch (typ.term) {
   | Arrow(_, ty_out)
@@ -237,31 +240,36 @@ module For_testing = {
 
 /* Check only the names that already match the spelling. As in direct,
    Boolean literals and constructors in expressions admit implicit typfuns. */
-let accepts_name = (~pattern, ~ap_result, scope, name, ty) =>
-  switch (ap_result) {
-  /* The original spelling had no declaration, so its own expected
-     arrow may say nothing about the scrutinee. Check the whole call. */
-  | Some(result) =>
+let accepts_name = (~pattern, ~ap_result, scope, name, ty) => {
+  /* An implicit type function wraps the whole constructor call. */
+  let expected = Option.value(ap_result, ~default=ty);
+  let at_head = ty => Option.is_some(ap_result) ? head_type(ty) : ty;
+  let intro = () => ImplicitQuantification.under_typfuns(scope, expected);
+  switch (pattern, ap_result) {
+  | (true, Some(result)) =>
     Token.is_ctr(name)
     && Option.is_some(applied_result(pat_position(scope), name, result))
-  | None =>
+  | (true, None) =>
+    Token.is_bool(name)
+      ? Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)))
+      : ctr_fits(pat_position(scope), name, ty)
+  | (false, None | Some(_)) =>
     if (Token.is_bool(name)) {
-      let (scope, ty) =
-        pattern
-          ? (scope, ty) : ImplicitQuantification.under_typfuns(scope, ty);
-      Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)));
-    } else if (pattern) {
-      ctr_fits(pat_position(scope), name, ty);
+      let (scope, ty) = intro();
+      Option.is_none(ap_result)
+      && Typ.is_consistent(scope, ty, Typ.temp(Atom(Bool)));
     } else {
       switch (Ctx.lookup_value(scope, name)) {
-      | Some(Variable({ typ, _ })) => Typ.is_consistent(scope, ty, typ)
+      | Some(Variable({ typ, _ })) =>
+        Typ.is_consistent(scope, at_head(expected), typ)
       | Some(Constructor(_)) =>
-        let (scope, ty) = ImplicitQuantification.under_typfuns(scope, ty);
-        ctr_fits(exp_position(scope), name, ty);
+        let (scope, ty) = intro();
+        ctr_fits(exp_position(scope), name, at_head(ty));
       | None => false
       };
     }
   };
+};
 
 let bound_constructor_aps =
     (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {

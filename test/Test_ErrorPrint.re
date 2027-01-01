@@ -583,6 +583,29 @@ let tests = [
           );
         },
       ),
+      test_case(
+        "call heads use the expected result",
+        `Quick,
+        () => {
+          says(
+            "let foo(x) = true in let y : Int = fo(1) in y",
+            "Variable fo is not bound",
+          );
+          check_has(
+            "let foo(x) = true in let fog(x) = 1 in let y : Int = fo(1) in y",
+            "Did you mean fog?",
+          );
+          says(
+            "type T = + Read(Int) in let x : Bool = Reed(1) in x",
+            "Constructor is not defined",
+          );
+          check_has(
+            "type U = + Reedy(Int) in type T = + Read(Int) in let x : T = Reed(1) in x",
+            "Did you mean Read?",
+          );
+          check_has("type T = + Read(Int) in Reed(1)", "Did you mean Read?");
+        },
+      ),
       test_case("patterns use the scrutinee type", `Quick, () =>
         says(
           "type T = + Red in case 1 | Reed => 1 end",

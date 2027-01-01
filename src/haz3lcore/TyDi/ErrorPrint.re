@@ -749,16 +749,24 @@ let drv_error = (ctx: Ctx.t): (DrvInfo.error => string) =>
     );
 
 let exp_mark_to_string =
-    (~cls: Cls.t, ~term: option(Exp.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
+    (
+      ~ap_result=None,
+      ~cls: Cls.t,
+      ~term: option(Exp.t)=?,
+      ctx: Ctx.t,
+      ana: Typ.t,
+      m: Mark.t,
+    )
     : string => {
-  let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
+  let common_from_core = () =>
+    core_mark_string(~ap_result, ~cls, ctx, ana, m);
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) =>
     "Variable "
     ++ name
     ++ " is not bound"
-    ++ string_of_parts(ctx, correction(~ctx, ~ana, cls, name))
+    ++ string_of_parts(ctx, correction(~ctx, ~ana, ~ap_result, cls, name))
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp | InApNth(_)) => "(internal)"
   | IsDeferral(OutsideAp) => "Unused deferral"
@@ -1162,6 +1170,7 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
           exp_mark_to_string(
             ~cls,
             ~term=user_term,
+            ~ap_result=exp.ap_result,
             Info.ctx_of_mark(exp, m),
             ana,
             m,

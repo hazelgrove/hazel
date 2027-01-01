@@ -1672,6 +1672,14 @@ let tests = (
         [
           ("let foo = 1 in ¦fo", "foo"),
           (
+            "let foo(x) = true in let fog(x) = 1 in let y : Int = ¦fo(1) in y",
+            "fog",
+          ),
+          (
+            "type U = + Reedy(Int) in type T = + Read(Int) in let x : T = ¦Reed(1) in x",
+            "Read",
+          ),
+          (
             "type T = + Read(Int) in case Read(1) | ¦Reed(x) => x end",
             "Read",
           ),

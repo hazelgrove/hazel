@@ -962,6 +962,7 @@ let exp_mark_err_view =
   let ana = info.ana;
   let from_core = () =>
     core_mark_err_view(
+      ~ap_result=info.ap_result,
       ~globals,
       ~show_type_colon,
       ~introduced_labels,
@@ -981,7 +982,17 @@ let exp_mark_err_view =
       code("abs_int"),
     ])
   | Free(name) =>
-    div_err(not_found(~view_type, ~ctx, ~ana, cls, name, code(name)))
+    div_err(
+      not_found(
+        ~view_type,
+        ~ctx,
+        ~ana,
+        ~ap_result=info.ap_result,
+        cls,
+        name,
+        code(name),
+      ),
+    )
   | InexhaustiveMatch(inner_marks, example) =>
     let cls_str = Cls.show(cls);
     let additional =

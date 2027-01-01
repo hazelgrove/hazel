@@ -266,7 +266,7 @@ type application =
   | BeforeDot
   | Unapplied
   | TypeArgument(Typ.t)
-  | Direct(Typ.t)
+  | Direct(Typ.t, Typ.t)
   | Deferred(Typ.t);
 
 let directly_applied =
@@ -282,7 +282,7 @@ let constructor_target = (head, ana) =>
   | BeforeDot
   | Unapplied => ana
   | TypeArgument(target)
-  | Direct(target)
+  | Direct(target, _)
   | Deferred(target) => target
   };
 
@@ -518,6 +518,7 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   warnings: [],
   ctx,
   typ_ctx: ctx,
+  ap_result: None,
   co_ctx: CoCtx.empty,
   probe_targets: SubexpProbeTargets.empty,
   ancestors,
@@ -1132,6 +1133,16 @@ and uexp_to_info_map_core =
       syn_ty,
       marks,
       ana,
+      /* An unbound head synthesizes against any_fn. The surrounding call
+         still constrains which spelling could replace that head. */
+      ap_result:
+        switch (ap_head) {
+        | Direct(_, result) => Some(result)
+        | BeforeDot
+        | Unapplied
+        | TypeArgument(_)
+        | Deferred(_) => None
+        },
       message,
       warnings,
       ctx,
@@ -3903,7 +3914,7 @@ and uexp_to_info_map_core =
 
         let (fn_ana, lookup) = fn_ana(ctx, ana, fn);
         let (fn, fn_elab, m) =
-          go(~ana=fn_ana, ~ap_head=Direct(lookup), fn, m);
+          go(~ana=fn_ana, ~ap_head=Direct(lookup, ana), fn, m);
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
