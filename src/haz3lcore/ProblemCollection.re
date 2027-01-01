@@ -156,9 +156,20 @@ let collect_category =
     (ctx: problem_context, cat: problem_category): Sequence.t(problem) =>
   switch (cat) {
   | Syntax =>
+    /* A type pattern explains a gap as a missing name or parameter.
+       A generic operator problem at the same id would hide that advice
+       when the sidebar keeps one syntax problem per id. */
+    let binder_errors =
+      List.fold(
+        ctx.syntax_error_ids, ~init=Id.Set.empty, ~f=(ids, (id, info)) =>
+        Sort.equal(Info.sort_of(info), TPat) ? Id.Set.add(ids, id) : ids
+      );
     let grout_seq =
       ctx.concave_holes
       |> Sequence.of_list
+      |> Sequence.filter(~f=(g: Grout.t) =>
+           !Id.Set.mem(binder_errors, g.id)
+         )
       |> Sequence.map(~f=(g: Grout.t) =>
            {
              id: g.id,

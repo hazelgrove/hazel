@@ -955,20 +955,14 @@ let is_syntax_error_cases = [
         ],
         ~f=((src, expected)) => {
           let (_, problems) = from_string_exn(src);
-          /* A gap between two names also has its own structural problem. */
-          let marked =
-            List.filter(problems, ~f=(p: ProblemCollection.problem) =>
-              switch (p.source) {
-              | FromInfo(Language.Info.InfoTPat(_)) => true
-              /* Only type pattern info can carry the binder diagnostic. Other sources cannot carry a binder mark. */
-              | _ => false
-              }
-            );
+          /* A structural problem at the same gap would hide the advice
+             in the sidebar. Count all syntax problems before grouping. */
+          check(int, src, 1, count_by_category(Syntax, problems));
           check(
             bool,
             src ++ " has the right advice",
             true,
-            List.exists(marked, ~f=(p: ProblemCollection.problem) =>
+            List.exists(problems, ~f=(p: ProblemCollection.problem) =>
               switch (p.source) {
               | FromInfo(info) =>
                 List.mem(
@@ -981,7 +975,6 @@ let is_syntax_error_cases = [
               }
             ),
           );
-          check(int, src, 1, count_by_category(Syntax, marked));
           check(int, src, 0, count_by_category(Static, problems));
         },
       );
