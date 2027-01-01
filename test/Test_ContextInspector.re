@@ -156,6 +156,8 @@ let tests = (
         let statement =
           switch (term.term) {
           | Theorem(_, _, { term: Theorem(_, statement, _), _ }) => statement
+          /* The parsed test program is two nested theorems, so any other
+             term shape means the test input failed to parse as expected. */
           | _ => fail("expected two theorems")
           };
         let ctx = Info.ctx_of(Id.Map.find_exn(info, Exp.rep_id(statement)));
