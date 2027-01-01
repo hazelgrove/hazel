@@ -132,9 +132,10 @@ let text_seg: ProjectorBase.View.seg =
 let view =
     (
       ~parent=_ => Ui_effect.Ignore,
-      ~indication=None,
-      ~view_seg=text_seg,
       ~local=_ => Ui_effect.Ignore,
+      ~editor_active=true,
+      ~view_seg=text_seg,
+      ~indication=None,
       info,
       model,
     )
@@ -149,7 +150,7 @@ let view =
     status: {
       kind: Probe,
       sort: Exp,
-      editor_active: true,
+      editor_active,
       indication,
       selected: false,
       error: false,

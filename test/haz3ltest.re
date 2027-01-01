@@ -212,6 +212,7 @@ let suites =
     @ Test_TutorialText.tests
     @ Test_ExerciseText.tests
     @ [Test_TutorialProbeSettings.tests]
+    @ [Test_ProbeDrawerMenu.tests]
     @ [Test_Derivation.tests, Test_DerivationRules.tests]
     @ Test_DerivationCase.tests
     @ [Test_DerivationExercise.tests]
