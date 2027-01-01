@@ -74,8 +74,7 @@ let recursion_matches_fixpoints = (sugar, fn) =>
     )
   );
 
-/* Expanding short function parameters preserves every grade. */
-let expansion_preserves_grades = (sugar, fn) =>
+let same_grades = (property, names, left, right) =>
   List.for_all(names, ~f=name =>
     List.for_all(
       [
@@ -86,13 +85,31 @@ let expansion_preserves_grades = (sugar, fn) =>
       ],
       ~f=predicate =>
       agrees(
-        "expansion_preserves_grades",
-        sugar,
+        property,
+        left,
         predicate,
-        Web.SyntaxTest.predicate_fn(predicate, fn),
+        Web.SyntaxTest.predicate_fn(predicate, right),
       )
     )
   );
+
+/* Referring to f in the type of one arm must leave the other arm's
+   calls and their tail positions alone. */
+let type_path_preserves_grades = body => {
+  let program = ty =>
+    Printf.sprintf(
+      "module G(y:Int -> Int) = {type T = Int} in let f(z:Int) : Int = if z == 0 then (z : %s) else (%s) in f",
+      ty,
+      body,
+    )
+    |> AtOnce.exp;
+  same_grades(
+    "type_path_preserves_grades",
+    ["f"],
+    program("G(f).T"),
+    program("Int"),
+  );
+};
 
 /* Selecting the same function from a tuple preserves its recursion grades. */
 let selection_preserves_recursion = body => {
@@ -131,7 +148,8 @@ let grader_agrees_with_statics =
       let body = sugar;
       let (sugar, fn) = (AtOnce.exp(sugar), AtOnce.exp(fn));
       recursion_matches_fixpoints(sugar, fn)
-      && expansion_preserves_grades(sugar, fn)
+      && same_grades("expansion_preserves_grades", names, sugar, fn)
+      && type_path_preserves_grades(body)
       && selection_preserves_recursion(body);
     },
   );
