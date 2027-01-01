@@ -3105,40 +3105,53 @@ let call_of_unknown: Gen.t(string) = {
 
 /* A value of a sum type, or a constructor that is still a function, cast through
    `?` to the sum with another label, or compared with a value of that. One of the
-   labels is a hole, or both types have independently fillable holes.
-   Most values do not have the label, so only their types say it. */
+   labels is a hole, or both types have holes — either shared via an alias or
+   independently fillable. Most values do not have the label, so only their types
+   say it. */
 let sums_with_hole: Gen.t(string) = {
   let* name = pick(["a=", "b="]);
   let one_entry =
-    pick([
-      ("", "(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)"),
-      ("", "(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)"),
-      ("", "(?=Int)", "(?=Int)", "1", "(a=1)"),
-      ("type H = (?=Int) in ", "H", "H", "1", "(a=1)"),
+    weighted([
+      (1, ("", "(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)")),
+      (1, ("", "(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)")),
+      (1, ("", "(?=Int)", "(?=Int)", "1", "(a=1)")),
+      (6, ("type H = (?=Int) in ", "H", "H", "1", "(a=1)")),
     ]);
   let beside_a_hole = {
-    let entry = pick(["Int", "_=Int", "?", "(?)", "_=?", name ++ "Int"]);
-    let* e = entry;
-    let* e' = entry;
-    let* last = pick(["Bool", "?"]);
-    /* Also share one written hole site while varying the neighbor entries. */
-    let* shared = pick([true, true, false]);
-    let (alias, with_entry) =
-      if (shared) {
-        (
-          "type H = (?=Int) in ",
-          e => Printf.sprintf("(H ... (%s, %s))", e, last),
-        );
-      } else {
-        ("", e => Printf.sprintf("(?=Int, %s, %s)", e, last));
+    /* Share one written hole site while varying the neighbor entries.
+       Extending H = (?=Int) with a named or open entry may collide and
+       yields ?, so extension uses only closed unlabeled neighbors; a type
+       function shares the site with ? arguments too. */
+    let* mode = pick([`Extension, `Param, `Separate]);
+    let* (alias, from, to_) =
+      switch (mode) {
+      | `Extension =>
+        let entry = pick(["Int", "_=Int", "(?)", "_=?"]);
+        let* e = entry;
+        let* e' = entry;
+        let* last = pick(["Bool", "(?)", "_=?"]);
+        let with_entry = e => Printf.sprintf("(H ... (%s, %s))", e, last);
+        Gen.return(("type H = (?=Int) in ", with_entry(e), with_entry(e')));
+      | `Param =>
+        let entry = pick(["Int", "?", "(?)"]);
+        let* e = entry;
+        let* e' = entry;
+        let* last = pick(["Bool", "?"]);
+        let with_entry = e => Printf.sprintf("H(%s, %s)", e, last);
+        Gen.return((
+          "type H(t, u) = (?=Int, t, u) in ",
+          with_entry(e),
+          with_entry(e'),
+        ));
+      | `Separate =>
+        let entry = pick(["Int", "_=Int", "?", "(?)", "_=?", name ++ "Int"]);
+        let* e = entry;
+        let* e' = entry;
+        let* last = pick(["Bool", "?"]);
+        let with_entry = e => Printf.sprintf("(?=Int, %s, %s)", e, last);
+        Gen.return(("", with_entry(e), with_entry(e')));
       };
-    Gen.return((
-      alias,
-      with_entry(e),
-      with_entry(e'),
-      "(1, 2, true)",
-      "(a=1, 2, true)",
-    ));
+    Gen.return((alias, from, to_, "(1, 2, true)", "(a=1, 2, true)"));
   };
   let* (alias, from, to_, payload, labeled) =
     Gen.oneof_weighted([(1, one_entry), (1, beside_a_hole)]);
