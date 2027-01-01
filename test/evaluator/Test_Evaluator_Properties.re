@@ -1096,6 +1096,11 @@ let literal_edit_test = (name, src, ~from) =>
   );
 
 let literal_edit_tests = [
+  literal_edit_test(
+    "on a stuck let after a literal edit",
+    "let x = () in let _ = 4 in let true = A in x",
+    ~from=4,
+  ),
   /* #2457: the program gets stuck on `let true = A`. The residual keeps `x`'s
      binding, which reuse must not lose. */
   literal_edit_test(
