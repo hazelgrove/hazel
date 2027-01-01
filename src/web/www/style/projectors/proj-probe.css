@@ -1233,3 +1233,8 @@ body.sample-resizing * {
 .fold-outline .fold-caret::before {
   content: attr(data-caret);
 }
+/* This layer contains real labels, punctuation and values, not only
+   secondary spaces between coloured code tokens. */
+.code.fold-outline > .code-text {
+  color: var(--text-default);
+}
