@@ -7278,6 +7278,33 @@ let smart_selection_tests = [
     ~acts=mk({|¦let x = 1 in x|}) @ sel_r_token(9) @ sel_smart_l(1),
     ~goal={|§let x = 1 ¦in x|},
   ),
+  test_case(
+    "smart: shrinking after spacing removes the last selected space",
+    `Quick,
+    () => {
+      let spaced = (init, grow) =>
+        perform(mk_zipper(init), grow @ [Format(Spacing)]);
+      let right = spaced("f(he¦llo )", sel_smart_r(4));
+      let left = spaced("f( hel¦lo)", sel_smart_l(4));
+      let shrink = (z, steps) => printer(perform(z, steps));
+      check(string, "right", "f(§hello¦)", printer(right));
+      check(string, "left", "f(¦hello§)", printer(left));
+      check(
+        string,
+        "by token left",
+        "f(¦hello)",
+        shrink(right, sel_l_token(1)),
+      );
+      check(
+        string,
+        "by token right",
+        "f(hello¦)",
+        shrink(left, sel_r_token(1)),
+      );
+      check(string, "by char left", "f(§he¦llo)", shrink(right, sel_l(3)));
+      check(string, "by char right", "f(hel¦lo§)", shrink(left, sel_r(3)));
+    },
+  ),
   /* Switching ends keeps the range shown, which rounding has widened */
   test(
     ~name="smart: toggling focus keeps a rounded selection's range",
