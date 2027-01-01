@@ -827,6 +827,10 @@ module Transition = (EV: EV_MODE) => {
           | Constructor(name, _) =>
             let own = DHExp.constructor_type(generated(TypAp(ctor, tau)));
             generated(Constructor(name, Some(own))) |> specialize(ctor);
+          /* cast_constructor found a polymorphic constructor type.
+             Only a bare Constructor has a name to specialize here.
+             For any indirect form, TypAp carries the specialization
+             that DHExp.constructor_type reads. */
           | _ => generated(TypAp(ctor, tau))
           };
         let cast = ((tp, body), value) => {
