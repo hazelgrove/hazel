@@ -37,6 +37,7 @@ function measure() {
     for (let el = node; bg === "rgba(0, 0, 0, 0)"; el = el.parentElement)
       bg = getComputedStyle(el).backgroundColor;
     context.globalAlpha = 1;
+    context.clearRect(0, 0, 1, 1);
     const a = luminance(bg);
     context.globalAlpha = +style.opacity;
     const b = luminance(style.color);
@@ -63,11 +64,28 @@ function tables() {
         <th class="add-column-header" data-case="add">+</th>
         <th><span class="code"><span class="token Label" data-case="label">a</span></span></th>
       </tr></thead><tbody><tr><td><span class="code"><span class="token mono string-lit" data-case="cell">"x"</span></span></td></tr>
-      <tr class="rows-left-out"><td data-case="rows">1</td></tr></tbody></table></div>
+      <tr><td><span class="code"><span class="token mono string-lit" data-case="zebra">"y"</span></span></td></tr>
+      </tbody></table></div>
       <div class="rich-sample"><table class="table"><tbody><tr>
         <td class="code"><span class="token Exp" data-case="preview">1</span></td>
-      </tr></tbody></table></div>
+      </tr></tbody><tfoot>
+        <tr><td></td></tr>
+        <tr class="rows-left-out"><td data-case="rows">+1 row</td></tr>
+      </tfoot></table></div>
     </div>`;
+}
+
+function menu(place) {
+  const token = (kind, text) =>
+    `<span class="token mono ${kind}" data-case="${place} ${kind}">${text}</span>`;
+  return `<div class="sample-context-menu dropdown-active">
+    <div class="action-item" data-case="${place} action">Pin<span class="shortcut" data-case="${place} key">P</span></div>
+    <div class="call-display" data-case="${place} call">f(<span class="code"><span class="code-text">
+      ${token("Label", "a")}=${token("string-lit", '"x"')}</span></span>)</div>
+    <div class="live-env"><div class="live-env-entry" data-case="${place} env">x =
+      <span class="code"><span class="code-text">${token("explicit-hole", "?")}</span></span>
+    </div></div>
+  </div>`;
 }
 
 function drawer(mode) {
@@ -84,14 +102,11 @@ function drawer(mode) {
     </div>
     <div class="ellipsis" data-case="ellipsis">⋯</div>
     <div class="empty-status" data-case="empty">∅</div>
-    <div class="sample-context-menu dropdown-active">
-      <div class="action-item" data-case="action">Pin<span class="shortcut" data-case="key">P</span></div>
-      <div class="call-display" data-case="call">f(<span class="code"><span class="code-text">
-        <span class="token mono string-lit" data-case="argument">"x"</span></span></span>)</div>
-      <div class="live-env"><div class="live-env-entry" data-case="env">x</div></div>
-    </div>
+    ${menu("drawer")}
     ${tables()}
-    </div></div></div>`;
+    </div></div>
+    <div class="offside-wrapper"><div class="live-offside ${mode}">${menu("inline")}</div></div>
+    </div>`;
 }
 
 // Every call-path and drawer text must reach 4.5:1 on its actual background.
@@ -114,6 +129,8 @@ async function checkTheme(page, name, theme) {
     const pairs = await page.evaluate(measure);
     assert(pairs.some(([key]) => key === "breadcrumb-entry focused"));
     assert(pairs.some(([key]) => key.endsWith(" focus")));
+    for (const sample of ["inline string-lit", "inline explicit-hole", "zebra", "rows"])
+      assert(pairs.some(([key]) => key === sample), sample);
     if (process.env.VERBOSE) console.log(name, state, JSON.stringify(pairs));
     failures.push(...unreadable(pairs).map(([key, ratio]) => [name, state, key, ratio]));
   }
