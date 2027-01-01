@@ -23,7 +23,9 @@ open Test_Statics_Prelude;
    inside the module. The generator draws value and module labels from a
    separate pool. Binding a module always binds the whole module, even in
    `let x = { let x = 1 } in x.x`, which returns 1. Type labels share the
-   pool with type variables.
+   pool with type variables. A missing reference can name the module
+   being defined. Draw that case on both sides together, just like a
+   reference to a binder, without putting the module in its own scope.
 
    Constructors are not renamed: a sum's are named the same on both sides.
    An alias whose definition is a sum, or names one, brings them into
@@ -449,10 +451,13 @@ let reference = (sort, scope): choice(names) => {
   );
 };
 
+let being_defined = (defining, side, name) =>
+  List.exists(defining, ~f=ns => String.equal(on(side, ns), name));
+
 /* A constructor that means the same on both sides: the newest value or
    constructor of its name, when that is a constructor, or else one
    nothing binds, read against the type it is analyzed at. */
-let constructor = (scope): choice(string) =>
+let constructor = (~defining, scope): choice(string) =>
   one_of(
     List.filter(ctrs, ~f=c =>
       switch (
@@ -460,7 +465,11 @@ let constructor = (scope): choice(string) =>
           String.equal(b.names.left, c) || String.equal(b.names.right, c)
         )
       ) {
-      | None
+      | None =>
+        Bool.equal(
+          being_defined(defining, Left, c),
+          being_defined(defining, Right, c),
+        )
       | Some({ sort: Ctor, _ }) => true
       | Some({ sort: Type(_) | Value(_) | Fact, _ }) => false
       }
@@ -470,7 +479,7 @@ let constructor = (scope): choice(string) =>
 /* Lowercase free type names may bind implicitly throughout a definition.
    Keep them distinct from explicit binders and identical across sides.
    Uppercase T stays free, so it can still meet a later binder of its name. */
-let unbound = (sort, scope): choice(names) =>
+let unbound = (~defining=[], sort, scope): choice(names) =>
   rs => {
     let seen = seen(sort, scope);
     let available = (side, n) =>
@@ -489,16 +498,31 @@ let unbound = (sort, scope): choice(names) =>
       });
     | Value(_)
     | Ctor =>
-      let pick = side =>
-        Gen.oneof_list(
-          ["free", ...List.filter(pool(sort), ~f=available(side))],
-          rs,
+      /* Draw capitalized names as constructors above. */
+      let missing = (side, n) => available(side, n) && !Token.is_ctr(n);
+      let self =
+        List.filter(defining, ~f=n =>
+          missing(Left, n.left) && missing(Right, n.right)
         );
-      let left = pick(Left);
-      Some({
-        left,
-        right: pick(Right),
-      });
+      if (!List.is_empty(self) && Gen.bool(rs)) {
+        one_of(self, rs);
+      } else {
+        let pick = side =>
+          Gen.oneof_list(
+            [
+              "free",
+              ...List.filter(pool(sort), ~f=n =>
+                   available(side, n) && !being_defined(defining, side, n)
+                 ),
+            ],
+            rs,
+          );
+        let left = pick(Left);
+        Some({
+          left,
+          right: pick(Right),
+        });
+      };
     };
   };
 
@@ -680,12 +704,13 @@ let definition = (~closed, counter, scope, fuel, rs): typ =>
 /* An expression in [scope], a function only if [fn]. A binding's body
    continues it, so it is not shrunk as a part is: chains of bindings are
    where names are shadowed. */
-let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
+let rec exp = (~closed, ~defining, counter, scope, fuel, ~fn=true, rs): exp => {
   let leaf = Gen.oneof_list([One, True]);
   let sub = (~scope=scope, ~fn=true, rs) =>
-    exp(~closed, counter, scope, fuel / 2, ~fn, rs);
+    exp(~closed, ~defining, counter, scope, fuel / 2, ~fn, rs);
   let typ = (~scope=scope, rs) => typ(~closed, counter, scope, fuel / 2, rs);
-  let body = (scope, rs) => exp(~closed, counter, scope, fuel - 1, rs);
+  let body = (scope, rs) =>
+    exp(~closed, ~defining, counter, scope, fuel - 1, rs);
   /* [scope] under [bs], newest first. */
   let under = (bs: list(bound)) => bs @ scope;
   let reference = rs =>
@@ -696,11 +721,12 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
       Path(m, p)
     );
   let free = rs =>
-    Option.map(unbound(Value(None), scope, rs), ~f=x => Var(x));
-  let ctr = rs => Option.map(constructor(scope, rs), ~f=c => Ctr(c));
+    Option.map(unbound(~defining, Value(None), scope, rs), ~f=x => Var(x));
+  let ctr = rs =>
+    Option.map(constructor(~defining, scope, rs), ~f=c => Ctr(c));
   /* `(C : + C + …)`: a constructor at a sum that has it. */
   let tagged = rs =>
-    Option.map(constructor(scope, rs), ~f=c =>
+    Option.map(constructor(~defining, scope, rs), ~f=c =>
       switch (sum(~closed, counter, scope, fuel / 2, rs)) {
       | Sum(vs) =>
         Asc(
@@ -786,9 +812,21 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
   let module_ =
     some(rs => {
       let by_module = Gen.bool(rs);
-      let (items, ms) = items(~closed, counter, scope, fuel / 2, rs);
       let pool = by_module ? types : values;
-      let m = binder(~pool, counter, Value(Some(ms)), rs);
+      let binder = binder(~pool, counter, Value(None), rs);
+      let (items, ms) =
+        items(
+          ~closed,
+          ~defining=[binder.names, ...defining],
+          counter,
+          scope,
+          fuel / 2,
+          rs,
+        );
+      let m = {
+        ...binder,
+        sort: Value(Some(ms)),
+      };
       Module(m.names, by_module, items, body(under([m]), rs));
     });
   let rebind = rs =>
@@ -839,7 +877,8 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
 }
 /* A module's items, each in the scope of the ones before it, and the
    labels they declare. */
-and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
+and items =
+    (~closed, ~defining, counter, scope, fuel, rs): (list(item), members) => {
   let typ = scope => typ(~closed, counter, scope, fuel, rs);
   let rec go = (n, scope, done_, ms) =>
     if (n == 0) {
@@ -863,7 +902,8 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
         | 1 =>
           let l = Gen.oneof_list(value_labels, rs);
           let t = typ(scope);
-          let d = exp(~closed, counter, scope, fuel, ~fn=false, rs);
+          let d =
+            exp(~closed, ~defining, counter, scope, fuel, ~fn=false, rs);
           (
             LetItem(l, t, d),
             [label(Value(None), l)],
@@ -875,7 +915,7 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
         | _ =>
           let l = Gen.oneof_list(module_labels, rs);
           let (inner, inner_ms) =
-            items(~closed, counter, scope, fuel / 2, rs);
+            items(~closed, ~defining, counter, scope, fuel / 2, rs);
           (
             ModuleItem(l, inner),
             [label(Value(Some(inner_ms)), l)],
@@ -900,7 +940,8 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
 };
 
 let program = (~closed): Gen.t(exp) =>
-  rs => exp(~closed, ref(0), [], 6 + Gen.int_bound(8, rs), rs);
+  rs =>
+    exp(~closed, ~defining=[], ref(0), [], 6 + Gen.int_bound(8, rs), rs);
 
 /* Each shrink replaces a part by a leaf, or a part by a part of it that is
    in the same scope, so references keep naming the same binders. A `let`'s
