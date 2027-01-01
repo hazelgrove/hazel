@@ -573,7 +573,8 @@ let split_items = (flatten, body) => {
           t.form == Compound(CellEnd)
         ) =>
     ids := [id, ...ids^]
-  | _ => ()
+  | Some(_)
+  | None => ()
   };
   List.iter(ids^, ~f=id =>
     if (Id.Set.mem(gaps^, id)) {
@@ -2896,12 +2897,16 @@ and unsorted =
     | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => s
     };
 
-  /* Commas and labels keep the enclosing call's argument position. */
   let operand =
     switch (Aba.first_a(root)) {
     | Tile({ form: Compound(Comma | TupleLabeled), _ })
         when inside == `Argument => `Argument
-    | _ => `Other
+    /* Only commas and labels subdivide a bare call argument; every other
+       operator or piece enters a non-argument subterm. */
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => `Other
     };
   // maintaining this alternating ordered structure
   // for handling incomplete forms later

@@ -277,7 +277,11 @@ let label_of: t => FormLabel.t =
 let is_semi: t => bool =
   fun
   | Compound(CellJoin | CellEnd) => true
-  | _ => false;
+  /* Only CellJoin and CellEnd carry semicolon item boundaries; no other
+     form family or raw token is a separator. */
+  | Compound(_)
+  | Tok(_)
+  | TokInfix(_) => false;
 
 /* Does this form spell the same label as family fam?
  * Label-family check: labels are shared between families (e.g.

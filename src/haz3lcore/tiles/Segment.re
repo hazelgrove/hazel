@@ -1213,7 +1213,10 @@ and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
     | Convex
     | Concave(_) => None
     };
-  | _ => remold_tile(sort, shape, t)
+  /* Forms without item-specific syntax use the shared shape and sort rule. */
+  | Compound(_)
+  | Tok(_)
+  | TokInfix(_) => remold_tile(sort, shape, t)
   }
 and remold_mod = (acc: t, shape, seg: t): t =>
   switch (seg) {
