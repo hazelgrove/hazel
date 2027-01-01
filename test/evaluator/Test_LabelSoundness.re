@@ -3425,6 +3425,17 @@ let gets_every_label = ({ program, expected }: under_names): verdict =>
 
 /* PROPERTY. Where a pattern asks a value for labels that it does not have, a cast
    that failed shows them. The only error is that a case may be missing. */
+/* In a list the cast that fails is the whole list's: the tuple which lacks
+   the labels can lie inside its type. */
+let rec asks_for = (labels, ty: Typ.t) =>
+  switch (ty.term) {
+  | Prod(fields) =>
+    Poly.equal(List.map(fields, ~f=TupleEntry.label_status), labels)
+    || List.exists(fields, ~f=asks_for(labels))
+  | List(element) => asks_for(labels, element)
+  /* The programs ask for tuples and lists alone. */
+  | _ => false
+  };
 let shows_labels_asked_for = ((src, expected)): verdict => {
   let (map, elab) = statics(parse_exp(src));
   if (has_errors(~missing=true, map)) {
@@ -3434,20 +3445,9 @@ let shows_labels_asked_for = ((src, expected)): verdict => {
     switch (Final.observe(map, v)) {
     | {
         status: Indeterminate(Failed_cast),
-        /* In a list the cast that fails is the whole list's. */
-        required:
-          [
-            (
-              _,
-              Failed_ascription({
-                term: Prod(fields) | List({ term: Prod(fields), _ }),
-                _,
-              }),
-            ),
-          ],
+        required: [(_, Failed_ascription(ty))],
       }
-        when
-          Poly.equal(List.map(fields, ~f=TupleEntry.label_status), expected) =>
+        when asks_for(expected, ty) =>
       Holds
     /* A waiting match or an unrelated cast does not explain these programs. */
     | _ => Fails(Printf.sprintf("`%s` gives %s", src, show(v)))
