@@ -233,15 +233,9 @@ let unary_frame_tests = [
     },
   ),
   test_case(
-    "Closure and Filter keep their environment and filter",
+    "Filter keeps its filter",
     `Quick,
     () => {
-      let env = Environment.extend(Environment.Empty, ("y", a()));
-      check_compose(
-        "Closure",
-        in_frame(m => Closure(env, m)),
-        Exp.closure(env, hole_fill()),
-      );
       let flt: TermBase.StepperFilterKind.t = Residue(0, (Step, One));
       check_compose(
         "Filter",

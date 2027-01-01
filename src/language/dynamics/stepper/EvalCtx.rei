@@ -1,6 +1,5 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type term =
-  | Closure([@show.opaque] Environment.t(Exp.t), t)
   | Filter(TermBase.StepperFilterKind.t, t)
   | Seq1(t, DHExp.t)
   | Seq2(DHExp.t, t)
