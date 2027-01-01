@@ -1353,6 +1353,70 @@ let initial_placeholders = () =>
     );
   });
 
+/* Adopting a committed name must not introduce a ":agent" key collision
+   with a locally renamed slide, which parse_index would then reject. */
+let sync_names_key_collision = () =>
+  DB.run(() => {
+    let first = DeckHistory.fresh("Scratchpad 1", 0);
+    let other = DeckHistory.fresh("Other", 1);
+    let save = (current, slides) =>
+      SlideStore.save_current(
+        ~autosave=true,
+        Scratch,
+        {
+          current,
+          slides,
+        },
+      );
+    save(0, [first, other]);
+    DB.drain();
+    let tab1 = another_tab(() => HazelDB.tab^);
+    /* Tab 0 adds Scratchpad 2 and commits. */
+    let add0 = DeckHistory.fresh("Scratchpad 2", 2);
+    save(2, [first, other, add0]);
+    DB.drain();
+    /* Tab 1 also adds Scratchpad 2 and commits; disk assigns Scratchpad 3. */
+    HazelDB.tab := tab1;
+    let add1 = DeckHistory.fresh("Scratchpad 2", 3);
+    save(2, [first, other, add1]);
+    DB.drain();
+    /* Before sync_names runs, Tab 1 renames Other to "Scratchpad 3:agent"
+       (free against Tab 1's local names), still uncommitted. */
+    let renamed = {
+      ...other,
+      name: "Scratchpad 3:agent",
+    };
+    let deck: SlideDeck.t = {
+      current: 1,
+      slides: [first, renamed, add1],
+    };
+    SlideStore.save_left(
+      Scratch,
+      ~from={
+        current: 1,
+        slides: [first, other, add1],
+      },
+      deck,
+    );
+    let synced = SlideStore.sync_names(Scratch, deck);
+    Alcotest.(
+      check(
+        bool,
+        "stored index remains valid",
+        true,
+        Option.is_some(SlideStore.load_meta(Scratch)),
+      )
+    );
+    Alcotest.(
+      check(
+        list(string),
+        "kept local names rather than colliding",
+        SlideDeck.names(deck),
+        SlideDeck.names(synced),
+      )
+    );
+  });
+
 let tests = (
   "SlideTabs",
   [
@@ -1449,6 +1513,11 @@ let tests = (
       "the first journal keeps unopened documentation",
       `Quick,
       initial_placeholders,
+    ),
+    Alcotest.test_case(
+      "syncing committed names skips key collisions",
+      `Quick,
+      sync_names_key_collision,
     ),
   ]
   @ history

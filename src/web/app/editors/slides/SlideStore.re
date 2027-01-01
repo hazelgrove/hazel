@@ -530,7 +530,7 @@ let sync_names = (mode, deck: SlideDeck.t) =>
         },
       );
     if (Poly.equal(slots, local.slots)
-        || List.contains_dup(labels(slots), ~compare=String.compare)) {
+        || !distinct_keys(mode, labels(slots))) {
       deck;
     } else {
       write_index(
