@@ -39,7 +39,7 @@ module Model = {
     theorems: Theorems.Model.persistent,
   };
 
-  let init = {
+  let make = (~display, ~theorems): t => {
     worker_generation: WorkerClient.current_generation(),
     cached_settings: Calc.Pending,
     elab: Calc.Pending,
@@ -50,9 +50,12 @@ module Model = {
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: Id.Map.empty,
-    display: Evaluation(Calc.Pending),
-    theorems: Theorems.Model.init,
+    display,
+    theorems,
   };
+
+  let init =
+    make(~display=Evaluation(Calc.Pending), ~theorems=Theorems.Model.init);
 
   let persist = (model: t): persistent => {
     stepper:
@@ -64,27 +67,12 @@ module Model = {
   };
 
   let unpersist = (p: persistent): t => {
-    let theorems = Theorems.Model.unpersist(p.theorems);
-    switch (p.stepper) {
-    | Some(stepper) => {
-        worker_generation: WorkerClient.current_generation(),
-        cached_settings: Calc.Pending,
-        elab: Calc.Pending,
-        cached_targets: Calc.Pending,
-        result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
-        dynamics: Calc.Pending,
-        incr_eval: Calc.Pending,
-        streaming_outbox: Calc.Pending,
-        streaming_state: Calc.Pending,
-        pending_eval_ids: Id.Map.empty,
-        display: Stepper(StepperView.Model.unpersist(stepper)),
-        theorems,
-      }
-    | None => {
-        ...init,
-        theorems,
-      }
-    };
+    let display =
+      switch (p.stepper) {
+      | Some(stepper) => Stepper(StepperView.Model.unpersist(stepper))
+      | None => init.display
+      };
+    make(~display, ~theorems=Theorems.Model.unpersist(p.theorems));
   };
 
   let probe_results = (model: t): option(Sample.Map.t) =>
