@@ -1367,8 +1367,14 @@ body.sample-resizing * {
   flex-grow: 0;
 }
 
-/* the stepper's own panel moves to the title bar */
-.below-wrapper :is(.steps-drawer, .proof-drawer) .step-display > .stepper-controls {
+/* the outer stepper's own panel moves to the title bar; nested subproof
+   steppers (induction cases, forall) have no title bar and keep their undo */
+.below-wrapper
+  :is(.steps-drawer .probe-stepper, .proof-drawer .theorem)
+  > .stepper
+  > .step-border
+  > .step-display
+  > .stepper-controls {
   display: none;
 }
 
