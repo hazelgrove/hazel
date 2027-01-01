@@ -1,6 +1,6 @@
 include Base;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = piece;
 
 let secondary = w => Secondary(w);
@@ -15,6 +15,14 @@ let get = (f_w, f_g, f_t: tile => _, f_p: projector => _, p: t) =>
 
 let id =
   get(Secondary.id, Grout.id, tile => tile.id, projector => projector.id);
+
+let is_gap = (p: t) =>
+  switch (p) {
+  | Grout(g) => g.spaces == 0
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
 
 let sort =
   get(
@@ -153,6 +161,11 @@ let is_semi: t => bool =
   | Tile(t) => Tile.is_semi(t)
   | _ => false;
 
+let is_sequence_separator = (p: t): bool =>
+  Option.exists(is_tile(p), ~f=t =>
+    Sort.equal(t.sort, Exp) && Tile.is_semi(t)
+  );
+
 let is_dot: t => bool =
   fun
   | Tile(t) => Tile.is_dot(t)
@@ -166,20 +179,17 @@ let is_case_rule: t => bool =
 let mk_secondary = (id, content) => Secondary(Secondary.mk(id, content));
 
 let mk_grout = (~id=Id.mk(), shape: Grout.shape): t =>
-  grout({
-    id,
-    shape,
-  });
+  grout(Grout.mk(~id, shape));
 
 let mk_tile: ((Form.t, Sort.t), list(list(t))) => t =
-  ((form, sort), children) =>
-    Tile({
-      id: Id.mk(),
-      form,
-      sort,
-      shards: List.mapi(~f=(i, _) => i, Form.label_of(form)),
-      children,
-    });
+    ((form, sort), children) =>
+  Tile({
+    id: Id.mk(),
+    form,
+    sort,
+    shards: List.mapi(~f=(i, _) => i, Form.label_of(form)),
+    children,
+  });
 
 let is_term = (p: t) =>
   switch (p) {
@@ -190,7 +200,7 @@ let is_term = (p: t) =>
         Tile.arity(t) == 1
         && (
           switch (Tile.mold(t).nibs) {
-          | ({shape: Convex, _}, {shape: Convex, _}) => true
+          | ({ shape: Convex, _ }, { shape: Convex, _ }) => true
           | _ => false
           }
         ) =>

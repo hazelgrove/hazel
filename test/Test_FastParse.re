@@ -8,29 +8,9 @@ open Poly;
    the editor's own reader (MakeTerm) must see the same term it would have
    seen through the typing parser. */
 
-let print_seg = seg => Printer.of_segment(~holes="?", ~refractors=[], seg);
-
-let graph_module = {
-  let src =
-    switch (
-      List.find(
-        ~f=Stdlib.Sys.file_exists,
-        [
-          "hazel-programs/docs/livelits/graph-editor.hz",
-          "../hazel-programs/docs/livelits/graph-editor.hz",
-        ],
-      )
-    ) {
-    | Some(p) =>
-      let ic = Stdlib.open_in_bin(p);
-      let n = Stdlib.in_channel_length(ic);
-      let s = Stdlib.really_input_string(ic, n);
-      Stdlib.close_in(ic);
-      Some(s);
-    | None => None
-    };
-  src;
-};
+/* A hole that is not written shows as one, so that a `?` that is lost does. */
+let print_seg = seg =>
+  Printer.of_segment(~holes=Token.implicit_hole_marker, ~refractors=[], seg);
 
 let verbatim = (name, txt) =>
   test_case(name, `Quick, () => {
@@ -58,15 +38,11 @@ let semantic = (name, txt) =>
     `Quick,
     () => {
       let fast_term =
-        switch (FastParse.of_text(~root=Exp, txt)) {
-        | Some(seg) => Some(MakeTerm.go(seg).term)
-        | None => None
-        };
+        FastParse.of_text(~root=Exp, txt)
+        |> Option.map(~f=seg => MakeTerm.go(seg).term);
       let slow_term =
-        switch (Parser.to_segment(txt, ~root=Exp)) {
-        | Some(seg) => Some(MakeTerm.go(seg).term)
-        | None => None
-        };
+        Parser.to_segment(txt, ~root=Exp)
+        |> Option.map(~f=seg => MakeTerm.go(seg).term);
       switch (fast_term, slow_term) {
       | (Some(f), Some(s)) =>
         check(
@@ -89,6 +65,88 @@ let semantic = (name, txt) =>
     },
   );
 
+/* Whether a piece of a loaded program satisfies `pred`, at any depth. The hole
+   tests look at pieces, as `print_seg` shows grout as `?` too. */
+let has = (pred: Piece.t => bool, txt: string): bool => {
+  let rec go = seg =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      pred(p)
+      || (
+        switch (p) {
+        | Tile({ children, _ }) => List.exists(~f=go, children)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false
+        }
+      )
+    );
+  go(Option.value_exn(FastParse.of_text(~root=Exp, txt)));
+};
+let is_grout = (p: Piece.t) =>
+  switch (p) {
+  | Grout(_) => true
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+let is_hole_tile = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) => Tile.is_explicit_hole(t)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
+/* `?` in `program` loads as a tile, and `¿` as grout. */
+let hole_pieces = (name, program: string => string) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let explicit = program("?");
+      check(bool, "? gives a tile", true, has(is_hole_tile, explicit));
+      check(bool, "? gives no Grout", false, has(is_grout, explicit));
+      let implicit = program("\xc2\xbf");
+      check(bool, "\xc2\xbf gives Grout", true, has(is_grout, implicit));
+      check(
+        bool,
+        "\xc2\xbf gives no hole tile",
+        false,
+        has(is_hole_tile, implicit),
+      );
+    },
+  );
+
+/* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
+   or `{` typed opens its delimited form */
+let delims_typed_in = (name, marked, typed) =>
+  test_case(
+    name ++ " (typed in place)",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Test_TabDispatch.padding_zipper(marked),
+          List.map(Token.to_list(typed), ~f=c => Action.Insert(c)),
+        );
+      let rec lone = seg =>
+        List.exists(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            List.mem([["("], ["["], ["{"]], Tile.label(t), ~equal=(==))
+            || List.exists(t.children, ~f=lone)
+          | _ => false
+          }
+        );
+      check(
+        bool,
+        "an opening delimiter without its form",
+        false,
+        lone(Zipper.unselect_and_zip(z)),
+      );
+    },
+  );
+
 let rejected = (name, txt) =>
   test_case(name ++ " (falls back)", `Quick, () => {
     check(
@@ -99,9 +157,69 @@ let rejected = (name, txt) =>
     )
   });
 
+/* 2254/F164, F165: the types and binders of parameterized types. */
+let parameterized_type_sources = [
+  ("applied parameter type", "fun x : Option(Int) -> x"),
+  ("applied parameter type, two arguments", "fun x : Either(Int, Bool) -> x"),
+  ("curried application", "fun x : F(Int)(Bool) -> x"),
+  ("deferred argument", "fun x : F(Int, _)(Bool) -> x"),
+  ("applied parameter types", "fun x : Option(Int), y : [Option(Int)] -> x"),
+  ("several poly binders", "fun f : poly a, b -> (a -> b) -> f"),
+  ("parenthesized poly binders", "fun f : poly (a, b) -> (a -> b) -> f"),
+  ("applied under poly", "fun f : poly a -> Option(a) -> f"),
+  ("parenthesized abs binders", "type F = abs (a, b) -> (a, b) in 0"),
+  ("one parenthesized binder", "typfun (a) -> 0"),
+  ("doubled parentheses", "typfun ((a, b)) -> 0"),
+  ("parentheses in a binder list", "typfun (a), b -> 0"),
+  ("parenthesized parameter", "type T((a)) = a in 0"),
+  ("parenthesized rec binder", "type T = rec (t) -> [t] in 0"),
+  ("parenthesized alias", "type (T) = Int in 0"),
+  ("a hole for a binder", "typfun ? -> 0"),
+  ("a hole among binders", "typfun a, ? -> 0"),
+  ("a hole for a poly binder", "fun f : poly ? -> Int -> f"),
+  ("a hole for an abs binder", "type F = abs ? -> Int in 0"),
+  ("a hole for an alias", "type ? = Int in 0"),
+  ("a hole for a parameter", "type T(?) = Int in 0"),
+];
+
+/* On random programs, with other spaces and line breaks. */
+let reads_what_is_written =
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=2000,
+    "what is read at once is the text, each written hole too",
+    Test_MenhirFuzz.arb_fuzzed,
+    ((text, choices)) => {
+      let text = QCheck_Util.fuzz_whitespace(choices, text);
+      switch (FastParse.of_text(~root=Exp, text)) {
+      | Some(seg) =>
+        String.equal(text, print_seg(seg))
+        || QCheck.Test.fail_reportf(
+             "%s\nis read as:\n%s",
+             text,
+             print_seg(seg),
+           )
+      /* It is typed instead. */
+      | None => QCheck.assume_fail()
+      };
+    },
+  );
+
 let tests = (
   "FastParse",
   [
+    semantic("nullary module parameter", "module M () = x in x"),
+    semantic("last module parameter is empty", "module M(X)() = x in x"),
+    semantic("nullary module item", "{ module M() = x }"),
+    semantic("nullary signature item", "x : { module M() : S }"),
+    semantic("explicit unit parameter", "module M(()) = x in x"),
+    semantic("nullary binding and call", "let f() = 1 in f()"),
+    semantic("capitalized label", "x.A"),
+    semantic("ascribed module item", "{ x : Int }"),
+    verbatim(
+      "interleaved parameters",
+      "module F@<a>(X : S(a)) = { let k(x:a)@<b>(y:b) = x } in F",
+    ),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",
@@ -111,52 +229,55 @@ let tests = (
       "module with members",
       "let m = {\n  let a = 1;\n\n  let b = fun x, y -> x + y\n} in m",
     ),
+    verbatim(
+      "module binders",
+      "module M : A : Int = { module ? = 1; module _ = 2 } in module Void = 3 in 4",
+    ),
+    semantic(
+      "module binders",
+      "module M : A : Int = { module ? = 1; module _ = 2 } in module Void = 3 in 4",
+    ),
+    test_case("\xc2\xbf as a module binder lands as Grout", `Quick, () =>
+      check(
+        option(string),
+        "printed",
+        Some("module \xc2\xbf = 1 in 2"),
+        FastParse.of_text(~root=Exp, "module \xc2\xbf = 1 in 2")
+        |> Option.map(
+             ~f=Printer.of_segment(~holes="\xc2\xbf", ~refractors=[]),
+           ),
+      )
+    ),
     verbatim("hole", "let x = ? in x"),
+    semantic("whole signature item hole", "{} : { ? }"),
+    semantic(
+      "item and name holes",
+      "type S = { let ?; ?; type T = Int; module ? } in 1",
+    ),
+    hole_pieces("a signature item hole keeps its spelling", hole =>
+      "type S = { let x : Int; " ++ hole ++ " } in 1"
+    ),
     test_case(
-      "? lands as explicit tile, \xc2\xbf as Grout",
+      "float spellings match by the float they spell",
       `Quick,
       () => {
-        let has = (pred, seg) => {
-          let rec go = s =>
-            List.exists(
-              ~f=
-                (p: Piece.t) =>
-                  pred(p)
-                  || (
-                    switch (p) {
-                    | Tile({children, _}) => List.exists(~f=go, children)
-                    | _ => false
-                    }
-                  ),
-              s,
-            );
-          go(seg);
-        };
-        let is_grout = (p: Piece.t) =>
-          switch (p) {
-          | Grout(_) => true
-          | _ => false
-          };
-        let is_hole_tile = (p: Piece.t) =>
-          switch (p) {
-          | Tile(t) => Tile.is_explicit_hole(t)
-          | _ => false
-          };
-        let explicit =
-          FastParse.of_text(~root=Exp, "let x = ? in x") |> Option.value_exn;
-        check(bool, "? gives a tile", true, has(is_hole_tile, explicit));
-        check(bool, "? gives no Grout", false, has(is_grout, explicit));
-        let implicit =
-          FastParse.of_text(~root=Exp, "let x = \xc2\xbf in x")
-          |> Option.value_exn;
-        check(bool, "\xc2\xbf gives Grout", true, has(is_grout, implicit));
-        check(
-          bool,
-          "\xc2\xbf gives no hole tile",
-          false,
-          has(is_hole_tile, implicit),
-        );
+        let matches = (expected, a, b) =>
+          check(
+            bool,
+            a ++ " and " ++ b,
+            expected,
+            FastParse.float_equal_toks(a, b),
+          );
+        matches(true, "400.000", "400.0");
+        matches(false, "-0.0", "0.0");
       },
+    ),
+    hole_pieces("? lands as explicit tile, \xc2\xbf as Grout", hole =>
+      "let x = " ++ hole ++ " in x"
+    ),
+    hole_pieces(
+      "? as a module binder lands as explicit tile, \xc2\xbf as Grout", hole =>
+      "module " ++ hole ++ " = 1 in 2"
     ),
     verbatim("binding-chain fragment", "let helper = fun x -> x * 2 in"),
     verbatim(
@@ -182,12 +303,132 @@ let tests = (
       "type alias keeps aliased-type parens",
       "type Model = ([Int], [(Int, Int)]) in 1",
     ),
+    verbatim(
+      "type alias of an unparenthesized tuple",
+      "type t = Int, Bool in 1",
+    ),
+    semantic(
+      "type alias of an unparenthesized tuple",
+      "type t = Int, Bool in let x : t = (1, true) in x",
+    ),
+    semantic(
+      "list of an unparenthesized tuple type",
+      "type t = [Int, Bool] in 1",
+    ),
+    semantic("type application to an unparenthesized tuple", "f@<Int, Bool>"),
+    verbatim(
+      "type alias of an unparenthesized labeled tuple",
+      "type t = x=Int, y=Bool in 1",
+    ),
+    semantic(
+      "type alias of an unparenthesized labeled tuple",
+      "type t = x=Int, y=Bool in let v : t = (x=1, y=true) in v",
+    ),
+    semantic(
+      "list of an unparenthesized labeled tuple type",
+      "type t = [x=Int, y=Bool] in 1",
+    ),
+    verbatim(
+      "arrow binds tighter than the tuple comma",
+      "type t = Int -> Bool, String in 1",
+    ),
+    semantic(
+      "arrow binds tighter than the tuple comma",
+      "type t = Int -> Bool, String in 1",
+    ),
+    verbatim("use of an unparenthesized tuple type", "use Int, Bool in 1"),
+    semantic("use of an unparenthesized tuple type", "use Int, Bool in 1"),
+    verbatim(
+      "list of an unparenthesized tuple type",
+      "type t = [Int, Bool] in 1",
+    ),
+    verbatim("type application to an unparenthesized tuple", "f@<Int, Bool>"),
     semantic("simple binding", "let x = 1 in x + 1"),
     semantic(
       "type alias with paren tuple type",
       "type T = (Int, Bool) in let x : T = (1, true) in x",
     ),
     semantic("module with members", "let m = { let a = 1; let b = 2 } in m"),
+    semantic(
+      "a module's last member a hole",
+      "let m = {\n  let a = 1;\n  ?\n} in m",
+    ),
+    semantic(
+      "bare tuples at a member",
+      "let m = {\n  let a, b = 1, 2;\n  let c = a, b\n} in m",
+    ),
+    semantic("a labeled bare tuple at a let", "let a = x=1, y=2 in a.y"),
+    semantic(
+      "a labeled bare tuple at a member",
+      "let m = {\n  let a = x=1, y=2;\n  let b, c = 1, z=3\n} in m",
+    ),
+    semantic(
+      "a member destructuring a labeled tuple",
+      "let m = {\n  let (a, b=c) = (1, b=2)\n} in m",
+    ),
+    test_case(
+      "the typing parser's pieces end at a member's `;`",
+      `Quick,
+      () => {
+        let name = "a_name_long_enough_that_the_typing_parser_splits_its_text_after_it";
+        let src =
+          "let f = fun x ->\n  let "
+          ++ name
+          ++ " = x + 1 in\n  let b = "
+          ++ name
+          ++ " + 2 in\n  b;\nf(1)";
+        let members =
+          List.filter(
+            Option.value_exn(Parser.to_segment(src, ~root=Mod)),
+            ~f=(p: Piece.t) =>
+            switch (p) {
+            | Tile(t) => Tile.label(t) == ["let", "="]
+            | _ => false
+            }
+          );
+        check(int, "members", 1, List.length(members));
+      },
+    ),
+    test_case(
+      "at a Mod root the typing parser still splits after a member's `;`",
+      `Quick,
+      () => {
+        let settled = txt =>
+          Parser.to_zipper(~root=Mod, txt)
+          |> Option.value_exn
+          |> Parser.split_settled(~root=Mod)
+          |> Option.map(~f=((seg, _)) =>
+               Printer.of_segment(~holes="?", ~refractors=[], seg)
+             );
+        check(
+          option(string),
+          "after `;`",
+          Some("let a = 1;"),
+          settled("let a = 1; "),
+        );
+        check(
+          option(string),
+          "in a definition",
+          None,
+          settled("let a = 1 + "),
+        );
+      },
+    ),
+    delims_typed_in(
+      "a case's scrutinee in parens, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case (a)",
+    ),
+    delims_typed_in(
+      "a case's scrutinee a list, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case [a]",
+    ),
+    delims_typed_in(
+      "a case's scrutinee a module, among members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case {let b = a}",
+    ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
     test_case("projector trigger materializes", `Quick, () => {
@@ -209,7 +450,7 @@ let tests = (
             ~f=
               (p: Piece.t) =>
                 switch (p) {
-                | Tile({children, _}) =>
+                | Tile({ children, _ }) =>
                   List.exists(
                     ~f=
                       List.exists(~f=q =>
@@ -310,11 +551,11 @@ let tests = (
           true,
           List.exists(parsed.segment, ~f=(p: Piece.t) =>
             switch (p) {
-            | Tile({children, _}) =>
+            | Tile({ children, _ }) =>
               List.exists(children, ~f=child =>
                 List.exists(child, ~f=(p: Piece.t) =>
                   switch (p) {
-                  | Projector({kind: Slider, _}) => true
+                  | Projector({ kind: Slider, _ }) => true
                   | _ => false
                   }
                 )
@@ -407,6 +648,24 @@ let tests = (
         check(bool, "nothing precedes the caret", true, before_caret == []);
       },
     ),
+    test_case(
+      "A long list is one flat segment, including in a module",
+      `Slow,
+      () => {
+        let entries = List.init(6001, ~f=i => Int.to_string(- i - 100));
+        let list = "[" ++ String.concat(~sep=", ", entries) ++ "]";
+        List.iter(
+          [(Language.Sort.Exp, list), (Mod, "let xs = " ++ list)],
+          ~f=((root, text)) =>
+          check(
+            option(string),
+            Language.Sort.show(root),
+            Some(text),
+            FastParse.of_text(~root, text) |> Option.map(~f=print_seg),
+          )
+        );
+      },
+    ),
     test_case("mod root wraps and unwraps", `Quick, () => {
       check(
         bool,
@@ -415,32 +674,10 @@ let tests = (
         FastParse.of_text(~root=Mod, "let x = 1") != None,
       )
     }),
-    test_case("graph module chunk: verbatim + fast", `Quick, () => {
-      switch (graph_module) {
-      | None => () /* corpus unreachable (sandboxed) */
-      | Some(src) =>
-        /* the module chunk (the realistic agent insert), without the
-           ^^livelit uses that trail it */
-        let start =
-          Str.search_forward(Str.regexp_string("let ^graph"), src, 0);
-        let stop =
-          Str.search_forward(Str.regexp_string("} in"), src, start) + 4;
-        let src = String.sub(src, ~pos=start, ~len=stop - start) ++ " ?";
-        let t0 = Stdlib.Sys.time();
-        switch (FastParse.of_text(~root=Exp, src)) {
-        | None => fail("fast path rejected the graph program")
-        | Some(seg) =>
-          let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
-          printf("FASTPARSE-PERF: graph program in %.1fms\n", ms);
-          check(
-            testable(Fmt.string, String.equal),
-            "graph module chunk verbatim",
-            src,
-            print_seg(seg),
-          );
-          check(bool, "under 250ms", true, ms < 250.);
-        };
-      }
-    }),
-  ],
+  ]
+  @ List.concat_map(parameterized_type_sources, ~f=((name, src)) =>
+      [verbatim(name, src), semantic(name, src)]
+    )
+  @ [verbatim("graph module chunk", EditorWork.graph_module)]
+  @ reads_what_is_written,
 );

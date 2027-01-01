@@ -111,7 +111,7 @@
   width: 100%;
 }
 
-.cell-item.cell-result:has(.fail),
+.cell-item.cell-result:has(.error-msg),
 .cell-item.cell-result:has(.exception),
 .cell-item.cell-report.evaluation-failed {
   background-color: var(--eval-exception);
@@ -124,6 +124,7 @@
 }
 
 .cell-item.cell-result .error-msg {
+  flex-grow: 1;
   padding: 0.25em;
 }
 

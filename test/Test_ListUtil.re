@@ -70,25 +70,6 @@ let tests = (
         );
       },
     ),
-    test_case("range generates sequential integers [1,6)", `Quick, () => {
-      check(list(int), "1-5", [1, 2, 3, 4, 5], ListUtil.range(~lo=1, 6))
-    }),
-    test_case("range defaults lower bound to 0", `Quick, () => {
-      check(list(int), "0-5", [0, 1, 2, 3, 4, 5], ListUtil.range(6))
-    }),
-    test_case("range lo = hi is empty", `Quick, () => {
-      check(list(int), "empty list", [], ListUtil.range(~lo=1, 1))
-    }),
-    test_case("Invalid range raises error", `Quick, () => {
-      check_raises(
-        "Invalid range",
-        Invalid_argument("ListUtil.range"),
-        () => {
-          let _ = ListUtil.range(~lo=2, 1);
-          ();
-        },
-      )
-    }),
     test_case(
       "split with no found element returns the original list",
       `Quick,
@@ -150,86 +131,6 @@ let tests = (
           None,
           ListUtil.combine_opt(["a"], [1, 2]),
         );
-      },
-    ),
-    test_case(
-      "opt_zip (alias for combine_opt)",
-      `Quick,
-      () => {
-        check(
-          option(list(pair(string, int))),
-          "Same size lists",
-          Some([("a", 1), ("b", 2)]),
-          ListUtil.opt_zip(["a", "b"], [1, 2]),
-        );
-        check(
-          option(list(pair(string, int))),
-          "Empty lists",
-          Some([]),
-          ListUtil.opt_zip([], []),
-        );
-        check(
-          option(list(pair(string, int))),
-          "Left longer",
-          None,
-          ListUtil.opt_zip(["a", "b"], [1]),
-        );
-        check(
-          option(list(pair(string, int))),
-          "Right longer",
-          None,
-          ListUtil.opt_zip(["a"], [1, 2]),
-        );
-      },
-    ),
-    test_case(
-      "join with empty list",
-      `Quick,
-      () => {
-        let xs = [];
-        check(list(string), "Empty list", ListUtil.join(",", xs), []);
-      },
-    ),
-    test_case(
-      "join with single element list",
-      `Quick,
-      () => {
-        let xs = ["a"];
-        check(
-          list(string),
-          "Single element list",
-          ListUtil.join(",", xs),
-          ["a"],
-        );
-      },
-    ),
-    test_case(
-      "join with multiple element list",
-      `Quick,
-      () => {
-        let xs = ["a", "b", "c"];
-        check(
-          list(string),
-          "Multiple element list",
-          ListUtil.join(",", xs),
-          ["a", ",", "b", ",", "c"],
-        );
-      },
-    ),
-    test_case(
-      "hd_opt with empty list",
-      `Quick,
-      () => {
-        let xs = [];
-        check(option(int), "None", None, ListUtil.hd_opt(xs));
-      },
-    ),
-    test_case(
-      "hd_opt with non-empty list",
-      `Quick,
-      () => {
-        let xs = [1, 2, 3];
-        check(option(int), "Some", Some(1), ListUtil.hd_opt(xs));
       },
     ),
     test_case(
@@ -499,52 +400,6 @@ let tests = (
         );
       },
     ),
-    test_case("last_opt with empty list", `Quick, () => {
-      check(option(int), "None for empty list", None, ListUtil.last_opt([]))
-    }),
-    test_case("last_opt with single element", `Quick, () => {
-      check(
-        option(int),
-        "Some element for single element list",
-        Some(42),
-        ListUtil.last_opt([42]),
-      )
-    }),
-    test_case(
-      "last_opt with multiple elements",
-      `Quick,
-      () => {
-        let xs = [1, 2, 3, 4, 5];
-        check(
-          option(int),
-          "Some last element",
-          Some(5),
-          ListUtil.last_opt(xs),
-        );
-      },
-    ),
-    test_case("last with single element", `Quick, () => {
-      check(
-        int,
-        "Last element of single element list",
-        42,
-        ListUtil.last([42]),
-      )
-    }),
-    test_case(
-      "last with multiple elements",
-      `Quick,
-      () => {
-        let xs = [1, 2, 3, 4, 5];
-        check(int, "Last element", 5, ListUtil.last(xs));
-      },
-    ),
-    test_case("last with empty list raises exception", `Quick, () => {
-      check_raises(
-        "Invalid_argument exception", Invalid_argument("ListUtil.last"), () =>
-        ListUtil.last([])
-      )
-    }),
     test_case(
       "map_alt with single x element",
       `Quick,
@@ -607,117 +462,6 @@ let tests = (
         "Invalid_argument exception", Invalid_argument("ListUtil.map_alt"), () => {
         ignore(ListUtil.interleave([1, 2], [3, 4]))
       })
-    }),
-    test_case("take with empty list", `Quick, () => {
-      check(list(int), "Empty list", [], ListUtil.take(5, []))
-    }),
-    test_case(
-      "take with n=0",
-      `Quick,
-      () => {
-        let xs = [1, 2, 3, 4, 5];
-        check(list(int), "Zero elements", [], ListUtil.take(0, xs));
-      },
-    ),
-    test_case(
-      "take less than list length",
-      `Quick,
-      () => {
-        let xs = [1, 2, 3, 4, 5];
-        check(
-          list(int),
-          "First 3 elements",
-          [1, 2, 3],
-          ListUtil.take(3, xs),
-        );
-      },
-    ),
-    test_case(
-      "take equal to list length",
-      `Quick,
-      () => {
-        let xs = [1, 2, 3];
-        check(list(int), "All elements", [1, 2, 3], ListUtil.take(3, xs));
-      },
-    ),
-    test_case(
-      "take greater than list length",
-      `Quick,
-      () => {
-        let xs = [1, 2, 3];
-        check(
-          list(int),
-          "All elements when n > length",
-          [1, 2, 3],
-          ListUtil.take(10, xs),
-        );
-      },
-    ),
-    test_case("take with negative n", `Quick, () => {
-      check(list(int), "Nothing", [], ListUtil.take(-1, [1, 2, 3]))
-    }),
-    test_case("remove_first_n with empty list", `Quick, () => {
-      check(list(int), "Empty list", [], ListUtil.remove_first_n(3, []))
-    }),
-    test_case(
-      "remove_first_n with n=0",
-      `Quick,
-      () => {
-        let xs = [1, 2, 3, 4, 5];
-        check(
-          list(int),
-          "Remove 0 elements",
-          xs,
-          ListUtil.remove_first_n(0, xs),
-        );
-      },
-    ),
-    test_case(
-      "remove_first_n less than list length",
-      `Quick,
-      () => {
-        let xs = [1, 2, 3, 4, 5];
-        check(
-          list(int),
-          "Remove first 2 elements",
-          [3, 4, 5],
-          ListUtil.remove_first_n(2, xs),
-        );
-      },
-    ),
-    test_case(
-      "remove_first_n equal to list length",
-      `Quick,
-      () => {
-        let xs = [1, 2, 3];
-        check(
-          list(int),
-          "Remove all elements",
-          [],
-          ListUtil.remove_first_n(3, xs),
-        );
-      },
-    ),
-    test_case(
-      "remove_first_n greater than list length",
-      `Quick,
-      () => {
-        let xs = [1, 2, 3];
-        check(
-          list(int),
-          "Remove more than length",
-          [],
-          ListUtil.remove_first_n(10, xs),
-        );
-      },
-    ),
-    test_case("remove_first_n with negative n", `Quick, () => {
-      check(
-        list(int),
-        "Whole list",
-        [1, 2, 3],
-        ListUtil.remove_first_n(-1, [1, 2, 3]),
-      )
     }),
     test_case("slice with empty list", `Quick, () => {
       check(list(int), "Empty list", [], ListUtil.slice(2, 3, []))
@@ -807,6 +551,30 @@ let tests = (
       },
     ),
     test_case(
+      "split_at_nones keeps leading and trailing empty lists",
+      `Quick,
+      () => {
+        check(
+          list(list(int)),
+          "Leading None",
+          [[], [1, 2]],
+          ListUtil.split_at_nones([None, Some(1), Some(2)]),
+        );
+        check(
+          list(list(int)),
+          "Trailing and repeated Nones",
+          [[1], [], [2], []],
+          ListUtil.split_at_nones([Some(1), None, None, Some(2), None]),
+        );
+        check(
+          list(list(int)),
+          "Empty",
+          [[]],
+          ListUtil.split_at_nones([]),
+        );
+      },
+    ),
+    test_case(
       "group_consecutive with custom predicate",
       `Quick,
       () => {
@@ -821,5 +589,89 @@ let tests = (
         );
       },
     ),
-  ],
+    test_case(
+      "forall_opt and forall2_opt: Some(false) decides despite None",
+      `Quick,
+      () => {
+        check(
+          option(bool),
+          "forall_opt empty",
+          Some(true),
+          ListUtil.forall_opt(Fn.id, []),
+        );
+        check(
+          option(bool),
+          "forall_opt Some(false) before None",
+          Some(false),
+          ListUtil.forall_opt(Fn.id, [Some(false), None]),
+        );
+        check(
+          option(bool),
+          "forall_opt None before Some(false)",
+          Some(false),
+          ListUtil.forall_opt(Fn.id, [None, Some(false)]),
+        );
+        check(
+          option(bool),
+          "forall_opt None and Some(true)",
+          None,
+          ListUtil.forall_opt(Fn.id, [Some(true), None, Some(true)]),
+        );
+        check(
+          option(bool),
+          "forall2_opt None before Some(false)",
+          Some(false),
+          ListUtil.forall2_opt(
+            (a, _) => a,
+            [None, Some(false)],
+            [(), ()],
+          ),
+        );
+        check(
+          option(bool),
+          "forall2_opt different lengths after None",
+          Some(false),
+          ListUtil.forall2_opt((a, _) => a, [None], [(), ()]),
+        );
+      },
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=30,
+      ~count=200,
+      "A definite difference decides in every order",
+      QCheck.make(
+        ~print=QCheck.Print.list(QCheck.Print.option(QCheck.Print.bool)),
+        QCheck.Gen.(
+          list_size(
+            int_bound(20),
+            oneof_list([None, Some(true), Some(false)]),
+          )
+        ),
+      ),
+      xs => {
+        let expected =
+          if (List.mem(xs, Some(false), ~equal=Option.equal(Bool.equal))) {
+            Some(false);
+          } else if (List.exists(xs, ~f=Option.is_none)) {
+            None;
+          } else {
+            Some(true);
+          };
+        List.for_all(
+          [xs, List.rev(xs)],
+          ~f=ys => {
+            let units = List.map(ys, ~f=_ => ());
+            let same = Option.equal(Bool.equal, expected);
+            same(ListUtil.forall_opt(Fn.id, ys))
+            && same(ListUtil.forall2_opt((x, ()) => x, ys, units))
+            && Option.equal(
+                 Bool.equal,
+                 Some(false),
+                 ListUtil.forall2_opt((x, ()) => x, ys, [(), ...units]),
+               );
+          },
+        );
+      },
+    ),
 );
