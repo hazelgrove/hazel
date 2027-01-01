@@ -332,12 +332,11 @@ let option_shortcuts_beat_typing = () => {
   );
 };
 
-/* Recording an Option shortcut in KeybindingProj on macOS must store the base
-   key name (e.g. "f", "space", "e") rather than the Option-composed character
-   ("ƒ", "\xc2\xa0", "Dead"), so hotkeys-js matches it by keyCode. */
-let record_option =
+/* Record a browser event through the widget and read the binding it writes. */
+let record_key =
     (
       ~decode=A.S.string_of_binding,
+      ~alt,
       ~shift=false,
       ~cmd=false,
       ~ctrl=false,
@@ -438,7 +437,7 @@ let record_option =
       ("code", string(code)),
       ("ctrlKey", bool(ctrl)),
       ("shiftKey", bool(shift)),
-      ("altKey", bool(true)),
+      ("altKey", bool(alt)),
       ("metaKey", bool(cmd)),
       ("getModifierState", no_alt_gr),
       ("stopPropagation", noop),
@@ -454,7 +453,7 @@ let record_option =
 };
 
 let keybinding_proj_records_mac_option_base_key = () => {
-  let record = record_option;
+  let record = record_key(~alt=true);
   on(
     Mac,
     () => {
@@ -973,7 +972,7 @@ let browser = () => {
     return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {".":190, "/":191, "[":219, "]":221, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const special = {".":190, "/":191, "[":219, "]":221, "{":219, "}":221, "?":191, ">":190, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
       const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
       const area = field === "chat-message-input" || field === "text-projector-input";
       const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
@@ -1073,6 +1072,32 @@ let shifted_bindings = () =>
     )
   );
 
+let recorded_punctuation = () =>
+  on_both(sys => {
+    let cmd = Poly.equal(sys, Key.Mac);
+    List.iter(
+      [
+        ("BracketLeft", "{"),
+        ("BracketRight", "}"),
+        ("Slash", "?"),
+        ("Period", ">"),
+      ],
+      ~f=((code, key)) => {
+        let binding =
+          record_key(~shift=true, ~cmd, ~ctrl=!cmd, ~alt=false, ~code, key);
+        reaches_action(
+          ~overrides=[(A.label(Probe), binding)],
+          ~event=press(~shift=true, ~cmd, ~ctrl=!cmd, ~code, key),
+          browser(),
+          sys,
+          page_actions(),
+          Probe,
+          Option.value_exn(binding),
+        );
+      },
+    );
+  });
+
 /* The first explicit binding wins for every spelling of the same physical chord. */
 let equivalent_bindings = () =>
   on(
@@ -1130,7 +1155,7 @@ let recorded_option_runs = () =>
     () => {
       let code = "KeyF";
       let key = {js|ƒ|js};
-      let binding = record_option(~code, key);
+      let binding = record_key(~alt=true, ~code, key);
       let overrides = [(A.label(Fold), binding)];
       let event = press(~alt=true, ~code, key);
       reaches_action(
@@ -1296,6 +1321,11 @@ let tests = [
       test_case("the keys of the actions", `Quick, keys_of_actions),
       test_case("every default reaches its action", `Quick, default_dispatch),
       test_case("recorded Option+F runs Fold", `Quick, recorded_option_runs),
+      test_case(
+        "recorded shifted punctuation runs Probe",
+        `Quick,
+        recorded_punctuation,
+      ),
       test_case("Ctrl+Y redoes unless assigned", `Quick, redo_alias),
       test_case("fields keep their letter shortcuts", `Quick, field_keys),
       test_case("one action per key", `Quick, one_action_per_key),
@@ -1312,7 +1342,8 @@ let tests = [
             option(string),
             "PC Alt becomes Mac Control",
             Some("ctrl+f"),
-            record_option(
+            record_key(
+              ~alt=true,
               ~decode=b => on(Mac, () => A.S.string_of_binding(b)),
               ~code="KeyF",
               "f",

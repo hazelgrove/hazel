@@ -204,8 +204,8 @@ module M: Projector = {
   /* The physical key, normalised to what hotkeys-js expects. Modifier-only
      presses yield None so holding ⌘ alone does not commit a binding. On macOS,
      Option replaces KeyboardEvent.key with a composed character (or "Dead" for
-     accent keys), which hotkeys-js cannot match by keyCode; recover the base
-     key name from KeyboardEvent.code instead. */
+     accent keys). Shift can likewise change punctuation, e.g. [ becomes {
+     on a US keyboard. hotkeys-js matches the base key's keyCode. */
   let key_name_of = (key: Key.t): option(string) => {
     let raw =
       switch (key.key) {
@@ -223,16 +223,19 @@ module M: Projector = {
     | "ArrowRight" => Some("right")
     | " " => Some("space")
     | k =>
-      switch (key.sys, key.alt) {
-      | (Mac, Down) =>
-        switch (Key.name_of_code(key.code)) {
-        | Some(name) => Some(name)
-        | None => String.equal(k, "Dead") ? None : Some(String.lowercase(k))
-        }
-      | (Mac, Up)
-      | (PC, Up | Down) =>
-        String.equal(k, "Dead") ? None : Some(String.lowercase(k))
-      }
+      let shifted_symbol =
+        Poly.equal(key.shift, Key.Down)
+        && String.length(k) == 1
+        && !Char.is_alphanum(k.[0]);
+      let base =
+        shifted_symbol
+        || Poly.equal(key.sys, Key.Mac)
+        && Poly.equal(key.alt, Key.Down)
+          ? Key.name_of_code(key.code) : None;
+      switch (base) {
+      | Some(_) => base
+      | None => String.equal(k, "Dead") ? None : Some(String.lowercase(k))
+      };
     };
   };
 
