@@ -345,13 +345,6 @@ let get_incomplete = (ids: list(Id.t)): IdTagged.IdTag.incomplete_tiles =>
  * a `;` is printed: there a hole in one item would read the same. */
 let gaps: ref(Id.Set.t) = ref(Id.Set.empty);
 
-/* The parens a hole keeps for a postfix `(…)` carry the paren tile's incomplete
-   mask under that tile's id, so a `)` not yet typed isn't printed. */
-let hole_parens_annotation = (id: Id.t): IdTagged.IdTag.t => {
-  ...IdTagged.IdTag.hole_parens(id),
-  incomplete: get_incomplete([id]),
-};
-
 let kids_of_unsorted =
   fun
   | Op(tiles) => kids_of_tiles(tiles)
@@ -361,7 +354,7 @@ let kids_of_unsorted =
      `b c`, losing the `( )` tile (`x:a b(c) + 1` strands the type `b(c)` in
      expression position, where it has no form). */
   | Post(l, ([(id, (F(Compound(Parens | Ap)), [kid]))], [])) => {
-      let annotation = hole_parens_annotation(id);
+      let annotation = IdTagged.IdTag.hole_parens(id);
       let kid: Any.t =
         switch (kid) {
         | Exp(e) =>
@@ -401,7 +394,7 @@ let kids_of_unsorted =
   /* `f()` falling back to a hole: the `()` has no kid, so keep it as a unit
      in the head's sort (`?:1() l]` would otherwise print as `?:1 l]`). */
   | Post(l, ([(id, (F(f), []))], [])) when is_empty_tuple_form(f) => {
-      let annotation = hole_parens_annotation(id);
+      let annotation = IdTagged.IdTag.hole_parens(id);
       [
         l,
         switch (l) {
@@ -667,19 +660,6 @@ let log_projector = (pr: Base.projector): unit => {
 let to_variant_secondary =
     (sec: IdTagged.IdTag.secondary_runs): ConstructorMap.secondary_runs => sec;
 
-/* A constructor's payload whose `)` is still to be typed carries the parens'
-   mask, so that the application prints without one: a variant has no place for
-   it. */
-let closed_later =
-    (payload: Typ.t, incomplete: IdTagged.IdTag.incomplete_tiles): Typ.t =>
-  Grammar.typ({
-    ...Grammar.written(payload),
-    annotation: {
-      ...Grammar.written(payload).annotation,
-      incomplete: Grammar.written(payload).annotation.incomplete @ incomplete,
-    },
-  });
-
 let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) = ty =>
   switch (Grammar.written(ty)) {
   | { term: Var(ctr), annotation: { ids, secondary, _ } } =>
@@ -693,8 +673,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) = ty =>
     )
   | {
       term: TypParamAp(fn, u),
-      annotation:
-        { ids: ids_ap, secondary: (_, outer_after), incomplete, _ },
+      annotation: { ids: ids_ap, secondary: (_, outer_after), _ },
     } =>
     switch (Grammar.written(fn)) {
     | {
@@ -744,7 +723,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) = ty =>
           ids: ids_ctr @ ids_ap,
           secondary: (inner_before, outer_after),
         },
-        Some(closed_later(payload, incomplete)),
+        Some(payload),
       );
     /* A constructor application needs a name at its head. */
     | _ => BadEntry(ty)
@@ -764,7 +743,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) = ty =>
           term: Var(ctr),
           annotation: { ids: ids_ctr, secondary: (inner_before, _), _ },
         },
-        { term: Parens(u), annotation: { incomplete, _ } as parens },
+        { term: Parens(u), annotation: parens },
       )
         /* Only a postfix keeps the opening token. In `A === (Int)` the parens
            belong to the right operand and the operator must survive. */
@@ -777,7 +756,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) = ty =>
           ids: ids_ctr @ [ap_id],
           secondary: (inner_before, outer_after),
         },
-        Some(closed_later(u, incomplete)),
+        Some(u),
       )
     /* Recover only a name followed by postfix parentheses. */
     | _ => BadEntry(ty)
@@ -1895,7 +1874,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
     }
   | Post(Exp(l), tiles) as tm =>
     switch (tiles) {
-    | ([(_id, t)], []) =>
+    | ([(id, t)], []) =>
       switch (t) {
       | (F(f), []) when is_empty_tuple_form(f) =>
         ret(
@@ -1903,9 +1882,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
             Forward,
             l,
             {
-              /* Flag id is a shared sentinel, not a tile id — looking it
-                 up in the secondary map would fetch unrelated runs */
-              annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
+              annotation: IdTagged.IdTag.nullary_ap(id),
               term: Tuple([]),
             },
           ),
@@ -2103,14 +2080,14 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     }
   | Post(Pat(l), tiles) as tm =>
     switch (tiles) {
-    | ([(_id, t)], []) =>
+    | ([(id, t)], []) =>
       ret(
         switch (t) {
         | (F(f), []) when is_empty_tuple_form(f) =>
           Ap(
             l,
             {
-              annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
+              annotation: IdTagged.IdTag.nullary_ap(id),
               term: Tuple([]),
             },
           )
@@ -2237,12 +2214,7 @@ and typ = (~in_argument=false, unsorted) => {
   let mask_ids =
     switch (term) {
     | Sum(entries) when !Id.Map.is_empty(shard_masks^) =>
-      List.fold(entries, ~init=ids, ~f=(ids, entry) =>
-        switch (entry) {
-        | Variant(_, ann, _) => ann.ids @ ids
-        | BadEntry(_) => ids
-        }
-      )
+      ConstructorMap.ids(entries) @ ids
     | _ => ids
     };
   let t =
@@ -2352,7 +2324,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
               Typ(t),
               Typ(
                 Grammar.typ({
-                  annotation: hole_parens_annotation(id),
+                  annotation: IdTagged.IdTag.hole_parens(id),
                   term: Parens(arg),
                 }),
               ),
@@ -2670,11 +2642,14 @@ and mpat_term: unsorted => TermBase.MPat.term = {
     ret(TypeParams(mp, binder_of_tpat(tp)))
   | Post(MPat(mp), ([(_, (F(Compound(Ap)), [Pat(p)]))], [])) =>
     ret(Arguments(mp, p))
-  | Post(MPat(mp), ([(_, (F(f), []))], [])) when is_empty_tuple_form(f) =>
+  | Post(MPat(mp), ([(id, (F(f), []))], [])) when is_empty_tuple_form(f) =>
     ret(
       Arguments(
         mp,
-        IdTagged.mk_internal([Id.nullary_ap_flag], Tuple([]): Pat.term),
+        {
+          annotation: IdTagged.IdTag.nullary_ap(id),
+          term: (Tuple([]): Pat.term),
+        },
       ),
     )
   | Bin(MPat(mp), tiles, Typ(ty)) as tm =>

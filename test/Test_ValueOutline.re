@@ -2508,11 +2508,10 @@ let gen_any: QCheck.Gen.t(Language.Exp.t) = {
     ]);
   let callee =
     oneof_list([E.constructor("Node", None), E.builtin_fun("string_sub")]);
-  let no_argument =
-    Language.IdTagged.mk_internal(
-      [Util.Id.nullary_ap_flag],
-      Language.Exp.term_of(E.tuple([])),
-    );
+  let no_argument = {
+    ...E.tuple([]),
+    annotation: Language.IdTagged.IdTag.nullary_ap(Util.Id.mk()),
+  };
   let rec form = depth => {
     let part = depth == 1 ? any : oneof([any, form(depth - 1)]);
     let parts = (least, part) => list_size(least -- 5, part);
@@ -2718,16 +2717,20 @@ let annotate = (~notes: int => int, e: Language.Exp.t): Language.Exp.t => {
     let note = notes(count^);
     incr(count);
     let t: Language.IdTagged.t(_) = continue(t);
-    let ids =
-      flag && note mod 2 == 1
-        ? [Util.Id.nullary_ap_flag]
-        : List.init(1 + note mod 4, ~f=_ => Util.Id.mk());
-    let lexeme =
-      switch (note mod 7) {
-      | 1 => Some("?")
-      | 2 => Some("??")
-      | 3 => Some("@@")
-      | _ => None
+    let (ids, lexeme) =
+      if (flag && note mod 2 == 1) {
+        let marker = Language.IdTagged.IdTag.nullary_ap(Util.Id.mk());
+        (marker.ids, marker.lexeme);
+      } else {
+        (
+          List.init(1 + note mod 4, ~f=_ => Util.Id.mk()),
+          switch (note mod 7) {
+          | 1 => Some("?")
+          | 2 => Some("??")
+          | 3 => Some("@@")
+          | _ => None
+          },
+        );
       };
     let incomplete =
       switch (note mod 11) {

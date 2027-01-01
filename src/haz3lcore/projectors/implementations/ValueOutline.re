@@ -232,7 +232,7 @@ let rec build_printed =
     switch (callee_name(callee), Exp.term_of(arg)) {
     | (Some(name), Tuple([_, ..._] as es)) => group(Ctor(name), es)
     /* `Foo()`, which has no item, unlike `Foo(())` */
-    | (Some(_), Tuple([])) when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
+    | (Some(_), Tuple([])) when IdTagged.IdTag.is_nullary_ap(arg.annotation) =>
       mk(Leaf)
     | (Some(name), _) => group(Ctor(name), unlabeled([arg]))
     | (None, _) => mk(Leaf)

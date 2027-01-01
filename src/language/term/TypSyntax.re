@@ -52,94 +52,28 @@ let temp: term => t = term =>
 let unsettled: t = temp(Unknown(SynSwitch));
 
 let all_ids_temp = {
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (continue, exp) =>
-    {
-      term: exp.term,
-      annotation: {
-        ...IdTagged.IdTag.temp(),
-        checked: exp.annotation.checked,
-        called: exp.annotation.called,
-      },
-    }
-    |> continue;
+  let temporary = (tag: IdTagged.IdTag.t) =>
+    IdTagged.IdTag.copy_value(tag, [Id.invalid]);
   /* One object stays one object, wherever the type holds it, and whenever.
      VALID for good: it depends on the type alone. */
   let table = ObjectTable.create();
-  let f_typ =
-    Grammar.map_written((continue, ty) =>
-      ObjectTable.find_or_add(table, ty, () => f(continue, ty))
-    );
-  ty =>
-    map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_hyp=f,
-      /* As on implicit binders, the second id names the written site.
-         Distinct holes can be filled independently after elaboration. */
-      ~f_label=
-        (continue, l) =>
-          switch (Label.status(l)) {
-          | UnknownLabel =>
-            let site = Label.site(l);
-            continue(
-              IdTagged.mk_internal(
-                [Id.derive_implicit(~salt="label-hole", site), site],
-                l.term,
-              ),
-            );
-          | Named(_)
-          | NoLabel => f(continue, l)
-          },
-      ~f_eq=_ => IdTagged.IdTag.temp(),
-      ty,
-    );
+  let types = (f, continue, ty) =>
+    ObjectTable.find_or_add(table, ty, () => f(continue, ty));
+  ty => TermTags.typ(~types, temporary, ty);
 };
 
-let replace_temp = {
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (continue, exp) =>
-    IdTagged.replace_temp(exp) |> continue;
-  ty =>
-    map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=TypWalk.once(Grammar.map_written(f)),
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_hyp=f,
-      ~f_label=f,
-      ~f_eq=IdTagged.IdTag.replace_temp,
-      ty,
-    );
-};
+let replace_temp = ty =>
+  TermTags.typ(~types=TypWalk.once, IdTagged.IdTag.replace_temp, ty);
 
 let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
   let seen = ref(Id.Set.empty);
   let replaced = ref(Id.Map.empty);
-  /* Most recent id assigned to each duplicated original id in this pre-order
-     walk, so incomplete shard masks (including masks carried on a variant
-     payload for its enclosing application tile) follow their copy. */
-  let latest = ref(Id.Map.empty);
-  let distinct = id => {
+  let distinct = (~implicit=false, id) => {
     let distinct =
       if (Id.Set.mem(seen^, id)) {
-        let fresh = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
+        let fresh =
+          implicit || Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
         replaced := Id.Map.set(replaced^, ~key=fresh, ~data=id);
-        latest := Id.Map.set(latest^, ~key=id, ~data=fresh);
         fresh;
       } else {
         id;
@@ -147,120 +81,44 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     seen := Id.Set.add(seen^, distinct);
     distinct;
   };
-  let remap_incomplete =
-      (incomplete: IdTagged.IdTag.incomplete_tiles)
-      : IdTagged.IdTag.incomplete_tiles =>
-    switch (incomplete) {
-    | [] => []
-    | _ =>
-      List.map(
-        incomplete,
-        ~f=((id, mask: IdTagged.IdTag.incomplete_mask)) => {
-          let id' = Option.value(Id.Map.find(latest^, id), ~default=id);
-          let mask' =
-            switch (mask.prefixes) {
-            | [] => mask
-            | prefixes => {
+  let change = (tag: IdTagged.IdTag.t) => {
+    /* A remembered binding or hole site belongs to the source, even
+       when this occurrence needs a new id. */
+    let ids =
+      switch (IdTagged.own_ids(tag.ids), tag.ids) {
+      | ([id], [_, ...rest]) when !List.is_empty(rest) => [
+          distinct(~implicit=Id.equal(id, Id.invalid), id),
+          ...rest,
+        ]
+      | _ => List.map(~f=distinct, tag.ids)
+      };
+    let tag = IdTagged.IdTag.with_ids(tag, ids);
+    /* The prefixes name pieces separate from the tile. */
+    switch (tag.incomplete) {
+    | [] => tag
+    | masks => {
+        ...tag,
+        incomplete:
+          List.map(masks, ~f=((id, mask: IdTagged.IdTag.incomplete_mask)) =>
+            (
+              id,
+              {
                 ...mask,
                 prefixes:
-                  List.map(prefixes, ~f=(p: IdTagged.IdTag.shard_prefix) =>
+                  List.map(mask.prefixes, ~f=(p: IdTagged.IdTag.shard_prefix) =>
                     {
                       ...p,
                       token_id: distinct(p.token_id),
                       debris: Option.map(p.debris, ~f=distinct),
                     }
                   ),
-              }
-            };
-          (id', mask');
-        },
-      )
-    };
-  let made_distinct: 'a. IdTagged.t('a) => IdTagged.t('a) = node => {
-    let ids = List.map(~f=distinct, node.annotation.ids);
-    let incomplete = remap_incomplete(node.annotation.incomplete);
-    {
-      ...node,
-      annotation: {
-        ...node.annotation,
-        ids,
-        incomplete,
-      },
+              },
+            )
+          ),
+      }
     };
   };
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (cont, node) =>
-    cont(made_distinct(node));
-  /* The products being walked, innermost first: each one's ids as given and
-     as made distinct. A singleton product's `=` holds its product's ids, as
-     the only tile that draws it, and goes on holding them. */
-  let products = ref([]);
-  let f_typ = (cont, node: t): t => {
-    let node' = Grammar.typ(made_distinct(Grammar.written(node)));
-    switch (written_term(node)) {
-    | Prod(_) =>
-      let outer = products^;
-      products := [(ids(node), ids(node')), ...outer];
-      let node' = cont(node');
-      products := outer;
-      node';
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Deferral
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypeMember(_)
-    | Sig(_) => cont(node')
-    };
-  };
-  let f_eq = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    let ids =
-      switch (products^) {
-      | [(given, distinct_ids), ..._]
-          when List.equal(Id.equal, tag.ids, given) => distinct_ids
-      | [_, ..._]
-      | [] => List.map(~f=distinct, tag.ids)
-      };
-    {
-      ...tag,
-      ids,
-      incomplete: remap_incomplete(tag.incomplete),
-    };
-  };
-  let ty =
-    map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
-      ~f_mpat=f,
-      ~f_hyp=f,
-      ~f_label=f,
-      ~f_eq,
-      ty,
-    );
+  let ty = TermTags.typ(~types=Fn.id, ~keep_singletons=true, change, ty);
   (ty, replaced^);
 };
 

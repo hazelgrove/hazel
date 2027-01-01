@@ -199,10 +199,16 @@ let with_renamer =
    in it, those free in the values `env` inserts, and those renamed binders
    take. A binder whose names are all outside it is left alone without
    looking beneath it. */
+/* Each substitution owns a normalization cache. The stepper freshens
+   the result once, other callers need distinct ids at each insertion. */
+type insertions = {
+  values: FreeVars.Memo.t(Exp.t),
+  copy: Exp.t => Exp.t,
+};
 let rec go =
         (
           memo: FreeVars.Memo.t(FreeVars.t),
-          normalized: FreeVars.Memo.t(Exp.t),
+          normalized: insertions,
           ~scope: scope,
           env: Environment.t(Exp.t),
           exp: Exp.t,
@@ -220,7 +226,7 @@ let rec go =
             /* Normalising each value once and caching it avoids exponential
                blowup on chains of closures. */
             let ready = normalize_value(memo, normalized, value);
-            Exp.replace_all_ids(ready);
+            normalized.copy(ready);
           | None => e
           }
 
@@ -239,7 +245,7 @@ let rec go =
            Each expansion gets its own ids so binders stay distinct
            (#2493/F32). */
         | Closure(env, e) =>
-          expand(memo, normalized, scope, env, e) |> Exp.replace_all_ids
+          expand(memo, normalized, scope, env, e) |> normalized.copy
         | FixF(p, e, Some(env)) =>
           expand(memo, normalized, scope, env, FixF(p, e, None) |> rewrap)
         | FixF(p, e, None) =>
@@ -385,7 +391,7 @@ let rec go =
 and in_rul =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
+      normalized: insertions,
       ~scope: scope,
       env: Environment.t(Exp.t),
       r: Rul.t,
@@ -431,7 +437,7 @@ and in_rul =
 and go_mod_items =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
+      normalized: insertions,
       ~scope: scope,
       env: Environment.t(Exp.t),
       items: list(Mod.t),
@@ -550,7 +556,7 @@ and go_mod_items =
 and bind_pat =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
+      normalized: insertions,
       ~scope: scope,
       ~recursive: option((Exp.t, Exp.t))=?,
       env: Environment.t(Exp.t),
@@ -568,7 +574,7 @@ and bind_pat =
 and in_mpat =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
+      normalized: insertions,
       ~scope: scope,
       ~rename: Var.t => Var.t,
       env: Environment.t(Exp.t),
@@ -637,7 +643,7 @@ and in_mpat =
 and in_pat_nonbinding =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
+      normalized: insertions,
       ~scope: scope,
       env_outer: Environment.t(Exp.t),
       p: Pat.t,
@@ -653,7 +659,7 @@ and in_pat_nonbinding =
 and in_pat =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
+      normalized: insertions,
       ~scope: scope,
       ~rename: Var.t => Var.t,
       env_outer: Environment.t(Exp.t), // The environment outside the binding form, used in annotations
@@ -667,12 +673,7 @@ and in_pat =
     let x' = rename(x);
     (
       Environment.extend(env_acc, (x, Exp.fresh(Var(x')))),
-      String.equal(x, x')
-        ? p
-        : IdTagged.mk_internal(
-            MPat.renamed_ids(IdTagged.ids(p), [Id.mk()]),
-            Var(x'): Pat.term,
-          ),
+      String.equal(x, x') ? p : MPat.map_name(_ => Pat.fresh(Var(x')), p),
     );
 
   // Atomic forms
@@ -757,7 +758,7 @@ and in_pat =
 and in_typ =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
+      normalized: insertions,
       ~scope: scope,
       env: Environment.t(Exp.t),
       typ: Typ.t,
@@ -780,17 +781,13 @@ and expand = (memo, normalized, scope, env, e) => {
 }
 
 and normalize_value =
-    (
-      memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
-      value: Exp.t,
-    )
+    (memo: FreeVars.Memo.t(FreeVars.t), normalized: insertions, value: Exp.t)
     : Exp.t =>
-  switch (FreeVars.Memo.find_opt(normalized, value)) {
+  switch (FreeVars.Memo.find_opt(normalized.values, value)) {
   | Some(ready) => ready
   | None =>
     let ready = start(memo, normalized, Environment.empty, value);
-    FreeVars.Memo.add(normalized, value, ready);
+    FreeVars.Memo.add(normalized.values, value, ready);
     ready;
   }
 
@@ -801,7 +798,7 @@ and normalize_value =
 and start =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
+      normalized: insertions,
       env: Environment.t(Exp.t),
       exp: Exp.t,
     )
@@ -913,11 +910,23 @@ and start =
   };
 };
 
-let in_exp = (env: Environment.t(Exp.t), exp: Exp.t): Exp.t =>
-  start(FreeVars.Memo.create(16), FreeVars.Memo.create(16), env, exp);
+let substitute = (~copy, env: Environment.t(Exp.t), exp: Exp.t): Exp.t =>
+  start(
+    FreeVars.Memo.create(16),
+    {
+      values: FreeVars.Memo.create(16),
+      copy,
+    },
+    env,
+    exp,
+  );
+let in_exp = substitute(~copy=Exp.replace_all_ids);
 
 let in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t =>
   in_drv_with(~normalize=in_exp(Environment.empty), env, drv);
+
+let with_fresh_ids = (env, e) =>
+  substitute(~copy=Fn.id, env, e) |> Exp.replace_all_ids;
 
 let rec with_items_in_front = (items: list(Mod.t), rest: Exp.t): Exp.t =>
   switch (rest.term) {

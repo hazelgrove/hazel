@@ -549,7 +549,10 @@ let as_shown = (ty: t): t =>
       TypWalk.once((continue, ty) => {
         let ty = continue(ty);
         switch (written_term(ty)) {
-        | Parens(inner) when Option.is_some(TupleEntry.type_unknown(inner)) => inner
+        | Parens(inner)
+            when
+              List.is_empty(Grammar.written(ty).annotation.incomplete)
+              && Option.is_some(TupleEntry.type_unknown(inner)) => inner
         | _ => ty
         };
       }),

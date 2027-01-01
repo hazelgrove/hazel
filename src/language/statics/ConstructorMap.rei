@@ -19,6 +19,9 @@ type t('a) = list(variant('a));
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ordered('a) = t('a);
 let equal_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
+/* The ids owned by the variants, excluding their payloads. */
+let ids: t('a) => list(Util.Id.t);
+
 let has_leading_plus: (~ids: list(Util.Id.t), t('a)) => bool;
 let is_empty: t('a) => bool;
 let same_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
