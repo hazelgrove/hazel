@@ -46,6 +46,24 @@ let bad_pattern = src => {
 
 let outside_domain = (name, arg: Exp.t) =>
   switch (name, arg.term) {
+  | ("from_lvs", ListLit((pairs, _))) =>
+    /* The declared input type checks each pair. It cannot say that the
+       strings in different pairs must be distinct. */
+    let field = (pair: Exp.t) =>
+      switch (pair.term) {
+      | Tuple(fields) => TupleEntry.find("label", fields)
+      /* A non-pair fails the input type check. */
+      | _ => None
+      };
+    let labels =
+      List.filter_map(pairs, ~f=pair =>
+        switch (field(pair)) {
+        | Some({ term: Atom(String(s)), _ }) => Some(s)
+        /* Only a known string witnesses a repeated name. */
+        | _ => None
+        }
+      );
+    List.contains_dup(labels, ~compare=String.compare);
   | ("string_unescaped", Atom(String(s))) =>
     /* The whole input must be readable as the contents of a string. */
     Option.is_none(Scanf.sscanf_opt("\"" ++ s ++ "\"", "%S%!", _ => ()))
@@ -220,7 +238,7 @@ and common = values =>
    arguments at the same position together. In a list the position is
    shared by every element, including occurrences of a tag at different
    indices. Only the data of that tag are compared here. */
-let evidence_agrees = (a, b) => {
+let rec evidence_agrees = (~payload=false, values) => {
   let payloads = Hashtbl.Poly.create();
   let rec collect = (path, v: Exp.t) =>
     switch (v.term) {
@@ -243,20 +261,58 @@ let evidence_agrees = (a, b) => {
       true;
     | Ap(_, { term: Constructor(c, _), _ }, arg) =>
       let key = [`Tag(c), ...path];
-      let has_evidence = collect(key, arg);
-      Hashtbl.add_multi(payloads, ~key, ~data=(has_evidence, arg));
+      /* Wait until we know whether this tag has a peer. */
+      Hashtbl.add_multi(payloads, ~key, ~data=arg);
       true;
     | Asc(_)
     | Constructor(_) => true
-    | _ => false
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | Fun(_)
+    | TypFun(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | ModuleExp(_) => false
     };
-  ignore(collect([], a));
-  ignore(collect([], b));
-  Hashtbl.for_all(payloads, ~f=args =>
-    !List.exists(args, ~f=fst)
-    || List.length(args) == 1
-    || Option.is_some(common(List.map(args, ~f=snd)))
-  );
+  let evidence = List.map(values, ~f=collect([]));
+  payload
+  && !List.exists(evidence, ~f=Fn.id)
+  || Option.is_some(common(values))
+  && Hashtbl.for_all(payloads, ~f=args =>
+       List.length(args) == 1 || evidence_agrees(~payload=true, args)
+     );
 };
 
 /* A constructor's declared payload can be ?. Only the data actually
@@ -320,10 +376,7 @@ let rec observable = (a: Exp.t, b: Exp.t) => {
   };
 };
 
-let comparable = (a, b) =>
-  Option.is_some(common([a, b]))
-  && evidence_agrees(a, b)
-  && observable(a, b);
+let comparable = (a, b) => evidence_agrees([a, b]) && observable(a, b);
 
 type demand =
   | Ready

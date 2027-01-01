@@ -1558,6 +1558,28 @@ let module_casts = () => {
     false,
     Exp.fresh(Module([pending])),
   );
+  /* A module containing a hole or guarded by a signature can still lift
+     into a labeled singleton tuple (a=?). */
+  let prod_a_hole =
+    Typ.temp(
+      Prod([
+        Labeled(
+          IdTagged.IdTag.temp(),
+          Label.temp(Label("a")),
+          Typ.temp(Unknown(Hole(EmptyHole))),
+        ),
+      ]),
+    );
+  let mod_with_hole = Exp.fresh(Module([Mod.fresh(EmptyHole)]));
+  check_cast(~steps=true, Exp.fresh(Asc(mod_with_hole, prod_a_hole)));
+  let guarded_mod =
+    Exp.fresh(
+      Asc(
+        Exp.fresh(Module([member, Mod.fresh(EmptyHole)])),
+        Typ.any_module,
+      ),
+    );
+  check_cast(~steps=true, Exp.fresh(Asc(guarded_mod, prod_a_hole)));
 };
 
 /* Hiding T forgets its definition, but a client still knows how many
@@ -1680,6 +1702,15 @@ let observations = () => {
         ask(builtin, Exp.temp(LabelLit("b")), "a"),
       );
     },
+  );
+  let distinct =
+    Test_Evaluator_Prelude.parse_and_evaluate(
+      {|[(label="a", value=1), (label="b", value=1)]|},
+    );
+  expect_stop(
+    "equal values with distinct labels still form a tuple",
+    false,
+    Exp.temp(Ap(Forward, Exp.temp(BuiltinFun("from_lvs")), distinct)),
   );
   let omit = ask("omit_labels", row, _);
   expect_stop("the hole could supply b", true, omit("b"));
@@ -2533,6 +2564,10 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       "let t=(a=1,b=true) in (project_labels(t,`a`), omit_all_labels(t))",
     ),
     holds_of("to_lvs(1)"),
+    holds_of(
+      ~speed=`Quick,
+      {|from_lvs([(label="a", value=1), (label="a", value=2)])|},
+    ),
     holds_of("let (a=f,b=_):(c=(Int->Int),d=Int)=? in f(1)"),
     holds_of("let (b=x,b=y):(a=Int,b=Bool)=(a=1,b=true) in x"),
     holds_of(
