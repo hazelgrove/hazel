@@ -54,6 +54,7 @@ module Model = {
       indentation_ux: true,
       flip_animations: true,
       display_warnings: true,
+      show_implicit_quantifiers: false,
       selection_chunkiness: false,
       evaluation: {
         show_case_clauses: true,
@@ -202,6 +203,7 @@ module Update = {
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
+    | ShowImplicitQuantifiers
     | FlipAnimations
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
@@ -215,6 +217,11 @@ module Update = {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
+  /* Checking a choice enables its prerequisites. Unchecking it leaves
+     them alone, even when the choice was waiting for them. */
+  let prerequisite_after_toggle = (~chosen, prerequisite) =>
+    !chosen || prerequisite;
+
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
   let update =
@@ -227,10 +234,6 @@ module Update = {
       : Updated.t(Model.t) => {
     (
       switch (action) {
-      /* Types never writes the settings that depend on it (see
-         CoreSettings.evaluating). Clicking a dependent toggle flips whether
-         it is in effect, so one that is on but waiting for Types turns
-         Types on and stays on. */
       | Statics => {
           ...settings,
           core: {
@@ -242,25 +245,41 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
-            statics: true,
-            elaborate: !Language.CoreSettings.elaborating(settings.core),
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.elaborate,
+                settings.core.statics,
+              ),
+            elaborate: !settings.core.elaborate,
           },
         }
       | Dynamics => {
           ...settings,
           core: {
             ...settings.core,
-            statics: true,
-            dynamics: !Language.CoreSettings.evaluating(settings.core),
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.dynamics,
+                settings.core.statics,
+              ),
+            dynamics: !settings.core.dynamics,
           },
         }
       | ProbeAll => {
           ...settings,
           core: {
             ...settings.core,
-            statics: true,
-            dynamics: true,
-            probe_all: !Language.CoreSettings.probing_all(settings.core),
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.probe_all,
+                settings.core.statics,
+              ),
+            dynamics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.probe_all,
+                settings.core.dynamics,
+              ),
+            probe_all: !settings.core.probe_all,
           },
         }
       | AutoReindent => {
@@ -288,8 +307,12 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
-            statics: true,
-            assist: !Language.CoreSettings.completing(settings.core),
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.assist,
+                settings.core.statics,
+              ),
+            assist: !settings.core.assist,
           },
         }
       | FlipAnimations => {
@@ -303,9 +326,20 @@ module Update = {
           ...settings,
           core: {
             ...settings.core,
-            statics: true,
-            display_warnings:
-              !Language.CoreSettings.showing_warnings(settings.core),
+            statics:
+              prerequisite_after_toggle(
+                ~chosen=settings.core.display_warnings,
+                settings.core.statics,
+              ),
+            display_warnings: !settings.core.display_warnings,
+          },
+        }
+      | ShowImplicitQuantifiers => {
+          ...settings,
+          core: {
+            ...settings.core,
+            show_implicit_quantifiers:
+              !settings.core.show_implicit_quantifiers,
           },
         }
       | Evaluation(u) =>

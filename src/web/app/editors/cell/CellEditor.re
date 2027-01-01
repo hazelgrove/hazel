@@ -101,12 +101,41 @@ module Update = {
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
+        ~schedule_refresh=?,
         ~queue_worker,
         ~stitch,
         ~ana=?,
         { editor, result }: Model.t,
       )
       : Model.t => {
+    /* With no consumer the elaboration can be a placeholder. Even when
+       Elaboration stayed on, a deferred edit can leave the old program. */
+    let resume =
+      switch (Util.Calc.get_saved_opt(result.cached_settings)) {
+      | None => false
+      | Some(previous) =>
+        Language.CoreSettings.(
+          needs_elaboration(settings)
+          && !needs_elaboration(previous)
+          || evaluating(settings)
+          && !evaluating(previous)
+          && (is_edited || Option.is_some(editor.statics.catch_up))
+        )
+      };
+    /* A single cell owns its timer. Decide before scheduling so an immediate
+       refresh cancels any pending one. Stitched cells share their mode's timer. */
+    let statics_mode =
+      switch (schedule_refresh) {
+      | Some(schedule_refresh) =>
+        if (resume) {
+          CodeWithStatics.StaticsDebounce.force_on_next := true;
+        };
+        CodeWithStatics.StaticsDebounce.consume(
+          ~is_edited,
+          ~schedule_refresh,
+        );
+      | None => resume ? StaticsMode.Force : statics_mode
+      };
     /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =
       CodeEditable.Update.calculate(
@@ -227,7 +256,7 @@ module View = {
         ~caption: option(Node.t)=?,
         ~result_kind=?,
         ~locked=false,
-        ~lines=false,
+        ~lines: bool,
         /* opt out for cells that are not the viewport-culling scope */
         ~cull=true,
         /* opt out for cells that are as wide as their code, which then has
@@ -269,6 +298,7 @@ module View = {
     let editor =
       CodeEditable.View.view(
         ~globals,
+        ~shown=false,
         ~signal=
           locked
             ? _ => Ui_effect.Ignore
@@ -285,9 +315,10 @@ module View = {
               }),
         ~overlays=overlays(model.editor.editor),
         ~lines,
+        ~gutter=true,
         ~cull,
         ~dynamics=EvalResult.Model.dynamics(model.result),
-        ~predicted_reuse=EvalResult.Model.predicted_reuse(model.result),
+        ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),
         ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
         ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
         model.editor,

@@ -44,7 +44,27 @@ let old_blob = () => {
 };
 
 let waiting_row_aria_description = () => {
-  let globals = Globals.Model.init(~settings=Settings.Model.init, ());
+  let evaluation = statics => {
+    let settings = {
+      ...Settings.Model.init,
+      core: {
+        ...Settings.Model.init.core,
+        statics,
+      },
+    };
+    let globals: Globals.t = {
+      ...Globals.Model.init(~settings, ()),
+      inject_global: _ => Ui_effect.Ignore,
+    };
+    SettingsPanel.view(~globals, ~editors_inject=_ => Ui_effect.Ignore)
+    |> H.unsafe_convert_exn
+    |> H.select(~selector=".settings-toggle")
+    |> List.find_exn(~f=button =>
+         H.select_first_exn(button, ~selector=".settings-name")
+         |> H.inner_text
+         |> String.equal("Evaluation")
+       );
+  };
   let attr = (node: H.t, key: string): option(string) =>
     switch (node) {
     | H.Element({ attributes, _ }) =>
@@ -52,16 +72,7 @@ let waiting_row_aria_description = () => {
     | H.Text(_)
     | H.Widget => fail("expected a toggle button element")
     };
-  let waiting_row =
-    NutMenu.toggle(
-      ~needs=[("Types", false)],
-      "Evaluation",
-      true,
-      Dynamics,
-      "Evaluate the program and enable probes",
-    );
-  let waiting_el =
-    SettingsPanel.row_view(~globals, waiting_row) |> H.unsafe_convert_exn;
+  let waiting_el = evaluation(false);
   let expected_note = NutMenu.waiting_note(["Types"]);
   check(bool, "there is a note", true, Option.is_some(expected_note));
   check(
@@ -88,16 +99,7 @@ let waiting_row_aria_description = () => {
     expected_note,
     attr(waiting_el, "aria-description"),
   );
-  let active_row =
-    NutMenu.toggle(
-      ~needs=[("Types", true)],
-      "Evaluation",
-      true,
-      Dynamics,
-      "Evaluate the program and enable probes",
-    );
-  let active_el =
-    SettingsPanel.row_view(~globals, active_row) |> H.unsafe_convert_exn;
+  let active_el = evaluation(true);
   check(
     bool,
     "active row has no waiting class",
@@ -123,7 +125,7 @@ let tests = (
   [
     test_case("settings saved before the panel load", `Quick, old_blob),
     test_case(
-      "row_view: waiting toggle sets aria-description and title",
+      "view: waiting toggle sets aria-description and title",
       `Quick,
       waiting_row_aria_description,
     ),

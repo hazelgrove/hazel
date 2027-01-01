@@ -1,7 +1,5 @@
 open StaticsBase;
 
-// TODO[Matt]: I'm not sure I've gotten elaboration right on here.
-
 type tuple_type = list(TupleEntry.t(Typ.t));
 
 // Constants and helper functions
@@ -92,14 +90,19 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
         | Arrow(_)
         | Sum(_)
         | Prod(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
         | Label(_)
         | Parens(_)
         | Projector(_)
         | Rec(_)
         | Poly(_)
-        | ProofOf(_)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
+        | TypeMember(_)
         | Sig(_) => Failure
         },
     m,
@@ -122,7 +125,6 @@ let is_malformed_label = (label: Exp.t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -237,15 +239,29 @@ let add_builtin_ap =
       ~annotation: IdTagged.IdTag.t,
       ~fn_info: Info.exp,
       ~arg_info: Info.exp,
+      /* Where elab_syn_ty says more than the type that the function declares */
+      ~casts: option(Exp.t => list(Exp.t))=?,
       ~elab_syn_ty,
       ~marks,
       m,
-    ) =>
+    ) => {
+  /* The result can depend on the arguments. The declared input still
+     applies, for instance the list in group_by_label(?, `a`). */
+  let ctx = fn_info.ctx;
+  let (ty_in, _) = MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty);
+  let (arg, m) =
+    cast_in_program(
+      ascribe_argument(ctx, ty_in),
+      arg_info.elab_term,
+      arg_info.elab_syn_ty,
+      m,
+    );
   S.add(
     ~elab_term={
-      term: Ap(Forward, fn_info.elab_term, arg_info.elab_term),
+      term: Ap(Forward, fn_info.elab_term, arg),
       annotation,
     },
+    ~casts?,
     ~elab_syn_ty,
     ~marks,
     ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
@@ -256,6 +272,7 @@ let add_builtin_ap =
       ]),
     m,
   );
+};
 
 /* The arguments' elaborations, given the arguments, those after the first
    being labels. A malformed label stays malformed: elaborating it can drop
@@ -275,12 +292,11 @@ let keep_malformed_labels =
 
 /* The same for a full application's argument, a tuple */
 let keep_malformed_labels_in =
-    (args: list(Exp.t), arg_info: Info.exp): Info.exp =>
-  switch (LabeledTupleStaticsHelpers.literal_entries(arg_info.elab_term)) {
-  | Some(entries) => {
-      ...arg_info,
-      elab_term: {
-        ...arg_info.elab_term,
+    (args: list(Exp.t), arg_info: Info.exp, m: Map.t): (Info.exp, Map.t) => {
+  let keep = (elab: Exp.t): Exp.t =>
+    switch (LabeledTupleStaticsHelpers.literal_entries(elab)) {
+    | Some(entries) => {
+        ...elab,
         term:
           Tuple(
             TupleEntry.with_values(
@@ -288,23 +304,41 @@ let keep_malformed_labels_in =
               keep_malformed_labels(args, positional_arguments(entries)),
             ),
           ),
-      },
-    }
-  | None => arg_info
-  };
+      }
+    | None => elab
+    };
+  let (elab_term, m) = in_program(keep, arg_info.elab_term, m);
+  (
+    {
+      ...arg_info,
+      elab_term,
+    },
+    m,
+  );
+};
+
+/* The type of an argument tuple, given its entries' values and their types. They
+   are written without labels, so they have none, as in any tuple. */
+let type_of_arguments = (ctx, arguments: list((Exp.t, Typ.t))): Typ.t =>
+  Prod(
+    List.map(arguments, ~f=((e, ty)) =>
+      LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, e, ty)
+    ),
+  )
+  |> Typ.temp;
 
 /* A builtin reads its argument tuple's type and marks its own way. The rest of
    the tuple's info stands as the tuple rule made it. */
 let retype_argument =
     (arg_info: Info.exp, ~elab_syn_ty: Typ.t, ~syn_ty: Typ.t, m: Map.t) =>
-  Map.add_info(
-    Exp.info_ids(arg_info.user_term),
-    InfoExp({
+  Map.replace_exp(
+    Exp.rep_id(arg_info.user_term),
+    {
       ...arg_info,
       elab_syn_ty,
       syn_ty,
       marks: [],
-    }),
+    },
     m,
   );
 
@@ -386,7 +420,8 @@ let handle_tuple_operation =
       /* All source tuple nodes get their infos here. What follows reads them,
          and rewrites those of the tuple and the labels. */
       let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
-      let arg_info = keep_malformed_labels_in([tup, ...labs], arg_info);
+      let (arg_info, m) =
+        keep_malformed_labels_in([tup, ...labs], arg_info, m);
       let (labeled_tup_info: option(tuple_type), tup_info, m: Map.t) =
         analyze_tuple_argument((module S), ~ctx, m, tup);
 
@@ -396,8 +431,12 @@ let handle_tuple_operation =
       let m = mark_labels(labs, labels, m);
 
       let args_typ =
-        Typ.to_product(
-          [tup_info.elab_syn_ty] @ List.map(~f=__ => unknown, labs),
+        type_of_arguments(
+          ctx,
+          [
+            (tup, tup_info.elab_syn_ty),
+            ...List.map(labs, ~f=lab => (lab, unknown)),
+          ],
         );
 
       let m =
@@ -459,28 +498,24 @@ let project_labels_statics =
 };
 
 /* A repeated label gives select_labels a tuple with that label twice, which is
-   marked and typed as a written one is: each time it is repeated
-   (LabeledTupleStaticsHelpers.is_repeated), and unknown
-   (Typ.remove_duplicate_labels) */
+   marked as a written one is, each time it is there, and counts as none, as in a
+   written one (LabelOperations) */
 let mark_duplicate_labels =
     (labs: list(Exp.t), labels: list(option(string)), m: Map.t): Map.t => {
-  let (_, m) =
-    List.fold2_exn(
-      labs, labels, ~init=(String.Set.empty, m), ~f=((seen, m), lab, label) =>
-      switch (label) {
-      | Some(name) when Set.mem(seen, name) => (
-          seen,
-          append_mark_exp(
-            m,
-            lab,
-            [DuplicateLabel(name, Label(name) |> Typ.temp)],
-          ),
-        )
-      | Some(name) => (Set.add(seen, name), m)
-      | None => (seen, m)
-      }
-    );
-  m;
+  let is_repeated =
+    TupleEntry.is_repeated_name(() => List.filter_opt(labels));
+  List.fold2_exn(labs, labels, ~init=m, ~f=(m, lab, label) =>
+    switch (label) {
+    | Some(name) when is_repeated(name) =>
+      append_mark_exp(
+        m,
+        lab,
+        [DuplicateLabel(name, Label(name) |> Typ.temp)],
+      )
+    | Some(_)
+    | None => m
+    }
+  );
 };
 
 let select_labels_statics =
@@ -567,8 +602,8 @@ let group_by_label_statics =
     switch (Option.map(~f=positional_arguments, entries)) {
     | Some([table, pivot_label]) =>
       let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
-      let arg_info =
-        keep_malformed_labels_in([table, pivot_label], arg_info);
+      let (arg_info, m) =
+        keep_malformed_labels_in([table, pivot_label], arg_info, m);
       let (row_info: option(tuple_type), table_info, m) =
         analyze_table_argument((module S), ~ctx, m, table);
 
@@ -588,11 +623,15 @@ let group_by_label_statics =
         retype_argument(
           arg_info,
           ~elab_syn_ty=
-            Prod([Unlabeled(table_info.elab_syn_ty), Unlabeled(unknown)])
-            |> Typ.temp,
+            type_of_arguments(
+              ctx,
+              [(table, table_info.elab_syn_ty), (pivot_label, unknown)],
+            ),
           ~syn_ty=
-            Prod([Unlabeled(table_info.syn_ty), Unlabeled(unknown)])
-            |> Typ.temp,
+            type_of_arguments(
+              ctx,
+              [(table, table_info.syn_ty), (pivot_label, unknown)],
+            ),
           m,
         );
 
@@ -668,16 +707,19 @@ let to_lvs_statics =
         )
         |> Option.value(~default=unknown);
 
+      let list_ty =
+        IdTagged.FreshGrammar.Typ.(
+          list(
+            prod_entries([
+              labeled("label", string()),
+              labeled("value", joined_typ),
+            ]),
+          )
+        );
+
       add(
-        ~elab_syn_ty=
-          IdTagged.FreshGrammar.Typ.(
-            list(
-              prod_entries([
-                labeled("label", string()),
-                labeled("value", joined_typ),
-              ]),
-            )
-          ),
+        ~casts=add_cast(ascribe(ctx, Some(list_ty), _, ty_out), _, []),
+        ~elab_syn_ty=list_ty,
         ~marks=[],
         m,
       );
@@ -751,6 +793,7 @@ let custom_statics_deferred_ap =
       kind: Ctx.custom_statics,
       module S: ExpressionStatics,
       m: Map.t,
+      ~as_written: list(TupleEntry.t(Exp.t)),
       entries: list(TupleEntry.t(Exp.t)),
     ) => {
   let args = positional_arguments(entries);
@@ -782,7 +825,7 @@ let custom_statics_deferred_ap =
     List.map(entries, ~f=entry =>
       switch (entry) {
       | Unlabeled(e) =>
-        LabeledTupleStaticsHelpers.type_of_unlabeled(e, unknown)
+        LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, e, unknown)
       | Labeled(_) => TupleEntry.map(_ => unknown, entry)
       }
     );
@@ -835,6 +878,14 @@ let custom_statics_deferred_ap =
         m,
       )
     };
+  let (args_elabs, m) =
+    cast_arguments(
+      ctx,
+      List.map(partial.placed, ~f=((field, _)) => TupleEntry.value(field)),
+      args_info,
+      args_elabs,
+      m,
+    );
   let elab_entries =
     TupleEntry.with_values(
       List.map(partial.placed, ~f=snd),
@@ -844,15 +895,15 @@ let custom_statics_deferred_ap =
 
   let (info, elab, m) =
     S.add(
-      ~elab_term=
+      ~elab_term={
+        term: DeferredAp(fn_info.elab_term, elab_entries),
+        annotation,
+      },
+      ~casts=
         LabeledTupleStaticsHelpers.ascribe_partial_application(
           ctx,
           ~ty_out=unknown,
           partial,
-          {
-            term: DeferredAp(fn_info.elab_term, elab_entries),
-            annotation,
-          },
         ),
       ~elab_syn_ty,
       ~marks,
@@ -868,7 +919,7 @@ let custom_statics_deferred_ap =
         ]),
       m,
     );
-  (info, elab, mark_argument_labels_of(kind, entries, m));
+  (info, elab, mark_argument_labels_of(kind, as_written, m));
 };
 
 let custom_statics_ap =

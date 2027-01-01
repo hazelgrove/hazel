@@ -76,74 +76,146 @@ let developer_toggles_wait_for_types = () => {
   check(bool, "probe all back", true, CoreSettings.probing_all(on.core));
 };
 
-let toggle_waiting_state = () => {
-  let waiting_of = row =>
-    switch (row) {
-    | NutMenu.Toggle({ waiting_for, _ }) => waiting_for
-    | NutMenu.Choice(_, _, _)
-    | NutMenu.Action(_, _, _) => fail("expected a Toggle row")
+let toggles = settings => {
+  let globals = Globals.Model.init(~settings, ());
+  [NutMenu.semantics(~globals), NutMenu.developer(~globals)]
+  |> List.concat_map(~f=(section: NutMenu.section) => section.s_rows)
+  |> List.filter_map(~f=row =>
+       switch (row) {
+       | NutMenu.Toggle(item) => Some(item)
+       | Choice(_, _, _)
+       | Action(_, _, _) => None
+       }
+     );
+};
+
+/* A switch shows the saved choice and waits exactly while it cannot run. */
+let shows_choice = (row: NutMenu.setting_item, chosen, effective) => {
+  check(bool, row.name ++ " checked", chosen, row.active);
+  check(
+    bool,
+    row.name ++ " in effect",
+    effective,
+    row.active && List.is_empty(row.waiting_for),
+  );
+  if (!chosen) {
+    check(list(string), row.name ++ " unchecked", [], row.waiting_for);
+  };
+};
+
+/* Clearing changes only the choice. Checking also enables what it needs. */
+let click_changes_only_choice_and_prerequisites =
+    (
+      settings: Settings.Model.t,
+      row: NutMenu.setting_item,
+      chosen,
+      toggled: CoreSettings.t,
+    ) => {
+  let expected =
+    if (chosen) {
+      toggled;
+    } else if (String.equal(row.name, "Probe all")) {
+      {
+        ...toggled,
+        statics: true,
+        dynamics: true,
+      };
+    } else {
+      {
+        ...toggled,
+        statics: true,
+      };
     };
   check(
-    list(string),
-    "inactive toggle is never waiting",
-    [],
-    waiting_of(
-      NutMenu.toggle(
-        ~needs=[("Types", false), ("Evaluation", false)],
-        "Probe all",
-        false,
-        ProbeAll,
-        "desc",
-      ),
-    ),
+    testable(CoreSettings.pp, Poly.equal),
+    row.name ++ " click",
+    expected,
+    update(row.setting, settings).core,
   );
-  check(
-    list(string),
-    "active toggle with satisfied deps is not waiting",
-    [],
-    waiting_of(
-      NutMenu.toggle(
-        ~needs=[("Types", true), ("Evaluation", true)],
-        "Probe all",
-        true,
-        ProbeAll,
-        "desc",
-      ),
-    ),
-  );
-  check(
-    list(string),
-    "active toggle reports only missing deps",
-    ["Evaluation"],
-    waiting_of(
-      NutMenu.toggle(
-        ~needs=[("Types", true), ("Evaluation", false)],
-        "Probe all",
-        true,
-        ProbeAll,
-        "desc",
-      ),
-    ),
-  );
-  let waiting_rows =
-      (settings: Settings.Model.t): list((string, list(string))) => {
-    let globals = Globals.Model.init(~settings, ());
-    let sections = [
-      NutMenu.semantics(~globals),
-      NutMenu.developer(~globals),
-    ];
-    List.concat_map(sections, ~f=(sec: NutMenu.section) =>
-      List.filter_map(sec.s_rows, ~f=row =>
-        switch (row) {
-        | NutMenu.Toggle({ name, waiting_for: [_, ..._] as waiting_for, _ }) =>
-          Some((name, waiting_for))
-        | NutMenu.Toggle({ waiting_for: [], _ })
-        | NutMenu.Choice(_, _, _)
-        | NutMenu.Action(_, _, _) => None
-        }
-      )
+};
+
+let check_rows = (core: CoreSettings.t) => {
+  let settings = {
+    ...Settings.Model.init,
+    core,
+  };
+  let rows = toggles(settings);
+  let verify = (name, chosen, effective, toggled) => {
+    let row =
+      List.find_exn(rows, ~f=(r: NutMenu.setting_item) =>
+        String.equal(r.name, name)
+      );
+    shows_choice(row, chosen, effective);
+    click_changes_only_choice_and_prerequisites(
+      settings,
+      row,
+      chosen,
+      toggled,
     );
   };
+  verify(
+    "Types",
+    core.statics,
+    core.statics,
+    {
+      ...core,
+      statics: !core.statics,
+    },
+  );
+  verify(
+    "Evaluation",
+    core.dynamics,
+    CoreSettings.evaluating(core),
+    {
+      ...core,
+      dynamics: !core.dynamics,
+    },
+  );
+  verify(
+    "Warnings",
+    core.display_warnings,
+    CoreSettings.showing_warnings(core),
+    {
+      ...core,
+      display_warnings: !core.display_warnings,
+    },
+  );
+  verify(
+    "Code completion",
+    core.assist,
+    CoreSettings.completing(core),
+    {
+      ...core,
+      assist: !core.assist,
+    },
+  );
+  verify(
+    "Elaboration",
+    core.elaborate,
+    CoreSettings.elaborating(core),
+    {
+      ...core,
+      elaborate: !core.elaborate,
+    },
+  );
+  verify(
+    "Probe all",
+    core.probe_all,
+    CoreSettings.probing_all(core),
+    {
+      ...core,
+      probe_all: !core.probe_all,
+    },
+  );
+};
+
+let toggle_waiting_state = () => {
+  let waiting_rows = settings =>
+    toggles(settings)
+    |> List.filter_map(~f=(row: NutMenu.setting_item) =>
+         List.is_empty(row.waiting_for)
+           ? None : Some((row.name, row.waiting_for))
+       );
   let pair = pair(string, list(string));
   check(
     list(pair),
@@ -257,71 +329,46 @@ let types_off_stops_evaluation = () => {
   );
 };
 
-/* `with_targets` keeps the targets while what they were computed from is
-   unchanged: under Probe all that includes whether Evaluation is in effect. */
-let probe_all_targets_follow_evaluation = () => {
+/* Only explicit probes remain while waiting. Resuming restores the same
+   target IDs and captured bindings as fresh statics. */
+let probe_all_targets_follow_evaluation = (text, explicit) => {
   let zipper =
-    Haz3lcore.Parser.to_zipper("let a = 1 in a + 1", ~root=Exp)
-    |> Option.value_exn;
+    Haz3lcore.Parser.to_zipper(text, ~root=Exp) |> Option.value_exn;
   let probing = update(ProbeAll, Settings.Model.init);
   let waiting = update(Dynamics, probing);
-  let count = (s: Haz3lcore.CachedStatics.t) =>
-    Language.Id.Map.length(s.targets);
-  let statics =
+  let fresh = (settings: Settings.Model.t) =>
     Haz3lcore.CachedStatics.init(
-      ~settings=probing.core,
-      ~stitch=x => x,
+      ~settings=settings.core,
+      ~stitch=Fn.id,
       ~is_dynamic_term=false,
       ~root=Exp,
       zipper,
     );
   let refresh = (settings: Settings.Model.t) =>
     Haz3lcore.CachedStatics.with_targets(~settings=settings.core, zipper);
-  check(bool, "setup: everything is targeted", true, count(statics) > 0);
+  let statics = fresh(probing);
   let off = refresh(waiting, statics);
-  check(int, "no targets with Evaluation off", 0, count(off));
+  let resumed = refresh(probing, off);
+  let count = (s: Haz3lcore.CachedStatics.t) =>
+    Language.Id.Map.length(s.targets);
   check(
-    int,
-    "all back with Evaluation on",
-    count(statics),
-    count(refresh(probing, off)),
+    bool,
+    "setup: ambient targets present",
+    true,
+    count(statics) > explicit,
   );
-};
-
-let turning_evaluation_on_turns_types_on = () => {
-  let both_off = update(Statics, evaluation_off());
-  let on = update(Dynamics, both_off);
-  check(bool, "Evaluation runs", true, CoreSettings.evaluating(on.core));
-};
-
-/* What clicking a waiting setting does, from the panel or from the command
-   palette, which runs the same action: it turns on what the setting needs
-   and keeps the setting on. Everything that depends on this choice is
-   tested from here to `tests`. */
-
-let clicking_while_types_is_off = () => {
-  let settings: list((string, Settings.Update.t, CoreSettings.t => bool)) = [
-    ("Evaluation", Dynamics, CoreSettings.evaluating),
-    ("Code completion", Assist, CoreSettings.completing),
-    ("Warnings", DisplayWarnings, CoreSettings.showing_warnings),
-    ("Elaboration", Elaborate, CoreSettings.elaborating),
-    ("Probe all", ProbeAll, CoreSettings.probing_all),
-  ];
-  let types_off =
-    Settings.Model.init
-    |> update(Elaborate)
-    |> update(ProbeAll)
-    |> update(Statics);
-  List.iter(
-    settings,
-    ~f=((name, action, in_effect)) => {
-      check(bool, name ++ " waits", false, in_effect(types_off.core));
-      let clicked = update(action, types_off);
-      check(bool, name ++ " takes effect", true, in_effect(clicked.core));
-      let again = update(action, clicked);
-      check(bool, name ++ " turns off", false, in_effect(again.core));
-      check(bool, name ++ " leaves Types on", true, again.core.statics);
-    },
+  check(int, "only explicit targets while waiting", explicit, count(off));
+  check(
+    bool,
+    "waiting targets match fresh statics",
+    true,
+    Language.Sample.equal_targets(off.targets, fresh(waiting).targets),
+  );
+  check(
+    bool,
+    "resumed targets match fresh statics",
+    true,
+    Language.Sample.equal_targets(statics.targets, resumed.targets),
   );
 };
 
@@ -336,15 +383,33 @@ let clicking_probe_all_while_evaluation_is_off = () => {
     false,
     CoreSettings.probing_all(evaluation_off.core),
   );
-  let clicked = update(ProbeAll, evaluation_off);
-  check(bool, "takes effect", true, CoreSettings.probing_all(clicked.core));
-  let both_off = update(Statics, evaluation_off);
-  let clicked = update(ProbeAll, both_off);
+  List.iter(
+    [evaluation_off, update(Statics, evaluation_off)],
+    ~f=waiting => {
+      let clicked = update(ProbeAll, waiting);
+      check(
+        testable(CoreSettings.pp, Poly.equal),
+        "only Probe all changes",
+        {
+          ...waiting.core,
+          probe_all: false,
+        },
+        clicked.core,
+      );
+      let resumed = update(ProbeAll, clicked);
+      check(
+        bool,
+        "second click enables both prerequisites",
+        true,
+        CoreSettings.probing_all(resumed.core),
+      );
+    },
+  );
   check(
-    bool,
-    "takes effect with Types off too",
-    true,
-    CoreSettings.probing_all(clicked.core),
+    list(int),
+    "cancelling Probe all does not start evaluation",
+    [2, 2, 2, 3],
+    evaluation_requests([ProbeAll, Dynamics, ProbeAll, ProbeAll]),
   );
 };
 
@@ -353,26 +418,186 @@ let waiting_note_text = () => {
   check(
     option(string),
     "single missing dep",
-    Some("Needs Types. Click to turn Types on."),
+    Some("Needs Types. Click to turn this setting off."),
     NutMenu.waiting_note(["Types"]),
   );
   check(
     option(string),
     "single Evaluation dep",
-    Some("Needs Evaluation. Click to turn Evaluation on."),
+    Some("Needs Evaluation. Click to turn this setting off."),
     NutMenu.waiting_note(["Evaluation"]),
   );
   check(
     option(string),
     "plural missing deps",
-    Some("Needs Types and Evaluation. Click to turn them on."),
+    Some("Needs Types and Evaluation. Click to turn this setting off."),
     NutMenu.waiting_note(["Types", "Evaluation"]),
+  );
+};
+
+/* All combinations of Types and the five choices that depend on it. */
+let all_choices = () =>
+  for (mask in 0 to 63) {
+    let bit = n => mask land 1 lsl n != 0;
+    check_rows({
+      ...Settings.Model.init.core,
+      statics: bit(0),
+      dynamics: bit(1),
+      assist: bit(2),
+      display_warnings: bit(3),
+      elaborate: bit(4),
+      probe_all: bit(5),
+    });
+  };
+
+let source = text =>
+  Haz3lcore.Parser.to_zipper(text, ~root=Exp)
+  |> Option.value_exn
+  |> Haz3lcore.Editor.Model.mk(~root=Exp);
+
+/* The first request on resume must match fresh statics for the current source. */
+let resume_during_debounce = (~edit, on: Settings.Model.t, action) => {
+  let requests = ref([]);
+  let calculate =
+      (~is_edited=true, settings: Settings.Model.t, statics_mode, cell) =>
+    CellEditor.Update.calculate(
+      ~settings=settings.core,
+      ~is_edited,
+      ~statics_mode,
+      ~queue_worker=Some(req => requests := [req.expr, ...requests^]),
+      ~stitch=Fn.id,
+      cell,
+    );
+  let off = update(action, on);
+  let original = source("1");
+  let cell =
+    CellEditor.Model.mk(original)
+    |> calculate(on, Force)
+    |> calculate(off, Force);
+  let back = update(action, off);
+  let current =
+    if (edit) {
+      /* An ordinary calculation resumes with a source edit pending. */
+      let edited = source("2");
+      let cell = {
+        ...cell,
+        editor: {
+          ...cell.editor,
+          editor: edited,
+        },
+      };
+      let _ =
+        cell
+        |> calculate(off, Defer)
+        |> calculate(~is_edited=false, back, Normal);
+      edited;
+    } else {
+      /* The off refresh finished. The setting click itself is deferred. */
+      let _ = calculate(back, Defer, cell);
+      original;
+    };
+  let fresh =
+    Haz3lcore.CachedStatics.init(
+      ~settings=on.core,
+      ~stitch=Fn.id,
+      ~is_dynamic_term=false,
+      ~root=Exp,
+      current.state.zipper,
+    );
+  switch (requests^) {
+  | [resumed, initial] =>
+    let equal = Language.Exp.fast_equal_with_annotations;
+    check(
+      bool,
+      "fresh program is not the placeholder",
+      false,
+      equal(Haz3lcore.CachedStatics.empty.elaborated, fresh.elaborated),
+    );
+    check(bool, "source unchanged", !edit, equal(initial, fresh.elaborated));
+    check(
+      bool,
+      "first request uses the current program",
+      true,
+      equal(fresh.elaborated, resumed),
+    );
+  | _ => fail("expected initial and resumed requests")
+  };
+};
+
+/* A forced refresh on a single scratch cell must leave no timer behind. */
+let one_refresh = () => {
+  module D = CodeWithStatics.StaticsDebounce;
+  let off = update(Dynamics, Settings.Model.init);
+  let editor =
+    CellEditor.Model.mk(source("1"))
+    |> CellEditor.Update.calculate(
+         ~settings=off.core,
+         ~is_edited=true,
+         ~statics_mode=Force,
+         ~queue_worker=None,
+         ~stitch=Fn.id,
+       );
+  let pad = ScratchMode.Scratchpad.mk_code(~editor, ~name="test", ());
+  let saved = (
+    D.timer_id^,
+    D.force_on_next^,
+    Util.AgentPulse.projector_commit^,
+  );
+  D.timer_id := None;
+  D.force_on_next := false;
+  Util.AgentPulse.projector_commit := false;
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.cancel();
+        D.force_on_next := true;
+        ignore(D.consume(~is_edited=false, ~schedule_refresh=() => ()));
+        let (timer, force, projector) = saved;
+        D.timer_id := timer;
+        D.force_on_next := force;
+        Util.AgentPulse.projector_commit := projector;
+      },
+    ~f=
+      () => {
+        let _ =
+          ScratchMode.Update.calculate(
+            ~settings=update(Dynamics, off).core,
+            ~is_edited=true,
+            ~autoprobe_mode=Off,
+            ~schedule_action=_ => (),
+            {
+              current: 0,
+              scratchpads: [pad],
+            },
+          );
+        check(bool, "no second refresh scheduled", false, D.pending());
+      },
   );
 };
 
 let tests = (
   "Settings",
   [
+    test_case("Scratch: one refresh on resume", `Quick, one_refresh),
+    test_case(
+      "Settings rows preserve choices and enable prerequisites",
+      `Quick,
+      all_choices,
+    ),
+    test_case("CellEditor: resume during debounce", `Quick, () => {
+      List.iter(
+        [false, true],
+        ~f=edit => {
+          resume_during_debounce(~edit, Settings.Model.init, Statics);
+          resume_during_debounce(~edit, Settings.Model.init, Dynamics);
+          resume_during_debounce(
+            ~edit,
+            update(Elaborate, Settings.Model.init),
+            Dynamics,
+          );
+        },
+      )
+    }),
     test_case(
       "Update.update: Types off and on keeps Evaluation on",
       `Quick,
@@ -406,22 +631,15 @@ let tests = (
     test_case(
       "CachedStatics.with_targets: Probe all targets follow Evaluation",
       `Quick,
-      probe_all_targets_follow_evaluation,
+      () => {
+        probe_all_targets_follow_evaluation("let a = 1 in a + 1", 0);
+        probe_all_targets_follow_evaluation("let a = 1 in ^^probe(a + 1)", 1);
+      },
     ),
     test_case(
-      "Update.update: turning Evaluation on turns Types on",
-      `Quick,
-      turning_evaluation_on_turns_types_on,
-    ),
-    test_case(
-      "NutMenu.toggle: waiting_for across semantics and developer rows",
+      "Missing prerequisites across Semantics and Developer rows",
       `Quick,
       toggle_waiting_state,
-    ),
-    test_case(
-      "Update.update: clicking a setting that waits for Types",
-      `Quick,
-      clicking_while_types_is_off,
     ),
     test_case(
       "Update.update: clicking Probe all while it waits for Evaluation",
@@ -429,7 +647,7 @@ let tests = (
       clicking_probe_all_while_evaluation_is_off,
     ),
     test_case(
-      "NutMenu.waiting_note: says what a click turns on",
+      "NutMenu.waiting_note: explains how to cancel a waiting setting",
       `Quick,
       waiting_note_text,
     ),

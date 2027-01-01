@@ -28,6 +28,7 @@ module Update: {
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
+      ~schedule_refresh: unit => unit=?,
       ~queue_worker: option(WorkerServer.Request.value => unit),
       ~stitch: Language.Exp.t => Language.Exp.t,
       ~ana: Language.Typ.t=?,
@@ -67,7 +68,7 @@ module View: {
         ]
           =?,
       ~locked: bool=?,
-      ~lines: bool=?,
+      ~lines: bool,
       ~cull: bool=?,
       ~scroll_code: bool=?,
       Model.t

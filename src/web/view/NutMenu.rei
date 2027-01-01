@@ -24,17 +24,6 @@ type section = {
   s_name: string,
   s_rows: list(row),
 };
-/* `needs` pairs the name of each setting this one depends on with whether it
-   is on. */
-let toggle:
-  (
-    ~needs: list((string, bool))=?,
-    string,
-    bool,
-    Settings.Update.t,
-    string
-  ) =>
-  row;
 /* Tooltip for a toggle waiting for these settings; None when there are none. */
 let waiting_note: list(string) => option(string);
 let semantics: (~globals: Globals.t) => section;

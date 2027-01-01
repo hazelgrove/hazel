@@ -37,6 +37,9 @@ type t = {
   indentation_ux: bool,
   flip_animations: bool,
   display_warnings: bool,
+  /* Show the `poly`s, `typfun`s and `@<…>` that implicit quantification
+     inserts, dimmed; see ImplicitQuantification. */
+  show_implicit_quantifiers: bool,
   selection_chunkiness: bool,
   evaluation: Evaluation.t,
 };
@@ -47,6 +50,8 @@ let on: t;
 let evaluating: t => bool;
 let completing: t => bool;
 let elaborating: t => bool;
+/* Both evaluation and the elaboration view consume the elaborated term. */
+let needs_elaboration: t => bool;
 let probing_all: t => bool;
 let showing_warnings: t => bool;
 let eq_ignoring_stepper_modals: (t, t) => bool;

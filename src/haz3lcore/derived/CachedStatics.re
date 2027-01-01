@@ -60,34 +60,53 @@ let should_probe = (info: Info.t): bool =>
   | _ => false
   };
 
-/* Collect all expression and pattern IDs from info_map that pass the should_probe predicate. */
-let all_probeable_ids = (info_map: Statics.Map.t): Id.Map.t(unit) =>
-  Id.Map.fold(
-    info_map, ~init=Id.Map.empty, ~f=(~key as id, ~data as info, acc) =>
-    should_probe(info) ? Id.Map.set(acc, ~key=id, ~data=()) : acc
+/* The ids in `term` whose info passes should_probe. info_map also has ids that
+ * statics made, as for what a module stands for. They are other ones each
+ * time and nothing shows their samples, but as targets they would keep the
+ * incremental evaluator from reusing what is around them. */
+let all_probeable_ids =
+    (term: Exp.t, info_map: Statics.Map.t): Id.Map.t(unit) => {
+  let found = ref(Id.Map.empty);
+  let visit = (continue, t: IdTagged.t(_)) => {
+    List.iter(IdTagged.ids(t), ~f=id =>
+      if (Option.exists(Id.Map.find(info_map, id), ~f=should_probe)) {
+        found := Id.Map.set(found^, ~key=id, ~data=());
+      }
+    );
+    continue(t);
+  };
+  ignore(
+    Exp.map_term(
+      ~f_exp=visit,
+      ~f_pat=visit,
+      ~f_mod=visit,
+      ~f_mpat=visit,
+      term,
+    ),
   );
+  found^;
+};
 
 /* Compute targets from probe_ids. For each ID, determine whether it's
  * an expression or pattern target, then look up the appropriate refs to capture.
- * When probe_all is enabled, we target everything in info_map that passes
+ * When probe_all is enabled, we target everything in `term` that passes
  * should_probe, ignoring the passed probe_ids (which are a subset anyway). */
 let compute_targets =
     (
-      ~settings: CoreSettings.t,
+      ~probe_all,
+      ~term: Exp.t,
       ~info_map: Statics.Map.t,
       ~probe_ids: Id.Map.t(unit),
     )
     : Sample.targets => {
   let effective_probe_ids =
-    CoreSettings.probing_all(settings)
-      ? all_probeable_ids(info_map) : probe_ids;
+    probe_all ? all_probeable_ids(term, info_map) : probe_ids;
   /* AMBIENT sites (probe_all, not an explicit probe) capture no
      environment: only the probe context menu displays it, and a
      sample's env copy of the enclosing bindings was ~80% of the
      retained memory (each of a site's samples ships its own copy of
      every bound list and view). Explicit probes keep their env. */
-  let ambient = id =>
-    CoreSettings.probing_all(settings) && !Id.Map.mem(probe_ids, id);
+  let ambient = id => probe_all && !Id.Map.mem(probe_ids, id);
   Id.Map.fold(
     effective_probe_ids,
     ~init=Id.Map.empty,
@@ -119,6 +138,205 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
     ()
   );
 
+/* Checking source against an expected type can supply labels, rearrange
+   fields or insert a type abstraction. A value in the result has already
+   been elaborated. If a cast failed but that inference hid the error,
+   show the value's own type, synthesized without the expectation. */
+let mark_cast = (m, cast, v: Exp.t, ana) => {
+  /* A tuple already has its shape even when a field is unfinished.
+     A cast waiting for a label hole has not failed. */
+  let ready = () =>
+    switch (v.term, Ascriptions.head_of(ana)) {
+    | (Tuple(es), { term: Prod(ts), _ }) =>
+      switch (
+        TupleEntry.line_up_all(
+          List.map(es, ~f=TupleEntry.value_claim),
+          List.map(ts, ~f=Typ.label_claim),
+        )
+      ) {
+      | MayFit(_) => false
+      | Fit(_)
+      | Misfit => true
+      }
+    | (Tuple(_), _) => true
+    | _ => Ascriptions.is_finished(v)
+    };
+  /* A callable can itself retain a cast. Only its value is visible. */
+  let site = List.last_exn(Exp.value_path(v));
+  switch (Statics.Map.lookup_exp(Exp.rep_id(site), m)) {
+  | Some({ marks: [], ctx, _ })
+      when
+        !Ascriptions.is_finished(cast)
+        && ready()
+        && Option.is_none(Ascriptions.transition(cast)) =>
+    let (own, _, _) =
+      Statics.uexp_to_info_map(
+        ~ctx,
+        ~ancestors=[],
+        ~only_type=true,
+        v,
+        Statics.Map.empty,
+      );
+    let written_size =
+      switch (v.term) {
+      | Tuple(es) => Some(List.length(es))
+      | _ => None
+      };
+    Statics.set_marks_exp(
+      m,
+      site,
+      [
+        ExpectationMismatch({
+          ana,
+          syn: own.syn_ty,
+          written_size,
+          is_undecided: false,
+        }),
+      ],
+    );
+  | _ => m
+  };
+};
+
+/* Only inspect strict positions of the displayed term. */
+let mark_dynamic_errors = (term, info_map) => {
+  let rec visit = (m, e: Exp.t) => {
+    switch (e.term) {
+    | Match(v, rules) =>
+      check(m, Exp.rep_id(e), List.map(rules, ~f=fst), v)
+    | Let(p, v, _) => check(m, Exp.rep_id(e), [p], v)
+    | Ap(_, { term: Fun(p, _, _, _), _ } as fn, v) =>
+      check(m, Exp.rep_id(fn), [p], v)
+    | Module(items) =>
+      /* Later definitions are suspended until the first pending pattern
+         matches. An already bound value can still contain a failed check. */
+      let (prefix, pending) = Mod.split_pending(items);
+      let m = List.fold(Mod.modval_defs(prefix), ~init=m, ~f=visit);
+      switch (pending) {
+      | Some(({ term: ModLet(p, v) | ModRenamed(_, p, v), _ } as item, _)) =>
+        check(m, Mod.rep_id(item), [p], v)
+      | Some(({ term: ModExp(v), _ }, _)) => visit(m, v)
+      /* The other items have no definition to evaluate here. */
+      | _ => m
+      };
+    | Asc(v, t) => mark_cast(visit(m, v), e, v, t)
+    | If(v, _, _)
+    | Seq(v, _)
+    | Test(v)
+    | HintedTest(v, _)
+    | TypAp(v, _)
+    | Dot(v, _)
+    | UnOp(_, v)
+    | Filter(_, v)
+    | BinOp(Bool(And | Or), v, _) => visit(m, v)
+    | BinOp(_, a, b)
+    | Cons(a, b, _)
+    | ListConcat(a, b, _)
+    | TupleExtension(a, b)
+    | Ap(_, a, b) => visit(visit(m, a), b)
+    | DeferredAp(f, es) => fields(visit(m, f), es)
+    | Tuple(es) => fields(m, es)
+    | ListLit((vs, _)) => List.fold(vs, ~init=m, ~f=visit)
+    /* No match is attempted inside a function, suspended term, or leaf value. */
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Var(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Closure(_)
+    | BuiltinFun(_)
+    | Parens(_)
+    | Projector(_)
+    | ModuleExp(_) => m
+    };
+  }
+  and fields = (m, es) =>
+    List.fold(es, ~init=m, ~f=(m, e) => visit(m, TupleEntry.value(e)))
+  /* A case that coverage could not refute can miss the value actually
+     shown. For instance C(L) still has type + C(?) in the result of
+     matching it against C(K), and K is all there is of its own sum. Report the existing missing-case error
+     with the value that failed, leaving source coverage alone. */
+  and check = (m, id, patterns, value) => {
+    /* A partial application can be a value and have a supplied argument
+       that needs a mark of its own. */
+    let m = visit(m, value);
+    let misses = p =>
+      switch (PatternMatch.matches(Sample.no_targets, p, value).matches) {
+      | DoesNotMatch => true
+      | Matches(_)
+      | IndetMatch => false
+      };
+    if (!Ascriptions.is_finished(value) || !List.for_all(patterns, ~f=misses)) {
+      m;
+    } else {
+      let missed = marks => [Mark.InexhaustiveMatch(marks, Exp(value))];
+      switch (Statics.Map.lookup(id, m)) {
+      | Some(
+          InfoExp({ marks: [InexhaustiveMatch(_), ..._], _ }) |
+          InfoMod({ marks: [InexhaustiveMatch(_), ..._], _ }),
+        ) => m
+      /* A call can still take a step that supplies a required label. */
+      | Some(InfoExp({ user_term, marks, _ })) =>
+        Option.is_some(Ascriptions.cast_to_labels(~fn=user_term, value))
+          ? m : Statics.set_marks_exp(m, user_term, missed(marks))
+      | Some(InfoMod(item)) =>
+        Statics.Map.add_info(
+          IdTagged.ids(item.user_term),
+          InfoMod({
+            ...item,
+            marks: missed(item.marks),
+          }),
+          m,
+        )
+      /* Only an expression or a module binding can match a value. */
+      | _ => m
+      };
+    };
+  };
+  /* A displayed term can still have written annotations, for instance
+     while editing a pattern. The matcher and the cast rules read
+     signatures by their closed member references. Keep the displayed
+     value exactly as it is, including its labels, and supply just the
+     checked annotations to those rules. */
+  let written =
+    Id.Map.exists(info_map, ~f=info =>
+      switch (info) {
+      | Info.InfoTyp({ user_term: { term: Sig(Open(_)), _ }, _ }) => true
+      | _ => false
+      }
+    );
+  let term =
+    if (written) {
+      let f_typ = (_, t) =>
+        if (!Typ.has_open_sig(t)) {
+          t;
+        } else {
+          switch (Statics.Map.lookup_typ(Typ.rep_id(t), info_map)) {
+          | Some({ ctx, ty, _ }) => StaticsBase.embedded_typ(ctx, ty)
+          | None => TypeDecl.close(Ctx.empty, t)
+          };
+        };
+      Exp.map_term(~f_typ, term);
+    } else {
+      term;
+    };
+  visit(info_map, term);
+};
+
 let init_from_term =
     (
       ~settings,
@@ -136,18 +354,26 @@ let init_from_term =
     );
   let (info_map, elaborated) =
     Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+  let info_map =
+    is_dynamic_term && settings.statics
+      ? mark_dynamic_errors(term, info_map) : info_map;
   let error_ids = Statics.Map.error_ids(info_map);
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =
     if (!settings.statics) {
       dh_err("Statics disabled");
-    } else if (!CoreSettings.evaluating(settings)
-               && !CoreSettings.elaborating(settings)) {
+    } else if (!CoreSettings.needs_elaboration(settings)) {
       dh_err("Dynamics & Elaboration disabled");
     } else {
       elaborated;
     };
-  let targets = compute_targets(~settings, ~info_map, ~probe_ids);
+  /* A result or a step is shown, not evaluated, so nothing samples it: with
+     every probe on, this would walk it at every key. */
+  let probe_all = CoreSettings.probing_all(settings);
+  let targets =
+    is_dynamic_term
+      ? Sample.no_targets
+      : compute_targets(~probe_all, ~term, ~info_map, ~probe_ids);
   {
     term,
     elaborated,
@@ -157,7 +383,7 @@ let init_from_term =
     completion: None,
     targets,
     probe_ids,
-    probe_all: CoreSettings.probing_all(settings),
+    probe_all,
     catch_up: None,
   };
 };
@@ -177,7 +403,13 @@ let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
   } else {
     {
       ...s,
-      targets: compute_targets(~settings, ~info_map=s.info_map, ~probe_ids),
+      targets:
+        compute_targets(
+          ~probe_all,
+          ~term=s.term,
+          ~info_map=s.info_map,
+          ~probe_ids,
+        ),
       probe_ids,
       probe_all,
     };
@@ -195,10 +427,10 @@ type cache_entry = {
 };
 let last_inits: ref(list(cache_entry)) = ref([]);
 let offered: ref(list(cache_entry)) = ref([]);
-let entry = (~settings, z: Zipper.t, statics: t): cache_entry => {
+let entry = (~settings, ~probes, z: Zipper.t, statics: t): cache_entry => {
   settings,
   source: Zipper.unselect_and_zip(~erase_buffer=true, z),
-  probes: probe_ids_of_zipper(z),
+  probes,
   statics,
 };
 let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
@@ -209,7 +441,7 @@ let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
 let remember = e =>
   last_inits := [e, ...List.filteri(last_inits^, ~f=(i, _) => i < 5)];
 let offer = (~settings, z: Zipper.t, st: t): unit => {
-  let e = entry(~settings, z, st);
+  let e = entry(~settings, ~probes=probe_ids_of_zipper(z), z, st);
   offered := [e, ...List.filteri(offered^, ~f=(i, _) => i < 3)];
   remember(e);
 };
@@ -257,7 +489,7 @@ let init =
       && Option.is_none(ctx)
       && Option.is_none(ana)
       && phys_equal(term, make_term_result.term)) {
-    remember(entry(~settings, z, st));
+    remember(entry(~settings, ~probes=probe_ids, z, st));
   };
   st;
 };

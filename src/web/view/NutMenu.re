@@ -65,12 +65,11 @@ let toggle = (~needs=[], name, active, setting, tooltip) =>
 let waiting_note = (waiting_for: list(string)): option(string) =>
   switch (waiting_for) {
   | [] => None
-  | [n] => Some("Needs " ++ n ++ ". Click to turn " ++ n ++ " on.")
   | ns =>
     Some(
       "Needs "
       ++ String.concat(~sep=" and ", ns)
-      ++ ". Click to turn them on.",
+      ++ ". Click to turn this setting off.",
     )
   };
 
@@ -89,6 +88,12 @@ let semantics = (~globals: Globals.t): section => {
       globals.settings.core.display_warnings,
       DisplayWarnings,
       "Show warnings, such as unused variables, in the code, the inspector and the problems panel",
+    ),
+    toggle(
+      "Implicit quantifiers",
+      globals.settings.core.show_implicit_quantifiers,
+      ShowImplicitQuantifiers,
+      "Show the poly, typfun, and @<...> type instantiations inserted by elaboration, dimmed. When off, types show without an inserted poly, in error messages too",
     ),
     toggle(
       ~needs=[("Types", globals.settings.core.statics)],
