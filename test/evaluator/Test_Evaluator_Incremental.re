@@ -3741,44 +3741,6 @@ let test_member_call = () => {
   };
 };
 
-/* The third run asks for the receiver itself. Its old y must not have
-   travelled with the result of selecting x on the second run. */
-let test_expose_receiver = () => {
-  let exp =
-    parse_exp(
-      "module M = { module N = { let x = 2; let y = 3 } } in (M.N).x",
-    );
-  let (_, _, prev) = eval_incr(exp);
-  let edited = replace_int_lit(~from=3, ~to_=7, exp);
-  let (receiver, selection) =
-    switch (edited.term) {
-    | ModuleExp(_, _, { term: Dot(receiver, _), _ } as selection) => (
-        receiver,
-        selection,
-      )
-    | _ => fail("expected a selection") // Only this shape exposes the receiver.
-    };
-  let (value, _, prev) = eval_incr(~prev, edited);
-  check(dhexp_typ, "x", parse_exp("2"), value);
-  check(
-    bool,
-    "the nested selection is reused",
-    true,
-    directly_reused(Exp.rep_id(selection), prev),
-  );
-  let exposed =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          Id.equal(Exp.rep_id(e), Exp.rep_id(selection))
-            ? receiver : continue(e),
-      edited,
-    );
-  let (actual, _, _) = eval_incr(~prev, exposed);
-  let (fresh, _, _) = eval_incr(exposed);
-  check(dhexp_typ, "the current receiver", fresh, actual);
-};
-
 /* Later items see the changed binding, as does the exported member. */
 let test_module_member_edit = () => {
   let exp =
@@ -4570,7 +4532,7 @@ module Waiting = {
   };
 
   /* Edit just one member. Both are read, including one read that can be reused. */
-  let members = {
+  let member_pair = {
     open QCheck.Gen;
     let* first = bool;
     let (a, b) = first ? ("2", "3") : ("3", "2");
@@ -4580,6 +4542,12 @@ module Waiting = {
         Printf.sprintf("{ let a = 5; let b = %s; let a = %s }", b, a),
         Printf.sprintf("(a=%s, b=%s)", a, b),
       ]);
+    (source, first);
+  };
+
+  let members = {
+    open QCheck.Gen;
+    let+ (source, first) = member_pair;
     [
       {
         source,
@@ -4667,16 +4635,67 @@ module Waiting = {
   };
 };
 
+/* After reusing a selection across a sibling edit, dropping the last
+   projection reveals the current receiver, as in a fresh run. */
+let expose_receiver = (((members, first), depth, parens)) => {
+  let rec nest = (n, value, path) =>
+    n == 0
+      ? (value, path)
+      : nest(n - 1, "{ module N = " ++ value ++ " }", path ++ ".N");
+  let (value, path) = nest(depth, members, "M");
+  let path = parens ? "(" ++ path ++ ")" : path;
+  let src = "module M = " ++ value ++ " in " ++ path ++ (first ? ".b" : ".a");
+  let exp = parse_exp(src);
+  let (_, _, prev) = eval_incr(exp);
+  let edited = replace_int_lit(~from=2, ~to_=7, exp);
+  let (receiver, selection) =
+    switch (edited.term) {
+    | ModuleExp(_, _, { term: Dot(receiver, _), _ } as selection) => (
+        receiver,
+        selection,
+      )
+    | _ => fail("expected a selection") // Only this shape exposes the receiver.
+    };
+  let (value, _, prev) = eval_incr(~prev, edited);
+  check(dhexp_typ, "unchanged member", parse_exp("3"), value);
+  check(
+    bool,
+    "the nested selection is reused",
+    true,
+    directly_reused(Exp.rep_id(selection), prev),
+  );
+  let exposed =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          Id.equal(Exp.rep_id(e), Exp.rep_id(selection))
+            ? receiver : continue(e),
+      edited,
+    );
+  let (actual, _, _) = eval_incr(~prev, exposed);
+  let (fresh, _, _) = eval_incr(exposed);
+  check(dhexp_typ, "the current receiver", fresh, actual);
+  true;
+};
+
+let receiver_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    "dropping a reused projection exposes the edited receiver",
+    QCheck.(
+      triple(
+        make(~print=((s, _)) => s, Waiting.member_pair),
+        int_bound(3),
+        bool,
+      )
+    ),
+    expose_receiver,
+  );
+
 let tests = (
   "Evaluator.Incremental",
-  [
-    test_case("call on one member", `Quick, test_member_call),
-    test_case(
-      "read the receiver after reusing a selection",
-      `Quick,
-      test_expose_receiver,
-    ),
-  ]
+  [test_case("call on one member", `Quick, test_member_call)]
   @ module_annotation_edits
   @ [
     test_case(
@@ -5253,5 +5272,6 @@ let tests = (
   @ qcheck_append_keeps_the_order_of_tests
   @ qcheck_remembering_equality_agrees
   @ qcheck_dependencies
-  @ Waiting.law,
+  @ Waiting.law
+  @ receiver_law,
 );
