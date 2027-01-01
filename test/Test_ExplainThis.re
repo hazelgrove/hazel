@@ -2607,6 +2607,7 @@ let fun_and_let_invalid_pat = () =>
             src,
             fun
             | InfoExp({ user_term: { term: Fun(_) | Let(_), _ }, _ }) => true
+            /* Only the enclosing fun or let tests the binder's explanation. */
             | _ => false,
           )
           |> render_info;
