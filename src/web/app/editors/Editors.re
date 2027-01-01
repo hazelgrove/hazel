@@ -108,6 +108,16 @@ module Model = {
     | Tutorial(_) => "Tutorial"
     | Exercises(_) => "Exercises";
 
+  let shortcut_overrides =
+      (model: t): option(list((string, option(string)))) =>
+    switch (model) {
+    | Config(m) => ConfigurationMode.Model.shortcut_overrides(m)
+    | Scratch(_)
+    | Documentation(_)
+    | Exercises(_)
+    | Tutorial(_) => None
+    };
+
   /* Whether the page keeps the range of visible rows (globals.live.visible_rows):
      while automatic probes are on or code waits for evaluation, both of which
      draw much for each row. The range is measured on ONE code container (the
@@ -371,7 +381,6 @@ module Update = {
       (
         ~globals: Globals.t,
         ~schedule_action: t => unit,
-        ~schedule_global: Globals.Update.t => unit,
         action: t,
         model: Model.t,
       ) => {
@@ -390,7 +399,6 @@ module Update = {
       let* config =
         ConfigurationMode.Update.update(
           ~schedule_action=a => schedule_action(Configuration(a)),
-          ~schedule_global,
           ~settings=globals.settings,
           action,
           m,
@@ -493,16 +501,8 @@ module Update = {
     };
   };
 
-  let update =
-      (~globals: Globals.t, ~schedule_action, ~schedule_global, action, model) => {
-    let updated =
-      update_model(
-        ~globals,
-        ~schedule_action,
-        ~schedule_global,
-        action,
-        model,
-      );
+  let update = (~globals: Globals.t, ~schedule_action, action, model) => {
+    let updated = update_model(~globals, ~schedule_action, action, model);
     Store.save_left(~from=model, updated.model);
     updated;
   };
