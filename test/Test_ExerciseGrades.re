@@ -446,6 +446,108 @@ let hidden_cursor = (mode, selection) =>
     remaining_cursor(instructor_mode(false, selected));
   });
 
+let hidden_text_only_lesson_cursor =
+  TestStore.with_clean_store(() => {
+    open Test_SaveLeft;
+    let intro =
+      List.findi_exn(TutorialSettings.lessons, ~f=(_, l: TutorialText.lesson) =>
+        String.equal(l.title, "Probes / Intro")
+      )
+      |> fst;
+    let with_editor =
+      List.findi_exn(TutorialSettings.lessons, ~f=(_, l: TutorialText.lesson) =>
+        String.equal(l.title, "Basics / Holes")
+      )
+      |> fst;
+    let selection =
+      Editors.Selection.Tutorial(Cell(HiddenTests, MainEditor));
+    let selected =
+      run_all(
+        open_in(Tutorial) |> instructor_mode(true),
+        [lesson(intro), MakeActive(selection)],
+      );
+    check(
+      bool,
+      "instructor can select hidden tests on a text-only lesson",
+      true,
+      Poly.equal(selected.current.selection, selection),
+    );
+    let hidden = instructor_mode(false, selected);
+    let page = hidden.current;
+    let cursor =
+      Editors.Selection.get_cursor_info(
+        ~inject=_ => Ui_effect.Ignore,
+        ~selection=page.selection,
+        page.editors,
+      );
+    check(
+      bool,
+      "empty cursor on text-only lesson",
+      true,
+      Option.is_none(cursor.editor),
+    );
+    check(
+      int,
+      "no problem editors on text-only lesson",
+      0,
+      List.length(Page.Update.get_problem_editors(page)),
+    );
+    let impl_before =
+      switch (page.editors) {
+      | Tutorial(m) =>
+        Haz3lcore.MarkerParse.to_text(
+          TutorialsMode.Model.get_current(m).editors.your_impl.state.zipper,
+        )
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Exercises(_) => fail("expected tutorial")
+      };
+    let tile_in_impl =
+      switch (page.editors) {
+      | Tutorial(m) =>
+        Haz3lcore.Segment.IDs.all(
+          TutorialsMode.Model.get_current(m).editors.your_impl.syntax.segment,
+        )
+        |> List.hd_exn
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Exercises(_) => fail("expected tutorial")
+      };
+    check(
+      bool,
+      "jump_to_tile skips hidden implementation editor",
+      true,
+      Option.is_none(
+        Editors.Selection.jump_to_tile(
+          ~settings=page.globals.settings,
+          tile_in_impl,
+          page.editors,
+        ),
+      ),
+    );
+    let after_paste = run(hidden, paste);
+    let impl_after =
+      switch (after_paste.current.editors) {
+      | Tutorial(m) =>
+        Haz3lcore.MarkerParse.to_text(
+          TutorialsMode.Model.get_current(m).editors.your_impl.state.zipper,
+        )
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Exercises(_) => fail("expected tutorial")
+      };
+    check(
+      string,
+      "ActiveEditor cannot edit hidden lesson cell",
+      impl_before,
+      impl_after,
+    );
+    remaining_cursor(run(after_paste, lesson(with_editor)));
+  });
+
 let removed_cursor =
   TestStore.with_clean_store(() => {
     open Test_SaveLeft;
@@ -499,6 +601,11 @@ let tests = (
       "hide selected lesson tests",
       `Quick,
       hidden_cursor(Tutorial, Tutorial(Cell(HiddenTests, MainEditor))),
+    ),
+    test_case(
+      "hide selected tests on text-only lesson",
+      `Quick,
+      hidden_text_only_lesson_cursor,
     ),
     test_case(
       "student tests cannot earn implementation credit",

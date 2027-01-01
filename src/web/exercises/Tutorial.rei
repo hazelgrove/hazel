@@ -64,6 +64,8 @@ let put_main_editor: (~selection: pos, p('a), 'a) => p('a);
 let positioned_editors: p('a) => list((pos, 'a));
 let transition: transitionary_spec => spec;
 let is_editable: (pos, ~instructor_mode: bool) => bool;
+let no_editor_marker: string;
+let shown_in: (p('a), pos, ~instructor_mode: bool) => bool;
 module TermItem: {
   type t = {
     term: Language.Exp.t,

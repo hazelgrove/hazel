@@ -516,9 +516,17 @@ module Selection = {
       | Config(_)
       | Tutorial(_) => selection
       }
-    | Tutorial(Cell(pos, _))
-        when !Tutorial.is_editable(pos, ~instructor_mode) =>
-      Tutorial(Cell(YourImpl, MainEditor))
+    | Tutorial(Cell(pos, _)) =>
+      switch (editors) {
+      | Tutorial(m) =>
+        let eds = TutorialsMode.Model.get_current(m).editors;
+        Tutorial.shown_in(eds, pos, ~instructor_mode)
+          ? selection : Tutorial(Cell(YourImpl, MainEditor));
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Exercises(_) => selection
+      }
     | Tutorial(_)
     | Configuration(_)
     | Assistant => selection
