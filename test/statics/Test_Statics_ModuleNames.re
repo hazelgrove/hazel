@@ -245,19 +245,22 @@ let note_tests = [
         bool,
         "B.T is disputed",
         true,
-        Option.exists(Sig.find_type_def(members, "T"), ~f=Typ.is_unknown),
+        Option.exists(
+          Sig.find_type_def(members, "T"),
+          ~f=Typ.written_unknown,
+        ),
       );
       check(
         bool,
         "B.x is disputed",
         true,
-        Option.exists(Sig.find_value(members, "x"), ~f=Typ.is_unknown),
+        Option.exists(Sig.find_value(members, "x"), ~f=Typ.written_unknown),
       );
       check(
         bool,
         "w does not adopt A.T",
         true,
-        Typ.is_unknown(Typ.normalize(w_info.ctx, w_info.syn_ty)),
+        Typ.written_unknown(Typ.normalize(w_info.ctx, w_info.syn_ty)),
       );
       check(
         bool,
@@ -337,8 +340,18 @@ type pattern =
 /* Each module has an `id` of its own, by which a value of it is told from one of
    another with the same types. Those with a name have the first. */
 let named_modules = ["A", "B", "C"];
-let written_out = (~id, ~ty, ~x) =>
-  Printf.sprintf("{ type T = %s; let x : T = %s; let id = %d }", ty, x, id);
+let written_out = (~id, ~ty, ~x) => {
+  let link = "type Link = (T, [Links])";
+  let links = "type Links = [Link]";
+  let group = id mod 2 == 0 ? link ++ "; " ++ links : links ++ "; " ++ link;
+  Printf.sprintf(
+    "{ %s; type T = %s; let x : T = %s; let id = %d }",
+    group,
+    ty,
+    x,
+    id,
+  );
+};
 let definitions =
   [("A", "Int", "1"), ("B", "String", "\"hi\""), ("C", "Int", "1")]
   |> List.mapi(~f=(id, (name, ty, x)) =>

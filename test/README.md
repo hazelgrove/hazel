@@ -14,10 +14,18 @@ typed programs that end, with options for what a law must leave out or wants
 besides, and smaller ones when it fails. `ProgramEdits.re` edits any program as
 a person does, ids kept, and puts probes on it. If a law misses a fault as no
 program or edit has the shape, add the shape there: every law gains it.
-`QCheck_Util.arb_exp` draws expressions of all forms, most of them ill typed.
+`QCheck_Util.arb_exp_full` draws from the whole expression grammar and `arb_exp`
+larger expressions, most of them ill typed. On both `Test_Statics_Properties`
+checks that statics finishes, that an elaboration has its program's type and
+that each part alone has the type recorded for it.
 
 The specialized generators keep inputs or relationships that these laws need.
 
+- `Test_DynamicType` puts a terminating expression from `QCheck_Util.gen_program`
+  behind a parameter with a type hole. Filling ordinary annotation holes keeps
+  marks, result syntax up to that edit (including constructor types) and the
+  operand positions of visible cast failures. The edit skips module receivers.
+  Both readers must recover mixed types from editor and diagnostic text.
 - `Test_RoundtripFuzz` draws editing actions on segments. `ProgramEdits` works
   on terms.
 - `Test_ImplicitQuantificationLaws` shares `Quantified` with `Programs`.
@@ -37,15 +45,49 @@ The specialized generators keep inputs or relationships that these laws need.
   programs, including ill-typed ones, to compare passes of the checker.
   `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
 - `Test_Statics_ElabTypes` reads the type from the elaborated term for an
-  exact comparison. The general elaboration law checks consistency.
+  exact comparison. The general elaboration law compares types up to aliases,
+  recursive unfolding and closure of open tuple slots.
 - `Test_Statics_Binders` draws one binder with several types, and compares the
   plain `let`, the recursive one and the `fix` that it makes.
+
+## Checking by definition
+
+After each edit, undo or redo the editor must agree with a whole check of
+the completed term. Run the `Types by definition` group. `WholeCheck`
+fixes the source ids and compares the two answers with one correspondence
+for generated ids. It forces type messages and label offers. It checks
+every Info, including its contexts and ancestors, the ordered errors and
+warnings, probe targets and the elaborated program. The comparison visits
+shared data once per pair of nodes in the JS test bundle.
+
+The histories come from `Test_EditSequence`, neighboring expressions and
+members from `EditorPrograms`, and completion edits from `Test_TypingOrder`.
+`ProgramEdits` also edits `Programs` and the hidden clients of
+`Test_ModuleNameLaws` directly, keeping sites when definitions move.
+These two laws check probe-only draws too and count only traces where
+undo changes the program. The idle-frame case checks that the next edit
+reuses an unchanged definition. The nested type cases count reads of
+shared entries. The Auto Probe work bound runs with the scaling checks.
+Evaluation and probe samples are checked on selected running examples.
+The statics law itself applies to incomplete and ill-typed inputs too.
+
+Start at `CachedStatics.from_term`. Only the last completed walk of the
+live editor is a candidate. `Statics.exp_step` continues a chain and
+`DefinitionWalk.prepare` checks a binding before the rest, then finishes
+it once its uses are known. Module signatures, shadowing and disputes
+remain in the module rule. The next binding can reuse work when the
+input scope is shared. After a changed extension the rest uses the
+ordinary rules. There is no replay of reads across different scopes
+and no worker protocol in this check.
 
 ## Progress and preservation
 
 Every step preserves the program's type. When evaluation stops, the result
-must be a value or have a reason to stop. In a complete program the only
-such reason is an undefined operation, as in `1 / 0`.
+must be a value or have a reason to stop. In a fully static program the only
+such reasons are an undefined operation, as in `1 / 0`, or a proposition, which is not computed. This stronger guarantee
+requires no errors or holes and no gradual types in the source, elaboration
+or builtins used. A complete program with an explicit dynamic type can still
+fail a cast.
 
 Start with **The properties** in [Test_TypeSafety.re](evaluator/Test_TypeSafety.re).
 The laws check the elaboration, the stepper, the evaluator's result and its
@@ -58,7 +100,7 @@ The elaboration checks every argument. After a step a call checked at
 `let x : ? = int_of_string in x(true)`. The call still has to keep its
 result type, and the unsatisfied demand for a string explains the stop.
 A constructor stores its argument as data, so the payload must still
-have the declared type. In a complete call the types must agree too.
+have the declared type. In a fully static call the types must agree too.
 
 [Final.re](evaluator/Final.re) looks for a hole, a failed cast or unboxing,
 a static error at the operation, an unbound name or an undefined operation.
@@ -75,8 +117,11 @@ casts hidden. A failed cast on a folded function marks the fold. The
 result uses the type of the value itself, since checking against the
 demand again can supply missing labels or an implicit type abstraction.
 The judge checks where the result editor can draw each required mark
-using the default settings. A visible hole or an undefined operation
-such as `1 / 0` needs no extra type error.
+using the default settings. A visible hole needs no extra type error.
+
+An undefined operation such as `1 / 0` must become an error hole with the
+error that its operands explain, and the result must show that very error at
+the operation, also in the body of a function.
 
 [FinalOps.re](evaluator/FinalOps.re) checks the data required by a primitive
 and the operands of an error. None calls the evaluator to decide finality.
@@ -271,8 +316,16 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
+- **`test/small_stack.re`** runs long programs and segments with a small
+  fixed limit for nested calls. Use `dune build @test/test-small-stack` for
+  all of them. Full CI runs these once via `@test/test-support`. The quick
+  cases also run under `@test-quick`. To select cases
+  after building, use
+  `QCHECK_SEED=42 node --stack-size=768 -r ./test/idb_stub.js _build/default/test/small_stack.bc.js test 'Long scope'`.
+  This limit makes a call per binding visible. It says nothing about the
+  maximum nesting a particular system supports.
 - **`test/dune`** defines the library of all test modules (`hazelTests`), the test executable `haz3ltest.re`, which lists its suites, two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
-- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
+- **`test/run_node.sh`** sets the stack size and loads the IndexedDB stub for `haz3ltest` and `perf_budgets`. Both the Dune rules for these executables and `run_tests` use this script. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
 - **`SuiteRunner.re`** runs Alcotest on `Language.Trampoline`. Alcotest advances to the next case inside `bind`, even when it skips a case. Calling that continuation directly in JavaScript would keep a stack frame for every earlier case. The runner always queues the continuation with `Bind`, even for a completed step. `Junit_alcotest.wrap_test` records each result for the report.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 

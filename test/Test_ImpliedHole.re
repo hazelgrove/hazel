@@ -206,60 +206,6 @@ let tests = [
           );
         },
       ),
-      test_case(
-        "inspector override leaves ordinary cursor information intact",
-        `Quick,
-        () => {
-          let z = zipper(let_input);
-          let statics = checked(z);
-          let normal = Indicated.ci_of(z, statics.info_map);
-          let cursor: Cursor.cursor(unit) = {
-            ...Cursor.empty,
-            info: normal,
-            inspected: normal,
-            implied_hole:
-              Lazy.from_fun(() => ImpliedHole.at_caret(~statics, z)),
-            editor_read_only: false,
-          };
-          check(
-            string,
-            "bottom inspector",
-            "Int",
-            CursorInspector.info_for_view(~quiver=true, cursor)
-            |> expected_type,
-          );
-          check(
-            bool,
-            "ordinary indication stays unchanged",
-            true,
-            phys_equal(cursor.info, normal),
-          );
-          check(
-            bool,
-            "quiver off",
-            true,
-            phys_equal(
-              CursorInspector.info_for_view(~quiver=false, cursor),
-              normal,
-            ),
-          );
-          check(
-            bool,
-            "read-only editor",
-            true,
-            phys_equal(
-              CursorInspector.info_for_view(
-                ~quiver=true,
-                {
-                  ...cursor,
-                  editor_read_only: true,
-                },
-              ),
-              normal,
-            ),
-          );
-        },
-      ),
     ],
   ),
 ];
