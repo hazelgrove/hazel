@@ -101,7 +101,9 @@ let apply_overlay_action =
          whole program here also accepts completions and drops selections. */
       let new_cws =
         if (changes_syntax) {
-          let new_z = Materialize.all(new_z, ~root=Exp);
+          /* As in Perform.settle for Project, Settle.go already settled
+             the replacement. Committing completions here would also
+             rewrite unrelated parts of the program in Plan mode. */
           let new_editor_model = Editor.Model.mk(new_z, ~root=Exp);
           CodeWithStatics.Model.mk(
             ~dynamics=editor.dynamics,

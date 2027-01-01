@@ -908,6 +908,34 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Plan projectors preserve unrelated code",
+      `Quick,
+      () => {
+        let input = {|let x = 1 in (a="")|};
+        let paths = [("paths", `List([`String("x")]))];
+        let project = (state, name, args) => {
+          let (next, result) =
+            call(~settings=in_mode(Plan), state, name, args);
+          check(bool, result.content, true, result.success);
+          next;
+        };
+        let placed =
+          project(
+            start(input),
+            "place_syntax_projector",
+            [("kind", `String("slider")), ...paths],
+          );
+        check(
+          string,
+          "only x gains a projector",
+          {|let x = ^^slider(1) in (a="")|},
+          code_of(placed),
+        );
+        let removed = project(placed, "remove_syntax_projector", paths);
+        check(string, "original text", input, code_of(removed));
+      },
+    ),
     test_case("refusal names the requested action", `Quick, reopen_absent),
     test_case("null path prepends", `Quick, () =>
       optional_path("insert_before", "1", "let a = 2 in\n1")
