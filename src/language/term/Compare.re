@@ -159,7 +159,12 @@ let tuple_argument = (s, ~used, types, xs, q: path) => {
         List.map2_exn(slots, List.zip_exn(xs, ys), ~f=entry) |> all;
       switch (q.root) {
       | Tuple(ys) => List.length(ys) == n ? compare(ys) : None
-      | _ =>
+      | Module(_)
+      | Ended(_)
+      | The(_)
+      | Literal(_)
+      | Unfinished(_)
+      | Nobody =>
         let project = () =>
           compare(List.map2_exn(slots, xs, ~f=projection(s, q)));
         switch (Option.map(Lazy.force(q.typ), ~f=head_of(s))) {
