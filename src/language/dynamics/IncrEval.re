@@ -619,7 +619,7 @@ let observes = (dirty, probes: EvalInfo.probe_targets) =>
   | ProbeAll(_) => true
   | ProbeTargets(t) =>
     MerkleSet.exists(t.probe_ids, ~f=((_, names)) =>
-      List.exists(names, ~f=VarMap.contains(dirty))
+      CoCtx.has_any(dirty, names)
     )
   };
 
