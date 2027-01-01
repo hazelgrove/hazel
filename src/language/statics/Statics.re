@@ -1625,7 +1625,7 @@ and uexp_to_info_map_core =
       };
     /* The type the Asc rule gives a definition, before checking its body. */
     let ascription = (~ctx, def) =>
-      switch (Exp.strip_wrappers(def).term) {
+      switch (Exp.strip_value_layers(~casts=false, def).term) {
       | Asc(_, ty) =>
         let (_, ty, _) =
           utyp_to_ty_and_info_map(
@@ -1656,7 +1656,7 @@ and uexp_to_info_map_core =
             List.length(ps) == List.length(tys)
             && List.length(ps) == List.length(es) =>
         let defs =
-          switch (Option.map(def, ~f=Exp.strip_wrappers)) {
+          switch (Option.map(def, ~f=Exp.strip_value_layers(~casts=false))) {
           | Some({ term: Tuple(ds), _ })
               when List.length(ds) == List.length(ps) =>
             TupleEntry.arrange(
