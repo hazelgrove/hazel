@@ -735,6 +735,13 @@ let sharing =
     )
   );
 
+/* The same name as in the slow test, which also counts the work */
+let shared_name =
+  Alcotest.test_case(
+    "naming the result of a call with a shared tuple", `Quick, () =>
+    ignore(shared_calls(~labels=true, ~member=true, ~show=true, 3))
+  );
+
 /* A and B are two views of one hidden module. Give the call a
    physically shared pair, so a cache keyed by that pair alone would
    use A again in the second position, where only B fits. */
@@ -790,7 +797,7 @@ let distinct_inputs =
 let tests = (
   "Statics: remembered questions",
   List.concat([
-    [distinct_inputs],
+    [shared_name, distinct_inputs],
     sharing,
     literals,
     signatures,

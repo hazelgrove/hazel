@@ -69,7 +69,44 @@ let by_a_name = [
     "Int",
   ),
 ];
+let arguments = "type Arg={let n:Int} in module A={let n=1} in fun (f:Arg -> {type T;let x:T}) -> ";
 let rows = [
+  row(
+    "a label of a named tuple of modules",
+    arguments,
+    "let p=(□=A,b=A) in let _:f(A).T=f(p.a).x in 0",
+    "a",
+  ),
+  row(
+    "a label in the type of a function's result",
+    "",
+    "let id=fun (z:(□=Int,b=Int)) -> z in let n:Int=id(a=1,b=2).a in n",
+    "a",
+  ),
+  row(
+    "the tuple selected from in a type",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f((□).a).T=f(p).x in 0",
+    "a=p,b=q",
+  ),
+  row(
+    "the tuple below the view selected from in a type",
+    "",
+    "fun (f:Int -> {type T;let x:T},p:Int,q:Int) -> let _:f(((□):(a=Int,b=Int)).a).T=f(p).x in 0",
+    "a=p,b=q",
+  ),
+  row(
+    "an entry of a tuple argument in a member of one branch",
+    "",
+    "fun (f:? -> {type T;let x:T},p:Int,q:Int) -> let r=if true then {module R=f(p,q)} else {module R=f(p,□)} in let _:r.R.T=f(p,q).x in 0",
+    "q",
+  ),
+  row(
+    "an entry of a tuple argument in one branch",
+    "",
+    "fun (f:? -> {type T;let x:T},p:Int,q:Int) -> let r=if true then f(p,q) else f(p,□) in let _:r.T=f(p,q).x in 0",
+    "q",
+  ),
   row(
     "a label in the view of a selected tuple",
     "",
@@ -1187,6 +1224,93 @@ let tuple_joins =
     )
   );
 
+/* Branches that call with one tuple give the call's own types. */
+let tuple_branches =
+  List.map(
+    [("p,q", false), ("q,p", true), ("p,p", true)], ~f=((used, mismatch)) =>
+    Alcotest.test_case(
+      "two branches call f(p,q), then f(" ++ used ++ ")", `Quick, () =>
+      List.iter(
+        ["?", "(Int,Int)"],
+        ~f=input => {
+          let source =
+            fmt("fun (f:%s -> {type T;let x:T},p:Int,q:Int) -> ", input);
+          List.iter(
+            [
+              ("if true then f(p,q) else f(p,q)", "r.T"),
+              (
+                "if true then {module R=f(p,q)} else {module R=f(p,q)}",
+                "r.R.T",
+              ),
+            ],
+            ~f=((branches, ty)) => {
+              let source =
+                source
+                ++ fmt(
+                     "let r=%s in let _:%s=f(%s).x in 0",
+                     branches,
+                     ty,
+                     used,
+                   );
+              Alcotest.(check(bool))(
+                source,
+                mismatch,
+                Test_ModuleCallsDesign.call_mismatch(source),
+              );
+            },
+          );
+        },
+      )
+    )
+  );
+
+/* No value of another type is a tuple. */
+let other_types =
+  Alcotest.test_case(
+    "an argument of another type is no tuple",
+    `Quick,
+    () => {
+      let (ctx, _) =
+        Test_ModuleNameLaws.(
+          at_it(
+            clean(
+              "type V=+Va+Vb in module M:{type T;let x:T}={type T=Int;let x=1} in typfun a -> fun (f:? -> {type T},atom:Int,list:[Int],arrow:Int -> Int,sum:V,poly_:(poly b -> b -> b),sig_:{let n:Int},variable:a,hidden:M.T) -> let it=0 in it",
+            ),
+          )
+        );
+      let at = Test_Statics_Naming.read(ctx);
+      let call = x => at(fmt("f(%s).T", x));
+      let agrees = (~casts, x, y) =>
+        switch (Compare.types(~casts, Consistent, ctx, call(x), call(y))) {
+        | Yes(_) => true
+        | No => false
+        | Stopped => Alcotest.fail("comparison stopped")
+        };
+      List.iter(
+        [
+          "atom",
+          "list",
+          "arrow",
+          "sum",
+          "poly_",
+          "sig_",
+          "variable",
+          "hidden",
+        ],
+        ~f=x =>
+        List.iter([(x, "1,2"), ("1,2", x)], ~f=((a, b)) =>
+          List.iter([false, true], ~f=casts =>
+            Alcotest.(check(bool))(
+              fmt("f(%s) and f(%s)", a, b),
+              false,
+              agrees(~casts, a, b),
+            )
+          )
+        )
+      );
+    },
+  );
+
 /* An agreement by a hole cannot settle the same question at a known input. */
 let known_inputs =
   Alcotest.test_case(
@@ -1242,6 +1366,7 @@ let known_inputs =
       check("h(p).T", "h(u).T", Some(false));
       check(~casts=true, "h(p).T", "h(u).T", Some(false));
       check("f(p).T", "f(q).T", Some(true));
+      check("f(?).T", "f(1,2).T", Some(true));
       check("f(a=1,b=2).T", "f(1,2).T", None);
       check("f(a=1,1,2).T", "f(1,2,1).T", None);
       check("f(1).T", "f(2).T", None);
@@ -1282,5 +1407,6 @@ let tests = (
   @ call_rows
   @ naming_law
   @ tuple_joins
-  @ [known_inputs, several_counts_replaced_holes],
+  @ tuple_branches
+  @ [other_types, known_inputs, several_counts_replaced_holes],
 );
