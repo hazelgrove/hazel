@@ -17,12 +17,19 @@ let entry: (Ctx.t, Typ.t, Known.t, int) => Known.t;
 let call: (Ctx.t, Known.t, Typ.t, Known.t) => Known.t;
 let instantiate: (Ctx.t, Known.t, Typ.t) => Known.t;
 let ascribed: (Ctx.t, Typ.t, Known.t) => Known.t;
-/* How the branches of an `if` or a `case` are joined, that have these types and
-   of which this is known. */
-let branches: (Ctx.t, ~ana: Typ.t, list((Typ.t, Known.t))) => Typ.joining;
+/* The branches of the `if` or `case` with the id [branching], that have these types
+   and of which this is known. Their types and what is known of them are joined as they
+   are [outside], where each thing that a branch hides is a vector ([Thing]). */
+type branches = {
+  joining: Typ.joining,
+  branching: Id.t,
+  outside: list(Typ.leaving),
+};
+let branches:
+  (Ctx.t, ~ana: Typ.t, ~branching: Id.t, list((Typ.t, Known.t))) => branches;
 /* What all of these things know, of the type that theirs are joined to: the
-   branches, or without [joining] the elements of a list. */
-let common: (~joining: Typ.joining=?, Ctx.t, Typ.t, list(Known.t)) => Known.t;
+   [branches], or without them the elements of a list. */
+let common: (~branches: branches=?, Ctx.t, Typ.t, list(Known.t)) => Known.t;
 
 /* The path of an expression, if the modules it names are in scope. */
 let here: (Ctx.t, Known.t) => option(Typ.t);
@@ -53,7 +60,12 @@ let of_members:
    one, below an arrow too, a shorter way first and then by the names; as an
    argument, of the first that the function takes. What no member shows is an error,
    if the type needs it (Definition.needs) and what is [expected] of it has no `?`, and
-   else it is `?`. An `@` of what has no place is forgotten. */
+   else it is `?`. An `@` of what has no place is forgotten. What has a gap, or a member
+   before its own that can be it by a hole, is `[·]` ([Thing]). [only_type]: whether
+   errors are not kept. Then what is lost is not `?`, but stays hidden.
+
+   [inner]: the scope that ends, if only its own names end with it. What its entries
+   speak of had ended before. */
 type lost = {
   path: Typ.t,
   /* The first name in it that has ended and that the type needs. */
@@ -65,4 +77,13 @@ type ending = {
   known: Known.t,
 };
 let result:
-  (~ctx: Ctx.t, ~ana: Typ.t, ~expected: Typ.t, ~typ: Typ.t, Known.t) => ending;
+  (
+    ~ctx: Ctx.t,
+    ~inner: Ctx.t=?,
+    ~only_type: bool,
+    ~ana: Typ.t,
+    ~expected: Typ.t,
+    ~typ: Typ.t,
+    Known.t
+  ) =>
+  ending;

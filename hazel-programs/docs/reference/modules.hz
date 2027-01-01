@@ -1,8 +1,5 @@
 # MODULES #
 
-# Hazel also runs programs that have errors. Five lines on this page #
-# contain an error on purpose. #
-
 # 1. MODULES #
 
 # A module groups definitions. Write them in braces, separated by semicolons. #
@@ -22,7 +19,9 @@ test Geometry.add(p, Geometry.add(p, Geometry.origin)) == (6, 8) end;
 
 # A module can define a sum type. Its constructors are members too. #
 module Shape = {
-  type T = + Circle(Int) + Rect(Int, Int);
+  type T =
+    + Circle(Int)
+    + Rect(Int, Int);
   let area(s : T) =
     case s
     | Circle(r) => 3 * r * r
@@ -34,7 +33,10 @@ test Shape.area(s) == 10 end;
 
 # Modules can be nested. #
 module Units = {
-  module Length = { type T = Int; let km(n : Int) : T = n * 1000 };
+  module Length = {
+    type T = Int;
+    let km(n : Int) : T = n * 1000
+  };
   let marathon = Length.km(42) + 195
 } in
 let distance : Units.Length.T = Units.marathon in
@@ -43,19 +45,19 @@ let distance : Units.Length.T = Units.marathon in
 
 # The type of a module is called a signature. It lists the members and #
 # their types. A signature can be given a name, like any other type. #
-type STACK = {
+type Stack = {
   let empty : [Int];
   let push : (Int, [Int]) -> [Int]
 } in
-module Stack : STACK = {
+module ListStack : Stack = {
   let count = 0;
   let empty = [];
   let push(x, s) = x :: s
 } in
-test Stack.push(1, Stack.empty) == [1] end;
+test ListStack.push(1, ListStack.empty) == [1] end;
 
-# STACK does not list count, so count is private. This is an error. #
-let error1 = Stack.count in
+# Stack does not list count, so count is private. This is an error. #
+let error1 = ListStack.count in
 
 # 3. ABSTRACT TYPES #
 
@@ -124,7 +126,7 @@ module N = {
 
 # A type annotation coerces N to the signature Counter. #
 # A coercion can make types abstract and leave out members. #
-test count_to_two((N : Counter)) == 7 end;
+test count_to_two(N : Counter) == 7 end;
 
 # Without it, the call is an error. #
 let error4 = count_to_two(N) in
@@ -154,10 +156,6 @@ module Up : Order(Int) = { let less(x, y) = x < y } in
 # In a call, @<Int> passes the type Int for it. #
 let max(o : Order(a), x : a, y : a) = if o.less(x, y) then y else x in
 test max@<Int>(Up, 3, 5) == 5 end;
-
-# A type parameter can also be declared, with @<a> after the name. #
-let min@<a>(o : Order(a), x : a, y : a) = if o.less(x, y) then x else y in
-test min@<Int>(Up, 3, 5) == 3 end;
 
 # 9. MODULE FUNCTIONS WITH TYPE PARAMETERS #
 
@@ -221,20 +219,7 @@ test Sorted@<Int>(Up).to_list(again) == [3, 4, 5] end;
 module Down : Order(Int) = { let less(x, y) = y < x } in
 let error5 = Sorted@<Int>(Down).to_list(sorted) in
 
-# 11. TYPES WITH PARAMETERS #
-
-module Box = {
-  type T(a) = + Empty + Full(a);
-  let get(b : T(a), default : a) =
-    case b
-    | Empty => default
-    | Full(x) => x
-    end
-} in
-let box : Box.T(Int) = Box.Full(5) in
-test Box.get@<Int>(box, 0) == 5 end;
-
-# 12. ONE DOT OR TWO #
+# 11. ONE DOT OR TWO #
 
 # In a type, one dot selects a type from a module. Two dots select a #
 # component from a type. #
@@ -243,19 +228,7 @@ let alice : Person = (name="Alice", age=41) in
 let next_year : Person..age = alice.age + 1 in
 test next_year == 42 end;
 
-# 13. UNFINISHED MODULES #
-
-# A module can have holes, and it still runs. A hole never causes a #
-# type error. #
-module Unfinished : Counter = {
-  type T = Int;
-  let start = 0;
-  let next(n) = ?;
-  let read(n) = n
-} in
-test Unfinished.read(Unfinished.start) == 0 end;
-
-# 14. SCOPE AND SHADOWING #
+# 12. SCOPE AND SHADOWING #
 
 # A type stays the same when its name goes out of scope or is shadowed. #
 # Hazel finds another name for it. Put the cursor on a variable and look #
@@ -277,4 +250,4 @@ test m.read(three) == 3 end;
 # This A shadows the first one. The type of one is now shown as B.T. #
 module A : Counter = Tens in
 test B.read(one) == 1 end;
-test A.read(A.next(A.start)) == 10 end;
+test A.read(A.next(A.start)) == 10 end

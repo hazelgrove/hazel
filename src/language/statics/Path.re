@@ -216,6 +216,10 @@ type choice =
   /* It is, by a hole. */
   | Open;
 let hole = Typ.temp(Unknown(Internal));
+/* A hole in any part leaves the entire call argument open. */
+let tuple_argument = (es, values) =>
+  List.exists(values, ~f=Known.is_a_hole)
+    ? hole : Typ.temp(Prod(TupleEntry.with_values(es, values)));
 let choice_of: Compare.answer => choice =
   fun
   | Yes(by_a_hole) => Lazy.force(by_a_hole) ? Open : Is
@@ -252,7 +256,11 @@ let first_named = (ctx, (path, place: place)) => (
   place,
 );
 
-let names = List.map(~f=(it: Grammar.hidden(_)) => it.name);
+/* `[·]` is no name that a scope hides: it ends nowhere. */
+let names =
+  List.filter_map(~f=(it: Grammar.hidden(_)) =>
+    Option.some_if(!Thing.equal(it.thing, Some_hidden), it.name)
+  );
 let speaks_of = (own, ty) =>
   List.exists(TypWalk.hidden_in(ty), ~f=(it: Grammar.hidden(_)) =>
     List.mem(own, it.name, ~equal=TyVar.equal)
@@ -304,6 +312,7 @@ let is_direct = (~made: list(place), ~is_second_name, place) => {
    itself too, so that it is the same number for what stands further inside. */
 type nearness = int;
 let not_named: nearness = 0;
+let anywhere: nearness = 1;
 
 /* A part of the result that is a [This] of its own, or the whole. It has a name in
    [scope], [self], at which its type is read. */
@@ -483,41 +492,113 @@ let from_inside = (ctx, ~ana) => {
   List.filter(~f=x => !Ctx.TyVarMap.mem(Lazy.force(outside), x));
 };
 
-/* RULE (the page, §6, and on holes, §2). What all of these things know, joined, where
+/* A vector, as the start of a path. */
+let vector = (thing, ~typ, ~known): Typ.t =>
+  Typ.temp(
+    Path(
+      Hidden({
+        name: Thing.name(thing),
+        thing,
+        typ,
+        known,
+      }),
+    ),
+  );
+/* A call of a function that is just being defined, as `g(n)`, has no type yet, and no
+   path. It is this beside the other branches: a thing of type `?` that is not `•`. */
+let unfinished_name = TyVar.of_written("");
+let unfinished = (~typ): Known.t =>
+  vector(One(unfinished_name), ~typ, ~known=Known.nothing) |> Known.at;
+let is_unfinished = path =>
+  List.exists(TypWalk.hidden_in(path), ~f=(it: Grammar.hidden(_)) =>
+    TyVar.equal(it.name, unfinished_name)
+  );
+
+/* A type of what is gone, where nothing asks for it. */
+let rec forget =
+        (~left=_ => Typ.temp(Unknown(Internal)), ctx, ~is_gone, ty: Typ.t)
+        : Typ.t => {
+  let go = forget(~left, ctx, ~is_gone);
+  if (!is_gone(ty)) {
+    ty;
+  } else {
+    switch (Typ.head_and_args(ty)) {
+    | ({ term: Path(_), _ } as path, _) when is_gone(path) => left(path)
+    /* What is made of it can have a head that has nothing of it. */
+    | (_, [_, ..._])
+    | ({ term: ProdExtension(_) | ProdProjection(_), _ }, []) =>
+      let head = Typ.folded_head(ctx, ty);
+      Typ.fast_equal(head, ty) ? TypWalk.map_parts(go, ty) : go(head);
+    | (_, []) => TypWalk.map_parts(go, ty)
+    };
+  };
+};
+
+/* RULE (the page, §6). What all of these things know, joined, where
    [typ] is what their types are joined to.
 
    The path of all at one place: P if all have it, or what they are joined to
    ([Typ.join_paths]). None if one has none, or two of them are different. Else `•`, if
-   one is `•` or two are joined by a hole.
+   two are joined by a hole, or if one is `•` and the others are a thing from outside: it
+   is that one or another.
+
+   What a branch hides is never `•`, as its types are hidden whatever the others have. A
+   thing of type `?` beside it, `•` or [unfinished], is its gap. Of two that are one only
+   by a hole it is not known which it is, `[·]`.
 
    Two members are one thing in the whole if they are in each, whatever name each has
    for it: read at one self, a member is known by the first one that it is the same as
    in all.
 
    A tuple's entries, a result and an element know only of themselves. */
-let rec join = (~joining: Typ.joining, ctx, typ, ks: list(Known.t)): Known.t => {
+let rec join =
+        (~joining: Typ.joining, ~branching=?, ctx, typ, ks: list(Known.t))
+        : Known.t => {
+  let is_from_a_branch = path =>
+    Option.exists(branching, ~f=id =>
+      List.exists(TypWalk.hidden_in(path), ~f=(it: Grammar.hidden(_)) =>
+        Thing.is_of(id, it.thing)
+      )
+    );
   let joined = (ctx, paths) => {
-    let (holes, paths) = List.partition_tf(paths, ~f=Known.is_a_hole);
+    let is_hidden = path => is_from_a_branch(path) || Typ.has_a_gap(path);
+    let has_hidden = List.exists(paths, ~f=is_hidden);
+    let has_no_type = path =>
+      Typ.path_value_type(ctx, path)
+      |> Option.exists(~f=ty => Typ.is_unknown(Typ.head(ctx, ty)));
+    let is_a_gap = path =>
+      Known.is_a_hole(path)
+      || Typ.is_some_hidden(path)
+      || has_hidden
+      && !is_hidden(path)
+      && has_no_type(path);
+    let (gaps, paths) = List.partition_tf(paths, ~f=is_a_gap);
     let part = (t, u) =>
       Typ.meet(~joining, ctx, t, u) |> Option.value(~default=t);
     let rec go = (~is_open, before, paths) =>
       switch (paths) {
-      | [] => is_open ? Some(hole) : Some(before)
+      | [] => Some(is_open ? hole : before)
       | [p, ...paths] =>
-        switch (
-          Compare.paths(~of_branches=joining.of_branches, ctx, p, before)
-          |> choice_of
-        ) {
+        let both = () => Typ.join_paths(~part, ~joining, ctx, p, before);
+        switch (choice_of(Compare.paths(~branching?, ctx, p, before))) {
         | Is_not => None
+        | Is => go(~is_open, both(), paths)
+        | Open when is_from_a_branch(p) || is_from_a_branch(before) =>
+          go(~is_open, Typ.some_hidden(ctx, p), paths)
+        | Open when has_hidden => go(~is_open, both(), paths)
         | Open => go(~is_open=true, before, paths)
-        | Is =>
-          let both = Typ.join_paths(~part, ~joining, ctx, p, before);
-          go(~is_open, both, paths);
-        }
+        };
       };
     switch (paths) {
-    | [] => Some(hole)
-    | [p, ...paths] => go(~is_open=!List.is_empty(holes), p, paths)
+    | [] =>
+      List.find(gaps, ~f=Typ.is_some_hidden)
+      |> Option.first_some(_, Some(hole))
+    /* A hole can still be filled with what a branch hides, beside which it is a gap. */
+    | [_, ..._] when !has_hidden && List.exists(paths, ~f=is_unfinished) =>
+      !List.is_empty(gaps) && List.for_all(paths, ~f=is_unfinished)
+        ? Some(hole) : None
+    | [p, ...paths] =>
+      go(~is_open=!List.is_empty(gaps) && !has_hidden, p, paths)
     };
   };
   let at =
@@ -538,9 +619,11 @@ let rec join = (~joining: Typ.joining, ctx, typ, ks: list(Known.t)): Known.t => 
     ) {
     | Some((Entries(_) | Result(_) | Elements(_)) as parts) =>
       own_parts(ctx, typ, parts, ~f=(ctx, ty, part) =>
-        join(~joining, ctx, ty, each(part))
+        join(~joining, ~branching?, ctx, ty, each(part))
       )
-    | Some(Members(_)) => join_members(~joining, ~joined, ctx, typ, ks)
+    | Some(Members(_)) =>
+      let join = join(~joining, ~branching?);
+      join_members(~join, ~joined, ~branching, ctx, typ, ks);
     | Some(Nothing)
     | None => Known.nothing
     };
@@ -549,7 +632,7 @@ let rec join = (~joining: Typ.joining, ctx, typ, ks: list(Known.t)): Known.t => 
     parts: made.parts,
   };
 }
-and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
+and join_members = (~join, ~joined, ~branching, ctx, typ, ks): Known.t => {
   let self = TyVar.at("", PathRoot(Id.invalid));
   let ctx =
     Ctx.extend(
@@ -626,15 +709,30 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
       and_(is, () =>
         Known.is_a_hole(p) || Known.is_a_hole(q)
           ? Open
-          : Typ.fast_equal(p, q) ? Is : choice_of(Compare.paths(ctx, p, q))
+          : Typ.fast_equal(p, q)
+              ? Is : choice_of(Compare.paths(~branching?, ctx, p, q))
       )
     );
+  let is_of_self = path =>
+    List.mem(Typ.free_vars(path), self, ~equal=TyVar.equal);
+  /* These have no path that all have, so they are none from outside: where a hole says
+     which one it is, that is `[·]`. */
+  let if_known = (ps, path) =>
+    Known.is_a_hole(path)
+      ? List.find(ps, ~f=p => !Known.is_a_hole(p))
+        |> Option.value_map(
+             ~default=hole,
+             ~f=
+               Typ.some_hidden(ctx, ~ended=forget(ctx, ~is_gone=is_of_self)),
+           )
+      : path;
   let first = (~may_be=_ => true, ps) =>
     first_of(
       things,
       ~is=((place, qs)) => may_be(place) ? is_one(ps, qs) : Is_not,
       ~name=((place, _)) => at(place),
-    );
+    )
+    |> Option.map(~f=if_known(ps));
   let is_direct =
     is_direct(
       ~made=
@@ -646,8 +744,6 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
       |> Option.bind(~f=((_, ps)) => first(ps))
       |> Option.exists(~f=first => !Typ.equal(first, at(place)))
     );
-  let is_of_self = path =>
-    List.mem(Typ.free_vars(path), self, ~equal=TyVar.equal);
   let rec path = (first, ps: list(Typ.t)): option(Typ.t) =>
     if (List.exists(ps, ~f=is_of_self)) {
       Option.first_some(first(ps), by_parts(ps));
@@ -704,10 +800,7 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
           |> Option.bind(~f=rows =>
                Option.all(List.map(List.transpose_exn(rows), ~f=argument))
              )
-          |> Option.map(~f=values =>
-               List.exists(values, ~f=Known.is_a_hole)
-                 ? hole : Typ.temp(Prod(TupleEntry.with_values(es, values)))
-             );
+          |> Option.map(~f=tuple_argument(es));
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>
@@ -723,7 +816,7 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
       switch (is_one(ps, List.map(ps, ~f=_ => p))) {
       | Is => Some(p)
       | Is_not => None
-      | Open => Some(hole)
+      | Open => Some(if_known(ps, hole))
       }
     | (_, _, []) => None
     };
@@ -791,7 +884,7 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                 ...k,
                 at: None,
               };
-          join(~joining, ctx, typ, List.map(ks, ~f=without_path));
+          join(ctx, typ, List.map(ks, ~f=without_path));
         | None => Known.nothing
         };
       };
@@ -803,56 +896,81 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
   relative(~this=self, go([], at([]), wholes));
 };
 
-/* `·`: a type of what is gone, where nothing asks for it. */
-let rec forget = (ctx, own, ty: Typ.t): Typ.t => {
-  let go = forget(ctx, own);
-  if (!speaks_of(own, ty)) {
-    ty;
-  } else {
-    switch (Typ.head_and_args(ty)) {
-    | ({ term: Path(_), _ } as path, _) when speaks_of(own, path) =>
-      Typ.temp(Unknown(Internal))
-    /* What is made of it can have a head that has nothing of it. */
-    | (_, [_, ..._])
-    | ({ term: ProdExtension(_) | ProdProjection(_), _ }, []) =>
-      let head = Typ.folded_head(ctx, ty);
-      Typ.fast_equal(head, ty) ? TypWalk.map_parts(go, ty) : go(head);
-    | (_, []) => TypWalk.map_parts(go, ty)
+type branches = {
+  joining: Typ.joining,
+  branching: Id.t,
+  outside: list(Typ.leaving),
+};
+let joining = (~branching=?, ctx) =>
+  Typ.joining(~branching?, ctx, ~known=(~joining, ctx, typ, a, b) =>
+    join(~joining, ~branching?, ctx, typ, [b, a])
+  );
+
+/* RULE (the page, §6, branches). What the branch at [place] hides is a vector outside,
+   with gaps for all the others, also in the entry of another such thing and in what is
+   known. */
+let outside = (ctx, ~branching, ~of_, ~hidden, place, ty): Typ.leaving => {
+  let made = Ctx.TyVarMap.empty |> ref;
+  let through = Known.made();
+  let rec typ = ty =>
+    speaks_of(hidden, ty)
+      ? TypWalk.map_roots(
+          path =>
+            switch (path.term) {
+            | Path(Hidden(it))
+                when List.mem(hidden, it.name, ~equal=TyVar.equal) =>
+              at_place(it)
+            | _ => path
+            },
+          ty,
+        )
+      : ty
+  and known = k => Known.map(~made=through, ~f=path => Some(typ(path)), k)
+  and at_place = (it: Grammar.hidden(_)) =>
+    switch (Ctx.TyVarMap.find(made^, it.name)) {
+    | Some(path) => path
+    | None =>
+      let path =
+        Thing.at_place(~branching, ~of_, place, it.thing)
+        |> vector(~typ=typ(it.typ), ~known=known(it.known));
+      made := Ctx.TyVarMap.set(made^, ~key=it.name, ~data=path);
+      path;
     };
+  let known = k =>
+    Known.is_nothing(k) && Typ.is_unknown(Typ.head(ctx, ty))
+      ? unfinished(~typ=ty) : known(k);
+  {
+    typ,
+    known,
   };
 };
-
-/* No two things of one branch are joined, and a name `z` for two is the same
-   wherever they come together, also in what is known. */
-let branches = (ctx, ~ana, es: list((Typ.t, Known.t))): Typ.joining => {
+let branches = (ctx, ~ana, ~branching, es: list((Typ.t, Known.t))): branches => {
   let hidden =
     List.concat_map(es, ~f=((ty, k)) => [ty, ...Known.paths(k)])
     |> List.concat_map(~f=TypWalk.hidden_in)
     |> TypWalk.with_entries
     |> names
     |> from_inside(ctx, ~ana);
-  let of_branches = List.mem(hidden, ~equal=TyVar.equal);
-  let without = (of_branches, ty) =>
-    switch (List.filter(names(TypWalk.hidden_in(ty)), ~f=of_branches)) {
-    | [] => ty
-    | [_, ..._] as own => forget(ctx, own, ty)
-    };
-  let known = (~joining, ctx, typ, a, b) =>
-    join(~joining, ctx, typ, [b, a]);
-  Typ.joining(ctx, ~of_branches, ~without, ~known);
+  {
+    joining: joining(~branching, ctx),
+    branching,
+    outside:
+      List.mapi(es, ~f=(i, (ty, _)) =>
+        outside(ctx, ~branching, ~of_=List.length(es), ~hidden, i, ty)
+      ),
+  };
 };
-/* The things of a list are no branches: each is what it is alone. */
-let no_branches: Typ.joining = {
-  of_branches: _ => false,
-  with_a_hole: Fn.id,
-  of_two: (h, _) => h,
-};
-
-let common = (~joining=no_branches, ctx, typ, ks: list(Known.t)) =>
+let common = (~branches=?, ctx, typ, ks: list(Known.t)) =>
   switch (ks) {
   | [] => Known.nothing
-  | [k] => k
-  | [_, _, ..._] => join(~joining, ctx, typ, ks)
+  | [k] => Option.exists(k.at, ~f=is_unfinished) ? Known.nothing : k
+  | [_, _, ..._] =>
+    switch (branches) {
+    | Some({ joining, branching, _ }) =>
+      join(~joining, ~branching, ctx, typ, ks)
+    /* The things of a list are no branches: each is what it is alone. */
+    | None => join(~joining=joining(ctx), ctx, typ, ks)
+    }
   };
 
 let bind = (~ctx, ~scope, names) =>
@@ -895,9 +1013,20 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       Typ.term_of(Typ.head(part.scope, ty))
     );
   let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));
-  /* Whether what is known at a place is the thing. One that is `•` can be it. */
+  /* Whether what is known at a place is the thing. One that is `•` can be it, or one
+     with a gap. */
   let is_thing = (path, p): choice =>
-    Known.is_a_hole(p) ? Open : same(p, path) ? Is : Is_not;
+    if (Known.is_a_hole(p)) {
+      Open;
+    } else if (Typ.has_a_gap(p)) {
+      switch (choice_of(Compare.paths(ctx, p, path))) {
+      | Is_not => Is_not
+      | Is
+      | Open => Open
+      };
+    } else {
+      same(p, path) ? Is : Is_not;
+    };
   let has = (name, part: part, place) =>
     switch (head_at(part, place)) {
     | Some(Unknown(_)) => true
@@ -986,17 +1115,30 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       };
     Sequence.append(itself, below);
   };
-  let takes_argument = (fn, indices, { scope, _ } as part, place) => {
-    let expected =
-      Typ.path_value_type(scope, fn)
-      |> Option.bind(~f=MatchedTyp.arrow(scope))
-      |> Option.map(~f=fst);
-    let expected =
-      List.fold_right(indices, ~init=expected, ~f=(i, ty) =>
-        Option.bind(ty, ~f=ty =>
-          Option.bind(entries_of(scope, ty), ~f=List.nth(_, i))
+  /* The same argument can occur at different parameter types. Keep the
+     expected type at each candidate scope as we descend the tuple. */
+  let inputs_of = (around, fn) =>
+    List.filter_map(around.namers, ~f=({ at: { part, _ }, _ }) =>
+      Typ.path_value_type(part.scope, fn)
+      |> Option.bind(~f=MatchedTyp.arrow(part.scope))
+      |> Option.map(~f=((input, _)) => (part, input))
+    );
+  /* Index each candidate once, even for a wide tuple. A shorter
+     candidate stops constraining the remaining entries. */
+  let inputs_by_entry = inputs => {
+    let products =
+      List.filter_map(inputs, ~f=((part, ty)) =>
+        Option.map(entries_of(part.scope, ty), ~f=ts =>
+          (part, Array.of_list(ts))
         )
       );
+    i =>
+      List.filter_map(products, ~f=((part, ts)) =>
+        i < Array.length(ts) ? Some((part, ts[i])) : None
+      );
+  };
+  let takes_argument = (inputs, { scope, _ } as part, place) => {
+    let expected = List.Assoc.find(inputs, part, ~equal=phys_equal);
     switch (expected, typ_in(part, place)) {
     | (Some(expected), Some(given)) =>
       let (fit, by_a_hole) =
@@ -1045,8 +1187,13 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
     List.for_alli(below, ~f=(i, name) =>
       has(name, part, place @ List.take(below, i))
     );
-  /* The first place of a thing in the nearest signature that is not a no, as it is
-     called there. */
+  /* `[·]`, for a thing whose name ends where it is not known which it is. It is that
+     at every place. */
+  let some_hidden = path =>
+    Typ.some_hidden(ctx, ~ended=forget(ctx, ~is_gone=speaks_of(own)), path);
+  /* RULE (the page, §6, two ends, and on holes, §4). The first place of a thing in the
+     nearest signature that is not a no, as it is called there. Where that only can be
+     the thing, it is not known which it is: what is hidden stays so, and is no `?`. */
   let nearest = (around, ~typ=?, ~is, path) =>
     List.find_map(
       around.namers, ~f=({ at: { part, place, _ }, near, _ } as namer) =>
@@ -1058,7 +1205,14 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
           ) {
           | Is => Some((near, name))
           | Is_not => None
-          | Open => Some((near, hole))
+          | Open =>
+            let thing = some_hidden(path);
+            Some((
+              near,
+              Option.value_map(typ, ~default=thing, ~f=name =>
+                Typ.project(thing, [name])
+              ),
+            ));
           }
         )
       )
@@ -1087,9 +1241,12 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
           when speaks_of(own, thing(owner)) =>
         let owner = thing(owner);
         let owner =
-          Typ.needs_owner(owner) ? owner : by_first_name(ctx, owner);
+          Typ.needs_owner(owner) || Typ.has_a_gap(owner)
+            ? owner : by_first_name(ctx, owner);
         let direct =
-          nearest(around, ~typ=name, ~is=shows(thing(ty), name), owner);
+          Typ.has_a_gap(owner)
+            ? None
+            : nearest(around, ~typ=name, ~is=shows(thing(ty), name), owner);
         /* `F(n).T`: what F gives shows it, at a member that is n. */
         let (near, member) =
           nearer(
@@ -1191,18 +1348,21 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
   and of_path =
       (around, ~takes=Some((_, _) => Is), path: Typ.t): (nearness, Typ.t) => {
     let go = of_path(around);
-    /* `P(•) = •`, and so on. */
-    let rebuilt = (near, ~is_open, step): (nearness, Typ.t) => (
-      near,
-      is_open
-        ? hole
-        : {
-          ...path,
-          term: Path(step),
-        },
-    );
+    /* `P(•) = •`, and so on, and what is made of `[·]` is one that is not known. */
+    let rebuilt = (near, ~is_open, step): (nearness, Typ.t) => {
+      let made: Typ.t = {
+        ...path,
+        term: Path(step),
+      };
+      (
+        near,
+        is_open ? hole : Typ.has_a_gap(made) ? some_hidden(path) : made,
+      );
+    };
     if (!speaks_of(own, path)) {
       (not_named, path);
+    } else if (Typ.has_a_gap(path)) {
+      (anywhere, some_hidden(path));
     } else {
       nearer(
         Option.bind(takes, ~f=is => nearest(around, ~is, path)),
@@ -1213,22 +1373,40 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
           rebuilt(near, ~is_open=Known.is_a_hole(p), Select(p, kind, name));
         | Path(Call(f, x)) =>
           let (near_f, new_f) = go(f);
-          let rec argument = (indices, x: Typ.t) =>
+          /* VALID for this call. A shared tuple needs one name for each
+             set of input types, regardless of the routes to it. */
+          let seen = ObjectTable.create();
+          let equal =
+            List.equal(((p, t), (q, u)) =>
+              phys_equal(p, q) && phys_equal(t, u)
+            );
+          let rec argument = (inputs, x: Typ.t) =>
             switch (x.term) {
             | Prod(es) =>
-              let (near, xs) =
-                List.mapi(es, ~f=(i, e) =>
-                  argument([i, ...indices], TupleEntry.value(e))
-                )
-                |> List.unzip;
-              (
-                List.fold(near, ~init=not_named, ~f=Int.max),
-                List.exists(xs, ~f=Known.is_a_hole)
-                  ? hole : Typ.temp(Prod(TupleEntry.with_values(es, xs))),
-              );
-            | _ => go(~takes=Some(takes_argument(f, indices)), x)
+              let names = ObjectTable.find_or_add(seen, x, () => ref([]));
+              switch (List.Assoc.find(names^, inputs, ~equal)) {
+              | Some(result) => result
+              | None =>
+                let at_entry = inputs_by_entry(inputs);
+                let (near, xs) =
+                  List.mapi(es, ~f=(i, e) =>
+                    argument(at_entry(i), TupleEntry.value(e))
+                  )
+                  |> List.unzip;
+                let result = (
+                  List.fold(near, ~init=not_named, ~f=Int.max),
+                  tuple_argument(es, xs),
+                );
+                names := [(inputs, result), ...names^];
+                result;
+              };
+            /* Only Prod encodes a group of arguments. Every leaf is
+               itself a path, so go owns the cases for all path forms. */
+            | _ => go(~takes=Some(takes_argument(inputs)), x)
             };
-          let (near_x, x) = argument([], x);
+          /* No candidate will be tried for a path that needs no new name. */
+          let inputs = speaks_of(own, x) ? inputs_of(around, f) : [];
+          let (near_x, x) = argument(inputs, x);
           rebuilt(
             Int.max(near_f, near_x),
             ~is_open=Known.is_a_hole(new_f) || Known.is_a_hole(x),
@@ -1297,11 +1475,21 @@ type ending = {
   known: Known.t,
 };
 
-let result = (~ctx, ~ana, ~expected, ~typ as typ_of_all, k: Known.t): ending => {
-  let from_inside = from_inside(ctx, ~ana);
+let result =
+    (
+      ~ctx,
+      ~inner=ctx,
+      ~only_type,
+      ~ana,
+      ~expected,
+      ~typ as typ_of_all,
+      k: Known.t,
+    )
+    : ending => {
+  let from_inside = from_inside(inner, ~ana);
   let own_in = tys =>
     List.concat_map(tys, ~f=TypWalk.hidden_in) |> names |> from_inside;
-  let typ = ty => {
+  let typ = (~left=?, ty) => {
     let own = own_in([ty]);
     if (List.is_empty(own)) {
       (ty, None);
@@ -1333,31 +1521,52 @@ let result = (~ctx, ~ana, ~expected, ~typ as typ_of_all, k: Known.t): ending => 
              }
            );
       (
-        forget(scope, own, ty),
+        forget(~left?, scope, ~is_gone=speaks_of(own), ty),
         List.find_map(List.rev(lost^), ~f=is_needed),
       );
     };
   };
-  /* Where `?` is expected, what speaks of these names is `?`, and nothing needs it. An
-     annotation that is left out expects nothing, and is no `?`. */
-  let typ = ty =>
-    switch (typ(ty)) {
-    | (ended, Some(_)) =>
-      let with_a_hole = ty =>
-        switch (own_in([ty])) {
-        | [] => ty
-        | [_, ..._] as own => forget(ctx, own, ty)
-        };
-      let joining = {
-        ...no_branches,
-        with_a_hole,
-      };
-      let asked =
-        Typ.meet(~joining, ctx, Typ.match_synswitch(expected, ty), ty)
-        |> Option.value(~default=ty);
-      (ended, snd(typ(asked)));
-    | (_, None) as ended => ended
+  /* RULE (the page on holes, "Expected `?`"). Where `?` is expected, what speaks of
+     these names is `?`, and nothing needs it. An annotation that is left out expects
+     nothing, and is no `?`. So is a type of `[·]`: when the hole is filled, there can be
+     no member that shows it. */
+  let asked = (~is_gone, ty) =>
+    Typ.meet(
+      ~beside_a_hole=ty => is_gone(ty) ? forget(ctx, ~is_gone, ty) : ty,
+      ctx,
+      Typ.match_synswitch(expected, ty),
+      ty,
+    )
+    |> Option.value(~default=ty);
+  /* A type that is lost is `?`, as it has an error. Where only the type is asked for no
+     error is kept, and a recursive function gets that type: so it stays hidden. */
+  let hidden = (path: Typ.t) =>
+    switch (path.term) {
+    | Path(Select(owner, TypeStep, { term: Label(name), _ })) =>
+      Typ.project(
+        Typ.some_hidden(
+          ctx,
+          ~ended=forget(ctx, ~is_gone=speaks_of(own_in([owner]))),
+          owner,
+        ),
+        [name],
+      )
+    /* No other path is a type. */
+    | _ => Typ.temp(Unknown(Internal))
     };
+  let typ = ty => {
+    let is_gone = speaks_of(own_in([ty]));
+    let has_a_gap = ty => Typ.has_a_gap(ty);
+    switch (typ(ty)) {
+    | (_, Some(_)) when Option.is_some(snd(typ(asked(~is_gone, ty)))) =>
+      typ(~left=?only_type ? Some(hidden) : None, ty)
+    | (ended, _) => (
+        !phys_equal(ended, ty) && has_a_gap(ended)
+          ? asked(~is_gone=has_a_gap, ended) : ended,
+        None,
+      )
+    };
+  };
   /* The same of what is known, by one place for all that are one thing. At that
      place itself it is said how the thing is made, as `F(ζ.K)`, if it is
      ([is_direct]). What has no place is forgotten. */
