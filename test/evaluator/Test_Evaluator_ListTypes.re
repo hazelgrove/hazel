@@ -254,11 +254,31 @@ let without_unfilled_items =
     }
   );
 
+/* Stored evidence can demand a member whose projection was guarded.
+   The same cast would succeed if the module had not crossed an unknown. */
+let waits_for_guard = (before: Exp.t, after: Exp.t, ty) =>
+  switch (before.term, after.term) {
+  | (
+      Asc({ term: Module(items), _ }, guard),
+      Asc(v, { term: Sig(s), _ } as t),
+    ) =>
+    Typ.is_any_module(guard)
+    && Exp.fast_equal(before, v)
+    && Typ.fast_equal(ty, t)
+    && Final.fits_signature(items, s)
+    && !Final.fits_signature(~known=[], items, s)
+  /* Only a guard can restrict access to a member this way. */
+  | _ => false
+  };
+
 let passes = (~inside, e: Exp.t, ty: Typ.t): bool => {
   let before = plain(e);
   let after = plain(Ascriptions.cast(e, ty));
   Exp.fast_equal_ignoring_list_types(before, after)
-  || Exp.fast_equal(without_unfilled_items(before), after)
+  || (
+    Exp.fast_equal(without_unfilled_items(before), after)
+    || waits_for_guard(before, after, ty)
+  )
   && Option.exists(inside(), ~f=v => Exp.fast_equal(after, plain(v)));
 };
 
@@ -972,13 +992,21 @@ let empty_like_none = pair => {
   let none = compare_pair(ty => "None@<" ++ ty ++ ">", pair);
   let list = compare_pair(empty, pair);
   let weakened = compare_pair(ty => "(" ++ empty(ty) ++ " : [?])", pair);
+  let applied =
+    compare_pair(
+      ~prefix="let forget = typfun a -> fun (xs : [a]) -> (xs : [?]) in ",
+      ty => "forget@<" ++ ty ++ ">([])",
+      pair,
+    );
   Bool.equal(list, none)
+  && Bool.equal(applied, none)
   && Bool.equal(weakened, none)
   || QCheck.Test.fail_reportf(
-       "None compares: %b, []: %b, [] through [?]: %b",
+       "None compares: %b, []: %b, [] through [?]: %b, polymorphic: %b",
        none,
        list,
        weakened,
+       applied,
      );
 };
 
@@ -1014,7 +1042,16 @@ let nested_comparison = ((left, right) as pair) => {
 let source = QCheck.make(~print=Fn.id);
 let two_programs =
   QCheck.make(~print=((src, other)) => src ++ "\nand " ++ other);
-let element_type = source(rs => print_ty(random_ty(rs)));
+/* The label law needs two independent copies of the same type to compare. */
+let comparable_type = rs => print_ty(random_ty(rs));
+let element_type =
+  source(rs =>
+    switch (below(6, rs)) {
+    | 0 => "{ let x : Int -> Int; ? }"
+    | 1 => "{ let x : Int; ? }"
+    | _ => comparable_type(rs)
+    }
+  );
 let types_and_value =
   QCheck.make(constructed, ~print=((types, src)) => types ++ src);
 
@@ -1306,7 +1343,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         ~quick=2,
         ~count=30,
         "Empty lists wait for independently fillable labels",
-        element_type,
+        source(comparable_type),
         independent_labels,
       ),
       law(

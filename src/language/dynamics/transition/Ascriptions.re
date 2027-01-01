@@ -974,9 +974,8 @@ let same_cast = (a, b) =>
    to transform, a conflict in the stored type stops the cast. */
 let rec list_element_type = (ds, from, ty) => {
   let at = from => {
-    let* change = refinement(from, ty);
-    let stored = refined_type(from, change);
-    Typ.guarded_payload(with_variables([ty, stored]), ty, stored);
+    let+ change = refinement(from, ty);
+    refined_type(from, change);
   };
   switch (at(from)) {
   | Some(_) as stored => stored
@@ -1410,8 +1409,16 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
        ~recursive this is a step the stepper shows, on each element. */
     | (ListLit(_), List(_)) when recursive && has_type(e, t_head) => Some(e)
     | (ListLit((ds, from)), List(ty)) =>
-      let+ stored = list_element_type(ds, from, ty);
-      let ds' = List.map(~f=cast_part(_, stored), ds);
+      /* A guard restricts projection from each value. Even an empty
+         list needs the full refinement for later casts and equality. */
+      let* stored = list_element_type(ds, from, ty);
+      let+ payload =
+        StaticsBase.guarded_payload(
+          with_variables([ty, stored]),
+          ty,
+          stored,
+        );
+      let ds' = List.map(~f=cast_part(_, payload), ds);
       IdTagged.fast_copy(
         DHExp.rep_id(e),
         ListLit((ds', stored)) |> DHExp.fresh,
@@ -1498,7 +1505,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           let* ty_payload =
             switch (ConstructorMap.get_entry(c, ascribed)) {
             | Some(Some(ty)) =>
-              Typ.guarded_payload(with_variables([ty, t']), ty, t')
+              StaticsBase.guarded_payload(with_variables([ty, t']), ty, t')
             | Some(None)
             | None => Some(t')
             };
