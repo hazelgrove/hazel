@@ -55,13 +55,25 @@ let slide_key = (mode: mode, name: string): string =>
 let agent_key = (mode: mode, name: string): string =>
   slide_key(mode, name) ++ ":agent";
 
+let slide_keys = (mode, name) => [
+  slide_key(mode, name),
+  agent_key(mode, name),
+];
+let roster_keys = (mode, names) => [
+  meta_key(mode),
+  ...List.concat_map(names, ~f=slide_keys(mode)),
+];
+
 /* Whether a slide newly called `name` would write over nothing of the slides
    `names`. Distinct names are not enough: "_meta" is the roster's key, and
    "A:agent" that of A's conversation. Every new name is to pass this. */
 let keys_are_free = (mode: mode, ~names: list(string), name: string): bool => {
-  let keys = name => [slide_key(mode, name), agent_key(mode, name)];
-  let used = [meta_key(mode), ...List.concat_map(names, ~f=keys)];
-  !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
+  let used = roster_keys(mode, names);
+  !
+    List.exists(
+      slide_keys(mode, name),
+      ~f=List.mem(used, ~equal=String.equal),
+    );
 };
 
 /* Unlike Store.F, a missing value here has no single default. An unopened
@@ -75,14 +87,16 @@ let write = (key, encode, value) =>
 let save_meta = (mode, meta) =>
   write(meta_key(mode), sexp_of_slide_meta, meta);
 
-/* Every deck must open with a selected slide, even when the roster came
-   from a file or the browser's store. */
-let has_current = (current, slides) =>
-  current >= 0 && current < List.length(slides);
+/* A roster from a file or the browser's store must select a slide and
+   keep every slide, conversation and the roster itself under distinct keys. */
+let valid_roster = (mode, { current, names }) =>
+  current >= 0
+  && current < List.length(names)
+  && !List.contains_dup(roster_keys(mode, names), ~compare=String.compare);
 
 let load_meta = mode =>
   read(meta_key(mode), slide_meta_of_sexp)
-  |> Option.filter(~f=({ current, names }) => has_current(current, names));
+  |> Option.filter(~f=valid_roster(mode));
 
 let save_agent = (mode, name, agent) =>
   write(agent_key(mode, name), Agent.Persistent.sexp_of_t, agent);
@@ -381,17 +395,20 @@ let export_all =
 /* Deserialize monolithic export format and distribute to per-slide keys. Every
    slide is written, also one without an editor: the store may hold an edited
    slide of that name, which is not in the imported deck. */
-let import_all = (mode: mode, data: string): unit =>
-  switch (Store.decode(export_of_sexp, data)) {
-  | Some((current, slides)) when has_current(current, slides) =>
+let import_all = (mode: mode, data: string): unit => {
+  let unpack = ((current, slides)) => {
     let names = List.map(~f=(sp: exported_slide) => sp.name, slides);
-    save_meta(
-      mode,
+    (
       {
         current,
         names,
       },
+      slides,
     );
+  };
+  switch (Option.map(Store.decode(export_of_sexp, data), ~f=unpack)) {
+  | Some((meta, slides)) when valid_roster(mode, meta) =>
+    save_meta(mode, meta);
     List.iter(
       ~f=
         ({ name, kind }) => {
@@ -406,3 +423,4 @@ let import_all = (mode: mode, data: string): unit =>
   | Some(_)
   | None => print_endline("SlideStore.import_all: error")
   };
+};
