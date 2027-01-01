@@ -949,11 +949,7 @@ let step_into_sample =
 let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool => {
   switch (Info.var_callee(statics)) {
   | Some((_, name)) =>
-    /* The spelling can belong to a local binding. Only the builtin
-       itself lacks a source location in the editor. */
-    Option.exists(Ctx.lookup_var(Info.ctx_of(statics), name), ~f=v =>
-      !Id.equal(v.id, Id.invalid)
-    )
+    Option.is_some(Info.var_binding_site(Info.ctx_of(statics), name))
   | None => Option.exists(sample.frame, ~f=f => Option.is_some(f.fn_def_id))
   };
 };

@@ -744,6 +744,13 @@ let typ_is_constructor_expected = t =>
     false
   };
 
+let var_binding_site = (ctx, name) =>
+  switch (Ctx.lookup_value(ctx, name)) {
+  | Some(Variable({ id, _ })) => Id.equal(id, Id.invalid) ? None : Some(id)
+  | Some(Constructor(_))
+  | None => None
+  };
+
 /* If the info represents some kind of name binding which
    exists in the context, return the id where the binding occurs.
 
@@ -790,12 +797,7 @@ let get_binding_site = (info: t): option(Id.t) => {
       ctx,
       _,
     }) =>
-    switch (Ctx.lookup_value(ctx, name)) {
-    | Some(Variable({ id, _ })) =>
-      Id.equal(id, Id.invalid) ? None : Some(id)
-    | Some(Constructor(_))
-    | None => None
-    }
+    var_binding_site(ctx, name)
   | InfoExp({
       user_term: { term: Constructor(name, _), _ },
       ctx,
