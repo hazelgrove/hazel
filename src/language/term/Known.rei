@@ -30,6 +30,8 @@ let any_name: string;
 let any_type: string;
 let some_type: t;
 let may_declare_type: t => bool;
+/* The same of a thing with a written type, which says all types that its modules have. */
+let as_written: t => t;
 
 /* A thing without a path, of whose parts this is known. */
 let of_parts: Grammar.known_parts(IdTagged.IdTag.t) => t;

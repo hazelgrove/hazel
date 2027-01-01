@@ -178,7 +178,7 @@ let rec ascribed = (ctx, ty, k: Known.t): Known.t => {
       Lazy.force(is_open)
         ? Known.members(List.map(ks, ~f=((name, _)) => (name, Known.hole))).
             parts
-        : k.parts
+        : Known.as_written(k).parts
     /* A written type says nothing of what a function gives (§5). */
     | Result(_)
     | Elements(_)
