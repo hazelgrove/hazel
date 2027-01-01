@@ -6,6 +6,8 @@ type ty =
   | Unk
   | Int
   | Bool
+  | Float
+  | Str
   | Unit
   | Arr(ty, ty)
   | Prod(list(ty))
@@ -214,6 +216,8 @@ let rec subst = (a: string, s: ty, t: ty): ty =>
   | Unk
   | Int
   | Bool
+  | Float
+  | Str
   | Unit
   | TVar(_) => t
   };
@@ -259,6 +263,8 @@ let rec ty_equal = (st, a: ty, b: ty): bool =>
   | (Unk, Unk)
   | (Int, Int)
   | (Bool, Bool)
+  | (Float, Float)
+  | (Str, Str)
   | (Unit, Unit) => true
   | (Arr(a1, b1), Arr(a2, b2)) =>
     ty_equal(st, a1, a2) && ty_equal(st, b1, b2)
@@ -293,6 +299,8 @@ let rec has_param_named = (st, t: ty): bool =>
   | Unk
   | Int
   | Bool
+  | Float
+  | Str
   | Unit
   | TVar(_) => false
   };
@@ -303,6 +311,8 @@ let rec show = (~self=?, t: ty): string => {
   | Unk => "?"
   | Int => "Int"
   | Bool => "Bool"
+  | Float => "Float"
+  | Str => "String"
   | Unit => "()"
   | Arr(a, b) => paren(show(a) ++ " -> " ++ show(b))
   | Prod(ts) => paren(String.concat(~sep=", ", List.map(ts, ~f=show)))
@@ -350,7 +360,7 @@ let show_decl_body = (d: decl): string =>
     )
   };
 
-let gen_ty_base = st => pick(st, [Int, Bool, Int, Bool, Unit]);
+let gen_ty_base = st => pick(st, [Int, Bool, Int, Bool, Unit, Float, Str]);
 
 let labels = ["a", "b", "c"];
 
@@ -368,7 +378,7 @@ let rec gen_ty = (st, env: env, depth: int): ty =>
         | [] => Some(Named(d.dname, []))
         | ps =>
           Some(
-            Named(d.dname, List.map(ps, ~f=_ => gen_ty(st, env, depth - 2))),
+            Named(d.dname, List.map(ps, ~f=_ => gen_ty(st, env, depth - 1))),
           )
         }
       );
@@ -386,13 +396,13 @@ let rec gen_ty = (st, env: env, depth: int): ty =>
           },
         ),
         (2, () => List(sub())),
-        (List.is_empty(named) ? 0 : 3, () => pick(st, named)),
+        (List.is_empty(named) ? 0 : 5, () => pick(st, named)),
         (
           List.is_empty(env.tvars) ? 0 : 2,
           () => TVar(pick(st, env.tvars)),
         ),
         (
-          1,
+          3,
           () => {
             let a = fresh_name(st, "a");
             let body =
@@ -404,7 +414,7 @@ let rec gen_ty = (st, env: env, depth: int): ty =>
                 },
                 depth - 1,
               );
-            Forall(a, Arr(TVar(a), body));
+            Forall(a, coin(st, 0.4) ? Arr(TVar(a), body) : body);
           },
         ),
       ],
@@ -673,6 +683,7 @@ let bind = (env: env, bs: list(binding)): env => {
 let may_be_recursive = (st, t: ty): bool =>
   switch (expand(st, t)) {
   | Arr(_)
+  | Forall(_)
   | Prod(_)
   | Lab(_)
   | Unk => true
@@ -692,7 +703,9 @@ let lone_literal = (st, ls: list((string, ty))): bool =>
   | [(_, t)] =>
     switch (expand(st, t)) {
     | Int
-    | Bool => true
+    | Bool
+    | Float
+    | Str => true
     | _ => false
     }
   | _ => false
@@ -748,6 +761,15 @@ let rec gen_pat =
         (st, env: env, t: ty, e: option(ty), ~refutable, size: int)
         : (node, list(binding), ty) => {
   let sub = (t, e) => gen_pat(st, env, t, e, ~refutable, size - 1);
+  let nested = (t, e) =>
+    gen_pat(
+      st,
+      env,
+      t,
+      e,
+      ~refutable,
+      refutable && coin(st, 0.8) ? Int.max(1, size - 1) : size - 1,
+    );
   let var = () => {
     let x = fresh_name(st, "x");
     let n = leaf(st, ~form="pat:var", ~sort=SPat, ~ty=t, ~expected=?e, x);
@@ -768,7 +790,7 @@ let rec gen_pat =
   weighted(
     st,
     [
-      (6, var),
+      (refutable ? 2 : 6, var),
       (
         1,
         () => (
@@ -786,7 +808,7 @@ let rec gen_pat =
         ),
       ),
       (
-        refutable && t' == Int ? 2 : 0,
+        refutable && t' == Int ? 5 : 0,
         () => (
           leaf(
             st,
@@ -801,7 +823,7 @@ let rec gen_pat =
         ),
       ),
       (
-        refutable && t' == Bool ? 2 : 0,
+        refutable && t' == Bool ? 5 : 0,
         () => (
           leaf(
             st,
@@ -816,7 +838,30 @@ let rec gen_pat =
         ),
       ),
       (
-        refutable && !List.is_empty(vs) ? 4 : 0,
+        refutable && t' == Float ? 14 : 0,
+        () => (
+          leaf(st, ~form="pat:float", ~sort=SPat, ~ty=t, ~expected=?e, "2.5"),
+          [],
+          Float,
+        ),
+      ),
+      (
+        refutable && t' == Str ? 14 : 0,
+        () => (
+          leaf(
+            st,
+            ~form="pat:string",
+            ~sort=SPat,
+            ~ty=t,
+            ~expected=?e,
+            "\"s\"",
+          ),
+          [],
+          Str,
+        ),
+      ),
+      (
+        refutable && !List.is_empty(vs) ? 9 : 0,
         () => {
           let (c, arg) = pick(st, vs);
           switch (arg) {
@@ -827,7 +872,18 @@ let rec gen_pat =
             )
           | Some(a) =>
             let ctor = leaf(st, ~form="pat:ctor-head", ~sort=SPat, c);
-            let (p, bs, _) = sub(a, Some(a));
+            let expected_of = known =>
+              variants(st, expand(st, known))
+              |> List.find(~f=((c', _)) => String.equal(c, c'))
+              |> Option.bind(~f=snd);
+            let arg_e =
+              switch (e) {
+              | Some(known)
+                  when !List.is_empty(variants(st, expand(st, known))) =>
+                expected_of(known)
+              | _ => has_param_named(st, t) ? None : Some(a)
+              };
+            let (p, bs, _) = nested(a, arg_e);
             (
               mk(
                 st,
@@ -848,7 +904,7 @@ let rec gen_pat =
       (
         size > 0
           ? switch (t') {
-            | Prod(_) => 4
+            | Prod(_) => refutable ? 10 : 4
             | _ => 0
             }
           : 0,
@@ -887,7 +943,7 @@ let rec gen_pat =
       (
         size > 0
           ? switch (t') {
-            | Lab(_) => Option.is_some(e) ? 12 : 4
+            | Lab(_) => Option.is_some(e) || refutable ? 12 : 4
             | _ => 0
             }
           : 0,
@@ -899,7 +955,7 @@ let rec gen_pat =
             };
           let parts =
             List.mapi(ls, ~f=(i, (l, c)) =>
-              (l, sub(c, e_comp(st, i, e)))
+              (l, nested(c, e_comp(st, i, e)))
             );
           let shuffled =
             switch (e) {
@@ -948,7 +1004,7 @@ let rec gen_pat =
       (
         refutable && size > 0
           ? switch (t') {
-            | List(_) => 3
+            | List(_) => 12
             | _ => 0
             }
           : 0,
@@ -960,7 +1016,9 @@ let rec gen_pat =
             };
           if (coin(st, 0.5)) {
             let parts =
-              List.init(int(st, 3), ~f=_ => sub(a, e_elem(st, e)));
+              List.init(pick(st, [0, 1, 2, 2, 3]), ~f=_ =>
+                nested(a, e_elem(st, e))
+              );
             (
               mk(
                 st,
@@ -976,7 +1034,7 @@ let rec gen_pat =
               List(Unk),
             );
           } else {
-            let (h, hb, _) = sub(a, e_elem(st, e));
+            let (h, hb, _) = nested(a, e_elem(st, e));
             let (tl, tb, _) = sub(t, e);
             (
               mk(
@@ -996,12 +1054,12 @@ let rec gen_pat =
         },
       ),
       (
-        3,
+        refutable ? 2 : 3,
         () => {
           let a = draw_ann(st, ~absent=false);
           ann_feature(st, "pat", a);
           let at = ann_ty(st, a, t);
-          let (p, bs, s) = sub(t, Some(at));
+          let (p, bs, s) = nested(t, Some(at));
           let tl = typ_leaf(st, ~form="typ:pat-asc", at);
           (
             mk(
@@ -1026,16 +1084,39 @@ let rec gen_pat =
   );
 };
 
+let can_refuse = [
+  "pat:int",
+  "pat:bool",
+  "pat:float",
+  "pat:string",
+  "pat:ctor",
+  "pat:ctor-ap",
+  "pat:list",
+  "pat:cons",
+];
+
+let rec is_refutable = (n: node): bool =>
+  List.mem(can_refuse, n.form, ~equal=String.equal)
+  || List.exists(n.kids, ~f=is_refutable);
+
 let case_pats =
     (st, env: env, u: ty, size: int): list((node, list(binding))) => {
   let catch_all = () => {
     let (p, bs, _) = gen_pat(st, env, u, None, ~refutable=false, size - 1);
     (p, bs);
   };
+  let deep = coin(st, 0.7);
+  let inner = t =>
+    gen_pat(st, env, t, None, ~refutable=deep, Int.max(2, size - 1));
   let lit = (form, text, ()) => (
     leaf(st, ~form, ~sort=SPat, ~ty=u, text),
     [],
   );
+  let one_deep = () => {
+    let (p, bs, _) =
+      gen_pat(st, env, u, None, ~refutable=true, Int.max(2, size - 1));
+    (is_refutable(p) ? [() => (p, bs)] : [], false);
+  };
   let (discs, exhaustive) =
     switch (expand(st, u)) {
     | Int => (
@@ -1043,6 +1124,14 @@ let case_pats =
         false,
       )
     | Bool => ([lit("pat:bool", "true"), lit("pat:bool", "false")], true)
+    | Float => ([lit("pat:float", "0.5"), lit("pat:float", "1.5")], false)
+    | Str => (
+        [lit("pat:string", "\"s\""), lit("pat:string", "\"t\"")],
+        false,
+      )
+    | Prod([_, ..._])
+    | Lab(_) => one_deep()
+    | List(_) when coin(st, 0.4) => one_deep()
     | List(a) => (
         [
           (
@@ -1053,10 +1142,8 @@ let case_pats =
           ),
           (
             () => {
-              let (h, hb, _) =
-                gen_pat(st, env, a, None, ~refutable=false, size - 1);
-              let (tl, tb, _) =
-                gen_pat(st, env, u, None, ~refutable=false, size - 1);
+              let (h, hb, _) = inner(a);
+              let (tl, tb, _) = inner(u);
               (
                 mk(st, ~form="pat:cons", ~sort=SPat, ~ty=u, [h, tl], ks =>
                   paren(
@@ -1080,8 +1167,7 @@ let case_pats =
             | Some(a) => (
                 () => {
                   let head = leaf(st, ~form="pat:ctor-head", ~sort=SPat, c);
-                  let (x, bs, _) =
-                    gen_pat(st, env, a, None, ~refutable=false, size - 1);
+                  let (x, bs, _) = inner(a);
                   (
                     mk(
                       st,
@@ -1104,10 +1190,22 @@ let case_pats =
         )
       }
     };
-  let k = int(st, List.length(discs) + 1);
+  let k =
+    List.is_empty(discs)
+      ? 0 : Int.max(int(st, List.length(discs) + 1), coin(st, 0.7) ? 1 : 0);
   let chosen = List.take(shuffle(st, discs), k);
-  let all = exhaustive && k == List.length(discs) && k > 0;
-  List.map(chosen, ~f=f => f()) @ (all ? [] : [catch_all()]);
+  let pats = List.map(chosen, ~f=f => f());
+  let all =
+    exhaustive
+    && k == List.length(discs)
+    && k > 0
+    && !
+         List.exists(pats, ~f=((p, _)) =>
+           List.exists(p.kids, ~f=kid =>
+             !String.equal(kid.form, "pat:ctor-head") && is_refutable(kid)
+           )
+         );
+  pats @ (all ? [] : [catch_all()]);
 };
 
 let vars_of = (st, env: env, t: ty) =>
@@ -1124,6 +1222,58 @@ let visible = (env: env, b: binding) =>
   switch (List.find(env.vars, ~f=b' => String.equal(b'.name, b.name))) {
   | Some(first) => phys_equal(first, b)
   | None => false
+  };
+
+let declared_ty = (st, env: env): option(ty) =>
+  switch (st.decls) {
+  | [] => None
+  | decls =>
+    let d = pick(st, decls);
+    Some(
+      Named(
+        d.dname,
+        List.map(d.params, ~f=_ => coin(st, 0.2) ? Unk : gen_ty(st, env, 1)),
+      ),
+    );
+  };
+
+let holding_ty = (st): ty => {
+  let declared = () =>
+    List.filter_map(st.decls, ~f=d =>
+      switch (d.dbody, d.params) {
+      | (DSum(_), []) => Some(Named(d.dname, []))
+      | _ => None
+      }
+    );
+  let base = () =>
+    switch (declared()) {
+    | [_, ..._] as ds when coin(st, 0.5) => pick(st, ds)
+    | _ => gen_ty_base(st)
+    };
+  let held = inner =>
+    pick(
+      st,
+      [
+        () => List(inner()),
+        () => List(inner()),
+        () => Prod([inner(), inner()]),
+        () => Lab([("a", inner()), ("b", inner())]),
+        () => Lab([("a", base())]),
+        () => Lab([("a", List(base())), ("b", inner())]),
+      ],
+      (),
+    );
+  held(() => coin(st, 0.6) ? held(base) : base());
+};
+
+let usable_ty = (st, env: env, depth: int): ty =>
+  switch (coin(st, 0.35) ? declared_ty(st, env) : None) {
+  | Some(t) => t
+  | None =>
+    switch (List.take(List.filter(env.vars, ~f=visible(env)), 6)) {
+    | [_, ..._] as vars when coin(st, 0.55) => pick(st, vars).bty
+    | _ => gen_ty(st, env, depth)
+    }
   };
 
 let var_node = (st, env: env, b: binding, t, e) => {
@@ -1194,6 +1344,28 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
           coin(st, 0.5) ? "true" : "false",
         ),
       )
+    | Float =>
+      Some(
+        leaf(
+          st,
+          ~form="exp:float",
+          ~sort=SExp,
+          ~ty=t,
+          ~expected=?e,
+          Int.to_string(int(st, 10)) ++ ".5",
+        ),
+      )
+    | Str =>
+      Some(
+        leaf(
+          st,
+          ~form="exp:string",
+          ~sort=SExp,
+          ~ty=t,
+          ~expected=?e,
+          coin(st, 0.5) ? "\"s\"" : "\"t\"",
+        ),
+      )
     | Unit =>
       Some(leaf(st, ~form="exp:unit", ~sort=SExp, ~ty=t, ~expected=?e, "()"))
     | _ => None
@@ -1202,6 +1374,8 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
     switch (t') {
     | Int
     | Bool
+    | Float
+    | Str
     | Unit => Option.value_exn(lit())
     | Arr(a, b) =>
       let an = draw_ann(st, ~absent=true);
@@ -1274,9 +1448,9 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
           [
             (4, () => "full"),
             (known_lab && List.length(ls) >= 2 ? 2 : 0, () => "unlabelled"),
-            (known_lab && lone_literal(st, ls) ? 8 : 0, () => "lifted"),
+            (known_lab && lone_literal(st, ls) ? 30 : 0, () => "lifted"),
             (known_lab && List.length(ls) >= 2 ? 2 : 0, () => "partial"),
-            (known_lab && List.length(ls) >= 2 ? 2 : 0, () => "shuffled"),
+            (known_lab && List.length(ls) >= 2 ? 8 : 0, () => "shuffled"),
             (List.length(ls) >= 2 ? 2 : 0, () => "extension"),
             (
               List.exists(ls, ~f=renames_own_label(st)) ? 0 : 2,
@@ -1295,17 +1469,20 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
       | "lifted" =>
         feature(st, "exp:labtuple-lifted");
         let (_, c) = List.hd_exn(ls);
-        let form = Poly.equal(expand(st, c), Int) ? "exp:int" : "exp:bool";
+        let (form, text) =
+          switch (expand(st, c)) {
+          | Int => ("exp:int", Int.to_string(int(st, 10)))
+          | Float => ("exp:float", Int.to_string(int(st, 10)) ++ ".5")
+          | Str => ("exp:string", "\"s\"")
+          | _ => ("exp:bool", coin(st, 0.5) ? "true" : "false")
+          };
         leaf(
           st,
           ~form,
           ~sort=SExp,
           ~ty=c,
           ~expected=?e_comp(st, 0, e),
-          switch (form) {
-          | "exp:int" => Int.to_string(int(st, 10))
-          | _ => coin(st, 0.5) ? "true" : "false"
-          },
+          text,
         );
       | "unlabelled" =>
         mk(
@@ -1341,7 +1518,7 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
         let (kids, entries) =
           shuffled_entries(
             st,
-            ~bare=coin(st, 0.6),
+            ~bare=coin(st, 0.3),
             List.map2_exn(ls, kids, ~f=((l, _), kid) => (l, kid)),
           );
         mk(
@@ -1515,10 +1692,10 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
     | _ => true
     };
   let fns = fns_returning(st, env, t);
-  let any_ty = () => gen_ty(st, env, 1);
+  let any_ty = () => usable_ty(st, env, 1);
   let elim = [
     (
-      List.is_empty(fns) || small ? 0 : 4,
+      List.is_empty(fns) || small ? 0 : 12,
       () => {
         let (f, a, inst) = pick(st, fns);
         let fv =
@@ -1688,33 +1865,9 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
     (
       small ? 0 : 3,
       () => {
-        let u = any_ty();
+        let u = coin(st, 0.5) ? holding_ty(st) : usable_ty(st, env, 2);
         let s = sub(u, None);
-        let arms =
-          List.map(case_pats(st, env, u, size), ~f=((p, bs)) =>
-            [p, sub(~env=bind(env, bs), t, e)]
-          );
-        mk(
-          st,
-          ~form="exp:case",
-          ~sort=SExp,
-          ~ty=t,
-          ~expected=?e,
-          [s, ...List.concat(arms)],
-          ks => {
-            let rec go = ks =>
-              switch (ks) {
-              | [p, b, ...rest] => [" | " ++ p ++ " => " ++ b, ...go(rest)]
-              | _ => []
-              };
-            paren(
-              "case "
-              ++ List.hd_exn(ks)
-              ++ String.concat(~sep="", go(List.tl_exn(ks)))
-              ++ " end",
-            );
-          },
-        );
+        case_on(st, env, u, s, t, e, size);
       },
     ),
     (
@@ -1754,12 +1907,12 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
         ? 0
         : (
           switch (t') {
-          | List(_) => 3
+          | List(_) => 7
           | _ => 0
           }
         ),
       () =>
-        if (coin(st, 0.5)) {
+        if (coin(st, 0.4)) {
           let a =
             switch (t') {
             | List(a) => a
@@ -1791,8 +1944,9 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
         ? 0
         : (
           switch (t') {
-          | Int => 9
-          | Bool => 6
+          | Int => 11
+          | Bool => 10
+          | Float => 14
           | _ => 0
           }
         ),
@@ -1808,6 +1962,16 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
                 ("exp:binop-int", "*", Int),
                 ("exp:binop-int", "*", Int),
                 ("exp:binop-int", "-", Int),
+                ("exp:binop-int", "/", Int),
+                ("exp:binop-int", "/", Int),
+              ],
+            )
+          | Float =>
+            pick(
+              st,
+              [
+                ("exp:binop-float", "+.", Float),
+                ("exp:binop-float", "*.", Float),
               ],
             )
           | _ =>
@@ -1815,13 +1979,19 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
               st,
               [
                 ("exp:binop-bool", "&&", Bool),
+                ("exp:binop-bool", "&&", Bool),
+                ("exp:binop-bool", "||", Bool),
                 ("exp:binop-bool", "||", Bool),
                 ("exp:cmp", "<", Int),
-                ("exp:cmp", "==", Int),
+                ("exp:cmp", ">", Int),
+                ("exp:cmp", ">", Int),
+                ("exp:cmp", "<.", Float),
+                ("exp:cmp", "<.", Float),
+                ("exp:cmp", "==", pick(st, [Int, Bool, Str, Float])),
               ],
             )
           };
-        if (coin(st, Poly.equal(t', Int) ? 0.3 : 0.5)) {
+        if (!Poly.equal(t', Float) && coin(st, 0.3)) {
           let x = sub(t, Some(t));
           let (uform, u) =
             switch (t') {
@@ -1890,7 +2060,7 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
     (
       small ? 0 : 1,
       () =>
-        switch (int(st, 4)) {
+        switch (int(st, 5)) {
         | 0 =>
           let h = hole(st, Unk, None);
           let c = sub(Bool, Some(Bool));
@@ -1995,8 +2165,8 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
           )
         },
     ),
-    (small ? 0 : 2, () => binder_forms(st, env, t, e, size)),
-    (small ? 0 : 2, () => surface_forms(st, env, t, e, size)),
+    (small ? 0 : 3, () => binder_forms(st, env, t, e, size)),
+    (small ? 0 : 4, () => surface_forms(st, env, t, e, size)),
     (
       small
         ? 0
@@ -2097,7 +2267,10 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
             dbody: DAbs(def),
           },
         );
-        let b = sub(t, e);
+        let b =
+          coin(st, 0.85)
+            ? let_(~of_=Named(name, []), st, env, t, e, size - 1)
+            : sub(t, e);
         st.decls = saved;
         mk(
           st,
@@ -2120,22 +2293,160 @@ let rec gen = (st, env: env, t: ty, e: option(ty), size: int): node => {
     ),
   ];
   ignore(distract);
-  weighted(
+  let is_used = b =>
+    switch (b.binder) {
+    | Some(bn) => List.exists(st.uses, ~f=((_, used)) => used == bn)
+    | None => true
+    };
+  let unused = List.filter(env.vars, ~f=b => visible(env, b) && !is_used(b));
+  let fits = b =>
+    ty_equal(st, b.bty, t)
+    || (
+      switch (expand(st, b.bty)) {
+      | Arr(_, r) => ty_equal(st, r, t)
+      | Int => ty_equal(st, t, Bool)
+      | _ => false
+      }
+    );
+  let usable =
+    !small || coin(st, 0.45) ? unused : List.filter(unused, ~f=fits);
+  switch (usable) {
+  | [_, ..._] when size > (-2) && coin(st, 0.9) =>
+    put_to_use(st, env, pick(st, List.take(usable, 4)), t, e, size)
+  | _ =>
+    weighted(
+      st,
+      [
+        (has_intro ? 5 : 0, intro),
+        (Option.is_some(lit()) ? 3 : 0, () => Option.value_exn(lit())),
+        (
+          List.is_empty(vars) ? 0 : small ? 30 : 16,
+          () => var_node(st, env, pick(st, vars), t, e),
+        ),
+        (small ? 2 : 1, () => hole(st, t, e)),
+        ...elim,
+      ],
+    )
+  };
+}
+and case_on = (st, env, u, s, t, e, size) => {
+  let arms =
+    List.map(case_pats(st, env, u, size), ~f=((p, bs)) =>
+      [p, gen(st, bind(env, bs), t, e, size - 1)]
+    );
+  mk(
     st,
-    [
-      (has_intro ? 5 : 0, intro),
-      (Option.is_some(lit()) ? 3 : 0, () => Option.value_exn(lit())),
-      (
-        List.is_empty(vars) ? 0 : 5,
-        () => var_node(st, env, pick(st, vars), t, e),
-      ),
-      (small ? 3 : 1, () => hole(st, t, e)),
-      ...elim,
-    ],
+    ~form="exp:case",
+    ~sort=SExp,
+    ~ty=t,
+    ~expected=?e,
+    [s, ...List.concat(arms)],
+    ks => {
+      let rec go = ks =>
+        switch (ks) {
+        | [p, b, ...rest] => [" | " ++ p ++ " => " ++ b, ...go(rest)]
+        | _ => []
+        };
+      paren(
+        "case "
+        ++ List.hd_exn(ks)
+        ++ String.concat(~sep="", go(List.tl_exn(ks)))
+        ++ " end",
+      );
+    },
   );
 }
-and let_ = (st, env, t, e, size) => {
-  let u = gen_ty(st, env, 1 + int(st, 2));
+and put_to_use = (st, env, b, t, e, size) => {
+  let sub = (~env=env, t, e) => gen(st, env, t, e, size - 1);
+  let v = (~t=b.bty, ~e=?, ()) => var_node(st, env, b, t, e);
+  let nth = List.nth_exn;
+  let applied = (~e=?, f, a, r) => {
+    let x = gen(st, env, a, None, Int.min(size - 1, 1));
+    mk(st, ~form="exp:ap", ~sort=SExp, ~ty=r, ~expected=?e, [f, x], ks =>
+      nth(ks, 0) ++ paren(nth(ks, 1))
+    );
+  };
+  let named = (u, def, p, bs) => {
+    ignore(u);
+    let body = sub(~env=bind(env, bs), t, e);
+    mk(
+      st, ~form="exp:let", ~sort=SExp, ~ty=t, ~expected=?e, [p, def, body], ks =>
+      paren(
+        "let " ++ nth(ks, 0) ++ " = " ++ nth(ks, 1) ++ " in " ++ nth(ks, 2),
+      )
+    );
+  };
+  let taken_apart = (u, def) => {
+    let (p, bs, _) =
+      gen_pat(st, env, u, None, ~refutable=false, Int.max(1, size));
+    named(u, def, p, bs);
+  };
+  if (ty_equal(st, b.bty, t)) {
+    v(~t, ~e?, ());
+  } else {
+    switch (expand(st, b.bty)) {
+    | Arr(a, r) when ty_equal(st, r, t) => applied(~e?, v(), a, t)
+    | Arr(a, r) =>
+      let def = applied(v(), a, r);
+      taken_apart(r, def);
+    | Forall(x, body) =>
+      let f = v();
+      let tl = typ_leaf(st, ~form="typ:typap", Int);
+      let u = subst(x, Int, body);
+      let def =
+        mk(st, ~form="exp:typap", ~sort=SExp, ~ty=u, [f, tl], ks =>
+          nth(ks, 0) ++ "@<" ++ nth(ks, 1) ++ ">"
+        );
+      taken_apart(u, def);
+    | Bool =>
+      let c = v(~e=Bool, ());
+      let a = sub(t, e);
+      let b = sub(t, e);
+      mk(st, ~form="exp:if", ~sort=SExp, ~ty=t, ~expected=?e, [c, a, b], ks =>
+        paren(
+          "if "
+          ++ nth(ks, 0)
+          ++ " then "
+          ++ nth(ks, 1)
+          ++ " else "
+          ++ nth(ks, 2),
+        )
+      );
+    | Int when ty_equal(st, t, Bool) =>
+      let x = v(~e=Int, ());
+      let y = sub(Int, Some(Int));
+      mk(st, ~form="exp:cmp", ~sort=SExp, ~ty=t, ~expected=?e, [x, y], ks =>
+        paren(nth(ks, 0) ++ " < " ++ nth(ks, 1))
+      );
+    | TVar(_)
+    | Unk
+    | Unit =>
+      named(
+        b.bty,
+        v(),
+        leaf(st, ~form="pat:wild", ~sort=SPat, ~ty=b.bty, "_"),
+        [],
+      )
+    | Prod(_)
+    | Lab(_) when coin(st, 0.6) => taken_apart(b.bty, v())
+    | _ => case_on(st, env, b.bty, v(), t, e, size)
+    };
+  };
+}
+and let_ = (~of_=?, st, env, t, e, size) => {
+  let u =
+    switch (of_) {
+    | Some(u) => u
+    | None =>
+      weighted(
+        st,
+        [
+          (3, () => usable_ty(st, env, 1 + int(st, 2))),
+          (1, () => t),
+          (2, () => Arr(usable_ty(st, env, 1), t)),
+        ],
+      )
+    };
   let shape = int(st, 3);
   let (p, bs, psyn) =
     switch (shape) {
@@ -2339,8 +2650,10 @@ and surface_forms = (st, env, t, e, size) => {
     | Prod([_, _, ..._] as ts) => ts
     | _ => []
     };
-  switch (List.is_empty(components) ? int(st, 14) : 9) {
-  | 10 =>
+  switch (List.is_empty(components) ? int(st, 20) : 9) {
+  | 10
+  | 14
+  | 19 =>
     let pair =
       mk(st, ~form="exp:tuple", ~sort=SExp, [lit("1"), lit("2")], ks =>
         paren("?=" ++ nth(ks, 0) ++ ", " ++ nth(ks, 1))
@@ -2351,7 +2664,9 @@ and surface_forms = (st, env, t, e, size) => {
       pair,
       sub(e),
     );
-  | 12 =>
+  | 12
+  | 15
+  | 16 =>
     let (f, g) = (fresh_name(st, "f"), fresh_name(st, "g"));
     let (x, y) = (fresh_name(st, "x"), fresh_name(st, "y"));
     let pair = (~form, ~sort, kids) =>
@@ -2374,9 +2689,12 @@ and surface_forms = (st, env, t, e, size) => {
           ++ nth(ks, 2),
         )
       );
+    let binders = pair(~form="pat:tuple", ~sort=SPat, [pvar(f), pvar(g)]);
+    let signature = Prod([Arr(Bool, t), Arr(Bool, t)]);
     let_in(
       ~form="exp:let-rec-mutual",
-      pair(~form="pat:tuple", ~sort=SPat, [pvar(f), pvar(g)]),
+      coin(st, 0.5)
+        ? asc_p(binders, typ_leaf(st, ~form="typ:let", signature)) : binders,
       pair(
         ~form="exp:tuple",
         ~sort=SExp,
@@ -2387,7 +2705,9 @@ and surface_forms = (st, env, t, e, size) => {
       ),
       ap(var(g), lit("true")),
     );
-  | 13 =>
+  | 13
+  | 17
+  | 18 =>
     let (r, c) = (fresh_name(st, "r"), fresh_name(st, "x"));
     let branch =
       mk(
@@ -2845,7 +3165,7 @@ let rec chain =
       feature(st, "frame:" ++ kind);
       ignore(n);
     };
-    let any_ty = () => gen_ty(st, env, 2);
+    let any_ty = () => usable_ty(st, env, 2);
     let choices = [
       (
         switch (t') {
@@ -4141,6 +4461,26 @@ let rooted =
   result;
 };
 
+let mentions = (text: string, name: string): bool => {
+  let n = String.length(name);
+  String.substr_index_all(text, ~may_overlap=false, ~pattern=name)
+  |> List.exists(~f=i =>
+       i + n >= String.length(text) || !Char.is_alphanum(text.[i + n])
+     );
+};
+
+let is_mentioned = (d: decl, text: string): bool =>
+  List.exists(
+    [
+      d.dname,
+      ...switch (d.dbody) {
+         | DSum(vs, _) => List.map(vs, ~f=fst)
+         | DAbs(_) => []
+         },
+    ],
+    ~f=mentions(text),
+  );
+
 let tyalias_node = (st, d: decl, body: node) => {
   let tp =
     leaf(
@@ -4337,7 +4677,8 @@ let generate = (~cfg: config, seed: int): program => {
   st.decls = decls;
   let root =
     List.fold_right(decls, ~init=body, ~f=(d, acc) =>
-      tyalias_node(st, d, acc)
+      is_mentioned(d, render(acc)) || coin(st, 0.1)
+        ? tyalias_node(st, d, acc) : acc
     );
   {
     src: render(root),
@@ -4376,9 +4717,11 @@ let known_paths_decls = (p: program, t) =>
 
 let rec conflicting = (t: ty): option(string) => {
   switch (t) {
-  | Int => Some("true")
+  | Int
+  | Float => Some("true")
   | Lab([(_, f)]) => conflicting(f)
   | Bool
+  | Str
   | Arr(_)
   | Prod(_)
   | Lab(_)
@@ -4547,8 +4890,10 @@ let inject_error = (p: program, seed: int): option(program) => {
       | None => None
       }
     );
-  let kind =
-    List.nth_exn(injected_kinds, seed mod List.length(injected_kinds));
+  let drawn =
+    injected_kinds
+    @ ["pat-broken", "pat-invalid", "pat-broken", "pat-invalid", "sig-broken"];
+  let kind = List.nth_exn(drawn, seed mod List.length(drawn));
   let next = ref(max_nid(p.root));
   let fresh = () => {
     next := next^ + 1;
@@ -4565,7 +4910,7 @@ let inject_error = (p: program, seed: int): option(program) => {
     });
   };
   let wrap_all = (foci: list(focus)) => {
-    let kinds = List.filter(injected_kinds, ~f=k => !String.equal(k, "lit"));
+    let kinds = List.filter(drawn, ~f=k => !String.equal(k, "lit"));
     let start = seed mod List.length(kinds);
     let picks =
       List.init(Int.min(6, List.length(foci)), ~f=j =>
@@ -4846,6 +5191,9 @@ let all_features =
     "exp:concat",
     "exp:binop-int",
     "exp:binop-bool",
+    "exp:binop-float",
+    "exp:float",
+    "exp:string",
     "exp:cmp",
     "exp:not",
     "exp:neg",
@@ -4876,6 +5224,8 @@ let all_features =
     "pat:hole",
     "pat:int",
     "pat:bool",
+    "pat:float",
+    "pat:string",
     "pat:ctor",
     "pat:ctor-ap",
     "pat:tuple",

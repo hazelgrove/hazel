@@ -130,6 +130,8 @@ let rec hazel_head = (ctx: Ctx.t, t: Typ.t): string =>
   | Unknown(_) => "?"
   | Atom(Int) => "Int"
   | Atom(Bool) => "Bool"
+  | Atom(Float) => "Float"
+  | Atom(String) => "String"
   | Arrow(_) => "->"
   | Prod(ts) => "prod" ++ Int.to_string(List.length(ts))
   | List(_) => "list"
@@ -146,6 +148,8 @@ let gen_head = (p: G.program, t: G.ty): string =>
   | Unk => "?"
   | Int => "Int"
   | Bool => "Bool"
+  | Float => "Float"
+  | Str => "String"
   | Unit => "prod0"
   | Arr(_) => "->"
   | Prod(ts) => "prod" ++ Int.to_string(List.length(ts))

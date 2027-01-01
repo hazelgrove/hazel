@@ -162,6 +162,13 @@ let test_type_alias =
     Some(prod_entries([labeled("x", int())])),
   );
 
+let test_singleton_label_member =
+  fully_consistent_typecheck(
+    "A member bound through its own singleton label",
+    {|{ let a = (a = 4); let b = a }.a|},
+    Some(prod_entries([labeled("a", int())])),
+  );
+
 /* Test bare expression in module */
 let test_bare_expression =
   fully_consistent_typecheck(
@@ -2017,6 +2024,7 @@ let tests = (
     test_sig_type_member_errors,
     test_definition_type_exports,
     test_sig_line_reaches_item,
+    test_singleton_label_member,
   ]
   @ QuickAndSlow.law(
       ~quick=8,
