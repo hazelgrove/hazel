@@ -414,6 +414,13 @@ let resolved_exps:
   ObjectTable.t(TermBase.Exp.t, (bool, list(Ctx.entry), TermBase.Exp.t)) =
   ObjectTable.create();
 
+let entry_of_arg = (ty: t): TupleEntry.t(t) =>
+  switch (Grammar.written(ty)) {
+  | { term: Prod([Labeled(_, l, value)]), annotation } =>
+    Labeled(annotation, l, value)
+  /* Only a single labeled entry encodes a labeled argument. */
+  | _ => Unlabeled(ty)
+  };
 let rec resolve_vars =
         (~in_hole=false, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   /* Only a value can root a module path. All selections in its
@@ -428,6 +435,9 @@ let rec resolve_vars =
         | Path(Select(q, _, l)) =>
           go(Path(Select(q, ModuleStep, l)) |> wrap)
         | TypParamAp(f, a) => go(Path(Call(f, a)) |> wrap)
+        /* In a value call a comma list is one tuple, with its labels. */
+        | TypTuple(ts) => go(Prod(List.map(ts, ~f=entry_of_arg)) |> wrap)
+        | Prod(_)
         | Path(_)
         | Parens(_)
         | Projector(_) => go(p)

@@ -2853,7 +2853,11 @@ let test_error_sig_module_member_roots_path =
     {|module P = { type U = Bool } in
 module M : { module P : { type U = Int }; let x : P.U } = { module P = { type U = Int }; let x = true } in
 M.x|},
-    is_int_vs(Bool),
+    fun
+    | Language.Mark.ExpectationMismatch({ ana, syn, _ }) =>
+      String.equal(Language.Typ.pretty_print(ana), "P.U")
+      && String.equal(Language.Typ.pretty_print(syn), "Bool")
+    | _ => false,
   );
 
 /* The middle of a path names a sub-module; only its end names a type. */

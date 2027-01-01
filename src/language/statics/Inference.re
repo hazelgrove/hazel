@@ -12,6 +12,9 @@ type book = {
   /* Answers of enclosing functions, read only across a boundary.
      A caller never gets a reference it can use to revise them. */
   lexical: Id.Map.t(Solver.answer),
+  mutable joined: Id.Map.t(Known.t),
+  mutable continued: Ctx.TyVarMap.t(list(Thing.t)),
+  mutable selected: Id.Map.t(list(list(Grammar.type_part))),
   mutable captured: list(unit_),
   mutable neighbors: Id.Map.t(Typ.t),
   mutable labels: Id.Map.t(TupleEntry.slot),
@@ -43,6 +46,9 @@ let create = (~lexical=Id.Map.empty, ()) => {
   book: {
     answers: Id.Map.empty,
     lexical,
+    joined: Id.Map.empty,
+    continued: Ctx.TyVarMap.empty,
+    selected: Id.Map.empty,
     captured: [],
     neighbors: Id.Map.empty,
     labels: Id.Map.empty,
@@ -81,6 +87,9 @@ let checkpoint = t => {
   let named_holes = t.book.named_holes;
   let binders = t.book.binders;
   let uses = t.book.uses;
+  let joined = t.book.joined;
+  let continued = t.book.continued;
+  let selected = t.book.selected;
   let captured = t.book.captured;
   let neighbors = t.book.neighbors;
   let labels = t.book.labels;
@@ -93,6 +102,9 @@ let checkpoint = t => {
     t.book.named_holes = named_holes;
     t.book.binders = binders;
     t.book.uses = uses;
+    t.book.joined = joined;
+    t.book.continued = continued;
+    t.book.selected = selected;
     t.book.captured = captured;
     t.book.neighbors = neighbors;
     t.book.labels = labels;
@@ -137,7 +149,7 @@ let root = (t, ctx, site, place) => {
     | Element => site
     };
   switch (Id.Map.find(t.book.answers, id)) {
-  | Some(answer) => Solver.runtime(answer.ty)
+  | Some(answer) => Solver.argument(answer)
   | None when t.book.detached => Typ.temp(Unknown(Internal))
   | None when t.book.last =>
     let ty = Typ.temp(Unknown(Internal));
@@ -175,6 +187,32 @@ let root = (t, ctx, site, place) => {
     Solver.variable(id);
   };
 };
+
+/* A formerly open expectation can acquire a poly on replay.
+   The solution of the hole is then already a value of that type.
+   Introducing it a second time would wrap the solution in a typfun. */
+let polymorphic_hole = (t, ctx, ana, e: Exp.t) =>
+  switch (e.term) {
+  | EmptyHole when t.book.replay =>
+    Option.exists(
+      Id.Map.find(t.book.answers, Exp.rep_id(e)),
+      ~f=a => {
+        let ty = Solver.argument(a);
+        switch (Typ.view(ctx, ana)) {
+        | Poly(_) => Typ.equal_up_to_aliases(ctx, ty, ana)
+        /* The introduction rule asks only about polymorphic expectations. */
+        | _ => false
+        };
+      },
+    )
+  /* The type of every other form comes from its rule, as before. */
+  | _ => false
+  };
+
+/* A projection alone says neither where a field is nor even
+   whether its owner is a tuple or a module. */
+let selects = (t, id, path) =>
+  t.book.selected = Id.Map.add_multi(t.book.selected, ~key=id, ~data=path);
 
 /* Unannotated parameters are solved like written holes. At a known expectation the parameter already has
    a type. Only the absence of both supplies a new variable. */
@@ -419,6 +457,39 @@ let meet = (~joining=?, ~empty, t, ctx, sites, ids, tys) =>
     }
   };
 
+/* Reuse the result of the ordinary module join, including the
+   paths of all owners that the branches return together. */
+let at_join = (t, branching, ty, known) => {
+  if (t.book.active) {
+    if (!Known.is_nothing(known)) {
+      t.book.joined = Id.Map.set(t.book.joined, ~key=branching, ~data=known);
+    };
+    /* An inner vector can acquire further requirements in an
+       enclosing branch. Consult the returned owners there, too. */
+    List.iter(TypWalk.hidden_in(ty), ~f=(h: Grammar.hidden(_)) =>
+      switch (h.thing) {
+      | Vector(id, entries) when Id.equal(id, branching) =>
+        List.iter(entries, ~f=entry =>
+          switch (entry) {
+          | Some(Vector(_) as inner) =>
+            t.book.continued =
+              Ctx.TyVarMap.update(
+                t.book.continued, Thing.name(inner), ~f=parents =>
+                [h.thing, ...Option.value(parents, ~default=[])]
+              )
+          | Some(One(_) | Some_hidden)
+          | None => ()
+          }
+        )
+      | One(_)
+      | Vector(_)
+      | Some_hidden => ()
+      }
+    );
+  };
+  known;
+};
+
 let branches = (~joining, t, ctx, sites, ids, tys) =>
   switch (
     meet(
@@ -519,6 +590,9 @@ let solve = (book, lexical, u) => {
   Solver.solve(
     ~at_binder=at_binder(book.binders),
     ~literals=u.literals,
+    ~joined=book.joined,
+    ~continued=book.continued,
+    ~selected=book.selected,
     roots,
     lexical_facts(lexical, roots, u.facts),
   );
@@ -642,7 +716,7 @@ let instance = (t, ctx, e: Exp.t, ty) =>
   | Dot(_) when t.book.active || t.book.replay =>
     let site = Exp.rep_id(e);
     switch (Id.Map.find(t.book.answers, site)) {
-    | Some({ place: Expression, ty, _ }) => Some(Solver.runtime(ty))
+    | Some({ place: Expression, _ } as a) => Some(Solver.argument(a))
     | Some(_)
     | None =>
       switch (Typ.view(ctx, ty)) {
@@ -677,16 +751,20 @@ let instantiate = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) => 
    which substitution goes under and does not replace, as it does a variable
    that they are applied to (ImplicitQuantification.is_implicit_typap). A
    constructor is given its own by this, too. */
-let apply = (~user_term: Exp.t, e: Exp.t, groups) => {
+let apply = (~user_term: Exp.t, ~casts, e: Exp.t, groups) => {
   let site = Exp.rep_id(user_term);
   let count = List.length(groups);
   let inner = i =>
     IdTagged.mk_internal([
       Id.derive_implicit(~salt="instance-" ++ Int.to_string(i), site),
     ]);
+  /* The casts of this rule produce the poly. Applying them around
+     the instance instead would give the monomorphic result its
+     old type, e.g. for a hole that acquired a polymorphic sum. */
+  let value = inner(0, e.term);
   List.foldi(
     groups,
-    ~init=inner(0, e.term),
+    ~init=StaticsBase.with_casts(value, casts(value)),
     ~f=(i, fn, args) => {
       let args: Typ.t =
         Grammar.typ(
@@ -766,6 +844,7 @@ let publish = (m: StaticsBase.Map.t, ~key, ~data as answer: Solver.answer) =>
           m,
         )
       | Some(InfoTyp(i)) =>
+        let installed = Solver.argument(answer);
         StaticsBase.Map.add_info(
           Typ.info_ids(i.user_term),
           InfoTyp({
@@ -773,15 +852,15 @@ let publish = (m: StaticsBase.Map.t, ~key, ~data as answer: Solver.answer) =>
             inferred,
             marks: mark(i.marks),
             ty:
-              switch (Typ.view(i.ctx, answer.ty)) {
+              switch (Typ.view(i.ctx, installed)) {
               | Unknown(Internal)
               | Unknown(Infer(_)) => i.ty
               /* A concrete answer, including an explicit dynamic type. */
-              | _ => Solver.runtime(answer.ty)
+              | _ => installed
               },
           }),
           m,
-        )
+        );
       /* Only-type probes do not build a complete map. */
       | Some(_)
       | None => m

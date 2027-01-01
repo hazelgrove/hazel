@@ -10,6 +10,8 @@ let active: t => bool;
 let definition: (t, ~named: bool, Pat.t, Exp.t) => t;
 let body: t => t;
 let root: (t, Ctx.t, Id.t, Solver.place) => Typ.t;
+let polymorphic_hole: (t, Ctx.t, Typ.t, Exp.t) => bool;
+let selects: (t, Id.t, list(Grammar.type_part)) => unit;
 let parameter: (t, Ctx.t, Id.t, Typ.t) => Typ.t;
 let declaration: (t, Ctx.t, Typ.t) => Typ.t;
 let has_written_hole: Typ.t => bool;
@@ -31,6 +33,7 @@ let meet:
     list(Typ.t)
   ) =>
   option(Typ.t);
+let at_join: (t, Id.t, Typ.t, Known.t) => Known.t;
 let branches:
   (
     ~joining: Typ.joining,
@@ -58,7 +61,14 @@ let instantiate:
     ~mismatch: bool
   ) =>
   option((list(list(Typ.t)), Typ.t));
-let apply: (~user_term: Exp.t, Exp.t, list(list(Typ.t))) => Exp.t;
+let apply:
+  (
+    ~user_term: Exp.t,
+    ~casts: Exp.t => list(Exp.t),
+    Exp.t,
+    list(list(Typ.t))
+  ) =>
+  Exp.t;
 let run:
   (option(t), t => (Info.exp, Exp.t, StaticsBase.Map.t)) =>
   (Info.exp, Exp.t, StaticsBase.Map.t);

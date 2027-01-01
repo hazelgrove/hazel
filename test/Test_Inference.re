@@ -392,7 +392,9 @@ let check_origins = (map, elab) => {
             Option.is_some(a.conflict),
             conflict,
           );
-          let ty = Solver.runtime(a.ty);
+          let ty =
+            List.is_empty(TypWalk.hidden_in(a.ty))
+              ? Solver.runtime(a.ty) : Typ.temp(Unknown(Internal));
           let ctx = Info.ctx_of(info);
           if (conflict) {
             check(
@@ -546,6 +548,44 @@ let generate_demands = (~arguments=false, ()) => {
 
 let demands = generate_demands();
 
+let joined_owners = (~owners, ~flip, ~by_case) => {
+  open Test_ModuleBranches;
+  let kinds = List.map(owners, ~f=_ => Module) @ [Listed];
+  let from = Of(Inside("X"));
+  let left = Parts(List.map(kinds, ~f=_ => from));
+  let right = Parts(List.map(owners, ~f=x => Of(Inside(x))) @ [Empty]);
+  let branches = flip ? [right, left] : [left, right];
+  let text = i =>
+    branch_text(
+      ~moved_out=[],
+      {
+        form: Tuple,
+        kinds,
+        branches,
+      },
+      List.nth_exn(branches, i),
+    );
+  let how =
+    by_case ? Case([Branch(0), Branch(1)]) : If(Branch(0), Branch(1));
+  let many =
+    List.length(List.dedup_and_sort(owners, ~compare=String.compare)) > 1;
+  /* Returning a precise private type through a tuple can itself be
+     an escape. Observe single answers at the join inside the scope. */
+  let bind = many ? "fun (i : Int) -> " : "let i = 0 in ";
+  signature ++ bind ++ grouped(text, how);
+};
+let owners =
+  QCheck.make(
+    ~print=fst,
+    rs => {
+      open QCheck.Gen;
+      let names = List.init(int_bound(3, rs), ~f=_ => bool(rs) ? "Y" : "Z");
+      let code =
+        joined_owners(~owners=names, ~flip=bool(rs), ~by_case=bool(rs));
+      (code, List.dedup_and_sort(names, ~compare=String.compare));
+    },
+  );
+
 let holes = QuickAndSlow.aim("inference holes");
 let conflicts = QuickAndSlow.aim("conflicting holes");
 let observe = src => {
@@ -556,6 +596,79 @@ let observe = src => {
   let top = Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(exp), map));
   (map, elab, top);
 };
+let solutions = (map: Statics.Map.t) =>
+  Id.Map.to_alist(map)
+  |> List.concat_map(~f=((site, info)) =>
+       Id.equal(site, Info.id_of(info)) ? Inference.answers(map, site) : []
+     );
+
+let visible_types = (m, a: Solver.answer) => {
+  let ctx = Info.ctx_of(Id.Map.find_exn(m, a.site));
+  (
+    switch (a.conflict) {
+    | Some(Disagreement) => Lazy.force(a.choices)
+    | None => Solver.hidden(a) ? [] : [a.ty]
+    /* A cycle or an escape cannot realize an owner. */
+    | Some(_) => []
+    }
+  )
+  |> List.map(~f=spell(ctx));
+};
+
+/* All returned owners of X and only those are the solutions
+   at the empty list. With none, the sole solution is hidden. */
+let owners_of_empty_list = ((src, names)) => {
+  let (m, elab, _) = observe(src);
+  check_origins(m, elab);
+  let elements =
+    List.filter(solutions(m), ~f=(a: Solver.answer) =>
+      Solver.equal_place(a.place, Element)
+    );
+  let want = List.map(names, ~f=x => x ++ ".T");
+  switch (elements) {
+  | [a]
+      when
+        Bool.equal(List.length(want) > 1, Option.is_some(a.conflict))
+        && Bool.equal(List.is_empty(want), Solver.hidden(a))
+        && List.equal(String.equal, want, visible_types(m, a))
+        && !List.is_empty(Lazy.force(a.sources))
+        && String.is_empty(ordinary(m)) =>
+    true
+  /* Every draw contains exactly one []. Report missing and extra answers too. */
+  | _ =>
+    QCheck.Test.fail_reportf(
+      "%s gave %s: %s",
+      src,
+      answers(m),
+      String.concat(messages(m), ~sep=", "),
+    )
+  };
+};
+
+/* Neither form of None can receive X.T here. Both have that
+   hidden solution and the same elaboration up to inserted syntax. */
+let hidden_option = () => {
+  let check_one = suffix => {
+    let src =
+      Test_ModuleHoles.s0
+      ++ "case (if true then "
+      ++ Test_ModuleHoles.hides("X", "Some@<X.T>(X.x)")
+      ++ " else None"
+      ++ suffix
+      ++ ") | Some(_) => 1 | None => 0 end";
+    let (m, elab, _) as seen = observe(src);
+    check_origins(m, elab);
+    check(list(string), src, [], messages(m));
+    check(
+      int,
+      "one hidden solution",
+      1,
+      List.count(solutions(m), ~f=Solver.hidden),
+    );
+    seen;
+  };
+  (check_one(""), check_one("@<?>"));
+};
 let pick = (arg, d) =>
   "let pick : (a,a,a) -> a = fun (x,_,_) -> x in pick"
   ++ arg
@@ -564,10 +677,7 @@ let pick = (arg, d) =>
   ++ ")";
 
 let at_use = (map: Statics.Map.t) =>
-  Id.Map.to_alist(map)
-  |> List.concat_map(~f=((site, info)) =>
-       Id.equal(site, Info.id_of(info)) ? Inference.answers(map, site) : []
-     )
+  solutions(map)
   |> List.filter(~f=(a: Solver.answer) =>
        switch (a.place) {
        | Written => true
@@ -746,6 +856,26 @@ let permutation = d => {
   let types = List.sort(d.types, ~compare=String.compare);
   let a = inspect(types);
   !String.equal(fst(a), "-") && Poly.equal(a, inspect(List.rev(types)));
+};
+
+/* Reversing the uses of a cyclic variable preserves its error
+   and the alternative supplied by an independent use. */
+let growing_cycle = d => {
+  let ann = "(x : T((" ++ List.hd_exn(d.types) ++ ")))";
+  let inspect = (a, b) => {
+    let src = "type T(a) = [T([a])] in fun (x:?) -> (" ++ a ++ "," ++ b ++ ")";
+    let (m, _, _) = observe(src);
+    switch (at_use(m)) {
+    | [{ conflict: Some(Cycle), choices, _ }]
+        when List.length(Lazy.force(choices)) == 1 => (
+        answers(m),
+        ordinary(m),
+      )
+    /* The annotation on x is the only site. */
+    | _ => QCheck.Test.fail_reportf("%s gave %s", src, answers(m))
+    };
+  };
+  Poly.equal(inspect(ann, "x :: x"), inspect("x :: x", ann));
 };
 
 /* The type, elaboration and marks of a function are independent of its clients. */
@@ -1756,10 +1886,129 @@ let tests = (
   @ law(~aims=[holes, conflicts], "omission", omission)
   @ law("a missing member preserves evidence", sibling_evidence)
   @ law("permutation", permutation)
+  @ law(~quick=1, "permutation with a growing cycle", growing_cycle)
   @ law("callers", callers)
   @ law("captured callers", captured_callers)
   @ law("captured argument", captured_argument)
   @ law(~quick=1, "member scope", member_scope)
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "owners of an empty list",
+      owners,
+      owners_of_empty_list,
+    )
+  @ List.map(
+      [[], ["Y", "Z"], ["Y", "Y"]],
+      ~f=names => {
+        let src = joined_owners(~owners=names, ~flip=false, ~by_case=false);
+        let distinct = List.dedup_and_sort(names, ~compare=String.compare);
+        test_case(
+          "solutions at [] with "
+          ++ Int.to_string(List.length(distinct))
+          ++ " visible owners",
+          `Quick,
+          () =>
+          ignore(owners_of_empty_list((src, distinct)))
+        );
+      },
+    )
+  @ [
+    test_case(
+      "two signatures of a missing definition are instances of a module",
+      `Quick,
+      () => {
+        let src = "fun () -> let n=? in ((n:{let x:Int}), (n:{let y:Bool}))";
+        let (m, _, _) = observe(src);
+        check(list(string), src, [], messages(m));
+        check(string, src, "e={?}", answers(m));
+      },
+    ),
+    test_case(
+      "a parameter inferred from the named call supplies its field order",
+      `Quick,
+      () => {
+        let src = "fun (f:? -> {type T;let x:T}) -> let _:f(1,2).T=f(b=2,a=1).x in 0";
+        let (m, _, _) = observe(src);
+        check(string, src, "t=(b=Int,a=Int)", answers(m));
+        check(string, src, "f(b=2,a=1).x", ordinary(m));
+      },
+    ),
+    test_case(
+      "a standalone argument hole beside b cannot acquire label a",
+      `Quick,
+      () => {
+        let src = "type P=(a=Int,b=Int) in fun (f:P -> {type T;let x:T},p:P) -> let _:f(b=p.b,?).T=f(p).x in 0";
+        let (m, _, _) = observe(src);
+        check(
+          bool,
+          src,
+          true,
+          List.exists(
+            messages(m),
+            ~f=String.is_substring(~substring="Missing label a"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a projection keeps the labels on a positional literal open",
+      `Quick,
+      () => {
+        let src = "type P = ? in fun (p:P) -> ((p.c,p.d):P)";
+        let (m, _, _) = observe(src);
+        check(list(string), src, [], messages(m));
+        check(string, src, "t=(?=(?),?=(?))", answers(m));
+      },
+    ),
+    test_case(
+      "a case tests the parameter supplied to the constructor",
+      `Quick,
+      () => {
+        let src = "type O(a) = + No + Yes(a) in case Yes(1) | Yes(v) => if v then 1 else 0 | _ => 0 end";
+        let (m, _, _) = observe(src);
+        check(string, src, "a!Bool/Int", answers(m));
+        check(string, "the conflict is on Yes", "", ordinary(m));
+      },
+    ),
+    test_case(
+      "a constructor cannot carry a local abstract type out of a function",
+      `Quick,
+      () => {
+        let src = "type O(a) = + No + Yes(a) in fun () -> module X : {type T; let x:T} = {type T = Int; let x = 1} in Yes(X.x)";
+        let (m, _, _) = observe(src);
+        check(string, src, "a=X.T", answers(m));
+        check(
+          bool,
+          src,
+          true,
+          List.exists(
+            messages(m),
+            ~f=String.is_substring(~substring="X goes out of scope"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "hidden option argument",
+      `Quick,
+      () => {
+        let ((_, x, _) as a, (_, y, _) as b) = hidden_option();
+        check(
+          string,
+          "elaboration",
+          show(~explicit=true, x),
+          show(~explicit=true, y),
+        );
+        check(
+          bool,
+          "omission and a written hole",
+          true,
+          same_observations(a, b),
+        );
+      },
+    ),
+  ]
   @ law("replacement", replacement)
   @ QuickAndSlow.law(
       ~quick=2,

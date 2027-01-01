@@ -46,6 +46,10 @@ type comparison = {
 
 let variable: Id.t => Typ.t;
 let runtime: Typ.t => Typ.t;
+/* A hidden solution is available to the inspector. It has no
+   spelling at the site, so the inserted argument stays gradual. */
+let hidden: answer => bool;
+let argument: answer => Typ.t;
 let align_literals:
   (
     ~joining: Typ.joining=?,
@@ -59,6 +63,9 @@ let solve:
   (
     ~at_binder: (Ctx.t, Typ.t) => Typ.t=?,
     ~literals: Id.Set.t=?,
+    ~joined: Id.Map.t(Known.t)=?,
+    ~continued: Ctx.TyVarMap.t(list(Thing.t))=?,
+    ~selected: Id.Map.t(list(list(Grammar.type_part)))=?,
     Id.Map.t(root),
     list(comparison)
   ) =>

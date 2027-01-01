@@ -1869,13 +1869,8 @@ let rec ascribe_parts =
   cast;
 };
 
-/* For the argument of a function that takes a `ty`: what says as much as that,
-   or more, fits, as the callee takes it for of its parameter's type. */
-let ascribe_input =
-    (~labels_known, ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
-  let cast =
-    ascribe_parts(~fits=Typ.is_more_precise(~labels_known, ctx), ctx, ty);
-  /* A parameter without a type is `?` to the callee. */
+let ascribe_input = (~fits, ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  let cast = ascribe_parts(~fits, ctx, ty);
   let ana = Typ.synswitch_to_internal(ty);
   (d, t) => {
     let (t, d) =
@@ -1884,7 +1879,10 @@ let ascribe_input =
   };
 };
 
-let ascribe_argument = ascribe_input(~labels_known=false);
+/* The callee casts to its parameter type and can receive a more
+   precise argument. A parameter without a type is `?` to the callee. */
+let ascribe_argument = ctx =>
+  ascribe_input(~fits=Typ.is_more_precise(ctx), ctx);
 
 /* `cast` applied to `d`, of type `t`: the argument of a function, or an element
    of a list. `cast` can put its casts inside a tuple or parentheses, so in
@@ -2109,9 +2107,19 @@ let fixpoint =
      A more precise label (including an explicit nonlabel) may be
      different once the binder's hole is filled, so needs its cast. */
   let body =
-    Typ.has_label_hole(whole)
-      ? ascribe_input(~labels_known=true, ctx, whole, def, def_ty)
-      : ascribe(ctx, Some(whole), def, def_ty);
+    if (Typ.has_label_hole(whole)) {
+      /* The body of a fixpoint has its declared type exactly. Use
+         the cast comparison so a shared label hole matches only itself. */
+      let fits = (a, b) =>
+        switch (Compare.types(~casts=true, Equal, ctx, a, b)) {
+        | Yes(_) => true
+        | No
+        | Stopped => false
+        };
+      ascribe_input(~fits, ctx, whole, def, def_ty);
+    } else {
+      ascribe(ctx, Some(whole), def, def_ty);
+    };
   FixF(p, body, env);
 };
 

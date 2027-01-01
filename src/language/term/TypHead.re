@@ -68,12 +68,21 @@ let same_path = (~same_type, a, b) => {
       switch (written_term(a), written_term(b)) {
       | (Path(Select(p, k, l)), Path(Select(q, j, r))) =>
         Grammar.equal_selection(k, j) && Label.equal(l, r) && same(p, q)
+      | (Prod(xs), Prod(ys)) =>
+        List.equal(
+          (x, y) =>
+            Option.value(TupleEntry.labels_agree(x, y), ~default=false)
+            && same(TupleEntry.value(x), TupleEntry.value(y)),
+          xs,
+          ys,
+        )
       | (Path(Call(f, x)), Path(Call(g, y))) =>
         TypWalk.visit_pair(Lazy.force(comparisons), a, b, () =>
           same(f, g) && same(x, y)
         )
       | (Path(Instantiate(f, x)), Path(Instantiate(g, y))) =>
         same(f, g) && same_type(x, y)
+      | (Path(Hidden(h)), Path(Hidden(k))) => Thing.equal(h.thing, k.thing)
       | _ => fast_equal(a, b)
       }
     );
@@ -86,15 +95,16 @@ let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 /* Looking up all the labels of one product, even missing ones, should
    take one pass. VALID for the lifetime of the immutable list. */
 let lookup_entry:
-  (list(TupleEntry.t(t)), string) => (option(TupleEntry.t(t)), bool) = {
+  (list(TupleEntry.t(t)), string) =>
+  (option((int, TupleEntry.t(t))), bool) = {
   let products = ObjectTable.create();
   let index = entries => {
     let by_name = Hashtbl.create((module String));
     let opened =
-      List.fold(entries, ~init=false, ~f=(opened, entry) =>
+      List.foldi(entries, ~init=false, ~f=(i, opened, entry) =>
         switch (TupleEntry.known_label_name(entry)) {
         | Some(name) =>
-          ignore(Hashtbl.add(by_name, ~key=name, ~data=entry));
+          ignore(Hashtbl.add(by_name, ~key=name, ~data=(i, entry)));
           opened;
         | None => opened || is_open_entry(entry)
         }
@@ -105,7 +115,8 @@ let lookup_entry:
     switch (entries) {
     | [] => (None, false)
     | [entry] => (
-        LabeledTuple.find_label(TupleEntry.get_label, entries, label),
+        LabeledTuple.find_label(TupleEntry.get_label, entries, label)
+        |> Option.map(~f=e => (0, e)),
         is_open_entry(entry),
       )
     | [_, _, ..._] =>
@@ -115,7 +126,8 @@ let lookup_entry:
     };
 };
 
-let project_entry = (entries, label) => fst(lookup_entry(entries, label));
+let project_entry = (entries, label) =>
+  Option.map(fst(lookup_entry(entries, label)), ~f=snd);
 
 /* One product is the head of each type that names it. VALID as above. */
 let without_repeated_labels = {
@@ -130,12 +142,15 @@ let without_repeated_labels = {
     };
 };
 
-let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
+let project_type_at = (tys, label) =>
   switch (lookup_entry(tys, label)) {
-  | (Some(entry), _) => Some(TupleEntry.value(entry))
-  | (None, true) => Some(Unknown(Internal) |> temp)
+  | (Some((i, entry)), _) => Some((Some(i), TupleEntry.value(entry)))
+  | (None, true) => Some((None, Unknown(Internal) |> temp))
   | (None, false) => None
   };
+
+let project_type = (tys, label) =>
+  Option.map(project_type_at(tys, label), ~f=snd);
 
 /* Drop `_=` on products of 2+ entries, keeping `?` closed as `(?)`. */
 let drop_explicit_nonlabel = (entries: list(TupleEntry.t(t))) =>
@@ -360,6 +375,16 @@ and typ_of_path = (s, called: Definition.called): t =>
   switch (called) {
   | Itself(Module(x)) => temp(Var(x))
   | Itself(Literal(a)) => temp(Path(Literal(a)))
+  | Itself(Tuple(es)) =>
+    temp(
+      Prod(
+        List.map(
+          es,
+          ~f=
+            TupleEntry.map((p: Definition.path) => typ_of_path(s, p.called)),
+        ),
+      ),
+    )
   | Itself(Ended(it)) => temp(Path(Hidden(it)))
   | Itself(Unfinished(p)) => temp(Unknown(p))
   | Field_of(Itself(The(Self_outside(up))), name) =>
@@ -468,17 +493,22 @@ let canonical_path = {
         switch (Option.filter(known_as, ~f=is_first(s))) {
         | Some(path) => path
         | None =>
-          List.fold_right(
-            steps, ~init=typ_of_path(s, Itself(root)), ~f=(step, p) =>
+          let start =
+            switch (root) {
+            | Tuple(es) =>
+              temp(Prod(List.map(es, ~f=TupleEntry.map(written))))
+            | _ => typ_of_path(s, Itself(root))
+            };
+          List.fold_right(steps, ~init=start, ~f=(step, p) =>
             switch (step) {
             | Field(name) => project(~last=ModuleStep, p, [name])
-            | Argument(x) => temp(Path(Call(p, written(x))))
+            | Argument(x, _) => temp(Path(Call(p, written(x))))
             | Types(args) =>
               let ty = argument_group(List.map(args, ~f=typ_of(s)));
               temp(Path(Instantiate(p, ty)));
             }
           )
-          |> first(s)
+          |> first(s);
         }
       );
     written;
@@ -520,6 +550,7 @@ let read_head = (s, seen: Definition.seen): t => {
   switch (written_term(head)) {
   /* Part reads a deferral outside an argument slot as an empty hole. */
   | Deferral
+  | Path(_)
   /* What is read as `?`, as an entry by a label that is a hole. */
   | ProdProjection(_)
   | ProdExtension(_)

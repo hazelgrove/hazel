@@ -212,33 +212,66 @@ let close_recursive =
   };
 };
 
-/* An integer in a path is read at the parameter type, just as in
+/* Tuple labels and integers in a path use the parameter type, as in
    an expression. Wait for closing so the maker can be an earlier
    member of this signature. Name resolution only binds its site. */
 let needs_closing =
   TypWalk.somewhere(t =>
     switch (Typ.written_term(t)) {
     | Sig(Open(_))
+    | Path(Call(_))
     | Path(Literal(Int(_))) => true
     | _ => false
     }
   );
-let rec argument = (ctx: Ctx.t, f, x) => {
+let rec argument = (ctx: Ctx.t, input, x) => {
   let (term, wrap) = Typ.unwrap_written(x);
   switch (term) {
-  | Parens(a) => wrap(Parens(argument(ctx, f, a)))
-  | Projector(d, a) => wrap(Projector(d, argument(ctx, f, a)))
-  | Path(Literal(Int(_) as a)) when Option.is_some(ctx.use_mode) =>
-    let ana =
-      Typ.path_value_type(ctx, f)
-      |> Option.bind(~f=MatchedTyp.arrow(ctx))
-      |> Option.bind(~f=((input, _)) => MatchedTyp.atom(ctx, input));
-    switch (Operators.replace_literal(a, ana, ctx.use_mode)) {
-    | Ok(value) => wrap(Path(Literal(value)))
-    /* The expression judgement reports an unrepresentable integer. */
-    | Error(_) => x
+  | Parens(a) => wrap(Parens(argument(ctx, input, a)))
+  | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  | _ =>
+    let source =
+      switch (term) {
+      | Prod(es) => TupleEntry.Literal(es)
+      | Path(Literal(_)) => Literal([])
+      /* Paths to values already have their type. */
+      | _ => Typed
+      };
+    let infer = TupleEntry.may_add_labels(source);
+    let lift =
+      infer
+        ? LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input) : None;
+    switch (lift) {
+    | Some((_, name, ty)) =>
+      Typ.temp(Prod([TupleEntry.labeled(name, argument(ctx, ty, x))]))
+    | None =>
+      switch (term) {
+      | Prod(es) =>
+        let (es, tys) =
+          MatchedTyp.prod(ctx, es, TupleEntry.claim_at(source), input);
+        wrap(
+          Prod(
+            List.map2_exn(
+              es,
+              tys,
+              ~f=(e, ty) => {
+                let e =
+                  TupleEntry.map(argument(ctx, TupleEntry.value(ty)), e);
+                infer ? TupleEntry.with_inferred_label(ty, e) : e;
+              },
+            ),
+          ),
+        );
+      | Path(Literal(Int(_) as a)) when Option.is_some(ctx.use_mode) =>
+        let ana = MatchedTyp.atom(ctx, input);
+        switch (Operators.replace_literal(a, ana, ctx.use_mode)) {
+        | Ok(value) => wrap(Path(Literal(value)))
+        /* The expression judgement reports an unrepresentable integer. */
+        | Error(_) => x
+        };
+      | _ => x
+      }
     };
-  | _ => x
   };
 };
 
@@ -364,7 +397,14 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             let call = continue(ty);
             switch (Typ.written_term(call)) {
             | Path(Call(f, x)) =>
-              rewrap(Path(Call(f, argument(ctx, f, x))))
+              let input =
+                Typ.path_value_type(ctx, f)
+                |> Option.bind(~f=MatchedTyp.arrow(ctx))
+                |> Option.value_map(
+                     ~default=Typ.temp(Unknown(Internal)),
+                     ~f=fst,
+                   );
+              rewrap(Path(Call(f, argument(ctx, input, x))));
             | _ => call
             };
           | Rec(tp, body) =>

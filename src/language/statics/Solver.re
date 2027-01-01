@@ -93,9 +93,20 @@ let fill = (ctx, answers: Id.Map.t(answer), ty) =>
   );
 let runtime = ty => Typ.replace_open((_, _) => gradual, ty);
 
+let hidden = (a: answer) => !List.is_empty(TypWalk.hidden_in(a.ty));
+let argument = (a: answer) => hidden(a) ? gradual : runtime(a.ty);
+
 /* One comparison can discover a link, or give a type to one end.
    Retain syntax sites even when several demands have equal types. */
+type projections = Id.Map.t(list(list(Grammar.type_part)));
+let visited = (paths, id, path) =>
+  Option.exists(
+    Id.Map.find(paths, id),
+    ~f=List.mem(~equal=Poly.equal, _, path),
+  );
+
 type demand = {
+  through: projections,
   at: Id.t,
   ctx: Ctx.t,
   ty: Typ.t,
@@ -113,6 +124,7 @@ type state =
 type cell = {
   key: (Id.t, list(Grammar.type_part)),
   mutable parent: option(cell),
+  mutable selects: bool,
   mutable size: int,
   mutable demands: list(demand),
   mutable open_demands: list((Typ.t, demand)),
@@ -269,6 +281,7 @@ let link = (compare, x, y) => {
       big.limits = Id.Map.set(big.limits, ~key, ~data)
     );
     big.size = big.size + small.size;
+    big.selects = big.selects || small.selects;
     List.iter(small.demands, ~f=d => give(compare, big, d));
   };
 };
@@ -288,7 +301,7 @@ let family_arguments = (ctx, left, right, ~record) =>
   | [] => ()
   };
 
-let collect = (literals, roots, facts) => {
+let collect = (literals, selected, roots, facts) => {
   let queue = Queue.create();
   let compare = compare_demands(literals, queue);
   let table = Hashtbl.Poly.create();
@@ -297,6 +310,7 @@ let collect = (literals, roots, facts) => {
       {
         key: (id, path),
         parent: None,
+        selects: visited(selected, id, path),
         size: 1,
         demands: [],
         open_demands: [],
@@ -331,6 +345,7 @@ let collect = (literals, roots, facts) => {
               compare,
               cell(id, prefix),
               {
+                through: Id.Map.empty,
                 ctx,
                 at,
                 ty,
@@ -360,14 +375,22 @@ let collect = (literals, roots, facts) => {
         | Unknown(p) when !Typ.is_dynamic(p) => ()
         /* All concrete heads, including visible names for abstract types. */
         | _ =>
-          give(
-            compare,
-            here,
-            {
-              ...source,
-              ty,
-            },
-          )
+          /* Descend only along simple paths. Crossing this part again
+             would grow the same demand indefinitely for T(a)=[T([a])].
+             The enclosing demands are already on their cells. resolve
+             detects the cycle there and retains other alternatives. */
+          if (!visited(source.through, id, path)) {
+            give(
+              compare,
+              here,
+              {
+                ...source,
+                through:
+                  Id.Map.add_multi(source.through, ~key=id, ~data=path),
+                ty,
+              },
+            );
+          }
         };
       };
     let on_limit = (~from_left, id, path) =>
@@ -384,11 +407,13 @@ let collect = (literals, roots, facts) => {
   List.iter(facts, ~f=({ at, ctx, left, right }: comparison) =>
     visit(
       {
+        through: Id.Map.empty,
         at,
         ctx,
         ty: left,
       },
       {
+        through: Id.Map.empty,
         at,
         ctx,
         ty: right,
@@ -402,16 +427,17 @@ let collect = (literals, roots, facts) => {
   (id, path) => find(cell(id, path));
 };
 
+/* Pick a representative of equal spellings in the same order
+   every time, before eliminating duplicates. */
+let ordered = ts =>
+  List.sort(ts, ~compare=(a, b) =>
+    String.compare(Typ.pretty_print(a), Typ.pretty_print(b))
+  );
+
 /* Keep the refinements of maximal compatible subsets. A candidate that
    says less might still fit an incoming demand that a refinement rejects,
    so retain it until every demand has been considered. */
 let alternatives = (ctx, tys) => {
-  /* Pick a representative of equal spellings in the same order
-     every time, before eliminating duplicates. */
-  let ordered = ts =>
-    List.sort(ts, ~compare=(a, b) =>
-      String.compare(Typ.pretty_print(a), Typ.pretty_print(b))
-    );
   let add = (set, ty) =>
     List.exists(set, ~f=Typ.equal_up_to_aliases(ctx, ty))
       ? set : [ty, ...set];
@@ -432,12 +458,14 @@ let alternatives = (ctx, tys) => {
   ordered(List.filter(choices, ~f=maximal));
 };
 
-/* Leaving the scope is the same operation used by a let body. A hidden
-   path that would retain a local module is not an insertable type. */
+/* A branch vector survives the join. A local name that would
+   escape the unit in any other way still fails the scope check. */
 let export = (at_binder, inner, outer, ty) => {
   let in_scope = t =>
     !Typ.needs_owner(t)
-    && List.is_empty(TypWalk.hidden_in(t))
+    && List.for_all(TypWalk.hidden_in(t), ~f=(it: Grammar.hidden(_)) =>
+         Thing.is_vector(it.thing)
+       )
     && List.for_all(Typ.free_vars(t), ~f=Typ.is_bound(outer));
   if (in_scope(ty)) {
     Some(ty);
@@ -625,6 +653,10 @@ let common = (site, ctx, types) => {
       | None =>
         switch (common_parts(site, ctx, ts, ~column=recur)) {
         | Some(t) => t
+        /* Two seals of the same missing module can expose different
+           members. They still have the common signature { ? }. The
+           full signatures remain on the individual uses. */
+        | None when List.for_all(ts, ~f=Typ.is_module(ctx)) => Typ.any_module
         | None =>
           switch (common_poly(ctx, ts, ~under)) {
           | Some(t) => t
@@ -679,6 +711,41 @@ let from_neighbors = (ctx, literals, ds: list(demand)) =>
       )
     };
   };
+
+/* An open tuple selected by name cannot commit to the absence
+   of labels just because a literal was written positionally. */
+let open_labels = (ctx, literals, ds: list(demand)) => {
+  let entries =
+    List.filter_map(ds, ~f=d =>
+      switch (Typ.view(ctx, d.ty)) {
+      | Prod(es)
+          when
+            Id.Set.mem(literals, d.at)
+            && TupleEntry.may_add_labels(Literal(es)) =>
+        Some(es)
+      /* A single fixed source settles whether the fields carry labels. */
+      | _ => None
+      }
+    );
+  switch (
+    List.map2(ds, entries, ~f=(d, es) =>
+      {
+        ...d,
+        ty:
+          Typ.temp(
+            Prod(
+              List.map(es, ~f=e =>
+                TupleEntry.labeled_with(EmptyHole, TupleEntry.value(e))
+              ),
+            ),
+          ),
+      }
+    )
+  ) {
+  | Ok(opened) => opened
+  | Unequal_lengths => ds
+  };
+};
 
 /* A call of a polymorphic result needs an instance of its own. Once
    the head is known, replay checks that call. Only its synthetic arrow
@@ -783,6 +850,114 @@ let combinations = (get, ty, children) =>
     )
   );
 
+/* [X|Y] can complete [X|·], [W|Y] cannot. Of the places in
+   that vector only a binder at this hole can supply a spelling.
+   Equal paths are one solution, even in several tuple positions. */
+let rec spellings = (ctx, thing: Thing.t) =>
+  switch (thing) {
+  | One(name) =>
+    Option.is_some(Ctx.lookup_var_named(ctx, name))
+      ? [Typ.temp(Var(name))] : []
+  | Some_hidden => []
+  | Vector(_, entries) =>
+    List.concat_map(List.filter_opt(entries), ~f=spellings(ctx))
+  };
+/* A vector can appear in more than one member. Follow the
+   enclosing joins once per distinct identity. */
+let requirements = (continued, thing) => {
+  let seen = ref(Ctx.TyVarMap.empty);
+  let rec visit = (acc, item) => {
+    let name = Thing.name(item);
+    if (Ctx.TyVarMap.mem(seen^, name)) {
+      acc;
+    } else {
+      seen := Ctx.TyVarMap.set(seen^, ~key=name, ~data=());
+      switch (Ctx.TyVarMap.find(continued, name)) {
+      | Some(more) => List.fold(more, ~init=acc, ~f=visit)
+      | None => [item, ...acc]
+      };
+    };
+  };
+  visit([], thing);
+};
+
+let owners = (joined, continued, ctx, it: Grammar.hidden(_)) => {
+  let needed = requirements(continued, it.thing);
+  List.concat_map(
+    needed,
+    ~f=key => {
+      let places =
+        switch (key) {
+        | Vector(branching, _) =>
+          Option.value_map(
+            Id.Map.find(joined, branching),
+            ~default=[],
+            ~f=Known.paths,
+          )
+        | One(_)
+        | Some_hidden => []
+        };
+      List.concat_map(places, ~f=TypWalk.hidden_in)
+      |> List.concat_map(~f=(owner: Grammar.hidden(_)) =>
+           switch (owner.thing) {
+           | Vector(_)
+               when
+                 List.for_all(needed, ~f=req =>
+                   Option.exists(
+                     Thing.union(req, owner.thing),
+                     ~f=Thing.equal(owner.thing),
+                   )
+                 ) =>
+             spellings(ctx, owner.thing)
+           | Vector(_)
+           | One(_)
+           | Some_hidden => []
+           }
+         );
+    },
+  )
+  |> List.fold(~init=[], ~f=(acc, p) =>
+       List.exists(acc, ~f=q =>
+         switch (Compare.paths(ctx, p, q)) {
+         | Yes(by_a_hole) => !Lazy.force(by_a_hole)
+         | No
+         | Stopped => false
+         }
+       )
+         ? acc : [p, ...acc]
+     );
+};
+
+/* One choice per distinct hidden owner. Delay the product, as
+   for conflicts in different children of a demand. */
+let at_branch = (joined, continued, ctx, ty, sources) => {
+  let parts =
+    List.map(TypWalk.hidden_in(ty), ~f=it =>
+      (it.name, owners(joined, continued, ctx, it))
+    );
+  let replace = (ty, name, value) =>
+    Typ.at_places(x => Option.some_if(TyVar.equal(x, name), value), ty);
+  if (List.exists(parts, ~f=p => List.is_empty(snd(p)))) {
+    solved(ty, sources);
+  } else if (List.exists(parts, ~f=p => List.length(snd(p)) > 1)) {
+    let choices =
+      lazy(
+        List.fold(parts, ~init=[ty], ~f=(ts, (name, paths)) =>
+          List.concat_map(ts, ~f=t => List.map(paths, ~f=replace(t, name)))
+        )
+        |> ordered
+      );
+    failed(Disagreement, choices, sources);
+  } else {
+    solved(
+      List.fold(parts, ~init=ty, ~f=(t, (name, ps)) =>
+        replace(t, name, List.hd_exn(ps))
+      ),
+      sources,
+    );
+  };
+};
+
 let expand = (export, get, resolve, ctx, d: demand) => {
   let children = ref([]);
   let sources = ref([]);
@@ -827,8 +1002,17 @@ let expand = (export, get, resolve, ctx, d: demand) => {
   };
 };
 
-let solve = (~at_binder=(_, ty) => ty, ~literals=Id.Set.empty, roots, facts) => {
-  let get = collect(literals, roots, facts);
+let solve =
+    (
+      ~at_binder=(_, ty) => ty,
+      ~literals=Id.Set.empty,
+      ~joined=Id.Map.empty,
+      ~continued=Ctx.TyVarMap.empty,
+      ~selected=Id.Map.empty,
+      roots,
+      facts,
+    ) => {
+  let get = collect(literals, selected, roots, facts);
   let rec resolve = (ctx, c) =>
     switch (c.state) {
     | Done(scope, result) when phys_equal(ctx, scope) => result
@@ -846,6 +1030,7 @@ let solve = (~at_binder=(_, ty) => ty, ~literals=Id.Set.empty, roots, facts) => 
               literals,
               at_head(ctx, List.map(ds, ~f=in_context(ctx))),
             );
+          let ds = c.selects ? open_labels(ctx, literals, ds) : ds;
           settle(
             ctx,
             List.map(ds, ~f=expand(export(at_binder), get, resolve, ctx)),
@@ -898,6 +1083,11 @@ let solve = (~at_binder=(_, ty) => ty, ~literals=Id.Set.empty, roots, facts) => 
             List.map(ids, ~f=i => resolve(ctx, get(i, []))),
           )
         };
+      let result =
+        switch (result.problem) {
+        | None => at_branch(joined, continued, ctx, result.ty, result.sources)
+        | Some(_) => result
+        };
       {
         site,
         place,
@@ -905,7 +1095,16 @@ let solve = (~at_binder=(_, ty) => ty, ~literals=Id.Set.empty, roots, facts) => 
         sources: result.sources,
         conflict: result.problem,
         choices:
-          Option.is_some(result.problem) ? result.possible : (lazy([])),
+          switch (result.problem) {
+          | None => lazy([])
+          /* A vector is a solution, never an insertion choice. */
+          | Some(_) =>
+            lazy(
+              List.filter(Lazy.force(result.possible), ~f=t =>
+                List.is_empty(TypWalk.hidden_in(t))
+              )
+            )
+          },
       };
     },
   );

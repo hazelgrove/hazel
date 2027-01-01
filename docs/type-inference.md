@@ -41,6 +41,19 @@ type `X.T` to `id` gives `id@<X.T>`, even if the module implements `T`
 with an integer. A type parameter bound inside a callback cannot be used
 as an argument outside that binder.
 
+If only one branch has a list element of a local abstract type, the
+other branch can supply an empty list. Its element has a hidden solution
+at the join. The argument stays gradual and the ordinary branch cast
+checks the value. Using an element as an integer still needs evidence
+that its type is `Int`.
+
+Returning the module alongside the list can supply a spelling inside
+the branch. For example, suppose one branch defines `X` and returns
+`(X, X, [X.x])`, where `X.x` has type `X.T`. If the other defines
+`Y` and returns `(Y, Y, [])`, the element type there is `Y.T`. Returning
+`(Y, Z, [])` with distinct modules gives a conflict at `[]`, with
+choices `Y.T` and `Z.T`.
+
 ## Which checks share answers
 
 Outside a function, each definition closes before the next. In
@@ -119,6 +132,9 @@ does not enumerate combinations of independent conflicts.
 * A conflict marks the origin, even for a mismatch between arguments and
   an expected result. The elaboration uses a gradual type at the conflict.
   An expression hole always remains an empty expression.
+* `Solver.hidden(answer)` identifies a solution without a name here.
+  Its type and sources are available for inspection. Use
+  `Solver.argument(answer)` at the insertion site.
 * The map preserves sharing of open parts. `Solver.runtime` erases them for
   execution. An open part is no reason to report an error.
 
