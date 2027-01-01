@@ -238,6 +238,55 @@ let toggling_a_probe_focuses_the_editor = () => {
   check(int, "probe removed", 0, List.length(z.refractors.manuals));
 };
 
+/* The caret beside + indicates a number even when the sum's sample
+   owns the keyboard. The shortcut must remove the sum's probe. */
+let focused_operator = () => {
+  let was = FocusEffect.scheduled^;
+  Exn.protect(
+    ~finally=() => FocusEffect.scheduled := was,
+    ~f=
+      () => {
+        let z =
+          Test_Editing.perform(
+            Test_Editing.parse_zipper("1+2¦"),
+            [
+              Select(All),
+              Probe(ToggleManual),
+              Project(Focus(0, Probe, None)),
+            ],
+          );
+        let (id, _) = List.hd_exn(z.refractors.manuals);
+        let probe =
+          Js.Unsafe.fun_call(
+            Js.Unsafe.eval_string(
+              {|(id => ({
+          closest() { return this; },
+          getAttribute(name) { return name === "data-probe-id" ? id : null; }
+        }))|},
+            ),
+            [|Js.Unsafe.inject(Js.string(Util.Id.to_string(id)))|],
+          );
+        let updates =
+          FakePage.with_props(
+            FakePage.document(), [("activeElement", probe)], () =>
+            Test_Keyboard.run_from_page(Probe)
+          );
+        switch (updates) {
+        | [Editors(Scratch(CellAction(MainEditor(Perform(action)))))] =>
+          let z = Test_Editing.perform(z, [action]);
+          check(
+            int,
+            "no neighboring probe",
+            0,
+            List.length(z.refractors.manuals),
+          );
+        /* Only one edit in the active scratchpad can toggle this probe. */
+        | _ => fail("expected a single probe edit")
+        };
+      },
+  );
+};
+
 /* A palette with every action on the key [overrides] and the defaults give */
 let palette = (~overrides=[], ()): Test_PaletteHotkeys.palette => {
   let palette = Test_PaletteHotkeys.mk_palette();
@@ -293,6 +342,7 @@ let tests = [
         `Quick,
         toggling_a_probe_focuses_the_editor,
       ),
+      test_case("the focused sum loses its probe", `Quick, focused_operator),
       test_case(
         "the palette runs what makes sense in a probe",
         `Quick,

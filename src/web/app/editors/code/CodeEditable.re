@@ -99,7 +99,11 @@ module Update = {
    * waits for. */
   let reads_term_info = (action: Action.t): bool =>
     switch (action) {
-    | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
+    | Probe(
+        ToggleManual | ToggleFocused(_) | ToggleAuto | ToggleStatics |
+        StepInto(_) |
+        Pin(_),
+      )
     | Introduce
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
@@ -335,7 +339,19 @@ module Selection = {
            ~action=action(Project(SetIndicated(Specific(Fold)))),
            Fold,
          ),
-         of_shortcut(~action=action(Probe(ToggleManual)), Probe),
+         /* Focus can change after the palette was built. A focused probe
+            can belong to a term no caret indicates, such as + in 1+2. */
+         of_shortcut(
+           ~action=
+             Effect.bind(
+               Effect.of_sync_fun(JsUtil.focused_probe_id, ()),
+               ~f=
+                 fun
+                 | None => action(Probe(ToggleManual))
+                 | Some(id) => action(Probe(ToggleFocused(id))),
+             ),
+           Probe,
+         ),
          of_shortcut(~action=action(Probe(ToggleStatics)), Statics),
          of_shortcut(
            ~action=action(Project(SetIndicated(ChooseLivelit))),

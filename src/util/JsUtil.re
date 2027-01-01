@@ -1039,6 +1039,23 @@ let from = (selector: string, evt: Js.t(#Dom_html.event)): bool =>
 
 let from_probe = evt => from(probe_selector, evt);
 
+let closest = (el: Js.t(Dom_html.element), selector: string) =>
+  Js.Opt.to_option(el##closest(Js.string(selector)));
+
+let focused_probe = () => {
+  open OptUtil.Syntax;
+  let* doc = Js.Optdef.to_option(Js.Unsafe.global##.document);
+  let* active = Js.Opt.to_option(doc##.activeElement);
+  closest(active, probe_selector);
+};
+
+let probe_id = el =>
+  el##getAttribute(Js.string("data-probe-id"))
+  |> Js.Opt.to_option
+  |> Option.bind(~f=s => Id.of_string(Js.to_string(s)));
+
+let focused_probe_id = () => Option.bind(focused_probe(), ~f=probe_id);
+
 /* A color's text field: what is typed there is in the program only once it is
    entered. */
 let color_text_selector = ".cp-text";
@@ -1086,11 +1103,7 @@ let navigate_probes =
     )
     : option(Id.t) => {
   open OptUtil.Syntax;
-  let closest = (el: Js.t(Dom_html.element), selector: string) =>
-    Js.Opt.to_option(el##closest(Js.string(selector)));
-  let* current =
-    Js.Opt.to_option(Dom_html.document##.activeElement)
-    |> Option.bind(~f=closest(_, probe_selector));
+  let* current = focused_probe();
   let* editor = closest(current, ".code-editor");
   let elements = editor##querySelectorAll(Js.string(probe_selector));
   let len = elements##.length;
@@ -1159,9 +1172,7 @@ let navigate_probes =
       Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
     );
     scroll_vertically_into_view_ancestors(Js.Unsafe.coerce(el));
-    let probe_id_str =
-      el##getAttribute(Js.string("data-probe-id")) |> Js.Opt.to_option;
-    Option.bind(probe_id_str, ~f=s => Id.of_string(Js.to_string(s)));
+    probe_id(el);
   | None => None
   };
 };
