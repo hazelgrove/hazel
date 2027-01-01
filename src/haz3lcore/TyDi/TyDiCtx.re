@@ -374,17 +374,6 @@ type type_ap_step = {
 let type_application =
     (info_map: Statics.Map.t, info: Info.typ)
     : (list(type_ap_step), TypExpectation.t) => {
-  let slot_kinds_of = (arg: Typ.t) =>
-    List.map(TypDeferral.slots(arg), ~f=slot =>
-      TypDeferral.is_deferral(slot)
-        ? None
-        : Some(
-            Option.value(
-              Statics.Map.kind_of(info_map, slot),
-              ~default=TypKind.Unknown,
-            ),
-          )
-    );
   let rec go = (child_id, expects, aps, ancestors) =>
     switch (ancestors) {
     | [] => (List.rev(aps), expects)
@@ -411,7 +400,8 @@ let type_application =
           };
         let step = {
           arg: arg_ty,
-          slot_kinds: slot_kinds_of(arg),
+          slot_kinds:
+            Kinding.slot_kinds(~known=Statics.Map.kind_of(info_map), arg),
         };
         go(Typ.rep_id(parent.user_term), expects, [step, ...aps], rest);
       /* Any other parent (including an application where child_id is an
