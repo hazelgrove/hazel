@@ -1147,36 +1147,17 @@ module Selection = {
     | TextBox;
 
   let clamp = (~selection: t, model: Model.t): t =>
-    switch (selection) {
-    | Drv(s) =>
-      switch (List.nth_exn(model.scratchpads, model.current).kind) {
-      | Drv(m) =>
-        Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
-      | Code(_) => selection
-      }
-    /* A switch or a run can remove the selected drawer. */
-    | Cell(Result(ProbeSteps(span, _))) =>
-      switch (List.nth_exn(model.scratchpads, model.current).kind) {
-      | Code({ editor, _ })
-          when
-            Option.exists(editor.editor.editor.syntax.drawers.steps, ~f=d =>
-              Language.Sample.equal_span_ref(d.content, span)
-            ) => selection
-      | _ => Cell(MainEditor)
-      }
-    | Cell(Result(Theorems((id, _)))) =>
-      switch (List.nth_exn(model.scratchpads, model.current).kind) {
-      | Code({ editor, _ })
-          when
-            List.mem(
-              CellEditor.Model.mounted_proofs(editor),
-              id,
-              ~equal=Util.Id.equal,
-            ) => selection
-      | _ => Cell(MainEditor)
-      }
-    | Cell(_)
-    | TextBox => selection
+    switch (selection, List.nth_exn(model.scratchpads, model.current).kind) {
+    | (Drv(s), Drv(m)) =>
+      Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
+    | (Cell(s), Code({ editor, _ })) =>
+      Cell(CellEditor.Selection.clamp(~drawers=true, ~selection=s, editor))
+    /* Switching from a Code drawer to a Drv slide: move to the Drv's editor. */
+    | (Cell(Result(_)), Drv(m)) =>
+      Drv(InCell(m.pos, CellEditor.Selection.MainEditor))
+    | (Cell(MainEditor), Drv(_))
+    | (Drv(_), Code(_))
+    | (TextBox, Code(_) | Drv(_)) => selection
     };
 
   let get_cursor_info =

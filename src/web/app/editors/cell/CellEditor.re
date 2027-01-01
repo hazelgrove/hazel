@@ -305,6 +305,24 @@ module Selection = {
     | MainEditor
     | Result(EvalResult.Selection.t);
 
+  /* A slide switch, close action, or new run can remove the selected drawer. */
+  let clamp = (~drawers=false, ~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | MainEditor
+    | Result(Evaluation(_) | Stepper(_)) => selection
+    | Result(ProbeSteps(span, _)) =>
+      Option.exists(model.editor.editor.syntax.drawers.steps, ~f=d =>
+        Language.Sample.equal_span_ref(d.content, span)
+      )
+        ? selection : MainEditor
+    | Result(Theorems((id, _))) =>
+      let alive =
+        drawers
+          ? List.mem(Model.mounted_proofs(model), id, ~equal=Util.Id.equal)
+          : Option.is_some(Theorems.Model.visible(id, model.result.theorems));
+      alive ? selection : MainEditor;
+    };
+
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {

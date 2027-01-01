@@ -102,13 +102,35 @@ let keeps_drawer =
         check(int, label ++ ": its rows in the code", 9, reserved(model));
         model;
       };
-      act(DrawerRows(owner, 9), opened)
-      |> kept("measured")
-      |> act(ResultAction(ProbeStepperAction(StepForward(0))))
-      |> kept("after a step")
-      |> act(MainEditor(Perform(Move(Local(Left, ByChar)))))
-      |> kept("after a caret move")
-      |> ignore;
+      let after_move =
+        act(DrawerRows(owner, 9), opened)
+        |> kept("measured")
+        |> act(ResultAction(ProbeStepperAction(StepForward(0))))
+        |> kept("after a step")
+        |> act(MainEditor(Perform(Move(Local(Left, ByChar)))))
+        |> kept("after a caret move");
+      let span = Language.Sample.ref_of_sample(sample);
+      let focused =
+        Cell.Selection.Result(EvalResult.Selection.ProbeSteps(span, Here()));
+      check(
+        bool,
+        "focused steps drawer stays selected while open",
+        true,
+        Poly.equal(
+          focused,
+          Cell.Selection.clamp(~selection=focused, cell(after_move)),
+        ),
+      );
+      let closed = act(MainEditor(Perform(Probe(HideSteps))), after_move);
+      check(
+        bool,
+        "closing steps drawer clamps selection back to MainEditor",
+        true,
+        Poly.equal(
+          Cell.Selection.MainEditor,
+          Cell.Selection.clamp(~selection=focused, cell(closed)),
+        ),
+      );
     },
   );
 };
@@ -192,11 +214,43 @@ let derivation = () =>
         ),
   );
 
+let scratch_code_to_drv_clamp = () => {
+  let drv = ScratchMode.Scratchpad.blank_drv(~settings=settings.core, "drv");
+  let model =
+    ScratchMode.Model.{
+      current: 0,
+      scratchpads: [drv],
+    };
+  let span =
+    Language.Sample.{
+      probe_id: Id.mk(),
+      stack: [],
+      opened: None,
+    };
+  let sel =
+    ScratchMode.Selection.Cell(
+      Cell.Selection.Result(EvalResult.Selection.ProbeSteps(span, Here())),
+    );
+  switch (ScratchMode.Selection.clamp(~selection=sel, model)) {
+  | Drv(InCell(_, MainEditor)) => ()
+  | other =>
+    failf(
+      "expected Drv(InCell(_, MainEditor)), got %s",
+      ScratchMode.Selection.show(other),
+    )
+  };
+};
+
 let tests = (
   "ExerciseDrawers",
   [
     test_case("steps in a code exercise", `Quick, code_exercise),
     test_case("steps in a tutorial", `Quick, tutorial),
     test_case("steps in a derivation exercise", `Quick, derivation),
+    test_case(
+      "clamping a Code drawer selection on a Drv slide moves to Drv MainEditor",
+      `Quick,
+      scratch_code_to_drv_clamp,
+    ),
   ],
 );

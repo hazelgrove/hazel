@@ -514,28 +514,23 @@ module Selection = {
 
   /* A tree edit can remove a cell, and a new result can remove a drawer. */
   let clamp = (~selection: t, editors: Model.t): t =>
-    switch (selection) {
-    | Scratch(s) =>
-      switch (editors) {
-      | Scratch(m)
-      | Documentation(m) =>
-        Scratch(ScratchMode.Selection.clamp(~selection=s, m))
-      | Config(_)
-      | Tutorial(_)
-      | Exercises(_) => selection
-      }
-    | Exercises(s) =>
-      switch (editors) {
-      | Exercises(m) =>
-        Exercises(ExercisesMode.Selection.clamp(~selection=s, m))
-      | Scratch(_)
-      | Documentation(_)
-      | Config(_)
-      | Tutorial(_) => selection
-      }
-    | Tutorial(_)
-    | Configuration(_)
-    | Assistant => selection
+    switch (selection, editors) {
+    | (Scratch(s), Scratch(m) | Documentation(m)) =>
+      Scratch(ScratchMode.Selection.clamp(~selection=s, m))
+    | (Exercises(s), Exercises(m)) =>
+      Exercises(ExercisesMode.Selection.clamp(~selection=s, m))
+    | (Tutorial(s), Tutorial(m)) =>
+      Tutorial(TutorialsMode.Selection.clamp(~selection=s, m))
+    | (Configuration(s), Config(m)) =>
+      Configuration(ConfigurationMode.Selection.clamp(~selection=s, m))
+    | (Scratch(_), Config(_) | Tutorial(_) | Exercises(_))
+    | (Exercises(_), Scratch(_) | Documentation(_) | Config(_) | Tutorial(_))
+    | (Tutorial(_), Scratch(_) | Documentation(_) | Config(_) | Exercises(_))
+    | (
+        Configuration(_),
+        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_),
+      )
+    | (Assistant, _) => selection
     };
 
   let get_cursor_info =

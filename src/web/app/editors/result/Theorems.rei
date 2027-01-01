@@ -21,6 +21,7 @@ module Model: {
   let init: t;
   let persist: t => persistent;
   let unpersist: persistent => t;
+  let visible: (Language.Id.t, t) => option(theorem);
   /* (proven, all) */
   let get_score: (~ids: list(Language.Id.t)=?, t) => option((float, float));
 };

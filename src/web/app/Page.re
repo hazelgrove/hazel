@@ -572,15 +572,69 @@ module Update = {
     };
   };
 
+  let is_result_selection = (selection: Editors.Selection.t): bool =>
+    switch (selection) {
+    | Scratch(Cell(Result(_)) | Drv(InCell(_, Result(_))))
+    | Tutorial(Cell(_, Result(_)))
+    | Configuration(Cell(Result(_)))
+    | Exercises(
+        Code(Cell(_, Result(_))) | Derivation(InCell(_, Result(_))) |
+        TheoremExercise(
+          Prelude(Result(_)) | Lemmas(Result(_)) | Theorem(Result(_)),
+        ),
+      ) =>
+      true
+    | Scratch(
+        Cell(MainEditor) | Drv(InCell(_, MainEditor) | TextBox) | TextBox,
+      )
+    | Tutorial(Cell(_, MainEditor) | TextBox)
+    | Configuration(Cell(MainEditor) | TextBox)
+    | Exercises(
+        Code(Cell(_, MainEditor) | TextBox) |
+        Derivation(InCell(_, MainEditor) | TextBox) |
+        TheoremExercise(
+          Prelude(MainEditor) | Lemmas(MainEditor) | Theorem(MainEditor) |
+          TextBox,
+        ),
+      )
+    | Assistant => false
+    };
+
+  let is_main_editor_selection = (selection: Editors.Selection.t): bool =>
+    switch (selection) {
+    | Scratch(Cell(MainEditor) | Drv(InCell(_, MainEditor)))
+    | Tutorial(Cell(_, MainEditor))
+    | Configuration(Cell(MainEditor))
+    | Exercises(
+        Code(Cell(_, MainEditor)) | Derivation(InCell(_, MainEditor)) |
+        TheoremExercise(
+          Prelude(MainEditor) | Lemmas(MainEditor) | Theorem(MainEditor),
+        ),
+      ) =>
+      true
+    | Scratch(
+        Cell(Result(_)) | Drv(InCell(_, Result(_)) | TextBox) | TextBox,
+      )
+    | Tutorial(Cell(_, Result(_)) | TextBox)
+    | Configuration(Cell(Result(_)) | TextBox)
+    | Exercises(
+        Code(Cell(_, Result(_)) | TextBox) |
+        Derivation(InCell(_, Result(_)) | TextBox) |
+        TheoremExercise(
+          Prelude(Result(_)) | Lemmas(Result(_)) | Theorem(Result(_)) |
+          TextBox,
+        ),
+      )
+    | Assistant => false
+    };
+
   /* A change of slide can remove the focused drawer during update,
      a new result during calculate. In either case the browser loses
      its focus when the drawer goes. Give it to the new editor. */
   let clamp_selection = (selection, editors) => {
     let active = Editors.Selection.clamp(~selection, editors);
-    switch (selection, active) {
-    | (Scratch(Cell(Result(_))), Scratch(Cell(MainEditor))) =>
-      Haz3lcore.FocusEffect.schedule_editor()
-    | _ => ()
+    if (is_result_selection(selection) && is_main_editor_selection(active)) {
+      Haz3lcore.FocusEffect.schedule_editor();
     };
     active;
   };
@@ -654,11 +708,8 @@ module Update = {
         );
       /* Only drawers can disappear during the calculation. */
       let selection =
-        switch (model.selection) {
-        | Scratch(Cell(Result(_))) =>
-          clamp_selection(model.selection, editors)
-        | selection => selection
-        };
+        is_result_selection(model.selection)
+          ? clamp_selection(model.selection, editors) : model.selection;
       /* Compute cursor info against the POST-calculate editors: some modes
          (e.g. CodeExerciseMode, DerivationExerciseMode) only resync their
          stitched `cells` during calculate, not during update. Reading cursor

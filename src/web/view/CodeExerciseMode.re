@@ -519,6 +519,16 @@ module Selection = {
     | Cell(CodeExercise.pos, CellEditor.Selection.t)
     | TextBox;
 
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | TextBox => TextBox
+    | Cell(pos, s) =>
+      switch (CodeExercise.get_stitched(pos, model.cells)) {
+      | cell => Cell(pos, CellEditor.Selection.clamp(~selection=s, cell))
+      | exception (Failure(_)) => Cell(pos, CellEditor.Selection.MainEditor)
+      }
+    };
+
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {

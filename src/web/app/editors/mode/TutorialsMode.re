@@ -347,6 +347,8 @@ module Selection = {
   open Cursor;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = TutorialMode.Selection.t;
+  let clamp = (~selection: t, model: Model.t): t =>
+    TutorialMode.Selection.clamp(~selection, Model.get_current(model));
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {
