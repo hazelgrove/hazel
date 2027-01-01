@@ -646,6 +646,37 @@ let equality_with =
     | (DrvQuote(_, _), _) => false
     };
   }
+  /* The head of a type declaration: `T` or `T(a, b)`. [type_alpha] governs
+     whether `T` itself may be renamed; its parameters follow the enclosing
+     [type_alpha] setting and are returned separately from `T` so callers
+     can scope them to this declaration only. */
+  and type_head =
+      (~type_alpha as name_alpha: bool, tp1: TPat.t, tp2: TPat.t)
+      : option((Alphas.t(TyVar.t), Alphas.t(TyVar.t))) =>
+    switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
+    | _ when differs(tp1, tp2) => None
+    | (Parens(tp1), _) when ignore_parens =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (_, Parens(tp2)) when ignore_parens =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (Parens(tp1), Parens(tp2)) =>
+      type_head(~type_alpha=name_alpha, tp1, tp2)
+    | (Nonrec(a), Nonrec(b)) => type_head(~type_alpha=name_alpha, a, b)
+    | (Param(name1, ps1), Param(name2, ps2)) =>
+      open OptUtil.Syntax;
+      let* name = tpat(~type_alpha=name_alpha, name1, name2);
+      let+ params = tpats(~type_alpha, ps1, ps2);
+      (name, params);
+    /* Without a parameter list on both sides, the whole head is the name. */
+    | (
+        Nonrec(_) | Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) |
+        EmptyHole |
+        MultiHole(_),
+        _,
+      ) =>
+      tpat(~type_alpha=name_alpha, tp1, tp2)
+      |> Option.map(~f=name => (name, Alphas.empty))
+    }
   /* A type definition `type T(a, b) = t`: [T] scopes over [t] and over what
      follows the definition, the parameters over [t] alone, where they shadow
      [T]. Gives what [T] is bound to when the two are equal.
@@ -662,29 +693,7 @@ let equality_with =
         (tp2: TPat.t, t2: Typ.t),
       )
       : option(Alphas.t(TyVar.t)) => {
-    let rec head = (tp1: TPat.t, tp2: TPat.t) =>
-      switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
-      | _ when differs(tp1, tp2) => None
-      | (Parens(tp1), _) when ignore_parens => head(tp1, tp2)
-      | (_, Parens(tp2)) when ignore_parens => head(tp1, tp2)
-      | (Parens(tp1), Parens(tp2)) => head(tp1, tp2)
-      | (Nonrec(a), Nonrec(b)) => head(a, b)
-      | (Param(name1, ps1), Param(name2, ps2)) =>
-        open OptUtil.Syntax;
-        let* name = tpat(~type_alpha=name_alpha, name1, name2);
-        let+ params = tpats(~type_alpha, ps1, ps2);
-        (name, params);
-      /* Without a parameter list on both sides, the whole head is the name. */
-      | (
-          Nonrec(_) | Parens(_) | Param(_) | Var(_) | Tuple(_) | Invalid(_) |
-          EmptyHole |
-          MultiHole(_),
-          _,
-        ) =>
-        tpat(~type_alpha=name_alpha, tp1, tp2)
-        |> Option.map(~f=name => (name, Alphas.empty))
-      };
-    switch (head(tp1, tp2)) {
+    switch (type_head(~type_alpha=name_alpha, tp1, tp2)) {
     | Some((name, params)) =>
       let left = TPat.in_previous_scope(tp1, t1);
       let right = TPat.in_previous_scope(tp2, t2);
@@ -1388,7 +1397,7 @@ let equality_with =
       |> binds_nothing
     | (SigLet(_), _) => None
     | (SigType(tp1, None), SigType(tp2, None)) =>
-      tpat(~type_alpha=false, tp1, tp2)
+      type_head(~type_alpha=false, tp1, tp2) |> Option.map(~f=fst)
     | (SigType(tp1, Some(t1)), SigType(tp2, Some(t2))) =>
       type_def(
         ~forward,

@@ -453,49 +453,48 @@ let apart =
       let (inside, p, _) = parameters(scope, tp);
       (inside, p);
     };
+    /* Start with the first declaration of each name. As we walk the
+       items, a preceding declaration takes priority over a later one. */
+    let ahead = (~member, ~sibling=?, scope, heads) => {
+      let all =
+        List.fold_right(heads, ~init=scope, ~f=(tp, scope) =>
+          switch (TPat.alias_head(tp)) {
+          | Some((x, head, _)) =>
+            add(
+              scope,
+              bind(~member, ~sibling?, ~site=TPat.declared_name(head, x), x),
+            )
+          | None => scope
+          }
+        );
+      ref(all.types);
+    };
     /* The head is in scope in the definition and below the item. The
        parameters belong to the definition alone. */
-    let ahead = (~member, ~sibling=?, scope, heads) =>
-      List.fold(heads, ~init=scope, ~f=(scope, tp) =>
-        switch (TPat.alias_head(tp)) {
-        | Some((x, head, _)) =>
-          add(
-            scope,
-            bind(
-              ~member,
-              ~sibling?,
-              ~site=TyVar.named_at(x, TPat.rep_id(head)),
-              x,
-            ),
-          )
-        | None => scope
-        }
-      ).
-        types;
     let declaration =
         (~member=?, ~sibling=?, ~future=?, ~previous=false, scope, tp: TPat.t) => {
       let rec head = (tp: TPat.t) =>
         switch (tp.term) {
         | Var(x) =>
-          let site = TyVar.named_at(x, TPat.rep_id(tp));
+          let site = TPat.declared_name(tp, x);
           let b = bind(~member?, ~sibling?, ~site, x);
           let below = add(scope, b);
           let inside =
-            previous
-              ? scope
-              : (
-                switch (future) {
-                | Some(types) =>
-                  add(
-                    {
-                      ...scope,
-                      types,
-                    },
-                    b,
-                  )
-                | None => below
-                }
-              );
+            switch (future) {
+            | Some(types) =>
+              let inside =
+                add(
+                  {
+                    ...scope,
+                    types: types^,
+                  },
+                  b,
+                );
+              types := inside.types;
+              inside;
+            | None => below
+            };
+          let inside = previous ? scope : inside;
           (below, inside, TPat.rename(TyVar.of_written(b.text), tp));
         | Param(p, ps) =>
           let (below, inside, p) = head(p);
