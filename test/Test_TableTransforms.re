@@ -205,6 +205,7 @@ let parse_table_tests = {
             false,
             has_invalid_typ(cell_a),
           )
+        /* Only the exact one-row, two-column fixture identifies cell a. */
         | _ => fail("expected 1x2 table for outer_scoped")
         };
       },
