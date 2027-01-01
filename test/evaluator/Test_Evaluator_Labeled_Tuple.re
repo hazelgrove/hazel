@@ -195,6 +195,8 @@ let singleton_lift_tests = [
           true,
           switch (v.term) {
           | Let(_) => true
+          /* The binding itself must still be waiting. Any other
+             outer form has lost that binding. */
           | _ => false
           },
         );
