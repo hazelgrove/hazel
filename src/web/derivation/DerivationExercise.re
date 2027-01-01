@@ -485,15 +485,14 @@ let stitch_term = (eds: p('a)): stitched(TermItem.t) => {
          ),
   };
 };
-/* Hits come from calculate re-stitching editors stitched a call or two
-   earlier (by of_spec or MapEditor's update, or by calculate itself as
-   worker results land), so 8 entries keep them. Keys hold whole exercises. */
-let stitch_term =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=8,
-    stitch_term,
-  );
+
+/* Stitched items carry their editors. A reset can build distinct editors
+   from the same zippers, so reuse only this exact set of editors. */
+let stitch_term = {
+  let cache = PhysMemo.create();
+  eds =>
+    PhysMemo.find_or_add(cache, eds, ~compute=() => stitch_term(eds));
+};
 
 let prelude_key = "prelude";
 let setup_key = "setup";
