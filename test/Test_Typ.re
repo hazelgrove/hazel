@@ -3515,6 +3515,17 @@ let sig_tests = {
           );
           check(
             string,
+            "an abstract member and a value of its type",
+            "{ type T; let x : T }",
+            Typ.pretty_print(
+              sg([
+                Sig.fresh(SigType(F.TPat.var("T"), None)),
+                sv("x", F.Typ.var("T")),
+              ]),
+            ),
+          );
+          check(
+            string,
             "closed members as they are",
             "{ type T = Int; let x : Int }",
             Typ.pretty_print(cs([st("T", ti), sv("x", ti)])),
