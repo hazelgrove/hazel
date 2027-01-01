@@ -1948,6 +1948,7 @@ let fast_typing_tests = {
   /* Statics know geo; then the binding is renamed and "e" typed
      after the "g", all before statics catch up. */
   let rename_geo = suffix => {
+    clear_debounce_timer();
     let move = (dir, m) =>
       Fn.apply_n_times(
         ~n=String.length(" = 1 in g"),
@@ -1958,7 +1959,21 @@ let fast_typing_tests = {
     |> type_fast("let geo = 1 in g")
     |> refresh_statics
     |> move(Left)
-    |> step(~statics_mode=Defer, Perform(Destruct(Local(Left, ByChar))))
+    |> (
+      m => {
+        /* The following caret moves are Normal. Keep the rename's
+           debounce pending until the explicit refresh. */
+        let statics_mode =
+          CodeWithStatics.StaticsDebounce.consume(
+            ~is_edited=true, ~schedule_refresh=() =>
+            ()
+          );
+        if (!StaticsMode.equal(statics_mode, Defer)) {
+          QCheck.Test.fail_report("rename must start with pending statics");
+        };
+        step(~statics_mode, Perform(Destruct(Local(Left, ByChar))), m);
+      }
+    )
     |> type_fast(suffix)
     |> move(Right)
     |> type_fast("e");
