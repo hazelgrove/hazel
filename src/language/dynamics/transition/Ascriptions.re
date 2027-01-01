@@ -1450,6 +1450,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
        `?`. */
     | (Module(items), Unknown(_)) when Mod.has_hole_item(items) =>
       Some(Asc(e, Typ.any_module) |> DHExp.fresh)
+    /* A pending extension is unknown to statics, but can ask for a
+       particular set of fields once its labels are filled. */
+    | (_, Unknown(_)) when Typ.has_label_hole(t) => None
     /* What else is cast to `?` stays as it is. */
     | (_, Unknown(_)) => Some(e)
     /* Two casts are one where they can be. The inner one may be

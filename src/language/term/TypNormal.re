@@ -243,7 +243,20 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       | (None, None) =>
         /* One object, whatever led to it. */
         let head = head(ctx, ty);
-        visit_in_steps(forms.made, head, () => parts(forms, ctx, head));
+        /* An extension waiting for a label still constrains a cast. Keep
+           the two operands with their names resolved. An ordinary hole
+           or an ill-formed extension still normalizes to an unknown. */
+        switch (seen.head, seen.stuck, List.last(seen.calls)) {
+        | (
+            Unknown(_),
+            None,
+            Some({ part: { form: Extend(_), _ }, _ } as c),
+          ) =>
+          let.trampoline pending =
+            out_parts(forms, ctx, typ_of(s, Closure(c)));
+          return(has_label_hole(pending) ? pending : head);
+        | _ => visit_in_steps(forms.made, head, () => parts(forms, ctx, head))
+        };
       };
     let.trampoline names =
       concat_in_steps(called(forms, ctx, s), seen.calls);
