@@ -14,7 +14,7 @@ let exercise : Exercise.t =
            { test_validation = 1; mutation_testing = 1; impl_grading = 2 };
          prelude =
            {
-             format = 3;
+             format = 4;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
@@ -22,12 +22,12 @@ let exercise : Exercise.t =
                 2af57678-102b-4438-ac42-17e459994d2e)(shape Convex)(spaces \
                 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text = "\194\191\n";
            };
          correct_impl =
            {
-             format = 3;
+             format = 4;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -134,7 +134,7 @@ let exercise : Exercise.t =
                 \")))))((Grout((id acbb5393-7a49-429b-8ad3-0d5172b56c63)(shape \
                 Convex)(spaces 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text =
                "let fib: Int -> Int =\n\
                \  fun x ->\n\
@@ -146,7 +146,7 @@ let exercise : Exercise.t =
            {
              tests =
                {
-                 format = 3;
+                 format = 4;
                  zipper =
                    "((selection((focus Left)(content())(mode \
                     Normal)(anchor_caret Outer)(smart_rounded \
@@ -154,7 +154,7 @@ let exercise : Exercise.t =
                     4b1de491-bcca-45eb-ac42-363ef5e29e4d)(shape Convex)(spaces \
                     0))))))(ancestors())))(caret \
                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                    -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                    -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                  backup_text = "\194\191\n";
                };
              required = 5;
@@ -162,7 +162,7 @@ let exercise : Exercise.t =
            };
          your_impl =
            {
-             format = 3;
+             format = 4;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -206,7 +206,7 @@ let exercise : Exercise.t =
                 \")))))((Grout((id 6612b274-1a79-4800-bca5-3d33604bcf33)(shape \
                 Convex)(spaces 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text =
                "let fib : Int -> Int =\n  fun n ->\194\191\nin \194\191\n";
            };
@@ -215,7 +215,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
-                   format = 3;
+                   format = 4;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -366,7 +366,7 @@ let exercise : Exercise.t =
                       df31a9f5-448f-4464-98aa-d575516b0216)(shape \
                       Convex)(spaces 0))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                      -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                      -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                    backup_text =
                      "let fib: Int -> Int =\n\
                      \  fun x ->\n\
@@ -380,7 +380,7 @@ let exercise : Exercise.t =
              {
                impl =
                  {
-                   format = 3;
+                   format = 4;
                    zipper =
                      "((selection((focus Left)(content())(mode \
                       Normal)(anchor_caret Outer)(smart_rounded \
@@ -500,7 +500,7 @@ let exercise : Exercise.t =
                       4a85c9d5-d254-400f-bf23-0d2c85cdc9ee)(shape \
                       Convex)(spaces 0))))))(ancestors())))(caret \
                       Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                      -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                      -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                    backup_text =
                      "let fib: Int -> Int =\n\
                      \  fun x ->\n\
@@ -515,7 +515,7 @@ let exercise : Exercise.t =
            {
              tests =
                {
-                 format = 3;
+                 format = 4;
                  zipper =
                    "((selection((focus Left)(content())(mode \
                     Normal)(anchor_caret Outer)(smart_rounded \
@@ -730,7 +730,7 @@ let exercise : Exercise.t =
                     54990759-6182-441d-8acf-d41a18993b8e)(shape Convex)(spaces \
                     0))))))(ancestors())))(caret \
                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                    -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                    -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                  backup_text =
                    "test fib(0) == 1 end;\n\
                     test fib(1) == 1 end;\n\

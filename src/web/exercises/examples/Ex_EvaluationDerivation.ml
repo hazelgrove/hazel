@@ -11,7 +11,7 @@ let exercise : Exercise.t =
          max_points = 10;
          prelude =
            {
-             format = 3;
+             format = 4;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
@@ -19,12 +19,12 @@ let exercise : Exercise.t =
                 4142fcba-10d7-46a5-aa4f-39e5e83fea37)(shape Convex)(spaces \
                 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text = "\194\191\n";
            };
          setup =
            {
-             format = 3;
+             format = 4;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
@@ -32,7 +32,7 @@ let exercise : Exercise.t =
                 54bc9a91-0c32-4fce-a146-23a705a914c1)(shape Convex)(spaces \
                 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text = "\194\191\n";
            };
          rule_set = ALF;
@@ -43,7 +43,7 @@ let exercise : Exercise.t =
                    {
                      jdmt =
                        {
-                         format = 3;
+                         format = 4;
                          zipper =
                            "((selection((focus Left)(content())(mode \
                             Normal)(anchor_caret Outer)(smart_rounded \
@@ -129,7 +129,7 @@ let exercise : Exercise.t =
                             cd5a80ac-17d5-42e9-9b2c-f8f1d756c470)(form(Tok \
                             1))(sort(Drv Exp)))))()))(ancestors())))(caret \
                             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                            -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                            -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
                          backup_text =
                            "let isNat = fun a -> a > -1 in if isNat (5 - 3) \
                             then 1 else 2 \\=/ 1\n";

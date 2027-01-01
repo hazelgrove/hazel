@@ -1352,6 +1352,7 @@ let unsafe_wrap =
               true,
               Zipper.equal(zipper(before), zipper(after)),
             );
+          /* Setup keys before the disputed "#" wrap have no wrap assertion. */
           | _ => ()
           },
       [Edit(Paste(")#")), Edit(Select(All)), Edit(Insert("#"))],

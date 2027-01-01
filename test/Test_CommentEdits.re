@@ -138,6 +138,104 @@ let cases = [
     let z = perform(hidden, [back]);
     check(bool, "same list and caret", true, Zipper.equal(before, z));
   }),
+  example("a pre-change four-field zipper falls back to backup_text", () => {
+    let z = load("#(a)#1");
+    let legacy_sexp =
+      switch (Zipper.sexp_of_t(z)) {
+      | Sexplib.Sexp.List(fields) =>
+        Sexplib.Sexp.List(
+          List.filter(fields, ~f=field =>
+            switch (field) {
+            | Sexplib.Sexp.List([Sexplib.Sexp.Atom("reversal"), _]) => false
+            | Sexplib.Sexp.List(_)
+            | Sexplib.Sexp.Atom(_) => true
+            }
+          ),
+        )
+        |> Sexplib.Sexp.to_string
+        |> String.substr_replace_all(~pattern="#(a)#", ~with_="#a#")
+      | Sexplib.Sexp.Atom(_) => fail("expected zipper record sexp")
+      };
+    let legacy: PersistentZipper.t = {
+      /* The outer format was accepted. Only the editor inside is damaged. */
+      format: PersistentZipper.current_format,
+      zipper: legacy_sexp,
+      backup_text: "#a#1\n",
+    };
+    let loaded = PersistentZipper.unpersist(~root=Exp, legacy);
+    check(
+      list(string),
+      "backup reads #a#1 as one line comment",
+      ["#a#1"],
+      Test_CommentAgreement.pieces(reading(loaded)),
+    );
+    /* A newly persisted zipper decodes via its sexp and stores no history. */
+    let edited = perform(load("1 + 2"), [ToggleLineComment]);
+    check(
+      bool,
+      "has reversal before save",
+      true,
+      Option.is_some(edited.reversal),
+    );
+    let saved = PersistentZipper.persist(edited);
+    let roundtrip = PersistentZipper.unpersist(~root=Exp, saved);
+    check(
+      bool,
+      "no history serialized",
+      true,
+      Option.is_none(roundtrip.reversal),
+    );
+    check(
+      bool,
+      "sexp decode preserves ids",
+      true,
+      Zipper.equal(edited, roundtrip),
+    );
+  }),
+  example("unfinished block openers scan an input linearly", () => {
+    List.iter(
+      [100, 200],
+      ~f=n => {
+        let text = String.concat(List.init(n, ~f=_ => "#(\n"));
+        let before = Language.QuotedText.block_bytes^;
+        let parts = Language.QuotedText.split(text);
+        let scan = Language.QuotedText.block_bytes^ - before;
+        check(int, "split piece count", 2 * n, List.length(parts));
+        check(
+          bool,
+          Printf.sprintf(
+            "linear split scan for %d rows (%d <= %d)",
+            n,
+            scan,
+            String.length(text),
+          ),
+          true,
+          scan <= String.length(text),
+        );
+      },
+    );
+    List.iter(
+      [50, 100],
+      ~f=n => {
+        let source =
+          String.concat(List.init(n, ~f=_ => "1 + #(memo\n")) ++ "12";
+        let before = Language.QuotedText.block_bytes^;
+        let _ = load(source);
+        let scan = Language.QuotedText.block_bytes^ - before;
+        check(
+          bool,
+          Printf.sprintf(
+            "linear load scan for %d rows (%d <= %d)",
+            n,
+            scan,
+            3 * String.length(source),
+          ),
+          true,
+          scan <= 3 * String.length(source),
+        );
+      },
+    );
+  }),
   example("a literal beside a block can still contain a hash", () =>
     List.iter(
       ["\"", "`"],
@@ -637,7 +735,20 @@ let cost = () => {
       let source =
         String.concat(List.init(n, ~f=_ => "1 + #(memo\n"))
         ++ program("1 + #memo\n", rows - 1 - n);
+      let before = Language.QuotedText.block_bytes^;
       let z = load(source);
+      let load_scan = Language.QuotedText.block_bytes^ - before;
+      check(
+        bool,
+        Printf.sprintf(
+          "linear load scan for %d unfinished openers (%d <= %d)",
+          n,
+          load_scan,
+          3 * String.length(source),
+        ),
+        true,
+        load_scan <= 3 * String.length(source),
+      );
       none("number before unfinished opener", at_point(z, 0, 1), "3");
       none("prose in unfinished opener", at_point(z, 0, 7), "x");
     },
@@ -736,25 +847,101 @@ let ranges = {
   (text, start, stop, expected);
 };
 
+let raw_pair_inputs = {
+  open QCheck.Gen;
+  let atom =
+    oneof_list([
+      "#(",
+      ")#",
+      ")#(",
+      "\"",
+      "`",
+      "\n",
+      "\r",
+      "#",
+      "(",
+      ")",
+      "a",
+      " ",
+    ]);
+  let+ parts = list_size(int_range(1, 30), atom);
+  String.concat(parts);
+};
+
+/* Sharing raw pair matches across failed block searches must return the
+   same tokens and missing-close counts as scanning each opener afresh. */
+let shared_pairs_agree = text => {
+  let scan_with = (~pairs) => {
+    let lexbuf = Lexing.from_string(text);
+    let rec go = acc =>
+      switch (Language.QuotedText.next(~pairs?, lexbuf)) {
+      | "" => List.rev(acc)
+      | piece => go([piece, ...acc])
+      };
+    go([]);
+  };
+  let scan_after_hash = (~pairs) => {
+    let lexbuf = Lexing.from_string(text);
+    let rec go = acc =>
+      if (lexbuf.Lexing.lex_curr_pos >= String.length(text)) {
+        List.rev(acc);
+      } else if (Char.equal(text.[lexbuf.Lexing.lex_curr_pos], '#')) {
+        lexbuf.Lexing.lex_curr_pos = lexbuf.Lexing.lex_curr_pos + 1;
+        let res = Language.QuotedText.after_hash(~pairs?, lexbuf);
+        go([res, ...acc]);
+      } else {
+        lexbuf.Lexing.lex_curr_pos = lexbuf.Lexing.lex_curr_pos + 1;
+        go(acc);
+      };
+    go([]);
+  };
+  let uncached = scan_with(~pairs=None);
+  let before = Language.QuotedText.block_bytes^;
+  let shared = scan_with(~pairs=Some(Language.QuotedText.pairs()));
+  let scan = Language.QuotedText.block_bytes^ - before;
+  check(list(string), "same tokens", uncached, shared);
+  check(
+    list(pair(string, int)),
+    "same after_hash outcomes",
+    scan_after_hash(~pairs=None),
+    scan_after_hash(~pairs=Some(Language.QuotedText.pairs())),
+  );
+  check(
+    bool,
+    Printf.sprintf("linear scan (%d <= %d)", scan, String.length(text)),
+    true,
+    scan <= String.length(text),
+  );
+  true;
+};
+
 let exposed = {
   open QCheck.Gen;
   let* quote = oneof_list(["\"", "`"]);
+  let* prefix = oneof_list(["", " ", "x", "\n", " x + "]);
   let+ suffix = oneof_list(["", " ", "+1", " + 2", "\n+3", "+1 # tail"]);
-  (quote, suffix);
+  (quote, prefix, suffix);
 };
 
 /* A close made inside a literal exposes its last quote and the following
    code. Neither saving nor pasting the result may pair the quote again. */
-let exposed_quote = ((q, suffix)) => {
-  let before = "#(\n" ++ q ++ ") #" ++ q ++ suffix;
+let exposed_quote = ((q, prefix, suffix)) => {
+  let before = "#(\n" ++ q ++ ") #" ++ prefix ++ q ++ suffix;
   let after = perform(at(before, 1, 2), [del]);
-  let text = "#(\n" ++ q ++ ")#" ++ q ++ suffix;
+  let text = "#(\n" ++ q ++ ")#" ++ prefix ++ q ++ suffix;
   check(string, "deleted the space", text, source(after));
+  let pieces = Test_CommentAgreement.pieces(reading(after));
   check(
-    list(string),
+    option(string),
+    "closed block",
+    Some("#(\n" ++ q ++ ")#"),
+    List.hd(pieces),
+  );
+  check(
+    bool,
     "exposed quote",
-    ["#(\n" ++ q ++ ")#", q],
-    List.take(Test_CommentAgreement.pieces(reading(after)), 2),
+    true,
+    List.mem(pieces, q, ~equal=String.equal),
   );
   same(text, perform(Zipper.init(), [Paste(text)]));
   survives_save(after);
@@ -833,10 +1020,20 @@ let tests = (
       toggles,
     )
   @ QuickAndSlow.law(
-      ~quick=4,
-      ~count=24,
+      ~quick=20,
+      ~count=300,
+      "Shared raw pair matching agrees with uncached scanning",
+      QCheck.make(~print=Printf.sprintf("%S"), raw_pair_inputs),
+      shared_pairs_agree,
+    )
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=60,
       "An exposed quote leaves its suffix live after reload",
-      QCheck.make(~print=QCheck.Print.(pair(string, string)), exposed),
+      QCheck.make(
+        ~print=QCheck.Print.(triple(string, string, string)),
+        exposed,
+      ),
       exposed_quote,
     )
   @ QuickAndSlow.law(

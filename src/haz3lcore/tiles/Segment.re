@@ -3162,10 +3162,10 @@ let take_while_secondary = (seg: t): (t, t) =>
    closing delimiter when we print or share it. */
 let closing_padding = (seg: t): t =>
   switch (List.find(List.rev(seg), ~f=p => !Piece.is_gap(p))) {
-  | Some(p) when Piece.ends_line(p) => [
-      Piece.secondary(Secondary.mk_newline(Id.mk())),
-    ]
-  | _ => []
+  | Some(p) =>
+    Piece.ends_line(p)
+      ? [Piece.secondary(Secondary.mk_newline(Id.mk()))] : []
+  | None => []
   };
 
 let before_close = (seg: t) =>

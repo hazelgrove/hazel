@@ -11,7 +11,7 @@ let exercise : Exercise.t =
          max_points = 10;
          prelude =
            {
-             format = 3;
+             format = 4;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -202,7 +202,7 @@ let exercise : Exercise.t =
                 \")))))((Grout((id 2567f067-c8de-4ca2-940e-b2d796774665)(shape \
                 Convex)(spaces 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text =
                "let snoc = fun (t, h) ->\n\
                \  case t\n\
@@ -219,7 +219,7 @@ let exercise : Exercise.t =
            };
          lemmas =
            {
-             format = 3;
+             format = 4;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded \
@@ -227,12 +227,12 @@ let exercise : Exercise.t =
                 d99aef7b-4e33-4302-8845-ad23ac1f0225)(shape Convex)(spaces \
                 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text = "\194\191\n";
            };
          theorem =
            {
-             format = 3;
+             format = 4;
              zipper =
                "((selection((focus Left)(content())(mode Normal)(anchor_caret \
                 Outer)(smart_rounded false)))(relatives((siblings(((Tile((id \
@@ -284,7 +284,7 @@ let exercise : Exercise.t =
                 \")))))((Grout((id d672e3e8-daae-461d-88f8-ad3a8deaa4a7)(shape \
                 Convex)(spaces 0))))))(ancestors())))(caret \
                 Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
-                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor()))))";
+                -1)(probe())(pinned())))(autoprobe_target())(tail_target())(stepping())(pending_probe_cursor())))(reversal()))";
              backup_text =
                "theorem rev_rev =\n\
                \  forall xs:[Int] -> rev(rev(xs)) == xs\n\

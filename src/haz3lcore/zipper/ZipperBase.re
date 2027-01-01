@@ -40,7 +40,6 @@ type t = {
   caret,
   /* Like projectors but not replacing syntax */
   refractors: Refractor.t,
-  [@sexp.default None] [@sexp_drop_default.sexp]
   reversal: reversal(t),
 };
 

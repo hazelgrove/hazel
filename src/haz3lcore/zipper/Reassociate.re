@@ -1393,14 +1393,20 @@ let before_hash = (~writes_hash, action: Action.t, z: t) => {
               };
             at_edge && !has_incomplete_multi_deep(Zipper.zip(z));
           }
-        | _ => false,
+        | Secondary({ content: Whitespace(_), _ })
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => false,
     );
   };
   let target =
     switch (action) {
     | Destruct(Local(d, ByChar | BySmart)) => deleting(d)
+    /* Any command that writes '#' outside a string or label can move a
+       comment boundary at the neighbor. */
     | _ when writes_hash && !Zipper.within_string_or_label(z) =>
       neighbor(z.caret == Outer ? Left : Right)
+    /* No other command deletes a comment edge or writes '#'. */
     | _ => None
     };
   switch (target) {
@@ -1424,7 +1430,7 @@ let before_hash = (~writes_hash, action: Action.t, z: t) => {
             ancestors: [],
           }),
       };
-  | _ => z
+  | None => z
   };
 };
 
@@ -1447,7 +1453,10 @@ let comment_input = (work, rest) => {
     };
   copy(rest);
   comment_bytes := comment_bytes^ + Stdlib.Buffer.length(out);
-  Lexing.from_string(Stdlib.Buffer.contents(out));
+  (
+    Lexing.from_string(Stdlib.Buffer.contents(out)),
+    Language.QuotedText.pairs(),
+  );
 };
 
 /* When the line break after an unfinished comment has gone, the
@@ -1472,7 +1481,7 @@ let joined_row = (z: t) => {
 /* Stop at the first common token boundary. An old close can
    become an opener, so this need not be the first hash. Delta is
    how many bytes the new reading is ahead of the old one. */
-let common_cut = (input, first, pieces) => {
+let common_cut = ((input, pairs), first, pieces) => {
   let rec meet = (delta, n, rev, old) =>
     switch (delta, old) {
     | (0, _) => (n, List.rev(rev), old)
@@ -1480,7 +1489,7 @@ let common_cut = (input, first, pieces) => {
       meet(delta - String.length(comment_text(p)), n + 1, rev, tail)
     | (_, _) =>
       /* The new token ended inside the old one. */
-      switch (Language.QuotedText.next(input)) {
+      switch (Language.QuotedText.next(~pairs, input)) {
       | "" => (n, List.rev(rev), old)
       | part => meet(delta + String.length(part), n, [part, ...rev], old)
       }
@@ -1513,11 +1522,11 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
             && more(tail)
             || work == `Quotes
             && Option.exists(Piece.token_of(p), ~f=Token.is_quote_delim)) {
-          let input = comment_input(work, rest);
-          let first = Language.QuotedText.next(input);
+          let (input, pairs) = comment_input(work, rest);
+          let first = Language.QuotedText.next(~pairs, input);
           /* An exposed quote without a partner remains a bare tile. */
           Token.is_string_or_comment(first)
-            ? replace(start, rest, common_cut(input, first, rest))
+            ? replace(start, rest, common_cut((input, pairs), first, rest))
             : find(start + 1, tail);
         } else {
           find(start + 1, tail);
@@ -2075,7 +2084,7 @@ let go = (~was, ~join, ~root, ~writes_hash=false, ~d: Direction.t=Right, z) => {
   let changes = differences(was, code);
   switch (edit_of(changes)) {
   | Of_no_form => z
-  | edit =>
+  | (Of_no_delimiter | Of_one_token | Of_several) as edit =>
     let read =
       Option.value_map(
         comment_work(~writes_hash, changes), ~default=z, ~f=work =>

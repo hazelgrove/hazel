@@ -5,7 +5,7 @@ open Util;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type format = int;
 exception Unsupported_format(string);
-let current_format = 3;
+let current_format = 4;
 let check_format = n =>
   n == current_format
     ? n
