@@ -426,6 +426,8 @@ let pins_by_hand = (state, first, place) => {
         Language.Exp.rep_id(term),
         Language.Exp.rep_id(body),
       )
+    /* Only the right-hand side varies. Any non-let means the fixture lost
+       the binding whose id the hand placement must use. */
     | _ => fail("expected two bindings")
     };
   let one = place(~syntax, first ? a : b, info, z);
