@@ -303,7 +303,7 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
    Its declared members then need the same guard at an unknown as
    they would have received during elaboration. */
 let needs_payload_guard = (written, stored) =>
-  has_hole_item(written) || has_unknown(written) && has_hole_item(stored);
+  has_hole_item(written) || has_unknown(written) && knows_a_module(stored);
 
 type meet_purpose =
   | Common
@@ -942,14 +942,13 @@ let refine_member = (ctx, declared, checked) =>
   )
   |> Option.value(~default=declared);
 
-let guarded_payload = (ctx, written, stored) =>
+let guarded_payload = (~beside_a_hole, ctx, written, stored) =>
   needs_payload_guard(written, stored)
     ? meet_of(
         ~labels_known=true,
         ~purpose=Guard_payload,
         ~joining=joining(ctx),
-        ~beside_a_hole=
-          ty => has_hole_item(ty) && is_module(ctx, ty) ? any_module : ty,
+        ~beside_a_hole,
         ctx,
         written,
         stored,

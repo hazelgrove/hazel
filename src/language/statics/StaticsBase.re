@@ -1596,6 +1596,18 @@ let without_modules = () => {
   go;
 };
 
+/* Type application can expose a module after elaboration. At an
+   unknown, use the same outer guard through every container. */
+let guarded_payload = (ctx, written, stored) => {
+  let guard = lazy(without_modules());
+  Typ.guarded_payload(
+    ~beside_a_hole=ty => Lazy.force(guard, ~argument=false, ~level=0, ty),
+    ctx,
+    written,
+    stored,
+  );
+};
+
 /* The types a value of type [ty] passes through on the way to [ana],
    in order. A module going through an unknown gets a guard at `{ ? }`.
    Protect modules inside it first, as that guard says nothing of them.
