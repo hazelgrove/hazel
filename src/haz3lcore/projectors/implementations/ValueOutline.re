@@ -1076,6 +1076,7 @@ let no_folds = {
 /* What is known about one value, as this utility prints it. */
 type seen = {
   utility: ProjectorBase.utility,
+  closed: Exp.t,
   fingerprint: int,
   root: node,
   mutable fits: list(((int, int), base)),
@@ -1091,32 +1092,31 @@ let max_layouts = 8;
 
 let values: ref(list((Exp.t, seen))) = ref([]);
 
-/* Whether two values print the same, so that what is known about one holds
-   for the other. All that the printer shows has to be equal, annotations too:
-   a hole's own text is one. What it never shows must not count if a new run
-   makes it afresh, or no value that has it would be known again: ids, which
-   equality leaves out, and the environments of closures. The rest that it
-   doesn't show, such as types, comes out the same in each run. */
+/* Whether two closed values print the same, so that what is known about one
+   holds for the other. All that the printer shows has to be equal, annotations
+   too: a hole's own text is one. Ids, which a new run makes afresh, are left
+   out. The rest that the printer doesn't show, such as types, comes out the
+   same in each run. */
 let prints_same: (Exp.t, Exp.t) => bool =
   Equality.equality({
     ...Equality.syntactic_settings,
     compare_annotations: true,
-    ignore_environments: true,
   }).
     exp;
 
-/* A number that values which print the same (prints_same) share, and others
-   hardly ever: it depends on
-   every form, name, literal and length in the value. A probe's samples are
-   often alike for most of their length (a loop's state, step after step), so
-   comparing a new value in full with each one kept would cost more than laying
-   it out, and so would copying it, as map_term does.
+/* A number that closed values which print the same (prints_same) share, and
+   others hardly ever: it depends on every form, name, literal and length in
+   the value. A probe's samples are often alike for most of their length (a
+   loop's state, step after step), so comparing a new value in full with each
+   one kept would cost more than laying it out.
 
-   Environments must be left out, as there. Patterns, types and what
-   derivations quote are too, which is safe:
-   values that share a fingerprint are still compared in full. */
-let fingerprint = (exp: Exp.t): int => {
+   Patterns, types and what derivations quote are left out, which is safe:
+   values that share a fingerprint are still compared in full.
+
+   And whether the value may not be closed. */
+let walk = (exp: Exp.t): (int, bool) => {
   let acc = ref(0);
+  let captures = ref(false);
   let add = (n: int) => acc := (acc^ * 1_000_003 + n) land 0x3fffffff;
   let name = (s: string) => add(String.hash(s));
   let label = (l: Label.t) =>
@@ -1184,19 +1184,24 @@ let fingerprint = (exp: Exp.t): int => {
     | EmptyHole => add(10)
     | Undefined => add(11)
     | Deferral(_) => add(12)
-    | MultiHole(_) => add(14)
+    | MultiHole(_) =>
+      captures := true;
+      add(14);
     | DrvQuote(_) => add(15)
     | Module(items) =>
       add(List.length(items));
       add(16);
-      Option.iter(
-        bindings(items),
-        ~f=
-          List.iter(~f=((_, x, value)) => {
+      switch (bindings(items)) {
+      | Some(bindings) =>
+        List.iter(
+          bindings,
+          ~f=((_, x, value)) => {
             name(x);
             go(value);
-          }),
-      );
+          },
+        )
+      | None => captures := true
+      };
     | Cons(a, b, _) => form(17, [a, b])
     | ListConcat(a, b, _) => form(18, [a, b])
     | TupleExtension(a, b) => form(19, [a, b])
@@ -1218,21 +1223,54 @@ let fingerprint = (exp: Exp.t): int => {
     | HintedTest(a, b) => form(29, [a, b])
     | Test(a) => form(30, [a])
     | Forall(_, a) => form(31, [a])
-    | FixF(_, a, _) => form(32, [a])
+    | FixF(_, a, env) =>
+      captures := captures^ || Option.is_some(env);
+      form(32, [a]);
     | TyAlias(_, _, a) => form(33, [a])
     | Use(_, a) => form(34, [a])
     | TypAp(a, _) => form(35, [a])
     | DynamicErrorHole(a, _) => form(37, [a])
     | Filter(_, a) => form(38, [a])
-    | Closure(_, a) => form(39, [a])
+    | Closure(_, a) =>
+      captures := true;
+      form(39, [a]);
     | Parens(a) => form(40, [a])
     | Projector(_, a) => form(41, [a])
     | Asc(a, _) => form(42, [a])
     };
   };
   go(exp);
-  acc^;
+  (acc^, captures^);
 };
+let fingerprint = exp => fst(walk(exp));
+
+/* A value with what its closures hold put in, which is how it prints
+   (ExpToSegment), and its fingerprint. Another run makes the environments
+   themselves afresh, with names in them that do not print. Most values have
+   none, and are not copied. */
+let close = (exp: Exp.t): (Exp.t, int) => {
+  let (fingerprint, captures) = walk(exp);
+  if (captures) {
+    /* Only there, as the printer does: what is put in loses the notes of its
+       patterns. */
+    let closed =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) =>
+            switch (Exp.term_of(e)) {
+            | Closure(_)
+            | FixF(_, _, Some(_)) =>
+              Substitution.in_exp(Environment.empty, e)
+            | _ => continue(e)
+            },
+        exp,
+      );
+    (closed, fst(walk(closed)));
+  } else {
+    (exp, fingerprint);
+  };
+};
+let closed = exp => fst(close(exp));
 
 /* Whether a value has no part whose text can depend on the scope that it is
    printed in, by which the printer names types and keeps the binders of types
@@ -1306,24 +1344,25 @@ let seen = (u: ProjectorBase.utility, exp: Exp.t): seen =>
   ) {
   | Some((_, s)) => s
   | None =>
-    let fingerprint = fingerprint(exp);
+    let (closed, fingerprint) = close(exp);
     let s =
       switch (
-        List.find(values^, ~f=((e, s)) =>
+        List.find(values^, ~f=((_, s)) =>
           s.fingerprint == fingerprint
           && Bool.equal(
                s.utility.show_implicit_quantifiers,
                u.show_implicit_quantifiers,
              )
-          && prints_same(e, exp)
-          && (phys_equal(s.utility, u) || reads_no_scope(exp))
+          && prints_same(s.closed, closed)
+          && (phys_equal(s.utility, u) || reads_no_scope(closed))
         )
       ) {
       | Some((_, s)) => s
       | None => {
           utility: u,
+          closed,
           fingerprint,
-          root: build(u, exp),
+          root: build(u, closed),
           fits: [],
           layouts: [],
         }

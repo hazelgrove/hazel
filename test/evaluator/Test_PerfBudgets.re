@@ -812,14 +812,18 @@ let key_nodes_test = () => {
   );
 };
 
-/* A probe's drawer after each of 200 runs of a program, with a closure in the
-   value: the first is laid out, and the others are known by it, which builds
-   no node. */
-let drawer_test = () => {
+/* A probe's drawer after each of 200 runs of a program: the first value is laid
+   out, and the others are known by it, which builds no node. With a closure in
+   it, what that holds is first put in, which copies the value once a run. This
+   is for runs in one scope: an edit gives the drawer's printer a new one, and a
+   value that reads it, such as this closure, is laid out again. */
+let drawer_test = (name, f, ~budget, ()) => {
   let value = () =>
     switch (
       Test_DynamicTypInfer.first_probe_samples_and_ctx(
-        "let k = 1 in ^^probe((data = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], f = fun x -> x + k))",
+        "let k = 1 in ^^probe((data = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], f = "
+        ++ f
+        ++ "))",
       )
     ) {
     | ([s, ..._], _) => s.value
@@ -841,7 +845,7 @@ let drawer_test = () => {
       );
     nodes := nodes^ + IdTagged.built^ - before;
   };
-  within_budget("drawer, 200 runs", ~what=Nodes, ~budget=233, nodes^);
+  within_budget("drawer, 200 runs, " ++ name, ~what=Nodes, ~budget, nodes^);
 };
 
 let perform = {
@@ -1676,9 +1680,14 @@ let tests = (
       key_nodes_test,
     ),
     test_case(
+      "Drawer of a value, 200 runs: nodes within budget",
+      `Quick,
+      drawer_test("data", "k", ~budget=135),
+    ),
+    test_case(
       "Drawer of a value with a closure, 200 runs: nodes within budget",
       `Quick,
-      drawer_test,
+      drawer_test("with a closure", "fun x -> x + k", ~budget=7_250),
     ),
     test_case(
       "Waiting code: a batch walks only what it finished",
