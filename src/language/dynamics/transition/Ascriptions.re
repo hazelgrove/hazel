@@ -238,19 +238,20 @@ let binders_for_cast =
 
 /* As cast_function, for a constructor that takes types: their binders, and the
    type that it is cast to under them. */
-let rec cast_constructor = (d: DHExp.t): option((DHExp.t, TPat.t, Typ.t)) =>
+let rec cast_constructor = d =>
   switch (DHExp.term_of(d)) {
   | Asc(d, ty) =>
-    let* tp =
+    let* (ctor, tp, inner) =
       switch (DHExp.constructor_type(d)) {
-      | Some({ term: Poly(tp, _), _ }) => Some(tp)
-      /* It may be under another cast. */
-      | _ => Option.map(cast_constructor(d), ~f=((_, tp, _)) => tp)
+      | Some({ term: Poly(tp, _), _ }) => Some((d, tp, []))
+      | _ =>
+        let+ (ctor, tp, body, rest) = cast_constructor(d);
+        (ctor, tp, [(tp, body), ...rest]);
       };
     switch (Typ.term_of(head_of(ty))) {
     | Poly(tp', body) =>
       let+ (tp, body) = binders_for_cast(tp, tp', body);
-      (d, tp, body);
+      (ctor, tp, body, inner);
     /* A cast to a type of any other form has failed, and stays. */
     | _ => None
     };
@@ -1797,7 +1798,7 @@ let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
     let cast = Asc(d, ty) |> DHExp.fresh;
     let d' = transition_multiple(cast);
     is_finished(d') && Equality.ignoring_ascriptions.exp(d, d')
-      ? None : Some(cast);
+      ? None : Some(d');
   } else {
     None;
   };

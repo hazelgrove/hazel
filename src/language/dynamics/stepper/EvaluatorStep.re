@@ -348,7 +348,11 @@ module Decompose = {
             !List.is_empty(rq_steps)
             && (
               Poly.equal(s.kind, Ascription)
-              || Poly.equal(s.kind, AscriptionAp)
+              || (switch (undo.term) {
+                  | Ap(_, {term: Asc(_), _}, _)
+                  | TypAp({term: Asc(_), _}, _) => true
+                  | _ => false
+                  })
               || Poly.equal(s.kind, ModuleDiscardExp)
               || binds_quoted(undo)
             ) => r
