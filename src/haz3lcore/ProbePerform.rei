@@ -42,6 +42,14 @@ let add_multi:
     Zipper.t
   ) =>
   Zipper.t;
+let toggle_probe:
+  (
+    ~syntax: CachedSyntax.t,
+    Language.Id.t,
+    ~info_map: Language.Statics.Map.t,
+    Zipper.t
+  ) =>
+  Zipper.t;
 let is_definition_form: (Language.Id.t, Language.Statics.Map.t) => bool;
 let function_sugar_param_anchors:
   (Language.Statics.Map.t, Language.Id.t) => list(Language.Id.t);
