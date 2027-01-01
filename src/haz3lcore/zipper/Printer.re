@@ -14,7 +14,7 @@ let invocations =
   let render: Piece.t => Segment.t =
     fun
     | Projector(pr) => projector_to_segment(pr)
-    | x => [x];
+    | (Tile(_) | Grout(_) | Secondary(_)) as x => [x];
   segment
   |> Segment.map_deep(seg => {
        let (rest, seg) = Triggers.refractor_seg_to_seg(pending^, seg);
@@ -38,7 +38,8 @@ let measured_no_projectors =
           id: pr.id,
         }),
       ]
-    | _ => printed
+    | Some((_, Grout(_) | Secondary(_) | Projector(_)))
+    | None => printed
     };
   };
   invocations(~projector_to_segment, segment)

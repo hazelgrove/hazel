@@ -253,14 +253,19 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
 /* Only the first trigger in a file, and only one wrapping a comma,
    needs to look ahead. Use the fast reader's lexer for comments. */
 let only_trivia = keys =>
-  switch (List.drop_while(keys, ~f=Token.is_secondary)) {
+  switch (
+    List.drop_while(keys, ~f=k =>
+      Token.is_secondary(k) || String.equal(k, "\t")
+    )
+  ) {
   | [] => true
   | [key, ..._] as suffix when Token.is_comment_delim(key) =>
     switch (FastParse.lex_with_gaps(String.concat(suffix))) {
     | Some({ toks: [], _ }) => true
-    | _ => false
+    | Some({ toks: [_, ..._], _ })
+    | None => false
     }
-  | _ => false
+  | [_, ..._] => false
   };
 let type_run =
     (~uncut, ~on_projector=?, ~loading, ~last, z, keys, (run, rest), ~root) =>
