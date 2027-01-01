@@ -386,3 +386,28 @@ let () = {
     - Base (`3f2e3abd53`): `edit=21,146,445`, `reeval=2,306,601`, `total=23,453,046` (identical across both runs).
     - Head (`664f910553`): `edit=21,169,342` (`+22,897`, `+0.11%`), `reeval=2,218,118` (`-88,483`, `-3.84%`), `total=23,387,460` (`-65,586`, `-0.28%`, identical across both runs).
 - **Could not measure**: Nothing left unmeasured for #4041.
+
+---
+
+## PR #3744 — Cache contexts that contribute no float bits to type-checker memoization keys
+
+- **Claim**: Caches walks over typing-context entry lists (`ctx.entries`) that add no floating-point bits or shared-environment entries in `FloatLitBits.ctx`, avoiding re-walking `Builtins.ctx_init` (and other float-free contexts) on every statics memoization key construction (`rich`, `let100`, `let500`).
+- **Commits**:
+  - Merge base with `origin/dev`: `1914ec3d7c52236072f8565b4eb36690eb072c11`
+  - PR head: `4f1adf7c3764f6ab71495f07b6e62927f319034a`
+- **Commands**:
+  - `opam exec --switch=hazel-js-upgrade -- dune build --profile release ./bench/hazel_bench.bc.js ./bench_ord/ord400.bc.js`
+  - `node --expose-gc --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench/hazel_bench.bc.js --filter rich --out ...` (twice on base, twice on head; same for `--filter let100` and `--filter let500`)
+  - `node --stack-size=8192 -r bench/scaling/count_work.js _build/default/bench_ord/ord400.bc.js` (twice on base, twice on head)
+- **Results** (run 1 == run 2 on every measurement):
+  - `hazel_bench` V8 blocks:
+    - `rich/cold/statics`: `180,005 -> 175,642` (`-4,363`, `-2.42%`)
+    - `let100/cold/statics`: `344,307 -> 340,913` (`-3,394`, `-0.99%`)
+    - `let100/edit/statics`: `4,043,573 -> 4,039,777` (`-3,796`, `-0.09%`)
+    - `let500/cold/statics`: `1,906,317 -> 1,902,923` (`-3,394`, `-0.18%`)
+    - `let500/edit/statics`: `20,804,810 -> 20,799,414` (`-5,396`, `-0.03%`)
+    - `let100/move/statics` and `let500/move/statics`: `0` change.
+  - Ordinary 400-line key (`ord400`, using `Editor.Model.mk` for compatibility with `1914ec3d7c`):
+    - Base: `edit=32,039,098`, `reeval=2,773,927`, `total=34,813,025` (identical across both runs).
+    - Head: `edit=32,034,369` (`-4,729`, `-0.015%`), `reeval=2,773,927`, `total=34,808,296` (`-4,729`, `-0.014%`, identical across both runs).
+- **Could not measure**: Nothing left unmeasured for #3744 (note `type-name` did not yet exist in `hazel_bench.re` on base `1914ec3d7c`).
