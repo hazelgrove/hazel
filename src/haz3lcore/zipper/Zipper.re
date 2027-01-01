@@ -81,9 +81,9 @@ let hole_markers = (~protect, ~added=?, ()) => {
   (mark, restore);
 };
 
-let has_manual = (z: t, id) =>
+let manual_in = (refractors: Refractors.t, id) =>
   List.Assoc.mem(
-    z.refractors.manuals,
+    refractors.manuals,
     id,
     ~equal=(a, b) => {
       TypingWork.add(1);
@@ -91,15 +91,37 @@ let has_manual = (z: t, id) =>
     },
   );
 
-/* In "let x = ^^probe() in x" the i briefly occupies the same operand
-   position as the hole. Treat the hole as an operand until the rest of
-   the delimiter arrives. Regrouting already visits every affected hole. */
+let has_manual = (z: t, id) => manual_in(z.refractors, id);
+
+let protection = (r: Refractors.t) =>
+  List.is_empty(r.manuals) ? None : Some(manual_in(r));
+
+/* A trigger name or delimiter prefix may have filled a pinned hole.
+   When the token disappears, give the pin its operand back. */
+let restore_pinned_hole = (z, id, pieces): Segment.t =>
+  has_manual(z, id) ? [Grout(Grout.mk(~id, Convex)), ...pieces] : pieces;
+
+/* The i in "let x = ^^probe() in x" briefly occupies the same operand
+   position as the hole. Leave a missing operator between them until the
+   rest of the delimiter arrives. */
+let regrout_segment = (refractors, seg) =>
+  Segment.regrout(
+    ~protect=?protection(refractors),
+    Nib.Shape.(concave(), concave()),
+    seg,
+  );
+
 let regrout = (~grout_id=?, d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
   {
     ...z,
     relatives:
-      Relatives.regrout(~grout_id?, ~protect=has_manual(z), d, z.relatives),
+      Relatives.regrout(
+        ~grout_id?,
+        ~protect=protection(z.refractors),
+        d,
+        z.relatives,
+      ),
   };
 };
 

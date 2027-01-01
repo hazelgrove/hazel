@@ -37,7 +37,7 @@ let regrout = (~protect, ancs: t) =>
         let a = {
           ...a,
           children:
-            Tuple2.map(~f=Segment.inner_regrout(~protect), a.children),
+            Tuple2.map(~f=Segment.inner_regrout(~protect?), a.children),
         };
         [(a, (pre, suf)), ...regrouted];
       },
