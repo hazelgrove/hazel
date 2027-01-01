@@ -374,6 +374,16 @@ Restore and confirm passing again.
   $ mv overview.md.bak docs/overview.md
   $ ./check_docs.exe .
 
+Wrapped destinations in quotes exclude the quote markers.
+
+  $ cp README.md README.bak
+  $ printf '%s\n' '> [inline](' '> missing.md' '> )' '' '> [ref]' '>' '> [ref]:' '> README.md' > README.md
+  $ ./check_docs.exe .
+  README.md:1: broken link `missing.md` (`missing.md` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
 A virtual library is a dependency of its implementation, even without a
 libraries field. Both ends of the arrow already occur in the diagram.
 

@@ -517,7 +517,9 @@ let unescape s =
    in document order. Handles multi-line [text\nmore](url), balanced parentheses
    in destinations, and reference-style definitions [ref]: url. *)
 let extract_links lines =
-  let source = Array.of_list lines in
+  (* Continuations see the same prose as the opening line. In particular,
+     quote markers belong to the block, never to a destination. *)
+  let source = Array.make (List.length lines) "" in
   let following lineno =
     if lineno < Array.length source then String.trim source.(lineno) else ""
   in
@@ -630,13 +632,14 @@ let extract_links lines =
     let cleaned, _ =
       scan_inline_code (String.concat "\n" (List.map snd block))
     in
-    if block <> [] then
+    if block <> [] then (
+      let cleaned = String.split_on_char '\n' cleaned in
+      List.iter2 (fun (n, _) line -> source.(n - 1) <- line) block cleaned;
       List.iter2
         (fun (lineno, _) line ->
           extract_ref_def lineno line;
           extract_inline lineno line)
-        block
-        (String.split_on_char '\n' cleaned);
+        block cleaned);
     open_brackets := 0
   in
   iter_markdown lines
