@@ -320,10 +320,13 @@ let incomplete_export_is_rejected = field => {
     };
   let incomplete =
     `Assoc(List.Assoc.remove(fields, field, ~equal=String.equal));
-  switch (Export.import_just_log(Yojson.Safe.to_string(incomplete))) {
+  switch (Export.all_of_yojson(incomplete)) {
   | exception (Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error(_)) => ()
   | _ => fail("accepted an export without " ++ field)
   };
+  check_raises("reject incomplete import", Updated.InvalidAction, () =>
+    ignore(Export.import_just_log(Yojson.Safe.to_string(incomplete)))
+  );
 };
 
 /* Share sets `name` only together with `share`. A derivation slide has no

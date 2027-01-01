@@ -55,7 +55,10 @@ let export_all = (~settings, ~instructor_mode, ~log) => {
 };
 
 let parse_all = (data: string): all =>
-  data |> Yojson.Safe.from_string |> all_of_yojson;
+  Updated.decode_import(
+    data => data |> Yojson.Safe.from_string |> all_of_yojson,
+    data,
+  );
 
 let import_all =
     (~import_log: string => unit, data, ~exercise_specs, ~tutorial_lessons) => {

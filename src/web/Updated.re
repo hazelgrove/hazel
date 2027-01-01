@@ -81,3 +81,11 @@ exception InvalidAction;
 let raise_invalid_action = _ => {
   raise(InvalidAction);
 };
+
+/* Decode before applying an import. An invalid action leaves the page
+   and undo stacks alone, even for an import that would clear both. */
+let decode_import = (decode, data) =>
+  try(decode(data)) {
+  /* Exceptions are open. Any failure to decode the file rejects the import. */
+  | _ => raise(InvalidAction)
+  };

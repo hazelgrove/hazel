@@ -575,9 +575,54 @@ let window_blur_releases_cmd = () => {
   check(bool, "Cmd is held after the window's blur", false, held());
 };
 
+/* A rejected file must leave the editor and its history available. */
+let rejected_imports = () => {
+  let m = Lazy.force(waiting_start);
+  let rejected = (label, action) => {
+    let after = update(action, m);
+    let crashed = Option.is_some(CrashHandling.current_exception^);
+    if (crashed) {
+      ignore(update(Globals(ClearException), m));
+    };
+    check(bool, label ++ " did not crash", false, crashed);
+    check(
+      bool,
+      label ++ " kept the page and history",
+      true,
+      phys_equal(m, after),
+    );
+  };
+  let saved = {
+    ...small_export(Off),
+    format: 1,
+  };
+  let file = saved |> Export.yojson_of_all |> Yojson.Safe.to_string;
+  let scratch =
+    CellEditor.Model.from_persistent_zipper(
+      ~root=Exp,
+      {
+        ...Haz3lcore.PersistentZipper.of_text("1"),
+        format: 1,
+      },
+    )
+    |> CellEditor.Model.sexp_of_persistent
+    |> Sexplib.Sexp.to_string;
+  rejected("submission", Globals(FinishImportAll(Some(file))));
+  rejected("log", Globals(Log(FinishImport(Some(file)))));
+  rejected(
+    "scratchpad",
+    Editors(Scratch(FinishImportScratchpad(Some(scratch)))),
+  );
+};
+
 let tests = (
   "LivePage",
   [
+    test_case(
+      "unsupported imports keep the editor usable",
+      `Quick,
+      rejected_imports,
+    ),
     test_case(
       "a crash in calculate keeps the live page's state",
       `Quick,
