@@ -61,7 +61,7 @@ let types = (info: Info.t): list(Typ.t) =>
   | InfoMod({ ty, _ }) => Option.to_list(ty)
   | InfoSig({ member: Some(Val(_, ty) | TypeManifest(_, ty)), _ }) => [ty]
   | InfoTPat(_)
-  | InfoSig(_)
+  | InfoSig({ member: None | Some(TypeAbstract(_)), _ })
   | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
