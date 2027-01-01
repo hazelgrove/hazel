@@ -708,19 +708,14 @@ let rec get_num_of_functions = (e: t) =>
     };
   };
 
-let (replace_all_ids, replace_all_ids_typ) = {
+let replace_ids = next => {
   /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
      keep the lexeme (hole flavor, unknown-op tokens) and a type's names,
      so re-idded results still display faithfully. Secondary and
      shard provenance stay dropped: display of results is
      AutoFormat and the tile-id references are invalidated. */
   let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    let id =
-      switch (tag.ids) {
-      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
-      | [_, ..._]
-      | [] => Id.mk()
-      };
+    let id = next(tag.ids);
     {
       ...IdTagged.IdTag.mk_internal([id]),
       lexeme: tag.lexeme,
@@ -772,6 +767,27 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ty,
       ),
   );
+};
+
+let (replace_all_ids, replace_all_ids_typ) =
+  replace_ids(
+    fun
+    | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
+    | [_, ..._]
+    | [] => Id.mk(),
+  );
+
+/* A second copy in the same program needs distinct ids that still
+   identify the same written sites after an edit. */
+let derive_all_ids = (~salt, e) => {
+  let (copy, _) =
+    replace_ids(
+      fun
+      | [id, ..._] when Id.is_implicit(id) => Id.derive_implicit(~salt, id)
+      | [id, ..._] => Id.derive(~salt, id)
+      | [] => Id.mk(),
+    );
+  copy(e);
 };
 
 let unfix = (e: t, p: Pat.t) => {

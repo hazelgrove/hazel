@@ -157,6 +157,7 @@ let update =
         CodeWithStatics.Model.{
           ...editor,
           editor: updated_editor,
+          rename: None,
         },
       ));
     | Error(err) =>

@@ -233,13 +233,7 @@ module Update = {
       })
     | RenameField(Submit(field, name)) =>
       switch (field.site) {
-      | None => Updated.return_quiet(model)
-      | Some(_) when String.equal(field.name, name) =>
-        Updated.return_quiet({
-          ...model,
-          rename: None,
-        })
-      | Some(site) =>
+      | Some(site) when !String.equal(field.name, name) =>
         switch (perform(Rename(Some(site), name), model)) {
         | updated => updated
         | exception (Action.Failure.Exception(CantRename(reason))) =>
@@ -252,6 +246,13 @@ module Update = {
               }),
           })
         }
+      /* Enter also dismisses a read-only explanation. */
+      | None
+      | Some(_) =>
+        Updated.return_quiet({
+          ...model,
+          rename: None,
+        })
       }
     | DebugConsole(key) =>
       DebugConsole.print(~settings, model, key);
@@ -887,6 +888,7 @@ module View = {
         model: Model.t,
       ) => {
     let selected = EditMode.is_active(edit_mode);
+    let rename = selected ? model.rename : None;
     let takes =
       switch (edit_mode) {
       | ReadOnly => (_ => false)
@@ -995,7 +997,7 @@ module View = {
     let edit_decos =
       selected
         ? deco(
-            ~rename=model.rename,
+            ~rename,
             ~expand_selection?,
             ~root=model.editor.root,
             ~syntax=model.editor.syntax,
@@ -1127,7 +1129,7 @@ module View = {
       @ [Node.div(~attrs=[Attr.classes(["overlays"])], overlays)]
       @ projectors
       @ refractors_model
-      @ Option.value_map(model.rename, ~default=[], ~f=field =>
+      @ Option.value_map(rename, ~default=[], ~f=field =>
           [
             RenameField.view(
               ~inject=a => inject(RenameField(a)),

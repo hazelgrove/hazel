@@ -35,6 +35,18 @@ module Model = {
     result: EvalResult.Model.persistent,
   };
 
+  /* The F2 draft belongs to the current editing context. */
+  let dismiss_rename = (cell: t) =>
+    Option.is_none(cell.editor.rename)
+      ? cell
+      : {
+        ...cell,
+        editor: {
+          ...cell.editor,
+          rename: None,
+        },
+      };
+
   let persist = (model: t): persistent => {
     editor: model.editor |> CodeEditable.Model.persist,
     result: model.result |> EvalResult.Model.persist,

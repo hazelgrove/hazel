@@ -986,6 +986,32 @@ let tests = (
           );
         let submit = (model, name) =>
           step(model, field(Submit(draft(model), name)));
+        let closed = (label, state: History.Model.t) =>
+          check(
+            bool,
+            label,
+            true,
+            Option.is_none(Page.Update.get_editor(state.current).rename),
+          );
+        let current =
+          switch (opened.current.editors) {
+          | Scratch(m) => m.current
+          | Documentation(_)
+          | Exercises(_)
+          | Config(_)
+          | Tutorial(_) => fail("expected scratch")
+          };
+        Test_SaveLeft.with_clean_store(
+          () => {
+            let added = step(opened, Editors(Scratch(AddSlide)));
+            closed(
+              "returning to slide",
+              step(added, Editors(Scratch(SwitchSlide(current)))),
+            );
+          },
+          (),
+        );
+        closed("leaving editor", step(opened, MakeActive(Assistant)));
         let concurrent = step(opened, Globals(ActiveEditor(Paste(" "))));
         let restored = step(concurrent, undo);
         check(

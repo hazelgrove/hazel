@@ -189,13 +189,29 @@ let tests = (
               },
               EditorAction(Update(Definition, "a", "2")),
               agent,
-              ce.editor,
+              {
+                ...ce.editor,
+                rename:
+                  Some(
+                    RenameField.start(
+                      None,
+                      ce.editor.editor,
+                      ce.editor.statics,
+                    ),
+                  ),
+              },
               agent.chat_system.current,
             )
           ) {
           | Ok((_, editor)) => editor
           | Error(_) => fail("edit failed")
           };
+        check(
+          bool,
+          "assistant edit dismisses rename",
+          true,
+          Option.is_none(editor.rename),
+        );
         let requests = ref([]);
         let statics_mode =
           CodeWithStatics.StaticsDebounce.consume(

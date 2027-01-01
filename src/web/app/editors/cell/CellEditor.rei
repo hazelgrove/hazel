@@ -5,6 +5,7 @@ module Model: {
     result: EvalResult.Model.t,
   };
   let mk: Haz3lcore.Editor.t => t;
+  let dismiss_rename: t => t;
   let with_editor: (Haz3lcore.Editor.t, t) => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {

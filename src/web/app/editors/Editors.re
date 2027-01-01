@@ -35,19 +35,13 @@ module Model = {
      snapshot. Only the slide on screen can have a live field. */
   let without_rename = (model: t): t => {
     let changed = ref(false);
-    let clear = (cell: CellEditor.Model.t) =>
-      switch (cell.editor.rename) {
-      | None => cell
-      | Some(_) =>
+    let clear = (cell: CellEditor.Model.t) => {
+      let cleared = CellEditor.Model.dismiss_rename(cell);
+      if (!phys_equal(cleared, cell)) {
         changed := true;
-        {
-          ...cell,
-          editor: {
-            ...cell.editor,
-            rename: None,
-          },
-        };
       };
+      cleared;
+    };
     let drv = (m: DerivationExerciseMode.Model.t) => {
       ...m,
       cells: DerivationExercise.map_stitched((_, c) => clear(c), m.cells),

@@ -503,9 +503,13 @@ module Update = {
       /* A different editor (mode/slide/exercise switch) invalidates the
        * culling range: stale bounds would hide its projectors until the next
        * scroll. Main.seed_visible_rows re-seeds where culling applies. */
-      let globals =
+      let switched =
         Editors.Model.editor_key(editors)
-        != Editors.Model.editor_key(model.editors)
+        != Editors.Model.editor_key(model.editors);
+      let editors =
+        switched ? Editors.Model.without_rename(editors) : editors;
+      let globals =
+        switched
           ? {
             ...model.globals,
             visible_rows: None,
@@ -526,6 +530,9 @@ module Update = {
     | MakeActive(selection) =>
       {
         ...model,
+        editors:
+          Poly.equal(model.selection, selection)
+            ? model.editors : Editors.Model.without_rename(model.editors),
         selection,
       }
       |> Updated.return(~is_edit=false, ~scroll=Never, ~historic=false)

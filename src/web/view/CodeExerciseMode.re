@@ -340,6 +340,40 @@ module Update = {
   let cell_mode = (~instructor_mode, pos): CellEditor.Update.mode =>
     CodeExercise.is_editable(pos, ~instructor_mode) ? Editable : ReadOnly;
 
+  let put = (pos, m: Model.t, c: CellEditor.Model.t) => {
+    ...m,
+    editors:
+      CodeExercise.put_main_editor(
+        ~selection=pos,
+        m.editors,
+        c.editor.editor,
+      ),
+    /* Validation and testing share one editor. Put both the
+       proposed source and the committed editor in both views,
+       each with its own check, probes and result. */
+    cells: {
+      let cells = CodeExercise.put_stitched(pos, m.cells, c);
+      let sync = other =>
+        CellEditor.Model.with_editor(c.editor.editor, other)
+        |> CellEditor.Model.dismiss_rename;
+      switch (pos) {
+      | YourTestsTesting => {
+          ...cells,
+          test_validation: sync(cells.test_validation),
+        }
+      | YourTestsValidation => {
+          ...cells,
+          user_tests: sync(cells.user_tests),
+        }
+      | Prelude
+      | CorrectImpl
+      | YourImpl
+      | HiddenBugs(_)
+      | HiddenTests => cells
+      };
+    },
+  };
+
   let update =
       (~settings: Settings.t, ~schedule_action as _, action, model: Model.t)
       : Updated.t(Model.t) => {
@@ -352,18 +386,7 @@ module Update = {
       CellEditor.Update.update_stitched(
         ~settings,
         ~mode=cell_mode(~instructor_mode, pos),
-        ~put=
-          (m: Model.t, c: CellEditor.Model.t) =>
-            {
-              ...m,
-              editors:
-                CodeExercise.put_main_editor(
-                  ~selection=pos,
-                  m.editors,
-                  c.editor.editor,
-                ),
-              cells: CodeExercise.put_stitched(pos, m.cells, c),
-            },
+        ~put=put(pos),
         ~map_programs=
           (m: Model.t, check) =>
             {
@@ -404,15 +427,10 @@ module Update = {
       let spec =
         CodeExercise.main_editor_of_state(~selection=pos, model.spec);
       let new_editor = Editor.Model.mk(spec, ~root=Exp);
-      {
-        ...model,
-        editors:
-          CodeExercise.put_main_editor(
-            ~selection=pos,
-            model.editors,
-            new_editor,
-          ),
-      }
+      CodeExercise.get_stitched(pos, model.cells)
+      |> CellEditor.Model.with_editor(new_editor)
+      |> CellEditor.Model.dismiss_rename
+      |> put(pos, model)
       |> Updated.return;
     | Instructor(action) => instructor_update(~settings, action, model)
     };

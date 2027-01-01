@@ -1950,7 +1950,58 @@ let tutorial_rename = () => {
       },
     );
   refused(result.historic, result.model.cells.user_impl);
+  List.iter(
+    [TutorialMode.Update.ResetTutorial, ResetEditor(YourImpl)],
+    ~f=action => {
+      let reset =
+        TutorialMode.Update.update(
+          ~settings,
+          ~schedule_action=(),
+          action,
+          result.model,
+        );
+      check(
+        bool,
+        "tutorial reset closes the draft",
+        true,
+        Option.is_none(reset.model.cells.user_impl.editor.rename),
+      );
+    },
+  );
 };
+
+/* Reset either view of the tests. Both point at the replaced source. */
+let reset_rename = () => {
+  let update = CodeExerciseMode.Update.update(~settings, ~schedule_action=());
+  let open_ = pos =>
+    CodeExerciseMode.Update.Editor(
+      pos,
+      CellEditor.Update.MainEditor(RenameField(Open(None))),
+    );
+  let opened = update(open_(YourTestsTesting), code_exercise()).model;
+  check(
+    bool,
+    "draft opened",
+    true,
+    Option.is_some(opened.cells.user_tests.editor.rename),
+  );
+  let reset = pos => update(ResetEditor(pos), opened).model;
+  check(
+    bool,
+    "unrelated reset preserves draft",
+    true,
+    Option.is_some(reset(YourImpl).cells.user_tests.editor.rename),
+  );
+  List.iter([CodeExercise.YourTestsTesting, YourTestsValidation], ~f=pos =>
+    check(
+      bool,
+      "test reset closes the draft",
+      true,
+      Option.is_none(reset(pos).cells.user_tests.editor.rename),
+    )
+  );
+};
+
 let theorem_rename = () => {
   let start =
     TheoremExerciseMode.Model.of_spec(
@@ -1980,6 +2031,125 @@ let theorem_rename = () => {
     );
   refused(result.historic, result.model.cells.lemmas);
 };
+let theorem_prelude_capture = () => {
+  /* TheoremExerciseMode stitches Prelude twice (before Lemmas, and again
+     stripped of theorems after Lemmas). Renaming Prelude's `a` to `b`
+     must not silently capture `b` in the theorem (which resolved to Lemmas). */
+  let start =
+    TheoremExerciseMode.Model.of_spec(
+      TheoremExercise.blank_spec(~title="test", ~module_name="test"),
+    );
+  let cells: TheoremExerciseMode.Model.cells = {
+    prelude: CellEditor.Model.mk(editor_at_end("let a = 1 in a")),
+    lemmas: CellEditor.Model.mk(editor_at_end("let b = 2 in b")),
+    theorem: CellEditor.Model.mk(editor_at_end("b + 1")),
+  };
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  let model =
+    TheoremExerciseMode.Update.calculate(
+      ~settings=settings.core,
+      ~autoprobe_mode=Off,
+      ~is_edited=true,
+      ~schedule_action=_ => (),
+      {
+        ...start,
+        cells,
+      },
+    );
+  let result =
+    TheoremExerciseMode.Update.update(
+      ~settings={
+        ...settings,
+        instructor_mode: true,
+      },
+      Prelude(submit_rename(model.cells.prelude)),
+      model,
+    );
+  refused(result.historic, result.model.cells.prelude);
+};
+/* Both views of a student's tests should agree with a fresh check of
+   their own program, whichever view applied the rename. */
+let renamed_tests = pos => {
+  let start = code_exercise();
+  let editors = {
+    ...start.editors,
+    prelude: editor_at_end("0"),
+    your_impl: editor_at_end("0"),
+    your_tests: {
+      ...start.editors.your_tests,
+      tests: editor_at_end("let a = 1 in a"),
+    },
+  };
+  let cells =
+    CodeExercise.stitch_term(editors)
+    |> CodeExercise.map_stitched((_, item: CodeExercise.TermItem.t) =>
+         checked_cell(item.editor, item.term)
+       );
+  let result =
+    CodeExerciseMode.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      Editor(pos, submit_rename(CodeExercise.get_stitched(pos, cells))),
+      {
+        ...start,
+        editors,
+        cells,
+      },
+    );
+  check(bool, "rename succeeded", true, result.historic);
+  let now = CodeExercise.stitch_term(result.model.editors);
+  List.iter(
+    [CodeExercise.YourTestsTesting, YourTestsValidation],
+    ~f=view => {
+      let item = CodeExercise.get_stitched(view, now);
+      let fresh =
+        CachedStatics.init(
+          ~settings=settings.core,
+          ~is_dynamic_term=false,
+          ~root=item.editor.root,
+          ~stitch=_ => item.term,
+          item.editor.state.zipper,
+        );
+      let cell = CodeExercise.get_stitched(view, result.model.cells);
+      let actual = cell.editor.statics;
+      let text = (s: CachedStatics.t) =>
+        Option.value_exn(s.completion).source
+        |> Printer.of_segment(~holes="?", ~refractors=[]);
+      check(
+        string,
+        "renamed in both programs",
+        "let b = 1 in b",
+        text(fresh),
+      );
+      check(
+        string,
+        "same completion as a fresh check",
+        text(fresh),
+        text(actual),
+      );
+      check(
+        bool,
+        "same source as the checked program",
+        true,
+        Poly.equal(cell.editor.editor.state.zipper, item.editor.state.zipper),
+      );
+      let target = stats =>
+        Rename.target(stats.CachedStatics.info_map, item.editor.state.zipper)
+        |> Result.ok_or_failwith;
+      let want = target(fresh);
+      let got = target(actual);
+      check(string, "same name", want.name, got.name);
+      check(
+        bool,
+        "same definition and uses",
+        true,
+        Util.Id.equal(want.site, got.site)
+        && Util.Id.Set.equal(want.ids, got.ids),
+      );
+    },
+  );
+};
+
 let derivation_rename = () => {
   let start =
     DerivationExerciseMode.Model.of_spec(
@@ -2096,8 +2266,16 @@ let exercise_rename = (hidden, allowed) => {
 let tests = (
   "ReadOnlyCells",
   [
+    test_case("reset closes only its own draft", `Quick, reset_rename),
     test_case("renaming preserves a tutorial test", `Quick, tutorial_rename),
     test_case("renaming preserves a theorem", `Quick, theorem_rename),
+    test_case("theorem prelude capture", `Quick, theorem_prelude_capture),
+    test_case("rename from student tests reaches validation", `Quick, () =>
+      renamed_tests(YourTestsTesting)
+    ),
+    test_case("rename from validation reaches student tests", `Quick, () =>
+      renamed_tests(YourTestsValidation)
+    ),
     test_case(
       "renaming preserves a derivation setup",
       `Quick,
