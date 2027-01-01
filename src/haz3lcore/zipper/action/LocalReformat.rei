@@ -8,8 +8,7 @@ let snapshot_pieces: (~enabled: bool, Zipper.t) => option(Id.Map.t(unit));
 /* Pasted text holds its comments' continuation rows in the clipboard's
    frame, where the first pasted row starts at column 0: a new comment
    landing on that row moves by the column the paste started at */
-let follow_pasted_comments:
-  (~before_pieces: option(Id.Map.t(unit)), ZipperBase.t) => ZipperBase.t;
+let follow_pasted_comments: (~before: Zipper.t, Zipper.t) => Zipper.t;
 let go_region:
   (~before_pieces: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;
 let go: (~before: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;

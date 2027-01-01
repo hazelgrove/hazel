@@ -13,19 +13,23 @@ let incomplete_ids = (seg: Segment.t): Id.Map.t(unit) =>
 let snapshot = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
   enabled ? Some(incomplete_ids(Zipper.unselect_and_zip(z))) : None;
 
-/* Each linebreak (deep, in textual order) with the count of spaces after it */
-let collect_lb_indents = (seg: Segment.t): list((Id.t, int)) => {
-  let rec go = (acc, seg: Segment.t) =>
+/* In a child, a final linebreak followed only by spaces puts the
+   enclosing delimiter on its own row. It belongs to the enclosing form. */
+type row = {id: Id.t, col: int, closing: bool};
+
+let collect_lb_indents = (~child, seg: Segment.t): list(row) => {
+  let rec go = (~child, acc, seg: Segment.t) =>
     switch (seg) {
     | [] => acc
     | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
       let (spaces, rest) = Segment.split_space_run(rest);
-      go([(w.id, List.length(spaces)), ...acc], rest);
+      let row = {id: w.id, col: List.length(spaces), closing: child && List.is_empty(rest)};
+      go(~child, [row, ...acc], rest);
     | [Tile(t), ...rest] =>
-      go(List.fold_left(~f=go, ~init=acc, t.children), rest)
-    | [_, ...rest] => go(acc, rest)
+      go(~child, List.fold_left(~f=go(~child=true), ~init=acc, t.children), rest)
+    | [_, ...rest] => go(~child, acc, rest)
     };
-  List.rev(go([], seg));
+  List.rev(go(~child, [], seg));
 };
 
 /* The run of [spaces] cut or extended to [n], reusing its pieces */
@@ -106,7 +110,8 @@ let rec find_tiles = (ids: Id.Map.t(unit), seg: Segment.t): list(Tile.t) =>
    the inserted material's own lines (copied pieces re-mint ids on
    paste; text paste mints fresh ids). Same policy as the completion
    trigger: settled -> exact canonical per new line; unsettled ->
-   uniform clamp-guarded shift anchored at the first new line.
+   shift content together from the first new content line, and
+   take closing rows from the indentation map.
    Caveat: a caret sitting inside a new line's indentation run splits
    it across zipper sub-segments; the remainder is left alone. */
 
@@ -132,17 +137,19 @@ let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t =>
    frame, where the first pasted row starts at column 0: a new comment
    landing on that row moves by the column the paste started at */
 let follow_pasted_comments =
-    (~before_pieces: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
-  switch (before_pieces) {
-  | None => z
-  | Some(before) =>
+    (~before: Zipper.t, z: Zipper.t): Zipper.t => {
+    let original = Zipper.unselect_and_zip(before);
+    let (prefix, _) =
+      Segment.split_tokens(Relatives.tokens_before(before.relatives), original);
+    let column = Indentation.end_column(prefix);
+    let existing = all_piece_ids(original);
     let seg = Zipper.unselect_and_zip(z);
     let cols =
       Indentation.comment_columns(
-        ~restart=p => !Id.Map.mem(before, Piece.id(p)),
+        ~paste=(column, p => !Id.Map.mem(existing, Piece.id(p))),
         seg,
       )
-      |> Id.Map.filter_keys(~f=id => !Id.Map.mem(before, id));
+      |> Id.Map.filter_keys(~f=id => !Id.Map.mem(existing, id));
     let texts = Indentation.realigned_comments(~before=cols, seg);
     Id.Map.is_empty(texts)
       ? z
@@ -151,30 +158,35 @@ let follow_pasted_comments =
   };
 
 /* Settled lines take their canonical indentation. For incomplete syntax
-   shift all rows equally, anchored at the first, unless a row would
+   shift the content rows equally, anchored at the first, unless a row would
    have to clamp to zero. Record absolute columns against the original
    text so overlapping regions cannot add their shifts together. */
 let target_columns = (~levels, ~region, targets, rows) =>
   switch (rows) {
   | [] => targets
-  | [(first, col), ..._] =>
-    let settled = Segment.deep_tile_complete(region);
-    let canonical = (id, fallback) =>
-      Id.Map.find(Lazy.force(levels), id) |> Option.value(~default=fallback);
-    let shift = canonical(first, col) - col;
-    if (!settled && List.exists(rows, ~f=((_, n)) => n + shift < 0)) {
-      targets;
-    } else {
-      List.fold_left(
-        rows,
-        ~init=targets,
-        ~f=(acc, (id, n)) => {
-          let target = settled ? canonical(id, n) : n + shift;
-          target == n
-            ? Id.Map.remove(acc, id) : Id.Map.set(acc, ~key=id, ~data=target);
-        },
-      );
-    };
+  | [_, ..._] =>
+    let canonical = row =>
+      Id.Map.find(Lazy.force(levels), row.id) |> Option.value(~default=row.col);
+    let content = row => !row.closing;
+    let shift =
+      Segment.deep_tile_complete(region) ? None :
+      switch (List.find(rows, ~f=content)) {
+      | None => None
+      | Some(first) =>
+        let delta = canonical(first) - first.col;
+        let clamps = row => content(row) && row.col + delta < 0;
+        Some(List.exists(rows, ~f=clamps) ? 0 : delta);
+      };
+    List.fold_left(rows, ~init=targets, ~f=(acc, row) => {
+      let target =
+        switch (shift) {
+        | Some(delta) when content(row) => row.col + delta
+        | Some(_) | None => canonical(row)
+        };
+      target == row.col
+        ? Id.Map.remove(acc, row.id)
+        : Id.Map.set(acc, ~key=row.id, ~data=target);
+    });
   };
 
 let apply_targets = (z, targets) =>
@@ -189,8 +201,8 @@ let go_region =
   | None => z
   | Some(before) =>
     let full = Zipper.unselect_and_zip(z);
-    collect_lb_indents(full)
-    |> List.filter(~f=((id, _)) => !Id.Map.mem(before, id))
+    collect_lb_indents(~child=false, full)
+    |> List.filter(~f=row => !Id.Map.mem(before, row.id))
     |> target_columns(
          ~levels=lazy(Indentation.level_map(full)),
          ~region=full,
@@ -222,7 +234,7 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
                ~levels,
                ~region=child,
                acc,
-               collect_lb_indents(child),
+               collect_lb_indents(~child=true, child),
              )
            )
          )

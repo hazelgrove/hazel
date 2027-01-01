@@ -176,9 +176,10 @@ let first_row_limit = (part: Segment.t): int => {
    layout-intent reading that decides what the surfaced completion
    absorbs — so indent suggestions agree with the completion about
    which lines belong to an unclosed construct. Lines with content
-   partition by their actual layout; a contentless line is no evidence
-   (~absorb_empty_lines): the fresh line Enter just made stays inside
-   the open construct, where typing will land. Within a partition the
+   partition by their actual layout. At the top a fresh empty line stays
+   inside the open construct, where typing will land. At the end of a
+   child the next shard is already there. Let a flush break before it
+   end an unfinished form, as it does for completion. Within a partition the
    walk keeps its shallow absorb-reading rather than the completed
    geometry: an owed closer's position is flexible, so it is not a
    wall for next-line typing. */
@@ -195,7 +196,7 @@ let rec go =
           seg: Segment.t,
         )
         : Id.Map.t(int) => {
-  CanonicalCompletion.partition_segment(~absorb_empty_lines=true, seg)
+  CanonicalCompletion.partition_segment(~absorb_empty_lines=!not_top, seg)
   |> List.fold_left(
        ~init=(into, None),
        ~f=((into, boundary), (part, incomplete)) => {
@@ -394,23 +395,25 @@ let is_multiline_comment = (w: Secondary.t): bool =>
   && String.contains(Secondary.get_string(w.content), '\n');
 
 /* Walk pieces in textual order tracking the column; at each multiline
-   comment, on_comment(w, col) gives the text to continue from. `restart`
-   resets the column (once) at the first piece it accepts. Grout and
-   projectors count as one column: callers only compare walks. */
+   comment, on_comment(w, col) gives the text to continue from. A pasted
+   shard can have an old id. At the first new piece subtract the actual
+   insertion column, so any such shards still count. */
 let walk_columns =
     (
-      ~restart: Piece.t => bool=_ => false,
+      ~paste: option((int, Piece.t => bool))=?,
       ~on_comment: (Secondary.t, int) => string,
       seg: Segment.t,
     )
-    : unit => {
+    : int => {
   let col = ref(0);
-  let restarted = ref(false);
+  let paste = ref(paste);
   let rec go_seg = (seg: Segment.t) => List.iter(seg, ~f=go_piece)
   and go_piece = (p: Piece.t) => {
-    if (! restarted^ && restart(p)) {
-      restarted := true;
-      col := 0;
+    switch (paste^) {
+    | Some((column, fresh)) when fresh(p) =>
+      paste := None;
+      col := col^ - column;
+    | Some(_) | None => ()
     };
     switch (p) {
     | Secondary(w) when Secondary.is_linebreak(w) => col := 0
@@ -434,20 +437,23 @@ let walk_columns =
     };
   };
   go_seg(seg);
+  col^;
 };
+
+let end_column = seg => walk_columns(~on_comment=(w, _) => Secondary.get_string(w.content), seg);
 
 /* Column of each multiline comment's opening `#` */
 let comment_columns =
-    (~restart: option(Piece.t => bool)=?, seg: Segment.t): Id.Map.t(int) => {
+    (~paste: option((int, Piece.t => bool))=?, seg: Segment.t): Id.Map.t(int) => {
   let cols = ref(Id.Map.empty);
   walk_columns(
-    ~restart?,
+    ~paste?,
     seg,
     ~on_comment=(w, col) => {
       cols := Id.Map.set(cols^, ~key=w.id, ~data=col);
       Secondary.get_string(w.content);
     },
-  );
+  ) |> ignore;
   cols^;
 };
 
@@ -469,7 +475,7 @@ let realigned_comments =
       | _ => text
       };
     },
-  );
+  ) |> ignore;
   texts^;
 };
 

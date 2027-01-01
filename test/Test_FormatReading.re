@@ -394,6 +394,7 @@ let programs = (~size, ~fuel) => {
       (2, unfinished),
       (2, boundaries),
       (1, map(item => "(a = " ++ item ++ ")", conditional_item)),
+      (1, map(((start, finish)) => start ++ finish, Test_LocalReformat.nested_paste)),
     ]);
   QCheck.make(
     ~print=

@@ -840,20 +840,15 @@ let reformat =
   | Paste(clipboard) =>
     let completed = completed();
     let before_pieces = pieces_before();
-    let comment_pieces =
-      LocalReformat.snapshot_pieces(
-        ~enabled=
-          String.contains(clipboard, '#')
-          && String.contains(clipboard, '\n')
-          && Zipper.equal_caret(z.caret, Outer),
-        z,
-      );
+    let comments =
+      String.contains(clipboard, '#')
+      && String.contains(clipboard, '\n')
+      && Zipper.equal_caret(z.caret, Outer)
+        ? LocalReformat.follow_pasted_comments(~before=z) : Fn.id;
     (
       z =>
         z
-        |> LocalReformat.follow_pasted_comments(
-             ~before_pieces=comment_pieces,
-           )
+        |> comments
         |> completed
         |> LocalReformat.go_region(~before_pieces)
     );
