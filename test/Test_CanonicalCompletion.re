@@ -1679,29 +1679,99 @@ let delete_keyword = (keyword, rest) => [
   Destruct(Local(Right, ByToken)),
 ];
 
+let delete_next_keyword = (keyword: string, z: Zipper.t): Zipper.t => {
+  let rec seek = (z: Zipper.t) =>
+    switch (snd(z.relatives.siblings)) {
+    | [Piece.Tile(t), ..._]
+        when
+          Tile.is_definition_form(t)
+          && Tile.has_end(Left, t)
+          && String.equal(Tile.token(t, 0), keyword) =>
+      Test_Editing.perform(z, [Action.Destruct(Local(Right, ByToken))])
+    | _ =>
+      seek(Test_Editing.perform(z, [Action.Move(Local(Right, ByToken))]))
+    };
+  seek(z);
+};
+
+let complete_zipper = (z: Zipper.t) =>
+  z
+  |> Zipper.unselect_and_zip(~erase_buffer=true)
+  |> CanonicalCompletion.for_editor;
+
+let delete_keyword_in = (~prefix="", keyword, rest): Zipper.t => {
+  let z =
+    Test_Editing.perform(
+      Zipper.init(),
+      [Action.Paste(prefix ++ keyword ++ rest), Move(Start)],
+    );
+  delete_next_keyword(keyword, z);
+};
+
+let insertion_texts =
+    (r: CanonicalCompletion.completion_result): list(string) =>
+  List.map(r.insertions, ~f=(i: CanonicalCompletion.insertion) =>
+    i.delimiters
+    |> List.map(~f=(d: CanonicalCompletion.delimiter_info) => d.text)
+    |> String.concat(~sep="+")
+  );
+
+/* Tile labels, shards, and sorts outside folded syntax, so completion
+   checks catch sort drift without penalizing a fold's preserved sort. */
+let rec sorts_outside_folds = (seg: Segment.t): string =>
+  List.filter_map(
+    seg,
+    ~f=
+      fun
+      | Piece.Secondary(_)
+      | Grout(_) => None
+      | Projector({ kind, syntax, _ }) =>
+        Some(
+          ProjectorCore.Kind.name(kind)
+          ++ "("
+          ++ print_seg(
+               EditingPrelude.holes_first(Piece.unparenthesize(syntax)),
+             )
+          ++ ")",
+        )
+      | Tile(t) => {
+          let label = String.concat(~sep="", Tile.label(t));
+          let shards =
+            t.shards |> List.map(~f=string_of_int) |> String.concat(~sep=",");
+          let children =
+            List.map(t.children, ~f=sorts_outside_folds)
+            |> String.concat(~sep=";");
+          Some(
+            label
+            ++ ":"
+            ++ Language.Sort.show(t.sort)
+            ++ "["
+            ++ shards
+            ++ "]"
+            ++ (String.equal(children, "") ? "" : "{" ++ children ++ "}"),
+          );
+        },
+  )
+  |> String.concat(~sep=" ");
+
+let complete_acts = (acts: list(Action.t)) =>
+  Test_Editing.perform(Zipper.init(), acts) |> complete_zipper;
+
 /* Without an operand, deleting the keyword must offer exactly what
    typing the remaining text offers. Neither reading revives a definition. */
-let deleted_opener = (keyword, rest) => {
-  let complete = acts =>
-    Test_Editing.perform(Zipper.init(), acts)
-    |> Zipper.unselect_and_zip(~erase_buffer=true)
-    |> CanonicalCompletion.for_editor;
-  let fresh = complete(Test_Editing.string_to_ltr_actions(rest));
-  let deleted = complete(delete_keyword(keyword, rest));
+let deleted_opener_in = (~prefix="", keyword, rest) => {
+  let fresh =
+    complete_acts(Test_Editing.string_to_ltr_actions(prefix ++ rest));
+  let deleted = complete_zipper(delete_keyword_in(~prefix, keyword, rest));
   check(
-    int,
-    "fresh text offers no definition",
-    0,
-    List.length(fresh.insertions),
-  );
-  check(
-    int,
-    "deleted opener offers the same",
-    0,
-    List.length(deleted.insertions),
+    list(string),
+    "same insertions as fresh text",
+    insertion_texts(fresh),
+    insertion_texts(deleted),
   );
   /* A fold retains the sort of its hidden syntax when its enclosing
-     definition disappears. Compare the visible completion and holes. */
+     definition disappears. Compare the visible completion, holes, and
+     tile sorts outside folds. */
   let visible = seg => print_seg(EditingPrelude.holes_first(seg));
   check(
     string_testable,
@@ -1709,45 +1779,278 @@ let deleted_opener = (keyword, rest) => {
     visible(fresh.completed_seg),
     visible(deleted.completed_seg),
   );
+  check(
+    string_testable,
+    "same sorts outside folds",
+    sorts_outside_folds(fresh.completed_seg),
+    sorts_outside_folds(deleted.completed_seg),
+  );
 };
 
-let definition_openers =
-  List.concat_map(
-    ["let", "type", "module"],
-    ~f=keyword => {
-      let empty = [
-        "=in",
-        "= in",
-        " = #comment# in ",
-        " ? = ? in ?",
-        " = ^^fold(?) in",
-        " = in; 1",
-      ];
-      let occupied = [
-        " x = in",
-        " = 1 in",
-        " = in x",
-        " = ^^probe(1) in",
-        " = ^^fold(1) in",
-      ];
-      let speed = rest => keyword == "let" || rest == "=in" ? `Quick : `Slow;
-      List.map(empty, ~f=rest =>
-        test_case("delete empty " ++ keyword ++ rest, speed(rest), () =>
-          deleted_opener(keyword, rest)
-        )
-      )
-      @ List.map(occupied, ~f=rest =>
-          test_case("restore " ++ keyword ++ rest, speed(rest), () =>
-            check(
-              string_testable,
-              "offer the deleted keyword",
-              keyword,
-              probe_ins(delete_keyword(keyword, rest)),
-            )
+let deleted_opener = (keyword, rest) => deleted_opener_in(keyword, rest);
+
+let definition_openers = {
+  let per_keyword =
+    List.concat_map(
+      ["let", "type", "module", "theorem"],
+      ~f=keyword => {
+        let empty = [
+          "=in",
+          "= in",
+          " = #comment# in ",
+          " ? = ? in ?",
+          " = ^^fold(?) in",
+          " = in; 1",
+        ];
+        let occupied = [
+          " x = in",
+          " = 1 in",
+          " = in x",
+          " = ^^probe(1) in",
+          " = ^^fold(1) in",
+        ];
+        let speed = rest => keyword == "let" || rest == "=in" ? `Quick : `Slow;
+        List.map(empty, ~f=rest =>
+          test_case("delete empty " ++ keyword ++ rest, speed(rest), () =>
+            deleted_opener(keyword, rest)
           )
-        );
-    },
-  );
+        )
+        @ List.map(occupied, ~f=rest =>
+            test_case("restore " ++ keyword ++ rest, speed(rest), () =>
+              check(
+                string_testable,
+                "offer the deleted keyword",
+                keyword,
+                probe_ins(delete_keyword(keyword, rest)),
+              )
+            )
+          );
+      },
+    );
+  let targeted =
+    [
+      test_case(
+        "delete empty let in module preserves following declaration sorts",
+        `Quick,
+        () =>
+        deleted_opener_in(~prefix="{ ", "let", " = in; let y = 1 }")
+      ),
+      test_case("delete empty let after binary plus matches fresh", `Quick, () =>
+        deleted_opener_in(~prefix="1 + ", "let", " = in")
+      ),
+      test_case(
+        "delete empty let after binary minus matches fresh", `Quick, () =>
+        deleted_opener_in(~prefix="1 - ", "let", " = in")
+      ),
+      test_case("delete empty let after fun matches fresh", `Quick, () =>
+        deleted_opener_in(~prefix="fun x -> ", "let", " = in")
+      ),
+      test_case("delete empty let after if-then matches fresh", `Quick, () =>
+        deleted_opener_in(~prefix="if a then ", "let", " = in")
+      ),
+      test_case("delete empty let after if-else matches fresh", `Quick, () =>
+        deleted_opener_in(~prefix="if a then 1 else ", "let", " = in")
+      ),
+      test_case(
+        "delete two adjacent empty lets matches fresh",
+        `Quick,
+        () => {
+          let fresh =
+            complete_acts(Test_Editing.string_to_ltr_actions(" = in  = in"));
+          let deleted =
+            Test_Editing.perform(
+              Zipper.init(),
+              [Action.Paste("let = in let = in"), Move(Start)],
+            )
+            |> delete_next_keyword("let")
+            |> delete_next_keyword("let")
+            |> complete_zipper;
+          check(
+            list(string),
+            "same insertions as fresh text",
+            insertion_texts(fresh),
+            insertion_texts(deleted),
+          );
+          check(
+            string_testable,
+            "same sorts outside folds",
+            sorts_outside_folds(fresh.completed_seg),
+            sorts_outside_folds(deleted.completed_seg),
+          );
+        },
+      ),
+    ]
+    @ List.map(
+        [
+          ("let", " = fun x -> ? in"),
+          ("let", " = fun x -> x in"),
+          ("let", " = fun x -> in"),
+          ("let", " = if a then ? else ? in"),
+          ("let", " = if ? then 1 else ? in"),
+          ("let", " = ?(x) in"),
+          ("let", " = ?(1) in"),
+          ("let", " = ?@<Int> in"),
+          ("type", " = rec t -> ? in"),
+          ("type", " = poly t -> ? in"),
+          ("let", " = ^^fold(?; 1) in"),
+          ("let", " = ^^fold(let x = 1 in x) in"),
+          ("let", " = ^^fold(fun x -> ?) in"),
+          ("let", " = let a = 1 in ? in"),
+          ("let", " = in let a = 1 in a"),
+          ("let", " x : ? = in"),
+          ("let", " x : Int -> ? = in"),
+          ("let", " x : ? -> ? = in"),
+        ],
+        ~f=((keyword, rest)) =>
+        test_case("restore " ++ keyword ++ rest, `Quick, () =>
+          check(
+            string_testable,
+            "offer the deleted keyword",
+            keyword,
+            probe_ins(delete_keyword(keyword, rest)),
+          )
+        )
+      );
+  /* Property: deleting the opener of an empty definition matches typing
+     the remaining text fresh (insertions, visible text, and tile sorts
+     outside folds), while deleting the opener of an occupied definition
+     still offers that keyword. */
+  let def_case_gen = {
+    open QCheck.Gen;
+    let kw_gen = oneof_list(["let", "type", "module", "theorem"]);
+    let ctx_gen =
+      oneof_list([
+        ("", ""),
+        ("1 + ", ""),
+        ("fun x -> ", ""),
+        ("if a then ", ""),
+        ("if a then 1 else ", ""),
+        ("", "; 1"),
+        ("{ ", "; let y = 1 }"),
+      ]);
+    let empty_slot = oneof_list(["", " ", " ? ", " #c# ", " ^^fold(?) "]);
+    let occupied_slot = (kw, slot_idx) =>
+      switch (kw, slot_idx) {
+      | ("type", 0) => oneof_list([" T ", " T(a) "])
+      | ("type", 1) => oneof_list([" Int ", " rec t -> ? ", " poly t -> ? "])
+      | ("module", 0) => oneof_list([" M ", " M : ? "])
+      | ("let", 0) => oneof_list([" x ", " x : ? ", " x : Int -> ? "])
+      | (_, 0) => return(" x ")
+      | (_, 1) =>
+        oneof_list([
+          " 1 ",
+          " fun x -> ? ",
+          " if a then ? else ? ",
+          " ?(1) ",
+          " ^^fold(?; 1) ",
+          " let a = 1 in ? ",
+        ])
+      | (_, _) => oneof_list([" x ", " let a = 1 in a "])
+      };
+    let* kw = kw_gen;
+    let* (prefix, suffix) = ctx_gen;
+    let* occupied = bool;
+    let* (b, v, body) =
+      if (!occupied) {
+        triple(empty_slot, empty_slot, empty_slot);
+      } else {
+        let* slot = int_bound(2);
+        let* b = slot == 0 ? occupied_slot(kw, 0) : empty_slot;
+        let* v = slot == 1 ? occupied_slot(kw, 1) : empty_slot;
+        let* body = slot == 2 ? occupied_slot(kw, 2) : empty_slot;
+        return((b, v, body));
+      };
+    return((occupied, prefix, kw, b ++ "=" ++ v ++ "in" ++ body ++ suffix));
+  };
+  let def_case_arb =
+    QCheck.make(
+      ~print=
+        ((occ, prefix, kw, rest)) =>
+          Printf.sprintf(
+            "%s: %s[%s]%s",
+            occ ? "occupied" : "empty",
+            prefix,
+            kw,
+            rest,
+          ),
+      def_case_gen,
+    );
+  /* Strip secondary notation recursively so implicit-grout placement beside
+     comments or trailing whitespace does not mask completion equivalence. */
+  let rec strip_secondary = (seg: Segment.t): Segment.t =>
+    List.filter_map(
+      seg,
+      ~f=
+        fun
+        | Piece.Secondary(_) => None
+        | (Grout(_) | Projector(_)) as p => Some(p)
+        | Tile(t) =>
+          Some(
+            Piece.Tile({
+              ...t,
+              children: List.map(t.children, ~f=strip_secondary),
+            }),
+          ),
+    );
+  /* Deleting the opener of an empty definition matches typing the remaining
+     text fresh (insertions, visible non-secondary text, and tile sorts
+     outside folds). */
+  let empty_definition_matches_fresh = (prefix, kw, rest) => {
+    let fresh =
+      complete_acts(Test_Editing.string_to_ltr_actions(prefix ++ rest));
+    let deleted = complete_zipper(delete_keyword_in(~prefix, kw, rest));
+    let visible = seg => print_seg(strip_secondary(seg));
+    let ok =
+      List.equal(
+        String.equal,
+        insertion_texts(fresh),
+        insertion_texts(deleted),
+      )
+      && String.equal(
+           visible(fresh.completed_seg),
+           visible(deleted.completed_seg),
+         )
+      && String.equal(
+           sorts_outside_folds(fresh.completed_seg),
+           sorts_outside_folds(deleted.completed_seg),
+         );
+    if (!ok) {
+      QCheck.Test.fail_reportf(
+        "fresh ins=%s vis=%S sorts=%s\ndeleted ins=%s vis=%S sorts=%s",
+        String.concat(~sep=",", insertion_texts(fresh)),
+        visible(fresh.completed_seg),
+        sorts_outside_folds(fresh.completed_seg),
+        String.concat(~sep=",", insertion_texts(deleted)),
+        visible(deleted.completed_seg),
+        sorts_outside_folds(deleted.completed_seg),
+      );
+    };
+    ok;
+  };
+  /* Deleting the opener of a definition with a surviving operand still offers
+     that opening keyword. */
+  let occupied_definition_restores_opener = (prefix, kw, rest) => {
+    let deleted = complete_zipper(delete_keyword_in(~prefix, kw, rest));
+    List.exists(deleted.insertions, ~f=(i: CanonicalCompletion.insertion) =>
+      List.exists(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+        String.equal(d.text, kw)
+      )
+    );
+  };
+  let definition_opener_law = ((occupied, prefix, kw, rest)) =>
+    occupied
+      ? occupied_definition_restores_opener(prefix, kw, rest)
+      : empty_definition_matches_fresh(prefix, kw, rest);
+  let property_tests =
+    QuickAndSlow.law(
+      ~quick=20,
+      ~count=200,
+      "empty vs occupied definition opener deletion",
+      def_case_arb,
+      definition_opener_law,
+    );
+  per_keyword @ targeted @ property_tests;
+};
 
 let ordering_tests = [
   test_case(

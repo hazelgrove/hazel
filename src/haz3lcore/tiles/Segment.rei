@@ -118,7 +118,7 @@ let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
 /* Returns its input unchanged (physically) if no shard changed. */
 let rescan: t => t;
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
-let take_back: t => t;
+let take_back: (~sort: Sort.t, t) => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);
