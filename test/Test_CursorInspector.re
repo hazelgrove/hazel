@@ -1247,6 +1247,11 @@ let press = (node, key) => {
   );
 };
 
+let caret_point = (cursor: Web.Cursor.cursor(_)) => {
+  let editor = Option.value_exn(cursor.editor);
+  Haz3lcore.Zipper.Caret.point(editor.syntax.measured, editor.state.zipper);
+};
+
 /* Tabbing out of the student prelude must give Test Validation its caret. */
 let exercise_focus = () => {
   let m = ref(Test_SaveLeft.open_in(Exercises));
@@ -1299,8 +1304,7 @@ let exercise_focus = () => {
   );
   let point = () => {
     let (_, cursor) = Web.EditorLayout.selected_cursor(m^.current);
-    let editor = Option.value_exn(cursor.editor);
-    Haz3lcore.Zipper.Caret.point(editor.syntax.measured, editor.state.zipper);
+    caret_point(cursor);
   };
   let start = point();
   press(cell(active), "ArrowRight");
@@ -1370,9 +1374,17 @@ let cursor_page = set_summary => {
   let clipboard = ref("");
   let send = (~defer=false, key) =>
     m := Test_EditSequence.step(~defer, ~on_edit, clipboard, m^, key);
-  let draw = (~editor_key=?, ()) => {
+  let draw = (~editor_key=?, ~at=?, ()) => {
     let page = m^.current;
     let (key, cursor) = Web.EditorLayout.selected_cursor(page);
+    Option.iter(at, ~f=expected =>
+      check(
+        testable(Util.Point.pp, Util.Point.equals),
+        "caret position",
+        expected,
+        caret_point(cursor),
+      )
+    );
     let summary =
       Web.CursorInspector.view(~globals=page.globals, cursor)
       |> H.unsafe_convert_exn
@@ -1464,13 +1476,25 @@ let collapse_selection = (~set_summary, observed) => {
   );
 };
 
-/* Select All at EOF must read the inspector even if the caret stays put. */
-let select_at_end = (~set_summary, observed) => {
+let select_at_end = (~at=?, code, ~set_summary, observed) => {
   let (send, draw, _) = cursor_page(set_summary);
-  List.iter(Test_EditSequence.type_keys("let x : Int = if true then"), ~f=k =>
-    send(k)
+  List.iter(Test_EditSequence.type_keys(code), ~f=k => send(k));
+  let before = draw(~at?, ());
+  send(Edit(Select(All)));
+  let selected = draw(~at?, ());
+  let (reads, writes, text) = observed();
+  check(pair(int, int), "one announcement", (1, 1), (reads, writes));
+  check(
+    bool,
+    "selected inspector",
+    true,
+    !String.is_empty(selected) && String.is_suffix(text, ~suffix=selected),
   );
-  let hole = draw();
+  before;
+};
+
+let select_conditional = () => {
+  let hole = with_status(select_at_end("let x : Int = if true then"));
   check(
     bool,
     "fillable",
@@ -1482,16 +1506,6 @@ let select_at_end = (~set_summary, observed) => {
     "expected type",
     true,
     String.is_substring(hole, ~substring="Int"),
-  );
-  send(Edit(Select(All)));
-  let selected = draw();
-  let (reads, writes, text) = observed();
-  check(pair(int, int), "one announcement", (1, 1), (reads, writes));
-  check(
-    bool,
-    "selected inspector",
-    true,
-    !String.is_empty(selected) && String.is_suffix(text, ~suffix=selected),
   );
 };
 
@@ -1621,8 +1635,11 @@ let tests = (
     test_case("collapsing a selection reveals a hole", `Quick, () =>
       with_status(collapse_selection)
     ),
-    test_case("select all reads the inspector at EOF", `Quick, () =>
-      with_status(select_at_end)
+    test_case("select all after then", `Quick, select_conditional),
+    test_case("select all keeps the caret at EOF", `Quick, () =>
+      ignore(
+        with_status(select_at_end(~at=Test_EditSequence.at(4), "true")),
+      )
     ),
     test_case("both ends of one tile", `Quick, () => with_status(delimiters)),
     test_case("equal errors on different terms", `Quick, () =>
