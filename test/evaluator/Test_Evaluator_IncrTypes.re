@@ -543,6 +543,27 @@ let test_labeled_test = () => {
   );
 };
 
+/* FixClosure continues under the fixpoint's id. Interrupt at each step
+   around the two returns, including between their probe samples. */
+let test_interrupted_fixpoint = () => {
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  let exp = Test_Evaluator_Prelude.parse_exp("let a = fix f -> 1 in a + 2");
+  let replace = Test_Evaluator_Incremental.replace_int_lit;
+  let edited = replace(~from=1, ~to_=3, exp);
+  let next = replace(~from=2, ~to_=4, edited);
+  for (steps in 1 to 60) {
+    check_runs(
+      ~interrupt_after=(steps, () => ()),
+      ~require_comparison=true,
+      ~may_diverge=false,
+      [(probes, exp), (probes, edited), (probes, next)],
+    );
+  };
+};
+
 let interrupted =
   QuickAndSlow.aim(~minimum=1, "interrupted after completing entries");
 
@@ -617,6 +638,11 @@ let tests = (
       "any expressions",
     )
   @ [
+    Alcotest.test_case(
+      "An edit during a fixpoint keeps both probe samples",
+      `Quick,
+      test_interrupted_fixpoint,
+    ),
     Alcotest.test_case(
       "An edit to a value beside a signature hole",
       `Quick,

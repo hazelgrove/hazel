@@ -173,7 +173,10 @@ let rec evaluate =
    * administrative steps; project checks the actual change of scope before
    * extending it. */
   let (program, parent) =
-    if (in_place) {
+    /* A step such as FixClosure can continue under the same program id.
+       Only the enclosing evaluation has all its steps and probe samples,
+       so the continuation must neither replay nor publish its entry. */
+    if (in_place && !Option.exists(current_top_id, ~f=Id.equal(expr_id))) {
       switch (EvalInfo.find_opt(expr_id, eval_info)) {
       | Some(program) =>
         let projected = IncrEval.project(~parent, reuse_map, program.co_ctx);
