@@ -1403,7 +1403,7 @@ let put_down_over_partial_string =
 /* Each annotation must still refer to the same visible pieces.
    Two independently completed holes may have different synthetic ids. */
 let same_sites = (source, a, b) => {
-  let visible = Util.Id.Set.of_list(Segment.ids(source));
+  let visible = Util.Id.Set.of_list(Segment.IDs.all(source));
   let sites = (ann: Language.IdTagged.IdTag.t) =>
     List.map(ann.ids, ~f=id =>
       Option.some_if(Util.Id.Set.mem(visible, id), id)
@@ -1551,6 +1551,27 @@ let different_observations =
         "different ids",
         false,
         same_sites(source, term, other),
+      );
+      let folded =
+        Option.value_exn(Parser.to_zipper(~root=Exp, "^^fold((1, 2))"));
+      let folded_term = MakeTerm.from_zip_for_sem(folded, ~root=Exp).term;
+      let folded_source = MakeTerm.semantic_source(folded);
+      let stale_inner =
+        Language.Exp.map_term(
+          ~f_exp=
+            (continue, e) =>
+              switch (e.term) {
+              | Atom(Int(n)) when Util.Bigint.(equal(n, of_int(1))) =>
+                Language.Exp.fresh(e.term)
+              /* Only the inner literal changes id in this negative control. */
+              | _ => continue(e)
+              },
+          folded_term,
+        );
+      Alcotest.(check(bool))(
+        "different inner projector id",
+        false,
+        same_sites(folded_source, folded_term, stale_inner),
       );
       Alcotest.(check(bool))(
         "missing marks",
