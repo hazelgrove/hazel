@@ -338,25 +338,23 @@ let gen_type: QCheck.Gen.t(ty) =
 let gen_hole =
   QCheck.Gen.oneof_list([C.Hole(None), C.Hole(Some(C.true_))]);
 
-let rec gen_pat = (~clean=false, ty: ty): QCheck.Gen.t(C.t) =>
-  QCheck.Gen.(
-    clean
-      ? oneof_weighted([
-          (2, return(C.Truth)),
-          (6, gen_own_pat(~clean, ty)),
-        ])
-      : oneof_weighted([
-          (1, return(C.Truth)),
-          (1, gen_hole),
-          (1, oneof_list(small_types) >>= (ty => gen_own_pat(ty))),
-          (7, gen_own_pat(ty)),
-        ])
-  )
-/* A pattern with a constructor of [ty], if it has any */
-and gen_own_pat = (~clean=false, ty: ty): QCheck.Gen.t(C.t) => {
+let rec gen_pat = (~patterns=`Any, ty: ty): QCheck.Gen.t(C.t) => {
   open QCheck.Gen;
-  let gen_pat = ty => gen_pat(~clean, ty);
-  let gen_hole = clean ? return(C.Truth) : gen_hole;
+  let own = gen_own_pat(~patterns, ty);
+  let wild = return(C.Truth);
+  switch (patterns) {
+  | `Clean => oneof_weighted([(2, wild), (6, own)])
+  | `WithHoles => oneof_weighted([(2, wild), (3, gen_hole), (6, own)])
+  | `Any =>
+    let stray = oneof_list(small_types) >>= (ty => gen_own_pat(ty));
+    oneof_weighted([(1, wild), (1, gen_hole), (1, stray), (7, own)]);
+  };
+}
+/* A pattern with a constructor of [ty], if it has any */
+and gen_own_pat = (~patterns=`Any, ty: ty): QCheck.Gen.t(C.t) => {
+  open QCheck.Gen;
+  let gen_pat = ty => gen_pat(~patterns, ty);
+  let gen_hole = patterns == `Clean ? return(C.Truth) : gen_hole;
   let tuple = tys =>
     map(ps => C.Tuple(ps), flatten_list(List.map(tys, ~f=gen_pat)));
   switch (ty) {
@@ -381,7 +379,7 @@ and gen_own_pat = (~clean=false, ty: ty): QCheck.Gen.t(C.t) => {
       Tuple([(NoLabel, tag), bit]),
       Sum([("Node", Some(List(Bool)))]),
     ])
-    >>= (ty => gen_own_pat(~clean, ty));
+    >>= (ty => gen_own_pat(~patterns, ty));
   | Bool => oneof_list([C.true_, C.false_])
   | Int => map(big, int_range(-1, 1))
   | SInt => map(n => C.SInt(n), int_range(-1, 1))
@@ -495,7 +493,7 @@ let unknown_matches =
       QCheck.Gen.oneof_weighted([
         (1, gen_hole),
         (1, QCheck.Gen.return(C.Truth)),
-        (16, gen_own_pat(~clean=true, ty)),
+        (16, gen_own_pat(~patterns=`Clean, ty)),
       ])
     ),
   );
@@ -770,27 +768,43 @@ let rec finite_type = depth => {
   };
 };
 
-/* Listing the values gives exactly the same verdict and redundant arms. */
-let agrees_with_listing_values = ((ty, arms)) => {
-  let vs = values(ty);
-  let { exhaustiveness, redundant_rows }: Coverage.CheckMatrix.t =
-    check((ty, arms));
+/* A match is exhaustive exactly when every value has a possible arm. */
+let exhaustive_iff_all_can_match =
+    (vs, arms, exhaustiveness: Coverage.CheckMatrix.exhaustiveness) => {
   let exhaustive =
     switch (exhaustiveness) {
     | Exhaustive => true
     | Inexhaustive(_) => false
     };
+  exhaustive == List.for_all(vs, ~f=covered(~holes=true, arms));
+};
+
+/* An arm is redundant exactly when each value it could match already
+   has a sure match earlier. */
+let redundant_iff_surely_covered = (vs, arms, redundant_rows) => {
   let redundant =
     List.filter_mapi(arms, ~f=(idx, arm) =>
       surely_covered(
         arms,
         idx,
-        List.filter(vs, ~f=matches(~holes=false, arm)),
+        List.filter(vs, ~f=matches(~holes=true, arm)),
       )
         ? Some(idx) : None
     );
-  exhaustive == List.for_all(vs, ~f=covered(~holes=false, arms))
-  && redundant == List.sort(redundant_rows, ~compare=Int.compare);
+  redundant == List.sort(redundant_rows, ~compare=Int.compare);
+};
+
+let agrees_with_listing_values = ((ty, arms) as m) => {
+  let vs = values(ty);
+  let { exhaustiveness, redundant_rows }: Coverage.CheckMatrix.t = check(m);
+  (
+    exhaustive_iff_all_can_match(vs, arms, exhaustiveness)
+    || QCheck.Test.fail_report("exhaustive_iff_all_can_match")
+  )
+  && (
+    redundant_iff_surely_covered(vs, arms, redundant_rows)
+    || QCheck.Test.fail_report("redundant_iff_surely_covered")
+  );
 };
 
 /* Every value of a complete match has a possible arm. */
@@ -1164,7 +1178,7 @@ let gen_programs = (~small, rs) => {
           ],
           rs,
         );
-  let arms = list_size(int_range(1, 5), gen_pat(~clean=true, ty), rs);
+  let arms = list_size(int_range(1, 5), gen_pat(~patterns=`Clean, ty), rs);
   /* Include both exhaustive (with redundancy) and inexhaustive matches even
      in short quick runs. */
   let arms = small && bool(rs) ? arms @ [C.Truth, List.hd_exn(arms)] : arms;
@@ -1486,7 +1500,7 @@ let refutable = aim("refutable");
    distinguish the two Bool values, whatever implements M.T. */
 let hidden_pattern = rs => {
   let prefix = "module M : { type T } = { type T = + A + B } in ";
-  let bit = gen_pat(~clean=true, Bool, rs);
+  let bit = gen_pat(~patterns=`Clean, Bool, rs);
   let other = QCheck.Gen.bool(rs) ? "_" : "y";
   let (ty, pat) =
     QCheck.Gen.bool(rs)
@@ -1510,7 +1524,7 @@ let single_pattern = rs => {
       ],
       rs,
     );
-  let pat = gen_pat(~clean=true, ty, rs);
+  let pat = gen_pat(~patterns=`Clean, ty, rs);
   let (plain, _) = render(~note=ignore, ~wrap=(_, t) => t, rs, true, ty);
   let misses =
     List.exists(values(ty), ~f=v => !matches(~holes=false, pat, v));
@@ -1655,7 +1669,8 @@ let arb_open_sum_case = {
       );
     let known =
       ty == void
-        ? [] : list_size(int_range(1, 4), gen_own_pat(~clean=true, ty), rs);
+        ? []
+        : list_size(int_range(1, 4), gen_own_pat(~patterns=`Clean, ty), rs);
     let wildcard = List.is_empty(known) || bool(rs);
     let last = wildcard ? [oneof_list(["_", "y"], rs)] : [];
     let rules =
@@ -2520,7 +2535,7 @@ let tests = (
       "agrees_with_listing_values",
       matches_from(
         gen_match(~max_arms=8, finite_type(2), ty =>
-          gen_pat(~clean=true, ty)
+          gen_pat(~patterns=`WithHoles, ty)
         ),
       ),
       agrees_with_listing_values,
