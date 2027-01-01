@@ -164,14 +164,18 @@ let swept_docs = (info: Info.t): list(ET.doc) =>
        })
   };
 
-/* The body placeholder and the rendered explanation point to the same body. */
-let links_body = (body_id, d: ET.doc) => {
-  let slot = Piece.id(List.last_exn(d.form.syntactic_form));
-  let paired =
+let paired = (d: ET.doc, slot, target) => {
+  let targets =
     List.filter_map(d.colorings, ~f=((piece, id)) =>
       Id.equal(piece, slot) ? Some(id) : None
     );
-  List.equal(Id.equal, paired, [body_id])
+  List.equal(Id.equal, targets, [target]);
+};
+
+/* The body placeholder and the rendered explanation point to the same body. */
+let links_body = (body_id, d: ET.doc) => {
+  let slot = Piece.id(List.last_exn(d.form.syntactic_form));
+  paired(d, slot, body_id)
   && Id.Map.mem(fst(ET.color_map_of(~globals, Doc(d))), body_id);
 };
 
@@ -195,11 +199,24 @@ let links_function_name = (pat, d: ET.doc) => {
 let shows_arguments = (args, d: ET.doc) => {
   let colors = fst(ET.color_map_of(~globals, Doc(d)));
   let expected = List.map(args, ~f=Pat.rep_id);
-  let actual =
-    List.filter_map(d.colorings, ~f=((_, id)) =>
-      List.mem(expected, id, ~equal=Id.equal) ? Some(id) : None
-    );
-  List.equal(Id.equal, expected, actual)
+  /* The let form embeds the same header that the pattern form shows alone. */
+  let header =
+    switch (d.form.id, d.form.syntactic_form) {
+    | (LetExp(ApFunc), [Tile({ children: [pat, _], _ }), ..._]) => pat
+    | (ApFuncPat, pat) => pat
+    /* Only function headers have value parameters. */
+    | _ => []
+    };
+  let slots =
+    Segment.tiles(header)
+    |> List.filter(~f=t => Tile.has_label_of(t, Ap))
+    |> List.map(~f=(t: Tile.t) =>
+         switch (t.children) {
+         | [[arg]] => Piece.id(arg)
+         | _ => Alcotest.fail("expected one argument placeholder")
+         }
+       );
+  List.equal(paired(d), slots, expected)
   && List.for_all(expected, ~f=Id.Map.mem(colors));
 };
 
