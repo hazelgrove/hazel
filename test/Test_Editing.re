@@ -513,6 +513,11 @@ let basic_tests = [
   ),
 ];
 
+let missing_delimiters = z =>
+  Zipper.zip(z)
+  |> Segment.global_missing_shards
+  |> List.concat_map(~f=Tile.effective_label);
+
 /* Disconnected shards can print just like a complete tile. After retyping
    an opener, only the gaps left deliberately elsewhere should remain. */
 let test_reconnection = (~name, ~acts, ~goal, ~missing): test_case(_) =>
@@ -522,11 +527,12 @@ let test_reconnection = (~name, ~acts, ~goal, ~missing): test_case(_) =>
     () => {
       let z = perform(Zipper.init(), acts);
       check(string, "text and caret", goal, printer(z));
-      let remaining =
-        Zipper.zip(z)
-        |> Segment.global_missing_shards
-        |> List.concat_map(~f=Tile.effective_label);
-      check(list(string), "missing delimiters", missing, remaining);
+      check(
+        list(string),
+        "missing delimiters",
+        missing,
+        missing_delimiters(z),
+      );
     },
   );
 
@@ -1068,6 +1074,17 @@ let insertion_tests = [
     ~name="Glom ( onto orphan ) operand in a binop (#2373)",
     ~acts=mk({|1 + )¦|}) @ mv_l(1) @ [Insert("(")] @ mv_r(1),
     ~goal={|1 + ()¦|},
+  ),
+  test_case(
+    "Glom ) onto orphan (",
+    `Quick,
+    () => {
+      let z = perform(mk_zipper("()¦"), [Destruct(Local(Left, ByChar))]);
+      check(list(string), "orphan opener", [")"], missing_delimiters(z));
+      let z = perform(z, [Insert(")")]);
+      check(string, "text and caret", "()¦", printer(z));
+      check(list(string), "joined", [], missing_delimiters(z));
+    },
   ),
   /* Regression for #2074. */
   test(
@@ -7819,7 +7836,12 @@ let grapheme_tests = [
       let cols = (init: string) => {
         let z = mk(init) |> perform(Zipper.init());
         let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-        let m = Printer.measured_no_projectors(seg);
+        let m =
+          Measured.of_segment(
+            seg,
+            ProjectorCore.Shape.Map.empty,
+            Id.Map.empty,
+          );
         (
           Zipper.Caret.point(m, z).col,
           Measured.Rows.find(0, m.rows).max_col,
@@ -8844,7 +8866,140 @@ let has_fold = (z: Zipper.t): bool =>
     Zipper.unselect_and_zip(z),
   );
 
+/* End comes after the whole rendering, including wrappers. */
+let check_printed_end = (~projector_to_segment=?, z) => {
+  let text = Printer.of_zipper(~projector_to_segment?, z);
+  check(
+    string,
+    "caret after rendered text",
+    text ++ caret_char,
+    Printer.of_zipper(~projector_to_segment?, ~caret=caret_char, z),
+  );
+};
+
 let fold_tests = [
+  test_case(
+    "End after a renderer returns another fold",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("1 + §2¦"),
+          [fold, Select(All), fold, Move(End)],
+        );
+      check_printed_end(
+        ~projector_to_segment=pr => Piece.unparenthesize(pr.syntax),
+        z,
+      );
+    },
+  ),
+  test_case(
+    "End after a probe and a fold",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("1¦ + 2"),
+          [Probe(ToggleManual), Move(End), fold, Move(End)],
+        );
+      check_printed_end(z);
+    },
+  ),
+  test_case(
+    "Selection inside a token after a probe",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_zipper("1¦ + 234"),
+          [Probe(ToggleManual), Move(End)] @ mv_l(1) @ sel_l(1),
+        );
+      check(string, "inside", "^^probe(1) + 2¦3§4", printer(z));
+    },
+  ),
+  test_case(
+    "Inner caret after a grout matches printed hole width",
+    `Quick,
+    () => {
+      let g = spaces =>
+        Piece.Grout({
+          id: Id.mk(),
+          shape: Convex,
+          spaces,
+        });
+      let z_of = spaces =>
+        Zipper.unzip(
+          ~direction=Left,
+          [g(spaces), Piece.mk_tile((Tok("234"), Exp), [])],
+        )
+        |> perform(
+             _,
+             [Move(Local(Right, ByToken)), Move(Local(Right, ByChar))],
+           );
+      check(
+        string,
+        "empty hole string",
+        "2¦34",
+        Printer.of_zipper(~holes="", ~caret=caret_char, z_of(0)),
+      );
+      check(
+        string,
+        "wide hole string",
+        "⟨⟩2¦34",
+        Printer.of_zipper(~holes="⟨⟩", ~caret=caret_char, z_of(0)),
+      );
+      check(
+        string,
+        "multi-space grout",
+        "  2¦34",
+        Printer.of_zipper(~caret=caret_char, z_of(2)),
+      );
+    },
+  ),
+  test_case(
+    "Print the caret and selection around a fold",
+    `Quick,
+    () => {
+      let z = perform(parse_zipper("1 + §2¦"), [fold, Move(End)]);
+      check(
+        string,
+        "anchor only",
+        "1 + ^^fold(2)§",
+        Printer.of_zipper(
+          ~selection_anchor=selection_char,
+          perform(z, sel_l(1)),
+        ),
+      );
+      check(
+        string,
+        "both boundaries of an empty rendering",
+        "1 + ¦§",
+        Printer.of_zipper(
+          ~caret=caret_char,
+          ~selection_anchor=selection_char,
+          ~projector_to_segment=_ => [],
+          perform(z, sel_l(1)),
+        ),
+      );
+      check(string, "after", "1 + ^^fold(2)¦", printer(z));
+      check(
+        string,
+        "selected",
+        "1 + ¦^^fold(2)§",
+        printer(perform(z, sel_l(1))),
+      );
+      check(
+        string,
+        "custom rendering",
+        "1 + 2¦",
+        Printer.of_zipper(
+          ~caret=caret_char,
+          ~projector_to_segment=pr => Piece.unparenthesize(pr.syntax),
+          z,
+        ),
+      );
+    },
+  ),
   /* A projector stands for a whole term, and a header has no body for
      the `in` to take. */
   test_case(
