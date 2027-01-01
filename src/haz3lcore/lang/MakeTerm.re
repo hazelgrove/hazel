@@ -533,6 +533,13 @@ let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
  * after — so the value can never leak across terms. */
 let pending_lexeme: ref(option(string)) = ref(None);
 let set_lexeme = (t: Token.t): unit => pending_lexeme := Some(t);
+/* A projected name takes the visible tile's ids and spacing, but its
+   spelling (including the kind of hole) comes from inside the fold. */
+let projected_name = (name: IdTagged.t('a)): 'a => {
+  Option.iter(name.annotation.lexeme, ~f=set_lexeme);
+  name.term;
+};
+
 let take_lexeme = (): option(string) => {
   let l = pending_lexeme^;
   pending_lexeme := None;
@@ -1525,29 +1532,38 @@ and drv_exp_term:
     | _ => ret(hole(tm))
     }
   | Post(Drv(Exp(l)), ([(_id, t)], [])) as tm => {
-      let ap = r => {
-        /* Combine the absorbed head's leading secondary with the Ap tile's
-           trailing secondary, mirroring constructor variants. */
-        let head_ap = (term: Drv.Exp.term) => (
-          term,
+      let ap = arg => {
+        /* When the name is absorbed, its trailing gap belongs before the
+           empty call. In an ordinary application the name prints it. */
+        let argument = before =>
+          switch (arg) {
+          | Some(r) => r
+          | None =>
+            IdTagged.mk(
+              [Id.nullary_ap_flag],
+              (before, []),
+              Triv: Drv.Exp.term,
+            )
+          };
+        let (before, gap) = l.annotation.secondary;
+        let head_ap = (make: Drv.Exp.t => Drv.Exp.term) => (
+          make(argument(gap)),
           IdTagged.ids(l),
-          Some((
-            fst(l.annotation.secondary),
-            snd(get_secondary(ids(tm))),
-          )),
+          Some((before, snd(get_secondary(ids(tm))))),
         );
         switch (l.term) {
-        | Var("L") => head_ap(InjL(r))
-        | Var("R") => head_ap(InjR(r))
-        | Var("roll") => head_ap(Roll(r))
-        | Var("unroll") => head_ap(Unroll(r))
-        | _ => ret(Ap(l, r))
+        | Var("L") => head_ap(r => InjL(r))
+        | Var("R") => head_ap(r => InjR(r))
+        | Var("roll") => head_ap(r => Roll(r))
+        | Var("unroll") => head_ap(r => Unroll(r))
+        /* All other heads remain ordinary applications, including any
+           future term that is not one of the four reserved names. */
+        | _ => ret(Ap(l, argument([])))
         };
       };
       switch (t) {
-      | (F(Compound(Ap)), [Drv(Exp(r))]) => ap(r)
-      | (F(f), []) when is_empty_tuple_form(f) =>
-        ap(IdTagged.mk_internal([Id.nullary_ap_flag], Triv: Drv.Exp.term))
+      | (F(Compound(Ap)), [Drv(Exp(r))]) => ap(Some(r))
+      | (F(f), []) when is_empty_tuple_form(f) => ap(None)
       | _ => ret(hole(tm))
       };
     }
@@ -2728,10 +2744,8 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   let ret = (term: TermBase.MPat.term) => term;
   let hole = tm => MPat.hole(guest_or_kids(~host=Sort.MPat, tm));
   fun
-  | Op(([(_, (ProjWrap, [MPat(body)]))], [])) => {
-      Option.iter(body.annotation.lexeme, ~f=set_lexeme);
-      ret(body.term);
-    }
+  | Op(([(_, (ProjWrap, [MPat(body)]))], [])) =>
+    ret(projected_name(body))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Tok(t)), []))], [])
@@ -2766,7 +2780,10 @@ and hyp = unsorted => {
      including a pair of parens around an otherwise valid name. */
   let (term, name_ids): (Hyp.term, list(Id.t)) =
     switch (unsorted) {
-    | Op(([(_, (ProjWrap, [Hyp(h)]))], [])) => (h.term, ids(unsorted))
+    | Op(([(_, (ProjWrap, [Hyp(h)]))], [])) => (
+        projected_name(h),
+        ids(unsorted),
+      )
     | Op(([(_, (F(Tok(t)), []))], [])) when Token.is_var(t) => (
         Var(t),
         ids(unsorted),
@@ -2834,9 +2851,7 @@ and label_term: unsorted => TermBase.Label.term = {
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
-    | ([(_, (ProjWrap, [Label(l)]))], []) =>
-      Option.iter(l.annotation.lexeme, ~f=set_lexeme);
-      ret(l.term);
+    | ([(_, (ProjWrap, [Label(l)]))], []) => ret(projected_name(l))
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_label_name(t) =>
       ret(Label(t))
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_quoted_label(t) =>

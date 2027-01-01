@@ -3342,7 +3342,7 @@ let rec drv_exp_to_pretty =
   let ap_suffix = (arg: Drv.Exp.t): pretty =>
     switch (arg.term) {
     | Triv when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
-      p_just([mk_form(ApEmpty, id, [])])
+      p_just(wrap(arg, [mk_form(ApEmpty, id, [])]))
     | _ =>
       let+ arg = go(arg, ~sort=Exp);
       [mk_form(Ap, id, [arg])];
@@ -4689,10 +4689,26 @@ and mpat_to_seg =
     (~settings: Settings.t, ~in_module=false, mp: MPat.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   let (@) = concat_segment(~secondary=settings.secondary);
-  let post = (inner, form, children) =>
+  let post = (inner: MPat.t, form, children) => {
+    let render = mpat_to_seg(~settings, ~in_module);
+    let head =
+      switch (inner.term) {
+      /* MPat has no parentheses. An exposed colon would attach the
+         parameter to the type. Restore the grouping fold, keeping its
+         visible id and gaps outside the newly printed colon. */
+      | Asc(_) =>
+        let syntax = Segment.parenthesize(~sort=Exp, render(IdTagged.fast_copy(Id.mk(), inner)));
+        wrap(inner, [Projector(ProjectorCore.mk(~id=MPat.rep_id(inner), Fold, syntax, ""))]);
+      | Var(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Arguments(_)
+      | TypeParams(_) => render(inner)
+      };
     wrap(
       mp,
-      mpat_to_seg(~settings, ~in_module, inner)
+      head
       @ [
         mk_form(
           ~secondary=settings.secondary,
@@ -4703,6 +4719,7 @@ and mpat_to_seg =
         ),
       ],
     );
+  };
   switch (mp.term) {
   | TypeParams(inner, tp) =>
     post(inner, ApExpTyp, [tpat_to_pretty(~settings, tp)])

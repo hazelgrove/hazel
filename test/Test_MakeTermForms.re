@@ -654,6 +654,16 @@ let drv_ap_empty_tests = [
     }
   ),
   reprint_test("drv f() reprints as f()", "of_jdmt f() end"),
+  test_case("empty derivation calls keep comments once", `Quick, () =>
+    List.iter(
+      ["L", "R", "roll", "unroll", "f"],
+      ~f=name => {
+        let call = head => "of_jdmt " ++ head ++ " #note# () #after# end";
+        check(string, name, call(name), reprint(call(name)));
+        check(string, name, call(name), reprint(call("^^fold(" ++ name ++ ")")));
+      },
+    )
+  ),
 ];
 
 /* Reparse both the editor segment and its exported text. */
@@ -673,7 +683,21 @@ let preserves_grouping = (source, inspect) =>
 let error_sites = (e: Language.Exp.t) =>
   List.length(Test_Statics_Prelude.errors(Test_Statics_Prelude.statics(e)));
 
+/* A parameter after a folded ascription must stay outside its type. */
+let ascribed_parameters =
+  List.map(["()", "(x)", "@<a>", "(x)@<a>"], ~f=suffix => {
+    let source = "module ^^fold(M : Int)" ++ suffix ++ " = 1 in M";
+    reprint_test("ascribed module head before " ++ suffix, source);
+  });
+
 let projected_syntax = [
+  preserves_grouping("module ^^fold(M : Int)(x) = 1 in M", (e: Language.Exp.t) =>
+    switch (e.term) {
+    | ModuleExp({term: Arguments({term: Asc(_), _}, _), _}, _, _) =>
+      check(int, "ascribed binder diagnostics", 1, error_sites(e))
+    | _ => fail("a module parameter became part of the type")
+    }
+  ),
   test_case("folded module ascription retains the colon", `Quick, () =>
     check(
       string,
@@ -758,6 +782,15 @@ let projected_syntax = [
     },
   ),
   no_static_errors("folded hypothesis", "theorem ^^fold(t) = true in 1"),
+  test_case("folded theorem holes keep their spelling", `Quick, () =>
+    List.iter(["??", "?a"], ~f=hole => {
+      let theorem = name => "theorem " ++ name ++ " = true in 1";
+      let fold = name => "^^fold(" ++ name ++ ")";
+      List.iter([fold(hole), fold(fold(hole))], ~f=name =>
+        check(string, name, theorem(hole), reprint(theorem(name)))
+      );
+    })
+  ),
   no_static_errors("folded module name", "module ^^fold(M) = {} in M"),
   no_static_errors(
     "nested folded constructor",
@@ -772,5 +805,6 @@ let tests = (
   @ folded_neg_literal_tests
   @ folded_label_tests
   @ drv_ap_empty_tests
+  @ ascribed_parameters
   @ projected_syntax,
 );
