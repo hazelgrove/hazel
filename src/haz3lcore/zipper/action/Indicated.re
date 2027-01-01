@@ -406,11 +406,13 @@ let complete_member = (~is_ap_head, info_map, id, label: Language.Info.label) =>
         List.filter(labels, ~f=name => !Set.mem(nullary, name));
       };
     | Some(
-        InfoTyp({
-          ty: { term: Path(Select(carrier, _, _)), _ } as ty,
-          expects,
-          _,
-        }),
+        InfoTyp(
+          {
+            ty: { term: Path(Select(carrier, _, _)), _ } as ty,
+            expects,
+            _,
+          } as info,
+        ),
       ) =>
       let scope = label.ctx;
       let paths =
@@ -420,12 +422,16 @@ let complete_member = (~is_ap_head, info_map, id, label: Language.Info.label) =>
             Typ.resolved_items(~ctx=scope, ~self=carrier, Closed(items)),
           )
         );
+      let fits =
+        is_ap_head
+          ? TyDiCtx.applied_type_fits(info_map, info)
+          : (typ => TyDiCtx.type_fits(~scope, ~is_ap_head, expects, typ));
       let members =
         List.filter(
           Lazy.force(label.dot_labels),
           ~f=name => {
             let typ = Typ.reproject(ty, carrier, Label.temp(Label(name)));
-            TyDiCtx.type_fits(~scope, ~is_ap_head, expects, typ);
+            fits(typ);
           },
         );
       members @ List.map(paths, ~f=name => name ++ ".");
@@ -486,6 +492,16 @@ let ci_for_completion =
     | Some(InfoLabel({ cls: Exp(ModuleMember), _ } as label))
         when is_ap_head(z) =>
       Some(complete_member(~is_ap_head=true, info_map, Piece.id(p), label))
+    | Some(InfoTyp({ expects: AnyKindExpected, _ } as info))
+        when is_ap_head(z) =>
+      let ctx =
+        TyDiCtx.applied_type_ctx(~prefix=Piece.token_of(p), info_map, info);
+      Some(
+        InfoTyp({
+          ...info,
+          ctx,
+        }),
+      );
     | Some(InfoPat({ user_term: { term: Var(_), _ }, _ } as pat)) =>
       Some(complete_binder(info_map, Piece.id(p), pat))
     | Some(_) as ci => ci

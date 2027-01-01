@@ -1828,6 +1828,18 @@ let applied_member_tests = (
   "TyDi.MemberContext",
   [
     tydi_loaded_test(
+      ~name="An applied type in a splice must supply a tuple",
+      ~code=
+        "type Pail(a) = [a] in type Pair(a) = (fst=a, snd=a) in type T = (a=Int, ...Pa¦(Int)) in 1",
+      ~expect=Some("ir"),
+    ),
+    tydi_loaded_test(
+      ~name="A callee must accept the written number of arguments",
+      ~code=
+        "type Pack(a,b) = (a,b) in type Pair(a) = (a,a) in let x : Pa¦(Int) = ? in x",
+      ~expect=Some("ir"),
+    ),
+    tydi_loaded_test(
       ~name="A plain member type cannot take an argument",
       ~code=
         "module M = { type Pair = Int; type Param(a) = [a] } in let x : M.Pa¦(Int)",

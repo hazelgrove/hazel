@@ -12,6 +12,10 @@
 let kind_of_typ:
   (~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) => TypKind.t;
 
+/* Written argument kinds, with None for a deferred slot. */
+let slot_kinds:
+  (~known: Typ.t => option(TypKind.t), Typ.t) => list(option(TypKind.t));
+
 /* Supply a hole for each argument, including successive argument lists. */
 let apply_unknown_args: (Typ.t, TypKind.t) => Typ.t;
 

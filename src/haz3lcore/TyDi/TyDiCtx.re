@@ -379,6 +379,76 @@ let type_fits = (~scope, ~is_ap_head, ~kind=?, expects: TypExpectation.t, typ) =
   };
 };
 
+/* A callee is locally unconstrained. Recover the expectation on the
+   whole application without crossing into a different head's arguments. */
+let applied_type_fits = (info_map, info: Info.typ) => {
+  let id = Typ.rep_id(info.user_term);
+  let rec enclosing = (app: Info.typ, ancestors) =>
+    switch (ancestors) {
+    | [] => app
+    | [parent, ...rest] =>
+      switch (Statics.Map.lookup_typ(parent, info_map)) {
+      | Some(p) when Id.equal(id, Typ.rep_id(Typ.callee(p.user_term))) =>
+        enclosing(p, rest)
+      | Some(_)
+      | None => app
+      }
+    };
+  let app = enclosing(info, info.ancestors);
+  let known = Statics.Map.kind_of(info_map);
+  let args =
+    snd(Typ.head_and_args(app.ty))
+    |> List.map(~f=arg => (arg, Kinding.slot_kinds(~known, arg)));
+  let scope = info.ctx;
+  typ => {
+    let rec apply = (ty, kind, args) =>
+      switch (args) {
+      | [(arg, slots), ...rest] =>
+        Option.exists(TypKind.apply_slots(kind, slots), ~f=result =>
+          apply(Typ.temp(TypParamAp(ty, arg)), result, rest)
+        )
+      | [] =>
+        switch (app.expects) {
+        | ProductExpected
+        | EntryExpected =>
+          TypKind.consistent(kind, Type)
+          && TypExpectation.accepts_entries(
+               app.expects,
+               MatchedTyp.head(
+                 scope,
+                 Kinding.erase_kind_errors(~known, scope, ty),
+               ),
+             )
+        | TypeExpected => TypKind.consistent(kind, Type)
+        | AnyKindExpected
+        | ConstructorExpected(_)
+        | VariantExpected(_)
+        | ProjectionExpected => true
+        }
+      };
+    let kind = Kinding.kind_of_typ(scope, typ);
+    !TypKind.equal(kind, Type) && apply(typ, kind, args);
+  };
+};
+
+/* Test visible candidates only, while resolving their definitions in
+   the full scope. An applied type head only admits type names. */
+let applied_type_ctx = (~prefix, info_map, info: Info.typ) => {
+  let fits = applied_type_fits(info_map, info);
+  let entries =
+    List.filter(
+      suggestible(~prefix, info.ctx).entries,
+      ~f=
+        fun
+        | Ctx.TVarEntry({ name, _ }) => fits(Typ.temp(Var(name)))
+        | VarEntry(_)
+        | ConstructorEntry(_)
+        | LivelitEntry(_)
+        | TheoremEntry(_) => false,
+    );
+  Ctx.of_entries(~use_mode=info.ctx.use_mode, entries);
+};
+
 /* Suggest the type variables and aliases in ctx, each by the kind it has and
    the one its place expects. Where a type is expected, a type function is
    suggested as a function in an expression is, with the parenthesis of its

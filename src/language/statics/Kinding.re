@@ -42,6 +42,12 @@ let new_scope = (~own=[], ~known=_ => None, ()): scope => {
   judged: false,
 };
 
+let slot_kinds = (~known, arg) =>
+  List.map(TypDeferral.slots(arg), ~f=slot =>
+    TypDeferral.is_deferral(slot)
+      ? None : Some(Option.value(known(slot), ~default=TypKind.Unknown))
+  );
+
 let rec apply_unknown_args = (ty: Typ.t, kind: TypKind.t): Typ.t =>
   switch (kind) {
   | Arrow(params, result) =>

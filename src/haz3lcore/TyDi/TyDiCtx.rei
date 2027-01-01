@@ -1,3 +1,11 @@
+/* Check a proposed type callee against its written argument groups. */
+let applied_type_fits:
+  (Language.Statics.Map.t, Language.Info.typ, Language.Typ.t) => bool;
+
+let applied_type_ctx:
+  (~prefix: option(string), Language.Statics.Map.t, Language.Info.typ) =>
+  Language.Ctx.t;
+
 let type_fits:
   (
     ~scope: Language.Ctx.t,
