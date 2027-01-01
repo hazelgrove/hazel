@@ -8714,6 +8714,9 @@ and resolved_utyp_to_info_map_once =
         /* Look up a definition inside the signature. A projection
            from outside would hide its use of an abstract sibling. */
         let member = Typ.sig_member(~ctx, s);
+        /* A manifest alias can use a later abstract family. Install the
+           fixed kinds and value bindings before judging any equations. */
+        let ctx = List.fold(items, ~init=ctx, ~f=Typ.bind_sig_item);
         let ctx =
           List.fold(items, ~init=ctx, ~f=(ctx, item: Sig.t) =>
             switch (item.term, Sig.declared_by(item)) {
@@ -8731,8 +8734,7 @@ and resolved_utyp_to_info_map_once =
                 SigLet(_) | SigModule(_) | SigHole(_) | Invalid(_) | EmptyHole |
                 MultiHole(_),
                 _,
-              ) =>
-              Typ.bind_sig_item(ctx, item)
+              ) => ctx
             }
           );
         (

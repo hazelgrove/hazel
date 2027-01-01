@@ -586,6 +586,46 @@ let examples = {
       "module M={type A=B;type B(a)=[A(a)];let x:A(Int,Int)=1} in if M.x then 0 else 1",
       Mark.is_typparamapplyaritymismatch,
     ),
+    test("A closed alias keeps the kind of a later abstract family", () => {
+      List.iter(
+        [
+          "{type A=F; type F(a); let x:A(Int)}",
+          "{type F(a); type A=F; let x:A(Int)}",
+        ],
+        ~f=source => {
+          let ctx = Ctx.empty;
+          let ty =
+            TypeDecl.close(ctx, Typ.resolve_vars(ctx, parse_typ(source)));
+          let (_, map) =
+            Statics.utyp_to_info_map(
+              ~ctx,
+              ~ancestors=[],
+              ty,
+              Statics.Map.empty,
+            );
+          let kinds =
+            List.filter_map(
+              infos_in(map),
+              ~f=info => {
+                let ctx = Info.ctx_of(info);
+                Option.bind(
+                  Ctx.lookup_tvar_as_written(ctx, "A"),
+                  ~f=Ctx.lookup_tvar_typ_kind(ctx),
+                );
+              },
+            );
+          Alcotest.(check(bool))(
+            source,
+            true,
+            !List.is_empty(kinds)
+            && List.for_all(
+                 kinds,
+                 ~f=TypKind.equal(TypKind.arrows([Type], Type)),
+               ),
+          );
+        },
+      )
+    }),
     test("Checking and naming choose the same first later T", () => {
       switch (
         Test_Statics_ParameterizedTypes.parse_menhir_exp(
