@@ -1353,6 +1353,8 @@ let call_mismatch = source =>
   switch (call_errors(source)) {
   | [] => false
   | ["mismatch at x" | "mismatch at v"] => true
+  /* Any other error, or a second one, would make the example fail for
+     a reason other than the intended mismatch. */
   | errors =>
     Alcotest.fail(source ++ "\n" ++ String.concat(~sep="\n", errors))
   };
