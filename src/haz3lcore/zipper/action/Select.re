@@ -782,19 +782,7 @@ let to_point =
       z: t,
     )
     : option(t) => {
-  /* Where the selection began, even while it is rounded */
-  let anchor =
-    Zipper.selection_anchor_point(
-      measured,
-      {
-        ...z,
-        selection: {
-          ...z.selection,
-          smart_rounded: false,
-        },
-      },
-    )
-    |> Option.value(~default=Zipper.Caret.point(measured, z));
+  let anchor = Zipper.drag_anchor_point(measured, z);
   Some(
     Zipper.extend(
       step =>

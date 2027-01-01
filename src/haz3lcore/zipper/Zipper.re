@@ -1435,10 +1435,11 @@ let do_towards_point =
     ? None : Some(res);
 };
 
-let selection_anchor_point = (measured, z: t): option(Point.t) => {
+let anchor_point =
+    (measured, z: t, anchor_caret: CaretBase.t): option(Point.t) => {
   let+ p = Selection.anchor_piece(z.selection);
   let m = Measured.find_p(~msg="selection_anchor_point", p, measured);
-  switch (Selection.shown_anchor(z.selection), z.selection.focus) {
+  switch (anchor_caret, z.selection.focus) {
   | (Outer, Right) => m.origin
   | (Outer, Left) => m.last
   | (Inner(idx), Left | Right) =>
@@ -1448,6 +1449,17 @@ let selection_anchor_point = (measured, z: t): option(Point.t) => {
     }
   };
 };
+
+let selection_anchor_point = (measured, z: t) =>
+  anchor_point(measured, z, Selection.shown_anchor(z.selection));
+
+/* The pointer started at the stored offset, even while smart selection
+   displays the anchor at the token edge. Before the first step use the caret. */
+let drag_anchor_point = (measured, z: t) =>
+  switch (anchor_point(measured, z, z.selection.anchor_caret)) {
+  | Some(p) => p
+  | None => Caret.point(measured, z)
+  };
 
 let set_buffer = (z: t, ~mode: Selection.buffer, ~content: Segment.t): t => {
   ...z,
