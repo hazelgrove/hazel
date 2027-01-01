@@ -454,29 +454,54 @@ let is_potential_token = (t: Token.t): bool =>
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
  * another order, Settle cuts them like this too. */
-let tokens_of_run = (run: string): list(Token.t) =>
-  Token.to_list(run)
-  |> List.fold(~init=[], ~f=(tokens, char) =>
-       switch (tokens) {
-       /* The opening bracket of a type application stays whole even
-          when its first character had joined the preceding operator. */
-       | [last, ...before]
-           when
-             String.equal(char, "<")
-             && String.length(last) > 1
-             && String.is_suffix(last, ~suffix="@") => [
-           "@<",
-           String.drop_suffix(last, 1),
-           ...before,
-         ]
-       | [last, ...before] when is_potential_token(Token.append(last, char)) => [
-           Token.append(last, char),
-           ...before,
-         ]
-       | _ => [char, ...tokens]
-       }
-     )
-  |> List.rev;
+let ascii_table = (f: string => bool): array(bool) =>
+  Array.init(128, ~f=i => f(String.of_char(Char.of_int_exn(i))));
+
+let ascii_is_name_cont =
+  ascii_table(s => Token.is_potential_operand("a" ++ s));
+
+let is_ascii_name_run = (s: string, len: int): bool => {
+  let rec go = i =>
+    i >= len
+    || {
+      let b = Char.to_int(String.unsafe_get(s, i));
+      b < 128 && ascii_is_name_cont[b] && go(i + 1);
+    };
+  go(0);
+};
+
+let tokens_of_run = (run: string): list(Token.t) => {
+  let len = String.length(run);
+  if (len == 0) {
+    [];
+  } else if (len == 1 || is_ascii_name_run(run, len)) {
+    [run];
+  } else {
+    Token.to_list(run)
+    |> List.fold(~init=[], ~f=(tokens, char) =>
+         switch (tokens) {
+         /* The opening bracket of a type application stays whole even
+            when its first character had joined the preceding operator. */
+         | [last, ...before]
+             when
+               String.equal(char, "<")
+               && String.length(last) > 1
+               && String.is_suffix(last, ~suffix="@") => [
+             "@<",
+             String.drop_suffix(last, 1),
+             ...before,
+           ]
+         | [last, ...before]
+             when is_potential_token(Token.append(last, char)) => [
+             Token.append(last, char),
+             ...before,
+           ]
+         | _ => [char, ...tokens]
+         }
+       )
+    |> List.rev;
+  };
+};
 
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard
