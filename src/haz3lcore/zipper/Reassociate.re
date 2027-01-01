@@ -874,7 +874,8 @@ let match_side = (~remember, side, old, now) => {
   List.fold_until(old, ~init=(), ~finish=Fn.id, ~f=((), p) =>
     switch (p, at(byte_length(p))) {
     | (Tile(t), Some(u)) when Id.equal(t.id, u.id) => Continue()
-    | (Tile(t), _) when side == `Prefix && invocation(t) => Stop()
+    | (Tile(t), Some(_) | None) when side == `Prefix && invocation(t) =>
+      Stop()
     | (Tile(t), Some(u)) =>
       let word = Tile.token(t, Tile.l_shard(t));
       let next = Tile.token(u, Tile.l_shard(u));
@@ -885,7 +886,8 @@ let match_side = (~remember, side, old, now) => {
         remember(t, u);
       };
       Continue();
-    | _ => Continue()
+    | (Tile(_), None)
+    | (Grout(_) | Secondary(_) | Projector(_), Some(_) | None) => Continue()
     }
   );
 };
@@ -897,14 +899,42 @@ let outside_paste = (was: t, old) => {
   let skip =
     switch (was.caret, was.selection.content) {
     | (Inner(_), []) => 1
-    | (_, selected) => Segment.count_tokens(selected)
+    | (Outer, selected)
+    | (Inner(_), [_, ..._] as selected) => Segment.count_tokens(selected)
     };
   (l, List.drop(r, skip));
 };
 
+/* A trigger can put its probe on an ID temporarily borrowed from the
+   suffix. add_manual prepends a fresh entry even for the same kind and
+   model, and shares the entries it leaves alone. Only the new entries
+   follow the rename. Restore any old entry they displaced, but don't
+   bring back a probe that already moved off a filled hole. */
+let rename_new_manuals = (~was: t, rename, z: t) => {
+  let before = was.refractors.manuals;
+  let now = z.refractors.manuals;
+  if (phys_equal(before, now)) {
+    z;
+  } else {
+    let old = Id.Map.of_list(before);
+    let added =
+      List.filter_map(now, ~f=((id, entry)) =>
+        Option.exists(Id.Map.find(old, id), ~f=phys_equal(entry))
+          ? None : Some((rename(id), entry))
+      );
+    let current = Id.Map.of_list(now);
+    let targets = Id.Map.of_list(added);
+    let kept =
+      List.filter(before, ~f=((id, _)) =>
+        Id.Map.mem(current, id) && !Id.Map.mem(targets, id)
+      );
+    ZipperBase.update_manuals(_ => added @ kept, z);
+  };
+};
+
 /* A paste is a single edit. Its intermediate keys may have given the ID
    to another piece ('a(' before 'x') or lost it altogether ('fix ' before
-   'x' in '[x]'). Rename all shards together, leaving probes at their IDs. */
+   'x' in '[x]'). Rename all shards together, leaving old probes at their IDs. */
 let preserve_ids = (~was: t, edit, z: t): t => {
   let old = Zipper.zip(was);
   if (!List.exists(old, ~f=p => Option.is_some(Piece.is_tile(p)))) {
@@ -935,7 +965,8 @@ let preserve_ids = (~was: t, edit, z: t): t => {
     } else {
       let rename = id =>
         Option.value(Hashtbl.find(changes, id), ~default=id);
-      Zipper.map_segments(~ancestor_id=rename, Segment.IDs.map(rename), z);
+      Zipper.map_segments(~ancestor_id=rename, Segment.IDs.map(rename), z)
+      |> rename_new_manuals(~was, rename);
     };
   };
 };

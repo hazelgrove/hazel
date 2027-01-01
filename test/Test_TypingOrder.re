@@ -1495,7 +1495,15 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
     switch (edit) {
     | Over(Pasted, _, _, _)
     | Copied(_) => true
-    | _ => false
+    | Over(Typed, _, _, _)
+    | Type(_)
+    | Cut(_)
+    | Wrap(_)
+    | Key(_)
+    | Folded(_)
+    | Complete(_)
+    | Complete_all(_)
+    | Suggested(_) => false
     };
   /* Wrapping only part of a form separates the ids of its delimiters
      (Insert.wrap_balanced). */
@@ -4831,23 +4839,39 @@ let joined_names =
 
 let probe_atom = QCheck.Gen.oneof_list(["x", "abc", "1", "12"]);
 
-/* Close an invocation with equal words on both sides of the old
-   argument's offset, either in the argument itself or after it. */
+/* Close an invocation either at the end of the program (with equal words on
+   both sides of the old argument's offset) or before a surviving suffix token
+   (with or without an existing probe on that suffix). */
+type trigger_paste =
+  | At_end(string, string, string)
+  | Before_suffix(string, string, string, bool);
+
 let gen_trigger_paste = {
   open QCheck.Gen;
   let* atom = probe_atom;
+  let* arg = oneof_list(["y", "foo", "2"]);
   let* inner = bool;
-  let+ fold = bool;
-  let trigger = fold ? "^^fold(" : "^^probe(";
-  if (inner && !fold) {
-    (trigger, atom ++ "+2+3+4+" ++ atom, ")");
+  let* fold = bool;
+  let* before_suffix = bool;
+  let* pin_suffix = bool;
+  let* statics = bool;
+  if (before_suffix) {
+    let trigger = fold ? "^^fold(" : statics ? "^^statics(" : "^^probe(";
+    pure(Before_suffix(trigger, arg, atom, pin_suffix));
   } else {
-    let width = String.length(trigger) - (fold ? 0 : String.length(atom));
-    (
-      trigger,
-      atom,
-      ")+" ++ String.prefix("12345", width - 2) ++ "+" ++ atom,
-    );
+    let trigger = fold ? "^^fold(" : "^^probe(";
+    if (inner && !fold) {
+      pure(At_end(trigger, atom ++ "+2+3+4+" ++ atom, ")"));
+    } else {
+      let width = String.length(trigger) - (fold ? 0 : String.length(atom));
+      pure(
+        At_end(
+          trigger,
+          atom,
+          ")+" ++ String.prefix("12345", width - 2) ++ "+" ++ atom,
+        ),
+      );
+    };
   };
 };
 
@@ -4856,7 +4880,7 @@ let trigger_argument_ids = (old, now) =>
   List.length(old) == List.length(now)
   && List.for_all2_exn(old, now, ~f=pasted_ids);
 
-let closing_trigger = ((trigger, body, s)) => {
+let closing_at_end = (trigger, body, s) => {
   let before = trigger ++ body;
   let z = enter(Typed, Zipper.init(), before);
   let old = reading(Zipper.zip(z));
@@ -4887,13 +4911,62 @@ let closing_trigger = ((trigger, body, s)) => {
      );
 };
 
+/* The new probe belongs to the pasted argument. Any old probe still
+   belongs to the suffix, even when the two entries look identical. */
+let closing_before_suffix = (trigger, arg, suffix, pin_suffix) => {
+  let before = enter(Typed, Zipper.init(), trigger ++ suffix);
+  let z = move_to(String.length(trigger), before);
+  let old = List.last_exn(reading(Zipper.zip(z)).tokens);
+  let z = pin_suffix ? Zipper.add_manual(old.tile, Probe, z) : z;
+  let expected_suffix = pin_suffix ? "^^probe(" ++ suffix ++ ")" : suffix;
+  let check = (op, printed) => {
+    let after = paste_at(z, arg ++ ")" ++ op);
+    let seg = Zipper.zip(after);
+    check_ids(seg);
+    let now = reading(seg);
+    let last = List.last_exn(now.tokens);
+    let saved = MarkerParse.to_text(after);
+    let expected = trigger ++ arg ++ ")" ++ printed ++ expected_suffix;
+    String.equal(now.text, arg ++ op ++ suffix)
+    && String.equal(saved, expected)
+    && pasted_ids(old, last)
+    && pasted_probes(z, after, old, last)
+    && Bool.equal(pin_suffix, Zipper.has_manual(after, old.tile))
+    || QCheck.Test.fail_reportf(
+         "closing_before_suffix: expected %S, got %S",
+         expected,
+         saved,
+       );
+  };
+  check("+", "+") && check("", Token.concave_hole_marker);
+};
+
+/* Closing a trigger preserves both its argument and the following code. */
+let closing_trigger =
+  fun
+  | At_end(trigger, body, s) => closing_at_end(trigger, body, s)
+  | Before_suffix(trigger, arg, suffix, pin) =>
+    closing_before_suffix(trigger, arg, suffix, pin);
+
 let trigger_pastes =
   QuickAndSlow.law(
-    ~quick=4,
-    ~count=60,
+    ~quick=8,
+    ~count=80,
     "closing a trigger preserves the original argument and probe owner",
-    QCheck.make(gen_trigger_paste, ~print=((trigger, body, s)) =>
-      Printf.sprintf("paste %S after %S", s, trigger ++ body)
+    QCheck.make(
+      gen_trigger_paste,
+      ~print=
+        fun
+        | At_end(trigger, body, s) =>
+          Printf.sprintf("paste %S after %S", s, trigger ++ body)
+        | Before_suffix(trigger, arg, suffix, pin) =>
+          Printf.sprintf(
+            "paste %S with or without a following + before %s%S in %S",
+            arg ++ ")",
+            pin ? "probed " : "",
+            suffix,
+            trigger ++ suffix,
+          ),
     ),
     closing_trigger,
   );
