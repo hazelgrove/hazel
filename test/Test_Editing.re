@@ -9008,14 +9008,17 @@ let inner_marker_sits_at_token_offset =
   caret_ok && anchor_ok;
 };
 
+let number_after_grout = spaces =>
+  Zipper.unzip(
+    ~direction=Left,
+    [
+      Piece.Grout(Grout.mk(~spaces, Convex)),
+      Piece.mk_tile((Tok("234"), Exp), []),
+    ],
+  );
+
 let printer_marker_law = {
   open QCheck.Gen;
-  let mk_grout = (shape, spaces) =>
-    Piece.Grout({
-      id: Id.mk(),
-      shape,
-      spaces,
-    });
   let base_zippers = [
     parse_zipper("1¦ + 234"),
     parse_zipper("let abc = 123 + ¦ in 456"),
@@ -9027,19 +9030,13 @@ let printer_marker_law = {
       parse_zipper("1 + §2¦"),
       [fold, Select(All), fold, Move(End)],
     ),
-    Zipper.unzip(
-      ~direction=Left,
-      [mk_grout(Convex, 0), Piece.mk_tile((Tok("234"), Exp), [])],
-    ),
-    Zipper.unzip(
-      ~direction=Left,
-      [mk_grout(Convex, 2), Piece.mk_tile((Tok("234"), Exp), [])],
-    ),
+    number_after_grout(0),
+    number_after_grout(2),
     Zipper.unzip(
       ~direction=Left,
       [
         Piece.mk_tile((Tok("12"), Exp), []),
-        mk_grout(Concave, 0),
+        Piece.mk_grout(Concave),
         Piece.mk_tile((Tok("345"), Exp), []),
       ],
     ),
@@ -9174,21 +9171,11 @@ let fold_tests = [
     "Inner caret after a grout matches printed hole width",
     `Quick,
     () => {
-      let g = spaces =>
-        Piece.Grout({
-          id: Id.mk(),
-          shape: Convex,
-          spaces,
-        });
       let z_of = spaces =>
-        Zipper.unzip(
-          ~direction=Left,
-          [g(spaces), Piece.mk_tile((Tok("234"), Exp), [])],
-        )
-        |> perform(
-             _,
-             [Move(Local(Right, ByToken)), Move(Local(Right, ByChar))],
-           );
+        perform(
+          number_after_grout(spaces),
+          [Move(Local(Right, ByToken)), Move(Local(Right, ByChar))],
+        );
       check(
         string,
         "empty hole string",
