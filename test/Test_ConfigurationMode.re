@@ -872,10 +872,36 @@ let agent_persists_apart_from_config = () => {
   );
 };
 
+/* Configuration slide names survive replay, but the recreated chats have
+   fresh IDs. No command for an absent chat may change the live panel. */
+let missing_chat = () => {
+  let original = config_model();
+  let (_, slide) = CM.Model.get_current_slide(original);
+  let id = slide.agent.chat_system.current;
+  let fresh = config_model();
+  let agent = m => (CM.Model.get_current_slide(m) |> snd).agent;
+  List.iter(
+    [
+      Web.Agent.Update.Action.ChatSystemAction(SwitchChat(id)),
+      ChatSystemAction(ChatAction(SwitchView(Workbench), id)),
+      RequestForcedCompaction(id),
+      RunSlashCommandCost(id),
+    ],
+    ~f=action =>
+    check(
+      bool,
+      "unknown chat ignored",
+      true,
+      phys_equal(agent(fresh), agent(agent_update(action, fresh))),
+    )
+  );
+};
+
 let tests = [
   (
     "ConfigurationMode.agent",
     [
+      test_case("replay with a missing chat", `Quick, missing_chat),
       test_case("reply after mode change", `Quick, reply_after_mode_change),
       test_case("restore hidden Colors", `Quick, restore_hidden_colors),
       test_case("hidden Colors repaints", `Slow, hidden_colors),

@@ -72,6 +72,14 @@ let update =
       model,
       editor |> Updated.return_quiet,
     )
+  /* Replay can recreate a settings slide without its recorded chats. */
+  | ChatSystemAction(SwitchChat(id) | DeleteChat(id) | ChatAction(_, id))
+  | RequestForcedCompaction(id)
+  | RunSlashCommandCost(id)
+  | RunSlashCommandHelp(id)
+  | RunSlashCommandShowKey(id)
+  | RunSlashCommandFetchCredits(id)
+  | RunSlashCommandFetchUsage(id)
   | FlushPendingSend(id)
   | SendMessage(_, id)
   | HandleChatNamingResponse(_, id)
