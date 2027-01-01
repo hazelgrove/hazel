@@ -376,7 +376,11 @@ let type_fits = (~scope, ~is_ap_head, ~kind=?, expects: TypExpectation.t, typ) =
   | EntryExpected =>
     let applied = Kinding.apply_unknown_args(typ, kind());
     TypExpectation.accepts_entries(expects, MatchedTyp.head(scope, applied));
-  | _ => true
+  | AnyKindExpected
+  | TypeExpected
+  | ProjectionExpected
+  | ConstructorExpected(_)
+  | VariantExpected(_) => true
   };
 };
 
