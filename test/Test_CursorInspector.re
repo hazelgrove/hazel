@@ -3282,6 +3282,22 @@ let tests = (
         let shows = (err, src) =>
           check(list(mark), src, [TPatNotAVar(err)], marks(src));
         shows(NotAParameter, "type T(1) = Int in ?");
+        shows(NotAParameter, "type T((1)) = Int in ?");
+        List.iter(
+          [
+            ("type ¦((1)) = Int in 0", "Not a valid type name: 1"),
+            ("type T(¦(1)) = Int in 0", "Expected a type parameter"),
+          ],
+          ~f=((src, advice)) => {
+            let shown = at_caret(src);
+            check(
+              bool,
+              src ++ " " ++ shown,
+              true,
+              String.is_substring(shown, ~substring=advice),
+            );
+          },
+        );
         shows(NotAParameter, "let x : poly 1 -> Int = ? in x");
         shows(NotAParameter, "typfun 1 -> 2");
         check(

@@ -310,6 +310,13 @@ let presented_here =
       )
     | None => ci
     }
+  | Some(InfoTPat({ user_term: { term: Parens(inner), _ }, marks: [], _ })) =>
+    let id = Language.TPat.(rep_id(unwrap_parens(inner)));
+    switch (Id.Map.find(info_map, id)) {
+    | Some(info) as shown when Language.Info.is_syntax_error(info) => shown
+    | Some(_)
+    | None => ci
+    };
   | Some(InfoPat({ user_term, _ })) =>
     let inner = Language.Pat.(rep_id(unannotated(user_term)));
     switch (Language.Statics.Map.lookup_pat(inner, info_map)) {

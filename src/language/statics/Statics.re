@@ -9081,10 +9081,12 @@ and utpat_to_info_map =
   let rec status_for_node =
           (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
     switch (utpat.term) {
-    /* `Parens` is transparent — the cursor inspector entry for a
-       parens tile shows the inner node's info (class and message),
-       matching the exp/pat/typ convention. */
-    | Parens(inner) => status_for_node(inner)
+    /* The inner name owns its syntax problem. Indicated presents it
+       on the parentheses without counting it again. */
+    | Parens(inner) =>
+      let status = status_for_node(inner);
+      !only_type && Mark.is_syntax_error(TPat, fst(status))
+        ? ([], Some(Message.Default)) : status;
     | EmptyHole => ([], Some(Message.Empty))
     | Var(name) when Ctx.is_base_typ(name) => (
         [TPatShadowsType(TyVar.written(name), BaseTyp)],

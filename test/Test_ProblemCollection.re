@@ -944,6 +944,9 @@ let is_syntax_error_cases = [
       List.iter(
         [
           ("type 123 = Int in 1", Language.Mark.BadToken("123")),
+          ("type ((1)) = Int in 0", BadToken("1")),
+          ("type T((1)) = Int in 0", TPatNotAVar(NotAParameter)),
+          ("type T((a b)) = Int in 0", TPatNotAVar(NotAParameter)),
           ("type A B = Int in 1", IsMulti),
           ("type T(1) = Int in 1", TPatNotAVar(NotAParameter)),
           ("type T(a b) = Int in 0", TPatNotAVar(NotAParameter)),
