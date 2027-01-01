@@ -57,6 +57,8 @@ module IdTag: {
   let fresh: unit => t;
   let temp: unit => t;
   let mk_internal: list(Util.Id.t) => t;
+  /* Copy value-level metadata onto new ids, discarding layout and masks. */
+  let copy_value: (t, list(Util.Id.t)) => t;
   let mk:
     (
       ~incomplete: incomplete_tiles=?,

@@ -171,6 +171,15 @@ module IdTag = {
     called: Names([]),
   };
 
+  /* Retain value-level metadata (lexeme, checked evidence, type names)
+     on new ids while discarding surface layout (secondary, masks). */
+  let copy_value = (tag: t, ids: list(Id.t)): t => {
+    ...mk_internal(ids),
+    lexeme: tag.lexeme,
+    checked: tag.checked,
+    called: tag.called,
+  };
+
   /* Create annotation with specific ids and secondary.
      Use for terms from surface syntax where formatting should be preserved. */
   let mk =
@@ -396,14 +405,7 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
   incr(built);
   {
     term,
-    annotation: {
-      ids: [id],
-      secondary: IdTag.empty_secondary,
-      incomplete: [],
-      lexeme: annotation.lexeme,
-      checked: annotation.checked,
-      called: annotation.called,
-    },
+    annotation: IdTag.copy_value(annotation, [id]),
   };
 };
 

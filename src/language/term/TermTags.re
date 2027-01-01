@@ -20,13 +20,7 @@ let new_id = (tag: IdTagged.IdTag.t) =>
   | [_, ..._]
   | [] => Id.mk()
   };
-let copy_tag = (tag: IdTagged.IdTag.t, ids): IdTagged.IdTag.t => {
-  ...IdTagged.IdTag.mk_internal(ids),
-  lexeme: tag.lexeme,
-  checked: tag.checked,
-  called: tag.called,
-};
-let fresh = tag => copy_tag(tag, [new_id(tag)]);
+let fresh = tag => IdTagged.IdTag.copy_value(tag, [new_id(tag)]);
 
 let traversal =
     (
@@ -70,18 +64,30 @@ let traversal =
       };
     continue({
       ...original,
-      annotation: copy_tag(original.annotation, ids),
+      annotation: IdTagged.IdTag.copy_value(original.annotation, ids),
     });
   };
   let fresh_mpat = (continue, original: MPat.t) =>
     switch (original.term) {
     | Var(_) => at_place(continue, original)
-    | _ => f(continue, original)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Arguments(_, _)
+    | TypeParams(_, _)
+    | Asc(_, _) => f(continue, original)
     };
   let fresh_mod = (continue, item: Mod.t) =>
     switch (item.term) {
     | ModVal(_) => at_place(continue, item)
-    | _ => f(continue, item)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModLet(_, _)
+    | ModType(_, _)
+    | ModExp(_)
+    | ModuleMod(_, _)
+    | ModRenamed(_, _, _) => f(continue, item)
     };
   let f_sig = (continue, item: Sig.t) =>
     if (!Sig.is_hole(item)) {
@@ -148,8 +154,30 @@ let traversal =
         /* A value copy drops all masks. */
         | _ => copy
         };
-      /* Only a singleton product can own its `=`. */
-      | _ => f(continue, ty)
+      /* Listed so a new type form checks singleton `=` ownership and
+         child masks stored on the enclosing node. */
+      | Prod(_)
+      | Sum(_)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | TypAbs(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | Deferral
+      | Label(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProdProjection(_)
+      | ProdExtension(_)
+      | Sig(_)
+      | TypeMember(_)
+      | Path(_) => f(continue, ty)
       }
     );
   /* Printed syntax may require a new id for each occurrence. Types in

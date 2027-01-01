@@ -54,12 +54,8 @@ let temp: term => t = term => {
 let unsettled: t = temp(Unknown(SynSwitch));
 
 let all_ids_temp = {
-  let temporary = (tag: IdTagged.IdTag.t) => {
-    ...IdTagged.IdTag.temp(),
-    lexeme: tag.lexeme,
-    checked: tag.checked,
-    called: tag.called,
-  };
+  let temporary = (tag: IdTagged.IdTag.t) =>
+    IdTagged.IdTag.copy_value(tag, [Id.invalid]);
   /* One object stays one object, wherever the type holds it, and whenever.
      VALID for good: it depends on the type alone. */
   let table = ObjectTable.create();
