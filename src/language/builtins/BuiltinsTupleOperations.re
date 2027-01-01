@@ -9,6 +9,9 @@ let tuple_and_labels = d => {
   let* args = OptUtil.traverse(TupleEntry.unlabeled_value, entries);
   switch (args) {
   | [tup, label, ...labels] =>
+    /* A dot can project from a module too. Check the tuple before
+       constructing any projections, including for arguments at ?. */
+    let-unbox fields = (TupleEntries, tup);
     let+ labels =
       OptUtil.traverse(
         exp => {
@@ -17,7 +20,7 @@ let tuple_and_labels = d => {
         },
         [label, ...labels],
       );
-    (tup, labels);
+    (tup, fields, labels);
   | _ => None
   };
 };
@@ -199,7 +202,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     ret: Unknown(Internal),
     imp: d => {
       open OptUtil.Syntax;
-      let+ (tup, labels) = tuple_and_labels(d);
+      let+ (tup, _, labels) = tuple_and_labels(d);
       LabelOperations.(
         value(
           project(~field=field_of(tup), List.map(labels, ~f=Option.some)),
@@ -214,7 +217,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     ret: Unknown(Internal),
     imp: d => {
       open OptUtil.Syntax;
-      let+ (tup, labels) = tuple_and_labels(d);
+      let+ (tup, _, labels) = tuple_and_labels(d);
       LabelOperations.(
         value(
           select(~field=field_of(tup), List.map(labels, ~f=Option.some)),
@@ -229,8 +232,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     ret: Unknown(Internal),
     imp: d => {
       open OptUtil.Syntax;
-      let* (tup, labels) = tuple_and_labels(d);
-      let-unbox entries = (TupleEntries, tup);
+      let* (_, entries, labels) = tuple_and_labels(d);
       let names = List.filter_map(entries, ~f=TupleEntry.known_label_name);
       /* An unknown label could still be filled with an omitted label, unless
          the tuple already has that label */

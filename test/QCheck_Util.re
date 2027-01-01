@@ -12,6 +12,7 @@ open MenhirParser;
 let editable_segment = exp =>
   exp
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      );
@@ -30,11 +31,17 @@ let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
   | _ => continue(e)
   };
 
-let print_generated = (~settings, e: AST.exp): string =>
+let generated_segment = (~settings, e: AST.exp): Segment.t =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
   |> Exp.map_term(~f_exp=strip_error_hole)
-  |> ExpToSegment.exp_to_segment(~settings)
+  |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
+       ~settings,
+     );
+
+let print_generated = (~settings, e: AST.exp): string =>
+  generated_segment(~settings, e)
   |> Printer.of_segment(~holes="?", ~refractors=[]);
 
 /* Core expressions from Menhir ones: with fresh ids, shrunk as Menhir terms
@@ -116,6 +123,7 @@ let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ~items=false, ()) => {
 let show_core_typ = typ =>
   typ
   |> TypToSegment.typ_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=
          ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
        _,
@@ -303,7 +311,7 @@ module Terms = {
         Rul(IdTagged.fresh(Invalid("!"): Rul.term)),
         Mod(Mod.fresh(EmptyHole)),
         Sig(Sig.fresh(EmptyHole)),
-        Hyp(IdTagged.fresh(EmptyHole: Hyp.term)),
+        Hyp(Hyp.fresh(EmptyHole)),
         MPat(MPat.fresh(EmptyHole)),
         Label(IdTagged.fresh(EmptyHole: Label.term)),
         Drv(drv(0, st)),
@@ -361,16 +369,22 @@ module Terms = {
           () => MultiHole(pieces()),
         ]),
       );
-    let hyp = (): Hyp.t =>
-      IdTagged.fresh(
+    let head = () =>
+      pick([
+        mp,
+        () => MPat.fresh(Arguments(mp(), p())),
+        () => MPat.fresh(TypeParams(mp(), binder())),
+      ]);
+    let ascribed = () => MPat.fresh(Asc(head(), product()));
+    let hyp = () =>
+      Hyp.fresh(
         pick([
           () => (Invalid("!"): Hyp.term),
           () => EmptyHole,
-          () => Var("t"),
           () => MultiHole(pieces()),
+          () => Var("h"),
         ]),
       );
-    let ascribed = () => MPat.fresh(Asc(mp(), product()));
     let item = () =>
       Mod.fresh(
         pick([
@@ -378,6 +392,8 @@ module Terms = {
           () => EmptyHole,
           () => MultiHole(pieces()),
           () => ModLet(p(), e()),
+          () => ModRenamed([("x'", "x")], p(), e()),
+          () => ModVal("x", e()),
           () => ModType(binder(), t()),
           () => ModExp(e()),
           () => ModuleMod(ascribed(), e()),
@@ -390,7 +406,9 @@ module Terms = {
           () => EmptyHole,
           () => MultiHole(pieces()),
           () => SigLet(p()),
-          () => SigType(binder(), t()),
+          () => SigType(binder(), Some(t())),
+          () => SigType(binder(), None),
+          () => SigHole(pieces(), product()),
           () => SigModule(ascribed()),
         ]),
       );
@@ -409,6 +427,8 @@ module Terms = {
           () => Projector(projector, p()),
           () => Asc(p(), t()),
           () => Constructor("A", Some(Some(t()))),
+          () => Qualified(e(), label()),
+          () => TypeParams(p(), binder()),
           () => Tuple([entry(p())]),
         ]),
       );
@@ -419,10 +439,32 @@ module Terms = {
           () => Unknown(Hole(MultiHole([Typ(t())]))),
           () => Unknown(Hole(Invalid("!"))),
           () => Projector(projector, t()),
+          () => Unknown(Erased(t())),
+          () => Unknown(Internal),
+          () => Unknown(SynSwitch),
           () => Rec(tp(), t()),
           () => Poly(binder(), t()),
           () => TypAbs(binder(), t()),
-          () => Sig([signature()]),
+          () => Sig(Open([signature()])),
+          () => Sig(Closed(ClosedSig.of_items([signature()]))),
+          () =>
+            TypeMember({
+              up: 0,
+              root: TypeRoot("T"),
+            }),
+          () =>
+            TypeMember({
+              up: 1,
+              root: ValueRoot("M"),
+            }),
+          () =>
+            Path(
+              Select(t(), pick([() => TypeStep, () => ModuleStep]), label()),
+            ),
+          () => Path(Literal(Bool(true))),
+          () => Path(Call(t(), t())),
+          () => Path(Instantiate(t(), t())),
+          () => Path(Narrow(t(), t())),
           () =>
             Sum([
               Variant(
@@ -494,8 +536,8 @@ module Terms = {
       () => Rul(rules()),
       () => Mod(item()),
       () => Sig(signature()),
-      () => Hyp(hyp()),
       () => MPat(ascribed()),
+      () => Hyp(hyp()),
       () => Label(label()),
       () => Drv(drv(2, st)),
       () => Any(),
