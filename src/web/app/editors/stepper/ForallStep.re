@@ -70,6 +70,13 @@ module F =
     };
   };
 
+  let drop_caches = (model: model): model => {
+    inner_exp: Calc.Pending,
+    inner_ctx: Calc.Pending,
+    inner_stepper: Stepper.drop_caches(model.inner_stepper),
+    result_function: Calc.Pending,
+  };
+
   let update = (~settings: Settings.t, action: action, model: model) => {
     Updated.(
       switch (action) {

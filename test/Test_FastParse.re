@@ -49,6 +49,15 @@ let verbatim = (name, txt) =>
     }
   });
 
+let same_term =
+  Language.Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: false,
+    }).
+      exp
+  );
+
 let semantic = (name, txt) =>
   test_case(
     name ++ " (term parity)",
@@ -66,16 +75,7 @@ let semantic = (name, txt) =>
           bool,
           "MakeTerm reads both segments identically: " ++ name,
           true,
-          Language.Equality.(
-            equality({
-              ...syntactic_settings,
-              ignore_parens: false,
-            }).
-              exp
-          )(
-            f,
-            s,
-          ),
+          same_term(f, s),
         )
       | _ => fail("a parser rejected: " ++ name)
       };
@@ -134,6 +134,12 @@ let hole_pieces = (name, program: string => string) =>
     },
   );
 
+let typed_at = (marked, typed) =>
+  Test_Editing.perform(
+    Test_TabDispatch.padding_zipper(marked),
+    EditorKeys.typed(typed),
+  );
+
 /* typed key by key at the caret (¦) of a loaded program: each `(`, `[`
    or `{` typed opens its delimited form */
 let delims_typed_in = (name, marked, typed) =>
@@ -141,11 +147,7 @@ let delims_typed_in = (name, marked, typed) =>
     name ++ " (typed in place)",
     `Quick,
     () => {
-      let z =
-        Test_Editing.perform(
-          Test_TabDispatch.padding_zipper(marked),
-          List.map(Token.to_list(typed), ~f=c => Action.Insert(c)),
-        );
+      let z = typed_at(marked, typed);
       let rec lone = seg =>
         List.exists(seg, ~f=(p: Piece.t) =>
           switch (p) {
@@ -200,10 +202,13 @@ let parameterized_type_sources = [
 ];
 
 /* On random programs, with other spaces and line breaks. */
-let reads_what_is_written =
+let reads_what_is_written = {
+  let skipped = QuickAndSlow.aim("texts left to the editor");
   QuickAndSlow.law(
-    ~quick=60,
+    ~aims=[skipped],
+    ~quick=30,
     ~count=2000,
+    ~slow_cases=Test_MenhirFuzz.arb_fuzzed_full(),
     "what is read at once is the text, each written hole too",
     Test_MenhirFuzz.arb_fuzzed,
     ((text, choices)) => {
@@ -217,10 +222,195 @@ let reads_what_is_written =
              print_seg(seg),
            )
       /* It is typed instead. */
-      | None => QCheck.assume_fail()
+      | None => QuickAndSlow.discard(skipped)
       };
     },
   );
+};
+
+/* Probe arguments may be padded. MakeTerm.for_projection requires an
+   unpadded term, so vary only the gaps within the test for folds. */
+let wrapped_tests = (~gap, wrapper) => {
+  open QCheck.Gen;
+  let gen = {
+    let* depth = int_range(1, 3);
+    let* prefix = oneof_list(["", "#日本#"]);
+    let* choices = array_size(pure(2 * depth + 2), int_bound(5));
+    let+ suffix =
+      String.equal(wrapper, "^^probe")
+        ? oneof_list(["", ";", ";0"]) : pure("");
+    let text =
+      String.concat(List.init(depth, ~f=_ => wrapper ++ "(" ++ gap))
+      ++ "test false end"
+      ++ String.concat(List.init(depth, ~f=_ => gap ++ ")"));
+    prefix ++ QCheck_Util.fuzz_whitespace(choices, text) ++ suffix;
+  };
+  QCheck.make(~print=Fn.id, gen);
+};
+
+let point_at = (text, n) => {
+  let lines = String.split(String.prefix(text, n), ~on='\n');
+  Util.Point.mk(
+    ~row=List.length(lines) - 1,
+    ~col=Util.Unicode.Width.columns_of_string(List.last_exn(lines)),
+  );
+};
+
+let has_span = (text, spans, term, start, stop) =>
+  SourceSpans.find(Language.Exp.rep_id(term), spans)
+  == Some(
+       Measured.{
+         origin: point_at(text, start),
+         last: point_at(text, stop),
+       },
+     );
+
+/* Probes are metadata. A root other than Test means the test was lost. */
+let test_span_is_written = (text, spans, term: Language.Exp.t) =>
+  switch (term.term) {
+  | Test(_) =>
+    has_span(
+      text,
+      spans,
+      term,
+      String.substr_index_exn(text, ~pattern="test"),
+      String.substr_index_exn(text, ~pattern="end") + 3,
+    )
+  | _ => false
+  };
+
+/* Each fold owns its invocation and leaves the enclosed test its own span. */
+let fold_spans_are_written = (text, spans, term) => {
+  let rec check = (term: Language.Exp.t, start, stop) =>
+    if (start == String.substr_index_exn(text, ~pattern="test")) {
+      test_span_is_written(text, spans, term);
+    } else {
+      switch (term.term) {
+      | Projector({ kind: Fold, _ }, inner) =>
+        has_span(text, spans, term, start, stop)
+        && check(inner, start + String.length("^^fold("), stop - 1)
+      /* Each generated invocation must have its own fold. */
+      | _ => false
+      };
+    };
+  check(
+    term,
+    String.substr_index_exn(text, ~pattern="^^fold"),
+    String.length(text),
+  );
+};
+
+/* An unfinished suffix may enclose the wrapped test in a sequence. */
+let first_term = (property, text, spans, z) => {
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let first =
+    switch (term.term) {
+    | Seq(test, _) => test
+    /* Only the semicolon suffix introduces a sequence. Every other
+       root has to satisfy the property on its own. */
+    | _ => term
+    };
+  property(text, spans, first);
+};
+
+/* The editor reads every probe. Menhir may decline a padded argument,
+   but must read the same nesting with no padding. */
+let check_readers = (~padded=false, property, text) => {
+  let spans = ref(SourceSpans.empty);
+  let first =
+    switch (PersistentZipper.fast_load(~spans, ~root=Exp, text)) {
+    | Ok((_, fast)) => property(text, spans^, fast)
+    | Error(why) when padded && String.is_prefix(why, ~prefix="menhir:") =>
+      true
+    | Error(why) =>
+      QCheck.Test.fail_reportf("fast parse of %S: %s", text, why)
+    };
+  let slow = MarkerParse.of_text(~spans, ~root=Exp, text) |> Option.value_exn;
+  first && property(text, spans^, slow);
+};
+
+/* Each wrapper spans its own trigger and closing parenthesis. A surrounding
+   probe contributes no columns to that span or to the operand inside. */
+let folded_value_spans = (text, spans, z) => {
+  let point = col => Util.Point.mk(~row=0, ~col);
+  let rec visit = (start, stop, seg: Segment.t) =>
+    switch (seg) {
+    | [p] =>
+      SourceSpans.find(Piece.id(p), spans)
+      == Some(
+           Measured.{
+             origin: point(start),
+             last: point(stop),
+           },
+         )
+      && (
+        switch (p) {
+        | Projector(pr) =>
+          visit(
+            start + String.length("^^fold("),
+            stop - 1,
+            Piece.unparenthesize(pr.syntax),
+          )
+        | Tile(_) =>
+          String.equal(String.slice(text, start, stop), print_seg(seg))
+        | Secondary(_)
+        | Grout(_) => false
+        }
+      )
+    /* Each generated level contains exactly one fold or one atom. */
+    | []
+    | [_, _, ..._] => false
+    };
+  let start = String.substr_index_exn(text, ~pattern="^^fold");
+  visit(start, String.length(text) - (start == 0 ? 0 : 1), Zipper.zip(z));
+};
+
+let folded_values = {
+  open QCheck.Gen;
+  let* depth = int_range(1, 3);
+  /* A name may be an opening keyword until its next character is read. */
+  let* operand =
+    oneof([
+      map(Int.to_string, int_bound(999)),
+      oneof_list(["letter", "functor", "iffy", "testset"]),
+    ]);
+  let+ probe = bool;
+  let text =
+    List.fold(List.init(depth, ~f=Fn.id), ~init=operand, ~f=(s, _) =>
+      "^^fold(" ++ s ++ ")"
+    );
+  probe ? "^^probe(" ++ text ++ ")" : text;
+};
+
+let written_spans =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "a test spans exactly its written text through nested probes",
+    wrapped_tests(~gap=" ", "^^probe"),
+    check_readers(~padded=true, first_term(test_span_is_written)),
+  )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "both readers preserve a test span through unpadded nested probes",
+      wrapped_tests(~gap="", "^^probe"),
+      check_readers(first_term(test_span_is_written)),
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=50,
+      "each fold and its operand span their own written text",
+      QCheck.make(~print=Fn.id, folded_values),
+      check_readers(folded_value_spans),
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "each fold spans its own invocation around a test",
+      wrapped_tests(~gap="", "^^fold"),
+      check_readers(first_term(fold_spans_are_written)),
+    );
 
 let tests = (
   "FastParse",
@@ -233,6 +423,17 @@ let tests = (
     semantic("nullary binding and call", "let f() = 1 in f()"),
     semantic("capitalized label", "x.A"),
     semantic("ascribed module item", "{ x : Int }"),
+    semantic("nonrec on a family", "type nonrec T(a) = [T(a)] in 1"),
+    semantic("a nonrec module item", "{ type A = T; type nonrec T = Int }"),
+    semantic(
+      "a nonrec signature item",
+      "type S = { type nonrec T = [T] } in 1",
+    ),
+    semantic(
+      "nonrec as a value and label",
+      "let nonrec = 1 in (nonrec=nonrec, y=0)",
+    ),
+    verbatim("nonrec around grouped names", "type nonrec (T) = [(T)] in 0"),
     verbatim(
       "interleaved parameters",
       "module F@<a>(X : S(a)) = { let k(x:a)@<b>(y:b) = x } in F",
@@ -273,6 +474,30 @@ let tests = (
     ),
     hole_pieces("a signature item hole keeps its spelling", hole =>
       "type S = { let x : Int; " ++ hole ++ " } in 1"
+    ),
+    test_case(
+      "an integer must match its own print",
+      `Quick,
+      () => {
+        check(
+          bool,
+          "same value",
+          true,
+          FastParse.int_matches_print("0_07", "7"),
+        );
+        check(
+          bool,
+          "other value",
+          false,
+          FastParse.int_matches_print("0_07", "8"),
+        );
+        check(
+          bool,
+          "other sort",
+          false,
+          FastParse.int_matches_print("0_07", "7.0"),
+        );
+      },
     ),
     test_case(
       "float spellings match by the float they spell",
@@ -320,6 +545,28 @@ let tests = (
       "type alias keeps aliased-type parens",
       "type Model = ([Int], [(Int, Int)]) in 1",
     ),
+    semantic(
+      "type alias of an unparenthesized tuple",
+      "type t = Int, Bool in let x : t = (1, true) in x",
+    ),
+    semantic(
+      "list of an unparenthesized tuple type",
+      "type t = [Int, Bool] in 1",
+    ),
+    semantic("type application to an unparenthesized tuple", "f@<Int, Bool>"),
+    semantic(
+      "type alias of an unparenthesized labeled tuple",
+      "type t = x=Int, y=Bool in let v : t = (x=1, y=true) in v",
+    ),
+    semantic(
+      "list of an unparenthesized labeled tuple type",
+      "type t = [x=Int, y=Bool] in 1",
+    ),
+    verbatim(
+      "list of an unparenthesized tuple type",
+      "type t = [Int, Bool] in 1",
+    ),
+    verbatim("type application to an unparenthesized tuple", "f@<Int, Bool>"),
     semantic("simple binding", "let x = 1 in x + 1"),
     semantic(
       "type alias with paren tuple type",
@@ -405,6 +652,27 @@ let tests = (
       "a case's scrutinee a module, among members",
       "let m = {\n  let a = 1;\n  ¦\n} in m",
       "case {let b = a}",
+    ),
+    test_case(
+      "a case among a module's members",
+      `Quick,
+      () => {
+        let marked = "let m = {\n  let a = 1;\n  ¦\n} in m";
+        let input = "case a | _ => 1 end";
+        let typed = typed_at(marked, input);
+        let text =
+          String.substr_replace_first(marked, ~pattern="¦", ~with_=input);
+        let loaded = Parser.to_segment(~root=Exp, text) |> Option.value_exn;
+        check(
+          bool,
+          "same case typed and loaded",
+          true,
+          same_term(
+            MakeTerm.go(Zipper.unselect_and_zip(typed)).term,
+            MakeTerm.go(loaded).term,
+          ),
+        );
+      },
     ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
@@ -676,6 +944,58 @@ let tests = (
         };
       },
     ),
+    test_case(
+      "a recovered name includes its keyword prefix",
+      `Quick,
+      () => {
+        let spans = ref(SourceSpans.empty);
+        let z =
+          MarkerParse.of_text(~spans, ~root=Exp, "letter;#")
+          |> Option.value_exn;
+        let name = List.hd_exn(Zipper.zip(z));
+        check(
+          bool,
+          "all of letter",
+          true,
+          SourceSpans.find(Piece.id(name), spans^)
+          == Some(
+               Measured.{
+                 origin: Util.Point.zero,
+                 last: Util.Point.mk(~row=0, ~col=6),
+               },
+             ),
+        );
+      },
+    ),
+    test_case(
+      "a missing operator has zero width after the written spaces",
+      `Quick,
+      () => {
+        let spans = ref(SourceSpans.empty);
+        let z =
+          MarkerParse.of_text(~spans, ~root=Exp, "^^probe(\n1    22)#")
+          |> Option.value_exn;
+        switch (Segment.holes(Zipper.zip(z))) {
+        | [hole] =>
+          let point = Util.Point.mk(~row=1, ~col=5);
+          check(
+            bool,
+            "insertion point before 22",
+            true,
+            SourceSpans.find(hole.id, spans^)
+            == Some(
+                 Measured.{
+                   origin: point,
+                   last: point,
+                 },
+               ),
+          );
+        | []
+        | [_, _, ..._] => fail("expected one missing operator")
+        };
+      },
+    ),
   ]
-  @ reads_what_is_written,
+  @ reads_what_is_written
+  @ written_spans,
 );

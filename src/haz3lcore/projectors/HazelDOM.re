@@ -160,6 +160,7 @@ module Listener =
       Dom_html.removeEventListener(listener);
   });
 
+[@for_tests]
 let listener_id = Listener.For_testing.type_id;
 
 /* Native events caused synchronously by a patch are not user actions. */
@@ -254,6 +255,7 @@ let attrs: list((string, attr)) =
       (ctor, Handler(name, kind))
     );
 
+[@for_tests]
 let attr_names: list(string) = List.map(~f=fst, attrs);
 
 /* Over constructor names, an open set: a name not in the table is not

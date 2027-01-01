@@ -7,16 +7,18 @@ let cast: (DHExp.t, Typ.t) => DHExp.t;
 let cast_elements: (list(DHExp.t), ~from: Typ.t, Typ.t) => list(DHExp.t);
 /* Finished data and functions, without going into their bodies. */
 let is_finished: DHExp.t => bool;
+let awaits_label: (DHExp.t, DHExp.t) => bool;
 /* The argument of a call of `fn` that is stuck, cast to the type that `fn` takes
    if that shows, or gives, the labels it asks for */
 let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);
 
 /* What a type is, as statics finds it (Typ.head). */
+let view_of: Typ.t => Typ.View.t;
 let head_of: Typ.t => Typ.t;
 
-/* Constructor compatibility, directly after unrolling the first
-   type or remembered by hash. A payload checks its own signature. */
-let unrolled_consistent: (Typ.t, Typ.t) => bool;
+/* Constructor compatibility, on the same two types directly or
+   remembered by hash. A payload checks its own signature. */
+let consistent_directly: (Typ.t, Typ.t) => bool;
 let consistent_by_hash: (Typ.t, Typ.t) => bool;
 
 /* A function under a cast that stays on it, with the argument and result type it
@@ -33,3 +35,7 @@ let says_nothing_new: (DHExp.t, Typ.t) => bool;
 
 /* Whether an expression is a constructor that takes no argument. */
 let is_nullary: DHExp.t => bool;
+
+/* Whether an expression is a constructor that can take a value argument
+   (neither nullary nor waiting for type arguments). */
+let takes_value_arg: DHExp.t => bool;

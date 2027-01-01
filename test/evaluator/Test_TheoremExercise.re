@@ -7,7 +7,7 @@ let term = z => Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
 
 let theorem_exercises =
   List.filter_map(
-    Web.ExerciseSettings_base.exercises,
+    Web.ExerciseSettings_base.exercises(),
     ~f=
       fun
       | Web.Exercise.Theorem(spec) => Some(spec)
@@ -499,16 +499,11 @@ module Session = {
         model,
       );
     let id = Exp.rep_id(term(spec.theorem));
-    let step = (model: Mode.Model.t, action) => {
-      let theorems = model.cells.theorem.result.theorems;
-      let (n, _) =
-        Calc.get_saved([], theorems.thms)
-        |> List.findi_exn(~f=(_, x) => Id.equal(x, id));
+    let step = (model, action) =>
       act(
         model,
-        Theorem(ResultAction(TheoremsAction(TheoremUpdate(n, action)))),
+        Theorem(ResultAction(TheoremsAction(TheoremUpdate(id, action)))),
       );
-    };
     let model = step(model, StepForward(0));
     let thm =
       Id.Map.find(model.cells.theorem.result.theorems.thm_map, id)
@@ -525,13 +520,108 @@ module Session = {
     );
   };
 
+  let frozen_errors = () => {
+    let base = Mode.Model.of_spec(spec);
+    let with_lemmas = (model: Mode.Model.t, code) =>
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          lemmas: Test_LineNumbers.cell(code),
+        },
+      }
+      |> calculate(~is_edited=true)
+      |> answered;
+    let count = model =>
+      Mode.Model.get_problem_editors(model)
+      |> List.concat_map(~f=snd)
+      |> List.sum((module Int), ~f=(cell: Web.CellEditor.Model.t) =>
+           Id.Map.length(Web.EvalResult.Model.runtime_errors(cell.result))
+         );
+    let first = with_lemmas(base, "let n = 1 / 0 in ?");
+    check(int, "the theorem evaluated Lemmas", 1, count(first));
+    let frozen = with_lemmas(first, "let n = 1 / 1 in let same = 1 in ?");
+    check(
+      bool,
+      "proof frozen",
+      true,
+      Option.is_some(Mode.Model.redefinitions(frozen)),
+    );
+    check(int, "no reports from the old proof", 0, count(frozen));
+  };
+
   let refused = model => Option.is_some(Mode.Model.redefinitions(model));
+
+  /* A reply queued before a redefinition cannot advance the hidden goal. */
+  let reply_to_hidden_goal = () => {
+    Web.WorkerClient.cancel();
+    let open_goal = Mode.Model.of_spec(spec) |> calculate(~is_edited=true);
+    let id = Option.value_exn(open_goal.cells.theorem.result.asked);
+    let hidden =
+      {
+        ...open_goal,
+        cells: {
+          ...open_goal.cells,
+          lemmas: Test_LineNumbers.cell("let same = 0 in ?"),
+        },
+      }
+      |> calculate(~is_edited=true);
+    check(bool, "goal hidden", true, refused(hidden));
+    let batch_keys =
+      Option.value_map(
+        Web.WorkerClient.latest_request^,
+        ~default=[],
+        ~f=(latest: Web.WorkerClient.latest) =>
+        List.map(latest.request.batch, ~f=fst)
+      );
+    check(
+      bool,
+      "hidden goal excluded from worker batch",
+      false,
+      List.mem(batch_keys, "theorem", ~equal=String.equal),
+    );
+    check(
+      bool,
+      "unchanged visible prelude stays in worker batch",
+      true,
+      List.mem(batch_keys, "prelude", ~equal=String.equal),
+    );
+    let delivered =
+      Mode.Update.update(
+        ~settings,
+        Theorem(ResultAction(Answer(id, StartStreamingEval))),
+        hidden,
+      ).
+        model;
+    let resumed =
+      {
+        ...delivered,
+        cells: {
+          ...delivered.cells,
+          lemmas: open_goal.cells.lemmas,
+        },
+      }
+      |> calculate(~is_edited=true);
+    Web.WorkerClient.cancel();
+    check(
+      bool,
+      "visible goal asks again",
+      true,
+      Option.exists(resumed.cells.theorem.result.asked, ~f=next => next != id),
+    );
+    check(
+      bool,
+      "hidden goal unchanged",
+      true,
+      phys_equal(hidden.cells.theorem.result, delivered.cells.theorem.result),
+    );
+  };
 
   let reload = model =>
     Mode.Model.persist(model)
     |> Mode.Model.sexp_of_persistent
     |> Mode.Model.persistent_of_sexp
-    |> Mode.Model.unpersist(~settings=settings.core, spec);
+    |> Mode.Model.unpersist(spec);
 
   /* `name` gets the letters of `typed`, one after the other. `refuses` is the
      one that makes it a name of the exercise. */
@@ -590,6 +680,11 @@ let tests = (
   "TheoremExercise",
   goal_reads_the_prelude
   @ [
+    test_case(
+      "a frozen proof has no current errors",
+      `Quick,
+      Session.frozen_errors,
+    ),
     test_case(
       "Reverse! Reverse! uses unfold_rev and rev_nil",
       `Quick,
@@ -919,6 +1014,11 @@ k(false); h(true)|},
           |> List.sort(~compare=String.compare),
         );
       },
+    ),
+    test_case(
+      "a hidden goal ignores a queued reply",
+      `Quick,
+      Session.reply_to_hidden_goal,
     ),
     test_case("a proof stays while a name is refused", `Quick, () =>
       Session.keeps_the_proof(~name="sam", ~typed="es", ~refuses=0, ())

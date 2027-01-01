@@ -13,7 +13,10 @@ let prepare_clipboard = (z: Zipper.t, text: string): string =>
   switch (z.caret, Zipper.caret_token(z)) {
   | (Inner(_), Some(token))
       when Token.is_comment(token) || Token.is_string(token) => text
-  | _ => Token.trim_leading_code_whitespace(text)
+  | _ =>
+    /* When only spaces were copied, trimming would empty the clipboard. */
+    let trimmed = Token.trim_leading_code_whitespace(text);
+    String.is_empty(trimmed) ? text : trimmed;
   };
 
 let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
@@ -51,11 +54,15 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       );
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
-        Form.is_potential_token(Token.append(t, first_char))
+        Form.is_potential_token(
+          Token.append(Token.operand_edge(Right, t), first_char),
+        )
       );
     let right =
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
-        Form.is_potential_token(Token.append(last_char, t))
+        Form.is_potential_token(
+          Token.append(last_char, Token.operand_edge(Left, t)),
+        )
       );
     left || right;
   };
@@ -131,6 +138,26 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
     | (Outer | Inner(_), _, _) => (_ => false)
     };
   switch (List.split_while(cs, ~f=continues), cs) {
+  /* A minus on its own would end the operand. Look through the next
+     word, including a possible decimal point, before taking it. */
+  | (_, ["-", digit, ...rest])
+      when
+        z.caret == Outer
+        && List.is_empty(z.selection.content)
+        && String.length(digit) == 1
+        && Char.is_digit(digit.[0])
+        && Option.exists(Zipper.neighbor_token(Left, z), ~f=left =>
+             Token.has_negative_exponent(left ++ "-" ++ digit)
+           ) =>
+    let (digits, after) =
+      List.split_while(rest, ~f=c =>
+        String.length(c) == 1 && Char.is_digit(c.[0])
+      );
+    Option.exists(List.hd(after), ~f=c =>
+      Token.is_potential_operand(digit ++ c)
+    )
+      ? (["-"], [digit, ...rest]) : (["-", digit, ...digits], after);
+
   /* A delimiter the surrounding form awaits has to fill the hole at
      the caret on its first key, before the form closes. */
   | (([_, _, ..._] as keys, _), [c, ...rest])
@@ -146,22 +173,26 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
   };
 };
 
-/* Whether the key typed last ended an operand that the next one would go on
-   with, or be taken for the end of. A `)` did if it is gone from the left of the
-   caret, with the `^^probe` that it completed: the `in` of `^^probe(1)in` is no
-   part of the `1`. A quote did if the caret is not between quotes: another one
-   opens the `"b"` of `"a""b"`. */
-let ended = (~last: string, z: Zipper.t): bool =>
-  z.caret == Outer
-  && (
-    Token.is_string_or_comment_delim(last)
-    || String.equal(last, ")")
-    && !
-         Option.exists(
-           Zipper.neighbor_token(Left, z),
-           ~f=String.is_suffix(~suffix=")"),
-         )
-  );
+/* A quoted run reaching EOF without its delimiter would carry the
+   editor's automatic closing quote past every following line. When
+   recovering a file, type that quote before the first newline instead.
+   A real closing quote, even on another line, ends the run before EOF. */
+let file_keys = (z: Zipper.t, cs) =>
+  switch (next_keys(z, cs)) {
+  | (_, []) as run =>
+    switch (z.caret, Zipper.neighbor_token(Right, z)) {
+    | (Inner(_), Some(t)) when Token.is_string_or_comment(t) =>
+      switch (List.split_while(cs, ~f=c => !String.equal(c, "\n"))) {
+      | (_, []) => run
+      | (before, lines) =>
+        let quote = snd(Token.delims(t));
+        List.is_empty(before)
+          ? ([quote], lines) : (before, [quote, ...lines]);
+      }
+    | (Outer | Inner(_), None | Some(_)) => run
+    }
+  | run => run
+  };
 
 /* On disk a trigger also separates its argument on the left (Lexer.gap_matters).
    Look ahead before the first caret can join a name, as in `in^^probe((x))`. */
@@ -180,13 +211,18 @@ let starts_trigger = cs =>
 
 /* Whether the first of `cs`, after `last`, is typed apart from what is before */
 let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
-  ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs);
+  Settle.ended_operand(~last, z)
+  || loading
+  && z.caret == Outer
+  && starts_trigger(cs);
 
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
    left. */
 let type_keys =
     (
+      ~on_projector=?,
+      ~keys_of_run,
       ~loading,
       ~name: string,
       ~root,
@@ -194,10 +230,11 @@ let type_keys =
       z: Zipper.t,
       cs: list(string),
     ) => {
-  let (keys, rest) = next_keys(z, cs);
+  let (keys, rest) = keys_of_run(z, cs);
   let z =
     try(
       Settle.type_text(
+        ~on_projector?,
         ~loading,
         ~auto_indent=false,
         ~apart=is_apart(~loading, ~last, z, cs),
@@ -611,29 +648,107 @@ let is_blank = c =>
    newest first so each offset refers to the zipper that made the cut. */
 let read =
     (
+      ~keys_of_run=next_keys,
       ~loading=false,
       ~name,
+      ~spans=?,
       ~within_budget=() => true,
       ~min_segment_size,
       ~root,
       z,
       str,
     ) => {
+  let record = Option.map(spans, ~f=SourceSpans.start);
+  /* A key can be retried after restoring a cut. Transfer the invocation
+     span only when its closing key is committed. */
+  let projector = ref(None);
+  let on_projector =
+    Option.map(record, ~f=(_, trigger, wrapper) =>
+      projector := Some((trigger, wrapper))
+    );
+  /* A word can change IDs as it grows, for instance when "let" becomes
+     "letter". Commit the token once, under the ID of its final spelling. */
+  let pending = ref(None);
+  let flush = () => {
+    Option.iter(Option.both(record, pending^), ~f=((write, (id, text))) =>
+      write(~id, text)
+    );
+    pending := None;
+  };
+  /* A refractor's ')' belongs to no adjacent piece. A hole inserted just
+     before a token has a position but consumes no input. */
+  let record_keys = (~closes_trigger, keys, next: Zipper.t) =>
+    Option.iter(
+      record,
+      ~f=write => {
+        let side: Util.Direction.t =
+          switch (next.caret) {
+          | Outer => Left
+          | Inner(_) => Right
+          };
+        let text = String.concat(keys);
+        let landed =
+          closes_trigger ? None : Relatives.pop(side, next.relatives);
+        switch (landed) {
+        | None =>
+          flush();
+          let id = Option.map(projector^, ~f=fst);
+          write(~id?, text);
+        | Some((piece, before)) =>
+          let token =
+            switch (pending^, Piece.token_of(piece)) {
+            | (Some((_, prefix)), Some(token))
+                when String.equal(token, prefix ++ text) => token
+            | (None | Some(_), None | Some(_)) =>
+              flush();
+              text;
+            };
+          switch (Siblings.neighbor(Left, before.siblings)) {
+          | Some(Grout(g)) => write(~id=g.id, "")
+          | Some(Tile(_) | Secondary(_) | Projector(_))
+          | None => ()
+          };
+          pending := Some((Piece.id(piece), token));
+        };
+        Option.iter(
+          Option.both(spans, projector^), ~f=((spans, (trigger, wrapper))) =>
+          SourceSpans.materialize(spans, trigger, wrapper)
+        );
+      },
+    );
   let rec go = (~last, settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | _ when !within_budget() => Error(Budget_exceeded)
-    | [] => Ok((settled, put_back(z, cuts)))
+    | [] =>
+      flush();
+      Ok((settled, put_back(z, cuts)));
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      projector := None;
+      switch (
+        type_keys(
+          ~on_projector?,
+          ~keys_of_run,
+          ~loading,
+          ~name,
+          ~root,
+          ~last,
+          z,
+          cs,
+        )
+      ) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
            it took in a cut, or the whole is read again, settle that key with
            its full contents. */
+        let last_key = List.last_exn(keys);
+        let closes_trigger =
+          String.equal(last_key, ")")
+          && (!loading || Option.is_some(record))
+          && expanded(~before=z, next);
         let closed =
           !loading
-          && String.equal(List.last_exn(keys), ")")
-          && expanded(~before=z, next)
+          && closes_trigger
           /* Only a lone `in` can belong to a saved member. Look at the
              assembled sibling: neighbor_token would also select the last
              shard of an inner binding that already took this `in`. */
@@ -651,8 +766,9 @@ let read =
         | ([_, ..._] as closed, cuts) =>
           go(~last, settled, cuts, chars, put_back(z, closed), cs)
         | ([], _) =>
+          record_keys(~closes_trigger, keys, next);
           let chars = chars + List.length(keys);
-          let last = List.last_exn(keys);
+          let last = last_key;
           let split =
             chars >= min_segment_size && is_blank(last)
               ? split(~root, settled, cuts, next) : None;
@@ -661,7 +777,7 @@ let read =
           | Some((settled, cuts, z)) => go(~last, settled, cuts, 0, z, rest)
           };
         };
-      }
+      };
     };
   go(~last="", [], [], 0, z, keys_of(str));
 };
@@ -697,7 +813,9 @@ let restore = ((settled, z: Zipper.t)) =>
    settled code before, if some of it is gone from `zipper_init`. */
 let to_zipper =
     (
+      ~recover_quotes=false,
       ~root,
+      ~spans=?,
       ~loading=false,
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
@@ -708,7 +826,16 @@ let to_zipper =
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.step(~was, zipper_init, ~root)
     );
-  read(~loading, ~name="to_zipper", ~min_segment_size=1, ~root, z, str)
+  read(
+    ~spans?,
+    ~keys_of_run=recover_quotes ? file_keys : next_keys,
+    ~loading,
+    ~name="to_zipper",
+    ~min_segment_size=1,
+    ~root,
+    z,
+    str,
+  )
   |> Result.ok
   |> Option.map(~f=restore);
 };
@@ -737,22 +864,22 @@ let read_in_pieces =
   (List.rev([final_seg, ...settled]), z.refractors);
 };
 
+[@for_tests]
 let to_pieces = (~min_segment_size=?, str, ~root) =>
   read_in_pieces(~min_segment_size?, str, ~root)
   |> Result.ok
   |> Option.map(~f=fst);
 
-/* The pieces, concatenated, with a final top-level regrout to make shapes
-   consistent across the boundaries. */
-let join_pieces = (pieces: list(Segment.t)): Segment.t =>
-  Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
-
 let read_segment =
     (~min_segment_size=?, ~loading=false, ~within_budget=?, str, ~root) => {
   open Util.Result.Syntax;
-  let+ (pieces, { manuals, _ }) =
+  let+ (pieces, refractors) =
     read_in_pieces(~min_segment_size?, ~loading, ~within_budget?, str, ~root);
-  (join_pieces(pieces), manuals);
+  /* Regrout across cuts with the pins still protecting their holes. */
+  (
+    Zipper.regrout_segment(refractors, List.concat(pieces)),
+    refractors.manuals,
+  );
 };
 
 let to_segment = (~min_segment_size=?, str, ~root) =>
@@ -772,13 +899,17 @@ let recover = (~limit=recovery_limit, ~observe=ignore, str, ~root) => {
     observe(spent);
     spent <= limit;
   };
-  read_segment(
-    ~loading=true,
-    ~within_budget,
-    ~min_segment_size=1,
-    str,
-    ~root,
-  );
+  open Util.Result.Syntax;
+  let* read =
+    read_segment(
+      ~loading=true,
+      ~within_budget,
+      ~min_segment_size=1,
+      str,
+      ~root,
+    );
+  /* Joining the pieces is work too. */
+  within_budget() ? Ok(read) : Error(Budget_exceeded);
 };
 
 /* An open quote or bracket needs typing at the caret: splicing a
@@ -886,7 +1017,7 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
    parser refused it. Otherwise the intermediate keys matter: the `-`
    of `->` can end a type and change the forms to its right. */
 let try_segment_paste =
-    (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+    (clipboard: string, z: Zipper.t, ~root): option((Zipper.t, Segment.t)) => {
   let* (cached, seg) = segment_cache^;
   /* Paste reindents the lines after each new line break. The first
      line goes at the caret, so its leading spaces must match exactly. */
@@ -901,7 +1032,7 @@ let try_segment_paste =
   } else {
     let+ seg = FastParse.as_typed(~place=Insert.place(z, ~root), seg);
     let (seg, _) = Segment.IDs.replace(seg);
-    splice(z, seg);
+    (splice(z, seg), seg);
   };
 };
 
