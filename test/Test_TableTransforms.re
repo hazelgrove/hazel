@@ -783,6 +783,47 @@ let packed_renderer_tests = {
 let tests = (
   "TableTransforms",
   parse_table_tests
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=30,
+      "Table rows close outer signatures and preserve written cell annotations",
+      QCheck.make(
+        ~print=QCheck.Print.(pair(bool, int)),
+        QCheck.Gen.(pair(bool, int_bound(3))),
+      ),
+      ((as_int, depth)) => {
+        let ty = as_int ? Typ.temp(Atom(Int)) : Typ.temp(Atom(Bool));
+        let ctx =
+          Ctx.extend_alias(Ctx.empty, TyVar.of_written("T"), Id.invalid, ty);
+        let cell = "(? : { let x : T })";
+        let row = "(a=" ++ cell ++ ", b=0) : (a={ let x : T }, b=Int)";
+        let source =
+          "["
+          ++ String.make(depth, '(')
+          ++ row
+          ++ String.make(depth, ')')
+          ++ "]";
+        let parse = text =>
+          Parser.to_term(text, ~root=Sort.Exp) |> Option.value_exn;
+        switch (TableCore.parse_table(~ctx, parse(source))) {
+        | Some((
+            _,
+            [[{ term: Asc(inner, { term: Sig(Closed(s)), _ }), _ }, _]],
+          )) =>
+          Equality.syntactic.exp(
+            Exp.strip_wrappers(inner),
+            Exp.strip_wrappers(parse(cell)),
+          )
+          && Option.exists(
+               Sig.find_value(Typ.sig_members(~ctx, Closed(s)), "x"),
+               ~f=actual =>
+               Typ.equal_up_to_aliases(ctx, actual, ty)
+             )
+        /* Each generated row must expose the first field under its closed cast. */
+        | _ => false
+        };
+      },
+    )
   @ transform_tests
   @ sort_tests
   @ type_utility_tests
