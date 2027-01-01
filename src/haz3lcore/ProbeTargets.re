@@ -275,45 +275,45 @@ let static_callee_body_id = (statics: Statics.Map.t, info) => {
    patterns for probes and their written sites for the caret.
    Desugaring inserts Fun parents. Climb past them to the enclosing let
    expression or module item. */
-let function_sugar_params = (info_map: Statics.Map.t, def_id: Id.t) => {
+let enclosing_sugar = (info_map: Statics.Map.t, id: Id.t) => {
   open Util.OptUtil.Syntax;
-  let anchors = {
-    let* ci = Statics.Map.lookup(def_id, info_map);
-    /* A call in the continuation belongs to its caller. Only the
-       definition itself receives the written value parameters. */
-    let anchor = (pat, def: Exp.t) =>
-      if (Id.equal(def_id, Exp.rep_id(def))) {
-        written_params(pat);
-      } else {
-        None;
-      };
-    let rec climb = (ancs: list(Id.t)) =>
-      switch (ancs) {
-      | [] => None
-      | [anc_id, ...rest] =>
-        switch (Statics.Map.lookup(anc_id, info_map)) {
-        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }))
-        | Some(
-            InfoMod({
-              user_term:
-                { term: ModLet(pat, def) | ModRenamed(_, pat, def), _ },
-              _,
-            }),
-          ) =>
-          anchor(pat, def)
-        | Some(
-            InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ }, _ }),
-          )
-        | Some(InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ })) =>
-          anchor(MPat.to_pat(mp), def)
-        /* Only a declaration whose right hand side is def_id can own these parameters. Other ancestors cannot terminate the search. */
-        | _ => climb(rest)
-        }
-      };
-    climb(Info.ancestors_of(ci));
+  let* ci = Statics.Map.lookup(id, info_map);
+  let anchor = (pat, def) => {
+    let+ params = written_params(pat);
+    (Exp.rep_id(def), params);
   };
-  Option.value(anchors, ~default=[]);
+  let rec climb = (ancs: list(Id.t)) =>
+    switch (ancs) {
+    | [] => None
+    | [anc_id, ...rest] =>
+      switch (Statics.Map.lookup(anc_id, info_map)) {
+      | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }))
+      | Some(
+          InfoMod({
+            user_term:
+              { term: ModLet(pat, def) | ModRenamed(_, pat, def), _ },
+            _,
+          }),
+        ) =>
+        anchor(pat, def)
+      | Some(InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ }, _ }))
+      | Some(InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ })) =>
+        anchor(MPat.to_pat(mp), def)
+      /* Only a declaration can own written parameters. Other ancestors cannot terminate the search. */
+      | _ => climb(rest)
+      }
+    };
+  climb(Info.ancestors_of(ci));
 };
+
+/* A call in the continuation belongs to its caller. Only the
+   definition itself receives the written value parameters. */
+let function_sugar_params = (info_map, def_id) =>
+  switch (enclosing_sugar(info_map, def_id)) {
+  | Some((body, params)) when Id.equal(body, def_id) => params
+  | Some(_)
+  | None => []
+  };
 
 let function_sugar_param_anchors = (info_map, def_id) =>
   param_anchors(function_sugar_params(info_map, def_id));
@@ -338,7 +338,18 @@ let step_target = (~measured, ~info_map, app_id, fn_def_id) => {
     let def = Exp.strip_wrappers(user_term);
     switch (def.term) {
     | Fun(pat, _, _, _) =>
-      Some((Exp.rep_id(def), [], Some(Pat.rep_id(pat))))
+      let param = Pat.rep_id(pat);
+      if (Option.is_some(Measured.find_opt_by_id(param, measured))) {
+        Some((Exp.rep_id(def), [], Some(param)));
+      } else {
+        /* A recorded Fun can come from a header like f(). Match its
+           generated pattern, so a hidden literal cannot borrow the
+           parameter of a function that returned it. */
+        let* (body, params) = enclosing_sugar(info_map, Exp.rep_id(def));
+        let* written =
+          List.find(params, ~f=p => Id.equal(Pat.rep_id(p.pattern), param));
+        Some((body, [written], None));
+      };
     /* Only a literal supplies a parameter inside the expression. */
     | _ => Some((id, [], None))
     };

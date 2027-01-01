@@ -705,14 +705,14 @@ let no_definition = (~name, ~program, ~recording, ()) =>
             ...sample,
             frame: None,
           }
-        | `Library
+        | `Unreachable
         | `NoDefinition => sample
         };
       let frame = CallStack.frame_at(id, sample.frame);
       check(
         bool,
         "recorded definition",
-        recording == `Library,
+        recording == `Unreachable,
         Option.is_some(frame.fn_def_id),
       );
       let { syntax, info_map, z, _ } = ed;
@@ -733,19 +733,19 @@ let no_definition = (~name, ~program, ~recording, ()) =>
     },
   );
 
-let step_into_tests = [
+let nullary_call = (~name, ~program, ~row) =>
   test_case(
-    "a call with no arguments enters the written parentheses",
+    name,
     `Quick,
     () => {
       open Test_Evaluator_ProbeFocus;
-      let ed = load("let f() = 42 in\n(f)()");
-      let id = probe_on_row(ed, 1);
+      let ed = load(program);
+      let id = probe_on_row(ed, row);
       let sample = List.hd_exn(samples_of(ed, id));
       let frame = Option.value_exn(sample.frame);
       let { syntax, info_map, z, _ } = ed;
       check_menu(~syntax, ~info_map, sample, Some(frame));
-      let selected = click(ed, z, 1, 0);
+      let selected = click(ed, z, row, 0);
       let body = probe_on_row(ed, 0);
       check_breadcrumb(
         ~measured=syntax.measured,
@@ -779,6 +779,29 @@ let step_into_tests = [
         Test_Indication.piece_to_string(indicated.piece),
       );
     },
+  );
+
+let step_into_tests = [
+  nullary_call(
+    ~name="a call with no arguments enters the written parentheses",
+    ~program="let f() = 42 in\n(f)()",
+    ~row=1,
+  ),
+  nullary_call(
+    ~name="a recorded alias enters the original empty parameter",
+    ~program="let f() = 42 in\nlet g = f in\n(g)()",
+    ~row=2,
+  ),
+  nullary_call(
+    ~name="a module alias enters the original empty parameter",
+    ~program="module M = { let f() = 42;\nlet g = f } in\n(M.g)()",
+    ~row=2,
+  ),
+  no_definition(
+    ~name="a recording cannot enter an empty parameter inside a fold",
+    ~program="module M = ^^fold({ let f() = 42; let g = f }) in\n(M.g)()",
+    ~recording=`Unreachable,
+    (),
   ),
   no_definition(
     ~recording=`NoDefinition,
@@ -801,7 +824,7 @@ let step_into_tests = [
   no_definition(
     ~name="a wrapped alias cannot enter a recorded library body",
     ~program="let g = map in\n(g)([1], fun x -> x)",
-    ~recording=`Library,
+    ~recording=`Unreachable,
     (),
   ),
   step_into(
