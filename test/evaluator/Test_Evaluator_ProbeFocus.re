@@ -711,7 +711,8 @@ let body_info = (ed, sample_focus, id) => {
     )
   ) {
   | [data] => data.info
-  | _ => fail("expected a visible probe on the body")
+  | []
+  | [_, _, ..._] => fail("expected a visible probe on the body")
   };
 };
 
