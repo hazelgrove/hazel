@@ -238,19 +238,27 @@ let preserves_multiline_quote = (quote, body, rest) => {
 let quoted_lines =
   QCheck.make(
     ~print=QCheck.Print.(triple(string, string, string)),
-    QCheck.Gen.(
-      triple(
-        oneof_list(["\"", Token.label_delim, "#"]),
-        oneof([
-          MenhirParser.AST.gen_string_literal,
-          oneof_list(["", "abc", "é👍", "¿", "⧖", "á"]),
-        ]),
-        oneof([
-          oneof_list(["\nin s", "\nin 1", "\n\nin s"]),
-          map(n => "\nin " ++ Int.to_string(n), nat_small),
-        ]),
-      )
-    ),
+    QCheck.Gen.
+      /* Only rest can introduce the next line or close this quote. */
+      (
+        let+ (quote, body, rest) =
+          triple(
+            oneof_list(["\"", Token.label_delim, "#"]),
+            oneof([
+              MenhirParser.AST.gen_string_literal,
+              oneof_list(["", "abc", "é👍", "¿", "⧖", "á"]),
+            ]),
+            oneof([
+              oneof_list(["\nin s", "\nin 1", "\n\nin s"]),
+              map(n => "\nin " ++ Int.to_string(n), nat_small),
+            ]),
+          );
+        let body =
+          String.filter(body, ~f=c =>
+            !Char.equal(c, '\n') && !String.mem(quote, c)
+          );
+        (quote, body, rest)
+      ),
   );
 
 let quote_law =

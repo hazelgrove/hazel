@@ -395,6 +395,13 @@ let draw = (p: Piece.projector) => {
   );
 };
 
+/* Integer sliders follow a promoted result. Both sliders save unit. */
+let displayed_kind = (kind: ProjectorCore.Kind.t, value: Exp.t) =>
+  switch (kind, value.term) {
+  | (Slider, Atom(Float(_))) => ProjectorCore.Kind.SliderF
+  | _ => kind
+  };
+
 /* A projector that survives printing must draw on the printed term. */
 let draws_on = (kind, model, term: Exp.t) => {
   let printed =
@@ -422,7 +429,7 @@ let draws_on = (kind, model, term: Exp.t) => {
     check(
       string,
       "projector kind",
-      ProjectorCore.Kind.name(kind),
+      ProjectorCore.Kind.name(displayed_kind(kind, plain)),
       ProjectorCore.Kind.name(p.kind),
     );
     draw(p);
@@ -449,7 +456,11 @@ let controls_follow_value = value => {
         List.find_map_exn(control_samples, ~f=sample => P.init(Exp(sample)));
       Bool.equal(
         draws_on(kind, model, value),
-        Option.is_some(P.init(Exp(plain))),
+        {
+          let (module Display) =
+            ProjectorInit.to_module(displayed_kind(kind, plain));
+          Option.is_some(Display.init(Exp(plain)));
+        },
       )
       || QCheck.Test.fail_report(ProjectorCore.Kind.name(kind));
     },
@@ -493,7 +504,7 @@ let on_any_term =
         );
       let accepted = [
         (ProjectorCore.Kind.Fold, texts),
-        (Slider, ["3"]),
+        (Slider, ["3", "3."]),
         (SliderF, ["3."]),
         (Checkbox, ["true"]),
         (TextArea, ["\"a\""]),
