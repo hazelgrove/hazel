@@ -280,6 +280,8 @@ let as_expression =
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))
     /* `F(?).T`: a hole can be a thing, too. */
     | Unknown(Hole(EmptyHole)) => Ok(wrap(EmptyHole))
+    /* A path needs a corresponding expression for every step. Reject any
+       step without a translation at its own source location. */
     | _ => Error(p)
     };
   };
