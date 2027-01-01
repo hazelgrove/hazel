@@ -109,12 +109,35 @@ let distinct_plans = (name, steps) => {
   refusal(state, "create_new_task", create(name, []), name);
 };
 
-/* A rename preserves step order and deletion clears both task pointers. */
+/* A rename preserves step order, clearing leaves steps intact, and deletion clears both task pointers. */
 let rename_then_delete = (name, steps) => {
   let state = apply(start("1"), "create_new_task", create(name, steps));
   let state = apply(state, "unset_active_task", []);
   let state = apply(state, "set_active_task", title(name));
+  let state = apply(state, "unset_active_subtask", []);
+  let cleared =
+    Option.value_exn(
+      AgentWorkbench.Utils.MainUtils.active_task(board(state)),
+    );
+  check(option(string), "cleared active step", None, cleared.active_subtask);
+  check(
+    list(string),
+    "clearing keeps steps in order",
+    steps,
+    AgentWorkbench.Utils.TaskUtils.ordered_subtasks_of(cleared)
+    |> List.map(~f=(s: AgentWorkbench.Model.subtask) => s.title),
+  );
   let state = apply(state, "set_active_subtask", title(List.hd_exn(steps)));
+  let reselected =
+    Option.value_exn(
+      AgentWorkbench.Utils.MainUtils.active_task(board(state)),
+    );
+  check(
+    option(string),
+    "reselected step is active",
+    Some(List.hd_exn(steps)),
+    reselected.active_subtask,
+  );
   let state =
     apply(state, "update_active_subtask", [("new_title", `String(name))]);
   let task =
@@ -642,7 +665,46 @@ let edit_tests =
       probes,
     );
 
-/* Finishing or failing a step advances through the displayed order to exhaustion. */
+let backdate_subtasks = ((agent: Agent.Model.t, cell), delta_ms) => {
+  let c =
+    ChatSystem.Utils.find_chat(agent.chat_system.current, agent.chat_system);
+  let wb = c.agent_workbench;
+  let task_dict =
+    Util.Maps.StringMap.map(
+      wb.task_dict, ~f=(task: AgentWorkbench.Model.task) =>
+      {
+        ...task,
+        subtasks:
+          Util.Maps.StringMap.map(
+            task.subtasks, ~f=(s: AgentWorkbench.Model.subtask) =>
+            {
+              ...s,
+              metadata: {
+                ...s.metadata,
+                began_at: s.metadata.began_at -. delta_ms,
+              },
+            }
+          ),
+      }
+    );
+  let c' = {
+    ...c,
+    agent_workbench: {
+      ...wb,
+      task_dict,
+    },
+  };
+  (
+    {
+      ...agent,
+      chat_system: ChatSystem.Utils.update_chat(c', agent.chat_system),
+    },
+    cell,
+  );
+};
+
+/* Finishing or failing a step advances through the displayed order to exhaustion
+   and starts the next step's timer at the previous step's completion time. */
 let advance = (failed, name, steps) => {
   let (tool, key, status) =
     AgentWorkbench.Model.(
@@ -650,7 +712,9 @@ let advance = (failed, name, steps) => {
         ? ("mark_active_subtask_failed", "reason", Failed)
         : ("mark_active_subtask_complete", "summary", Completed)
     );
-  let initial = apply(start("1"), "create_new_task", create(name, steps));
+  let initial =
+    apply(start("1"), "create_new_task", create(name, steps))
+    |> backdate_subtasks(_, 60000.0);
   let active = state =>
     Option.value_exn(
       AgentWorkbench.Utils.MainUtils.active_task(board(state)),
@@ -667,12 +731,29 @@ let advance = (failed, name, steps) => {
           active(state).active_subtask,
         );
         let next = apply(state, tool, [(key, `String(step))]);
+        let next_task = active(next);
         let recorded =
-          AgentWorkbench.Utils.SubtaskUtils.find_subtask(active(next), step)
+          AgentWorkbench.Utils.SubtaskUtils.find_subtask(next_task, step)
           |> Option.value_exn;
         let info = Option.value_exn(recorded.completion_info);
         check(string, "recorded on the right step", step, info.summary);
         check(bool, "correct status", true, Poly.equal(info.status, status));
+        switch (next_task.active_subtask) {
+        | Some(next_step) =>
+          let next_sub =
+            AgentWorkbench.Utils.SubtaskUtils.find_subtask(
+              next_task,
+              next_step,
+            )
+            |> Option.value_exn;
+          check(
+            float(0.0),
+            "next step starts at previous completion",
+            Option.value_exn(recorded.metadata.completed_at),
+            next_sub.metadata.began_at,
+          );
+        | None => ()
+        };
         next;
       },
     );
@@ -681,6 +762,48 @@ let advance = (failed, name, steps) => {
     "no remaining step",
     None,
     active(final).active_subtask,
+  );
+};
+
+/* Plan summaries report elapsed time in seconds while the board stores milliseconds. */
+let elapsed_time_in_seconds = () => {
+  let completion: AgentWorkbench.Model.completion_info = {
+    summary: "done",
+    elapsed_time: 1500.0,
+    status: Completed,
+  };
+  let sub = {
+    ...AgentWorkbench.Utils.SubtaskUtils.mk(~title="s", ~description="step"),
+    completion_info: Some(completion),
+  };
+  let task = {
+    ...
+      AgentWorkbench.Utils.TaskUtils.mk(
+        ~title="t",
+        ~description="plan",
+        ~subtasks=[sub],
+      ),
+    completion_info: Some(completion),
+  };
+  let wb = {
+    ...AgentWorkbench.Utils.MainUtils.init(),
+    task_dict: Util.Maps.StringMap.singleton("t", task),
+  };
+  let sub_text =
+    AgentWorkbench.Utils.SubtaskUtils.subtask_to_pretty_string(task, sub);
+  let task_text =
+    AgentWorkbench.Utils.TaskUtils.task_to_pretty_string(wb, task);
+  check(
+    bool,
+    "subtask prints seconds: " ++ sub_text,
+    true,
+    String.is_substring(sub_text, ~substring="Elapsed Time (s): 1.5\n"),
+  );
+  check(
+    bool,
+    "task prints seconds: " ++ task_text,
+    true,
+    String.is_substring(task_text, ~substring="Elapsed Time (s): 1.5\n"),
   );
 };
 
@@ -785,6 +908,11 @@ let tests = (
     test_case("preview and record boundary edits", `Quick, boundary_result),
     test_case("overlay tools reject empty targets", `Quick, empty_targets),
     test_case("refusal names the requested action", `Quick, reopen_absent),
+    test_case(
+      "plan summaries format milliseconds as seconds",
+      `Quick,
+      elapsed_time_in_seconds,
+    ),
     test_case("null path prepends", `Quick, () =>
       optional_path("insert_before", "1", "let a = 2 in\n1")
     ),
