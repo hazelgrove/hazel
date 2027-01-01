@@ -436,6 +436,58 @@ let derive_typ_tests = [
       );
     },
   ),
+  test_case(
+    "Lowercase Var is rejected in all constructor and variant positions",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let sum_ty =
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TyVar.at("Option", Builtin)),
+        );
+      let ty = Var(TyVar.of_written("notvalid")) |> Typ.temp;
+      let valid = Var(TyVar.of_written("Some")) |> Typ.temp;
+      let cls_testable =
+        testable(Fmt.using(Cls.show, Fmt.string), Cls.equal);
+      List.iter(
+        [
+          ("unique constructor", ConstructorExpected(Unique, sum_ty)),
+          ("duplicate constructor", ConstructorExpected(Duplicate, sum_ty)),
+          ("unique variant", VariantExpected(Unique, sum_ty)),
+          ("duplicate variant", VariantExpected(Duplicate, sum_ty)),
+        ],
+        ~f=((label, expects)) => {
+          check(
+            typ_status_testable,
+            label,
+            ([Mark.TypWantConstructorFoundType(ty)], None),
+            DeriveTypStatus.derive(ctx, expects, ty),
+          );
+          let info = ty =>
+            Statics.utyp_to_info_map(
+              ~ctx,
+              ~expects,
+              ~ancestors=[],
+              ty,
+              Statics.Map.empty,
+            )
+            |> fst;
+          check(
+            cls_testable,
+            label ++ ": rejected name is a type variable",
+            Cls.Typ(Var),
+            info(ty).cls,
+          );
+          check(
+            cls_testable,
+            label ++ ": capitalized name is a constructor",
+            Cls.Typ(Constructor),
+            info(valid).cls,
+          );
+        },
+      );
+    },
+  ),
   /* Label(name) term cases */
   test_case(
     "Label under TypeExpected => Type(ty)",

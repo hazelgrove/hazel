@@ -8331,19 +8331,20 @@ and resolved_utyp_to_info_map_once =
         m,
       ) => {
     let cls: Cls.t =
-      switch (expects, Typ.cls_of_term(utyp.term), ty.term) {
+      switch (expects, utyp.term, ty.term) {
       | (
           TypExpectation.VariantExpected(_) |
           TypExpectation.ConstructorExpected(_),
-          Var,
+          Var(name),
           _,
-        ) =>
+        )
+          when Token.is_ctr(TyVar.written(name)) =>
         Cls.Typ(Constructor)
-      | (ProjectionExpected, Var, _) => Cls.Typ(ModuleRef)
-      | (_, ProdProjection, ProdProjection(pty, _))
+      | (ProjectionExpected, Var(_), _) => Cls.Typ(ModuleRef)
+      | (_, ProdProjection(_), ProdProjection(pty, _))
           when Typ.is_sig(carrier(m, pty).head) =>
         Cls.Typ(ModuleProjection)
-      | (_, cls, _) => Cls.Typ(cls)
+      | (_, term, _) => Cls.Typ(Typ.cls_of_term(term))
       };
     let info: Info.typ = {
       cls,
