@@ -829,7 +829,9 @@ module Selection = {
 module View = {
   let handlers = (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
-      let meta_down = key.meta == Down;
+      let meta_down =
+        Keyboard.primary_modifier(key.sys, ~meta=key.meta, ~ctrl=key.ctrl)
+        == Down;
       let meta_effects =
         Bool.equal(model.globals.live.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
