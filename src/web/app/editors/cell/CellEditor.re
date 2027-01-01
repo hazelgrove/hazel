@@ -45,6 +45,33 @@ module Model = {
     result: EvalResult.Model.init |> EvalResult.Model.persist,
   };
 
+  let place = (editor: CodeEditable.Model.t, drawers) => {
+    let ed = editor.editor;
+    let syntax =
+      CachedSyntax.with_drawers(ed.state.zipper, drawers, ed.syntax);
+    phys_equal(syntax, ed.syntax)
+      ? editor
+      : {
+        ...editor,
+        editor: {
+          ...ed,
+          syntax,
+        },
+      };
+  };
+
+  let with_editor = (editor: Editor.t, cell: t): t => {
+    ...cell,
+    editor:
+      place(
+        {
+          ...cell.editor,
+          editor,
+        },
+        cell.editor.editor.syntax.drawers,
+      ),
+  };
+
   /* One drawer holds every proof on its line. A folded line has none,
      even though its proof steps are kept for when it opens again. */
   let mounted_proofs = (model: t) =>
@@ -64,20 +91,6 @@ module Update = {
     | ResultAction(EvalResult.Update.t)
     | DrawerRows(Haz3lcore.CachedSyntax.owner, int);
 
-  let place = (editor: CodeEditable.Model.t, drawers) => {
-    let ed = editor.editor;
-    let syntax =
-      CachedSyntax.with_drawers(ed.state.zipper, drawers, ed.syntax);
-    phys_equal(syntax, ed.syntax)
-      ? editor
-      : {
-        ...editor,
-        editor: {
-          ...ed,
-          syntax,
-        },
-      };
-  };
   let update = (~settings, action, model: Model.t) => {
     switch (action) {
     | DrawerRows(key, n) =>
@@ -86,7 +99,7 @@ module Update = {
         CachedSyntax.resize(key, n, model.editor.editor.syntax.drawers);
       Updated.return_quiet({
         ...model,
-        editor: place(model.editor, drawers),
+        editor: Model.place(model.editor, drawers),
       });
     | MainEditor(action) =>
       let* editor =
@@ -248,7 +261,7 @@ module Update = {
     let drawers =
       CachedSyntax.live_drawers(~edited=is_edited, live, syntax.drawers);
     {
-      editor: place(editor, drawers),
+      editor: Model.place(editor, drawers),
       result,
     };
   };

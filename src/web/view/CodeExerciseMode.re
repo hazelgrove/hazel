@@ -341,10 +341,7 @@ module Update = {
         };
       let* new_code_editor =
         // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        {
-          ...cell.editor,
-          editor,
-        }
+        CellEditor.Model.with_editor(editor, cell).editor
         |> CodeEditable.Update.update(~settings, action);
       {
         ...model,
@@ -451,15 +448,8 @@ module Update = {
           { term, editor }: CodeExercise.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
-          {
-            editor: {
-              editor,
-              statics: cell.editor.statics,
-              dynamics: EvalResult.Model.dynamics(cell.result),
-              context_menu: cell.editor.context_menu,
-            },
-            result: cell.result,
-          }
+          cell
+          |> CellEditor.Model.with_editor(editor)
           |> CellEditor.Update.calculate(
                ~settings,
                ~autoprobe_mode,

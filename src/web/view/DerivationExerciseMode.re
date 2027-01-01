@@ -337,10 +337,7 @@ module Update = {
              go-to-definition and the context menu read and write them. */
           let* new_code_editor =
             // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-            {
-              ...cell.editor,
-              editor,
-            }
+            CellEditor.Model.with_editor(editor, cell).editor
             |> CodeEditable.Update.update(~settings, action);
           {
             ...model,
@@ -460,15 +457,7 @@ module Update = {
         (pos, { term, editor }: DerivationExercise.TermItem.t) => {
           (
             switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
-            | Some(cell) => {
-                editor: {
-                  editor,
-                  statics: cell.editor.statics,
-                  dynamics: cell.editor.dynamics,
-                  context_menu: cell.editor.context_menu,
-                },
-                result: cell.result,
-              }
+            | Some(cell) => CellEditor.Model.with_editor(editor, cell)
             | None =>
               let root = DerivationExercise.root_of_pos(pos);
               ""
