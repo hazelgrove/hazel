@@ -30,6 +30,28 @@ let constructor kind (c : Data_types.constructor_description) loc =
       report kind loc
   | _ -> ()
 
+(* Grammar factories take an optional annotation. The result distinguishes
+   Typ.var from Exp.var even through module aliases. Typ.labeled builds an
+   entry of a product rather than a complete type. *)
+let type_builder (desc : Types.value_description) =
+  let rec builds_type ty =
+    match Types.get_desc ty with
+    | Tarrow (_, _, result, _) -> builds_type result
+    | Tconstr (path, [ _; elem ], _) when Path.last path = "tuple_entry" ->
+        builds_type elem
+    | Tconstr (path, _, _) -> Path.last path = "typ_t"
+    (* Other compiler type descriptions cannot name a grammar result. *)
+    | _ -> false
+  in
+  match Types.get_desc desc.val_type with
+  | Tarrow (Optional "ann", _, result, _) ->
+      List.mem
+        (Filename.basename desc.val_loc.loc_start.pos_fname)
+        [ "Grammar.rei"; "IdTagged.rei" ]
+      && builds_type result
+  (* Other functions include annotation maps that also return typ_t. *)
+  | _ -> false
+
 let base = Tast_iterator.default_iterator
 
 let expr self e =
@@ -46,6 +68,7 @@ let expr self e =
         when Filename.basename desc.val_loc.loc_start.pos_fname = "Grammar.rei"
         ->
           report "read" e.exp_loc
+      | _ when type_builder desc -> report "build" e.exp_loc
       | _ -> ())
   | Texp_construct (_, c, _) -> constructor "build" c e.exp_loc
   | _ -> ());
