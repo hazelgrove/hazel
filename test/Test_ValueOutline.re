@@ -2587,15 +2587,6 @@ let has_strings = (v, ~printed: string, outline: string): bool =>
 let bodies_text = o =>
   bodies(o) |> List.map(~f=body_text) |> String.concat(~sep="\n");
 
-/* Where prettify's spaces depend on more than the pieces beside them: before
-   a semicolon, in the pattern of a rule, and in what a dot follows, which it
-   leaves as it was. That ends in a bracket, in the `end` of a form, or in the
-   `>` of a type application: no other form closes on its right. */
-let odd_spaces = (text): bool =>
-  List.exists([";", ").", "].", "}.", "end.", ">.", "=>"], ~f=substring =>
-    String.is_substring(text, ~substring)
-  );
-
 let whole_line_is_printed =
   any_value(
     "in a wide enough drawer, a value without line breaks is one line, the printer's",
@@ -2612,7 +2603,7 @@ let whole_line_is_printed =
       /* Some code, such as a `let`, breaks its lines at any width. */
       List.exists(strings(v), ~f=String.mem(_, '\n'))
       || (
-        String.mem(expected, '\n') || odd_spaces(expected)
+        String.mem(expected, '\n')
           ? !String.mem(actual, '\n')
             && has_strings(v, ~printed=expected, actual)
             && String.equal(squash(expected), squash(actual))
@@ -2645,7 +2636,7 @@ let one_line_is_prettify =
       let string_breaks = List.exists(strings(v), ~f=String.mem(_, '\n'));
       (string_breaks || !String.mem(line, '\n'))
       && (
-        String.mem(pretty, '\n') || odd_spaces(pretty)
+        String.mem(pretty, '\n')
           ? String.equal(squash(line), squash(pretty))
           : String.equal(line, pretty)
       )
