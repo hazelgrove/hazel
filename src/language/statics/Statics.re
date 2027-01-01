@@ -3763,7 +3763,11 @@ and uexp_to_info_map_core =
                 [],
                 Some(List.map(fields, ~f=((_, _, marks)) => marks)),
               );
-            | _ =>
+            | Label(_)
+            | EmptyHole
+            | ExplicitNonlabel
+            | Invalid(_)
+            | MultiHole(_) =>
               let (ty, k, marks) = field(l);
               (ty, k, marks, None);
             };
