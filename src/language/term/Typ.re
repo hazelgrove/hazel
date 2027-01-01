@@ -5886,9 +5886,10 @@ let leave_scope =
     && Option.is_none(folded_member(inner, ty));
   let is_bound = (inner, x) =>
     Option.is_some(Ctx.newest_tvar_or_var(inner, x));
-  /* One object for each name, whatever types it is in. */
-  let hidden = Hashtbl.Poly.create();
-  let first_names = Hashtbl.Poly.create();
+  /* One object for each name, whatever types it is in. Most scopes
+     leave no entries. Allocate their tables on the first such use. */
+  let hidden = lazy(Hashtbl.Poly.create());
+  let first_names = lazy(Hashtbl.Poly.create());
   /* A path by its first names, at the front of a type. */
   let rec by_first_names = (~inner, ty: t): t => {
     let with_ = (term): t => {
@@ -5916,8 +5917,8 @@ let leave_scope =
      A type that is in many places stays one object: what is known of a module is in
      each that holds the module. */
   let once = () => (TypWalk.visits(), Hashtbl.Poly.create());
-  let in_entries = once();
-  let entries = ObjectTable.create();
+  let in_entries = lazy(once());
+  let entries = lazy(ObjectTable.create());
   let known_in_entries = Known.made();
   /* [bound]: the type variables that binders around [ty] have, which are so in
      [inner] too. Where `type Q = {type F = S(Q)..F}` ends together with S, `Q` is
@@ -5974,7 +5975,7 @@ let leave_scope =
           go(
             /* It can be called by a view of x, as `(x : S)`. That ends with x, and
                would lead back here. */
-            Hashtbl.find_or_add(first_names, id, ~default=() =>
+            Hashtbl.find_or_add(Lazy.force(first_names), id, ~default=() =>
               map_names(
                 ~paths=true,
                 ~keep=
@@ -6055,7 +6056,7 @@ let leave_scope =
         }
       /* It is an entry, wherever it is written. */
       | Path(Hidden({ name, thing, typ, known })) =>
-        ObjectTable.find_or_add(entries, ty, (): t =>
+        ObjectTable.find_or_add(Lazy.force(entries), ty, (): t =>
           {
             ...ty,
             term:
@@ -6091,7 +6092,7 @@ let leave_scope =
   }
   and by_hidden_name = ({ name, id, typ, known, _ }: Ctx.var_entry) =>
     Hashtbl.find_or_add(
-      hidden,
+      Lazy.force(hidden),
       id,
       ~default=() => {
         let name =
@@ -6110,7 +6111,7 @@ let leave_scope =
       },
     )
   and in_an_entry = ty =>
-    leave(~keep=_ => false, ~bound=[], ~inner, in_entries, ty)
+    leave(~keep=_ => false, ~bound=[], ~inner, Lazy.force(in_entries), ty)
   and in_what_is_known = known =>
     Known.map(
       known,
