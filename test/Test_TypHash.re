@@ -241,13 +241,14 @@ let census = () => {
   );
 };
 
-/* A copy with every unknown's provenance changed: new objects, the same
+/* A copy with every hole's provenance changed: new objects, the same
    hash, so a remembered answer is what it gets. */
 let twin = (ty: Typ.t): Typ.t =>
   Typ.map_term(
     ~f_typ=
       (continue, t: Typ.t) =>
         switch (Typ.written_term(t)) {
+        | Unknown(Dynamic) => continue(t)
         | Unknown(_) => Typ.with_term(t, Unknown(Internal))
         | _ => continue(t)
         },

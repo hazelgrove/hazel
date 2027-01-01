@@ -3,7 +3,8 @@ open Definition;
 type judgment =
   | Equal
   | Consistent
-  | More_precise;
+  | More_precise
+  | Keeps_meet;
 
 type used_a_hole = Lazy.t(bool);
 
@@ -45,7 +46,8 @@ let agree_by_a_hole = (judgment, ~first: bool, ~second: bool) =>
   switch (judgment) {
   | Equal => first && second
   | Consistent => first || second
-  | More_precise => second
+  | More_precise
+  | Keeps_meet => second
   };
 let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
 
@@ -371,6 +373,9 @@ let rec parts =
     );
   };
   switch (a, b) {
+  /* A meet retains an explicit answer even inside a larger type. */
+  | (Unknown(p), Unknown(Dynamic)) when Poly.equal(judgment, Keeps_meet) =>
+    when_(TermBase.is_dynamic(p), [])
   | (Unknown(_), Unknown(_)) =>
     when_(agree_by_a_hole(judgment, ~first=true, ~second=true), [])
   | (Unknown(_), _) =>
@@ -477,7 +482,7 @@ and entries = (s, judgment, xs, ys) => {
   | (Misfit, _) => None
   | (MayFit(_), _) when s.casts => None
   | (Fit(_) | MayFit(_), Consistent) => Some(questions())
-  | (Fit(slots) | MayFit(slots), More_precise) =>
+  | (Fit(slots) | MayFit(slots), More_precise | Keeps_meet) =>
     when_(says_all(slots), []) |> Option.map(~f=_ => questions())
   | (Fit(_) | MayFit(_), Equal) =>
     let same = (c, d) =>
@@ -502,7 +507,8 @@ and constructors = (judgment, xs, ys) => {
     switch (judgment) {
     | Equal => (false, false, Bool.equal(open1, open2))
     | Consistent => (open2, open1, true)
-    | More_precise => (open2, false, !open1 || open2)
+    | More_precise
+    | Keeps_meet => (open2, false, !open1 || open2)
     };
   holes_agree
     ? all(
@@ -545,7 +551,8 @@ and members = (s, ~self, judgment, (x, env1), (y, env2)) => {
     switch (judgment) {
     | Equal => Sig.equal_holes(x.holes, y.holes)
     | Consistent => true
-    | More_precise =>
+    | More_precise
+    | Keeps_meet =>
       (!x.holes.values || y.holes.values) && (!x.holes.types || y.holes.types)
     };
   /* A cast can rely on a hole only where both types have it. What a filling
@@ -666,6 +673,7 @@ let form = (judgment, a: key, b: key) => {
       | Equal => "="
       | Consistent => "~"
       | More_precise => "<"
+      | Keeps_meet => "m"
       }
     )
     ++ String.concat(
@@ -709,7 +717,7 @@ let run = (~branching=?, s, question): answer => {
     /* Only where the whole question is whether two can be one. */
     let can_be_one =
       switch (question) {
-      | Types(Equal | More_precise, _, _) => false
+      | Types(Equal | More_precise | Keeps_meet, _, _) => false
       | Types(Consistent, _, _)
       | Paths(_) => true
       };
@@ -929,6 +937,10 @@ let types =
     : answer => {
   let written = (ty: TermBase.Typ.t) =>
     switch (Grammar.written(ty).term) {
+    /* Keeps_meet must see the other head, which can be a hole
+       behind a name. Leave this case to [parts]. */
+    | Unknown(Dynamic) when Poly.equal(judgment, Keeps_meet) =>
+      `Part(Part.of_typ(ty))
     | Unknown(_) => `Hole
     | Atom(c) => `Atom(c)
     | _ =>

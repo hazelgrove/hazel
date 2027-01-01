@@ -99,6 +99,14 @@ type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
+let is_dynamic: type_provenance => bool =
+  fun
+  | Dynamic => true
+  | Internal
+  | Erased(_)
+  | Hole(_)
+  | SynSwitch => false;
+
 /* The heads whose names can be read by an earlier definition. */
 let module_equations = (items: list(mod_t)) =>
   List.filter_map(items, ~f=item =>
@@ -258,7 +266,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
          )
     /* Even a hole holding just Typ(t) has an Any wrapper to visit. */
     | Unknown(Hole(MultiHole(_))) => true
-    | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
+    | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Dynamic | Internal)
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
@@ -1338,6 +1346,7 @@ and TypMap: {
           switch (term) {
           | Unknown(Hole(EmptyHole))
           | Unknown(Hole(Invalid(_)))
+          | Unknown(Dynamic)
           | Unknown(SynSwitch)
           | Unknown(Internal)
           | Atom(_)

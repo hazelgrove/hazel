@@ -331,7 +331,10 @@ rule raw_token =
     | "poly" {POLY}
     | "rec" {REC}
     | identifier as i { name i ~ascii:ident_or_keyword }
-    | constructor_ident as i { name i ~ascii:(fun i -> CONSTRUCTOR_IDENT i) }
+    | constructor_ident as i {
+        if String.equal i Language.BaseAtom.dynamic_token then DYNAMIC_TYPE
+        else name i ~ascii:(fun i -> CONSTRUCTOR_IDENT i)
+      }
     | eof { EOF }
     | _ { raise (Failure ("Lex error: unknown char: '" ^ Lexing.lexeme lexbuf ^ "'")) }
 

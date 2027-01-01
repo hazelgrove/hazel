@@ -367,7 +367,9 @@ let function_form:
   );
 /* Whether a module is in a value of this type, or in what a function of it gives. */
 let may_have_module: (scope, value) => bool;
-/* Whether this head is a `?`, or has a hole itself: a name that is not written yet, or
+/* For the consistency of module names, an explicit dynamic type leaves
+   identity just as open as a hole. Use Typ.has_hole for missing types.
+   A head can also have a hole itself: a name that is not written yet, or
    what a hole of a signature can declare. And whether one is anywhere in the tree
    of a type, or in what a path is made with: also in an argument of it, as in
    `F(G@<?>(A)).T`. */

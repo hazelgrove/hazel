@@ -3959,6 +3959,7 @@ let found_parse = [
         };
       };
       go(Typ.unknown(Hole(Invalid("o^o"))), InvalidTyp("o^o"));
+      go(Typ.unknown(Dynamic), TypVar(BaseAtom.dynamic_token));
       go(Typ.unknown(SynSwitch), UnknownType(EmptyHole));
       go(Typ.unknown(Hole(EmptyHole)), UnknownType(EmptyHole));
       go(Typ.unknown(Internal), UnknownType(Internal));

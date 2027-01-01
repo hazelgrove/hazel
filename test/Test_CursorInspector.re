@@ -1386,6 +1386,19 @@ let tests = (
   @ delimiter_law
   @ [
     test_case(
+      "a dynamic type is complete",
+      `Quick,
+      () => {
+        let text = at_caret("1 : " ++ BaseAtom.dynamic_token ++ "¦");
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring="checks its uses at run time"),
+        );
+      },
+    ),
+    test_case(
       "select all presents wrapped terms and ignores outer trivia", `Quick, () =>
       List.iter(["1 + 2 ", "1 + 2\n", "#first# (1, 2) #last#"], ~f=src =>
         check(bool, src, true, selection_inspects_the_root(src))

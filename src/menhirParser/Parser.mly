@@ -390,6 +390,7 @@ let mod_exp e =
 %token BOOL_TYPE
 %token STRING_TYPE
 %token VOID_TYPE
+%token DYNAMIC_TYPE
 %token UNKNOWN
 %token INTERNAL
 
@@ -547,6 +548,7 @@ expIdent:
     | BOOL_TYPE { BoolType }
     | STRING_TYPE { StringType }
     | VOID_TYPE { VoidType }
+    | DYNAMIC_TYPE { TypVar(Language.BaseAtom.dynamic_token) }
     | UNKNOWN { TypVar("Unknown") }
     | INTERNAL { TypVar("Internal") }
 

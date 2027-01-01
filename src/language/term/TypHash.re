@@ -26,7 +26,7 @@
    A type holding an expression, a signature as written or projector data gets no hash
    (None), and callers then compute as if there were no cache. Binder names
    count, so alpha-equivalent types hash differently: a missed reuse, never a
-   wrong one. An Unknown's provenance does not count, nor what its hole holds,
+   wrong one. The explicit dynamic type counts. Hole provenance does not count, nor what its hole holds,
    which can be an expression; callers whose answer depends on it must not use
    this, or ask TermBase.holds_other_terms. */
 type t = (int, int, int);
@@ -135,6 +135,7 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     combine(n, hs);
   };
   switch (Grammar.written(ty).term) {
+  | Unknown(Dynamic) => Some(tag(45))
   | Unknown(_) => Some(tag(1))
   | Atom(c) => Some(combine(2, [of_int(Hashtbl.hash(c))]))
   | DrvQuoteTy(s) => Some(combine(3, [of_int(Hashtbl.hash(s))]))

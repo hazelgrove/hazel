@@ -36,7 +36,9 @@ let forget_tokens = (~on_multi=ignore, ty: t): t =>
         | Unknown(Hole(MultiHole(_))) =>
           on_multi(ty);
           ty;
-        | Unknown(Hole(EmptyHole) | SynSwitch | Erased(_) | Internal)
+        | Unknown(
+            Hole(EmptyHole) | SynSwitch | Erased(_) | Dynamic | Internal,
+          )
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)

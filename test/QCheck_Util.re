@@ -723,6 +723,7 @@ let shared_typ = (steps: list(shared_step)): Typ.t => {
     Typ.fresh(Atom(Int)),
     Typ.fresh(Unknown(Hole(EmptyHole))),
     Typ.fresh(Var(TyVar.of_written("x"))),
+    Typ.fresh(Unknown(Dynamic)),
   ];
   let nth = (made, n) => List.nth_exn(made, n mod List.length(made));
   List.fold(steps, ~init=leaves, ~f=(made, { form, fst, snd }) =>
@@ -867,7 +868,11 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
       let def = () => exp(scope, fuel / 2);
       let value = () => {
         let x = fresh("v");
-        let typ = Gen.oneof_list(["", " : ?", " : Int"], rs);
+        let typ =
+          Gen.oneof_list(
+            ["", " : ?", " : Int", " : " ++ BaseAtom.dynamic_token],
+            rs,
+          );
         (sp("let %s%s = %s", x, typ, def()), [x]);
       };
       let miscast = () => {

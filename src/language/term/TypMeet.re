@@ -56,7 +56,6 @@ let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 let written_unknown = (ty: t): bool =>
   switch (written_term(ty)) {
   | Unknown(_) => true
-  /* Only a hole is unknown. */
   | _ => false
   };
 
@@ -357,6 +356,13 @@ let meet_of =
     | Projector(_, ty) => without_parens(ty)
     | _ => ty
     };
+  /* A name for a hole must not displace an explicit answer. */
+  let with_unknown = (ctx, p, answer, other) =>
+    switch (p) {
+    | Grammar.Dynamic
+        when !is_own_head(other) && written_unknown(head(ctx, other)) => answer
+    | _ => beside_a_hole(other)
+    };
   let name: Definition.needed => option(TyVar.t) =
     fun
     | A_name(x) => Some(x)
@@ -382,7 +388,7 @@ let meet_of =
     /* What says all of the other is their meet, but for what is left of it beside a hole
        of the other. */
     let says_all = (a, b) =>
-      switch (Compare.types(~casts=labels_known, More_precise, ctx, a, b)) {
+      switch (Compare.types(~casts=labels_known, Keeps_meet, ctx, a, b)) {
       | Yes(by_a_hole) =>
         phys_equal(beside_a_hole(a), a) || !Lazy.force(by_a_hole)
       | No
@@ -393,8 +399,8 @@ let meet_of =
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       equal(ty, a) ? a : equal(ty, b) ? b : ty;
-    | (Unknown(_), _) => beside_a_hole(b)
-    | (_, Unknown(_)) => beside_a_hole(a)
+    | (Unknown(p), _) => with_unknown(ctx, p, a, b)
+    | (_, Unknown(p)) => with_unknown(ctx, p, b, a)
     | _ when keep_members =>
       member_application(a) || !has_unknown(a)
         ? a : by_parts(~making, ~bound, ~depth, ctx, a, b)
@@ -659,8 +665,9 @@ let meet_of =
       );
     let made = (term: term) => temp(term);
     switch (written_term(a), written_term(b)) {
-    | (Unknown(_), _) => beside_a_hole(b)
-    | (_, Unknown(_)) => beside_a_hole(a)
+    | (Unknown(Dynamic), Unknown(_)) => a
+    | (Unknown(p), _) => with_unknown(ctx, p, a, b)
+    | (_, Unknown(p)) => with_unknown(ctx, p, b, a)
     | (List(x), List(y)) => made(List(part(x, y)))
     | (Arrow(x1, y1), Arrow(x2, y2)) =>
       made(Arrow(part(x1, x2), part(y1, y2)))
@@ -1029,7 +1036,7 @@ and match_within = (~ctx, ~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Erased(_) | Hole(_)) => e1
+        | Some(Dynamic | Internal | Erased(_) | Hole(_)) => e1
         /* Only a label hole lines up with it, and stands for no label. */
         | None => Unlabeled(match_synswitch(ty1, ty2))
         }
@@ -1189,7 +1196,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
 let is_syn_switch = (ty: t): bool =>
   switch (ty |> written_term) {
   | Unknown(SynSwitch) => true
-  | Unknown(Hole(_) | Internal | Erased(_))
+  | Unknown(Hole(_) | Dynamic | Internal | Erased(_))
   | Parens(_)
   | Projector(_)
   | Atom(_)

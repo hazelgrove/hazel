@@ -2647,7 +2647,8 @@ let laws = {
               elab_syn_ty,
               _,
             }) =>
-            !Typ.has_unknown(syn_ty) && !Typ.has_unknown(elab_syn_ty)
+            !Test_TypeSafety.needs_runtime_checks(syn_ty)
+            && !Test_TypeSafety.needs_runtime_checks(elab_syn_ty)
           | _ => true,
       );
     })

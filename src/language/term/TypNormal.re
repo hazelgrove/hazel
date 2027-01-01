@@ -256,7 +256,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     | Label(_)
     | Deferral
     | TypeMember(_)
-    | Unknown(Internal | SynSwitch | Erased(_)) => return(ty)
+    | Unknown(Dynamic | Internal | SynSwitch | Erased(_)) => return(ty)
     | _ =>
       visit_in_steps(
         forms.made,

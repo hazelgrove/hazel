@@ -1,7 +1,9 @@
 /* Progress and preservation for all programs (POPL 2019).
    Elaboration succeeds and has the program's type. Each step keeps
-   that type. With no step left a term is final. For a complete program
-   that means a value of its type or an undefined operation.
+   that type. With no step left a term is final. For a fully static
+   program that means a value of its type or an undefined operation.
+   Here [complete] means fully static, a stronger condition than having
+   filled every hole in the editor.
 
    Draw programs with and without holes, unknown types and marks. After
    each edit check the evaluator with the original program's cache.
@@ -284,17 +286,18 @@ let has_no_static_error = (e: Exp.t): verdict => {
     : Holds;
 };
 
-/* What makes a term incomplete: a hole, and a type that is `?` as written or as
-   statics leaves it, which is that of a parameter that nothing says, or of an
-   empty list. A missing livelit model is a hole. For the type of a
-   builtin see [unknown_builtins]. */
+/* A missing expression or pattern and a gradual type are separate reasons
+   to relax the static guarantee. The latter includes explicit dynamic types
+   and types left unknown by statics. See also [unknown_builtins]. */
 type gaps = {
   hole: bool,
   typ: bool,
 };
 /* An abstract selection erased by elaboration has a known type.
-   Unknown arguments of that selection still count. */
-let has_gap =
+   Unknown arguments of that selection still count.
+   Only the stronger static guarantees require every type to be known.
+   A dynamic annotation and a hole can both hide a failing cast. */
+let needs_runtime_checks =
   Typ.somewhere(t =>
     switch (Typ.written_term(t)) {
     | Unknown(Erased(path)) => Typ.has_unknown(path)
@@ -319,7 +322,7 @@ let gaps = (e: Exp.t): gaps => {
     | Undefined => hole := true
     | DrvQuote(drv, _) when Drv.Any.contains_hole(drv) => hole := true
     | Constructor(_, Some(Some(t)))
-    | Fun(_, _, Some(t), _) when has_gap(t) => typ := true
+    | Fun(_, _, Some(t), _) when needs_runtime_checks(t) => typ := true
     /* No other form is a hole, or has a type that the walk does not visit. */
     | _ => ()
     };
@@ -350,7 +353,7 @@ let gaps = (e: Exp.t): gaps => {
   };
   let f_typ = (continue, t) => {
     /* A list as the user wrote it has a type that statics is to settle. */
-    if (has_gap(t) && !Typ.is_syn_switch(t)) {
+    if (needs_runtime_checks(t) && !Typ.is_syn_switch(t)) {
       typ := true;
     };
     continue(t);
@@ -383,7 +386,7 @@ let unknown_builtins = (elab: Exp.t): list(Var.t) =>
   List.filter(Exp.free_vars(elab), ~f=x =>
     Option.exists(
       Ctx.lookup_var(Builtins.ctx_init(None), x), ~f=(entry: Ctx.var_entry) =>
-      Typ.has_unknown(entry.typ)
+      needs_runtime_checks(entry.typ)
     )
   );
 
@@ -456,8 +459,7 @@ let displayed_errors = (editor: Web.CodeSelectable.Model.t) => {
 };
 
 /* Ask for the marks only after deciding what failed independently. */
-let classify = (~probe=false, info, e) => {
-  let observed = Final.observe(~probe, info, e);
+let classify_observed = (~probe=false, info, e, observed: Final.observation) => {
   switch (observed.required) {
   | [] => observed.status
   | [_, ..._] =>
@@ -473,6 +475,9 @@ let classify = (~probe=false, info, e) => {
     Final.classify(~shown=displayed_errors(result_editor(e)), observed);
   };
 };
+
+let classify = (~probe=false, info, e) =>
+  classify_observed(~probe, info, e, Final.observe(~probe, info, e));
 
 /* A test steps to (), so check each report against the return from that call. */
 let test_results = (~complete, info, state) => {
@@ -573,9 +578,9 @@ let reason =
 
 /* ---- The properties ---- */
 
-/* A complete program has no errors, holes or unknown types in the source,
+/* A fully static program has no errors, holes or gradual types in the source,
    elaboration or types of the builtins it uses. */
-let is_complete = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =>
+let is_fully_static = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =>
   !has_static_error(info_map)
   && List.for_all(
        [exp, elab],
@@ -610,11 +615,10 @@ let progress = status =>
     },
   );
 
-/* In a complete program only an undefined operation such as 1 / 0 can block a
-   result, or a proposition. */
-let progress_for_complete_programs = (e, status) =>
+/* A fully static program can still demand an undefined operation or stop at a proposition. */
+let progress_for_static_programs = (e, status) =>
   property(
-    "progress for complete programs",
+    "progress for fully static programs",
     switch (status) {
     | Final.Value
     | Indeterminate(Undefined_operation | Proposition) => Holds
@@ -627,7 +631,7 @@ let progress_for_complete_programs = (e, status) =>
 let final = (~complete, ~probe=false, info, e) => {
   let status = classify(~probe, info, e);
   progress(status)
-  &&& (complete ? progress_for_complete_programs(e, status) : Holds);
+  &&& (complete ? progress_for_static_programs(e, status) : Holds);
 };
 
 /* Every sampled return is final, even if discarded, and a test needs a Bool or a reason. */
@@ -740,7 +744,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
   let typ =
     Test_Evaluator_Prelude.elaborated_type(info, exp)
     |> Types.at_evaluation(info, Ctx.empty);
-  let complete = is_complete(info, exp, elab);
+  let complete = is_fully_static(info, exp, elab);
   switch (elaboration_keeps_type(info, elab, typ)) {
   | Fails(problem) => (breaks(problem), IncrEval.empty)
   | Holds =>
@@ -926,12 +930,12 @@ let trace_counts = what => {
   ([steps, other, finished, limited, large, ran_on], record);
 };
 
-/* Count complete programs separately even though the laws check every draw. */
+/* Count fully static programs separately even though the laws check every draw. */
 let coverage = (~original) => {
   let aim = QuickAndSlow.aim;
   let compared = aim(~minimum=20, "compared");
-  let complete = aim(~minimum=original ? 20 : 0, "complete programs");
-  let complete_edits = aim(~minimum=original ? 50 : 0, "complete edits");
+  let complete = aim(~minimum=original ? 20 : 0, "fully static programs");
+  let complete_edits = aim(~minimum=original ? 50 : 0, "fully static edits");
   let (program_counts, record_program) = trace_counts("program");
   let (edit_counts, record_edit) = trace_counts("edit");
   let left_out = aim(~minimum=2, "with a quantifier left out");
@@ -1026,7 +1030,7 @@ let law = (~original) => {
     ~parts=original ? 80 : 16,
     ~aims,
     original
-      ? "Progress and preservation for complete programs"
+      ? "Progress and preservation for fully static programs"
       : "Progress and preservation for all programs",
     QCheck.make(
       ~print=
@@ -1092,7 +1096,7 @@ let recursive_let = () => {
   check(
     "(let (f : Int -> Int, g : Int -> Int) = (fun x -> 1, fun y -> 1) in f(1))",
   );
-  count("complete programs", 1);
+  count("fully static programs", 1);
 };
 
 /* With fewer [max_steps] than [step_limit] only the first steps are asked about. */
@@ -1112,7 +1116,7 @@ let check_client = (~max_steps=?, src) => {
   check_example(~max_steps?, info, exp, elab)
   || QCheck.Test.fail_report(
        src
-       ++ "\nexpected a complete client\n"
+       ++ "\nexpected a fully static client\n"
        ++ String.concat(~sep="\n", Haz3lcore.ErrorPrint.all(info)),
      );
 };
@@ -1280,33 +1284,33 @@ let holds_of = (~speed=`Slow, ~max_steps=?, ~require_complete=false, src) =>
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
       let complete = check_example(~max_steps?, info, exp, elab);
       if (require_complete && !complete) {
-        Alcotest.fail("expected a complete program");
+        Alcotest.fail("expected a fully static program");
       };
     },
   );
 
-/* No static error and no hole, and yet no complete program: it names a builtin
-   with a `?` in its type. The other types are written, as `Some(1)` in an argument
-   of option_bind is `Some@<?>(1)`. */
+/* No static error and no hole, and yet the builtin can hide a
+   failing cast behind a gradual type. Write the other types explicitly
+   because `Some(1)` in an argument of option_bind is `Some@<?>(1)`. */
 let names_unknown_builtin = src =>
   Alcotest.test_case(
-    "Not complete: " ++ src,
+    "Gradual builtin in " ++ src,
     `Slow,
     () => {
       let exp = Test_Evaluator_Prelude.parse_exp(src);
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
       Alcotest.(check(bool))(
-        "no other `?`",
+        "no other gradual type",
         false,
         has_unknown_type(exp) || has_unknown_type(elab),
       );
       Alcotest.(check(bool))(
-        "a `?` in the type of a builtin",
+        "a gradual type in the builtin",
         true,
         !has_static_error(info) && !List.is_empty(unknown_builtins(elab)),
       );
       Alcotest.(check(bool))(
-        "incomplete",
+        "fully static",
         false,
         check_example(info, exp, elab),
       );
@@ -1367,7 +1371,11 @@ let arguments = () => {
     true,
     read(~source=Statics.Map.empty, demand),
   );
-  wrong("a complete call must agree", true, read(~complete=true, demand));
+  wrong(
+    "a fully static call must agree",
+    true,
+    read(~complete=true, demand),
+  );
   wrong("a call can expose a failed demand", false, read(demand));
   let label_hole = entry =>
     Grammar.Labeled(IdTagged.IdTag.temp(), Label.temp(EmptyHole), entry);
@@ -3155,6 +3163,7 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       ~speed=`Quick,
       "let m : ? = {let a=1} in project_labels(m, `a`)",
     ),
+    holds_of(~speed=`Quick, "select_labels(?, _)"),
     holds_of(~speed=`Quick, "let m : ? = {let a=1} in select_labels(m, `a`)"),
     holds_of("omit_labels(((a=1,?=true):?),`b`)"),
     holds_of("omit_labels((a=1,?=true),`a`)"),
@@ -3282,7 +3291,7 @@ module A : B = {
            ~quick=1,
            ~parts=8,
            ~count=80,
-           "Progress and preservation for complete clients of hidden types",
+           "Progress and preservation for fully static clients of hidden types",
            check_client(
              ~max_steps=QuickAndSlow.is_quick_run ? 2 : step_limit,
            ),

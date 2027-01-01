@@ -54,6 +54,8 @@ type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
+let is_dynamic: type_provenance => bool;
+
 let module_equations: list(mod_t) => list((tpat_t, typ_t));
 let signature_heads: list(sig_t) => list(tpat_t);
 

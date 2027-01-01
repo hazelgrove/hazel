@@ -51,7 +51,7 @@ let is_hole = (info: Info.t) =>
   | Pat(Wild | Atom(_) | ListLit | Constructor | Cons | Var)
   | Pat(LabelLit | Tuple | Parens | Projector | ApFunc | ApCons)
   | Pat(Asc)
-  | Typ(Atom(_) | DrvQuoteTy | SynSwitch | Internal | Arrow)
+  | Typ(Atom(_) | DynamicType | DrvQuoteTy | SynSwitch | Internal | Arrow)
   | Typ(Prod | Label | Sum | List | Var | Constructor | Deferral)
   | Typ(ModuleRef | ModuleProjection | ModuleMember | Parens)
   | Typ(Projector | Rec | Poly | TypAbs | TypParamAp | TypTuple)

@@ -5,7 +5,7 @@ open Language;
    one part reads another:
 
    - type functions applied at several types, aliases, annotations that say less
-     than is known (`?`), sums, and labels that an annotation gives to an
+     than is known (`?` or the dynamic type), sums, and labels that an annotation gives to an
      expression without them; a label can be written `_` or be a hole,
    - `let`, `type`, `use`, `test`, `theorem` and `module` at the top, inside expressions,
      functions and modules; patterns of several names; one or two recursive

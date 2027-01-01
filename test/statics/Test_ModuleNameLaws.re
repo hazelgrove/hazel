@@ -3120,12 +3120,13 @@ module Abstract = {
       fail(source, "the hiding law excludes unknowns");
     };
     let c = clean(source);
-    /* Even with no written ?, fun y -> y can have an unknown
+    /* Even with no written hole, fun y -> y can have an unknown
        domain. Inspect the inferred types before runtime erasure. */
     Id.Map.iter(c.infos, ~f=(info: Info.t) =>
       switch (info) {
+      | InfoTyp({ user_term: ty, _ })
       | InfoExp({ elab_syn_ty: ty, _ })
-      | InfoPat({ ty, _ }) when Typ.has_unknown(ty) =>
+      | InfoPat({ ty, _ }) when Test_TypeSafety.needs_runtime_checks(ty) =>
         fail(source, "unknown in the inferred type " ++ Typ.pretty_print(ty))
       | _ => ()
       }
@@ -3385,7 +3386,7 @@ module Abstract = {
     let (ctx, ty) = at_it(c);
     let text = inspect(ctx, ty);
     reads(c.source, ctx, ty, text);
-    if (Typ.has_unknown(ty)
+    if (Test_TypeSafety.needs_runtime_checks(ty)
         || !Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, sel))) {
       fail(
         c.source,
