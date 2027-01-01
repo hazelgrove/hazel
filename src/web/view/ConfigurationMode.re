@@ -392,13 +392,15 @@ module Update = {
           ),
       };
     | SwitchConfig(i) =>
-      if (i != model.current) {
+      if (i == model.current) {
+        Updated.return_quiet(model);
+      } else {
         WorkerClient.cancel();
-      };
-      Updated.return({
-        ...model,
-        current: i,
-      });
+        Updated.return({
+          ...model,
+          current: i,
+        });
+      }
     | ResetCurrent =>
       let (config_type, _) = Model.get_current_config(model);
       let source = Model.default_source(config_type);

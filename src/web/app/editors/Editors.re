@@ -487,10 +487,12 @@ module Update = {
       |> return;
     | (ShowConfig(config_type), Config(m)) =>
       let next = ConfigurationMode.Model.switch_config(config_type, m);
-      if (next.current != m.current) {
+      if (next.current == m.current) {
+        return_quiet(model);
+      } else {
         WorkerClient.cancel();
+        Model.Config(next) |> return;
       };
-      Model.Config(next) |> return;
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);

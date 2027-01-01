@@ -1707,6 +1707,30 @@ let tests = (
       })
     ),
     test_case(
+      "opening the configuration that is open is no undo step",
+      `Quick,
+      () => {
+        let show = (m, config): History.Model.t =>
+          apply(m, Editors(ShowConfig(config)));
+        let m = show(with_configs(mk_model(), ["1", "2"]), Shortcuts);
+        check(int, "opening it is one", 1, undo_len(m));
+        check(int, "again", 1, undo_len(show(m, Shortcuts)));
+        let undone = apply(show(m, ColorScheme), undo);
+        check(int, "redo stays", 1, redo_len(show(undone, Shortcuts)));
+        let current =
+          switch (undone.current.editors) {
+          | Config({ current, _ }) => current
+          | Scratch(_)
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_) => fail("expected configuration mode")
+          };
+        let m =
+          apply(undone, Editors(Configuration(SwitchConfig(current))));
+        check(int, "also from the slide's own selector", 1, redo_len(m));
+      },
+    ),
+    test_case(
       "undo and redo restart an evaluation dropped on the way to Configuration",
       `Quick,
       () => {
