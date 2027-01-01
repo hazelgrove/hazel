@@ -693,28 +693,6 @@
   line-height: 1.25;
 }
 
-/* Toast notification for copy */
-.copy-toast {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  color: var(--text-muted);
-  font-size: 0.9em;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  pointer-events: none;
-  z-index: 10000;
-  background: none;
-  padding: 0;
-  border: none;
-  box-shadow: none;
-}
-
-.copy-toast.show {
-  opacity: 1;
-}
-
 /* ============================================================
    Workbench View
    ============================================================ */

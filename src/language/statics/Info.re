@@ -337,9 +337,13 @@ let cls_of: t => Cls.t =
 let is_type_variable = ({ ctx, ancestors, _ }: typ, name: TyVar.t): bool =>
   switch (Ctx.lookup_tvar(ctx, name)) {
   | Some(Abstract) => true
-  | Some(Singleton({ term: Rec(_), _ } as def)) =>
-    List.mem(ancestors, Typ.rep_id(def), ~equal=Id.equal)
-  | Some(Singleton(_) | Called(_))
+  | Some(Singleton(def)) =>
+    switch (Typ.written_term(def)) {
+    | Rec(_) => List.mem(ancestors, Typ.rep_id(def), ~equal=Id.equal)
+    /* Only a recursive binder can contain a use of its own definition here. */
+    | _ => false
+    }
+  | Some(Called(_))
   | None => false
   };
 
@@ -362,12 +366,32 @@ let is_type_parameter = ({ message, marks, _ }: tpat): bool =>
     false
   };
 
+/* A source name can be shadowed. An evaluated primitive already names
+   the function it denotes, even under a new binding of the same name. */
+let builtin_function_type = (~ctx, ~syn_ty: Typ.t, term: Exp.term) =>
+  switch (term) {
+  | Var(name) =>
+    let* entry = Ctx.lookup_var(ctx, name);
+    switch (TyVar.site(entry.name)) {
+    | Some(Builtin) => Typ.written_arrow(entry.typ) ? Some(entry.typ) : None
+    | Some(Binder(_) | PathRoot(_))
+    | None => None
+    };
+  | BuiltinFun(_) => Typ.written_arrow(syn_ty) ? Some(syn_ty) : None
+  /* Only these two references name a primitive. Computing the same value
+     with any other expression does not make that expression a reference. */
+  | _ => None
+  };
+
 /* Display label for a term's cls. The parser always builds numeric
    negation as the Int op; statics may re-kind it (replace_un_op_cls),
    so UnOp labels come from the elaborated op. A type variable pattern
    is a parameter or an alias according to its statics. */
 let cls_label = (info: t): string =>
   switch (cls_of(info), info) {
+  | (Exp(Var) as cls, InfoExp({ ctx, syn_ty, user_term, _ })) =>
+    Option.is_some(builtin_function_type(~ctx, ~syn_ty, user_term.term))
+      ? Cls.show(Exp(BuiltinFun)) : Cls.show(cls)
   | (Exp(UnOp(_)) as cls, InfoExp({ elab_term, _ })) =>
     switch (Exp.term_of(elab_term)) {
     | UnOp(op, _) => Operators.show_unop(op)
@@ -387,6 +411,8 @@ let cls_label = (info: t): string =>
        keeps the class name. */
     | _ => Cls.show(cls)
     }
+  /* Each class supplies its own label. Only a contextual refinement
+     above can replace it, regardless of the accompanying info. */
   | (cls, _) => Cls.show(cls)
   };
 
@@ -667,15 +693,34 @@ let pat_constraint: pat => Coverage.Constraint.t = ({ constraint_, _ }) => const
 let is_syntax_error = (ci: t): bool =>
   Mark.is_syntax_error(sort_of(ci), marks_of(ci));
 
+/* The dot and its label indicate the same projection. */
+let projection_label = (info: t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) => Some(label)
+  | InfoTyp({ user_term, _ }) =>
+    switch (Typ.written_term(user_term)) {
+    | ProdProjection(_, label)
+    | Path(Select(_, _, label)) => Some(label)
+    /* Only selections and product projections end in a label. */
+    | _ => None
+    }
+  /* Other nodes have no projection label. */
+  | _ => None
+  };
+
 let is_label = (info: t): bool =>
   switch (info) {
-  | InfoTyp({ user_term: { term: Label(_), _ }, _ })
+  | InfoTyp({ user_term, _ }) =>
+    switch (Typ.written_term(user_term)) {
+    | Label(_) => true
+    /* Only a literal label counts at this site. */
+    | _ => false
+    }
   | InfoExp({ user_term: { term: LabelLit(_), _ }, _ })
   | InfoPat({ user_term: { term: LabelLit(_), _ }, _ })
   | InfoLabel(_) => true
   | InfoExp(_)
   | InfoPat(_)
-  | InfoTyp(_)
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)
@@ -692,12 +737,15 @@ let projector_kind_of = (info: t): option(ProjectorKind.t) =>
     Some(kind)
   | InfoPat({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
     Some(kind)
-  | InfoTyp({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
-    Some(kind)
+  | InfoTyp({ user_term, _ }) =>
+    switch (Typ.written_term(user_term)) {
+    | Projector({ kind, _ }, _) => Some(kind)
+    /* Only a projector stores a projector kind. */
+    | _ => None
+    }
   | InfoDrv(_)
   | InfoExp(_)
   | InfoPat(_)
-  | InfoTyp(_)
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
@@ -743,7 +791,7 @@ let get_binding_site = (info: t): option(Id.t) => {
     /* A synthetic arrow or poly demands an argument but says nothing
        about which declaration the application found in the result type. */
     let (ctx, target) =
-      switch ((ana: Typ.t).term, (syn_ty: Typ.t).term) {
+      switch (Typ.written_term(ana), Typ.written_term(syn_ty)) {
       | (Poly(_), Poly(binder, body)) when Typ.is_syn_plus(ana) =>
         let (ctx, _, body) = Typ.under_binder(ctx, binder, body);
         (ctx, body);
@@ -795,27 +843,29 @@ let get_binding_site = (info: t): option(Id.t) => {
       _,
     }) =>
     ctr_binding_id(~ctx, ~ana, ~syn_ty, name)
-  /* A Var where a constructor is expected is that constructor's own
-     binding site in a sum, not a reference to a type variable */
-  | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)
-      when typ_is_constructor_expected(typ_info) =>
-    None
-  /* At a single dot the root can only name a value. */
-  | InfoTyp({
-      user_term: { term: Var(name), _ },
-      expects: ProjectionExpected,
-      ctx,
-      _,
-    }) =>
-    let* { id, _ } = Ctx.lookup_var_named(ctx, name);
-    Id.equal(id, Id.invalid) ? None : Some(id);
-  | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
-    let* id = Ctx.lookup_tvar_id(ctx, name);
-    Id.equal(id, Id.invalid) ? None : Some(id);
+  | InfoTyp({ user_term, ctx, expects, _ } as typ_info) =>
+    let* name = Typ.var_of(user_term);
+    /* A constructor's own binding site in a sum is not a reference. */
+    if (typ_is_constructor_expected(typ_info)) {
+      None;
+    } else {
+      let* id =
+        switch (expects) {
+        | ProjectionExpected =>
+          let+ { id, _ } = Ctx.lookup_var_named(ctx, name);
+          id;
+        | TypeExpected
+        | AnyKindExpected
+        | ProductExpected
+        | EntryExpected
+        | ConstructorExpected(_)
+        | VariantExpected(_) => Ctx.lookup_tvar_id(ctx, name)
+        };
+      Id.equal(id, Id.invalid) ? None : Some(id);
+    };
   | InfoDrv(_)
   | InfoExp(_)
   | InfoPat(_)
-  | InfoTyp(_)
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)

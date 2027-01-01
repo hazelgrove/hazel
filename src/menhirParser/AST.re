@@ -515,7 +515,7 @@ type typ =
 and sumterm =
   | Variant([@gen Constructor.gen] string, option(typ))
   /* No distinct surface syntax — prints as the inner typ. Menhir classifies
-     like MakeTerm: TypVar → Variant, anything else → BadEntry. */
+     like MakeTerm: a name alone or applied gives a Variant. */
   | BadEntry(typ)
 and sumtype = list(sumterm)
 
@@ -685,6 +685,41 @@ and sig_item =
   | SigItemTypeAbstract(tpat)
   | SigItemModule(mpat);
 
+let name_of_typ: typ => option(string) =
+  fun
+  | TypVar(name) => Some(name)
+  | IntType => Some(Language.BaseAtom.atom_token(Int))
+  | SIntType => Some(Language.BaseAtom.atom_token(SInt))
+  | NatType => Some(Language.BaseAtom.atom_token(Nat))
+  | FloatType => Some(Language.BaseAtom.atom_token(Float))
+  | BoolType => Some(Language.BaseAtom.atom_token(Bool))
+  | StringType => Some(Language.BaseAtom.atom_token(String))
+  | VoidType => Some(Language.BaseAtom.void_token)
+  | ParenTyp(_)
+  | SumTyp(_)
+  | UnknownType(_)
+  | TupleType(_)
+  | ArrayType(_)
+  | ArrowType(_)
+  | PathLiteral(_)
+  | PathInst(_)
+  | PathAsc(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | BinHoleTyp(_)
+  | InvalidTyp(_)
+  | PolyType(_)
+  | TypAbsType(_)
+  | RecType(_)
+  | LabelType(_)
+  | ExplicitNonlabelType
+  | TupLabelType(_)
+  | IndicationTyp(_)
+  | ModuleProjection(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None;
+
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
  * 5 is three levels (5, 2, 1) and takes about 0.7 GB; 8 adds a fourth and
@@ -755,19 +790,21 @@ let gen_exp_mixed = after_angle => {
   let all = gen_full(gen_exp_sized);
   /* Through an arbitrary expression the signature spends its fuel
      before a binder can draw its annotation. Start at the item. */
-  let signature = {
+  let signature = size => {
     open QCheck.Gen;
     let* x = Var.gen;
-    let+ t = gen_signature_member(~size=2, ~fuel=2, ());
+    let+ t = gen_signature_member(~size, ~fuel=2, ());
     Asc(Var(x), t);
   };
-  (~size=?, ~fuel=?, ()) =>
+  (~size=default_ppx_size, ~fuel=?, ()) => {
+    let focused = Int.min(size, 2);
     QCheck.Gen.oneof_weighted([
-      (10, all(~size?, ~fuel?, ())),
+      (10, all(~size, ~fuel?, ())),
       (1, after_angle(Var.gen, Label.gen)),
-      (2, signature),
-      (2, gen_module_member(~size=2, ~fuel=2, ())),
+      (2, signature(focused)),
+      (2, gen_module_member(~size=focused, ~fuel=2, ())),
     ]);
+  };
 };
 
 /* TypAp under a projection or comparison needs two levels. Putting
@@ -812,8 +849,8 @@ let rare_forms = (exp, typ) => {
     Fun(TuplePat([TupLabelPat(LabelPat(c), VarPat("x"))]), e, None),
     Module([ModItemExp(Asc(e, t))]),
     Module([ModItemExp(Asc(Var("x"), t)), ModItemExp(e)]),
-    Asc(e, SumTyp([BadEntry(VoidType)])),
-    Use(SumTyp([BadEntry(VoidType)]), e),
+    Asc(e, SumTyp([Variant(Language.BaseAtom.void_token, None)])),
+    Use(SumTyp([Variant(Language.BaseAtom.void_token, Some(t))]), e),
     Seq(Dot(Var("x"), Fun(VarPat("y"), e, None)), Var("z")),
     ApExp(Dot(Var("x"), e), Var("z")),
     TyAlias(

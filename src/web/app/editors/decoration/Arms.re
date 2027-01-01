@@ -233,7 +233,7 @@ let paths =
     let path_cls = ["child-line", Sort.class_of(sort)] @ line_clss;
     let hx = Float.abs(ShardDec.offset_of(fst(rep_tips(tiles))));
     let min_col = min_col(~first, ~last, ~rows);
-    let shard_rows = Shards.split_by_row(shards);
+    let shard_rows = Shards.split_by_row(~measurement=snd, shards);
     List.concat([
       l_path(
         ~flip=false,
@@ -364,11 +364,16 @@ let tiles_data =
   };
   let is_projection =
     switch (any_term) {
-    | Language.Grammar.Exp({ term: Dot(_, _), _ })
-    | Typ({ term: ProdProjection(_) | Path(Select(_)), _ }) => true
+    | Language.Grammar.Exp({ term: Dot(_, _), _ }) => true
+    | Typ(ty) =>
+      switch (Language.Typ.written_term(ty)) {
+      | ProdProjection(_)
+      | Path(Select(_)) => true
+      /* Only selections and projections introduce a label arm here. */
+      | _ => false
+      }
     | Exp(_)
     | Pat(_)
-    | Typ(_)
     | TPat(_)
     | Rul(_)
     | Drv(_)

@@ -299,11 +299,24 @@ let multi_survives = (save, original, z) => {
   Option.is_none(save(toggle(restored)));
 };
 
+/* Every generated source must print unchanged before the first save. */
+let parse_losslessly = source => {
+  let original = parse(source);
+  check(
+    string,
+    "program before saving",
+    source,
+    PersistentZipper.to_string(original),
+  );
+  original;
+};
+
 /* The same printed program gets new ids on reload. The manuals list is
    ordered by when the probes were added, independently of their position. */
 let reload_law =
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
+    ~parts=20,
     ~count=200,
     "a reload changes nothing, and changing any model survives a save",
     Test_MenhirFuzz.arb_fuzzed,
@@ -312,10 +325,7 @@ let reload_law =
         "let a = 1 in\nlet x = ^^probe("
         ++ QCheck_Util.fuzz_whitespace(choices, text)
         ++ ") in\n^^probe_table(^^fold(x)) + (^^fold(^^probe(2) + ^^fold(1)))";
-      let original = parse(source);
-      QCheck.assume(
-        String.equal(PersistentZipper.to_string(original), source),
-      );
+      let original = parse_losslessly(source);
       let save = PersistentZipper.persist_changed(~original);
       let reloaded = parse(source);
       let reordered = ZipperBase.update_manuals(List.rev, reloaded);

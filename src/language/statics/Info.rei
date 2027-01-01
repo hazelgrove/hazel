@@ -189,6 +189,8 @@ let class_of: t => string;
 let cls_of: t => Cls.t;
 let is_type_variable: (typ, TyVar.t) => bool;
 let is_type_parameter: tpat => bool;
+let builtin_function_type:
+  (~ctx: Ctx.t, ~syn_ty: Typ.t, Exp.term) => option(Typ.t);
 let cls_label: t => string;
 let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;
@@ -217,6 +219,7 @@ let exp_probe_targets: exp => SubexpProbeTargets.t;
 let pat_probe_targets: pat => SubexpProbeTargets.t;
 let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;
+let projection_label: t => option(Label.t);
 let is_label: t => bool;
 let projector_kind_of: t => option(ProjectorKind.t);
 let get_binding_site: t => option(Util.Id.t);

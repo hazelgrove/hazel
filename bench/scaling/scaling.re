@@ -135,6 +135,10 @@ let known: list(exception_) = {
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Definition.look). */
     hold(2., Statics, ["module type chain"]),
+    /* M_i uses M_(i/2) for i > 0, so a changing range of modules is free
+       in each remaining body. IncrEval.project reads all those names at
+       each let to record exactly which bindings its cached result needs. */
+    hold(2., Eval, ["modules beside each other"]),
     hold(2., Edit, nested),
     /* n scopes end, one in the other, and what is known of each module in them is
        written anew where a name that it has ends. */
@@ -157,9 +161,6 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* Checking a match for exhaustive and redundant rules goes through all of
-       them for each constructor (Coverage.check_matrix). */
-    hold(2., Statics, ["sum type"]),
     /* The source has n² dots. The labels offered at them, and the shape
        of the product, are shared by all the uses of its name. */
     hold(
@@ -384,6 +385,7 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
           col_target: None,
         },
         pending_edit: false,
+        sample_source: None,
         syntax: syntax_cache,
       };
       let model = calculate(~settings, ~is_edited=false, cached, model);
@@ -735,17 +737,73 @@ let nested_members = n => {
   [nest(n, token(Exp, "1")), space(), token(Exp, "+"), space(), bracket];
 };
 
-let check_read = (name, make, sizes) => {
-  let read = exponent(List.map(n => read_work(make(n)), sizes));
-  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, read)) {
-    Printf.eprintf(
-      "Reading %s: work grows like %s\n",
-      name,
-      show_exponent(read),
+/* Check coverage alone. In whole-program statics, other work can hide a
+   quadratic walk. Each C_i occurs twice, and all the branches must share
+   the same second column's table. */
+let coverage_work = n => {
+  let names = List.init(n, i => "C" ++ string_of_int(i));
+  let arg = Some(Typ.temp(Atom(Bool)));
+  let variant = c =>
+    ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, arg);
+  let sum = Typ.temp(Sum(List.map(variant, names)));
+  let pair = Typ.temp(Prod([Unlabeled(sum), Unlabeled(sum)]));
+  let arms =
+    List.concat_map(
+      c => {
+        open Coverage.Constraint;
+        let arm = b => Tuple([Ap(c, Some(b)), Ap(c, Some(Truth))]);
+        [arm(true_), arm(false_)];
+      },
+      names,
     );
+  skip_uncounted();
+  snd(count(() => Coverage.check(arms, pair)));
+};
+
+/* Moving between a list and the next row must cost at most a linear
+   pass in either direction. Keep the semantic and drawing work outside. */
+let list_clicks = (~parse, ~sep, n) => {
+  let text = EditorWork.items(~sep, "let xs = [", "] in\n1", n);
+  let z = parse(text);
+  let measured =
+    Measured.of_segment(Zipper.zip(z), Id.Map.empty, Id.Map.empty);
+  let click = (z, goal) => {
+    skip_uncounted();
+    let (result, work) = count(() => Move.to_point(~measured, ~goal, z));
+    let z = Option.get(result);
+    if (!Util.Point.equals(Zipper.Caret.point(measured, z), goal)) {
+      failwith("List click missed its goal");
+    };
+    (z, work);
+  };
+  let outside = point_after(~sub="in\n1", text);
+  if (!Util.Point.equals(Zipper.Caret.point(measured, z), outside)) {
+    failwith("Expected the caret after the final 1");
+  };
+  let (inside, into) = click(z, point_after(~sub="[0", text));
+  let (_, out) = click(inside, outside);
+  (into, out);
+};
+
+let check_linear = (name, counts) => {
+  let growth = exponent(counts);
+  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, growth)) {
+    Printf.eprintf("%s: work grows like %s\n", name, show_exponent(growth));
     exit(1);
   };
 };
+
+let check_clicks = (~parse=EditorWork.zipper_of, ~sep, name) => {
+  let clicks = List.map(list_clicks(~parse, ~sep), [32, 64, 128]);
+  check_linear("Click into " ++ name, List.map(fst, clicks));
+  check_linear("Click out of " ++ name, List.map(snd, clicks));
+};
+
+let check_read = (name, make, sizes) =>
+  check_linear(
+    "Reading " ++ name,
+    List.map(n => read_work(make(n)), sizes),
+  );
 
 /* Checks the check: if V8 stopped counting loops, say, every stage would
    look cheap and nothing would ever fail; and a stale entry would go unseen if
@@ -1004,9 +1062,19 @@ let export_work = (~signed, n) => {
 
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--coverage", n] =>
+    Printf.printf("%s %.0f\n", n, coverage_work(int_of_string(n)))
   | ["--list"] =>
     self_test();
     check_constant("Caret move: MakeTerm", caret_work);
+    check_clicks(~sep=", ", "single-line list");
+    check_clicks(~sep=",\n", "list with one number per line");
+    /* The typing parser puts implicit holes between adjacent commas. */
+    check_clicks(
+      ~parse=text => Option.get(Parser.to_zipper(~root=Exp, text)),
+      ~sep=", , ",
+      "list with missing entries",
+    );
     /* For four times the input allow 4^1.5 for the set of exports.
        With a signature most work is linear, so even a quadratic scan
        of remaining labels can hide under that limit. */
@@ -1027,6 +1095,10 @@ let () =
       [("exported_names", false, 8.), ("pattern expectations", true, 5.)],
     );
     check_constant("Finding the first occurrence in a proof", proof_work);
+    check_linear(
+      "Checking pairs of constructors",
+      List.map(coverage_work, [64, 128, 256]),
+    );
     check_read(
       "unfinished definitions",
       open_definitions,
@@ -1040,6 +1112,8 @@ let () =
   | [name] => check(~verbose=false, name)
   | []
   | [_, _, ..._] =>
-    prerr_endline("usage: scaling.bc.js --list | [--verbose] FAMILY");
+    prerr_endline(
+      "usage: scaling.bc.js --list | --coverage N | [--verbose] FAMILY",
+    );
     exit(2);
   };

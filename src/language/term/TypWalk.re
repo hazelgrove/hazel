@@ -15,7 +15,7 @@ let map_parts = (~made=?, f: t => t, ty: t): t => {
     };
     ty';
   };
-  let (term, rewrap) = IdTagged.unwrap(ty);
+  let (term, rewrap) = Typ.unwrap_written(ty);
   let term: Typ.term =
     switch (term) {
     | Unknown(Hole(MultiHole([Typ(ty)]))) =>
@@ -112,7 +112,7 @@ let member_depth = {
       ty,
       () => {
         let body =
-          switch (ty.term) {
+          switch (Typ.written_term(ty)) {
           | TypeMember({ up, _ }) => up + 1
           | Sig(Closed(_)) =>
             let n = deepest(-1, parts(ty));
@@ -150,7 +150,7 @@ let holds_this = {
   let table = ObjectTable.create();
   let rec go = (ty: t) =>
     ObjectTable.find_or_add(table, ty, () =>
-      switch (ty.term) {
+      switch (Typ.written_term(ty)) {
       | Path(This) => true
       /* In its entry it is another thing. */
       | Path(Hidden(_)) => false
@@ -164,7 +164,7 @@ let holds_this = {
    the head of a type application (`f` in `f(Int)`) it names a type
    function, and before a dot (`m` in `m.t`) a module, not a type. */
 let rec is_name = (ty: t): bool =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Var(_) => true
   | Parens(t)
   | Projector(_, t) => is_name(t)
@@ -193,7 +193,7 @@ let rec is_name = (ty: t): bool =>
    path even when there are no expressions in the type. */
 let has_module_path =
   somewhere((ty: t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Path(Select(_, _, _)) => true
     | _ => false
     }
@@ -208,14 +208,14 @@ let walk_value_path = (~other, ~written=false, ~in_type=Fn.id, f, path) => {
      for example after let b = f(a)(a). */
   let shared = lazy(ObjectTable.create());
   let rec go = (p: t) =>
-    switch (p.term) {
+    switch (Typ.written_term(p)) {
     | Prod(_)
     | Path(Call(_)) =>
       ObjectTable.find_or_add(Lazy.force(shared), p, () => f(below, p))
     | _ => f(below, p)
     }
   and below = (p: t) => {
-    let (term, wrap) = IdTagged.unwrap(p);
+    let (term, wrap) = Typ.unwrap_written(p);
     let apply = (m, t, make) => {
       let q = go(m);
       let u = in_type(t);
@@ -253,7 +253,7 @@ let as_expression =
       ~view=_ => true,
       ~root=TyVar.written,
       ~in_type=Fn.id,
-      ~annotation=(p: t) => p.annotation,
+      ~annotation=(p: t) => Grammar.written(p).annotation,
       path,
     ) => {
   let rec go = (p: t): result(TermBase.Exp.t, t) => {
@@ -262,7 +262,7 @@ let as_expression =
       term,
     };
     let map = (t, f) => Result.map(go(t), ~f=x => wrap(f(x)));
-    switch (p.term) {
+    switch (Typ.written_term(p)) {
     | Var(x) => Ok(wrap(Var(root(x))))
     | Path(Hidden({ name, _ })) => Ok(wrap(Var(root(name))))
     | Path(Literal(a)) => Ok(wrap(Atom(a)))
@@ -294,7 +294,7 @@ let find_root = (~f, path) => {
   ignore(
     map_value_path(
       (go, p) =>
-        switch (found^, p.term) {
+        switch (found^, Typ.written_term(p)) {
         | (Some(_), _) => p
         | (None, Var(x)) =>
           if (f(x)) {
@@ -326,7 +326,7 @@ let path_types = p => {
 /* Those of its [parts] whose names are types: not the head of `f(Int)` nor that
    of `m.t`, nor what an unknown type was made of. */
 let types_in = (ty: t): list(t) =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | TypParamAp(f, arg) when is_name(f) => [arg]
   | Path(Select(m, _, _)) => path_types(m)
   | ProdProjection(m, _) when is_name(m) => []
@@ -392,7 +392,7 @@ let free_vars_by =
               )
           );
   let rec of_parts = (ty: t): list((bool, 'x)) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     /* The root in M.T denotes a value. The arguments of a family
        and the declarations of a nested signature can depend on types. */
     | Path(Select(m, _, _)) when dependencies => of_types(path_types(m))
@@ -409,7 +409,7 @@ let free_vars_by =
     };
     let leaf = (p: t) => {
       let xs =
-        switch (p.term) {
+        switch (Typ.written_term(p)) {
         | Var(x) => [(true, found(p, x))]
         /* Only variables denote roots. Any embedded type keeps its own binders. */
         | _ => free_in_term(p)
@@ -469,7 +469,7 @@ let free_vars_by =
     | _ => free_in_term(ty)
     }
   and free_in_term = (ty: t): list((bool, 'x)) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Var(x) => [(false, found(ty, x))]
     | Rec(tp, _)
     | Poly(tp, _)
@@ -606,10 +606,12 @@ let free_vars = (~bound=[], ~types_only=false, ty: t): list(TyVar.t) =>
     types_only ? free_vars_in_types(ty) : free_vars_in_all(ty),
   );
 let free_vars_of_ended = (entry): list(TyVar.t) =>
-  free_vars_in_all({
-    term: Path(Hidden(entry)),
-    annotation: IdTagged.IdTag.temp(),
-  });
+  free_vars_in_all(
+    Grammar.typ({
+      term: Path(Hidden(entry)),
+      annotation: IdTagged.IdTag.temp(),
+    }),
+  );
 let (substitution_vars, _) = names_by(~in_arguments=true, ());
 let (mentioned_vars_in_all, mentioned_vars_in_known) =
   names_by(~in_names=true, ());
@@ -626,7 +628,7 @@ let hidden_in: t => list(hidden) = {
   /* VALID for good: they are written in the type. */
   let table = ObjectTable.create();
   let rec go = (ty: t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Path(Hidden(it)) => [it]
     | Atom(_)
     | Var(_)
@@ -721,7 +723,7 @@ let rec table_for =
 /* What has ended is kept from the first step on: it holds all that is known of it,
    and has to stay one object in each type that it is in. */
 let is_ended = (ty: t) =>
-  switch (ty.term) {
+  switch (Typ.written_term(ty)) {
   | Path(Hidden(_)) => true
   /* The rest holds no more than what is written there. */
   | _ => false
@@ -755,7 +757,7 @@ let map_roots = (f: t => t) => {
   let visits = visits();
   let rec go = (path: t) =>
     visit(visits, path, () =>
-      switch (path.term) {
+      switch (Typ.written_term(path)) {
       | Var(_)
       | Path(This | Hidden(_)) => f(path)
       | _ => map_parts(go, path)
