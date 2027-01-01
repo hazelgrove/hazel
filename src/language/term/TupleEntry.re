@@ -121,15 +121,6 @@ let type_claim = (entry: t(TermBase.Typ.t)): claim =>
     entry,
   );
 
-let both_or_neither_open =
-    (e1: t(TermBase.Typ.t), e2: t(TermBase.Typ.t)): bool =>
-  switch (type_claim(e1), type_claim(e2)) {
-  | (Open, Open)
-  | (Closed | Written(_), Closed | Written(_)) => true
-  | (Open, Closed | Written(_))
-  | (Closed | Written(_), Open) => false
-  };
-
 /* A `_` would close it too, but the program may have written none, and a cast
    gives it to the value, which would then show it. */
 let close_type_if =
@@ -269,6 +260,33 @@ let close_types_as =
         )
       : close(entry, entry')
   );
+};
+
+/* A repeated label is discarded before checking whether an entry is open.
+   Look for repeats only if discarding a written label would change the answer. */
+let both_or_neither_open =
+    (entries: list(t(TermBase.Typ.t)))
+    : ((t(TermBase.Typ.t), t(TermBase.Typ.t)) => bool) => {
+  let repeated = lazy(has_repeated_label(entries));
+  (e1, e2) =>
+    switch (e1, e2) {
+    | (Labeled(_, _, a), Labeled(_, _, b)) =>
+      switch (type_unknown(a), type_unknown(b)) {
+      | (None, None)
+      | (Some(_), Some(_)) => true
+      | (Some(_), None)
+      | (None, Some(_)) => !Lazy.force(repeated, e1)
+      }
+    | (Unlabeled(_), Unlabeled(_))
+    | (Labeled(_), Unlabeled(_))
+    | (Unlabeled(_), Labeled(_)) =>
+      switch (type_claim(e1), type_claim(e2)) {
+      | (Open, Open)
+      | (Closed | Written(_), Closed | Written(_)) => true
+      | (Open, Closed | Written(_))
+      | (Closed | Written(_), Open) => false
+      }
+    };
 };
 
 let map_types =

@@ -2063,6 +2063,17 @@ let tests = (
         printing_loses("((?), Int) ≈ (((?)), Int)", eq =>
           eq.exp(read("1 : ((?), Int)"), read("1 : (((?)), Int)"))
         );
+        /* A repeated label is discarded, so parentheses on its hole still
+           matter; on a unique label they do not. */
+        printing_keeps("(x=?, x=?) vs (x=(?), x=?)", eq =>
+          eq.exp(read("1 : (x=?, x=?)"), read("1 : (x=(?), x=?)"))
+        );
+        printing_loses("(x=(?), x=?) ≈ (x=((?)), x=?)", eq =>
+          eq.exp(read("1 : (x=(?), x=?)"), read("1 : (x=((?)), x=?)"))
+        );
+        printing_loses("(x=?, y=?) ≈ (x=(?), y=?)", eq =>
+          eq.exp(read("1 : (x=?, y=?)"), read("1 : (x=(?), y=?)"))
+        );
         /* Alone in a tuple it has the mark `_=`, and so no open label. */
         printing_loses("(_=?) ≈ the one-tuple of ?", eq =>
           eq.typ(
