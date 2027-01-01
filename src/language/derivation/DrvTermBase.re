@@ -340,62 +340,68 @@ and Exp: {
      renaming and substitution. Judgments, contexts and holes are opaque. */
   let rec map_vars = (~var, ~under, e: t): t => {
     let go = map_vars(~var, ~under);
-    let (term, rewrap: term => t) = IdTagged.unwrap(e);
-    switch (term) {
-    | Var(y) => var(y, e)
-    | Parens(e) => Parens(go(e)) |> rewrap
-    | Tuple(es) => Tuple(List.map(~f=go, es)) |> rewrap
-    | Neg(e) => Neg(go(e)) |> rewrap
-    | BinOp(op, a, b) => BinOp(op, go(a), go(b)) |> rewrap
-    | If(c, a, b) => If(go(c), go(a), go(b)) |> rewrap
-    | Let(p, def, body) =>
-      let (p, body) = under(p, body);
-      Let(p, go(def), body) |> rewrap;
-    | Fix(p, body) =>
-      let (p, body) = under(p, body);
-      Fix(p, body) |> rewrap;
-    | Fun(p, body) =>
-      let (p, body) = under(p, body);
-      Fun(p, body) |> rewrap;
-    | Ap(a, b) => Ap(go(a), go(b)) |> rewrap
-    | Pair(a, b) => Pair(go(a), go(b)) |> rewrap
-    | PrjL(e) => PrjL(go(e)) |> rewrap
-    | PrjR(e) => PrjR(go(e)) |> rewrap
-    | InjL(e) => InjL(go(e)) |> rewrap
-    | InjR(e) => InjR(go(e)) |> rewrap
-    | Case(e, p, a, q, b) =>
-      let (p, a) = under(p, a);
-      let (q, b) = under(q, b);
-      Case(go(e), p, a, q, b) |> rewrap;
-    | Roll(e) => Roll(go(e)) |> rewrap
-    | Unroll(e) => Unroll(go(e)) |> rewrap
-    | Hole(_)
-    | Quote(_)
-    | Val(_)
-    | Eval(_)
-    | Entail(_)
-    | Consistent(_)
-    | MatchedArrow(_)
-    | MatchedProd(_)
-    | MatchedSum(_)
-    | Ctx(_)
-    | Cons(_)
-    | Concat(_)
-    | Type(_)
-    | HasType(_)
-    | Syn(_)
-    | Ana(_)
-    | And(_)
-    | Or(_)
-    | Impl(_)
-    | Truth
-    | Falsity
-    | NumLit(_)
-    | True
-    | False
-    | Triv
-    | ExpHole => e
-    };
+    map_term(
+      ~f_exp=
+        (continue, e) => {
+          let (term, rewrap: term => t) = IdTagged.unwrap(e);
+          switch (term) {
+          | Var(y) => var(y, e)
+          | Let(p, def, body) =>
+            let (p, body) = under(p, body);
+            Let(p, go(def), body) |> rewrap;
+          | Fix(p, body) =>
+            let (p, body) = under(p, body);
+            Fix(p, body) |> rewrap;
+          | Fun(p, body) =>
+            let (p, body) = under(p, body);
+            Fun(p, body) |> rewrap;
+          | Case(e, p, a, q, b) =>
+            let (p, a) = under(p, a);
+            let (q, b) = under(q, b);
+            Case(go(e), p, a, q, b) |> rewrap;
+          | Parens(_)
+          | Tuple(_)
+          | Neg(_)
+          | BinOp(_)
+          | If(_)
+          | Ap(_)
+          | Pair(_)
+          | PrjL(_)
+          | PrjR(_)
+          | InjL(_)
+          | InjR(_)
+          | Roll(_)
+          | Unroll(_) => continue(e)
+          | Hole(_)
+          | Quote(_)
+          | Val(_)
+          | Eval(_)
+          | Entail(_)
+          | Consistent(_)
+          | MatchedArrow(_)
+          | MatchedProd(_)
+          | MatchedSum(_)
+          | Ctx(_)
+          | Cons(_)
+          | Concat(_)
+          | Type(_)
+          | HasType(_)
+          | Syn(_)
+          | Ana(_)
+          | And(_)
+          | Or(_)
+          | Impl(_)
+          | Truth
+          | Falsity
+          | NumLit(_)
+          | True
+          | False
+          | Triv
+          | ExpHole => e
+          };
+        },
+      e,
+    );
   };
 
   let rec free_vars = e => {
