@@ -1235,16 +1235,24 @@ and TypMap: {
                             Grammar.typ({
                               term: Var(TyVar.of_written(c)),
                               annotation:
-                                IdTagged.IdTag.mk(ann.ids, ann.secondary),
+                                IdTagged.IdTag.mk(
+                                  ~after_name=ann.after_name,
+                                  ann.ids,
+                                  ann.secondary,
+                                ),
                             }),
                           ),
                         )
                       ) {
-                      | { term: Var(c), annotation: { ids, secondary, _ } } =>
+                      | {
+                          term: Var(c),
+                          annotation: { ids, secondary, after_name, _ },
+                        } =>
                         ConstructorMap.Variant(
                           TyVar.written(c),
                           {
                             ids,
+                            after_name,
                             secondary,
                           },
                           Option.map(~f=typ_map_term, t),

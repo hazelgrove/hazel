@@ -1215,52 +1215,6 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   );
 };
 
-/* An entry of a sum with a space before its argument, `A (Int)`.
-   MakeTerm.parse_sum_term collapses `TypParamAp(Var(A), Int)` into
-   `Variant(A, ann, Some(Int))`, which has no slot for secondary between the
-   constructor name and its `(`. Outside a sum (`F (Int)`), `TypParamAp` keeps
-   that secondary and must still round-trip exactly. */
-let rec has_spaced_entry = (seg: Segment.t): bool => {
-  let is_sum_plus = (p: Piece.t) =>
-    switch (p) {
-    | Tile({ form: Compound(Plus | SumSingle), sort: Typ, _ }) => true
-    | Tile(_)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
-  let is_name_tile = (p: Piece.t) =>
-    switch (p) {
-    | Tile({ children: [], shards: [0], _ } as t) =>
-      let tok = Tile.token(t, 0);
-      Token.is_ctr(tok) || Token.is_var(tok);
-    | Tile(_)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
-  let rec has_spaced_argument = (seg: Segment.t) =>
-    switch (seg) {
-    | [name, Secondary(_), ...rest] when is_name_tile(name) =>
-      switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
-      | [Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] => true
-      | _ => has_spaced_argument(rest)
-      }
-    | [_, ...rest] => has_spaced_argument(rest)
-    | [] => false
-    };
-  List.exists(seg, ~f=is_sum_plus)
-  && has_spaced_argument(seg)
-  || List.exists(seg, ~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) => List.exists(t.children, ~f=has_spaced_entry)
-       | Grout(_)
-       | Secondary(_)
-       | Projector(_) => false
-       }
-     );
-};
-
 /* An `=` after an ascription that is not in parentheses takes all before it for
    a type's label, as in `x == y !: fun z -> z : A = 1`. In parentheses, which
    `==` gives its operand, the ascription ends before the `=`. So this matters
@@ -1382,17 +1336,12 @@ module Excused = {
       ~maximum=15,
       "prints excused for added parentheses before a label's =",
     );
-  let spaced =
-    QuickAndSlow.aim(
-      ~maximum=15,
-      "exact prints excused for lacking a sum entry's space",
-    );
   let ungrouped =
     QuickAndSlow.aim(
       ~maximum=60,
       "printed only with their own parentheses, for what is no type in a type",
     );
-  let aims = [called, labeled, spaced, ungrouped];
+  let aims = [called, labeled, ungrouped];
   let two_lacking = two_forms_lacking();
 };
 /* Counts a case that is one, and says so. */
@@ -1502,17 +1451,15 @@ let broken_promise =
   };
   let exactly = () => {
     let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
-    excused(Excused.spaced, has_spaced_entry(seg))
-      ? None
-      : first_broken(
-          exact,
-          [
-            (
-              "an exact print is the text",
-              () => Promise.exact_print_is_the_text(seg, exact),
-            ),
-          ],
-        );
+    first_broken(
+      exact,
+      [
+        (
+          "an exact print is the text",
+          () => Promise.exact_print_is_the_text(seg, exact),
+        ),
+      ],
+    );
   };
   let programs =
     if (!regrouped || excused(Excused.ungrouped, has_no_type_in_type(e))) {
@@ -1569,25 +1516,6 @@ let nested_signs =
       None,
       broken_piece_promise("1 : (f !!! 1) -> Bool"),
     )
-  );
-
-let spaced_type_ap_not_excused =
-  Alcotest.test_case(
-    "spaced type application outside a sum is not excused and keeps its space",
-    `Quick,
-    () => {
-      let seg = typed("1 : F (Int)");
-      Alcotest.(check(bool))(
-        "not excused as spaced sum entry",
-        false,
-        has_spaced_entry(seg),
-      );
-      Alcotest.(check(option(string)))(
-        "passes all promises without excuses",
-        None,
-        broken_promise(~excusing=false, seg),
-      );
-    },
   );
 
 let printed_programs =
@@ -1758,6 +1686,8 @@ let kept_promises =
           )
         ),
     [
+      "1 : F (Int)",
+      "1 : (+ A (Int))",
       "x x.a -> x.a",
       "let ( x = ( x.a , b",
       "let x = 1 x , 2",
@@ -1905,8 +1835,7 @@ let kept_promises =
     ],
   );
 
-/* Faults that are left, each with its text. Dev has them too, but for the space
-   in a sum's entry, which only an exact print is asked for. Such a test passes while a print
+/* Faults that are left, each with its text. Such a test passes while a print
    of the program breaks a promise: once none does, take it out, and with it what
    the laws excuse or leave out for it. */
 let known_to_fail =
@@ -1927,7 +1856,6 @@ let known_to_fail =
         "added parentheses before a label's =",
         "x == y !: fun z -> z : A = 1",
       ),
-      ("a space in a sum's entry", "1 : (+ A (Int))"),
       /* What has_no_type_in_type leaves out */
       ("no type in a type, a sign", "{ type t = (a && - b) ; x }"),
       ("no type in a type, items", "{ type t = a == b = (c ; d) ; x }"),
@@ -2245,7 +2173,7 @@ let tests = [
     [stray_operators, ...needed_parentheses @ kept_promises]
     @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
     @ Unfinished.tests
-    @ [nested_signs, spaced_type_ap_not_excused, ...sign_runs]
+    @ [nested_signs, ...sign_runs]
     @ printed_programs
     @ finished_beginnings
     @ unfinished_programs,

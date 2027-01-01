@@ -23,6 +23,7 @@ let annotation = {
         | {
             ids: [id],
             secondary: ([], []),
+            after_name: [],
             incomplete: [],
             lexeme: None,
             checked: Unchecked,
@@ -59,9 +60,11 @@ let expected = (~wrapped, sexp) => {
     /* A sum's constructor name is presented as a type variable so its tile
        can be renamed along with the types. */
     | List([Atom("Variant"), _, ann, payload]) => {
-        let { ConstructorMap.ids, secondary } =
+        let { ConstructorMap.ids, secondary, after_name } =
           ConstructorMap.variant_ann_of_sexp(ann);
-        add(Node(annotation(IdTagged.IdTag.mk(ids, secondary))));
+        add(
+          Node(annotation(IdTagged.IdTag.mk(~after_name, ids, secondary))),
+        );
         walk(payload);
       }
     /* Derivations have their own walk. The environment of a closure or
@@ -869,12 +872,12 @@ let copies_layout = (e: Exp.t) => {
 };
 
 let sum_layout = () => {
-  let e = AtOnce.written_exp("type T = + A #(hi)# + B in 1");
+  let e = AtOnce.written_exp("type T = + A #(hi)# (Int) #(there)# + B in 1");
   let layout = (e: Exp.t) =>
     switch (e.term) {
     | TyAlias(_, t, _) =>
       switch (Typ.written_term(t)) {
-      | Sum([Variant("A", ann, _), ..._]) => ann.secondary
+      | Sum([Variant("A", ann, _), ..._]) => (ann.secondary, ann.after_name)
       | _ => Alcotest.fail("expected a sum starting with A")
       }
     /* Fixed input declares a sum starting with A, which copying must preserve. */
@@ -885,7 +888,13 @@ let sum_layout = () => {
     Alcotest.bool,
     "comment on A",
     false,
-    Poly.equal(original, ([], [])),
+    Poly.equal(fst(original), ([], [])),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "gap before the payload",
+    false,
+    List.is_empty(snd(original)),
   );
   Alcotest.check(
     Alcotest.bool,
@@ -897,7 +906,7 @@ let sum_layout = () => {
     Alcotest.bool,
     "value drops layout",
     true,
-    Poly.equal(([], []), layout(Exp.replace_all_ids(e))),
+    Poly.equal((([], []), []), layout(Exp.replace_all_ids(e))),
   );
 };
 
