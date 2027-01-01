@@ -5,7 +5,7 @@ module Model: {
     | RewritesOpen({
         editor: CodeEditable.Model.t,
         cached_exp: Util.Calc.saved(Language.Exp.t),
-        cached_result: option(bool),
+        cached_result: option(RewriteChecker.result),
       })
     | NoneOpen;
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -16,7 +16,7 @@ module Model: {
     selected_exp: Util.Calc.saved(option(Language.Exp.t)),
     full_exp: Util.Calc.saved(Language.Exp.t),
     open_box,
-    cached_env: Util.Calc.saved(Language.Environment.t(Language.Exp.t)),
+    cached_ctx: Util.Calc.saved(Language.SemanticCtx.t),
   };
   let init: t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -29,7 +29,7 @@ module Update: {
   type t =
     | ToggleAxioms
     | ProposeRewrite
-    | UpdateResult(bool)
+    | UpdateResult(RewriteChecker.result)
     | RewriteEditorAction(CodeEditable.Update.t)
     | AxiomBoxAction(AxiomsBox.Update.t);
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
