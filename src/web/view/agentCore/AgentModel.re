@@ -7,6 +7,16 @@ type llm_error_origin =
   | MainRequest(int)
   | CompactionRequest(int);
 
+/* The same chat can be reloaded while a reply is still queued. Its first
+   request after reload must not reuse the old request number. */
+let next_flight = {
+  let last = ref(0);
+  () => {
+    incr(last);
+    last^;
+  };
+};
+
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type prompting = {

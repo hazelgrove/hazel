@@ -206,6 +206,7 @@ module Model = {
         },
       },
       sidebar: from.sidebar,
+      context_inspector: from.context_inspector,
       explainThis: from.explainThis,
       show_log_panel: from.show_log_panel,
       show_debug_panel: from.show_debug_panel,
@@ -322,6 +323,16 @@ module Update = {
     | SimpleIndication
     | TailProbe;
 
+  /* The same projection that restores a page decides whether an action
+     would leave anything for undo to take back. */
+  let change = (~before, after) =>
+    Updated.return(~scroll=Never, after)
+    |> Updated.step_if_changed(
+         Model.equal,
+         Model.keep_non_undoable(~from=after, before),
+         Model.without_hover(after),
+       );
+
   let return_for =
       (~before: Model.t, action: t, after: Model.t): Updated.t(Model.t) =>
     switch (action) {
@@ -335,16 +346,8 @@ module Update = {
     /* Sent along with a proof step (MissingStep.re), not chosen by the user. */
     | Evaluation(ForceShowRecord) =>
       Updated.return(~scroll=Never, ~historic=false, after)
-    /* The actions above are sent by the program and not chosen by the user.
-       Any other, also one added later, is an undo step exactly if undo would
-       take back something of it. */
-    | _ =>
-      Updated.return(~scroll=Never, after)
-      |> Updated.step_if_changed(
-           Model.equal,
-           Model.keep_non_undoable(~from=after, before),
-           Model.without_hover(after),
-         )
+    /* All other settings, including future ones, follow the same rule. */
+    | _ => change(~before, after)
     };
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and

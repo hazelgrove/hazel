@@ -424,21 +424,18 @@ let test_send_dispatches_exactly_once_after_drain = () => {
   );
 };
 
-let test_stop_during_dispatch_gap_cancels_send = () => {
-  let agent = Agent.Utils.init();
+let check_stop_cancels_dispatch = (agent: Agent.Model.t, action) => {
   let chat_id = agent.chat_system.current;
   let scheduled = ref([]);
-  let after_phase1 =
-    run_update(
-      Agent.Update.Action.SendMessage(
-        Message.Utils.mk_user_message("gap_message"),
-        chat_id,
-      ),
-      agent,
-      scheduled,
-    );
+  let pending = run_update(action, agent, scheduled);
+  check(
+    bool,
+    "another send is pending",
+    true,
+    pending.pending_dispatch_send == Some(chat_id),
+  );
   let after_stop =
-    run_update(Agent.Update.Action.StopAgenticLoop, after_phase1, scheduled);
+    run_update(Agent.Update.Action.StopAgenticLoop, pending, scheduled);
   check(
     bool,
     "pending dispatch cleared by Stop",
@@ -467,6 +464,38 @@ let test_stop_during_dispatch_gap_cancels_send = () => {
     "not awaiting after stopped gap",
     true,
     Option.is_none(after.awaiting_response),
+  );
+};
+
+let test_stop_during_dispatch_gap_cancels_send = () => {
+  let agent = Agent.Utils.init();
+  check_stop_cancels_dispatch(
+    agent,
+    SendMessage(
+      Message.Utils.mk_user_message("gap_message"),
+      agent.chat_system.current,
+    ),
+  );
+};
+
+let test_stop_after_tool_round = () => {
+  let agent = with_busy_main(~seq=1, Agent.Utils.init());
+  let reply =
+    mk_reply([
+      {
+        id: "call-1",
+        name: "unset_active_task",
+        args: `Assoc([]),
+      },
+    ]);
+  check_stop_cancels_dispatch(
+    agent,
+    HandleLLMResponse(
+      reply,
+      agent.chat_system.current,
+      agent.main_llm_seq,
+      0,
+    ),
   );
 };
 
@@ -651,6 +680,7 @@ let test_stream_delta_accumulates_when_not_ignored = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 7,
     pending_ignore_main_reply_seq: None,
     pending_assistant_content: "pre_",
@@ -684,6 +714,7 @@ let test_stream_delta_accumulates_on_seq_mismatch = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 9,
     pending_ignore_main_reply_seq: Some(8),
     pending_assistant_content: "",
@@ -808,14 +839,16 @@ let test_answers_for_a_missing_chat_are_dropped = () => {
   let err = Message.Utils.mk_api_failure_message("late");
   let late: list(Agent.Update.Action.t) = [
     HandleChatNamingResponse("T", gone),
+    ChatSystemAction(SwitchChat(gone)),
+    ChatSystemAction(DeleteChat(gone)),
     HandleLLMResponse(reply, gone, 1, 0),
     HandleCompactionLLMReply(reply, gone, 1),
     ApiErrorResponse(gone, err, MainRequest(1)),
     StreamDelta(gone, 1, "late", ""),
     AppendSlashCommandOutput(gone, Notice("late")),
-    RetryApiError(gone, 0),
-    DoRetryApiSend(gone, 0),
-    RetryEmptyResponse(gone, 0),
+    RetryApiError(gone, 0, 1),
+    DoRetryApiSend(gone, 0, 1),
+    RetryEmptyResponse(gone, 0, 1),
     DispatchSend(gone),
     FlushPendingSend(gone),
   ];
@@ -843,31 +876,58 @@ let test_answers_for_a_missing_chat_are_dropped = () => {
   );
 };
 
-let test_answer_for_a_deleted_chat_ends_the_wait = () => {
-  let agent = with_busy_main(~seq=1, Agent.Utils.init());
-  let chat_id = agent.chat_system.current;
-  let scheduled = ref([]);
-  let agent =
-    run_update(
-      ChatSystemAction(DeleteChat(chat_id)),
-      run_update(
-        ChatSystemAction(NewChat("system", "notes")),
-        agent,
-        scheduled,
-      ),
-      scheduled,
+let test_deleting_a_chat_releases_its_work = () => {
+  let check_deleted = (~last, agent: Agent.Model.t) => {
+    let id = agent.chat_system.current;
+    let scheduled = ref([]);
+    let run = (agent, action) => run_update(action, agent, scheduled);
+    let before =
+      last
+        ? agent : run(agent, ChatSystemAction(NewChat("system", "notes")));
+    let deleted = run(before, ChatSystemAction(DeleteChat(id)));
+    check(
+      bool,
+      "no outstanding response",
+      true,
+      Option.is_none(deleted.awaiting_response),
     );
-  let agent =
-    run_update(
-      HandleLLMResponse(mk_reply(~content="late", []), chat_id, 1, 0),
-      agent,
-      scheduled,
+    check(
+      bool,
+      "no deferred send",
+      true,
+      Option.is_none(deleted.pending_dispatch_send),
     );
-  check(
-    bool,
-    "no longer waiting",
-    true,
-    Option.is_none(agent.awaiting_response),
+    check(
+      bool,
+      "no compaction",
+      true,
+      Option.is_none(deleted.compaction_in_progress),
+    );
+    let stopped = run(deleted, StopAgenticLoop);
+    let late =
+      run(
+        stopped,
+        HandleLLMResponse(mk_reply(~content="late", []), id, 1, 0),
+      );
+    check(
+      bool,
+      "chats untouched",
+      true,
+      phys_equal(late.chat_system, deleted.chat_system),
+    );
+    check(int, "no scheduled work", 0, List.length(scheduled^));
+  };
+  List.iter(
+    [
+      with_busy_main(~seq=1),
+      with_pending_dispatch,
+      with_compaction_in_flight(~seq=1),
+    ],
+    ~f=start => {
+      let busy = start(Agent.Utils.init());
+      check_deleted(~last=false, busy);
+      check_deleted(~last=true, busy);
+    },
   );
 };
 
@@ -986,6 +1046,11 @@ let tests = [
         test_send_dispatches_exactly_once_after_drain,
       ),
       test_case(
+        "Stop after a tool round cancels its deferred follow-up",
+        `Quick,
+        test_stop_after_tool_round,
+      ),
+      test_case(
         "Stop in phase-1/phase-2 gap cancels the pending dispatch",
         `Quick,
         test_stop_during_dispatch_gap_cancels_send,
@@ -1021,9 +1086,9 @@ let tests = [
         test_answers_for_a_missing_chat_are_dropped,
       ),
       test_case(
-        "a late answer for a deleted chat ends the wait",
+        "deleting a busy chat releases its work before Stop or delivery",
         `Quick,
-        test_answer_for_a_deleted_chat_ends_the_wait,
+        test_deleting_a_chat_releases_its_work,
       ),
     ],
   ),

@@ -189,7 +189,9 @@ let send_llm_request =
       );
     | OpenRouter.Model.Error({ message, code }) =>
       if (is_retryable_api_error(code) && retry_attempt < max_api_retries) {
-        schedule_action(Action.RetryApiError(chat_id, retry_attempt));
+        schedule_action(
+          Action.RetryApiError(chat_id, retry_attempt, main_flight_seq),
+        );
       } else {
         let api_error_content = format_api_error_content(~code, ~message);
         let api_error_message =
@@ -214,15 +216,18 @@ let send_llm_request =
   pending_main_stream_handle := Some(handle);
 };
 
-/** True while a send/response cycle or compaction is active, including the
-    phase-1 → phase-2 dispatch gap. New user sends queue instead of firing. */
-let busy_for_send = (model: Model.t): bool =>
-  Option.is_some(model.compaction_in_progress)
-  || Option.is_some(model.awaiting_response)
-  || Option.is_some(model.pending_dispatch_send);
+/* One chat owns the send/response cycle, including deferred dispatch
+   and compaction. New user sends queue until that work ends. */
+let busy_chat = (model: Model.t) =>
+  switch (model.awaiting_response, model.compaction_in_progress) {
+  | (Some(id), _)
+  | (_, Some(id)) => Some(id)
+  | (None, None) => model.pending_dispatch_send
+  };
 
-let enqueue_while_busy =
-    (model: Model.t, chat_id: Id.t, text: string): Model.t => {
+let busy_for_send = model => Option.is_some(busy_chat(model));
+
+let enqueue = (model: Model.t, chat_id: Id.t, text: string): Model.t => {
   let trimmed = String.strip(text);
   if (String.equal(trimmed, "")) {
     model;
@@ -271,7 +276,7 @@ let dispatch_send =
       model,
     )
   | (Some(api_key), Some(llm_id)) =>
-    let main_flight_seq = model.main_llm_seq + 1;
+    let main_flight_seq = next_flight();
     send_llm_request(
       ~api_key,
       ~payload=
@@ -312,6 +317,7 @@ let dispatch_send =
       ...model,
       awaiting_response: Some(chat_id),
       main_llm_seq: main_flight_seq,
+      pending_ignore_main_reply_seq: None,
     };
   };
 };
@@ -350,40 +356,71 @@ let schedule_flush_pending_if_idle_for_chat =
 
 /* -- Update-arm bodies (see [AgentUpdate.update] dispatcher) ------------ */
 
-/** Phase 1 of a send (SendMessage): append (or queue) the user message. */
-let send_message =
+/* Append and reserve the dispatch together so another send cannot pass
+   a queued message between removing it and starting its request. */
+let start_send = (message, chat_id, model, editor, schedule_action) => {
+  let model = Utils.append_message(~chat_id, message, model);
+  (
+    defer_follow_up_llm(model, chat_id, schedule_action),
+    editor |> Updated.return,
+  );
+};
+
+let flush_pending_send =
     (
-      message: Message.Model.t,
       chat_id: Id.t,
       model: Model.t,
       editor: CellEditor.Model.t,
       schedule_action: Action.t => unit,
     )
-    : (Model.t, Updated.t(CellEditor.Model.t)) => {
-  let user_trying_new_round =
-    switch (message.role) {
-    | User => true
-    | _ => false
-    };
-  if (user_trying_new_round && busy_for_send(model)) {
-    (
-      enqueue_while_busy(model, chat_id, message.content),
-      editor |> Updated.return,
-    );
-  } else {
-    /* Phase 1: append only, so the message paints this frame; DispatchSend
-       picks up the context refresh and payload work a macrotask later. */
-    let model = {
-      ...Utils.append_message(~chat_id, message, model),
-      pending_dispatch_send: Some(chat_id),
-    };
-    eval_wait_attempts := 0;
-    defer_dispatch_send^(() =>
-      schedule_action(Action.DispatchSend(chat_id))
-    );
+    : (Model.t, Updated.t(CellEditor.Model.t)) =>
+  if (busy_for_send(model)) {
     (model, editor |> Updated.return);
+  } else {
+    let chat = ChatSystem.Utils.find_chat(chat_id, model.chat_system);
+    switch (chat.pending_send_queue) {
+    | [] => (model, editor |> Updated.return)
+    | [first, ...rest] =>
+      let chat' = {
+        ...chat,
+        pending_send_queue: rest,
+      };
+      let model' = {
+        ...model,
+        chat_system: ChatSystem.Utils.update_chat(chat', model.chat_system),
+      };
+      start_send(
+        Message.Utils.mk_user_message(first),
+        chat_id,
+        model',
+        editor,
+        schedule_action,
+      );
+    };
   };
-};
+
+/* A slide can become idle with messages still queued when its request
+   is retired. The next send joins the same queue and starts its head. */
+let send_message =
+    (message: Message.Model.t, chat_id, model, editor, schedule_action) =>
+  switch (message.role) {
+  | User
+      when
+        busy_for_send(model)
+        || ChatSystem.Utils.find_chat(chat_id, model.chat_system).
+             pending_send_queue
+        != [] =>
+    flush_pending_send(
+      chat_id,
+      enqueue(model, chat_id, message.content),
+      editor,
+      schedule_action,
+    )
+  | User
+  | Agent(_)
+  | ToolResult(_)
+  | System(_) => start_send(message, chat_id, model, editor, schedule_action)
+  };
 
 /** Phase 2 of a send (DispatchSend): context refresh + payload + request. */
 let handle_dispatch_send =
@@ -467,6 +504,9 @@ let stop_agentic_loop =
           ...
             Utils.append_message(~chat_id=awaiting_chat_id, cancelled, model),
           awaiting_response: None,
+          /* A tool round keeps the request busy while its next send waits
+             for evaluation. Stop cancels that follow-up too. */
+          pending_dispatch_send: None,
           last_empty_retry_attempt: None,
           last_active_task_nudge_attempt: None,
           pending_ignore_main_reply_seq: Some(model.main_llm_seq),
@@ -524,36 +564,6 @@ let stop_agentic_loop =
   );
   (m, e);
 };
-
-let flush_pending_send =
-    (
-      chat_id: Id.t,
-      model: Model.t,
-      editor: CellEditor.Model.t,
-      schedule_action: Action.t => unit,
-    )
-    : (Model.t, Updated.t(CellEditor.Model.t)) =>
-  if (busy_for_send(model)) {
-    (model, editor |> Updated.return);
-  } else {
-    let chat = ChatSystem.Utils.find_chat(chat_id, model.chat_system);
-    switch (chat.pending_send_queue) {
-    | [] => (model, editor |> Updated.return)
-    | [first, ...rest] =>
-      let chat' = {
-        ...chat,
-        pending_send_queue: rest,
-      };
-      let model' = {
-        ...model,
-        chat_system: ChatSystem.Utils.update_chat(chat', model.chat_system),
-      };
-      schedule_action(
-        Action.SendMessage(Message.Utils.mk_user_message(first), chat_id),
-      );
-      (model', editor |> Updated.return);
-    };
-  };
 
 let handle_api_error_response =
     (
@@ -655,8 +665,9 @@ let retry_api_error =
       ~deliver_as_user_on_api=false,
     );
   let delay_ms = backoff_ms(attempt);
+  let seq = model.main_llm_seq;
   JsUtil.delay(delay_ms, () =>
-    schedule_action(Action.DoRetryApiSend(chat_id, attempt))
+    schedule_action(Action.DoRetryApiSend(chat_id, attempt, seq))
   );
   (
     Utils.append_message(~chat_id, retry_note, model),
@@ -692,7 +703,7 @@ let do_retry_api_send =
       editor |> Updated.return,
     );
   } else {
-    let main_flight_seq = model.main_llm_seq + 1;
+    let main_flight_seq = next_flight();
     let chat_system = model.chat_system;
     switch (
       settings.agent_globals.api_key,
@@ -791,7 +802,7 @@ let retry_empty_response =
       AgentGlobals.get_active_llm_id(settings.agent_globals),
     ) {
     | (Some(api_key), Some(llm_id)) =>
-      let main_flight_seq = model.main_llm_seq + 1;
+      let main_flight_seq = next_flight();
       send_llm_request(
         ~api_key,
         ~payload=

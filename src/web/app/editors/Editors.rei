@@ -10,18 +10,9 @@ module Model: {
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
-  /* `model` as an undo entry holds it, with none of the assistant's state. */
-  let without_chats: t => t;
-  /* `model`, from the undo history, with the assistant of each slide as it is
-     now; `from` is what the page shows. */
-  let with_present_chats: (~from: t, t) => t;
-  /* `model`, from the undo history, with the header editors of its exercises
-     open or closed as they are now; `from` is what the page shows. */
-  let with_present_editing: (~from: t, t) => t;
-  /* The slides of `from` that `model`, in the same mode, no longer has, with
-     their chats; and `model` with such chats put back. */
-  let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
-  let with_chats: (list((string, Agent.Persistent.t)), t) => t;
+  let snapshot: (~next: t, t) => (t, option((string, Agent.Persistent.t)));
+  let restore:
+    (~from: t, ~removed: option((string, Agent.Persistent.t)), t) => t;
   let mode_string: t => string;
   /* What the open Shortcuts slide says, if it has a value. */
   let shortcut_overrides: t => option(list((string, option(string))));
@@ -50,8 +41,8 @@ module Store: {
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
   let save: (~autosave: bool=?, Model.t) => unit;
   let link_followed: Model.t => unit;
-  /* Saves what left the screen when `from` became the given model. */
-  let save_left: (~from: Model.t, Model.t) => unit;
+  /* Retires work on the departing slide and saves what left the screen. */
+  let leave: (~from: Model.t, Model.t) => Model.t;
   let reset:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
 };

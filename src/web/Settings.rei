@@ -127,6 +127,8 @@ module Update: {
     | ShowIncrementalDeco
     | SimpleIndication
     | TailProbe;
+  /* A settings change, also used for the separate SetAgentGlobals action. */
+  let change: (~before: Model.t, Model.t) => Updated.t(Model.t);
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
   let update:

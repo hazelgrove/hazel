@@ -47,28 +47,30 @@ let mk_model =
   };
 };
 
-let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
+let apply_scheduling =
+    (~schedule_action, model: History.Model.t, action: Page.Update.t)
+    : History.Model.t =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
-    ~schedule_action=_ => (),
+    ~schedule_action,
     action,
     model,
   ).
     model;
 
+let apply = apply_scheduling(~schedule_action=_ => ());
+
 let rec apply_with_scheduled =
         (model: History.Model.t, action: Page.Update.t): History.Model.t => {
   let queued = ref([]);
   let updated =
-    History.Update.update(
-      ~import_log=_ => (),
-      ~get_log_and=_ => (),
+    apply_scheduling(
       ~schedule_action=a => queued := queued^ @ [a],
-      action,
       model,
+      action,
     );
-  List.fold(~init=updated.model, ~f=apply_with_scheduled, queued^);
+  List.fold(~init=updated, ~f=apply_with_scheduled, queued^);
 };
 
 let calculate_with_scheduled =
@@ -266,7 +268,7 @@ let llm_reply = (~tool_calls=[], content, id): Agent.Update.Action.t =>
       reasoning: None,
     },
     id,
-    0,
+    1,
     0,
   );
 
@@ -328,6 +330,7 @@ let settings_law = {
     Sidebar(ToggleDebugExpanded("x")),
     Sidebar(ToggleWorkerEncoding(Marshal)),
     Sidebar(ToggleSettingsFolded("x")),
+    ContextInspector,
     ShowLogPanel,
     ShowDebugPanel,
     Benchmark,
@@ -336,6 +339,8 @@ let settings_law = {
     CapUndoStack,
     AutoprobeMode,
     SetAutoprobe(All),
+    FormatShortcut(Spaces),
+    CompletionDisplay(Quiver),
     SampleStickyInPlace,
     Evaluation(ShowSettings),
   ];
@@ -353,7 +358,6 @@ let settings_law = {
     SelectionChunkiness,
     Assist,
     Elaborate,
-    ContextInspector,
     InstructorMode,
     DisplayWarnings,
     FlipAnimations,
@@ -1062,6 +1066,83 @@ let undo_space =
       check(string, "first time", "1 +2", text_of(m));
       let again = apply(apply(m, undo), insert("+"));
       check(string, "after undo", text_of(m), text_of(again));
+    },
+  );
+
+let preview = (node, text) =>
+  assistant(
+    LoadTimelineSegment(
+      Haz3lcore.AgentToolResult.segment_of_text(text),
+      node,
+    ),
+  );
+
+/* Across a sequence of previews the selected node follows the program,
+   the first original stays available and a later reply stays live. */
+let preview_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "undo and redo between previews keep the latest reply and the first original",
+    QCheck.make(
+      ~print=QCheck.Print.list(QCheck.Print.int),
+      QCheck.Gen.(list_size(int_range(2, 6), int_bound(3))),
+    ),
+    nodes => {
+      let original = apply(mk_model(), insert("1"));
+      let id = chat_id(original);
+      let text = i => Int.to_string(i + 2);
+      let viewing =
+        List.fold(nodes, ~init=original, ~f=(m, i) =>
+          apply(m, preview(i, text(i)))
+        );
+      let replied =
+        apply(
+          Test_SaveLeft.busy(viewing),
+          assistant(llm_reply("latest", id)),
+        );
+      let check_node = (m, i) => {
+        check(string, "program", text(i), text_of(m));
+        check(
+          option(int),
+          "node",
+          Some(i),
+          scratchpad_of(m).agent.active_timeline_node,
+        );
+        check(bool, "reply", true, says(m, id, "latest"));
+        check(
+          string,
+          "original",
+          "1",
+          text_of(apply(m, assistant(RestoreOriginal))),
+        );
+      };
+      let back =
+        List.fold(
+          List.rev(nodes),
+          ~init=replied,
+          ~f=(m, i) => {
+            check_node(m, i);
+            apply(m, undo);
+          },
+        );
+      check(
+        option(int),
+        "left the preview",
+        None,
+        scratchpad_of(back).agent.active_timeline_node,
+      );
+      let _ =
+        List.fold(
+          nodes,
+          ~init=back,
+          ~f=(m, i) => {
+            let m = apply(m, redo);
+            check_node(m, i);
+            m;
+          },
+        );
+      true;
     },
   );
 
@@ -1892,7 +1973,11 @@ let tests = (
                   apply(apply(m, chats(NewChat("system", "notes"))), Save);
                 let kept = chat_id(m);
                 let m = apply(m, chats(DeleteChat(gone)));
-                let m = apply(m, assistant(llm_reply("Hello", kept)));
+                let m =
+                  apply(
+                    Test_SaveLeft.busy(m),
+                    assistant(llm_reply("Hello", kept)),
+                  );
                 let verify = (label, m) => {
                   check(
                     bool,
@@ -1940,10 +2025,257 @@ let tests = (
       },
     ),
     test_case(
+      "undo never recreates a deleted chat",
+      `Quick,
+      () => {
+        let blank = mk_model();
+        let edited = apply(blank, insert("1"));
+        let old = chat_id(edited);
+        let chat = action => assistant(ChatSystemAction(action));
+        let new_chat = apply(edited, chat(NewChat("system", "notes")));
+        let deleted = apply(new_chat, chat(DeleteChat(old)));
+        let undone = apply(deleted, undo);
+        check(string, "program undone", text_of(blank), text_of(undone));
+        List.iter(
+          [undone, apply(undone, redo)],
+          ~f=page => {
+            let chats = scratchpad_of(page).agent.chat_system;
+            check(
+              bool,
+              "deleted",
+              false,
+              Haz3lcore.Id.Map.mem(chats.chat_map, old),
+            );
+            check(
+              bool,
+              "new chat",
+              true,
+              Haz3lcore.Id.equal(chat_id(new_chat), chats.current),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Stop still blocks a queued tool edit after undoing a mode switch",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        Test_SidebarDefaults.small_config();
+        let waiting = Test_SaveLeft.busy(mk_model());
+        let id = chat_id(waiting);
+        let edit: Util.OpenRouter.Reply.Model.tool_call = {
+          id: "cancelled",
+          name: "insert_after",
+          args: `Assoc([("code", `String("2"))]),
+        };
+        let stopped = apply(waiting, assistant(StopAgenticLoop));
+        let config = apply(stopped, Editors(SwitchMode(Config)));
+        let back = apply(config, undo);
+        let late = assistant(llm_reply(~tool_calls=[edit], "late", id));
+        check(
+          int,
+          "delivery in Configuration",
+          1,
+          undo_len(apply(config, late)),
+        );
+        let after = apply(back, late);
+        check(string, "still empty", text_of(waiting), text_of(after));
+        check(
+          list(string),
+          "still cancelled",
+          transcript(stopped, id),
+          transcript(after, id),
+        );
+        check(int, "can still redo", 1, redo_len(after));
+        let fresh = Test_SaveLeft.busy(~seq=2, back);
+        let still_waiting = apply(fresh, late);
+        check(
+          bool,
+          "no effect on the next request",
+          true,
+          same_parts(fresh, still_waiting),
+        );
+      }),
+    ),
+    test_case(
+      "an answer delivered on B leaves neither B nor A waiting",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let a = Test_SaveLeft.busy(mk_model());
+        let id = chat_id(a);
+        let b = apply(a, Editors(Scratch(AddSlide)));
+        let late = apply(b, assistant(llm_reply("late", id)));
+        let back = apply(late, undo);
+        check(
+          bool,
+          "back on A",
+          true,
+          Haz3lcore.Id.equal(id, chat_id(back)),
+        );
+        List.iter(
+          [late, back],
+          ~f=m => {
+            check(
+              bool,
+              "idle",
+              true,
+              Option.is_none(scratchpad_of(m).agent.awaiting_response),
+            );
+            check(bool, "discarded", false, says(m, chat_id(m), "late"));
+          },
+        );
+      }),
+    ),
+    test_case(
+      "a retry from before departure cannot replace the next request",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        module Js = Js_of_ocaml.Js;
+        let first = Test_SaveLeft.busy(mk_model());
+        let id = chat_id(first);
+        let timer = ref(None);
+        let delay =
+          Js.wrap_callback((callback, _) => {
+            timer := Some(callback);
+            1;
+          });
+        let retry = ref(None);
+        let error = assistant(RetryApiError(id, 0, 1));
+        let waiting =
+          FakePage.with_props(
+            FakePage.window, [("setTimeout", Js.Unsafe.inject(delay))], () =>
+            apply_scheduling(
+              ~schedule_action=a => retry := Some(a),
+              first,
+              error,
+            )
+          );
+        let back = apply(apply(waiting, Editors(Scratch(AddSlide))), undo);
+        check(
+          bool,
+          "same chat after undo",
+          true,
+          Haz3lcore.Id.equal(id, chat_id(back)),
+        );
+        let second = Test_SaveLeft.busy(~seq=2, back);
+        let () = Js.Unsafe.fun_call(Option.value_exn(timer^), [||]);
+        let stale = Option.value_exn(retry^);
+        let current = apply(waiting, stale);
+        check(
+          bool,
+          "current retry handled",
+          true,
+          Option.is_none(scratchpad_of(current).agent.awaiting_response),
+        );
+        List.iter(
+          [stale, error, assistant(RetryEmptyResponse(id, 0, 1))],
+          ~f=a => {
+            let after = apply(second, a);
+            check(bool, "request 2 intact", true, same_parts(second, after));
+          },
+        );
+      }),
+    ),
+    test_case(
+      "a message queued before departure goes first after undo",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let a = Test_SaveLeft.busy(mk_model());
+        let id = chat_id(a);
+        let send = text =>
+          assistant(SendMessage(Message.Utils.mk_user_message(text), id));
+        let queued = apply(a, send("first"));
+        let back = apply(apply(queued, Editors(Scratch(AddSlide))), undo);
+        let sent = apply(back, send("second"));
+        let queue = m =>
+          ChatSystem.Utils.find_chat(id, scratchpad_of(m).agent.chat_system).
+            pending_send_queue;
+        check(bool, "first sent", true, says(sent, id, "first"));
+        check(bool, "second waits", false, says(sent, id, "second"));
+        check(list(string), "queue order", ["second"], queue(sent));
+        let drained = apply_with_scheduled(sent, assistant(StopAgenticLoop));
+        check(bool, "second sent", true, says(drained, id, "second"));
+        check(list(string), "queue drained", [], queue(drained));
+      }),
+    ),
+    test_case(
+      "redo to another slide retires the request but keeps the preview",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let two = apply(mk_model(), Editors(Scratch(AddSlide)));
+        let original = apply(two, insert("1"));
+        let viewing = apply(original, preview(0, "2"));
+        let elsewhere = apply(viewing, Test_SaveLeft.slide(0));
+        let waiting = Test_SaveLeft.busy(apply(elsewhere, undo));
+        let id = chat_id(waiting);
+        let back = apply(apply(waiting, redo), Test_SaveLeft.slide(1));
+        check(
+          bool,
+          "request retired",
+          true,
+          Option.is_none(scratchpad_of(back).agent.awaiting_response),
+        );
+        let late = apply(back, assistant(llm_reply("late", id)));
+        check(bool, "reply dropped", false, says(late, id, "late"));
+        check(string, "preview", "2", text_of(late));
+        check(
+          option(int),
+          "active node",
+          Some(0),
+          scratchpad_of(late).agent.active_timeline_node,
+        );
+        check(
+          string,
+          "restore original",
+          "1",
+          text_of(apply(late, assistant(RestoreOriginal))),
+        );
+      }),
+    ),
+    test_case(
+      "undo and redo restore the timeline preview with the program",
+      `Quick,
+      () => {
+        let original = apply(mk_model(), insert("1"));
+        let viewing = apply(original, preview(0, "2"));
+        let back = apply(viewing, undo);
+        check(string, "original program", "1", text_of(back));
+        let agent = scratchpad_of(back).agent;
+        check(
+          bool,
+          "no restore button",
+          true,
+          Option.is_none(agent.restore_editor_state),
+        );
+        check(
+          option(int),
+          "no active node",
+          None,
+          agent.active_timeline_node,
+        );
+        let again = apply(back, redo);
+        check(string, "preview", "2", text_of(again));
+        let restored = apply(again, assistant(RestoreOriginal));
+        let revisited = apply(restored, undo);
+        check(
+          option(int),
+          "active node",
+          Some(0),
+          scratchpad_of(revisited).agent.active_timeline_node,
+        );
+        check(
+          string,
+          "restore still works",
+          "1",
+          text_of(apply(revisited, assistant(RestoreOriginal))),
+        );
+      },
+    ),
+    test_case(
       "an edit by the assistant is undoable",
       `Quick,
       () => {
-        let m = apply(mk_model(), insert("1"));
+        let m = Test_SaveLeft.busy(apply(mk_model(), insert("1")));
         let id = chat_id(m);
         /* at the program's end, so that no statics are needed for a path */
         let edit: Util.OpenRouter.Reply.Model.tool_call = {
@@ -1978,38 +2310,58 @@ let tests = (
       "the assistant's other actions take no undo step and keep redo",
       `Quick,
       () => {
-        let m = apply(apply(mk_model(), insert("1")), undo);
-        let id = scratchpad_of(m).agent.chat_system.current;
+        let idle = apply(apply(mk_model(), insert("1")), undo);
+        let id = chat_id(idle);
+        let waiting = Test_SaveLeft.busy(idle);
         List.iter(
           ~f=
-            ((label, a)) => {
-              let after = apply(m, Editors(Scratch(AgentAction(a))));
+            ((label, before, a)) => {
+              let after = apply_with_scheduled(before, assistant(a));
+              check(
+                bool,
+                label ++ ": delivered",
+                false,
+                phys_equal(
+                  scratchpad_of(before).agent.chat_system,
+                  scratchpad_of(after).agent.chat_system,
+                ),
+              );
               check(int, label ++ ": no undo entry", 0, undo_len(after));
               check(int, label ++ ": redo kept", 1, redo_len(after));
             },
           [
-            ("help", Agent.Update.Action.RunSlashCommandHelp(id)),
-            ("cost", RunSlashCommandCost(id)),
-            ("key", RunSlashCommandShowKey(id)),
-            ("credits", RunSlashCommandFetchCredits(id)),
-            ("usage", RunSlashCommandFetchUsage(id)),
-            ("reply", llm_reply("Hello", id)),
-            ("title", HandleChatNamingResponse("Sum", id)),
+            ("help", idle, Agent.Update.Action.RunSlashCommandHelp(id)),
+            ("cost", idle, RunSlashCommandCost(id)),
+            ("key", idle, RunSlashCommandShowKey(id)),
+            ("credits", idle, RunSlashCommandFetchCredits(id)),
+            ("usage", idle, RunSlashCommandFetchUsage(id)),
+            ("reply", waiting, llm_reply("Hello", id)),
+            ("title", idle, HandleChatNamingResponse("Sum", id)),
             (
               "error",
+              waiting,
               ApiErrorResponse(
                 id,
                 Message.Utils.mk_api_failure_message("down"),
-                MainRequest(0),
+                MainRequest(1),
               ),
             ),
             (
               "command output",
+              idle,
               AppendSlashCommandOutput(id, Notice("done")),
             ),
-            ("send", SendMessage(Message.Utils.mk_user_message("hi"), id)),
-            ("new chat", ChatSystemAction(NewChat("system", "notes"))),
-            ("delete chat", ChatSystemAction(DeleteChat(id))),
+            (
+              "send",
+              idle,
+              SendMessage(Message.Utils.mk_user_message("hi"), id),
+            ),
+            (
+              "new chat",
+              idle,
+              ChatSystemAction(NewChat("system", "notes")),
+            ),
+            ("delete chat", idle, ChatSystemAction(DeleteChat(id))),
           ],
         );
       },
@@ -2727,5 +3079,6 @@ let tests = (
       },
     ),
   ]
-  @ undo_is_a_list_of_states,
+  @ undo_is_a_list_of_states
+  @ preview_law,
 );

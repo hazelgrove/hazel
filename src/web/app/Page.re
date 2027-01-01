@@ -335,20 +335,22 @@ module Update = {
           agent_globals_action, model.globals.settings.agent_globals, action =>
           schedule_action(Globals(SetAgentGlobals(action)))
         );
+      let before = model.globals.settings;
+      let* settings =
+        Settings.Update.change(
+          ~before,
+          {
+            ...before,
+            agent_globals,
+          },
+        );
       {
         ...model,
         globals: {
           ...model.globals,
-          settings: {
-            ...model.globals.settings,
-            agent_globals,
-          },
+          settings,
         },
-      }
-      /* Agent settings are not program edits, and a fetched model list can
-         arrive between Undo and Redo. Still an edit, so that the autosave
-         persists them. */
-      |> Updated.return(~scroll=Never, ~historic=false);
+      };
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
@@ -607,6 +609,37 @@ module Update = {
     | _ => ()
     };
     active;
+  };
+
+  /* Undo restores the program. Keep the current panels and assistant, even
+     when an entry has been slimmed or recalculated. Imports and recovery
+     replace preferences too, so only share Model.keep_environment with them. */
+  let restore = (~schedule_action, ~from: Model.t, ~removed, state: Model.t) => {
+    let editors =
+      Editors.Model.restore(~from=from.editors, ~removed, state.editors)
+      |> Editors.Store.leave(~from=from.editors);
+    let settings =
+      Settings.Model.keep_non_undoable(
+        ~from=from.globals.settings,
+        state.globals.settings,
+      );
+    let state =
+      phys_equal(editors, state.editors)
+      && phys_equal(settings, state.globals.settings)
+      && phys_equal(from.explain_this, state.explain_this)
+        ? state
+        : {
+          ...state,
+          editors,
+          explain_this: from.explain_this,
+          globals: {
+            ...state.globals,
+            settings,
+          },
+        };
+    let page = Model.keep_environment(~from, state);
+    sync_tutorial_settings(~schedule_action, page);
+    page;
   };
 
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
