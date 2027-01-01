@@ -1122,10 +1122,11 @@ let keeps_samples = () => {
   let eval_info = eval_info_with_probes(probes, program, info_map);
   let (_, state) =
     Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  let by_id = EvaluatorState.get_probes(state);
   let samples = ref([]);
   let f_exp = (continue, e: Exp.t) => {
     let here =
-      Id.Map.find(state.probes, Exp.rep_id(e))
+      Id.Map.find(by_id, Exp.rep_id(e))
       |> Option.value_map(~default=0, ~f=List.length);
     samples := [(QCheck_Util.show_core_exp(e), here), ...samples^];
     continue(e);

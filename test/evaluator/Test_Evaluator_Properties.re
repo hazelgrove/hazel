@@ -1215,7 +1215,44 @@ let literal_edit_test = (name, src, ~from) =>
     },
   );
 
+/* A cast at one use used to replace the definition in the cache. Edit
+   each number separately, including repeated zeros in the stuck call. */
+let cast_use = (src, indices) =>
+  test_case(
+    "Incremental eval agrees after a cast in " ++ src,
+    `Quick,
+    () => {
+      let before = parse_exp(src);
+      List.iter(
+        indices,
+        ~f=i => {
+          let after = ProgramEdits.apply(Number(i, false), before);
+          check(
+            bool,
+            "number changed",
+            false,
+            Equality.syntactic.exp(before, after),
+          );
+          check_incremental_against_fresh(
+            ~msg=src,
+            ~require_comparison=true,
+            before,
+            after,
+          );
+        },
+      );
+    },
+  );
+
 let literal_edit_tests = [
+  cast_use(
+    "let f = fun y -> y in ((? : (Bool -> Bool) -> Int)(f), (fun z -> (f(z), 6))(5))",
+    [0, 1],
+  ),
+  cast_use(
+    "let x = case ? | 1 => fun _:((x=(), (), ())) -> 0 end in x(_, x, 0)(0)",
+    [0, 1, 2, 3],
+  ),
   literal_edit_test(
     "after editing the value beside a recursive function",
     "let (f, x) = (fun n -> if n < 1 then 0 else f(n - 1), 17) in f(2) + x",

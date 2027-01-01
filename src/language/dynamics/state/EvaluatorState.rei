@@ -1,9 +1,10 @@
 type t = {
   initial_step_count: int,
-  theorems: list((Util.Id.t, string, Environment.t(Exp.t), Exp.t)),
+  theorems:
+    Util.JoinList.t((Util.Id.t, string, Environment.t(Exp.t), Exp.t)),
   tests: TestMap.t,
   errors: Util.Id.Map.t(InvalidOperationError.t),
-  probes: Sample.Map.t,
+  probes: Sample.Log.t,
   obs_opens: list(ObsTrace.open_span),
   obs_trace: list(ObsTrace.event),
   step_count: int,
@@ -34,6 +35,8 @@ let record_event: (t, ObsTrace.event) => t;
 let get_tests: t => TestMap.t;
 let get_errors: t => Util.Id.Map.t(InvalidOperationError.t);
 let get_probes: t => Sample.Map.t;
+let finalized_probes: t => Sample.Map.t;
+/* The last one first */
 let get_theorems:
   t => list((Util.Id.t, string, Environment.t(Exp.t), Exp.t));
 let get_incr_eval: t => incr_eval;
