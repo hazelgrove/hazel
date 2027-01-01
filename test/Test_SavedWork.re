@@ -1389,7 +1389,9 @@ let page_import = (during, expected, ()) =>
    imported. Only the original page should ever receive that callback. */
 let pending_reply = () =>
   Test_HazelDB.with_transactions((~flush, ~get as _) => {
-    let file = Test_LivePage.export(Off);
+    let small = Test_LivePage.small_export(Off);
+    let file = Export.yojson_of_all(small) |> Yojson.Safe.to_string;
+    let replay_data = log_file(small, "()");
     save("scratch", 0, [("A", "1")]);
     Editors.StoreMode.save(Scratch);
     let page = ref(Logged.Model.load());
@@ -1404,27 +1406,32 @@ let pending_reply = () =>
           page^,
         ).
           model;
-    let chat = Test_SaveLeft.conversation(page^.current).chat_system.current;
-    let fire = ref(() => fail("no send scheduled"));
-    let previous = Agent.Update.defer_dispatch_send^;
-    Fun.protect(
-      () => {
-        Agent.Update.defer_dispatch_send := (callback => fire := callback);
-        send(
-          Editors(
-            Scratch(
-              AgentAction(
-                SendMessage(Message.Utils.mk_user_message("hello"), chat),
+    let arm_send = () => {
+      let chat =
+        Test_SaveLeft.conversation(page^.current).chat_system.current;
+      let fire = ref(() => fail("no send scheduled"));
+      let previous = Agent.Update.defer_dispatch_send^;
+      Fun.protect(
+        () => {
+          Agent.Update.defer_dispatch_send := (callback => fire := callback);
+          send(
+            Editors(
+              Scratch(
+                AgentAction(
+                  SendMessage(Message.Utils.mk_user_message("hello"), chat),
+                ),
               ),
             ),
-          ),
-        );
-      },
-      ~finally=() => Agent.Update.defer_dispatch_send := previous,
-    );
-    flush();
-    let dispatch: Page.Update.t =
-      Editors(Scratch(AgentAction(DispatchSend(chat))));
+          );
+        },
+        ~finally=() => Agent.Update.defer_dispatch_send := previous,
+      );
+      flush();
+      let dispatch: Page.Update.t =
+        Editors(Scratch(AgentAction(DispatchSend(chat))));
+      (fire, dispatch);
+    };
+    let (fire, dispatch) = arm_send();
     let check_queue = expected => {
       check(
         list(string),
@@ -1516,6 +1523,16 @@ let pending_reply = () =>
     flush();
     finish(true);
     fire^();
+    check_queue([]);
+    /* An accepted replay log resets the page too: discard held and deferred
+       replies from Reading and retire late callbacks from the old page. */
+    let (replay_fire, replay_dispatch) = arm_send();
+    send(Globals(Log(InitImport(Js_of_ocaml.Js.Unsafe.obj([||])))));
+    replay_fire^();
+    send(replay_dispatch);
+    check_queue([]);
+    send(Globals(Log(FinishImport(Some(replay_data)))));
+    replay_fire^();
     check_queue([]);
   });
 
