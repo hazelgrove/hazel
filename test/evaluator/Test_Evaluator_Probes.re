@@ -959,6 +959,19 @@ in f([1, 2])|},
  * 2. Ascription distribution through typed functions re-evaluated inner
  *    compound elements at a deeper call_stack */
 let duplicate_prevention_tests = [
+  probe_line_test(
+    "A partial application consumes its argument once",
+    {|let take = fun (x : Int, y : Int) -> y in
+let g : Int -> Int = take(0, _) in
+g(^^probe(5))|},
+    [(2, ["5"])],
+  ),
+  probe_line_test(
+    "A tuple builtin consumes its fields once",
+    {|let fields = fun r -> to_lvs(r) in
+fields((a = ^^probe(1), b = 2))|},
+    [(1, ["1"])],
+  ),
   /* Dot projection: extracting from a probed tuple must not duplicate.
    * Without is_value:true on the Dot transition, the projected value
    * gets re-evaluated, recording a second sample at the same call_stack. */

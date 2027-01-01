@@ -267,7 +267,15 @@ let rec evaluate_trampoline =
           }),
         );
       update_outbox_current(state^);
-      Trampoline.return(final_value);
+      /* A partial application or a builtin can embed this value in a new
+         expression. Consuming the value there is not another visit to
+         this probe. Leave the ids inside it (including a function body)
+         alone, just as for a variable lookup. */
+      Trampoline.return(
+        Id.equal(DHExp.rep_id(final_value), expr_id)
+          ? IdTagged.fast_copy(Id.mk(), final_value)
+          : final_value,
+      );
     | None =>
       /* No bind for an unobserved expression: returning its value
          through a bind costs a step and three allocations per node. */
