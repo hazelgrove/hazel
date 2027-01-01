@@ -981,6 +981,8 @@ let raw_named_by_type: Gen.t((string, string)) = {
   let ty = unknown_type_of(as_typed);
   let* program =
     pick([
+      /* The pattern can name the same fields in a third order. */
+      Printf.sprintf("let x : %s = fix %s -> $ in x", ty, use_pat),
       Printf.sprintf("let x : %s = $ in %s", ty, use),
       Printf.sprintf("let x = ($ : %s) in %s", ty, use),
       Printf.sprintf("let g = fun (x : %s) -> %s in g($)", ty, use),
@@ -3677,6 +3679,21 @@ let tests = (
       soundness(
         "type A = ? in let x : (?, Int) = (a=1, 2) in let y = if true then x else ((1, 2) : (A, Int)) in ((a=true) ... y).a",
       )
+    ),
+    test_case(
+      "Hiding a fixpoint's type preserves the order of an explicitly named body",
+      `Quick,
+      () => {
+        let raw = "let x : {(_=Bool, a=Bool)} = fix (a=p0, p1) -> (_=true, a=true) in (b=true, _=true) ... x";
+        List.iter([without_unknowns(raw), with_unknowns(raw)], ~f=src =>
+          check(
+            option(string),
+            src,
+            Some("(b=true, true, true, a=true)"),
+            Option.map(result(src), ~f=show),
+          )
+        );
+      },
     ),
     /* 2782/F108: the exception to Precision, which is to stay. Only a type that
        is known gives a tuple without labels its labels. */
