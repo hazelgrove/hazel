@@ -1415,6 +1415,21 @@ let with_remainder = (before, id, rest, z) => {
   };
 };
 
+/* Both insertion and deletion must leave the operator and all other
+   pieces intact when the fraction disagrees with a fresh reading. */
+let only_number_changed = (~root, ~start, z, ~change) => {
+  let before = Zipper.unselect_and_zip(start);
+  let tokens = reading(~root, before).tokens;
+  List.exists(tokens, ~f=t =>
+    Option.exists(change(t), ~f=rest =>
+      List.exists(tokens, ~f=left =>
+        Reading.stop(left) == t.at && Token.is_potential_operator(left.word)
+      )
+      && with_remainder(before, t.tile, rest, z)
+    )
+  );
+};
+
 /* Deleting the 1 from x!=1.2 can leave != and .2 where a fresh parse
    sees !=. and 2. In that case require the entire original segment
    with just that one digit removed, including all surviving ids. */
@@ -1422,16 +1437,13 @@ let only_digit_changed = (~root=Sort.Exp, ~start, edit, z) =>
   switch (edit) {
   | Key(at, side) =>
     let i = Util.Direction.equal(side, Left) ? at - 1 : at;
-    let before = Zipper.unselect_and_zip(start);
-    let tokens = reading(~root, before).tokens;
-    List.exists(tokens, ~f=t =>
-      t.at == i
-      && Token.is_float(t.word)
-      && String.is_prefix(String.drop_prefix(t.word, 1), ~prefix=".")
-      && List.exists(tokens, ~f=left =>
-           Reading.stop(left) == i && Token.is_potential_operator(left.word)
-         )
-      && with_remainder(before, t.tile, String.drop_prefix(t.word, 1), z)
+    only_number_changed(~root, ~start, z, ~change=t =>
+      if (t.at == i && Token.is_float(t.word)) {
+        let rest = String.drop_prefix(t.word, 1);
+        String.is_prefix(rest, ~prefix=".") ? Some(rest) : None;
+      } else {
+        None;
+      }
     );
   | _ => false
   };
@@ -2188,21 +2200,15 @@ let action_sequence = ((root, text, actions)) => {
               )
             | Action.Insert(s) when Selection.is_empty(before_code.selection) =>
               let at = offset(before_code);
-              let seg = Zipper.unselect_and_zip(before_code);
-              let tokens = reading(~root, seg).tokens;
-              List.exists(tokens, ~f=t =>
-                Token.is_fraction(t.word)
-                && t.at < at
-                && at <= Reading.stop(t)
-                && List.exists(tokens, ~f=left =>
-                     Reading.stop(left) == t.at
-                     && Token.is_potential_operator(left.word)
-                   )
-                && {
-                  let (l, r) = Token.split_nth(t.word, at - t.at);
-                  let next = l ++ s ++ r;
-                  Token.is_fraction(next)
-                  && with_remainder(seg, t.tile, next, code_raw);
+              only_number_changed(
+                ~root, ~start=before_code, code_raw, ~change=t =>
+                if (Token.is_fraction(t.word)
+                    && t.at < at
+                    && at <= Reading.stop(t)) {
+                  let next = Token.insert_nth(at - t.at, s, t.word);
+                  Token.is_fraction(next) ? Some(next) : None;
+                } else {
+                  None;
                 }
               );
             | _ => false
