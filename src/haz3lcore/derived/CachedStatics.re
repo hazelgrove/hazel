@@ -109,20 +109,25 @@ let compute_targets =
   Id.Map.fold(
     effective_probe_ids,
     ~init=Id.Map.empty,
-    ~f=(~key as id, ~data as (), acc) => {
+    ~f=(~key as raw_id, ~data as (), acc) => {
+      let id = FunctionSugar.sample_id(raw_id, info_map);
       let refs =
         switch (Statics.Map.lookup_exp(id, info_map)) {
-        | Some(_) when ambient(id) => []
+        | Some(_) when ambient(raw_id) => []
         | Some(_) => Statics.Map.refs_in(info_map, id)
         | None =>
           switch (Statics.Map.lookup_pat(id, info_map)) {
-          | Some(_) when ambient(id) => []
+          | Some(_) when ambient(raw_id) => []
           | Some(_) => Statics.Map.bound_in(info_map, id)
           | None => []
           }
         };
       let spec: Sample.capture_spec = { refs: refs };
-      Id.Map.set(acc, ~key=id, ~data=spec);
+      if (List.is_empty(refs) && Id.Map.mem(acc, id)) {
+        acc;
+      } else {
+        Id.Map.set(acc, ~key=id, ~data=spec);
+      };
     },
   );
 };
@@ -145,8 +150,8 @@ let mark_cast = (m, cast, v: Exp.t, ana) => {
   /* A tuple already has its shape even when a field is unfinished.
      A cast waiting for a label hole has not failed. */
   let ready = () =>
-    switch (v.term, Ascriptions.unroll(ana)) {
-    | (Tuple(es), Some({ term: Prod(ts), _ })) =>
+    switch (v.term, Ascriptions.head_of(ana)) {
+    | (Tuple(es), { term: Prod(ts), _ }) =>
       switch (
         TupleEntry.line_up_all(
           List.map(es, ~f=TupleEntry.value_claim),
@@ -189,6 +194,7 @@ let mark_cast = (m, cast, v: Exp.t, ana) => {
           ana,
           syn: own.syn_ty,
           written_size,
+          is_undecided: false,
         }),
       ],
     );
@@ -251,7 +257,6 @@ let mark_dynamic_errors = (term, info_map) => {
     | LivelitName(_)
     | Var(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -266,8 +271,8 @@ let mark_dynamic_errors = (term, info_map) => {
   and fields = (m, es) =>
     List.fold(es, ~init=m, ~f=(m, e) => visit(m, TupleEntry.value(e)))
   /* A case that coverage could not refute can miss the value actually
-     shown. For instance C(2) still has type + C(?) in the result of
-     matching it against C(1). Report the existing missing-case error
+     shown. For instance C(L) still has type + C(?) in the result of
+     matching it against C(K), and K is all there is of its own sum. Report the existing missing-case error
      with the value that failed, leaving source coverage alone. */
   and check = (m, id, patterns, value) => {
     /* A partial application can be a value and have a supplied argument

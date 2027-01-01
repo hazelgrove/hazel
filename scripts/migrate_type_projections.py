@@ -91,7 +91,11 @@ def migrate(text, examples):
 if __name__ == '__main__':
     for name, examples in EXAMPLES.items():
         path = Path(name)
-        before = path.read_text()
+        try:
+            before = path.read_text(encoding='utf-8')
+        except FileNotFoundError:
+            print(f'Skipping {path} (absent from this checkout)')
+            continue
         after = migrate(before, examples)
         if after != before:
-            path.write_text(after)
+            path.write_text(after, encoding='utf-8')

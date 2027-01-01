@@ -319,7 +319,6 @@ let view_linked_typ =
       ~ctx,
       ~together=?,
       ~of_constructor=false,
-      ~before_jump=Virtual_dom.Vdom.Effect.Ignore,
       typ,
     ) => {
   open Virtual_dom.Vdom;
@@ -342,7 +341,6 @@ let view_linked_typ =
     Attr.on_click(_ =>
       Effect.Many([
         Effect.Stop_propagation,
-        before_jump,
         globals.inject_global(JumpToTileInActiveEditor(site)),
       ])
     ),

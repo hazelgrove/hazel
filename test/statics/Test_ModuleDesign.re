@@ -32,10 +32,16 @@ let without_tags = (text: string): string =>
     ])
   };
 
-let value_of = (exp: Exp.t): string =>
+let value_of =
+    (
+      ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+      ~quantifiers=false,
+      exp: Exp.t,
+    )
+    : string =>
   Test_Evaluator_Prelude.(evaluate(elaborate(exp)))
   |> Haz3lcore.ExpToSegment.exp_to_segment(
-       ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+       ~ctx,
        ~settings={
          ...
            Haz3lcore.ExpToSegment.Settings.of_core(
@@ -43,6 +49,7 @@ let value_of = (exp: Exp.t): string =>
              CoreSettings.on,
            ),
          show_ascriptions: true,
+         show_implicit_quantifiers: quantifiers,
          fold_fn_bodies: `NoFold,
          project_tables: false,
        },
@@ -112,13 +119,13 @@ let show_outcome =
   | Errors(errors) => errors;
 
 let line = (name, program, expected: outcome) =>
-  Alcotest.test_case(name, `Quick, () =>
+  Alcotest.test_case(name, `Quick, () => {
     Alcotest.(check(list(string)))(
       program,
       show_outcome(expected),
       show_outcome(gives(~expected, program)),
     )
-  );
+  });
 
 /* `Counter` in a program, by its name and written out. */
 let by_name = (~signature, program) =>
@@ -899,6 +906,464 @@ let values_that_differ = [
     ]),
   ),
   line(
+    "a signature's recursive type member at growing arguments",
+    {|type R = { type F(a) = (a, Option(R..F([a]))); let x : R..F(Int) } in
+let m : R = { type F(a) = (a, Option(R..F([a]))); let x = (1, None) } in m.x|},
+    Runs("(1, None)"),
+  ),
+  line(
+    "a module parameter at an applied recursive member",
+    {|type R = { type F(a) = { type T = (a, Option(R..F(a)..T)); let x : T } } in
+let f = fun (m : R..F(Int)) -> m.x in 1|},
+    Runs("1"),
+  ),
+  line(
+    "a second seal at a recursive entry with arguments on either side",
+    {|type R(b) = { type F(a) = { type T; let x : T; let back : [R(b)..F(a)] } } in
+fun (m : R(Bool)..F(Int)) ->
+  module N : R(Bool)..F(Int) = m in let x : m.T = N.x in 1|},
+    Errors(["N.x: Expecting type m.T but got inconsistent type N.T"]),
+  ),
+  line(
+    "an applied recursive member in the middle of a value path",
+    {|type H = { type T; let x : T } in
+type R = { type F(a) = { module J : a; let back : [R..F(a)] } } in
+module Q : { module A : R..F(H) } = { module A = { module J = { type T = Int; let x = 1 }; let back = [] } } in
+(Q.A.J.x : String)|},
+    Errors([
+      "Q.A.J.x: Expecting type String but got inconsistent type Q.A.J.T",
+    ]),
+  ),
+  line(
+    "a later declaration through a module supplied by a recursive tuple's argument",
+    {|type R(a) = (slot = { module J : a; let back : [R(a)..slot] }) in
+module B : { module M : R({type T=Int})..slot; let x : M.J.T; let f : M.J.T -> Int } = {
+  module M = { module J = { type T = Int }; let back = [] };
+  let x = "bad";
+  let f(n) = n + 1
+} in B.f(B.x)|},
+    Errors([
+      "\"bad\": Expecting type M.J.T but got inconsistent type String",
+    ]),
+  ),
+  line(
+    "a module supplied by an argument between two signature projections",
+    {|type H = { type T = Int } in
+type R(a) = { type Slot = { module J : a; let back : [R(a)..Slot] } } in
+type Box(s) = { module I : R(s)..Slot } in
+let x : Box(H)..I..J..T = "a" in x|},
+    Errors([
+      "\"a\": Expecting type Box(H)..I..J..T but got inconsistent type String",
+    ]),
+  ),
+  line(
+    "an unguarded recursive entry inside a submodule reports a cycle",
+    {|type R = { module P : { type F = R..P..F } } in 1|},
+    Errors(["R..P..F: The type of entry R..P..F depends on itself"]),
+  ),
+  line(
+    "a guarded recursive family inside a submodule stays folded",
+    {|type R = { module P : { type F(a) = [R..P..F(a)] } } in (([]: R..P..F(Int)) : [R..P..F(Int)])|},
+    Runs("[]"),
+  ),
+  line(
+    "a recursive sum family inside a submodule constructs values",
+    {|type R = { module P : { type F(a) = + Nil + Cons(a, R..P..F(a)) } } in let x : R..P..F(Int) = Cons(1, Nil) in x|},
+    Runs("Cons(1, Nil)"),
+  ),
+  line(
+    "an alias of a recursive signature with a guarded submodule entry",
+    {|type R = { module P : { type F = (R..P..F, Int) } } in type A = R in fun (x : A..P..F) -> x|},
+    Runs(
+      "fun (x:(rec R -> { module P:{ type F = (R..P..F, Int) } })..P..F):(rec R -> { module P:{ type F = (R..P..F, Int) } })..P..F -> x",
+    ),
+  ),
+  line(
+    "an unapplied recursive family inside a submodule reports its kind",
+    {|type R = { module P : { type F(a) = [R..P..F] } } in 1|},
+    Errors([
+      "R..P..F: Expected a type, but found a type function of kind Type -> Type; apply it to type arguments, e.g. T(Int)",
+    ]),
+  ),
+  line(
+    "a deferred recursive family inside a submodule stays folded",
+    {|type R = { module P : { type F(a, b) = [R..P..F(_, b)(a)] } } in (([]: R..P..F(Int, Bool)) : [R..P..F(Int, Bool)])|},
+    Runs("[]"),
+  ),
+  line(
+    "a submodule with both a recursive family and a parameter module keeps the family folded",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { type F(b) = [R(a)..P..F(b)]; module J : a } } in
+(([]: R(H)..P..F(Int)) : [R(H)..P..F(Int)])|},
+    Runs("[]"),
+  ),
+  line(
+    "a submodule with both a recursive family and a parameter module crosses the parameter",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { type F(b) = [R(a)..P..F(b)]; module J : a } } in
+("bad" : R(H)..P..J..T)|},
+    Errors([
+      "\"bad\": Expecting type R(H)..P..J..T but got inconsistent type String",
+    ]),
+  ),
+  line(
+    "a parameter module holding another recursive signature keeps the inner entry folded",
+    {|type Inner = { module Q : { type G(x) = [Inner..Q..G(x)] } } in
+type R(a) = { module J : a; type F = [R(a)..F] } in
+(([]: R(Inner)..J..Q..G(Int)) : [R(Inner)..J..Q..G(Int)])|},
+    Runs("[]"),
+  ),
+  line(
+    "an argument mentioning the recursive signature itself stays folded",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { type F(b) = [R(a)..P..F(b)]; module J : a } } in
+(([]: R({ type T = R(H)..P..F(Int) })..P..J..T) : [R(H)..P..F(Int)])|},
+    Runs("[]"),
+  ),
+  line(
+    "an unguarded cycle through an argument module reports itself",
+    {|type R(a) = { module J : a; type F = R({ type T = R(a)..F })..J..T } in 1|},
+    Errors(["R(a)..F: The type of entry R(a)..F depends on itself"]),
+  ),
+  line(
+    "two submodules deep keeps a recursive family folded",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { module Q : { type F(b) = [R(a)..P..Q..F(b)]; module J : a } } } in
+(([]: R(H)..P..Q..F(Int)) : [R(H)..P..Q..F(Int)])|},
+    Runs("[]"),
+  ),
+  line(
+    "two submodules deep crosses a parameter module",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { module Q : { type F(b) = [R(a)..P..Q..F(b)]; module J : a } } } in
+("bad" : R(H)..P..Q..J..T)|},
+    Errors([
+      "\"bad\": Expecting type R(H)..P..Q..J..T but got inconsistent type String",
+    ]),
+  ),
+  line(
+    "an unguarded cycle two submodules deep reports itself",
+    {|type R = { module P : { module Q : { type F = R..P..Q..F } } } in 1|},
+    Errors(["R..P..Q..F: The type of entry R..P..Q..F depends on itself"]),
+  ),
+  line(
+    "mutually recursive submodule entries stay folded",
+    {|type R = { module A : { type F(a) = [R..B..G(a)] }; module B : { type G(a) = [R..A..F(a)] } } in
+(([]: R..A..F(Int)) : [[R..A..F(Int)]])|},
+    Runs("[]"),
+  ),
+  line(
+    "an unguarded cycle across two submodules reports itself",
+    {|type R = { module A : { type F = R..B..G }; module B : { type G = R..A..F } } in 1|},
+    Errors(["R..B..G: The type of entry R..B..G depends on itself"]),
+  ),
+  line(
+    "an entry that returns through a module argument stays folded",
+    {|type R(a) = { module J : a; type F = [R(R(a))..J..F] } in (([]: R(Int)..F) : [R(Int)..F])|},
+    Runs("[]"),
+  ),
+  line(
+    "types that end together are written out, though one comes back through the other",
+    {|let y = (module M = { type S(a) = { type J = a; type F = [S(a)..J..F] };
+        type Q = { type F = S(Q)..F }; let y : Q..F = [] } in M.y) in (y : Int)|},
+    Errors([
+      "S(a)..J: Expected a signature or tuple type, found type a",
+      "y: Expecting type Int but got inconsistent type (rec Q -> { type F = (rec S -> abs a -> { type J = a; type F = [S(a)..J..F] })(Q)..F })..F",
+    ]),
+  ),
+  line(
+    "the variable of a type that comes back is not the type of that name outside",
+    {|type Q = Int in let y = (type S(a) = { type J = a; type F = [S(a)..J..F] } in
+        type Q = { type F = S(Q)..F } in ([] : Q..F)) in (y : Int)|},
+    Errors([
+      "S(a)..J: Expected a signature or tuple type, found type a",
+      "y: Expecting type Int but got inconsistent type (rec Q -> { type F = [Q..F] })..F",
+    ]),
+  ),
+  line(
+    "a poly that never comes to an arrow is no function",
+    {|type F = poly a -> F in let f : F = typfun a -> f@<a> in 1|},
+    Errors(["f: Variable f is not bound"]),
+  ),
+  line(
+    "nor is one whose argument grows",
+    {|type F(b) = poly a -> F([b]) in let f : F(Int) = typfun a -> f@<a> in 1|},
+    Errors(["f: Variable f is not bound"]),
+  ),
+  line(
+    "a poly that comes to an arrow is one, also if it gives itself",
+    {|type F = poly a -> (a -> F) in let f : F = typfun a -> fun (x : a) -> f in 1|},
+    Runs("1"),
+  ),
+  line(
+    "refining a binder ends for two definitions that both grow",
+    {|type P(a) = (a, Int, [P((a, a))]) in type Q(a) = (a, Bool, [Q((a, a))]) in
+      let (x : Q(Int)) : P(Int) = ? in 1|},
+    Errors([
+      "Q(Int): Expecting type P(Int) but got inconsistent type Q(Int)",
+    ]),
+  ),
+  line(
+    "a type of a submodule of a module that has ended is shown by both",
+    {|type S = { type T; module J : S; let x : T } in
+      let y = (module N : S = ? in N.J.x) in (y : Int)|},
+    Errors(["y: Expecting type Int but got inconsistent type N~.J.T"]),
+  ),
+  line(
+    "an unguarded return through an argument in a nested signature is reported",
+    {|type R(a) = { type I = { module J : a; type F = R(R(a))..I..J..I..F } } in 1|},
+    Errors([
+      "R(R(a))..I..J..I..F: The type of entry R(R(a))..I..J..I..F depends on itself",
+    ]),
+  ),
+  line(
+    "an entry that returns through a type member's argument stays folded",
+    {|type R(a) = { type J = a; type F = [R(R(a))..J..F] } in (([]: R(Int)..F) : [R(Int)..F])|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry that returns through a tuple field's argument stays folded",
+    {|type R(a) = (j = a, f = [R(R(a))..j..f]) in (([]: R(Int)..f) : [R(Int)..f])|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through an identity",
+    {|type R = { type G(b) = b; type F = [R..G(R)..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through a type function that gives a module",
+    {|type R = { type G(b) = { module J : b }; type F = [R..G(R)..J..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through a type function that gives a type member",
+    {|type R = { type G(b) = { type J = b }; type F = [R..G(R)..J..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through a type function that gives a tuple field",
+    {|type R = { type G(b) = (j = b); type F = [R..G(R)..j..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through a deferred type function",
+    {|type R = { type G(x, y) = y; type F = [R..G(Int, _)(R)..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through two type functions",
+    {|type R = { type G(b) = { type H(c) = c }; type F = [R..G(Int)..H(R)..F] } in ([] : R..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through an identity to a signature with a parameter",
+    {|type R(a) = { type G(b) = b; type F = [R(a)..G(R(a))..F] } in ([] : R(Int)..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through an identity at a growing argument",
+    {|type R(a) = { type G(b) = b; type F = [R(a)..G(R([a]))..F] } in ([] : R(Int)..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry returns through a module of another entry",
+    {|type R = { type A(x) = { module K : x }; type B = { type F = [R..A(R..B)..K..F] } } in ([] : R..B..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "two entries return to each other through an identity",
+    {|type R = { type G(b) = b; type F = [R..G(R)..H]; type H = [R..G(R)..F] } in (([] : R..F) : [R..H])|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry of a module's type returns through an identity",
+    {|module M = { type R = { type G(b) = b; type F = [R..G(R)..F] } } in type T = M.R in ([] : T..F)|},
+    Runs("[]"),
+  ),
+  line(
+    "an entry that returns through an identity keeps the types of its fields",
+    {|type R = { type G(b) = b; type F = (Int, [R..G(R)..F]) } in (1, [("x", [])]) : R..F|},
+    Errors(["\"x\": Expecting type Int but got inconsistent type String"]),
+  ),
+  line(
+    "a module that returns to itself through an identity keeps the types of its values",
+    {|type R = { type G(b) = b; module M : { module N : G(R)..M; let x : Int } } in fun (r : R) -> (r.M.N.N.x : Bool)|},
+    Errors(["r.M.N.N.x: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
+    "a module that returns to itself by its name keeps the types of its values",
+    {|type R = { module M : { module N : R..M; let x : Int } } in fun (r : R) -> (r.M.N.N.x : Bool)|},
+    Errors(["r.M.N.N.x: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
+    "a module that a type member leads back to can be followed",
+    {|type S(a) = { type J = a; module M : { module N : S(a)..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : S(Q)) -> (q.M.N.N.x : Int) in 1|},
+    Errors(["S(a)..J: Expected a signature or tuple type, found type a"]),
+  ),
+  line(
+    "and keeps the types of its values",
+    {|type S(a) = { type J = a; module M : { module N : S(a)..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : S(Q)) -> (q.M.N.N.x : Bool) in 1|},
+    Errors([
+      "S(a)..J: Expected a signature or tuple type, found type a",
+      "q.M.N.N.x: Expecting type Bool but got inconsistent type Int",
+    ]),
+  ),
+  line(
+    "a module that the argument of an argument leads back to can be followed",
+    {|type S(a) = { module J : a; module M : { module N : S(S(a))..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : S(Q)) -> (q.M.N.N.x : Int) in 1|},
+    Runs("1"),
+  ),
+  line(
+    "and keeps the types of its values, too",
+    {|type S(a) = { module J : a; module M : { module N : S(S(a))..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : S(Q)) -> (q.M.N.N.x : Bool) in 1|},
+    Errors(["q.M.N.N.x: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
+    "a module that a module member leads back to can be followed",
+    {|type S(a) = { module J : a; module M : { module N : S(a)..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : Q) -> (q.M.N.N.x : Int) in 1|},
+    Errors([
+      "J: Module has no type member J; its type members are M",
+      "S(a)..J: Expected a signature or tuple type, found type a",
+    ]),
+  ),
+  line(
+    "and keeps the types of its values, as well",
+    {|type S(a) = { module J : a; module M : { module N : S(a)..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (q : Q) -> (q.M.N.N.x : Bool) in 1|},
+    Errors([
+      "J: Module has no type member J; its type members are M",
+      "S(a)..J: Expected a signature or tuple type, found type a",
+      "q.M.N.N.x: Expecting type Bool but got inconsistent type Int",
+    ]),
+  ),
+  line(
+    "a harmless argument first does not hide the way back",
+    {|type S(a) = { type J = a; module M : { module N : S(a)..J..M; let x : Int } } in type Q = { module M : S(Q)..M } in let f = fun (p : S({ module M : { let x : Int } }), q : S(Q)) -> (q.M.N.N.x : Bool) in 1|},
+    Errors([
+      "S(a)..J: Expected a signature or tuple type, found type a",
+      "q.M.N.N.x: Expecting type Bool but got inconsistent type Int",
+    ]),
+  ),
+  line(
+    "a module is sealed by a signature that returns by another name",
+    {|type Id(b) = b in type R = { type T; let x : Int; module N : Id(R) } in let f = fun (r : R) -> module B : { module K : R } = { module K = r } in (B.K.N.N.x : Int) in 1|},
+    Runs("1"),
+  ),
+  line(
+    "and keeps the types of the values in it",
+    {|type Id(b) = b in type R = { type T; let x : Int; module N : Id(R) } in let f = fun (r : R) -> module B : { module K : R } = { module K = r } in (B.K.N.N.x : Bool) in 1|},
+    Errors(["B.K.N.N.x: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
+    "a module is sealed by a signature that returns through its own type function",
+    {|type R = { type G(b) = b; type T; module N : G(R) } in let f = fun (r : R) -> module B : { module K : R } = { module K = r } in 0 in 1|},
+    Runs("1"),
+  ),
+  line(
+    "a module is sealed by a signature that returns, with a shared type",
+    {|type Id(b) = b in type R = { type T; let x : Int; module N : Id(R) } in let f = fun (r : R) -> module B : { module K : { type T = r.T; module N : R } } = { module K = r } in 0 in 1|},
+    Runs("1"),
+  ),
+  line(
+    "an annotated name is labeled once",
+    {|module M : { let x : (a=Int) } = { let (a=x : Int) = 1 } in M.x.a + 1|},
+    Runs("2"),
+  ),
+  line(
+    "an annotated name has the label of the signature",
+    {|module M : { let x : (b=Int) } = { let (a=x : Int) = 1 } in M.x.b + 1|},
+    Runs("2"),
+  ),
+  line(
+    "an annotated name without a label gets that of the signature",
+    {|module M : { let x : (a=Int) } = { let x : Int = 1 } in M.x.a + 1|},
+    Runs("2"),
+  ),
+  line(
+    "two annotated names are labeled once each",
+    {|module M : { let x : (a=Int); let y : (c=Int) } = { let (a=x : Int, b=y : Int) = (1, 2) } in M.x.a + M.y.c|},
+    Runs("3"),
+  ),
+  line(
+    "an annotated function is labeled once",
+    {|module M : { let f : (a=(Int -> Int)) } = { let (a=f : Int -> Int) = fun n -> n + 1 } in M.f.a(1)|},
+    Runs("2"),
+  ),
+  line(
+    "two annotated functions are labeled once each",
+    {|module M : { let f : (a=(Int -> Int)); let g : (c=(Int -> Int)) } = { let (a=f : Int -> Int, b=g : Int -> Int) = (fun n -> n + 1, fun n -> n * 2) } in M.f.a(M.g.c(3))|},
+    Runs("7"),
+  ),
+  line(
+    "an annotated name is without the label of the signature inside the module",
+    {|module M : { let x : (a=Int); let y : Int } = { let (a=x : Int) = 1; let y = x + 1 } in M.x.a + M.y|},
+    Runs("3"),
+  ),
+  line(
+    "an annotated name of another type does not fit with a label either",
+    {|module M : { let x : (a=Bool) } = { let (a=x : Int) = 1 } in M.x|},
+    Errors(["Int: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
+    "a recursive family beside a parameter module keeps the types of its fields",
+    {|type H = { type T = Int } in
+type R(a) = { module P : { type F(b) = (b, [R(a)..P..F(b)]); module J : a } } in
+(("bad", []) : R(H)..P..F(Int))|},
+    Errors(["\"bad\": Expecting type Int but got inconsistent type String"]),
+  ),
+  line(
+    "mutually recursive submodule entries keep the types of their fields",
+    {|type R = { module A : { type F = (Int, [R..B..G]) }; module B : { type G = (Bool, [R..A..F]) } } in
+((1, [(2, [])]) : R..A..F)|},
+    Errors(["2: Expecting type Bool but got inconsistent type Int"]),
+  ),
+  line(
+    "a parameter reaches a module through a type function of the signature",
+    {|type H={type T=Int; let x:T} in
+type R(a)={type P(a)={type S=a}; module J:P(a)..S;let back:[R(a)] } in
+type Box(s)={module I:R(R(s)) } in let v:Box(H)..I..J..J..T="bad" in 1|},
+    Errors([
+      "\"bad\": Expecting type Box(H)..I..J..J..T but got inconsistent type String",
+    ]),
+  ),
+  line(
+    "a hidden type of a parameter stays hidden through a type function",
+    {|type H={type T; let x:T} in
+type R(a)={type P(a)={type S=a}; module J:P(a)..S;let back:[R(a)] } in
+type Box(s)={module I:R(R(s)) } in let v:Box(H)..I..J..J..T=3 in 1|},
+    Errors([
+      "T: The signature hides type T. Select it through a module instead",
+    ]),
+  ),
+  line(
+    "a parameter reaches a module through another recursive signature",
+    {|type H = { type T = Int } in
+type S(b) = { module K : b; type G = [S(b)..G] } in
+type R(a) = { module P : { module J : S(a); type F = [R(a)..P..F] } } in
+("bad" : R(H)..P..J..K..T)|},
+    Errors([
+      "\"bad\": Expecting type R(H)..P..J..K..T but got inconsistent type String",
+    ]),
+  ),
+  line(
+    "a module in an applied entry wins over a type of the same name on the way to a sibling",
+    {|type H = { type T = Int } in
+type R = { type Slot(a) = { type J = { type T = String }; module J : a; let back : [R..Slot(a)] } } in
+module B : { module M : R..Slot(H); let x : M.J.T } = {
+  module M = { type J = { type T = String }; module J = { type T = Int }; let back = [] };
+  let x = "bad"
+} in B.x|},
+    Errors([
+      "\"bad\": Expecting type M.J.T but got inconsistent type String",
+    ]),
+  ),
+  line(
+    "a later application of a recursive member still checks the argument",
+    {|type R = { type F(a) = { type T = (a, Option(R..F([a])..T)) } } in
+let x : R..F(Int)..T = (1, Some([true], None)) in x|},
+    Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+  ),
+  line(
     "a disputed definition uses a member left out",
     {|module M:{module I:{type T=Int};let y:I.T}={module I={type U=Bool;type T=U};let y=true} in M|},
     Errors([
@@ -1191,6 +1656,18 @@ let type_members_that_differ = {
   let wrong_b = differs(~at="Int", ~name="B", "Bool");
   [
     (
+      "a sibling can use the local definition at its own kind",
+      {|module M : { type F = Int; let x : F } = { type F(a) = a; let x : F(Int) = 1 } in M.x|},
+      Errors([
+        "a: Type member F is defined as abs a -> a but its signature declares Int",
+      ]),
+    ),
+    (
+      "a sibling's annotation keeps the local meaning",
+      {|let m : { type T = Int; let x : Bool } = { type T = Bool; let x : T = true } in m.x|},
+      Errors([differs("Int")]),
+    ),
+    (
       "an error only at the value of neither type in a pattern",
       m(~signature="let a:T; let b:T", {|let (a,b)=(true,"s")|}),
       Errors([
@@ -1287,6 +1764,26 @@ let type_members_that_differ = {
       ]),
     ),
     (
+      "a constructor in an expression and in a pattern",
+      {|module Shape={type T= + Circle(Int)+Dot} in case Shape.Circle(1) | Shape.Circle(n)=>n | Shape.Dot=>0 end|},
+      Runs("1"),
+    ),
+    (
+      "a qualified constructor in a binding",
+      {|module Shape={type T= + Circle(Int)} in let Shape.Circle(n)=Shape.Circle(1) in n|},
+      Runs("1"),
+    ),
+    (
+      "a public sum carries its hidden sibling",
+      {|module M:{type U; type T= + Box(U);let x:U}={type U=Int;type T= + Box(U);let x=1} in M.Box(1)|},
+      Errors(["1: Expecting type M.U but got inconsistent type Int"]),
+    ),
+    (
+      "a constructor left out of a written signature",
+      {|module M:{type T= + A}={type T= + A; type U= + B} in M.B|},
+      Errors(["B: Module has no member B; its members are A"]),
+    ),
+    (
       "a constructor pattern declared in the signature",
       {|module M : { type T = + B; let f : T -> Int } = { type T = Int; let f = fun B -> 1 } in M.f|},
       Errors([differs(~at="Int", "+ B")]),
@@ -1313,8 +1810,11 @@ let type_members_that_differ = {
     ),
     (
       "a different item with no expected sum",
-      {|module M : { type T = + B; let x:T } = { type T = Int; let x=B; let y=B } in M.x|},
-      Errors(["B: Constructor is not defined", differs(~at="Int", "+ B")]),
+      {|module M : { type T = + Blue; let x:T } = { type T = Int; let x=Blue; let y=Blue } in M.x|},
+      Errors([
+        "Blue: Constructor is not defined",
+        differs(~at="Int", "+ Blue"),
+      ]),
     ),
     (
       "a constructor of a type with parameters",
@@ -1428,13 +1928,13 @@ let type_members_that_differ = {
       m(~signature="type U = [T]; let y : U", "type U = [T]; let y = [true]"),
       Errors([differs("Int")]),
     ),
-    /* By the module's `T`, `T(Int)` is no type. */
+    /* By the module's `T`, `T(Int)` is no type, so there is nothing more to say
+       about y. */
     (
       "a value of neither, where one takes an argument",
       "module M : { type T(a) = Bool; let y : T(Int) } =\n{ type T = Int; let y : T = 1 } in\nM",
       Errors([
         "Int: Type member T is defined as Int but its signature declares abs a -> Bool",
-        "T: Expecting type Bool but got inconsistent type T",
       ]),
     ),
     (
@@ -1751,7 +2251,9 @@ f({ module I = (m : Wider); let y = I.h })|},
     (
       "a recursive signature inside, with a wider one written",
       "type S = { let x : Int; let self : S -> Int } in type W = { let x : Int; let h : Int; let self : S -> Int } in let w : W = { let h = 1; let x = 2; let self = fun s -> s.x } in module M : { module P : S } = { module P : W = w } in M",
-      Errors(["W: Expecting type S but got inconsistent type W"]),
+      Runs(
+        "{ module P = { let x = 2; let self = fun s:(rec S -> { let x:Int; let self:S -> Int }):(rec S -> { let x:Int; let self:S -> Int }) -> s.x:Int } }",
+      ),
     ),
     /* A type member that stays keeps its name. */
     (
@@ -2086,6 +2588,11 @@ let at_signatures = [
         "a member bound again, at last with the wrong type",
         "{ let x = 1; let x = true }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+      ),
+      (
+        "a tuple pattern takes the signature field from an earlier binding",
+        "{ let x = true; let (x, _) = (2, 3) }",
+        Runs("2"),
       ),
       (
         "a missing member",
@@ -2462,7 +2969,7 @@ let at_signatures = [
       (
         "a member of the wrong type",
         "{ type T = Int; let x = true; let y(n) = n < 1 }",
-        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+        Errors(["true: Expecting type T but got inconsistent type Bool"]),
       ),
       (
         "a missing member",
@@ -2684,6 +3191,11 @@ let nameless_module =
        line(
          "a hole for a declared module's name",
          "type S = { module ? : Int } in ()",
+         Runs("()"),
+       ),
+       line(
+         "a signature comes back through an unnamed module",
+         "type S = { module ? : S } in ()",
          Runs("()"),
        ),
      ]);
@@ -3015,7 +3527,8 @@ let gen_members: QCheck.Gen.t(list(member)) = {
 /* The value of a program, and its errors, each as its term and its kind: a
    message shows a signature by its name where it has one. Without [by_term], the
    kinds alone. */
-let value_and_errors = (~by_term=true, program: string): list(string) => {
+let value_and_errors =
+    (~by_term=true, ~quantifiers=false, program: string): list(string) => {
   let exp = read(program);
   let errors =
     Id.Map.fold(
@@ -3033,7 +3546,7 @@ let value_and_errors = (~by_term=true, program: string): list(string) => {
       @ acc
     )
     |> List.sort(~compare=String.compare);
-  [value_of(exp), ...errors];
+  [value_of(~quantifiers, exp), ...errors];
 };
 
 let rec declares_types_once = (members: list(member)): bool =>
@@ -3373,12 +3886,13 @@ let type_shown =
 /* `module B = A` and `let b = A` make no new module, nor does a third name: a
    value by one name is of a type by another as it is by one name for both. That
    the types are known would do for this; that the name is one for `A`
-   (Ctx.var_entry's stands_for) shows where it is hidden, as its types go by `A`
+   (Ctx.var_entry's known) shows where it is hidden, as its types go by `A`
    then. */
 let second_names =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=2,
     ~count=1000,
+    ~parts=40,
     "A module by a second name is the same module",
     QCheck.make(gen_second_names, ~print=by_names(~at=0, ~value=0)),
     drawn => {
@@ -3394,7 +3908,11 @@ let second_names =
       let expected =
         value_and_errors(~by_term=false, by_names(drawn, ~at=0, ~value=0));
       List.for_all(
-        List.cartesian_product([0, 1, 2], [0, 1, 2]),
+        QuickAndSlow.share(
+          ~quick=4,
+          ~key=by_names(drawn, ~at=0, ~value=0),
+          List.cartesian_product([0, 1, 2], [0, 1, 2]),
+        ),
         ~f=((at, value)) => {
           let program = by_names(drawn, ~at, ~value);
           let found = value_and_errors(~by_term=false, program);
@@ -3454,8 +3972,11 @@ let module_lines =
         text
         |> String.substr_replace_all(~pattern="X", ~with_="x")
         |> String.substr_replace_all(~pattern="Y", ~with_="y");
+      /* A module line has to keep the typfun that a let line can
+         infer from the header. Compare their full abstractions. */
       let read = members =>
         value_and_errors(
+          ~quantifiers=true,
           program(
             signature_text(members),
             "",
@@ -3497,50 +4018,99 @@ let module_lines =
     },
   );
 
-/* Whether a signature leaves the type unknown: it is one of a member that only
-   the module has. [scope]: the members before it, the nearest first. */
-let rec is_unknown = (scope: list(member), ty: ty): bool =>
+/* A generated type can have two readings. A signature never asks
+   for String or a type function, but an earlier definition can give
+   it that meaning in the module. Follow aliases, including paths such
+   as B.U when B declares U = A.T. The nearest member comes first. */
+type reading =
+  | Declared
+  | Unspecified
+  | Text
+  | Type_function;
+
+let rec reading = (scope: list(member), ty: ty): reading =>
   switch (ty) {
   | Int
   | Bool
   | Implicit
-  | List(_) => false
-  | Named(path) => is_unknown_at(scope, String.split(path, ~on='.'))
+  | List(_) => Declared
+  | Named(path) => reading_at(scope, String.split(path, ~on='.'))
   }
-and is_unknown_at = (scope, path) =>
+and reading_at = (scope, path) =>
+  switch (scope, path) {
+  | ([], _)
+  | (_, []) => Declared
+  | ([Type(name, ty, fault), ...before], [t]) when String.equal(name, t) =>
+    switch (reading(before, ty), fault) {
+    | (Unspecified, _)
+    | (_, Too_many) => Unspecified
+    | (_, Wrong_type) => Text
+    | (_, Wrong_kind) => Type_function
+    | (meaning, Right | Missing) => meaning
+    }
+  | (
+      [Module({ name, typed, _ }, members, fault), ...before],
+      [m, ...[_, ..._] as rest],
+    )
+      when String.equal(name, m) =>
+    if (!typed || Poly.equal(fault, Too_many)) {
+      Unspecified;
+    } else {
+      /* A missing or non-module value supplies no definitions, but
+         its signature can still refer to an earlier disputed type. */
+      let members =
+        Poly.equal(fault, Right) ? members : without_faults(members);
+      reading_at(List.rev(members) @ before, rest);
+    }
+  | ([Value(_) | Type(_) | Module(_), ...before], _) =>
+    reading_at(before, path)
+  };
+
+/* Whether [ty] is of a missing type by whose name the module has another one, further
+   out: in `{ type T = [Int]; module X = { type U = T } }` a T that X lacks is [Int]
+   for U. That is an error too where the signature says something else of U. */
+let rec takes_another = (scope: list(member), ty: ty): bool =>
+  switch (ty) {
+  | Int
+  | Bool
+  | Implicit => false
+  | List(ty) => takes_another(scope, ty)
+  | Named(path) => takes_another_at(scope, String.split(path, ~on='.'))
+  }
+and takes_another_at = (scope, path) =>
   switch (scope, path) {
   | ([], _)
   | (_, []) => false
-  | ([Type(name, _, Too_many), ..._], [t]) when String.equal(name, t) =>
-    true
-  | ([Type(name, ty, _), ...before], [t]) when String.equal(name, t) =>
-    is_unknown(before, ty)
-  | (
-      [
-        Module({ name, _ }, _, Too_many) |
-        Module({ name, typed: false, _ }, _, _),
-        ..._,
-      ],
-      [m, _, ..._],
-    )
-      when String.equal(name, m) =>
-    true
+  | ([Type(name, ty, fault), ...before], [t]) when String.equal(name, t) =>
+    switch (fault) {
+    | Missing =>
+      List.exists(
+        before,
+        ~f=
+          fun
+          | Type(name, _, _) => String.equal(name, t)
+          | Value(_)
+          | Module(_) => false,
+      )
+    | Right => takes_another(before, ty)
+    | Too_many
+    | Wrong_type
+    | Wrong_kind => false
+    }
   | (
       [Module({ name, _ }, members, _), ...before],
       [m, ...[_, ..._] as rest],
     )
       when String.equal(name, m) =>
-    is_unknown_at(List.rev(members) @ before, rest)
+    takes_another_at(List.rev(members) @ before, rest)
   | ([Value(_) | Type(_) | Module(_), ...before], _) =>
-    is_unknown_at(before, path)
+    takes_another_at(before, path)
   };
 
-/* What a module's faults are to give, each once: a member of the wrong type at
-   its definition, and those that are missing at the module. Where the module
-   defines a type otherwise than its signature, a member may be of either, so
-   that the text of a wrong member may be right by the module's: its error is
-   then only [possible]. [around]: the members before the module, the nearest
-   first. */
+/* The original dispute must be marked. A dependent member may
+   fit the local reading, or have to fit the declared one, e.g. when
+   another field forces that reading of the whole submodule. Only
+   these further mismatches are optional. */
 type errors_of_faults = {
   certain: list(string),
   possible: list(string),
@@ -3555,38 +4125,29 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
     | Module(_)
     | Type(_) => false;
   let wrong = "\"\": ExpectationMismatch";
+  let mismatch = (name, term) =>
+    term ++ ": ModuleTypeMemberMismatch " ++ name;
   let none = {
     certain: [],
     possible: [],
   };
-  /* A disagreement can reach a member through any number of names.
-     For example, if A.T is disputed, so is B.U in { type U = A.T }.
-     Read declarations in their signature scope just as for generating
-     a value. Here each name says whether it could stand for String. */
-  let may_be_text = (texts, ty) =>
-    switch (ty) {
-    | Named(name) =>
-      List.Assoc.find(texts, name, ~equal=String.equal)
-      |> Option.value(~default=false)
-    | Int
-    | Bool
-    | Implicit
-    | List(_) => false
-    };
-  let read = (texts, ty, fault) =>
-    switch (fault) {
-    | Wrong_type => true
-    | Right
-    | Too_many => may_be_text(texts, ty)
-    | Missing
-    | Wrong_kind => false
-    };
-  let rec of_members = (~around, ~texts, members) => {
+  let error = (~possible=false, mark) =>
+    possible
+      ? {
+        ...none,
+        possible: [mark],
+      }
+      : {
+        ...none,
+        certain: [mark],
+      };
+  let rec of_members = (~around, members) => {
     let (_, errors) =
       List.fold_map(
         members,
-        ~init=(around, texts),
-        ~f=((scope, texts), member) => {
+        ~init=around,
+        ~f=(scope, member) => {
+          let meaning = reading(scope);
           let errors =
             switch (member) {
             /* One that the signature does not list is left out, as is one of a
@@ -3596,24 +4157,34 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
             /* Nothing is asked of its type. */
             | Value({ typed: false, _ }, _, _)
             | Module({ typed: false, _ }, _, _) => none
-            | Value(_, ty, Wrong_type) when is_unknown(scope, ty) => none
-            | Value(_, ty, Wrong_type) when may_be_text(texts, ty) => {
-                ...none,
-                possible: [wrong],
-              }
-            | Value(_, _, Wrong_type)
-            | Module(_, _, Wrong_type) => {
-                ...none,
-                certain: [wrong],
-              }
-            | Module(_, members, Right) =>
-              of_members(~around=scope, ~texts, members)
+            | Type(_, ty, Wrong_type | Wrong_kind)
+            | Value(_, ty, Wrong_type)
+                when Poly.equal(meaning(ty), Unspecified) => none
+            | Type(name, ty, Wrong_type) =>
+              error(
+                ~possible=Poly.equal(meaning(ty), Text),
+                mismatch(name, "String"),
+              )
+            | Type(name, ty, Wrong_kind) =>
+              error(
+                ~possible=Poly.equal(meaning(ty), Type_function),
+                mismatch(name, "a"),
+              )
+            /* An unapplied type function cannot fill a slot for a type. */
+            | Type(name, ty, Right)
+                when Poly.equal(meaning(ty), Type_function) =>
+              error(~possible=true, mismatch(name, ty_text(ty)))
+            | Type(name, ty, Right) when takes_another(scope, ty) =>
+              error(~possible=true, mismatch(name, ty_text(ty)))
+            | Value(_, ty, Wrong_type) =>
+              error(~possible=Poly.equal(meaning(ty), Text), wrong)
+            | Module(_, _, Wrong_type) => error(wrong)
+            | Module(_, members, Right) => of_members(~around=scope, members)
             | Value(_)
             | Module(_)
             | Type(_) => none
             };
-          let texts = declares(~read, texts, member) @ texts;
-          (([member, ...scope], texts), errors);
+          ([member, ...scope], errors);
         },
       );
     {
@@ -3626,12 +4197,12 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
       possible: List.concat_map(errors, ~f=errors => errors.possible),
     };
   };
-  of_members(~around=[], ~texts=[], members);
+  of_members(~around=[], members);
 };
 
-/* The errors at each term, each as often as it is there. Those on types are left
-   out: a module's types are not compared with the signature's yet, but one that
-   is missing may be named by another. */
+/* Count faults against a signature on the definitions themselves,
+   including a disagreement on a manifest type. Uses of a missing
+   member can have further lookup or kind errors. */
 let errors_by_term = (program: string): list(string) => {
   let seen = Hash_set.create((module Id));
   Id.Map.fold(
@@ -3640,13 +4211,7 @@ let errors_by_term = (program: string): list(string) => {
     ~f=(~key as _, ~data as info: Info.t, acc) => {
       let marks = Info.marks_of(info);
       let id = Info.id_of(info);
-      let on_type =
-        switch (Info.sort_of(info)) {
-        | Typ => true
-        /* Only types are left out. */
-        | _ => false
-        };
-      if (on_type || List.is_empty(marks) || Hash_set.mem(seen, id)) {
+      if (List.is_empty(marks) || Hash_set.mem(seen, id)) {
         acc;
       } else {
         Hash_set.add(seen, id);
@@ -3656,6 +4221,9 @@ let errors_by_term = (program: string): list(string) => {
           marks,
           ~f=
             fun
+            | Mark.ModuleTypeMemberMismatch({ name, _ }) =>
+              Some(term ++ ": ModuleTypeMemberMismatch " ++ name)
+            | _ when Poly.equal(Info.sort_of(info), Typ) => None
             /* On the label in a type's path, `T` in `M.T`. */
             | Mark.ModuleTypeMemberNotFound(_) => None
             | mark => Some(term ++ ": " ++ Mark.Variants.to_name(mark)),
@@ -3691,9 +4259,18 @@ let faults_are_errors =
         );
       let sorted = List.sort(~compare=String.compare);
       let found = sorted(found);
-      List.exists([certain, certain @ possible], ~f=expected =>
-        List.equal(String.equal, sorted(expected), found)
-      )
+      /* Each dependent field can take the local or the declared
+         reading independently, including inside a submodule. Check
+         multiplicities, since two fields can report the same mark. */
+      let rec includes = (marks, required) =>
+        switch (marks, required) {
+        | (_, []) => true
+        | ([], _) => false
+        | ([m, ...ms], [r, ...rs]) =>
+          includes(ms, String.equal(m, r) ? rs : required)
+        };
+      includes(found, sorted(certain))
+      && includes(sorted(certain @ possible), found)
       || QCheck.Test.fail_report(
            String.concat(
              ~sep="\n",
@@ -3706,6 +4283,38 @@ let faults_are_errors =
            ),
          );
     },
+  );
+
+let faults_apart =
+  List.map(
+    [
+      (
+        "What a module lacks does not change what is said of a member after it",
+        "{ module X : { let y : Int }; let m; let v : [m.T] }",
+        "{ let more = 1; module X = { let z = 1 }; let m = { type T = String }; let v = [1] }",
+        ["module: ModuleMissingMembers"],
+      ),
+      (
+        "A type that a module lacks can be another around it",
+        "{ type T = [Int]; module X : { type T = Bool; type U = T } }",
+        "{ type T = [Int]; module X = { type U = T } }",
+        ["T: ModuleTypeMemberMismatch U", "module: ModuleMissingMembers"],
+      ),
+    ],
+    ~f=((name, signature, body, expected)) =>
+    Alcotest.test_case(
+      name,
+      `Quick,
+      () => {
+        let program =
+          Printf.sprintf("(fun (m : %s) -> m)(%s)", signature, body);
+        Alcotest.(check(list(string)))(
+          program,
+          expected,
+          List.sort(errors_by_term(program), ~compare=String.compare),
+        );
+      },
+    )
   );
 
 /* A function that calls itself is analyzed more than once, at first for its type
@@ -3900,10 +4509,101 @@ let explicit_recursion = [
     Runs("(1, 0)"),
   ),
 ];
+/* A submodule by its path, and a family at a type of a submodule. */
+let paths_of_submodules = {
+  let a = "module A : { module N : { type T; let x : T } } = { module N = { type T = Int; let x = 1 } } in ";
+  let s = "{ type T = A.N.T; let x : T }";
+  let r = "type R(t) = { type T = t; let back : [R(t)] } in module A : { module N : { type T; let back : [R(T)] } } = { module N = { type T = Int; let back = [] } } in ";
+  let e = "type R(t) = { let x : t; let back : [R(t)] } in module A : { module E : { type T } } = { module E = { type T = Int } } in ";
+  [
+    line(
+      "a submodule as an argument",
+      a ++ "let f : " ++ s ++ " -> Int = fun _ -> 0 in f(A.N)",
+      Runs("0"),
+    ),
+    line(
+      "a submodule at an annotation",
+      a ++ "let y : " ++ s ++ " = A.N in 1",
+      Runs("1"),
+    ),
+    line(
+      "a submodule as a module",
+      a ++ "module B : " ++ s ++ " = A.N in 1",
+      Runs("1"),
+    ),
+    line(
+      "a submodule of a submodule at an annotation",
+      "module A : { module K : { module N : { type T; let x : T } } } = { module K = { module N = { type T = Int; let x = 1 } } } in let y : { type T = A.K.N.T; let x : T } = A.K.N in 1",
+      Runs("1"),
+    ),
+    line(
+      "a submodule whose type is not known to be Int",
+      a ++ "let f : { type T = Int; let x : T } -> Int = fun _ -> 0 in f(A.N)",
+      Errors([
+        "A.N: Expecting type { type T = Int; let x:T } but got inconsistent type { type T = A.N.T; let x:T }",
+      ]),
+    ),
+    line(
+      "a recursive signature and the same written out",
+      e
+      ++ "let f : (R(A.E.T) -> Int) -> { let x : A.E.T; let back : [R(A.E.T)] } -> Int = fun g -> g in 1",
+      Runs("1"),
+    ),
+    line(
+      "a recursive signature and the one of another type written out",
+      e
+      ++ "let f : (R(A.E.T) -> Int) -> { let x : Int; let back : [R(A.E.T)] } -> Int = fun g -> g in 1",
+      Errors([
+        "g: Expecting type { let x:Int; let back:[R(A.E.T)] } -> Int but got inconsistent type R(A.E.T) -> Int",
+      ]),
+    ),
+    line(
+      "a recursive signature expected of a submodule",
+      r ++ "let f : { module N : R(A.N.T) } -> Int = fun _ -> 0 in f(A)",
+      Runs("0"),
+    ),
+    line(
+      "a recursive signature of another type expected of a submodule",
+      r
+      ++ "module Z : { type T } = { type T = Int } in let f : { module N : R(Z.T) } -> Int = fun _ -> 0 in f(A)",
+      Errors([
+        "A: Expecting type { module N:R(Z.T) } but got inconsistent type { module N:{ type T = A.N.T; let back:[R(T)] } }",
+      ]),
+    ),
+  ];
+};
+
 let tests = (
   "Statics.ModuleDesign",
   design
   @ [
+    Alcotest.test_case(
+      "the recursive constructors of a module name it only in its scope (#2243)",
+      `Quick,
+      () => {
+        let exp =
+          read(
+            {|module M={type List= + Nil+Cons(Int,List)} in let y=M.Cons(0,M.Nil) in y|},
+          );
+        let map = Test_Statics_Prelude.statics(exp);
+        let ctx = Haz3lcore.ExpToSegment.result_context(exp, map);
+        Alcotest.(check(string))(
+          "in M's scope",
+          "M.Cons(0, M.Nil)",
+          value_of(~ctx, exp),
+        );
+        let result = value_of(exp);
+        let client =
+          "let xs : rec L -> + Nil + Cons(Int,L) = "
+          ++ result
+          ++ " in case xs | Cons(n,_) => n | Nil => 1 end";
+        Alcotest.(check(list(string)))(
+          client,
+          ["no error", "0"],
+          show_outcome(gives(~expected=Runs("0"), client)),
+        );
+      },
+    ),
     Alcotest.test_case(
       "a cast checks the declared type of a twice annotated member",
       `Quick,
@@ -3911,11 +4611,11 @@ let tests = (
         let cast = (first, second) =>
           value_of(
             read(
-              "type S1 = + B + A({ let x : "
+              "type S1 = + Other + A({ let x : "
               ++ first
-              ++ " }) in type S2 = + B + A({ let "
+              ++ " }) in type S2 = + Other + A({ let "
               ++ second
-              ++ " }) in let v : ? = (B : S1) in (v : S2)",
+              ++ " }) in let v : ? = (Other : S1) in (v : S2)",
             ),
           );
         List.iter(
@@ -3927,7 +4627,7 @@ let tests = (
               true,
               String.is_substring(failed, ~substring=":Bool"),
             );
-            Alcotest.(check(string))(decl, "B", cast("Bool", decl));
+            Alcotest.(check(string))(decl, "Other", cast("Bool", decl));
           },
         );
       },
@@ -3993,6 +4693,7 @@ let tests = (
       ]),
     ),
   ]
+  @ paths_of_submodules
   @ two_types
   @ [name_is_in_its_ascription, two_wrong_members, missing_of_two_types]
   @ [
@@ -4012,5 +4713,6 @@ let tests = (
   @ second_names
   @ module_lines
   @ faults_are_errors
+  @ faults_apart
   @ in_a_recursive_function,
 );

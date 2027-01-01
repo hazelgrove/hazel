@@ -1,4 +1,11 @@
+let only_itself = name =>
+  "The type "
+  ++ name
+  ++ " is only defined as itself. For a type without values, write "
+  ++ Language.BaseAtom.void_token;
+let comparison_stopped = "These two types may be equal. Hazel stopped comparing them. Use one definition for both.";
 let want_path = "A call in a type needs a stable path. Give this argument a name with let first";
+let constructor_path = "A constructor needs a module path. Give the module a name first.";
 open Language;
 open Poly;
 
@@ -23,8 +30,7 @@ module Print = {
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
   /* An outermost implicit `poly` is left out before a type is printed
-     (typ_among). Those of the types in a proposition show, as they can be all
-     that two `proof_of` types differ in. */
+     (typ_among). */
   let typ_settings = {
     ...settings,
     show_ascriptions: true,
@@ -86,8 +92,7 @@ module Print = {
           | None => [piece]
           }
         | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
-      /* A function in a proposition is in a projector, which the tags are not
-         looked for in. */
+      /* Expose any names inside projectors before looking for tags. */
       segment
       |> remove_projectors
       |> ZipperBase.MapPiece.of_segment(tagged)
@@ -217,24 +222,22 @@ let member_not_found_parts =
     }
   );
 
+let is_stopped = Typ.is_meet_stopped;
+
 let type_member_mismatch_parts =
-    (name, ~expected: Typ.t, ~actual: Typ.t): list(part) =>
-  switch (actual.term, expected.term) {
-  | (ProofOf(p), ProofOf(q)) when Grammar.equal_exp_t((_, _) => true, p, q) => [
-      Text("Type member "),
-      Code(name),
-      Text(" and its signature refer to different bindings in "),
-      Typ(actual),
-    ]
-  | _ => [
-      Text("Type member "),
-      Code(name),
-      Text(" is defined as "),
-      Typ(actual),
-      Text(" but its signature declares "),
-      Typ(expected),
-    ]
-  };
+    (~ctx, name, ~expected: Typ.t, ~actual: Typ.t): list(part) =>
+  [
+    Text("Type member "),
+    Code(name),
+    Text(" is defined as "),
+    Typ(actual),
+    Text(" but its signature declares "),
+    Typ(expected),
+  ]
+  @ (
+    is_stopped(ctx, [expected, actual])
+      ? [Text(". " ++ comparison_stopped)] : []
+  );
 
 let module_missing_members_parts = (names: list(Var.t)): list(part) => [
   Text("Module is missing members required by its signature: "),
@@ -303,44 +306,73 @@ let dot_on_type_parts = (~ctx, left, label): list(part) => {
   let name = Print.term(Typ(left));
   let field = Print.term(Label(label));
   let projected = Code(name ++ ".." ++ field);
+  let fallback = [
+    Code(name),
+    Text(" is a type. A single dot selects from a module value"),
+  ];
   /* A second dot helps only if this type supplies the requested
      entry. In particular a type variable need not be a tuple. */
-  switch (Typ.unfold_recursive(ctx, left), Label.name(label)) {
-  | (Some({ term: Prod(entries), _ }), Some(x))
+  switch (Typ.head(ctx, left), Label.name(label)) {
+  | ({ term: Prod(entries), _ }, Some(x))
       when Option.is_some(Typ.project_type(entries, x)) => [
       Code(name),
       Text(" is a type. Use "),
       projected,
     ]
-  | (Some({ term: Sig(s), _ }), Some(x))
-      when Option.is_some(Sig.find_type_def(Typ.sig_members(s), x)) =>
-    let example =
-      List.find_map(
-        Ctx.get_var_entries(ctx),
-        ~f=(v: Ctx.var_entry) => {
-          let x = TyVar.written(v.name);
-          Option.exists(Ctx.lookup_var(ctx, x), ~f=here =>
-            Id.equal(v.id, here.id)
-          )
-          && Typ.is_module(ctx, v.typ)
-          && Typ.equal_up_to_aliases(ctx, left, v.typ)
-            ? Some(x ++ "." ++ field) : None;
-        },
+  | ({ term: Sig(s), _ }, Some(x)) =>
+    let members = Typ.sig_members(~ctx, s);
+    let hidden = Typ.hidden_by(ctx, left, x);
+    switch (Typ.signature_selection(None, members, x)) {
+    | TypeStep =>
+      let example =
+        List.find_map(
+          Ctx.get_var_entries(ctx),
+          ~f=(v: Ctx.var_entry) => {
+            let x = TyVar.written(v.name);
+            Option.exists(Ctx.lookup_var(ctx, x), ~f=here =>
+              Id.equal(v.id, here.id)
+            )
+            && Typ.is_module(ctx, v.typ)
+            && Typ.equal_up_to_aliases(ctx, left, v.typ)
+              ? Some(x ++ "." ++ field) : None;
+          },
+        );
+      [
+        Code(name),
+        Text(" is a signature. Take "),
+        Code(field),
+        Text(" from a module with this signature"),
+      ]
+      @ Option.value_map(example, ~default=[], ~f=path =>
+          [Text(", for example "), Code(path)]
+        )
+      @ (
+        switch (hidden) {
+        | None => [
+            Text(". For the definition in the signature, use "),
+            projected,
+          ]
+        | Some(t) => [Text(". The signature hides type "), Code(t)]
+        }
       );
-    [
-      Code(name),
-      Text(" is a signature. Take "),
-      Code(field),
-      Text(" from a module with this signature"),
-    ]
-    @ Option.value_map(example, ~default=[], ~f=path =>
-        [Text(", for example "), Code(path)]
-      )
-    @ [Text(". For the definition in the signature, use "), projected];
-  | _ => [
-      Code(name),
-      Text(" is a type. A single dot selects from a module value"),
-    ]
+    | ModuleStep
+        when
+          Option.exists(Sig.find_value(members, x), ~f=Typ.is_module(ctx)) =>
+      switch (hidden) {
+      | None => [
+          Code(name),
+          Text(" is a signature. For the submodule's signature, use "),
+          projected,
+        ]
+      | Some(t) => [
+          Code(name),
+          Text(" is a signature. It hides type "),
+          Code(t),
+        ]
+      }
+    | ModuleStep => fallback
+    };
+  | _ => fallback
   };
 };
 
@@ -370,26 +402,21 @@ let module_member_is_type_parts = (name: Var.t): list(part) => [
 let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) => {
   /* fun_in reports the offending type, even through an alias, tuple,
      sum or list. A member may contain it several levels down. */
-  let kind =
-    switch (Typ.term_of(found.ty)) {
-    | ProofOf(_) => "proof"
-    | _ => "function"
-    };
   [Text("Values of type "), Typ(ty), Text(" cannot be compared: ")]
   @ (
     switch (found.members) {
     | [] when Typ.fast_equal(ty, found.ty) => [
-        Text(kind ++ "s have no equality"),
+        Text("functions have no equality"),
       ]
     | [] => [
-        Text("the " ++ kind ++ " type "),
+        Text("the function type "),
         Typ(found.ty),
         Text(" has no equality"),
       ]
     | members => [
         Text("the type of member "),
         Code(String.concat(~sep=".", members)),
-        Text(" includes the " ++ kind ++ " type "),
+        Text(" includes the function type "),
         Typ(found.ty),
         Text(", which has no equality"),
       ]
@@ -401,12 +428,22 @@ let member_not_found_string = (~ctx, what, not_found) =>
   string_of_parts(ctx, member_not_found_parts(what, not_found));
 
 let type_member_mismatch_string = (~ctx, name, ~expected, ~actual) =>
-  string_of_parts(ctx, type_member_mismatch_parts(name, ~expected, ~actual));
+  string_of_parts(
+    ctx,
+    type_member_mismatch_parts(~ctx, name, ~expected, ~actual),
+  );
 
 /* Why `syn` does not fit `ana`: how their tuple shapes differ, if they do,
    or else the two types. */
 let expectation_message =
-    (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): string =>
+    (
+      ~written_size=?,
+      ~is_undecided=false,
+      ctx: Ctx.t,
+      ~ana: Typ.t,
+      ~syn: Typ.t,
+    )
+    : string =>
   switch (
     LabeledTupleStaticsHelpers.shape_mismatch_message(
       ~written_size?,
@@ -416,7 +453,15 @@ let expectation_message =
     )
   ) {
   | Some(parts) => string_of_parts(ctx, parts)
+  | None when is_undecided || is_stopped(ctx, [ana, syn]) => comparison_stopped
   | None =>
+    /* Without a signature to compare to, either arm of a conditional
+       can supply this unexpected module. There is no preferred order.
+       Against a signature, keep the order in which the user supplied
+       its members. Other displays retain their own order too. */
+    let syn =
+      Typ.is_sig(syn) && !Typ.is_module(ctx, ana)
+        ? Typ.in_message_order(syn) : syn;
     let typ = Print.typ_among(ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
@@ -426,26 +471,20 @@ let expectation_message =
     |> with_unsaid(ctx, ~ana, [syn]);
   };
 
-/* What helps where a module has more members than are expected. */
-let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
-  Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn))
-  && (
-    !Typ.hides_members(ctx, ana)
-    || (
-      switch (Typ.head_sig(ctx, ana), Typ.head_sig(ctx, syn)) {
-      | (Some(want), Some(have)) =>
-        !
-          List.is_empty(
-            ModuleHelpers.missing_items(
-              ~ana_items=Sig.items(have),
-              Sig.items(want),
-            ),
-          )
-      | _ => false
-      }
-    )
-  );
-let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
+/* Suggest a signature only if writing it would resolve the mismatch. */
+let signature_hint = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t) =>
+  if (!Compare.does_fit(ModuleHelpers.fits(~seal=true, ctx, ~ana, syn))
+      || is_stopped(ctx, [ana, syn])) {
+    None;
+  } else if (Typ.hides_members(ctx, ana)) {
+    Some(
+      ". To hide a type, write the signature on the argument, as in f(A : { ... }). If f takes S, you can also write module B : S = A and call f(B)",
+    );
+  } else {
+    Some(
+      "; to leave out its other members, write the signature at the module, e.g. (m : S)",
+    );
+  };
 
 let hidden_type = (error: Mark.hidden_error) =>
   switch (error) {
@@ -454,13 +493,18 @@ let hidden_type = (error: Mark.hidden_error) =>
       "The module hides type %s. Use a comparison function it provides",
       name,
     )
+  | MemberKind(name, expected, actual) =>
+    prn(
+      "Type member %s has kind %s but its signature requires %s",
+      name,
+      TypKind.to_string(actual),
+      TypKind.to_string(expected),
+    )
   | SignatureOnly(name) =>
     prn(
       "The signature hides type %s. Select it through a module instead",
       name,
     )
-  | Unnamed(name) =>
-    prn("Type %s is hidden. Give its module a name with let first", name)
   | Escapes(path, owner) =>
     prn(
       "Type %s is hidden and %s goes out of scope here. Return it in a module together with %s",
@@ -469,15 +513,12 @@ let hidden_type = (error: Mark.hidden_error) =>
       owner,
     )
   | Dependent(path, owner) =>
-    prn("Type %s is hidden and %s goes out of scope here", path, owner)
+    prn(
+      "Type %s is hidden and %s goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+      path,
+      owner,
+    )
   };
-
-let proof_escapes = name =>
-  "This type mentions "
-  ++ name
-  ++ " in a proof, but "
-  ++ name
-  ++ " goes out of scope here";
 
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
@@ -501,6 +542,7 @@ let core_mark_string =
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
   | ExpectedSignatureName => "Expected a variable name in a signature"
+  | ExpectedTheoremName => "Not a valid theorem name"
   | UnexpectedLabelSort(_) => "Unexpected label sort"
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
@@ -508,19 +550,23 @@ let core_mark_string =
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
-  | ExpectationMismatch({ ana, syn, written_size }) =>
-    expectation_message(~written_size?, ctx, ~ana, ~syn)
-    ++ (fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
+  | CtrExtraArg(name) => prn("Constructor %s takes no argument", name)
+  | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
+    expectation_message(~written_size?, ~is_undecided, ctx, ~ana, ~syn)
+    ++ Option.value(signature_hint(ctx, ~ana, ~syn), ~default="")
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
-    let tys = Typ.of_source(tys);
-    prn(
-      "Expecting %s to have consistent types but got types: %s",
-      String.lowercase(Cls.elements_noun(cls)),
-      List.map(~f=Print.typ_among(ctx, tys), tys)
-      |> String.concat(~sep=", "),
-    )
-    |> with_unsaid(ctx, tys);
+    let tys = List.map(Typ.of_source(tys), ~f=Typ.in_message_order);
+    is_stopped(ctx, tys)
+      ? comparison_stopped
+      : prn(
+          "Expecting %s to have consistent types but got types: %s",
+          String.lowercase(Cls.elements_noun(cls)),
+          List.map(~f=Print.typ_among(ctx, tys), tys)
+          |> String.concat(~sep=", "),
+        )
+        |> with_unsaid(ctx, tys);
+  | HiddenType(error) => hidden_type(error)
   | NoMeet(wrap, _tys) =>
     let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
     switch (Typ.meet(ctx, ana, syn)) {
@@ -543,7 +589,6 @@ let core_mark_string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ProofEscapes(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -551,7 +596,6 @@ let core_mark_string =
   | ModuleTypeMemberMismatch(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
@@ -566,11 +610,11 @@ let core_mark_string =
   | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(_)
-  | HiddenType(_)
   | ModuleTypeMemberNotFound(_)
   | TypDotOnType(_)
   | TypWantModule(_)
   | TypEntryDependsOnItself(_)
+  | TypOnlyItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -604,7 +648,7 @@ let exp_mark_to_string =
     : string => {
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
-  | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
+  | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp | InApNth(_)) => "(internal)"
@@ -648,15 +692,9 @@ let exp_mark_to_string =
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
-  | BadTheorem(typ) =>
-    prn(
-      "Theorem pattern is not of the form p : t, got %s",
-      Print.typ_in(ctx, typ),
-    )
   | LabelNotFound(name, labels) =>
     string_of_parts(ctx, label_not_found_parts(name, labels))
   | HiddenType(error) => hidden_type(error)
-  | ProofEscapes(name) => proof_escapes(name)
   | ModuleMissingMembers(names) =>
     string_of_parts(ctx, module_missing_members_parts(names))
   | ModuleMemberNotFound(not_found) =>
@@ -690,6 +728,7 @@ let exp_mark_to_string =
   | TypDotOnType(_)
   | TypWantModule(_)
   | TypEntryDependsOnItself(_)
+  | TypOnlyItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -701,6 +740,8 @@ let exp_mark_to_string =
   | ExpectedConstructor
   | ExpectedSignatureName
   | CtrPatMissingArg(_) => "(internal)"
+  | ExpectedTheoremName
+  | CtrExtraArg(_)
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
@@ -776,9 +817,9 @@ let typ_mark_string =
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
+  | TypOnlyItself(name) => only_itself(name)
   | TypEntryDependsOnItself(ty) =>
     prn("The type of entry %s depends on itself", Print.typ_in(ctx, ty))
-  | ProofEscapes(name) => proof_escapes(name)
   | TypWantProduct(ty) =>
     string_of_parts(ctx, want_product_parts(~projection, ty))
   | HiddenType(name) => hidden_type(name)
@@ -814,8 +855,8 @@ let typ_mark_string =
       expected == 1 ? "" : "s",
       actual,
     )
-  | ExpectationMismatch({ ana, syn, written_size }) =>
-    expectation_message(~written_size?, ctx, ~ana, ~syn)
+  | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
+    expectation_message(~written_size?, ~is_undecided, ctx, ~ana, ~syn)
   | BadLabel(_) => "Invalid label"
   /* Not marks statics puts on a type. The marks on a label in it are on the
      label's own node. */
@@ -832,7 +873,6 @@ let typ_mark_string =
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
   | TPatShadowsType(_)
@@ -842,11 +882,13 @@ let typ_mark_string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | ModuleMissingMembers(_)
@@ -882,13 +924,11 @@ let sig_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ProofEscapes(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
   | ModuleTypeMemberMismatch(_)
@@ -909,6 +949,7 @@ let sig_mark_string: Mark.t => string =
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | TypEntryDependsOnItself(_)
+  | TypOnlyItself(_)
   | HiddenType(_)
   | ModuleTypeMemberNotFound(_)
   | TypDotOnType(_)
@@ -920,11 +961,13 @@ let sig_mark_string: Mark.t => string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | DuplicateLabel(_)
   | DuplicateVar(_) => "(static error)";
 
@@ -932,6 +975,7 @@ let tpat_mark_string: Mark.t => string =
   fun
   | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
   | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
+  | TypOnlyItself(name) => only_itself(name)
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
   | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
   | TPatParamNotAtAliasHead(name) =>
@@ -948,7 +992,6 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ProofEscapes(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -960,7 +1003,6 @@ let tpat_mark_string: Mark.t => string =
   | SigDuplicateMember(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
   | BadToken(_)
@@ -984,11 +1026,13 @@ let tpat_mark_string: Mark.t => string =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(_) => "(static error)";
@@ -1048,13 +1092,16 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   | InfoLabel({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
     | Some(IsMulti) => "Expected a single label"
+    | Some(TypWantPath) => constructor_path
+    | Some(ExpectedConstructor) => "Expected a constructor"
     | Some((HiddenType(_) | ModuleTypeMemberNotFound(_)) as m) =>
       typ_mark_string(ctx, m)
     | Some(m) =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
     }
-  /* So has a module's name. */
+  /* A module item and the name of a module or fact. */
+  | InfoHyp({ ctx, cls, _ })
   | InfoMPat({ ctx, cls, _ })
   | InfoMod({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
@@ -1091,6 +1138,7 @@ let term_string_of: Info.t => string =
   | InfoSig({ user_term, _ }) => Print.term(Sig(user_term))
   | InfoMPat({ user_term, _ }) => Print.term(MPat(user_term))
   | InfoLabel({ user_term, _ }) => Print.term(Label(user_term))
+  | InfoHyp({ user_term, _ }) => Print.term(Hyp(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

@@ -51,8 +51,8 @@ type compare_fun = {
 /* An abstract declaration needs the module that gives it identity. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type hidden_error =
-  | Unnamed(string)
   | SignatureOnly(string)
+  | MemberKind(string, TypKind.t, TypKind.t)
   | Escapes(string, string)
   | Dependent(string, string)
   | CompareHidden(string);
@@ -86,7 +86,6 @@ type t =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
-  | ProofEscapes(Var.t)
   | HiddenType(hidden_error)
   | ModuleMissingMembers(list(Var.t))
   /* `M.y` where the module has no value member y: on the label, while the
@@ -98,7 +97,6 @@ type t =
   | SigDuplicateMember(Sig.member)
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
-  | BadTheorem(Typ.t)
   | IsLivelitName({
       name: string,
       exp_t: Typ.t,
@@ -108,6 +106,8 @@ type t =
       syn: Typ.t,
       /* How many entries the marked tuple is written with, if it is one */
       written_size: option(int),
+      /* No difference was found, up to the limit (Compare.fits). */
+      is_undecided: bool,
     })
   | ModuleTypeMemberMismatch({
       name: Var.t,
@@ -173,6 +173,9 @@ type t =
       typ: Typ.t,
     })
   | TypEntryDependsOnItself(Typ.t)
+  /* On the name of a definition, or a `rec`, by its variable: it leads only back
+     to itself, so it is no type. */
+  | TypOnlyItself(string)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -180,11 +183,14 @@ type t =
   | FreeConstructor(Constructor.t)
   /* A constructor that takes an argument, used as a pattern without one */
   | CtrPatMissingArg(Constructor.t)
+  /* A nullary constructor applied to a value or pattern. */
+  | CtrExtraArg(Constructor.t)
   | CompareFun(compare_fun)
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
@@ -237,14 +243,12 @@ let syntax_mark: t => option(syntax_mark) =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ProofEscapes(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
   | ModuleTypeMemberMismatch(_)
@@ -269,16 +273,19 @@ let syntax_mark: t => option(syntax_mark) =
   | TypDotOnType(_)
   | TypWantModule(_)
   | TypEntryDependsOnItself(_)
+  | TypOnlyItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
@@ -292,6 +299,7 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   | Exp
   | Pat
   | Sig
+  | Hyp
   | MPat
   | Label =>
     switch (Option.bind(highest(marks), ~f=syntax_mark)) {

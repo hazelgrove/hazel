@@ -51,26 +51,33 @@ let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t =>
     );
   };
 
-/* Use union when the caller needs all the use sites of each name. */
-let union: list(t) => t = co_ctxs => {
-  List.fold_left(
-    ~f=
-      (acc, co_ctx) =>
-        List.fold_left(
-          ~f=
-            (acc, (name, entries)) =>
-              if (VarMap.contains(acc, name)) {
-                VarMap.update(acc, name, existing => existing @ entries);
-              } else {
-                VarMap.extend(acc, (name, entries));
-              },
-          ~init=acc,
-          co_ctx,
-        ),
-    ~init=VarMap.empty,
-    co_ctxs,
-  );
-};
+/* Use union when the caller needs all the use sites of each name.
+   Names in reverse order of first use, each name's uses in source order.
+   Index the groups for this union only. Looking up each name in the list
+   would take quadratic work at every let around a module's exports. */
+let union = (co_ctxs: list(t)): t =>
+  switch (List.concat(co_ctxs)) {
+  | ([] | [_]) as ctx => ctx
+  | [_, _, ..._] as bindings =>
+    module Index = Stdlib.Hashtbl;
+    let groups = Index.create(List.length(bindings));
+    let names = ref([]);
+    List.iter(bindings, ~f=((name, entries)) =>
+      switch (Index.find_opt(groups, name)) {
+      | Some(uses) => uses := [entries, ...uses^]
+      | None =>
+        let uses = ref([entries]);
+        Index.add(groups, name, uses);
+        names := [(name, uses), ...names^];
+      }
+    );
+    List.map(names^, ~f=((name, uses)) =>
+      switch (uses^) {
+      | [entries] => (name, entries)
+      | ([] | [_, _, ..._]) as many => (name, List.concat(List.rev(many)))
+      }
+    );
+  };
 
 /* For Info.program, collect just the names with empty use lists, sharing
    the very same list tail across successive calls so IncrEval.project

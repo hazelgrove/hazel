@@ -51,6 +51,7 @@ let terms_have_right_sorts =
     | Drv(_) => "Drv"
     | Mod(_) => "Mod"
     | Sig(_) => "Sig"
+    | Hyp(_) => "Hyp"
     | MPat(_) => "MPat"
     | Label(_) => "Label"
     | Any(_) => "Any";
@@ -69,6 +70,7 @@ let terms_have_right_sorts =
       ~f_tpat=see(tp => Grammar.TPat(tp)),
       ~f_mod=see(m => Grammar.Mod(m)),
       ~f_sig=see(s => Grammar.Sig(s)),
+      ~f_hyp=see(h => Grammar.Hyp(h)),
       ~f_mpat=see(mp => Grammar.MPat(mp)),
       ~f_label=see(l => Grammar.Label(l)),
       term,
@@ -339,28 +341,30 @@ let fuzz_parse =
 let programs_parse_right = () =>
   List.iter(
     [
-      QuickAndSlow.is_quick_run
-        ? "let f = fun x -> [x] in f(1)"
-        : "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
+      "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
       "?:1(",
       "{ ? !!! 1 }",
-      ...QuickAndSlow.is_quick_run
-           ? ["{ let x = 1 let y = 2 }", "1 : { let a let b }"]
-           : Array.to_list(programs),
+      "{ let x = 1 let y = 2 }",
+      "1 : { let a let b }",
+      ...Array.to_list(programs),
     ],
     ~f=s => {
-      let typed =
-        Haz3lcore.Zipper.unselect_and_zip(
-          ~erase_buffer=true,
-          Test_RoundtripFuzz.type_string("typed: " ++ s, s),
+      /* Each character typed has the statics of all before it made. The quick
+         run types the short programs, and reads the long ones only at once. */
+      if (!QuickAndSlow.is_quick_run || String.length(s) <= 24) {
+        let typed =
+          Haz3lcore.Zipper.unselect_and_zip(
+            ~erase_buffer=true,
+            Test_RoundtripFuzz.type_string("typed: " ++ s, s),
+          );
+        let (masks, completed) = Test_RoundtripFuzz.complete(typed);
+        check(
+          list(string),
+          "typed: " ++ s,
+          [],
+          parse_faults(~masks, completed),
         );
-      let (masks, completed) = Test_RoundtripFuzz.complete(typed);
-      check(
-        list(string),
-        "typed: " ++ s,
-        [],
-        parse_faults(~masks, completed),
-      );
+      };
       switch (Haz3lcore.Parser.to_segment(~root=Exp, s)) {
       | Some(seg) => check(list(string), s, [], parse_faults(seg))
       | None => Alcotest.fail("Failed to parse: " ++ s)
@@ -620,6 +624,7 @@ let any_sort_tag = (a: Language.Any.t): string =>
   | Drv(_) => "Drv"
   | Mod(_) => "Mod"
   | Sig(_) => "Sig"
+  | Hyp(_) => "Hyp"
   | MPat(_) => "MPat"
   | Label(_) => "Label"
   | Any(_) => "Any"
@@ -634,6 +639,7 @@ let concrete_sorts: list((Haz3lcore.Sort.t, string)) = [
   (Mod, "Mod"),
   (Sig, "Sig"),
   (MPat, "MPat"),
+  (Hyp, "Hyp"),
   (Label, "Label"),
 ];
 
@@ -770,8 +776,9 @@ let tests =
               let text = String.make(n, 'y') ++ " : (a=Int) ... B";
               exp_check(parens(parse_exp(text)), "(" ++ text ++ ")");
             },
+          /* Either side of the 100-character cut at each blank. */
           QuickAndSlow.is_quick_run
-            ? [80, 84, 90, 98, 100] : List.range(80, 101),
+            ? [84, 85, 88, 89, 96, 97, 98, 99] : List.range(80, 101),
         )
       ),
       /* Test_ParserPieces finds wrong splits, but not that text is split too
@@ -2086,10 +2093,13 @@ x",
               Option.is_none(Haz3lcore.MakeTerm.for_projection(seg)),
             );
           expect_some("Exp", "Exp", seg_of(Exp, "1 + 2"));
+          expect_some("Exp unit", "Exp", seg_of(Exp, "()"));
           expect_none("Exp bare tuple", seg_of(Exp, "1, 2"));
           expect_some("Pat", "Pat", seg_of(Pat, "x"));
+          expect_some("Pat unit", "Pat", seg_of(Pat, "()"));
           expect_none("Pat bare tuple", seg_of(Pat, "x, y"));
           expect_some("Typ", "Typ", seg_of(Typ, "Int"));
+          expect_some("Typ unit", "Typ", seg_of(Typ, "()"));
           expect_none("Typ bare prod", seg_of(Typ, "Int, Bool"));
           expect_some("Drv", "Drv", seg_of(Drv(Exp), "A"));
           expect_none("Drv bare tuple", seg_of(Drv(Exp), "A, B"));
@@ -2468,6 +2478,49 @@ x",
           );
           check_no_errors(
             "type Pair(a, b) = (a, b) in type Partial = Pair(^^fold(_), _) in let x : Partial(Int, Bool) = (1, true) in x",
+          );
+        },
+      ),
+      test_case(
+        "A constructor payload and its slots have their final types in TermMap",
+        `Quick,
+        () => {
+          open Language;
+          let z = AtOnce.zipper("type T = + Int(_, ^^fold(_)) in ?");
+          let Haz3lcore.MakeTerm.{ term, terms, _ } =
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let payload =
+            switch (term.term) {
+            | TyAlias(_, { term: Sum([Variant("Int", _, Some(t))]), _ }, _) => t
+            /* A rejected entry has no payload to inspect. */
+            | _ => fail(Exp.show(term))
+            };
+          let types =
+            switch (payload.term) {
+            | Prod([
+                Unlabeled(
+                  { term: Unknown(Hole(Invalid("_"))), _ } as slot,
+                ),
+                Unlabeled({ term: Projector(_, inner), _ } as folded),
+              ])
+                when Poly.equal(slot.term, inner.term) => [
+                payload,
+                slot,
+                folded,
+                inner,
+              ]
+            /* A plain and a folded underscore must both be invalid types. */
+            | _ => fail(Typ.show(payload))
+            };
+          let at_tile = (t: Language.Typ.t) =>
+            Id.Map.find_exn(terms, Typ.rep_id(t));
+          check(
+            Alcotest.list(
+              Alcotest.testable(Fmt.using(Any.show, Fmt.string), Poly.equal),
+            ),
+            "the editor sees the parsed types",
+            List.map(types, ~f=t => Grammar.Typ(t)),
+            List.map(types, ~f=at_tile),
           );
         },
       ),

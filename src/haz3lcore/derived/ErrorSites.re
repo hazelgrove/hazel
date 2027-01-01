@@ -70,6 +70,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
@@ -116,6 +117,7 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
@@ -158,3 +160,17 @@ let drawn =
     }
   )
   |> List.dedup_and_sort(~compare=Id.compare);
+
+/* The marks on `ids` that the projector `id` folds away: shown at it, but
+   on syntax it hides. */
+let folded_into =
+    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t, ids)
+    : list(Id.t) =>
+  List.filter(ids, ~f=error =>
+    !Id.equal(error, id)
+    && Option.equal(
+         Id.equal,
+         located(~info_map, ~measured, error),
+         Some(id),
+       )
+  );

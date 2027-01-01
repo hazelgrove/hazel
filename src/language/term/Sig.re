@@ -74,7 +74,7 @@ type reading =
   | Member(member)
   /* A hole or invalid piece where the member would be named. */
   | Incomplete
-  /* A `let` whose pattern is not a name, `let (a, b) : (Int, Int)`. */
+  /* A declaration whose pattern is not a name, `let (a, b) : (Int, Int)`. */
   | NotAName;
 
 /* What a `let` item names: a variable, with its id and annotation. The name is
@@ -82,15 +82,16 @@ type reading =
 type named =
   | Name(Var.t, Id.t, option(TermBase.Typ.t))
   | Unnamed(reading);
+let annotated_name = (name, ty) =>
+  switch (name) {
+  | Name(x, id, _) => Name(x, id, Some(ty))
+  | Unnamed(_) as none => none
+  };
 let rec name_in_pat = (p: TermBase.Pat.t): named =>
   switch (p.term) {
   | Parens(p)
   | Projector(_, p) => name_in_pat(p)
-  | Asc(p, ty) =>
-    switch (name_in_pat(p)) {
-    | Name(x, id, _) => Name(x, id, Some(ty))
-    | Unnamed(_) as none => none
-    }
+  | Asc(p, ty) => annotated_name(name_in_pat(p), ty)
   | Var(x) => Name(x, IdTagged.rep_id(p), None)
   | EmptyHole
   | MultiHole(_)
@@ -98,36 +99,42 @@ let rec name_in_pat = (p: TermBase.Pat.t): named =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => Unnamed(NotAName)
   };
-let read_pat = (p: TermBase.Pat.t): reading =>
+/* Parameters belong on a definition. In a signature the type of a
+   function is the annotation of its name. */
+let rec name_in_mpat = (mp: TermBase.MPat.t): named =>
+  switch (mp.term) {
+  | Var(x) => Name(x, IdTagged.rep_id(mp), None)
+  | Asc(inner, ty) => annotated_name(name_in_mpat(inner), ty)
+  | Arguments(_)
+  | TypeParams(_) => Unnamed(NotAName)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => Unnamed(Incomplete)
+  };
+let not_a_name = p =>
   switch (name_in_pat(p)) {
+  | Unnamed(NotAName) => true
+  | _ => false
+  };
+let read_name = (name: named): reading =>
+  switch (name) {
   | Name(x, _, ty) =>
     Member(Val(x, Option.value(ty, ~default=Build.Typ.unknown(Internal))))
   | Unnamed(reading) => reading
   };
 
-let read_mpat = (mp: TermBase.MPat.t): reading =>
-  switch (mp.term) {
-  | Var(x) => Member(Val(x, Build.Typ.unknown(Internal)))
-  | Asc(inner, ty) =>
-    switch (MPat.name(inner)) {
-    | Some(x) => Member(Val(x, ty))
-    | None => Incomplete
-    }
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => Incomplete
-  };
-
 let read_item = (item: t): reading =>
   switch (item.term) {
-  | SigLet(p) => read_pat(p)
-  | SigModule(mp) => read_mpat(mp)
+  | SigLet(p) => read_name(name_in_pat(p))
+  | SigModule(mp) => read_name(name_in_mpat(mp))
   | SigType({ term: Var(name), _ }, Some(ty)) =>
     Member(TypeManifest(TyVar.written(name), ty))
   | SigType(tp, None) =>
@@ -150,8 +157,20 @@ let member_of_item = (item: t): option(member) =>
   | NotAName => None
   };
 
-let members = (items: list(t)): list(member) =>
-  List.filter_map(~f=member_of_item, items);
+let members = {
+  let cache = ObjectTable.create();
+  (items: list(t)) => (
+    switch (items) {
+    | [] => []
+    | [item] => Option.to_list(member_of_item(item))
+    | [_, _, ..._] =>
+      ObjectTable.find_or_add(cache, items, () =>
+        List.filter_map(~f=member_of_item, items)
+      )
+    }:
+      list(member)
+  );
+};
 
 /* Values (including modules) and types have separate names. A whole
    item hole can be either, a hole for a name can be just one. */
@@ -305,20 +324,21 @@ let item_of_member = (m: member): t =>
 
 /* The value that an item declares, and the id of the pattern that names it: a
    program's module keeps that in its signature, and not the item's. */
-let declared_value = (item: t): option((Var.t, Id.t)) =>
-  switch (item.term) {
-  | SigLet(p) =>
-    switch (name_in_pat(p)) {
+let declared_value = (item: t): option((Var.t, Id.t)) => {
+  let value =
+    fun
     | Name(x, id, _) => Some((x, id))
-    | Unnamed(_) => None
-    }
-  | SigModule(mp) => Option.both(MPat.name(mp), MPat.name_id(mp))
+    | Unnamed(_) => None;
+  switch (item.term) {
+  | SigLet(p) => value(name_in_pat(p))
+  | SigModule(mp) => value(name_in_mpat(mp))
   | SigType(_)
   | SigHole(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
   };
+};
 
 let value_name_id = (items: list(t), name: Var.t): option(Id.t) =>
   List.filter_map(items, ~f=declared_value)
@@ -359,10 +379,12 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     | Wild
     | Atom(_)
     | ListLit(_)
+    | Qualified(_)
     | Constructor(_)
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_) => p
     };
   let mpat_map = (mp: TermBase.MPat.t): TermBase.MPat.t =>
@@ -376,6 +398,8 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
       | Some(ty) => Build.MPat.asc(mp, ty)
       | None => mp
       }
+    | Arguments(_)
+    | TypeParams(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => mp
@@ -457,43 +481,56 @@ let declares_type = (item: t) =>
   | MultiHole(_) => false
   };
 
-let declarations = (items: list(t)): list((t, option((string, TyVar.t)))) =>
-  List.folding_map(items, ~init=[], ~f=(declared, item) =>
-    switch (declared_by(item)) {
-    | Some((written, _) as declares)
-        when
-          !
-            List.mem(
-              declared,
-              (declares_type(item), written),
-              ~equal=[%derive.eq: (bool, string)],
-            ) => (
-        [(declares_type(item), written), ...declared],
-        (item, Some(declares)),
+module Index = Stdlib.Hashtbl;
+
+let declarations = (items: list(t)): list((t, option((string, TyVar.t)))) => {
+  let declared = Index.create(List.length(items));
+  List.map(
+    items,
+    ~f=item => {
+      let first =
+        Option.filter(
+          declared_by(item),
+          ~f=((written, _)) => {
+            let key = (declares_type(item), written);
+            if (Index.mem(declared, key)) {
+              false;
+            } else {
+              Index.add(declared, key, ());
+              true;
+            };
+          },
+        );
+      (item, first);
+    },
+  );
+};
+
+/* Every dot on the same module can offer the same names. */
+let names = project => {
+  let cache = ObjectTable.create();
+  ms =>
+    switch (ms) {
+    | [] => []
+    | [_, ..._] =>
+      ObjectTable.find_or_add(cache, ms, () =>
+        List.filter_map(ms, ~f=project)
       )
-    | Some(_)
-    | None => (declared, (item, None))
-    }
+    };
+};
+let value_names =
+  names(
+    fun
+    | Val(x, _) => Some(x)
+    | TypeAbstract(_)
+    | TypeManifest(_) => None,
   );
-
-let value_names = (ms: list(member)): list(Var.t) =>
-  List.filter_map(
-    ~f=
-      fun
-      | Val(x, _) => Some(x)
-      | TypeAbstract(_)
-      | TypeManifest(_) => None,
-    ms,
-  );
-
-let type_names = (ms: list(member)): list(Var.t) =>
-  List.filter_map(
-    ~f=
-      fun
-      | TypeAbstract(x, _)
-      | TypeManifest(x, _) => Some(x)
-      | Val(_) => None,
-    ms,
+let type_names =
+  names(
+    fun
+    | TypeAbstract(x, _)
+    | TypeManifest(x, _) => Some(x)
+    | Val(_) => None,
   );
 
 /* Whether two members are the same name of the same kind: values and
@@ -510,27 +547,121 @@ let same_kind = (a: member, b: member) =>
   | (TypeManifest(_) | TypeAbstract(_), Val(_)) => false
   };
 
-let find_value = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
-  List.find_map(
-    ~f=
-      fun
-      | Val(x, ty) when String.equal(x, name) => Some(ty)
-      | Val(_)
-      | TypeAbstract(_)
-      | TypeManifest(_) => None,
-    ms,
-  );
+/* A member has one meaning. A declaration without a definition is
+   still present, with the identity of the value we selected it from.
+   A signature alone supplies no such value. */
+type meaning =
+  | Manifest(TermBase.Typ.t)
+  | Abstract(option(TermBase.Typ.t), Var.t, list(TermBase.TPat.t))
+  | Missing;
 
-let find_type_def = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
-  List.find_map(
-    ~f=
-      fun
-      | TypeManifest(x, ty) when String.equal(x, name) => Some(ty)
-      | Val(_)
-      | TypeAbstract(_)
-      | TypeManifest(_) => None,
-    ms,
-  );
+let root = (kind: Grammar.selection, name): Grammar.member_root =>
+  switch (kind) {
+  | ModuleStep => ValueRoot(name)
+  | TypeStep => TypeRoot(name)
+  };
+let key = (m: member): Grammar.member_root =>
+  switch (m) {
+  | Val(x, _) => ValueRoot(x)
+  | TypeManifest(x, _)
+  | TypeAbstract(x, _) => TypeRoot(x)
+  };
+
+let meaning = (~owner=?, m): meaning =>
+  switch (m) {
+  | Some(Val(_, ty) | TypeManifest(_, ty)) => Manifest(ty)
+  | Some(TypeAbstract(x, params)) => Abstract(owner, x, params)
+  | None => Missing
+  };
+
+/* Keep the first declaration in each namespace. For a closed signature
+   the immutable list is the key, independent of the selecting path. */
+let enter = (index, m) => {
+  let k = key(m);
+  if (!Index.mem(index, k)) {
+    Index.add(index, k, m);
+  };
+};
+let lookup = {
+  let indices = ObjectTable.create();
+  let index = ms => {
+    let table = Index.create(List.length(ms));
+    List.iter(ms, ~f=enter(table));
+    table;
+  };
+  (~owner=?, ms, k) =>
+    switch (ms) {
+    | [] => Missing
+    /* Checking a few names directly is cheaper than hashing the
+       roots. Look in declaration order, just as the index does. */
+    | [_]
+    | [_, _]
+    | [_, _, _] =>
+      meaning(
+        ~owner?,
+        List.find(ms, ~f=m => Grammar.equal_member_root(key(m), k)),
+      )
+    | [_, _, _, _, ..._] =>
+      let table = ObjectTable.find_or_add(indices, ms, () => index(ms));
+      meaning(~owner?, Index.find_opt(table, k));
+    };
+};
+
+/* Force only the declarations a lookup needs. Reading Next in
+   { module Next : R; type U = ... Next.U ... } must not ask for U.
+   The index of an item limits its view to the prefix before it. */
+type prefix = {
+  items: Lazy.t(list(t)),
+  lookup: Grammar.member_root => meaning,
+};
+let read_in_order = (items, ~f) => {
+  let table = Index.create(List.length(items));
+  let read = (before, k) =>
+    switch (Index.find_opt(table, k)) {
+    | Some((pos, m)) when pos < before => Lazy.force(m)
+    | _ => Missing
+    };
+  let each =
+    List.mapi(
+      items,
+      ~f=(pos, item) => {
+        let result = lazy(f(read(pos), item));
+        Option.iter(
+          member_of_item(item),
+          ~f=m => {
+            let k = key(m);
+            if (!Index.mem(table, k)) {
+              let m = lazy(meaning(member_of_item(Lazy.force(result))));
+              Index.add(table, k, (pos, m));
+            };
+          },
+        );
+        result;
+      },
+    );
+  {
+    items: lazy(List.map(each, ~f=Lazy.force)),
+    lookup: read(Int.max_value),
+  };
+};
+
+let definition =
+  fun
+  | Manifest(ty) => Some(ty)
+  | Abstract(_)
+  | Missing => None;
+
+let find_value = (ms, name) => definition(lookup(ms, ValueRoot(name)));
+let find_type_def = (ms, name) => definition(lookup(ms, TypeRoot(name)));
+let present = (ms, root) =>
+  switch (lookup(ms, root)) {
+  | Missing => false
+  | Manifest(_)
+  | Abstract(_) => true
+  };
+
+let has_type = (ms, name) => present(ms, TypeRoot(name));
+let contains = (ms, m) => present(ms, key(m));
 
 let has_hidden = items =>
   List.exists(items, ~f=(item: t) =>
@@ -557,24 +688,3 @@ let realize = (items, ~by) =>
     : items;
 
 let hidden_kind = params => TypKind.of_param_count(List.length(params));
-
-let hidden_params = (ms: list(member), name) =>
-  List.find_map(
-    ms,
-    ~f=
-      fun
-      | TypeAbstract(x, params) when String.equal(x, name) => Some(params)
-      | TypeAbstract(_)
-      | TypeManifest(_)
-      | Val(_) => None,
-  );
-
-let has_type = (ms: list(member), name) =>
-  List.exists(
-    ms,
-    ~f=
-      fun
-      | TypeManifest(x, _)
-      | TypeAbstract(x, _) => String.equal(x, name)
-      | Val(_) => false,
-  );

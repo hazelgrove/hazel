@@ -166,6 +166,7 @@ let rows_of: family => list(row) =
     ]
   | Dot => [
       mk_infix(Exp, ~r=Label, P.dot),
+      mk_infix(Pat, ~l=Exp, ~r=Label, P.dot),
       mk_infix(Typ, ~r=Label, P.type_dot),
       mk_infix(Drv(Exp), P.dot),
     ]
@@ -207,11 +208,13 @@ let rows_of: family => list(row) =
   | ApEmpty => [
       mk_post_c(LT, P.ap, Exp, []),
       mk_post_c(LT, P.ap, Pat, []),
+      mk_post_c(LT, P.ap, MPat, []),
       mk_post_c(LT, P.ap, Drv(Exp), []),
     ]
   | Ap => [
       mk_post_c(LT, P.ap, Exp, [Exp]),
       mk_post_c(LT, P.ap, Pat, [Pat]),
+      mk_post_c(LT, P.ap, MPat, [Pat]),
       mk_post_c(LT, P.type_sum_ap, Typ, [Typ]),
       /* parameterized alias head: `type T(a, b) = …` */
       mk_post_c(LT, P.ap, TPat, [TPat]),
@@ -221,11 +224,11 @@ let rows_of: family => list(row) =
   | ApExpTyp => [
       mk_post_c(L, P.ap, Exp, [Typ]),
       mk_post_c(L, P.type_sum_ap, Typ, [Typ]),
+      mk_post_c(L, P.ap, Pat, [TPat]),
+      mk_post_c(L, P.ap, MPat, [TPat]),
     ]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
-  | ProofOf => [mk_op_c(L, Typ, [Exp])]
-  | ProofObject => [mk_op_c(L, Exp, [Exp])]
   | HintedTest => [mk_op_c(L, Exp, [Exp, Exp])]
   | Fun => [
       mk_pre_c(L, P.fun_, Exp, [Pat]),
@@ -305,7 +308,7 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.let_, Drv(Exp), [Drv(Pat), Drv(Exp)]),
       mk_pre_c(L, P.let_, Exp, [Pat, Exp]),
     ]
-  | Theorem => [mk_pre_c(L, P.let_, Exp, [Pat, Exp])]
+  | Theorem => [mk_pre_c(L, P.let_, Exp, [Hyp, Exp])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
@@ -581,6 +584,12 @@ let infix_delimiter_prefix_molds: list(Mold.t) = [
   Mold.mk_bin(Precedence.concave_grout, Drv(Typ), []),
   Mold.mk_bin(Precedence.concave_grout, Drv(TPat), []),
 ];
+let concave_hole_molds =
+  infix_delimiter_prefix_molds
+  @ [
+    Mold.mk_bin(Precedence.concave_grout, Mod, []),
+    Mold.mk_bin(Precedence.concave_grout, Sig, []),
+  ];
 let is_infix_delimiter_prefix_mold = (m: Mold.t): bool =>
   List.mem(infix_delimiter_prefix_molds, m, ~equal=Mold.equal);
 
@@ -616,7 +625,7 @@ let is_ambiguous_polymorph: Token.t => bool = {
 
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   fun
-  | Var => (Token.is_var, [op(Exp), op(Pat)])
+  | Var => (Token.is_var, [op(Exp), op(Pat), op(Hyp)])
   | InfixDelimiterPrefix => (
       is_infix_delimiter_op_prefix,
       infix_delimiter_prefix_molds,
@@ -633,6 +642,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(MPat),
         op(Mod),
         op(Sig),
+        op(Hyp),
       ],
     )
   | ImplicitHoleMarker => (
@@ -647,6 +657,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(MPat),
         op(Mod),
         op(Sig),
+        op(Hyp),
       ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
@@ -655,10 +666,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
      grout it stands for. Those are the delimiter-prefix backup molds;
      Piece.is_infix_delimiter_op_prefix also checks the token, so a
      `⧖` tile is not mistaken for a pending delimiter. */
-  | ConcaveHoleMarker => (
-      Token.is_concave_hole_marker,
-      infix_delimiter_prefix_molds,
-    )
+  | ConcaveHoleMarker => (Token.is_concave_hole_marker, concave_hole_molds)
   | LLMHole => (
       Token.is_llm_hole,
       [op(Exp), op(Pat), op(Typ), op(TPat), op(Label), op(MPat)],
@@ -1240,9 +1248,8 @@ let classify_label = (sort: Sort.t, label: FormLabel.t): (t, Sort.t) => {
  * segment (Segment.parenthesize). classify_label can't be used for
  * this: parenthesization must always produce the Parens form, and at
  * Drv(Exp)/Drv(Pat) classify_label finds the Ap form first (see
- * same_label_rank). Sorts with no registered paren row (Rul, Mod,
- * Sig, MPat, Any, remaining Drv) do fall back to classify_label:
- * (Parens, Any) with the op fallback mold. */
+ * same_label_rank). At a sort with no grouping form the same
+ * fallback applies even if the sort has an application form. */
 let parens_form = (sort: Sort.t): (t, Sort.t) =>
   switch (sort) {
   | Exp
@@ -1253,7 +1260,7 @@ let parens_form = (sort: Sort.t): (t, Sort.t) =>
   | Drv(Exp)
   | Drv(Pat)
   | Drv(Typ) => (Compound(Parens), sort)
-  | _ => classify_label(sort, Token.tuple_lbl)
+  | _ => (Compound(Parens), Sort.Any)
   };
 
 let remold_candidates =

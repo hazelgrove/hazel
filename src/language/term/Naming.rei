@@ -51,9 +51,3 @@ let defining: (Ctx.t, TyVar.t) => Ctx.t;
 let show:
   (~ctx: Ctx.t=?, list(Typ.t), Typ.t) =>
   (Typ.t, Util.Id.Map.t(Typ.shown_var));
-
-/* A spelling for this very module in a proposition. It must read
-   back as the same checked path, including the site of the owner. */
-let module_spelling:
-  (~fuel: int=?, ~preferred: TermBase.Exp.t=?, Ctx.t, Typ.t) =>
-  option(TermBase.Exp.t);

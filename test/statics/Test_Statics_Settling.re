@@ -318,6 +318,7 @@ let other_marks_on_a_typ =
              | InfoTPat(_)
              | InfoMod(_)
              | InfoSig(_)
+             | InfoHyp(_)
              | InfoMPat(_)
              | InfoLabel(_)
              | Secondary(_) => false
@@ -349,7 +350,6 @@ let other_marks_on_a_typ =
           LabelNotFound("a", []),
           BadOperator("+"),
           BadLivelitModel(ty),
-          BadTheorem(ty),
           IsLivelitName({
             name: "x",
             exp_t: ty,
@@ -362,6 +362,7 @@ let other_marks_on_a_typ =
           IsDeferral(InAp),
           FreeConstructor("A"),
           CtrPatMissingArg("A"),
+          CtrExtraArg("A"),
           CompareFun({
             ty,
             found: {
@@ -373,6 +374,7 @@ let other_marks_on_a_typ =
           Redundant,
           ExpectedConstructor,
           ExpectedSignatureName,
+          ExpectedTheoremName,
           IsMulti,
           DuplicateVar("x", ty),
           ModuleMissingMembers(["x"]),
@@ -480,6 +482,10 @@ let fixes = [
 let tests = (
   "Statics.Settling",
   [
+    self_typed(
+      "A call keeps the dot in its argument when a manifest member unfolds",
+      "type H={type T;type V=T} in fun (a:{let i:H}, f:H->H) -> let _=([]:[f(a.i).V]) in 0",
+    ),
     test_case(
       "A ? expected to be a function counts as one for auto-probing",
       `Quick,
@@ -1006,13 +1012,12 @@ let tests = (
     ),
     marks_by_sort(
       "A base-type binder renamed under another of that name is still marked whole",
-      "let x : poly Int -> Bool = (? : poly Int -> proof_of let f : poly a -> a = (? : poly Int -> Int) in true end) in x",
+      "let x : poly Int -> Bool = (? : poly Int -> poly Int -> Int) in x",
       [
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
-        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f:(poly a -> a) = (?:(poly Int -> Int)) in\ntrue end",
-        "Typ: Expecting type poly a -> a but got inconsistent type poly Int -> Int",
+        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> poly Int -> Int",
       ],
     ),
     one_mark_on_typ(
@@ -1071,6 +1076,7 @@ let tests = (
                     ana: { term: Var(ana_var), _ },
                     syn: { term: Atom(String), _ },
                     written_size: None,
+                    is_undecided: false,
                   }),
                 ],
               _,
@@ -1158,18 +1164,18 @@ let tests = (
     ),
     marks_by_sort(
       "A sum with an entry that is not a constructor is marked whole",
-      "let x : (A + B(Int)) = (? : (A + B(String) + Int)) in x",
+      "let x : (A + B(Int)) = (? : (A + B(String) + [Int])) in x",
       [
-        "Typ: Expected a constructor, found type Int",
-        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String) + Int",
+        "Typ: Expected a constructor, found type [Int]",
+        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String) + [Int]",
       ],
     ),
     marks_by_sort(
       "A recursive type whose binder is named after a base type is marked whole",
-      "let x : rec u -> u = (? : rec Int -> Int) in x",
+      "let x : rec u -> [u] = (? : rec Int -> Int) in x",
       [
         "TPat: Can't shadow type Int",
-        "Typ: Expecting type rec u -> u but got inconsistent type rec Int -> Int",
+        "Typ: Expecting type rec u -> [u] but got inconsistent type rec Int -> Int",
       ],
     ),
     one_mark_on_typ(
@@ -1298,30 +1304,95 @@ let tests = (
       "type T = A(Int) + B in case A(1) | A(x) => x | B => 0 end",
       [],
     ),
+    marked_once(
+      "A nullary constructor of the expected sum, applied, is marked once",
+      "let x : + U = U(3) in 1",
+      "Constructor U takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor of the expected family, applied, is marked once",
+      "type T(a) = N + S(a) in let x : T(Int) = N(3) in 1",
+      "Constructor N takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor of the matched sum, applied, is marked once",
+      "module M = { type T = + A } in fun (x : M.T) -> case x | A(n) => 1 end",
+      "Constructor A takes no argument",
+    ),
+    marked_once(
+      "A deferred constructor keeps its expected payload",
+      "(Some(_) : Bool -> Option(Int))",
+      "Expecting type Bool -> Option(Int) but got inconsistent type Int -> Option(Int)",
+    ),
+    marked_once(
+      "A supplied field of a deferred constructor is checked at its instance",
+      "type T(a) = + B((a,a)) in let f : Int -> T(Int) = B(true,_) in f(0)",
+      "Expecting type Int but got inconsistent type Bool",
+    ),
+    marked_once(
+      "An explicitly instantiated nullary constructor cannot be deferred",
+      "None@<Int>(_)",
+      "Constructor None takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor given its types and applied is marked once",
+      "(None@<Int>)(3)",
+      "Constructor None takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor given too many types and applied is not marked for the argument",
+      "None@<Int, Int>(3)",
+      "The polymorphic value takes 1 type argument, got 2",
+    ),
+    marked_once(
+      "A module of a constructor's looks, given a type and applied, is no function",
+      "module M = typfun a -> 1 in M@<Int>(3)",
+      "Expecting type ? -> ? but got inconsistent type Int",
+    ),
+    marked_once(
+      "A nullary constructor in parentheses, partially applied, is marked once",
+      "let x : + U = (U)(_) in 1",
+      "Constructor U takes no argument",
+    ),
+    marked_once(
+      "An unapplied constructor where a function of two arguments is expected does not fit",
+      "let f : Int -> Int -> (+ S(Int)) = S in 1",
+      "Expecting type Int -> Int -> (+ S(Int)) but got inconsistent type Int -> (+ S(Int))",
+    ),
+    marked_once(
+      "Parentheses around an applied term that is no function do not repeat its mark",
+      "(1)(2)",
+      "Expecting type ? -> ? but got inconsistent type Int",
+    ),
+    marked_once(
+      "A nullary constructor where a function is expected does not fit",
+      "let f : Int -> (+ U) = U in 1",
+      "Expecting type Int -> (+ U) but got inconsistent type (+ U)",
+    ),
     marks_by_sort(
       "An applied nullary constructor pattern is marked on its head and matches as a hole",
       "type T = A(Int) + B in case B | B(x) => 1 | A(y) => y end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "A constructor in the scrutinee's module is known even with an extra argument",
       "module M = { type T = + B } in case (? : M.T) | B(_) => 1 end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type M.T"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "An outer constructor with a payload cannot take a nullary pattern's place",
       "type U = + B(Int) in module M = { type T = + B } in case (? : M.T) | (B)(_) => 1 end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type M.T"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "An outer constructor with a payload cannot take a nullary expression's place",
       "type U = + B(Int) in module M = { type T = + B } in let x : M.T = B(1) in x",
-      ["Exp: Expecting type ? -> ? but got inconsistent type M.T"],
+      ["Exp: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "A folded constructor of an anonymous sum is known even with an extra argument",
       "case (? : (+ B)) | ^^fold(B)(_) => 1 end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type (+ B)"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "A nullary constructor in an expected result type is known even at an arrow",
@@ -1336,12 +1407,12 @@ let tests = (
     marks_by_sort(
       "Parentheses around a nullary constructor head do not repeat its mark",
       "type T = A(Int) + B in case B | ((B))(x) => 1 | A(y) => y end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "A folded nullary constructor head is marked once and matches as a hole",
       "type T = A(Int) + B in case B | ^^fold(B)(x) => 1 end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+      ["Pat: Constructor B takes no argument"],
     ),
     marks_by_sort(
       "A parenthesized free constructor head still matches as a hole",
@@ -1565,7 +1636,7 @@ let tests = (
       {|type T = A(Int, Bool) + B(T) in let x : T = fix (x : (+ A(String, ?) + B(?))) -> A("s", "no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
-        "Typ: Expecting type T but got inconsistent type + A(String, ?) + B(?)",
+        "Typ: Expecting type Int but got inconsistent type String",
       ],
     ),
     marks_by_sort(
@@ -1862,6 +1933,7 @@ let tests = (
       | InfoTPat(_)
       | InfoMod(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | InfoLabel(_)
       | Secondary(_) => None
@@ -1944,10 +2016,10 @@ let tests = (
       T.(poly(TP.var("b"), prod([bool(), var("b")]))),
     ),
     refines(
-      "Refinement reaches the body of a recursive type, under the binder syn is written with",
+      "Refinement goes through a recursive type by its head",
       ~ana=T.(rec_(TP.var("a"), prod([int(), var("a")]))),
       ~syn=T.(rec_(TP.var("b"), prod([bool(), unknown(Internal)]))),
-      T.(rec_(TP.var("b"), prod([bool(), var("b")]))),
+      T.(prod([bool(), rec_(TP.var("a"), prod([int(), var("a")]))])),
     ),
     refines_written(
       "Refinement pairs a sum's arguments by constructor, in the order syn is written in",
@@ -2033,8 +2105,28 @@ let tests = (
       ~syn="poly a -> (a, ?)",
       "poly a -> (a, ?)",
     ),
+    test_case(
+      "Growth is reachable through the first call",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(Some(Int));
+        let grows = text =>
+          Typ.grows(ctx, Typ.resolve_vars(ctx, parse_typ(text)));
+        check(
+          bool,
+          "a new argument",
+          true,
+          grows("(rec P -> abs a -> (a, P([a])))(Int)"),
+        );
+        check(
+          bool,
+          "the same argument",
+          false,
+          grows("(rec P -> abs a -> (a, P(a)))(Int)"),
+        );
+      },
+    ),
     refines_written(
-      ~speed_level=`Slow,
       "Refinement ends where a type function calls itself at a growing argument",
       ~ana="(rec P -> abs a -> + E + C(Int, a, P((a, a))))(Int)",
       ~syn="(rec Q -> abs a -> + E + C(Bool, a, Q((a, a))))(Int)",
@@ -2149,12 +2241,12 @@ let tests = (
              ],
            ),
            (
-             "(+ A + Int)",
-             "(+ A(Int) + Int)",
+             "(+ A + [Int])",
+             "(+ A(Int) + [Int])",
              [
-               "Typ: Expected a constructor, found type Int",
-               "Typ: Expected a constructor, found type Int",
-               "Typ: Expecting type + A + Int but got inconsistent type + A(Int) + Int",
+               "Typ: Expected a constructor, found type [Int]",
+               "Typ: Expected a constructor, found type [Int]",
+               "Typ: Expecting type + A + [Int] but got inconsistent type + A(Int) + [Int]",
              ],
            ),
            (

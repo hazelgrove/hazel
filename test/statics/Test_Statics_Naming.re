@@ -172,11 +172,12 @@ let unseen_tests = [
       names_in(Typ.nameless(ty)),
     );
   }),
-  test("A meet that is remembered has no names of an equal one", () => {
-    /* Enough parts for a meet to remember its answers, by the hashes of the
-       types; then one question twice, of types with other names. */
+  test("The meet of two parts has their own names, and not of equal ones", () => {
+    /* One question twice, of types with other names, in a type so large that
+       questions are remembered. */
+    let many = 150;
     let parts = last_two =>
-      List.init(400, ~f=_ => "[Int]") @ last_two |> String.concat(~sep=", ");
+      List.init(many, ~f=_ => "[Int]") @ last_two |> String.concat(~sep=", ");
     let ty = last_two =>
       written_out(
         sprintf(
@@ -195,12 +196,12 @@ let unseen_tests = [
       Alcotest.(check(list(string)))(
         "of the first",
         ["Size", "Age"],
-        names_in(TupleEntry.value(List.nth_exn(tys, 400))),
+        names_in(TupleEntry.value(List.nth_exn(tys, many))),
       );
       Alcotest.(check(list(string)))(
         "of the second",
-        [],
-        names_in(TupleEntry.value(List.nth_exn(tys, 401))),
+        ["Age", "Size"],
+        names_in(TupleEntry.value(List.nth_exn(tys, many + 1))),
       );
     | _ => Alcotest.fail("no meet")
     };
@@ -288,7 +289,7 @@ let shows_hidden = (name, source, expected) =>
     },
   );
 
-let error_says = (source, phrase) => {
+let error_says = (~absent=false, source, phrase) => {
   let (infos, _) =
     Statics.mk(
       CoreSettings.on,
@@ -296,10 +297,14 @@ let error_says = (source, phrase) => {
       AtOnce.exp(source),
     );
   let msgs = Haz3lcore.ErrorPrint.all(infos) |> List.map(~f=one_line);
-  if (!List.exists(msgs, ~f=String.is_substring(_, ~substring=phrase))) {
+  if (Bool.equal(
+        absent,
+        List.exists(msgs, ~f=String.is_substring(_, ~substring=phrase)),
+      )) {
     Alcotest.failf(
-      "%s\nexpected %s in %s",
+      "%s\nexpected %s%s in %s",
       source,
+      absent ? "no " : "",
       phrase,
       String.concat(~sep="\n", msgs),
     );
@@ -307,6 +312,11 @@ let error_says = (source, phrase) => {
 };
 
 let shown_tests = [
+  shows(
+    "A hole in a signature does not make M and M.x aliases",
+    "module N={type T=Int;let x=1} in module M:{type T=Int;let x:?}=N in let it:M.T=1 in it",
+    "M.T",
+  ),
   test("Earlier tuple bindings name the module in later annotations", () => {
     let def = "module M = {type T=Int} in ";
     let whole = "(M, [?, ?, ?])";
@@ -400,6 +410,21 @@ let shown_tests = [
       error_says(src, "S is a signature");
       error_says(src, "for example m.T");
       error_says(src, "use S..T");
+      error_says(
+        "type S={module P:{type T=Int}} in let y:S.P={type T=Int} in y",
+        "use S..P",
+      );
+      List.iter(
+        [
+          "type S={type T;type V=[T]} in let x:S.V=[] in x",
+          "type S={type T;module V:{type U=T}} in fun(x:S.V) -> x",
+          "type S={module V:{};type V} in fun(x:S.V) -> x",
+        ],
+        ~f=source => {
+          error_says(source, "hides type");
+          error_says(~absent=true, source, "S..V");
+        },
+      );
       error_says("module M={type T=Int} in (1:M..T)", "M is a module");
     },
   ),
@@ -477,51 +502,6 @@ let shown_tests = [
     "A module path with a root that also spells an atomic type reads back",
     "module Int={type T=Bool;let x:T=true} in let it=Int.x in it",
     "Int.T",
-  ),
-  shows(
-    "An exported proposition can be the only name for a hidden capture",
-    "module A={let x=true} in let it={type P=proof_of A.x end} in module A={} in it",
-    "{ type P = it.P }",
-  ),
-  shows(
-    "A proposition uses the name still in scope after a shadow",
-    "module A={let x=true} in let saved:proof_of A.x end=? in module B=A in module A={let x=false} in let it=saved in it",
-    "proof_of B.x end",
-  ),
-  shows(
-    "A proposition keeps the outer value by its type alias when its owner is hidden",
-    "module A={let x=true} in let saved={type P=proof_of A.x end;let y=1} in type S=proof_of A.x end in module A={} in let it=saved in it",
-    "{ type P = S; let y:Int }",
-  ),
-  shows(
-    "A proposition uses a type alias when a scalar would be captured",
-    "let x=true in let saved:proof_of x end=? in type P=proof_of x end in let x=1 in let it=saved in it",
-    "P",
-  ),
-  shows(
-    "A second name for a whole quoted prefix",
-    "module A={module I={let x=true}} in let saved:proof_of A.I.x end=? in let b=A.I in module A={} in let it=saved in it",
-    "proof_of b.x end",
-  ),
-  shows(
-    "A quoted alias can be longer than the original name",
-    "module A={let x=true} in let saved:proof_of A.x end=? in module P={module J=A} in module A={} in let it=saved in it",
-    "proof_of P.J.x end",
-  ),
-  shows(
-    "A binder in a quotation can hide one of two aliases",
-    "module A={let x=true} in let saved:proof_of let b=false in A.x end=? in module C=A in let b=A in module A={} in let it=saved in it",
-    "proof_of let b = false in C.x end",
-  ),
-  shows(
-    "A sibling type in a proposition gets its module's name",
-    "module M={type T=Bool;let x=proof_object (true:T) end} in let it=M.x in it",
-    "proof_of(true:M.T) end",
-  ),
-  shows(
-    "A local path in a proposition becomes its definition",
-    "let it=(module M={type T=Bool} in proof_object (true:M.T) end) in it",
-    "proof_of(true:Bool) end",
   ),
   shows(
     "A second name under a type application can leave a block",
@@ -1127,6 +1107,16 @@ let age_or_size = "Age and Size";
 
 let nested = "module P = { module N = { type T = Int; let x : T = 1 } } in module Q = { module K = { type T = Int; let x : T = 2 } } in";
 let together_tests = [
+  /* Also on dev. The last element chose the nested argument's name. */
+  together(
+    "Nested type arguments keep the same spelling in either list order",
+    "type A=Int in",
+    [
+      "[(?:Option(Option(A))),(?:Option(Option(Int)))]",
+      "[(?:Option(Option(Int))),(?:Option(Option(A)))]",
+    ],
+    "[Option(Option(A))]",
+  ),
   together(
     "Disagreement follows the member in either order of the branches",
     ~said="Age and Size",
@@ -1984,6 +1974,7 @@ let with_unnameable = (ctx: Ctx.t, ty: Typ.t): Ctx.t =>
             && Option.is_none(TyVar.as_written(in_term))
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           }
         );
@@ -2011,7 +2002,8 @@ let read_back = {
   let seen = Hash_set.create((module String));
   let laws =
     QuickAndSlow.law(
-      ~quick=8,
+      ~quick=4,
+      ~parts=3,
       ~count=120,
       "a type in a message, read where the error is, is that type",
       QCheck.make(~print=Fn.id, gen_errors),
@@ -2070,8 +2062,9 @@ let read_back = {
     );
   List.map(laws, ~f=((name, speed, run)) =>
     switch (speed) {
-    /* Else it says nothing of the message that was not there. */
-    | `Slow => (
+    /* All seven forms must occur on a full run. A HAZEL_LAW_PART
+       partition can own as few as zero of this law's draws. */
+    | `Slow when Option.is_none(QuickAndSlow.part) => (
         name,
         speed,
         (
@@ -2081,7 +2074,7 @@ let read_back = {
           }
         ),
       )
-    /* Few programs do not have every message. */
+    /* Quick samples and partitions need not contain every message. */
     | _ => (name, speed, run)
     }
   );

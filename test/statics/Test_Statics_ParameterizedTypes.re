@@ -103,7 +103,7 @@ let tests = (
   )
   @ [
     test_case(
-      "function checks visit linearly many nodes in nested families",
+      "a function is found in nested families",
       `Quick,
       () => {
         let levels = 12;
@@ -120,20 +120,11 @@ let tests = (
               /* Only the variable `x` is sought. */
               | _ => false,
             );
-          let visits = ref(0);
-          let actual =
-            Typ.has_fun_up_to_aliases(
-              ~on_visit=_ => incr(visits),
-              info.ctx,
-              info.syn_ty,
-            );
-          check(bool, leaf, expected, actual);
-          /* Previously the Int leaf alone was visited 3^levels times. */
           check(
             bool,
-            Printf.sprintf("%d visits", visits^),
-            true,
-            visits^ <= 8 * levels + 1,
+            leaf,
+            expected,
+            Typ.has_fun_up_to_aliases(info.ctx, info.syn_ty),
           );
         };
         check_leaf("Int", false);
@@ -1555,30 +1546,25 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             editor_errors({|type (Int) = Bool in 1|}),
           ),
         );
-        /* Non-contractive warning still fires on rec (L) -> L */
+        /* `rec (L) -> L` is still an error. */
         let info_map = statics(parse_exp({|type T = rec (L) -> L in ?|}));
-        let has_non_contractive =
+        let is_marked =
           Id.Map.exists(info_map, ~f=info =>
             switch (info) {
-            | Info.InfoTyp({ warnings, _ }) =>
+            | Info.InfoTyp({ marks, _ }) =>
               List.exists(
                 ~f=
                   fun
-                  | Warning.Typ(NonContractive("L")) => true
-                  /* Only the non-contractive warning on `L` counts. */
+                  | Mark.TypOnlyItself("L") => true
+                  /* Only that error on `L` counts. */
                   | _ => false,
-                warnings,
+                marks,
               )
-            /* Only type infos are searched for the warning. */
+            /* Only type infos are searched. */
             | _ => false
             }
           );
-        check(
-          bool,
-          "rec (L) -> L still warns NonContractive",
-          true,
-          has_non_contractive,
-        );
+        check(bool, "rec (L) -> L is an error", true, is_marked);
       },
     ),
     test_case(

@@ -60,7 +60,6 @@ module Utils = {
     | LivelitName(_)
     | TyAlias(_)
     | Theorem(_, _, _)
-    | ProofObject(_)
     | Forall(_, _)
     | Projector(_, _)
     | Var(_)
@@ -135,7 +134,8 @@ module Utils = {
               let mp_id = MPat.rep_id(mp);
               let def_id = Exp.rep_id(def);
               let body_id = Exp.rep_id(body);
-              if (Id.equal(def_id, Info.id_of(departure_point))
+              if (Option.is_some(SugaredLet.detect(MPat.to_pat(mp)))
+                  || Id.equal(def_id, Info.id_of(departure_point))
                   || Id.equal(body_id, Info.id_of(departure_point))
                   || Id.equal(mp_id, Info.id_of(departure_point))) {
                 Some(candidate);
@@ -177,6 +177,8 @@ module Namer = {
 
   let rec mk_name_from_pat = (pat: TermBase.pat_t) => {
     switch (pat.term) {
+    | Qualified(_, l) =>
+      Option.value(Label.name(l), ~default="{constructor}")
     | Var(name)
     | Constructor(name, _)
     | LabelLit(name) => name
@@ -211,6 +213,7 @@ module Namer = {
     | MultiHole(_) => "{multi hole}"
     /* Fn-definition sugar `let f(x, y) = ...`: the binding is addressed by
        the bare head name; collisions fall to the #k ambiguity machinery. */
+    | TypeParams(pat1, _)
     | Ap(pat1, _) => mk_name_from_pat(pat1)
     | Atom(_) => "{atom}"
     | Invalid(_) => "{invalid}"
@@ -236,6 +239,8 @@ module Namer = {
   let rec mk_name_from_mpat = (mp: MPat.t) => {
     switch (mp.term) {
     | Var(name) => name
+    | Arguments(mp_inner, _)
+    | TypeParams(mp_inner, _)
     | Asc(mp_inner, _) => mk_name_from_mpat(mp_inner)
     | Invalid(name) => name
     | EmptyHole => "{empty module pattern hole}"
@@ -468,6 +473,7 @@ let rec build_children =
                   | Some(Typ(typ)) => Some(typ_to_info(typ))
                   | Some(
                       Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
+                      Hyp(_) |
                       MPat(_) |
                       Label(_) |
                       Any(_),
@@ -662,6 +668,7 @@ let binding_id_to_syntax_projector_target_id =
     | InfoTyp(_)
     | InfoTPat(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => None

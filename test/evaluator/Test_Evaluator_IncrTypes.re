@@ -167,14 +167,10 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   );
 };
 
-/* x occurs in the closed annotation even where the source says only
-   T or ?. A stale value in a signature hole prints exactly the same. */
-let test_quoted_inputs = () =>
+let test_edits_around_signatures = () =>
   List.iter(
     [
-      "let x = 1 in type T = proof_of x == 2 end in fun (a:T) -> a",
       "let x = 1 in type T = { ? } in fun (a:T) -> a",
-      "let x = 1 in type T = + A + B(proof_of x == 3 end) in A",
       "{ let x = 1; let f = fun (a:{ 0 @@ 2 }) -> a }",
       "{ let x = 1; type T = { ? }; let x = 5; let f = fun (a:T) -> a }",
       "module A = { let v = 1 } in module B = A in { let y = 0; type T = { ? } }",
@@ -358,10 +354,9 @@ let test_probed_module_is_labeled = () => {
   );
 };
 
-/* The body of a `let` is evaluated directly under a closure, which gives a
-   function there its values, so it gets none of its own. The sample at the
-   function has the closure all the same (`omitted_closure` in the evaluator), or
-   it would not say what `x` is. The edit puts the function there. */
+/* The body of a `let` evaluates under its environment (`SetEnv`), and a
+   function there gets its own closure so its sample knows what `x` is. The edit
+   puts the function under a second `let`. */
 let test_sampled_function_has_closure = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,
@@ -567,9 +562,9 @@ let tests = (
     )
   @ [
     Alcotest.test_case(
-      "An edit to a value quoted by an annotation",
+      "An edit to a value beside a signature hole",
       `Quick,
-      test_quoted_inputs,
+      test_edits_around_signatures,
     ),
     Alcotest.test_case(
       "Editing the pattern can change which arm matches",

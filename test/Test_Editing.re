@@ -68,6 +68,13 @@ let perform_one =
     ~root,
   );
 
+/* Several alternative actions can start at this exact zipper. */
+let perform_from = (~settings=default_settings, ~root=Sort.Exp, z: Zipper.t) => {
+  let statics = statics_of(~settings, ~root, z);
+  let syntax = CachedSyntax.init(z);
+  a => perform_one(~settings, ~root, ~syntax, ~statics, a, z);
+};
+
 let perform =
     (~settings=default_settings, zip: Zipper.t, actions: list(Action.t))
     : Zipper.t =>
@@ -348,6 +355,21 @@ let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
 
 let basic_tests = [
   test(
+    ~name="Two sum signs leave a space for the missing variant",
+    ~acts=mk({|type  = + +C in ¦|}),
+    ~goal={|type?  = + ?+C in ¦?|},
+  ),
+  test(
+    ~name="Missing variant after an infix sum sign",
+    ~acts=mk({|type T = A + +C in 0¦|}),
+    ~goal={|type T = A + ?+C in 0¦|},
+  ),
+  test(
+    ~name="A comment between sum signs leaves the variant missing",
+    ~acts=mk({|type T = + #gap# +A in 0¦|}),
+    ~goal={|type T = + #gap# ?+A in 0¦|},
+  ),
+  test(
     ~name="Initialize caret position from string",
     ~acts=mk("¦foo"),
     ~goal="¦foo",
@@ -479,13 +501,12 @@ let basic_tests = [
   test(
     ~name="Delete leading constructor in sum type with prefix plus",
     ~acts=mk("1:(+A¦ +A)") @ [Destruct(Local(Left, ByChar))],
-    // suceeds but crashes later with split_kids
-    ~goal={|1:(+¦ +A)|},
+    ~goal={|1:(+¦? +A)|},
   ),
   test(
     ~name="Split ++ op in type sort context",
     ~acts=mk({|1:(++A)¦|}) @ mv_l(3) @ [Insert(" ")],
-    ~goal={|1:(+ ¦+A)|},
+    ~goal={|1:(+?¦+A)|},
   ),
   test(
     ~name="Split !! infix op !s into prefix ops !]",
@@ -498,10 +519,10 @@ let basic_tests = [
     ~acts=mk("! ! X¦") @ mv_l(3) @ [Destruct(Local(Left, ByChar))],
     ~goal={|!¦! X|},
   ),
-  // wrong caret placement (and its in weird escapee mode...)
   test(
     ~name="Merge + + ops in type sort context",
-    ~acts=mk({|1:(+ ¦+A)|}) @ [Destruct(Local(Left, ByChar))],
+    /* Cross the new hole to reach the space. */
+    ~acts=mk({|1:(+ +A)¦|}) @ mv_l(4) @ [Destruct(Local(Left, ByChar))],
     ~goal={|1:(?+¦+A)|},
   ),
 ];
@@ -873,9 +894,9 @@ let insertion_tests = [
     ~goal={|type T = A  +¦B|},
   ),
   test(
-    ~name="Amphibious Plus - Before - 4",
+    ~name="Inserting a leading plus before another leaves a missing variant",
     ~acts=mk({|type T = ¦ + A + B|}) @ [Insert("+")],
-    ~goal={|type T = +¦ + A + B|},
+    ~goal={|type T = +¦? + A + B|},
   ),
   /* DROPPING */
   test(
@@ -1202,6 +1223,65 @@ let insertion_tests = [
   ),
 ];
 
+/* Removing a whole operand leaves its ID on a hole at exactly that
+   position, with the caret on the same side as the deletion key. */
+let replacement_in_place = ((before, operand, after, offset)) => {
+  let check_key = (operand, d, chunk, pos) => {
+    let (l, r) = Token.split_nth(operand, pos);
+    let start = before ++ l ++ caret_char ++ r ++ after;
+    let z = parse_with_caret(start);
+    let result = perform(z, [Destruct(Local(d, chunk))]);
+    let hole = Poly.(d == Right) ? "?¦" : "¦?";
+    check(string, start, before ++ hole ++ after, printer(result));
+    let ids = z => Segment.IDs.all(Zipper.zip(z));
+    check(
+      bool,
+      "piece ids in order",
+      true,
+      List.equal(Id.equal, ids(z), ids(result)),
+    );
+  };
+  check_key(operand, Right, ByToken, offset);
+  check_key(operand, Left, ByToken, offset);
+  check_key("1", Right, ByChar, 0);
+  check_key("1", Left, ByChar, 1);
+  true;
+};
+
+let replacement_law = {
+  let draws = rs => {
+    open QCheck.Gen;
+    let gap = () => QCheck_Util.fuzz_whitespace([|int_bound(5, rs)|], " ");
+    let (l, r) =
+      oneof_list(
+        [
+          ("", ""),
+          ("(", ")"),
+          ("(1 +", ")"),
+          ("#comment#", "+ 2"),
+          ("let x = 5 in", "+ 2"),
+          ("if true then", "else 3"),
+          ("[1,", ", 3]"),
+        ],
+        rs,
+      );
+    let name =
+      oneof_list(["total", "v" ++ Int.to_string(int_bound(9999, rs))], rs);
+    let suffix = String.equal(r, ")") && bool(rs) ? r : gap() ++ r;
+    (l ++ gap(), name, suffix, int_range(1, String.length(name) - 1, rs));
+  };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=200,
+    "A replacement hole occupies the deleted operand's place and inherits its ID",
+    QCheck.make(
+      ~print=((l, x, r, i)) => Printf.sprintf("%S %s %S at %d", l, x, r, i),
+      draws,
+    ),
+    replacement_in_place,
+  );
+};
+
 let destruct_tests = [
   /* DESTRUCTION: BASIC */
   test(
@@ -1335,10 +1415,9 @@ let destruct_tests = [
     ~goal={|type T = ¦ A + B + C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 8",
+    ~name="Deleting the first variant leaves a hole after the leading plus",
     ~acts=mk({|type T = + A¦ + B + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + ¦ + B + C|},
+    ~goal={|type T = + ¦? + B + C|},
   ),
   test(
     ~name="Amphibious Plus Destruct 9",
@@ -1346,10 +1425,9 @@ let destruct_tests = [
     ~goal={|type T = + A + B ¦~ C|},
   ),
   test(
-    ~name="Amphibious Plus Destruct 10",
+    ~name="Deleting a middle variant leaves a hole between the plus signs",
     ~acts=mk({|type T = + A + B¦ + C|}) @ [Destruct(Local(Left, ByChar))],
-    /* Ideally this would have a hole but okay-ish */
-    ~goal={|type T = + A + ¦ + C|},
+    ~goal={|type T = + A + ¦? + C|},
   ),
   /* Regressions */
   test(
@@ -2267,6 +2345,28 @@ else f|});
       mk({|1 ¦+ 2|})
       @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
+  ),
+  test_from_parse(
+    ~name="Triple-click ends at the sequence separator",
+    ~init="test 2 + 2 == 4 end¦;\nlet x = 1 in\nx",
+    ~acts=[Select(Smart(2, Right)), Select(Smart(3, Right))],
+    ~goal="§test 2 + 2 == 4 end;¦\nlet x = 1 in\nx",
+  ),
+  test_from_parse(
+    ~name="Triple-click includes the whole preceding statement",
+    ~init="a; (b +\n c);¦ d",
+    ~acts=[Select(Smart(2, Left)), Select(Smart(3, Left))],
+    ~goal="a; §(b +\n c);¦ d",
+  ),
+  test_from_parse(
+    ~name="Expanding a statement selects its sequence",
+    ~init="a; b¦; c; d",
+    ~acts=[
+      Select(Smart(2, Right)),
+      Select(Smart(3, Right)),
+      Select(Term(Current)),
+    ],
+    ~goal="a; §b; c; d¦",
   ),
   /* --- Tile edge Smart(2): select indicated child, not delimiter --- */
   test(
@@ -3780,31 +3880,51 @@ let unfinished_forms = [
   ("{let a = 1", "}"),
 ];
 
-let check_reads_as = (text: string, z: Zipper.t) => {
-  let program = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  switch (Parser.to_zipper(text, ~root=Exp)) {
-  | None => fail("Cannot parse " ++ text)
-  | Some(parsed) =>
+/* Each form typed once, with the caret at its start, where every test below
+   begins. */
+let at_start_of_unfinished = {
+  let typed =
+    List.map(unfinished_forms, ~f=((form, _)) =>
+      (
+        form,
+        lazy(
+          string_to_ltr_actions(form)
+          @ [Move(Start)]
+          |> perform(Zipper.init())
+        ),
+      )
+    );
+  form => Lazy.force(List.Assoc.find_exn(typed, form, ~equal=String.equal));
+};
+
+let first_word = (form: string): string =>
+  List.hd_exn(String.split(form, ~on=' '));
+
+let check_reads_as = (text: string) => {
+  /* Keep typing from left to right as the independent reference. */
+  let expected =
+    switch (Parser.to_zipper(text, ~root=Exp)) {
+    | None => fail("Cannot parse " ++ text)
+    | Some(parsed) => MakeTerm.from_zip_for_sem(parsed, ~root=Exp).term
+    };
+  z =>
     check(
       testable(Fmt.using(Language.Exp.show, Fmt.string), (e1, e2) =>
         Language.Equality.syntactic.exp(e1, e2)
       ),
       text,
-      program(parsed),
-      program(z),
-    )
-  };
+      expected,
+      MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    );
 };
 
 let type_before_and_finish = ((form, rest)) =>
   test_case("Type before `" ++ form ++ "`, then finish it", `Quick, () =>
     List.iter(["x + ", "12+", "-", " ", "x; "], ~f=typed =>
-      string_to_ltr_actions(form)
-      @ [Move(Start)]
-      @ string_to_ltr_actions(typed)
+      string_to_ltr_actions(typed)
       @ [Move(End)]
       @ string_to_ltr_actions(rest)
-      |> perform(Zipper.init())
+      |> perform(at_start_of_unfinished(form))
       |> check_reads_as(typed ++ form ++ rest)
     )
   );
@@ -3816,22 +3936,21 @@ let break_and_restore_first_delimiter = ((form, _)) =>
     "Break and restore the first delimiter of `" ++ form ++ "`",
     `Quick,
     () => {
-      let first = List.hd_exn(String.split(form, ~on=' '));
-      let edit_at = (n, edit) =>
-        string_to_ltr_actions(form)
-        @ [Move(Start)]
-        @ mv_r(n)
-        @ edit
-        |> perform(Zipper.init())
-        |> check_reads_as(form);
+      let reads_as_before = check_reads_as(form);
+      let edit = (z, actions) => reads_as_before(perform(z, actions));
       let backspace = Destruct(Local(Left, ByChar));
-      List.iteri(
-        Token.to_list(first),
-        ~f=(n, char) => {
-          edit_at(n, [Insert("x"), backspace]);
-          edit_at(n + 1, [backspace, Insert(char)]);
-        },
-      );
+      let _: Zipper.t =
+        List.fold(
+          Token.to_list(first_word(form)),
+          ~init=at_start_of_unfinished(form),
+          ~f=(before, char) => {
+            let after = perform(before, mv_r(1));
+            edit(before, [Insert("x"), backspace]);
+            edit(after, [backspace, Insert(char)]);
+            after;
+          },
+        );
+      ();
     },
   );
 
@@ -3846,7 +3965,7 @@ let edit_unfinished_form = {
     Move(Local(Left, ByChar)),
     Move(Local(Right, ByChar)),
   ];
-  let arb =
+  let cases =
     QCheck.make(
       ~print=
         ((form, n, edits)) =>
@@ -3868,7 +3987,12 @@ let edit_unfinished_form = {
           form =>
             triple(
               return(form),
-              int_bound(String.length(form)),
+              /* Half of the places are at the first delimiter, whose letters
+                 the other pieces depend on. */
+              oneof([
+                int_bound(String.length(first_word(form))),
+                int_bound(String.length(form)),
+              ]),
               list_size(int_range(1, 4), oneof_list(edits)),
             )
         )
@@ -3878,7 +4002,7 @@ let edit_unfinished_form = {
     ~quick=5,
     ~count=100,
     "Every short edit of an unfinished form has a term",
-    arb,
+    cases,
     ((form, n, edits)) => {
       let edit = (z, action) =>
         switch (perform_one(action, z)) {
@@ -3888,11 +4012,12 @@ let edit_unfinished_form = {
         /* Such as a move past the end. */
         | Error(_) => z
         };
-      let start =
-        string_to_ltr_actions(form)
-        @ [Move(Start)]
-        |> perform(Zipper.init());
-      let _: Zipper.t = List.fold(mv_r(n) @ edits, ~init=start, ~f=edit);
+      let _: Zipper.t =
+        List.fold(
+          mv_r(n) @ edits,
+          ~init=at_start_of_unfinished(form),
+          ~f=edit,
+        );
       true;
     },
   );
@@ -5935,7 +6060,12 @@ let char_selection_tests = [
    cached as a segment when nothing was trimmed */
 let copy_selection = (z: Zipper.t): string => {
   let Printer.{ segment, text, is_whole } = Printer.copied(~shown=false, z);
-  if (is_whole && List.is_empty(z.refractors.manuals)) {
+  let ids = Segment.ids(segment);
+  let has_probe =
+    List.exists(z.refractors.manuals, ~f=((id, _)) =>
+      List.mem(ids, id, ~equal=Id.equal)
+    );
+  if (is_whole && !has_probe) {
     Parser.set_segment_cache(Some(segment), text);
   };
   text;
@@ -5969,9 +6099,9 @@ let paste_both = (~name, ~acts, ~text, ~goal): list(test_case(_)) => [
   paste_test(~cache=true, ~name, ~acts, ~text, ~goal),
 ];
 
-let crop_plotter_select_all_copy_paste = () => {
-  let lesson = OneLessonPage.lesson("Probes / Task - Crop Plotter");
-  let z0 = lesson.your_impl;
+let set_col = "let setCol(grove: Grove, col: Col, plant: Plant): Grove =";
+
+let select_all_copy_paste = z0 => {
   let z1 = perform(z0, [Select(All)]);
   let clipboard = copy_selection(z1);
   let z2 = perform(z1, [Paste(StringUtil.trim_leading(clipboard))]);
@@ -5982,7 +6112,6 @@ let crop_plotter_select_all_copy_paste = () => {
     MarkerParse.to_text(z)
     |> String.split(~on='\n')
     |> List.map(~f=String.strip);
-  let set_col = "let setCol(grove: Grove, col: Col, plant: Plant): Grove =";
   let rec after = (l: string) =>
     fun
     | [x, y, ..._] when String.equal(x, l) => Some(y)
@@ -6016,9 +6145,15 @@ let boundary_merges_char_selection = () => {
 let paste_over_selection_tests =
   [
     test_case(
-      "Crop Plotter: select all, copy, paste keeps the program",
-      `Quick,
-      crop_plotter_select_all_copy_paste,
+      "Crop Plotter: select all, copy, paste keeps the stub", `Quick, () =>
+      select_all_copy_paste(AtOnce.zipper(set_col ++ "\n  ¿\nin setCol"))
+    ),
+    /* Building the entire lesson and checking it on each edit takes a second. */
+    test_case(
+      "Crop Plotter: select all, copy, paste keeps the program", `Slow, () =>
+      select_all_copy_paste(
+        OneLessonPage.lesson("Probes / Task - Crop Plotter").your_impl,
+      )
     ),
     test_case(
       "boundary_merges treats a char selection as a merge",
@@ -8685,13 +8820,10 @@ let retype_opener_tests = [
     ~missing=["=", "in"],
   ),
   test_reconnection(
-    ~name="Retype proof_of in a type missing its =",
+    ~name="Retype abs in a type missing its =",
     ~acts=
-      mk("type T =¦ proof_of 1 end")
-      @ [backspace]
-      @ mv_r(10)
-      @ retype("proof_of"),
-    ~goal="type T ~ proof_of¦ 1 end",
+      mk("type T =¦ abs a -> a") @ [backspace] @ mv_r(5) @ retype("abs"),
+    ~goal="type T ~ abs¦ a -> a",
     ~missing=["=", "in"],
   ),
   test_reconnection(
@@ -9034,7 +9166,7 @@ let tests = [
   ("Editing.SmartSelection", smart_selection_tests),
   ("Editing.Basic", basic_tests),
   ("Editing.Insertion", insertion_tests),
-  ("Editing.Destruction", destruct_tests),
+  ("Editing.Destruction", replacement_law @ destruct_tests),
   ("Editing.Format", format_tests),
   ("Editing.CaseIndent", case_indent_tests),
   ("Editing.NestedCase", nested_case_tests),

@@ -123,9 +123,9 @@ module LetPatternLabels = {
               "(let x : (a=Int) = if true then " ++ value ++ " else 2 in x.a)"
             )
             |> parse_exp;
-          let before = IdTagged.built^;
-          let _ = statics(program);
-          Float.of_int(IdTagged.built^ - before);
+          Float.of_int(
+            snd(WorkCount.nodes_built(() => ignore(statics(program)))),
+          );
         };
         check(
           Alcotest.bool,
@@ -150,9 +150,9 @@ module LetPatternLabels = {
             parse_exp(
               "fun (x : " ++ ty ++ ") -> case x | 1 => 1 | _ => 0 end",
             );
-          let before = IdTagged.built^;
-          let _ = statics(program);
-          Float.of_int(IdTagged.built^ - before);
+          Float.of_int(
+            snd(WorkCount.nodes_built(() => ignore(statics(program)))),
+          );
         };
         check(
           Alcotest.bool,
@@ -369,7 +369,7 @@ module LetPatternLabels = {
     marks(
       "A rule after one that ascribes a label is still marked, as on dev",
       "let v : ? = (b=1) in case v | ((a=x) : (a=Int)) => x | (b=y) => y end",
-      ["Redundant"],
+      ["Match is not exhaustive", "Redundant"],
     ),
     /* 2782/F127: true was put at a, and 1 at the Bool */
     marks(
@@ -674,6 +674,7 @@ module ProbesInLabels = {
             | InfoTPat(_)
             | InfoMod(_)
             | InfoSig(_)
+            | InfoHyp(_)
             | InfoMPat(_)
             | InfoLabel(_)
             | Secondary(_) => acc
@@ -931,6 +932,7 @@ module InferredLabels = {
           | InfoTPat(_)
           | InfoMod(_)
           | InfoSig(_)
+          | InfoHyp(_)
           | InfoMPat(_)
           | Secondary(_) => found
           }
@@ -1092,6 +1094,7 @@ module ProductProjection = {
                               ),
                             syn: string(),
                             written_size: None,
+                            is_undecided: false,
                           }),
                         ]),
                       )
@@ -1181,6 +1184,7 @@ module ExplicitlyUnlabeledTuples = {
                               ana: string(),
                               syn: int(),
                               written_size: None,
+                              is_undecided: false,
                             }),
                           ])
                         ),
@@ -1273,29 +1277,23 @@ let tests = (
     ),
     /* Each lift analyzes the value once, so nesting is linear. */
     test_case(
-      "Nested lifts take time linear in their depth",
-      `Quick,
-      () => {
-        let depth = 20;
-        let typ =
-          List.fold(List.range(1, depth + 1), ~init="[Int]", ~f=(t, i) =>
-            "(l" ++ Int.to_string(i) ++ "=" ++ t ++ ")"
-          );
-        let values =
-          String.concat(~sep=", ", List.init(30, ~f=Int.to_string));
-        let start = Stdlib.Sys.time();
-        ignore(
-          statics(
-            parse_exp("let p : " ++ typ ++ " = [" ++ values ++ "] in 0"),
-          ),
-        );
-        check(
-          Alcotest.bool,
-          "under 10 s",
-          true,
-          Float.(Stdlib.Sys.time() - start < 10.0),
-        );
-      },
+      "Lifting a list builds linearly many nodes in the depth", `Quick, () =>
+      WorkCount.check_growth(
+        ~n=5,
+        ~growth=3,
+        ~strict=true,
+        ~what="nodes",
+        depth => {
+          let typ =
+            List.fold(List.range(1, depth + 1), ~init="[Int]", ~f=(t, i) =>
+              "(l" ++ Int.to_string(i) ++ "=" ++ t ++ ")"
+            );
+          let values = EditorWork.items("[", "]", 30);
+          let exp =
+            parse_exp("let p : " ++ typ ++ " = " ++ values ++ " in 0");
+          snd(WorkCount.nodes_built(() => ignore(statics(exp))));
+        },
+      )
     ),
     test_case(
       "Typechecking fails for unlabeled variable being assigned to labeled tuple",
@@ -1338,6 +1336,7 @@ let tests = (
                               ),
                             syn: prod([int(), int()]),
                             written_size: None,
+                            is_undecided: false,
                           }),
                         ])
                       ),
@@ -1386,6 +1385,7 @@ let tests = (
                           ana: string(),
                           syn: int(),
                           written_size: None,
+                          is_undecided: false,
                         }),
                       ])
                     ),
@@ -1699,6 +1699,7 @@ let tests = (
                     prod_entries([labeled("a", int()), labeled("b", int())])
                   ),
                 written_size: Some(2),
+                is_undecided: false,
               }),
             ]),
           );
@@ -1955,7 +1956,7 @@ let tests = (
     reports_errors(
       0,
       "A labeled pattern against a tuple whose label is a hole has no invalid label",
-      "case (?=?) | (a=1) => ? end",
+      "case (?=?) | (a=1) => ? | _ => ? end",
     ),
     reports_errors(
       0,

@@ -161,38 +161,13 @@ let recursive = (n: int, leaf: Typ.t): Typ.t => {
 };
 
 /* [f] at a size and at twice that: [count] says how much it did, and the second
-   does at most [growth] times as much. */
+   does at most [growth] times as much. Some read only a part that all sizes
+   share, and do the same. */
 let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let start = Stdlib.Sys.time();
-      let work = n => {
-        let before = count^;
-        f(n);
-        count^ - before;
-      };
-      let (once, twice) = (work(n), work(2 * n));
-      check(
-        bool,
-        Printf.sprintf(
-          "%s: %d looks, and at twice the size %d",
-          name,
-          once,
-          twice,
-        ),
-        true,
-        twice <= growth * max(once, 1),
-      );
-      /* Only against no end. */
-      check(
-        bool,
-        name ++ " ends",
-        true,
-        Float.(Stdlib.Sys.time() - start < 60.),
-      );
-    },
+  test_case(name, `Quick, () =>
+    WorkCount.check_growth(~n, ~growth, ~grows=false, ~what=name, n =>
+      snd(WorkCount.counted(count, () => f(n)))
+    )
   );
 
 /* `rec L -> abs x -> + N + A(…) + C(L(x))` at [arg], the parameter in a large
@@ -289,7 +264,7 @@ let of_one: list((string, Typ.t => unit)) = [
   ("a type as shown", ty => ignore(Typ.as_shown(ty))),
   ("a normal form", ty => ignore(Typ.normalize(bound, ty))),
   ("whether there is a function", ty => ignore(Typ.has_fun(ty))),
-  ("a loop", ty => ignore(Typ.non_contractive(bound, ty))),
+  ("contractive", ty => ignore(Definition.is_contractive(bound, ty))),
   ("a short text", ty => ignore(Typ.pretty_print_short(ty))),
   ("names shown", ty => ignore(Naming.called_here(bound, ty))),
   ("a text", ty => ignore(Typ.pretty_print(ty))),
@@ -335,29 +310,11 @@ let of_one: list((string, Typ.t => unit)) = [
         ),
       ),
   ),
-  (
-    "a name that shadows",
-    ty =>
-      ignore(
-        Ctx.extend_alias(
-          Ctx.extend_alias(
-            Ctx.extend_alias(ctx, x, Id.invalid, int_ty()),
-            TyVar.of_written("y"),
-            Id.invalid,
-            ty,
-          ),
-          x,
-          Id.invalid,
-          t(Atom(Bool)),
-        ),
-      ),
-  ),
   /* Those that say they look at the head and its arguments only. */
   ("a kind", ty => ignore(Kinding.kind_of_typ(bound, ty))),
-  ("a head", ty => ignore(Typ.weak_head_normalize(bound, ty))),
-  ("one unfolding", ty => ignore(Typ.unfold_once(bound, ty))),
-  ("an unrolling", ty => ignore(Typ.unroll(bound, ty))),
-  ("all unfoldings", ty => ignore(Typ.unfold_recursive(bound, ty))),
+  ("a head", ty => ignore(Typ.head(bound, ty))),
+  ("a last call", ty => ignore(Typ.last_call(bound, ty))),
+  ("a call that comes back", ty => ignore(Typ.folded(bound, ty))),
   ("constructors", ty => ignore(Typ.get_sum_constructors(bound, ty))),
   ("a function's type", ty => ignore(MatchedTyp.arrow(bound, ty))),
   ("a list's type", ty => ignore(MatchedTyp.list_tolerant(bound, ty))),
@@ -365,7 +322,7 @@ let of_one: list((string, Typ.t => unit)) = [
     "an entry",
     ty =>
       ignore(
-        Typ.weak_head_normalize(
+        Typ.head(
           bound,
           t(
             ProdProjection(
@@ -526,8 +483,11 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
           id: Id.invalid,
           typ: module_of(ty()),
           custom_statics: None,
-          member_aliases: [],
-          stands_for: List.nth(stands_for, i) |> Option.map(~f=path),
+          known:
+            List.nth(stands_for, i)
+            |> Option.value_map(~default=Known.nothing, ~f=x =>
+                 Known.at(path(x))
+               ),
         }),
       )
     );
@@ -706,8 +666,7 @@ let resolved =
               id: Id.invalid,
               typ: m_sig,
               custom_statics: None,
-              member_aliases: [],
-              stands_for: None,
+              known: Known.nothing,
             }),
           );
         let leaf =
@@ -720,7 +679,11 @@ let resolved =
               ),
             ),
           );
-        ignore(Typ.leave_scope(~inner, ~outer=Ctx.empty, doubled(n, leaf)));
+        ignore(
+          Typ.leave_scope(~inner, ~outer=Ctx.empty, ()).typ(
+            doubled(n, leaf),
+          ),
+        );
       },
     ),
   ];
@@ -743,6 +706,47 @@ let leaves = [
   ("x", var),
   ("?", () => t(Unknown(Internal))),
 ];
+
+/* Extending the context only adds an entry. Even when x shadows an
+   earlier name, it must not inspect the type already bound to y. */
+let shadowing = (shape, make) =>
+  test_case("a name that shadows, " ++ shape, `Quick, () =>
+    List.iter([10, 20], ~f=n =>
+      List.iter(
+        leaves,
+        ~f=((_, leaf)) => {
+          let ty = make(n, leaf());
+          let y = TyVar.of_written("y");
+          let newest = t(Atom(Bool));
+          let (extended, reads) =
+            WorkCount.counted(
+              looks,
+              () => {
+                let ctx = Ctx.extend_alias(ctx, x, Id.invalid, int_ty());
+                let ctx = Ctx.extend_alias(ctx, y, Id.invalid, ty);
+                Ctx.extend_alias(ctx, x, Id.invalid, newest);
+              },
+            );
+          check(int, "type reads while extending the context", 0, reads);
+          check(
+            bool,
+            "the same type for y",
+            true,
+            Option.exists(Ctx.lookup_alias(extended, y), ~f=phys_equal(ty)),
+          );
+          check(
+            bool,
+            "the last type given to x",
+            true,
+            Option.exists(
+              Ctx.lookup_alias(extended, x),
+              ~f=phys_equal(newest),
+            ),
+          );
+        },
+      )
+    )
+  );
 
 /* Whole programs, checked, elaborated and run. [errors] at size n. */
 let program = (~errors=_ => 0, ~growth=?, ~n=8, name, src: int => string) =>
@@ -920,7 +924,10 @@ let programs = [
   ),
   /* Each of two independent chains doubles the previous argument.
      Comparing their results needs each pair of owners only once. */
-  program(~n=16, "shared arguments of calls that make modules", n =>
+  program(
+    ~n=QuickAndSlow.is_quick_run ? 8 : 16,
+    "shared arguments of calls that make modules",
+    n =>
     "type S={type T;let x:T;let read:T -> Int} in "
     ++ "let g:Int -> S=fun i -> {type T=Int;let x=i;let read=fun k->k} in "
     ++ "let f=fun (x:Int) -> fun (y:Int) -> x in let a0=1 in let b0=1 in "
@@ -1005,10 +1012,10 @@ let programs = [
   at_once(
     ~count=IdTagged.built,
     ~n=6,
-    "EvalInfo on a program with ProofOf in a shared type DAG",
+    "EvalInfo on a program with signatures in a shared type DAG",
     n => {
       let src =
-        "type R0 = (proof_of true end, proof_of true end) in "
+        "type R0 = ({ let x : Int }, { let y : Bool }) in "
         ++ chain(n, (i, before) =>
              Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
            )
@@ -1098,8 +1105,8 @@ let lists = (depth, ty) =>
     t(List(ty))
   );
 
-/* Types nested past the limit of [normalize], which cuts them off at 1000 */
-let cut_off =
+/* Types that are nested deeply */
+let deep =
   List.concat_map(
     [(false, "names"), (true, "type functions")],
     ~f=((functions, name)) => {
@@ -1117,122 +1124,32 @@ let cut_off =
           },
         );
       [
-        /* Else the work is twice as much for each name past the limit. */
-        at_once("a type with the limit inside", (n, ty) =>
+        at_once("a type that many names lead to", (n, ty) =>
           lists(1000 - n, ty)
         ),
-        at_once("a type beside one past the limit", (_, ty) =>
+        at_once("a type beside a deep one", (_, ty) =>
           t(Prod([Unlabeled(lists(1002, int_ty())), Unlabeled(ty)]))
-        ),
-        test_case(
-          "what is cut off is not kept for later, of " ++ name,
-          `Quick,
-          () => {
-            let n = 7;
-            let (ctx, named) = chained(~functions, n);
-            let types = List.init(n + 1, ~f=named);
-            let normal = List.map(types, ~f=Typ.normalize(ctx));
-            List.iter(
-              List.range(980, 1003),
-              ~f=depth => {
-                let forms = Typ.new_normal_forms();
-                /* Each beside the deep one too, where it can take over what was
-                   found there. */
-                let all =
-                  t(
-                    Prod(
-                      List.map([lists(depth, named(n)), ...types], ~f=ty =>
-                        Grammar.Unlabeled(ty)
-                      ),
-                    ),
-                  );
-                ignore(Typ.normal_form(~forms, ctx, all));
-                List.iteri(
-                  List.zip_exn(types, normal), ~f=(i, (ty, normal)) =>
-                  check(
-                    bool,
-                    Printf.sprintf("%d, after one %d deep", i, depth),
-                    true,
-                    Typ.fast_equal(Typ.normal_form(~forms, ctx, ty), normal),
-                  )
-                );
-              },
-            );
-          },
         ),
       ];
     },
   )
   @ [
-    /* `(abs f -> [[[[[f(Int)]]]]])(abs x -> (x, x))`: the function is known in full
-       from before, and only what it gives is cut off. */
     test_case(
-      "an application that is cut off is not kept for later",
-      `Quick,
-      () => {
-        let f = TyVar.of_written("f");
-        let fn =
-          t(
-            TypAbs(
-              Var(f) |> TPat.temp,
-              lists(5, t(TypParamAp(t(Var(f)), int_ty()))),
-            ),
-          );
-        let arg =
-          t(
-            TypAbs(binder, t(Prod([Unlabeled(var()), Unlabeled(var())]))),
-          );
-        let applied = () => t(TypParamAp(fn, arg));
-        let normal = Typ.normalize(ctx, applied());
-        List.iter(
-          List.range(980, 1003),
-          ~f=depth => {
-            let forms = Typ.new_normal_forms();
-            /* So many steps that applications are kept */
-            let many =
-              t(
-                Prod(
-                  List.init(60, ~f=_ => Grammar.Unlabeled(t(Prod([])))),
-                ),
-              );
-            ignore(Typ.normal_form(~forms, ctx, many));
-            ignore(Typ.normal_form(~forms, ctx, fn));
-            let later = applied();
-            let both =
-              t(
-                Prod([
-                  Unlabeled(lists(depth, applied())),
-                  Unlabeled(later),
-                ]),
-              );
-            ignore(Typ.normal_form(~forms, ctx, both));
-            check(
-              bool,
-              Printf.sprintf("after one %d deep", depth),
-              true,
-              Typ.fast_equal(Typ.normal_form(~forms, ctx, later), normal),
-            );
-          },
-        );
-      },
-    ),
-    test_case(
-      "a part that is not cut off is kept",
+      "a type is written out once",
       `Quick,
       () => {
         let (ctx, named) = chained(~functions=false, 8);
-        let forms = Typ.new_normal_forms();
         let both =
           t(
             Prod([Unlabeled(lists(1002, int_ty())), Unlabeled(named(8))]),
           );
-        switch (Typ.term_of(Typ.normal_form(~forms, ctx, both))) {
+        switch (Typ.term_of(Typ.normalize(ctx, both))) {
         | Prod([_, Unlabeled(part)]) =>
           check(
             bool,
             "the same object",
             true,
-            phys_equal(part, Typ.normal_form(~forms, ctx, named(8))),
+            phys_equal(part, Typ.normalize(ctx, named(8))),
           )
         /* The normal form of a pair is one. */
         | _ => fail("no pair")
@@ -1343,8 +1260,7 @@ let shown_together = {
           ctx,
           VarEntry({
             name: TyVar.of_written("x" ++ Int.to_string(i)),
-            member_aliases: [],
-            stands_for: None,
+            known: Known.nothing,
             id: Id.mk(),
             typ,
             custom_statics: None,
@@ -1365,24 +1281,34 @@ let tests = (
   @ shown_together
   @ resolved
   @ shared
-  @ cut_off
+  @ deep
   @ List.concat_map(shapes, ~f=((shape, make)) =>
-      List.map(of_one, ~f=((name, f)) =>
-        at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
-          List.iter(leaves, ~f=((_, leaf)) => f(make(n, leaf())))
-        )
-      )
-      @ List.map(of_two, ~f=((name, f)) =>
+      [shadowing(shape, make)]
+      @ List.map(of_one, ~f=((name, f)) =>
           at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
-            List.iter(
-              leaves,
-              ~f=((_, leaf)) => {
-                f(make(n, leaf()), make(n, leaf()));
-                f(make(n, leaf()), make(n, t(Unknown(Internal))));
-                f(make(n, leaf()), make(n, t(Atom(Bool))));
-              },
-            )
+            List.iter(leaves, ~f=((_, leaf)) => f(make(n, leaf())))
           )
+        )
+      @ List.map(
+          of_two,
+          ~f=((name, f)) => {
+            /* The message is made of both types, written out: a quick run
+               has it of smaller ones. */
+            let n =
+              QuickAndSlow.is_quick_run
+              && String.equal(name, "a label that a message does not show")
+                ? 4 : 10;
+            at_once(~count=looks, ~n, name ++ ", " ++ shape, n =>
+              List.iter(
+                leaves,
+                ~f=((_, leaf)) => {
+                  f(make(n, leaf()), make(n, leaf()));
+                  f(make(n, leaf()), make(n, t(Unknown(Internal))));
+                  f(make(n, leaf()), make(n, t(Atom(Bool))));
+                },
+              )
+            );
+          },
         )
     ),
 );

@@ -149,7 +149,6 @@ let graph = ty => {
     | DrvQuoteTy(_)
     | Deferral
     | Label(_)
-    | ProofOf(_)
     | Path(_)
     | TypeMember(_) => put(Leaf(ty))
     };

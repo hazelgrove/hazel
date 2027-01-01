@@ -22,26 +22,27 @@ module IdTag: {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     lexeme: option(string),
-    /* The checked path of a free value in a proposition. It is kept
-       beside the expression, including when a cast outlives the
-       module aliases in scope here. Constructors keep their name. */
-    [@default None]
-    quoted: option(quoted),
-    /* On an elaborated selection, the receiver checked as a path.
-       Substitution can replace any part of it with a value. */
-    [@default false]
-    checked_selection: bool,
+    /* Evidence from checking module paths. No runtime test or
+       representation is attached to the value itself. */
+    [@default Unchecked]
+    checked,
+    /* The names a type was written by, before they were written out, for
+       showing it. Comparison and hashing do not see them. */
+    [@equal (_, _) => true]
     called: names,
   }
-  and quoted =
-    | FreeName(TyVar.t)
-    /* The binder of the spelling in the quotation, for substitution,
-       and its canonical path, for comparison across second names. */
-    | ModulePath(Id.t, Grammar.typ_t(t))
-    /* The variable a signature hole can quote. Once supplied, its
-       value is shared, like a closure's environment. It is never
-       displayed, renamed, or evaluated as part of this syntax. */
-    | HoleInput(TyVar.t, Environment.t(Grammar.exp_t(t)))
+  and checked =
+    | Unchecked
+    /* A selection's receiver was a path before substitution. A
+       constructor needs its qualified spelling for display. In a
+       type, opening a sibling can put a signature at the root. */
+    | Selected
+    /* An alias may still be in scope after a step that removed
+       the equation with its owner. Remember that owner too. */
+    | SelectedAt(Grammar.typ_t(t))
+    /* A binding can export one or more values at types relative to
+       another member, e.g. x : I.T. Stepping x to 1 loses that path. */
+    | Exports(list((string, Grammar.typ_t(t))))
   /* What a type was written by: names, or two that disagree, where types of
      different names met. */
   and names =
@@ -52,6 +53,7 @@ module IdTag: {
     name: Grammar.typ_t(t),
     args: list(Grammar.typ_t(t)),
   };
+  let selected: t => bool;
   let fresh: unit => t;
   let temp: unit => t;
   let mk_internal: list(Util.Id.t) => t;
@@ -74,6 +76,7 @@ module IdTag: {
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
     leading_plus: bool,
+    evidence: checked,
   };
   let annotation_entry_of: (~leading_plus: bool, t) => annotation_entry;
 };
@@ -117,6 +120,8 @@ let replace_temp: t('a) => t('a);
 
 /* Whether a term has the temporary id, so is nowhere in the program. */
 let is_temp: t('a) => bool;
+/* Keep the selection's origin through substitution or opening a signature. */
+let checked_selection: t('a) => t('a);
 let names: t('a) => IdTag.names;
 let with_names: (IdTag.names, t('a)) => t('a);
 /* The names, none where they disagree. */
@@ -261,13 +266,11 @@ module FreshGrammar: {
     let theorem:
       (
         ~ann: IdTag.t=?,
-        Grammar.pat_t(IdTag.t),
+        Grammar.hyp_t(IdTag.t),
         Grammar.exp_t(IdTag.t),
         Grammar.exp_t(IdTag.t)
       ) =>
       Grammar.exp_t(IdTag.t);
-    let proof_object:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.exp_t(IdTag.t);
     let forall:
       (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
       Grammar.exp_t(IdTag.t);
@@ -525,8 +528,6 @@ module FreshGrammar: {
     let poly:
       (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
-    let proof_of:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.typ_t(IdTag.t);
     let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
   };
   module TPat: {
@@ -604,6 +605,14 @@ module FreshGrammar: {
     let asc:
       (~ann: IdTag.t=?, Grammar.mpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.mpat_t(IdTag.t);
+  };
+  module Hyp: {
+    let invalid: (~ann: IdTag.t=?, string) => Grammar.hyp_t(IdTag.t);
+    let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.hyp_t(IdTag.t);
+    let multi_hole:
+      (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
+      Grammar.hyp_t(IdTag.t);
+    let var: (~ann: IdTag.t=?, Var.t) => Grammar.hyp_t(IdTag.t);
   };
   module StepperFilter: {
     let filter:

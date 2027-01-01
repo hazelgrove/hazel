@@ -1075,9 +1075,73 @@ let stored = (map: Statics.Map.t, item: item): list((string, string)) => {
   );
 };
 
+let compare_edit = ({ before, after, at }) => {
+  let compared = ref(false);
+  let map_before = statics(program(before));
+  let map_after = statics(program(after));
+  let deps_before = dependencies(before);
+  let deps_after = dependencies(after);
+  List.iteri(
+    before,
+    ~f=(i, item) => {
+      let id = Exp.rep_id(item.exp);
+      switch (Id.Map.find(deps_before, id), Id.Map.find(deps_after, id)) {
+      | (Some(b), Some(a)) when List.equal(String.equal, a, b) =>
+        List.iter2_exn(
+          stored(map_before, item),
+          stored(map_after, item),
+          ~f=((where, b), (_, a)) => {
+            /* On insertion the old item at [at] now follows the edit.
+               On deletion or replacement it has no matching id. */
+            if (i >= at) {
+              compared := true;
+            };
+            if (!String.equal(b, a)) {
+              QCheck.Test.fail_reportf(
+                "in %s, %s: %s became %s",
+                item.src,
+                where,
+                b,
+                a,
+              );
+            };
+          },
+        )
+      /* Deleted, or it depends on the edit. */
+      | _ => ()
+      };
+    },
+  );
+  compared^;
+};
+let edit_coverage =
+  Alcotest.test_case(
+    "an independent alias with no stored types contributes no comparison",
+    `Quick,
+    () => {
+      let a = item(~uses=[], ~defines="A", "type A=Int");
+      let b = item(~uses=[], ~defines="B", "type B=Bool");
+      let extra = item(~uses=[], ~defines="T", "type T=String");
+      let compared = tail =>
+        compare_edit({
+          before: [a, tail],
+          after: [extra, a, tail],
+          at: 0,
+        });
+      Alcotest.(check(bool))("alias only", false, compared(b));
+      Alcotest.(check(bool))(
+        "stored value",
+        true,
+        compared(item(~uses=[], ~defines="x", "let x=1")),
+      );
+    },
+  );
 let edits = {
   let below =
-    QuickAndSlow.aim(~minimum=76, "with an independent item after the edit");
+    QuickAndSlow.aim(
+      ~minimum=76,
+      "compared a stored type in an independent later item",
+    );
   QuickAndSlow.law(
     ~quick=4,
     ~aims=[below],
@@ -1091,41 +1155,8 @@ let edits = {
         "before:\n" ++ lines(before) ++ "after:\n" ++ lines(after);
       },
     ),
-    ({ before, after, at }) => {
-      let compared = ref(false);
-      let map_before = statics(program(before));
-      let map_after = statics(program(after));
-      let deps_before = dependencies(before);
-      let deps_after = dependencies(after);
-      List.iteri(
-        before,
-        ~f=(i, item) => {
-          let id = Exp.rep_id(item.exp);
-          switch (Id.Map.find(deps_before, id), Id.Map.find(deps_after, id)) {
-          | (Some(b), Some(a)) when List.equal(String.equal, a, b) =>
-            List.iter2_exn(
-              stored(map_before, item),
-              stored(map_after, item),
-              ~f=((at, b), (_, a)) =>
-              if (!String.equal(b, a)) {
-                QCheck.Test.fail_reportf(
-                  "in %s, %s: %s became %s",
-                  item.src,
-                  at,
-                  b,
-                  a,
-                );
-              }
-            );
-            if (i > at) {
-              compared := true;
-            };
-          /* Deleted, or it depends on the edit. */
-          | _ => ()
-          };
-        },
-      );
-      if (compared^) {
+    edit => {
+      if (compare_edit(edit)) {
         QuickAndSlow.reach(below);
       };
       true;
@@ -1142,5 +1173,6 @@ let tests = (
     shown_paths,
     laws,
     edits,
+    [edit_coverage],
   ]),
 );

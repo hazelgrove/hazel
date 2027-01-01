@@ -27,7 +27,8 @@ exception Not_final(Exp.t);
    the parent only once both children have been checked. */
 let both = (left, right) =>
   switch (left) {
-  /* A partial operation must never hide a failed cast in a sibling. */
+  /* An undefined operation must never hide a failed demand in a
+     strict sibling. */
   | Some(Undefined_operation) => Option.first_some(right, left)
   | Some(Hole | Failed_cast | Marked | Unbound)
   | None => Option.first_some(left, right)
@@ -37,24 +38,6 @@ let failed = Some(Failed_cast);
 let has_mark = (info, f) =>
   List.exists(Statics.Map.error_ids(info), ~f=id =>
     List.exists(Info.marks_of(Id.Map.find_exn(info, id)), ~f)
-  );
-
-/* The body of a theorem can change on substitution. An error on its
-   binder still has to identify this pattern. */
-let marked_theorem = (info, p) =>
-  List.exists(Statics.Map.error_ids(info), ~f=id =>
-    switch (Statics.Map.lookup_exp(id, info)) {
-    | Some({ elab_term: { term: Theorem(q, _, _), _ }, marks, _ }) =>
-      Equality.ignoring_ascriptions.pat(p, q)
-      && List.exists(
-           marks,
-           ~f=
-             fun
-             | BadTheorem(_) => true
-             | _ => false,
-         )
-    | _ => false
-    }
   );
 
 let marked_projection = (info, name) =>
@@ -74,6 +57,31 @@ let marked_projection = (info, name) =>
     | _ => false
     }
   );
+
+/* A result has ids of its own, so the error is found by the name it is on, as
+   it is in the program: any two holes are the same to the other comparisons. */
+let marked_theorem = (info, name: Hyp.t) => {
+  let written =
+    Equality.equality({
+      ...Equality.semantic_settings,
+      exp_alpha: false,
+      ignore_ascriptions: true,
+      ignore_constructor_types: true,
+      ignore_unknown_provenance: false,
+    });
+  Id.Map.exists(info, ~f=(i: Info.t) =>
+    switch (i) {
+    | InfoExp({
+        program: { program_term: { term: Theorem(h, _, _), _ }, _ },
+        _,
+      }) =>
+      Option.exists(Id.Map.find(info, Hyp.rep_id(h)), ~f=Info.is_error)
+      && written.any(Hyp(h), Hyp(name))
+    /* The mark must be on a theorem's name. */
+    | _ => false
+    }
+  );
+};
 
 let arrow = t =>
   switch (Types.head(t)) {
@@ -113,6 +121,20 @@ let rec parameters = (v: Exp.t) =>
   | _ => None
   };
 
+/* Sealing checks names and type evidence, then casts the value members.
+   A retained guard remembers which members a hole may have supplied. */
+let guard = (t: Typ.t) =>
+  switch (t.term) {
+  | Sig(Closed(s)) =>
+    Option.first_some(
+      ClosedSig.guard(s),
+      Option.some_if(Typ.is_any_module(t), []),
+    )
+  /* Both an explicit guard and the unknown module view are encoded
+     only by a closed signature. No other type can carry that evidence. */
+  | _ => None
+  };
+
 /* A cast can put a value into one named field. An existing singleton
    with the wrong label can only be the field when that field may itself
    be a tuple. A recursive chain of labels with no end cannot be built. */
@@ -123,9 +145,9 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
   let rec finite = (seen, t) =>
     switch (Types.head(t)) {
     | Prod([Labeled(_, { term: Label(_), _ }, child)]) =>
-      switch (Typ.recursive_head(Typ.weak_head_normalize(Ctx.empty, t))) {
+      switch (Typ.recursive_site(Ctx.empty, t)) {
       | Some(h) =>
-        List.count(seen, ~f=Typ.fast_equal(h)) < 16
+        List.count(seen, ~f=Id.equal(h)) < 16
         && finite([h, ...seen], child)
       | None => finite(seen, child)
       }
@@ -141,12 +163,10 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
       /* A tuple cannot provide this field. */
       | _ => false
       }
-    | Module(items) =>
-      !Mod.has_hole_item(items) && Option.is_some(Mod.value_bindings(items))
+    | Module(items) => Option.is_some(Mod.value_bindings(items))
     | Atom(_)
     | DrvQuote(_)
     | LabelLit(_)
-    | ProofObject(_)
     | Fun(_)
     | BuiltinFun(_)
     | DeferredAp(_)
@@ -156,6 +176,8 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
     | Cons(_)
     | Constructor(_, Some(Some(_))) => true
     | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => arrow(t)
+    | Asc({ term: Module(_), _ }, ty) when Option.is_some(guard(ty)) =>
+      true
     | Asc(_) => callable(v) || Option.is_some(parameters(v))
     /* An indeterminate term may still turn out to have the label. */
     | _ => false
@@ -169,14 +191,15 @@ let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
   switch (v.term, ty) {
   | (_, Unknown(_))
   | (Fun(_), Arrow(_))
-  | (ListLit(_) | Cons(_) | ListConcat(_), List(_)) => true
+  | (Cons(_) | ListConcat(_), List(_)) => true
+  | (ListLit((_, own)), List(written)) =>
+    Typ.is_consistent(Ctx.empty, own, written)
   | (BuiltinFun(_) | DeferredAp(_), Arrow(a, b)) =>
     Typ.is_unknown(a) && Typ.is_unknown(b)
   | (TypFun(p, _, _), Poly(q, _)) => accepts_binders(p, q)
   | (Atom(a), Atom(cls)) => Atom.equal_cls(cls, Atom.cls_of_t(a))
   | (LabelLit(a), Label(b)) => String.equal(a, b)
   | (DrvQuote(_, a), DrvQuoteTy(b)) => DrvSort.equal(a, b)
-  | (ProofObject(a), ProofOf(b)) => Exp.fast_equal_ignoring_list_types(a, b)
   | (Constructor(_, Some(Some(s))), Sum(_))
   | (
       Ap(
@@ -214,46 +237,8 @@ let variables = (a, b) =>
     Typ.bind_apart(ctx, Var(x) |> TPat.temp)
   );
 
-/* A list remembers the last element type it was given. Combining casts
-   is sound only if that type still says all the first one did. Check
-   inputs in reverse order, since a function takes its argument through
-   the outer cast first. A sum retains its combined constructor type. */
-let keeps_lists = (ctx, first, last) => {
-  let lists =
-    Typ.somewhere(
-      fun
-      | { term: List(_), _ } => true
-      | _ => false,
-    );
-  let rec keeps = (a: Typ.t, b: Typ.t) =>
-    Typ.fast_equal(a, b)
-    || !(lists(a) || lists(b))
-    || (
-      switch (a.term, b.term) {
-      | (Unknown(_), _)
-      | (_, Unknown(_)) => true
-      | (List(x), List(y)) => Typ.is_more_precise(ctx, y, x) && keeps(x, y)
-      | (Arrow(x, u), Arrow(y, v)) => keeps(y, x) && keeps(u, v)
-      | (Prod(xs), Prod(ys)) =>
-        List.for_all2_exn(xs, ys, ~f=(x, y) =>
-          !TupleEntry.label_unknown(x)
-          && !TupleEntry.label_unknown(y)
-          && keeps(TupleEntry.value(x), TupleEntry.value(y))
-        )
-      | (Poly(_, x), Poly(_, y)) => keeps(x, y)
-      /* Do not chase two different recursive families through their lists. */
-      | _ =>
-        switch (Types.head(a), Types.head(b)) {
-        | (Sum(_), Sum(_)) => true
-        | _ => false
-        }
-      }
-    );
-  keeps(first, last);
-};
-
-/* Once a cast is known to have failed there will be no list to store
-   an element type. A hole or a suspended check can still receive one. */
+/* A return to a failed demand can drop the intervening casts.
+   A hole or a suspended label check may still receive a value. */
 let rec settled = (v: Exp.t) => {
   let known = t =>
     !
@@ -288,14 +273,11 @@ let composes = (v, first, last) => {
     | Asc(x, t) => Typ.fast_equal(t, last) || earlier(x)
     | _ => false
     };
-  Option.is_some(Typ.unfold_recursive(ctx, last))
-  && (
-    switch (Typ.meet(~labels_known=true, ctx, last, first)) {
-    | Some(_) => settled(v) || keeps_lists(ctx, first, last)
-    /* A return to an earlier failed demand drops the intervening casts. */
-    | None => settled(v) && earlier(v)
-    }
-  );
+  switch (Typ.meet(~labels_known=true, ctx, last, first)) {
+  | Some(_) => true
+  /* A return to an earlier failed demand drops the intervening casts. */
+  | None => settled(v) && earlier(v)
+  };
 };
 
 /* A member is available when the last item of that name has run. A
@@ -307,18 +289,6 @@ let available = (~through_unknown=false, items, name) =>
     || List.mem(Mod.labels(item), name, ~equal=String.equal)
   )
   |> Option.exists(~f=Mod.has_run);
-
-/* Sealing checks names and type evidence, then casts the value members.
-   A retained guard remembers which members a hole may have supplied. */
-let guard = (t: Typ.t) =>
-  switch (t.term) {
-  | Sig(Closed(s)) =>
-    Option.first_some(
-      ClosedSig.guard(s),
-      Option.some_if(Typ.is_any_module(t), []),
-    )
-  | _ => None
-  };
 
 let missing = (items, s) => {
   let holes = Mod.holes(items);
@@ -363,6 +333,18 @@ let fits_signature = (~known=?, ~assumed=[], items, s) => {
         }
       )
     };
+  /* A seal erases the representation, but the signature retained on the
+     erased member still gives the kind a later seal must respect. */
+  let member_kind = (name, own: Typ.t) =>
+    switch (own.term) {
+    | Unknown(Erased({ term: Sig(view), _ })) =>
+      switch (Sig.lookup(Typ.sig_members(view), TypeRoot(name))) {
+      | Abstract(_, _, params) => Sig.hidden_kind(params)
+      | Missing
+      | Manifest(_) => TypKind.Unknown
+      }
+    | _ => Kinding.kind_of_typ(Ctx.empty, own)
+    };
   let instance = Types.instance(definition(items));
   List.is_empty(missing(items, s))
   && List.for_all(
@@ -376,7 +358,14 @@ let fits_signature = (~known=?, ~assumed=[], items, s) => {
            || after(Mod.is_value_hole, item =>
                 List.mem(Mod.labels(item), x, ~equal=String.equal)
               )
-         | TypeAbstract(x, _) => available_type(known, x)
+         | TypeAbstract(x, params) =>
+           available_type(known, x)
+           && Option.for_all(Map.find(types, x), ~f=((_, own)) =>
+                TypKind.consistent(
+                  member_kind(x, own),
+                  Sig.hidden_kind(params),
+                )
+              )
          | TypeManifest(x, ty) =>
            let ty = instance(ty);
            available_type(known, x)
@@ -384,7 +373,13 @@ let fits_signature = (~known=?, ~assumed=[], items, s) => {
                 Map.find(types, x),
                 ~f=((_, own)) => {
                   let ctx = variables(own, ty);
-                  Option.is_some(Typ.meet(~labels_known=true, ctx, own, ty))
+                  TypKind.consistent(
+                    member_kind(x, own),
+                    Kinding.kind_of_typ(ctx, ty),
+                  )
+                  && Option.is_some(
+                       Typ.meet(~labels_known=true, ctx, own, ty),
+                     )
                   && (
                     !List.mem(assumed, x, ~equal=String.equal)
                     || Typ.is_more_precise(ctx, own, ty)
@@ -576,8 +571,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | Fun(_)
   | TypFun(_)
   | BuiltinFun(_)
-  | LabelLit(_)
-  | ProofObject(_) => None
+  | LabelLit(_) => None
   /* All elements and fields must be final. A hole in a label
      can also keep a tuple indeterminate. */
   | ListLit((vs, _)) => all(vs)
@@ -753,9 +747,22 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       may_hide(left, right) || may_hide(right, left) ? Some(Hole) : stuck()
     | _ => Option.first_some(why, failed)
     };
-  /* A theorem can be blocked by a marked binder. Every remaining
-     form must step or have disappeared during elaboration. */
-  | Theorem(p, _, _) => marked_theorem(info, p) ? Some(Marked) : stuck()
+  /* With a name the theorem must step. What is written in its place has an
+     error of its own, or is a hole. */
+  | Theorem(h, _, _) =>
+    switch (h.term) {
+    | Var(_) => stuck()
+    | EmptyHole => Some(Hole)
+    | MultiHole(_)
+    | Invalid(_) =>
+      if (marked_theorem(info, h)) {
+        Some(Marked);
+      } else if (Hyp.is_unfinished(h)) {
+        Some(Hole);
+      } else {
+        stuck();
+      }
+    }
   | Parens(_)
   | Projector(_)
   | Closure(_)

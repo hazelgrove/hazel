@@ -58,7 +58,6 @@ let subtree_of =
       | LivelitName(_)
       | Var(_)
       | Theorem(_)
-      | ProofObject(_)
       | Forall(_)
       | FixF(_)
       | Use(_)
@@ -93,6 +92,7 @@ let subtree_of =
     | InfoTPat(_)
     | InfoLabel(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoDrv(_)
     | Secondary(_) => raise(Failure("Current node is not an expression"))
@@ -107,16 +107,19 @@ let subtree_of =
 
 /* Match names in the order they occur on the two sides of a pattern
    edit. A function definition also binds its arguments in the definition. */
-let pattern_bindings = (curr: Info.t): Binding.s =>
-  switch (curr) {
-  | InfoPat({ user_term: p, _ }) =>
-    switch (SugaredLet.detect(p)) {
-    | Some((f, args, _)) => List.concat_map([f, ...args], ~f=Pat.bindings)
-    | None => Pat.bindings(p)
-    }
-  | InfoMPat({ user_term: mp, _ }) => Pat.bindings(MPat.to_pat(mp))
-  | _ => raise(Failure("Expected a value or module pattern"))
+let pattern_bindings = (curr: Info.t): Binding.s => {
+  let p =
+    switch (curr) {
+    | InfoPat({ user_term: p, _ }) => p
+    | InfoMPat({ user_term: mp, _ }) => MPat.to_pat(mp)
+    | _ => raise(Failure("Expected a value or module pattern"))
+    };
+  switch (SugaredLet.detect(p)) {
+  | Some((f, args, _)) =>
+    List.concat_map([f, ...SugaredLet.value_params(args)], ~f=Pat.bindings)
+  | None => Pat.bindings(p)
   };
+};
 
 /* Check the whole scope conservatively, even under local shadowing. A module
    item's scope is the rest of the literal, including bare expression items.
@@ -157,6 +160,7 @@ let name_occurs_within =
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => false

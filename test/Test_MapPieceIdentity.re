@@ -277,6 +277,8 @@ module Case = {
     picks: (int, int, int),
   };
 
+  /* The generator of deep programs takes seconds to build, on its first use. */
+  let fuel = QuickAndSlow.is_quick_run ? Some(2) : None;
   let texts =
     QCheck.Gen.(
       oneof_weighted([
@@ -284,7 +286,7 @@ module Case = {
           3,
           map(
             Test_ParserPieces.exp_text,
-            Test_ParserPieces.arb_exp_text().gen,
+            Test_ParserPieces.arb_exp_text(~fuel?, ()).gen,
           ),
         ),
         (1, oneof_list(List.map(Test_Editing.unfinished_forms, ~f=fst))),
@@ -360,16 +362,16 @@ module Case = {
 
   let edit = (z, n): Zipper.t => {
     let k = n / 6;
-    let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
     switch (n mod 6) {
     | 0
-    | 1 => try_(Move.by_char(d), z)
-    | 2 => try_(Move.by_token(d), z)
-    /* The next edit reads the syntax. A raw Zipper.delete, e.g. of
-       a in (¦a), leaves a child with no pieces until the edit settles.
-       Use the same complete action as for insertion. */
+    | 1 => try_(Move.by_char(k mod 2 == 0 ? Left : Right), z)
+    | 2 => try_(Move.by_token(k mod 2 == 0 ? Left : Right), z)
     | 3
-    | 4 => Test_RoundtripFuzz.apply(z, Destruct(Local(d, ByToken)))
+    | 4 =>
+      /* A raw deletion can leave an operator without its operand. Settle
+         the edit before the next action reads the term. */
+      let dir: Util.Direction.t = k mod 2 == 0 ? Left : Right;
+      Test_RoundtripFuzz.apply(z, Destruct(Local(dir, ByToken)));
     | _ => Test_RoundtripFuzz.apply(z, Test_RoundtripFuzz.action_of(k))
     };
   };
@@ -716,6 +718,25 @@ let tests = (
   "MapPieceIdentity",
   [
     law,
+    test_case(
+      "the generator can delete the head of a list and retype it",
+      `Quick,
+      () => {
+        let z =
+          Case.zipper({
+            text: "_:: c",
+            left: 4,
+            edits: [9, 845], /* delete right, then type 2 */
+            picks: (0, 0, 0),
+          });
+        check(
+          string,
+          "replaced head",
+          "2:: c",
+          EditingPrelude.print_seg(Zipper.zip(z)),
+        );
+      },
+    ),
     test_case(
       "one tile changed: only the piece holding it changes",
       `Quick,

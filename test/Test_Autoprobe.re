@@ -223,6 +223,21 @@ let tyalias_tests = [
  * (function_sugar_param_anchors) so params probe on the header line. */
 let param_anchor_tests = [
   param(
+    ~name="only value parameters of a mixed header have probe anchors",
+    ~input="let f(x : Int)@<a>(y : a) = ¦x in f(1)@<Bool>(true)",
+    ~param="x : Int | y : a",
+  ),
+  param(
+    ~name="a module header anchors a module parameter in its definition",
+    ~input="module F@<a>(X : { let v : a }) = ¦X.v in F@<Int>({ let v = 1 })",
+    ~param="X : { let v : a }",
+  ),
+  param(
+    ~name="an inner module header anchors its parameters",
+    ~input="{ module F@<a>(X : { let v : a })(x : a) = ¦X.v }",
+    ~param="X : { let v : a } | x : a",
+  ),
+  param(
     ~name="a module function anchors its parameter",
     ~input="module M = { let f(x) = ¦x + 1 } in M.f(2)",
     ~param="x",
@@ -346,6 +361,13 @@ let step_into = (~name, ~fn, ~program, ~body, ~param) =>
 
 let step_into_tests = [
   step_into(
+    ~name="a module call resolves the definition through a short header",
+    ~fn="f",
+    ~program="module f(x: Int) = x + 1 in f(2)",
+    ~body="x + 1",
+    ~param="x: Int",
+  ),
+  step_into(
     ~name="a call in a module resolves the definition and parameter",
     ~fn="f",
     ~program="{ let f(x) = x + 1; let y = f(2) }",
@@ -412,6 +434,7 @@ let called_definitions = (program: string): list(string) => {
       | InfoMod(_)
       | InfoSig(_)
       | InfoLabel(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | InfoDrv(_)
       | Secondary(_) => None
@@ -650,35 +673,40 @@ let probe_on_new_term = (~probe_all, ()) => {
 };
 
 /* What the context menu shows */
-let menu_text = (cell: Web.CellEditor.Model.t): string => {
+let menu_view = (~inject_menu, cell: Web.CellEditor.Model.t) => {
   let { editor, statics, context_menu, _ }: Web.CodeWithStatics.Model.t =
     cell.editor;
   Web.ContextMenu.view(
     ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-    ~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~inject_menu,
     ~syntax=editor.syntax,
     ~info_map=statics.info_map,
     ~elaborated=statics.elaborated,
     ~font_metrics=Web.FontMetrics.init,
     ~model=context_menu,
     editor.state.zipper,
-  )
+  );
+};
+
+let menu_text = cell =>
+  menu_view(~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore, cell)
   |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
   |> Virtual_dom_test_helpers.Node_helpers.inner_text;
-};
+
+let toggle_menu = (~probe_all, cell) =>
+  Web.CellEditor.Update.update(
+    ~settings=probe_all_settings(probe_all),
+    MainEditor(ContextMenu(Toggle)),
+    cell,
+  ).
+    model;
 
 /* The right click toggles the menu. Opened on a term typed since statics
    last ran, it offers what it would after the pause. */
 let menu_on_new_term = (~probe_all, ()) => {
   let (_, waiting) =
     typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
-  let toggle = cell =>
-    Web.CellEditor.Update.update(
-      ~settings=probe_all_settings(probe_all),
-      MainEditor(ContextMenu(Toggle)),
-      cell,
-    ).
-      model;
+  let toggle = toggle_menu(~probe_all);
   let after_pause =
     waiting
     |> calculate_cell(~probe_all, ~is_edited=false, ~statics_mode=Force)

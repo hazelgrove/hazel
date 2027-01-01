@@ -2638,11 +2638,30 @@ let qcheck_dependencies = {
 let qcheck_remembering_equality_agrees = {
   let terms = (e: Exp.t): (list(Exp.t), list(Typ.t)) => {
     let (exps, typs) = (ref([]), ref([]));
-    let note = (found, continue, t) => {
-      found := [t, ...found^];
+    let f_typ = (continue, t) => {
+      typs := [t, ...typs^];
       continue(t);
     };
-    let _ = Exp.map_term(~f_exp=note(exps), ~f_typ=note(typs), e);
+    /* As in EvalInfo, a module can be compared again starting at
+       any binding, including after the item where a comparison failed. */
+    let rec suffixes = items =>
+      switch (items) {
+      | [] => ()
+      | [item, ...rest] =>
+        if (Option.is_some(Mod.suffix_id(item))) {
+          exps := [Mod.suffix(items), ...exps^];
+        };
+        suffixes(rest);
+      };
+    let f_exp = (continue, e: Exp.t) => {
+      exps := [e, ...exps^];
+      switch (e.term) {
+      | Module([_, ...rest]) => suffixes(rest)
+      | _ => ()
+      };
+      continue(e);
+    };
+    let _ = Exp.map_term(~f_exp, ~f_typ, e);
     (List.rev(exps^), List.rev(typs^));
   };
   let respelled = (t: IdTagged.t(_)) => {
@@ -2696,6 +2715,7 @@ let qcheck_remembering_equality_agrees = {
         ~f_mod=of_kind(`Mod),
         ~f_sig=of_kind(`Sig),
         ~f_mpat=of_kind(`MPat),
+        ~f_hyp=of_kind(`Hyp),
         ~f_label=of_kind(`Label),
         e,
       );
@@ -2720,6 +2740,7 @@ let qcheck_remembering_equality_agrees = {
             `Mod,
             `Sig,
             `MPat,
+            `Hyp,
             `Label,
           ],
           ~f=kind =>
@@ -3727,7 +3748,7 @@ let test_module_suffix = () => {
     [
       "module A = { let x = 1 } in module B = A in { let n = 0; module C = B; let y = C.x }",
       "module M = { module A = { let x = 1 }; let (b,z) = (A,0); module C = b; let y = C.x } in M.y",
-      "module M = { module A = { let x = 1 }; module B = A; 0; type P = proof_of B.x == 2 end } in M",
+      "module M = { module A = { let x = 1 }; module B = A; 0; let p = theorem t = B.x == 2 in B.x } in M",
       "let a = 1 in { let x = a; let (y,z) = ?; let w = x }",
     ],
     ~f=src => {
@@ -4178,10 +4199,9 @@ let test_rename_invalidates_reuse = () =>
     ~f=check_renamed,
   );
 
-/* A proof object records its theorem with the values of the variables that it
- * reads. */
+/* A theorem records the values of the variables its statement reads. */
 let test_theorem_after_edit = () => {
-  let exp = parse_exp("let y = 1 in proof_object y == 3 end");
+  let exp = parse_exp("let y = 1 in theorem t = y == 3 in ()");
   let edited = replace_int_lit(~from=1, ~to_=2, exp);
   let goals = state =>
     EvaluatorState.get_theorems(state)
@@ -4530,6 +4550,21 @@ let tests = (
   "Evaluator.Incremental",
   module_annotation_edits
   @ [
+    test_case(
+      "only the same environment shares its clean bindings",
+      `Quick,
+      () => {
+        let clean = IncrEval.clean_reuse_map_of_env;
+        let base = Builtins.env_init;
+        let original = clean(base);
+        let more = Environment.extend(base, ("local", parse_exp("1")));
+        let has_local = env => Util.Maps.StringMap.mem(clean(env), "local");
+        check(bool, "extended", true, has_local(more));
+        check(bool, "original", false, has_local(base));
+        check(bool, "empty", false, has_local(Environment.empty));
+        check(bool, "shared", true, phys_equal(original, clean(base)));
+      },
+    ),
     test_case(
       "Editing a type application preserves specialization",
       `Quick,
@@ -4990,23 +5025,6 @@ let tests = (
       "Reused type function value keeps its environment (#2462)",
       `Quick,
       test_reuse_keeps_type_function_env,
-    ),
-    test_case(
-      "A proof in a signature and in its module sees an edited binding",
-      `Quick,
-      () => {
-        let exp =
-          parse_exp(
-            {|let x = 77 in
-let m = { type T = proof_of x == 0 end; let a = 1 } in
-(m : { type T = proof_of x == 0 end; let a : Int }).a|},
-          );
-        check_edit(
-          ~expected="1",
-          exp,
-          replace_int_lit(~from=77, ~to_=88, exp),
-        );
-      },
     ),
     test_case(
       "an edited member of a module changes the module",

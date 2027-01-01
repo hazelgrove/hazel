@@ -20,7 +20,9 @@ open Language;
    Padding and replacement ids are DERIVED (hash of ~base + counter),
    not minted: printing must be a pure function of the term. Fresh ids
    here would make double-prints of the same term differ. ~base defaults to
-   the first id; pass it explicitly where ids can be empty. */
+   the first id; pass it explicitly where ids can be empty. A term without
+   either has nothing of its own to derive from. It gets a fresh base, as a
+   constant one would give two such terms the same ids. */
 let pad_ids =
     (
       ~forbidden: list(Id.t)=[],
@@ -30,16 +32,19 @@ let pad_ids =
     )
     : list(Id.t) => {
   let base =
-    switch (base, ids) {
-    | (Some(b), _) => b
-    | (None, [id, ..._]) => id
-    | (None, []) => Id.invalid
-    };
+    lazy(
+      switch (base, ids) {
+      | (Some(b), _) => b
+      | (None, [id, ..._]) => id
+      | (None, []) => Id.mk()
+      }
+    );
   let counter = ref(0);
   let forbidden_set = ref(Id.Set.of_list(forbidden));
   let rec derived = () => {
     incr(counter);
-    let cand = Id.derive(~salt="pad" ++ string_of_int(counter^), base);
+    let cand =
+      Id.derive(~salt="pad" ++ string_of_int(counter^), Lazy.force(base));
     Id.Set.mem(forbidden_set^, cand) ? derived() : cand;
   };
   let replace = id =>

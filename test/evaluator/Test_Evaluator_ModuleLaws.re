@@ -441,9 +441,7 @@ let is_as_modeled = drawn => {
 };
 
 /* What is printed of the module's value is a module of the same members: a name
-   in a function there means what it did, and not a member of its name. Where a
-   member had to be renamed for that, it prints as `let (x=x') = …`, which no
-   program can say. */
+   in a function there still means what it did, even at a member of its name. */
 let reads_back = drawn => {
   /* With no free variable, few are renamed. */
   let z = "5";
@@ -455,7 +453,6 @@ let reads_back = drawn => {
         ),
       ),
     );
-  QCheck.assume(!String.is_substring(printed, ~substring="let ("));
   let program = leaves_of(drawn, printed);
   let source = parse_exp(program);
   check(list(string), "errors of " ++ program, [], errors(source));
@@ -564,6 +561,130 @@ let show_cast = c => {
 
 /* It goes through where each member is there, after the hole item if there is one,
    which could be another item of its name, and no type member is another type. */
+let cast_results = program => {
+  let exp = elaborate(parse_exp(program));
+  let stepped =
+    switch (full_small_step_reduction(exp)) {
+    | LimitedCompleted((exp, _)) => exp
+    | StepLimitExceeded => fail("too many steps: " ++ program)
+    };
+  [
+    printed_with_ascriptions(evaluate(exp)),
+    printed_with_ascriptions(stepped),
+  ];
+};
+
+let check_view = (fits, program) => {
+  let results = cast_results(program);
+  List.iter(results, ~f=result =>
+    if (fits) {
+      check(string, program, "1", result);
+    } else {
+      check(
+        bool,
+        program ++ " gave " ++ result,
+        true,
+        String.is_suffix(result, ~suffix=").x"),
+      );
+    }
+  );
+};
+
+/* Scalar, unary and binary declarations. A hidden member gives up
+   its definition but still takes the same number of parameters. */
+let hidden_arity = () => {
+  let shapes = [("T", "Int"), ("T(a)", "[a]"), ("T(a,b)", "(a,b)")];
+  List.iteri(shapes, ~f=(i, (own, def)) =>
+    List.iteri(
+      shapes,
+      ~f=(j, (wanted, other)) => {
+        let apply = (seal, show) => {
+          let before = seal ? ":{type " ++ own ++ ";let x:Int}" : "";
+          let after = show ? wanted ++ "=" ++ other : wanted;
+          check_view(
+            i == j,
+            Printf.sprintf(
+              "module A%s={type %s=%s;let x=1} in ((A:?):{type %s;let x:Int}).x",
+              before,
+              own,
+              def,
+              after,
+            ),
+          );
+        };
+        apply(false, false);
+        apply(true, false);
+        apply(true, true);
+      },
+    )
+  );
+  /* Selecting a ready member of a pending seal checks the same kind. */
+  check_view(
+    false,
+    "let r : {type T(a);let x:Int;let y:Int} = {type T(a)=[a];let x=1;let y=2;let ?=0} in (r:{type T;let x:Int}).x",
+  );
+};
+
+/* Hiding a sibling erases only the positions that depend on
+   it. A later view still has to agree with every public refinement,
+   in the evaluator and after every step. */
+let partial_equations = () => {
+  List.iter(
+    /* The programs below have a tuple. */
+
+      [Printf.sprintf("+ Entry(%s, %s) + Next(V)")]
+      @ QuickAndSlow.in_full_run([
+          Printf.sprintf("(%s, %s)"),
+          Printf.sprintf("[%s -> %s]"),
+          Printf.sprintf("(a=%s, label=%s)"),
+          Printf.sprintf("poly a -> (%s, %s)"),
+          Printf.sprintf("{ let a:%s; let b:%s }"),
+          Printf.sprintf("+ A(%s) + B(%s)"),
+        ]),
+      ~f=shape => {
+        let view = shape("T", "?");
+        let own = shape("Int", "String");
+        let ask = (fits, ty) =>
+          check_view(
+            fits,
+            Printf.sprintf(
+              "type S1={type T;type V=%s;let x:Int} in type S2={type T;type V=%s;let x:Int} in module A:S1={type T=Int;type V=%s;let x=1} in let d:?=A in let b:S2=d in b.x",
+              view,
+              shape("T", ty),
+              own,
+            ),
+          );
+        ask(true, "String");
+        ask(false, "Bool");
+      },
+    );
+  List.iter(
+    [
+      {|module M : { type T; type U = (T, ?); let x : Int } = { type T = Int; type U = (T, Int); let x = 1 } in
+((M : ?) : { type T = ?; type U = (?, Bool); let x : Int }).x|},
+      {|type S1 = { type T(a); type V = (T(Int), ?); let x : Int } in
+type S2 = { type T(a); type V = (T(Int), Bool); let x : Int } in
+module A : S1 = { type T(a) = a; type V = (Int, String); let x = 1 } in
+let d : ? = A in let b : S2 = d in b.x|},
+      {|type S1 = { type T; type V(a) = (T, ?); let x : Int } in
+type S2 = { type T; type V(a) = (T, Bool); let x : Int } in
+module A : S1 = { type T = Int; type V(b) = (Int, b); let x = 1 } in
+let d : ? = A in let b : S2 = d in b.x|},
+    ]
+    @ QuickAndSlow.in_full_run([
+        {|type S1 = { module I:{type T}; type V = (I.T, ?); let x : Int } in
+type S2 = { module I:{type T}; type V = (I.T, Bool); let x : Int } in
+module A : S1 = { module I = {type T=Int}; type V = (Int, String); let x = 1 } in
+let d : ? = A in let b : S2 = d in b.x|},
+        {|type S1 = { type T; type V = {let w:T;let x:?}; let x : Int } in
+type S2 = { type T; type V = {let x:Bool;let w:T}; let x : Int } in
+module A : S1 = { type T = Int; type V = {let x:String;let w:Int}; let x = 1 } in
+let d : ? = A in let b : S2 = d in b.x|},
+      ]),
+    ~f=check_view(false),
+  );
+};
+
 let cast_is_as_modeled = c => {
   let (m, s) = cast_program(~module_=true, c);
   let has = (all, name) => List.Assoc.find(all, name, ~equal=String.equal);
@@ -583,18 +704,7 @@ let cast_is_as_modeled = c => {
        );
   /* The cast to `{ ? }` stays with a hole item, and shows. */
   let shown_module = Option.is_some(c.hole) ? m ++ ":{ ? }" : m;
-  let results = program => {
-    let exp = elaborate(parse_exp(program));
-    let stepped =
-      switch (full_small_step_reduction(exp)) {
-      | LimitedCompleted((exp, _)) => exp
-      | StepLimitExceeded => fail("too many steps: " ++ program)
-      };
-    [
-      printed_with_ascriptions(evaluate(exp)),
-      printed_with_ascriptions(stepped),
-    ];
-  };
+  let results = cast_results;
   let both = expected => [expected, expected];
   let member = (x, ty) =>
     switch (has(c.members, x)) {
@@ -1022,7 +1132,7 @@ let gen_stuck: Gen.t(string) = {
       (2, "let (" ++ x ++ ", b) = ?"),
       (1, "let (" ++ x ++ ", b) = (" ++ y ++ ", 4)"),
       (1, "let " ++ x ++ " = ? + " ++ y),
-      (3, "type " ++ ty ++ " = proof_of " ++ y ++ " == 1 end"),
+      (3, "type " ++ ty ++ " = Int"),
       (2, y),
       (1, "?"),
       (2, "module M = { " ++ inner ++ " }"),
@@ -1197,8 +1307,8 @@ let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   same("in a module", (_, v) =>
     "{ " ++ as_items(declared) ++ "let r : " ++ asked ++ " = " ++ v ++ " }"
   );
-  same("in a type's expression", (_, v) =>
-    "type P = proof_of "
+  same("in a theorem", (_, v) =>
+    "theorem t = "
     ++ in_program(declared)
     ++ "(("
     ++ v
@@ -1206,7 +1316,7 @@ let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
     ++ asked
     ++ "), 0) == ("
     ++ v
-    ++ ", 0) end in 0"
+    ++ ", 0) in 0"
   );
   if (are_members(declared)) {
     same("in a signature", (ty, _) =>
@@ -1222,28 +1332,10 @@ let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   true;
 };
 
-/* The errors, and the warnings about types. */
 let reported = program => {
   let (map, _) =
     Statics.mk(CoreSettings.on, Lazy.force(builtins), parse_exp(program));
-  let warned =
-    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-      List.filter_map(Info.warnings_of(info), ~f=w =>
-        switch (w) {
-        | TPat(_)
-        | Typ(_) =>
-          Some(
-            Haz3lcore.ErrorPrint.term_string_of(info)
-            ++ ": "
-            ++ Warning.show_list_item(w),
-          )
-        /* The names of values differ in what uses them. */
-        | Pat(_) => None
-        }
-      )
-      @ acc
-    );
-  List.sort(Haz3lcore.ErrorPrint.all(map) @ warned, ~compare=String.compare);
+  List.sort(Haz3lcore.ErrorPrint.all(map), ~compare=String.compare);
 };
 /* The type of the expression that [program] puts something around, as an error
    shows it. */
@@ -1323,15 +1415,16 @@ let is_reported_the_same = (checked, { outer, declared, _ } as ds) => {
   true;
 };
 
+let only_itself = [
+  "Error in term:\n  T\nNature of error: "
+  ++ Haz3lcore.ErrorPrint.only_itself("T"),
+];
 let declarations_reported =
   List.map(
     [
-      ("type T = T in 1", ["T: (TPat (NonContractive \"T\"))"]),
-      ("{ type T = T; let x = 1 }", ["T: (TPat (NonContractive \"T\"))"]),
-      (
-        "fun (m : { type T = T; let x : Int }) -> m.x",
-        ["T: (TPat (NonContractive \"T\"))"],
-      ),
+      ("type T = T in 1", only_itself),
+      ("{ type T = T; let x = 1 }", only_itself),
+      ("fun (m : { type T = T; let x : Int }) -> m.x", only_itself),
       (
         "type Int(a) = (a, a) in 1",
         ["Error in term:\n  Int\nNature of error: Can't shadow type Int"],
@@ -1819,6 +1912,16 @@ let tests = (
             hole: None,
           }),
         )
+      ),
+      test_case(
+        "A seal preserves the arity of a hidden member",
+        `Quick,
+        hidden_arity,
+      ),
+      test_case(
+        "An unknown beside a hidden type keeps its refinement",
+        `Quick,
+        partial_equations,
       ),
       test_running_is_linear,
       same_definition,

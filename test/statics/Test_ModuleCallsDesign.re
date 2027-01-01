@@ -54,6 +54,7 @@ let shifts =
 let boxes =
   counters_of
   ++ "type Box(a) = { type T; let wrap : a -> T; let unwrap : T -> a } in\nlet box : poly t -> CounterOf(t) -> Box(t) = typfun t -> fun m -> { type T = t; let wrap = fun x -> x; let unwrap = fun x -> x } in\n";
+let passes = "module F(m : Counter) : Counter = { type T = m.T; let start = m.start; let next = m.next; let read = m.read } in\n";
 let equal = "type Eq(a) = { let equal : (a, a) -> Bool } in\nmodule IntEq : Eq(Int) = { let equal = fun (x, y) -> x == y } in\nlet pair_eq : poly a, b -> (Eq(a), Eq(b)) -> Eq((a, b)) = typfun a, b -> fun (e, f) -> { let equal = fun ((x, y), (z, w)) -> e.equal(x, z) && f.equal(y, w) } in\nlet list_eq : poly a -> Eq(a) -> Eq([a]) = typfun a -> fun e -> { let equal : ([a], [a]) -> Bool = fun (xs, ys) -> case (xs, ys) | ([], []) => true | (x :: xs, y :: ys) => e.equal(x, y) && equal(xs, ys) | _ => false end } in\nlet option_eq : poly a -> Eq(a) -> Eq(Option(a)) = typfun a -> fun e -> { let equal = fun (o, p) -> case (o, p) | (None, None) => true | (Some(x), Some(y)) => e.equal(x, y) | _ => false end } in\nlet eq : poly a -> Eq(a) -> (a, a) -> Bool = typfun a -> fun e -> e.equal in\n";
 let showing = "type Show(a) = { let show : a -> String } in\nmodule IntShow : Show(Int) = { let show = fun n -> string_of_int(n) } in\nmodule BoolShow : Show(Bool) = { let show = fun b -> if b then \"yes\" else \"no\" } in\nlet pair_show : poly a, b -> (Show(a), Show(b)) -> Show((a, b)) = typfun a, b -> fun (s, t) -> { let show = fun (x, y) -> s.show(x) ++ \"&\" ++ t.show(y) } in\nlet list_show : poly a -> Show(a) -> Show([a]) = typfun a -> fun s -> { let show : [a] -> String = fun l -> case l | [] => \".\" | x :: rest => s.show(x) ++ \",\" ++ show(rest) end } in\nlet option_show : poly a -> Show(a) -> Show(Option(a)) = typfun a -> fun s -> { let show = fun o -> case o | None => \"none\" | Some(x) => \"some \" ++ s.show(x) end } in\nlet show : poly a -> Show(a) -> a -> String = typfun a -> fun s -> s.show in\n";
 let sorting =
@@ -90,6 +91,16 @@ let programs: list((string, list(row))) = [
         first_alone
         ++ "first@<Int>({ type T = Int; let start = 3; let next = fun (n : Int) -> n; let read = fun (n : Int) -> n }) + 1",
         int("4"),
+      ),
+      row(
+        "which module a call gives depends on a hole in its type argument",
+        {|type S = { type T; let v : T } in
+let f : poly a -> Int -> S = fun _ -> { type T = Bool; let v = true } in
+f@<{ type T; ? }>(1).v + 1|},
+        Gives({
+          ty: "Int",
+          value: "true + 1",
+        }),
       ),
       row(
         "a hidden type as the argument",
@@ -245,13 +256,13 @@ let programs: list((string, list(row))) = [
         counter
         ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf(I)",
         Errors([
-          "I: Expecting type Counter but got inconsistent type { type T = Int; let start:Int; let next:Int -> Int; let read:Int -> Int }",
+          "I: Expecting type Counter but got inconsistent type { type T = Int; let start:Int; let next:Int -> Int; let read:Int -> Int }. To hide a type, write the signature on the argument, as in f(A : { ... }). If f takes S, you can also write module B : S = A and call f(B)",
         ]),
       ),
       row(
         "written",
         counter
-        ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf((I : Counter))",
+        ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf(I : Counter)",
         int("1"),
       ),
       row(
@@ -338,6 +349,12 @@ let programs: list((string, list(row))) = [
         "in an if",
         boxes
         ++ "let a = box@<A.T>(A) in\nlet b = if true then box@<A.T>(A) else box@<A.T>(A) in\nA.read(a.unwrap(b.wrap(A.start)))",
+        int("0"),
+      ),
+      row(
+        "in an if, with another module in the other branch",
+        boxes
+        ++ "let a = box@<A.T>(A) in\nlet b = if true then box@<A.T>(A) else box@<A.T>({ type T = A.T; let start = A.start; let next = A.next; let read = A.read }) in\nA.read(a.unwrap(b.wrap(A.start)))",
         Errors([
           "b.wrap(A.start): Expecting type a.T but got inconsistent type b.T",
         ]),
@@ -349,6 +366,124 @@ let programs: list((string, list(row))) = [
         int("0"),
       ),
     ],
+  ),
+  /* What counts is what is known of the function and the argument, not how they
+     are written. */
+  (
+    "how the call is written",
+    {
+      let accepted = (name, call) =>
+        row(name, two ++ passes ++ call, int("1"));
+      let argument = (name, e) =>
+        accepted(
+          "the argument: " ++ name,
+          Printf.sprintf("F(O).read(F(%s).start)", e),
+        );
+      let fn = (name, e) =>
+        accepted(
+          "the function: " ++ name,
+          Printf.sprintf("%s(O).read(F(O).start)", e),
+        );
+      [
+        argument("its name", "O"),
+        argument("in a let", "let x = O in x"),
+        argument("in all branches", "if true then O else O"),
+        argument("in a case", "case 1 | _ => O end"),
+        argument("a name that ends", "module N = O in N"),
+        argument("in a module", "{ module I = O }.I"),
+        argument("by a pattern", "let (x, y) = (O, 1) in x"),
+        fn("in a let", "(let g = F in g)"),
+        fn("in all branches", "(if true then F else F)"),
+        row(
+          "another module in one branch",
+          two ++ passes ++ "F(O).read(F(if true then O else A).start)",
+          Errors([
+            "F(if true then O else A).start: Expecting type F(O).T but got inconsistent type it~.T",
+          ]),
+        ),
+        row(
+          "sealed again",
+          two ++ passes ++ "F(O).read(F((O : Counter)).start)",
+          Errors([
+            "F((O:Counter)).start: Expecting type F(O).T but got inconsistent type it~.T",
+          ]),
+        ),
+      ];
+    },
+  ),
+  /* A module fits by its parts, and so does a tuple with a module in it. */
+  (
+    "what fits by its parts",
+    {
+      let wide = "module B = { let x = 1; let y = 2 } in\nlet p = (B, 5) in\n";
+      let of_a = "{ type T = A.T; let start : T; let next : T -> T; let read : T -> Int }";
+      [
+        row(
+          "a tuple with a module in it, by the module's own type",
+          two
+          ++ Printf.sprintf(
+               "let f = fun ((m, n) : (%s, Int)) -> m.read(A.next(m.start)) + n in\nlet p = (A, 5) in f(p)",
+               of_a,
+             ),
+          int("6"),
+        ),
+        row(
+          "the same with another module",
+          two
+          ++ Printf.sprintf(
+               "let f = fun ((m, n) : (%s, Int)) -> n in\nlet p = (O, 5) in f(p)",
+               of_a,
+             ),
+          Errors([
+            "p: Expecting type ({ type T = A.T; let start:T; let next:T -> T; let read:T -> Int }, Int) but got inconsistent type ({ type T; let start:T; let next:T -> T; let read:T -> Int }, Int)",
+          ]),
+        ),
+        row(
+          "a tuple where fewer members are written",
+          wide ++ "let (m, n) = (p : ({ let x : Int }, Int)) in m.x + n",
+          int("6"),
+        ),
+        row(
+          "but not as an argument",
+          wide
+          ++ "let f = fun ((m, n) : ({ let x : Int }, Int)) -> m.x + n in f(p)",
+          Errors([
+            "p: Expecting type ({ let x:Int }, Int) but got inconsistent type ({ let x:Int; let y:Int }, Int); to leave out its other members, write the signature at the module, e.g. (m : S)",
+          ]),
+        ),
+        /* That U is T is known of A. Passing A on does not hide it. */
+        row(
+          "a type that the module says is another of its own",
+          "module A : { type T; type U = T; let x : U; let read : T -> Int } = { type T = Int; type U = T; let x = 3; let read(n) = n } in\nlet f = fun (m : { type T; type U; let x : U; let read : T -> Int }) -> 1 in f(A)",
+          Errors([
+            "A: Expecting type { type T; type U; let x:U; let read:T -> Int } but got inconsistent type { type T; type U = T; let x:U; let read:T -> Int }. To hide a type, write the signature on the argument, as in f(A : { ... }). If f takes S, you can also write module B : S = A and call f(B)",
+          ]),
+        ),
+        row(
+          "a module that goes on inside, of one type all along",
+          "type SameAs(a) = { type T = a; module Next : SameAs(a) } in\ntype R = { type T; module Next : R } in\nlet f : R -> Int = fun _ -> 0 in\nmodule A : R = ? in fun (b : SameAs(A.T)) -> f(b.Next.Next)",
+          Errors([
+            "b.Next.Next: Expecting type R but got inconsistent type SameAs(A.T)",
+          ]),
+        ),
+        row(
+          "a member more at each step inside",
+          "type E = { let x : Int; let y : Int; module Next : E } in\ntype S = { let x : Int; module Next : S } in\nfun (m : E) -> (m : S)",
+          Errors([
+            "m: These two types may be equal. Hazel stopped comparing them. Use one definition for both.",
+          ]),
+        ),
+        row(
+          "a module that shows another's type",
+          two
+          ++ Printf.sprintf(
+               "module B : %s = A in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in f(B)",
+               of_a,
+             ),
+          int("1"),
+        ),
+      ];
+    },
   ),
   (
     "what the argument is",
@@ -374,8 +509,7 @@ let programs: list((string, list(row))) = [
         "something else",
         makes ++ "make(1 + 1).read(make(1 + 1).start)",
         Errors([
-          "make(1 + 1).read: Type T is hidden. Give its module a name with let first",
-          "make(1 + 1).start: Type T is hidden. Give its module a name with let first",
+          "make(1 + 1).start: Expecting type it~.T but got inconsistent type it~.T",
         ]),
       ),
       row(
@@ -388,6 +522,25 @@ let programs: list((string, list(row))) = [
         "a type",
         make_ids
         ++ "let a = make_id@<Bool>(true) in\nlet b = make_id@<Bool>(true) in\na.show(b.of_int(7))",
+        int("7"),
+      ),
+      row(
+        "a list column used in a type path",
+        "fun (q:[a=Int],f:[Int] -> {type T}) -> type X=f(q.a).T in 0",
+        Errors([
+          "q.a: A call in a type needs a stable path. Give this argument a name with let first",
+        ]),
+      ),
+      row(
+        "a named column and a tuple field containing a list",
+        "let f(xs:[Int]):{type T}={type T=Int} in let q=[(a=1)] in let r=q.a in type X=f(r).T in let p=(a=r) in type Y=f(p.a).T in 0",
+        int("0"),
+      ),
+      row(
+        "an annotated name for the argument in a type path",
+        make_ids
+        ++ "type Key = { let n : Int } in module A = { let n = 1 } in module B : Key = A in "
+        ++ "let m = make_id@<Key>(A) in let t : make_id@<Key>(B).T = m.of_int(7) in make_id@<Key>(A).show(t)",
         int("7"),
       ),
       row(
@@ -411,9 +564,10 @@ let programs: list((string, list(row))) = [
         "a type and ?",
         sets
         ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<?>(IntOrd) in\nt.list(s.add(1, s.empty))",
-        Errors([
-          "s.add(1, s.empty): Expecting type t.T but got inconsistent type s.T",
-        ]),
+        Gives({
+          ty: "[?]",
+          value: "[1]",
+        }),
       ),
       row(
         "a call in a type that does not end",
@@ -470,6 +624,14 @@ let programs: list((string, list(row))) = [
         Gives({
           ty: "make_set@<Int>(IntOrd).T",
           value: "[]",
+        }),
+      ),
+      row(
+        "a module argument keeps its path after the maker leaves",
+        "type S = { type T; let x : T } in module A : { module B : S } = { module B = { type T = Int; let x = 1 } } in let make : S -> S = fun s -> { type T = Int; let x = 1 } in module N = make(A.B) in N.x",
+        Gives({
+          ty: "make(A.B).T",
+          value: "1",
         }),
       ),
       row(
@@ -944,13 +1106,13 @@ let call_paths = {
     ++ "type Arg = { let n : Int } in "
     ++ "module A = { let n = 1 } in module B = { let n = 1 } in "
     ++ "let f : poly a -> Arg -> S = typfun a -> fun m -> { type T = Int; let v = m.n; let read = fun x -> x } in ";
-  let check = (name, body, accepted) =>
+  let check = (~reader=read, name, body, accepted) =>
     Alcotest.test_case(
       name,
       `Quick,
       () => {
         let errors =
-          Test_Statics_Prelude.statics(read(setup ++ body))
+          Test_Statics_Prelude.statics(reader(setup ++ body))
           |> Haz3lcore.ErrorPrint.all;
         if (accepted) {
           Alcotest.(check(list(string)))(body, [], errors);
@@ -960,6 +1122,22 @@ let call_paths = {
       },
     );
   [
+    check(
+      "the empty tuple has one path",
+      "fun (g:() -> S,u:()) -> let _:g(u).T=g(()).v in let _:g(()).T=g(u).v in 0",
+      true,
+    ),
+    check(
+      "a hole of empty tuple type still leaves the path open",
+      "fun (g:((),Int) -> S) -> let u:()=? in let _:g((),1).T=g(u,2).v in 0",
+      true,
+    ),
+    check(
+      ~reader=Test_Statics_Prelude.parse_exp,
+      "a folded literal names the same argument",
+      "fun (g:Int -> S) -> let _:g(^^fold(3)).T=g(3).v in 0",
+      true,
+    ),
     Alcotest.test_case("a non-path is marked at the argument", `Quick, () => {
       Language.(
         List.iter(
@@ -967,8 +1145,7 @@ let call_paths = {
             "if true then A else B",
             "{let n=1}",
             "1+1",
-            "(A,B)",
-            "r.key",
+            "(A,1+1)",
             "(A:{type T})",
           ],
           ~f=arg => {
@@ -1012,9 +1189,7 @@ let call_paths = {
           setup ++ "let v = (module C = { let n = 2 } in f@<Int>(C).v) in 0";
         Alcotest.(check(list(string)))(
           program,
-          [
-            "f @< Int > (C).v: Type f@<Int>(C).T is hidden and C goes out of scope here. Return it in a module together with C",
-          ],
+          ["Int", "0"],
           show(given(program)),
         );
       },
@@ -1059,6 +1234,26 @@ let call_paths = {
       true,
     ),
     check(
+      "the labeled entries of a tuple parameter are that argument",
+      "module G(a=x:Arg,b=y:Arg):S=f@<Int>(x) in fun (p:(a=Arg,b=Arg)) -> let t:G(p.a,p.b).T=G(p).v in G(b=p.b,a=p.a).read(t)",
+      true,
+    ),
+    check(
+      "a call on a pair inside a pair, including a module function",
+      "module G(p:(Arg,Int),g:Arg -> S):S=g(A) in let h=f@<Int> in let p=(A,1) in let t:G((A,1),h).T=G(p,f@<Int>).v in G(p,h).read(t)",
+      true,
+    ),
+    check(
+      "a hole in either position leaves the result open",
+      "module G(x:Arg,y:Arg):S=f@<Int>(x) in let u:G(A,?).T=1 in let v:Int=G(?,B).v in 0",
+      true,
+    ),
+    check(
+      "an entry sealed at each call gives two results",
+      "module G(x:S,y:Arg):S=x in G((f@<Int>(A):S),B).read(G((f@<Int>(A):S),B).v)",
+      false,
+    ),
+    check(
       "a lowercase value in a path",
       "let a = A in let x : f@<Int>(a).T = f@<Int>(A).v in 0",
       true,
@@ -1098,11 +1293,16 @@ let call_paths = {
       "let x : f@<Int>(A).T = f@<Bool>(A).v in 0",
       false,
     ),
+    check(
+      "the hidden result stays usable through the call",
+      "let m = f@<{type T; ?}>(A) in m.read(m.v)",
+      true,
+    ),
     check("holes agree", "let x : f@<?>(A).T = f@<?>(A).v in 0", true),
     check(
-      "holes are not wildcards",
+      "a hole can be any type",
       "let x : f@<?>(A).T = f@<Int>(A).v in 0",
-      false,
+      true,
     ),
     check(
       "call argument checked in a path",
@@ -1117,6 +1317,134 @@ let call_paths = {
   ];
 };
 
+/* A bad projection can have errors of its own and a separate mismatch
+   on the result. Check both, including the label of each marked dot. */
+let call_errors = source => {
+  open Language;
+  let infos = Test_Statics_Prelude.statics(read(source));
+  Id.Map.data(infos)
+  |> List.concat_map(~f=info =>
+       List.map(Info.marks_of(info), ~f=mark =>
+         switch (info, mark) {
+         | (_, Mark.DuplicateLabel(l, _)) => "duplicate " ++ l
+         | (_, LabelNotFound(l, _)) => "missing " ++ l
+         | (
+             InfoExp({
+               user_term: { term: Dot(_, { term: Label(l), _ }), _ },
+               _,
+             }),
+             ExpectationMismatch(_),
+           ) =>
+           "mismatch at " ++ l
+         /* Reject every unclassified mark, even one both programs share.
+            Otherwise the comparison could pass for unrelated errors. */
+         | _ =>
+           Alcotest.fail(
+             String.concat(
+               ~sep="\n",
+               [source, ...Haz3lcore.ErrorPrint.all(infos)],
+             ),
+           )
+         }
+       )
+     )
+  |> List.sort(~compare=String.compare);
+};
+
+let call_mismatch = source =>
+  switch (call_errors(source)) {
+  | [] => false
+  | ["mismatch at x" | "mismatch at v"] => true
+  /* Any other error, or a second one, would make the example fail for
+     a reason other than the intended mismatch. */
+  | errors =>
+    Alcotest.fail(source ++ "\n" ++ String.concat(~sep="\n", errors))
+  };
+
+let use_arguments = (x, y) =>
+  Printf.sprintf("let _:f(%s).T=f(%s).v in 0", x, y);
+let repeated = ["duplicate a", "duplicate a", "missing a"];
+let wrong_pair = ["mismatch at a"];
+
+let projected_arguments = {
+  let pre = "type S={type T; let v:T} in ";
+  let modules =
+    pre
+    ++ "type Arg={let n:Int} in module A={let n=1} in module B2={let n=1} in fun (f:Arg -> S) -> ";
+  let pair = pre ++ "fun (f:(x=Int,y=Int) -> S,p:Int,q:Int) -> ";
+  List.map(
+    [
+      (modules, "A", "(a=A,a=B2).a", repeated),
+      (pair, "x=p,y=q", "(a=(p,q),b=p).a", wrong_pair),
+      (pair, "x=p,y=q", "(a=(y=q,x=p),b=p).a", wrong_pair),
+      (pair, "x=p,y=q", "(a=(x=p,y=q),b=p).a", []),
+      (modules, "A", "((a=A,b=B2):(a=Arg,b=Arg)).a", []),
+      (modules, "A", "((b=B2,A):(a=Arg,b=Arg)).a", []),
+      (modules, "A", "(((a=A,b=B2):(a=Arg,b=Arg)):(a=Arg,b=Arg)).a", []),
+    ],
+    ~f=((setup, x, e, errors)) =>
+    Alcotest.test_case(
+      "selected argument " ++ e,
+      `Quick,
+      () => {
+        let check = (a, b, errors) => {
+          let source = setup ++ use_arguments(a, b);
+          let expected =
+            List.is_empty(errors) ? [] : errors @ ["mismatch at v"];
+          Alcotest.(check(list(string)))(
+            source,
+            List.sort(expected, ~compare=String.compare),
+            call_errors(source),
+          );
+        };
+        check(x, e, errors);
+        check(e, x, errors);
+        check(e, e, errors @ errors);
+      },
+    )
+  );
+};
+
+/* The argument can always be an expression. Only paths can occur in a type. */
+let argument_identities = {
+  let setup =
+    "type S={type T; let v:T} in type Arg={let n:Int} in "
+    ++ "module A={let n=1} in module B=A in module B2={let n=1} in "
+    ++ "let p=(a=A,b=A) in module W={module M=A} in "
+    ++ "let id=fun (m:Arg) -> m in fun (f:Arg -> S) -> ";
+  List.map(
+    [
+      ("B", true, true),
+      ("p.a", true, true),
+      ("(a=A,b=A).a", true, true),
+      ("(a=B2,b=A).b", true, true),
+      ("(a=B2,b=A).a", true, false),
+      ("W.M", true, true),
+      ("{module M=A}.M", false, true),
+      ("let q=A in q", false, true),
+      ("if true then A else A", false, true),
+      ("if true then A else B2", false, false),
+      ("(fun m -> m)(A)", false, false),
+      ("id(A)", true, false),
+    ],
+    ~f=((e, path, same)) =>
+    Alcotest.test_case(
+      "argument " ++ e,
+      `Quick,
+      () => {
+        let check = (x, y) => {
+          let body = use_arguments(x, y);
+          Alcotest.(check(bool))(body, !same, call_mismatch(setup ++ body));
+        };
+        check("A", e);
+        if (path) {
+          check(e, "A");
+        };
+      },
+    )
+  );
+};
+
 /* Give the module alias generator a client that calls a maker. Its
    result's representation contains the number supplied by the argument. */
 let gen_call = {
@@ -1126,17 +1454,18 @@ let gen_call = {
   let* narrowed = bool;
   let* fn = oneof_list(["f", "g"]);
   let* local = bool;
+  let* project = bool;
+  let* selected =
+    oneof_list([`Repeated, `Positional, `Swapped, `Labeled, `Ascribed]);
   let arg = "{ let n = " ++ Int.to_string(n) ++ " }";
   let signature = "{ let n : Int }";
   let ty = boxed ? "[Int]" : "Int";
   let v = boxed ? "[m.n]" : "m.n";
   let read = boxed ? "case x | [] => 0 | k :: _ => k end" : "x";
+  let pre = "type Arg = " ++ signature ++ " in module D = " ++ arg ++ " in ";
   let program = (~shown, which) =>
-    "type Arg = "
-    ++ signature
-    ++ " in module D = "
-    ++ arg
-    ++ " in type N = Int in "
+    pre
+    ++ "type N = Int in "
     ++ Test_ModuleDesign.with_names(
          names,
          "Arg",
@@ -1148,6 +1477,7 @@ let gen_call = {
              | `Alias => b
              | `Other => "D"
              };
+           let b = project ? "(a=D,b=" ++ b ++ ").b" : b;
            let x = narrowed ? "(" ++ x ++ " : Arg)" : x;
            let rec more = (i, x) =>
              i == 0 ? x : "s.next(" ++ more(i - 1, x) ++ ")";
@@ -1194,12 +1524,49 @@ let gen_call = {
            ++ ")";
          },
        );
-  return((program, Int.to_string(n)));
+  let projection = use =>
+    pre
+    ++ "type S={type T;let v:T} in "
+    ++ Test_ModuleDesign.with_names(
+         names,
+         "Arg",
+         arg,
+         (a, b) => {
+           let field = e => "fun (f:Arg -> S) -> " ++ use(a, e);
+           let pair = e =>
+             "fun (f:(x=Arg,y=Arg) -> S) -> "
+             ++ use("x=" ++ a ++ ",y=D", "(a=(" ++ e ++ "),b=D).a");
+           switch (selected) {
+           | `Repeated => field("(a=" ++ b ++ ",a=D).a")
+           | `Ascribed => field("((a=" ++ b ++ ",b=D):(a=Arg,b=Arg)).a")
+           | `Positional => pair(b ++ ",D")
+           | `Swapped => pair("y=D,x=" ++ b)
+           | `Labeled => pair("x=" ++ b ++ ",y=D")
+           };
+         },
+       );
+  return((program, Int.to_string(n), projection));
+};
+
+/* Selecting a second name in a type or in a call gives the same errors. */
+let selection_preserves_errors = projection => {
+  let left = projection(use_arguments);
+  let right = projection((a, b) => use_arguments(b, a));
+  Alcotest.(check(list(string)))(
+    right,
+    call_errors(left),
+    call_errors(right),
+  );
 };
 
 let call_laws = {
   let cases =
-    QCheck.make(~print=((p, _)) => p(~shown=false, `Alias), gen_call);
+    QCheck.make(
+      ~print=
+        ((p, _, projection)) =>
+          p(~shown=false, `Alias) ++ "\n" ++ projection(use_arguments),
+      gen_call,
+    );
   let law = (name, holds) =>
     QuickAndSlow.law(~quick=1, ~count=40, name, cases, holds);
   let run = program => show(given(program));
@@ -1209,12 +1576,15 @@ let call_laws = {
       ["Int", expected],
       run(program),
     );
-  law("A second name inside a call preserves the type and result", ((p, n)) => {
+  law(
+    "A second name inside a call preserves the type, result and projection errors",
+    ((p, n, projection)) => {
+    selection_preserves_errors(projection);
     gives(p(~shown=false, `Self), n);
     gives(p(~shown=false, `Alias), n);
     true;
   })
-  @ law("Different argument modules give distinct hidden types", ((p, n)) => {
+  @ law("Different argument modules give distinct hidden types", ((p, n, _)) => {
       gives(p(~shown=false, `Self), n);
       let program = p(~shown=false, `Other);
       Alcotest.(check(list(string)))(
@@ -1224,7 +1594,8 @@ let call_laws = {
       );
       true;
     })
-  @ law("Exposing the representation preserves an accepted call", ((p, n)) => {
+  @ law(
+      "Exposing the representation preserves an accepted call", ((p, n, _)) => {
       gives(p(~shown=false, `Alias), n);
       gives(p(~shown=true, `Alias), n);
       true;
@@ -1246,8 +1617,8 @@ let tests = (
           "x : f(1).T",
           "x : f((1)).T",
           "x : f(((1))).T",
-          "x@<proof_of 1.0 >. 0.0 end>.T",
-          "x@<proof_of 1 > 0 end>.T",
+          "x@<Make@<Int>(A).T>.value >. 0.0",
+          "x@<Make@<Int>(A).T>.value > 0",
         ],
         ~f=s =>
         Alcotest.(check(bool))(
@@ -1296,5 +1667,7 @@ let tests = (
   @ printed_paths
   @ cases
   @ call_paths
+  @ projected_arguments
+  @ argument_identities
   @ call_laws,
 );

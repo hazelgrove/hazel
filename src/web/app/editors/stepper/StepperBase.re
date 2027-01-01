@@ -746,9 +746,14 @@ and Stepper: {
       |> {
         let.calc settings = settings
         and.calc expr = expr
-        and.calc _ctx = ctx
+        and.calc scope = ctx
         and.calc _ana = ana;
-        expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
+        expr
+        |> CodeWithStatics.Model.mk_from_exp(
+             ~ctx=SemanticCtx.get_ctx(scope),
+             ~settings,
+             ~root=Exp,
+           );
       };
     let info_map =
       info_map

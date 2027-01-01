@@ -73,7 +73,6 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | DrvQuote(_, _) => acc
   | MultiHole(l) => list(any, acc, l)
   | DynamicErrorHole(e, _)
-  | ProofObject(e)
   | Test(e)
   | Parens(e)
   | Projector(_, e)
@@ -91,8 +90,8 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | TupleExtension(e1, e2) => exp(exp(acc, e1), e2)
   | Cons(e1, e2, t)
   | ListConcat(e1, e2, t) => typ(exp(exp(acc, e1), e2), t)
-  | Let(p, e1, e2)
-  | Theorem(p, e1, e2) => exp(exp(pat(acc, p), e1), e2)
+  | Let(p, e1, e2) => exp(exp(pat(acc, p), e1), e2)
+  | Theorem(h, e1, e2) => exp(exp(hyp(acc, h), e1), e2)
   | Forall(p, e) => exp(pat(acc, p), e)
   | FixF(p, e, env) => opt(environment, exp(pat(acc, p), e), env)
   | TyAlias(tp, t, e) => exp(typ(tpat(acc, tp), t), e)
@@ -130,7 +129,8 @@ and label = (acc, l: TermBase.label_t) =>
 and environment = (acc: acc, env: Environment.t(TermBase.exp_t)) =>
   switch (env) {
   | Empty => acc
-  | E({ id, binding: (_, e), prev_env, cached_search_tree: _ }) =>
+  | E({ id, binding: (_, e), prev_env, cached_search_tree: _ })
+  | Fact({ id, fact: (_, e), prev_env, cached_search_tree: _ }) =>
     switch (
       List.find(Id.Map.find_multi(acc.seen, id), ~f=((walked, _)) =>
         phys_equal(walked, env)
@@ -161,7 +161,9 @@ and pat = (acc, p: TermBase.pat_t) =>
   | MultiHole(l) => list(any, acc, l)
   | ListLit(l) => list(pat, acc, l)
   | Tuple(l) => list(tuple_entry(pat), acc, l)
+  | Qualified(e, l) => label(exp(acc, e), l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
+  | TypeParams(p, tp) => tpat(pat(acc, p), tp)
   | Cons(p1, p2)
   | Ap(p1, p2) => pat(pat(acc, p1), p2)
   | Parens(p)
@@ -209,6 +211,9 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | Path(Select(t, _, l))
   | ProdProjection(t, l) => label(typ(acc, t), l)
   | Path(Literal(a)) => atom(acc, a)
+  | Path(This) => acc
+  | Path(Hidden({ typ: t, known, _ })) =>
+    list(typ, typ(acc, t), Known.paths(known))
   | Path(Call(p, t) | Instantiate(p, t) | Narrow(p, t)) =>
     typ(typ(acc, p), t)
   | Sum(m) => list(variant, acc, m)
@@ -217,7 +222,6 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | TypAbs(tp, t)
   | Rec(tp, t)
   | Poly(tp, t) => typ(tpat(acc, tp), t)
-  | ProofOf(e) => exp(acc, e)
   | Sig(s) => list(sig_, acc, Sig.items(s))
   }
 and variant = (acc, v: ConstructorMap.variant(TermBase.typ_t)) =>
@@ -264,7 +268,16 @@ and mpat = (acc, mp: TermBase.mpat_t) =>
   | EmptyHole
   | Var(_) => acc
   | MultiHole(l) => list(any, acc, l)
+  | Arguments(mp, p) => pat(mpat(acc, mp), p)
+  | TypeParams(mp, tp) => tpat(mpat(acc, mp), tp)
   | Asc(mp, t) => typ(mpat(acc, mp), t)
+  }
+and hyp = (acc, h: TermBase.hyp_t) =>
+  switch (h.term) {
+  | Invalid(_)
+  | EmptyHole
+  | Var(_) => acc
+  | MultiHole(l) => list(any, acc, l)
   }
 and rul = (acc, r: TermBase.rul_t) =>
   switch (r.term) {
@@ -281,6 +294,7 @@ and any = (acc, a: TermBase.any_t) =>
   | Rul(r) => rul(acc, r)
   | Mod(m) => mod_(acc, m)
   | Sig(s) => sig_(acc, s)
+  | Hyp(h) => hyp(acc, h)
   | MPat(mp) => mpat(acc, mp)
   | Label(l) => label(acc, l)
   /* As for `DrvQuote` above: no float payloads in DrvGrammar. */
@@ -301,13 +315,21 @@ and type_provenance = (acc, prov: TermBase.type_provenance) =>
   | Hole(MultiHole(l)) => list(any, acc, l)
   };
 
+let rec known = (acc, { at, parts }: Known.t) => {
+  let acc = Option.fold(at, ~init=acc, ~f=typ);
+  switch (parts) {
+  | Nothing => acc
+  | Entries(ks) => list(known, acc, ks)
+  | Members(ks) => list(known, acc, List.map(ks, ~f=snd))
+  | Result(k)
+  | Elements(k) => known(acc, k)
+  };
+};
+
 let ctx_entry = (acc, entry: Ctx.entry) =>
   switch (entry) {
-  | VarEntry({ typ: t, stands_for, member_aliases, _ }) =>
-    let acc = Option.fold(stands_for, ~init=typ(acc, t), ~f=typ);
-    List.fold(member_aliases, ~init=acc, ~f=(acc, (a, b)) =>
-      typ(typ(acc, a), b)
-    );
+  | TheoremEntry({ prop, _ }) => exp(acc, prop)
+  | VarEntry({ typ: t, known: k, _ }) => known(typ(acc, t), k)
   | ConstructorEntry({ typ: t, _ }) => typ(acc, t)
   | TVarEntry({ kind: Singleton(t), _ }) => typ(acc, t)
   | TVarEntry({ kind: Abstract | Called(_), _ }) => acc

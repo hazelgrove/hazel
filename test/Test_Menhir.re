@@ -288,6 +288,15 @@ let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
           }
         | _ => continue(t)
         },
+    ~f_hyp=
+      (continue, h) =>
+        switch (h.term) {
+        | Invalid(_) => {
+            ...h,
+            term: EmptyHole,
+          }
+        | _ => continue(h)
+        },
     ~f_label=
       (continue, l) =>
         switch (l.term) {
@@ -312,11 +321,33 @@ let menhir_read = (text: string): option(Exp.t) =>
   | exception (Failure(_)) => None
   };
 
-/* A field that is no name keeps its error mark inside a hole
-   (`x. <<1 ? `DivideByZero`>>`), which prints but not the mark, so a program
-   that is to read back has the field without it. */
-let unmark_fields = (e: Exp.t): Exp.t =>
+/* Draw the forms the grammar can write. The recursive AST can put
+   a parameter after a result annotation. In M:A(x) it belongs to A.
+   Keep every parameter and annotation, in the order of appliedMPat. */
+let for_printing = (e: Exp.t): Exp.t =>
   Exp.map_term(
+    ~f_mpat=
+      (continue, mp) => {
+        let mp: MPat.t = continue(mp);
+        let rec before = (head: MPat.t, attach: MPat.t => MPat.term): MPat.t =>
+          switch (head.term) {
+          | Asc(inner, t) => {
+              ...head,
+              term: Asc(before(inner, attach), t),
+            }
+          | _ => {
+              ...mp,
+              term: attach(head),
+            }
+          };
+        switch (mp.term) {
+        | Arguments(head, p) => before(head, m => Arguments(m, p))
+        | TypeParams(head, t) => before(head, m => TypeParams(m, t))
+        | _ => mp
+        };
+      },
+    /* A field that is no name keeps its error mark inside a hole.
+       The field prints without the mark. */
     ~f_label=
       (continue, l) =>
         switch (l.term) {
@@ -381,6 +412,16 @@ let print_properties = [
   ("Menhir gives up for a reason", menhir_gives_up_for_a_reason),
 ];
 
+let has_the_print_properties = (printed: printed) =>
+  List.for_all(print_properties, ~f=((property, holds)) =>
+    holds(printed)
+    || QCheck.Test.fail_reportf(
+         "Not so: %s\nPrinted: %s",
+         property,
+         printed.text,
+       )
+  );
+
 /* A program that Menhir leaves to the editor's parser */
 let left_to_the_editor_test = (name: string, exp: AST.exp) =>
   test_case(
@@ -408,6 +449,7 @@ type rare_form =
   | AscribedMember
   | ConstructorLabel
   | PlusVoid
+  | AppliedVoid
   | FieldNoName;
 let rare_forms_in = (e: Exp.t): list(rare_form) => {
   let found = ref([]);
@@ -434,7 +476,8 @@ let rare_forms_in = (e: Exp.t): list(rare_form) => {
       ~f_typ=
         (continue, t) => {
           switch (t.term) {
-          | Sum([BadEntry({ term: Sum([]), _ })]) => note(PlusVoid)
+          | Sum([Variant("Void", _, None)]) => note(PlusVoid)
+          | Sum([Variant("Void", _, Some(_))]) => note(AppliedVoid)
           | _ => ()
           };
           continue(t);
@@ -476,18 +519,21 @@ let printed_programs_read_back = {
     QuickAndSlow.[
       (AscribedMember, aim(~minimum=5, "with an ascribed member")),
       (ConstructorLabel, aim(~minimum=30, "with a constructor as a label")),
-      (PlusVoid, aim(~minimum=3, "with `+ Void`")),
+      (PlusVoid, aim(~minimum=3, "with bare `+ Void`")),
+      (AppliedVoid, aim(~minimum=3, "with applied `+ Void`")),
       (FieldNoName, aim(~minimum=30, "with a field that is no name")),
     ];
   QuickAndSlow.law(
     ~quick=quick_count,
-    ~slow_cases=QCheck_Util.core_exps(rare_or(1, AST.arb_exp_full())),
-    ~count=1000,
+    /* Two of the eleven rare forms try a non-name as a field. Give
+       them more chances and keep at least 900 general draws on average. */
+    ~slow_cases=QCheck_Util.core_exps(rare_or(2, AST.arb_exp_full())),
+    ~count=1200,
     ~aims=[given_up, ...List.map(aims, ~f=snd)],
     "Printed programs read back, alike in both parsers",
     QCheck_Util.core_exps(quick_cases),
     program => {
-      let program = unmark_fields(program);
+      let program = for_printing(program);
       let printed = print_and_read(program);
       if (Option.is_none(printed.by_menhir)) {
         QuickAndSlow.reach(given_up);
@@ -498,14 +544,68 @@ let printed_programs_read_back = {
           QuickAndSlow.reach(aim);
         }
       );
-      List.for_all(print_properties, ~f=((property, holds)) =>
-        holds(printed)
-        || QCheck.Test.fail_reportf(
-             "Not so: %s\nPrinted: %s",
-             property,
-             printed.text,
-           )
-      );
+      has_the_print_properties(printed);
+    },
+  );
+};
+
+let base_constructor = {
+  open QCheck.Gen;
+  let* name = oneof_list(BaseAtom.base_typs);
+  let+ payload = option(AST.gen_typ_full(~size=4, ~fuel=2, ()));
+  AST.Asc(Atom(Int(Bigint.one)), SumTyp([Variant(name, payload)]));
+};
+
+/* A base name in a sum reads back as a constructor with its original payload. */
+let constructor_reads_back = program =>
+  has_the_print_properties(print_and_read(for_printing(program)));
+
+let base_constructors_read_back =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=300,
+    "base names in sums read back as constructors",
+    QCheck_Util.core_exps(QCheck.make(base_constructor)),
+    constructor_reads_back,
+  );
+
+/* The programs above seldom have a theorem. */
+let theorem_names_read_back = {
+  let kinds =
+    Hyp.[
+      (Var, QuickAndSlow.aim("a name")),
+      (EmptyHole, QuickAndSlow.aim("a hole")),
+      (Invalid, QuickAndSlow.aim("an invalid token")),
+      (MultiHole, QuickAndSlow.aim("a misplaced pattern")),
+    ];
+  let programs =
+    QCheck.make(
+      ~print=AST.show_exp,
+      ~shrink=AST.shrink_exp,
+      QCheck.Gen.map(
+        p => AST.Theorem(p, Atom(Bool(true)), Var("x")),
+        AST.gen_pat_full(~fuel=2, ~size=4, ()),
+      ),
+    );
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=1000,
+    ~aims=List.map(kinds, ~f=snd),
+    "Names of theorems read back, alike in both parsers",
+    QCheck_Util.core_exps(programs),
+    program => {
+      switch (program.term) {
+      | Theorem(name, _, _) =>
+        let kind = Hyp.cls_of_term(name.term);
+        List.iter(kinds, ~f=((k, aim)) =>
+          if (Hyp.equal_cls(k, kind)) {
+            QuickAndSlow.reach(aim);
+          }
+        );
+      /* Every program here is a theorem. */
+      | _ => ()
+      };
+      has_the_print_properties(print_and_read(program));
     },
   );
 };
@@ -588,6 +688,18 @@ let concave_marker_tests = [
   concave_marker_equivalent_test(
     "exp: chain in let body",
     "let x = 1 in x " ++ h ++ " 2 " ++ h ++ " 3",
+  ),
+  concave_marker_equivalent_test(
+    "module: annotation before a gap",
+    "module M : T " ++ h ++ " y = {} in 1",
+  ),
+  concave_marker_equivalent_test(
+    "module: annotation before two gaps",
+    "{ module M : T " ++ h ++ " () " ++ h ++ " y = {} }",
+  ),
+  concave_marker_equivalent_test(
+    "module: a parenthesized gap stays inside the type",
+    "module M : (T " ++ h ++ " U) = {} in 1",
   ),
   /* Pat (base-type keywords are constructor patterns, as in exp) */
   concave_marker_equivalent_test("pat: let", "let x " ++ h ++ " y = 1 in 2"),
@@ -1623,6 +1735,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "path arguments in a bare ascription",
           [
             "x : A(1)",
+            /* A(a=1) applies A to the one labeled entry with literal
+               path 1. A(1, 2) supplies two literal paths to A. */
+            "x : A(a=1)",
+            "x : A(_=1)",
+            "x : A(a=1, b=2)",
+            "x : A(1, 2)",
+            "x : A(a=B.x)",
+            "x : A(a=1, b=2).T",
             "x : Int(1)",
             "x : A@<B>",
             "x : A -> B(1)",
@@ -1637,13 +1757,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         gives_up_on_each_test(
           "an expression argument after a bare ascription",
-          [
-            "x : A(a=1)",
-            "x : A(_=1)",
-            "x : A()",
-            "x : A -> B()",
-            "let x : A() = 1 in 2",
-          ],
+          ["x : A()", "x : A -> B()", "let x : A() = 1 in 2"],
         ),
         gives_up_on_each_test(
           "an operator after an ascription's binder type or leading-plus sum",
@@ -1736,7 +1850,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "hint test 1 end test 2 end",
             "hint 0 + test 1 end test 2 end",
             "hint {let x = test 1 end} test 2 end",
-            "hint (0 : proof_of test 1 end end) test 2 end",
+            "hint (theorem t = test 1 end in 0) test 2 end",
             "hint (hint (test 1 end) test 2 end) test 3 end",
             /* The second `test` goes to the outer hint. */
             "hint (hint 0 test (test 1 end) end) test 2 end",
@@ -3012,6 +3126,70 @@ let shrink_and_convert_group = {
         },
       ),
       test_case(
+        "Dropping a path operator cannot leave a bare path fragment",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let m = TypVar("M");
+          let inst = PathInst(m, IntType);
+          let view = PathAsc(m, TypVar("S"));
+          let label = LabelType("T");
+          let project = t => ModuleProjection(t, label);
+          List.iter(
+            [
+              project(inst),
+              ProdProjection(inst, label),
+              TypParamAp(inst, view),
+              project(view),
+              ParenTyp(view),
+              IndicationTyp(inst),
+            ],
+            ~f=t =>
+            List.iter(shrinks(shrink_typ, t), ~f=candidate =>
+              switch (candidate) {
+              | PathInst(_)
+              | PathAsc(_)
+              | PathLiteral(_) =>
+                failf("%s shrank to %s", show_typ(t), show_typ(candidate))
+              | _ => ()
+              }
+            )
+          );
+          check(
+            bool,
+            "a plain name still stands on its own",
+            true,
+            List.mem(shrinks(shrink_typ, project(m)), m, ~equal=equal_typ),
+          );
+        },
+      ),
+      test_case(
+        "A signature view owns one pair of parentheses on every trip",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let view = PathAsc(TypVar("M"), TypVar("S"));
+          let convert = t => Conversion.Typ.(of_core(of_menhir_ast(t)));
+          List.iter(
+            [view, ParenTyp(view), ParenTyp(ParenTyp(view))],
+            ~f=p => {
+              let call = TypParamAp(TypVar("F"), p);
+              List.iter(
+                [
+                  p,
+                  ModuleProjection(p, LabelType("T")),
+                  ModuleProjection(call, LabelType("T")),
+                ],
+                ~f=t => {
+                  check(typ, show_typ(t), t, convert(t));
+                  check(typ, "a second trip", t, convert(convert(t)));
+                },
+              );
+            },
+          );
+        },
+      ),
+      test_case(
         "Shrinking a type application keeps argument tuples in place",
         `Quick,
         () => {
@@ -3397,7 +3575,6 @@ let shrink_and_convert_group = {
             menhir_matches(expected, text);
             alco_check(text, expected, make_term_read(text));
             check(typ, name, TypVar(name), of_core(t));
-            /* In a sum such a name is a bad entry, not a constructor. */
             List.iter(
               [name, name ++ "(Int)", name ++ "(Int, Bool)"],
               ~f=entry => {
@@ -3485,7 +3662,7 @@ let shrink_and_convert_group = {
           )
         )
       ),
-      test_case("Module terms convert back to the AST", `Quick, () =>
+      test_case("Modules and theorems convert back to the AST", `Quick, () =>
         MenhirParser.AST.(
           List.iter(
             ~f=
@@ -3502,10 +3679,22 @@ let shrink_and_convert_group = {
                 Undefined,
                 Var("x"),
               ),
+              ModuleExp(
+                AscMPat(
+                  VarMPat("M"),
+                  BinHoleTyp(TypVar("T"), TypVar("y")),
+                ),
+                Undefined,
+                Var("x"),
+              ),
               Module([
                 ModItemModule(EmptyHoleMPat, Var("x")),
                 ModItemModule(InvalidMPat("_"), Undefined),
               ]),
+              Theorem(VarPat("t"), Undefined, Var("x")),
+              Theorem(EmptyHolePat, Undefined, Var("x")),
+              Theorem(InvalidPat("^o^"), Undefined, Var("x")),
+              Theorem(ParenPat(VarPat("t")), Undefined, Var("x")),
             ],
           )
         )
@@ -3534,8 +3723,8 @@ let shrink_and_convert_group = {
           );
         },
       ),
-      /* Menhir has no `⧖` in module binders. */
-      test_case("A module binder's multi-hole does not convert", `Quick, () =>
+      /* Only a gap after an annotation has a spelling here. */
+      test_case("An empty module multi-hole does not convert", `Quick, () =>
         check_raises("raises", Failure("MultiHole not supported"), () =>
           ignore(
             mpat_of_core(MPat.fresh(MultiHole([]))): MenhirParser.AST.mpat,
@@ -3926,7 +4115,7 @@ let found_agreement = [
     {|(()) @< (+ (())) >|},
   ),
   menhir_maketerm_equivalent_test(
-    "BadEntry sum term Int",
+    "Constructor named Int",
     {|undefined @< (+ Int) >|},
   ),
   menhir_maketerm_equivalent_test(
@@ -4058,14 +4247,6 @@ let found_agreement = [
     "Nested singleton tuple pattern in case rule",
     {|case _ | (_=(_=?)) => ? end|},
   ),
-  /* `Void` is the empty sum, so this is a sum entry that is itself a sum:
-     both parsers keep it as one bad entry. */
-  menhir_maketerm_equivalent_test(
-    "Void as a bare sum entry",
-    {|1 : (+ Void)|},
-  ),
-  /* Other bare sum entries agree. */
-  menhir_maketerm_equivalent_test("bare sum entry Int", {|1 : (+ Int)|}),
   menhir_maketerm_equivalent_test("bare sum entry hole", {|1 : (+ ?)|}),
   /* Parenthesizing or nesting the item is fine. */
   menhir_maketerm_equivalent_test(
@@ -4202,6 +4383,26 @@ let found_agreement = [
 ];
 
 let found_read_back = [
+  test_case("Both parsers read the printed recursive JSON type", `Quick, () =>
+    check_printed_term(Fresh.Exp.asc(Fresh.Exp.int(1), BuiltinsADT.JSON.t))
+  ),
+  test_case(
+    "Every base name survives as a sum constructor",
+    `Quick,
+    () => {
+      let variants =
+        List.map(BaseAtom.base_typs, ~f=name =>
+          ConstructorMap.Variant(
+            name,
+            ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
+            None,
+          )
+        );
+      check_printed_term(
+        Fresh.Exp.asc(Fresh.Exp.int(1), Fresh.Typ.sum(variants)),
+      );
+    },
+  ),
   /* Singleton TuplePat([p]) prints as `_=p`. */
   menhir_ast_roundtrip_test(
     "TuplePat([EmptyHole]) theorem round-trip",
@@ -4217,6 +4418,18 @@ let found_read_back = [
         ProdExtension(
           ProdExtension(VoidType, TupleType([])),
           TupleType([]),
+        ),
+      )
+    ),
+  ),
+  menhir_ast_roundtrip_test(
+    "Product projection immediately after a type argument",
+    AST.(
+      Asc(
+        Var("x"),
+        ProdProjection(
+          PathInst(TypVar("F"), TypVar("A")),
+          LabelType("x"),
         ),
       )
     ),
@@ -4472,6 +4685,10 @@ let tests = [
      as the term printed. */
   (
     "MenhirParser: printed terms read back",
-    read_back_cases @ found_read_back @ printed_programs_read_back,
+    read_back_cases
+    @ found_read_back
+    @ base_constructors_read_back
+    @ printed_programs_read_back
+    @ theorem_names_read_back,
   ),
 ];

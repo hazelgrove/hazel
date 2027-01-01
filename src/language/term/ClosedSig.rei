@@ -16,6 +16,8 @@ let items: t('a) => list('a);
 
 let map: ('a => 'b, t('a)) => t('b);
 
+let stable_sort: (~compare: ('a, 'a) => int, t('a)) => t('a);
+
 let filter: ('item => bool, t('item)) => t('item);
 
 /* A cast that only drops other members need not recast a value that

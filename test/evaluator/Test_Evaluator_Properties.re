@@ -753,8 +753,6 @@ let kinds_decided = (exp: Exp.t): list(string) => {
           };
           continue(p);
         },
-      /* a type quotes the program's own expressions, in a `proof_of` */
-      ~f_typ=(_, ty) => ty,
       exp,
     );
   List.rev(found^);
@@ -1402,7 +1400,7 @@ let list_label_hole_cast_test =
         ("let x : [(?=Int)] = ([(?=1)] : ?) in x", "[(?=1):(?=Int)]"),
         (
           "let x : [(a=?, ?=Int)] = ([(a=1, ?=2)] : ?) in x",
-          "[(a=1, ?=2):(a=?, ?=Int)]",
+          "[(a=1, ?=2):(a=Int, ?=Int)]",
         ),
       ],
       ~f=((src, expected)) => {

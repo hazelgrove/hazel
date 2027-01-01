@@ -124,7 +124,6 @@ type typ =
   | PolyType(tpat, typ)
   | TypAbsType(tpat, typ)
   | RecType(tpat, typ)
-  | ProofOfType(exp)
   | LabelType(string)
   | ExplicitNonlabelType
   | TupLabelType(typ, typ)
@@ -149,7 +148,9 @@ and pat =
   | TuplePat(list(pat))
   | ConsPat(pat, pat)
   | ListPat(list(pat))
+  | QualifiedPat(exp, pat)
   | ApPat(pat, pat)
+  | TypeParamsPat(pat, tpat)
   | InvalidPat(string)
   | TupLabelPat(pat, pat)
   | LabelPat(string)
@@ -167,7 +168,6 @@ and exp =
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)
-  | ProofObject(exp)
   | Fun(pat, exp, option(string))
   | ForallExp(pat, exp)
   | CaseExp(exp, list((pat, exp)))
@@ -210,6 +210,8 @@ and mpat =
   | InvalidMPat(string)
   | EmptyHoleMPat
   | VarMPat(string)
+  | ArgumentsMPat(mpat, pat)
+  | TypeParamsMPat(mpat, tpat)
   | AscMPat(mpat, typ)
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
@@ -218,6 +220,8 @@ and sig_item =
   | SigItemType(tpat, typ)
   | SigItemTypeAbstract(tpat)
   | SigItemModule(mpat);
+/* A single name in constructor or label position, including built-in types. */
+let name_of_typ: typ => option(string);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
 /* Tokens that read as one invalid token in every sort */
@@ -230,10 +234,13 @@ let gen_non_empty_array: int => QCheck.Gen.t(array(int));
 let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat);
 let gen_string_literal: QCheck.Gen.t(string);
 let gen_float_literal: QCheck.Gen.t(float);
-let gen_exp_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(exp);
+let gen_exp_sized:
+  (~with_makers: bool=?, ~minimal_idents: bool, int) => QCheck.Gen.t(exp);
 let gen_module_path: QCheck.Gen.t(typ);
-let gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ);
-let gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat);
+let gen_typ_sized:
+  (~with_makers: bool=?, ~minimal_idents: bool, int) => QCheck.Gen.t(typ);
+let gen_pat_sized:
+  (~with_makers: bool=?, ~minimal_idents: bool, int) => QCheck.Gen.t(pat);
 /* A generated name is one character, so it shrinks only to "x". */
 let shrink_ident: QCheck.Shrink.t(string);
 let pat_typ_opt: pat => option(typ);
@@ -246,7 +253,9 @@ let shrink_pat: QCheck.Shrink.t(pat);
 let shrink_typ: QCheck.Shrink.t(typ);
 let shrink_mpat: QCheck.Shrink.t(mpat);
 let arb_typ: (~minimal_idents: bool=?, int) => QCheck.arbitrary(typ);
-let arb_exp: (~minimal_idents: bool=?, int) => QCheck.arbitrary(exp);
+let arb_exp:
+  (~with_makers: bool=?, ~minimal_idents: bool=?, int) =>
+  QCheck.arbitrary(exp);
 
 /* How many more list-like elements the term being generated may have. */
 let ppx_size_budget: ref(int);

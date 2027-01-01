@@ -6,7 +6,8 @@ type t = {
   def: Typ.t,
   kind: TypKind.t,
   meaning: Typ.alias_def,
-  needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
+  is_contractive: bool,
+  needs_entries_of_itself: Lazy.t(list(list(Typ.t))),
   typ: Typ.t,
   inside: Typ.t,
 };
@@ -43,49 +44,23 @@ type sig_item_closed =
   | NotAName
   | BaseType;
 
-/* Reduce just far enough to know the shape of the definition, while its
-   name is still abstract. Only a demand for its own entries blocks it.
-   In particular, (a=A.b) already has a shape, while (a=A.b).a needs A.
-   A type function has the shape of its body: `type A = abs q -> A(q).b` is
+/* The operands in [body] of an `..l` or an extension that ask for the head of
+   [name], while it is still abstract: only a demand for its own entries blocks a
+   definition. In particular, (a=A.b) already has a shape, while (a=A.b).a needs
+   A. A type function has the shape of its body: `type A = abs q -> A(q).b` is
    `type A(q) = A(q).b`. */
 let needs_entries_of_itself = (ctx, name, body) => {
-  let operands = ref([]);
-  let on_variable = ((x, ty, written)) =>
-    if (TyVar.equal(name, x)) {
-      operands := [(ty, written), ...operands^];
-    };
   let rec go = (ctx, ty) => {
-    let ty = Typ.weak_head_normalize(~on_variable, ctx, ty);
-    switch (Typ.term_of(ty)) {
-    | Rec(params, body)
+    let (operands, head) = Typ.operands_of_variable(ctx, name, ty);
+    switch (Typ.term_of(head)) {
     | TypAbs(params, body) =>
       let (ctx, _, body) = Typ.under_binder(ctx, params, body);
-      go(ctx, body);
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | Prod(_)
-    | Deferral
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Poly(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | ProofOf(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypeMember(_)
-    | Sig(_) => ()
+      operands @ go(ctx, body);
+    /* Any other head is a shape. */
+    | _ => operands
     };
   };
   go(ctx, body);
-  operands^;
 };
 
 type sig_item_scope = {
@@ -149,11 +124,9 @@ let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
      )
   |> ClosedSig.of_items;
 
-/* A filling of a whole item hole can mention a type parameter
-   or quote an in-scope value in a proposition. Carry these inputs
-   through ordinary substitution and comparison of item types.
-   An alias being defined is not a parameter. */
-let close_hole = (~own, ~values, ctx: Ctx.t, item: Sig.t) => {
+/* A filling can name an in-scope type parameter. Carry its argument
+   through substitution and comparison. Exclude the alias being defined. */
+let close_hole = (~own, ctx: Ctx.t, item: Sig.t) => {
   let hole = pieces => {
     let args =
       List.filter_map(
@@ -168,24 +141,6 @@ let close_hole = (~own, ~values, ctx: Ctx.t, item: Sig.t) => {
                      ~f=TyVar.equal(name),
                    ) =>
             Some(Typ.temp(Var(name)))
-          /* A preceding signature member can hide a value, but
-             cannot supply one. Only capture bindings of the program. */
-          | VarEntry({ name, _ }) =>
-            switch (TyVar.site(name)) {
-            | Some(Binder(_))
-                when Option.is_some(Ctx.lookup_var_named(values, name)) =>
-              let x = TyVar.written(name);
-              switch (Ctx.lookup_value(ctx, x)) {
-              | Some(Variable(v)) when TyVar.equal(v.name, name) =>
-                let ann: IdTagged.IdTag.t = {
-                  ...IdTagged.IdTag.temp(),
-                  quoted: Some(HoleInput(name, Environment.empty)),
-                };
-                Some(Typ.temp(ProofOf(TempGrammar.Exp.var(~ann, x))));
-              | _ => None
-              };
-            | _ => None
-            }
           | _ => None,
       );
     switch (args) {
@@ -203,15 +158,9 @@ let close_hole = (~own, ~values, ctx: Ctx.t, item: Sig.t) => {
   };
 };
 
-/* A single closing, with the program values in scope at its start. */
-type closing = {
-  values: Ctx.t,
-  mutable kinds: Id.Map.t((IdTagged.IdTag.t, TypKind.t)),
-};
-let closing = values => {
-  values,
-  kinds: Id.Map.empty,
-};
+/* One kind cache per closing. */
+type closing = {mutable kinds: Id.Map.t((IdTagged.IdTag.t, TypKind.t))};
+let closing = () => { kinds: Id.Map.empty };
 
 /* The kind of a signature is Type without looking at its items. Get
    the binder's kind first so each nested definition can be closed with
@@ -253,6 +202,94 @@ let close_recursive =
              List.mem(Typ.free_vars(first), name, ~equal=TyVar.equal)
            )
         ? (kind, bind(kind), first) : at(kind);
+    };
+  };
+};
+
+/* Tuple labels and integers in a path use the parameter type, as in
+   an expression. Wait for closing so the maker can be an earlier
+   member of this signature. Name resolution only binds its site. */
+let needs_closing =
+  TypWalk.somewhere(t =>
+    switch (t.term) {
+    | Sig(Open(_))
+    | Path(Call(_))
+    | Path(Literal(Int(_))) => true
+    | _ => false
+    }
+  );
+let rec argument = (ctx: Ctx.t, input, x) => {
+  let (term, wrap) = Typ.unwrap(x);
+  switch (term) {
+  | Parens(a) => wrap(Parens(argument(ctx, input, a)))
+  | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  | _ =>
+    let lift =
+      switch (
+        LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input),
+        term,
+      ) {
+      | (Some((field, name, ty)), _) =>
+        let supplied =
+          switch (term) {
+          | Prod(es) => Some(es)
+          | Path(Literal(_)) => Some([])
+          | _ =>
+            Typ.path_value_type(ctx, x)
+            |> Option.bind(~f=t =>
+                 switch (Typ.tuple_type(MatchedTyp.head(ctx, t))) {
+                 | Entries(es) => Some(es)
+                 | NoTuple => Some([])
+                 | MayBeTuple => None
+                 }
+               )
+          };
+        switch (supplied) {
+        | Some([entry])
+            when
+              TupleEntry.may_line_up(
+                Typ.label_claim(field),
+                TupleEntry.term_claim(entry),
+              ) =>
+          None
+        | Some(_) => Some((name, ty))
+        | None => None
+        };
+      | _ => None
+      };
+    switch (lift) {
+    | Some((name, ty)) =>
+      Typ.temp(Prod([TupleEntry.labeled(name, argument(ctx, ty, x))]))
+    | None =>
+      switch (term) {
+      | Prod(es) =>
+        let (es, tys) =
+          MatchedTyp.prod(ctx, es, TupleEntry.term_claim, input);
+        wrap(
+          Prod(
+            List.map2_exn(
+              es,
+              tys,
+              ~f=(e, ty) => {
+                let e =
+                  TupleEntry.map(argument(ctx, TupleEntry.value(ty)), e);
+                Option.value_map(
+                  TupleEntry.known_label_name(ty), ~default=e, ~f=l =>
+                  TupleEntry.with_inferred_label(l, e)
+                );
+              },
+            ),
+          ),
+        );
+      | Path(Literal(Int(_) as a)) when Option.is_some(ctx.use_mode) =>
+        let ana = MatchedTyp.atom(ctx, input);
+        switch (Operators.replace_literal(a, ana, ctx.use_mode)) {
+        | Ok(value) => wrap(Path(Literal(value)))
+        /* The expression judgement reports an unrepresentable integer. */
+        | Error(_) => x
+        };
+      | _ => x
+      }
     };
   };
 };
@@ -313,7 +350,7 @@ let rec resolve_in =
            ~read=ctx => close_in(~scope, ~own=[name, ...own], ctx, def),
            def,
          );
-       let (inside, body) =
+       let (inside, body, is_contractive) =
          Kinding.recursive_body(~own, ctx_def, binder, params, kind, closed);
        let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
@@ -334,6 +371,7 @@ let rec resolve_in =
          def,
          kind,
          meaning,
+         is_contractive,
          needs_entries_of_itself,
          typ,
          inside:
@@ -346,14 +384,17 @@ let rec resolve_in =
        };
      })
 and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  if (!Typ.has_open_sig(ty)) {
+  if (!needs_closing(ty)) {
     ty;
   } else {
     let under = (tp, body) =>
       close_in(~scope, ~own, ~known?, Typ.bind_apart(ctx, tp), body);
-    Typ.map_term(
-      ~f_typ=
-        (continue, ty) => {
+    let visits = TypWalk.visits();
+    let rec walk = (continue, ty) =>
+      TypWalk.visit(
+        visits,
+        ty,
+        () => {
           let (term, rewrap) = Typ.unwrap(ty);
           switch (term) {
           | Sig(Open(items)) =>
@@ -365,6 +406,67 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               ),
             )
             |> rewrap
+          /* Infer labels where the tuple is written. A selection can
+             itself yield a tuple, which already has its own labels. */
+          | Path(Call(f, x)) =>
+            let f = walk(continue, f);
+            let input =
+              Typ.path_value_type(ctx, f)
+              |> Option.bind(~f=MatchedTyp.arrow(ctx))
+              |> Option.value_map(
+                   ~default=Typ.temp(Unknown(Internal)),
+                   ~f=fst,
+                 );
+            rewrap(
+              Path(Call(f, walk(continue, argument(ctx, input, x)))),
+            );
+          | Path(Select(p, ModuleStep, { term: Label(name), _ } as label)) =>
+            let p = walk(continue, p);
+            let keep = () => rewrap(Path(Select(p, ModuleStep, label)));
+            let receiver = Typ.strip_wrappers(p);
+            switch (Typ.tuple_type(receiver)) {
+            | Entries(es) =>
+              let es = TupleEntry.without_repeated_labels(es);
+              Typ.project_entry(es, name)
+              |> Option.value_map(~default=keep(), ~f=TupleEntry.value);
+            | MayBeTuple => keep()
+            | NoTuple =>
+              /* A later view can restore the tuple type, but cannot
+                 recover the field identity erased by an earlier ?. */
+              let rec erased = p =>
+                switch (Typ.strip_wrappers(p).term) {
+                | Path(Narrow(inner, t)) =>
+                  Typ.is_unknown(Typ.head(ctx, t)) || erased(inner)
+                /* Only consecutive views describe this receiver. */
+                | _ => false
+                };
+              erased(receiver) ? Typ.temp(Unknown(Internal)) : keep();
+            };
+          /* Infer labels only on a written tuple. Closing the receiver
+             can also expose a tuple that already has its own labels. */
+          | Path(Narrow(p, t)) =>
+            let t = walk(continue, t);
+            let p =
+              (
+                switch (Typ.tuple_type(Typ.strip_wrappers(p))) {
+                | Entries(_) => argument(ctx, t, p)
+                | MayBeTuple
+                | NoTuple => p
+                }
+              )
+              |> walk(continue);
+            let keep = () => rewrap(Path(Narrow(p, t)));
+            switch (Typ.tuple_type(Typ.strip_wrappers(p))) {
+            | Entries(es) =>
+              let parts =
+                Known.entries(
+                  List.map(es, ~f=e => Known.at(TupleEntry.value(e))),
+                );
+              Definition.argument(ctx, t, Path.ascribed(ctx, t, parts))
+              |> Option.value_or_thunk(~default=keep);
+            | MayBeTuple
+            | NoTuple => keep()
+            };
           | Rec(tp, body) =>
             let names = TPat.tyvars_of(tp);
             let (_, _, closed) =
@@ -385,8 +487,7 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
           /* Terms as the user wrote them */
           | Unknown(_)
-          | ProofOf(_) => ty
-          | Sig(Closed(_))
+          | Sig(Closed(_)) => ty
           | Atom(_)
           | DrvQuoteTy(_)
           | Var(_)
@@ -401,13 +502,13 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | Projector(_)
           | TypParamAp(_)
           | TypTuple(_)
-          | Path(_)
+          | Path(Select(_) | Literal(_) | Instantiate(_) | Hidden(_) | This)
           | ProdProjection(_)
           | ProdExtension(_) => continue(ty)
           };
         },
-      ty,
-    );
+      );
+    Typ.map_term(~f_typ=walk, ty);
   }
 /* Each item is read where the members before it are bound, as the program's
    declarations are, and what it makes of their names is then made references to
@@ -448,14 +549,9 @@ and sig_item_scopes_in =
             )
           | (Member(_), Some(_)) => Item(Sig.map_typ(refer, read))
           | (Incomplete, _) =>
-            Item(
-              close_hole(
-                ~values=scope.values,
-                ~own,
-                ctx,
-                Sig.map_typ(refer, read),
-              ),
-            )
+            /* Inputs captured by a hole can themselves be preceding
+               abstract members. Close those names with the rest. */
+            Item(Sig.map_typ(refer, close_hole(~own, ctx, read)))
           };
         let ctx_after =
           Option.is_some(declares) ? Typ.bind_sig_item(ctx, read) : ctx;
@@ -507,7 +603,7 @@ and sig_item_scopes_in =
           )
         | Some(decl) =>
           let label = TyVar.of_written(TyVar.written(decl.written));
-          let typ = refer(decl.typ);
+          let typ = refer(Typ.signature_member(ctx, decl.typ));
           let ctx_after =
             switch (declares) {
             | Some((_, name)) =>
@@ -553,11 +649,11 @@ and sig_item_scopes_in =
 };
 
 let resolve = (ctx, tp, def) =>
-  resolve_in(~scope=closing(ctx), ~own=[], ctx, tp, def);
+  resolve_in(~scope=closing(), ~own=[], ctx, tp, def);
 let close = (~known=?, ctx, ty) =>
-  close_in(~scope=closing(ctx), ~own=[], ~known?, ctx, ty);
+  close_in(~scope=closing(), ~own=[], ~known?, ctx, ty);
 let sig_item_scopes = (~known=?, ctx, items) =>
-  sig_item_scopes_in(~scope=closing(ctx), ~own=[], ~known?, ctx, items);
+  sig_item_scopes_in(~scope=closing(), ~own=[], ~known?, ctx, items);
 
 let annotation = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   close(~known?, ctx, ty)
@@ -567,13 +663,12 @@ let annotation = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
 let read = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   annotation(~any_kind?, ~known?, ctx, ty) |> Typ.unbound_to_unknown(ctx);
 
+let part = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Part.t =>
+  Part.of_typ(read(~any_kind?, ~known?, ctx, ty));
+
 let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
   switch (
-    ConstructorStaticsHelpers.constructors(
-      ~own=TPat.rep_id(decl.binder),
-      ctx,
-      decl.typ,
-    )
+    ConstructorStaticsHelpers.constructors(~disputed=false, ctx, decl.typ)
   ) {
   | Some((param_groups, ctrs)) =>
     Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)

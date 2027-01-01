@@ -91,11 +91,14 @@ let of_info_map =
     go(items);
   };
   let statics =
-    Id.Map.filter_map(info_map, ~f=info =>
+    Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
       switch (info) {
       | Info.InfoExp({ program, _ }) =>
+        /* The module has an entry at each separator too. Keep them all,
+           but the remaining items belong to the same module at each id. */
         switch (program.program_term.term) {
-        | Module([_, ...rest]) => record_suffixes(program, rest)
+        | Module([_, ...rest]) when Id.equal(id, Info.id_of(info)) =>
+          record_suffixes(program, rest)
         | _ => ()
         };
         if (!List.is_empty(program.inserted)) {
@@ -110,6 +113,7 @@ let of_info_map =
       | InfoSig(_)
       | InfoMPat(_)
       | InfoLabel(_)
+      | InfoHyp(_)
       | Secondary(_) => None
       }
     );

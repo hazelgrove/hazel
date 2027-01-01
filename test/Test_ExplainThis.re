@@ -885,6 +885,51 @@ let invalid_type_name =
     },
   );
 
+let module_name_docs =
+  Alcotest.test_case(
+    "Only the name of a signature member describes a declaration",
+    `Quick,
+    () => {
+      let check = (src, expected, info_map) => {
+        let found =
+          Id.Map.data(info_map)
+          |> List.filter_map(~f=(info: Info.t) =>
+               switch (info) {
+               | InfoMPat({ user_term: { term: Var("M"), _ }, _ })
+               | InfoPat({ user_term: { term: Var("M"), _ }, _ }) =>
+                 Some(
+                   switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+                   | Doc(d) => Web.ExplainThisForm.show_group_id(d.group.id)
+                   | Prose(msg) => msg
+                   | _ => "other"
+                   },
+                 )
+               | _ => None
+               }
+             )
+          |> List.dedup_and_sort(~compare=String.compare);
+        Alcotest.(check(list(string)))(src, [expected], found);
+      };
+      List.iter(
+        [
+          ("{ module M = { let x = 1 } }", "VarPat"),
+          ("module M = { let x = 1 } in M", "VarPat"),
+          ("type S = { module M : { let x : Int } } in 1", "SigModuleDecl"),
+        ],
+        ~f=((src, expected)) =>
+        check(src, expected, info_map_of(src))
+      );
+      /* While editing, a definition can occur in a hole, outside the literal
+         which would check its binder as an ordinary value pattern. */
+      let m = MPat.fresh(Var("M"));
+      let item = Mod.fresh(ModuleMod(m, Exp.fresh(Module([]))));
+      check(
+        "a definition in a hole",
+        "Module name",
+        statics(Exp.fresh(MultiHole([Mod(item)]))),
+      );
+    },
+  );
 let signature_module_item =
   Alcotest.test_case(
     "a module that a signature declares",
@@ -1935,6 +1980,30 @@ let tests = (
   narrow_color_map_tests
   @ [
     Alcotest.test_case(
+      "member explanations cover a projection from a signature",
+      `Quick,
+      () => {
+        let src = "type S = { type T = Int } in let x : S..T = 1 in x";
+        let docs =
+          info_map_of(src) |> Id.Map.data |> List.concat_map(~f=swept_docs);
+        let doc =
+          List.find_exn(docs, ~f=(d: ET.doc) =>
+            switch (d.group.id) {
+            | ModuleMember => true
+            | _ => false
+            }
+          );
+        Alcotest.(
+          check(
+            bool,
+            doc.explanation,
+            true,
+            String.is_substring(doc.explanation, ~substring="signature"),
+          )
+        );
+      },
+    ),
+    Alcotest.test_case(
       "A folded binder is explained as a variable", `Quick, () =>
       List.iter(
         [
@@ -1989,6 +2058,7 @@ let tests = (
     parameterized_types_vdom_case,
     capitalized_reference_case,
     invalid_type_name,
+    module_name_docs,
     signature_module_item,
     ...type_name_cases @ List.map(~f=golden_case, corpus),
   ],

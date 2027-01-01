@@ -10,20 +10,25 @@ open Language;
 let settings = CoreSettings.on;
 
 /* A refused action leaves the state alone. One that raises is a fault. */
-let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
-  switch (Test_Editing.perform_one(~settings, a, z)) {
-  | Ok(z) => z
-  | Error(_) => z
-  | exception e =>
-    failwith(
-      Printf.sprintf(
-        "%s raised %s at %s",
-        Action.show(a),
-        Exn.to_string(e),
-        Test_Editing.printer(z),
-      ),
-    )
-  };
+let apply_from = (z: Zipper.t) => {
+  let perform = lazy(Test_Editing.perform_from(~settings, z));
+  a =>
+    switch (Lazy.force(perform, a)) {
+    | Ok(z) => z
+    | Error(_) => z
+    | exception e =>
+      failwith(
+        Printf.sprintf(
+          "%s raised %s at %s",
+          Action.show(a),
+          Exn.to_string(e),
+          Test_Editing.printer(z),
+        ),
+      )
+    };
+};
+
+let apply = (z, a) => apply_from(z, a);
 
 let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
   List.foldi(actions, ~init=Zipper.init(), ~f=(i, z, a) =>
@@ -162,6 +167,8 @@ let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
   | 2 =>
     let edits = [
       Action.Unselect,
+      Select(SetFocus(Left)),
+      Select(SetFocus(Right)),
       Cut,
       ...deletions(Left) @ deletions(Right),
     ];
@@ -237,6 +244,8 @@ let label_programs = [|
   "(a=1, b=2)",
   "e.a",
   "f(a=x).b",
+  "let f@<a>(v=x:a) = x in f",
+  "module M@<a>(X:S) = X.v in M",
   "a=1",
   "let t : T..a = ? in t",
   "let (a=x, b=y) : (a=Int, b=T) = e in x",
@@ -862,7 +871,8 @@ module Written = {
         "a.b",
       |]
     | TPat => [|"t", "u"|]
-    /* the generator asks for these four sorts only */
+    | Hyp => [|"t", "t2", "?", "_", "1"|]
+    /* The remaining sort here is Exp. */
     | _ => [|
         "x",
         "x…",
@@ -881,6 +891,9 @@ module Written = {
         "A",
         "x.a",
         "x.`a b`",
+        "of_ctx L(x) end",
+        "of_alfa_exp R(1).snd end",
+        "of_alfa_pat L(x) end",
       |]
     };
 
@@ -956,7 +969,7 @@ module Written = {
         (["forall", "->"], [Pat]),
         (["typfun", "->"], [TPat]),
         (["let", "=", "in"], [Pat, Exp]),
-        (["theorem", "=", "in"], [Pat, Exp]),
+        (["theorem", "=", "in"], [Hyp, Exp]),
         (["type", "=", "in"], [TPat, Typ]),
         (["use", "in"], [Typ]),
         (["module M =", "in"], [Exp]),
@@ -1061,6 +1074,7 @@ module Written = {
       };
       switch (sort) {
       | _ when depth >= 3 => atom
+      | Hyp => atom
       | TPat => oneof_weighted([(3, atom), (1, closed)])
       /* the others have prefix forms */
       | _ =>
@@ -1203,17 +1217,42 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   );
 };
 
-/* An entry of a sum with a space before its argument, `A (Int)`. The term does
-   not say that the space was there, so an exact print lacks it. */
+/* An entry of a sum with a space before its argument, `A (Int)`.
+   MakeTerm.parse_sum_term collapses `TypParamAp(Var(A), Int)` into
+   `Variant(A, ann, Some(Int))`, which has no slot for secondary between the
+   constructor name and its `(`. Outside a sum (`F (Int)`), `TypParamAp` keeps
+   that secondary and must still round-trip exactly. */
 let rec has_spaced_entry = (seg: Segment.t): bool => {
+  let is_sum_plus = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ form: Compound(Plus | SumSingle), sort: Typ, _ }) => true
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  let is_name_tile = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ children: [], shards: [0], _ } as t) =>
+      let tok = Tile.token(t, 0);
+      Token.is_ctr(tok) || Token.is_var(tok);
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
   let rec has_spaced_argument = (seg: Segment.t) =>
     switch (seg) {
-    | [Secondary(_), Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] =>
-      true
+    | [name, Secondary(_), ...rest] when is_name_tile(name) =>
+      switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
+      | [Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] => true
+      | _ => has_spaced_argument(rest)
+      }
     | [_, ...rest] => has_spaced_argument(rest)
     | [] => false
     };
-  has_spaced_argument(seg)
+  List.exists(seg, ~f=is_sum_plus)
+  && has_spaced_argument(seg)
   || List.exists(seg, ~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) => List.exists(t.children, ~f=has_spaced_entry)
@@ -1535,6 +1574,25 @@ let nested_signs =
     )
   );
 
+let spaced_type_ap_not_excused =
+  Alcotest.test_case(
+    "spaced type application outside a sum is not excused and keeps its space",
+    `Quick,
+    () => {
+      let seg = typed("1 : F (Int)");
+      Alcotest.(check(bool))(
+        "not excused as spaced sum entry",
+        false,
+        has_spaced_entry(seg),
+      );
+      Alcotest.(check(option(string)))(
+        "passes all promises without excuses",
+        None,
+        broken_promise(~excusing=false, seg),
+      );
+    },
+  );
+
 let printed_programs =
   QuickAndSlow.law(
     ~quick=4,
@@ -1638,6 +1696,12 @@ let needed_parentheses =
           )
         ),
     [
+      /* A name would bind where an expression stood. */
+      "{ module (M) = 1 }",
+      "module (M)(X) = 1 in M",
+      "1 : { module (M) }",
+      "1 : { module M : Int () }",
+      "{ module (A : Int) = 1 }",
       /* A literal that would read as a term after the operator. */
       "1 : !: (^lit)",
       ": Bool === (\"s\")",
@@ -2179,7 +2243,7 @@ let tests = [
     [stray_operators, ...needed_parentheses @ kept_promises]
     @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
     @ Unfinished.tests
-    @ [nested_signs, ...sign_runs]
+    @ [nested_signs, spaced_type_ap_not_excused, ...sign_runs]
     @ printed_programs
     @ finished_beginnings
     @ unfinished_programs,

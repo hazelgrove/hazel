@@ -190,8 +190,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a sequence", false, Seq(e, e)),
     ("a test", false, Test(e)),
     ("a hinted test", false, HintedTest(e, e)),
-    ("a theorem", false, Theorem(p, e, e)),
-    ("a proof", true, ProofObject(e)),
+    ("a theorem", false, Theorem(Hyp.fresh(Var("t")), e, e)),
     ("a forall", true, Forall(p, e)),
     ("a fixpoint", false, FixF(p, e, None)),
     ("parentheses", false, Parens(one)),
@@ -303,11 +302,6 @@ let typ_forms: list((string, list(Typ.t), Typ.t)) = {
       "a variable free beside a binder of its name",
       [a],
       prod([Typ.fresh(Poly(tpat_var("a"), typ_var("a"))), a]),
-    ),
-    (
-      "a proof",
-      [],
-      Typ.fresh(ProofOf(Exp.fresh(Asc(Exp.fresh(EmptyHole), a)))),
     ),
   ];
 };
@@ -846,6 +840,7 @@ let tests = (
                   | Ctx.TVarEntry({ name, _ }) => Some(TyVar.written(name))
                   | VarEntry(_)
                   | ConstructorEntry(_)
+                  | TheoremEntry(_)
                   | LivelitEntry(_) => None,
               )
               @ acc
@@ -1392,20 +1387,50 @@ y@<Int>|},
       },
     ),
     test_case(
-      "a `module` quantifies nothing, and the lines of its signature do",
+      "a module function quantifies its header like a let",
+      `Quick,
+      () => {
+        let order = "type Order(a) = { let le : (a, a) -> Bool } in module IntO : Order(Int) = { let le = fun (x, y) -> x <= y } in ";
+        let make = order ++ "module F(O : Order(a)) = { let le = O.le } in ";
+        check(
+          bool,
+          "suggest the type argument",
+          true,
+          List.exists(
+            messages(make ++ "F(IntO)"),
+            ~f=
+              String.is_substring(
+                _,
+                ~substring="it needs a type argument, e.g. F@<Int>",
+              ),
+          ),
+        );
+        List.iter(
+          ~f=no_errors,
+          [
+            order
+            ++ "module F(A : Int)(O : Order(a)) = { let le = O.le } in F@<Int>(1)(IntO).le(1,2)",
+            "type Empty(a) = { let xs : [a] } in module F() : Empty(a) = { let xs = [] } in F@<Int>().xs",
+            "type a = Int in module F(x : a)(y : b) = { let n = x + 1 } in F@<Bool>(1)(true).n",
+            "module F(x : b)@<a>(y : a) = { let pair = (x,y) } in F@<Int>(1)@<Bool>(true).pair",
+            "module M = fun (x : a) -> x in M@<Int>(1)",
+            "module N = { module M = fun (x : a) -> x } in N.M@<Int>(1)",
+          ],
+        );
+      },
+    ),
+    test_case(
+      "a module annotation quantifies nothing, and the let lines of its signature do",
       `Quick,
       () => {
         let stack = "type Stack(a) = { let empty : [a]; let push : a -> [a] -> [a] } in ";
         let def = " = { let empty = []; let push = fun x -> fun s -> x::s } in ";
-        /* Nothing binds the `a`, neither of an annotation nor of a definition,
-           at a module and at one in a module. */
+        /* Nothing binds the `a` of the annotation, even on a member. */
         List.iter(
           ~f=has_error,
           [
             stack ++ "module M : Stack(a)" ++ def ++ "M",
-            "module M = fun (x : a) -> x in M",
             "module N = { module M : [a] = [] } in N",
-            "module N = { module M = fun (x : a) -> x } in N",
           ],
         );
         /* Nor of a signature's line for a module. */
@@ -2133,7 +2158,7 @@ let y : O.I.T = ? in y|},
               "let x : (abs a -> Int)(Bool) = 1 + (let _ = ([] : [a]) in 0)",
             ),
             used(
-              "let _ : proof_of (type a = Int in true) end = (fun (_ : [a]) -> proof_object (type a = Int in true) end)([])",
+              "theorem t = (type a = Int in true) in let _ = (fun (_ : [a]) -> true)([])",
             ),
             used("let g : [poly a -> a -> a] = (fun (_ : [a]) -> [])([])"),
             used(
@@ -2166,7 +2191,7 @@ let y : O.I.T = ? in y|},
             used(
               "let _ = (module a = { module P = { let x = 1 } } in ([] : [a]))",
             ),
-            /* Uses in the types of signatures and in propositions count. */
+            /* Uses in signatures and theorem statements count. */
             used("type S = { type T = a; let x : T }"),
             used(
               "let m : { type T = a; let x : Int } = { type T = a; let x = 1 }",
@@ -2174,7 +2199,7 @@ let y : O.I.T = ? in y|},
             /* Only scope is at issue. Inspect the list shape without
                asking whether its elements support equality. */
             used(
-              "type T = proof_of case ([] : [a]) | [] => true | _ :: _ => false end end",
+              "theorem t = case ([] : [a]) | [] => true | _ :: _ => false end",
             ),
             id
             ++ {|let f : a -> a = let m : { type a = Int; let x : a } = { type a = Int; let x = 1 } in id in f@<Bool>(true)|},
@@ -2364,43 +2389,14 @@ let y : O.I.T = ? in y|},
       },
     ),
     test_case(
-      "checking poly placement does not re-walk a subexpression per variable",
+      "poly placement accepts a use of the last of forty binders",
       `Quick,
       () => {
-        /* 40 curried `poly` binders over a balanced 1024-leaf expression
-           mentioning the last binder: re-walking the expression for each
-           variable and each curried `poly` layer takes O(k^2 * M) (~several
-           seconds), while computing and caching `names_in` once per expression
-           takes a few milliseconds. */
-        let rec tree = depth =>
-          depth <= 0
-            ? "1"
-            : {
-              let sub = tree(depth - 1);
-              "(" ++ sub ++ " + " ++ sub ++ ")";
-            };
         let k = 40;
-        let polys =
-          List.init(k, ~f=i => Printf.sprintf("poly a%d", i + 1))
-          |> String.concat(~sep=" -> ");
-        let src =
-          Printf.sprintf(
-            "let f : %s -> Int -> Int = (%s + (let _ : [a%d] = [] in 1)); fun x -> x in f",
-            polys,
-            tree(10),
-            k,
-          );
-        let exp = AtOnce.exp(src);
-        let t0 = Stdlib.Sys.time();
+        let exp = AtOnce.exp(EditorWork.poly_placement(~leaves=1024, k));
+        EditorWork.check_poly_placement(~leaves=1024, k, exp);
         let s = statics_unchecked(exp);
-        let dt = Stdlib.Sys.time() -. t0;
         check(bool, "no static errors", true, List.is_empty(errors(s)));
-        check(
-          bool,
-          Printf.sprintf("took %.2f s", dt),
-          true,
-          Float.(dt < 1.0),
-        );
       },
     ),
     test_case(

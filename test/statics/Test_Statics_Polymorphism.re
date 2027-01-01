@@ -22,6 +22,7 @@ let tests = (
                       ana: FTemp.Typ.int(),
                       syn: FTemp.Typ.string(),
                       written_size: None,
+                      is_undecided: false,
                     }),
                   ]),
                 ),

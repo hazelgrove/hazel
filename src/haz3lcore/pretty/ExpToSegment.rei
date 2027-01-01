@@ -51,7 +51,9 @@ let should_add_space: (~left_sort: Language.Sort.t=?, string, string) => bool;
 /* Whether a float negation can be written with a unary minus. */
 let is_float_by_form: Language.Exp.t => bool;
 /* The term left visible before adding grouping parentheses. */
-let displayed: (~settings: Settings.t, Language.Any.t) => Language.Any.t;
+let displayed:
+  (~ctx: Language.Ctx.t=?, ~settings: Settings.t, Language.Any.t) =>
+  Language.Any.t;
 let parenthesize:
   (
     ~parenthesization: Settings.parenthesization,
@@ -116,10 +118,15 @@ let finish:
     Segment.t
   ) =>
   Segment.t;
-let uniquify_repeated_tiles: Segment.t => Segment.t;
-/* The builtins: what a result can be read with, or anything else shown away
-   from the program. */
+let uniquify_repeated_pieces: Segment.t => Segment.t;
+/* As an editor needs it, with a hole for every missing operand */
+let with_operand_holes: Segment.t => Segment.t;
+
+/* The builtins are in scope even away from the program. A sample
+   is read at its source site, a result below the last declaration. */
 let in_scope_everywhere: Language.Ctx.t;
+let context_at: (Language.Id.t, Language.Statics.Map.t) => Language.Ctx.t;
+let result_context: (Language.Exp.t, Language.Statics.Map.t) => Language.Ctx.t;
 
 /* [ctx], what is in scope where the term is shown, says what the types in it
    that were written out are called there (Naming). It has no default, so that

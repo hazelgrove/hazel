@@ -24,10 +24,12 @@ type reading =
   | Member(member)
   /* A hole or invalid piece where the member would be named. */
   | Incomplete
-  /* A `let` whose pattern is not a name, `let (a, b) : (Int, Int)`. */
+  /* A declaration whose pattern is not a name, `let (a, b) : (Int, Int)`. */
   | NotAName;
+let not_a_name: TermBase.Pat.t => bool;
 let read_item: t => reading;
 let member_of_item: t => option(member);
+let key: member => Grammar.member_root;
 let members: list(t) => list(member);
 /* Values (including modules) and types have separate names. A whole
    item hole can be either, a hole for a name can be just one. */
@@ -67,6 +69,9 @@ let val_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
 let module_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
 /* The value that an item declares, and the id of the pattern that names it. */
 let declared_value: t => option((string, Id.t));
+/* The label of what an item declares, a type too, and the name its mentions have
+   once they are resolved. */
+let declared_by: t => option((string, TyVar.t));
 /* The id of the name that declares a value member, `Id.invalid` where nothing
    in the program does. */
 let value_name_id: (list(t), string) => option(Id.t);
@@ -97,11 +102,27 @@ let type_names: list(member) => list(string);
 /* Whether two members are the same name of the same kind: values and
    modules share a namespace, type members have their own. */
 let same_kind: (member, member) => bool;
+/* A type without a definition still has a name, arity and, when
+   accessed through a module value, an owner. */
+type meaning =
+  | Manifest(TermBase.Typ.t)
+  | Abstract(option(TermBase.Typ.t), Var.t, list(TermBase.TPat.t))
+  | Missing;
+let root: (Grammar.selection, string) => Grammar.member_root;
+let lookup:
+  (~owner: TermBase.Typ.t=?, list(member), Grammar.member_root) => meaning;
+let definition: meaning => option(TermBase.Typ.t);
+/* Each item sees just its predecessors, even when read on demand. */
+type prefix = {
+  items: Lazy.t(list(t)),
+  lookup: Grammar.member_root => meaning,
+};
+let read_in_order:
+  (list(t), ~f: (Grammar.member_root => meaning, t) => t) => prefix;
 let find_value: (list(member), string) => option(TermBase.Typ.t);
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);
 
 /* A declared type can be selected even when it has no definition. */
-let has_hidden: list(t) => bool;
 let realize:
   (
     list(t),
@@ -109,5 +130,6 @@ let realize:
   ) =>
   list(t);
 let hidden_kind: list(TermBase.TPat.t) => TypKind.t;
-let hidden_params: (list(member), string) => option(list(TermBase.TPat.t));
 let has_type: (list(member), string) => bool;
+/* Whether a member of this name and namespace is declared. */
+let contains: (list(member), member) => bool;

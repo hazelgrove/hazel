@@ -23,6 +23,11 @@ let tests =
     Test_Statics_Naming.tests,
     Test_Statics_ModuleNames.tests,
     Test_ModuleNameLaws.tests,
+    Test_ModuleEquality.tests,
+    Test_ModuleQuestions.tests,
+    Test_ModuleScopes.tests,
+    Test_ModuleHoles.tests,
+    Test_ModuleBranches.tests,
     Test_Statics_TypeBinders.tests,
     Test_Ctx.tests,
     Test_StaticsBase.tests,
@@ -50,4 +55,5 @@ let tests =
     Test_Statics_AliasConstructors.tests,
     Test_Statics_Parens.tests,
     Test_Statics_Settling.tests,
+    Test_Statics_Proof.tests,
   ];

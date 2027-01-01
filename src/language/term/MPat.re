@@ -24,6 +24,8 @@ let cls_of_term: Grammar.mpat_term('a) => cls =
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
   | Var(_) => Var
+  | Arguments(_)
+  | TypeParams(_)
   | Asc(_) => Asc;
 
 let show_cls: cls => string =
@@ -38,6 +40,8 @@ let show_cls: cls => string =
 let rec name = (mp: t): option(Var.t) =>
   switch (mp.term) {
   | Var(x) => Some(x)
+  | Arguments(inner, _)
+  | TypeParams(inner, _)
   | Asc(inner, _) => name(inner)
   | Invalid(_)
   | EmptyHole
@@ -48,6 +52,8 @@ let rec name = (mp: t): option(Var.t) =>
 let rec name_id = (mp: t): option(Id.t) =>
   switch (mp.term) {
   | Var(_) => Some(rep_id(mp))
+  | Arguments(inner, _)
+  | TypeParams(inner, _)
   | Asc(inner, _) => name_id(inner)
   | Invalid(_)
   | EmptyHole
@@ -59,6 +65,8 @@ let rec has_hole = (mp: t): bool =>
   switch (mp.term) {
   | EmptyHole
   | MultiHole(_) => true
+  | Arguments(inner, _)
+  | TypeParams(inner, _)
   | Asc(inner, _) => has_hole(inner)
   | Var(_)
   | Invalid(_) => false
@@ -71,46 +79,73 @@ let temp: term => t = term => {
 
 /* The module name pattern as a value pattern, keeping its ids: a module
    binding is a value binding, checked and matched as one. */
-let module_name_id = Id.derive_implicit(~salt="module-name");
-let rec to_pat = (mp: t): TermBase.Pat.t => {
-  let at = (term: TermBase.Pat.term) =>
-    IdTagged.fast_copy(rep_id(mp), IdTagged.fresh(term));
-  switch (mp.term) {
-  | Var(name) =>
-    let id = rep_id(mp);
-    IdTagged.mk_internal(
-      [id, module_name_id(id)],
-      Var(name): TermBase.Pat.term,
-    );
-  | Asc(inner, typ) => at(Asc(to_pat(inner), typ))
-  | Invalid(token) => at(Invalid(token))
-  | EmptyHole => at(EmptyHole)
-  | MultiHole(tms) => at(MultiHole(tms))
+let module_name_id = Id.derive_implicit(~salt="module-name", Id.invalid);
+/* In a module parameter slot a name like X in (X : S) binds a module.
+   The same token inside a value pattern such as Some(x) is a constructor. */
+let rec parameter = (~written=false, p: TermBase.Pat.t): TermBase.Pat.t =>
+  switch (p.term) {
+  | Asc(inner, t) => {
+      ...p,
+      term: Asc(parameter(~written, inner), t),
+    }
+  | Parens(inner) => {
+      ...p,
+      term: Parens(parameter(~written, inner)),
+    }
+  | Projector(data, inner) => {
+      ...p,
+      term: Projector(data, parameter(~written, inner)),
+    }
+  | Tuple(entries) => {
+      ...p,
+      term:
+        Tuple(List.map(entries, ~f=TupleEntry.map(parameter(~written)))),
+    }
+  | Var(x) when written && Token.is_ctr(x) => {
+      ...p,
+      term: Constructor(x, None),
+    }
+  | Constructor(x, None) when !written => {
+      ...p,
+      term: Var(x),
+    }
+  | _ => p
   };
-};
 
-let is_marked = (ids: list(Id.t)): bool =>
-  switch (ids) {
-  | [id, mark, ..._] => Id.equal(mark, module_name_id(id))
-  | [_]
-  | [] => false
-  };
+/* The marker follows the occurrence id and, on a copy, the place
+   where the name was written. Only the occurrence owns a tile. */
+let is_marked = ids => List.mem(ids, module_name_id, ~equal=Id.equal);
 let names_module = (p: TermBase.Pat.t): bool => is_marked(IdTagged.ids(p));
-let renamed_ids = (ids: list(Id.t), id: Id.t): list(Id.t) =>
-  is_marked(ids) ? [id, module_name_id(id)] : [id];
+let renamed_ids = (ids: list(Id.t), copy: list(Id.t)): list(Id.t) =>
+  is_marked(ids) ? copy @ [module_name_id] : copy;
 
-/* The value pattern that a module's name is elaborated to, as that name. A
-   capitalized name is also unambiguous as a `let` cannot bind one. */
+/* The value pattern that a module's name is elaborated to, as that name. None
+   for any other pattern: a `let` binds no capitalized name. */
 let rec of_pat = (p: TermBase.Pat.t): option(t) => {
   let at = (term: term): t => {
+    ...p,
     term,
-    annotation: p.annotation,
   };
   switch (p.term) {
-  | Var(name) when names_module(p) || Token.is_ctr(name) =>
-    Some(at(Var(name)))
+  | Var(name) when Token.is_ctr(name) || names_module(p) =>
+    Some({
+      term: Var(name),
+      annotation: {
+        ...p.annotation,
+        ids:
+          List.filter(IdTagged.ids(p), ~f=id =>
+            !Id.equal(id, module_name_id)
+          ),
+      },
+    })
   | Asc(inner, typ) =>
-    of_pat(inner) |> Option.map(~f=inner => at(Asc(inner, typ)))
+    Option.map(of_pat(inner), ~f=inner => at(Asc(inner, typ)))
+  | TypeParams(inner, tp) =>
+    Option.map(of_pat(inner), ~f=inner => at(TypeParams(inner, tp)))
+  | Ap(inner, arg) =>
+    Option.map(of_pat(inner), ~f=inner =>
+      at(Arguments(inner, parameter(~written=true, arg)))
+    )
   | Var(_)
   | Invalid(_)
   | EmptyHole
@@ -118,12 +153,34 @@ let rec of_pat = (p: TermBase.Pat.t): option(t) => {
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
   | Parens(_)
-  | Projector(_)
-  | Ap(_) => None
+  | Projector(_) => None
+  };
+};
+
+let rec to_pat = (mp: t): TermBase.Pat.t => {
+  let at = (term: TermBase.Pat.term) => {
+    ...mp,
+    term,
+  };
+  switch (mp.term) {
+  | Var(name) => {
+      term: Var(name),
+      annotation: {
+        ...mp.annotation,
+        ids: IdTagged.ids(mp) @ [module_name_id],
+      },
+    }
+  | Arguments(inner, p) => at(Ap(to_pat(inner), parameter(p)))
+  | TypeParams(inner, tp) => at(TypeParams(to_pat(inner), tp))
+  | Asc(inner, typ) => at(Asc(to_pat(inner), typ))
+  | Invalid(token) => at(Invalid(token))
+  | EmptyHole => at(EmptyHole)
+  | MultiHole(tms) => at(MultiHole(tms))
   };
 };

@@ -1,33 +1,4 @@
-/* A second name can denote a stable value, the exported paths of a
-   module, or parts of a tuple in the order of its type's fields. */
-type named =
-  | Nothing
-  | Value(Typ.t, Ctx.t)
-  | Members(list((string, Typ.t, Ctx.module_aliases, Ctx.t)))
-  | Parts(list(named));
-
-/* The entries of a tuple in the order statics matched them with the fields of
-   the type expected, as it noted. */
-let as_matched =
-    (
-      ~rep_id: 'e => Id.t,
-      label_inference: option(Info.label_inference(_)),
-      entries: list(TupleEntry.t('e)),
-    )
-    : option(list('e)) =>
-  switch (label_inference) {
-  | Some(MultiLabelInference({ matched, _ })) =>
-    let values = List.map(entries, ~f=TupleEntry.value);
-    List.map(matched, ~f=id =>
-      List.find(values, ~f=e => Id.equal(rep_id(e), id))
-    )
-    |> Option.all;
-  /* The infos of a value that was put into a tuple are its own. */
-  | Some(SingletonLabelInference(_))
-  | None => None
-  };
-
-/* [m] has what the parts of [e] were found to be. */
+/* What an expression gives in the end. */
 let rec result_of = (e: Exp.t) =>
   switch (e.term) {
   | Parens(inner) =>
@@ -44,249 +15,82 @@ let rec result_of = (e: Exp.t) =>
   | _ => e
   };
 
-let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
-  named_at(m, e, StaticsBase.Map.lookup_exp(Exp.rep_id(e), m));
-}
-and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
-  switch (e.term, analyzed) {
-  /* A lifted value names the same part as an explicit one-field tuple.
-     The info before the lift can itself describe a tuple or another lift. */
-  | (
-      _,
-      Some({
-        label_inference:
-          Some(SingletonLabelInference({ pre_labeled_info, _ })),
-        _,
-      }),
-    ) =>
-    Parts([named_at(m, e, Some(pre_labeled_info))])
-  | (
-      Var(_) | Constructor(_) | Dot(_) | Atom(_) | Asc(_) | Ap(_) | TypAp(_),
-      Some({ ctx, marks: [], _ }),
-    ) =>
-    ModuleHelpers.path_of(ctx, m, e)
-    |> Option.value_map(~default=Nothing, ~f=path => Value(path, ctx))
-  | (
-      Parens(e) | Projector(_, e) | Let(_, _, e) | TyAlias(_, _, e) |
-      ModuleExp(_, _, e) |
-      Theorem(_, _, e) |
-      Use(_, e) |
-      Filter(_, e) |
-      Seq(_, e),
-      _,
-    ) =>
-    named_by(m, e)
-  | (Module(items), _) =>
-    Members(
-      List.concat_map(items, ~f=item =>
-        switch (StaticsBase.Map.lookup(Mod.rep_id(item), m)) {
-        | Some(InfoMod({ exported_modules, ctx, _ })) =>
-          List.map(exported_modules, ~f=((label, path, aliases)) =>
-            (label, path, aliases, ctx)
-          )
-        | _ => []
-        }
-      ),
+/* The entries of a tuple pattern in the order statics matched them with the
+   fields of the type, as it noted. */
+let as_matched =
+    (
+      label_inference: option(Info.label_inference(_)),
+      entries: list(TupleEntry.t(Pat.t)),
     )
-  | (Tuple(entries), Some({ label_inference, elab_syn_ty, _ })) =>
-    switch (
-      as_matched(~rep_id=Exp.rep_id, label_inference, entries),
-      Typ.term_of(elab_syn_ty),
-    ) {
-    | (Some(es), Prod(fields)) when List.length(es) == List.length(fields) =>
-      Parts(List.map(es, ~f=named_by(m)))
-    /* One with a label twice has fewer fields than entries. */
-    | (Some(_) | None, _) => Nothing
-    }
-  | (
-      Var(_) | Constructor(_) | Dot(_) | Tuple(_) | Asc(_) | Ap(_) |
-      DeferredAp(_) |
-      TypAp(_) |
-      If(_) |
-      Match(_) |
-      ListLit(_) |
-      Cons(_) |
-      ListConcat(_) |
-      TupleExtension(_) |
-      Fun(_) |
-      TypFun(_) |
-      FixF(_) |
-      Forall(_) |
-      ProofObject(_) |
-      Test(_) |
-      HintedTest(_) |
-      UnOp(_) |
-      BinOp(_) |
-      BuiltinFun(_) |
-      Closure(_) |
-      Atom(_) |
-      DrvQuote(_) |
-      LivelitName(_) |
-      LabelLit(_) |
-      Deferral(_) |
-      Undefined |
-      Invalid(_) |
-      EmptyHole |
-      MultiHole(_) |
-      DynamicErrorHole(_),
-      _,
-    ) =>
-    Nothing
+    : option(list(Pat.t)) =>
+  switch (label_inference) {
+  | Some(MultiLabelInference({ matched, _ })) =>
+    let values = List.map(entries, ~f=TupleEntry.value);
+    List.map(matched, ~f=id =>
+      List.find(values, ~f=p => Id.equal(Pat.rep_id(p), id))
+    )
+    |> Option.all;
+  /* The infos of a value that was put into a tuple are its own. */
+  | Some(SingletonLabelInference(_))
+  | None => None
   };
 
-/* A module literal may export the owner of a value in any
-   member position. The module aliases have already been checked
-   when matching its patterns. Use exactly those identities. */
-let bind_owners = (~inner, m, e, ty, paths) => {
-  let available =
-    switch (named_by(m, e)) {
-    | Members(members) => members
-    | _ => []
-    };
-  let remaining = ref(None);
-  let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(inner));
-  let on_path = (~up, path) =>
-    if (!List.mem(paths, path, ~equal=Typ.fast_equal)) {
-      None;
-    } else {
-      let find = owner =>
-        List.find_map(
-          available,
-          ~f=((label, exported, aliases, _)) => {
-            let root =
-              Typ.temp(
-                TypeMember({
-                  up,
-                  root: ValueRoot(label),
-                }),
-              );
-            let bind = p => Option.some_if(same(p, exported), root);
-            same(exported, owner)
-              ? Some(root)
-              : List.find_map(aliases, ~f=((from, to_)) =>
-                  same(to_, owner) ? Typ.rebase(~find=bind, from) : None
-                );
-          },
-        );
-      let alias = Typ.rebase(~find, Typ.canonical_path(inner, path));
-      if (Option.is_none(alias)) {
-        remaining := Some(path);
-      };
-      alias;
-    };
-  switch ((ty: Typ.t).term) {
-  | Sig(Closed(_)) =>
-    let ty = Typ.bind_paths(~on_path, ty);
-    (ty, remaining^);
-  | _ => (ty, List.hd(paths))
-  };
-};
-
-/* The path each variable of [pat] is bound to, in the order they are bound. By
-   its place, as a pattern can have two of one name. [m] has what the parts of
-   [pat] were found to be. */
-let rec paths_of_vars =
-        (m: StaticsBase.Map.t, pat: Pat.t, named: named)
-        : list((TyVar.t, named)) =>
-  switch (pat.term, named) {
-  | (Var(x), (Value(_) | Members(_)) as named) => [
-      (TyVar.at(x, Binder(Pat.rep_id(pat))), named),
-    ]
-  | (Parens(pat) | Projector(_, pat), _) => paths_of_vars(m, pat, named)
-  | (Tuple(entries), Parts(parts)) =>
-    let label_inference =
-      switch (StaticsBase.Map.lookup(Pat.rep_id(pat), m)) {
-      | Some(InfoPat({ label_inference, _ })) => label_inference
-      | Some(
-          InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
-          InfoSig(_) |
-          InfoMPat(_) |
-          InfoLabel(_) |
-          Secondary(_),
-        )
-      | None => None
-      };
-    /* As many as there are fields are in the order of these. */
-    switch (as_matched(~rep_id=Pat.rep_id, label_inference, entries)) {
-    | Some(pats) when List.length(pats) == List.length(parts) =>
-      List.map2_exn(pats, parts, ~f=paths_of_vars(m)) |> List.concat
+/* What is known of each variable of [pat] where it matches a value of which
+   [known] is, in the order they are bound. By its place, as a pattern can have
+   two of one name. [m] has what the parts of [pat] were found to be. */
+let rec known_of_vars =
+        (m: StaticsBase.Map.t, pat: Pat.t, known: Known.t)
+        : list((TyVar.t, Known.t)) => {
+  let info = StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m);
+  switch (pat.term) {
+  | _ when Known.is_nothing(known) => []
+  | Var(x) => [(TyVar.at(x, Binder(Pat.rep_id(pat))), known)]
+  | Parens(pat)
+  | Projector(_, pat) => known_of_vars(m, pat, known)
+  | Asc(p, _) =>
+    switch (info) {
+    | Some({ syn_ty, ctx, marks: [], _ }) =>
+      known_of_vars(m, p, Path.ascribed(ctx, syn_ty, known))
     | Some(_)
     | None => []
-    };
-  | (Asc(p, _), _) =>
-    switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
-    | Some({ syn_ty: ty, ctx, marks: [], _ })
-        when !Typ.hides_members(ctx, ty) =>
-      let named =
-        switch (named) {
-        | Value(path, inside) =>
-          Value(Typ.value_view(ctx, path, ty), inside)
-        | _ => named
-        };
-      paths_of_vars(m, p, named);
-    | _ => []
     }
-  | (Var(_) | Tuple(_), _)
-  | (
-      Wild | Atom(_) | Constructor(_) | Ap(_) | Cons(_) | ListLit(_) |
-      LabelLit(_) |
-      Invalid(_) |
-      EmptyHole |
-      MultiHole(_),
-      _,
-    ) =>
-    []
-  };
-
-/* Sort owners before the expressions that use them. Aliases can
-   share both operands of a call. The depth depends on the path alone. */
-let depth = {
-  let calls = ObjectTable.create();
-  let rec depth = (path: Typ.t) =>
-    switch (Typ.term_of(path)) {
-    | Path(Call(f, x)) =>
-      ObjectTable.find_or_add(calls, path, () =>
-        1 + Int.max(depth(f), depth(x))
-      )
-    | Path(Instantiate(left, _) | Select(left, _, _))
-    | ProdProjection(left, _) => 1 + depth(left)
-    | _ => 0
-    };
-  depth;
-};
-
-/* Binding an item already found the paths of all the parts of its
-   pattern. Keep those of exported modules while their context is here,
-   including a fresh name for a module with no other name. */
-let exported = (ctx, entries) =>
-  List.filter_map(entries, ~f=((label, entry: Ctx.var_entry)) =>
-    if (Option.is_some(entry.stands_for) || Typ.is_module(ctx, entry.typ)) {
-      switch (entry.stands_for) {
-      | Some(path) => Some((label, path, Typ.member_aliases(ctx, path)))
-      | None =>
-        Some((label, Typ.temp(Var(entry.name)), entry.member_aliases))
+  | Tuple(entries) =>
+    let label_inference =
+      Option.bind(info, ~f=({ label_inference, _ }: Info.pat) =>
+        label_inference
+      );
+    let entry =
+      switch (info) {
+      | Some({ ctx, ty, _ }) => Path.entry(ctx, ty, known)
+      | None => Known.entry(known)
       };
-    } else {
-      None;
-    }
-  );
-
-type export = {
-  name: TyVar.t,
-  destination: Typ.t,
-  path: Typ.t,
-  aliases: Ctx.module_aliases,
-  inside: Ctx.t,
+    as_matched(label_inference, entries)
+    |> Option.value(~default=[])
+    |> List.concat_mapi(~f=(i, p) => known_of_vars(m, p, entry(i)));
+  | ListLit(ps) =>
+    List.concat_map(ps, ~f=p => known_of_vars(m, p, Known.element_of(known)))
+  | Cons(p, rest) =>
+    known_of_vars(m, p, Known.element_of(known))
+    @ known_of_vars(m, rest, Known.elements(Known.element_of(known)))
+  | Qualified(_)
+  | Wild
+  | Atom(_)
+  | Constructor(_)
+  | TypeParams(_)
+  | Ap(_)
+  | LabelLit(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => []
+  };
 };
-
-type bindings = Ctx.TyVarMap.t((option(Typ.t), Ctx.module_aliases));
 
 let empty = Ctx.TyVarMap.empty;
 let at_binder = (notes, name, ctx) =>
   switch (Ctx.TyVarMap.find(notes, name)) {
   | None => ctx
   | Some(data) =>
-    Ctx.note_modules(Ctx.TyVarMap.set(empty, ~key=name, ~data), ctx)
+    Ctx.note_known(Ctx.TyVarMap.set(empty, ~key=name, ~data), ctx)
   };
 
 let note =
@@ -295,132 +99,112 @@ let note =
       ~scope: Ctx.t,
       ~declared: list(Var.t)=[],
       (pat: Pat.t, m_pat: StaticsBase.Map.t),
-      (def: Exp.t, m_def: StaticsBase.Map.t),
+      known: Known.t,
     )
-    : bindings => {
-  let is_declared = ((x, _)) =>
-    List.mem(declared, TyVar.written(x), ~equal=String.equal);
-  let is_bound = (ctx, path) =>
-    List.for_all(Typ.free_vars(path), ~f=Typ.is_bound(ctx));
-  let paths =
-    paths_of_vars(m_pat, pat, named_by(m_def, def))
-    |> List.filter(~f=Fn.non(is_declared))
-    |> List.concat_map(~f=((x, named)) =>
-         switch (Ctx.lookup_var_named(scope, x)) {
-         | Some({ name, _ }) =>
-           let root = Typ.temp(Var(name));
-           switch (named) {
-           | Value(written, inside) =>
-             let path = Typ.canonical_path(inside, written);
-             /* The identity is independent of spelling. Keep the latter
-                for a client outside this temporary binding. */
-             let path =
-               switch (written.term) {
-               | Path(Call(_) | Instantiate(_) | Narrow(_))
-                   when !phys_equal(written, path) =>
-                 IdTagged.with_called(
-                   [
-                     {
-                       name: written,
-                       args: [],
-                     },
-                   ],
-                   path,
-                 )
-               | _ => path
-               };
-             [
-               {
-                 name,
-                 destination: root,
-                 path,
-                 aliases: Typ.member_aliases(inside, path),
-                 inside,
-               },
-             ];
-           | Members(members) =>
-             List.map(members, ~f=((label, path, aliases, inside)) =>
-               {
-                 name,
-                 destination: Typ.project(~last=ModuleStep, root, [label]),
-                 path,
-                 aliases,
-                 inside,
-               }
-             )
-           | Nothing
-           | Parts(_) => []
-           };
-         | None => []
-         }
-       );
-  /* Bind a module before its members, in whichever order they were
-     exported. Only the first new owner of a departing module has to
-     carry its aliases. The other names already go through that one. */
-  let rec bind = (own, notes, paths) =>
-    switch (paths) {
-    | [] => notes
-    | [_, ..._] =>
-      let paths =
-        List.stable_sort(paths, ~compare=(a, b) =>
-          Int.compare(depth(a.path), depth(b.path))
-        );
-      let (own, notes, next) =
-        List.fold(
-          paths,
-          ~init=(own, notes, []),
-          ~f=(
-               (own, notes, next),
-               { name, destination, path, aliases, inside },
-             ) => {
-            let find = path =>
-              List.Assoc.find(
-                own,
-                path,
-                ~equal=
-                  Typ.same_path(~same_type=Typ.equal_up_to_aliases(inside)),
-              );
-            let survives =
-              is_bound(ctx, path)
-                ? Some(path)
-                : Option.filter(Typ.rebase(~find, path), ~f=is_bound(scope));
-            switch (survives) {
-            | Some(to_) =>
-              let notes =
-                Ctx.TyVarMap.update(notes, name, ~f=old =>
-                  switch (Typ.term_of(destination)) {
-                  | Var(_) => (Some(to_), [])
-                  | _ =>
-                    let (_, members) =
-                      Option.value(old, ~default=(None, []));
-                    (None, [(destination, to_), ...members]);
-                  }
-                );
-              (own, notes, next);
-            | None =>
-              let find = from =>
-                Option.some_if(Typ.equal(from, path), destination);
-              let next =
-                List.fold(aliases, ~init=next, ~f=(next, (from, to_)) =>
-                  switch (Typ.rebase(~find, from)) {
-                  | None => next
-                  | Some(destination) => [
-                      {
-                        name,
-                        destination,
-                        path: to_,
-                        aliases: Typ.member_aliases(inside, to_),
-                        inside,
-                      },
-                      ...next,
-                    ]
-                  }
-                );
-              ([(path, destination), ...own], notes, next);
-            };
-          },
-        );
-      bind(own, notes, List.rev(next));
+    : Ctx.TyVarMap.t(Known.t) =>
+  known_of_vars(m_pat, pat, known)
+  |> List.filter(~f=((x, _)) =>
+       !List.mem(declared, TyVar.written(x), ~equal=String.equal)
+     )
+  |> Path.bind(~ctx, ~scope);
+
+/* A checked binding can export a value together with the owner
+   of its type. The value may step to a bare 1 before the binding
+   runs. Keep only the equations needing a sibling in the result.
+   As long as the expression still establishes that equation, use
+   the type it supplies in scope, e.g. A.T where M is another A. */
+let checked_exports = (~ctx, ~known: Known.t, closed, items) => {
+  let signature =
+    switch (Typ.term_of(closed)) {
+    | Sig(s) => s
+    | _ => assert(false)
     };
-  bind([], Ctx.TyVarMap.empty, paths);
+  let own = Sig.items(signature);
+  /* Only a second name can introduce a new sibling when closing
+     the view. Without one, look just for dependencies already there.
+     In particular, T=M.T need not expand every earlier M.T. */
+  let paths =
+    Typ.has_projection(closed)
+    && (
+      switch (known) {
+      | { at: None, parts: Nothing } =>
+        List.exists(items, ~f=item => !List.is_empty(Mod.exported(item)))
+        || List.exists(
+             Typ.sig_members(~ctx, signature),
+             ~f=
+               fun
+               | Sig.Val(_, ty)
+               | TypeManifest(_, ty) => Typ.needs_owner(ty)
+               | TypeAbstract(_) => false,
+           )
+      | _ => true
+      }
+    );
+  let lookup =
+    if (paths) {
+      Sig.lookup(Typ.sig_members(~ctx, signature));
+    } else {
+      _ => Sig.Missing;
+    };
+  let lost = item =>
+    List.filter_map(
+      Mod.exported(item),
+      ~f=((x, ty)) => {
+        /* The maker can still be in scope when the elaboration
+           is checked by itself. Read back its hidden selections. */
+        let ty = Typ.resolve_vars(ctx, ty);
+        let entry =
+          Option.is_some(Mod.type_name(item))
+            ? Sig.TypeManifest(x, ty) : Sig.Val(x, ty);
+        /* An elaborated module binding can now be a let. This
+           spelling change leaves an established equation intact. */
+        let present = Sig.definition(lookup(Sig.key(entry)));
+        Option.some_if(
+          !Option.exists(present, ~f=Typ.equal_up_to_aliases(ctx, ty)),
+          entry,
+        );
+      },
+    );
+  let equations = List.concat_map(items, ~f=lost);
+  let members =
+    if (List.is_empty(equations)) {
+      own;
+    } else {
+      List.map(
+        own,
+        ~f=item => {
+          let restored = {
+            open Util.OptUtil.Syntax;
+            let* entry = Sig.member_of_item(item);
+            let+ ty = Sig.definition(Sig.lookup(equations, Sig.key(entry)));
+            Sig.map_typ(_ => ty, item);
+          };
+          Option.value(restored, ~default=item);
+        },
+      );
+    };
+  let items =
+    if (!paths) {
+      items;
+    } else {
+      let read = (x, key) =>
+        switch (lookup(key)) {
+        | Manifest(ty) when Option.is_some(Typ.dependency(ty)) =>
+          Some((x, Typ.erase_hidden(ctx, ty)))
+        | _ => None
+        };
+      ModuleHelpers.exported_names(items)
+      |> List.map(~f=((item, exported: ModuleHelpers.exported)) => {
+           let entries =
+             switch (exported.type_) {
+             | Some(x) => Option.to_list(read(x, TypeRoot(x)))
+             | None =>
+               List.filter_map(exported.values, ~f=((_, x)) =>
+                 read(x, ValueRoot(x))
+               )
+             };
+           Mod.with_exports(entries, item);
+         });
+    };
+  (items, members);
 };

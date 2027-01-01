@@ -23,6 +23,7 @@ let continue = x => x;
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
        ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -84,6 +85,10 @@ type label_t = Grammar.label_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label_term = Grammar.label_term(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type hyp_t = Grammar.hyp_t(IdTagged.IdTag.t);
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type hyp_term = Grammar.hyp_term(IdTagged.IdTag.t);
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type stepper_filter_kind_t = Grammar.stepper_filter_kind_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type type_hole = Grammar.type_hole(IdTagged.IdTag.t);
@@ -110,10 +115,12 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
     | Atom(_)
     | ListLit(_)
     | Constructor(_)
+    | Qualified(_)
     | Cons(_)
     | Var(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_) => None
     };
   switch (item.term) {
@@ -121,7 +128,12 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
   | SigType(_, ty) => ty
   | SigHole(_, ty)
   | SigModule({ term: Asc(_, ty), _ }) => Some(ty)
-  | SigModule({ term: Var(_) | Invalid(_) | EmptyHole | MultiHole(_), _ })
+  | SigModule({
+      term:
+        Arguments(_) | TypeParams(_) | Var(_) | Invalid(_) | EmptyHole |
+        MultiHole(_),
+      _,
+    })
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
@@ -129,7 +141,7 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
 };
 
 /* The types [ty] is made of, those of a signature's items among them. A label
-   is no such part. A proof's annotations are inside the expression it quotes. */
+   is no such part. */
 let typ_parts = (ty: typ_t): list(typ_t) =>
   switch (ty.term) {
   /* The type an ill-kinded one is held as is used where the `?` is */
@@ -139,7 +151,6 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | DrvQuoteTy(_)
   | Label(_)
   | Deferral
-  | ProofOf(_)
   | TypeMember(_)
   | Var(_) => []
   | Sig(Open(items)) => List.filter_map(items, ~f=typ_of_sig_item)
@@ -153,7 +164,8 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | Rec(_, ty)
   | Poly(_, ty)
   | TypAbs(_, ty) => [ty]
-  | Path(Literal(_)) => []
+  | Path(Literal(_) | This) => []
+  | Path(Hidden({ typ, known, _ })) => [typ, ...Known.paths(known)]
   | Path(Call(t1, t2) | Instantiate(t1, t2) | Narrow(t1, t2))
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2)
@@ -204,7 +216,6 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
   let in_parts = (go, ty) => List.exists(typ_parts(ty), ~f=go);
   let rec go = (ty: typ_t) =>
     switch (ty.term) {
-    | ProofOf(_) => true
     | Sig(s) =>
       !through_signatures
       || ObjectTable.find_or_add(table, ty, () =>
@@ -218,15 +229,14 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
          )
     /* Even a hole holding just Typ(t) has an Any wrapper to visit. */
     | Unknown(Hole(MultiHole(_))) => true
-    | Unknown(
-        Hole(EmptyHole | Invalid(_)) | SynSwitch | Erased(_) | Internal,
-      )
+    | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
     | Deferral
     | TypeMember(_)
     | Var(_) => false
+    | Unknown(Erased(ty))
     | List(ty)
     | Parens(ty)
     | Projector(_, ty) => go(ty)
@@ -272,6 +282,8 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Invalid(_)
     | EmptyHole
     | Var(_) => false
+    | Arguments(mp, p) => in_mpat(mp) || in_pat(p)
+    | TypeParams(mp, tp) => in_mpat(mp) || in_tpat(tp)
     | Asc(mp, ty) => in_mpat(mp) || go(ty)
     }
   and in_pat = (p: pat_t) =>
@@ -286,6 +298,8 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Constructor(_, None | Some(None)) => false
     | Constructor(_, Some(Some(ty))) => go(ty)
     | ListLit(ps) => List.exists(ps, ~f=in_pat)
+    | Qualified(_) => true
+    | TypeParams(p, tp) => in_pat(p) || in_tpat(tp)
     | Cons(p1, p2)
     | Ap(p1, p2) => in_pat(p1) || in_pat(p2)
     | Tuple(entries) =>
@@ -333,6 +347,7 @@ module rec Any: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -353,6 +368,7 @@ module rec Any: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -371,6 +387,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -388,6 +405,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -405,6 +423,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -422,6 +441,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -439,6 +459,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -459,6 +480,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -476,6 +498,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -493,6 +516,25 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
+            ~f_label,
+            ~f_eq,
+            ~f_any,
+            x,
+          ),
+        )
+      | Hyp(x) =>
+        Hyp(
+          Hyp.map_term(
+            ~f_exp,
+            ~f_pat,
+            ~f_typ,
+            ~f_tpat,
+            ~f_rul,
+            ~f_mod,
+            ~f_sig,
+            ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -510,6 +552,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -538,6 +581,7 @@ and Exp: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -562,6 +606,7 @@ and Exp: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -577,6 +622,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -591,6 +637,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -605,6 +652,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -619,6 +667,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -633,6 +682,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -647,6 +697,22 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
+    let hyp_map_term =
+      Hyp.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -661,6 +727,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -675,6 +742,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -718,8 +786,7 @@ and Exp: {
         | Let(p, e1, e2) =>
           Let(pat_map_term(p), exp_map_term(e1), exp_map_term(e2))
         | Theorem(p, e1, e2) =>
-          Theorem(pat_map_term(p), exp_map_term(e1), exp_map_term(e2))
-        | ProofObject(t) => ProofObject(exp_map_term(t))
+          Theorem(hyp_map_term(p), exp_map_term(e1), exp_map_term(e2))
         | Forall(p, e) => Forall(pat_map_term(p), exp_map_term(e))
         | FixF(p, e, env) => FixF(pat_map_term(p), exp_map_term(e), env)
         | TyAlias(tp, t, e) =>
@@ -774,6 +841,7 @@ and Exp: {
                   ~f_mod,
                   ~f_sig,
                   ~f_mpat,
+                  ~f_hyp,
                   ~f_label,
                   ~f_eq,
                   ~f_any,
@@ -812,6 +880,7 @@ and Pat: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -834,6 +903,7 @@ and Pat: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -849,6 +919,22 @@ and Pat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
+    let tpat_map_term =
+      TPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -863,6 +949,7 @@ and Pat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -877,6 +964,7 @@ and Pat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -891,6 +979,7 @@ and Pat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -908,6 +997,27 @@ and Pat: {
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | ListLit(ts) => ListLit(List.map(~f=pat_map_term, ts))
+        | Qualified(e, l) =>
+          Qualified(
+            Exp.map_term(
+              ~f_exp,
+              ~f_pat,
+              ~f_typ,
+              ~f_tpat,
+              ~f_rul,
+              ~f_mod,
+              ~f_sig,
+              ~f_mpat,
+              ~f_hyp,
+              ~f_label,
+              ~f_eq,
+              ~f_any,
+              e,
+            ),
+            label_map_term(l),
+          )
+        | TypeParams(p, tp) =>
+          TypeParams(pat_map_term(p), tpat_map_term(tp))
         | Ap(e1, e2) => Ap(pat_map_term(e1), pat_map_term(e2))
         | Cons(e1, e2) => Cons(pat_map_term(e1), pat_map_term(e2))
         | Tuple(xs) =>
@@ -947,6 +1057,7 @@ and Typ: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -971,6 +1082,7 @@ and Typ: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -986,6 +1098,7 @@ and Typ: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1000,6 +1113,7 @@ and Typ: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1014,20 +1128,7 @@ and Typ: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
-        ~f_label,
-        ~f_eq,
-        ~f_any,
-      );
-    let exp_map_term =
-      Exp.map_term(
-        ~f_exp,
-        ~f_pat,
-        ~f_typ,
-        ~f_tpat,
-        ~f_rul,
-        ~f_mod,
-        ~f_sig,
-        ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1042,10 +1143,57 @@ and Typ: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
       );
+    /* Apart, as the names of every case of a function are in its frame in JavaScript,
+       and [rec_call] is on the stack once for each level of a type. */
+    let path_map_term =
+        (term: term, path: Grammar.path_step(IdTagged.IdTag.t)): term =>
+      switch (path) {
+      | Select(t, kind, l) =>
+        Path(Select(typ_map_term(t), kind, label_map_term(l)))
+      | Literal(a) => Path(Literal(a))
+      | Call(l, r) => Path(Call(typ_map_term(l), typ_map_term(r)))
+      | Instantiate(l, r) =>
+        Path(Instantiate(typ_map_term(l), typ_map_term(r)))
+      | Narrow(l, r) => Path(Narrow(typ_map_term(l), typ_map_term(r)))
+      | This => term
+      | Hidden({ name, thing, typ, known }) =>
+        Path(
+          Hidden({
+            name,
+            thing,
+            typ: typ_map_term(typ),
+            known: Known.map(~f=path => Some(typ_map_term(path)), known),
+          }),
+        )
+      };
+    let sig_map_term = (s: signature): term => {
+      let item_map_term =
+        Sig.map_term(
+          ~f_exp,
+          ~f_pat,
+          ~f_typ,
+          ~f_tpat,
+          ~f_rul,
+          ~f_mod,
+          ~f_sig,
+          ~f_mpat,
+          ~f_hyp,
+          ~f_label,
+          ~f_eq,
+          ~f_any,
+        );
+      Sig(
+        switch (s) {
+        | Open(items) => Open(List.map(~f=item_map_term, items))
+        | Closed(items) => Closed(ClosedSig.map(item_map_term, items))
+        },
+      );
+    };
     let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
@@ -1053,7 +1201,7 @@ and Typ: {
         | Unknown(Hole(EmptyHole))
         | Unknown(Hole(Invalid(_)))
         | Unknown(SynSwitch)
-        | Unknown(Erased(_) | Internal)
+        | Unknown(Internal)
         | Atom(_)
         | DrvQuoteTy(_)
         | Label(_)
@@ -1065,6 +1213,9 @@ and Typ: {
         | TypParamAp(t1, t2) =>
           TypParamAp(typ_map_term(t1), typ_map_term(t2))
         | TypTuple(ts) => TypTuple(List.map(~f=typ_map_term, ts))
+        /* Erasure keeps a checked path or a public signature. It
+           has tags of its own even when evaluation sees only ?. */
+        | Unknown(Erased(t)) => Unknown(Erased(typ_map_term(t)))
         | Unknown(Hole(MultiHole(things))) =>
           Unknown(Hole(MultiHole(List.map(~f=any_map_term, things))))
         | Prod(xs) =>
@@ -1111,41 +1262,12 @@ and Typ: {
           )
         | ProdProjection(t, l) =>
           ProdProjection(typ_map_term(t), label_map_term(l))
-        | Path(Select(t, kind, l)) =>
-          Path(Select(typ_map_term(t), kind, label_map_term(l)))
-        | Path(Literal(a)) => Path(Literal(a))
-        | Path(Call(l, r)) =>
-          Path(Call(typ_map_term(l), typ_map_term(r)))
-        | Path(Instantiate(l, r)) =>
-          Path(Instantiate(typ_map_term(l), typ_map_term(r)))
-        | Path(Narrow(l, r)) =>
-          Path(Narrow(typ_map_term(l), typ_map_term(r)))
+        | Path(path) => path_map_term(term, path)
         | ProdExtension(t1, t2) =>
           ProdExtension(typ_map_term(t1), typ_map_term(t2))
         | Rec(tp, t) => Rec(tpat_map_term(tp), typ_map_term(t))
         | Poly(tp, t) => Poly(tpat_map_term(tp), typ_map_term(t))
-        | ProofOf(e) => ProofOf(exp_map_term(e))
-        | Sig(s) =>
-          let item_map_term =
-            Sig.map_term(
-              ~f_exp,
-              ~f_pat,
-              ~f_typ,
-              ~f_tpat,
-              ~f_rul,
-              ~f_mod,
-              ~f_sig,
-              ~f_mpat,
-              ~f_label,
-              ~f_eq,
-              ~f_any,
-            );
-          Sig(
-            switch (s) {
-            | Open(items) => Open(List.map(~f=item_map_term, items))
-            | Closed(items) => Closed(ClosedSig.map(item_map_term, items))
-            },
-          );
+        | Sig(s) => sig_map_term(s)
         },
     };
     let rec_call = node => {
@@ -1183,6 +1305,7 @@ and Typ: {
           ~f_mod,
           ~f_sig,
           ~f_mpat,
+          ~f_hyp,
           ~f_label,
           ~f_eq,
           ~f_any,
@@ -1210,6 +1333,7 @@ and TPat: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1250,6 +1374,7 @@ and TPat: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1265,6 +1390,7 @@ and TPat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1279,6 +1405,7 @@ and TPat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1378,6 +1505,7 @@ and Rul: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1400,6 +1528,7 @@ and Rul: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1415,6 +1544,7 @@ and Rul: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1429,6 +1559,7 @@ and Rul: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1443,6 +1574,7 @@ and Rul: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1486,6 +1618,7 @@ and Mod: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1508,6 +1641,7 @@ and Mod: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1523,6 +1657,7 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1537,6 +1672,7 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1551,6 +1687,7 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1565,6 +1702,7 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1579,6 +1717,7 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1593,12 +1732,25 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
       );
-    let rec_call = ({ term, _ } as m: t) => {
-      ...m,
+    let rec_call = ({ term, annotation }: t): t => {
+      annotation:
+        switch (annotation.checked) {
+        | Exports(entries) => {
+            ...annotation,
+            checked:
+              Exports(
+                List.map(entries, ~f=((x, ty)) => (x, typ_map_term(ty))),
+              ),
+          }
+        | Unchecked
+        | Selected
+        | SelectedAt(_) => annotation
+        },
       term:
         switch (term) {
         | EmptyHole
@@ -1636,6 +1788,7 @@ and Sig: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1658,6 +1811,7 @@ and Sig: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1673,6 +1827,7 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1687,6 +1842,7 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1701,6 +1857,7 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1715,6 +1872,7 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1729,6 +1887,7 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1772,6 +1931,7 @@ and MPat: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1794,6 +1954,7 @@ and MPat: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1810,6 +1971,37 @@ and MPat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
+    let pat_map_term =
+      Pat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_hyp,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
+    let tpat_map_term =
+      TPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1824,6 +2016,7 @@ and MPat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1840,6 +2033,10 @@ and MPat: {
         | Invalid(_)
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | Arguments(mp, p) =>
+          Arguments(f_mpat(rec_call, mp), pat_map_term(p))
+        | TypeParams(mp, tp) =>
+          TypeParams(f_mpat(rec_call, mp), tpat_map_term(tp))
         | Asc(inner, ty) => Asc(f_mpat(rec_call, inner), typ_map_term(ty))
         },
     };
@@ -1862,6 +2059,7 @@ and Label: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1884,6 +2082,7 @@ and Label: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1899,6 +2098,7 @@ and Label: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1921,6 +2121,83 @@ and Label: {
     x |> f_label(rec_call);
   };
 }
+and Hyp: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type term = hyp_term;
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = hyp_t;
+
+  let map_term:
+    (
+      ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
+      ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
+      ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
+      ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
+      ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
+      ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
+      ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      t
+    ) =>
+    t;
+} = {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type term = hyp_term;
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = hyp_t;
+
+  let map_term =
+      (
+        ~f_exp=continue,
+        ~f_pat=continue,
+        ~f_typ=continue,
+        ~f_tpat=continue,
+        ~f_rul=continue,
+        ~f_mod=continue,
+        ~f_sig=continue,
+        ~f_mpat=continue,
+        ~f_hyp=continue,
+        ~f_label=continue,
+        ~f_eq=continue,
+        ~f_any=continue,
+        x,
+      ) => {
+    let any_map_term =
+      Any.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_hyp,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
+    let rec rec_call = node => {
+      incr(IdTagged.built);
+      rebuild(node);
+    }
+    and rebuild = ({ term, _ } as l: t) => {
+      ...l,
+      term:
+        switch (term) {
+        | Invalid(_)
+        | EmptyHole
+        | Var(_) => term
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        },
+    };
+    x |> f_hyp(rec_call);
+  };
+}
 and StepperFilterKind: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = stepper_filter_kind_t;
@@ -1935,6 +2212,7 @@ and StepperFilterKind: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1968,6 +2246,7 @@ and StepperFilterKind: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1982,6 +2261,7 @@ and StepperFilterKind: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,

@@ -892,6 +892,7 @@ let decide =
     | Rul(_)
     | Secondary(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_) => Prose("Module item")
     }
@@ -911,19 +912,23 @@ let decide =
     | Rul(_)
     | Secondary(_)
     | Mod(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_) => Prose("Signature item")
     }
-  /* The name of `module M : S` in a signature. */
-  | Some(InfoMPat({ user_term: { term: Var(_) | Asc(_), _ }, _ })) =>
-    message_single(SigModuleDecl.single)
+  /* During recovery a definition can sit in a hole, without the enclosing
+     module that normally checks its name as a value pattern. */
   | Some(
       InfoMPat({
-        user_term: { term: Invalid(_) | EmptyHole | MultiHole(_), _ },
+        in_signature: true,
+        user_term:
+          { term: Arguments(_) | TypeParams(_) | Var(_) | Asc(_), _ },
         _,
       }),
     ) =>
-    Prose("Module name")
+    message_single(SigModuleDecl.single)
+  | Some(InfoMPat(_)) => Prose("Module name")
+  | Some(InfoHyp(_)) => Prose("Theorem name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
     switch (user_term.term, cls) {
     | (Label(name), Exp(ModuleMember)) =>
@@ -1153,6 +1158,7 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_ap(~con_id, ~arg_id, ~pat_id, ~body_id),
           );
+        | Qualified(_, { term: Label(v), _ })
         | Constructor(v, _) =>
           leveled(
             ~fallback=basic,
@@ -1162,6 +1168,8 @@ let decide =
         | Parens(_)
         | LabelLit(_)
         | Projector(_)
+        | Qualified(_)
+        | TypeParams(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
       | LabelLit(name) => get_message(LabelTerm.labels(name))
@@ -1356,6 +1364,7 @@ let decide =
               LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id)
             };
           leveled(~fallback=basic, lets_ap);
+        | Qualified(_, { term: Label(v), _ })
         | Constructor(v, _) =>
           leveled(
             ~fallback=basic,
@@ -1365,16 +1374,15 @@ let decide =
         | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
+        | Qualified(_)
+        | TypeParams(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
-      | Theorem(pat, thm, body) =>
-        let pat_id = IdTagged.rep_id(pat);
+      | Theorem(name, thm, body) =>
+        let name_id = IdTagged.rep_id(name);
         let thm_id = IdTagged.rep_id(thm);
         let body_id = IdTagged.rep_id(body);
-        get_message(TheoremExp.tests(~pat_id, ~thm_id, ~body_id));
-      | ProofObject(exp) =>
-        let typ_id = IdTagged.rep_id(exp);
-        get_message(ProofObjectExp.proof_of_exps(~typ_id));
+        get_message(TheoremExp.tests(~name_id, ~thm_id, ~body_id));
       | Forall(pat, typ) =>
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(typ);
@@ -1673,6 +1681,7 @@ let decide =
         | _ => basic(TuplePat.tuple(~n))
         };
       }
+    | TypeParams(_) => Prose("Type parameters of a definition")
     | Ap(x, arg) =>
       let x_id = IdTagged.rep_id(x);
       let arg_id = IdTagged.rep_id(arg);
@@ -1687,7 +1696,9 @@ let decide =
         )
       | (None, None) => get_message(AppPat.funaps(~x_id, ~arg_id))
       };
+    | Qualified(_, { term: Label(con), _ })
     | Constructor(con, _) => get_message(TerminalPat.ctr(con))
+    | Qualified(_) => NoDoc
     | Asc(pat, typ) =>
       let pat_id = IdTagged.rep_id(pat);
       /* the annotation as written: an implicit `poly` is not on screen */
@@ -1757,9 +1768,6 @@ let decide =
       let tpat_id = IdTagged.rep_id(tpat);
       let tbody_id = IdTagged.rep_id(typ);
       get_message(RecTyp.rec_(~tpat_id, ~tbody_id, ~kind=typ_info.typ_kind));
-    | ProofOf(exp) =>
-      let body_id = IdTagged.rep_id(exp);
-      get_message(ProofOfTyp.proof_of(~body_id));
     | Arrow(arg, result) =>
       let arg_id = IdTagged.rep_id(arg);
       let result_id = IdTagged.rep_id(result);

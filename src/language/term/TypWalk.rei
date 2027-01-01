@@ -36,20 +36,21 @@
      (what each pair became), Typ.to_member_refs and of_member_refs,
      Naming.called_here (each scope inside a type has a table), the types of a
      program in Statics (resolved_utyp_to_info_map), and by a table
-     of theirs Typ.reduce_within and size_up_to.
+     of theirs size_up_to.
    - What of a module goes through `?`: StaticsBase.at_unknown, by a table that
      lasts and [visits] for each nesting level.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
      by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
-   - The head, step by step: Typ.weak_head_normalize, beta, unfold, unroll,
-     unfold_recursive, non_contractive, get_sum_constructors, recursive_spine,
-     TypDeferral.expand, MatchedTyp, ConstructorStaticsHelpers. A step can still
-     go through a whole type, by one of those above: beta, unfold and unroll
-     substitute, expand looks for the names in the arguments, and taking an
-     entry of a recursive tuple type can normalize its definition
-     (Typ.refers_to). Kind checking and elaboration share what they find
-     for each type scope (Typ.normal_forms_in). Finding the kind of an
+   - The head: Definition.look, which keeps what it found with each part and its
+     arguments and goes into no part that is not on the way to the head. Typ.head,
+     last_call, folded and get_sum_constructors, MatchedTyp and
+     ConstructorStaticsHelpers ask it. What is made of the answer for reading is a
+     type again, kept for each scope (Typ.normal_forms_in). Finding the kind of an
      application also takes the kinds of all its arguments.
+   - All parts of a type, reduced, each part once for each of its arguments:
+     Definition.needs, obstacle and hides, and Question.
+   - One substitution: Typ.beta, and TypDeferral.expand, which looks for the names
+     in the arguments.
    - Written text, on purpose place by place, as each place has ids or a name of
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
      show_vars_in, written_apart (which passes over a type that names no
@@ -62,34 +63,58 @@
 type t = TermBase.Typ.t;
 
 /* The types [ty] is made of, those of a signature's items among them. A label
-   is no such part. A proof's annotations are inside the expression it quotes. */
+   is no such part. */
 let parts: t => list(t);
 /* A stable expression in a type. The continuation descends through
    its value positions. [in_type] handles embedded type annotations.
    [written] reads applications in a receiver before name resolution. */
 let map_value_path:
   (~written: bool=?, ~in_type: t => t=?, (t => t, t) => t, t) => t;
+/* [dot] chooses the node whose annotation a module selection receives. */
+let as_expression:
+  (
+    ~dot: t => t=?,
+    ~view: t => bool=?,
+    ~root: TyVar.t => string=?,
+    ~in_type: t => t=?,
+    ~annotation: t => IdTagged.IdTag.t=?,
+    t
+  ) =>
+  result(TermBase.Exp.t, t);
 let find_root: (~f: TyVar.t => bool, t) => option(TyVar.t);
+/* Whether what is known of a thing speaks of the thing itself in it (Grammar's
+   [This]). */
+let holds_this: t => bool;
+/* [f] of what each path in a type or a path starts at, and of the variables. */
+let map_roots: (t => t, t) => t;
 
 /* Type arguments and signatures written in a module path. */
 let path_types: t => list(t);
 let map_path_types: (t => t, t) => t;
 
-/* The outermost type annotations in a quoted expression. */
-let annotations: TermBase.Exp.t => list(t);
-
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
-let map_parts: (t => t, t) => t;
+let map_parts: (~made: Known.made=?, t => t, t) => t;
+
+/* Number of outer signatures needed to bind the type's member
+   references. -1 means there are no references, even local ones. */
+let member_depth: t => int;
 
 /* Whether [holds] of [ty] or of a type in it; with [in_names], or in the
-   names and arguments these were written by (IdTagged.names). With
-   [in_proofs], check the annotations in quoted expressions too. Kept for
-   good: apply it to [holds] once, and not at each use. */
-let somewhere: (~in_names: bool=?, ~in_proofs: bool=?, t => bool, t) => bool;
+   names and arguments these were written by (IdTagged.names).
+   Apply once to [holds], then reuse the returned function. */
+let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
 /* A variable, with any number of parentheses or projectors. */
 let is_name: t => bool;
 let has_module_path: t => bool;
+
+/* The things whose names have ended that a type speaks of, each once, but for
+   those that only an entry of one speaks of. */
+let hidden_in: t => list(Grammar.hidden(IdTagged.IdTag.t));
+/* These and all that their entries speak of. */
+let with_entries:
+  list(Grammar.hidden(IdTagged.IdTag.t)) =>
+  list(Grammar.hidden(IdTagged.IdTag.t));
 
 /* The free variables of [ty], each once, in the order in which they first occur:
    type variables, and the values that root its paths (`m` in `m.T`). A binding is
@@ -102,6 +127,9 @@ let has_module_path: t => bool;
 let free_vars:
   (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
 
+/* Those of the type of a thing that has ended, and of all that is known of it. */
+let free_vars_of_ended: Grammar.hidden(IdTagged.IdTag.t) => list(TyVar.t);
+
 /* Substitution also reaches the arguments of a name. The path by which
    a type was called, unlike an argument, is not itself substituted. */
 let substitution_vars: t => list(TyVar.t);
@@ -112,6 +140,10 @@ let substitution_vars: t => list(TyVar.t);
    can be that the type itself has not, as in `Tag(c)` where
    `type Tag(a) = Int`. */
 let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+/* The same in all that is known of the parts of a thing. It is kept with them, so it
+   says without a walk whether there is something in them for one that is for some
+   names. */
+let mentioned_vars_in_parts: Known.parts => list(TyVar.t);
 /* Those of [free_vars], [types_only], each with its first use. */
 let first_uses: t => list((TyVar.t, t));
 

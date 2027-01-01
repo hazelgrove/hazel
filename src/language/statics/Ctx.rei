@@ -16,9 +16,13 @@ type kind =
      `typfun` the definition writes calls by this name instead
      (ImplicitQuantification.call_otherwise). */
   | Called(string);
-
+/* A named fact. Its name shadows only other facts. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type module_aliases = list((TermBase.typ_t, TermBase.typ_t));
+type theorem_entry = {
+  name: Var.t,
+  id: Util.Id.t,
+  prop: TermBase.exp_t,
+};
 
 type var_entry = {
   /* A value is named by its binding site (see Typ.bind_var), as a type
@@ -26,16 +30,16 @@ type var_entry = {
      `m.T`), so a later `m` cannot capture it. An expression looks a value
      up by its written name. */
   name: TyVar.t,
+  /* The binder in the term. A copy has its own [name] but keeps this
+     site for paths resolved before substitution. */
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
-  /* Canonical path of a second name. A maker and its arguments have
-     identities too. For instance after let f = make and module B = A,
-     f(B) stands for make(A). None for a fresh owner. */
-  stands_for: option(TermBase.typ_t),
-  /* P.I -> A after module P = { module I = A }. Both sides are
-     checked module paths. An alias of P shares these through P. */
-  member_aliases: module_aliases,
+  /* Which thing it is, if that has another name, a first one: after
+     `let f = make and module B = A`, f(B) is make(A). What is a thing of its own
+     says nothing here ([at] is None), but can say it of its parts: P.I is A after
+     `module P = { module I = A }`. The paths can be used where the name can. */
+  known: Known.t,
 };
 
 type tvar_entry = {
@@ -62,7 +66,8 @@ type entry =
   | VarEntry(var_entry)
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
-  | LivelitEntry(LivelitCtx.raw_livelit);
+  | LivelitEntry(LivelitCtx.raw_livelit)
+  | TheoremEntry(theorem_entry);
 
 /* Maps by the name of a binding. */
 module TyVarMap: {
@@ -73,6 +78,7 @@ module TyVarMap: {
   let set: (t('a), ~key: TyVar.t, ~data: 'a) => t('a);
   let find: (t('a), TyVar.t) => option('a);
   let mem: (t('a), TyVar.t) => bool;
+  let remove: (t('a), TyVar.t) => t('a);
   let iteri: (t('a), ~f: (~key: TyVar.t, ~data: 'a) => unit) => unit;
 };
 
@@ -94,6 +100,7 @@ let empty_post_elaboration: t;
 
 /* Bind names already resolved to their sites by Typ.bind_tvar/bind_var. */
 let extend: (t, entry) => t;
+let extend_theorem: (t, theorem_entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
 let extend_alias:
   (t, TyVar.t, Id.t, ~typ_kind: TypKind.t=?, TermBase.Typ.t) => t;
@@ -107,10 +114,8 @@ let constructor_schema:
 let add_ctrs_with_params:
   (t, TyVar.t, list(list(TermBase.TPat.t)), TermBase.Typ.sum_map) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
-/* ctx where each of these names, the newest bound, is known to stand for that
-   module. */
-let note_modules:
-  (TyVarMap.t((option(TermBase.typ_t), module_aliases)), t) => t;
+/* ctx where this is known of each of these names, the newest bound. */
+let note_known: (TyVarMap.t(Known.t), t) => t;
 
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
    tells: a name may stand for the type of one. */
@@ -121,6 +126,10 @@ let type_scope: t => list(entry);
 /* From the newest type, possible module or maker, or binding
    that hides a root. Normal forms of resolved types depend on these. */
 let normal_scope: t => list(entry);
+/* From the newest binding of one of these names on, none if no one is bound. What
+   a binding says names only what was bound before it. So a type with these names
+   means the same in two ctxs for which this is one object. */
+let scope_of: (t, list(TyVar.t)) => list(entry);
 /* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
    analysis consed onto its entries) to [onto] extended by the same entries, and
    anything else to None. It is for repairing every ctx of an analyzed subtree
@@ -149,6 +158,7 @@ let lookup_ctr: (t, string) => option(var_entry);
 let lookup_var: (t, string) => option(var_entry);
 /* A written module path can also refer to an evaluated item (PathRoot). */
 let lookup_module_root: (t, string) => option(var_entry);
+let lookup_root_in_term: (t, TyVar.t) => option(TyVar.t);
 let lookup_var_named: (t, TyVar.t) => option(var_entry);
 /* What a name stands for in an expression: its newest binding. Variables and
    constructors are one namespace there, as a module's name is written as a
@@ -186,3 +196,4 @@ let filter_stepper_filter_variables: t => t;
 
 let pp_custom_statics: (Format.formatter, custom_statics) => unit;
 let pp_entry: (Format.formatter, entry) => unit;
+let get_theorem_entries: t => list(theorem_entry);
