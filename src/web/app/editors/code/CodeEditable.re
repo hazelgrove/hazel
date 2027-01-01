@@ -428,7 +428,7 @@ module Selection = {
   };
 
   let handle_key_event =
-      (~overrides=[], ~selection as (), model: Model.t)
+      (~has_shortcut=?, ~selection as (), model: Model.t)
       : (Key.t => option(Update.t)) =>
     fun
     | { key: D("Escape"), _ } when is_command_palette_open() =>
@@ -485,7 +485,7 @@ module Selection = {
         when Keyboard.is_f_key(key) =>
       Some(Update.DebugConsole(key))
     | k =>
-      Keyboard.handle_key_event(~overrides, k)
+      Keyboard.handle_key_event(~has_shortcut?, k)
       |> Option.map(~f=(action: Haz3lcore.Action.t) =>
            switch (k, action) {
            | ({ sys: Mac, alt: Down, _ }, Insert(" "))
@@ -761,7 +761,8 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (~overrides=[], model: Model.t, key: Key.t): key_dispatch =>
+  let dispatch_key =
+      (~has_shortcut=?, model: Model.t, key: Key.t): key_dispatch =>
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
@@ -834,7 +835,12 @@ module View = {
         /* 3. Normal editor key handling:
          *    context menu (capture listener) → Selection → Keyboard */
         switch (
-          Selection.handle_key_event(~overrides, ~selection=(), model, key)
+          Selection.handle_key_event(
+            ~has_shortcut?,
+            ~selection=(),
+            model,
+            key,
+          )
         ) {
         | Some(action) => Action(action)
         | None => Ignore
@@ -1307,11 +1313,7 @@ module View = {
           ~f=
             key =>
               switch (
-                dispatch_key(
-                  ~overrides=globals.settings.shortcut_overrides,
-                  model,
-                  key,
-                )
+                dispatch_key(~has_shortcut=globals.has_shortcut, model, key)
               ) {
               | Escape(dir) =>
                 Effect.Many([Effect.Prevent_default, escape(dir)])

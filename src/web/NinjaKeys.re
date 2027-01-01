@@ -77,6 +77,16 @@ let apply_override =
   hotkey: ShortcutAction.hotkey(~overrides, action.id),
 };
 
+let bound = (~overrides, chord, id) =>
+  ShortcutAction.hotkey(~overrides, id)
+  |> Option.exists(~f=String.Caseless.equal(chord));
+
+/* The editor must only yield text to a command this palette can run. */
+let has_shortcut = (~overrides, actions, chord) =>
+  List.exists(actions, ~f=(a: ContextualAction.t) =>
+    bound(~overrides, chord, a.id)
+  );
+
 /* Match character keys as recorded. Named navigation keys and their aliases
    still go through hotkeys-js. */
 let character_chord = (evt: Js.t(Dom_html.keyboardEvent)) => {
@@ -108,13 +118,7 @@ let data =
          ShortcutAction.hotkey(~overrides, Redo),
          ShortcutAction.default_hotkey(Redo),
        )
-    && !
-         List.exists(ShortcutAction.all, ~f=a =>
-           Option.exists(
-             ShortcutAction.hotkey(~overrides, a),
-             ~f=String.Caseless.equal("ctrl+y"),
-           )
-         )
+    && !List.exists(ShortcutAction.all, ~f=bound(~overrides, "ctrl+y"))
       ? Some("ctrl+y") : None;
   let items =
     actions

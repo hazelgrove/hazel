@@ -131,12 +131,27 @@ let option_is_for_typing = () =>
     )
   );
 
+/* What the palette runs for its key, with the caret in the editor */
+let page_actions = () => {
+  open Virtual_dom.Vdom;
+  let model = Test_Undo.mk_model().current;
+  let ran = ref([]);
+  let cursor =
+    Web.Page.Selection.get_cursor_info(
+      ~inject=a => Effect.of_sync_fun(() => ran := [a, ...ran^], ()),
+      ~selection=model.selection,
+      model,
+    );
+  (cursor.contextual_actions, ran);
+};
+
 /* On macOS, an Option or Shift+Option chord that the user explicitly bound
    in Shortcuts must pass through the code editor to the palette rather than
    inserting the Option-layer character; unbound Option chords still type. */
 let option_shortcuts_beat_typing = () => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   module Js = Js_of_ocaml.Js;
+  let (actions, _) = page_actions();
   let fire = (~overrides, ~projector=false, ~shift=false, ~code, key) => {
     let performed = ref([]);
     let inject = (a: Web.CodeEditable.Update.t) =>
@@ -152,6 +167,10 @@ let option_shortcuts_beat_typing = () => {
         },
         (),
       );
+    let globals = {
+      ...globals,
+      has_shortcut: Web.NinjaKeys.has_shortcut(~overrides, actions),
+    };
     let editor =
       Web.CodeEditable.View.view(
         ~lines=false,
@@ -240,6 +259,16 @@ let option_shortcuts_beat_typing = () => {
           ~overrides=[(A.label(Fold), Some("alt+["))],
           ~code="Digit5",
           "[",
+        ),
+      );
+      check(
+        result,
+        "an Exercises shortcut leaves Option+F for typing in Scratch",
+        inserts({js|ƒ|js}),
+        fire(
+          ~overrides=[(A.label(ExportSubmission), Some("alt+f"))],
+          ~code="KeyF",
+          {js|ƒ|js},
         ),
       );
       check(
@@ -601,22 +630,6 @@ let page_keys = () => {
   on(Mac, () => {is("Cmd+P", None, press(~cmd=true, "p"))});
 };
 
-/* Whether Cmd/Ctrl+P is kept from the browser, by the page's handler for the
-   whole window, wherever the focus is and whatever cell is selected */
-/* What the palette runs for its key, with the caret in the editor */
-let page_actions = () => {
-  open Virtual_dom.Vdom;
-  let model = Test_Undo.mk_model().current;
-  let ran = ref([]);
-  let cursor =
-    Web.Page.Selection.get_cursor_info(
-      ~inject=a => Effect.of_sync_fun(() => ran := [a, ...ran^], ()),
-      ~selection=model.selection,
-      model,
-    );
-  (cursor.contextual_actions, ran);
-};
-
 let run_from_page = (action: A.t): list(Web.Page.Update.t) => {
   let (actions, ran) = page_actions();
   List.filter(actions, ~f=(c: Web.ContextualAction.t) =>
@@ -953,7 +966,8 @@ let browser = () => {
 };
 
 /* An editor or page action consumes the key before the document sees it. */
-let dispatch = (~prevented=true, ~overrides=[], ~event=?, send, data, hotkey) => {
+let dispatch =
+    (~prevented=true, ~has_shortcut=?, ~event=?, send, data, hotkey) => {
   module C = Web.CodeEditable;
   module J = Js_of_ocaml.Js;
   let model =
@@ -963,7 +977,7 @@ let dispatch = (~prevented=true, ~overrides=[], ~event=?, send, data, hotkey) =>
   let key = Option.value(event, ~default=press_hotkey(hotkey));
   let held = h => J.Unsafe.inject(J.bool(Poly.equal(h, Key.Down)));
   switch (
-    C.View.dispatch_key(~overrides, model, key),
+    C.View.dispatch_key(~has_shortcut?, model, key),
     Web.Page.View.page_action(key),
     key.key,
   ) {
@@ -1010,7 +1024,13 @@ let reaches_action =
   let expected = updates();
   check(int, name, 1, List.length(expected));
   ran := [];
-  dispatch(~overrides, ~event?, send, data, hotkey);
+  dispatch(
+    ~has_shortcut=Web.NinjaKeys.has_shortcut(~overrides, actions),
+    ~event?,
+    send,
+    data,
+    hotkey,
+  );
   check(list(string), name, expected, updates());
 };
 
@@ -1042,14 +1062,7 @@ let recorded_literal_runs = (code, key) =>
       List.iter(
         ["Shift", "J", "PageUp"],
         ~f=other => {
-          dispatch(
-            ~prevented=false,
-            ~overrides,
-            ~event=press(other),
-            send,
-            data,
-            other,
-          );
+          dispatch(~prevented=false, ~event=press(other), send, data, other);
           check(int, other ++ " runs nothing", 0, List.length(ran^));
         },
       );
@@ -1076,7 +1089,6 @@ let palette_key = () =>
     let (actions, ran) = page_actions();
     let data = Web.NinjaKeys.data(~overrides, actions);
     dispatch(
-      ~overrides,
       ~event=press(~ctrl, ~cmd=!ctrl, ~code, key),
       browser(),
       data,
@@ -1122,7 +1134,6 @@ let print_without_command = () =>
     let overrides = [(A.label(Probe), None)];
     dispatch(
       ~prevented=false,
-      ~overrides,
       send,
       Web.NinjaKeys.data(~overrides, actions),
       key,
@@ -1398,7 +1409,11 @@ let tests = [
             true,
             Option.is_none(
               Web.Keyboard.handle_key_event(
-                ~overrides=[(A.label(PrettyPrint), None)],
+                ~has_shortcut=
+                  Web.NinjaKeys.has_shortcut(
+                    ~overrides=[(A.label(PrettyPrint), None)],
+                    fst(page_actions()),
+                  ),
                 key,
               ),
             ),

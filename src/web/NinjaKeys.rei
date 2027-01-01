@@ -9,6 +9,14 @@ let accepts:
 let apply_override:
   (~overrides: list((string, option(string))), ContextualAction.t) =>
   ContextualAction.t;
+/* Whether a chord belongs to one of the actions on this cursor. */
+let has_shortcut:
+  (
+    ~overrides: list((string, option(string))),
+    list(ContextualAction.t),
+    string
+  ) =>
+  bool;
 /* The palette's items for these actions, as ninja-keys takes them */
 let data:
   (

@@ -33,23 +33,19 @@ let kbd_modifier_chunk: Action.chunkiness = BySmart;
 let typed = (key: string): option(Action.t) =>
   Unicode.length(key) == 1 ? Some(Insert(key)) : None;
 
-let is_configured_option_shortcut = (~overrides, key) =>
-  ShortcutAction.S.binding_of_key(key)
-  |> Option.bind(~f=ShortcutAction.S.string_of_binding)
-  |> Option.exists(~f=chord =>
-       List.exists(ShortcutAction.all, ~f=action =>
-         ShortcutAction.hotkey(~overrides, action)
-         |> Option.exists(~f=String.Caseless.equal(chord))
-       )
-     );
+let option_character = (~has_shortcut, key, raw) => {
+  let reserved =
+    ShortcutAction.S.binding_of_key(key)
+    |> Option.bind(~f=ShortcutAction.S.string_of_binding)
+    |> Option.exists(~f=has_shortcut);
+  reserved ? None : typed(raw);
+};
 
 /* Keys fixed in the code editor. One handled here never reaches the command
    palette's hotkeys, so an action whose key the user can rebind must not have
    that key here: ShortcutAction and the Shortcuts slide would no longer
    decide it. */
-let handle_key_event =
-    (~overrides: list((string, option(string)))=[], k: Key.t)
-    : option(Action.t) => {
+let handle_key_event = (~has_shortcut=_ => false, k: Key.t): option(Action.t) => {
   let now = (a: Action.t) => Some(a);
   let def = kbd_default_chunk;
   let modif = kbd_modifier_chunk;
@@ -91,7 +87,7 @@ let handle_key_event =
     | "ArrowRight" => now(Select(Resize(Local(Right, modif))))
     | "ArrowUp" => now(Select(Resize(Vertical(Up, modif))))
     | "ArrowDown" => now(Select(Resize(Vertical(Down, modif))))
-    | _ => is_configured_option_shortcut(~overrides, k) ? None : typed(key)
+    | _ => option_character(~has_shortcut, k, key)
     }
   | { key: D(key), sys: Mac, shift: Down, meta: Down, ctrl: Up, alt: Up, _ } =>
     switch (key) {
@@ -154,8 +150,7 @@ let handle_key_event =
       /* Option on a Mac is for typing characters, unless the user bound the
          chord to a shortcut; Alt elsewhere is not */
       switch (sys) {
-      | Mac =>
-        is_configured_option_shortcut(~overrides, k) ? None : typed(key)
+      | Mac => option_character(~has_shortcut, k, key)
       | PC => None
       }
     }

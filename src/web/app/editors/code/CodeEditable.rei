@@ -42,12 +42,7 @@ module Selection: {
   let focus_indicated_probe: Model.t => option(Update.t);
   let focus_probe_on_row: Model.t => option(Update.t);
   let handle_key_event:
-    (
-      ~overrides: list((string, option(string)))=?,
-      ~selection: unit,
-      Model.t,
-      Util.Key.t
-    ) =>
+    (~has_shortcut: string => bool=?, ~selection: unit, Model.t, Util.Key.t) =>
     option(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option(Update.t);
 };
@@ -157,8 +152,7 @@ module View: {
     | Action(Update.t)
     | Ignore;
   let dispatch_key:
-    (~overrides: list((string, option(string)))=?, Model.t, Util.Key.t) =>
-    key_dispatch;
+    (~has_shortcut: string => bool=?, Model.t, Util.Key.t) => key_dispatch;
   let view:
     (
       ~globals: Globals.t,
