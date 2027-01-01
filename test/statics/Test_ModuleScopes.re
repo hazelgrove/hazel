@@ -45,6 +45,25 @@ let escapes = (~name, ~term, path) =>
   );
 let cases = [
   Alcotest.test_case(
+    "a returned tuple names the argument of a call in the same module",
+    `Quick,
+    () => {
+      let source = {|type A = { let n : Int } in
+type S = { type T; let v : T } in
+let f : (a=A, b=A) -> S =
+  fun _ -> { type T = Int; let v = 0 } in
+let it = fun (p : (a=A, b=A)) ->
+  { let pair = p; let value = f(p).v } in it|};
+      let (ctx, ty) = Laws.at_it(Laws.clean(source));
+      Laws.reads(
+        source,
+        ctx,
+        ty,
+        "(a=A,b=A) -> {let pair:(a=A,b=A); let value:f(pair).T}",
+      );
+    },
+  ),
+  Alcotest.test_case(
     "a call in a module with a member of a module there",
     `Quick,
     () => {
