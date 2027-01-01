@@ -3414,75 +3414,77 @@ let for_projection =
    * that no contained sub-segment is non-convex. However, there can still be convex
    * holes, singleton multiholes representing sort errors, non-singleton multiholes
    * representing missing infix operators, and invalid tokens.
-   * The bound is larger than go's: a key is one projector's syntax, and
-   * drawing a page asks for every projector on it. */
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=512,
+   * The small tier is larger than go's: a key is one projector's syntax, and
+   * drawing a page asks for every projector on it; large folded blocks stay
+   * bounded in the large tier so editing does not retain 512 of them. */
+  BoundedMemo.by_size(
+    ~small=512,
+    ~large=16,
+    ~is_large=(seg, _) => Segment.has_more_pieces(~than=200, seg),
     (seg: Segment.t) =>
-    if (!Segment.deep_tile_complete(seg)) {
-      None; /* Returns None if any subsegment contains incomplete tiles */
-    } else if (Segment.is_padded(seg)) {
-      None; /* Returns None if the segment has secondary around it */
-    } else {
-      switch (Segment.skel(seg)) {
-      | exception _ => None /* Returns None if any subsegment is non-convex */
-      | skel =>
-        let sort = Segment.sort_of(skel, seg);
-        Fun.protect(
-          ~finally=() => reset(),
-          () => {
-            let unsorted = unsorted(sort, skel, seg);
-            /* A bare non-empty tuple is no term in isolation, as its commas
-             * or `=` belong to the brackets around it; `()` is complete on its
-             * own. That is so of no other form, whatever it is: hence the
-             * second arm of each match on a term below. */
-            switch (sort) {
-            | Drv(_) =>
-              switch (drv_exp(unsorted)) {
-              | { term: Tuple([_, ..._]), _ } => None
-              | e => Some(Grammar.Drv(Exp(e)))
-              }
-            | Exp =>
-              switch (exp(unsorted)) {
-              | { term: Tuple([_, ..._]), _ } => None
-              | e => Some(Grammar.Exp(e))
-              }
-            | Pat =>
-              switch (pat(unsorted)) {
-              | { term: Tuple([_, ..._]), _ } => None
-              | p => Some(Pat(p))
-              }
-            | Typ =>
-              let t = typ(unsorted);
-              switch (Typ.written_term(t)) {
-              | Prod([_, ..._]) => None
-              /* Only a nonempty product needs to be split into entries. */
-              | _ => Some(Typ(t))
+      if (!Segment.deep_tile_complete(seg)) {
+        None; /* Returns None if any subsegment contains incomplete tiles */
+      } else if (Segment.is_padded(seg)) {
+        None; /* Returns None if the segment has secondary around it */
+      } else {
+        switch (Segment.skel(seg)) {
+        | exception _ => None /* Returns None if any subsegment is non-convex */
+        | skel =>
+          let sort = Segment.sort_of(skel, seg);
+          Fun.protect(
+            ~finally=() => reset(),
+            () => {
+              let unsorted = unsorted(sort, skel, seg);
+              /* A bare non-empty tuple is no term in isolation, as its commas
+               * or `=` belong to the brackets around it; `()` is complete on its
+               * own. That is so of no other form, whatever it is: hence the
+               * second arm of each match on a term below. */
+              switch (sort) {
+              | Drv(_) =>
+                switch (drv_exp(unsorted)) {
+                | { term: Tuple([_, ..._]), _ } => None
+                | e => Some(Grammar.Drv(Exp(e)))
+                }
+              | Exp =>
+                switch (exp(unsorted)) {
+                | { term: Tuple([_, ..._]), _ } => None
+                | e => Some(Grammar.Exp(e))
+                }
+              | Pat =>
+                switch (pat(unsorted)) {
+                | { term: Tuple([_, ..._]), _ } => None
+                | p => Some(Pat(p))
+                }
+              | Typ =>
+                let t = typ(unsorted);
+                switch (Typ.written_term(t)) {
+                | Prod([_, ..._]) => None
+                /* Only a nonempty product needs to be split into entries. */
+                | _ => Some(Typ(t))
+                };
+              | TPat => Some(TPat(tpat(unsorted)))
+              /* Rul case below prevents returning pseudo-terms
+               * consisting of case scrutinee + rule(s) */
+              | Rul => None
+              | Mod => Some(Mod(mod_(unsorted)))
+              | Sig => Some(Sig(sig_(unsorted)))
+              | MPat => Some(MPat(mpat(unsorted)))
+              | Hyp => Some(Hyp(hyp(unsorted)))
+              | Label => Some(Label(label(sort, unsorted)))
+              /* Default unresolved sort to Exp, matching go_s above.
+               * Reject bare non-empty Tuple for the same reason as the Exp
+               * branch: at top level it isn't well-structured in
+               * isolation. */
+              | Any =>
+                switch (exp(unsorted)) {
+                | { term: Tuple([_, ..._]), _ } => None
+                | e => Some(Grammar.Exp(e))
+                }
               };
-            | TPat => Some(TPat(tpat(unsorted)))
-            /* Rul case below prevents returning pseudo-terms
-             * consisting of case scrutinee + rule(s) */
-            | Rul => None
-            | Mod => Some(Mod(mod_(unsorted)))
-            | Sig => Some(Sig(sig_(unsorted)))
-            | MPat => Some(MPat(mpat(unsorted)))
-            | Hyp => Some(Hyp(hyp(unsorted)))
-            | Label => Some(Label(label(sort, unsorted)))
-            /* Default unresolved sort to Exp, matching go_s above.
-             * Reject bare non-empty Tuple for the same reason as the Exp
-             * branch: at top level it isn't well-structured in
-             * isolation. */
-            | Any =>
-              switch (exp(unsorted)) {
-              | { term: Tuple([_, ..._]), _ } => None
-              | e => Some(Grammar.Exp(e))
-              }
-            };
-          },
-        );
-      };
-    }
+            },
+          );
+        };
+      },
   );
 
 /* Retain the exact completion that supplied semantic hole IDs. A separate

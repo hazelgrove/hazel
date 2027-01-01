@@ -98,7 +98,6 @@ module rec StepKind: {
       type focus = step_kind_focus;
 
   let is_missing_step: step_kind_model => bool;
-  let has_open_box: step_kind_model => bool;
 } = {
   /* The StepKind code here is almost all dispatch to the
      individual step modules. */
@@ -156,17 +155,6 @@ module rec StepKind: {
     switch (sk) {
     | MissingStep(_) => true
     | _ => false
-    };
-  };
-
-  let has_open_box = (sk: step_kind_model): bool => {
-    switch (sk) {
-    | MissingStep(m) => MissingStep.Model.has_open_box(m)
-    | SingleStep(_)
-    | InductionStep(_)
-    | ForallStep(_)
-    | AxiomStep(_)
-    | AlgebriteStep(_) => false
     };
   };
 
@@ -631,13 +619,33 @@ and Stepper: {
     };
   };
 
-  /* The rewrite or assumptions box is drawn at the selection in its step's
-     editor, so a step with an open box keeps that editor, and the expression
-     by which [calculate] knows that the editor still fits. */
+  /* A selection belongs to the user, even before a rewrite or assumptions
+     box opens. Keep its zipper and the expression whose ids it uses. */
+  let selection = (editor: Calc.saved(CodeSelectable.Model.t)) =>
+    switch (editor) {
+    | Calculated(e)
+        when !Haz3lcore.Selection.is_empty(e.editor.state.zipper.selection) =>
+      Some(e)
+    | Calculated(_)
+    | Pending => None
+    };
+
   let rec drop_caches = (model: model): model => {
-    ...StepKind.has_open_box(model.step_kind) ? model : init,
-    step_kind: StepKind.drop_caches(model.step_kind),
-    next_step: Option.map(~f=drop_caches, model.next_step),
+    let (expr, editor) =
+      switch (selection(model.editor)) {
+      | None => (Calc.Pending, Calc.Pending)
+      | Some(e) => (
+          model.expr,
+          Calc.Calculated(CodeWithStatics.Model.drop_caches(e)),
+        )
+      };
+    {
+      ...init,
+      expr,
+      editor,
+      step_kind: StepKind.drop_caches(model.step_kind),
+      next_step: Option.map(~f=drop_caches, model.next_step),
+    };
   };
 
   let get_validity = (model: model) =>
@@ -802,16 +810,27 @@ and Stepper: {
       | (Calculated(_), NewValue(_))
       | (Pending, OldValue(_) | NewValue(_)) => expr
       };
-    /* A new scope can change how the same expression is printed. Carry
-       the selection that anchors an open box through that change. */
+    /* A new scope can change how the same expression is printed. */
     let preserve =
-      switch (editor, expr) {
-      | (Calculated(old), OldValue(_)) when StepKind.has_open_box(step_kind) =>
-        Some(old.editor.state.zipper)
+      switch (selection(editor), expr) {
+      | (Some(old), OldValue(_)) => Some(old.editor.state.zipper)
       | _ => None
       };
+    /* Reprint a dropped editor before StepKind looks up its selection.
+       A selection update can mark real syntax old too. Only the shared
+       placeholder lacks the program's pieces. */
     let editor =
-      editor
+      (
+        switch (editor) {
+        | Calculated(e)
+            when
+              phys_equal(
+                e.editor.syntax,
+                Lazy.force(CodeWithStatics.Model.stale_syntax),
+              ) => Calc.Pending
+        | _ => editor
+        }
+      )
       |> {
         let.calc settings = settings
         and.calc expr = expr

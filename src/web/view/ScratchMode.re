@@ -103,6 +103,8 @@ module Model = {
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
 
+  module Slides = Store.Slides(Scratchpad);
+
   let map_editors =
       (
         ~editor: Editor.t => Editor.t,
@@ -112,7 +114,8 @@ module Model = {
       : t => {
     current: model.current,
     scratchpads:
-      List.map(model.scratchpads, ~f=(sp: Scratchpad.t): Scratchpad.t =>
+      Slides.map_caches(
+        model.scratchpads, ~f=(sp: Scratchpad.t): Scratchpad.t =>
         {
           name: sp.name,
           dormant: sp.dormant,
@@ -329,7 +332,7 @@ module Persist = {
   };
 
   let save_left = (prefix: string, ~from: Model.t, to_: Model.t): unit => {
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.scratchpads),
       (to_.current, to_.scratchpads),
     )

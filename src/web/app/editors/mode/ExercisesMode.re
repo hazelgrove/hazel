@@ -178,6 +178,11 @@ module Model = {
     };
   };
 
+  module Slides =
+    Store.Slides({
+      type t = exercise;
+    });
+
   let map_editors =
       (
         ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t,
@@ -187,7 +192,7 @@ module Model = {
       : t => {
     current: model.current,
     exercises:
-      List.map(
+      Slides.map_caches(
         model.exercises,
         ~f=
           fun
@@ -257,7 +262,7 @@ module Store = {
   };
 
   let save_left = (~from: Model.t, to_: Model.t) =>
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.exercises),
       (to_.current, to_.exercises),
     )

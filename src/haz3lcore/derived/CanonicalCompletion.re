@@ -3684,7 +3684,13 @@ let preview = seg => {
 /* Zipping the very same state again rebuilds every parent on the caret
    path. Share the reading with decorations, even in another frame. On a
    hit, pieces kept by completion must still belong to this input. */
-let of_source = BoundedMemo.general(~bound=16, preview);
+let of_source =
+  BoundedMemo.by_size(
+    ~small=64,
+    ~large=8,
+    ~is_large=(seg, _) => Segment.has_more_pieces(~than=1000, seg),
+    preview,
+  );
 
 let current = (source, seg, result) =>
   if (Segment.ptr_eq(source, seg)) {

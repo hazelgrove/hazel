@@ -1043,7 +1043,7 @@ let pinned_table =
       };
       Exn.protect(
         ~f=() => D.in_window(Single, compare_drawers),
-        ~finally=() => Hashtbl.remove(ProbeProj.Settings.offset, id),
+        ~finally=() => ProbeProj.WindowState.set_offset(id, 0),
       );
     },
   );

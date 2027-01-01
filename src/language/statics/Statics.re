@@ -10443,9 +10443,10 @@ let missed = ref(false);
    under the same context in one bucket.
 
    An entry holds the info map of a whole program, some megabytes for a large
-   one, and every edit makes a new program: so few are kept, the large ones
-   apart: enough for the cells of an exercise, which are all asked for at
-   every key. */
+   one. Each edit revisits all the cells in a code exercise. Sixteen large
+   entries fit the four distinct terms in CodeExercise.stitch_term plus
+   twelve hidden bugs when each term has one key. Cycling through more
+   distinct large keys can evict every entry before its next use. */
 let by_key =
   BoundedMemo.by_size(
     ~hash=
@@ -10453,7 +10454,7 @@ let by_key =
         Stdlib.Hashtbl.(
           hash((hash(ana), hash(ctx), hash(e), hash(probe_ids)))
         ),
-    ~small=64,
+    ~small=128,
     ~large=16,
     ~is_large=
       (_, result) => {

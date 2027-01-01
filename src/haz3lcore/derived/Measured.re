@@ -952,18 +952,27 @@ let program = (~previous, seg, shapes, drawers) => {
    its partial application on the segment (and, unbounded, kept every
    segment it saw alive), so every call measured again. */
 
-/* Generous bound for small callers: a probe-heavy program can render
-   dozens of distinct sample values and snippets on screen at once, so
-   a 16-entry cache thrashes every render. 256 keeps typical screens
-   warm while bounding memory across long editing sessions. */
+/* Keep a screen of snippets and probe values warm without retaining
+   hundreds of whole programs measured by the printer and editor. */
 let small_cache_bound = 256;
 
+/* Give each component its own hash budget so shape or refractor changes on
+   the same segment still separate. */
+let measurement_hash = ((seg, shape_map, refractor_rows)) =>
+  Stdlib.Hashtbl.(
+    hash((hash(seg), hash(shape_map), hash(refractor_rows)))
+  );
+
+let measure = ((seg, shape_map, refractor_rows)) =>
+  plain(of_segment_inner(seg, shape_map, refractor_rows));
+
 let of_segment_memo =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=small_cache_bound,
-    ((seg, shape_map, refractor_rows)) =>
-    plain(of_segment_inner(seg, shape_map, refractor_rows))
+  BoundedMemo.by_size(
+    ~hash=measurement_hash,
+    ~small=small_cache_bound,
+    ~large=8,
+    ~is_large=((seg, _, _), _) => Segment.has_more_pieces(~than=500, seg),
+    measure,
   );
 
 /* Dedicated small bound for whole-program measurements (CachedSyntax):
@@ -975,17 +984,9 @@ let program_cache_bound = 16;
 /* Each editor supplies its own last layout to build a missing entry.
    It is a hint, never part of the key or retained in the cache. */
 
-/* Give each component its own hash budget so shape or refractor changes on
-   the same segment still separate. */
 let of_program_memo =
-  BoundedMemo.general(
-    ~hash=
-      ((seg, shape_map, refractor_rows)) =>
-        Stdlib.Hashtbl.(
-          hash((hash(seg), hash(shape_map), hash(refractor_rows)))
-        ),
-    ~bound=program_cache_bound,
-    _ => ref(None),
+  BoundedMemo.general(~hash=measurement_hash, ~bound=program_cache_bound, _ =>
+    ref(None)
   );
 
 let of_segment =

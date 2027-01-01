@@ -90,6 +90,8 @@ module Model = {
       m.exercises,
     );
 
+  module Slides = Store.Slides(Exercise);
+
   /* A lesson not yet built stays so: it has no editors to map. */
   let map_editors =
       (
@@ -100,7 +102,7 @@ module Model = {
       : t => {
     current: model.current,
     exercises:
-      List.map(model.exercises, ~f=(e: Exercise.t) =>
+      Slides.map_caches(model.exercises, ~f=(e: Exercise.t) =>
         Lazy.is_val(e.model)
           ? Exercise.of_model(
               TutorialMode.Model.map_editors(
@@ -161,7 +163,7 @@ module Store = {
   };
   /* A lesson whose editors were never built was not edited. */
   let save_left = (~from: Model.t, to_: Model.t) =>
-    Store.off_screen_unsaved(
+    Model.Slides.off_screen_unsaved(
       ~from=(from.current, from.exercises),
       (to_.current, to_.exercises),
     )
