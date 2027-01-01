@@ -220,6 +220,35 @@ let nested_closers_law =
     nested_closers_align,
   );
 
+/* A zero-space hole marks a single position in the source. From either
+   side, filling it preserves a continuation's offset from the opening #. */
+let fill_hole_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=40,
+    "a pasted comment keeps its offset on either side of a hole",
+    QCheck.pair(QCheck.int_bound(15), QCheck.int_bound(8)),
+    ((extra, offset)) => {
+      let name = String.make(extra + 1, 'x');
+      let prefix = "let " ++ name ++ " = ";
+      let comment = n =>
+        "# foo\n" ++ String.make(n + offset, ' ') ++ "bar # 1 in " ++ name;
+      let start = Action.Paste(prefix);
+      let finish = Action.Paste(comment(0));
+      let expected = prefix ++ comment(Token.columns(prefix));
+      let before = run([start, finish]);
+      let after = run([start, Move(End), finish]);
+      String.equal(expected, before)
+      && String.equal(expected, after)
+      || QCheck.Test.fail_reportf(
+           "expected %S, got %S before the hole and %S after",
+           expected,
+           before,
+           after,
+         );
+    },
+  );
+
 let paste_tests = [
   test_case(
     "copying a hole preserves the next comment's relative indentation",
@@ -480,5 +509,8 @@ let paste_tests = [
 
 let tests = [
   ("LocalReformat", reformat_tests),
-  ("LocalReformat.Paste", paste_tests @ paste_law @ nested_closers_law),
+  (
+    "LocalReformat.Paste",
+    paste_tests @ paste_law @ nested_closers_law @ fill_hole_law,
+  ),
 ];
