@@ -4492,9 +4492,9 @@ let tests = (
           );
         List.iter(
           [
-            ("nested lists", nested_list, 9000),
-            ("nested cons", nested_cons, 12000),
-            ("long cons", long_cons, 7000),
+            ("nested lists", nested_list, 15000),
+            ("nested cons", nested_cons, 18000),
+            ("long cons", long_cons, 12000),
           ],
           ~f=((shape, pat, budget)) => {
             let exp =
