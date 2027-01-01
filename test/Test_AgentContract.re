@@ -796,6 +796,31 @@ let materialize_preserves_untouched_spacing = () => {
   );
 };
 
+/* Completing use turns a signature into a module. Its written equals
+   sign becomes a delimiter of the declaration. */
+let materialize_written_equals = () => {
+  let z = Test_AgentTools.mk_zipper({|use Int
+{ let x="" }|});
+  let use =
+    Segment.incomplete_tiles_deep(Zipper.unselect_and_zip(z))
+    |> List.find_exn(~f=(t: Tile.t) =>
+         String.equal(Tile.token(t, 0), "use")
+       );
+  let check_spacing = (name, completed) =>
+    check(
+      string,
+      name,
+      {|use Int in
+{ let x="" }|},
+      Printer.of_zipper(~holes="", completed),
+    );
+  check_spacing("all", Materialize.all(z, ~root=Exp));
+  check_spacing(
+    "one",
+    Materialize.one(z, ~root=Exp, use.id) |> Option.value_exn,
+  );
+};
+
 /* Updating a definition agrees with hand paste and preserves the other pieces. */
 let same_as_paste = ((code, text, stuck)) => {
   let initial = AtOnce.zipper(code);
@@ -1245,6 +1270,11 @@ let tests = (
       "Materialize.all spaces only synthesized junctions",
       `Quick,
       materialize_preserves_untouched_spacing,
+    ),
+    test_case(
+      "completion preserves a written equals sign",
+      `Quick,
+      materialize_written_equals,
     ),
     test_case(
       "Plan syntax projector leaves spacing and pending syntax untouched",

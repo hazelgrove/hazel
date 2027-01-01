@@ -137,10 +137,9 @@ let needs_space =
 let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
 
 /* Last/first token and shard index of a piece, textually */
-let edge_shard = (edge, p: Piece.t): option((Id.t, int, Token.t)) =>
+let edge_shard = (edge, p: Piece.t): option((Tile.t, int, Token.t)) =>
   switch (p) {
-  | Tile(t) =>
-    Option.map(edge(t.shards), ~f=i => (t.id, i, Tile.token(t, i)))
+  | Tile(t) => Option.map(edge(t.shards), ~f=i => (t, i, Tile.token(t, i)))
   | Grout(_)
   | Secondary(_)
   | Projector(_) => None
@@ -176,9 +175,9 @@ and rev_go = (~canonicalize, ~repair_shard, done_: Segment.t, seg: Segment.t) =>
     let sep =
       switch (last_shard(p1), after) {
       | _ when !List.is_empty(holes) && !List.is_empty(run) => run
-      | (Some((id1, s1, a)), [p2, ..._]) =>
+      | (Some((t1, s1, a)), [p2, ..._]) =>
         switch (first_shard(p2)) {
-        | Some((id2, s2, b)) =>
+        | Some((t2, s2, b)) =>
           /* canonicalize: policy-confident junctions get exactly their
              canonical spacing (inserting or deleting); elsewhere an
              existing run collapses to one space and a bare junction is
@@ -192,7 +191,7 @@ and rev_go = (~canonicalize, ~repair_shard, done_: Segment.t, seg: Segment.t) =>
           | (_, [first, ..._]) => [first]
           | (Some(true), []) => [space()]
           | (None, []) =>
-            (repair_shard(id1, s1) || repair_shard(id2, s2))
+            (repair_shard(t1, s1) || repair_shard(t2, s2))
             && needs_space(
                  ~sort_prev=sort_of_piece(p1),
                  ~sort_next=sort_of_piece(p2),
@@ -232,12 +231,12 @@ and normalize_piece = (~canonicalize, ~repair_shard, p: Piece.t): Piece.t =>
         | (Some(s), [Piece.Tile(hd) as p, ..._]) =>
           switch (edge(p)) {
           | None => child
-          | Some((hd_id, hd_shard, b)) =>
+          | Some((_, hd_shard, b)) =>
             let (prev, next, a, b) =
               left ? (t.sort, hd.sort, s, b) : (hd.sort, t.sort, b, s);
             let t_shard = List.nth_exn(t.shards, shard);
             let repair =
-              repair_shard(t.id, t_shard) || repair_shard(hd_id, hd_shard);
+              repair_shard(t, t_shard) || repair_shard(hd, hd_shard);
             if (List.is_empty(holes)) {
               !List.is_empty(run)
               && !tight_junction(a, b)
@@ -260,8 +259,8 @@ and normalize_piece = (~canonicalize, ~repair_shard, p: Piece.t): Piece.t =>
           /* Its own delimiters touch, as `|` and `=>` with a hole between. */
           List.for_all(child, ~f=Piece.is_gap)
           && (
-            repair_shard(t.id, List.nth_exn(t.shards, i))
-            || repair_shard(t.id, List.nth_exn(t.shards, i + 1))
+            repair_shard(t, List.nth_exn(t.shards, i))
+            || repair_shard(t, List.nth_exn(t.shards, i + 1))
           )
           && !
                List.mem(

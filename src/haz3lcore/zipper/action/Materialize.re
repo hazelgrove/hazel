@@ -39,20 +39,10 @@ let space_synthesized =
   if (List.is_empty(records)) {
     seg;
   } else {
-    let original_shards =
-      List.fold(
-        records,
-        ~init=Id.Map.empty,
-        ~f=(m, r: CanonicalCompletion.shard_record) =>
-        Id.Map.mem(m, r.tile_id)
-          ? m : Id.Map.set(m, ~key=r.tile_id, ~data=r.original_shards)
-      );
-    let is_synthesized = (id: Id.t, shard: int): bool =>
-      switch (Id.Map.find(original_shards, id)) {
-      | None => false
-      | Some(present) => !List.mem(present, shard, ~equal=Int.equal)
-      };
-    SpaceNormalize.go(~repair_shard=is_synthesized, seg);
+    SpaceNormalize.go(
+      ~repair_shard=CanonicalCompletion.synthesized_shards(records),
+      seg,
+    );
   };
 
 let all = (z: Zipper.t, ~root: Sort.t): Zipper.t => {
