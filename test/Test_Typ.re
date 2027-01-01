@@ -5858,6 +5858,8 @@ module PrecisionLaw = {
               ...t,
               term: Prod(TupleEntry.without_repeated_labels(es)),
             })
+          /* Only product entries lose repeated labels. Keep every other
+             type former and visit its children for nested products. */
           | _ => cont(t)
           }
         ),
