@@ -734,6 +734,52 @@ let no_definition = (~name, ~program, ~recording, ()) =>
   );
 
 let step_into_tests = [
+  test_case(
+    "a call with no arguments enters the written parentheses",
+    `Quick,
+    () => {
+      open Test_Evaluator_ProbeFocus;
+      let ed = load("let f() = 42 in\n(f)()");
+      let id = probe_on_row(ed, 1);
+      let sample = List.hd_exn(samples_of(ed, id));
+      let frame = Option.value_exn(sample.frame);
+      let { syntax, info_map, z, _ } = ed;
+      check_menu(~syntax, ~info_map, sample, Some(frame));
+      let selected = click(ed, z, 1, 0);
+      let body = probe_on_row(ed, 0);
+      check_breadcrumb(
+        ~measured=syntax.measured,
+        ~info_map,
+        selected.refractors,
+        Some(body),
+      );
+      let scheduled = FocusEffect.scheduled^;
+      let stepped =
+        Exn.protect(
+          ~finally=() => FocusEffect.scheduled := scheduled,
+          ~f=
+            () =>
+              ProbePerform.go(
+                ~statics={
+                  ...CachedStatics.empty,
+                  info_map,
+                },
+                ~syntax,
+                StepInto([], frame),
+                z,
+              ),
+        );
+      let point = Zipper.Caret.point(syntax.measured, stepped);
+      check(int, "definition row", 0, point.row);
+      let indicated = Indicated.for_decoration(stepped) |> Option.value_exn;
+      check(
+        string,
+        "empty argument",
+        "()",
+        Test_Indication.piece_to_string(indicated.piece),
+      );
+    },
+  ),
   no_definition(
     ~recording=`NoDefinition,
     ~name="an unresolved conditional has no function to enter",

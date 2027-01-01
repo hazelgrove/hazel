@@ -25,8 +25,13 @@ let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
 let written_params = pat =>
   SugaredLet.detect(pat)
   |> Option.map(~f=((_, args, _)) =>
-       List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
+       SugaredLet.value_params_with_sites(args)
      );
+
+let param_anchors = params =>
+  List.map(params, ~f=(param: SugaredLet.value_parameter) =>
+    Pat.rep_id(param.pattern)
+  );
 
 let rec targets =
         (~accept, ~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
@@ -35,7 +40,12 @@ let rec targets =
      A function written with arguments on its binder also probes them. */
   let definition = (~pat=?, def) => {
     let ids = targets(~accept, ~drill_let=false, Exp.rep_id(def), info_map);
-    ids @ Option.value(Option.bind(pat, ~f=written_params), ~default=[]);
+    ids
+    @ Option.value_map(
+        Option.bind(pat, ~f=written_params),
+        ~default=[],
+        ~f=param_anchors,
+      );
   };
   let binding = (~pat=?, binding, def) =>
     switch (Statics.Map.parent_term_of(info_map, Exp.rep_id(binding))) {
@@ -261,12 +271,11 @@ let static_callee_body_id = (statics: Statics.Map.t, info) => {
 };
 
 /* For function-sugar (`let f(args) = body`, or curried `let f(x)(y) = body`),
-   params live in the surface binder outside the body's rows, so return their
-   pattern ids (one per argument group) to anchor separately.
+   params live in the surface binder outside the body's rows, so keep their
+   patterns for probes and their written sites for the caret.
    Desugaring inserts Fun parents. Climb past them to the enclosing let
    expression or module item. */
-let function_sugar_param_anchors =
-    (info_map: Statics.Map.t, def_id: Id.t): list(Id.t) => {
+let function_sugar_params = (info_map: Statics.Map.t, def_id: Id.t) => {
   open Util.OptUtil.Syntax;
   let anchors = {
     let* ci = Statics.Map.lookup(def_id, info_map);
@@ -278,7 +287,7 @@ let function_sugar_param_anchors =
       } else {
         None;
       };
-    let rec climb = (ancs: list(Id.t)): option(list(Id.t)) =>
+    let rec climb = (ancs: list(Id.t)) =>
       switch (ancs) {
       | [] => None
       | [anc_id, ...rest] =>
@@ -305,6 +314,9 @@ let function_sugar_param_anchors =
   };
   Option.value(anchors, ~default=[]);
 };
+
+let function_sugar_param_anchors = (info_map, def_id) =>
+  param_anchors(function_sugar_params(info_map, def_id));
 
 type step_target = {
   body_id: Id.t,
@@ -335,12 +347,12 @@ let step_target = (~measured, ~info_map, app_id, fn_def_id) => {
      the literal returned by let make(x) = fun y -> ... binds only y. */
   let binding = {
     let* id = static_id;
-    switch (function_sugar_param_anchors(info_map, id)) {
+    switch (function_sugar_params(info_map, id)) {
     | [] => definition(id)
     | [_, ..._] as params => Some((id, params, None))
     };
   };
-  let* (body_id, param_anchors, literal_param) =
+  let* (body_id, params, literal_param) =
     switch (binding) {
     /* An indirect binding can select any function or none at all.
        Only a local recording identifies a body to enter. */
@@ -351,11 +363,11 @@ let step_target = (~measured, ~info_map, app_id, fn_def_id) => {
     };
   let body_target = Option.value(literal_param, ~default=body_id);
   let jump_target =
-    Option.value(List.hd(param_anchors), ~default=body_target);
+    Option.value_map(List.hd(params), ~default=body_target, ~f=p => p.site);
   let* _ = Measured.find_opt_by_id(jump_target, measured);
   Some({
     body_id,
-    param_anchors,
+    param_anchors: param_anchors(params),
     jump_target,
     body_target,
   });
