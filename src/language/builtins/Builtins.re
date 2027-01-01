@@ -102,7 +102,9 @@ let ctx_init: option(Operators.mode) => Ctx.t =
   Ctx.set_use_mode(builtins_ctx);
 
 let forms_init: forms =
-  List.filter_map(~f=form_of_builtin, builtins) @ BuiltinsHtml.forms;
+  List.filter_map(~f=form_of_builtin, builtins)
+  @ BuiltinsHtml.forms
+  @ BuiltinsList.failures;
 
 /* Each Hazel-defined builtin is closed over the names its body refers to,
    taken from those before it, so they resolve there and not in the scope of

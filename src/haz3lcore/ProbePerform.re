@@ -19,8 +19,7 @@ let auto_focus = (z: Zipper.t): bool =>
   Option.is_none(z.refractors.sample_focus.pinned_stack);
 
 let has_probe = (id: Id.t, z: Zipper.t): bool =>
-  Option.is_some(List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal))
-  || Id.Map.mem(z.refractors.multis.ephemerals, id);
+  Zipper.has_manual(z, id) || Id.Map.mem(z.refractors.multis.ephemerals, id);
 
 /* Carry over the ephemeral entry's model; a fresh default would visibly reset
  * the probe once the ephemeral is filtered out on the next rebuild. */
@@ -31,16 +30,17 @@ let promote_to_manual = (id: Id.t, z: Zipper.t): Zipper.t => {
   Zipper.add_manual(~model?, id, Probe, z);
 };
 
-let maybe_rm_pin = (ids: list(Id.t)): (Zipper.t => Zipper.t) =>
-  z =>
-    SampleFocusPerform.update_pinned_call(z, p =>
-      switch (p) {
-      | Some([{ id: hd_id, _ }, ..._] as call_stack) =>
-        List.mem(ids, hd_id, ~equal=Id.equal) && !has_probe(hd_id, z)
-          ? None : Some(call_stack)
-      | x => x
-      }
-    );
+let release_pin = (removed, z) =>
+  SampleFocusPerform.update_pinned_call(z, p =>
+    switch (p) {
+    | Some([{ id: hd_id, _ }, ..._] as call_stack) =>
+      removed(hd_id) && !has_probe(hd_id, z) ? None : Some(call_stack)
+    | x => x
+    }
+  );
+
+let maybe_rm_pin = ids =>
+  release_pin(id => List.mem(ids, id, ~equal=Id.equal));
 
 let has_no_focus_probes = (z: Zipper.t): bool =>
   Id.Map.is_empty(z.refractors.multis.ids)
@@ -105,6 +105,34 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   |> maybe_rm_pin(ids)
   |> maybe_reset_cursor;
 
+/* Keep probes only on pieces that still exist outside the view.
+   A probe on all the members can be anchored on the body itself.
+   An unmeasured piece may still be inside a fold. */
+let remove_in = (~syntax: CachedSyntax.t, anchor, segment, z: Zipper.t) => {
+  let inside = Id.Set.of_list([anchor, ...Segment.IDs.all(segment)]);
+  let written = lazy(Id.Set.of_list(Segment.IDs.all(syntax.segment)));
+  let outside = id =>
+    !Id.Set.mem(inside, id)
+    && (
+      Option.is_some(Measured.find_opt_by_id(id, syntax.measured))
+      || Id.Set.mem(Lazy.force(written), id)
+    );
+  let keep = map => Id.Map.filter_keys(map, ~f=outside);
+  Zipper.update_refractors(z, r =>
+    {
+      ...r,
+      manuals: List.filter(r.manuals, ~f=((id, _)) => outside(id)),
+      multis: {
+        ids: keep(r.multis.ids),
+        suppressed: keep(r.multis.suppressed),
+        ephemerals: keep(r.multis.ephemerals),
+      },
+    }
+  )
+  |> release_pin(id => !outside(id))
+  |> maybe_reset_cursor;
+};
+
 /* A saved program can have a probe on a labeled entry: put it on the value. */
 let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
   List.fold_left(
@@ -128,12 +156,26 @@ let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
     z.refractors.manuals,
   );
 
-/* After edits, probes can reflow onto the same line; keep the rightmost, drop the rest. */
+/* Statics may lag an edit. Only look inside projectors if both indexes
+   miss: a folded comment has neither a term nor a visible measurement.
+   Nested projectors have their own entries in syntax.projectors. */
+let live_target = (~syntax: CachedSyntax.t, id) =>
+  Id.Map.mem(syntax.term_data, id)
+  || Option.is_some(Measured.find_opt_by_id(id, syntax.measured))
+  || Id.Map.exists(syntax.projectors, ~f=p =>
+       Segment.exists_deep(
+         ~f=piece => Id.equal(Piece.id(piece), id),
+         [p.syntax],
+       )
+     );
+
+/* Drop probes whose syntax was deleted. Of those that reflow onto the
+   same line, keep the rightmost. */
 let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t => {
-  let row_to_probes =
+  let (row_to_probes, departed) =
     List.fold_right(
       ~f=
-        ((probe_id, _), acc) =>
+        ((probe_id, _), (acc, departed)) =>
           switch (
             TermData.extreme_measures(
               probe_id,
@@ -144,15 +186,19 @@ let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =
           | Some((_, end_pt)) =>
             let existing =
               IntMap.find_opt(end_pt.row, acc) |> Option.value(~default=[]);
-            IntMap.add(
-              end_pt.row,
-              [(probe_id, end_pt.col), ...existing],
-              acc,
+            (
+              IntMap.add(
+                end_pt.row,
+                [(probe_id, end_pt.col), ...existing],
+                acc,
+              ),
+              departed,
             );
-          | None => acc
+          | None when live_target(~syntax, probe_id) => (acc, departed)
+          | None => (acc, [probe_id, ...departed])
           },
       z.refractors.manuals,
-      ~init=IntMap.empty,
+      ~init=(IntMap.empty, []),
     );
 
   let ids_to_remove =
@@ -168,10 +214,8 @@ let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =
           to_remove @ acc;
         },
       row_to_probes,
-      [],
+      departed,
     );
-
-  /* 3. Remove colliding probes */
   rm_manual(ids_to_remove, z);
 };
 
@@ -264,27 +308,43 @@ let rm_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
 
 let add_ids_from_multi_term =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
-  let auto_ids =
-    Id.Map.to_alist(z.refractors.multis.ids) |> List.map(~f=fst);
+  /* Prune anchors before rebuilding their ephemerals and suppressions. */
+  let anchors =
+    Id.Map.filter_keys(z.refractors.multis.ids, ~f=live_target(~syntax));
   let all_ids =
-    List.concat_map(~f=ids_from_term(~syntax, ~info_map), auto_ids);
-  let z =
-    Zipper.update_suppressed(
-      suppressed =>
-        Id.Map.filteri(suppressed, ~f=(~key as id, ~data as _) =>
-          List.mem(all_ids, id, ~equal=Id.equal)
-        ),
-      z,
+    List.concat_map(
+      ~f=ids_from_term(~syntax, ~info_map),
+      Id.Map.keys(anchors),
     );
-  let manual_ids = List.map(~f=fst, z.refractors.manuals);
+  let z =
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        multis: {
+          ...r.multis,
+          ids: anchors,
+          suppressed:
+            Id.Map.filter_keys(r.multis.suppressed, ~f=id =>
+              List.mem(all_ids, id, ~equal=Id.equal)
+            ),
+        },
+      }
+    );
   let ids =
     List.filter(
       ~f=
         id =>
-          !List.mem(manual_ids, id, ~equal=Id.equal)
+          !Zipper.has_manual(z, id)
           && !Id.Map.mem(z.refractors.multis.suppressed, id),
       all_ids,
     );
+  /* the ⇓ toggle's probe outlives the rebuild; a manual probe on the
+     same term wins */
+  let tail =
+    switch (z.refractors.tail_target) {
+    | Some(id) when !Zipper.has_manual(z, id) => [id]
+    | _ => []
+    };
   let manual_end_rows =
     List.filter_map(
       ~f=
@@ -303,6 +363,10 @@ let add_ids_from_multi_term =
              ),
       ids,
     );
+  /* Showing the program value adds a display. Only newly probed terms
+     can replace a pending choice of call, even on the same check. */
+  let displays =
+    ids @ List.filter(tail, ~f=id => !List.mem(ids, id, ~equal=Id.equal));
   let old_ephemerals = z.refractors.multis.ephemerals;
   /* Preserve surviving ephemeral entries; a fresh mk_entry per id would wipe per-probe state (e.g. drawer_mode). */
   let new_ephemeral_map =
@@ -312,10 +376,18 @@ let add_ids_from_multi_term =
           switch (Id.Map.find(old_ephemerals, id)) {
           | Some(existing) => Id.Map.set(map, ~key=id, ~data=existing)
           | None =>
-            Id.Map.set(map, ~key=id, ~data=Refractors.mk_entry(Probe))
+            /* the ⇓ probe opens as a drawer */
+            let model =
+              List.mem(tail, id, ~equal=Id.equal)
+                ? Some(ProbeProj.tail_model) : None;
+            Id.Map.set(
+              map,
+              ~key=id,
+              ~data=Refractors.mk_entry(~model?, Probe),
+            );
           },
       ~init=Id.Map.empty,
-      ids,
+      displays,
     );
   /* Keep the previous ephemerals ref when unchanged: a fresh map makes CachedSyntax rebuild Measured (O(program)) every frame (gates on `multis.ephemerals !==`). */
   let z =
@@ -435,6 +507,15 @@ let toggle_probe =
       | _ => add_multi(id, ~syntax, ~info_map, z)
       }
     };
+  } else if (Option.equal(Id.equal, z.refractors.tail_target, Some(id))) {
+    /* Ctrl+E toggles the user's probe here. Only the value switch can
+       suppress the program drawer. */
+    toggle_manual(
+      ~syntax,
+      id,
+      ~info_map,
+      z,
+    );
   } else {
     /* Non-definition: use manual probe */
     switch (probe_status(id, info_map, z.refractors)) {
@@ -806,6 +887,20 @@ let go =
     /* Pin actions carry no sample (the pinned CALL may not itself be
      * probed); the span ref comes from stack decomposition, opened=None. */
     SampleFocusPerform.toggle_pin_call(z, call_stack);
+  | ShowSteps(span) =>
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        stepping: Some(span),
+      }
+    )
+  | HideSteps =>
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        stepping: None,
+      }
+    )
   | RemoveAll =>
     z
     |> Zipper.update_manuals(_ => [])
@@ -822,6 +917,7 @@ let go =
     |> SampleFocusPerform.reset
   };
 
+[@for_tests]
 let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) =>
   Refractors.kind_at(id, z.refractors);
 
