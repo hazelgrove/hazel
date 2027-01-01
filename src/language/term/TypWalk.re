@@ -233,6 +233,8 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
     | Prod(_)
     | TypTuple(_)
     | TypParamAp(_) => map_parts(go, p)
+    /* Only the path constructors above contain value operands. Embedded
+       types are handled by the type callback. */
     | _ => p
     };
   };
