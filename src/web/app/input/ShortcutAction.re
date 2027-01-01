@@ -506,8 +506,7 @@ let default_hotkey = (a: t): option(string) =>
 let known = List.map(all, ~f=label) |> Set.of_list((module String));
 let explicit_owner = (~overrides, key) =>
   List.find_map(overrides, ~f=((name, binding)) =>
-    Option.exists(binding, ~f=String.Caseless.equal(key))
-    && Set.mem(known, name)
+    Option.exists(binding, ~f=S.equal_chord(key)) && Set.mem(known, name)
       ? Some(name) : None
   );
 
@@ -521,7 +520,8 @@ let resolve = (~overrides, a) => {
   | Some(key) =>
     switch (explicit_owner(~overrides, key)) {
     | Some(owner) when !String.equal(owner, name) => Error((key, owner))
-    | _ => Ok(requested)
+    | None
+    | Some(_) => Ok(requested)
     }
   };
 };

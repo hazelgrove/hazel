@@ -413,6 +413,7 @@ let pending_shortcuts = () => {
       ~schedule_global=
         fun
         | Set(SetShortcutOverrides(next)) => current := next
+        /* Only shortcut writes can change the observed table. */
         | _ => (),
       ~settings={
         ...Web.Settings.Model.init,

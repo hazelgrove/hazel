@@ -768,19 +768,20 @@ module Shortcut = {
     | Alt => "alt"
     };
 
-  /* Canonical modifier order so a rendered chord is stable; hotkeys-js
-     compares sorted key codes, so the order is display only. */
-  let string_of_chord = (mods: list(key_mod), key: string): string => {
-    let ordered =
-      List.filter(
-        ~f=m => List.mem(mods, m, ~equal=equal_key_mod),
-        all_key_mods,
-      );
+  /* Order the physical keys once. Keep the written modifier for its
+     tooltip, even when two spellings resolve to the same key. */
+  let ordered_mods = (mods: list(key_mod)): list(key_mod) =>
+    List.map(all_key_mods, ~f=string_of_key_mod)
+    |> List.stable_dedup(~compare=String.compare)
+    |> List.filter_map(~f=name =>
+         List.find(mods, ~f=m => String.equal(name, string_of_key_mod(m)))
+       );
+
+  let string_of_chord = (mods: list(key_mod), key: string): string =>
     String.concat(
       ~sep="+",
-      List.map(~f=string_of_key_mod, ordered) @ [key],
+      List.map(~f=string_of_key_mod, ordered_mods(mods)) @ [key],
     );
-  };
 
   let string_of_binding = (b: binding): option(string) =>
     switch (b) {
@@ -815,13 +816,25 @@ module Shortcut = {
   /* A whole chord, from string_of_binding's form: "ctrl+p" is ⌃P on a Mac
      and Ctrl+P elsewhere. A literal "+" key leaves two trailing empty strings
      after splitting on '+'; restore it as the key part. */
+  let chord_parts = chord =>
+    switch (List.rev(String.split(chord, ~on='+'))) {
+    | ["", "", ...mods] => ("+", mods)
+    | [key, ...mods] => (key, mods)
+    | [] => ("", [])
+    };
+
+  /* The browser compares a key and a set of held modifiers. */
+  let equal_chord = (a, b) => {
+    let parts = chord => {
+      let (key, mods) = chord_parts(String.lowercase(chord));
+      (key, List.dedup_and_sort(mods, ~compare=String.compare));
+    };
+    String.Caseless.equal(a, b) || Poly.equal(parts(a), parts(b));
+  };
+
   let label_of_chord = (chord: string): string => {
-    let parts =
-      switch (List.rev(String.split(chord, ~on='+'))) {
-      | ["", "", ...mods] => List.rev(["+", ...mods])
-      | _ => String.split(chord, ~on='+')
-      };
-    parts
+    let (key, mods) = chord_parts(chord);
+    List.rev([key, ...mods])
     |> List.map(~f=symbol)
     |> String.concat(~sep=Util.Os.is_mac^ ? "" : "+");
   };

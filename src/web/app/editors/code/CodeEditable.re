@@ -404,6 +404,17 @@ module Selection = {
       | Some(_) as result => result
       | None => focus_probe_on_row(model)
       }
+    /* Shift may be needed to type the punctuation. A bound Shift
+       chord belongs to the palette before either editor alias. */
+    | Some(([Meta, Shift] as mods, ("." | "/") as name))
+        when
+          Keyboard.is_configured_shortcut(
+            ~overrides,
+            ~code=key.code,
+            mods,
+            name,
+          ) =>
+      None
     | Some(([Meta] | [Meta, Shift], "/")) =>
       Some(Update.Perform(ToggleLineComment))
     /* VS Code's keys for Quick Fix and for the context menu */
@@ -422,6 +433,7 @@ module Selection = {
                      model.editor.state.zipper,
                    ) =>
              Update.Perform(Insert(" "))
+           /* Only Option+Space outside a string needs rewriting here. */
            | _ => Update.Perform(action)
            }
          )
@@ -520,7 +532,15 @@ module View = {
           Js.Opt.iter(evt##.target, target =>
             Js.Unsafe.coerce(target)##.value := Js.string("")
           );
-          String.is_empty(text) ? Effect.Ignore : commit(text);
+          let kind =
+            Js.Optdef.get(Js.Unsafe.get(evt, "inputType"), () =>
+              Js.string("")
+            )
+            |> Js.to_string;
+          let paste =
+            String.equal(kind, "insertFromPaste")
+            || String.equal(kind, "insertFromPasteAsQuotation");
+          String.is_empty(text) ? Effect.Ignore : commit(~paste, text);
         }),
       ],
       [],
@@ -790,16 +810,14 @@ module View = {
           : Effect.Ignore;
       Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
     };
-    let paste_from_clipboard = () =>
-      Effect.bind(JsUtil.read_clipboard(), ~f=text =>
-        inject(
-          Perform(
-            Haz3lcore.Action.Paste(
-              Parser.prepare_clipboard(model.editor.state.zipper, text),
-            ),
-          ),
-        )
+    let paste_text = text =>
+      inject(
+        Perform(
+          Paste(Parser.prepare_clipboard(model.editor.state.zipper, text)),
+        ),
       );
+    let paste_from_clipboard = () =>
+      Effect.bind(JsUtil.read_clipboard(), ~f=paste_text);
     /* Inject for context-menu rows. Clipboard rows need view-layer side
        effects the core can't perform: Copy/Cut write the system clipboard
        before dispatch, and PasteFromClipboard starts an async read whose
@@ -981,11 +999,14 @@ module View = {
           text_input(
             ~font_metrics=globals.live.font_metrics,
             ~origin=caret,
-            ~commit=text =>
-            selected ? inject(Perform(Insert(text))) : Effect.Ignore
+            ~commit=(~paste, text) =>
+            !selected
+              ? Effect.Ignore
+              : paste ? paste_text(text) : inject(Perform(Insert(text)))
           ),
         ]
-      | _ => []
+      | ReadOnly
+      | Editable(_) => []
       };
     let overlays =
       incr_eval_deco

@@ -127,6 +127,7 @@ let composed_word =
             switch (key) {
             | Edit(Insert("y")) => expect("日本語yx")
             | Edit(Insert(_)) => expect("日本語x")
+            /* Only inserts add a text check to the history law. */
             | _ => ()
             };
           },

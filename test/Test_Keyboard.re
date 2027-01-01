@@ -138,6 +138,79 @@ let option_is_for_typing = () =>
     )
   );
 
+let active_editor = (~overrides, inject) => {
+  let globals =
+    Web.Globals.Model.init(
+      ~settings={
+        ...Web.Settings.Model.init,
+        shortcut_overrides: overrides,
+      },
+      (),
+    );
+  Web.CodeEditable.View.view(
+    ~lines=false,
+    ~shown=false,
+    ~globals,
+    ~signal=_ => Ui_effect.Ignore,
+    ~edit_mode=
+      Editable({
+        inject,
+        escape: _ => Ui_effect.Ignore,
+        take_focus: _ => Ui_effect.Ignore,
+        focus: Some(),
+      }),
+    ~dynamics=Language.Dynamics.Map.empty,
+    Web.CodeEditable.Model.mk(
+      Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
+    ),
+  )
+  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
+};
+
+/* The native field sends one Paste for clipboard input and one Insert for typing. */
+let native_input = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Js = Js_of_ocaml.Js;
+  let run = (kind, expected) => {
+    let actions = ref([]);
+    let inject = a =>
+      Ui_effect.of_sync_fun(() => actions := [a, ...actions^], ());
+    let field =
+      H.select_first_exn(
+        active_editor(~overrides=[], inject),
+        ~selector="textarea.code-editor-input",
+      );
+    /* H.trigger wraps plain objects in a read-only proxy. The handler
+       needs a writable value property to clear the native field. */
+    let target = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+    Js.Unsafe.set(target, "value", Js.string("  ("));
+    Js.Unsafe.set(target, "tagName", Js.string("TEXTAREA"));
+    H.trigger(
+      field,
+      ~event_name="oninput",
+      ~extra_fields=[
+        ("target", target),
+        ("inputType", Js.Unsafe.inject(Js.string(kind))),
+      ],
+    );
+    check(
+      string,
+      kind ++ " clears the field",
+      "",
+      Js.to_string(Js.Unsafe.get(target, "value")),
+    );
+    check(
+      list(string),
+      kind,
+      [Web.CodeEditable.Update.show(expected)],
+      List.map(actions^, ~f=Web.CodeEditable.Update.show),
+    );
+  };
+  run("insertText", Perform(Insert("  (")));
+  run("insertFromPaste", Perform(Paste("(")));
+  run("insertFromPasteAsQuotation", Perform(Paste("(")));
+};
+
 /* On macOS, an Option or Shift+Option chord that the user explicitly bound
    in Shortcuts must pass through the code editor to the palette rather than
    inserting the Option-layer character; unbound Option chords still type. */
@@ -151,33 +224,7 @@ let option_shortcuts_beat_typing = () => {
         () => performed := performed^ @ [Web.CodeEditable.Update.show(a)],
         (),
       );
-    let globals =
-      Web.Globals.Model.init(
-        ~settings={
-          ...Web.Settings.Model.init,
-          shortcut_overrides: overrides,
-        },
-        (),
-      );
-    let editor =
-      Web.CodeEditable.View.view(
-        ~lines=false,
-        ~shown=false,
-        ~globals,
-        ~signal=_ => Ui_effect.Ignore,
-        ~edit_mode=
-          Editable({
-            inject,
-            escape: _ => Ui_effect.Ignore,
-            take_focus: _ => Ui_effect.Ignore,
-            focus: Some(),
-          }),
-        ~dynamics=Language.Dynamics.Map.empty,
-        Web.CodeEditable.Model.mk(
-          Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
-        ),
-      )
-      |> H.unsafe_convert_exn;
+    let editor = active_editor(~overrides, inject);
     let stopped = ref(false);
     let prevented = ref(false);
     let bool = b => Js.Unsafe.inject(Js.bool(b));
@@ -893,6 +940,7 @@ let option_space = () =>
           )
         ) {
         | Action(Perform(Insert(s))) => check(string, source, expected, s)
+        /* Only Insert supplies a space to compare. */
         | _ => fail("Option+Space did not insert at " ++ source)
         };
       };
@@ -925,7 +973,7 @@ let browser = () => {
     return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {"ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const special = {".":190, "/":191, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
       const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
       const area = field === "chat-message-input" || field === "text-projector-input";
       const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
@@ -978,6 +1026,7 @@ let dispatch = (~prevented=true, ~overrides=[], ~event=?, send, data, hotkey) =>
       prevented,
       J.to_bool(actual),
     );
+  /* Only an unhandled keydown can reach the palette. */
   | _ => fail(hotkey ++ " intercepted before palette dispatch")
   };
 };
@@ -1003,6 +1052,64 @@ let reaches_action =
   dispatch(~overrides, ~event?, send, data, hotkey);
   check(list(string), name, expected, updates());
 };
+
+/* A configured command owns either shifted punctuation chord on both platforms. */
+let shifted_bindings = () =>
+  on_both(sys =>
+    List.iter(
+      [".", "/"],
+      ~f=key => {
+        let hotkey = A.S.string_of_chord([Meta, Shift], key);
+        let overrides = [(A.label(Fold), Some(hotkey))];
+        reaches_action(
+          ~overrides,
+          browser(),
+          sys,
+          page_actions(),
+          Fold,
+          hotkey,
+        );
+      },
+    )
+  );
+
+/* The first explicit binding wins for every spelling of the same physical chord. */
+let equivalent_bindings = () =>
+  on(
+    PC,
+    () => {
+      let bind = (a, mods, key) => (
+        A.label(a),
+        A.S.string_of_binding(Bound(mods, key)),
+      );
+      let overrides = [
+        bind(Statics, [Meta2, Ctrl], "J"),
+        bind(Fold, [Meta, Alt], "j"),
+      ];
+      let first_wins = overrides => {
+        check(int, "one conflict", 1, List.length(A.conflicts(~overrides)));
+        reaches_action(
+          ~overrides,
+          browser(),
+          PC,
+          page_actions(),
+          Statics,
+          "ctrl+alt+j",
+        );
+      };
+      first_wins(overrides);
+      first_wins([
+        (A.label(Statics), Some("alt+ctrl+J")),
+        (A.label(Fold), Some("ctrl+alt+j")),
+      ]);
+      check(
+        string,
+        "one cap per physical modifier",
+        "ctrl+alt+j",
+        A.S.string_of_chord([Alt, Meta, Ctrl, Meta2], "j"),
+      );
+    },
+  );
 
 /* Every default reaches one command, on both systems. */
 let default_dispatch = () =>
@@ -1150,6 +1257,21 @@ let tests = [
   (
     "Keyboard.Keys",
     [
+      test_case(
+        "native input distinguishes paste from typing",
+        `Quick,
+        native_input,
+      ),
+      test_case(
+        "shifted bindings precede editor aliases",
+        `Quick,
+        shifted_bindings,
+      ),
+      test_case(
+        "equivalent modifiers share one owner",
+        `Quick,
+        equivalent_bindings,
+      ),
       test_case("the keys of the actions", `Quick, keys_of_actions),
       test_case("every default reaches its action", `Quick, default_dispatch),
       test_case("recorded Option+F runs Fold", `Quick, recorded_option_runs),
