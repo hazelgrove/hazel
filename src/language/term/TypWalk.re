@@ -553,7 +553,8 @@ let free_vars_by =
         | Some(_)
         | None => []
         }
-      );
+      )
+      |> Hash_set.of_list((module TyVar));
     List.fold_right(
       declarations,
       ~init=[],
@@ -564,7 +565,8 @@ let free_vars_by =
           | Some((written, bound)) => [TyVar.of_written(written), bound]
           | None => []
           };
-        let in_type =
+        let own = of_types(Option.to_list(Sig.typ_of_item(item)));
+        let free =
           switch (item.term) {
           | SigType(tp, def) =>
             let params =
@@ -573,20 +575,20 @@ let free_vars_by =
                 List.concat_map(params, ~f=TPat.tyvars_of)
               | None => []
               };
+            let own = without(params, own);
             Option.exists(def, ~f=TPat.in_previous_scope(tp))
-              ? params : types @ params;
+              ? own
+              : List.filter(own, ~f=((root, x)) =>
+                  root || !Hash_set.mem(types, var_of(x))
+                );
           | SigLet(_)
           | SigModule(_)
           | SigHole(_)
           | Invalid(_)
           | EmptyHole
-          | MultiHole(_) => []
+          | MultiHole(_) => own
           };
-        let own = of_types(Option.to_list(Sig.typ_of_item(item)));
-        union(
-          without(in_type, own),
-          without(~root=!Sig.declares_type(item), names, after),
-        );
+        union(free, without(~root=!Sig.declares_type(item), names, after));
       },
     );
   };
