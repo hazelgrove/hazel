@@ -78,6 +78,66 @@ let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>
   | _ => from
   };
 
+/* Wrong arity is marked on the call. Its check of the argument list
+   can put an ascription around the whole list or on its tuple entries.
+   Count just that inserted cast at the marked call. In particular,
+   f() and g() have the same dummy id for their empty arguments. */
+let checks_arity = (info, cast: Exp.t) => {
+  let rec checks = arg =>
+    switch (Exp.strip_wrappers(arg)) {
+    | { term: Tuple(entries), _ } =>
+      List.exists(entries, ~f=entry => checks(TupleEntry.value(entry)))
+    | arg => phys_equal(arg, cast)
+    };
+  switch (cast.term) {
+  | Asc(v, _) when IdTagged.is_elab_ascription(cast, v) =>
+    List.exists(Statics.Map.error_ids(info), ~f=id =>
+      switch (Statics.Map.lookup_exp(id, info)) {
+      | Some({ elab_term: { term: Ap(_, _, arg), _ }, marks, _ }) =>
+        List.exists(
+          marks,
+          ~f=
+            fun
+            | BadTrivAp(_)
+            | BuiltinError(Exactly2Arguments | AtLeast2Arguments) => true
+            | _ => false,
+        )
+        && checks(arg)
+      | _ => false
+      }
+    )
+  | _ => false
+  };
+};
+
+/* A recovery cast may surround the error. Walk its own syntax only,
+   including the operand of a cast that has no source id of its own. */
+let covers_error = (info, e) => {
+  /* Embedded types can have fresh ids. The written parent of a marked
+     annotation or type member still has to be inside this cast. */
+  let marked_parents =
+    List.filter_map(Statics.Map.error_ids(info), ~f=id =>
+      switch (Statics.Map.lookup(id, info)) {
+      | Some(InfoTyp(_) as ty) => Info.parent_id_of(ty)
+      | _ => None
+      }
+    );
+  let marked = id =>
+    !Id.equal(id, Id.invalid)
+    && !Id.equal(id, Id.nullary_ap_flag)
+    && (
+      Option.exists(Statics.Map.lookup(id, info), ~f=Info.is_error)
+      || List.mem(marked_parents, id, ~equal=Id.equal)
+    );
+  let found = ref(false);
+  Exp.each_tag(
+    ({ ids, _ }) =>
+      found := found^ || List.exists(IdTagged.own_ids(ids), ~f=marked),
+    e,
+  );
+  found^ || checks_arity(info, e);
+};
+
 /* A cast can seal a module, leaving out members at any depth. Read
    the members it demands, independently of what statics chose to hide.
    A hole in a written module can supply only its own kind of member. */
@@ -175,10 +235,6 @@ let cast_fits = (e: Exp.t, from, to_) => {
 };
 
 let read = (~source=?, ~complete=false, e: Exp.t): said => {
-  let unmarked =
-    Option.filter(source, ~f=info =>
-      List.is_empty(Statics.Map.error_ids(info))
-    );
   let misfit = ref(None);
   let note = why =>
     if (Option.is_none(misfit^)) {
@@ -199,8 +255,9 @@ let read = (~source=?, ~complete=false, e: Exp.t): said => {
     | Cast(from, to_) =>
       /* Only recovery from an error may demand a type the operand
          cannot supply, even after sealing. */
-      if (Option.exists(unmarked, ~f=info =>
+      if (Option.exists(source, ~f=info =>
             !cast_fits(e, with_inferred_labels(info, e, from), to_)
+            && !covers_error(info, e)
           )) {
         note(() =>
           Printf.sprintf(
@@ -2205,6 +2262,54 @@ let cast_mark = (~expected, ~actual, src) => {
   };
 };
 
+/* A cast through Bool and back through ? keeps the pair's reported
+   type. Only the consistency check can catch the first cast. */
+let recovery_casts = () => {
+  let boolean = Typ.temp(Atom(Bool));
+  let cast = (v, ty) => IdTagged.elab_ascription(v, Asc(v, ty): Exp.term);
+  let bad = v =>
+    cast(cast(cast(v, boolean), Types.unknown), Typ.temp(Atom(Int)));
+  let check = (src, marked) => {
+    let exp = Programs.parse(src);
+    let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+    let typ = Test_Evaluator_Prelude.elaborated_type(info, exp);
+    let pair = Exp.strip_wrappers(elab);
+    let wrong: Exp.t =
+      switch (pair.term) {
+      | Tuple([left, right]) => {
+          ...pair,
+          term: Tuple([left, TupleEntry.map(bad, right)]),
+        }
+      | _ => Alcotest.fail("expected a pair")
+      };
+    let accepted = (e, ty) =>
+      switch (elaboration_keeps_type(info, e, ty)) {
+      | Holds => true
+      | Fails({ why, _ })
+          when String.is_substring(why, ~substring="unmarked cast") =>
+        false
+      | Fails({ why, _ }) => Alcotest.fail(why)
+      };
+    Alcotest.(check(bool))(
+      src ++ " in the second field",
+      false,
+      accepted(wrong, typ),
+    );
+    Alcotest.(check(bool))(
+      src ++ " around the pair",
+      marked,
+      accepted(cast(elab, boolean), boolean),
+    );
+  };
+  check("(1, 1)", false);
+  check("(nope, 1)", true);
+  check("(group_by_label(), 1)", true);
+  check(
+    "((let f : poly a -> a -> [Bool] = (fun x:a -> []):(a -> [a]) in 1), 1)",
+    true,
+  );
+};
+
 /* Rechecking after each step is the costly part. Keep the basic
    sharing, substitution and scope-exit cases quick and try the full
    combinations of owners and calls in the slow run. */
@@ -2329,6 +2434,11 @@ let undefined_marks = {
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "Recovery excuses a cast only over a mark",
+      `Quick,
+      recovery_casts,
+    ),
     holds_of(~speed=`Quick, "case 1 | ? => 1 | _ => 2 end"),
     Alcotest.test_case(
       "A hole can name a field in from_lvs but cannot supply a string",
@@ -3176,6 +3286,13 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of("group_by_label(?,`a`)"),
     holds_of("group_by_label(5,`a`)"),
     holds_of("group_by_label()"),
+    holds_of("group_by_label(1)"),
+    holds_of("group_by_label(1,2,3)"),
+    holds_of("group_by_label((1,2))"),
+    holds_of("(int_of_string(), (fun x:() -> x)())"),
+    holds_of("(group_by_label(), (fun x:() -> x)())"),
+    holds_of("group_by_label(5,_)"),
+    holds_of("group_by_label(5,_)(`a`)"),
     holds_of("group_by_label((1:?),_)(`a`)"),
     holds_of({|let t : ? = [(a="x",b=2)] in group_by_label(t,`a`)|}),
     holds_of("let t : (a=Int,b=Bool) = (1, ?=true) in t"),

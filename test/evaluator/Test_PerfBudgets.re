@@ -1584,6 +1584,22 @@ let edit_among_others_test = () => {
     true,
     (hit_max - hit_min) * 100 < hit_min,
   );
+  /* Misses can be just as steady. */
+  let first =
+    List.map([0, 2, 4], ~f=idx =>
+      List.reduce_exn(List.nth_exn(series, idx), ~f=min)
+    )
+    |> List.reduce_exn(~f=min);
+  check(
+    bool,
+    Printf.sprintf(
+      "a repeat hit, %d, against a first parse, %d",
+      hit_max,
+      first,
+    ),
+    true,
+    hit_max * 50 < first,
+  );
 };
 
 /* Whole-program memo tables share BoundedMemo so
@@ -1593,22 +1609,15 @@ let other_memos_among_others_test = () => {
   open Haz3lcore;
   let ctx =
     Language.Builtins.ctx_init(Some(Language.Operators.default_mode));
-  let edits = edit_versions("m", 20);
-  let versions = round =>
-    List.map(
-      edits(round),
-      ~f=z => {
-        let seg = Zipper.unselect_and_zip(z);
-        (z, seg, MakeTerm.go(seg).term);
-      },
-    );
-  let measure = ((_, seg, _)) =>
+  let measure = seg =>
     ignore(Measured.of_program_segment(seg, Id.Map.empty, Id.Map.empty));
-  let complete = ((_, seg, _)) =>
-    ignore(CanonicalCompletion.for_editor(seg));
-  let statics = ((_, _, exp)) =>
-    ignore(Statics.mk(CoreSettings.on, ctx, exp));
-  let check_table = (name, run) => {
+  let complete = seg => ignore(CanonicalCompletion.for_editor(seg));
+  let statics = exp => ignore(Statics.mk(CoreSettings.on, ctx, exp));
+  let check_table = (name, prepare, run) => {
+    /* A semantic parse also seeds the completion table. Give each
+       measurement its own ids so its first run really is cold. */
+    let edits = edit_versions(name, 20);
+    let versions = round => List.map(edits(round), ~f=prepare);
     /* Seed unrelated programs and earlier versions first. */
     List.iter([1, 2], ~f=i => List.iter(versions(i), ~f=run));
     let other = List.hd_exn(versions(2));
@@ -1617,11 +1626,11 @@ let other_memos_among_others_test = () => {
         List.map(
           versions(i),
           ~f=v => {
-            run(v);
+            let cold = function_calls(() => run(v));
             let immediate = function_calls(() => run(v));
             /* A single last-result cache would miss when two editors alternate. */
             run(other);
-            (immediate, function_calls(() => run(v)));
+            (cold, immediate, function_calls(() => run(v)));
           },
         )
       );
@@ -1638,13 +1647,28 @@ let other_memos_among_others_test = () => {
         (most - least) * 20 <= least,
       );
     };
-    let (immediate, alternating) = List.unzip(hits);
+    /* Misses can be just as steady. */
+    List.iter(hits, ~f=((cold, immediate, alternating)) =>
+      check(
+        bool,
+        Printf.sprintf(
+          "%s: hits %d and %d against %d the first time",
+          name,
+          immediate,
+          alternating,
+          cold,
+        ),
+        true,
+        max(immediate, alternating) * 5 < cold,
+      )
+    );
+    let (_, immediate, alternating) = List.unzip3(hits);
     check_hits(name, immediate);
     check_hits(name ++ " alternating", alternating);
     /* BoundedMemo moves the entry to the back of its queue after a
        switch. That costs 31–33 calls here, independent of program size.
        A constant miss on every switch also passes both spread checks. */
-    List.iter(hits, ~f=((immediate, alternating)) =>
+    List.iter(hits, ~f=((_, immediate, alternating)) =>
       within_budget(
         name ++ " after switching editors",
         ~what=Calls,
@@ -1653,13 +1677,14 @@ let other_memos_among_others_test = () => {
       )
     );
   };
-  check_table("MakeTerm.go", ((_, seg, _)) => ignore(MakeTerm.go(seg)));
-  check_table("MakeTerm.from_zip_for_sem_with_completion", ((z, _, _)) =>
+  let segment = z => Zipper.unselect_and_zip(z);
+  check_table("MakeTerm.go", segment, seg => ignore(MakeTerm.go(seg)));
+  check_table("MakeTerm.from_zip_for_sem_with_completion", Fn.id, z =>
     ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp))
   );
-  check_table("Measured.of_program_segment", measure);
-  check_table("CanonicalCompletion.for_editor", complete);
-  check_table("Statics.mk", statics);
+  check_table("Measured.of_program_segment", segment, measure);
+  check_table("CanonicalCompletion.for_editor", segment, complete);
+  check_table("Statics.mk", z => MakeTerm.go(segment(z)).term, statics);
 };
 
 /* After its last read, the first a is no longer a dependency of
