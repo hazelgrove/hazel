@@ -1296,6 +1296,23 @@ let static_error_tests = (
   "AgentTools.StaticErrorRejection",
   List.map(Test_DefForm.def_families, ~f=checks_continuation)
   @ [
+    test_case(
+      "body replacement checks the code before a trailing theorem",
+      `Quick,
+      () => {
+        let code = "let a = 1 in a";
+        check_rendered(
+          "a new binding can shadow the original",
+          "let a = 1 in let a = 2 in a",
+          apply_and_render(code, Update(Body, "a", "let a = 2 in a")),
+        );
+        expect_composition_failure(
+          code,
+          Update(Body, "a", "true + 1; theorem t = true in a"),
+          "ill-typed first expression",
+        );
+      },
+    ),
     test_case("update_definition rejects type mismatch", `Quick, () => {
       expect_composition_failure(
         "let a : Int = 1 in a + 1",

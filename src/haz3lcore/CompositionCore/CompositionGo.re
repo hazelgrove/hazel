@@ -1303,7 +1303,10 @@ module Local = {
               ~edit_action=e,
               ~initial_node=Some(initial_node),
               ~initial_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              /* Replacing the body preserves the binding tile. The new
+                 body may shadow its name or end at a different binding. */
+              ~new_node=
+                HighLevelNodeMap.find(new_node_map, id_of(initial_node)),
               ~new_info_map,
             )
           ) {
