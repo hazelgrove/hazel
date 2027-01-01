@@ -210,6 +210,33 @@ let shown_result = (m: History.Model.t): option(Zipper.t) =>
   | None => None
   };
 
+let evaluate_program =
+    (~settings: Language.CoreSettings.t, ~prev, statics: CachedStatics.t)
+    : Language.ProgramResult.t(Language.ProgramResult.inner) => {
+  let eval_info_map =
+    Language.EvalInfo.of_info_map(
+      ~targets=statics.targets,
+      ~probe_all=settings.probe_all,
+      statics.info_map,
+    );
+  switch (
+    Language.Evaluator.evaluate_and_limit(
+      ~step_limit=20_000,
+      ~prev,
+      ~eval_info=eval_info_map,
+      ~env=Language.Builtins.env_init,
+      statics.elaborated,
+    )
+  ) {
+  | LimitedCompleted((result, state)) =>
+    ResultOk({
+      result,
+      state: Language.EvaluatorState.clear_transient(state),
+    })
+  | StepLimitExceeded => ResultFail(Timeout)
+  };
+};
+
 let eval_result_of_scratch =
     (m: History.Model.t)
     : option(Language.ProgramResult.t(Language.ProgramResult.inner)) =>
@@ -220,28 +247,7 @@ let eval_result_of_scratch =
       let statics = CodeEditable.Model.get_statics(cell.editor);
       let prev =
         cell.result.incr_eval |> Util.Calc.get_saved(Language.IncrEval.empty);
-      let eval_info_map =
-        Language.EvalInfo.of_info_map(
-          ~targets=statics.targets,
-          ~probe_all=settings.probe_all,
-          statics.info_map,
-        );
-      switch (
-        Language.Evaluator.evaluate_and_limit(
-          ~step_limit=20_000,
-          ~prev,
-          ~eval_info=eval_info_map,
-          ~env=Language.Builtins.env_init,
-          statics.elaborated,
-        )
-      ) {
-      | LimitedCompleted((result, state)) =>
-        ResultOk({
-          result,
-          state: Language.EvaluatorState.clear_transient(state),
-        })
-      | StepLimitExceeded => ResultFail(Timeout)
-      };
+      evaluate_program(~settings, ~prev, statics);
     },
   );
 
