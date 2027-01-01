@@ -19,11 +19,21 @@ let tests = (
       "abstract signature members compare by name",
       `Quick,
       () => {
+        let member = t => Language.Sig.fresh(SigType(TPat.var(t), None));
         let s = t =>
           Typ.sig_([
-            Language.Sig.fresh(SigType(TPat.var(t), None)),
+            member(t),
             Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var(t))),
           ]);
+        check(
+          bool,
+          "{ type T } !== { type U }",
+          false,
+          Equality.semantic.typ(
+            Typ.sig_([member("T")]),
+            Typ.sig_([member("U")]),
+          ),
+        );
         check(
           bool,
           "{ type T; let x : T } === { type T; let x : T }",
