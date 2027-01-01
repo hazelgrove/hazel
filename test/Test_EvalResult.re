@@ -515,7 +515,13 @@ module IncrementalSetting = {
     let request = ref(None);
     ignore(
       calculate(
-        ~queue_worker=Some(r => request := Some(r)),
+        ~queue_worker=
+          Some(
+            r => {
+              request := Some(r);
+              Web.WorkerClient.new_request_id();
+            },
+          ),
         ~incremental_eval,
         model,
         term,
