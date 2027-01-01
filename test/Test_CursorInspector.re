@@ -1239,6 +1239,20 @@ let module_self_reference = () => {
       "module M = { let f = fun n -> case n | M.A x => 1 end } in M",
     ),
   );
+  /* A misplaced expression or pattern keeps its own errors alongside
+     the error on the label or theorem name that hosts it. */
+  List.iter(
+    [
+      ("(M.x = 1)", "Invalid label"),
+      ("fun n -> case n | (M.A = x) => 1 end", "Invalid label"),
+      ("theorem M.A = true in 1", "Not a valid theorem name"),
+    ],
+    ~f=((body, error)) => {
+      let code = "module M = { let f = " ++ body ++ " } in M";
+      Test_ErrorPrint.check_has(code, error);
+      Test_ErrorPrint.check_has(code, "Module M is out of scope");
+    },
+  );
   let outer = "module M = { let x = 1 } in module M = { let x = M.x } in M";
   check(bool, outer, false, List.exists(infos(outer), ~f=Info.is_error));
   let other = "module M = { let x = N.x } in M";
