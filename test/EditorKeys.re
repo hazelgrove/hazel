@@ -97,6 +97,8 @@ let moves =
       fun
       | Move((Start | End | Line(_) | Vertical(_) | Local(_)) as m) =>
         Some(m)
+      /* The text field models just these motions. Any other command
+         needs its own reference rule before it can enter this pool. */
       | _ => None,
   );
 let deletes =
