@@ -243,13 +243,14 @@ let presented_here =
         InfoPat({ user_term: { term: Var(_), _ }, _ })
       ) as name,
     ) as ci =>
-    /* Several IDs can lead to the same pattern info. Follow the name's
-       recorded ancestors once, even if a wrapper points back to itself. */
+    /* Closing a pattern inside an unfinished label can give nested
+       wrappers the same id. Following parent pointers can then visit
+       one wrapper forever. Consume the name's finite path instead. */
     let rec declaration = (id, ancestors) =>
       switch (ancestors) {
       | [] => ci
-      | [next, ...rest] =>
-        switch (Id.Map.find(info_map, next)) {
+      | [parent_id, ...rest] =>
+        switch (Id.Map.find(info_map, parent_id)) {
         | Some(
             (
               InfoMPat({ user_term: { term: Asc(_), _ }, _ }) |
