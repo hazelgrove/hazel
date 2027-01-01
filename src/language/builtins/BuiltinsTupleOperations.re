@@ -54,7 +54,7 @@ let without_field = (name: LabeledTuple.label, row: Typ.t): Typ.t => {
     )
       ? Some() : None;
   let without =
-    switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+    switch (Typ.tuple_type(Ctx.empty, row)) {
     | Entries(entries) => ListUtil.find_with_rest(is_field, entries)
     | MayBeTuple
     | NoTuple => None
@@ -192,7 +192,13 @@ let builtins: list(BuiltinsUtil.fn) = [
           elems,
         );
 
-      Some(Exp.to_tuple(tuple_entries));
+      /* No tuple has a label twice. The call stays as it is, as for a label
+         that is no string: neither value is to be lost. */
+      List.exists(
+        tuple_entries,
+        ~f=TupleEntry.has_repeated_label(tuple_entries),
+      )
+        ? None : Some(Exp.to_tuple(tuple_entries));
     },
     custom_statics: None,
   },

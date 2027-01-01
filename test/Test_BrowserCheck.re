@@ -597,8 +597,9 @@ let prebundle_harness =
   var window = { __hazelBrowserBlocked: true };
   var document = { activeElement: null };
   |}
-  ++ marker
-  ++ {|
+  ++ marker;
+
+let shortcut_scenario = {|
   var ctrlK = {
     key: "k", ctrlKey: true, target: { tagName: "BODY" },
     composedPath: function () { return []; },
@@ -622,14 +623,18 @@ let prebundle_source = (): string =>
     read_file(repo_path("src/web/www/prebundle.js")),
   );
 
-let shortcuts_wait_for_the_modal = () => {
-  let full = splice(prebundle_harness, prebundle_source());
+let run_prebundle = scenario => {
+  let full = splice(prebundle_harness, prebundle_source()) ++ scenario;
   let f =
     Js.Unsafe.new_obj(
       Js.Unsafe.eval_string("Function"),
       [|Js.Unsafe.inject(Js.string(full))|],
     );
-  let out = Js.Unsafe.fun_call(f, [||]);
+  Js.Unsafe.fun_call(f, [||]);
+};
+
+let shortcuts_wait_for_the_modal = () => {
+  let out = run_prebundle(shortcut_scenario);
   check(
     bool,
     "Ctrl+K filtered out under the modal",
@@ -653,6 +658,164 @@ let shortcuts_wait_for_the_modal = () => {
     "palette opens once dismissed",
     1,
     Js.Unsafe.get(out, "freeOpens"),
+  );
+};
+
+let rule_palette = () =>
+  run_prebundle(
+    {|
+    window.__hazelBrowserBlocked = false;
+    Object.setPrototypeOf(NinjaKeys.prototype, {
+      update() { this._selected = this.data.find(a => a.id === this.idToSelect); }
+    });
+    const palette = new NinjaKeys();
+    palette.render = function(id) {
+      this.idToSelect = id;
+      this.update(new Map());
+    };
+    return palette;
+  |},
+  );
+
+/* Only confirmation can edit the proof. Check the actual page update, even
+   if the user has switched away from the derivation since opening it. */
+let check_preview_redraw = (action: Web.Globals.Action.t) => {
+  let page = Test_Undo.mk_model().current;
+  let update =
+    Web.Page.Update.update_global(
+      ~globals=page.globals,
+      ~import_log=_ => fail("unexpected import"),
+      ~schedule_action=_ => fail("unexpected action"),
+      action,
+      page,
+    );
+  check(bool, "edit", false, update.is_edit);
+  check(bool, "undo entry", false, update.historic);
+  check(bool, "log entry", false, update.logged);
+  check(bool, "recalculate", false, update.recalculate);
+  check(string, "scroll", "Never", Web.Updated.show_scroll(update.scroll));
+};
+
+let with_rule_palette = (~on_redraw, f) => {
+  let palette = rule_palette();
+  let inject_global = (action: Web.Globals.Action.t) =>
+    switch (action) {
+    | Redraw => Ui_effect.of_sync_fun(on_redraw, action)
+    /* Only Redraw is permitted here. Any other action, including a future
+       one, would violate the preview’s redraw-only contract. */
+    | _ => fail("preview should only request a page redraw")
+    };
+  let open_rules = rule_set =>
+    Web.DerivationExerciseMode.NinjaKeys.open_command_palette(
+      ~rule_set,
+      ~pos=Trees(0, Value),
+      ~inject=_ => fail("preview sent an editor action"),
+      ~inject_global,
+    );
+  let render = (id): unit =>
+    Js.Unsafe.meth_call(
+      palette,
+      "render",
+      [|Js.Unsafe.inject(Js.string(id))|],
+    );
+  let close = (): unit => Js.Unsafe.meth_call(palette, "close", [||]);
+  FakePage.with_props(
+    FakePage.document(),
+    [("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => palette)))],
+    () =>
+    f(open_rules, render, close)
+  );
+};
+
+let all_rule_previews = () => {
+  Language.(
+    with_rule_palette(
+      ~on_redraw=_ => (),
+      (open_rules, render, _) =>
+        List.iter(
+          RuleImage.all_of_rule_set,
+          ~f=rule_set => {
+            open_rules(rule_set);
+            List.iter(
+              RuleImage.all,
+              ~f=image => {
+                let id = RuleImage.sexp_of_t(image) |> Sexplib.Sexp.to_string;
+                render(id);
+                check(
+                  option(string),
+                  RuleImage.show_rule_set(rule_set) ++ " " ++ id,
+                  Option.map(
+                    RuleImage.to_rule(rule_set, image),
+                    ~f=Rule.show,
+                  ),
+                  Option.map(
+                    Web.DerivationExerciseMode.NinjaKeys.active_rule(),
+                    ~f=Rule.show,
+                  ),
+                );
+              },
+            );
+          },
+        ),
+    )
+  );
+};
+
+let quiet_preview = () => {
+  let redraws = ref([]);
+  with_rule_palette(
+    ~on_redraw=action => redraws := [action, ...redraws^],
+    (open_rules, render, _) => {
+      open_rules(PropositionalLogic);
+      render("Assumption");
+      render("And_I");
+    },
+  );
+  check(int, "two redraws", 2, List.length(redraws^));
+  List.iter(redraws^, ~f=check_preview_redraw);
+};
+
+/* The label alone cannot distinguish the ALFA and RecursiveALFA versions
+   of T_LetAnn. Only the latter has a type-validity premise. */
+let preview_follows_selection = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let globals = Web.Globals.Model.init();
+  let redraws = ref([]);
+  let on_redraw = _ => {
+    let view = Web.HoverRuleSpec.view(~globals) |> H.unsafe_convert_exn;
+    let labels =
+      H.select(view, ~selector=".deduction-label")
+      |> List.map(~f=H.inner_text);
+    let premises =
+      H.select(view, ~selector=".deduction-prems > .drv-explainthis");
+    redraws := [(labels, List.length(premises)), ...redraws^];
+  };
+  with_rule_palette(
+    ~on_redraw,
+    (open_rules, render, close) => {
+      let expect = (name, id, labels, count) => {
+        redraws := [];
+        render(id);
+        check(
+          list(pair(list(string), int)),
+          name,
+          [(labels, count)],
+          redraws^,
+        );
+      };
+      open_rules(PropositionalLogic);
+      expect("arrow to conjunction", "And_I", ["∧-I"], 2);
+      expect("no matches", "", [], 0);
+      expect("first result", "Assumption", ["Asm."], 0);
+      open_rules(ALFA);
+      expect("ALFA", "T_LetAnn", ["T-LetAnn"], 2);
+      open_rules(RecursiveALFA);
+      expect("RecursiveALFA", "T_LetAnn", ["T-LetAnn"], 3);
+      open_rules(ALFA);
+      expect("back to ALFA", "T_LetAnn", ["T-LetAnn"], 2);
+      close();
+      expect("closed with a selected action", "T_LetAnn", [], 0);
+    },
   );
 };
 
@@ -784,6 +947,21 @@ let tests = [
         "prebundle.js: shortcuts wait for the modal",
         `Quick,
         shortcuts_wait_for_the_modal,
+      ),
+      test_case(
+        "every preview agrees with rule resolution",
+        `Quick,
+        all_rule_previews,
+      ),
+      test_case(
+        "rule preview follows the visible selection",
+        `Quick,
+        preview_follows_selection,
+      ),
+      test_case(
+        "preview redraws leave the proof alone",
+        `Quick,
+        quiet_preview,
       ),
       test_case(
         "when_browser_ready: waiting gate",

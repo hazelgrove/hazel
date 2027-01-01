@@ -45,7 +45,7 @@
      arguments and goes into no part that is not on the way to the head. Typ.head,
      last_call, folded and get_sum_constructors, MatchedTyp and
      ConstructorStaticsHelpers ask it. What is made of the answer for reading is a
-     type again, kept for each scope (Typ.normal_forms_in). Finding the kind of an
+     type again, kept for each scope (TypNormal.normal_forms_in). Finding the kind of an
      application also takes the kinds of all its arguments.
    - All parts of a type, reduced, each part once for each of its arguments:
      Definition.needs, obstacle and hides, and Question.
@@ -118,14 +118,17 @@ let with_entries:
 
 /* The free variables of [ty], each once, in the order in which they first occur:
    type variables, and the values that root its paths (`m` in `m.T`). A binding is
-   named by its site, so one name never means both. The items of a signature as
-   written scope sequentially; the members of a closed one bind nothing.
+   named by its site, so one name never means both. In a written signature a type
+   equation can also use later types. Closed members bind nothing.
 
    With [types_only], just those that are types themselves, which can be
    quantified: not the type function `f` in `f(a)` and the module `m` in `m.t`,
    nor any in a type that is displayed as `?` (Typ.ill_kinded). */
 let free_vars:
   (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
+
+/* The free type names including callees, excluding value path roots. */
+let type_dependencies: t => list(TyVar.t);
 
 /* Those of the type of a thing that has ended, and of all that is known of it. */
 let free_vars_of_ended: Grammar.hidden(IdTagged.IdTag.t) => list(TyVar.t);

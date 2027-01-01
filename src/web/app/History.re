@@ -22,15 +22,21 @@ module Model = {
   let equal = phys_equal;
 
   let load = () => {
-    current: Page.Store.load(),
-    undo_stack: [],
-    redo_stack: [],
+    Haz3lcore.CachedStatics.Walks.reset();
+    {
+      current: Page.Store.load(),
+      undo_stack: [],
+      redo_stack: [],
+    };
   };
 
   let reset = () => {
-    current: Page.Model.reset(),
-    undo_stack: [],
-    redo_stack: [],
+    Haz3lcore.CachedStatics.Walks.reset();
+    {
+      current: Page.Model.reset(),
+      undo_stack: [],
+      redo_stack: [],
+    };
   };
 };
 
@@ -39,6 +45,7 @@ module Update = {
 
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
+    Haz3lcore.CachedStatics.Walks.reset();
     SampleAnchor.restore_focus();
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);

@@ -136,16 +136,27 @@ let rec evaluate =
    * its place (EvalInfo.find_opt). Keep the last projection through
    * administrative steps; project checks the actual change of scope before
    * extending it. */
-  let (program, parent) =
+  let (program, parent, ascribed) =
     if (in_place) {
       switch (EvalInfo.find_opt(expr_id, eval_info)) {
       | Some(program) =>
-        let projected = IncrEval.project(~parent, reuse_map, program.co_ctx);
-        (Some((program, projected)), Some(projected));
-      | None => (None, parent)
+        let projected =
+          IncrEval.project(~parent, reuse_map, program.co_ctx.uses);
+        /* A push can replace the type at the inner cast's id without
+           a step there. Use the same cache key as for an explicit
+           ascription step (Transition.pushed_ascription). */
+        let ascribed =
+          switch (exp.term, program.program_term.term) {
+          | (Asc(_, ty), Asc(_, written)) when !phys_equal(ty, written) =>
+            Some(ty)
+          /* Only a replaced ascription adds a type without a step. */
+          | _ => ascribed
+          };
+        (Some((program, projected)), Some(projected), ascribed);
+      | None => (None, parent, ascribed)
       };
     } else {
-      (None, None);
+      (None, None, ascribed);
     };
   /* Outbox publication keys only on proper program nodes.
    * Administrative/stepped intermediates never publish: doing so either
@@ -512,6 +523,7 @@ let prepare_evaluation =
       d: DHExp.t,
     )
     : (unit => EvaluatorState.t, Trampoline.t(DHExp.t)) => {
+  TypHash.start_over();
   /* The reuse map is only ever consumed by reuse_check or by incr-entry
    * snapshots, both of which need statics in eval_info (reuse_check also
    * needs a non-empty prev). When neither can fire — e.g. `hazel run`,

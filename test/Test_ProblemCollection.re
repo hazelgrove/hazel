@@ -341,32 +341,35 @@ let static_error_inside_fold = () => {
   );
 };
 
-/* The parentheses directly around a marked tuple are drawn with its mark. */
-let tuple_mark_drawn_over_parens = (src: string, ()) => {
-  let editor = editor_of_src(src);
-  let statics = statics_of_editor(editor);
+let tuples = (editor: Haz3lcore.Editor.Model.t) => {
   let exp =
     Haz3lcore.MakeTerm.from_zip_for_sem(editor.state.zipper, ~root=Exp).term;
-  let found = ref(None);
+  let found = ref([]);
   let _ =
     Language.Exp.map_term(
       ~f_exp=
         (cont, e) => {
           switch (Language.Exp.term_of(e)) {
-          | Parens({ term: Tuple(_), _ } as tuple) when found^ == None =>
+          | Parens({ term: Tuple(_), _ } as tuple) =>
             found :=
-              Some((Language.Exp.rep_id(e), Language.Exp.rep_id(tuple)))
+              [
+                (Language.Exp.rep_id(e), Language.Exp.rep_id(tuple)),
+                ...found^,
+              ]
           | _ => ()
           };
           cont(e);
         },
       exp,
     );
-  let (parens_id, tuple_id) =
-    switch (found^) {
-    | Some(ids) => ids
-    | None => fail("no parenthesized tuple")
-    };
+  List.rev(found^);
+};
+
+/* The parentheses directly around a marked tuple are drawn with its mark. */
+let tuple_mark_drawn_over_parens = (src: string, ()) => {
+  let editor = editor_of_src(src);
+  let statics = statics_of_editor(editor);
+  let (parens_id, tuple_id) = List.hd_exn(tuples(editor));
   check(
     list(string),
     "marked",
@@ -523,6 +526,50 @@ let semi_arm_inside_fold = () =>
   );
 
 /* ---------- ProblemCollection.make tests ---------- */
+
+let sidebar_rows = (~cursor=Web.Cursor.empty, collection, selector) => {
+  Virtual_dom_test_helpers.Node_helpers.(
+    Web.ProblemSidebar.view(
+      ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+      ~cursor,
+      ~collection,
+    )
+    |> unsafe_convert_exn
+    |> select(~selector)
+  );
+};
+
+/* The badge counts the rows the panel will list, even for shared editors. */
+let badge_matches_rows = () => {
+  let unused = source_from_string("let x = 1 in 2");
+  let wrong = source_from_string("1 + true");
+  let group = sources =>
+    ProblemCollection.{
+      label: None,
+      sources,
+    };
+  List.iter(
+    [true, false],
+    ~f=display_warnings => {
+      let (badge, panel) =
+        ProblemCollection.prepare(
+          ~display_warnings,
+          [group([unused, wrong]), group([wrong, unused])],
+        );
+      check(bool, "count before locating", false, Lazy.is_val(panel));
+      let count = cat => List.Assoc.find_exn(badge, cat, ~equal=Poly.equal);
+      check(int, "one static error", 1, count(Static));
+      check(int, "show unused", display_warnings ? 1 : 0, count(Warning));
+      let listed = sidebar_rows(Lazy.force(panel), ".problem-row");
+      check(
+        int,
+        "badge counts the listed rows",
+        List.length(listed),
+        total_count(badge),
+      );
+    },
+  );
+};
 
 let make_empty_inputs = () => {
   let coll = ProblemCollection.make(~display_warnings=true, []);
@@ -845,6 +892,7 @@ let highest_decides = (sort: Language.Sort.t, ()) => {
   check_syntax_error(sort, [IsMulti, TypParseFailure], false);
   check_syntax_error(sort, [Redundant], false);
   check_syntax_error(sort, [CtrPatMissingArg("B")], false);
+  check_syntax_error(sort, [CtrExtraArg("B")], false);
   /* A higher-ranked static error hides the bad token. */
   check_syntax_error(sort, [BadToken("?"), Free("x")], false);
 };
@@ -1044,7 +1092,43 @@ let collect_cases = [
   ),
 ];
 
+/* In the definition, in a member and in the body, the tuple's
+   nearest written ancestor is the parenthesis found in the term. */
+let parens_of_an_item = () => {
+  let z =
+    AtOnce.zipper(
+      "let a = (1, 2) in\nmodule M = {\n  let b = (3, 4)\n} in\n(a, M.b)",
+    );
+  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+  let info_map = statics_of_editor(editor).info_map;
+  let pairs = tuples(editor);
+  check(int, "tuples in parentheses", 3, List.length(pairs));
+  List.iter(
+    pairs,
+    ~f=((parens, id)) => {
+      let info = Haz3lcore.Id.Map.find_exn(info_map, id);
+      check(
+        bool,
+        "full ancestors",
+        true,
+        List.hd(Language.Info.ancestors_of(info)) == Some(parens),
+      );
+      check(
+        bool,
+        "nearest",
+        true,
+        Haz3lcore.ErrorSites.enclosing_parens(~info_map, id) == Some(parens),
+      );
+    },
+  );
+};
+
 let nearest_measured_id_cases = [
+  test_case(
+    "tuple marks agree with the full ancestors",
+    `Quick,
+    parens_of_an_item,
+  ),
   test_case(
     "nearest_measured_id returns self for measured id",
     `Quick,
@@ -1106,6 +1190,7 @@ let nearest_measured_id_cases = [
 ];
 
 let make_cases = [
+  test_case("badge counts the listed rows", `Quick, badge_matches_rows),
   test_case("make: empty inputs", `Quick, make_empty_inputs),
   test_case(
     "make: counts each error inside one fold",
@@ -1257,20 +1342,15 @@ let test_active_row = () =>
           ],
         );
       let active =
-        Web.ProblemSidebar.view(
-          ~globals=
-            Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+        sidebar_rows(
           ~cursor={
             ...Web.Cursor.empty,
             info: Haz3lcore.Indicated.ci_of(z, statics.info_map),
             inspected: Haz3lcore.Indicated.presented_ci(z, statics.info_map),
           },
-          ~collection,
-        )
-        |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
-        |> Virtual_dom_test_helpers.Node_helpers.select(
-             ~selector=".problem-row.active",
-           );
+          collection,
+          ".problem-row.active",
+        );
       check(int, marked, expected, List.length(active));
     },
   );
@@ -1288,26 +1368,20 @@ let check_row_statuses = (~rows=".problem-row", code, expected) => {
         },
       ],
     );
-  open Virtual_dom_test_helpers.Node_helpers;
-  let sidebar =
-    Web.ProblemSidebar.view(
-      ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
-      ~cursor=Web.Cursor.empty,
-      ~collection,
+  Virtual_dom_test_helpers.Node_helpers.(
+    check(
+      list(string),
+      code,
+      expected,
+      sidebar_rows(collection, rows ++ " > .status")
+      |> List.map(~f=node =>
+           inner_text(node)
+           |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+           |> String.split_on_chars(~on=[' ', '\n', '\t'])
+           |> List.filter(~f=word => !String.is_empty(word))
+           |> String.concat(~sep=" ")
+         ),
     )
-    |> unsafe_convert_exn;
-  check(
-    list(string),
-    code,
-    expected,
-    select(sidebar, ~selector=rows ++ " > .status")
-    |> List.map(~f=node =>
-         inner_text(node)
-         |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
-         |> String.split_on_chars(~on=[' ', '\n', '\t'])
-         |> List.filter(~f=word => !String.is_empty(word))
-         |> String.concat(~sep=" ")
-       ),
   );
 };
 

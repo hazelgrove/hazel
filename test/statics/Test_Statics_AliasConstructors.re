@@ -146,7 +146,7 @@ let rows: list((string, string, expected)) = [
     "module M = { type L(a) = + E + C(a, L(a)) } in type a = M.L in let x : a(Int) = C(1, E) in C(true, E)",
     Fits,
   ),
-  ("a loop", "type T = T in A", Undefined(["A"])),
+  ("a loop", "type T = rec t -> t in A", Undefined(["A"])),
   ("a loop of families", "type T(a) = T in A", Undefined(["A"])),
   (
     "a recursive abstraction with a missing parameter gives no constructors",
