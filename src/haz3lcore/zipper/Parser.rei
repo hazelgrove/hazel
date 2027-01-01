@@ -7,10 +7,19 @@ let boundary_merges: (string, Zipper.t) => bool;
 /* The keys to type at once, and those after them: a pasted name before existing
    code is typed whole, as is more of a string, a comment or a quoted label. */
 let next_keys: (Zipper.t, list(string)) => (list(string), list(string));
-/* Whether the next of these keys is to be typed apart from what is before it. It
-   is after the end of an operand that it would go on with: a quote after a closed
-   string opens the next one. And in a file, so is a trigger after a name. */
-let is_apart: (~loading: bool, ~last: string, Zipper.t, list(string)) => bool;
+/* Type the next run and settle triggers with the same file boundaries
+   whether or not the reader keeps the whole program at the caret. */
+let type_run:
+  (
+    ~uncut: unit => bool,
+    ~loading: bool,
+    ~last: string,
+    Zipper.t,
+    list(string),
+    (list(string), list(string)),
+    ~root: Sort.t
+  ) =>
+  option(Zipper.t);
 /* What the pastes below leave is not settled: see Settle. */
 let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* Type the text. It is settled, also before if `was` is given: the settled code

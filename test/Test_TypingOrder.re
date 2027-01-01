@@ -483,12 +483,13 @@ let typed_zipper =
         | Outer => Parser.next_keys(z, keys)
         | Inner(_) => ([key], others)
         };
-      Settle.type_text(
+      Parser.type_run(
+        ~uncut=() => true,
         ~loading,
-        ~auto_indent=false,
-        ~apart=Parser.is_apart(~loading, ~last, z, keys),
-        [String.concat(run)],
+        ~last,
         z,
+        keys,
+        (run, rest),
         ~root,
       )
       |> Option.bind(~f=z => type_keys(~last=List.last_exn(run), z, rest));

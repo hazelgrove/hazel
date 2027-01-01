@@ -222,9 +222,200 @@ let reads_what_is_written =
     },
   );
 
+/* A probe of several entries occupies one slot. Its printed boundary
+   encloses those entries, and survives the next load. */
+let tuple_probe_keeps_its_slot = ((source, grouped)) => {
+  let fast = text =>
+    switch (PersistentZipper.fast_load(~root=Exp, text)) {
+    | Ok((_, z)) => z
+    | Error(why) => fail(text ++ " did not load fast: " ++ why)
+    };
+  let expected = fast(grouped);
+  let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let same = z =>
+    String.equal(Printer.of_zipper(z), grouped)
+    && Language.Equality.syntactic.exp(term(expected), term(z));
+  same(fast(source))
+  && same(
+       Parser.to_zipper(~root=Exp, ~loading=true, source) |> Option.value_exn,
+     )
+  && same(expected)
+  || QCheck.Test.fail_reportf(
+       "tuple_probe_keeps_its_slot: %s, expected %s",
+       source,
+       grouped,
+     );
+};
+
+/* Pasting a bare trigger in an empty slot retains its pin and both entries. */
+let paste_keeps_two_entries = ((place, source, grouped)) => {
+  let z =
+    Test_Editing.perform(
+      Test_Editing.parse_zipper(place("¦")),
+      [Paste(source)],
+    );
+  let two =
+    switch (MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
+    | Parens({ term: Tuple([_, _]), _ })
+    | Ap(Forward, _, { term: Tuple([_, _]), _ })
+    | ListLit(([_, _], _)) => true
+    | _ => false
+    };
+  two
+  && String.equal(Printer.of_zipper(z), place(grouped))
+  || QCheck.Test.fail_reportf(
+       "paste_keeps_two_entries: %s became %s",
+       place(source),
+       Printer.of_zipper(z),
+     );
+};
+
+/* Setting the first entry aside must not turn the probe into a whole file. */
+let cut_keeps_tuple = ((_, _, _, source, _)) =>
+  Test_ParserPieces.reads_as_typed(~root=Exp, ~loading=true, "1, " ++ source);
+
+/* Fast loading and typing agree on where a probe at the start of a file ends. */
+let tuple_probe_boundary =
+    ((lead_src, lead_out), (trail_src, trail_out), source, grouped) =>
+  List.for_all(
+    [
+      (lead_src ++ source ++ trail_src, lead_out ++ source ++ trail_out),
+      (
+        lead_src ++ source ++ trail_src ++ "+3",
+        lead_out ++ grouped ++ trail_out ++ "+3",
+      ),
+    ],
+    ~f=((text, _) as pair) =>
+    tuple_probe_keeps_its_slot(pair)
+    && Test_ParserPieces.recovers_as_a_file(text)
+    || QCheck.Test.fail_reportf("tuple_probe_boundary: %s", text)
+  );
+
+let trivia = {
+  open QCheck.Gen;
+  let atom =
+    oneof_list([(" ", " "), ("\t", " "), ("\n", "\n"), ("#c#", "#c#")]);
+  let+ parts = list_size(int_range(0, 3), atom);
+  (
+    String.concat(List.map(parts, ~f=fst)),
+    String.concat(List.map(parts, ~f=snd)),
+  );
+};
+
+let tuple_probes = {
+  open QCheck.Gen;
+  let gen = {
+    let* leading = trivia;
+    let* trailing = trivia;
+    let* entries = list_size(int_range(2, 5), int_range(0, 100));
+    let* left = bool;
+    let* (before, after) =
+      oneof_list([("(", ")"), ("[", "]"), ("f(", ")")]);
+    let+ kind = oneof_list(["^^probe", "^^statics"]);
+    let tuple =
+      String.concat(~sep=", ", List.map(entries, ~f=Int.to_string));
+    let place = x => before ++ (left ? x ++ ", 3" : "3, " ++ x) ++ after;
+    let mark = x => kind ++ "(" ++ x ++ ")";
+    (leading, trailing, place, mark(tuple), mark("(" ++ tuple ++ ")"));
+  };
+  QCheck.make(
+    ~print=
+      (((lead, _), (trail, _), place, source, _)) =>
+        Printf.sprintf("%S | %s", lead ++ source ++ trail, place(source)),
+    gen,
+  );
+};
+
 let tests = (
   "FastParse",
-  [
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=60,
+    "tuple_probe_boundary, tuple_probe_keeps_its_slot and paste_keeps_two_entries",
+    tuple_probes,
+    ((leading, trailing, place, source, grouped)) =>
+    tuple_probe_boundary(leading, trailing, source, grouped)
+    && tuple_probe_keeps_its_slot((place(source), place(grouped)))
+    && paste_keeps_two_entries((place, source, grouped))
+  )
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=20,
+      "cut_keeps_tuple",
+      tuple_probes,
+      cut_keeps_tuple,
+    )
+  @ [
+    test_case("a probe inside or around a fold shows its sample", `Quick, () =>
+      List.iter(
+        [
+          ("^^fold(^^probe(1,2))", "^^fold(⟦(1,2)⟧)     ≡ (1, 2)"),
+          ("^^fold(^^probe((1,2)))", "^^fold(⟦(1,2)⟧)     ≡ (1, 2)"),
+          ("^^probe(^^fold(1))", "⟦^^fold(1)⟧     ≡ 1"),
+          ("^^fold(^^probe(1,\n2))", "^^fold(⟦(1,\n2)⟧)     ≡ (1, 2)"),
+        ],
+        ~f=((text, expected)) =>
+        switch (PersistentZipper.fast_load(~root=Exp, text)) {
+        | Error(why) => fail(why)
+        | Ok((_, z)) =>
+          check(string, text, expected, Test_Editing.shown_probes(z))
+        }
+      )
+    ),
+    test_case(
+      "a collapsed fold hides inner probes and keeps an outer probe",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("^^fold(^^probe(1,2))", {|⋱|}),
+          ("^^probe(^^fold(1))", {|⟦⋱⟧     ≡ 1|}),
+          ("^^probe(^^fold(^^probe(1,2)))", {|⟦⋱⟧     ≡ (1, 2)|}),
+        ],
+        ~f=((text, expected)) =>
+        switch (PersistentZipper.fast_load(~root=Exp, text)) {
+        | Error(why) => fail(why)
+        | Ok((_, z)) =>
+          check(
+            string,
+            text,
+            expected,
+            Test_Editing.shown_probes(
+              ~projector_to_segment=CompositionView.Local.projector_to_segment,
+              z,
+            ),
+          )
+        }
+      )
+    ),
+    test_case(
+      "a bare tuple probe loads at the root and in patterns and types",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("^^probe(1, 2)", "^^probe(1, 2)"),
+          ("^^probe(1,2) ", "^^probe(1,2) "),
+          ("^^probe(1,2)\t", "^^probe(1,2) "),
+          ("^^probe(1,2)\t#c#", "^^probe(1,2) #c#"),
+          (" #c# ^^probe(1,2)", " #c# ^^probe(1,2)"),
+          ("^^probe(1,2)#c#", "^^probe(1,2)#c#"),
+          ("^^probe(1,2)#c#+3", "^^probe((1,2))#c#+3"),
+          ("[^^probe(1, 2), (3, 4)]", "[^^probe((1, 2)), (3, 4)]"),
+          ("(^^probe(a = 1, b = 2), 3)", "(^^probe((a = 1, b = 2)), 3)"),
+          (
+            "let (^^probe(x, y), z) = t in z",
+            "let (^^probe((x, y)), z) = t in z",
+          ),
+          (
+            "v : (^^statics(Int, Bool), Int)",
+            "v : (^^statics((Int, Bool)), Int)",
+          ),
+        ],
+        ~f=pair =>
+        check(bool, fst(pair), true, tuple_probe_keeps_its_slot(pair))
+      )
+    ),
     semantic("nullary module parameter", "module M () = x in x"),
     semantic("last module parameter is empty", "module M(X)() = x in x"),
     semantic("nullary module item", "{ module M() = x }"),

@@ -447,6 +447,18 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
+  /* When measuring the file, a tuple's first entry may itself start
+     with parentheses. Compare the whole run of opening parentheses to
+     distinguish ^^probe((1),2) from ^^probe(((1),2)). */
+  let rec extra_open = (offset, seg: Segment.t) =>
+    switch (List.drop_while(seg, ~f=Piece.is_secondary)) {
+    | [Tile({ children: [child], _ } as t), ..._]
+        when Tile.is_paren_shaped(t) =>
+      peek(offset) != Some("(") || extra_open(offset + 1, child)
+    /* Only a leading pair can continue the run. */
+    | []
+    | [_, ..._] => false
+    };
   /* A chain of nested triggers needs the matching close at every level.
      Index those followed by another close once, only for a file with
      nested refractors whose original positions we are measuring. */
@@ -517,6 +529,16 @@ let weave =
                editor added these grouping parens. Written ones still
                have an opening token in the source. */
             loop(acc, child @ rest)
+          | [Tile({ children: [[Tile(pair)] as arg], _ } as ap), ...rest]
+              when
+                literal_triggers
+                && idx^ > 0
+                && Tile.is_paren_shaped(ap)
+                && trigger_is_refractor(toks[idx^ - 1].text)
+                && extra_open(1, arg) =>
+            /* The editor supplied a pair for the tuple. Measure its ID
+               on the trigger's own parentheses, the only pair written. */
+            loop(List.rev_append(weave_piece(Tile(pair)), acc), rest)
           | [Tile(pt), ...rest]
               when
                 Tile.has_label(pt, ["+"])
@@ -568,19 +590,20 @@ let weave =
     | [_, ..._] when literal_triggers => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
-      /* refractor decoration: consume the trigger, splice the wrapped
-         pieces bare, and record the target for the caller to re-pin */
+      let first = idx^ == 0;
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
+      let (inner, id) =
+        Segment.refractor_target(
+          ~first,
+          ~file_end=() => loading && idx^ == Array.length(toks),
+          inner,
+        );
       targets :=
         [
           (Piece.id(List.hd_exn(inner)), Piece.id(List.last_exn(inner))),
           ...targets^,
         ];
-      refractors :=
-        [
-          (Segment.root_id(Segment.skel(inner), inner), trigger),
-          ...refractors^,
-        ];
+      refractors := [(id, trigger), ...refractors^];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
