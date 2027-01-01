@@ -532,10 +532,19 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   inferred_label: None,
 };
 
-/* The type of a pattern outside of it. What it asks of its own names nothing
-   there can say. */
-let outside_pattern = (~only_type, ~ana=syn, ~ctx, ~inner, ty) =>
-  Path.result(~ctx, ~only_type, ~ana, ~expected=syn, ~typ=ty, Known.nothing).
+/* The type of a part of a list pattern outside of it. What it asks of its own
+   names nothing there can say. A name that had ended before is not its own: it
+   stays, as it is what tells two hidden types apart. */
+let outside_part = (~ctx, ~only_type, ~inner, ty) =>
+  Path.result(
+    ~ctx,
+    ~inner,
+    ~only_type,
+    ~ana=ty,
+    ~expected=syn,
+    ~typ=ty,
+    Known.nothing,
+  ).
     typ(
     Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
   );
@@ -1192,7 +1201,7 @@ and uexp_to_info_map_core =
       )
     | Some(Constructor(_))
     | None =>
-      let ({ annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved) =
+      let { annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved =
         ConstructorStaticsHelpers.resolve(
           ~qualified?,
           ~explicit=
@@ -1340,7 +1349,17 @@ and uexp_to_info_map_core =
   /* The type of a pattern outside of it. What it asks of its own names nothing
      there can say. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
-    outside_pattern(~only_type, ~ctx, ~inner, ty);
+    Path.result(
+      ~ctx,
+      ~only_type,
+      ~ana=syn,
+      ~expected=syn,
+      ~typ=ty,
+      Known.nothing,
+    ).
+      typ(
+      Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty),
+    );
   /* Both a function and a fixpoint bind a pattern. Check what
      leaves it in the body even if the pattern said nothing about
      that type. A dependent annotation already marks the escape. */
@@ -6867,20 +6886,10 @@ and upat_to_info_map =
          runs: work up to the square of the depth of nested list patterns. */
       let refined_mode =
         refine_lists
-          /* Hidden names already present in the element mode came from
-             the scrutinee, outside the pattern. Keep them in scope. */
           ? {
             let tys_first =
               List.map(infos_first, ~f=(info: Info.pat) =>
-                fst(
-                  outside_pattern(
-                    ~only_type,
-                    ~ana=mode,
-                    ~ctx,
-                    ~inner=info.ctx,
-                    info.ty,
-                  ),
-                )
+                fst(outside_part(~ctx, ~only_type, ~inner=info.ctx, info.ty))
               );
             Typ.meet_all(~empty=unknown, ctx, tys_first)
             |> Option.value(~default=mode);
@@ -6989,10 +6998,9 @@ and upat_to_info_map =
              for list alias expansion and conflict checking. */
           let tail_ty =
             fst(
-              outside_pattern(
-                ~only_type,
-                ~ana=inner_ty,
+              outside_part(
                 ~ctx=hd_first.ctx,
+                ~only_type,
                 ~inner=tail.ctx,
                 tail.syn_ty,
               ),
@@ -7008,10 +7016,9 @@ and upat_to_info_map =
       let refined_hd =
         refine_lists
           ? fst(
-              outside_pattern(
-                ~only_type,
-                ~ana=inner_ty,
+              outside_part(
                 ~ctx,
+                ~only_type,
                 ~inner=hd_first.ctx,
                 refined_in_hd,
               ),
@@ -7051,15 +7058,7 @@ and upat_to_info_map =
           : info.constraint_;
       let (free, m) = in_pattern(ctx, hd.ctx, tl.typ_co_ctx, m);
       let tl_syn =
-        fst(
-          outside_pattern(
-            ~only_type,
-            ~ana=inner_ty,
-            ~ctx=hd.ctx,
-            ~inner=tl.ctx,
-            tl.syn_ty,
-          ),
-        );
+        fst(outside_part(~ctx=hd.ctx, ~only_type, ~inner=tl.ctx, tl.syn_ty));
       let elem_syn =
         meet_syn_types(
           hd.ctx,
@@ -7071,17 +7070,7 @@ and upat_to_info_map =
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~rule_ty=List(hd.ty) |> Typ.temp,
         ~syn_ty=
-          List(
-            fst(
-              outside_pattern(
-                ~only_type,
-                ~ana=inner_ty,
-                ~ctx,
-                ~inner=hd.ctx,
-                elem_syn,
-              ),
-            ),
-          )
+          List(fst(outside_part(~ctx, ~only_type, ~inner=hd.ctx, elem_syn)))
           |> Typ.temp,
         ~marks=[],
         ~ctx=tl.ctx,

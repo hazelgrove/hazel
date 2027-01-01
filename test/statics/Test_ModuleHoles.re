@@ -379,6 +379,8 @@ let says = {
     same_module("[v]"),
     other_module("v :: []"),
     same_module("v :: []"),
+    other_module("v :: _"),
+    same_module("v :: _"),
     row(
       "a constructor beside one without an argument",
       s0
