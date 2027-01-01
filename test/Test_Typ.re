@@ -5929,7 +5929,7 @@ module PrecisionLaw = {
      it is with two labels, and for the comparison it is not. */
   let repeats_a_label =
     Typ.somewhere(t =>
-      switch (t.term) {
+      switch (Typ.written_term(t)) {
       | Prod(entries) =>
         List.exists(entries, ~f=TupleEntry.has_repeated_label(entries))
       /* No other form has entries. */
@@ -6080,7 +6080,7 @@ module PrecisionLaw = {
     );
 
   let has_form = (pred, ty) =>
-    Typ.somewhere(t => pred(Typ.term_of(t)), ty);
+    Typ.somewhere(t => pred(Typ.written_term(t)), ty);
 
   let aim_sig = QuickAndSlow.aim(~minimum=10, "contains a signature");
   let aim_rec = QuickAndSlow.aim(~minimum=10, "contains a rec type");
@@ -6285,7 +6285,7 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
     Typ.map_term(
       ~f_typ=
         (continue, t: Typ.t) =>
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Var(x) when String.equal(TyVar.written(x), "Q") => ty
           /* Every other part of the form stays. */
           | _ => continue(t)
@@ -6305,7 +6305,7 @@ module G : S -> S = fun m -> m in let x : ? = ? in x|},
       Typ.map_term(
         ~f_typ=
           (continue, t) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             /* Of the names in a type that was read only these have no place. */
             | Var(x) when Option.is_none(TyVar.site(x)) => t
             /* Any other form is a part. */

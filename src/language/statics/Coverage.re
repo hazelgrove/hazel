@@ -600,7 +600,7 @@ module UnseenPatternList: UnseenPatternList = {
      returning to a recursive definition, even with different arguments. */
   let empty_witness = (ctx, first, head, ctrs) => {
     let rec column = (sites, space, ty, head: Typ.t, ctrs: Ctr.all_ctrs, tail) =>
-      switch (ctrs, head.term) {
+      switch (ctrs, Typ.written_term(head)) {
       /* Whatever the type, an empty map gives find_first_unseen_ctr
          nothing to pick. A wildcard fills just this field, even for an
          open sum whose only variants are unknown. */

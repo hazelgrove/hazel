@@ -98,7 +98,7 @@ let check_poly_placement = (~leaves, k, exp) => {
         },
       ~f_typ=
         (continue, ty) => {
-          switch (ty.term) {
+          switch (Typ.written_term(ty)) {
           | Poly(tp, _) =>
             binders := [Typ.pretty_print_tvar(tp), ...binders^]
           | Var(x) => uses := [TyVar.written(x), ...uses^]

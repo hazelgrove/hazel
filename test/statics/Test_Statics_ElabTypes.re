@@ -453,7 +453,7 @@ let returned = (exports, outside, ty) => {
     let leaves = name => Ctx.TyVarMap.mem(siblings, name) && local(name);
     let reveal =
       TypWalk.once((go, t) =>
-        switch (t.term) {
+        switch (Typ.written_term(t)) {
         | Unknown(Erased(path))
             when Option.exists(Typ.long_path_root(path), ~f=leaves) => path
         | _ => go(t)

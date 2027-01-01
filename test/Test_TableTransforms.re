@@ -140,7 +140,7 @@ let parse_table_tests = {
             Exp.map_term(
               ~f_typ=
                 (continue, ty) => {
-                  switch (ty.term) {
+                  switch (Typ.written_term(ty)) {
                   | Unknown(Hole(Invalid(_))) => found := true
                   /* Only this invalid hole marks failed resolution.
                      The walk still visits every type's children. */
