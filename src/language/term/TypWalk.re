@@ -316,7 +316,24 @@ let as_expression =
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))
     /* `F(?).T`: a hole can be a thing, too. */
     | Unknown(Hole(EmptyHole)) => Ok(wrap(EmptyHole))
-    | _ => Error(p)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | TypeMember(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Deferral
+    | Label(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | Sig(_)
+    | Path(Select(_, TypeStep, _) | Narrow(_) | This) => Error(p)
     };
   };
   go(path);
