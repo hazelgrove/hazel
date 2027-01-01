@@ -298,7 +298,7 @@ let sum_reads_back = (~doubled, text) => {
 let leading_plus = {
   let entries = {
     open QCheck.Gen;
-    let* name = MenhirParser.AST.gen_constructor_ident(~minimal_idents=false);
+    let* name = MenhirParser.AST.gen_constructor_ident;
     let* gap =
       oneof([return(" "), return(""), Test_ParserAgreement.secondary]);
     let* payload =

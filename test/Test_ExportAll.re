@@ -431,10 +431,10 @@ module Persist = ScratchMode.Persist;
 /* The grammar generator supplies the whole body. Vary the final newlines
    and put a folded value under a probe, which that grammar never draws. */
 let prefix = "let a = ^^probe(^^fold(1)) in ";
-let programs = {
+let programs_of = (arb: QCheck.arbitrary(_)) => {
   let gen = {
     open QCheck.Gen;
-    let* (text, choices) = Test_MenhirFuzz.arb_fuzzed.gen;
+    let* (text, choices) = arb.gen;
     let* lines = int_bound(3);
     let+ decorated = bool;
     let body = QCheck_Util.fuzz_whitespace(choices, text);
@@ -444,6 +444,7 @@ let programs = {
   QCheck.make(~print=QCheck.Print.string, gen);
 };
 
+let programs = programs_of(Test_MenhirFuzz.arb_fuzzed);
 let probed = QuickAndSlow.aim(~minimum=50, "programs with a probe and fold");
 let trailing = QuickAndSlow.aim(~minimum=75, "programs ending in a newline");
 let aims = [probed, trailing];
@@ -595,6 +596,7 @@ let with_pad = (f, text) =>
 
 let share_roundtrip =
   QuickAndSlow.law(
+    ~slow_cases=programs_of(Test_MenhirFuzz.arb_fuzzed_full()),
     ~aims,
     ~quick=2,
     ~parts=10,

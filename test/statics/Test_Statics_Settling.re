@@ -2371,6 +2371,8 @@ let tests = (
         "project_labels((a=1, b=2), 1, a)",
         "select_labels((a=1, b=2), ?)",
         "omit_labels(?, 1)",
+        "omit_labels(x=f, `x`)",
+        "group_by_label(table=[(a=1, b=2)], `a`)",
         "group_by_label([(a=1, b=2)], a)",
       ],
       ~f=p =>

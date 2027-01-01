@@ -192,10 +192,10 @@ let random_laws =
   /* Mostly ill typed */
   @ random_law(
       ~quick=60,
-      ~slow_cases=QCheck_Util.arb_exp(~minimal_idents=true, 30),
+      ~slow_cases=QCheck_Util.arb_exp_full(),
       ~count=1000,
       "random expressions",
-      QCheck_Util.arb_exp(~minimal_idents=true, 8),
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     );
 
 /* Forms that the others seldom or never have */

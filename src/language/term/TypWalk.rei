@@ -70,11 +70,14 @@ let parts: t => list(t);
    [written] reads applications in a receiver before name resolution. */
 let map_value_path:
   (~written: bool=?, ~in_type: t => t=?, (t => t, t) => t, t) => t;
-/* [dot] chooses the node whose annotation a module selection receives. */
+/* [dot] chooses the node whose annotation a module selection receives, and [view]
+   the same for an ascription. [other] says what stands for a part that is no path;
+   without it there is no expression. */
 let as_expression:
   (
     ~dot: t => t=?,
-    ~view: t => bool=?,
+    ~view: t => t=?,
+    ~other: t => result(TermBase.Exp.t, t)=?,
     ~root: TyVar.t => string=?,
     ~in_type: t => t=?,
     ~annotation: t => IdTagged.IdTag.t=?,
