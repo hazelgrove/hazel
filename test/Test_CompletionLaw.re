@@ -221,16 +221,24 @@ let check_accept = (model, key, after) => {
         CompletionQuery.tab_action(~seg, z),
         CompletionQuery.chip_at_caret(~seg, z),
       ) {
-      | (Some(ApplyCompletion(One(id))), _) =>
+      | (
+          Some(ApplyCompletion(One(id))),
+          Some({
+            delimiters: [{ of_shard: Some((shown, _)), _ }, ..._],
+            _,
+          }),
+        )
+          when Util.Id.equal(id, shown) =>
         preserve();
-        /* This form's other missing shards can arrive with its opener or wrapper. */
-        Option.iter(
-          CanonicalCompletion.materialize_one(~sort=Exp, seg, id), ~f=one =>
+        /* The opener or wrapper may bring other shards of its form with it. */
+        switch (CanonicalCompletion.materialize_one(~sort=Exp, seg, id)) {
+        | None => wrong("offer", "no single-tile plan", code(seg))
+        | Some(one) =>
           if (words(one) != observed) {
-            fail("opener plan", words(one));
+            fail("single-tile plan", words(one));
           }
-        );
-      | (Some(_), Some({ delimiters: [d, ..._], _ })) =>
+        };
+      | (Some(ApplyCompletion(Next)), Some({ delimiters: [d, ..._], _ })) =>
         /* Type the preview's trailing space too. A leading hole is a
            placeholder, never a character to type into the call. */
         let offered =
@@ -239,7 +247,10 @@ let check_accept = (model, key, after) => {
           | None => d.text ++ snd(CompletionQuery.padding(z, d))
           };
         insert("chip", offered);
-      | (Some(_), None | Some({ delimiters: [], _ })) => ()
+      /* A chip promises either local typing or its own tile. Any other
+         action, or dispatch without that chip, violates the promise. */
+      | (Some(action), _) =>
+        wrong("offer", Action.show(action), code(seg))
       | (None, _) =>
         if (Zipper.can_put_down(z)) {
           let t = Option.value_exn(Zipper.missing_shards_hd(z));
