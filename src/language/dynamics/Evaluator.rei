@@ -20,6 +20,10 @@ let evaluate:
   ) =>
   (Exp.t, EvaluatorState.t);
 
+/* The same value, retaining its closures. Inspecting just the data
+   in a result need not expand every function body for display. */
+let value_with_closures: (~env: Environment.t(Exp.t), Exp.t) => DHExp.t;
+
 /* evaluate, also returning the work done: the steps the trampoline
    actually took, a reused result counting as one. Unlike the state's
    step_count, it drops when results are reused. For Test_PerfBudgets. */

@@ -199,6 +199,85 @@ let sole_hole_cases = [
   sole_hole_case(~name="concave hole in a let body", "let x = 1 in x ⧖ 2"),
 ];
 
+/* #2980. Check the first load, before a misplaced closing quote can
+   become a fixed point. */
+let loaded = text => MarkerParse.to_text(parse_or_fail(text));
+
+let quote_case = (name, text, expected) =>
+  test_case(name, `Quick, () => check(string, name, expected, loaded(text)));
+
+let quote_cases = [
+  quote_case(
+    "empty string before newline",
+    "let s = \"\nin s",
+    "let s = \"\"\nin s",
+  ),
+  quote_case("unclosed label", "`abc\n1", "`abc`\n⧖1"),
+  quote_case(
+    "unclosed comment leaves the next binding outside",
+    "let x = 1 in # todo\nlet y = 2 in\nx + y",
+    "let x = 1 in # todo#\nlet y = 2 in\nx + y",
+  ),
+  quote_case("multiline comment", "#a\nb# 1", "#a\nb# 1"),
+];
+
+/* An unmatched quote ends on its opening line, before the following code. */
+let restores_line_end_quote = (quote, body, rest) => {
+  let prefix = Token.is_comment_delim(quote) ? "let s = 1 " : "let s = ";
+  let start = prefix ++ quote ++ body;
+  String.equal(loaded(start ++ rest), start ++ quote ++ rest);
+};
+
+/* A real closing quote on a later line takes precedence over recovery. */
+let preserves_multiline_quote = (quote, body, rest) => {
+  let prefix = Token.is_comment_delim(quote) ? "1 " : "";
+  let text = prefix ++ quote ++ body ++ rest ++ quote;
+  String.equal(loaded(text), text);
+};
+
+let quoted_lines =
+  QCheck.make(
+    ~print=QCheck.Print.(triple(string, string, string)),
+    QCheck.Gen.
+      /* Only rest can introduce the next line or close this quote. */
+      (
+        let+ (quote, body, rest) =
+          triple(
+            oneof_list(["\"", Token.label_delim, "#"]),
+            oneof([
+              MenhirParser.AST.gen_string_literal,
+              oneof_list(["", "abc", "é👍", "¿", "⧖", "á"]),
+            ]),
+            oneof([
+              oneof_list(["\nin s", "\nin 1", "\n\nin s"]),
+              map(n => "\nin " ++ Int.to_string(n), nat_small),
+            ]),
+          );
+        let body =
+          String.filter(body, ~f=c =>
+            !Char.equal(c, '\n') && !String.mem(quote, c)
+          );
+        (quote, body, rest)
+      ),
+  );
+
+let quote_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=80,
+    "restore only missing line-end quotes",
+    quoted_lines,
+    ((quote, body, rest)) =>
+    (
+      restores_line_end_quote(quote, body, rest)
+      || QCheck.Test.fail_report("restores_line_end_quote")
+    )
+    && (
+      preserves_multiline_quote(quote, body, rest)
+      || QCheck.Test.fail_report("preserves_multiline_quote")
+    )
+  );
+
 /* A literal marker prints exactly like a hole. Check the shape and the
    number of folds around each actual piece of grout, before and after a save. */
 let rec holes_in_folds = (depth, seg: Segment.t) =>
@@ -262,7 +341,7 @@ let folded_roundtrip = {
 };
 
 /* Render an arbitrary `Exp.t` to source text (same path
- * `QCheck_Util.arb_exp` uses for `show`), then parse it. Going through
+ * `QCheck_Util.arb_exp_full` uses for `show`), then parse it. Going through
  * the parser canonicalizes the segment so the fixed-point check is
  * apples-to-apples. */
 let render_exp_as_text = (exp: Language.Exp.t): string =>
@@ -824,6 +903,7 @@ let slow_parse_note_cases = [
 ];
 
 let tests = [
+  ("TextRoundtrip.Quotes", quote_cases @ quote_law),
   ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
