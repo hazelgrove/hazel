@@ -329,12 +329,25 @@ let next_input = z => {
   (z, input);
 };
 
-let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) =>
-  switch (next_delimiter(~seg?, z)) {
+let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) => {
+  let seg =
+    Option.value_or_thunk(seg, ~default=() =>
+      Zipper.unselect_and_zip(~erase_buffer=true, z)
+    );
+  switch (next_delimiter(~seg, z)) {
   | None => None
-  /* A missing opener follows the plan for the whole form. Typing it
-     could pair it with a different closer from the one shown. */
-  | Some({ of_shard: Some((tid, 0)), typed_len: None, _ }) =>
+  /* A typed opener can pair with the wrong closer. For a missing
+     wrapper even the closer has no opener to pair with. */
+  | Some({ of_shard: Some((tid, i)), typed_len: None, _ })
+      when
+        i == 0
+        || List.exists(
+             CanonicalCompletion.for_editor(seg).shard_records,
+             ~f=(r: CanonicalCompletion.shard_record) =>
+             Id.equal(r.tile_id, tid) && CanonicalCompletion.is_wrapper(r)
+           ) =>
     Some(Action.ApplyCompletion(One(tid)))
+  /* Every other offer is local to the caret, including typed prefixes. */
   | Some(_) => Some(Action.ApplyCompletion(Next))
   };
+};

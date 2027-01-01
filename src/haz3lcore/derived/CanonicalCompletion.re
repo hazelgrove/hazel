@@ -112,6 +112,9 @@ type shard_record = {
   original_shards: list(int),
 };
 
+/* A wrapper has no written shard for a typed delimiter to pair with. */
+let is_wrapper = (r: shard_record) => List.is_empty(r.original_shards);
+
 /* Build the MakeTerm masks map from shard records */
 let masks_of_records =
     (records: list(shard_record))

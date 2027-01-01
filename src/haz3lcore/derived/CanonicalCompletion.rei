@@ -4,6 +4,7 @@ type shard_record = {
   tile_id: Util.Id.t,
   original_shards: list(int),
 };
+let is_wrapper: shard_record => bool;
 let masks_of_records:
   list(shard_record) =>
   Util.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask);

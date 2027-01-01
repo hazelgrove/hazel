@@ -220,11 +220,18 @@ let check_accept = (model, key, after) => {
       switch (CompletionQuery.chip_at_caret(z)) {
       | Some({
           delimiters:
-            [{ of_shard: Some((id, 0)), typed_len: None, _ }, ..._],
+            [{ of_shard: Some((id, i)), typed_len: None, _ }, ..._],
           _,
-        }) =>
+        })
+          when
+            i == 0
+            || List.exists(
+                 plan.shard_records, ~f=(r: CanonicalCompletion.shard_record) =>
+                 Util.Id.equal(r.tile_id, id)
+                 && CanonicalCompletion.is_wrapper(r)
+               ) =>
         preserve();
-        /* This form's other missing shards can arrive with its opener. */
+        /* A wrapper or a missing opener can bring the other shards too. */
         Option.iter(
           CanonicalCompletion.materialize_one(~sort=Exp, seg, id), ~f=one =>
           if (words(one) != observed) {

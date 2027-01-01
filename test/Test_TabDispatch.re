@@ -422,7 +422,7 @@ let curated = [
     typed("if ((true)th"),
   ),
   test_case(
-    "Tab on orphaned-rule case chip wraps the rule chain",
+    "Tab on either orphaned-rule chip wraps the rule chain",
     `Quick,
     () => {
       let z =
@@ -439,21 +439,25 @@ let curated = [
         "¦ x | 1 => 2 ",
         Test_Editing.printer(z),
       );
-      let action =
-        switch (CompletionQuery.tab_action(z)) {
-        | Some(a) => a
-        | None => fail("Expected case chip action at start of orphaned rule")
+      let wrap = z => {
+        let action =
+          switch (CompletionQuery.tab_action(z)) {
+          | Some(a) => a
+          | None => fail("Expected a case wrapper chip")
+          };
+        switch (go(z, action)) {
+        | Error(e) => fail("Tab failed: " ++ Action.Failure.show(e))
+        | Ok(z') =>
+          check(
+            string,
+            "wrapped in case ... end",
+            " case x | 1 => 2 end ",
+            Printer.of_zipper(~holes="?", ~caret="", z'),
+          )
         };
-      switch (go(z, action)) {
-      | Error(e) => fail("Tab failed: " ++ Action.Failure.show(e))
-      | Ok(z') =>
-        check(
-          string,
-          "wrapped in case ... end",
-          " case x | 1 => 2 end ",
-          Printer.of_zipper(~holes="?", ~caret="", z'),
-        )
       };
+      wrap(z);
+      wrap(Test_Editing.perform(~settings, z, [Action.Move(End)]));
     },
   ),
   test_case(
