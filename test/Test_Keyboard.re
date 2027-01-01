@@ -1169,18 +1169,39 @@ let alias_collision = () =>
     PC,
     () => {
       let overrides = [
-        (A.label(Fold), Some("ctrl+enter")),
         (A.label(Statics), Some("ctrl+return")),
+        (A.label(Fold), Some("ctrl+enter")),
       ];
-      let (actions, ran) = page_actions();
-      dispatch(
-        ~event=press(~ctrl=true, "Enter"),
+      reaches_action(
         ~overrides,
+        ~event=press(~ctrl=true, "Enter"),
         browser(),
-        Web.NinjaKeys.data(~overrides, actions),
+        PC,
+        page_actions(),
+        Statics,
         "ctrl+enter",
       );
-      check(int, "one update for Enter", 1, List.length(ran^));
+      check(
+        int,
+        "one Enter conflict",
+        1,
+        List.length(A.conflicts(~overrides)),
+      );
+      List.iter(
+        [
+          ("esc", "escape"),
+          ("del", "delete"),
+          ("ins", "insert"),
+          ("⇪", "capslock"),
+        ],
+        ~f=((alias, key)) =>
+        check(
+          bool,
+          alias,
+          true,
+          A.S.equal_chord("alt+" ++ alias, "alt+" ++ key),
+        )
+      );
     },
   );
 
