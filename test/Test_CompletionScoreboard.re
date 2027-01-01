@@ -733,7 +733,9 @@ let module_scores = {
     ++ "\n};\nOption.to_list(None)";
   /* On #3705 a bare = can stand alone. Without an opening keyword
      the reader cannot infer which declaration to make. These pins
-     count those deletions among the misses. */
+     count those deletions among the misses. Recovering the opener
+     after the colon in map : (Option, ? -> ?) -> ? now restores one
+     more annotation in all three library examples. */
   [
     score(Exp, kinds, "in a module", "39/0/55", "17/0/30"),
     score(Mod, kinds_members, "at a Mod root", "35/0/50", "15/0/28"),
@@ -741,15 +743,15 @@ let module_scores = {
       Mod,
       option_shaped,
       "in a library-style module",
-      "28/6/43",
+      "29/6/43",
       "11/0/15",
     ),
-    score(Mod, option_members, "library-style members", "25/5/37", "11/0/14"),
+    score(Mod, option_members, "library-style members", "26/5/37", "11/0/14"),
     score(
       Exp,
       option_chain,
       "library-style let-in control",
-      "32/6/42",
+      "33/6/42",
       "16/0/17",
     ),
   ];
