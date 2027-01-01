@@ -788,17 +788,17 @@ let shown_tests = [
   shows(
     "A signature with a member of the name of an outer alias",
     "type T = Bool in let it : { type U = T; type T = Int; let y : U; let z : T } = ? in it",
-    "{ type U = Bool; type T = Int; let y:U; let z:T }",
+    "{ type U = T; type T = Int; let y:U; let z:T }",
   ),
   shows(
     "Two members that are one type, not each by the other",
     "type T = Bool in let it : { type U = T; type V = T; type T = Int; let y : V } = ? in it",
-    "{ type U = Bool; type V = Bool; type T = Int; let y:V }",
+    "{ type U = T; type V = T; type T = Int; let y:V }",
   ),
   shows(
-    "A member by a path of another module, where a member has its name",
+    "A local member before an available outer path",
     "type T = Bool in let m : { type A = T } = ? in let it : { type U = T; type T = Int } = ? in it",
-    "{ type U = m.A; type T = Int }",
+    "{ type U = T; type T = Int }",
   ),
   shows(
     "A signature in one with a member of its name",
@@ -1530,6 +1530,9 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
     let t = gen_type(~fuel=2, bind("T", names), rs);
     let within = bind("T", ~types=["T"], names);
     let u = gen_type(~fuel=2, bind("U", within), rs);
+    let (t, u) =
+      below(3, rs) == 0
+        ? (sprintf("(%s, [U])", t), sprintf("(%s, [T])", u)) : (t, u);
     let f =
       gen_type(
         ~fuel=1,

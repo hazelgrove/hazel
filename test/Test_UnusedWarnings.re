@@ -4,7 +4,7 @@ open Test_Statics_Prelude;
 
 /* The names called unused, each by [key], as often as it is said. */
 let unused_by = (key, s: Statics.Map.t) =>
-  List.concat_map(Test_CursorInspector.infos_in(s), ~f=info =>
+  List.concat_map(Test_Statics_Prelude.infos_in(s), ~f=info =>
     List.map(Info.warnings_of(info), ~f=(Warning.Pat(UnusedVar(name))) =>
       key(Info.id_of(info), name)
     )

@@ -1046,7 +1046,7 @@ let needs_link = (info: Info.t) =>
 
 let each_name_leads_to_its_binder = (map: Statics.Map.t): bool =>
   List.for_all(
-    Test_CursorInspector.infos_in(map),
+    Test_Statics_Prelude.infos_in(map),
     ~f=info => {
       let needed = needs_link(info);
       (

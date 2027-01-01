@@ -287,32 +287,6 @@ let meet_type_provenance =
   | (SynSwitch, SynSwitch) => SynSwitch
   };
 
-let rec strip_wrappers = (ty: t): t =>
-  switch (written_term(ty)) {
-  | Parens(ty)
-  | Projector(_, ty) => strip_wrappers(ty)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Rec(_)
-  | Poly(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sig(_)
-  | TypeMember(_) => ty
-  };
-
 /* With a module to its left, a dot reads a value spelling.
    The parser may already have recognized `Int` or `Void` as a
    type token. That reading still applies in a type position. */

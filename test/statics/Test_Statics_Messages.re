@@ -260,7 +260,7 @@ let properties_of = info => {
 };
 
 let messages_have_a_place_and_a_text = checked =>
-  List.for_all(Test_CursorInspector.infos_in(checked.map), ~f=info =>
+  List.for_all(Test_Statics_Prelude.infos_in(checked.map), ~f=info =>
     List.for_all(properties_of(info), ~f=has(checked, info))
   );
 
@@ -356,7 +356,8 @@ let kinds = [
   ("ModuleTypeMemberNotFound", "module M = { let x = 1 } in ? : M.P.T"),
   ("TypWantModule", "let m = 1 in ? : m.T"),
   ("TypEntryDependsOnItself", "type R = (a=R..a) in 1"),
-  ("TypOnlyItself", "type T = T in 1"),
+  ("TypFreeTypeVariable", "type T = T in 1"),
+  ("TypOnlyItself", "type T = (a=T)..a in 1"),
   ("TypOnlyItself", "? : (rec a -> a)"),
   ("TypWantConstructorFoundType", "? : (+ Int + A)"),
   ("TypParseFailure", "? : (Int Int)"),
@@ -501,7 +502,7 @@ let faults_are_there =
         Alcotest.(check(bool))(
           Printf.sprintf("%s: an error is not one that %s", program, says),
           true,
-          List.exists(Test_CursorInspector.infos_in(checked.map), ~f=info =>
+          List.exists(Test_Statics_Prelude.infos_in(checked.map), ~f=info =>
             Info.is_error(info)
             && is_of(checked, info)
             && !holds(checked, info)

@@ -261,6 +261,7 @@ let rec is_hole = (any: Language.Any.t): bool =>
     | EmptyHole
     | MultiHole(_)
     | Invalid(_) => true
+    | Nonrec(_)
     | Param(_)
     | Tuple(_)
     | Parens(_)

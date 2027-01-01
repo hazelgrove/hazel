@@ -170,6 +170,63 @@ let find_or_add_in_steps = (table, key, find: unit => Trampoline.t('a)) =>
     )
   };
 
+/* The type of the module at a path, unreduced. A maker is never run to find it:
+   the result that it declares says it. None if [path] is no module's. */
+let path_value_type = (ctx: Ctx.t, path: t): option(t) => {
+  open Util.OptUtil.Syntax;
+  let s = Definition.scope(ctx);
+  let* p = Definition.path_of_typ(s, path);
+  Option.map(Lazy.force(p.typ), ~f=typ_of(s));
+};
+
+/* A recursive member can stand alone when it uses only manifest types.
+   Keep just the equations it reaches. Including unrelated members can
+   put the value being cast back inside its own type, and can bring
+   names into a result that should have left scope. */
+let equations_of = (s, label): option(TermBase.signature) => {
+  let items = Sig.closed(s);
+  let members = Sig.members(ClosedSig.items(items));
+  let reached = Hash_set.create((module String));
+  let independent = ref(true);
+  let rec visit = name =>
+    if (!Hash_set.mem(reached, name)) {
+      Hash_set.add(reached, name);
+      switch (Sig.lookup(members, TypeRoot(name))) {
+      | Manifest(body) =>
+        ignore(
+          map_member_refs(
+            ~f=
+              ({ root, _ }, ty) => {
+                switch (root) {
+                | TypeRoot(name) => visit(name)
+                | ValueRoot(_) => independent := false
+                };
+                ty;
+              },
+            body,
+          ),
+        )
+      | Abstract(_)
+      | Missing => independent := false
+      };
+    };
+  visit(label);
+  independent^
+    ? Some(
+        Closed(
+          ClosedSig.filter(
+            item =>
+              Sig.declares_type(item)
+              && Option.exists(Sig.declared_by(item), ~f=((name, _)) =>
+                   Hash_set.mem(reached, name)
+                 ),
+            items,
+          ),
+        ),
+      )
+    : None;
+};
+
 /* RULE. [ty] written out, with no name of ctx for a type: by its head, with its
    parts written out, unless a call of it comes back to itself
    (Question.recursive_call). Then it stays the first that does, with its arguments
@@ -396,7 +453,22 @@ let normalize = (scope: Ctx.t, ty: t): t => {
       let.trampoline of_ = Trampoline.Next(() => out(forms, ctx, of_));
       typ(with_term(ty, ProdProjection(of_, label)));
     | ProdExtension(_) => out_parts(forms, ctx, ty)
-    /* A member that comes back to itself through its module. */
+    | Path(Select(owner, TypeStep, { term: Label(name), _ } as label)) =>
+      let equations =
+        path_value_type(ctx, owner)
+        |> Option.bind(~f=signature =>
+             switch (written_term(head(ctx, signature))) {
+             | Sig(s) => equations_of(s, name)
+             /* Only a signature has a closed list of member equations to project from. */
+             | _ => None
+             }
+           );
+      switch (equations) {
+      | Some(s) =>
+        call(forms, ctx, temp(ProdProjection(temp(Sig(s)), label)))
+      /* A hidden type or a value member still needs this module. */
+      | None => return(ty)
+      };
     | _ => return(ty)
     }
   /* The name of a recursive type around this one that it is, by any call. */
