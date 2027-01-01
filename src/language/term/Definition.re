@@ -1249,7 +1249,8 @@ let argument = (ctx, ty, k: Known.t) =>
      */
     | _ => None
     };
-  | _ => k.at
+  | (Some(_), _)
+  | (None, Nothing | Members(_) | Result(_) | Elements(_)) => k.at
   };
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);
