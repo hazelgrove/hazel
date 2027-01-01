@@ -3553,9 +3553,11 @@ let gen_members: QCheck.Gen.t(list(member)) = {
       {
         let+ outer = siblings
         and+ inner = siblings;
+        /* module_lines compares upper-case X and Y names with
+           their lower-case let bindings. This is the third outer item. */
         let nested = {
           keyword: "module",
-          name: "N",
+          name: "X2",
           typed: true,
         };
         outer @ [Module(nested, inner, Right)];
