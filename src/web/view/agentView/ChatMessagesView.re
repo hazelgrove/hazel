@@ -267,6 +267,7 @@ module ViewComponents = {
                           current_chat,
                         );
                       copy_text(snapshot);
+                      show_copy_toast();
                       Effect.Stop_propagation;
                     }),
                   ],
@@ -1796,6 +1797,11 @@ let view =
     div_c(
       "chat-messages-view",
       [
+        // Toast notification for copy
+        div(
+          ~attrs=[clss(["copy-toast"]), Attr.id("copy-toast")],
+          [text("Copied!")],
+        ),
         // Chunks display area
         div(
           ~attrs=[

@@ -256,6 +256,7 @@ let view =
     let formatted_text =
       String.concat(List.map(user_facing_messages, ~f=format_message));
     JsUtil.copy_text(formatted_text);
+    JsUtil.show_copy_toast();
     Effect.Stop_propagation;
   };
 

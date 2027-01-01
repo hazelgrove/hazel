@@ -113,7 +113,7 @@ let focus_page = () =>
 
 /* Native copy and cut in fields can supersede a pending editor write.
    Capture them before the field stops propagation. The fallback also
-   fires copy, but reports its result synchronously with no retry left. */
+   fires copy, after it has already checked whether it is current. */
 let latest_copy = ref(0);
 
 /* Page text selection vs. presses, in the capture phase (projectors stop
@@ -202,32 +202,8 @@ let focus_active_cell = (): bool =>
   | None => false
   };
 
-/* Renew the notice on the page that received the copy. Replacing the
-   text also gives the live region a change to announce on repeat copies. */
-let show_copy_toast = {
-  let timer = ref(None);
-  () =>
-    Option.iter(
-      get_elem_by_id_opt("copy-toast"),
-      ~f=toast => {
-        Option.iter(timer^, ~f=id => Dom_html.window##clearTimeout(id));
-        toast##.textContent := Js.some(Js.string("Copied!"));
-        timer :=
-          Some(
-            Dom_html.window##setTimeout(
-              Js.wrap_callback(() => {
-                toast##.textContent := Js.some(Js.string(""));
-                timer := None;
-              }),
-              Js.float(2000.0),
-            ),
-          );
-      },
-    );
-};
-
-/* Without the async Clipboard API (insecure contexts), copy through a
-   throwaway textarea and hand focus back. */
+/* Without the async Clipboard API (insecure contexts, or a rejected write),
+   copy through a throwaway textarea and hand focus back. */
 let copy_text = (str: string): unit => {
   /* A delayed rejection may retry only while this is still the latest
      request, including copies from another part of the page. */
@@ -236,7 +212,7 @@ let copy_text = (str: string): unit => {
   let current = () => Js.bool(request == latest_copy^);
   Js.Unsafe.fun_call(
     Js.Unsafe.pure_js_expr(
-      {|(function(s, copied, current){
+      {|(function(s, current){
           function fallback() {
             if (!current()) return;
             var prev = document.activeElement;
@@ -247,15 +223,13 @@ let copy_text = (str: string): unit => {
             document.body.appendChild(ta);
             ta.focus({preventScroll: true});
             ta.select();
-            try { if (document.execCommand('copy')) copied(); } catch (e) {}
+            try { document.execCommand('copy'); } catch (e) {}
             document.body.removeChild(ta);
             if (prev && prev.focus) prev.focus({preventScroll: true});
           }
           try {
             if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(s).then(function() {
-                if (current()) copied();
-              }, fallback);
+              navigator.clipboard.writeText(s).catch(fallback);
               return;
             }
           } catch (e) {}
@@ -264,12 +238,27 @@ let copy_text = (str: string): unit => {
     ),
     [|
       Js.Unsafe.inject(Js.string(str)),
-      Js.Unsafe.inject(Js.wrap_callback(show_copy_toast)),
       Js.Unsafe.inject(Js.wrap_callback(current)),
     |],
   );
 };
 
+let show_copy_toast = (): unit => {
+  Js.Opt.iter(
+    Dom_html.document##getElementById(Js.string("copy-toast")),
+    toast => {
+      toast##.classList##add(Js.string("show"));
+      ignore(
+        Dom_html.window##setTimeout(
+          Js.wrap_callback(() => {
+            toast##.classList##remove(Js.string("show"))
+          }),
+          Js.float(2000.0),
+        ),
+      );
+    },
+  );
+};
 /* Clipboard access as Effects. Both directions go through the async
    Clipboard API, because the editor's key handlers run with focus on a
    non-editable div and Firefox refuses to dispatch native copy/paste
