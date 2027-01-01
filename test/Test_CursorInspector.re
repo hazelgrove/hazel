@@ -3801,6 +3801,33 @@ let tests = (
       },
     ),
     test_case(
+      "the pattern inside a folded binder borrows its missing case",
+      `Quick,
+      () => {
+        let z = Test_TabDispatch.padding_zipper("fun ¦^^fold(true) -> 1");
+        let map = editor_statics(z).info_map;
+        /* A caret on the fold itself would skip the projector step. */
+        let inner =
+          switch (Haz3lcore.Indicated.ci_of(z, map)) {
+          | Some(InfoPat({ user_term: { term: Projector(_, p), _ }, _ })) =>
+            Statics.Map.lookup(Pat.rep_id(p), map)
+          /* Only a folded binder exercises the projector step. */
+          | _ => fail("expected a folded pattern")
+          };
+        let shown =
+          Haz3lcore.Indicated.presented(map, inner)
+          |> Option.value_exn
+          |> view_of(~inject_global=_ => Ui_effect.Ignore)
+          |> H.inner_text;
+        check(
+          bool,
+          shown,
+          true,
+          in_order(["Bool", "missing pattern", "false"], shown),
+        );
+      },
+    ),
+    test_case(
       "the indicated binder keeps its type and explains the missing case",
       `Quick,
       () => {
