@@ -482,12 +482,15 @@ let same_through_probe = (written, printed) => {
   List.equal(String.equal, before, after) && keeps_characters(text, output);
 };
 
-let local_text_change = (text, editor) =>
-  Option.exists(open_quote(text), ~f=q =>
-    editor_keeps_the_text(~text=text ++ q, ~editor)
-  )
-  || (probe_around_an_operator(text) || probed_type_binder(text))
-  && same_through_probe(text, MarkerParse.to_text(editor));
+let local_text_change = (text, editor) => {
+  /* The editor can close a quote and move a probe in the same edit.
+     Close it before lexing so its contents stay a single token. */
+  let closed = text ++ Option.value(open_quote(text), ~default="");
+  let printed = MarkerParse.to_text(editor);
+  keeps_characters(closed, printed)
+  || (probe_around_an_operator(closed) || probed_type_binder(closed))
+  && same_through_probe(closed, printed);
+};
 
 type speed =
   | Loads
@@ -1404,6 +1407,24 @@ let probe_text =
     "moving a probe preserves its trigger, quotes and other parentheses",
     `Quick,
     () => {
+      List.iter(
+        [
+          {|^^probe(x + 1) * "a|},
+          "^^probe(x + 1) * #a",
+          "^^probe(x + 1) * `a",
+        ],
+        ~f=text =>
+        Alcotest.(check(list(string)))(text, [], outcome(text).broken)
+      );
+      let open_string = {|^^probe(x + 1) * "a|};
+      Alcotest.(check(bool))(
+        "closing a quote preserves the literal",
+        false,
+        local_text_change(
+          open_string,
+          Option.value_exn(editor_zipper({|^^probe(x + 1) * "a¿"|})),
+        ),
+      );
       let changed = (text, other) =>
         Alcotest.(check(bool))(
           other,
