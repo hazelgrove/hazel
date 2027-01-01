@@ -622,7 +622,7 @@ let test_store = () =>
         const tx = this, rows = tx.rows;
         const request = result => tx.request = {result};
         return {
-          transaction: tx, put: () => request(), clear: () => request(),
+          transaction: tx, put: () => request(), clear() { rows.clear(); return request(); },
           count: () => request(rows.size),
           getAll: () => request([...rows.keys()].sort().map(k => rows.get(k))),
           add(value,key) {
@@ -798,6 +798,31 @@ let equal_times = () =>
     check(bool, "no warning", true, Poly.equal(HazelDB.status(), Ready));
   });
 
+/* The next append is the import marker. Replay expands it, so every
+   restored entry must already precede it when the import commits. */
+let import_order = () =>
+  with_transaction((opened, _, settle) => {
+    let finish = () => {
+      opened();
+      settle("finish");
+    };
+    let entries: Log.Entry.s = [(4., Globals(Undo)), (4., Globals(Redo))];
+    let encode = es => Log.Entry.sexp_of_s(es) |> Sexplib.Sexp.to_string;
+    let data = encode(entries);
+    Log.import(data);
+    finish();
+    check(int, "all entries committed together", 2, LogCount.get());
+    let marker: Log.Entry.t = (5., Globals(FinishImportAll(Some(data))));
+    Log.Entry.save(marker);
+    finish();
+    let log = ref("");
+    Log.get_and(text => log := text);
+    finish();
+    let decode = s => Sexplib.Sexp.of_string(s) |> Log.Entry.s_of_sexp;
+    let replay = Log.flatten_imports(~of_data=decode, decode(log^));
+    check(string, "replayed once", data, encode(replay));
+  });
+
 let failed_append = (after_count, ()) =>
   with_transaction((opened, request, settle) => {
     LogCount.set(1);
@@ -820,6 +845,7 @@ let tests = [
       test_case("rejected clear", `Quick, rejected_clear),
       test_case("rejected put", `Quick, rejected_put(false)),
       test_case("rejected after hiding", `Quick, rejected_put(true)),
+      test_case("import before its marker", `Quick, import_order),
       test_case("two actions in one millisecond", `Quick, equal_times),
       test_case("log open fails", `Quick, unreadable_log(true)),
       test_case("log read fails", `Quick, unreadable_log(false)),

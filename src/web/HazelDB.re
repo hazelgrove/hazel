@@ -137,9 +137,9 @@ let write = (st, ~failed, ~committed, request) => {
   request(_ => rejected := true);
 };
 
-let clear_store = (st, ~failed, committed) =>
+let clear_store = (~after_clear=() => (), st, ~failed, committed) =>
   write(st, ~failed, ~committed, error =>
-    IDBStore.clear(~error, ~callback=() => (), st)
+    IDBStore.clear(~error, ~callback=after_clear, st)
   );
 
 /* Set by clear_all, which every caller follows with a reload: a later
@@ -433,6 +433,9 @@ let kv_load_all = (callback: list((string, string)) => unit): unit => {
 
 /* === Log operations === */
 
+let log_add_at = (~error=?, st, n, value) =>
+  IDBStore.add(~key=Printf.sprintf(":%010d", n), ~error?, st, value);
+
 /* Count and append in the same read-write transaction. Two tabs cannot
    claim the same position. Positions sort after numeric keys, and equal
    timestamps in the payload do not affect insertion order. */
@@ -446,13 +449,7 @@ let log_append = (~committed, value) =>
         IDBStore.count(
           ~error=_ => reject(),
           st,
-          n =>
-            IDBStore.add(
-              ~key=Printf.sprintf(":%010d", n),
-              ~error=_ => reject(),
-              st,
-              value,
-            ),
+          n => log_add_at(~error=_ => reject(), st, n, value),
         ),
     )
   );
@@ -468,11 +465,29 @@ let log_get_all = (f: list(string) => unit): unit => {
   });
 };
 
-let log_clear = (~callback=() => (), ()): unit => {
-  with_store(log_store, st =>
-    clear_store(st, ~failed=() => warn(WriteFailed), callback)
+/* The action that imports a submission is logged immediately. Restore
+   the entries in the clear's transaction so that action cannot pass them. */
+let log_replace = (~committed, entries) =>
+  with_store(
+    log_store,
+    st => {
+      let after_clear = () =>
+        try(List.iteri(entries, ~f=log_add_at(st))) {
+        /* IndexedDB aborts on asynchronous request errors. A synchronous
+           browser exception of any kind must also roll back the clear. */
+        | _ => st##.transaction##abort
+        };
+      clear_store(
+        ~after_clear,
+        st,
+        ~failed=() => warn(WriteFailed),
+        committed,
+      );
+    },
   );
-};
+
+let log_clear = (~callback=() => (), ()): unit =>
+  log_replace(~committed=callback, []);
 
 /* === Database-level operations === */
 

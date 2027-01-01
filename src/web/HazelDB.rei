@@ -358,5 +358,6 @@ let kv_cleared: unit => unit;
 let recover_journal: unit => unit;
 let log_append: (~committed: unit => unit, string) => unit;
 let log_get_all: (list(string) => unit) => unit;
+let log_replace: (~committed: unit => unit, list(string)) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;
 let clear_all: (~callback: unit => unit=?, unit) => unit;
