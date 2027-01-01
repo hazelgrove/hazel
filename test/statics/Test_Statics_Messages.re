@@ -566,7 +566,8 @@ let laws =
       of_term,
     );
 
-/* When a list has to synthesize a type, print and cursor identify both conflicting types. */
+/* When elements have no common type under a compatible expectation, print and
+   cursor identify both conflicting types. */
 let names_both_types = source => {
   let both = text =>
     String.is_substring(text, ~substring="Int")
@@ -592,8 +593,21 @@ let mixed_lists = {
   open QCheck.Gen;
   let* context = oneof_list(contexts);
   let* n = int_range(0, 99);
-  let+ b = bool;
-  context(Printf.sprintf("let v = [%d, %b] in v", n, b));
+  let* b = bool;
+  let+ expr =
+    oneof_list([
+      Printf.sprintf("let v = [%d, %b] in v", n, b),
+      Printf.sprintf("(case 1 | 0 => %d | _ => %b end : ?)", n, b),
+      Printf.sprintf(
+        "let (x, y) = if %b then (%d, %b) else (%b, %d) in (x, y)",
+        b,
+        n,
+        b,
+        b,
+        n,
+      ),
+    ]);
+  context(expr);
 };
 
 let tests = (
@@ -602,7 +616,7 @@ let tests = (
   @ each_kind
   @ laws
   @ QuickAndSlow.law(
-      ~quick=2,
+      ~quick=6,
       ~count=100,
       "names_both_types",
       QCheck.make(~print=Fn.id, mixed_lists),
