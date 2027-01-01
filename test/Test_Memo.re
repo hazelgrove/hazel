@@ -293,7 +293,7 @@ let tests = (
       `Quick,
       () => {
         let segs =
-          List.init(12, ~f=i =>
+          List.init(16, ~f=i =>
             parse_segment("let x = (" ++ string_of_int(i) ++ " in x")
           );
         let pass = () => List.map(segs, ~f=CanonicalCompletion.for_editor);
@@ -310,6 +310,18 @@ let tests = (
           true,
           List.equal(phys_equal, first, second),
         );
+        ignore(
+          CanonicalCompletion.for_editor(parse_segment("let x = (99 in x")),
+        );
+        check(
+          bool,
+          "the next entry evicts the oldest of 16",
+          false,
+          phys_equal(
+            List.hd_exn(second),
+            CanonicalCompletion.for_editor(List.hd_exn(segs)),
+          ),
+        );
       },
     ),
     /* The bound has to be above the number of projectors on a slide: the color
@@ -319,7 +331,7 @@ let tests = (
       `Quick,
       () => {
         let segs =
-          List.init(200, ~f=i => parse_segment(string_of_int(i) ++ " + 1"));
+          List.init(512, ~f=i => parse_segment(string_of_int(i) ++ " + 1"));
         let pass = () => List.map(segs, ~f=MakeTerm.for_projection);
         let (first, second) = (pass(), pass());
         check(
@@ -333,6 +345,16 @@ let tests = (
           "MakeTerm.for_projection",
           true,
           List.equal(phys_equal, first, second),
+        );
+        ignore(MakeTerm.for_projection(parse_segment("999 + 1")));
+        check(
+          bool,
+          "the next entry evicts the oldest of 512",
+          false,
+          phys_equal(
+            List.hd_exn(second),
+            MakeTerm.for_projection(List.hd_exn(segs)),
+          ),
         );
       },
     ),

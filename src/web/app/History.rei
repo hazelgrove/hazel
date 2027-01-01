@@ -1,4 +1,3 @@
-let capped_undo_stack_size: int;
 /* How many of the newest entries on each stack keep evaluation results. */
 let entries_with_results: int;
 let slim_editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t;
