@@ -2401,7 +2401,11 @@ let tests = (
         let elsewhere = element("sidebar", []);
         /* another cell that draws the probe is before the selected one */
         let double = element("live-offside", []);
-        let by_id = _ => double;
+        /* A fold action can also animate the caret. This page has none,
+           so only a lookup of the probe itself finds the other cell. */
+        let by_id = id =>
+          String.equal(Js.to_string(id), "the-probe")
+            ? double : Js.Unsafe.inject(Js.null);
         let find = selector =>
           String.equal(
             Js.to_string(selector),
