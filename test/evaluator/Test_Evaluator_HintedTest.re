@@ -133,24 +133,40 @@ let isolated_timeout = (((at, skipped), series)) => {
   true;
 };
 
-/* Skipping the last call to g changes the order of the last calls,
-   even though every site still has a report. */
-let reordered_calls = () => {
+/* Skipping the last call to g must not move its hint past other tests. */
+let reordered_calls = n => {
+  let between = List.init(n, ~f=_ => "test true end; ") |> String.concat;
   let tests =
     parse_exp(
-      "let g = fun b -> test b end in let _ = g(false) in test true end; test let _ = f(1) in let _ = g(true) in true end",
+      "let g = fun b -> test b end in let _ = g(false) in "
+      ++ between
+      ++ "test let _ = f(1) in let _ = g(true) in true end",
     );
   let before = reports("x", tests);
   let after = reports("f(x)", tests);
-  let report = grade(before, after, ["standalone", "g", "outer"]);
+  let hints = List.init(n, ~f=Int.to_string);
+  let report = grade(before, after, hints @ ["g", "outer"]);
   check(
     list(pair(string, string)),
     "reference order after a skipped call",
-    [("Pass", "standalone"), ("Fail", "g"), ("Timeout", "outer")],
+    List.map(hints, ~f=h => ("Pass", h))
+    @ [("Fail", "g"), ("Timeout", "outer")],
     List.map(report.hinted_results, ~f=((s, h)) =>
       (TestStatus.to_string(s), h)
     ),
   );
+  let aligned = Option.value_exn(report.test_results);
+  check(
+    bool,
+    "each hint still links to the reference site",
+    true,
+    List.equal(
+      Id.equal,
+      List.map(before.test_map, ~f=fst),
+      List.map(aligned.test_map, ~f=fst),
+    ),
+  );
+  true;
 };
 
 /* A failure at the same site can mask the timeout in the site counts. */
@@ -281,7 +297,6 @@ let tests = (
     test_case("expired work is rolled back", `Quick, rollback),
     test_case("a long terminating test", `Quick, countdown),
     test_case("timeout and failure at one site", `Quick, mixed_calls),
-    test_case("reordered calls", `Quick, reordered_calls),
     test_case("per invocation", `Quick, repeated_test),
     test_case("scope boundary", `Quick, scope_boundary),
     test_case("the whole program stays bounded", `Quick, total_limit),
@@ -310,6 +325,13 @@ let tests = (
       )
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=8,
+      "a timeout preserves hint order at a repeated site",
+      QCheck.int_range(1, 6),
+      reordered_calls,
+    )
   @ QuickAndSlow.law(
       ~quick=8,
       ~count=64,
