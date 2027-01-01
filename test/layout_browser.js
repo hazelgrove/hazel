@@ -85,7 +85,12 @@ const code = page => page.locator(".code-editor.selected > .code-container > .co
 
 async function scratch(page, source, token) {
   await page.locator(".mode-name select").selectOption("Scratch");
-  await page.locator("#page").focus();
+  // Check focusability before the next frame restores focus to an editor.
+  assert(await page.locator("#page").evaluate(el => {
+    el.focus();
+    return document.activeElement === el;
+  }),
+    "the page shortcut handler must be focusable");
   await frames(page);
   await page.locator(".code-editor").first().click({position: {x: 50, y: 10}});
   // Switching modes may leave the editor unselected for a frame.
@@ -204,7 +209,7 @@ async function copyNotice(page) {
   await scratch(page, "12345", "12345");
   await page.keyboard.press("Control+a");
   await frames(page);
-  const status = page.locator('#page > #copy-toast[role="status"]');
+  const status = page.locator('#page-layout > #copy-toast[role="status"]');
   assert.equal(await status.count(), 1, "one page-wide copy notice");
   await page.evaluate(() => {
     navigator.clipboard.writeText = text => new Promise((ok, fail) => {
@@ -878,6 +883,63 @@ async function tinyPane({page, scrolls}) {
   }
 }
 
+// The palette backdrop must not take clicks or wheel events meant for a
+// deduction that is wider and taller than the space above the search box.
+async function scrollPreview(page, preview) {
+  await page.setViewportSize({width: 240, height: 400});
+  await settle(page);
+  const overflow = await preview.evaluate(el =>
+    [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]);
+  assert(overflow.every(n => n > 0), "exercise both preview scrollbars");
+  await preview.hover();
+  await page.mouse.wheel(1000, 1000);
+  await page.waitForFunction(() => {
+    const el = document.querySelector(".hover-rule-spec");
+    return el && el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+  });
+  await page.mouse.down();
+  await page.mouse.up();
+  await frames(page);
+  assert(await preview.isVisible(), "clicking the preview must not close the palette");
+  await page.keyboard.press("Backspace");
+  assert.equal(await page.locator("#ninja-keys-rules #search").inputValue(),
+    "T-LetAn", "typing after a preview click still filters rules");
+}
+
+// Both rules have three premises. At normal size the conclusion should fit.
+async function rulePreview(page) {
+  await page.setViewportSize({width: 1280, height: 720});
+  await page.locator(".mode-name select").selectOption("Scratch");
+  await page.getByTitle("Add New Derivation Scratchpad").dispatchEvent("mousedown");
+  const preview = page.locator(".hover-rule-spec");
+  const search = page.locator("#ninja-keys-rules #search");
+  for (const [set, rule] of [["PropositionalLogic", "Or-E"], ["RecursiveALFA", "T-LetAnn"]]) {
+    await page.selectOption(".rule-set-select", {label: set});
+    await settle(page);
+    await page.getByText("Switch Rule", {exact: true}).first().evaluate(e => e.click());
+    await search.fill(rule);
+    await preview.locator(".deduction-prems > .drv-explainthis").nth(2).waitFor();
+    await settle(page);
+    await preview.locator(".deduction-concl").waitFor();
+    assert(await preview.evaluate(el =>
+      el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth),
+      rule + " conclusion fits at 1280x720");
+    if (rule === "T-LetAnn") await scrollPreview(page, preview);
+    await page.keyboard.press("Escape");
+    await preview.waitFor({state: "detached"});
+  }
+
+  // An incomplete search pattern used to break both filtering and Escape.
+  await page.getByText("Switch Rule", {exact: true}).first().evaluate(e => e.click());
+  await preview.waitFor();
+  await search.fill("?");
+  await preview.waitFor({state: "detached"});
+  assert.equal(await search.inputValue(), "?");
+  await page.keyboard.press("Escape");
+  await search.waitFor({state: "hidden"});
+}
+
 // Reproduce a result cell's isolation with a panel overlapping the menu.
 async function editorMenu(page) {
   await scratch(page, "1", "1");
@@ -955,6 +1017,7 @@ async function run(url, check) {
       await menuAtPointer(h.page);
       await tinyPane(h);
       await numberSidebar(h.page);
+      await rulePreview(h.page);
     }
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, bar, outside, duplicate} = layout;
@@ -970,6 +1033,8 @@ async function run(url, check) {
       assert(stats.bar > 0, "exercise the bar measurement");
       assert.equal(stats.outside, 0, "measure displays and bar only after layout");
       assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
+      // The preview left Scratch on a derivation. Copy exercises the code editor.
+      await h.page.getByTitle("Add New Code Scratchpad").dispatchEvent("mousedown");
       await emptyCopy(h.page);
       await fallbackCopy(h.page);
       await lateCopy(h.page);
