@@ -586,6 +586,7 @@ let with_link = (~warnings=[], query, f) => {
   let history =
     Js.Unsafe.obj([|
       ("replaceState", Js.Unsafe.inject(Js.wrap_callback(replace))),
+      ("pushState", Js.Unsafe.inject(Js.wrap_callback(replace))),
     |]);
   TestStore.with_clean_store(
     () => {
@@ -622,36 +623,61 @@ let check_current = (name, text, m: ScratchMode.Model.t) => {
 };
 
 let reload_share = () =>
-  with_link("name=Scratchpad%201&share=3%3A999", address => {
-    let mine = "Scratchpad 1";
-    let shared = mine ++ " (shared)";
-    let opened = load_pad();
-    check_current(shared, "999", opened);
-    check(
-      string,
-      "before startup finishes",
-      "https://hazel.org/?name=Scratchpad%201&share=3%3A999",
-      address(),
-    );
-    Editors.Store.link_followed(Scratch(opened));
-    check(string, "link consumed", "https://hazel.org/", address());
-    check_current(shared, "999", load_pad());
-    save_text(opened, "9991");
-    let reloaded = load_pad();
-    check_current(shared, "9991", reloaded);
-    check_current(
-      mine,
-      "42",
-      ScratchMode.Persist.hydrate_current(
-        ~settings,
-        "scratch",
-        {
-          ...reloaded,
-          current: 0,
-        },
-      ),
-    );
-  });
+  Test_HazelDB.with_database(settle =>
+    with_link("name=Scratchpad%201&share=3%3A999", address => {
+      let mine = "Scratchpad 1";
+      let shared = mine ++ " (shared)";
+      let opened = load_pad();
+      check_current(shared, "999", opened);
+      let link = "https://hazel.org/?name=Scratchpad%201&share=3%3A999";
+      check(string, "before startup finishes", link, address());
+      Editors.Store.link_followed(Scratch(opened));
+      check(string, "before the save is certain", link, address());
+      settle(~failing=[]);
+      check(string, "link consumed", "https://hazel.org/", address());
+      check_current(shared, "999", load_pad());
+      save_text(opened, "9991");
+      let reloaded = load_pad();
+      check_current(shared, "9991", reloaded);
+      check_current(
+        mine,
+        "42",
+        ScratchMode.Persist.hydrate_current(
+          ~settings,
+          "scratch",
+          {
+            ...reloaded,
+            current: 0,
+          },
+        ),
+      );
+    })
+  );
+
+/* A link is the only copy of its program until the program is saved. */
+let failed_save_keeps_link = () =>
+  Test_HazelDB.with_database(settle =>
+    with_link("name=Example&share=3%3A999", address => {
+      let link = address();
+      Editors.Store.link_followed(Scratch(load_pad()));
+      settle(
+        ~failing=[ScratchMode.Persist.slide_key("scratch", "Example")],
+      );
+      check(string, "link kept", link, address());
+    })
+  );
+
+/* Share can put another link in the address before the save ends. */
+let new_link_is_kept = () =>
+  Test_HazelDB.with_database(settle =>
+    with_link("name=Example&share=3%3A999", address => {
+      Editors.Store.link_followed(Scratch(load_pad()));
+      Util.JsUtil.QueryParams.set_param("share", Some("1:8"));
+      let link = address();
+      settle(~failing=[]);
+      check(string, "the new link", link, address());
+    })
+  );
 
 let share_utf8 = () => {
   with_link("share=3:%E4%B8%AD&name=Example", _ =>
@@ -666,12 +692,14 @@ let share_utf8 = () => {
 };
 
 let truncated_name = () =>
-  with_link("share=1:8&name=%E4", _ => {
-    let opened = load_pad();
-    check_current("Unknown Share", "8", opened);
-    Editors.Store.link_followed(Scratch(opened));
-    check_current("Unknown Share", "8", load_pad());
-  });
+  Test_HazelDB.with_database(_ =>
+    with_link("share=1:8&name=%E4", _ => {
+      let opened = load_pad();
+      check_current("Unknown Share", "8", opened);
+      Editors.Store.link_followed(Scratch(opened));
+      check_current("Unknown Share", "8", load_pad());
+    })
+  );
 
 let rejected_in_tutorial = () =>
   with_link(
@@ -720,6 +748,16 @@ let tests = (
       "reload keeps edits after opening a link",
       `Quick,
       reload_share,
+    ),
+    test_case(
+      "a link stays while its program is not saved",
+      `Quick,
+      failed_save_keeps_link,
+    ),
+    test_case(
+      "a link made before the save ends is kept",
+      `Quick,
+      new_link_is_kept,
     ),
     test_case(
       "a cut UTF-8 sequence cannot become a replacement character",

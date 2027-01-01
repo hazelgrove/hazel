@@ -231,12 +231,19 @@ module Store = {
     };
   };
 
-  /* Save before removing the link, so even an immediate reload finds
-     the scratchpad it opened. */
+  /* The link goes only once the scratchpad it opened is in the database. Until
+     then, and if the write fails, a reload opens the link again. Another
+     link may be in the address by then, from Share: that one stays. */
   let link_followed = model =>
     if (has_share()) {
+      let share = () => JsUtil.QueryParams.get_param("share");
+      let followed = share();
       save(model);
-      clear_share();
+      HazelDB.when_all_saved(() =>
+        if (Option.equal(String.equal, share(), followed)) {
+          clear_share();
+        }
+      );
     };
 
   /* What leaves the screen is saved. Autosave covers only what is on screen,
