@@ -212,6 +212,20 @@ let count = (z, chars, start, i, j) => {
   };
 };
 
+/* Shrinking Select All by one character leaves all but the last grapheme. */
+let shrink_all = (measured, source, start, chars, at) => {
+  let n = List.length(chars);
+  n == 0
+  || range(
+       measured,
+       source,
+       at[0],
+       at[n - 1],
+       String.concat(List.take(chars, n - 1)),
+       act(Select(Resize(Local(Left, ByChar))), act(Select(All), start)),
+     );
+};
+
 /* A click, an arrow round trip and a drag all use the same text positions. */
 let walk = ((input, i, j)) => {
   let z = Test_MultilineComments.parse(input);
@@ -227,7 +241,8 @@ let walk = ((input, i, j)) => {
   let check = bare(measured, source);
   check(a, start)
   && there_and_back(check, start, i, at)
-  && select_and_return(measured, source, start, chars, at, i, j);
+  && select_and_return(measured, source, start, chars, at, i, j)
+  && shrink_all(measured, source, start, chars, at);
 };
 
 let walk_law =
@@ -290,14 +305,12 @@ let focus_keeps_the_range = {
   ];
 };
 
-/* These rows pin the observed fault. When one changes, check the intended
-   range instead and include that action in the random walks. */
-let known_faults = {
+let selection_regressions = {
   open Test_Editing;
   let smart = Action.Select(Resize(Local(Right, BySmart)));
   [
     test_case(
-      "Known fault: shrinking by character leaves the smart anchor rounded",
+      "Shrinking by character restores the smart anchor",
       `Quick,
       () => {
         let z = perform(mk_zipper("a¦b "), [smart, smart]);
@@ -311,14 +324,14 @@ let known_faults = {
         );
         check(
           string,
-          "should restore the anchor after a",
-          "ab",
+          "restores the anchor after a",
+          "b",
           copied_text(perform(z, sel_l(1))),
         );
       },
     ),
     test_case(
-      "Known fault: Shift+Left after Select All drops all of end",
+      "Shift+Left after Select All drops the last character of end",
       `Quick,
       () => {
         let z =
@@ -329,8 +342,8 @@ let known_faults = {
         check(string, "before", "test 1 end", copied_text(z));
         check(
           string,
-          "should keep test 1 en",
-          "test 1 ",
+          "keeps test 1 en",
+          "test 1 en",
           copied_text(perform(z, sel_l(1))),
         );
       },
@@ -358,5 +371,5 @@ let comment_range =
 
 let tests = (
   "Move.Text",
-  walk_law @ [comment_range, ...focus_keeps_the_range] @ known_faults,
+  walk_law @ [comment_range, ...focus_keeps_the_range] @ selection_regressions,
 );

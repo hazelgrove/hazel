@@ -173,7 +173,7 @@ let at_value = (row, anchor, focus, z) => {
   let dir = anchor < focus ? Util.Direction.Right : Left;
   Fn.apply_n_times(
     ~n=abs(focus - anchor),
-    z => Option.value_exn(Select.local_by_char(dir, z)),
+    z => Option.value_exn(Select.local(ByChar, dir, z)),
     z,
   );
 };
@@ -577,7 +577,7 @@ let selecting = (~root) => {
         };
       List.iter([Util.Direction.Left, Right], ~f=d =>
         List.iter(
-          [Zipper.select(d), Select.local_by_char(d)],
+          [Zipper.select(d), Select.local(ByChar, d)],
           ~f=select => {
             let z = grow(select, initial, n);
             if (Selection.is_empty(z.selection)) {

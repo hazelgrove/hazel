@@ -260,7 +260,9 @@ let transient_changes = (save, z) => {
       z,
     );
   Option.is_none(save(Zipper.move(Right, z) |> Option.value_exn))
-  && Option.is_none(save(Select.local(Right, z) |> Option.value_exn))
+  && Option.is_none(
+       save(Select.local(ByToken, Right, z) |> Option.value_exn),
+     )
   && Option.is_none(save(ephemeral));
 };
 

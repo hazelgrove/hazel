@@ -486,7 +486,7 @@ let selected_pad = (~name="Mine + 50% & λ", text) => {
     |> Option.value_exn;
   let z =
     String.is_prefix(text, ~prefix)
-      ? Select.local_by_char(Right, z) |> Option.value_exn : Select.all(z);
+      ? Select.local(ByChar, Right, z) |> Option.value_exn : Select.all(z);
   check(bool, "generated selection", false, Selection.is_empty(z.selection));
   let pad = code_pad(name, z);
   check(string, "generated program", text, pad_text(pad));
