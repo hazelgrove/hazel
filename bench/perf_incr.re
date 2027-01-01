@@ -79,39 +79,6 @@ let read_file = (path: string): string => {
   s;
 };
 
-/* A lesson's sections as Web.TutorialText reads them: a line that is only
-   a marker opens a section, text before any marker is @code. The solution
-   is the program the lesson ends on; the code, where there is none. */
-let lesson_program = (text: string): string => {
-  let markers = [
-    "@title",
-    "@prompt",
-    "@code",
-    "@test",
-    "@solution",
-    "@hint",
-    "@reference",
-    "@hints",
-    "@flags",
-  ];
-  let (lines, _) =
-    List.fold_left(
-      ((acc, cur), line) => {
-        let marker = String.trim(line);
-        List.mem(marker, markers)
-          ? (acc, marker) : ([(cur, line), ...acc], cur);
-      },
-      ([], "@code"),
-      String.split_on_char('\n', text),
-    );
-  let section = m =>
-    List.rev(lines)
-    |> List.filter_map(((m', line)) => m == m' ? Some(line) : None)
-    |> String.concat("\n");
-  let solution = section("@solution");
-  String.trim(solution) == "" ? section("@code") : solution;
-};
-
 let parse_text = text => {
   text
   |> Util.StringUtil.trim_leading
@@ -126,7 +93,8 @@ let parse_text = text => {
 let parse = path => {
   let text = read_file(path);
   parse_text(
-    Filename.check_suffix(path, ".hzt") ? lesson_program(text) : text,
+    Filename.check_suffix(path, ".hzt")
+      ? TutorialSections.final_program(~rel=path, text) : text,
   );
 };
 

@@ -95,8 +95,8 @@ let exercises_keep_indentation = () => {
    of the lesson's implementation, solution and hidden tests is a line of
    its source, leading spaces included. */
 let lesson_keeps_indentation = ((lesson: Web.Tutorial.spec, (rel, raw))) => {
-  let source_lines = String.split(raw, ~on='\n');
-  let check_editor = (part, z) =>
+  let (code, solution, tests) = TutorialSections.program_lines(~rel, raw);
+  let check_editor = (part, source_lines, z) =>
     MarkerParse.to_text(z)
     |> String.split(~on='\n')
     |> List.filter(~f=line => !String.is_empty(String.strip(line)))
@@ -108,14 +108,12 @@ let lesson_keeps_indentation = ((lesson: Web.Tutorial.spec, (rel, raw))) => {
            List.mem(source_lines, line, ~equal=String.equal),
          )
        );
-  check_editor("@code", lesson.your_impl);
+  check_editor("@code", code, lesson.your_impl);
   /* a lesson without @test gets a default one */
-  if (List.exists(source_lines, ~f=l =>
-        String.equal(String.strip(l), "@test")
-      )) {
-    check_editor("@test", lesson.hidden_tests.tests);
+  if (List.exists(tests, ~f=l => !String.is_empty(String.strip(l)))) {
+    check_editor("@test", tests, lesson.hidden_tests.tests);
   };
-  Option.iter(lesson.solution, ~f=check_editor("@solution"));
+  Option.iter(lesson.solution, ~f=check_editor("@solution", solution));
 };
 
 let tutorials_keep_indentation = (~only, ()) => {
@@ -133,6 +131,17 @@ let tutorials_keep_indentation = (~only, ()) => {
 let tests = (
   "FastParseCorpus",
   [
+    test_case(
+      "a lesson keeps escaped continuation lines",
+      `Quick,
+      () => {
+        let source = ("list.hzt", "@code\n[1]\n@@ [2]\n");
+        lesson_keeps_indentation((
+          Lazy.force(Web.TutorialText.lesson_of(0, source).spec),
+          source,
+        ));
+      },
+    ),
     /* Slow: it parses every .hz program in the repo */
     test_case(
       "a slide keeps its indentation",

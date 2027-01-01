@@ -20,6 +20,8 @@ flowchart LR
   language --> workerServer
   haz3lcore --> web
   slides --> web
+  haz3lcore --> hzt
+  hzt --> web
   workerServer --> web
   buildInfo --> web
   buildInfo --> buildInfoStamped
@@ -36,6 +38,7 @@ flowchart LR
 | `src/haz3lcore` | `haz3lcore` | The structure editor: tiles and segments, the zipper and its edit actions, turning segments into terms (`MakeTerm`), derived caches, projectors and probes, and type-directed completion (TyDi). |
 | `src/docslides`, `src/tutorialslides`, `src/b2t2` | same names | The Documentation, Tutorial and B2T2 slides, compiled in from the plain-text sources in [`hazel-programs/`](../hazel-programs/README.md). |
 | `src/buildInfo` | `buildInfo`, `buildInfoStamped`, `buildInfoFixed` | The web app gets the commit, branch and pull request from the default implementation, `buildInfoStamped`. The CLI and tests link fixed values so a commit alone does not invalidate their builds. |
+| `src/hzt` | `hzt` | Reads the sections of `.hzt` exercises and lessons, for `web` and for the benchmark in `bench/`. |
 | `src/web` | `web`, `workerServer`, plus the `main`, `worker` and `migrate_exercises` executables | The browser app: a Bonsai model–view–update application, the evaluation web worker, editor modes (Scratch, Documentation, Exercises, Tutorial, Configuration), exercise grading, and all views. `migrate_exercises` is a dev tool that regenerates the example exercise modules. |
 | `src/ppx_fuse_fun` | `ppx_fuse_fun` | A preprocessor every stanza in `src/` and `test/` lists. It fuses the nested one-argument closures Reason generates back into multi-argument functions; the comment in its `dune` file says why. |
 | `src/CLI` | `cli` executable | The `hazel` command-line tool (run, format, analyze, grade, slide tooling). See its [README](../src/CLI/README.md). |
