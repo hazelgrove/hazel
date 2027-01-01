@@ -10,6 +10,7 @@ let var_use_type = (map, name) =>
     | InfoExp({ user_term: { term: Var(v), _ }, elab_syn_ty, _ })
         when String.equal(v, name) =>
       Some(elab_syn_ty)
+    /* Only a variable expression can be a use of this name. */
     | _ => acc
     }
   )
