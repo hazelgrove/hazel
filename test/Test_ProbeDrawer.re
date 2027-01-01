@@ -30,8 +30,9 @@ let frame = (name: string): CallStack.frame => {
   fn_def_id: None,
 };
 
-/* A probe that sampled these values, one per call, with the focus on one. */
-let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
+/* A probe that sampled these values, one per call, with the focus on one and
+   perhaps a pin on another. */
+let probe = (~focus=0, ~pin=?, values: list(Exp.t)): ProjectorBase.info => {
   let stack = i => [frame("call" ++ string_of_int(i))];
   {
     id: Id.mk_str("probe"),
@@ -61,6 +62,8 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
             ...Sample.Focus.init,
             calls: CallStack.ids_of_stack(stack(focus)),
             index: 0,
+            pinned:
+              Option.map(pin, ~f=i => CallStack.ids_of_stack(stack(i))),
           },
           Id.Map.singleton(Id.invalid, samples),
         );
@@ -448,6 +451,30 @@ let inline_pin = () => {
   (pin, inline);
 };
 
+/* A pin hides the samples of other calls, also the one clicked before. The
+   drawer draws the pinned call's table and has exactly the rows for it. */
+let pinned_table = () =>
+  List.iter(
+    [(2, 9), (9, 2)],
+    ~f=((clicked, pinned)) => {
+      let info = probe(~focus=0, ~pin=1, [table(clicked), table(pinned)]);
+      let model = model_of("table");
+      in_window(
+        Single,
+        () => {
+          let header_and_rows = pinned + 1;
+          check(
+            int,
+            "drawn",
+            header_and_rows,
+            count(drawer(info, model), "tr"),
+          );
+          check(int, "reserved", header_and_rows, drawer_rows(info, model));
+        },
+      );
+    },
+  );
+
 let tests = (
   "ProbeDrawer",
   drag
@@ -456,6 +483,11 @@ let tests = (
       ignore(Drag.resize([40, 20]))
     ),
     test_case("an absent drawer reserves no space", `Quick, absent),
+    test_case(
+      "the pinned call's table, in the rows for it",
+      `Quick,
+      pinned_table,
+    ),
     test_case(
       "a card in a probe clears the next line",
       `Quick,
