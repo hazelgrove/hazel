@@ -552,16 +552,6 @@ let ids_of_term = (e: Exp.t): list(Id.t) => {
   List.rev(acc^);
 };
 
-/* The term with every id replaced by a fresh Id.mk one, as another process
- * building it would mint. */
-let with_fresh_ids = (e: Exp.t): Exp.t =>
-  TermTags.exp(
-    ~types=Fn.id,
-    (tag: IdTagged.IdTag.t) =>
-      IdTagged.IdTag.with_ids(tag, List.map(tag.ids, ~f=_ => Id.mk())),
-    e,
-  );
-
 let library_term = (name: string): Exp.t =>
   switch (Environment.lookup(Builtins.env_init, name)) {
   | Some(e) => e
@@ -639,7 +629,7 @@ let library_frame_tests = [
       Builtins.builtins,
       ~f=builtin => {
         let (name, own) = BuiltinsUtil.imp_of_builtin(builtin);
-        let elsewhere = with_fresh_ids(own);
+        let elsewhere = QCheck_Util.with_fresh_ids(own);
         let ids = ids_of_term(own);
         check(
           bool,
@@ -689,7 +679,7 @@ let library_frame_tests = [
         bool,
         "nor do those of labels and their `=`",
         true,
-        stable(with_fresh_ids(record)) == stable(record),
+        stable(QCheck_Util.with_fresh_ids(record)) == stable(record),
       );
     },
   ),
@@ -764,7 +754,7 @@ let library_frame_tests = [
         Builtins.builtins
         |> List.map(~f=b => {
              let (name, imp) = BuiltinsUtil.imp_of_builtin(b);
-             let imp = with_fresh_ids(imp);
+             let imp = QCheck_Util.with_fresh_ids(imp);
              (name, stable ? BuiltinsUtil.with_stable_ids(name, imp) : imp);
            })
         |> List.fold(~init=Environment.empty, ~f=Environment.extend);

@@ -4633,6 +4633,13 @@ let id_refresh_tests = {
             9,
             List.length(List.dedup_and_sort(ids, ~compare=Id.compare)),
           );
+          let original = [Typ.rep_id(ty), ...ids_of_typ(p)];
+          check(
+            list(int),
+            "every original id appears once",
+            List.map(original, ~f=_ => 1),
+            List.map(original, ~f=id => List.count(ids, ~f=Id.equal(id))),
+          );
         },
       ),
       test_case(

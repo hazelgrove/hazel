@@ -794,3 +794,13 @@ let incomplete_terms = {
   };
   make(~print=Exp.show, gen);
 };
+
+/* The term with every id replaced by a fresh Id.mk one, as another process
+   building it would mint. */
+let with_fresh_ids = (e: Exp.t): Exp.t =>
+  TermTags.exp(
+    ~types=Core.Fn.id,
+    (tag: IdTagged.IdTag.t) =>
+      IdTagged.IdTag.with_ids(tag, List.map(tag.ids, ~f=_ => Id.mk())),
+    e,
+  );

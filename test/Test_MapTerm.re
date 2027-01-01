@@ -441,13 +441,7 @@ let copies = any => {
   let copy = Exp.replace_all_ids(e);
   check_copy("replace_all_ids", original, Exp(copy));
   let stable = BuiltinsUtil.with_stable_ids("test");
-  let other =
-    TermTags.exp(
-      ~types=Fn.id,
-      (tag: IdTagged.IdTag.t) =>
-        IdTagged.IdTag.with_ids(tag, List.map(tag.ids, ~f=_ => Id.mk())),
-      e,
-    );
+  let other = QCheck_Util.with_fresh_ids(e);
   let builtin = stable(e);
   check_copy("with_stable_ids", original, Exp(builtin));
   if (!
@@ -982,6 +976,137 @@ let rename_masks_semantics = () => {
   );
 };
 
+/* Value copies keep cached environment lookup working on non-top bindings
+   and Facts, preserve implicit IDs, and drop masks; stable copies rekey
+   masks including sum constructor masks. */
+let copy_invariants = () => {
+  /* Environment lookup across shadowed bindings and Facts. */
+  let x_val = Exp.fresh(Atom(Int(Bigint.of_int(1))));
+  let y_val = Exp.fresh(Atom(Int(Bigint.of_int(2))));
+  let fact_val = Exp.fresh(Atom(Bool(true)));
+  let env =
+    Environment.empty
+    |> Environment.extend(_, ("x", x_val))
+    |> Environment.extend(_, ("y", y_val))
+    |> Environment.extend_fact(_, (Id.mk(), fact_val));
+  let fix =
+    Exp.fresh(FixF(Pat.fresh(Wild), Exp.fresh(Var("x")), Some(env)));
+  let copy = Exp.replace_all_ids(fix);
+  let copied_env = environment(copy);
+  switch (Environment.lookup(copied_env, "x")) {
+  | Some(found) =>
+    Alcotest.check(
+      Alcotest.bool,
+      "copied binding for x has a fresh id",
+      false,
+      Id.equal(Exp.rep_id(x_val), Exp.rep_id(found)),
+    );
+    Alcotest.check(
+      Alcotest.bool,
+      "copied binding for x keeps its value",
+      true,
+      Exp.fast_equal(x_val, found),
+    );
+  | None => Alcotest.fail("Environment.lookup lost x in copied FixF")
+  };
+  switch (Environment.lookup(copied_env, "y")) {
+  | Some(found) =>
+    Alcotest.check(
+      Alcotest.bool,
+      "copied binding for y has a fresh id",
+      false,
+      Id.equal(Exp.rep_id(y_val), Exp.rep_id(found)),
+    )
+  | None => Alcotest.fail("Environment.lookup lost y in copied FixF")
+  };
+  /* Implicit IDs stay implicit across value copies. */
+  let imp_id = Id.mk_implicit();
+  let imp_exp = IdTagged.mk_internal([imp_id], EmptyHole: Exp.term);
+  let imp_copy = Exp.replace_all_ids(imp_exp);
+  Alcotest.check(
+    Alcotest.bool,
+    "copied implicit exp gets a fresh id",
+    false,
+    Id.equal(imp_id, Exp.rep_id(imp_copy)),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "copied implicit exp stays implicit",
+    true,
+    Id.is_implicit(Exp.rep_id(imp_copy)),
+  );
+  let imp_typ = IdTagged.mk_internal([imp_id], Atom(Int): Typ.term);
+  let imp_typ_copy = Exp.replace_all_ids_typ(imp_typ);
+  Alcotest.check(
+    Alcotest.bool,
+    "copied implicit typ stays implicit",
+    true,
+    Id.is_implicit(Typ.rep_id(imp_typ_copy)),
+  );
+  /* Masked open parenthesis and masked sum variant: dropped on value copy,
+     rekeyed to the copied tiles on stable copy. */
+  let paren = AtOnce.exp("(1");
+  let paren_value = Exp.replace_all_ids(paren);
+  let paren_stable = BuiltinsUtil.with_stable_ids("paren", paren);
+  Alcotest.check(
+    Alcotest.bool,
+    "source open paren has a mask",
+    false,
+    List.is_empty(paren.annotation.incomplete),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "value copy drops open paren mask",
+    true,
+    List.is_empty(paren_value.annotation.incomplete),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "stable copy rekeys open paren mask to its new tile",
+    true,
+    List.for_all(paren_stable.annotation.incomplete, ~f=((id, _)) =>
+      List.mem(paren_stable.annotation.ids, id, ~equal=Id.equal)
+      && !List.mem(paren.annotation.ids, id, ~equal=Id.equal)
+    ),
+  );
+  let sum_exp = AtOnce.exp("type T = + A(Int in 1");
+  let sum_of = (e: Exp.t) =>
+    switch (e.term) {
+    | TyAlias(_, { term: Sum(entries), _ } as s, _) => (s, entries)
+    /* Fixed input declares a sum type alias, which copying preserves. */
+    | _ => Alcotest.fail("expected a sum type alias")
+    };
+  let (src_sum, _) = sum_of(sum_exp);
+  let (val_sum, _) = sum_of(Exp.replace_all_ids(sum_exp));
+  let (stb_sum, stb_entries) =
+    sum_of(BuiltinsUtil.with_stable_ids("sum_mask", sum_exp));
+  Alcotest.check(
+    Alcotest.bool,
+    "source unfinished sum has a mask",
+    false,
+    List.is_empty(src_sum.annotation.incomplete),
+  );
+  Alcotest.check(
+    Alcotest.bool,
+    "value copy drops sum mask",
+    true,
+    List.is_empty(val_sum.annotation.incomplete),
+  );
+  let stb_ids = stb_sum.annotation.ids @ ConstructorMap.ids(stb_entries);
+  let src_ids =
+    src_sum.annotation.ids @ ConstructorMap.ids(snd(sum_of(sum_exp)));
+  Alcotest.check(
+    Alcotest.bool,
+    "stable copy rekeys sum constructor mask to copied tiles",
+    true,
+    !List.is_empty(stb_sum.annotation.incomplete)
+    && List.for_all(stb_sum.annotation.incomplete, ~f=((id, _)) =>
+         List.mem(stb_ids, id, ~equal=Id.equal)
+         && !List.mem(src_ids, id, ~equal=Id.equal)
+       ),
+  );
+};
+
 let tests = (
   "Map term",
   QuickAndSlow.law(
@@ -1028,6 +1153,11 @@ let tests = (
       "rename_masks retains first mappings and unrelated masks",
       `Quick,
       rename_masks_semantics,
+    ),
+    Alcotest.test_case(
+      "Copies preserve lookup caches, implicit IDs and mask ownership",
+      `Quick,
+      copy_invariants,
     ),
     Alcotest.test_case(
       "Printing skips captured environments",
