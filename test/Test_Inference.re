@@ -1032,7 +1032,9 @@ let opposite_fields = d => {
             )
        );
   };
-  inspect(fields) && inspect(List.rev(fields));
+  inspect(fields)
+  && inspect(List.rev(fields))
+  && inspect(List.rev_map(fields, ~f=t => "[" ++ t ++ "] -> Int"));
 };
 
 /* Distinct fixed labels separate evidence. Only the two matching
@@ -1060,7 +1062,8 @@ let named_fields = d => {
   && filled(
        List.rev_map(fields, ~f=t => "(" ++ t ++ ",Int)"),
        List.rev(expected),
-     );
+     )
+  && filled(List.map(fields, ~f=t => "Int -> [" ++ t ++ "]"), expected);
 };
 
 /* The type, elaboration and marks of a function are independent of its clients. */

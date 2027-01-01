@@ -1162,12 +1162,13 @@ let editor_families: list(t) = [
     ~prefix="type T0 = Int in type T1 = Int in ", "aliased pair demands", i =>
     Printf.sprintf("(?,T%d)", i mod 2)
   ),
+  /* The same comparisons occur inside a list or an arrow. */
   pair_demands("different sibling demands", i =>
-    Printf.sprintf("(?,(l%d=Int,Int))", i)
+    Printf.sprintf("[(?,(l%d=Int,Int))]", i)
   ),
   /* These fields can never match, even under a positional pair. */
   pair_demands("different label demands", i =>
-    Printf.sprintf("((l%d=?),Int)", i)
+    Printf.sprintf("((l%d=?),Int) -> Int", i)
   ),
   {
     /* Each call gives the next call a polymorphic function. */

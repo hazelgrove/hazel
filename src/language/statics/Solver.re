@@ -251,6 +251,18 @@ let compare_demands = (literals, queue, a: demand, b: demand) => {
 let slot = variable(Id.invalid);
 let closed_part = Typ.temp(Prod([]));
 
+/* These comparisons have independent questions for corresponding
+   children. Descend only when those children are here in the syntax.
+   An alias, projection or recursive call needs its own comparison. */
+let independent = (ctx, ty) =>
+  switch (Typ.view(ctx, ty)) {
+  | (Prod(_) | List(_) | Arrow(_)) as head
+      when phys_equal(ty, MatchedTyp.head(ctx, ty)) =>
+    Some(head)
+  /* Other heads can bind names or depend on a sibling. */
+  | _ => None
+  };
+
 /* A name like Ti = Int gives the shape of Int. Keep applied family
    heads as well. Their arguments can contribute evidence of their
    own, even when the body does not use them (OPEN Q below). */
@@ -259,56 +271,55 @@ let skeleton = (d: demand) => {
     List.filter(Typ.calls(d.ctx, d.ty), ~f=call =>
       !List.is_empty(snd(Typ.head_and_args(call)))
     );
-  /* The two sides of an arrow and the fields of a product have
-     independent comparisons. A closed sibling supplies evidence but
-     does not change which open parts two demands link. Preserve the
-     labels and the shape of every open part. */
-  let normal = Typ.normalize(d.ctx, d.ty);
-  let form =
-    switch (Typ.view(d.ctx, normal)) {
-    | Prod(_)
-    | Arrow(_) =>
-      TypWalk.map_parts(
-        t => Typ.is_open(t) || Typ.has_unknown(t) ? t : closed_part,
-        normal,
-      )
-    /* Other heads can bind names or apply a family. */
-    | _ => normal
+  /* Closed siblings supply evidence but cannot change which open
+     parts two demands link. Keep the labels and every open position,
+     including positions under lists and on either side of an arrow. */
+  let visits = TypWalk.visits();
+  let rec form = ty =>
+    if (!Typ.is_open(ty)) {
+      Typ.has_unknown(ty) ? ty : closed_part;
+    } else {
+      TypWalk.visit(visits, ty, () =>
+        switch (independent(d.ctx, ty)) {
+        | Some(_) => TypWalk.map_parts(form, ty)
+        | None => ty
+        }
+      );
     };
-  List.map([form, ...applied], ~f=Typ.replace_open((_, _) => slot));
+  let shape = form(Typ.normalize(d.ctx, d.ty));
+  List.map([shape, ...applied], ~f=Typ.replace_open((_, _) => slot));
 };
 
 /* Compare.entries rejects different fixed labels before looking at
    any field. This also works below the same sequence of positions if
-   all other fields are closed on both sides. Stick to written products.
-   Literals can move and calls can still give family arguments. */
+   all other fields are closed on both sides. Literals can move. */
 let fixed_labels = (literals, d: demand) => {
   let unrestricted = (None, []);
-  let rec at = (path, ty) =>
-    switch (Typ.written_tuple(Typ.strip_wrappers(ty)), Typ.view(d.ctx, ty)) {
-    | (Entries(_), Prod(es)) when List.is_empty(Typ.calls(d.ctx, ty)) =>
-      let labels = List.map(es, ~f=TupleEntry.known_label_name);
-      if (List.exists(labels, ~f=Option.is_some)
-          && !List.exists(es, ~f=Typ.is_open_entry)) {
-        (Some(path), labels);
-      } else {
-        switch (
-          List.filter_mapi(
-            es,
-            ~f=(i, e) => {
-              let field = TupleEntry.value(e);
-              Option.some_if(Typ.is_open(field), (i, field));
-            },
+  let rec at = (path, ty) => {
+    let ty = Typ.strip_wrappers(ty);
+    switch (independent(d.ctx, ty)) {
+    | Some(Prod(es))
+        when
+          List.exists(es, ~f=e =>
+            Option.is_some(TupleEntry.known_label_name(e))
           )
-        ) {
-        | [(i, field)] => at([i, ...path], field)
-        /* Other positions might also carry useful evidence. */
-        | _ => unrestricted
-        };
-      };
-    /* Use the ordinary comparison for any other shape or abbreviation. */
-    | _ => unrestricted
+          && !List.exists(es, ~f=Typ.is_open_entry) => (
+        Some(path),
+        List.map(es, ~f=TupleEntry.known_label_name),
+      )
+    | Some(_) =>
+      switch (
+        List.filter_mapi(TypWalk.parts(ty), ~f=(i, t) =>
+          Option.some_if(Typ.is_open(t), (i, t))
+        )
+      ) {
+      | [(i, field)] => at([i, ...path], field)
+      /* Other positions might also carry useful evidence. */
+      | _ => unrestricted
+      }
+    | None => unrestricted
     };
+  };
   Id.Set.mem(literals, d.at) ? unrestricted : at([], d.ty);
 };
 
