@@ -100,6 +100,9 @@ and path = {
   base: option(path),
   /* Whether all the modules that it names are in scope. */
   in_scope: bool,
+  /* Whether it is made of what a branch hides, in an argument, too, but for the types in
+     it. An argument can be in many places, so this is found where a path is made. */
+  has_vectors: bool,
   /* The same as it was written, for showing. */
   called,
   /* What the thing that it is a second name of is known by, as a type. */
@@ -107,6 +110,8 @@ and path = {
   mutable needed_by: option((int, list(need))),
   /* Whether it is `•` ([is_open]). */
   mutable open_: option(bool),
+  /* The same with the types that it is made with ([path_speaks_of]). */
+  mutable speaks_of_vectors: option(bool),
   mutable path_key: option((int, key)),
 }
 and called =
@@ -356,7 +361,8 @@ let may_have_module: (scope, value) => bool;
    `F(G@<?>(A)).T`. */
 let is_a_hole: head => bool;
 let has_a_hole_or_gap: (scope, value) => bool;
-/* The same of a path: whether [f] holds of a hidden thing in it. */
+/* The same of a path: whether [f], which holds of no [One], holds of a hidden thing in
+   it. */
 let path_speaks_of: (scope, ~f: Thing.t => bool, path) => bool;
 /* Whether it is a type of a thing with a gap ([Thing]), its own type arguments aside. */
 let is_of_a_gap: head => bool;

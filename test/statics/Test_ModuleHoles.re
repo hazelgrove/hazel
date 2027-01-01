@@ -281,8 +281,64 @@ let by_a_call = (g, items, other) =>
     other,
   );
 let of_one = "{ module M = X; let v = X.x }";
+/* A number of A beside what two branches give, neither of them A. */
+let read_by_a = (one, other) =>
+  fmt(
+    "%slet a = if true then %s else %s in A.read(a.P.x)",
+    a0
+    ++ "module G : S -> S = fun m -> { type T = Bool; let x = true; let read(b) = 1 } in ",
+    one,
+    other,
+  );
+let hides_n = body => "(" ++ n0 ++ body ++ ")";
+let submodule = "(module K : { module P : S } = { module P = { type T = Bool; let x = true; let read(b) = 1 } } in K)";
+let no_a =
+  Test_HiddenTypesDesign.Errors([
+    "a.P.x: Expecting type A.T but got inconsistent type a.P.T",
+  ]);
 let says =
   Test_HiddenTypesDesign.[
+    /* No hole says that they can be one with A. */
+    row(
+      "a hidden module beside a submodule of another",
+      read_by_a(hides_n("{ module P = N }"), submodule),
+      no_a,
+    ),
+    row(
+      "a submodule beside a hidden module",
+      read_by_a(submodule, hides_n("{ module P = N }")),
+      no_a,
+    ),
+    row(
+      "a call at a hidden module beside a submodule of another",
+      read_by_a(hides_n("{ module P = G(N) }"), submodule),
+      no_a,
+    ),
+    /* What a function gives at other arguments than its own. */
+    row(
+      "a function that calls itself at another type",
+      "let f = typfun a -> fun (x : a, n : Int) -> if n < 1 then x else f@<Bool>(true, n - 1) in f@<Int>(1, 1) + 1",
+      Errors([
+        "f @< Bool > (true, n - 1): Expecting type a but got inconsistent type Bool",
+      ]),
+    ),
+    row(
+      "a function that calls itself at its own type",
+      "let f = typfun a -> fun (x : a, n : Int) -> if n < 1 then x else f@<a>(x, n - 1) in f@<Int>(1, 1) + 1",
+      Gives({
+        ty: "Int",
+        value: "2",
+      }),
+    ),
+    row(
+      "a function that calls itself at another module",
+      a0
+      ++ n0
+      ++ "let f = fun (m : S) -> fun (n : Int) -> if n < 1 then m.x else f(N)(n - 1) in A.read(f(A)(1))",
+      Errors([
+        "fun (n:Int) -> if n < 1 then m.x else f(N)(n - 1): Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+      ]),
+    ),
     row(
       "a list beside an empty one",
       s0
@@ -399,7 +455,10 @@ let says =
            hides("Y", "{ module N = f(n - 1).N; let v = Y.x }"),
          )
       ++ "f(1).v + 1",
-      Errors(["f(1).v: Expecting type Int but got inconsistent type ? .T"]),
+      Errors([
+        "f(1).v: Expecting type Int but got inconsistent type ? .T",
+        "if n == 0 then (module X:S = { type T = Int; let x = 1; let read(n) = n } in { module N = M; let v = X.x }) else (module Y:S = { type T = Int; let x = 1; let read(n) = n } in { module N = f(n - 1).N; let v = Y.x }): Type Y.T is hidden and Y goes out of scope here. Return it in a module together with Y",
+      ]),
     ),
     /* The hole can be Y. */
     row(
