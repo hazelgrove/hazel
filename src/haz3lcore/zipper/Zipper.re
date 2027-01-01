@@ -81,18 +81,6 @@ let hole_markers = (~protect, ~added=?, ()) => {
   (mark, restore);
 };
 
-let manual_in = (refractors: Refractors.t, id) =>
-  List.Assoc.mem(
-    refractors.manuals,
-    id,
-    ~equal=(a, b) => {
-      TypingWork.add(1);
-      Id.equal(a, b);
-    },
-  );
-
-let has_manual = (z: t, id) => manual_in(z.refractors, id);
-
 let protection = (r: Refractors.t) =>
   List.is_empty(r.manuals) ? None : Some(manual_in(r));
 
