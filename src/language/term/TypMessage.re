@@ -562,6 +562,38 @@ let as_shown = (ty: t): t =>
     ty,
   );
 
+/* Ask the meet itself which entries correspond. Only when the types meet
+   as shown can we let a closed entry take a name to see the other faults.
+   A closed entry may already have taken a type from an earlier list element. */
+let mismatched_labels = (ctx, tys) =>
+  if (all_consistent(ctx, tys)
+      || !all_consistent(ctx, List.map(tys, ~f=as_shown))) {
+    (String.Set.empty, String.Set.empty);
+  } else {
+    let earlier = ref(String.Set.empty);
+    let later = ref(String.Set.empty);
+    let on_misfit = (next, previous) => {
+      /* A name on the opposite side of a closed entry is refused. Let
+         this diagnostic meet continue so later elements see the other slots. */
+      let claim = (opposite, entry: TupleEntry.claim, other) =>
+        switch (entry, TupleEntry.claimed_name(other)) {
+        | (Closed, Some(name)) =>
+          opposite := Set.add(opposite^, name);
+          TupleEntry.Open;
+        | (Closed, None)
+        | (Open | Written(_), _) => entry
+        };
+      List.length(next) != List.length(previous)
+        ? TupleEntry.Misfit
+        : TupleEntry.line_up_all(
+            List.map2_exn(next, previous, ~f=claim(earlier)),
+            List.map2_exn(previous, next, ~f=claim(later)),
+          );
+    };
+    ignore(all_consistent_with(~on_misfit, ctx, tys));
+    (earlier^, later^);
+  };
+
 /* Every id in a type: its nodes', labels' and `=` tiles', and the
    variant_ann ids on Sum constructors. */
 let all_ids = (ty: t): list(Id.t) => {

@@ -312,8 +312,10 @@ type all_lined_up =
   | MayFit(list(slot))
   | Misfit;
 
+type on_misfit = (list(claim), list(claim)) => all_lined_up;
 let line_up_all =
-    (~shared_holes=false, cs1: list(claim), cs2: list(claim)): all_lined_up => {
+    (~on_misfit=?, ~shared_holes=false, cs1: list(claim), cs2: list(claim))
+    : all_lined_up => {
   /* Asked of two labels that are not known to agree. */
   let is_shared_hole = (c1: claim, c2: claim): bool =>
     shared_holes
@@ -402,7 +404,14 @@ let line_up_all =
     names: [],
     a_hole: false,
   };
-  go(cs1, cs2, ~slots=[], ~all_known=true, ~given1=none, ~given2=none);
+  switch (
+    go(cs1, cs2, ~slots=[], ~all_known=true, ~given1=none, ~given2=none),
+    on_misfit,
+  ) {
+  | (Misfit, Some(retry)) => retry(cs1, cs2)
+  | (Misfit, None) => Misfit
+  | ((Fit(_) | MayFit(_)) as answer, _) => answer
+  };
 };
 
 /* How freely an entry can be placed, once no name is on both sides any more.

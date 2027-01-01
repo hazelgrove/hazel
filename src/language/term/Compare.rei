@@ -31,6 +31,7 @@ type answer =
    yes by a hole, if the question is whether they are consistent. */
 let types:
   (
+    ~on_misfit: TupleEntry.on_misfit=?,
     ~casts: bool=?,
     ~branching: Id.t=?,
     judgment,

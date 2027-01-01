@@ -40,7 +40,7 @@ src/language/statics/FloatLitBits.re match,read Walk annotations for literal bit
 src/language/statics/ImplicitQuantification.re build,match,read Find and bind implicit names
 src/language/statics/Info.re match,read Retain source types for editor information
 src/language/statics/Kinding.re build,match,read Check kind and application syntax
-src/language/statics/LabeledTupleStaticsHelpers.re build,match,read Read written tuple labels
+src/language/statics/LabeledTupleStaticsHelpers.re build Construct tuple types
 src/language/statics/MatchedTyp.re build Construct expected types and holes
 src/language/statics/MisfitAscription.re build,match,read Diagnose written ascriptions
 src/language/statics/ModuleHelpers.re build,match,read Process module annotations

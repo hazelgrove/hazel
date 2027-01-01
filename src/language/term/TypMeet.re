@@ -320,6 +320,7 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
    of another. [beside_a_hole]: what is left of τ there, for who asks something else. */
 let meet_of =
     (
+      ~on_misfit=?,
       ~labels_known,
       ~keep_members,
       ~joining,
@@ -338,6 +339,7 @@ let meet_of =
   let is = (judgment, ctx, a, b) =>
     switch (
       Compare.types(
+        ~on_misfit?,
         ~casts=labels_known,
         ~branching=?joining.branching,
         judgment,
@@ -712,6 +714,7 @@ let meet_of =
     let claims = List.map(~f=label_claim);
     switch (
       TupleEntry.line_up_all(
+        ~on_misfit?,
         ~shared_holes=labels_known,
         claims(xs),
         claims(ys),
@@ -796,6 +799,7 @@ let meet_of =
    other is of no use, so where the meet is stopped the answer is too. */
 let rec compare_and_meet =
         (
+          ~on_misfit=?,
           ~labels_known=false,
           ~joining=?,
           ~beside_a_hole=?,
@@ -810,6 +814,7 @@ let rec compare_and_meet =
     };
   switch (
     Compare.types(
+      ~on_misfit?,
       ~casts=labels_known,
       ~branching=?joining.branching,
       Consistent,
@@ -821,6 +826,7 @@ let rec compare_and_meet =
   | Yes(_) as yes =>
     switch (
       meet_of(
+        ~on_misfit?,
         ~labels_known,
         ~keep_members=false,
         ~joining,
@@ -1084,11 +1090,15 @@ and match_within = (~ctx, ~filled, t1, t2) => {
 let match_synswitch = (~ctx=?, t1: t, t2: t): t =>
   match_with(~ctx, ~filled=TypWalk.visits(), t1, t2);
 
-let all_consistent = (ctx: Ctx.t, tys: list(t)): bool =>
+let all_consistent_with = (~on_misfit=?, ctx: Ctx.t, tys: list(t)): bool =>
   List.fold(tys, ~init=Some(temp(Unknown(Internal))), ~f=(met, ty) =>
-    Option.bind(met, ~f=meet(ctx, ty))
+    Option.bind(met, ~f=acc =>
+      snd(compare_and_meet(~on_misfit?, ctx, ty, acc))
+    )
   )
   |> Option.is_some;
+
+let all_consistent = (ctx, tys) => all_consistent_with(ctx, tys);
 
 let is_meet_stopped = (ctx: Ctx.t, tys: list(t)): bool =>
   List.fold_until(
