@@ -1367,22 +1367,28 @@ let recursive_label =
     },
   );
 
-/* A projection names the written declaration of its field. A synthesized field has no declaration in the source. */
+/* Type, tuple and column projections name the same written field. */
 let value_projection = {
-  let check_site = (expected, source) => {
+  let check_site = (~count=1, expected, source) => {
     let map = statics(parse_exp(source));
     let labels = ref([]);
     let projections = ref([]);
     Id.Map.iteri(nodes(map), ~f=(~key as _, ~data as info: Info.t) =>
       switch (info) {
-      | InfoTyp({
-          user_term: { term: Prod([Labeled(_, label, _)]), _ },
-          _,
-        }) =>
-        labels := [Label.rep_id(label), ...labels^]
+      | InfoTyp({ user_term: { term: Prod(entries), _ }, _ }) =>
+        List.iter(
+          entries,
+          ~f=
+            fun
+            | Labeled(_, { term: Label("a"), _ } as label, _) =>
+              labels := [Label.rep_id(label), ...labels^]
+            | Labeled(_)
+            | Unlabeled(_) => (),
+        )
+      | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ })
       | InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) =>
         projections := [(info, label), ...projections^]
-      /* Only written product declarations and dots are compared. */
+      /* Only declarations of a and the projections are compared. */
       | _ => ()
       }
     );
@@ -1392,7 +1398,12 @@ let value_projection = {
       | ([], false) => None
       | _ => fail("unexpected declarations in " ++ source)
       };
-    check(bool, "found projection", true, !List.is_empty(projections^));
+    check(
+      int,
+      "projections in " ++ source,
+      count,
+      List.length(projections^),
+    );
     List.iter(
       projections^,
       ~f=((dot, label)) => {
@@ -1424,11 +1435,19 @@ let value_projection = {
     "Tuple and column projections go to the written field",
     `Quick,
     () => {
-      check_site(true, "let p : (a=Int) = (a=1) in p.a + p.a");
+      check_site(~count=2, true, "let p : (a=Int) = (a=1) in p.a + p.a");
       check_site(true, "type P = (a=Int) in let p : P = (a=1) in p.a");
       check_site(true, "let xs : [(a=Int)] = [(a=1)] in xs.a");
       check_site(false, "(a=1).a");
       check_site(false, "(a=1).missing");
+      check_site(false, "let xs : [?] = [] in xs.a");
+      check_site(false, "let x : Int..a = 1 in x");
+      check_site(false, "(fun x -> x).a");
+      check_site(
+        ~count=2,
+        true,
+        "type P = (b=Int, a=Int) in let p : P = (b=1, a=2) in (p.a : P..a)",
+      );
       check_site(
         true,
         "type P(t) = (a=t) in let xs : [P(Int)] = [(a=1)] in (xs).a",

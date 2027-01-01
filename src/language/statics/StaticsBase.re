@@ -74,7 +74,8 @@ module Map = {
   let lookup_exp = (id: Id.t, m: t): option(Info.exp) =>
     switch (lookup(id, m)) {
     | Some(InfoExp(info)) => Some(info)
-    | _ => None
+    | Some(_)
+    | None => None
     };
 
   /* Type and value projections name the same field. A label synthesized
@@ -83,9 +84,10 @@ module Map = {
     switch (Typ.tuple_type(head)) {
     | Entries(ts) =>
       switch (Typ.project_entry(ts, name)) {
-      | Some(Labeled(_, { annotation: { ids: [id, ..._], _ }, _ }, _)) =>
-        Id.equal(id, Id.invalid) ? None : Some(id)
-      | Some(_)
+      | Some(Labeled(_, label, _)) =>
+        let* id = List.hd(Label.ids(label));
+        Id.equal(id, Id.invalid) ? None : Some(id);
+      | Some(Unlabeled(_))
       | None => None
       }
     | MayBeTuple
