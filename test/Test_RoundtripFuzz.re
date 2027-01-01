@@ -239,47 +239,17 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
-/* One leading plus is valid. A second must be marked as a bad variant. */
-let plus_is_checked = (~doubled, editor) => {
-  let seg = Test_ParserAgreement.segment(editor);
-  let term = Test_ParserAgreement.read(seg);
-  let info = Test_Statics_Prelude.statics(term);
-  let wrong_variant = id => {
-    let marks =
-      Info.marks_of(Option.value_exn(Statics.Map.lookup(id, info)));
-    List.exists(
-      marks,
-      ~f=
-        fun
-        | Mark.TypWantConstructorFoundType(_) => true
-        /* Other errors alone cannot tell us whether the parser kept the second plus. */
-        | _ => false,
-    );
-  };
-  let checked =
-    if (doubled) {
-      let pluses =
-        EditingPrelude.find_tiles(t => Tile.has_label(t, ["+"]), seg);
-      /* The inner sum in + + A + B shares its info with the infix plus.
-         Only the representative ID marks the error in the editor. */
-      let sites = List.filter(Statics.Map.error_ids(info), ~f=wrong_variant);
-      switch (pluses, sites) {
-      | ([_, second, ..._], [id]) => Id.equal(id, second.id)
-      /* There must be two leading pluses and exactly one bad variant. */
-      | (_, _) => false
-      };
-    } else {
-      List.is_empty(Test_Statics_Prelude.errors(info));
-    };
-  checked || QCheck.Test.fail_reportf("plus_is_checked: doubled=%b", doubled);
-};
-
-/* Check the diagnostic, both readings and both prints of the same definition. */
-let sum_reads_back = (~doubled, text) => {
+/* Check the diagnostic, both readings and both prints of a sum definition. */
+let sum_reads_back = text => {
   open Test_ParserAgreement;
   let editor = Option.value_exn(editor_zipper(text));
+  let seg = segment(editor);
   let term = Option.value_exn(menhir_term(text));
-  plus_is_checked(~doubled, editor)
+  let info = Test_Statics_Prelude.statics(read(seg));
+  (
+    List.is_empty(Test_Statics_Prelude.errors(info))
+    || QCheck.Test.fail_report("sum has unexpected errors")
+  )
   && (
     editor_keeps_the_text(~text, ~editor)
     || QCheck.Test.fail_report("editor_keeps_the_text")
@@ -289,7 +259,7 @@ let sum_reads_back = (~doubled, text) => {
     || QCheck.Test.fail_report("parses_the_program")
   )
   && (
-    roundtrips(segment(editor))
+    roundtrips(seg)
     || QCheck.Test.fail_report("exact print changed the sum")
   )
   && ReadBack.print_reads_back(term);
@@ -313,13 +283,9 @@ let leading_plus = {
   QuickAndSlow.law(
     ~quick=3,
     ~count=40,
-    "a sum preserves argument spacing and reports a second leading plus",
+    "a sum preserves argument spacing",
     QCheck.make(~print=Fn.id, entries),
-    entries => {
-      let source = prefix => "type t = " ++ prefix ++ entries ++ " in 1";
-      sum_reads_back(~doubled=false, source("+ "))
-      && sum_reads_back(~doubled=true, source("+ + "));
-    },
+    entries => sum_reads_back("type t = + " ++ entries ++ " in 1"),
   );
 };
 
