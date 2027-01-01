@@ -438,17 +438,15 @@ let probe_parts = (~grouped=false, text) => {
 /* A fold groups the operand as Menhir does and same_term ignores its
    wrapper, leaving ordinary parentheses visible. Typing expands the
    probe before its neighbours arrive, so check that reading bare. */
-let only_probe_grouping = (text, term, typed) => {
-  let agrees = (expected, grouped) =>
-    Option.exists(editor_zipper(snd(probe_parts(~grouped, text))), ~f=z =>
-      same_term(expected, read(segment(z)))
-    );
-  agrees(term, true) && agrees(typed, false);
+let only_probe_grouping = (text, typed, ~agrees) => {
+  let reread = grouped => editor_zipper(snd(probe_parts(~grouped, text)));
+  Option.exists(reread(false), ~f=z => same_term(typed, read(segment(z))))
+  && Option.exists(reread(true), ~f=agrees);
 };
 
 /* The grammar sees a bare token even for a malformed label such as
    x.^^fold(1). Reread just those tokens without their projectors. */
-let same_with_bare_tokens = (term, editor) => {
+let same_with_bare_tokens = (editor, ~agrees) => {
   let unfold_token = (p: Base.projector) => {
     let body = Piece.unparenthesize(p.syntax);
     switch (List.filter(body, ~f=p => !Piece.is_secondary(p))) {
@@ -459,19 +457,29 @@ let same_with_bare_tokens = (term, editor) => {
   };
   MarkerParse.to_text(~projector_to_segment=unfold_token, editor)
   |> editor_zipper
-  |> Option.exists(~f=z => same_term(term, read(segment(z))));
+  |> Option.exists(~f=agrees);
 };
 
 let local_disagreement = (text, term, editor) => {
   let seg = segment(editor);
   let typed = read(seg);
+  /* Independent differences can occur together. Check each rereading
+     against the grammar with the remaining local exceptions, keeping
+     the original words and the editor's bare probe reading strict. */
+  let at_hole = (seg, e) =>
+    hole_after_a_type_or_in_braces(text) && same_beside_hole(seg, term, e);
+  let agrees = z => {
+    let seg = segment(z);
+    let e = read(seg);
+    same_term(term, e) || at_hole(seg, e);
+  };
+  let at_fold = z =>
+    folded_entry_or_label(text) && same_with_bare_tokens(z, ~agrees);
   (
-    hole_after_a_type_or_in_braces(text)
-    && same_beside_hole(seg, term, typed)
-    || folded_entry_or_label(text)
-    && same_with_bare_tokens(term, editor)
+    at_hole(seg, typed)
+    || at_fold(editor)
     || probe_around_an_operator(text)
-    && only_probe_grouping(text, term, typed)
+    && only_probe_grouping(text, typed, ~agrees=z => agrees(z) || at_fold(z))
   )
   && same_words(words(term), words(typed));
 };
@@ -1405,6 +1413,20 @@ let probe_neighbours =
     () => {
       let grouped = "^^probe(x + 1) * (2)";
       check_disagreement(~allowed=true, grouped, grouped);
+      List.iter(
+        [
+          "fun x : A ⧖ B -> ^^probe(x + 1) * 2",
+          "fun x : A ⧖ B -> x.^^fold(a)",
+          "(x.^^fold(a), ^^probe(x + 1) * 2)",
+          "fun x : A ⧖ B -> (x.^^fold(a), ^^probe(x + 1) * (2))",
+        ],
+        ~f=text =>
+        check_disagreement(~allowed=true, text, text)
+      );
+      check_disagreement(
+        "fun x : A ⧖ B -> (x.^^fold(a), ^^probe(x + 1) * (2))",
+        "fun x : A ⧖ B -> (x.^^fold(a), ^^probe(x + 1) * 2)",
+      );
       check_disagreement(grouped, "^^probe(x + 1) * 2");
       check_disagreement("1 + ^^probe(x + 1) * ()", "1 + ^^probe(x + 1) * ?");
       check_disagreement("^^probe(x + 1) * ()", "^^probe(x + 1) * ?");
