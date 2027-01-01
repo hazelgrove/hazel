@@ -823,6 +823,28 @@ let import_order = () =>
     check(string, "replayed once", data, encode(replay));
   });
 
+let count_notifications = () =>
+  with_transaction((opened, _, settle) => {
+    LogCount.clear();
+    let seen = ref([]);
+    LogCount.on_change(() => seen := [LogCount.get(), ...seen^]);
+    Exn.protect(
+      ~finally=() => LogCount.on_change(() => ()),
+      ~f=
+        () => {
+          Log.Entry.save((4., Globals(Undo)));
+          opened();
+          check(list(int), "no pending count", [], seen^);
+          settle("finish");
+          Log.DB.clear_and(() => ());
+          opened();
+          check(list(int), "append committed", [1], seen^);
+          settle("finish");
+          check(list(int), "clear committed", [0, 1], seen^);
+        },
+    );
+  });
+
 let failed_append = (after_count, ()) =>
   with_transaction((opened, request, settle) => {
     LogCount.set(1);
@@ -845,6 +867,11 @@ let tests = [
       test_case("rejected clear", `Quick, rejected_clear),
       test_case("rejected put", `Quick, rejected_put(false)),
       test_case("rejected after hiding", `Quick, rejected_put(true)),
+      test_case(
+        "notify on committed count changes",
+        `Quick,
+        count_notifications,
+      ),
       test_case("import before its marker", `Quick, import_order),
       test_case("two actions in one millisecond", `Quick, equal_times),
       test_case("log open fails", `Quick, unreadable_log(true)),
