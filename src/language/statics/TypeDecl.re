@@ -282,7 +282,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         | Some(_) => Some((name, ty))
         | None => None
         };
-      | _ => None
+      | (None, _) => None
       };
     switch (lift) {
     | Some((name, ty)) =>
