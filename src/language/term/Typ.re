@@ -4572,7 +4572,20 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       | (None, None) =>
         /* One object, whatever led to it. */
         let head = head(ctx, ty);
-        visit_in_steps(forms.made, head, () => parts(forms, ctx, head));
+        /* An extension waiting for a label still constrains a cast. Keep
+           the two operands with their names resolved. An ordinary hole
+           or an ill-formed extension still normalizes to an unknown. */
+        switch (seen.head, seen.stuck, List.last(seen.calls)) {
+        | (
+            Unknown(_),
+            None,
+            Some({ part: { form: Extend(_), _ }, _ } as c),
+          ) =>
+          let.trampoline pending =
+            out_parts(forms, ctx, typ_of(s, Closure(c)));
+          return(has_label_hole(pending) ? pending : head);
+        | _ => visit_in_steps(forms.made, head, () => parts(forms, ctx, head))
+        };
       };
     let.trampoline names =
       concat_in_steps(called(forms, ctx, s), seen.calls);
@@ -6753,6 +6766,17 @@ let meet_of =
   };
 };
 
+/* A normalized extension retaining a label hole can still change arity
+   when the label is filled. A cast or equality cannot rely on the static
+   unknown head in its place, even inside a constructor with no payload. */
+let pending_extension =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | ProdExtension(_) => has_label_hole(ty)
+    | _ => false
+    }
+  );
+
 /* Whether two types are consistent, and their meet if they are. One without the
    other is of no use, so where the meet is stopped the answer is too. */
 let rec compare_and_meet =
@@ -6769,32 +6793,39 @@ let rec compare_and_meet =
     | Some(joining) => joining
     | None => joining_of(ctx)
     };
-  switch (
-    Compare.types(
-      ~casts=labels_known,
-      ~branching=?joining.branching,
-      Consistent,
-      ctx,
-      a,
-      b,
-    )
-  ) {
-  | Yes(_) as yes =>
+  if (labels_known
+      && !is_unknown(a)
+      && !is_unknown(b)
+      && (pending_extension(a) || pending_extension(b))) {
+    (Compare.Stopped, None);
+  } else {
     switch (
-      meet_of(
-        ~labels_known,
-        ~purpose=Common,
-        ~joining,
-        ~beside_a_hole?,
+      Compare.types(
+        ~casts=labels_known,
+        ~branching=?joining.branching,
+        Consistent,
         ctx,
         a,
         b,
       )
     ) {
-    | Some(_) as met => (yes, met)
-    | None => (Compare.Stopped, None)
-    }
-  | (No | Stopped) as answer => (answer, None)
+    | Yes(_) as yes =>
+      switch (
+        meet_of(
+          ~labels_known,
+          ~purpose=Common,
+          ~joining,
+          ~beside_a_hole?,
+          ctx,
+          a,
+          b,
+        )
+      ) {
+      | Some(_) as met => (yes, met)
+      | None => (Compare.Stopped, None)
+      }
+    | (No | Stopped) as answer => (answer, None)
+    };
   };
 }
 /* RULE (the page, §6, branches). The entry of a vector has the join of the two.

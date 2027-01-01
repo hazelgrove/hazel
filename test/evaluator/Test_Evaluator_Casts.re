@@ -498,6 +498,17 @@ let rec outcome_of = (e: Exp.t): option(outcome) => {
        );
   switch (e.term) {
   | Asc(_) => Some(Failed)
+  /* Beside_in_list selects the second element. When a label in the
+     tail's cast is still open, the match itself can be the blocked call.
+     Require the independent finality check to explain the stop. */
+  | Match({ term: Cons(_, { term: Asc(_, ty), _ }, _), _ }, _)
+      when Typ.has_label_hole(ty) =>
+    switch (Final.observe(Statics.Map.empty, e).status) {
+    | Indeterminate(Hole | Failed_cast) => Some(Failed)
+    | Indeterminate(Marked | Unbound | Undefined_operation)
+    | Value
+    | Unexplained(_) => None
+    }
   | Parens(e) => outcome_of(e)
   | Atom(Int(n)) => Some(Value(Int(Bigint.to_int_exn(n))))
   | Atom(Bool(b)) => Some(Value(Bool(b)))

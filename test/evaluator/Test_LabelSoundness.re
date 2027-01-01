@@ -3571,7 +3571,9 @@ let tests = (
     law(
       ~tries=1,
       "Nor what those in a sum type are filled with, which its values may not show",
-      ~count=400,
+      /* Ambiguous extensions now wait for the label. Keep the same
+         48 streams and run each further to reach 100 finished uses. */
+      ~count=1800,
       ~enough=100,
       ~print=Fn.id,
       sums_with_hole,
@@ -4336,6 +4338,11 @@ let tests = (
       "true",
       sums
       ++ "type H = (?=Int) in let x : O(H ... (_=Int, Bool)) = N in let y : O(H ... (Int, Bool)) = N in x == y",
+    ),
+    waits(
+      "An extension with a possible collision still constrains a cast",
+      sums
+      ++ "type H = (?=Int) in let x : O(H ... ((?), Bool)) = N in let y : O(H ... (a=Int, Bool)) = (x : ?) in y",
     ),
     waits(
       "Separate annotations have independently fillable labels",
