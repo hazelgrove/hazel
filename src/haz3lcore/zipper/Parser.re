@@ -225,11 +225,35 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
   (ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs))
   && Option.is_none(Zipper.in_comment(z));
 
+/* Only the first trigger in a file, and only one wrapping a comma,
+   needs to look ahead. Use the fast reader's lexer for comments. */
+let only_trivia = keys =>
+  switch (List.drop_while(keys, ~f=Token.is_secondary)) {
+  | [] => true
+  | [key, ..._] as suffix when Token.is_comment_delim(key) =>
+    switch (FastParse.lex_with_gaps(String.concat(suffix))) {
+    | Some({ toks: [], _ }) => true
+    | _ => false
+    }
+  | _ => false
+  };
+let type_run = (~uncut, ~loading, ~last, z, keys, (run, rest), ~root) =>
+  Settle.type_text(
+    ~file_end=() => loading && uncut() && only_trivia(rest),
+    ~loading,
+    ~auto_indent=false,
+    ~apart=is_apart(~loading, ~last, z, keys),
+    [String.concat(run)],
+    z,
+    ~root,
+  );
+
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
    left. */
 let type_keys =
     (
+      ~uncut,
       ~loading,
       ~name: string,
       ~root,
@@ -259,14 +283,7 @@ let type_keys =
           ),
         );
       } else {
-        Settle.type_text(
-          ~loading,
-          ~auto_indent=false,
-          ~apart=is_apart(~loading, ~last, z, cs),
-          [key],
-          z,
-          ~root,
-        );
+        type_run(~uncut, ~loading, ~last, z, cs, (keys, rest), ~root);
       }
     ) {
     | exn =>
@@ -690,7 +707,23 @@ let read =
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      switch (
+        type_keys(
+          ~uncut=
+            () =>
+              List.is_empty(cuts)
+              && List.for_all(
+                   settled,
+                   ~f=List.for_all(~f=Piece.is_secondary),
+                 ),
+          ~loading,
+          ~name,
+          ~root,
+          ~last,
+          z,
+          cs,
+        )
+      ) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
