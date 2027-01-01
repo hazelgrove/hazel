@@ -243,8 +243,10 @@ let roundtrips = (seg: Segment.t): bool => {
 let plus_is_checked = (~doubled, editor) => {
   let seg = Test_ParserAgreement.segment(editor);
   let term = Test_ParserAgreement.read(seg);
-  let marks = Test_Statics_Prelude.(errors(statics(term)));
-  let wrong_variant = ((_, marks)) =>
+  let info = Test_Statics_Prelude.statics(term);
+  let wrong_variant = id => {
+    let marks =
+      Info.marks_of(Option.value_exn(Statics.Map.lookup(id, info)));
     List.exists(
       marks,
       ~f=
@@ -253,17 +255,21 @@ let plus_is_checked = (~doubled, editor) => {
         /* Other errors alone cannot tell us whether the parser kept the second plus. */
         | _ => false,
     );
-  let pluses =
-    EditingPrelude.find_tiles(t => Tile.has_label(t, ["+"]), seg);
+  };
   let checked =
     if (doubled) {
-      switch (pluses, List.filter(marks, ~f=wrong_variant)) {
-      | ([_, second, ..._], [(id, _)]) => Id.equal(id, second.id)
+      let pluses =
+        EditingPrelude.find_tiles(t => Tile.has_label(t, ["+"]), seg);
+      /* The inner sum in + + A + B shares its info with the infix plus.
+         Only the representative ID marks the error in the editor. */
+      let sites = List.filter(Statics.Map.error_ids(info), ~f=wrong_variant);
+      switch (pluses, sites) {
+      | ([_, second, ..._], [id]) => Id.equal(id, second.id)
       /* There must be two leading pluses and exactly one bad variant. */
       | (_, _) => false
       };
     } else {
-      List.is_empty(marks);
+      List.is_empty(Test_Statics_Prelude.errors(info));
     };
   checked || QCheck.Test.fail_reportf("plus_is_checked: doubled=%b", doubled);
 };
