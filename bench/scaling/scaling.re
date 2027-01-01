@@ -213,20 +213,21 @@ let eval_only = ["growing list", "growing tree"];
 let exponent = (works: list(float)): option(float) =>
   switch (List.rev(works)) {
   | [w4, w2, w1, ...smaller] =>
-    let flat = (a, b) => b -. a <= 0.01 *. a;
+    let flat = (~within=0.01, a, b) => b -. a <= within *. a;
     let fit = (a, b, c) =>
       Float.log2(Float.max(c -. b, 1.) /. Float.max(b -. a, 1.));
     if (flat(w2, w4)) {
       Some(0.);
     } else {
       switch (smaller) {
-      /* A flat preceding doubling makes the denominator unreliable.
+      /* A nearly flat preceding doubling makes the denominator unreliable:
+         a rise of a percent or two can be a few comparisons in a map.
          Fit the same curve at 4x spacing, keeping the last doubling
          as a lower bound in case growth only just started. Work does not
          fall as the program grows, so where a count does, it says how
          unsteady the counts are. An earlier rise within that says nothing
          either, and the last doubling is all there is to go by. */
-      | [_, quarter, ..._] when flat(w1, w2) =>
+      | [_, quarter, ..._] when flat(~within=0.02, w1, w2) =>
         let last = Float.log2(w4 /. w2);
         let (_, unsteady) =
           List.fold_left(
@@ -800,6 +801,13 @@ let self_test = () => {
     },
     [3876., 3950., 3940.],
   );
+  /* The same where each count is a little above the one before, by chance. */
+  let rising = exponent([2460., 2515., 2561., 2603., 2797.]);
+  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, rising)) {
+    failwith(
+      "scaling: nearly constant work fitted as " ++ show_exponent(rising),
+    );
+  };
   /* A fixed setup cost can also hide the first few doublings of n².
      The last doubling is above the noise band, the preceding one below. */
   if (!near(2., exponent([10001., 10004., 10016., 10064., 10256.]))) {
