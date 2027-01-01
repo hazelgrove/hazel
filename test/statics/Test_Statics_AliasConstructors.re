@@ -63,8 +63,13 @@ let rows: list((string, string, expected)) = [
     Undefined(["Fresh"]),
   ),
   (
-    "an alias with parameters leaves the later constructor visible",
-    "type T(a) = + Build(a) in type V = + Build(Bool) in type U(a) = T(a) in (Build(true) : V)",
+    "an alias with parameters binds only the type name",
+    "module M = { type T(a) = + Build(a) } in type U(a) = M.T(a) in Build(true)",
+    Undefined(["Build"]),
+  ),
+  (
+    "a sum in a projector",
+    "type T = ^^fold((+ Packed(Int))) in Packed(3)",
     Fits,
   ),
   (
@@ -240,13 +245,8 @@ let take = (i: int, path: string, step: step): (string, string) => {
   };
 };
 
-type chain = {
-  family: bool,
-  steps: list(step),
-};
-
 /* Insert a fresh alias after a second sum has reused the names. */
-let program = (~insert, { family, steps }, body): string => {
+let program = (family, steps, body): string => {
   let (_, declarations, path) =
     List.fold(
       steps,
@@ -261,12 +261,12 @@ let program = (~insert, { family, steps }, body): string => {
     family ? "type S(a) = + A + B(a) in " : "type S = + A + B(Int) in ",
     declarations,
     "type V = + A(Bool) + B([Bool]) in ",
-    insert ? "type U = " ++ path ++ " in " : "",
+    "type Unused = " ++ path ++ " in ",
     body,
   ]);
 };
 
-let chain = (~apply: bool): QCheck.arbitrary(chain) => {
+let chain = (~apply: bool): QCheck.arbitrary(string) => {
   open QCheck.Gen;
   let gen = rs => {
     /* A family is neither an argument of `Id` nor a tuple's field: both are
@@ -279,32 +279,42 @@ let chain = (~apply: bool): QCheck.arbitrary(chain) => {
       );
     let before = list_size(int_range(0, 4), step, rs);
     let after = list_size(int_range(0, 4), step, rs);
-    {
-      family,
-      steps: before @ (apply ? [Apply] : []) @ after,
-    };
+    let steps = before @ (apply ? [Apply] : []) @ after;
+    program(family, steps, bool(rs) ? "B(3)" : "B([true])");
   };
-  QCheck.make(gen, ~print=c => program(~insert=true, c, "B(3)"));
+  QCheck.make(gen, ~print=Fn.id);
 };
 
-let observe = source => {
-  let exp = AtOnce.exp(source);
-  let (infos, elab) = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-  let errors = Haz3lcore.ErrorPrint.all(infos) |> List.sort(~compare=String.compare);
-  let typ = type_of(~static_map=infos, exp) |> Option.value_exn(~message=source);
-  (errors, typ, Test_Evaluator_Prelude.evaluate(elab));
+let typed = QCheck.make(~print=Fn.id, rs => {
+  let {types, typ, value, _}: Programs.typed = Programs.gen_typed(Programs.running, rs);
+  types ++ "type Unused = " ++ typ ++ " in " ++ value;
+});
+
+/* Remove exactly the inserted declaration, keeping every other site's id. */
+let without_alias = exp => {
+  let removed = ref(0);
+  let before = Exp.map_term(~f_exp=(continue, e) =>
+    switch (e.term) {
+    | TyAlias({term: Var(x), _}, _, body) when String.equal(TyVar.written(x), "Unused") =>
+      incr(removed);
+      body;
+    | _ => continue(e)
+    }, exp);
+  check(int, "fresh alias", 1, removed^);
+  before;
 };
 
-/* Adding an unused alias preserves errors, inferred type and value. */
-let unused_alias = c => {
-  List.iter(["B(3)", "B([true])"], ~f=body => {
-    let read = insert => observe(program(~insert, c, body));
-    let (errors, typ, value) = read(false);
-    let (errors', typ', value') = read(true);
-    check(list(string), body ++ " errors", errors, errors');
-    check(testable_typ, body ++ " type", typ, typ');
-    check(Test_Evaluator_Prelude.dhexp_typ, body ++ " value", value, value');
-  });
+let issues = infos =>
+  List.map(errors(infos), ~f=((id, ms)) => (Id.to_string(id), Marks(ms)));
+
+/* Adding an unused alias preserves each error, the types at each site and the value. */
+let unused_alias = source => {
+  let exp = Programs.parse(source);
+  let (before, elab) = StandaloneProgram.statics_and_elab(without_alias(exp));
+  let (after, elab') = StandaloneProgram.statics_and_elab(exp);
+  check(list(pair(string, testable_issue)), "errors", issues(before), issues(after));
+  check(list(string), "types", [], Test_Statics_TypeBinders.changed_types("Unused", before, after));
+  Test_Evaluator_Prelude.(check(dhexp_typ, "value", evaluate(elab), evaluate(elab')));
   true;
 };
 
@@ -340,9 +350,12 @@ let tests = (
   "Statics.AliasConstructors",
   List.map(rows, ~f=row) @ examples
   @ QuickAndSlow.law(
-      ~quick=6, ~count=30, "unused_alias", chain(~apply=false), unused_alias,
+      ~quick=4, ~count=30, "unused_alias", chain(~apply=false), unused_alias,
     )
   @ QuickAndSlow.law(
       ~quick=3, ~count=30, "unused_alias through an application", chain(~apply=true), unused_alias,
+    )
+  @ QuickAndSlow.law(
+      ~quick=2, ~count=30, "unused_alias in generated programs", typed, unused_alias,
     ),
 );
