@@ -370,20 +370,11 @@ let forall_opt = (f: 'a => option(bool), xs: list('a)): option(bool) => {
 
 let forall2_opt =
     (f: ('a, 'b) => option(bool), l1: list('a), l2: list('b))
-    : option(bool) => {
-  let rec go = (acc, l1, l2) =>
-    switch (l1, l2) {
-    | ([], []) => acc
-    | ([x1, ...rest1], [x2, ...rest2]) =>
-      switch (f(x1, x2)) {
-      | Some(false) => Some(false)
-      | Some(true) => go(acc, rest1, rest2)
-      | None => go(None, rest1, rest2)
-      }
-    | _ => Some(false) // Different lengths
-    };
-  go(Some(true), l1, l2);
-};
+    : option(bool) =>
+  switch (List.zip(l1, l2)) {
+  | Ok(pairs) => forall_opt(((x1, x2)) => f(x1, x2), pairs)
+  | Unequal_lengths => Some(false)
+  };
 
 let assoc_opt_by = (eq, key, assoc) => {
   let rec find = lst =>
