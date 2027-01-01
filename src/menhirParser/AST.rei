@@ -97,6 +97,7 @@ type tpat =
   | BinHoleTPat(tpat, tpat)
   | VarTPat(string)
   | ParamTPat(string, list(tpat))
+  | NonrecTPat(tpat)
   | TupleTPat(list(tpat))
   | ParenTPat(tpat);
 type typ =
@@ -220,6 +221,8 @@ and sig_item =
   | SigItemType(tpat, typ)
   | SigItemTypeAbstract(tpat)
   | SigItemModule(mpat);
+/* A single name in constructor or label position, including built-in types. */
+let name_of_typ: typ => option(string);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
 /* Tokens that read as one invalid token in every sort */
@@ -255,7 +258,7 @@ let gen_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
 let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
 let gen_item_exp_full:
   (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
-/* A module and a signature with one member each. */
+/* One arbitrary member, sometimes alongside mutually recursive types. */
 let gen_module_member:
   (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
 let gen_signature_member:

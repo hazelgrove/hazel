@@ -424,70 +424,317 @@ let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
   );
 };
 
-let code_pad = (name, zipper) => {
-  open Haz3lcore;
-  let editor = CellEditor.Model.mk(Editor.Model.mk(zipper, ~root=Exp));
-  ScratchMode.Scratchpad.mk_code(~name, ~editor, ());
+module Pad = ScratchMode.Scratchpad;
+module Deck = ScratchMode.Model;
+module Persist = ScratchMode.Persist;
+
+/* The grammar generator supplies the whole body. Vary the final newlines
+   and put a folded value under a probe, which that grammar never draws. */
+let prefix = "let a = ^^probe(^^fold(1)) in ";
+let programs_of = (arb: QCheck.arbitrary(_)) => {
+  let gen = {
+    open QCheck.Gen;
+    let* (text, choices) = arb.gen;
+    let* lines = int_bound(3);
+    let+ decorated = bool;
+    let body = QCheck_Util.fuzz_whitespace(choices, text);
+    let program = decorated ? prefix ++ body : body;
+    program ++ String.make(lines, '\n');
+  };
+  QCheck.make(~print=QCheck.Print.string, gen);
 };
 
-let pad_text = (pad: ScratchMode.Scratchpad.t) =>
+let programs = programs_of(Test_MenhirFuzz.arb_fuzzed);
+let probed = QuickAndSlow.aim(~minimum=50, "programs with a probe and fold");
+let trailing = QuickAndSlow.aim(~minimum=75, "programs ending in a newline");
+let aims = [probed, trailing];
+
+let code_pad = (name, z) => {
+  let editor = CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(z, ~root=Exp));
+  Pad.mk_code(~name, ~editor, ());
+};
+
+let code_editor = (pad: Pad.t) => {
+  check(bool, "slide open", false, pad.dormant);
   switch (pad.kind) {
-  | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+  | Code({ editor, _ }) => editor
   | Drv(_) => fail("expected code")
   };
+};
 
-let share_roundtrip = {
-  let typed = QuickAndSlow.aim("texts typed after a fast parse refusal");
-  QuickAndSlow.law(
-    ~aims=[typed],
-    ~quick=5,
-    ~count=200,
-    ~slow_cases=
-      QCheck.pair(Test_MenhirFuzz.arb_fuzzed_full(), QCheck.int_bound(3)),
-    "a share link keeps all the text and reopens its scratchpad",
-    QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3)),
-    (((text, choices), lines)) => {
-      open Haz3lcore;
-      let text =
-        QCheck_Util.fuzz_whitespace(choices, text)
-        ++ String.make(lines, '\n');
-      let zipper =
-        switch (FastParse.of_text(~root=Exp, text)) {
-        | Some(seg) => Zipper.unzip(seg)
-        | None =>
-          QuickAndSlow.reach(typed);
-          MarkerParse.of_text(~root=Exp, text) |> Option.value_exn;
-        };
-      let pad = code_pad("Mine", zipper);
-      let empty: ScratchMode.Model.t = {
+let pad_text = pad => CellEditor.Model.to_string(code_editor(pad));
+let zipper = pad => code_editor(pad).editor.editor.state.zipper;
+
+let selected_pad = (~name="Mine + 50% & λ", text) => {
+  open Haz3lcore;
+  let z =
+    PersistentZipper.parse_text(~source="slide", ~root=Exp, text ++ "\n")
+    |> Option.value_exn;
+  let z =
+    String.is_prefix(text, ~prefix)
+      ? Select.local_by_char(Right, z) |> Option.value_exn : Select.all(z);
+  check(bool, "generated selection", false, Selection.is_empty(z.selection));
+  let pad = code_pad(name, z);
+  check(string, "generated program", text, pad_text(pad));
+  pad;
+};
+
+let same_zipper = (label, expected, actual) => {
+  Haz3lcore.(
+    check(
+      testable(Zipper.pp, Zipper.equal),
+      label,
+      zipper(expected),
+      zipper(actual),
+    )
+  );
+};
+
+let current = (deck: Deck.t) => List.nth_exn(deck.scratchpads, deck.current);
+
+let save = (current, scratchpads) => {
+  let deck: Deck.t = {
+    current,
+    scratchpads,
+  };
+  Persist.save_current(~autosave=false, "scratch", deck);
+  deck;
+};
+
+let load = () =>
+  Persist.load_all(
+    "scratch",
+    ~settings,
+    ~default_names=[],
+    ~default_current=0,
+  );
+
+let save_pair = pad => {
+  /* The neighbour must be distinguishable from a blank placeholder. */
+  let other = selected_pad(~name="Other", "2");
+  let slides = [pad, other];
+  ignore(save(0, slides));
+  save(1, slides);
+};
+
+/* Reload while the other slide is current. */
+let leave_pad = pad => {
+  ignore(save_pair(pad));
+  let deck = load();
+  check(
+    bool,
+    "shared slide is dormant",
+    true,
+    List.hd_exn(deck.scratchpads).dormant,
+  );
+  deck;
+};
+
+let check_text = (label, text, z: Haz3lcore.Zipper.t) => {
+  check(string, label, text, Haz3lcore.MarkerParse.to_text(z));
+  if (String.is_prefix(text, ~prefix)) {
+    check(int, "manual probe", 1, List.length(z.refractors.manuals));
+    let parsed = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    check(int, "fold", 1, List.length(parsed.projector_list));
+  };
+};
+
+/* A new recipient gets the name and all the text, including final newlines. */
+let delivered = (pad: Pad.t, text) => {
+  let opened =
+    follow_share(
+      pad,
+      {
         current: 0,
         scratchpads: [],
+      },
+    );
+  check(
+    list(string),
+    "delivered name",
+    [pad.name],
+    Deck.scratchpad_names(opened),
+  );
+  check_text("delivered program", text, zipper(current(opened)));
+};
+
+/* Reopening a link selects the matching slide without replacing it or copying it. */
+let reopened = (~index, pad, deck) => {
+  let opened = follow_share(pad, deck);
+  check(
+    list(string),
+    "no copy",
+    Deck.scratchpad_names(deck),
+    Deck.scratchpad_names(opened),
+  );
+  check(int, "original position", index, opened.current);
+  same_zipper("original zipper", pad, current(opened));
+  if (deck.current != index) {
+    same_zipper(
+      "slide left open",
+      current(deck),
+      List.nth_exn(opened.scratchpads, deck.current),
+    );
+  };
+};
+
+let with_pad = (f, text) =>
+  TestStore.with_clean_store(
+    () => {
+      let pad = selected_pad(text);
+      f(pad, text);
+      if (String.is_suffix(text, ~suffix="\n")) {
+        QuickAndSlow.reach(trailing);
       };
-      let opened = follow_share(pad, empty);
-      check(
-        string,
-        "shared text",
-        pad_text(pad),
-        pad_text(List.nth_exn(opened.scratchpads, opened.current)),
+      if (String.is_prefix(text, ~prefix)) {
+        QuickAndSlow.reach(probed);
+      };
+      true;
+    },
+    (),
+  );
+
+let share_roundtrip =
+  QuickAndSlow.law(
+    ~slow_cases=programs_of(Test_MenhirFuzz.arb_fuzzed_full()),
+    ~aims,
+    ~quick=2,
+    ~parts=10,
+    ~count=200,
+    "a share delivers the program and reopens its live or dormant original",
+    programs,
+    with_pad((pad, text) => {
+      delivered(pad, text);
+      reopened(
+        ~index=0,
+        pad,
+        {
+          current: 0,
+          scratchpads: [pad],
+        },
       );
-      let own =
-        follow_share(
-          pad,
+      let dormant = leave_pad(pad);
+      reopened(
+        ~index=1,
+        pad,
+        {
+          current: 0,
+          scratchpads: [current(dormant), pad],
+        },
+      );
+      reopened(~index=0, pad, dormant);
+    }),
+  );
+
+/* Import restores the roster and the entire zipper of each slide, even unopened ones. */
+let same_deck = (expected: Deck.t, restored: Deck.t) => {
+  check(int, "current slide", expected.current, restored.current);
+  check(
+    list(string),
+    "slide names",
+    Deck.scratchpad_names(expected),
+    Deck.scratchpad_names(restored),
+  );
+  List.iteri(
+    expected.scratchpads,
+    ~f=(i, pad) => {
+      let opened =
+        Persist.hydrate_current(
+          ~settings,
+          "scratch",
           {
-            ...empty,
-            scratchpads: [pad],
+            ...restored,
+            current: i,
           },
         );
-      check(
-        list(string),
-        "no copy",
-        ["Mine"],
-        ScratchMode.Model.scratchpad_names(own),
-      );
-      true;
+      same_zipper("saved zipper of " ++ pad.name, pad, current(opened));
     },
   );
 };
+
+/* Damage only the serialized zipper of an imported slide. */
+let damage = name =>
+  switch (Persist.load_slide_kind("scratch", name)) {
+  | Some(CodePersist({ editor: Some(cell), agent })) =>
+    let saved = cell.editor.zipper;
+    check(
+      bool,
+      "nonempty serialization",
+      false,
+      String.is_empty(saved.zipper),
+    );
+    let editor = {
+      ...cell.editor,
+      zipper: {
+        ...saved,
+        zipper: "(",
+      },
+    };
+    Persist.save_slide_kind(
+      "scratch",
+      name,
+      CodePersist({
+        editor:
+          Some({
+            ...cell,
+            editor,
+          }),
+        agent,
+      }),
+    );
+  | None
+  | Some(DrvPersist(_) | CodePersist({ editor: None, _ })) =>
+    fail("expected a saved code slide")
+  };
+
+/* The backup supplies the damaged program, leaving the other slide intact. */
+let recovered = (pad: Pad.t, text, neighbour) => {
+  damage(pad.name);
+  let deck = load();
+  check(int, "current after damage", 0, deck.current);
+  let opened =
+    Persist.hydrate_current(
+      ~settings,
+      "scratch",
+      {
+        ...deck,
+        current: 1,
+      },
+    );
+  check_text("recovered program", text, zipper(current(opened)));
+  same_zipper(
+    "neighbour in memory",
+    neighbour,
+    List.nth_exn(opened.scratchpads, 0),
+  );
+  same_zipper("saved neighbour", neighbour, current(load()));
+};
+
+let roundtrip = deck => {
+  let file =
+    Persist.export_all("scratch", ~default_names=[], ~default_current=0);
+  HazelDB.kv_clear();
+  Persist.import_all("scratch", file);
+  same_deck(deck, load());
+};
+
+let archive_roundtrip =
+  QuickAndSlow.law(
+    ~aims,
+    ~quick=2,
+    ~parts=10,
+    ~count=200,
+    "export restores every slide and a damaged zipper still has its program",
+    programs,
+    with_pad((pad, text) => {
+      let deck = save_pair(pad);
+      roundtrip(deck);
+      /* Sorting by name or always opening the last slide would pass the first check. */
+      let reversed = save(0, List.rev(deck.scratchpads));
+      roundtrip(reversed);
+      recovered(pad, text, current(reversed));
+    }),
+  );
 
 let truncated_share = () =>
   with_query("name=Bad&share=100%25", () =>
@@ -501,11 +748,7 @@ let truncated_share = () =>
 
 let save_text = (m: ScratchMode.Model.t, text) => {
   let seg = Haz3lcore.FastParse.of_text(~root=Exp, text) |> Option.value_exn;
-  let pad =
-    code_pad(
-      List.nth_exn(m.scratchpads, m.current).name,
-      Haz3lcore.Zipper.unzip(seg),
-    );
+  let pad = code_pad(current(m).name, Haz3lcore.Zipper.unzip(seg));
   let scratchpads = Util.ListUtil.put_nth(m.current, pad, m.scratchpads);
   Editors.Store.save(
     ~autosave=true,
@@ -546,7 +789,7 @@ let load_pad = () =>
   };
 
 let check_current = (name, text, m: ScratchMode.Model.t) => {
-  let pad = List.nth_exn(m.scratchpads, m.current);
+  let pad = current(m);
   check(string, "current name", name, pad.name);
   check(string, name, text, pad_text(pad));
 };
@@ -604,6 +847,7 @@ let malformed_share = () =>
 let tests = (
   "ExportAll",
   share_roundtrip
+  @ archive_roundtrip
   @ [
     test_case(
       "reload keeps edits after opening a link",

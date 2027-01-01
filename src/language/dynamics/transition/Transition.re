@@ -28,8 +28,8 @@ open PatternMatch;
     sub-expression, i=1 the second etc.
 
     If there are any sub-expressions that are not requirements, and therefore not
-    guaranteed to be run, you should add a `let.wrap_closure () = env` to ensure that
-    the closure isn't lost if the expression is indet.
+    guaranteed to run, use `let.wrap_closure _ = (env, expr)` to keep the
+    environment of those parts if the expression gets stuck.
 
     Finally, we have the Step construct that defines the actual step. Note "Step"s
     should be used if and only if they change the expression. If they do not change
@@ -375,30 +375,6 @@ module Transition = (EV: EV_MODE) => {
       List.map(~f=TupleEntry.value, entries),
     );
 
-  /* Helper function to wrap a closure around an expression. Required for functions, but also for
-     things like if-then-else expressions where the scrutinee is indet, and for hole closures.
-
-     is_value: true because the Closure-wrapped expression is already fully evaluated
-     (all requirements were resolved by req_final). Re-evaluating it would redundantly
-     traverse sub-expressions, which (a) is wasteful and (b) causes spurious probe samples
-     when indeterminate return values from recursive calls are re-traversed at wrong call
-     stack depths. See Test_Evaluator_Probes "Recursive indet" tests. */
-  let wrap_closure_when_done = (~in_closure, expr, env, r: rule) =>
-    switch (in_closure, r) {
-    | (_, Step(_) | ModuleStep(_)) => r
-    | (None, Constructor | Indet | Value) =>
-      Step({
-        expr: closure(env, expr),
-        side_effects: [],
-        kind: WrapClosure,
-        is_value: true,
-        at: None,
-      })
-    | (Some(f), Constructor | Indet | Value) =>
-      f();
-      r;
-    };
-
   /* Extract function name from a function expression (including closures).
      Used to record the name in the call stack for better debugging. */
   let rec get_fn_name_from_expr = (d: DHExp.t): option(string) =>
@@ -480,7 +456,21 @@ module Transition = (EV: EV_MODE) => {
      expressions: it is limited to (1) resolving variable references and
      (2) context [cons]/[concat] operations. Everything else is left as-is. */
 
-  let drv_transition = (env, d: t): t => {
+  let normalize_drv = (drv: Drv.Any.t): Drv.Any.t => {
+    /* A malformed quotation is also source. Check once, since walking
+       each parenthesized subtree would revisit nested sums repeatedly. */
+    let malformed = Drv.Any.contains_hole(drv);
+    /* Stripping a group also replaces its child's annotation, losing even
+       a sibling's spelling in 1/x+(01). Keep the whole malformed source.
+       An unresolved abbreviation can also become a hole during this walk:
+       keep that hole and each enclosing pair of parentheses. */
+    let keep_grouping = (d: Drv.Any.t) =>
+      switch (d) {
+      | Exp({ term: Parens(_), _ })
+      | Typ({ term: Parens(_), _ })
+      | Pat({ term: Parens(_), _ }) => true
+      | _ => malformed || Drv.Any.is_hole(d)
+      };
     let rec go_exp = exp => {
       let (term, rewrap) = Drv.Exp.unwrap(exp);
       let term: Drv.Exp.term =
@@ -488,7 +478,10 @@ module Transition = (EV: EV_MODE) => {
         | Hole(s) => Hole(s)
         | Var(x) => Var(x)
         | Quote(_) => Hole(AbbrNotFound)
-        | Parens(e) => Drv.Exp.term_of(go_exp(e))
+        | Parens(e) =>
+          let inner = go_exp(e);
+          keep_grouping(Exp(inner))
+            ? Parens(inner) : Drv.Exp.term_of(inner);
         | Val(e) => Val(go_exp(e))
         | Eval(e1, e2) => Eval(go_exp(e1), go_exp(e2))
         | Entail(ctx, p) => Entail(go_exp(ctx), go_exp(p))
@@ -559,7 +552,10 @@ module Transition = (EV: EV_MODE) => {
         | Sum(t1, t2) => Sum(go_typ(t1), go_typ(t2))
         | Var(x) => Var(x)
         | Rec(x, t) => Rec(x, go_typ(t))
-        | Parens(t) => Drv.Typ.term_of(go_typ(t))
+        | Parens(t) =>
+          let inner = go_typ(t);
+          keep_grouping(Typ(inner))
+            ? Parens(inner) : Drv.Typ.term_of(inner);
         | TypHole => TypHole
         };
       term |> rewrap;
@@ -575,7 +571,10 @@ module Transition = (EV: EV_MODE) => {
         | InjL(p) => InjL(go_pat(p))
         | InjR(p) => InjR(go_pat(p))
         | Pair(p1, p2) => Pair(go_pat(p1), go_pat(p2))
-        | Parens(p) => Drv.Pat.term_of(go_pat(p))
+        | Parens(p) =>
+          let inner = go_pat(p);
+          keep_grouping(Pat(inner))
+            ? Parens(inner) : Drv.Pat.term_of(inner);
         };
       term |> rewrap;
     }
@@ -589,18 +588,22 @@ module Transition = (EV: EV_MODE) => {
         };
       term |> rewrap;
     };
+    switch (drv) {
+    | Exp(e) => Exp(go_exp(e))
+    | Typ(t) => Typ(go_typ(t))
+    | Pat(p) => Pat(go_pat(p))
+    | TPat(tp) => TPat(go_tpat(tp))
+    };
+  };
+
+  let drv_transition = (env, d: t): t => {
     let (term, rewrap) = IdTagged.unwrap(d);
     let term: term =
       switch (term) {
       | DrvQuote(drv, s) =>
         /* As the stepper does when it comes to the definition. What is still
            quoted after it has no definition. */
-        switch (Substitution.in_drv(env, drv)) {
-        | Exp(e) => DrvQuote(Exp(go_exp(e)), s)
-        | Typ(t) => DrvQuote(Typ(go_typ(t)), s)
-        | Pat(p) => DrvQuote(Pat(go_pat(p)), s)
-        | TPat(t) => DrvQuote(TPat(go_tpat(t)), s)
-        }
+        DrvQuote(normalize_drv(Substitution.in_drv(env, drv)), s)
       | _ => term
       };
     term |> rewrap;
@@ -612,16 +615,13 @@ module Transition = (EV: EV_MODE) => {
 
   let transition =
       (
-        req:
-          (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
-          EV.inner_result,
+        req: (Environment.t(Exp.t), DHExp.t) => EV.inner_result,
         ~mode: [
            | `Substitution
            | `Environment
          ],
         ~targets: Sample.targets=Sample.no_targets,
-        ~in_closure=?,
-        env: Environment.t(Exp.t), // Environment is empty in substitution mode
+        env: Environment.t(Exp.t), // In substitution mode, the bindings not yet written into the term
         d,
       )
       : EV.result => {
@@ -635,10 +635,23 @@ module Transition = (EV: EV_MODE) => {
     let generated = term =>
       Id.Map.is_empty(targets) ? Exp.temp(term) : Exp.fresh(term);
 
-    let (let.wrap_closure) = ((env, d'), f: unit => rule) =>
-      switch (mode) {
-      | `Environment => wrap_closure_when_done(~in_closure, d', env, f())
-      | `Substitution => f()
+    /* Wrap a finished value or stuck form in its environment so unbound
+       names inside it stay resolvable. is_value: true because all
+       requirements were resolved by req_final; re-evaluating it would
+       redundantly traverse sub-expressions and produce spurious probe
+       samples. See Test_Evaluator_Probes "Recursive indet" tests. */
+    let (let.wrap_closure) = ((env, expr), f: unit => rule) =>
+      switch (mode, f()) {
+      | (`Substitution, r)
+      | (`Environment, (Step(_) | ModuleStep(_)) as r) => r
+      | (`Environment, Constructor | Indet | Value) =>
+        Step({
+          expr: closure(env, expr),
+          side_effects: [],
+          kind: WrapClosure,
+          is_value: true,
+          at: None,
+        })
       };
 
     /* If the call is stuck and asks for labels, a cast of its argument may give
@@ -660,11 +673,29 @@ module Transition = (EV: EV_MODE) => {
       | (Step(_) | ModuleStep(_) | Constructor | Value) as rule => rule
       };
 
-    let subst_env = (env, d) =>
-      switch (mode) {
-      | `Environment => generated(Closure(env, d))
-      | `Substitution => d |> Substitution.in_exp(env)
-      };
+    /* The evaluator enters the body in its scope. The stepper writes that
+       scope into the body. */
+    let body_step = (kind, scope, expr, side_effects) => {
+      let (expr, side_effects) =
+        switch (mode) {
+        | `Environment => (
+            expr,
+            [EvaluatorState.SetEnv(scope), ...side_effects],
+          )
+        | `Substitution => (Substitution.in_exp(scope, expr), side_effects)
+        };
+      Step({
+        expr,
+        side_effects,
+        kind,
+        is_value: false,
+        at: None,
+      });
+    };
+
+    /* A function without a closure has its values written into it, and never
+       reads the caller's. */
+    let scope_of = Option.value(~default=Environment.empty);
 
     /* Expressions inside a malformed label are not evaluated. Close just
        those expressions where the label occurs. Closing the whole projection
@@ -673,7 +704,7 @@ module Transition = (EV: EV_MODE) => {
     let close_label = (l: Label.t) =>
       switch (mode, l.term) {
       | (`Environment, MultiHole(_)) =>
-        Label.map_term(~f_exp=(_, e) => subst_env(env, e), l)
+        Label.map_term(~f_exp=(_, e) => generated(Closure(env, e)), l)
       /* Stepping already substitutes, and no other label carries code. */
       | _ => l
       };
@@ -737,19 +768,18 @@ module Transition = (EV: EV_MODE) => {
       | DoesNotMatch => Indet
       | Matches(bindings) =>
         let env' = Environment.add_bindings(env, bindings);
-        Step({
-          expr: subst_env(env', d2),
-          side_effects: [
+        body_step(
+          LetBind(step_vars(dp)),
+          env',
+          d2,
+          [
             RecordPatMatch({
               pat: dp,
               rhs: d1,
               samples,
             }),
           ],
-          kind: LetBind(step_vars(dp)),
-          is_value: false,
-          at: None,
-        });
+        );
       };
 
     | Theorem({ term: Var(n), _ } as name, e, d1) =>
@@ -758,13 +788,12 @@ module Transition = (EV: EV_MODE) => {
       /* A theorem is a judgment, not a value, so its name binds no variable.
          Later goals cite the statement as it is here. */
       let env' = Environment.extend_fact(env, (Hyp.rep_id(name), e'));
-      Step({
-        expr: subst_env(env', d1),
-        side_effects: [RecordTheorem(DHExp.rep_id(d), n, env, e')],
-        kind: TheoremBind([n]),
-        is_value: false,
-        at: None,
-      });
+      body_step(
+        TheoremBind([n]),
+        env',
+        d1,
+        [RecordTheorem(DHExp.rep_id(d), n, env, e')],
+      );
     | Theorem(_)
     | Forall(_) =>
       let. _ = otherwise(env, d);
@@ -802,9 +831,12 @@ module Transition = (EV: EV_MODE) => {
           /* Only a variable is the whole itself. Whatever else a pattern is, a
              `let` of it says what its names are, if it has any. */
           | _ =>
-            List.map(Pat.bindings(unpack), ~f=(Binding.{ name: v, id: _ }) =>
-              (v, let_(unpack, d, var(v)))
-            )
+            /* Only the source match samples the binder. The projections
+               share a pattern with their own probe ids. */
+            let parts = Exp.freshen_pattern(unpack);
+            Pat.map_bindings(unpack, ~f=(v, _) =>
+              (v, let_(parts, d, var(v)))
+            );
           },
         );
       /* The body runs where the fixpoint was closed, not where it was looked
@@ -818,19 +850,18 @@ module Transition = (EV: EV_MODE) => {
           )
         | None => bind_self(env)
         };
-      Step({
-        expr: subst_env(env'', d1),
-        side_effects: [
+      body_step(
+        FixUnwrap(step_vars(dp)),
+        env'',
+        d1,
+        [
           RecordPatMatch({
             pat: dp,
             rhs: d1,
             samples: [],
           }),
         ],
-        kind: FixUnwrap(step_vars(dp)),
-        is_value: false,
-        at: None,
-      });
+      );
     | Test(d'') =>
       let. _ = otherwise(env, d => Test(d) |> rewrap)
       and. d' = req_final(req(env), d => Test(d) |> wrap_ctx, d'');
@@ -906,7 +937,14 @@ module Transition = (EV: EV_MODE) => {
       let specialize = (fn: DHExp.t, e: DHExp.t) =>
         IdTagged.IdTag.selected(fn.annotation)
           ? IdTagged.checked_selection(e) : e;
-      switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
+      let schema =
+        switch (DHExp.term_of(d')) {
+        | Constructor(name, Some(Some(ty))) =>
+          Some((name, Typ.written_term(ty)))
+        /* Only a constructor with a recorded schema supplies both pieces. */
+        | _ => None
+        };
+      switch (Ascriptions.cast_constructor(d'), schema) {
       | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
         /* Specialized as below, and its cast with it, in one step. */
         let (binders, args) = DHExp.type_args(tpat, tau);
@@ -939,7 +977,7 @@ module Transition = (EV: EV_MODE) => {
           is_value: false,
           at: None,
         });
-      | (_, Constructor(name, Some(Some({ term: Poly(tpat, body), _ })))) =>
+      | (_, Some((name, Poly(tpat, body)))) =>
         /* A polymorphic constructor is specialized in place, keeping the
            enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
            constructors (both implicit `None` and explicit `None@<Int>`)
@@ -963,26 +1001,24 @@ module Transition = (EV: EV_MODE) => {
       | (None, _) =>
         let-unbox typfun = (TypFun, d');
         switch (typfun) {
-        | TypFun(utpat, tfbody, name) =>
+        | TypFun(utpat, tfbody, name, closure_env) =>
           /* Rule ITTLam. */
-          Step({
-            expr:
-              DHExp.assign_name_if_none(
-                instantiate(utpat, tfbody),
-                Option.map(
-                  ~f=x => x ++ "@<" ++ Typ.pretty_print_short(tau) ++ ">",
-                  name,
-                ),
+          let substituted =
+            DHExp.assign_name_if_none(
+              instantiate(utpat, tfbody),
+              Option.map(
+                ~f=x => x ++ "@<" ++ Typ.pretty_print_short(tau) ++ ">",
+                name,
               ),
-            /* Like a value call, the body depends on this invocation.
-               Its source ids alone cannot key the specialized values. */
-            side_effects: [
-              RecordStackFrame(name, None, get_fn_def_id_from_expr(d')),
-            ],
-            kind: typ_fun_ap(utpat),
-            is_value: false,
-            at: None,
-          })
+            );
+          /* Like a value call, the body depends on this invocation.
+             Its source ids alone cannot key the specialized values. */
+          body_step(
+            typ_fun_ap(utpat),
+            scope_of(closure_env),
+            substituted,
+            [RecordStackFrame(name, None, get_fn_def_id_from_expr(d'))],
+          );
         };
       };
     | DeferredAp(d1, ds) =>
@@ -1117,24 +1153,29 @@ module Transition = (EV: EV_MODE) => {
         };
       | Some((d1'', t1, t2)) => ascription_ap_step(d1'', t1, t2)
       | None =>
-        /* Extract function name and def ID before unboxing (unboxing discards them) */
-        let fn_name = get_fn_name_from_expr(d1');
-        let fn_def_id = get_fn_def_id_from_expr(d1');
         let-unbox unboxed_fun = (Fun, d1');
         switch (unboxed_fun) {
-        /* One that takes no argument is no function. */
-        | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
-        | FunEnv(dp, d3, replacement_env) =>
+        /* One that takes no value argument is no function. */
+        | Constructor(_) =>
+          Ascriptions.takes_value_arg(d1') ? Constructor : Indet
+        | Fun(dp, d3, closure_env) =>
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
           | IndetMatch
           | DoesNotMatch => Indet
           | Matches(added_env) =>
-            let env'' = Environment.add_bindings(replacement_env, added_env);
-            Step({
-              expr: subst_env(env'', d3),
-              side_effects: [
-                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+            let env'' =
+              Environment.add_bindings(scope_of(closure_env), added_env);
+            body_step(
+              FunAp(step_vars(dp)),
+              env'',
+              d3,
+              [
+                RecordStackFrame(
+                  get_fn_name_from_expr(d1'),
+                  Some(d2'),
+                  get_fn_def_id_from_expr(d1'),
+                ),
                 /* Use pre-req_final `d2` so dirty propagation walks the
                  * source tree's stable ids (cache entries live at those). */
                 RecordPatMatch({
@@ -1143,37 +1184,8 @@ module Transition = (EV: EV_MODE) => {
                   samples: matches.samples,
                 }),
               ],
-              kind: FunAp(step_vars(dp)),
-              is_value: false,
-              at: None,
-            });
+            );
           };
-        | FunNoEnv(dp, d3) when Poly.equal(mode, `Substitution) =>
-          let matches = matches(targets, dp, d2');
-          switch (matches.matches) {
-          | IndetMatch
-          | DoesNotMatch => Indet
-          | Matches(added_env) =>
-            Step({
-              expr:
-                subst_env(
-                  Environment.add_bindings(Environment.empty, added_env),
-                  d3,
-                ),
-              side_effects: [
-                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
-                RecordPatMatch({
-                  pat: dp,
-                  rhs: d2,
-                  samples: matches.samples,
-                }),
-              ],
-              kind: FunAp(step_vars(dp)),
-              is_value: false,
-              at: None,
-            })
-          };
-        | FunNoEnv(_) => Indet
         | BuiltinFun(ident) =>
           if (String.equal(ident, "print")) {
             /* Println for probes study */
@@ -1428,7 +1440,7 @@ module Transition = (EV: EV_MODE) => {
             List.map(~f=d => generated(Dot(d, copy_label())), ds);
           let ty =
             (
-              switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+              switch (Typ.tuple_type(Ctx.empty, row)) {
               | Entries(entries) => TupleEntry.find(name, entries)
               | MayBeTuple
               | NoTuple => None
@@ -1600,49 +1612,74 @@ module Transition = (EV: EV_MODE) => {
       );
       switch (next_rule(rules)) {
       | Some((dp, env', d2, samples)) =>
-        Step({
-          expr: subst_env(Environment.add_bindings(env, env'), d2),
+        body_step(
+          CaseApply(step_vars(dp)),
+          Environment.add_bindings(env, env'),
+          d2,
           /* Use the pre-req_final scrutinee `d1` (not `d1'`) so dirty
            * propagation walks its stable source ids, which carry cache
            * entries. */
-          side_effects: [
+          [
             RecordPatMatch({
               pat: dp,
               rhs: d1,
               samples,
             }),
           ],
-          kind: CaseApply(step_vars(dp)),
-          is_value: false,
-          at: None,
-        })
+        )
       | None =>
         let.wrap_closure _ = (env, Match(d1', rules) |> rewrap);
         Indet;
       };
-    | Closure(env', d) =>
-      // HACK [Matt] This ref is a hack to ensure that we don't get into an infinite loop
-      // where we keep deleting and re-adding closures around forms that need closures
-      // e.g. functions.
-      let needs_closure = ref(false);
-      let in_closure = () => needs_closure := true;
-      let. _ = otherwise(env, d => Closure(env', d) |> rewrap)
-      and. d' =
-        req_final(
-          req(~in_closure, env'),
-          d1 => Closure(env', d1) |> wrap_ctx,
-          d,
-        );
-      if (needs_closure^ || Poly.equal(mode, `Substitution)) {
-        Constructor;
-      } else {
-        Step({
-          expr: d',
-          side_effects: [],
-          kind: CompleteClosure,
-          is_value: true,
-          at: None,
-        });
+    | Closure(_, body) =>
+      let. _ = otherwise(env, d);
+      switch (DHExp.term_of(body)) {
+      | Fun(_)
+      | TypFun(_) => Value
+      /* Any other form is closed where it is stuck (wrap_closure), or where it
+         never runs (close_label). */
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Parens(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_)
+      | ModuleExp(_) => Indet
       };
     | MultiHole(_) =>
       let. _ = otherwise(env, d);
@@ -1867,8 +1904,8 @@ module Transition = (EV: EV_MODE) => {
               | `Environment =>
                 ModuleStep({
                   items: prefix',
-                  rest: subst_env(env'', Mod.suffix(suffix)),
-                  side_effects,
+                  rest: Mod.suffix(suffix),
+                  side_effects: [SetEnv(env''), ...side_effects],
                   kind,
                 })
               | `Substitution =>

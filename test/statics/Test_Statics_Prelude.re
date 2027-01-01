@@ -142,6 +142,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
+  | (CtrExtraArg(a), CtrExtraArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedSignatureName, ExpectedSignatureName) => true
   | (ExpectedTheoremName, ExpectedTheoremName) => true
@@ -244,6 +245,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
@@ -274,7 +276,7 @@ let testable_issue: testable(issue) =
 /* Whether a type has a name in it, free or bound. */
 let has_names: Typ.t => bool =
   TypWalk.somewhere((ty: Typ.t) =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Var(_)
     | TypeMember(_)
     | Poly(_)
@@ -327,7 +329,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       Typ.map_term(
         ~f_typ=
           TypWalk.once((go, t) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             | Path(Select(owner, TypeStep, _)) when declared_hidden(map, t) =>
               /* Visit the root of each type argument too. It can
                  be a selection with its own departing binder. */
@@ -382,12 +384,15 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
         @ acc
       | InfoTyp({
           ctx,
-          user_term: { term: Var(x), _ } as ty,
+          user_term: ty,
           expects: TypeExpected | AnyKindExpected,
           marks: [],
           _,
         })
-          when Option.is_none(Ctx.lookup_tvar(ctx, x)) => [
+          when
+            Option.exists(Typ.var_of(ty), ~f=x =>
+              Option.is_none(Ctx.lookup_tvar(ctx, x))
+            ) => [
           "a name with no error: " ++ Typ.show(ty),
           ...acc,
         ]
@@ -439,6 +444,12 @@ let statics = term => {
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
    StaticsBase since nothing in production code consumes them. */
 type errors_map = Id.Map.t(list(Mark.t));
+
+/* Each info in the statics map, once. */
+let infos_in = map =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info, infos) =>
+    Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
+  );
 
 let errors = (map: Statics.Map.t): list((Id.t, list(Mark.t))) =>
   Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
@@ -759,7 +770,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       Language.Typ.map_term(
         ~f_typ=
           (continue, t: Language.Typ.t) =>
-            switch (t.term) {
+            switch (Typ.written_term(t)) {
             | Sig(Open(_)) =>
               found := [where, ...found^];
               continue(t);

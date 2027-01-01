@@ -217,10 +217,10 @@ let tests = (
     test_case("Let binding duplicate names records both bindings", `Quick, () =>
       check_step(
         "let (x, x) = (1, 2) in x",
-        /* the step that takes off the value's parentheses substitutes in
-           the pattern first, which renames the second binder */
-        ~kind=LetBind(["x", "x'"]),
-        ~justification="substitution for x, x'",
+        /* Removing parentheses introduces no free name to capture.
+           Both positions keep the spelling in the pattern. */
+        ~kind=LetBind(["x", "x"]),
+        ~justification="substitution for x, x",
         ~hover_vars=[],
       )
     ),
