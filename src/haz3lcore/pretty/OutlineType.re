@@ -182,4 +182,4 @@ let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
   already_paren ? node : from((ctx, ty), node);
 };
 let make = (~settings, ~ctx, ty) =>
-  make(~settings, ~ctx, Typ.members_as_written(ty));
+  from((ctx, ty), make(~settings, ~ctx, Typ.members_as_written(ty)));

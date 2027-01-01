@@ -374,9 +374,39 @@ let projector_page = () => {
   check(list(string), "same page", page, read());
 };
 
+/* A single-line closed signature with sibling references still keeps
+   ~against dynamic highlights and ~together disambiguation. */
+let single_line_signature_keeps_diff = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let sig_of = src => Test_ContextInspector.value_entry(src, "M").typ;
+  let typ = sig_of("module M = { type T = Int; let x : T = 1 } in M");
+  let against = sig_of("module M = { type T = Int; let x : ? = 1 } in M");
+  let view =
+    Web.CodeViewable.view_typ(
+      ~globals=Test_ContextInspector.globals,
+      ~ctx=Ctx.empty,
+      ~settings,
+      ~outline=Probe(Id.mk()),
+      ~against,
+      typ,
+    )
+    |> H.unsafe_convert_exn;
+  check(
+    bool,
+    "dynamic highlight kept on single-line signature",
+    true,
+    !List.is_empty(H.select(view, ~selector=".dynamic")),
+  );
+};
+
 let tests = (
   "OutlineType",
   [
+    test_case(
+      "single_line_signature_keeps_diff",
+      `Quick,
+      single_line_signature_keeps_diff,
+    ),
     test_case("projector_page", `Quick, projector_page),
     test_case("sibling_definition", `Quick, sibling_definition),
     test_case("name_in_a_row", `Quick, name_in_a_row),
