@@ -791,22 +791,30 @@ let ranges = {
 let exposed = {
   open QCheck.Gen;
   let* quote = oneof_list(["\"", "`"]);
+  let* prefix = oneof_list(["", " ", "x", "\n", " x + "]);
   let+ suffix = oneof_list(["", " ", "+1", " + 2", "\n+3", "+1 # tail"]);
-  (quote, suffix);
+  (quote, prefix, suffix);
 };
 
 /* A close made inside a literal exposes its last quote and the following
    code. Neither saving nor pasting the result may pair the quote again. */
-let exposed_quote = ((q, suffix)) => {
-  let before = "#(\n" ++ q ++ ") #" ++ q ++ suffix;
+let exposed_quote = ((q, prefix, suffix)) => {
+  let before = "#(\n" ++ q ++ ") #" ++ prefix ++ q ++ suffix;
   let after = perform(at(before, 1, 2), [del]);
-  let text = "#(\n" ++ q ++ ")#" ++ q ++ suffix;
+  let text = "#(\n" ++ q ++ ")#" ++ prefix ++ q ++ suffix;
   check(string, "deleted the space", text, source(after));
+  let pieces = Test_CommentAgreement.pieces(reading(after));
   check(
-    list(string),
+    option(string),
+    "closed block",
+    Some("#(\n" ++ q ++ ")#"),
+    List.hd(pieces),
+  );
+  check(
+    bool,
     "exposed quote",
-    ["#(\n" ++ q ++ ")#", q],
-    List.take(Test_CommentAgreement.pieces(reading(after)), 2),
+    true,
+    List.mem(pieces, q, ~equal=String.equal),
   );
   same(text, perform(Zipper.init(), [Paste(text)]));
   survives_save(after);
@@ -885,10 +893,13 @@ let tests = (
       toggles,
     )
   @ QuickAndSlow.law(
-      ~quick=4,
-      ~count=24,
+      ~quick=6,
+      ~count=60,
       "An exposed quote leaves its suffix live after reload",
-      QCheck.make(~print=QCheck.Print.(pair(string, string)), exposed),
+      QCheck.make(
+        ~print=QCheck.Print.(triple(string, string, string)),
+        exposed,
+      ),
       exposed_quote,
     )
   @ QuickAndSlow.law(

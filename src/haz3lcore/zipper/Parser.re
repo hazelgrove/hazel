@@ -234,20 +234,20 @@ let type_keys =
       ~name: string,
       ~root,
       ~last: string,
+      ~after_comment: bool,
       z: Zipper.t,
       cs: list(string),
     ) => {
   let (keys, rest) = next_keys(z, cs);
   let key = String.concat(keys);
-  /* A raw close can leave the last quote of a literal touching a
-     block. Only a quote with a mate can take the following code. */
+  /* A comment cut can leave a literal's closing quote unpaired after
+     intervening released text. Keep it bare unless a later quote pairs it. */
   let exposed =
-    Token.is_quote_delim(key)
-    && Token.is_block(last)
-    && String.equal(
-         Language.QuotedText.next(Lexing.from_string(String.concat(cs))),
-         key,
-       );
+    after_comment
+    && Token.is_quote_delim(key)
+    && !Zipper.within_string_or_label(z)
+    && Option.is_none(Zipper.in_comment(z))
+    && !List.exists(rest, ~f=s => String.contains(s, key.[0]));
   let z =
     try(
       if (exposed) {
@@ -685,12 +685,12 @@ let read =
       z,
       str,
     ) => {
-  let rec go = (~last, settled, cuts, chars, z: Zipper.t, cs) =>
+  let rec go = (~last, ~after_comment, settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      switch (type_keys(~loading, ~name, ~root, ~last, ~after_comment, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
@@ -715,22 +715,33 @@ let read =
             : List.split_while(cuts, ~f=c => !still_open(next, c));
         switch (closed) {
         | ([_, ..._] as closed, cuts) =>
-          go(~last, settled, cuts, chars, put_back(z, closed), cs)
+          go(
+            ~last,
+            ~after_comment,
+            settled,
+            cuts,
+            chars,
+            put_back(z, closed),
+            cs,
+          )
         | ([], _) =>
           let chars = chars + List.length(keys);
           let last = List.last_exn(keys);
+          let after_comment = after_comment || Token.is_comment(last);
           let split =
             chars >= min_segment_size && is_blank(last)
               ? split(~root, settled, cuts, next) : None;
           switch (split) {
-          | None => go(~last, settled, cuts, chars, next, rest)
-          | Some((settled, cuts, z)) => go(~last, settled, cuts, 0, z, rest)
+          | None =>
+            go(~last, ~after_comment, settled, cuts, chars, next, rest)
+          | Some((settled, cuts, z)) =>
+            go(~last, ~after_comment, settled, cuts, 0, z, rest)
           };
         };
       }
     };
   let (z, keys) = keys_at(z, str);
-  go(~last="", [], [], 0, z, keys);
+  go(~last="", ~after_comment=false, [], [], 0, z, keys);
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if
