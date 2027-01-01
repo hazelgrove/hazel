@@ -9,7 +9,6 @@ type t = {
   spaces: int,
   /* A written operand marker supplies a type in `1:¿+2`. An editor gap
      left by deleting the first plus in `x:++A` does not. */
-  [@yojson.default false] [@sexp.default false] [@sexp_drop_default.sexp]
   written: bool,
 };
 let mk: (~id: Util.Id.t=?, ~spaces: int=?, ~written: bool=?, shape) => t;

@@ -1,5 +1,12 @@
+/* Format 2 records whether each hole was written. Check it before
+   attempting to recover a damaged zipper from its backup text. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type format = int;
+let current_format: format;
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  format,
   zipper: string,
   backup_text: string,
 };

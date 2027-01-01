@@ -4093,7 +4093,18 @@ let saved_addition = {
 
 /* Retyping the first digit preserves the saved type hole and the addition. */
 let saved_addition_survives_retyping = ((text, i, value)) => {
-  let z = PersistentZipper.from_backup_text(text, ~root=Exp);
+  let saved =
+    PersistentZipper.from_backup_text(text, ~root=Exp)
+    |> PersistentZipper.persist;
+  /* A fallback to the text must not count as a successful zipper read. */
+  let z =
+    PersistentZipper.unpersist(
+      {
+        ...saved,
+        backup_text: "",
+      },
+      ~root=Exp,
+    );
   let check = z => {
     let fail =
       QCheck.Test.fail_reportf(
