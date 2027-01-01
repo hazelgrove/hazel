@@ -173,9 +173,7 @@ let same_parts = (a: History.Model.t, b: History.Model.t): bool => {
   && phys_equal(a.current.globals.settings, b.current.globals.settings);
 };
 
-/* What undo leaves alone, and the rest. An action on the first kind of setting
-   takes no undo step and keeps redo, and the setting stays as it is through
-   undo and redo of an edit. One on the second kind is an undo step. */
+/* Setting changes preserve both directions of editor history. */
 let settings_law = {
   let id = Haz3lcore.Id.mk();
   let left_alone: list(Settings.Update.t) = [
@@ -201,15 +199,8 @@ let settings_law = {
     CompletionDisplay(Quiver),
     SampleStickyInPlace,
     Evaluation(ShowSettings),
-  ];
-  /* These take no undo step either, but undo takes them back: the first with
-     the Shortcuts config slide it comes from, and the second with the proof
-     step it is sent along with. */
-  let taken_back: list(Settings.Update.t) = [
     SetShortcutOverrides([("Undo", None)]),
     Evaluation(ForceShowRecord),
-  ];
-  let undo_steps: list(Settings.Update.t) = [
     Captions,
     SecondaryIcons,
     Statics,
@@ -255,35 +246,23 @@ let settings_law = {
     check(int, what ++ ": redo steps", redo, redo_len(m));
   };
   test_case(
-    "a setting is either an undo step or left alone by undo and redo",
+    "undo and redo of a program leave preferences alone",
     `Quick,
     () => {
       let blank = mk_model();
       let edited = apply(blank, insert("1"));
-      let no_step = (~kept, action) => {
+      let no_step = action => {
         let state = check_state(action);
         let now = apply(edited, set(action));
         let undone = apply(now, undo);
-        let settings = kept ? now : edited;
+        let settings = now;
         state("undo", ~settings, ~text=blank, ~undo=0, ~redo=1, undone);
         let again = apply(undone, set(action));
-        let settings = kept ? again : now;
+        let settings = again;
         apply(again, redo)
         |> state("redo", ~settings, ~text=edited, ~undo=1, ~redo=0);
       };
-      List.iter(left_alone, ~f=no_step(~kept=true));
-      List.iter(taken_back, ~f=no_step(~kept=false));
-      List.iter(
-        undo_steps,
-        ~f=action => {
-          let state = check_state(action, ~text=edited);
-          let now = apply(edited, set(action));
-          let undone = apply(now, undo);
-          state("undo", ~settings=edited, ~undo=1, ~redo=1, undone);
-          apply(undone, redo)
-          |> state("redo", ~settings=now, ~undo=2, ~redo=0);
-        },
-      );
+      List.iter(left_alone, ~f=no_step);
     },
   );
 };
@@ -2346,7 +2325,7 @@ let tests = (
       },
     ),
     test_case(
-      "undo and redo reapply Probes defaults when the lesson changes",
+      "undo and redo stay on the current Probes lesson",
       `Quick,
       () => {
         module Probes = Test_TutorialProbeSettings;
@@ -2373,20 +2352,31 @@ let tests = (
             );
           let auto = m => ref(settings_of(m).autoprobe_mode);
           let m = apply_with_scheduled(m, Start);
-          let edited = apply_with_scheduled(m, set(Statics));
-          /* Lesson navigation is non-historic. Undoing the edit will also
-             take us back to the first lesson. */
+          let edited = apply_with_scheduled(m, insert("2"));
           let bonus =
             apply_with_scheduled(
               edited,
               Editors(Tutorial(SwitchExercise(1))),
             );
           Probes.check_settings("bonus", auto(bonus), All, Many, Hybrid);
-          let restored = apply_with_scheduled(bonus, undo);
+          let still_bonus = apply_with_scheduled(bonus, undo);
+          Probes.check_settings(
+            "empty undo",
+            auto(still_bonus),
+            All,
+            Many,
+            Hybrid,
+          );
+          let back =
+            apply_with_scheduled(
+              still_bonus,
+              Editors(Tutorial(SwitchExercise(0))),
+            );
+          let restored = apply_with_scheduled(back, undo);
           Probes.check_settings("undo", auto(restored), Off, Single, Simple);
           check(int, "defaults preserve redo", 1, redo_len(restored));
           let redone = apply_with_scheduled(restored, redo);
-          Probes.check_settings("redo", auto(redone), All, Many, Hybrid);
+          Probes.check_settings("redo", auto(redone), Off, Single, Simple);
           check(int, "defaults add no history", 1, undo_len(redone));
         });
       },
@@ -2437,7 +2427,7 @@ let tests = (
     test_case(
       "settings persistence drops a hovered id and retains Highlight All",
       `Quick,
-      () => {
+      TestStore.with_clean_store(() => {
         let hovered = settings_of(apply(mk_model(), hover));
         let saved = Settings.Store.serialize(hovered);
         check(
@@ -2446,9 +2436,10 @@ let tests = (
           Settings.Store.serialize(Settings.Model.init),
           saved,
         );
-        let read = blob =>
-          (blob |> Sexplib.Sexp.of_string |> Settings.t_of_sexp).explainThis.
-            highlight;
+        let read = blob => {
+          Settings.Store.import(blob);
+          Settings.Store.load().explainThis.highlight;
+        };
         let all =
           apply(mk_model(), set(ExplainThis(SetHighlight(Toggle))));
         check_highlight(
@@ -2456,7 +2447,7 @@ let tests = (
           All,
           read(Settings.Store.serialize(settings_of(all))),
         );
-      },
+      }),
     ),
     test_case(
       "a live hover cannot follow undo or redo to another slide",
@@ -2626,7 +2617,7 @@ let tests = (
       },
     ),
     test_case(
-      "Stop still blocks a queued tool edit after undoing a mode switch",
+      "Stop still blocks a queued tool edit after a round trip through Configuration",
       `Quick,
       TestStore.with_clean_store(() => {
         Test_SidebarDefaults.small_config();
@@ -2639,12 +2630,13 @@ let tests = (
         };
         let stopped = apply(waiting, assistant(StopAgenticLoop));
         let config = apply(stopped, Editors(SwitchMode(Config)));
-        let back = apply(config, undo);
+        let back =
+          apply(apply(config, undo), Editors(SwitchMode(Scratch)));
         let late = assistant(llm_reply(~tool_calls=[edit], "late", id));
         check(
           int,
           "delivery in Configuration",
-          1,
+          0,
           undo_len(apply(config, late)),
         );
         let after = apply(back, late);
@@ -2655,7 +2647,7 @@ let tests = (
           transcript(stopped, id),
           transcript(after, id),
         );
-        check(int, "can still redo", 1, redo_len(after));
+        check(int, "no mode step", 0, redo_len(after));
         let fresh = Test_SaveLeft.busy(~seq=2, back);
         let still_waiting = apply(fresh, late);
         check(
@@ -3230,6 +3222,133 @@ let tests = (
           model_step_historic(before, Fold, model ++ " "),
         );
       },
+    ),
+    test_case(
+      "redo after returning to Scratch replaces only its own worker request",
+      `Quick,
+      TestStore.with_clean_store(() => {
+        let calculate =
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=false,
+            ~dynamics=true,
+          );
+        let request_id = () =>
+          Option.value_exn(WorkerClient.latest_request^).request.request_id;
+        Exn.protect(
+          ~finally=WorkerClient.cancel,
+          ~f=() => {
+            let initial = mk_model();
+            let edited = calculate(apply(initial, insert("7")));
+            let scratch = request_id();
+            let docs =
+              apply(
+                apply(edited, undo),
+                Editors(SwitchMode(Documentation)),
+              )
+              |> calculate;
+            let documentation = request_id();
+            check(bool, "different requests", true, scratch != documentation);
+            let still_docs = apply(docs, redo);
+            check(
+              int,
+              "empty redo leaves the current request",
+              documentation,
+              request_id(),
+            );
+            let reopened =
+              apply(still_docs, Editors(SwitchMode(Scratch))) |> calculate;
+            check(
+              string,
+              "before redo",
+              text_of(initial),
+              text_of(reopened),
+            );
+            let pending = request_id();
+            let redone = apply(reopened, redo);
+            check(
+              bool,
+              "drop the outgoing Scratch request too",
+              true,
+              Option.is_none(WorkerClient.latest_request^),
+            );
+            check(string, "redone code", "7", text_of(redone));
+            let restored = calculate(redone);
+            let resumed = request_id();
+            check(bool, "new request for Scratch", true, resumed != pending);
+            let _ = calculate(restored);
+            check(int, "one request", resumed, request_id());
+          },
+        );
+      }),
+    ),
+    test_case(
+      "mode navigation preserves undo and redo in both directions",
+      `Slow,
+      TestStore.with_clean_store(() => {
+        let initial = mk_model();
+        let first = apply(initial, insert("1"));
+        let second = apply(first, insert("2"));
+        let before = apply(second, undo);
+        check(string, "one edit remains", text_of(first), text_of(before));
+
+        /* Navigation leaves the same edits reachable in both directions. */
+        let navigate = (from: History.Model.t, action) => {
+          let after = apply(from, Editors(action));
+          let key = (m: History.Model.t) =>
+            Editors.Model.editor_key(m.current.editors);
+          let name = key(from) ++ " to " ++ key(after);
+          check(
+            bool,
+            name ++ " changed editor",
+            false,
+            String.equal(key(from), key(after)),
+          );
+          check(int, name ++ " undo depth", 1, undo_len(after));
+          check(int, name ++ " redo depth", 1, redo_len(after));
+          let check_page = (direction, expected, actual) => {
+            check(
+              string,
+              name ++ direction ++ " editor",
+              key(expected),
+              key(actual),
+            );
+            check(
+              string,
+              name ++ direction ++ " text",
+              text_of(expected),
+              text_of(actual),
+            );
+          };
+          let undone = apply(after, undo);
+          let redone = apply(after, redo);
+          if (String.equal(key(after), key(first))) {
+            check_page(" undo", initial, undone);
+            check_page(" redo", second, redone);
+            check_page(" undo then redo", first, apply(undone, redo));
+            check_page(" redo then undo", first, apply(redone, undo));
+          } else {
+            check_page(" empty undo", after, undone);
+            check_page(" empty redo", after, redone);
+          };
+          after;
+        };
+        List.fold(
+          [
+            Editors.Update.SwitchMode(Documentation),
+            SwitchMode(Tutorial),
+            SwitchMode(Exercises),
+            SwitchMode(Config),
+            SwitchMode(Scratch),
+            ShowConfig(ColorScheme),
+            ShowConfig(Shortcuts),
+            SwitchMode(Scratch),
+          ],
+          ~init=before,
+          ~f=navigate,
+        )
+        |> ignore;
+      }),
     ),
     test_case(
       "opening a documentation slide is not undoable",

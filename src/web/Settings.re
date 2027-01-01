@@ -166,36 +166,6 @@ module Model = {
     | All => settings
     };
 
-  /* `settings`, from the undo history, with the live value of each field that
-     undo leaves alone: panel, navigation and view state, and all agent
-     settings. This is also what makes an action an undo step or not
-     (Update.return_for), so listing a field here is all it takes.
-     shortcut_overrides is not here: it is derived from the Shortcuts config
-     slide, so undo and redo must restore it with the slide. Returns `settings`
-     itself when nothing differs. */
-  let keep_non_undoable = (~from: t, settings: t): t => {
-    let from = without_hover(from);
-    let kept = {
-      ...settings,
-      core: {
-        ...settings.core,
-        evaluation: {
-          ...settings.core.evaluation,
-          show_settings: from.core.evaluation.show_settings,
-        },
-      },
-      sidebar: from.sidebar,
-      context_inspector: from.context_inspector,
-      explainThis: from.explainThis,
-      show_log_panel: from.show_log_panel,
-      show_debug_panel: from.show_debug_panel,
-      benchmark: from.benchmark,
-      autoprobe_mode: from.autoprobe_mode,
-      agent_globals: from.agent_globals,
-    };
-    equal(kept, settings) ? settings : kept;
-  };
-
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = t;
 
@@ -280,15 +250,8 @@ module Update = {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
 
-  /* The same projection that restores a page decides whether an action
-     would leave anything for undo to take back. */
-  let change = (~before, after) =>
-    Updated.return(~scroll=Never, after)
-    |> Updated.step_if_changed(
-         Model.equal,
-         Model.keep_non_undoable(~from=after, before),
-         Model.without_hover(after),
-       );
+  /* Preferences are live across every slide, including agent settings. */
+  let change = after => Updated.return(~scroll=Never, ~historic=false, after);
 
   let return_for =
       (~before: Model.t, action: t, after: Model.t): Updated.t(Model.t) =>
@@ -302,12 +265,7 @@ module Update = {
        to the slide is the undo step, and there may be nothing new. */
     | SetShortcutOverrides(_) when Model.equal(before, after) =>
       Updated.return_quiet(before)
-    | SetShortcutOverrides(_)
-    /* Sent along with a proof step (MissingStep.re), not chosen by the user. */
-    | Evaluation(ForceShowRecord) =>
-      Updated.return(~scroll=Never, ~historic=false, after)
-    /* All other settings, including future ones, follow the same rule. */
-    | _ => change(~before, after)
+    | _ => change(after)
     };
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and

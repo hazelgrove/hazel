@@ -299,13 +299,10 @@ module Update = {
         );
       let before = model.globals.settings;
       let* settings =
-        Settings.Update.change(
-          ~before,
-          {
-            ...before,
-            agent_globals,
-          },
-        );
+        Settings.Update.change({
+          ...before,
+          agent_globals,
+        });
       {
         ...model,
         globals: {
@@ -574,8 +571,6 @@ module Update = {
     };
   };
 
-  /* History restores whole pages without going through update_model. Both
-     paths must observe lesson changes, including leaving the Probes folder. */
   let sync_tutorial_settings = (~schedule_action: t => unit, model: Model.t) => {
     let lesson =
       switch (model.editors) {
@@ -600,25 +595,31 @@ module Update = {
     let editors =
       Editors.Model.restore(~from=from.editors, ~removed, state.editors)
       |> Editors.Store.leave(~from=from.editors);
+    let settings = Settings.Model.without_hover(from.globals.settings);
+    /* Shortcuts bindings are the result of the program on this config
+       slide. Restore them immediately, before its next evaluation. */
     let settings =
-      Settings.Model.keep_non_undoable(
-        ~from=from.globals.settings,
-        state.globals.settings,
-      );
-    let state =
-      phys_equal(editors, state.editors)
-      && phys_equal(settings, state.globals.settings)
-      && phys_equal(from.explain_this, state.explain_this)
-        ? state
-        : {
-          ...state,
-          editors,
-          explain_this: from.explain_this,
-          globals: {
-            ...state.globals,
-            settings,
-          },
-        };
+      switch (editors) {
+      | Config(m)
+          when
+            Poly.equal(
+              ConfigurationMode.Model.get_current_config_type(m),
+              Shortcuts,
+            ) => {
+          ...settings,
+          shortcut_overrides: state.globals.settings.shortcut_overrides,
+        }
+      | _ => settings
+      };
+    let state = {
+      ...from,
+      selection: state.selection,
+      editors,
+      globals: {
+        ...from.globals,
+        settings,
+      },
+    };
     let page = Model.keep_environment(~from, state);
     sync_tutorial_settings(~schedule_action, page);
     page;

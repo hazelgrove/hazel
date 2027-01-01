@@ -32,10 +32,7 @@ module Model: {
   };
   let init: t;
   let completion_display: t => CompletionDisplay.t;
-  /* `settings`, from the undo history, with `from`'s value for each field that
-     undo leaves alone; `settings` itself when none differs. An action that
-     changes only such fields takes no undo step. */
-  let keep_non_undoable: (~from: t, t) => t;
+  let without_hover: t => t;
   /* Whether `panel` can be shown at all right now, given the settings and
      whether there is a tutorial reference. */
   let panel_available:
@@ -122,7 +119,7 @@ module Update: {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
   /* A settings change, also used for the separate SetAgentGlobals action. */
-  let change: (~before: Model.t, Model.t) => Updated.t(Model.t);
+  let change: Model.t => Updated.t(Model.t);
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
   let update:

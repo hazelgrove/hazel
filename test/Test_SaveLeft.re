@@ -154,8 +154,7 @@ let leaving_an_exercise = kind => {
   );
 };
 
-/* The redo goes from a third exercise to the second, where the undo was made,
-   and brings back the edit to the first: off screen before and after. */
+/* Redo in another exercise leaves the first exercise undone and saved. */
 let redo_elsewhere =
   with_clean_store(() => {
     let i = index_of_kind(`Code);
@@ -168,16 +167,20 @@ let redo_elsewhere =
           paste,
           exercise(i + 1),
           undo,
+          exercise(i),
+          undo,
           exercise(i + 2),
         ],
       );
     check(bool, "undone", false, in_store(Exercises));
-    let _: History.Model.t = run(m, redo);
+    let m = run(m, redo);
+    check(bool, "redo in a third exercise", false, in_store(Exercises));
+    let _: History.Model.t =
+      run_all(m, [exercise(i), redo, exercise(i + 1)]);
     check(bool, "redone", true, in_store(Exercises));
   });
 
-/* Undo to before a slide was first opened leaves a placeholder for it, to be
-   filled from the store: from the slide as undone, not as autosaved. */
+/* Undo on the first slide must leave the second as it was saved on departure. */
 let undo_past_opening =
   with_clean_store(() => {
     let name = List.nth_exn(snd(Editors.Store.doc_defaults()), 1);
@@ -188,7 +191,7 @@ let undo_past_opening =
     let m =
       run_all(open_in(Documentation), [paste, slide(1), paste, Save]);
     check(bool, "saved", true, stored());
-    let _: History.Model.t = run_all(m, [undo, undo]);
+    let _: History.Model.t = run_all(m, [undo, slide(0), undo]);
     check(bool, "the undone edit is gone from the store", false, stored());
   });
 
@@ -303,8 +306,7 @@ let instructor_mode = (on, m: History.Model.t) =>
   Bool.equal(m.current.globals.settings.instructor_mode, on)
     ? m : run(m, toggle_instructor);
 
-/* The lesson is saved without its hidden tests while instructor mode is off;
-   undoing the toggle brings them back, in the store too. */
+/* Toggling instructor mode neither edits nor undoes the hidden tests. */
 let undo_of_instructor_toggle =
   with_clean_store(() => {
     let stored = () =>
@@ -332,8 +334,14 @@ let undo_of_instructor_toggle =
            ~is_edited=true,
            ~dynamics=false,
          );
-    let _: History.Model.t = run_all(m, [lesson(1), undo]);
-    check(bool, "saved after undoing the toggle", true, stored());
+    let m = run_all(m, [lesson(1), undo]);
+    check(
+      bool,
+      "instructor mode stays off",
+      false,
+      m.current.globals.settings.instructor_mode,
+    );
+    check(bool, "the hidden tests stay saved", true, stored());
   });
 
 let stored_exercise = kind =>
@@ -698,8 +706,9 @@ let undo_of_a_rename_after_a_mode_switch =
       |> marked
       |> check(bool, what ++ ": the conversation", true);
     };
-    let back = run_all(m, [switch_mode(Documentation), undo]);
-    check("undo of the switch", "Renamed", back);
+    let back =
+      run_all(m, [switch_mode(Documentation), undo, switch_mode(Scratch)]);
+    check("return to Scratch", "Renamed", back);
     check("and of the rename", "Scratchpad 1", run(back, undo));
   });
 
@@ -1726,7 +1735,7 @@ let tests = (
       "a hidden tab leaves the conversation unsaved",
       hidden_tab_then_export,
     ),
-    quick("undo of the instructor toggle", undo_of_instructor_toggle),
+    quick("instructor mode is outside history", undo_of_instructor_toggle),
     quick(
       "Import All saves the page first",
       import_all_keeps_what_the_file_lacks,

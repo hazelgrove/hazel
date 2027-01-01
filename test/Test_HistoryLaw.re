@@ -331,7 +331,7 @@ let formatted_selection =
 module SlideHistory = {
   open Test_SaveLeft;
 
-  let histories =
+  let histories = (~quick) =>
     QCheck.Gen.(
       QCheck.make(
         ~print=QCheck.Print.list(Law.show_step),
@@ -340,7 +340,9 @@ module SlideHistory = {
           let* last = int_range(1, 2);
           let mode =
             oneof_list(
-              EditorMode.[Tutorial, Documentation, Exercises, Scratch],
+              quick
+                ? EditorMode.[Documentation, Scratch]
+                : EditorMode.[Tutorial, Documentation, Exercises, Scratch],
             );
           let change = map(m => Law.GoToMode(m), mode);
           let* suffix =
@@ -348,7 +350,10 @@ module SlideHistory = {
               int_range(4, 25),
               oneof_weighted([(3, change), ...Law.editing(last)]),
             );
-          let* first = oneof_list(EditorMode.[Tutorial, Documentation]);
+          let* first =
+            quick
+              ? return(EditorMode.Documentation)
+              : oneof_list(EditorMode.[Tutorial, Documentation]);
           let+ elsewhere = change;
           /* Guarantee edits on both sides of a visit and a return with redo. */
           Law.[
@@ -464,7 +469,8 @@ module SlideHistory = {
       ~count=200,
       ~parts=4,
       "Undo and redo affect only the shown slide and undo then redo restores it",
-      histories,
+      ~slow_cases=histories(~quick=false),
+      histories(~quick=true),
       holds,
     );
 };
