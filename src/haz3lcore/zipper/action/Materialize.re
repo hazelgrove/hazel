@@ -31,18 +31,59 @@ let prepared = (z: Zipper.t): Segment.t =>
 
 /* Materialized shards splice in without lexing, so a synthesized
    delimiter can land glued to its neighbor (end|in re-lexes as one
-   token). SpaceNormalize inserts the space the lexer would have
-   forced; it only fires at glom junctions, which parsed user
-   material cannot contain. */
-let all = (z: Zipper.t, ~root: Sort.t): Zipper.t =>
-  rezip(
-    z,
-    CanonicalCompletion.materialize_all(~sort=root, prepared(z))
-    |> SpaceNormalize.go,
-  )
-  |> Settle.close_empty_pairs;
+   token). Repair spacing only at junctions touching a shard
+   synthesized by completion, leaving untouched user spacing intact. */
+let space_synthesized =
+    (records: list(CanonicalCompletion.shard_record), seg: Segment.t)
+    : Segment.t =>
+  if (List.is_empty(records)) {
+    seg;
+  } else {
+    let original_shards =
+      List.fold(
+        records,
+        ~init=Id.Map.empty,
+        ~f=(m, r: CanonicalCompletion.shard_record) =>
+        Id.Map.mem(m, r.tile_id)
+          ? m : Id.Map.set(m, ~key=r.tile_id, ~data=r.original_shards)
+      );
+    let is_synthesized = (id: Id.t, shard: int): bool =>
+      switch (Id.Map.find(original_shards, id)) {
+      | None => false
+      | Some(present) => !List.mem(present, shard, ~equal=Int.equal)
+      };
+    SpaceNormalize.go(~repair_shard=is_synthesized, seg);
+  };
 
-let one = (z: Zipper.t, ~root: Sort.t, id: Id.t): option(Zipper.t) =>
-  CanonicalCompletion.materialize_one(~sort=root, prepared(z), id)
-  |> Option.map(~f=SpaceNormalize.go)
-  |> Option.map(~f=rezip(z));
+let all = (z: Zipper.t, ~root: Sort.t): Zipper.t => {
+  let result =
+    CanonicalCompletion.complete_segment_deep(~sort=root, prepared(z));
+  rezip(z, space_synthesized(result.shard_records, result.completed_seg))
+  |> Settle.close_empty_pairs;
+};
+
+let one = (z: Zipper.t, ~root: Sort.t, id: Id.t): option(Zipper.t) => {
+  let seg = prepared(z);
+  let is_obligation =
+    Segment.incomplete_tiles_deep(seg)
+    |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id));
+  if (!is_obligation) {
+    None;
+  } else {
+    let result =
+      CanonicalCompletion.complete_segment_deep(
+        ~sort=root,
+        ~only_tile=Some(id),
+        seg,
+      );
+    Segment.incomplete_tiles_deep(result.completed_seg)
+    |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id))
+      ? None
+      : Some(
+          rezip(
+            z,
+            space_synthesized(result.shard_records, result.completed_seg),
+          ),
+        );
+  };
+};

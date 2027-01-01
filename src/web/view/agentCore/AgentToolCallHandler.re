@@ -101,11 +101,11 @@ let apply_overlay_action =
         ),
       );
     } else {
-      /* A probe or statics pin only changes refractors. Materializing the
-         whole program here also accepts completions and drops selections. */
+      /* Syntax projectors already settle locally; probes and statics pins
+         only change refractors. Never materialize the whole program here,
+         which would commit unrelated virtual syntax. */
       let new_cws =
         if (changes_syntax) {
-          let new_z = Materialize.all(new_z, ~root=Exp);
           let new_editor_model = Editor.Model.mk(new_z, ~root=Exp);
           CodeWithStatics.Model.mk(
             ~dynamics=editor.dynamics,

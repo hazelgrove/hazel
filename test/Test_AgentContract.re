@@ -767,27 +767,29 @@ let by_hand = (initial, text) => {
 let generated_stuck = QuickAndSlow.aim("stuck forms enabled");
 let generated_module = QuickAndSlow.aim("program with a module");
 
-let spaced = QuickAndSlow.aim("continuations with new spaces");
-
-/* Even if materializing inserts spaces, every old piece must survive in place. */
+/* Untouched continuation pieces and their ids must survive an edit verbatim. */
 let same_continuation = (before, after) => {
   let rest = z => Zipper.unselect_and_zip(z) |> List.tl_exn;
   let old = rest(before);
   let next = rest(after);
   if (!Poly.equal(old, next)) {
-    let known = EditIdentity.index(old);
-    let existing = p =>
-      !Piece.is_space(p) || Id.Map.mem(known, Piece.id(p));
-    let kept = Segment.map_deep(List.filter(~f=existing), next);
-    if (!Poly.equal(old, kept)
-        || !EditingPrelude.equal_segment(SpaceNormalize.go(old), next)) {
-      QCheck.Test.fail_reportf(
-        "changed continuation or ids: %s",
-        Test_AgentTools.render_zipper(after),
-      );
-    };
-    QuickAndSlow.reach(spaced);
+    QCheck.Test.fail_reportf(
+      "changed continuation or ids: %s",
+      Test_AgentTools.render_zipper(after),
+    );
   };
+};
+
+/* Materializing synthesized delimiters spaces only new junctions, preserving untouched spacing. */
+let materialize_preserves_untouched_spacing = () => {
+  let z = Test_AgentTools.mk_zipper({|let a = (x="") in if let y = 1 in|});
+  let materialized = Materialize.all(z, ~root=Exp);
+  check(
+    string,
+    "spaces synthesized delimiters without reformatting (x=\"\")",
+    {|let a = (x="") in if let y = 1 in then else|},
+    Printer.of_zipper(~holes="", materialized),
+  );
 };
 
 /* Updating a definition agrees with hand paste and preserves the other pieces. */
@@ -829,7 +831,7 @@ let paste_law =
   QuickAndSlow.law(
     ~quick=2,
     ~count=24,
-    ~aims=[generated_stuck, generated_module, spaced],
+    ~aims=[generated_stuck, generated_module],
     ~slow_cases=paste_cases,
     "definition update agrees with paste and preserves the continuation",
     small_paste,
@@ -1098,6 +1100,53 @@ let converse_view_tools = () => {
   );
 };
 
+/* Placing a syntax projector in Plan keeps untouched spacing and pending virtual syntax local. */
+let plan_projector_stays_local = () => {
+  let settings = in_mode(Plan);
+  let place_slider = state => {
+    let (next, result) =
+      call(
+        ~settings,
+        state,
+        "place_syntax_projector",
+        [("kind", `String("slider")), ("paths", `List([`String("x")]))],
+      );
+    check(bool, "slider succeeds in Plan", true, result.success);
+    next;
+  };
+  let spaced_state = start({|let x = 1 in (a="")|});
+  let after_spaced = place_slider(spaced_state);
+  same_continuation(zipper(spaced_state), zipper(after_spaced));
+  check(
+    string,
+    "slider preserves untouched spacing",
+    {|let x = ^^slider(1) in (a="")|},
+    String.strip(code_of(after_spaced)),
+  );
+  let pending_z = Test_AgentTools.mk_zipper("let x = 1 in let y = 2");
+  check(
+    bool,
+    "fixture has an incomplete binding",
+    false,
+    List.is_empty(
+      Segment.incomplete_tiles_deep(Zipper.unselect_and_zip(pending_z)),
+    ),
+  );
+  let pending_state = from_zipper(pending_z);
+  let after_pending = place_slider(pending_state);
+  same_continuation(pending_z, zipper(after_pending));
+  check(
+    bool,
+    "slider in Plan does not commit virtual syntax",
+    false,
+    List.is_empty(
+      Segment.incomplete_tiles_deep(
+        Zipper.unselect_and_zip(zipper(after_pending)),
+      ),
+    ),
+  );
+};
+
 /* Boundary insertion is an edit too. Its preview and the active step must show it. */
 let boundary_result = () => {
   let state = apply(start("1"), "create_new_task", create("t", ["s"]));
@@ -1187,6 +1236,16 @@ let tests = (
       "probe pin reuses syntax cache and handles pending edits",
       `Quick,
       pin_reuses_syntax_cache,
+    ),
+    test_case(
+      "Materialize.all spaces only synthesized junctions",
+      `Quick,
+      materialize_preserves_untouched_spacing,
+    ),
+    test_case(
+      "Plan syntax projector leaves spacing and pending syntax untouched",
+      `Quick,
+      plan_projector_stays_local,
     ),
     test_case("null path prepends", `Quick, () =>
       optional_path("insert_before", "1", "let a = 2 in\n1")
