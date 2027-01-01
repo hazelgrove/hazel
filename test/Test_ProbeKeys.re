@@ -325,6 +325,30 @@ let toggle_focused_sum = () => {
   FocusEffect.scheduled := None;
 };
 
+/* An automatic sample can itself be the anchor for Auto Probe. */
+let toggle_focused_root = () => {
+  let z = Test_Editing.parse_zipper("1¦");
+  let syntax = CachedSyntax.init(z);
+  let info_map =
+    Test_Editing.statics_of(~settings=Language.CoreSettings.on, z).info_map;
+  let refresh = z =>
+    z
+    |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
+    |> AutoProbePerform.update_autoprobe(~mode=All, ~syntax, ~info_map);
+  let z = refresh(z);
+  let id = Option.value_exn(AutoProbePerform.program_root_id(syntax));
+  check(bool, "root sample", true, ProbePerform.has_probe(id, z));
+  let action = probe_shortcut(z, Some(id));
+  let z = Test_Editing.perform(z, [action]) |> refresh;
+  FocusEffect.scheduled := None;
+  check(
+    bool,
+    "root sample stays hidden",
+    false,
+    ProbePerform.has_probe(id, z),
+  );
+};
+
 /* A stale focused ID must not take focus away from another cell. */
 let foreign_probe = () => {
   let z = Test_Editing.parse_zipper("2¦");
@@ -365,6 +389,11 @@ let tests = [
       test_case("Tab to a probe in another cell", `Quick, tab_to_probe),
       test_case("ignore a foreign probe", `Quick, foreign_probe),
       test_case("remove the focused sum", `Quick, toggle_focused_sum),
+      test_case(
+        "remove the focused automatic sample",
+        `Quick,
+        toggle_focused_root,
+      ),
       test_case(
         "a probe leaves the keys it has no use for",
         `Quick,

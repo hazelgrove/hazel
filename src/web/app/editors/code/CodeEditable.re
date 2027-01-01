@@ -99,16 +99,12 @@ module Update = {
    * waits for. */
   let reads_term_info = (action: Action.t): bool =>
     switch (action) {
-    | Probe(
-        ToggleManual | ToggleFocused(_) | ToggleAuto | ToggleStatics |
-        StepInto(_) |
-        Pin(_),
-      )
+    | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
     | Introduce
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
     | Buffer(Set(TyDi)) => true
-    | Probe(RemoveAll)
+    | Probe(ToggleFocused(_) | RemoveAll)
     | Buffer(Set(LLM(_)) | Accept | Clear)
     | Select(
         All | PointToPoint(_) | Resize(_) | Tile(_) | Term(Id(_)) |

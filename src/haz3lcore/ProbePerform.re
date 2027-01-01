@@ -417,6 +417,9 @@ let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
   | _ => false
   };
 
+/* A removed manual sample must not immediately reappear through Auto Probe. */
+let remove_samples = (ids, z) => rm_manual(ids, z) |> add_suppression(ids);
+
 /* Unified probe toggle: on definitions and tests, adds/removes multi
    probes; on other terms, adds/removes manual probes. This merges the
    previously separate ToggleManual/ToggleMulti actions into a single
@@ -441,7 +444,7 @@ let toggle_probe =
   } else {
     /* Non-definition: use manual probe */
     switch (probe_status(id, info_map, z.refractors)) {
-    | Manual(ids) => rm_manual(ids, z) |> add_suppression(ids)
+    | Manual(ids) => remove_samples(ids, z)
     | Multi => rm_multi(~syntax, ~info_map, id, z)
     | Statics(ids) => rm_manual(ids, z) |> add_manual(~syntax, id, info_map)
     | Ephemeral(ids) => add_suppression(ids, z)
@@ -779,7 +782,9 @@ let go =
           Some(Probe),
         )) {
       FocusEffect.schedule_editor();
-      toggle_probe(~syntax, id, ~info_map, z);
+      /* The sample already identifies the target. Toggling its source term
+         could remove a multi-probe anchor that Auto Probe will restore. */
+      remove_samples([id], z);
     } else {
       z;
     }
