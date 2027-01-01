@@ -976,6 +976,8 @@ let equality_with =
     | (Unknown(Hole(MultiHole(_))), _) => false
     | (Unknown(Internal), Unknown(Internal)) => true
     | (Unknown(Internal), _) => false
+    | (Unknown(Gap), Unknown(Gap)) => true
+    | (Unknown(Gap), _) => false
 
     // Other forms: compare.
     | (Atom(a1), Atom(a2)) => a1 == a2
@@ -1432,6 +1434,19 @@ let semantic_settings = {
 };
 
 let semantic = equality(semantic_settings);
+
+let slice =
+  equality({
+    ...semantic_settings,
+    ignore_unknown_provenance: false,
+  });
+
+let up_to_parens =
+  equality({
+    ...syntactic_settings,
+    ignore_parens: true,
+    ignore_explicit_unlabelling: true,
+  });
 
 let ignoring_ascriptions =
   equality({

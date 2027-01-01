@@ -65,6 +65,16 @@ module Set: {
   let is_subset: (t, ~of_: t) => bool;
   let is_empty: t => bool;
   let to_list: t => list(Key.t);
+  let union: (t, t) => t;
+  let diff: (t, t) => t;
+  let inter: (t, t) => t;
+  let equal: (t, t) => bool;
+  let length: t => int;
+  let fold: (t, ~init: 'acc, ~f: ('acc, Key.t) => 'acc) => 'acc;
+  let iter: (t, ~f: Key.t => unit) => unit;
+  let filter: (t, ~f: Key.t => bool) => t;
+  let exists: (t, ~f: Key.t => bool) => bool;
+  let remove: (t, Key.t) => t;
 };
 
 module Map: {

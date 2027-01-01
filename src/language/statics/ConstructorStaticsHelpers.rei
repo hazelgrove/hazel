@@ -10,6 +10,7 @@ type resolved = {
   type_args: list(Typ.t),
   typ: Typ.t,
   marks: list(Mark.t),
+  entry: option(Ctx.var_entry),
 };
 let resolve:
   (

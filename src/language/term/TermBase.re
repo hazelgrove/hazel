@@ -166,7 +166,7 @@ let holds_other_terms: typ_t => bool = {
     /* Even Typ.ill_kinded(t), a hole holding just Typ(t), has an Any
        wrapper to visit. A walk must enter the hole to reach it. */
     | Unknown(Hole(MultiHole(_))) => true
-    | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
+    | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal | Gap)
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
@@ -947,7 +947,7 @@ and Typ: {
         | Unknown(Hole(EmptyHole))
         | Unknown(Hole(Invalid(_)))
         | Unknown(SynSwitch)
-        | Unknown(Internal)
+        | Unknown(Internal | Gap)
         | Atom(_)
         | DrvQuoteTy(_)
         | Label(_)

@@ -183,6 +183,7 @@ and type_provenance('a) =
   | SynSwitch
   | Hole(type_hole('a))
   | Internal
+  | Gap
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 and filter('a) = {
   pat: exp_t('a),

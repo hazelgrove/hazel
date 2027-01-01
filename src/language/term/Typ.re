@@ -238,7 +238,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Unknown(Hole(EmptyHole)) => EmptyHole
   | Unknown(Hole(MultiHole(_))) => MultiHole
   | Unknown(SynSwitch) => SynSwitch
-  | Unknown(Internal) => Internal
+  | Unknown(Internal | Gap) => Internal
   | Atom(c) => Atom(c)
   | DrvQuoteTy(_) => DrvQuoteTy
   | List(_) => List
@@ -374,6 +374,8 @@ let meet_type_provenance =
     (p1: TermBase.type_provenance, p2: TermBase.type_provenance)
     : TermBase.type_provenance =>
   switch (p1, p2) {
+  | (Gap, p)
+  | (p, Gap) => p
   | (Hole(h1), Hole(h2)) when Poly.equal(h1, h2) => Hole(h1)
   | (Hole(EmptyHole), Hole(EmptyHole) | SynSwitch)
   | (SynSwitch, Hole(EmptyHole)) => Hole(EmptyHole)
@@ -798,7 +800,7 @@ let forget_tokens = (ty: t): t =>
         /* Terms as the user wrote them, tokens included */
         | Unknown(Hole(MultiHole(_)))
         | ProofOf(_) => ty
-        | Unknown(Hole(EmptyHole) | SynSwitch | Internal)
+        | Unknown(Hole(EmptyHole) | SynSwitch | Internal | Gap)
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
@@ -2932,7 +2934,7 @@ let rec apply_written_abs = (ty: t): t =>
         /* Terms as the user wrote them */
         | Unknown(Hole(MultiHole(_)))
         | ProofOf(_) => ty
-        | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
+        | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal | Gap)
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
@@ -7657,7 +7659,7 @@ and match_within = (~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Hole(_))
+        | Some(Internal | Hole(_) | Gap)
         | None => e1
         }
       | (
@@ -7792,7 +7794,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
 let is_syn_switch = (ty: t): bool =>
   switch (ty |> term_of) {
   | Unknown(SynSwitch) => true
-  | Unknown(Hole(_) | Internal)
+  | Unknown(Hole(_) | Internal | Gap)
   | Parens(_)
   | Projector(_)
   | Atom(_)
@@ -7946,6 +7948,7 @@ let rec print_written = (ty: t): string =>
   switch (term_of(ty)) {
   | Parens(ty)
   | Projector(_, ty) => print_written(ty)
+  | Unknown(Gap) => "□"
   | Unknown(_) => "?"
   | Atom(Int) => "Int"
   | Atom(Float) => "Float"

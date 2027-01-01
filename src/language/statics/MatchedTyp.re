@@ -25,6 +25,7 @@ let rec atom = (ctx, ty) =>
 let rec arrow = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
   | Parens(ty) => arrow(ctx, ty)
+  | Unknown(Gap) => Some((ty, ty))
   | Arrow(ty_in, ty_out) => Some((ty_in, ty_out))
   | Unknown(SynSwitch) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
@@ -43,6 +44,7 @@ let arrow_tolerant = (ctx, ty) =>
 let rec poly_pair = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
   | Parens(ty) => poly_pair(ctx, ty)
+  | Unknown(Gap) => Some((None, ty))
   | Poly(t, ty) => Some((Some(t), ty))
   | Unknown(SynSwitch) => Some((None, Unknown(SynSwitch) |> temp))
   | _ => None
@@ -61,6 +63,10 @@ let rec prod_strict
         (ctx: Ctx.t, es, claim, ty: Typ.t) => {
   switch (term_of(head(ctx, ty))) {
   | Parens(ty) => prod_strict(ctx, es, claim, ty)
+  | Unknown(Gap) => (
+      es,
+      Some(List.init(List.length(es), ~f=_ => Grammar.Unlabeled(ty))),
+    )
   | Prod(tys) =>
     if (List.length(es) != List.length(tys)) {
       (es, None);
@@ -99,6 +105,7 @@ let prod = (ctx, es, claim, ty) => {
 let rec list_strict = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
   | Parens(ty) => list_strict(ctx, ty)
+  | Unknown(Gap) => Some(ty)
   | List(ty) => Some(ty)
   | Unknown(SynSwitch) => Some(Unknown(SynSwitch) |> temp)
   | _ => None
@@ -113,6 +120,7 @@ let list_tolerant = (ctx, ty) =>
 let rec args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
   switch (term_of(head(ctx, ty))) {
   | Parens(ty) => args(ctx, ty, arity)
+  | Unknown(Gap) => Ok(List.init(arity, ~f=_ => Grammar.Unlabeled(ty)))
   | Prod(tys) when List.length(tys) == arity => Ok(tys)
   | Prod(tys) => Error(List.length(tys))
   | _ when arity == 1 => Ok([Grammar.Unlabeled(ty)])
