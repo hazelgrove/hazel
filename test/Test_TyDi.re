@@ -2,39 +2,45 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-let ci_at_caret = (z: Zipper.t): option(Info.t) => {
+let statics_with_ci = (z: Zipper.t): (Statics.Map.t, option(Info.t)) => {
   let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  Indicated.ci_for_completion(z, info_map);
+  (info_map, Indicated.ci_for_completion(z, info_map));
 };
+
+let ci_at_caret = (z: Zipper.t): option(Info.t) => snd(statics_with_ci(z));
 
 /* Build a zipper with caret at the indicated position (¦),
  * compute statics, and return TyDi's suggestion buffer. */
-let typed_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
+let typed_with_ci =
+    (code: string): (Zipper.t, Statics.Map.t, option(Info.t)) => {
   let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
-  (z, ci_at_caret(z));
+  let (info_map, ci) = statics_with_ci(z);
+  (z, info_map, ci);
 };
 
 /* A long program that is typed key by key takes most of a second. This one is
    there at once, with the caret where typing leaves it. */
-let loaded_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
+let loaded_with_ci =
+    (code: string): (Zipper.t, Statics.Map.t, option(Info.t)) => {
   let z = Test_Editing.parse_zipper(code);
-  (z, ci_at_caret(z));
+  let (info_map, ci) = statics_with_ci(z);
+  (z, info_map, ci);
 };
 
 let tydi_suggest = (~with_ci=typed_with_ci, code: string): option(string) => {
   open Util.OptUtil.Syntax;
-  let (z, ci) = with_ci(code);
-  let* z = TyDi.set_buffer(~ci, z);
+  let (z, info_map, ci) = with_ci(code);
+  let* z = TyDi.set_buffer(~info_map, ~ci, z);
   TyDi.get_unparsed_buffer(z);
 };
 
 /* The text after accepting TyDi's suggestion */
 let tydi_accept = (code: string): option(string) => {
   open Util.OptUtil.Syntax;
-  let (z, ci) = typed_with_ci(code);
-  let* z = TyDi.set_buffer(~ci, z);
+  let (z, info_map, ci) = typed_with_ci(code);
+  let* z = TyDi.set_buffer(~info_map, ~ci, z);
   let+ z = Buffer.buffer_accept(~ci, z, ~root=Exp);
   Test_Editing.printer(z);
 };
@@ -60,7 +66,10 @@ let tydi_loaded_test = (~name, ~code, ~expect) =>
 
 /* What xyz means by T is Bool, though T is redefined before the caret. */
 let shadowed_alias_tests = {
-  let ci_when_loaded = code => snd(loaded_with_ci(code));
+  let ci_when_loaded = code => {
+    let (_, _, ci) = loaded_with_ci(code);
+    ci;
+  };
   let test = (name, ~of_t, ~then_="let z : Int = xy¦", expect) =>
     test_case(
       name,
@@ -1455,8 +1464,13 @@ let prefix_pruning_is_exact = code => {
            String.is_prefix(content, ~prefix=tok)
          )
       |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content);
-    let all = kept(TyDi.suggest(ci, z));
-    check(list(string), code, all, kept(TyDi.suggest(~prefix=tok, ci, z)));
+    let all = kept(TyDi.suggest(~info_map, ci, z));
+    check(
+      list(string),
+      code,
+      all,
+      kept(TyDi.suggest(~info_map, ~prefix=tok, ci, z)),
+    );
     all;
   | _ => fail("no completion point in " ++ code)
   };
@@ -1688,7 +1702,7 @@ let completion_at = (code: string): (list(string), Ctx.t) => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
   | (Some(ci), Some(tok)) => (
-      TyDi.suggest(ci, z)
+      TyDi.suggest(~info_map, ci, z)
       |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
            String.is_prefix(content, ~prefix=tok)
          )
@@ -1759,14 +1773,17 @@ let tuple_completion = (~prefix, ~suffix, ~finish, code) => {
     Statics.Map.error_ids(
       Test_Editing.statics_of(~settings=CoreSettings.on, z).info_map,
     );
-  let (z, ci) = loaded_with_ci(code);
+  let (z, info_map, ci) = loaded_with_ci(code);
   check(option(string), "prefix", Some(prefix), TyDi.token_to_left(z));
   check(bool, "statics at the prefix", true, Option.is_some(ci));
   check(
     option(string),
     filled,
     List.is_empty(errors) ? Some(suffix) : None,
-    Option.bind(TyDi.set_buffer(~ci, z), ~f=TyDi.get_unparsed_buffer),
+    Option.bind(
+      TyDi.set_buffer(~info_map, ~ci, z),
+      ~f=TyDi.get_unparsed_buffer,
+    ),
   );
 };
 
@@ -1856,6 +1873,126 @@ let applied_member_tests = (
       ~code=
         "module M = { type T = + Boxed(Int) } in fun x : M.T -> case x | (M.Bo¦)(n) => n end",
       ~expect=Some("xed"),
+    ),
+    tydi_loaded_test(
+      ~name="A sum type function with arguments cannot splice into a tuple",
+      ~code="type T = (a=Int, ...Op¦(Int)) in 1",
+      ~expect=None,
+    ),
+    tydi_loaded_test(
+      ~name="A type application checks argument arity",
+      ~code=
+        "type Pack(a,b) = (a,b) in type Pair(a) = (a,a) in let x : Pa¦(Int) = ? in x",
+      ~expect=Some("ir"),
+    ),
+    tydi_loaded_test(
+      ~name="A qualified sum type function with arguments cannot splice",
+      ~code=
+        "module M = { type Opt(a) = + None + Some(a) } in type T = (a=Int, ...M.Op¦(Int)) in 1",
+      ~expect=None,
+    ),
+    tydi_loaded_test(
+      ~name="A parenthesized type application checks arity",
+      ~code=
+        "type Pack(a,b) = (a,b) in type Pair(a) = (a,a) in let x : (Pa¦)(Int) = ? in x",
+      ~expect=Some("ir"),
+    ),
+    tydi_loaded_test(
+      ~name="A type application with unknown kind is retained",
+      ~code="type Unk = ? in type T = (a=Int, ...Un¦(Int)) in 1",
+      ~expect=Some("k"),
+    ),
+    tydi_loaded_test(
+      ~name="A type application before a projection checks for entries",
+      ~code=
+        "type Opt(a) = + None + Some(a) in type Opa(a) = (x=a) in type T = Op¦(Int)..x in 1",
+      ~expect=Some("a"),
+    ),
+    /* For a single visible type candidate before complete arguments, grouping
+       or qualifying the head preserves whether Tab offers a statically valid
+       application and never duplicates the opening parenthesis. */
+    test_case(
+      "Grouping or qualifying an applied type preserves valid offers",
+      `Quick,
+      () => {
+        let decls = [
+          ("plain tuple", "type Candy = (b=Int)"),
+          ("unary tuple fn", "type Candy(a) = (b=a)"),
+          ("binary tuple fn", "type Candy(a, b) = (b=a, c=b)"),
+          ("unary sum fn", "type Candy(a) = + One(a)"),
+          ("curried tuple fn", "type Candy(a) = abs b -> (b=a)"),
+        ];
+        let contexts = [
+          ("plain unary", head => "let x : " ++ head ++ "(Int) = ? in x"),
+          (
+            "plain binary",
+            head => "let x : " ++ head ++ "(Int, Bool) = ? in x",
+          ),
+          (
+            "splice unary",
+            head => "type T = (a=Int, ..." ++ head ++ "(Int)) in 1",
+          ),
+          (
+            "projection unary",
+            head => "type T = " ++ head ++ "(Int)..b in 1",
+          ),
+          ("alias unary", head => "type T = " ++ head ++ "(Int) in 1"),
+        ];
+        let forms = [
+          ("bare", decl => decl ++ " in ", "Can¦", "Candy"),
+          ("grouped", decl => decl ++ " in ", "(Can¦)", "(Candy)"),
+          (
+            "qualified",
+            decl => "module M = { " ++ decl ++ " } in ",
+            "M.Can¦",
+            "M.Candy",
+          ),
+          (
+            "grouped qualified",
+            decl => "module M = { " ++ decl ++ " } in ",
+            "(M.Can¦)",
+            "(M.Candy)",
+          ),
+        ];
+        let is_valid = code => {
+          let z = Test_Editing.parse_text(code);
+          List.is_empty(
+            Statics.Map.error_ids(
+              Test_Editing.statics_of(~settings=CoreSettings.on, z).info_map,
+            ),
+          );
+        };
+        List.iter(decls, ~f=((dname, decl)) =>
+          List.iter(
+            contexts,
+            ~f=((cname, ctx_code)) => {
+              let valid = is_valid(decl ++ " in " ++ ctx_code("Candy"));
+              let expect = valid ? Some("dy") : None;
+              List.iter(
+                forms,
+                ~f=((fname, wrap, head, filled)) => {
+                  let label = dname ++ " / " ++ cname ++ " / " ++ fname;
+                  check(
+                    bool,
+                    label ++ " validity matches bare",
+                    valid,
+                    is_valid(wrap(decl) ++ ctx_code(filled)),
+                  );
+                  check(
+                    option(string),
+                    label,
+                    expect,
+                    tydi_suggest(
+                      ~with_ci=loaded_with_ci,
+                      wrap(decl) ++ ctx_code(head),
+                    ),
+                  );
+                },
+              );
+            },
+          )
+        );
+      },
     ),
   ],
 );

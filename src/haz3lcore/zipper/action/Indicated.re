@@ -395,13 +395,12 @@ let complete_member = (~is_ap_head, info_map, id, label: Language.Info.label) =>
     /* In a pattern only a constructor with a payload can take the argument. */
     | Some(InfoPat(_)) when is_ap_head => Lazy.force(label.labels_to_apply)
     | Some(
-        InfoTyp({
-          ty: { term: Path(Select(carrier, _, _)), _ } as ty,
-          expects,
-          _,
-        }),
+        InfoTyp(
+          { ty: { term: Path(Select(carrier, _, _)), _ } as ty, _ } as parent_info,
+        ),
       ) =>
       let scope = label.ctx;
+      let (args, expects) = TyDiCtx.type_application(info_map, parent_info);
       let paths =
         Option.value_map(Typ.path_sig(scope, carrier), ~default=[], ~f=items =>
           Typ.sig_module_member_names(
@@ -414,7 +413,7 @@ let complete_member = (~is_ap_head, info_map, id, label: Language.Info.label) =>
           Lazy.force(label.dot_labels),
           ~f=name => {
             let typ = Typ.reproject(ty, carrier, Label.temp(Label(name)));
-            TyDiCtx.type_fits(~scope, ~is_ap_head, expects, typ);
+            TyDiCtx.type_fits(~scope, ~is_ap_head, ~args, expects, typ);
           },
         );
       members @ List.map(paths, ~f=name => name ++ ".");

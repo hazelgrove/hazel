@@ -362,20 +362,131 @@ let bound_qualified_aps =
     ctx.entries,
   );
 
-/* Check a splice after supplying the missing arguments with holes. This
-   lets the usual head reduction handle aliases of type functions too. */
-let type_fits = (~scope, ~is_ap_head, ~kind=?, expects: TypExpectation.t, typ) => {
-  let kind = () =>
-    Option.value_or_thunk(kind, ~default=() =>
-      Kinding.kind_of_typ(scope, typ)
+type type_ap_step = {
+  arg: Typ.t,
+  slot_kinds: list(option(TypKind.t)),
+};
+
+/* Enclosing type applications around a callee (through parentheses and
+   projectors), innermost first, with the outermost expectation. */
+let type_application =
+    (info_map: Statics.Map.t, info: Info.typ)
+    : (list(type_ap_step), TypExpectation.t) => {
+  let slot_kinds_of = (arg: Typ.t) =>
+    List.map(TypDeferral.slots(arg), ~f=slot =>
+      TypDeferral.is_deferral(slot)
+        ? None
+        : Some(
+            Option.value(
+              Statics.Map.kind_of(info_map, slot),
+              ~default=TypKind.Unknown,
+            ),
+          )
     );
-  switch (expects) {
-  | AnyKindExpected when is_ap_head => !TypKind.equal(kind(), Type)
-  | ProductExpected
-  | EntryExpected =>
-    let applied = Kinding.apply_unknown_args(typ, kind());
-    TypExpectation.accepts_entries(expects, MatchedTyp.head(scope, applied));
-  | _ => true
+  let rec go = (child_id, expects, aps, ancestors) =>
+    switch (ancestors) {
+    | [] => (List.rev(aps), expects)
+    | [parent_id, ...rest] =>
+      switch (Statics.Map.lookup_typ(parent_id, info_map)) {
+      | Some(
+          {
+            user_term: { term: Parens(inner) | Projector(_, inner), _ },
+            expects,
+            _,
+          } as parent,
+        )
+          when Id.equal(Typ.rep_id(inner), child_id) =>
+        go(Typ.rep_id(parent.user_term), expects, aps, rest)
+      | Some(
+          { user_term: { term: TypParamAp(fn, arg), _ }, expects, _ } as parent,
+        )
+          when Id.equal(Typ.rep_id(fn), child_id) =>
+        let arg_ty =
+          Statics.Map.ty_of(Typ.rep_id(arg), info_map)
+          |> Option.value(~default=arg);
+        let step = {
+          arg: arg_ty,
+          slot_kinds: slot_kinds_of(arg),
+        };
+        go(Typ.rep_id(parent.user_term), expects, [step, ...aps], rest);
+      | Some(_)
+      | None => (List.rev(aps), expects)
+      }
+    };
+  go(Typ.rep_id(info.user_term), info.expects, [], info.ancestors);
+};
+
+/* Check a type against supplied argument lists (if any) and the enclosing
+   expectation. For a splice or projection with no arguments yet, supply
+   unknown arguments so head reduction handles aliases of type functions. */
+let type_fits =
+    (~scope, ~is_ap_head, ~args=[], ~kind=?, expects: TypExpectation.t, typ) => {
+  let kind =
+    lazy(
+      Option.value_or_thunk(kind, ~default=() =>
+        Kinding.kind_of_typ(scope, typ)
+      )
+    );
+  let applied =
+    switch (args) {
+    | [] => Some((typ, kind))
+    | [_, ..._] =>
+      List.fold(
+        args,
+        ~init=Some((typ, Lazy.force(kind))),
+        ~f=(acc, { arg, slot_kinds }) =>
+        Option.bind(acc, ~f=((t, k)) =>
+          Option.map(TypKind.apply_slots(k, slot_kinds), ~f=result_kind =>
+            (Typ.temp(TypParamAp(t, arg)), result_kind)
+          )
+        )
+      )
+      |> Option.map(~f=((t, k)) => (t, Lazy.from_val(k)))
+    };
+  switch (applied) {
+  | None => false
+  | Some((applied, result_kind)) =>
+    let has_args = !List.is_empty(args);
+    let has_entries = () => {
+      let full =
+        has_args
+          ? applied
+          : Kinding.apply_unknown_args(applied, Lazy.force(result_kind));
+      let head =
+        MatchedTyp.head(scope, Kinding.erase_kind_errors(scope, full));
+      TypExpectation.accepts_entries(expects, head);
+    };
+    switch (expects) {
+    | AnyKindExpected =>
+      has_args
+      || !is_ap_head
+      || !TypKind.equal(Lazy.force(result_kind), Type)
+    | TypeExpected =>
+      if (has_args) {
+        switch (Lazy.force(result_kind)) {
+        | Type
+        | Unknown => true
+        | Arrow(_) => false
+        };
+      } else {
+        !is_ap_head || !TypKind.equal(Lazy.force(result_kind), Type);
+      }
+    | ProductExpected
+    | EntryExpected =>
+      if (has_args) {
+        switch (Lazy.force(result_kind)) {
+        | Type
+        | Unknown => has_entries()
+        | Arrow(_) => false
+        };
+      } else {
+        (!is_ap_head || !TypKind.equal(Lazy.force(result_kind), Type))
+        && has_entries();
+      }
+    | ProjectionExpected
+    | ConstructorExpected(_)
+    | VariantExpected(_) => false
+    };
   };
 };
 
@@ -386,7 +497,15 @@ let type_fits = (~scope, ~is_ap_head, ~kind=?, expects: TypExpectation.t, typ) =
    a type. Where any kind fits, as in an alias's definition, everything
    stands alone. */
 let bound_types =
-    (~scope, ~here, ~is_ap_head, expects: TypExpectation.t, ctx: Ctx.t)
+    (
+      ~scope,
+      ~here,
+      ~is_ap_head,
+      ~args=[],
+      ~outer_expects,
+      expects: TypExpectation.t,
+      ctx: Ctx.t,
+    )
     : list(TyDiSuggestion.t) => {
   let suggest = content =>
     Some({
@@ -405,21 +524,30 @@ let bound_types =
       | TVarEntry({ typ_kind, name: internal, _ }) => {
           let name = TyVar.written(internal);
           let typ = Typ.temp(Var(internal));
-          let fits =
-            type_fits(~scope, ~is_ap_head, ~kind=typ_kind, expects, typ);
-          switch (expects, typ_kind) {
-          | _ when !fits => None
-          | (AnyKindExpected, Unknown | Type | Arrow(_))
-          | (TypeExpected | ProductExpected | EntryExpected, Unknown | Type) =>
-            suggest(name)
-          | (TypeExpected | ProductExpected | EntryExpected, Arrow(_)) =>
-            suggest(name ++ "(")
-          /* A constructor goes here, and not a type. */
-          | (
-              ConstructorExpected(_) | VariantExpected(_) | ProjectionExpected,
-              Unknown | Type | Arrow(_),
-            ) =>
-            None
+          if (!
+                type_fits(
+                  ~scope,
+                  ~is_ap_head,
+                  ~args,
+                  ~kind=typ_kind,
+                  outer_expects,
+                  typ,
+                )) {
+            None;
+          } else {
+            switch (expects, typ_kind) {
+            | (AnyKindExpected, Unknown | Type | Arrow(_))
+            | (TypeExpected | ProductExpected | EntryExpected, Unknown | Type) =>
+              suggest(name)
+            | (TypeExpected | ProductExpected | EntryExpected, Arrow(_)) =>
+              suggest(is_ap_head ? name : name ++ "(")
+            /* A constructor goes here, and not a type. */
+            | (
+                ConstructorExpected(_) | VariantExpected(_) | ProjectionExpected,
+                Unknown | Type | Arrow(_),
+              ) =>
+              None
+            };
           };
         }
       | VarEntry({ name, typ, _ })
@@ -440,7 +568,8 @@ let bound_types =
  * some 33 in look_ahead, for Bool), comparing types on each. With a prefix,
  * these are the few entries that [suggestible] leaves. */
 let direct =
-    (~prefix, ~scope, ~is_ap_head, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
+    (~info_map, ~prefix, ~scope, ~is_ap_head, ctx, ci: Info.t)
+    : list(TyDiSuggestion.t) => {
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A constructor, applied or not, is checked under the implicit typfuns
@@ -461,14 +590,20 @@ let direct =
     free_variables(~scope, ~prefix?, ana, co_ctx)
     @ bound_constructors(pat_position(scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
-  | InfoTyp({ expects, user_term, _ }) =>
+  | InfoTyp({ expects, user_term, _ } as info) =>
+    let (args, outer_expects) =
+      Option.value_map(info_map, ~default=([], expects), ~f=m =>
+        type_application(m, info)
+      );
     bound_types(
       ~scope,
       ~here=IdTagged.place(user_term),
       ~is_ap_head,
+      ~args,
+      ~outer_expects,
       expects,
       ctx,
-    )
+    );
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)
@@ -621,6 +756,7 @@ let look_ahead =
 
 let suggest_variable =
     (
+      ~info_map=?,
       ~lookahead=false,
       ~prefix=?,
       ~is_ap_head=false,
@@ -629,7 +765,7 @@ let suggest_variable =
     ) => {
   let scope = Info.ctx_of(ci);
   let ctx = suggestible(~prefix, scope);
-  let names = direct(~prefix, ~scope, ~is_ap_head, ctx, ci);
+  let names = direct(~info_map, ~prefix, ~scope, ~is_ap_head, ctx, ci);
   lookahead && !is_ap_head
     ? names @ look_ahead(~prefix, ~scope, ~allow_tuple, ctx, ci) : names;
 };

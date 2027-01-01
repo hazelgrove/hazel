@@ -158,7 +158,7 @@ let label_completion =
 
 /* ~prefix: the caller keeps only suggestions starting with it, so the
  * expensive ones that cannot are not computed. */
-let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
+let suggest = (~info_map, ~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   /* NOTE: Sorting ensures that if we have an exact match already,
    * we won't suggest extending it, but straight-up lexical sorting
    * may not be desirable in other ways, for example maybe we want
@@ -201,6 +201,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
       TyDiCtx.suggest_variable(
+        ~info_map,
         ~lookahead=true,
         ~prefix?,
         ~is_ap_head,
@@ -305,7 +306,8 @@ let get_unparsed_buffer = (z: Zipper.t): option(Token.t) =>
   };
 
 /* Populates the suggestion buffer with a type-directed suggestion */
-let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
+let set_buffer =
+    (~info_map, ~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
   let* _ =
     switch (z.selection.mode) {
     /* Make sure not to populate the completion buffer if there is a non-empty
@@ -329,7 +331,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
      states they serve (completion consumed the prefix token) */
   let suggestions =
     switch (ci) {
-    | Some(ci) => suggest(~prefix=tok_to_left, ci, z)
+    | Some(ci) => suggest(~info_map, ~prefix=tok_to_left, ci, z)
     | None => suggest_witnesses(z)
     };
   let suggestions = List.filter(suggestions, ~f=starts_with_typed);

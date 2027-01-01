@@ -213,6 +213,7 @@ module Update = {
     let zipper =
       if (edited_here && settings.assist && settings.statics) {
         Buffer.set_tydi_buffer(
+          ~info_map=statics.info_map,
           Indicated.ci_for_completion(state.zipper, statics.info_map),
           state.zipper,
         );

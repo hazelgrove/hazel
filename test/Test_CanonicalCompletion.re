@@ -1764,7 +1764,7 @@ let probe_tydi = (acts: list(Action.t)): string => {
     | Some(i) => "ci:" ++ (Language.Info.cls_of(i) |> Language.Cls.show)
     };
   let buf =
-    switch (TyDi.set_buffer(~ci, z)) {
+    switch (TyDi.set_buffer(~info_map=statics.info_map, ~ci, z)) {
     | None => "buf:NONE"
     | Some(z') =>
       "buf:" ++ Option.value(TyDi.get_unparsed_buffer(z'), ~default="???")
