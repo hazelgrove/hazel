@@ -82,62 +82,33 @@ let unique = (s, inputs, p: path, q: path) => {
   };
 };
 
-/* Each known product contributes a constraint at every position. Keep an
-   erased input for the next layer too, where more labels can be inferred. */
+/* TypeDecl.argument and Path.call have already put tuples in parameter
+   order with the inferred labels. A missing input adds no constraints. */
 let argument_slots = (s, ~used, types, n) => {
-  let missing = ref(None);
-  let product = v =>
-    switch (head_of(s, v)) {
-    | Prod({ entries, _ }) => Some(Lazy.force(entries))
-    | Unknown(_) when !s.casts =>
-      missing := Some(v);
-      None;
-    | _ => None
-    };
-  let products = List.filter_map(types, ~f=product);
-  let slot = es => {
-    let place =
-      List.find(es, ~f=e => !Part.is_open(e))
-      |> Option.value_map(~default=TupleEntry.Open, ~f=claim);
-    let values =
-      List.map(es, ~f=(e: Part.entry(value)) => TupleEntry.value(e.value));
-    (place, Option.to_list(missing^) @ values);
-  };
-  if (Option.is_some(missing^)
-      || List.exists(products, ~f=List.exists(~f=Part.is_open))) {
+  let products =
+    List.filter_map(types, ~f=v =>
+      switch (head_of(s, v)) {
+      | Prod({ entries, _ }) => Some(Lazy.force(entries))
+      | _ => None
+      }
+    );
+  if (List.exists(products, ~f=List.exists(~f=Part.is_open))) {
     used := true;
   };
+  let slot = es => (
+    List.map(es, ~f=claim),
+    List.map(es, ~f=(e: Part.entry(value)) => TupleEntry.value(e.value)),
+  );
   switch (products) {
-  | [] when Option.is_some(missing^) => Some(List.init(n, ~f=_ => slot([])))
-  | [] => None
+  | [] => Some(List.init(n, ~f=_ => ([], [])))
   | _ when List.exists(products, ~f=es => List.length(es) != n) => None
-  | _ =>
-    List.transpose_exn(products)
-    |> List.map(~f=es => {
-         let (place, _) as at = slot(es);
-         Option.some_if(
-           List.for_all(es, ~f=e => TupleEntry.may_line_up(place, claim(e))),
-           at,
-         );
-       })
-    |> Option.all
+  | _ => Some(List.map(List.transpose_exn(products), ~f=slot))
   };
 };
 
-/* A label can come from the type, the written tuple or a projection.
-   A positional field cannot be named. Its type must force its value. */
-let projection = (s, q, (place, types), x: TupleEntry.t(path)) => {
-  let name =
-    switch ((place: TupleEntry.claim)) {
-    | Open =>
-      switch (TupleEntry.known_label_name(x), TupleEntry.value(x).steps) {
-      | (None, [Field(l), ..._]) => Some(l)
-      | (name, _) => name
-      }
-    | Written(_, l) => Label.name(l)
-    | Closed => None
-    };
-  switch (name) {
+/* A positional field cannot be named. Its type must force its value. */
+let projection = (s, q, (_, types), x: TupleEntry.t(path)) =>
+  switch (TupleEntry.known_label_name(x)) {
   | Some(l) => TupleEntry.labeled(l, field(s, q, l))
   | None =>
     let typ =
@@ -150,95 +121,38 @@ let projection = (s, q, (place, types), x: TupleEntry.t(path)) => {
       |> Option.first_some(_, List.hd(types));
     Grammar.Unlabeled(at_root(Nobody, lazy(typ)));
   };
-};
 
 /* Each comparison consumes one written layer, even for a recursive type. */
 let tuple_argument = (s, ~used, types, xs, q: path) => {
   let n = List.length(xs);
-  let compare = (slots, xs, ys) => {
-    let entry = ((place, types), (x, y)) => {
-      let (a, b) = (TupleEntry.term_claim(x), TupleEntry.term_claim(y));
-      let fits = TupleEntry.may_line_up(place);
-      when_(
-        fits(a) && fits(b) && TupleEntry.may_line_up(a, b),
-        [Paths(TupleEntry.value(x), TupleEntry.value(y), types)],
-      );
-    };
-    List.map2_exn(slots, List.zip_exn(xs, ys), ~f=entry) |> all;
-  };
-  switch (argument_slots(s, ~used, types, n)) {
-  | None => None
-  | Some(slots) =>
-    let arrange =
-      TupleEntry.arrange(~place=fst, ~entry=TupleEntry.term_claim, slots);
-    let open_ =
-      !s.casts
-      && List.for_all(slots, ~f=((c, _)) => Poly.equal(c, TupleEntry.Open));
-    switch (q.root) {
-    | Tuple(ys) when List.length(ys) != n => None
-    | Tuple(ys) when open_ =>
-      /* With no parameter order, only common names fix a pairing,
-         unless both tuples are entirely positional. */
-      let named = List.filter_map(~f=TupleEntry.get_label);
-      switch (by_name(named(xs), named(ys))) {
-      | [] => compare(slots, xs, ys)
-      | names =>
-        Some(
-          List.filter_map(
-            names,
-            ~f=
-              fun
-              | (_, `Both(x, y)) =>
-                Some(
-                  Paths(
-                    TupleEntry.value(x),
-                    TupleEntry.value(y),
-                    [Made(Unknown(Internal))],
-                  ),
-                )
-              | (_, `Left(_) | `Right(_)) => None,
-          ),
-        )
+  Option.bind(
+    argument_slots(s, ~used, types, n),
+    ~f=slots => {
+      let entry = ((claims, types), (x, y)) => {
+        let (a, b) = (
+          TupleEntry.value_claim(x),
+          TupleEntry.value_claim(y),
+        );
+        let fits = c => List.for_all(claims, ~f=TupleEntry.may_line_up(c));
+        when_(
+          TupleEntry.may_line_up(a, b) && fits(a) && fits(b),
+          [Paths(TupleEntry.value(x), TupleEntry.value(y), types)],
+        );
       };
-    | Tuple(ys) => compare(slots, arrange(xs), arrange(ys))
-    | _ =>
-      switch (xs, Option.map(Lazy.force(q.typ), ~f=head_of(s))) {
-      | (_, Some(Prod(_) | Unknown(_))) =>
-        let xs = arrange(xs);
-        compare(slots, xs, List.map2_exn(slots, xs, ~f=projection(s, q)));
-      | ([x], _) when open_ => Some([Paths(TupleEntry.value(x), q, [])])
-      | _ => None
-      }
-    };
-  };
-};
-
-/* With P=(a=Int), fun (f:P -> {type T;let x:T},p:P) ->
-   let _:f(p).T=f(p.a).x in 0 uses an implicit label. Erasing either
-   occurrence of P must still allow p.a to supply all of p. */
-let sole_field = (s, inputs, parent: path, child: path) =>
-  switch (child.steps, Lazy.force(parent.typ)) {
-  | ([Field(l), ..._], Some(t)) when !s.casts =>
-    let may_supply = t =>
-      switch (head_of(s, t)) {
-      | Unknown(_) => true
-      | Prod({ entries, _ }) =>
-        switch (Lazy.force(entries)) {
-        | [{ value, _ }] =>
-          Option.exists(
-            TupleEntry.known_label_name(value),
-            ~f=String.equal(l),
-          )
-          && labels_end(s, TupleEntry.value(value))
-        | _ => false
+      let compare = ys =>
+        List.map2_exn(slots, List.zip_exn(xs, ys), ~f=entry) |> all;
+      switch (q.root) {
+      | Tuple(ys) => List.length(ys) == n ? compare(ys) : None
+      | _ =>
+        switch (Option.map(Lazy.force(q.typ), ~f=head_of(s))) {
+        | Some(Prod(_) | Unknown(_)) =>
+          compare(List.map2_exn(slots, xs, ~f=projection(s, q)))
+        | _ => None
         }
-      | _ => false
       };
-    let key = p => Question.key_of_argument(s, Module(p));
-    List.for_all([t, ...inputs], ~f=may_supply)
-    && equal_key(key(field(s, parent, l)), key(child));
-  | _ => false
-  };
+    },
+  );
+};
 
 /* `P ≡ Q`, by their first names: the same root and the same steps. A path that is
    `•` was asked for before this ([run]). Arguments are asked as paths are, so that
@@ -813,11 +727,6 @@ let run = (~branching=?, s, question): answer => {
           | _ =>
             switch (unique(s, inputs, p, q)) {
             | Some(_) as yes => yes
-            | None
-                when
-                  sole_field(s, inputs, p, q) || sole_field(s, inputs, q, p) =>
-              used := true;
-              Some([]);
             | None => same_path(p, q)
             }
           };

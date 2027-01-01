@@ -977,6 +977,104 @@ let law = {
   );
 };
 
+let pair_type = "(a=Int,b=Int)";
+
+let call_program = (~named, (ty, x, y)) => {
+  let pre = fmt("fun (f:%s -> {type T;let x:T}) -> ", ty);
+  let use = (x, y) => fmt("let _:f(%s).T=f(%s).x in 0", x, y);
+  if (named) {
+    /* Give the bindings exactly the context the calls would supply. */
+    let ann = String.equal(ty, pair_type) ? ":" ++ ty : "";
+    pre
+    ++ fmt("let p%s=(%s) in let q%s=(%s) in ", ann, x, ann, y)
+    ++ use("p", "q");
+  } else {
+    pre ++ use(x, y);
+  };
+};
+
+/* The only possible error in these programs is the mismatch at f(...).x. */
+let mismatch = source => {
+  let infos = Test_Statics_Prelude.statics(read(source));
+  switch (
+    Id.Map.data(infos)
+    |> List.filter(~f=i => !List.is_empty(Info.marks_of(i)))
+  ) {
+  | [] => false
+  | [
+      InfoExp({
+        user_term: { term: Dot(_), _ },
+        marks: [ExpectationMismatch(_)],
+        _,
+      }),
+    ] =>
+    true
+  | _ =>
+    Alcotest.fail(
+      String.concat(
+        ~sep="\n",
+        [source, ...Haz3lcore.ErrorPrint.all(infos)],
+      ),
+    )
+  };
+};
+
+let call_rows =
+  List.map(
+    [
+      ("?", "a=1,2", "b=3,4", true),
+      ("?", "a=1,2", "b=2,1", true),
+      ("?", "a=1,2", "a=1,2", false),
+      ("?", "a=1,2", "a=1,3", true),
+      ("?", "a=1,b=2", "b=2,a=1", true),
+      ("?", "(a=1,2),3", "(b=2,1),3", true),
+      ("(?,?)", "a=1,2", "b=2,1", true),
+      ("?", "a=1", "1", true),
+      ("?", "?=1,2", "b=1,2", false),
+      (pair_type, "a=1,2", "b=2,1", false),
+      (pair_type, "a=1,2", "b=3,4", true),
+    ],
+    ~f=((ty, x, y, expected)) => {
+      let program = (~named) => call_program(~named, (ty, x, y));
+      Alcotest.test_case(program(~named=false), `Quick, () =>
+        List.iter(
+          [("named first", true), ("in the call", false)],
+          ~f=((name, named)) =>
+          Alcotest.(check(bool))(name, expected, mismatch(program(~named)))
+        )
+      );
+    },
+  );
+
+let tuple_pairs = {
+  open Gen;
+  let* ty = oneof_list(["?", pair_type]);
+  let* (a, b) = pair(int_bound(4), int_bound(4));
+  let* (c, d) = oneof_list([(a, b), (b, a), (a, b + 1)]);
+  let+ label = oneof_list(["a", "b"]);
+  (ty, fmt("a=%d,%d", a, b), fmt("%s=%d,%d", label, c, d));
+};
+
+/* Naming both tuples before calling a module function preserves the errors. */
+let naming_preserves_errors = args =>
+  Alcotest.(check(bool))(
+    "mismatch at f(...).x",
+    mismatch(call_program(~named=true, args)),
+    mismatch(call_program(~named=false, args)),
+  );
+
+let naming_law =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=100,
+    "naming tuple arguments preserves errors",
+    QCheck.make(~print=call_program(~named=false), tuple_pairs),
+    args => {
+      naming_preserves_errors(args);
+      true;
+    },
+  );
+
 /* An agreement by a hole cannot settle the same question at a known input. */
 let known_inputs =
   Alcotest.test_case(
@@ -1006,8 +1104,8 @@ let known_inputs =
         );
       };
       check("f(p).T", "f(q).T", Some(true));
-      check("f(a=1,b=2).T", "f(1,2).T", Some(true));
-      check("f(a=1,1,2).T", "f(1,2,1).T", Some(true));
+      check("f(a=1,b=2).T", "f(1,2).T", None);
+      check("f(a=1,1,2).T", "f(1,2,1).T", None);
       check("f(1).T", "f(2).T", None);
       check("f(1,2).T", "f(2,1).T", None);
       check("f(a=1,b=2).T", "f(b=1,a=2).T", None);
@@ -1043,5 +1141,7 @@ let tests = (
   @ List.map(says, ~f=test_says)
   @ List.map(undefined, ~f=test_undefined)
   @ law
+  @ call_rows
+  @ naming_law
   @ [known_inputs, several_counts_replaced_holes],
 );
