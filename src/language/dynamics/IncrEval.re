@@ -496,6 +496,12 @@ type selections = {
       list(CoCtx.entry),
       (string, Exp.t, option(Id.Map.t(unit))),
     ),
+  /* For a name, whether a set of probes captures it. */
+  captures:
+    Stdlib.Hashtbl.t(
+      string,
+      ObjectTable.t(MerkleSet.t((Id.t, list(Var.t))), bool),
+    ),
 };
 
 let selections = (): selections => {
@@ -533,6 +539,7 @@ let selections = (): selections => {
   {
     lookup,
     suffixes: ObjectTable.create(),
+    captures: Stdlib.Hashtbl.create(8),
   };
 };
 
@@ -613,14 +620,30 @@ let unchanged_reads = (~select: selections, ~prev, ~env, dirty) => {
   );
 };
 
+let captures = (~select: selections, probes, name) => {
+  let known =
+    switch (Stdlib.Hashtbl.find_opt(select.captures, name)) {
+    | Some(known) => known
+    | None =>
+      let known = ObjectTable.create();
+      Stdlib.Hashtbl.add(select.captures, name, known);
+      known;
+    };
+  let remember = ObjectTable.find_or_add(known);
+  MerkleSet.exists(~remember, probes, ~f=((_, names)) =>
+    List.mem(names, name, ~equal=String.equal)
+  );
+};
+
 /* A probe on a receiver, or one that captures the binding, sees the whole value. */
-let observes = (dirty, probes: EvalInfo.probe_targets) =>
+let observes = (~select, dirty, probes: EvalInfo.probe_targets) =>
   switch (probes) {
   | ProbeAll(_) => true
-  | ProbeTargets(t) =>
-    MerkleSet.exists(t.probe_ids, ~f=((_, names)) =>
-      CoCtx.has_any(dirty, names)
-    )
+  | ProbeTargets({ probe_ids }) =>
+    !MerkleSet.is_empty(probe_ids)
+    && List.exists(dirty, ~f=((name, _)) =>
+         captures(~select, probe_ids, name)
+       )
   };
 
 /* Equal programs can have different ids. Require the checked dots to
@@ -684,7 +707,8 @@ let reuse_check =
   let dirty = projected.dirty;
   let* () =
     Option.some_if(
-      !is_dirty(projected) || !observes(dirty, program.probe_targets),
+      !is_dirty(projected)
+      || !observes(~select, dirty, program.probe_targets),
       (),
     );
   let* dots = unchanged_reads(~select, ~prev, ~env, dirty);

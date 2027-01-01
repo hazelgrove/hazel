@@ -346,6 +346,15 @@ let module_of_many_members = (n: int): string =>
   ++ String.concat(", ", List.init(n, Printf.sprintf("M.x%d")))
   ++ "]";
 
+/* n probes, each of eight names other than the m whose member is edited. */
+let probes_before = (last, n) =>
+  "let m = { let x = 2; let y = 3 } in\n"
+  ++ "let (b, c, d, e, f, g, h, i) = (1, 1, 1, 1, 1, 1, 1, 1) in\n"
+  ++ repeat(n, i =>
+       Printf.sprintf("let a%d = ^^probe((b, c, d, e, f, g, h, i)) in\n", i)
+     )
+  ++ last;
+
 /* The module of many members, and n modules that each use one of them. */
 let users_of_a_module = (n: int): string =>
   members_in_turn(n)
@@ -1065,6 +1074,24 @@ let editor_families: list(t) = [
       ++ "let m = 9 in m",
     edit_after: _ => "let y = 3",
     largest: 128,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Only the last probe captures the changed m. */
+    name: "probes before one that captures a changed name",
+    text: probes_before("^^probe(m.x)"),
+    edit_after: _ => "let y = 3",
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* No probe captures the changed m, and only the end reads y. */
+    name: "probes before a changed member",
+    text: probes_before("m.y"),
+    edit_after: _ => "let y = 3",
+    largest: 256,
     by_typing: false,
     probed: false,
   },

@@ -15,4 +15,8 @@ let empty: t('a);
 let singleton: 'a => t('a);
 let union: (t('a), t('a)) => t('a);
 let equal: (t('a), t('a)) => bool;
-let exists: (t('a), ~f: 'a => bool) => bool;
+let is_empty: t('a) => bool;
+/* `remember` is asked at each subtree and can keep its answer for this `f`, so
+   that trees which share the subtree go through it once. */
+let exists:
+  (~remember: (t('a), unit => bool) => bool, t('a), ~f: 'a => bool) => bool;
