@@ -130,6 +130,8 @@ let loses_label_information = (exp, before, after) => {
     switch (e.term) {
     | Ap(_, fn, _)
     | DeferredAp(fn, _) => found := found^ || reads_labels(fn)
+    /* The exception covers just these two call forms. For every other
+       expression, continue visits any such calls in its children. */
     | _ => ()
     };
     continue(e);
