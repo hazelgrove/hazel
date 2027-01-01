@@ -40,13 +40,16 @@ type t = VarMap.t_(list(entry));
 
 let empty: t = VarMap.empty;
 
-let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
-  let added_bindings = Ctx.added_bindings(ctx_after, ctx_before);
-  VarMap.filter(
-    ((name, _)) => Option.is_none(Ctx.lookup_var(added_bindings, name)),
-    co_ctx,
-  );
-};
+let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t =>
+  switch (co_ctx) {
+  | [] => []
+  | [_, ..._] =>
+    let added_bindings = Ctx.added_bindings(ctx_after, ctx_before);
+    VarMap.filter(
+      ((name, _)) => Option.is_none(Ctx.lookup_var(added_bindings, name)),
+      co_ctx,
+    );
+  };
 
 /* Use union when the caller needs all the use sites of each name.
    Names in reverse order of first use, each name's uses in source order.

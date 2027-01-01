@@ -28,6 +28,9 @@ let common = (ctx, tys) =>
 let rec of_pattern = (ctx: Ctx.t, pat: Pat.t): Typ.t => {
   let of_pattern = of_pattern(ctx);
   switch (pat.term) {
+  /* A resolved M.C is a Constructor in the elaborated pattern. */
+  | Qualified(_)
+  | TypeParams(_)
   | Wild
   | Var(_)
   | EmptyHole
@@ -49,8 +52,17 @@ let rec of_pattern = (ctx: Ctx.t, pat: Pat.t): Typ.t => {
     Prod(List.map(entries, ~f=entry)) |> Typ.temp;
   | Parens(p)
   | Projector(_, p) => of_pattern(p)
-  /* None of a constructor that is not in scope */
-  | Constructor(_, ty) => Option.join(ty) |> Option.value(~default=unknown)
+  | Constructor(_, None | Some(None)) => unknown
+  | Constructor(_, Some(Some(ty))) =>
+    /* An unknown can still declare the pattern's constructors, e.g. at
+       a disputed type member. Use the same sum as for a payload below. */
+    let head = Typ.head(ctx, ty);
+    switch (
+      Typ.is_unknown(head) ? Typ.get_sum_constructors(ctx, head) : None
+    ) {
+    | Some(ctrs) => Sum(ctrs) |> Typ.temp
+    | None => ty
+    };
   | Ap(fn, arg) =>
     switch (Pat.ctr_name(fn), MatchedTyp.arrow(ctx, of_pattern(fn))) {
     | (Some(ctr), Some((_, sum))) =>
