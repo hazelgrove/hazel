@@ -57,24 +57,6 @@ let steps_to = (expected: string, program: string) =>
   | StepLimitExceeded => fail("step limit exceeded: " ++ program)
   };
 
-/* Printed with function bodies and ascriptions shown. */
-let printed_with_ascriptions = (exp: Language.Exp.t): string =>
-  Haz3lcore.ExpToSegment.(
-    exp_to_segment(
-      ~settings={
-        ...
-          Settings.of_core(
-            ~inline=true,
-            ~fold_fn_bodies=`NoFold,
-            Language.CoreSettings.off,
-          ),
-        show_ascriptions: true,
-      },
-      exp,
-    )
-  )
-  |> EditingPrelude.print_seg;
-
 /* The test results of a documentation slide, evaluated as the editor
    runs it. */
 let slide_test_results = (name: string): TestResults.t => {
@@ -112,6 +94,68 @@ let slide_tests_pass = (name: string) =>
       );
     },
   );
+
+/* A signature hides P. Both specialization and the subsequent call
+   happen with a different P in scope. */
+let captured_member = route => {
+  let Programs.{ intro, view, impl, suffix, _ } =
+    Programs.computed_box(
+      ~argument="{ let read : poly a -> a -> (Int, Int, a) }",
+      ~body=
+        {|{ module P = { let x = 1 };
+                let read = typfun a -> let saved = P.x in
+                  fun (arg : a) -> case arg | y => (saved, P.x, y) end }|},
+      route,
+    );
+  intro
+  ++ Printf.sprintf(
+       {|module A : %s = %s in
+         module P = { let x = 2 } in
+         let f = A%s.read@<Int> in
+         module P = { let x = 3 } in f(P.x)|},
+       view,
+       Option.value_exn(~message="finite route without a module", impl),
+       suffix,
+     );
+};
+
+/* A type function and its result read their defining module, and the argument reads the caller's. */
+let reads_defining_module = route => {
+  let program = captured_member(route);
+  let (info, elab) =
+    statics_with_probes(no_probes, Programs.parse(program));
+  check(
+    int,
+    "well-typed client",
+    0,
+    List.length(Statics.Map.error_ids(info)),
+  );
+  evaluation_test(
+    "defining module and caller",
+    parse_exp("(1, 1, 3)"),
+    elab,
+  );
+  true;
+};
+
+let captured_member_law = {
+  let routes = Programs.route_aims(~finite=true, ~minimum=1);
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=48,
+    ~aims=List.map(routes, ~f=snd),
+    "Specialization and application keep the private module of the definition",
+    QCheck.make(
+      ~print=captured_member,
+      ~shrink=Programs.shrink_route,
+      Programs.gen_finite_route,
+    ),
+    route => {
+      List.iter(Programs.drawn(routes, route), ~f=QuickAndSlow.reach);
+      reads_defining_module(route);
+    },
+  );
+};
 
 let tests = (
   "Evaluator.TypAp",
@@ -603,6 +647,51 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         elaborate(parse_exp({|type y = Int in typfun y -> (? : y)|})),
       )
     ),
+    test_case(
+      "A poly binder named like an outer alias does not capture a path in its body",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "4",
+        {|type T = Int in
+module y = { type U = T } in
+let f : poly T -> (y.U) -> Int = typfun T -> fun x -> x + 1 in
+f@<Bool>(3)|},
+      )
+    ),
+    /* Built by hand: the parser does not put an annotation inside a broken
+       pattern. */
+    test_case(
+      "A type application reaches a broken binder's written annotation",
+      `Quick,
+      () => {
+        open Language.IdTagged.FreshGrammar;
+        let body = ty => {
+          let annotated =
+            Pat.asc(
+              Pat.var("x"),
+              Typ.sig_([Sig.sig_let(Pat.asc(Pat.var("y"), ty))]),
+            );
+          Exp.let_(
+            Pat.multi_hole([Language.Grammar.Pat(annotated)]),
+            Exp.int(2),
+            Exp.int(1),
+          );
+        };
+        /* Observe substitution before the next step discards the let. */
+        let applied =
+          Exp.typ_ap(
+            Exp.typ_fun(TPat.var("T"), body(Typ.var("T")), None),
+            Typ.int(),
+          );
+        check(
+          dhexp_typ,
+          "the annotation is specialized",
+          elaborate(body(Typ.int())),
+          Option.value_exn(single_step(elaborate(applied))),
+        );
+      },
+    ),
     /* The closure records its parameter's type with the alias resolved
        (StaticsBase.embedded_typ), so no other `T` is left in the result. */
     test_case(
@@ -612,6 +701,7 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         let print = exp =>
           Haz3lcore.ExpToSegment.(
             exp_to_segment(
+              ~ctx=in_scope_everywhere,
               ~settings=
                 Settings.of_core(~inline=true, Language.CoreSettings.off),
               exp,
@@ -664,34 +754,47 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
             ]),
             None,
           )
-          |> Haz3lcore.ExpToSegment.exp_to_segment(~settings)
+          |> Haz3lcore.ExpToSegment.exp_to_segment(
+               ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+               ~settings,
+             )
           |> EditingPrelude.print_seg,
+        );
+        let src = "type F(b) = poly a -> (b, (a, a Int)) in let g = typfun a -> fun (x : F(a)) -> x in g";
+        let compact = String.filter(~f=c => !Char.equal(c, ' '));
+        check(
+          string,
+          "the a in `a Int` still refers to the inner binder",
+          compact(
+            "typfun a -> fun (x:(poly a1 -> (a, (a1, a1 Int)))):(poly a1 -> (a, (a1, a1 Int))) -> x",
+          ),
+          compact(printed_with_ascriptions(parse_and_evaluate(src))),
         );
       },
     ),
-    /* Elaboration erases the aliases, so a result that named them could not
-       tell the two `T`s apart, nor `T1` from a renamed `T`
-       (https://github.com/hazelgrove/hazel/issues/2971). */
+    /* Both aliases are bound outside the result, which names each by its
+       definition: printed by name, both would read `T` (#2971), and printed
+       apart by number, the second `T`, Bool, was `T1`, the name of the
+       String alias. */
     test_case(
-      "a result's functions name types, not the program's aliases for them",
+      "a result names each alias bound outside it by its definition",
       `Quick,
-      () => {
-        let printed =
-          printed_with_ascriptions(
-            parse_and_evaluate(
-              {|type T1 = String in
+      () =>
+      check(
+        string,
+        "printed",
+        "(fun (x:Int):Int -> x, fun (y:Bool):Bool -> y)",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|type T1 = String in
 type T = Int in
 let f = fun (x : T) -> x in
 type T = Bool in
 let g = fun (y : T) -> y in
 (f, g)|},
-            ),
-          );
-        let names = substring => String.is_substring(printed, ~substring);
-        check(bool, printed ++ " names T", false, names("T"));
-        check(bool, printed ++ " names Int", true, names("Int"));
-        check(bool, printed ++ " names Bool", true, names("Bool"));
-      },
+          ),
+        ),
+      )
     ),
     /* A constructor has the type it is cast to from there on. */
     test_case("a constructor cast to a more precise type", `Quick, () =>
@@ -899,7 +1002,7 @@ let g = fun (y : T) -> y in
              `typfun`, which is not shown. */
           (
             "(Some : poly a -> Bool -> Option(Int))",
-            "Some:Int -> (None + Some(Int)):Bool -> (None + Some(Int))",
+            "Some:Int -> Option(Int):Bool -> Option(Int)",
           ),
           (
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",
@@ -915,11 +1018,11 @@ let g = fun (y : T) -> y in
             "Cons",
           ),
           /* This one takes no argument, and has no cast of its own. */
-          ("type T = + N in fun x -> (N : T)", "fun x:(?) -> (N : (+ N))"),
+          ("type T = + N in fun x -> (N : T)", "fun x:? -> (N : (+ N))"),
           /* A function that is written is no constructor. */
           (
             "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
-            "fun (x:((Int))):(Int) -> (C(x))",
+            "fun (x:Int):Int -> (C(x))",
           ),
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
@@ -1004,7 +1107,7 @@ let g = fun (y : T) -> y in
         [
           (
             "type F(a) = a -> F(a) in let h : ? = string_of_int in let g : F(Int) = h in g(1)",
-            "\"1\" : (rec F -> (abs a -> a -> F(a)))(Int)",
+            "\"1\" : (rec F -> abs a -> a -> F(a))(Int)",
           ),
           (
             "type F = Int -> [F] in let mk = fun (x : Int, y : Int) -> [] in let h : ? = mk(1, _) in let g : F = h in g(2)",
@@ -1012,7 +1115,7 @@ let g = fun (y : T) -> y in
           ),
           (
             "type F(a) = a -> [F(a)] in let mk = fun (x : Int, y : ?) -> [y] in let h : ? = mk(1, _) in let g : F(Int) = h in g(2)",
-            "[2 : (rec F -> (abs a -> a -> [F(a)]))(Int)]",
+            "[2 : (rec F -> abs a -> a -> [F(a)])(Int)]",
           ),
         ],
         ~f=((src, value)) => {
@@ -1060,7 +1163,7 @@ let g = fun (y : T) -> y in
           ),
           (
             "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g",
-            "typfun b, b1 -> (fun x : (?) -> x) : ? -> (b, b1)",
+            "typfun b, b1 -> (fun x : ? -> x) : ? -> (b, b1)",
           ),
         ],
         ~f=((src, value)) => {
@@ -1229,8 +1332,8 @@ let g = fun (y : T) -> y in
           {|let x : Either(Int, Int -> Int) = L(1) in (x : ?) == (L(1) : ?)|},
         );
         check_matches_unaliased(
-          "Flip through extended modules",
-          {|module M1 = { type Flip(a, b) = Either(b, a) } in module M2 = { type Foo = Int } in type MyFn = Int -> Int in let x : (M1 ... M2).Flip(Int, MyFn) = R(1) in (x : ?) == (R(1) : ?)|},
+          "Flip through two modules",
+          {|module M1 = { type Flip(a, b) = Either(b, a) } in module M2 = { type Flip = M1.Flip } in type MyFn = Int -> Int in let x : M2.Flip(Int, MyFn) = R(1) in (x : ?) == (R(1) : ?)|},
           {|let x : Either(Int -> Int, Int) = R(1) in (x : ?) == (R(1) : ?)|},
         );
         check_matches_unaliased(
@@ -1242,5 +1345,68 @@ let g = fun (y : T) -> y in
     ),
     slide_tests_pass("ADTs"),
     slide_tests_pass("Polymorphism"),
+    /* Specialization names the function before it takes its environment. */
+    test_case(
+      "type application keeps the specialized function name",
+      `Quick,
+      () => {
+        let result =
+          parse_and_evaluate(
+            "let id = typfun a -> fun (x : a) -> x in id@<Int>",
+          );
+        check(
+          option(string),
+          "specialized name",
+          Some("id@<Int>"),
+          Exp.get_fn_name(result),
+        );
+      },
+    ),
+    /* A typfun's environment can't mention its binder, so type application
+       must not walk it: when it did, each len@<A> rewrote both captured
+       lists, and this took tens of seconds (2493/F26). */
+    test_case(
+      "type application doesn't rewrite the typfun's environment",
+      `Quick,
+      () => {
+        let n = QuickAndSlow.is_quick_run ? 40 : 200;
+        let program =
+          Printf.sprintf(
+            {|
+let mk : Int -> [Int] = fun k -> if k == 0 then [] else k :: mk(k - 1) in
+let xs = mk(%d) in
+let ys = mk(%d) in
+let len : poly A -> [A] -> Int =
+  typfun A -> fun l -> case l | [] => 0 | hd :: t => 1 + len@<A>(t) end in
+let f = fun (u : Int) -> len@<Int>(xs) + len@<Int>(ys) + u in
+f(1) + f(2) + f(3) + f(4)|},
+            n,
+            n,
+          );
+        let elaborated = elaborate(parse_exp(program));
+        let (result, nodes) =
+          WorkCount.nodes_built(() => evaluate(elaborated));
+        check(
+          dhexp_typ,
+          "result",
+          parse_exp(Int.to_string(8 * n + 10)),
+          result,
+        );
+        /* About 300 nodes per element for the two lists and eight calls
+           to len. Rewriting the environment builds over 850,000 at n=40. */
+        let budget = 375 * n;
+        check(
+          bool,
+          Printf.sprintf(
+            "type application built %d nodes (budget %d)",
+            nodes,
+            budget,
+          ),
+          true,
+          nodes > 0 && nodes <= budget,
+        );
+      },
+    ),
+    ...captured_member_law,
   ],
 );

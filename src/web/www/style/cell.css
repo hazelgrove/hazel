@@ -2,18 +2,25 @@
  * ~ everything below the main panel, but above the code
  * display in the hierarchy */
 
+/* Each editor sets its own gutter. A rewrite box sits inside a proof
+ * line and shouldn't inherit that line's space. */
+.code-editor {
+  --editor-gutter: 0px;
+}
+
+.code-editor.with-gutter {
+  --editor-gutter: 1em;
+}
+
 #main .code-editor {
   /* Only code in primary editor is selectable atm */
   cursor: text;
   flex-direction: row;
-  padding-left: 1em;
+  /* Override the padding on children of .cell and .code-scroll below. */
+  padding-left: var(--editor-gutter);
   /* Suppress browser focus outline — editors use tabindex for keyboard
    * focus but have their own visual selection indicators */
   outline: none;
-}
-
-#main .code-editor.has-line-numbers{
-  padding-left: 0;
 }
 
 
@@ -100,6 +107,7 @@
 }
 
 .cell {
+  --cell-padding: 1em;
   border: none;
   width: fit-content;
   min-width: 100%;
@@ -109,8 +117,25 @@
 
 .cell > *,
 .code-scroll > * {
-  padding: 1em;
+  padding: var(--cell-padding);
   padding-left: 1.2em;
+}
+
+/* Reserve enough space below the last line to scroll it to the top of the
+ * pane, counting the last row and bottom padding toward it. The negative
+ * margin lets results use the same space instead of adding to it. */
+#main > :nth-last-child(1 of .cell.unlocked:has(> .code-scroll)) {
+  &::after {
+    --space: max(0px, var(--pane-height, 0px) - var(--cell-padding) - var(--row-height-px, 0px));
+    content: "";
+    flex: 0 0 var(--space);
+    margin-bottom: calc(-1 * var(--space));
+    pointer-events: none;
+  }
+
+  & > .code-scroll ~ * {
+    order: 1;
+  }
 }
 
 /* A long line scrolls here instead of widening the cell. The box clips
@@ -135,6 +160,17 @@
   /* Clipped here, vertical overflow adds no scrollable height to the box,
    * which overflow-y: hidden would otherwise let scrollIntoView scroll. */
   overflow-y: clip;
+}
+
+/* A drawer spans both editor paddings. Line numbers replace the
+ * left padding. Follow the width after this layout's display
+ * reservations, even when the code is shorter than the scroll box. */
+.cell > .code-scroll > .code-editor > .code-container {
+  flex-grow: 1;
+}
+.cell > .code-scroll > .code-editor > .code-container > .refractors {
+  container-type: inline-size;
+  --code-box-stripe-width: calc(100cqw + var(--editor-gutter) + 1em);
 }
 
 .cell-item {
@@ -409,6 +445,11 @@
 
 .cell-caption strong {
   text-transform: uppercase;
+}
+
+.cell-error {
+  color: var(--ci-status-error-text);
+  font-size: 0.8em;
 }
 
 .cell.unlocked {

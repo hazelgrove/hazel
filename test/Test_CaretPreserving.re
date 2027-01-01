@@ -27,7 +27,7 @@ let tests = [
       roundtrip(~name="token selected at EOF, focus right", "1 + §2¦"),
       roundtrip(~name="char selected at EOF", "ab¦c§"),
       roundtrip(~name="anchor inside the only token", "ab§c¦"),
-      roundtrip(~name="focus inside a delimiter", "§p¦roof_object a end"),
+      roundtrip(~name="focus inside a delimiter", "§t¦est a end"),
       roundtrip(~name="selection mid-buffer", "1 ¦+§ 2"),
       roundtrip(~name="selection at buffer start", "¦1§ + 2"),
       roundtrip(~name="whole buffer selected", "§1 + 2¦"),
@@ -36,14 +36,19 @@ let tests = [
   (
     "CaretPreserving: formatting",
     List.map(
-      ["let a = 1 in\nlet b =¦ 2 in b", "a;\nif a then¦ b else c"], ~f=text =>
+      [
+        ("let a = 1 in\nlet b =¦ 2 in b", "let a = 1 in\nlet b =¦ 2 in b"),
+        ("a;\nif a then¦ b else c", "a;\nif a then¦ b else c"),
+        ("case x | 1=¦> 1 end", "case x | 1 =¦> 1 end"),
+      ],
+      ~f=((text, formatted)) =>
       test_case(
         text,
         `Quick,
         () => {
           let z = Test_Editing.parse_zipper(text);
           let z = Test_Editing.perform(z, [Format(Spacing)]);
-          check(string, "caret", text, Test_Editing.printer(z));
+          check(string, "caret", formatted, Test_Editing.printer(z));
         },
       )
     ),

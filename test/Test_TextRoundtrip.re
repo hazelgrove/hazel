@@ -199,6 +199,68 @@ let sole_hole_cases = [
   sole_hole_case(~name="concave hole in a let body", "let x = 1 in x ⧖ 2"),
 ];
 
+/* A literal marker prints exactly like a hole. Check the shape and the
+   number of folds around each actual piece of grout, before and after a save. */
+let rec holes_in_folds = (depth, seg: Segment.t) =>
+  List.concat_map(
+    seg,
+    ~f=
+      fun
+      | Grout(g) => [(depth, g.shape)]
+      | Tile(t) => List.concat_map(t.children, ~f=holes_in_folds(depth))
+      | Projector(p) => holes_in_folds(depth + 1, [p.syntax])
+      | Secondary(_) => [],
+  );
+
+let check_folded_holes = (text, expected) => {
+  let load = text => PersistentZipper.from_backup_text(text, ~root=Exp);
+  let check_holes = z => {
+    check(string, "reprinted", text, MarkerParse.to_text(z));
+    check(
+      list(pair(int, testable(Grout.pp_shape, Grout.equal_shape))),
+      text,
+      expected,
+      holes_in_folds(0, Zipper.zip(z)),
+    );
+  };
+  check_holes(parse_or_fail(text));
+  let z = load(text);
+  check_holes(z);
+  check_holes(load(PersistentZipper.persist(z).backup_text));
+};
+
+let folded_holes = [
+  test_case("a hole in a fold", `Quick, () =>
+    check_folded_holes("x + ^^fold(¿)", [(1, Convex)])
+  ),
+  test_case("a hole before a call and one in a fold", `Quick, () =>
+    check_folded_holes("¿(x) + ^^fold(¿)", [(0, Convex), (1, Convex)])
+  ),
+];
+
+let folded_roundtrip = {
+  let bodies =
+    QCheck.oneof_list([
+      ("¿", Grout.Convex),
+      ("f(¿)", Convex),
+      ("[¿]", Convex),
+      ("1 ⧖ 2", Concave),
+    ]);
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "saving and loading keeps holes inside and outside folds",
+    QCheck.pair(QCheck.int_range(1, 3), bodies),
+    ((depth, (body, shape))) => {
+      let rec fold = (n, body) =>
+        n == 0 ? body : fold(n - 1, "^^fold(" ++ body ++ ")");
+      let text = "¿(x) + " ++ fold(depth, body);
+      check_folded_holes(text, [(0, Convex), (depth, shape)]);
+      true;
+    },
+  );
+};
+
 /* Render an arbitrary `Exp.t` to source text (same path
  * `QCheck_Util.arb_exp` uses for `show`), then parse it. Going through
  * the parser canonicalizes the segment so the fixed-point check is
@@ -206,16 +268,19 @@ let sole_hole_cases = [
 let render_exp_as_text = (exp: Language.Exp.t): string =>
   exp
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      )
   |> Printer.of_segment(~holes="?", _);
 
 let arb_exp_roundtrip =
-  QCheck.Test.make(
-    ~name="TextRoundtrip: parser-canonical exp text round-trips",
+  QuickAndSlow.law(
+    ~quick=5,
     ~count=50,
-    QCheck_Util.arb_exp(~minimal_idents=true, 5),
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    "TextRoundtrip: parser-canonical exp text round-trips",
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     exp => {
       let text = render_exp_as_text(exp);
       MarkerParse.of_text(~root=Exp, text)
@@ -353,31 +418,23 @@ let deep_concave_count = (seg: Segment.t): int => {
 
 /* Every tile's tokens with the sort it is molded at, and every grout's
    shape, in order: what the user sees (colours, which holes) and what
-   MakeTerm reads. With [~keyword_sorts=false], a base-type keyword
-   (`Int`, `Bool`, ...) prints without its sort: right of a type-level
-   hole the editor molds it as an exp or pat constructor (`Bool` in
-   `let x : (Int Bool)` is an exp), but text reloads it as a type, as
-   in every other type position. */
-let molds = (~keyword_sorts=true, seg: Segment.t): string => {
+   MakeTerm reads. */
+let molds = (seg: Segment.t): string => {
   let rec go = (seg: Segment.t) =>
-    List.filter_map(
+    List.map(
       seg,
       ~f=
         fun
         | Piece.Tile(t) => {
             let label = Tile.label(t);
-            let sort =
-              !keyword_sorts
-              && List.length(label) == 1
-              && Token.is_base_typ(List.hd_exn(label))
-                ? "" : ":" ++ Sort.show(t.sort);
+            let sort = ":" ++ Sort.show(t.sort);
             let children = List.map(t.children, ~f=c => "[" ++ go(c) ++ "]");
-            Some(String.concat(~sep=" ", label @ children) ++ sort);
+            String.concat(~sep=" ", label @ children) ++ sort;
           }
-        | Grout({ shape: Concave, _ }) => Some("{op hole}")
-        | Grout({ shape: Convex, _ }) => Some("{hole}")
-        | Projector(_) => Some("{projector}")
-        | Secondary(_) => None,
+        | Grout({ shape: Concave, _ }) => "{op hole}"
+        | Grout({ shape: Convex, _ }) => "{hole}"
+        | Projector(_) => "{projector}"
+        | Secondary(w) => Secondary.get_string(w.content),
     )
     |> String.concat(~sep=" ");
   go(seg);
@@ -414,67 +471,107 @@ let check_fast_matches_slow = (text: string, fast: Zipper.t) =>
     )
   };
 
-let edited_grout_fast_case = (~name, ~keyword_sorts=true, typed) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let z = Option.value_exn(Parser.to_zipper(typed, ~root=Exp));
-      let concave = deep_concave_count(Zipper.unselect_and_zip(z));
-      check(bool, "typing left concave grout", true, concave > 0);
-      let persisted = PersistentZipper.persist(z);
-      let text = Util.StringUtil.strip_final_newline(persisted.backup_text);
-      switch (
-        FastParse.parsed_of_text(
-          ~materialize=Triggers.invoked_projector,
-          ~collect_refractors=true,
-          ~root=Sort.Exp,
-          text,
-        )
-      ) {
-      | Error(why) => fail("persisted text bailed to the slow path: " ++ why)
-      | Ok(_) => ()
-      };
-      switch (
-        PersistentZipper.parse_text(
-          ~source="test",
-          ~root=Exp,
-          persisted.backup_text,
-        )
-      ) {
-      | None => fail("parse_text returned None")
-      | Some(z') =>
-        check(
-          string,
-          "reprint is the persisted text",
-          text,
-          MarkerParse.to_text(z'),
-        );
-        check(
-          int,
-          "concave grout survives the reload",
-          concave,
-          deep_concave_count(Zipper.unselect_and_zip(z')),
-        );
-        check(
-          string,
-          "reload molds every tile at the sort the editor had",
-          molds(~keyword_sorts, Zipper.unselect_and_zip(z)),
-          molds(~keyword_sorts, Zipper.unselect_and_zip(z')),
-        );
-        check_fast_matches_slow(text, z');
-      };
-    },
+/* With [~fast=false] the fast parser leaves the text to the editor's. */
+let check_edited_grout = (~fast, typed) => {
+  let z = Option.value_exn(Parser.to_zipper(typed, ~root=Exp));
+  let concave = deep_concave_count(Zipper.unselect_and_zip(z));
+  check(bool, "typing left concave grout", true, concave > 0);
+  let persisted = PersistentZipper.persist(z);
+  let text = Util.StringUtil.strip_final_newline(persisted.backup_text);
+  switch (
+    FastParse.parsed_of_text(
+      ~materialize=Triggers.invoked_projector,
+      ~collect_refractors=true,
+      ~root=Sort.Exp,
+      text,
+    )
+  ) {
+  | Error(why) when fast =>
+    fail("persisted text bailed to the slow path: " ++ why)
+  | Ok(_) when !fast => fail("no longer left to the editor")
+  | Error(_)
+  | Ok(_) => ()
+  };
+  switch (
+    PersistentZipper.parse_text(
+      ~source="test",
+      ~root=Exp,
+      persisted.backup_text,
+    )
+  ) {
+  | None => fail("parse_text returned None")
+  | Some(z') =>
+    check(
+      string,
+      "reprint is the persisted text",
+      text,
+      MarkerParse.to_text(z'),
+    );
+    check(
+      int,
+      "concave grout survives the reload",
+      concave,
+      deep_concave_count(Zipper.unselect_and_zip(z')),
+    );
+    check(
+      string,
+      "reload molds every tile at the sort the editor had",
+      molds(Zipper.unselect_and_zip(z)),
+      molds(Zipper.unselect_and_zip(z')),
+    );
+    check_fast_matches_slow(text, z');
+  };
+};
+
+let edited_grout_fast_case = (~name, ~fast=true, typed) =>
+  test_case(name, `Quick, () => check_edited_grout(~fast, typed));
+
+let keyword_cases = {
+  open QCheck.Gen;
+  let keyword = oneof_list(Token.base_typs);
+  let* a = keyword;
+  let* b = keyword;
+  let+ text =
+    oneof_list([
+      "type t = " ++ a ++ " " ++ b ++ " in 1",
+      "let x : " ++ a ++ " " ++ b ++ " = 1 in x",
+      "let y = 1 in y " ++ a,
+    ]);
+  (a, text);
+};
+
+/* A base type and a constructor spelled alike have different sorts, preserved across reload. */
+let keyword_sorts_survive = ((word, text)) => {
+  let keyword = sort =>
+    molds(Option.value_exn(Parser.to_segment(word, ~root=sort)));
+  check(
+    bool,
+    "keyword_sorts_survive",
+    false,
+    String.equal(keyword(Typ), keyword(Exp)),
+  );
+  check_edited_grout(~fast=true, text);
+  true;
+};
+
+let keyword_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=150,
+    "keyword_sorts_survive",
+    QCheck.make(~print=snd, keyword_cases),
+    keyword_sorts_survive,
   );
 
 let edited_grout_cases = [
   edited_grout_fast_case(~name="exp: let body", "let x = 1 in x 2"),
   edited_grout_fast_case(~name="exp: among operators", "1 + 2 3 * 4"),
+  /* What follows the hole is a type to the editor, a value to Menhir. */
   edited_grout_fast_case(
-    ~name="exp: beside a keyword constructor",
-    "let y = 1 in y Bool",
+    ~name="exp: after an ascription",
+    ~fast=false,
+    "1 : Int y",
   ),
-  edited_grout_fast_case(~name="exp: after an ascription", "1 : Int y"),
   edited_grout_fast_case(~name="pat: let", "let x y = 1 in 2"),
   /* A hole typed right after a pattern's annotation is a TYPE-level
      hole, and the name after it a type variable: the reload must not
@@ -536,26 +633,18 @@ let edited_grout_cases = [
     ~name="pat: after a parenthesized annotated fun parameter, then more",
     "fun (x : Int) y, z -> 1",
   ),
-  edited_grout_fast_case(
-    ~name="pat: deleted arrow in an annotation",
-    ~keyword_sorts=false,
-    "let x : Int Bool = 1 in x",
-  ),
   edited_grout_fast_case(~name="pat: fun parameter", "fun x y -> x"),
   edited_grout_fast_case(
-    ~name="typ: alias",
-    ~keyword_sorts=false,
-    "type t = Int Bool in 1",
-  ),
-  edited_grout_fast_case(
     ~name="typ: beside an arrow",
-    ~keyword_sorts=false,
     "type t = Int -> Bool String in 1",
   ),
   edited_grout_fast_case(
     ~name="typ: parenthesized annotation",
-    ~keyword_sorts=false,
     "let x : (Int Bool) = 1 in x",
+  ),
+  edited_grout_fast_case(
+    ~name="typ: in an unparenthesized tuple alias",
+    "type t = Int, Bool String in 1",
   ),
   edited_grout_fast_case(~name="tpat: alias binder", "type a b = Int in 1"),
   edited_grout_fast_case(
@@ -566,10 +655,12 @@ let edited_grout_cases = [
 
 /* Fast and slow loads agree on everything the editor writes: programs
    typed through the simulated-typing parser (operator holes in every
-   sort), saved as text, then loaded both ways. A few of these still
-   load on the slow path (an unparenthesized tuple type, an `->` molded
-   as Any), so this does not require the fast path; EditedGrout does. */
-let fast_slow_case = typed =>
+   sort), saved as text, then loaded both ways. Require the fast path for
+   bare tuples. Some ascriptions still need recovery. Unlike EditedGrout,
+   molds are not compared: after a type hole the editor can mold an `->` as
+   Any (`let x : Int Bool -> Int`), which the reload reads as the type arrow
+   it is. */
+let fast_slow_case = (~require_fast, typed) =>
   test_case(
     typed,
     `Quick,
@@ -579,16 +670,27 @@ let fast_slow_case = typed =>
         Util.StringUtil.strip_final_newline(
           PersistentZipper.persist(z).backup_text,
         );
-      switch (PersistentZipper.parse_text(~source="test", ~root=Exp, text)) {
-      | None => fail("parse_text returned None")
-      | Some(z') => check_fast_matches_slow(text, z')
-      };
+      let loaded =
+        if (require_fast) {
+          switch (PersistentZipper.fast_load(~root=Exp, text)) {
+          | Error(why) => fail("fast load failed: " ++ why)
+          | Ok((_, z)) => z
+          };
+        } else {
+          switch (
+            PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+          ) {
+          | None => fail("parse_text returned None")
+          | Some(z) => z
+          };
+        };
+      check_fast_matches_slow(text, loaded);
     },
   );
 
 let fast_slow_cases =
   List.map(
-    ~f=fast_slow_case,
+    ~f=fast_slow_case(~require_fast=false),
     [
       "1 2",
       "1 2 3 4",
@@ -647,7 +749,6 @@ let fast_slow_cases =
       "type t = Int -> Bool String in 1",
       "type t = Int Bool -> String in 1",
       "type t = (Int, Bool String) in 1",
-      "type t = Int, Bool String in 1",
       "type t = [Int Bool] in 1",
       "type t = + A + B C in 1",
       "type t = A + B C in 1",
@@ -668,7 +769,22 @@ let fast_slow_cases =
       "1 +  2 3",
       "1 2 +",
     ],
-  );
+  )
+  @ List.map(
+      ~f=fast_slow_case(~require_fast=true),
+      [
+        "use A, B, C in 1",
+        "type t = [Int, Bool String] in 1",
+        "use Int, Bool String in 1",
+        "f@<Int, Bool String>",
+        "type t = x=Int, y=Bool in 1",
+        "type t = [x=Int, y=Bool] in 1",
+        "type t = x=Int, y=Bool String in 1",
+        "type t = Int -> Bool, String in 1",
+        "type t = Int, Bool -> String in 1",
+        "type t = Int -> Bool, String String in 1",
+      ],
+    );
 
 let slow_parse_note_cases = [
   test_case(
@@ -738,13 +854,11 @@ let tests = [
   ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
+  ("TextRoundtrip.FoldedHoles", folded_holes @ folded_roundtrip),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),
-  ("TextRoundtrip.EditedGrout", edited_grout_cases),
+  ("TextRoundtrip.EditedGrout", keyword_law @ edited_grout_cases),
   ("TextRoundtrip.EditedGroutFastSlow", fast_slow_cases),
   ("TextRoundtrip.DocSlides", doc_slide_cases),
   ("TextRoundtrip.TutorialLessons", tutorial_lesson_cases),
-  (
-    "TextRoundtrip.Property",
-    [QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_exp_roundtrip)],
-  ),
+  ("TextRoundtrip.Property", arb_exp_roundtrip),
 ];

@@ -76,7 +76,7 @@ let semantics = (~globals: Globals.t): section => {
       "Implicit quantifiers",
       globals.settings.core.show_implicit_quantifiers,
       ShowImplicitQuantifiers,
-      "Show the poly, typfun, and @<...> type instantiations inserted by elaboration, dimmed. When off, an inserted poly still shows in error messages",
+      "Show the poly, typfun, and @<...> type instantiations inserted by elaboration, dimmed. When off, types show without an inserted poly, in error messages too",
     ),
     toggle(
       "Code completion",
@@ -320,6 +320,12 @@ let developer = (~globals: Globals.t): section => {
         globals.settings.core.elaborate,
         Elaborate,
         "Show elaborated (internal) expressions",
+      ),
+      toggle(
+        "Incremental evaluation",
+        globals.settings.core.incremental_eval,
+        IncrementalEval,
+        "Turn off to evaluate from scratch",
       ),
       toggle(
         "Probe all",

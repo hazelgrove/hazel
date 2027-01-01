@@ -25,7 +25,7 @@
   str
   virtual_dom.vdom_test_helpers)
  (preprocess
-  (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
+  (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv ppx_yojson_conv)))
 
 ; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
 ; (docs/performance.md). runner_standin is for test_run_node.js.
@@ -53,6 +53,7 @@
  (name files-tests-read)
  (deps
   goldens/colors.tsv
+  goldens/corpus-layout.txt
   ../src/web/www/index.html
   ../src/web/www/prebundle.js
   ../src/web/www/style/theme-generated.css
@@ -86,6 +87,7 @@
   (env_var QCHECK_COUNT)
   (env_var QCHECK_LONG)
   (env_var QCHECK_LONG_FACTOR)
+  (env_var HAZEL_FRESH)
   (env_var UPDATE_COLOR_GOLDEN)
   (env_var UPDATE_CSS_DEFAULTS)
   ; Decides nothing in the tests: a value not used before makes them run. Dune's
@@ -123,6 +125,7 @@
   (env_var QCHECK_COUNT)
   (env_var QCHECK_LONG)
   (env_var QCHECK_LONG_FACTOR)
+  (env_var HAZEL_FRESH)
   (env_var UPDATE_COLOR_GOLDEN)
   (env_var UPDATE_CSS_DEFAULTS)
   ; Decides nothing in the tests: a value not used before makes them run. Dune's
@@ -139,6 +142,24 @@
      TEST_JS
      %{dep:haz3ltest.bc.js}
      (run bash %{dep:run_node.sh} -q))))))
+
+; Exercise the actual CLI, including source spans and process exit status.
+
+(rule
+ (alias runtest)
+ (deps ../src/CLI/cli.bc.js ../src/CLI/polyfill.js)
+ (action
+  (run python3 %{dep:cli/test_modules_diagnostics.py} -v)))
+
+(rule
+ (alias runtest)
+ (deps
+  ../src/CLI/cli.bc.js
+  ../src/CLI/polyfill.js
+  %{bin:node}
+  (env_var NODE_OPTIONS))
+ (action
+  (run python3 %{dep:cli/test_type_depth.py} -v)))
 
 ; Named arguments, so that run_node.sh runs it in one process. --verbose prints
 ; every count, also when all are within budget.
@@ -184,26 +205,34 @@
  (deps
   (alias ../scripts/test_check_test_linkage)))
 
-(alias
- (name runtest)
- (deps
-  (alias test-linkage)))
-
 (cram
- (applies_to test_slow_parse)
+ (applies_to test_slow_parse test_cli_lines)
  (deps
   ../src/CLI/cli.bc.js
   ../src/CLI/polyfill.js
   %{bin:node}
   (env_var NODE_OPTIONS)))
 
-; The script tests that test-quick runs; runtest finds them by itself.
+; The checks beside haz3ltest. The full CI matrix runs these on just one
+; machine. The script tests under scripts/ also run with @scripts/runtest.
+
+(alias
+ (name test-support-quick)
+ (deps
+  (alias test-linkage)
+  (alias test-run-node)
+  (alias test_slow_parse)))
+
+(alias
+ (name test-support)
+ (deps
+  (alias test-support-quick)
+  (alias test_cli_lines)))
 
 (alias
  (name test-quick)
  (deps
-  (alias test-linkage)
-  (alias test_slow_parse)
+  (alias test-support-quick)
   (alias ../scripts/test_gen_bisect_exclude)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
@@ -236,9 +265,4 @@
 (alias
  (name runtest)
  (deps
-  (alias test-run-node)))
-
-(alias
- (name test-quick)
- (deps
-  (alias test-run-node)))
+  (alias test-support)))

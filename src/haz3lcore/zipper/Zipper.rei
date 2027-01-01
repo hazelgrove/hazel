@@ -10,11 +10,12 @@ let hole_markers:
   (~protect: Util.Id.t => bool, ~added: Util.Id.t => bool=?, unit) =>
   (Piece.t => Piece.t, t => t);
 let has_manual: (t, Util.Id.t) => bool;
-let regrout: (Util.Direction.t, t) => t;
+let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
 let settle:
   (
+    ~grout_id: Util.Id.t=?,
     ~was: Segment.t,
     ~settled: Segment.t=?,
     ~root: Sort.t,
@@ -50,13 +51,15 @@ type neighbors = (option(Piece.t), option(Piece.t));
 let generalized_neighbors: t => neighbors;
 let neighbor_token: (Util.Direction.t, t) => option(Token.t);
 let neighbor_tokens: t => (option(Token.t), option(Token.t));
+/* From a token boundary, travel by graphemes of the touching tokens. */
+let move_over: (Util.Direction.t, int, t) => option(t);
 let do_until_piece: (t => option(t), neighbors => bool, t) => option(t);
 let do_until: (t => option(t), neighbors => bool, t) => option(t);
 let do_to_extreme: (t => option(t), t) => t;
 let linebreak_on: (Util.Direction.t, neighbors) => bool;
-let do_until_linebreak: (t => option(t), Util.Direction.t, t) => option(t);
 let local_missing_shards: t => list(Tile.t);
 let missing_shards_hd: t => option(Tile.t);
+let next_delimiter: t => option(Token.t);
 let find_missing_shard: (Token.t, t) => option(Tile.t);
 /* These put a segment where the caret is, in place of what is selected. What is
  * around it is as it was until it is settled (Settle). */
@@ -69,7 +72,6 @@ let adj_pos: (Util.Direction.t, t) => t;
 let put_down_no_reassemble: (Segment.t, t) => t;
 let put_down_seg: (Util.Direction.t, Segment.t, t) => t;
 let can_put_down: t => bool;
-let put_down: t => option(t);
 let delete: (Util.Direction.t, t) => option(t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);
 let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
@@ -77,9 +79,9 @@ let representative_piece: t => option((Piece.t, Util.Direction.t));
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token: t => option(string);
 /* Caret (and any selection) within one string or quoted label, where an
-   inserted linebreak would split the token. */
+   Enter makes a text box or does nothing. */
 let within_string_or_label: t => bool;
-/* Token-wise Home/End remains cheap on code; within multiline comments
+/* Token-wise Home/End remains cheap on code; within multiline tokens
    the caller steps by grapheme so internal line boundaries are reachable. */
 let do_until_text_linebreak:
   ((Util.Direction.t, t) => option(t), Util.Direction.t, t) => option(t);
@@ -106,5 +108,6 @@ let do_towards_point:
     t
   ) =>
   option(t);
+let drag_anchor_point: (Measured.t, t) => Util.Point.t;
 let selection_anchor_point: (Measured.t, t) => option(Util.Point.t);
 let set_buffer: (t, ~mode: Selection.buffer, ~content: Segment.t) => t;

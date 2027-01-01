@@ -43,9 +43,131 @@ let qcheck_nth_exp_inverts_exp_idx =
     every_subterm_is_found_again,
   );
 
+let find_subterm_stops_early = () => {
+  open Language;
+  let (root, ascribed, inner_x) = {
+    open IdTagged.FreshGrammar;
+    let inner_x = Exp.var("x");
+    let ascribed = Exp.asc(inner_x, Typ.int());
+    (Exp.tuple([ascribed, Exp.var("x"), Exp.var("x")]), ascribed, inner_x);
+  };
+  let visits = ref(0);
+  let found =
+    Exp.find_subterm(
+      ~f=
+        e => {
+          incr(visits);
+          Id.equal(Exp.rep_id(e), Exp.rep_id(ascribed));
+        },
+      root,
+    );
+  check(
+    option(testable(Id.pp, Id.equal)),
+    "finds outer match",
+    Some(Exp.rep_id(ascribed)),
+    Option.map(found, ~f=Exp.rep_id),
+  );
+  check(int, "stops before child and later siblings", 2, visits^);
+  visits := 0;
+  let found_inner =
+    Exp.find_subterm(
+      ~f=
+        e => {
+          incr(visits);
+          Id.equal(Exp.rep_id(e), Exp.rep_id(inner_x));
+        },
+      root,
+    );
+  check(
+    option(testable(Id.pp, Id.equal)),
+    "descends when outer does not match",
+    Some(Exp.rep_id(inner_x)),
+    Option.map(found_inner, ~f=Exp.rep_id),
+  );
+  check(int, "stops before later siblings", 3, visits^);
+};
+
+/* Reference full-tree scan: exp_idx and nth_exp must give the same pre-order
+   indices and match count as walking the entire term. */
+let exp_idx_and_nth_exp_match_full_scan = () => {
+  open Language;
+  let root = parse_exp("((x : Int) : ?) + (x : Int) + x");
+  let needle = IdTagged.FreshGrammar.Exp.var("x");
+  let occs = ref([]);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (cont, e) => {
+          if (Equality.ignoring_ascriptions.exp(e, needle)) {
+            occs := [e, ...occs^];
+          };
+          cont(e);
+        },
+      root,
+    );
+  let occs = List.rev(occs^);
+  let id_t = testable(Id.pp, Id.equal);
+  List.iteri(
+    occs,
+    ~f=(i, occ) => {
+      check(
+        int,
+        "0-based pre-order exp_idx",
+        i,
+        ProofHacks.exp_idx(occ, root),
+      );
+      check(
+        option(id_t),
+        "nth_exp returns the same node",
+        Some(Exp.rep_id(occ)),
+        Option.map(ProofHacks.nth_exp(needle, i, root), ~f=Exp.rep_id),
+      );
+    },
+  );
+  check(
+    option(id_t),
+    "negative index returns None",
+    None,
+    Option.map(ProofHacks.nth_exp(needle, -1, root), ~f=Exp.rep_id),
+  );
+  check(
+    option(id_t),
+    "past-the-end index returns None",
+    None,
+    Option.map(
+      ProofHacks.nth_exp(needle, List.length(occs), root),
+      ~f=Exp.rep_id,
+    ),
+  );
+  let missing_msg =
+    switch (ProofHacks.exp_idx(needle, root)) {
+    | idx => failf("expected exp_idx to raise for a fresh id, got %d", idx)
+    | exception (Failure(msg)) => msg
+    };
+  check(
+    string,
+    "not-found reports the exact match count",
+    Printf.sprintf(
+      "exp_idx: e1 not found in e2 (found %d matches)",
+      List.length(occs),
+    ),
+    missing_msg,
+  );
+};
+
 let tests = (
   "ProofHacks",
   [
+    test_case(
+      "find_subterm stops at the first matching subterm",
+      `Quick,
+      find_subterm_stops_early,
+    ),
+    test_case(
+      "exp_idx and nth_exp agree with a full pre-order scan",
+      `Quick,
+      exp_idx_and_nth_exp_match_full_scan,
+    ),
     test_case("A saved index leads back to its own term", `Quick, () =>
       List.iter(
         ~f=
@@ -92,7 +214,7 @@ let tests = (
     test_case("exp_to_pat keeps every pattern-like form", `Quick, () =>
       List.iter(
         ~f=
-          src => {
+          ((src, lossless)) => {
             /* The same text read as a pattern: the parameter of a lambda */
             let pat =
               switch (parse_exp("fun " ++ src ++ " -> ?").term) {
@@ -110,8 +232,31 @@ let tests = (
               true,
               Language.Pat.fast_equal(converted, pat),
             );
+            let roundtripped =
+              pat
+              |> Language.ProofHacks.pat_to_exp
+              |> Language.ProofHacks.exp_to_pat;
+            /* Wild becomes true in pat_to_exp. Only those fixtures
+               lose information on the way back to an expression. */
+            if (lossless) {
+              check(
+                Alcotest.bool,
+                src ++ " round-trips through pat_to_exp |> exp_to_pat",
+                true,
+                Language.Pat.fast_equal(roundtripped, pat),
+              );
+            };
           },
-        ["_", "(a=x, _)", "^^fold(x)", "Some((x, _))"],
+        [
+          ("_", false),
+          ("(a=x, _)", false),
+          ("^^fold(x)", true),
+          ("Some((x, _))", false),
+          ("Nat.Z", true),
+          ("Nat.S(n)", true),
+          ("A.B.S(n)", true),
+          ("Nat.S(next_value)", true),
+        ],
       )
     ),
     test_case(
