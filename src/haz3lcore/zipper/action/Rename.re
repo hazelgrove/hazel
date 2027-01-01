@@ -177,6 +177,8 @@ let go =
     if (invalid^) {
       not_valid();
     } else {
+      /* Verify exactly the settled source that the editor will install. */
+      let renamed = fix_caret(ids, name, renamed) |> Settle.go(~was=z, ~root);
       let renamed_map = statics(~root, renamed);
       if (!
             Id.Map.equal(
@@ -194,7 +196,7 @@ let go =
       } else if (adds_errors(~before=info_map, renamed_map)) {
         not_valid();
       } else {
-        Ok(fix_caret(ids, name, renamed));
+        Ok(renamed);
       };
     };
   };

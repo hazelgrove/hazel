@@ -27,7 +27,7 @@ let exp_show =
     );
   let highlight_deco = [
     Highlight.colors(
-      ~font_metrics=globals.font_metrics,
+      ~font_metrics=globals.live.font_metrics,
       ~syntax=editor.syntax,
       Some(fst(color_map)),
     ),
@@ -61,7 +61,7 @@ let test_show =
       );
     let highlight_deco = [
       Highlight.colors(
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=editor.syntax,
         Some(fst(color_map)),
       ),
@@ -116,10 +116,7 @@ let copy_color_map =
     | NotEqual(specced1, specced2) => [specced1, specced2]
     | FailUnbox(specced, _) => [specced]
     | FailTest(map, test) =>
-      test
-      |> RuleFormula.get_symbols
-      |> List.map(~f=Map.find(map, _))
-      |> List.filter_map(~f=Fn.id)
+      test |> RuleFormula.get_symbols |> List.filter_map(~f=Map.find(map, _))
     };
   copy_color_map_of_specceds(terms, color_map);
 };
@@ -141,7 +138,7 @@ let label_view = (~label) =>
 
 let premises_view =
     (
-      ~spec as {prems, tests, _}: RuleSpec.t,
+      ~spec as { prems, tests, _ }: RuleSpec.t,
       ~rule,
       ~color_map: ColorSteps.t,
       ~globals,
@@ -211,7 +208,7 @@ let rule_example_view_of_info =
       Attr.class_("drv-explainthis-section"),
     ],
     switch (info.rule) {
-    | Some({spec, rule}) =>
+    | Some({ spec, rule }) =>
       deduction_view(
         ~spec,
         ~rule=Some(RuleImage.to_image(rule)),

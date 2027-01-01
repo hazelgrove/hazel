@@ -282,7 +282,7 @@ Inside a derivation tree you can mark a subtree as an **abbreviation** target (`
 
 The evaluator barely touches `DrvQuote` — `Transition.drv_transition` does two things only:
 
-1. Resolves `Quote(x)` (abbreviation references inside a quotation) to the already-evaluated `DrvQuote(...)` bound to `x` in the environment.
+1. Resolves `Quote(x)` (abbreviation references inside a quotation) to the already-evaluated `DrvQuote(...)` bound to `x` in the environment. `Substitution.in_drv` does this, for the evaluator and the stepper alike.
 2. Simplifies `Cons(p, ctx)` / `Concat(e1, e2)` when their context arguments reduce to `Ctx(es)` literals.
 
 Everything else inside a `DrvQuote` is carried through evaluation as-is. The result of evaluating `of_jdmt e end` is `DrvQuote(Exp(e'), Jdmt)` where `e'` has had any abbreviations resolved; `DrvGrading.ProofTree.conclusion_of_result` extracts `e'` back out for verification.

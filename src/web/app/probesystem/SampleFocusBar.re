@@ -24,7 +24,7 @@ let get_fn_info =
     (~info_map: Statics.Map.t, app_id: Id.t)
     : (option(string), option(Id.t)) =>
   switch (Statics.Map.lookup(app_id, info_map)) {
-  | Some(InfoExp({user_term: {term: Ap(_, fn_exp, _), _}, _})) =>
+  | Some(InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ })) =>
     let fn_id = Exp.rep_id(fn_exp);
     switch (fn_exp.term) {
     | Var(name) =>
@@ -35,18 +35,14 @@ let get_fn_info =
         if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
           None;
         } else {
-          switch (Statics.Map.lookup(fn_id, info_map)) {
-          | Some(ci) => Info.get_binding_site(ci)
-          | None => None
-          };
+          Statics.Map.lookup(fn_id, info_map)
+          |> Option.bind(~f=Info.get_binding_site);
         };
       (Some(name), body_id);
     | Constructor(name, _) =>
       let body_id =
-        switch (Statics.Map.lookup(fn_id, info_map)) {
-        | Some(ci) => Info.get_binding_site(ci)
-        | None => None
-        };
+        Statics.Map.lookup(fn_id, info_map)
+        |> Option.bind(~f=Info.get_binding_site);
       (Some(name), body_id);
     | Fun(_) =>
       /* Anonymous function - the fn_exp itself is the body */
@@ -70,7 +66,7 @@ let set_focus_index = (~globals: Globals.t, i: int, _) =>
 /* Remove a pin by toggling it off */
 let unpin = (~globals: Globals.t, pinned_stack: CallStack.t, _) =>
   globals.inject_global(
-    ActiveEditor(Project(SampleFocus(TogglePin(pinned_stack, None)))),
+    ActiveEditor(Project(SampleFocus(TogglePin(pinned_stack)))),
   );
 
 /* Walk up the call stack from a given index to find the nearest frame
@@ -102,6 +98,17 @@ let get_call_site_target =
     : find_nearest_user_app(~info_map, ~call_stack, ~from_index=index - 1);
 };
 
+/* Whether a call-stack name (possibly suffixed with "+") names a builtin. */
+let is_builtin_stack_name = (stack_name: option(string)): bool =>
+  Option.exists(stack_name, ~f=n =>
+    Option.is_some(
+      Environment.lookup(
+        Builtins.env_init,
+        String.chop_suffix_if_exists(n, ~suffix="+"),
+      ),
+    )
+  );
+
 /* Get the definition jump target for a breadcrumb entry.
  * Used for the "body" icon at the end of the bar.
  * Tier 1: body_id from statics. Tier 2: fn_def_id from Closure.
@@ -113,26 +120,13 @@ let get_definition_target =
       ~fn_def_id: option(Id.t),
       ~stack_name: option(string),
     )
-    : option(Id.t) => {
-  let is_builtin_name =
-    switch (stack_name) {
-    | Some(n) =>
-      let base =
-        String.is_suffix(n, ~suffix="+")
-          ? String.sub(n, ~pos=0, ~len=String.length(n) - 1) : n;
-      Option.is_some(Environment.lookup(Builtins.env_init, base));
-    | None => false
-    };
-  if (is_builtin_name) {
+    : option(Id.t) =>
+  if (is_builtin_stack_name(stack_name)) {
     None;
   } else {
     let (_, body_id_opt) = get_fn_info(~info_map, app_id);
-    switch (body_id_opt) {
-    | Some(_) => body_id_opt
-    | None => fn_def_id
-    };
+    Option.first_some(body_id_opt, fn_def_id);
   };
-};
 
 /* Get the parameter pattern target for a breadcrumb's body icon.
  * Looks up the function literal in info_map and extracts the
@@ -144,17 +138,8 @@ let get_param_target =
       ~fn_def_id: option(Id.t),
       ~stack_name: option(string),
     )
-    : option(Id.t) => {
-  let is_builtin_name =
-    switch (stack_name) {
-    | Some(n) =>
-      let base =
-        String.is_suffix(n, ~suffix="+")
-          ? String.sub(n, ~pos=0, ~len=String.length(n) - 1) : n;
-      Option.is_some(Environment.lookup(Builtins.env_init, base));
-    | None => false
-    };
-  if (is_builtin_name) {
+    : option(Id.t) =>
+  if (is_builtin_stack_name(stack_name)) {
     None;
   } else {
     /* First, find the function definition ID */
@@ -169,17 +154,17 @@ let get_param_target =
     | None => None
     | Some(fn_id) =>
       switch (Statics.Map.lookup(fn_id, info_map)) {
-      | Some(InfoExp({user_term: {term: Fun(pat, _, _, _), _}, _})) =>
+      | Some(InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
         Some(Pat.rep_id(pat))
       | _ => None
       }
     };
   };
-};
 
 /* Windowed breadcrumb display: when the call stack has more entries than
  * fit in the available space, we show entry 0 (outermost call), a sliding
  * window around the focused entry, and ellipsis markers for collapsed ranges.
+ * If even that is too wide, keep the focused call alone.
  *
  * The window slides as the user navigates with arrow keys or clicks. */
 type visible_item =
@@ -193,10 +178,7 @@ let resolve_display_name =
   | Some(name) => name
   | None =>
     let (name_opt, _) = get_fn_info(~info_map, frame.id);
-    switch (name_opt) {
-    | Some(name) => name
-    | None => {js|λ|js}
-    };
+    Option.value(name_opt, ~default={js|λ|js});
   };
 
 /* Character cost of a separator (❯ + surrounding gaps) */
@@ -205,18 +187,11 @@ let separator_chars = 3;
 /* Total character cost of a visible item set */
 let visible_char_cost =
     (items: list(visible_item), names: array(string)): int =>
-  List.fold_left(
-    ~f=
-      (acc, item) =>
-        acc
-        + (
-          switch (item) {
-          | Entry(i) => separator_chars + Unicode.length(names[i])
-          | Ellipsis => separator_chars + 1 /* ❯ + ⋯ */
-          }
-        ),
-    ~init=0,
-    items,
+  List.sum((module Int), items, ~f=item =>
+    switch (item) {
+    | Entry(i) => separator_chars + Unicode.length(names[i])
+    | Ellipsis => separator_chars + 1 /* ❯ + ⋯ */
+    }
   );
 
 /* Fixed character overhead for non-entry elements in the bar:
@@ -224,20 +199,13 @@ let visible_char_cost =
 let bar_overhead_chars = 20;
 
 let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
-  if (n == 0) {
-    [];
-  } else if (n <= cap) {
+  if (n <= cap) {
     List.init(n, ~f=i => Entry(i));
-  } else if (cap <= 0) {
-    [];
-  } else if (cap == 1) {
-    [Entry(0)];
-  } else if (cap == 2) {
-    [Entry(0), Ellipsis];
   } else {
-    /* cap >= 3, n > cap */
-    let effective_focus = max(focus, 0);
-    if (effective_focus <= cap - 2) {
+    let effective_focus = min(n - 1, max(focus, 0));
+    if (cap < 3) {
+      [Entry(effective_focus)];
+    } else if (effective_focus <= cap - 2) {
       /* Case A: Focus near start — right ellipsis only */
       List.init(cap - 1, ~f=i => Entry(i)) @ [Ellipsis];
     } else if (effective_focus >= n - (cap - 2)) {
@@ -275,24 +243,22 @@ let compute_visible = (~n: int, ~focus: int, ~cap: int): list(visible_item) =>
     };
   };
 
-/* Find the largest cap where the selected entries fit within the budget.
- * Searches from n down to 3 — since higher cap always means more characters,
- * the first cap that fits is optimal. */
-let compute_dynamic_cap =
-    (~names: array(string), ~focus: int, ~budget: int): int => {
+/* Try the whole stack, then shorter windows. A partial path needs at
+   least three slots for the outer call, an ellipsis and the focus.
+   At top level (focus -1) the outer call is the first jump target. */
+let fit_calls = (~names, ~focus, ~budget) => {
   let n = Array.length(names);
-  let rec find = (cap: int): int =>
-    if (cap <= 2) {
-      max(1, min(3, n));
+  let rec fit = cap => {
+    let items = compute_visible(~n, ~focus, ~cap);
+    if (cap <= 1 || visible_char_cost(items, names) <= budget) {
+      items;
     } else {
-      let items = compute_visible(~n, ~focus, ~cap);
-      if (visible_char_cost(items, names) <= budget) {
-        cap;
-      } else {
-        find(cap - 1);
-      };
+      fit(cap - 1);
     };
-  find(n);
+  };
+  /* Every item costs at least its separator. Bound the search by the
+     pane even for a recursive call stack thousands of frames deep. */
+  fit(min(n, max(1, budget / separator_chars)));
 };
 
 /* Keyboard handler for navigation */
@@ -311,8 +277,8 @@ let key_handler =
   | D("ArrowLeft") =>
     /* Move to shallower level (toward top-level) */
     let new_index = max(-1, index - 1);
-    /* stash screen-y before dispatch for reflow compensation; only on an
-       actual index change (else an arrow at the clamp re-snaps the viewport) */
+    /* follow the indicated sample after the render; only on an actual
+       index change (else an arrow at the clamp re-snaps the viewport) */
     if (new_index != index) {
       SampleAnchor.capture();
     };
@@ -340,6 +306,12 @@ let key_handler =
   };
 };
 
+/* The measured bar can change width without another editor action.
+   Only a rendered stack has a window of calls to fit again. */
+let fitted_at = ref(None: option(int));
+let needs_reflow = () =>
+  Option.exists(fitted_at^, ~f=width => width != JsUtil.focus_bar_width());
+
 /* Main view function */
 let view =
     (
@@ -348,7 +320,8 @@ let view =
       ~info_map: Statics.Map.t,
       ~indicated_id as _: option(Id.t),
     )
-    : Node.t =>
+    : Node.t => {
+  fitted_at := None;
   /* Hide when call stack is empty, unless auto-probe mode keeps bar visible */
   if (refractors.sample_focus.call_stack == []
       && globals.settings.autoprobe_mode == AutoProbe.Off) {
@@ -369,10 +342,10 @@ let view =
       switch (pinned_stack) {
       | Some(ps)
           when
-            ListUtil.is_suffix_of(
-              ~eq=CallStack.equal_frame,
-              ps,
+            List.is_suffix(
               sample_focus.call_stack,
+              ~suffix=ps,
+              ~equal=CallStack.equal_frame,
             ) =>
         Some(List.length(ps) - 1)
       | _ => None
@@ -388,15 +361,10 @@ let view =
       );
 
     /* Compute dynamic capacity based on actual bar width and entry names */
-    let bar_width_px =
-      try(
-        Js_of_ocaml.Dom_html.getElementById("sample-focus-bar")##.clientWidth
-      ) {
-      | _ => 600
-      };
+    let bar_width_px = Util.JsUtil.focus_bar_width();
     let available_chars =
       int_of_float(
-        float_of_int(bar_width_px) /. globals.font_metrics.col_width,
+        float_of_int(bar_width_px) /. globals.live.font_metrics.col_width,
       );
     let budget = available_chars - bar_overhead_chars;
 
@@ -449,7 +417,7 @@ let view =
               ~attrs=[
                 Attr.class_("pin-icon"),
                 Attr.title("Click to unpin"),
-                Attr.on_pointerdown(evt =>
+                Attr.on_pointerdown_js_of_ocaml(evt =>
                   Effect.Many([
                     Effect.Stop_propagation,
                     unpin(~globals, ps, evt),
@@ -476,10 +444,16 @@ let view =
         div(
           ~attrs=[
             Attr.classes(entry_classes),
-            Attr.title(entry_tooltip),
-            Attr.on_pointerdown(on_entry_click),
+            Attr.title(display_text ++ " — " ++ entry_tooltip),
+            Attr.on_pointerdown_js_of_ocaml(on_entry_click),
           ],
-          pin_icon @ [text(display_text)],
+          pin_icon
+          @ [
+            span(
+              ~attrs=[Attr.class_("breadcrumb-name")],
+              [text(display_text)],
+            ),
+          ],
         );
 
       let sep_ghost = i > index + 1;
@@ -515,9 +489,8 @@ let view =
           ),
         ];
       } else {
-        let n = List.length(call_stack);
-        let cap = compute_dynamic_cap(~names, ~focus=index, ~budget);
-        let visible = compute_visible(~n, ~focus=index, ~cap);
+        fitted_at := Some(bar_width_px);
+        let visible = fit_calls(~names, ~focus=index, ~budget);
         List.concat_map(
           ~f=
             item =>
@@ -536,7 +509,7 @@ let view =
      * (ap_id prepended to call_stack in capture), this naturally covers
      * both the "inside a function" and "on an application" cases. */
     let body_icon =
-      switch (ListUtil.last_opt(call_stack)) {
+      switch (List.last(call_stack)) {
       | Some(last_frame) =>
         let param_target =
           get_param_target(
@@ -574,7 +547,7 @@ let view =
               ~attrs=[
                 Attr.classes(["breadcrumb-body", "ghost"]),
                 Attr.title("Jump to function body"),
-                Attr.on_pointerdown(on_body_click),
+                Attr.on_pointerdown_js_of_ocaml(on_body_click),
               ],
               [text({js|●|js})],
             ),
@@ -589,7 +562,7 @@ let view =
         ~attrs=[
           Attr.classes(["clear-all"]),
           Attr.title("Remove all probes"),
-          Attr.on_pointerdown(_
+          Attr.on_pointerdown_js_of_ocaml(_
             /* also switch auto-probe off, else the auto system repopulates
                the probes we just cleared */
             =>
@@ -606,7 +579,7 @@ let view =
       ~attrs=[
         Attr.id("sample-focus-bar"),
         Attr.tabindex(0),
-        Attr.on_keydown(
+        Attr.on_keydown_js_of_ocaml(
           key_handler(~globals, ~index, ~max_index, ~call_stack, ~info_map),
         ),
       ],
@@ -623,3 +596,4 @@ let view =
       ],
     );
   };
+};

@@ -1,7 +1,7 @@
 open Util;
 
 module Evaluation = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     show_case_clauses: bool,
     show_fn_bodies: bool,
@@ -39,7 +39,7 @@ module Evaluation = {
 module FormatShortcut = {
   /* What cmd/ctrl+S does. Cumulative ladder: each level includes the
    * previous. Cmd+Shift+S is always Breaks regardless. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Nothing /* no formatting */
     | Indent /* re-indent only */
@@ -47,7 +47,7 @@ module FormatShortcut = {
     | Breaks; /* full pretty print (may change linebreaks) */
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: bool,
   elaborate: bool,
@@ -64,6 +64,11 @@ type t = {
   indentation_ux: bool,
   flip_animations: bool,
   display_warnings: bool,
+  /* Show the `poly`s, `typfun`s, and `@<...>` type instantiations that
+     elaboration inserts (ImplicitQuantification / polymorphic constructors),
+     dimmed. Off hides them: `a -> a` rather than `poly a -> a -> a`, and
+     `Some(1)` rather than `Some@<Int>(1)`. */
+  show_implicit_quantifiers: bool,
   /* "Character-level mouse". When false (default), a mouse drag does
    * smart-rounded selection (char inside the starting token, whole-token
    * beyond) and the modifier (Alt/Ctrl) does pure char; when true, that
@@ -84,6 +89,7 @@ let off: t = {
   indentation_ux: false,
   flip_animations: false,
   display_warnings: false,
+  show_implicit_quantifiers: false,
   selection_chunkiness: false,
   evaluation: Evaluation.init,
 };
@@ -99,6 +105,7 @@ let on: t = {
   indentation_ux: true,
   flip_animations: true,
   display_warnings: true,
+  show_implicit_quantifiers: false,
   selection_chunkiness: false,
   evaluation: Evaluation.init,
 };
