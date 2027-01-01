@@ -162,7 +162,7 @@ let rec possible = (arity, def) =>
    Reuse tuple matching and never replace a written label. */
 let product = (~lookup, ty) => {
   let rec go = (seen, ty: TermBase.Typ.t) =>
-    switch (ty.term) {
+    switch (Grammar.written(ty).term) {
     | Prod(ts) => Some(ts)
     | Parens(t)
     | Projector(_, t) => go(seen, t)

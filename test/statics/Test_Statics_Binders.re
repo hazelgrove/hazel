@@ -540,7 +540,7 @@ let tests = (
         () => {
           let seen = ref([]);
           let f_typ = (ctx, ty: Typ.t) => {
-            switch (ty.term) {
+            switch (Typ.written_term(ty)) {
             | Atom(Bool) =>
               seen :=
                 [
@@ -554,9 +554,8 @@ let tests = (
             };
             ty;
           };
-          let f_decl = (ctx, tp, def) => {
-            let (head, params) = Typ.head_and_params(tp);
-            let (_, below) = Typ.bind_alias(ctx, head, ~params);
+          let f_decl = (~forward, ctx, tp, def) => {
+            let (_, below) = Typ.bind_alias(~forward, ctx, tp, Some(def));
             (below, tp, def);
           };
           let program =

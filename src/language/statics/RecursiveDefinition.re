@@ -1,8 +1,7 @@
 /* Only functions in a candidate group need arrow types. Match the
    entries in the same label order as the tuple rule. */
 let rec fits = (ctx, e, ty) => {
-  let ty = MatchedTyp.head(ctx, ty);
-  switch (RecursiveBinding.definition_head(e).term, ty.term) {
+  switch (RecursiveBinding.definition_head(e).term, Typ.view(ctx, ty)) {
   | (_, Unknown(_)) => true
   | (Tuple(es), _) when RecursiveBinding.has_function(e) =>
     let ty =
@@ -50,7 +49,16 @@ let share = (~avoid, def, m) => {
   let changed = e => {
     /* let_finish records the whole definition with its bindings. */
     if (!Id.equal(Exp.rep_id(e), Exp.rep_id(def))) {
-      let (_, m) = StaticsBase.in_program(~co_ctx=names^, Fn.id, e, infos^);
+      let (_, m) =
+        StaticsBase.in_program(
+          ~co_ctx={
+            ...CoCtx.empty,
+            uses: names^,
+          },
+          Fn.id,
+          e,
+          infos^,
+        );
       infos := m;
     };
     e;

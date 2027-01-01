@@ -33,6 +33,41 @@ let abbreviated_seg_of = (utility, available, exp) => {
   (s, w);
 };
 
+/* Which tokens of a printed value to draw as an error: those of an operation
+   without a result, which the evaluator left in an error hole. */
+let error_classes = (exp: Exp.t): (Id.t => list(string)) => {
+  let ids = ref(Id.Set.empty);
+  let add = more => ids := List.fold(more, ~init=ids^, ~f=Id.Set.add);
+  let f_all = (continue, e: Exp.t) => {
+    add(IdTagged.ids(e));
+    continue(e);
+  };
+  let f_label = (continue, l: Label.t) => {
+    add(IdTagged.ids(l));
+    continue(l);
+  };
+  let f_eq = (eq: IdTagged.IdTag.t) => {
+    add(eq.ids);
+    eq;
+  };
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | DynamicErrorHole(operation, _) =>
+      ignore(Exp.map_term(~f_exp=f_all, ~f_label, ~f_eq, operation));
+      e;
+    /* Nothing else is such an operation. */
+    | _ => continue(e)
+    };
+  ignore(Exp.map_term(~f_exp, exp));
+  let ids = ids^;
+  id => Id.Set.mem(ids, id) ? ["runtime-error"] : [];
+};
+
+let marked_seg_of = (utility, available, exp) => {
+  let (e, s, w) = show(utility, available, exp);
+  (s, w, error_classes(e));
+};
+
 let width_at = (utility: utility, exp: Exp.t, budget: int): int =>
   abbreviated_seg_of(utility, budget, exp) |> snd;
 
