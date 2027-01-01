@@ -71,11 +71,7 @@ let chips_at_caret =
            && (adjacent || !is_witness(ins))
          );
     let is_content = (p: Piece.t): bool =>
-      switch (p) {
-      | Secondary(_)
-      | Grout(_) => false
-      | _ => true
-      };
+      !Segment.skip_secondary_and_grout(p);
     /* adjacent = this piece touches the caret (first step of the left
        walk only: witnesses anchor on their token's right side) */
     let rec probe = (ps: list(Piece.t), ~facing: Direction.t, ~adjacent) =>

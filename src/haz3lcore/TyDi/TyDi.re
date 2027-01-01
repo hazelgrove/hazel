@@ -70,9 +70,9 @@ let tuple_position = (z: Zipper.t) => {
     | None => z.relatives.siblings
     };
   switch (Siblings.shapes(siblings)) {
-  | (Concave(left), Concave(right)) =>
+  | (Concave(left) as left_shape, Concave(right)) =>
     let label =
-      Precedence.right_takes_operand(~left, ~right=Precedence.lab)
+      Segment.label_fits_after(left_shape)
       && Precedence.compare(Precedence.lab, right) > 0;
     let comma =
       Precedence.compare(left, Precedence.comma) < 0

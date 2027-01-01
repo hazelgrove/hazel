@@ -46,12 +46,8 @@ let rec apply_unknown_args = (ty: Typ.t, kind: TypKind.t): Typ.t =>
   switch (kind) {
   | Arrow(params, result) =>
     let arg =
-      switch (
-        List.map(params, ~f=_ => (Unknown(Internal): Typ.term) |> Typ.temp)
-      ) {
-      | [arg] => arg
-      | args => TypTuple(args) |> Typ.temp
-      };
+      List.map(params, ~f=_ => (Unknown(Internal): Typ.term) |> Typ.temp)
+      |> Typ.argument_group;
     apply_unknown_args(TypParamAp(ty, arg) |> Typ.temp, result);
   | Type
   | Unknown => ty
