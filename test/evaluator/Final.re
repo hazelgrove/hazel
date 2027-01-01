@@ -735,6 +735,8 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
             | _ => false,
           ) =>
       Some(Marked)
+    /* Only tuples and lists support nonempty selections. Other receivers fail
+       that demand or are themselves indeterminate. */
     | (Many(_), _) => Option.first_some(why, failed)
     | (Label(_), ListLit(_)) => stuck()
     /* No other value supports projection. */
