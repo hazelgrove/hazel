@@ -639,18 +639,104 @@ module Update = {
     )
     |> Updated.return(
          ~scroll=Never,
-         /* The sample menu lives entirely in the view. Opening it
-            changes neither the program nor the owner of a measurement. */
+         /* The sample menu and stepper settings modal live purely in the view:
+            toggling them changes neither the program nor a drawer's measured
+            height, and does not enter undo history. */
          ~is_edit=
            switch (action) {
-           | SampleStickyInPlace => false
-           | _ => true
+           | SampleStickyInPlace
+           | Evaluation(ShowSettings) => false
+           | Evaluation(
+               ShowRecord | ForceShowRecord | EnableProof | ShowCaseClauses |
+               ShowFnBodies |
+               ShowAscriptionSteps |
+               ShowAscriptions |
+               ShowCaseSteps |
+               ShowFixpoints |
+               ShowLookups |
+               ShowFilters |
+               ShowHiddenSteps |
+               ProjectTables,
+             )
+           | Captions
+           | SecondaryIcons
+           | Statics
+           | Dynamics
+           | ProbeAll
+           | AutoReindent
+           | FormatShortcut(_)
+           | SelectionChunkiness
+           | Assist
+           | Elaborate
+           | Benchmark
+           | ContextInspector
+           | InstructorMode
+           | ShowLogPanel
+           | ShowDebugPanel
+           | Sidebar(_)
+           | ExplainThis(_)
+           | DisplayWarnings
+           | ShowImplicitQuantifiers
+           | FlipAnimations
+           | CompletionDisplay(_)
+           | AutoprobeMode
+           | SetAutoprobe(_)
+           | ToggleLineNumbers
+           | ToggleRelativeLineNumbers
+           | CapUndoStack
+           | ShowRowLines
+           | ShowIncrementalDeco
+           | SetShortcutOverrides(_)
+           | SimpleIndication
+           | TailProbe => true
            },
          ~historic=
            switch (action) {
            | SampleStickyInPlace
            | Evaluation(ShowSettings) => false
-           | _ => true
+           | Evaluation(
+               ShowRecord | ForceShowRecord | EnableProof | ShowCaseClauses |
+               ShowFnBodies |
+               ShowAscriptionSteps |
+               ShowAscriptions |
+               ShowCaseSteps |
+               ShowFixpoints |
+               ShowLookups |
+               ShowFilters |
+               ShowHiddenSteps |
+               ProjectTables,
+             )
+           | Captions
+           | SecondaryIcons
+           | Statics
+           | Dynamics
+           | ProbeAll
+           | AutoReindent
+           | FormatShortcut(_)
+           | SelectionChunkiness
+           | Assist
+           | Elaborate
+           | Benchmark
+           | ContextInspector
+           | InstructorMode
+           | ShowLogPanel
+           | ShowDebugPanel
+           | Sidebar(_)
+           | ExplainThis(_)
+           | DisplayWarnings
+           | ShowImplicitQuantifiers
+           | FlipAnimations
+           | CompletionDisplay(_)
+           | AutoprobeMode
+           | SetAutoprobe(_)
+           | ToggleLineNumbers
+           | ToggleRelativeLineNumbers
+           | CapUndoStack
+           | ShowRowLines
+           | ShowIncrementalDeco
+           | SetShortcutOverrides(_)
+           | SimpleIndication
+           | TailProbe => true
            },
        );
   };
