@@ -5352,6 +5352,8 @@ and uexp_to_info_map_core =
               ty_p: ty,
               own_ty: ty,
             }
+          /* Only a variable binds the entire declared value to one name. Other
+             patterns keep the types inferred for their parts. */
           | _ => b
           };
         let (f, m) =
