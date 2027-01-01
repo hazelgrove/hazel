@@ -114,6 +114,16 @@ y|},
    gets none from the type (2782/F108). */
 let label_tests = [
   cast_case(
+    "a mismatched label stops the cast at the argument tuple",
+    ~expect="(x=1, 2):(y=Int, Int)",
+    "let v : ? = (x=1, 2) in let h = fun (p : (y=Int, Int)) -> p in h(v)",
+  ),
+  cast_case(
+    "a mismatched label stops the cast at the tuple inside the list",
+    ~expect="[(a=1, b=2):(a=Int, c=Int)]",
+    "let v : ? = [(a=1, b=2)] in let h = fun (xs : [(a=Int, c=Int)]) -> xs in h(v)",
+  ),
+  cast_case(
     "a cast to a tuple type with a different label fails",
     ~expect="(a=2):(b=Int)",
     "let f = fun (x : (b=Int)) -> x in f((a=2) : ?)",
