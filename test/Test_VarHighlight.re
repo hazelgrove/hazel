@@ -1367,6 +1367,45 @@ let recursive_label =
     },
   );
 
+/* Giving a parameter more labels does not change which written name
+   its uses or the unused warning point to. */
+let lifted_sites =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=50,
+    "nested labels keep references and warnings at the written parameter",
+    QCheck.pair(QCheck.int_range(2, 5), QCheck.int_range(0, 4)),
+    ((depth, uses)) => {
+      let ty =
+        List.fold(List.init(depth, ~f=Fn.id), ~init="Int", ~f=(ty, _) =>
+          "(x=" ++ ty ++ ")"
+        );
+      let body =
+        uses == 0
+          ? "0" : String.concat(~sep=" + ", List.init(uses, ~f=_ => "x"));
+      let text = "let _ : " ++ ty ++ " -> Int = fun x -> " ++ body ++ " in 0";
+      let exp = parse_exp(text);
+      let m = statics(exp);
+      let binder = Test_Statics_Prelude.written_parameter_id(exp);
+      let at_binder =
+        highlight_ids(m, Option.value_exn(Statics.Map.lookup(binder, m)));
+      let refs = find_var_refs(m, "x");
+      let unused = Test_UnusedWarnings.unused_by((id, _) => id, m);
+      List.equal(Id.equal, unused, uses == 0 ? [binder] : [])
+      && List.length(refs) == uses
+      && List.for_all(refs, ~f=((id, info)) =>
+           Option.equal(
+             Id.equal,
+             Statics.Map.binding_site_of(m, info),
+             Some(binder),
+           )
+           && has_id(highlight_ids(m, info), binder)
+           && has_id(at_binder, id)
+         )
+      || QCheck.Test.fail_reportf("wrong parameter site in %s", text);
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
@@ -1487,5 +1526,6 @@ let tests = (
     test_sig_literal_projection_label_highlight,
     test_projection_label_disambiguates_module_and_type,
     test_sig_module_binder_highlights_projection_label,
-  ],
+  ]
+  @ lifted_sites,
 );
