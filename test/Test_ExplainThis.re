@@ -2034,71 +2034,73 @@ let let_sidebar = () => {
       },
     )
     |> HoverNode.unsafe_convert_exn;
-  (node, d, injected);
+  Alcotest.(check(int))("colored pieces", 3, List.length(d.colorings));
+  let colors = ET.color_map_of(~globals, Doc(d));
+  let links =
+    List.map(
+      d.colorings,
+      ~f=((_, id)) => {
+        let (color, _) = Web.ColorSteps.get_color(id, colors);
+        let select = selector => HoverNode.select_first_exn(node, ~selector);
+        let piece =
+          select(".syntactic-form svg.highlight-code-" ++ color ++ " > path");
+        let prose = select(".explanation-contents .highlight-" ++ color);
+        (color, id, piece, prose);
+      },
+    );
+  (links, injected);
 };
 
-/* A link's term stays highlighted until both the pointer and the focus have
-   left the link, in whatever order they come and go. */
+/* The last link entered wins. When either input leaves, only the
+   other input can still have a target, possibly on a different link. */
 let link_highlight_law =
   QuickAndSlow.law(
     ~quick=20,
     ~count=200,
-    "a link is highlighted while the pointer or the focus is on it",
-    QCheck.pair(QCheck.bool, QCheck.list_small(QCheck.bool)),
-    ((in_diagram, moves)) => {
-      let (node, _, injected) = let_sidebar();
-      let link =
-        HoverNode.select_first_exn(
-          node,
-          ~selector=
-            in_diagram
-              ? ".syntactic-form svg > path"
-              : ".explanation-contents .clickable",
+    "leaving a link restores the term under the other input",
+    QCheck.(list_small(pair(bool, int_bound(5)))),
+    moves => {
+      let (pairs, injected) = let_sidebar();
+      let links =
+        List.concat_map(pairs, ~f=((_, id, piece, prose)) =>
+          [(piece, id), (prose, id)]
         );
       let trigger = watch_highlight(injected);
-      let _: (bool, bool) =
-        List.fold(
-          moves,
-          ~init=(false, false),
-          ~f=((hovered, focused), of_pointer) => {
-            let (hovered, focused) =
-              of_pointer ? (!hovered, focused) : (hovered, !focused);
-            let active =
-              trigger(
-                link,
-                switch (of_pointer, hovered, focused) {
-                | (true, true, _) => "onmouseenter"
-                | (true, false, _) => "onmouseleave"
-                | (false, _, true) => "onfocus"
-                | (false, _, false) => "onblur"
-                },
-              );
-            Alcotest.(check(bool))(
-              "highlighted",
-              hovered || focused,
-              Option.is_some(active),
+      let term = Alcotest.(option(testable(Id.pp, Id.equal)));
+      let pointer = ref(None);
+      let focus = ref(None);
+      List.iter(
+        moves,
+        ~f=((of_pointer, index)) => {
+          let (current, other, enter, leave) =
+            of_pointer
+              ? (pointer, focus, "onmouseenter", "onmouseleave")
+              : (focus, pointer, "onfocus", "onblur");
+          switch (current^) {
+          | None =>
+            let (link, id) = List.nth_exn(links, index);
+            Alcotest.check(term, enter, Some(id), trigger(link, enter));
+            current := Some((link, id));
+          | Some((link, _)) =>
+            Alcotest.check(
+              term,
+              leave,
+              Option.map(other^, ~f=snd),
+              trigger(link, leave),
             );
-            (hovered, focused);
-          },
-        );
+            current := None;
+          };
+        },
+      );
       true;
     },
   );
 
 let syntax_form_hover = () => {
-  let (node, d, injected) = let_sidebar();
-  Alcotest.(check(int))("colored pieces", 3, List.length(d.colorings));
-  let colors = ET.color_map_of(~globals, Doc(d));
+  let (pairs, injected) = let_sidebar();
   List.iter(
-    d.colorings,
-    ~f=((_, id)) => {
-      let (color, _) = Web.ColorSteps.get_color(id, colors);
-      let piece =
-        HoverNode.select_first_exn(
-          node,
-          ~selector=
-            ".syntactic-form svg.highlight-code-" ++ color ++ " > path",
-        );
+    pairs,
+    ~f=((color, id, piece, _)) => {
       let check_events = (events, expected) => {
         injected := [];
         List.iter(events, ~f=event_name =>
