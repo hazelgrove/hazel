@@ -326,8 +326,6 @@ let menhir_read = (text: string): option(Exp.t) =>
    Keep every parameter and annotation, in the order of appliedMPat. */
 let for_printing = (e: Exp.t): Exp.t =>
   Exp.map_term(
-    /* An arbitrary term standing for a name needs the parentheses
-       of a selection to be expressible in the grammar. */
     ~f_exp=
       (continue, e) => {
         let e: Exp.t = continue(e);
@@ -336,6 +334,8 @@ let for_printing = (e: Exp.t): Exp.t =>
             ...e,
             term: Dot(receiver, Fresh.Label.many([l])),
           }
+        /* Only a lone expression guest needs selection parentheses to be
+           expressible in the grammar. Keep every other form as drawn. */
         | _ => e
         };
       },
