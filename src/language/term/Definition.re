@@ -1029,6 +1029,8 @@ and arguments
       | (None, Entries(_)) =>
         switch (head_of(s, TupleEntry.value(e))) {
         | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, part)
+        /* Only a product head supplies types in entry order. Without them
+           we cannot reconstruct a tuple. */
         | _ => None
         }
       | _ => None
