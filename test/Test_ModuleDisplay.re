@@ -263,7 +263,10 @@ let law = {
       if (left == 0) {
         QCheck.Test.fail_report("The stepper did not finish");
       };
-      visit(e);
+      /* Every step is read back in a full run, and every third in a quick one. */
+      if (!QuickAndSlow.is_quick_run || left % 3 == 0) {
+        visit(e);
+      };
       let next = after_steps(1, e);
       if (!phys_equal(next, e)) {
         QuickAndSlow.reach(stepped);
