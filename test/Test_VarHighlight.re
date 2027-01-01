@@ -1379,11 +1379,7 @@ let tests = (
         let exp = parse_exp("let f : (x=Int) -> Int = fun x -> x in f(1)");
         let m = statics(exp);
         let (use_id, use) = first("x reference", find_var_refs(m, "x"));
-        let binder =
-          switch (exp.term) {
-          | Let(_, { term: Fun(p, _, _, _), _ }, _) => Pat.rep_id(p)
-          | _ => fail("expected a function binding")
-          };
+        let binder = Test_Statics_Prelude.written_parameter_id(exp);
         let info = Option.value_exn(Statics.Map.lookup(binder, m));
         check(
           option(string),
