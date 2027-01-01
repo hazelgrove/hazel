@@ -623,7 +623,9 @@ let inferred_label = (field: t('ty), entry: t('e)): option(Label.t) =>
   | (Labeled(_, { term: Label(_) | EmptyHole, _ } as l, _), Unlabeled(_))
       when !implicit_label(field) =>
     Some(Label.for_type(l))
-  | _ => None
+  | (Labeled(_) | Unlabeled(_), Labeled(_))
+  | (Unlabeled(_), Unlabeled(_))
+  | (Labeled(_), Unlabeled(_)) => None
   };
 
 /* known_label_name in the shape LabeledTuple's helpers take */
