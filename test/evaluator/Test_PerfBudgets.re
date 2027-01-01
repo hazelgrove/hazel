@@ -1105,7 +1105,11 @@ let pasted = (name, ~sizes=[20, 80], ~budget, text) =>
         Printf.sprintf("%s, %d lines", name, n),
         ~what=Tiles,
         ~budget=budget(n),
-        tiles_remolded(~before="", ~after="", [Paste(text(n))]),
+        counted_in(
+          Haz3lcore.Segment.tiles_remolded,
+          Haz3lcore.Zipper.init(),
+          [Paste(text(n))],
+        ),
       )
     )
   );

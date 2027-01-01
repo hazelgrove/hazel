@@ -657,11 +657,6 @@ let log_projector = (pr: Base.projector): unit => {
   projector_list := [pr.id, ...projector_list^];
 };
 
-/* Convert IdTagged secondary to ConstructorMap secondary.
-   Both use the same Secondary.t type, so this is just a type cast. */
-let to_variant_secondary =
-    (sec: IdTagged.IdTag.secondary_runs): ConstructorMap.secondary_runs => sec;
-
 /* A constructor's payload whose `)` is still to be typed carries the parens'
    mask, so that the application prints without one: a variant has no place for
    it. */
@@ -674,28 +669,31 @@ let closed_later =
   },
 };
 
+/* Collapsing a constructor application leaves no separate term for the
+   name. Its trailing spaces and comments belong just before the argument. */
+let applied_variant =
+    (ctr, name: IdTagged.IdTag.t, app: IdTagged.IdTag.t, payload) =>
+  ConstructorMap.Variant(
+    TyVar.written(ctr),
+    {
+      ids: name.ids @ app.ids,
+      secondary: (fst(name.secondary), snd(app.secondary)),
+      before_argument: snd(name.secondary),
+    },
+    Some(payload),
+  );
+
 let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
   fun
   | { term: Var(ctr), annotation: { ids, secondary, _ } } =>
     Variant(
       TyVar.written(ctr),
-      {
-        ids,
-        secondary: to_variant_secondary(secondary),
-      },
+      ConstructorMap.mk_variant_ann(~ids, ~secondary, ()),
       None,
     )
   | {
-      term:
-        TypParamAp(
-          {
-            term: Var(ctr),
-            annotation: { ids: ids_ctr, secondary: (inner_before, _), _ },
-          },
-          u,
-        ),
-      annotation:
-        { ids: ids_ap, secondary: (_, outer_after), incomplete, _ },
+      term: TypParamAp({ term: Var(ctr), annotation: name }, u),
+      annotation: app,
     } => {
       /* `Cons(a, b)` in a sum-type position is a *constructor variant* with
          a tuple payload, not a type-level multi-argument application. The
@@ -738,30 +736,16 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
           payload;
         | None => u
         };
-      Variant(
-        TyVar.written(ctr),
-        {
-          ids: ids_ctr @ ids_ap,
-          secondary: (inner_before, outer_after),
-        },
-        Some(closed_later(payload, incomplete)),
-      );
+      applied_variant(ctr, name, app, closed_later(payload, app.incomplete));
     }
-  /* Constructor applications in sum type definitions are implemented as having type sort;
-     until they are reimplemented as their own sort, we must prevent these from being parsed
-     into types, where they can go on to mess with statics. So typ_term reads one as a hole
-     of the constructor and its parenthesized argument (its Post case), and it is recognized
-     here, when a sum type definition is parsed. */
+  /* A stranded argument leaves a hole with the name and the
+     parenthesized argument as its two pieces (typ_term, Post). */
   | {
       term:
         Unknown(
           Hole(
             MultiHole([
-              Typ({
-                term: Var(ctr),
-                annotation:
-                  { ids: ids_ctr, secondary: (inner_before, _), _ },
-              }),
+              Typ({ term: Var(ctr), annotation: name }),
               Typ({
                 term: Parens(u),
                 annotation: { incomplete, _ } as parens,
@@ -769,21 +753,12 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
             ]),
           ),
         ),
-      annotation: { ids: [ap_id], secondary: (_, outer_after), _ },
+      annotation: { ids: [_], _ } as app,
     }
       /* Only a postfix keeps the opening token. In `A === (Int)` the parens
          belong to the right operand and the operator must survive. */
       when IdTagged.IdTag.is_hole_parens(parens) =>
-    /* For constructor applications, use the inner before (constructor's leading space)
-       and outer after (trailing space on the whole application) for round-tripping. */
-    Variant(
-      TyVar.written(ctr),
-      {
-        ids: ids_ctr @ [ap_id],
-        secondary: (inner_before, outer_after),
-      },
-      Some(closed_later(u, incomplete)),
-    )
+    applied_variant(ctr, name, app, closed_later(u, incomplete))
   /* Only a name or its application declares a constructor. Keep any
      other entry intact for the diagnostic and for printing. */
   | t => BadEntry(t);
@@ -2354,24 +2329,15 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     ret(Poly(binder_of_tpat(tpat), t))
   | Pre(([(_id, (F(Compound(Rec)), [TPat(tpat)]))], []), Typ(t)) =>
     ret(Rec(tpat, t))
-  /* `Void` is the empty sum as an atom, not a `+ A + B` tail to splice:
-     `+ Void` is one bad entry, as Menhir reads it. */
-  | Pre(
-      tiles,
-      Typ({ term: Sum([_, ..._] as t0), annotation: { ids, _ } }),
-    ) as tm =>
-    /* Case for leading prefix + preceeding a sum */
-    switch (tiles) {
-    | ([(_, (F(Compound(SumSingle)), []))], []) =>
+  | Pre(([(_, (F(Compound(SumSingle)), []))], []), Typ(t)) =>
+    /* Only a bare sum can absorb the prefix. In `+ + A` the inner sum
+       already has its plus, so it is a bad entry, as is `Void`. */
+    switch (t.term) {
+    | Sum([_, ..._] as entries) when !Equality.has_leading_plus(t) =>
+      let ids = IdTagged.ids(t);
       adopted_ids := ids @ adopted_ids^;
-      (Sum(t0), ids);
-    | _ => ret(hole(tm))
-    }
-  | Pre(tiles, Typ(t)) as tm =>
-    switch (tiles) {
-    | ([(_, (F(Compound(SumSingle)), []))], []) =>
-      ret(Sum([parse_sum_term(t)]))
-    | _ => ret(hole(tm))
+      (Sum(entries), ids);
+    | _ => ret(Sum([parse_sum_term(t)]))
     }
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>
     /* as in exp_term */
