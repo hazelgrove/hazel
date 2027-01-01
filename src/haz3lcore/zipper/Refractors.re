@@ -118,12 +118,14 @@ let init = {
   line_edited: false,
 };
 
-let kind_at = (id: Id.t, refractors: t): option(ProjectorCore.Kind.t) =>
+let entry_at = (id: Id.t, refractors: t): option(entry) =>
   Option.first_some(
     List.Assoc.find(refractors.manuals, id, ~equal=Id.equal),
     Id.Map.find(refractors.multis.ephemerals, id),
-  )
-  |> Option.map(~f=(entry: entry) => entry.kind);
+  );
+
+let kind_at = (id: Id.t, refractors: t): option(ProjectorCore.Kind.t) =>
+  entry_at(id, refractors) |> Option.map(~f=(entry: entry) => entry.kind);
 
 /* Whether the probe on this term takes part in choosing the sample focus.
  * Every automatic choice of a call asks this, or draws from

@@ -11,6 +11,7 @@ module Model: {
     targets: Language.Sample.targets,
     probes: Language.Sample.Map.t,
     stopped_early: bool,
+    outdated: bool,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {

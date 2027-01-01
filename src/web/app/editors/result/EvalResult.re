@@ -22,6 +22,9 @@ module Model = {
     targets: Sample.targets,
     probes: Sample.Map.t,
     stopped_early: bool,
+    /* The program has changed since: its samples can still be shown, but
+       not together with an expression of the present program. */
+    outdated: bool,
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -99,6 +102,7 @@ module Model = {
       Some({
         outcome: Ok(result),
         stopped_early,
+        outdated: false,
         targets,
         probes,
       });
@@ -106,6 +110,7 @@ module Model = {
       Some({
         outcome: Error(err),
         stopped_early: false,
+        outdated: false,
         targets,
         probes,
       })
@@ -158,6 +163,30 @@ module Model = {
       Id.Map.set(probes, ~key=id, ~data=Id.Map.find_exn(last.probes, id))
     | _ => probes
     };
+
+  /* Those of the samples shown at a site that belong to the present program.
+     While it runs, a site can show what the last run, or one that was
+     given up, left there. */
+  let present_samples =
+      (
+        ~settled: option(settled),
+        ~streaming: bool,
+        result: ProgramResult.t(ProgramResult.inner),
+        probes: Sample.Map.t,
+        site: Id.t,
+      )
+      : option(list(Sample.t)) => {
+    let samples = Id.Map.find(probes, site);
+    switch (result, settled) {
+    | (ResultOk(_), _) => samples
+    | (ResultFail(_), _) => None
+    | (ResultPending(_), Some(last))
+        when
+          Option.equal(phys_equal, samples, Id.Map.find(last.probes, site)) =>
+      last.outdated ? None : samples
+    | (ResultPending(_), _) => streaming ? samples : None
+    };
+  };
 
   /* a finished run that never reached the program's last line: the ⇓
      probe ([tail]) got no value, so its drawer shows how far the program
@@ -420,6 +449,15 @@ module Update = {
     let abandoned =
       Option.is_none(statics.catch_up)
       && Option.exists(asked, ~f=WorkerClient.abandoned);
+    let settled =
+      Calc.is_new(elab)
+        ? Option.map(settled, ~f=(s: Model.settled) =>
+            {
+              ...s,
+              outdated: true,
+            }
+          )
+        : settled;
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -725,6 +763,13 @@ module Update = {
       | NewValue(_)
       | OldValue(_) => settled
       };
+    let present_samples =
+      Model.present_samples(
+        ~settled=settled',
+        ~streaming=Option.is_some(Calc.get_value(streaming_state)),
+        Calc.get_value(result),
+        probes,
+      );
     (
       {
         cached_settings: settings |> Calc.save,
@@ -743,7 +788,13 @@ module Update = {
           ProbeSteps.calculate(
             ~settings,
             ~info_map=Calc.get_value(statics).info_map,
-            ~dynamics=probes,
+            ~samples=present_samples,
+            ~pending=
+              switch (Calc.get_value(result)) {
+              | ResultPending(_) => true
+              | ResultOk(_)
+              | ResultFail(_) => false
+              },
             ~stepping,
             probe_steps,
           ),

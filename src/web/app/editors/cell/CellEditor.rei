@@ -14,6 +14,9 @@ module Model: {
   let unpersist: (~settings: 'a=?, persistent) => t;
   let from_persistent_zipper:
     (~root: Language.Sort.t, Haz3lcore.PersistentZipper.t) => persistent;
+  /* The cell with its editor as an exercise mode stores it. The open drawers
+     and their heights are the cell's, not the stored editor's. */
+  let with_editor: (Haz3lcore.Editor.t, t) => t;
   let mounted_proofs: t => list(Util.Id.t);
   let to_string: t => string;
 };

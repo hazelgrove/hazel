@@ -235,7 +235,7 @@ let make_box: Js.Unsafe.any =
         return box.value && s.includes(".program-value") ? value : null;
       };
       box.querySelectorAll = s => {
-        const el = s==='.offside-wrapper'?offside:s==='.below-wrapper:not(.program-value)'?stripe:null;
+        const el = s==='.offside-wrapper'?offside:s.split(', ').includes('.below-wrapper:not(.program-value)')?stripe:null;
         if (box.live && s.includes("> .live-offside > *"))
           return {length:1,item:()=>content};
         return {length:box.present && el?1:0, item:()=>el};

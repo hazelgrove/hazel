@@ -354,6 +354,43 @@ let no_arms = () => {
   );
 };
 
+/* In the simplified style the indicated term has one arm. The ⇓ probe
+   draws none of its own, so the term keeps the arm it has without it. */
+let simple_arm = () => {
+  let arm = (z: Zipper.t) => {
+    let (_, syntax) = analysed(z);
+    Web.Arms.Indicated.term(
+      ~simple_indication=true,
+      ~font_metrics=Web.FontMetrics.init,
+      ~syntax,
+      ~completion=Web.Arms.lazy_completion(z),
+      z,
+    )
+    |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+    |> Virtual_dom_test_helpers.Node_helpers.select(
+         ~selector=".indication path",
+       )
+    |> List.length;
+  };
+  let src = "let x = 1 in\nx";
+  let plain = arm(zipper(src));
+  let (on, tail) = tail_on(src);
+  check(bool, "an arm without ⇓", true, plain > 0);
+  check(int, "the same with ⇓", plain, arm(on));
+  check(
+    int,
+    "made manual",
+    plain,
+    arm(ProbePerform.promote_to_manual(tail, on)),
+  );
+  check(
+    int,
+    "a manual probe draws its own",
+    0,
+    arm(zipper("let x = 1 in\n^^probe(x)")),
+  );
+};
+
 /* the program's drawer is drawn after the program and reserves no rows,
    so toggling ⇓ never moves the code */
 let reserves_nothing = () => {
@@ -557,5 +594,6 @@ let tests = (
     test_case("a remade entry is a drawer", `Quick, remade_drawer),
     test_case("its projector is told", `Quick, projector_flag),
     test_case("no arms on the code", `Quick, no_arms),
+    test_case("the last term's own arm", `Quick, simple_arm),
   ],
 );

@@ -450,6 +450,38 @@ module Drawn = {
     );
   };
 
+  /* Switching ⇓ moves the same sample even if the model, call and
+     source caret do not change between frames. */
+  let switch_pin = () => {
+    module Cache = Web.ProjectorView.ViewCache;
+    let (z, id) = Test_TailProbe.tail_on("1");
+    let (_, inline) = Test_ProbeDrawer.inline_pin();
+    let model = inline |> ProbeProj.M.sexp_of_model |> Sexplib.Sexp.to_string;
+    let off = Zipper.add_manual(~model, id, Probe, z) |> start;
+    let frame = ce => {
+      Cache.new_frame();
+      view(ce);
+    };
+    let check_inline = ce =>
+      Alcotest.(
+        check(
+          int,
+          "one inline sample while off",
+          1,
+          Test_ProbeDrawer.count(frame(ce), ".offside-wrapper .sample"),
+        )
+      );
+    Exn.protect(
+      ~finally=Cache.clear,
+      ~f=() => {
+        check_inline(off);
+        let on = calc(~tail_probe=true, off);
+        check_value(~node=frame(on), "1", on);
+        check_inline(calc(on));
+      },
+    );
+  };
+
   let displayed_value = src => {
     let ce =
       C.Model.mk(Editor.Model.mk(Test_TailProbe.zipper(src), ~root=Exp))
@@ -1420,6 +1452,97 @@ module Replay = {
       );
     });
 
+  let drawn = (m, selector) =>
+    List.length(Drawn.H.select(Drawn.view(cell(m)), ~selector));
+
+  /* After an edit the drawer still shows the last run's value. Its
+     expression is gone, so the steps wait for the new run. */
+  let steps_after_edit = () =>
+    with_worker((calc, complete, _) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let start =
+        calc(~edited=false, two(bare("let x = 2 in\nx + 1"), bare("2")));
+      let at = next(next(start, complete()), Test_Undo.edit(Move(End)));
+      let sent =
+        calc(~edited=true, Test_Undo.apply(at, Test_Undo.insert("0")));
+      require(
+        "the value of 2 + 1 is still there",
+        drawn(sent, ".program-value .sample") == 1,
+      );
+      let tail =
+        Option.value_exn(
+          cell(sent).editor.editor.state.zipper.refractors.tail_target,
+        );
+      let span = Option.value_exn(Drawn.sample(cell(sent), tail));
+      let opened = next(sent, Test_Undo.edit(Probe(ShowSteps(span))));
+      Alcotest.(
+        check(int, "no steps yet", 0, drawn(opened, ".steps-drawer"))
+      );
+      let answered = next(opened, complete());
+      let ps = Option.value_exn(cell(answered).result.probe_steps);
+      let (v, _) =
+        Language.Evaluator.evaluate(
+          ~env=Language.Builtins.env_init,
+          Option.value_exn(ps.exp),
+        );
+      require(
+        "then the steps of x + 10",
+        Language.Exp.fast_equal(
+          v,
+          List.hd_exn(
+            Id.Map.find_exn(
+              EvalResult.Model.dynamics(cell(answered).result),
+              tail,
+            ),
+          ).
+            value,
+        ),
+      );
+    });
+
+  /* The steps stay while the same program runs again, and give way to
+     the error of a run that fails. */
+  let steps_after_failure = () =>
+    with_worker((calc, complete, receive) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let start =
+        calc(~edited=false, two(bare("let x = 2 in\nx + 1"), bare("2")));
+      let ready = next(start, complete());
+      let tail =
+        Option.value_exn(
+          cell(ready).editor.editor.state.zipper.refractors.tail_target,
+        );
+      let span = Option.value_exn(Drawn.sample(cell(ready), tail));
+      let opened = next(ready, Test_Undo.edit(Probe(ShowSteps(span))));
+      let shown = next(opened, complete());
+      let steps = (label, n, m) =>
+        Alcotest.(check(int, label, n, drawn(m, ".steps-drawer")));
+      steps("open", 1, shown);
+      let z = cell(shown).editor.editor.state.zipper;
+      let x =
+        List.find_exn(Fuzz.drawer_sites(z), ~f=id => !Id.equal(id, tail));
+      let again =
+        next(
+          next(shown, Test_Undo.edit(Move(Goal(TileId(x))))),
+          Test_Undo.edit(Probe(ToggleManual)),
+        );
+      require(
+        "another probe needs another run",
+        EvalResult.Model.eval_is_pending(cell(again).result),
+      );
+      steps("open while it runs", 1, again);
+      let failed = next(again, List.hd_exn(receive(~timeout=true, false)));
+      steps("closed by the failure", 0, failed);
+      Alcotest.(
+        check(
+          int,
+          "the error is there",
+          1,
+          drawn(failed, ".program-value .value-stopped-error"),
+        )
+      );
+    });
+
   let proof_count = (label, expected, m) => {
     let html =
       CellEditor.View.dynamics(~tail=true, cell(m))
@@ -2075,6 +2198,56 @@ let sticky = () => {
   );
 };
 
+/* Evaluation turned off hides the steps, as it does the proofs. They are
+   where they were when it is turned on again. */
+let evaluation_off = () => {
+  let z = Test_ProbeSteps.parsed();
+  let opened = Drawn.show(Test_ProbeSteps.span(z), Drawn.start(z));
+  let stepped =
+    Drawn.calc(
+      ~edited=false,
+      Drawn.update(
+        ResultAction(ProbeStepperAction(StepForward(0))),
+        opened,
+      ),
+    );
+  let calc = dynamics =>
+    Web.CellEditor.Update.calculate(
+      ~settings={
+        ...Language.CoreSettings.on,
+        dynamics,
+      },
+      ~drawers=true,
+      ~is_edited=false,
+      ~statics_mode=Force,
+      ~queue_worker=None,
+      ~stitch=Fn.id,
+    );
+  let steps = (label, n, ce) =>
+    Alcotest.(
+      check(
+        int,
+        label,
+        n,
+        List.length(
+          Drawn.H.select(Drawn.view(ce), ~selector=".steps-drawer"),
+        ),
+      )
+    );
+  let rows = (ce: Drawn.C.Model.t) =>
+    Web.ProbeSteps.rows(
+      ~settings=Language.CoreSettings.on,
+      Option.value_exn(ce.result.probe_steps),
+    );
+  steps("open", 1, stepped);
+  let off = calc(false, stepped);
+  steps("evaluation off", 0, off);
+  Drawn.inspect(off);
+  let on = calc(true, off);
+  steps("on again", 1, on);
+  Alcotest.(check(int, "the steps taken", rows(stepped), rows(on)));
+};
+
 /* A measurement made before close cannot size a subsequent opening. */
 let reopened_call = () => {
   let (ce, span) = Drawn.call(("1", 1, 0));
@@ -2261,6 +2434,21 @@ let tests = (
       Replay.cancelled,
     ),
     Alcotest.test_case(
+      "steps opened on the value of 2 + 1 wait for the run of 2 + 10",
+      `Quick,
+      Replay.steps_after_edit,
+    ),
+    Alcotest.test_case(
+      "a run that fails replaces open steps with its error",
+      `Quick,
+      Replay.steps_after_failure,
+    ),
+    Alcotest.test_case(
+      "turning evaluation off hides steps and keeps them",
+      `Quick,
+      evaluation_off,
+    ),
+    Alcotest.test_case(
       "reopen a call before its height arrives",
       `Quick,
       reopened_call,
@@ -2405,6 +2593,11 @@ let tests = (
       "Ctrl+Up from 1 keeps the value of 12",
       `Quick,
       Replay.leave_value("ArrowUp", true),
+    ),
+    Alcotest.test_case(
+      "the same pin switches between inline and final",
+      `Quick,
+      Drawn.switch_pin,
     ),
   ],
 );

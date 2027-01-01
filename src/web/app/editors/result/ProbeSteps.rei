@@ -17,7 +17,7 @@ let targets:
 let closed_exp:
   (
     ~info_map: Language.Statics.Map.t,
-    ~dynamics: Language.Dynamics.Map.t,
+    ~samples: Util.Id.t => option(list(Language.Sample.t)),
     Language.Sample.span_ref
   ) =>
   option(Language.Exp.t);
@@ -27,7 +27,10 @@ let calculate:
   (
     ~settings: Util.Calc.t(Language.CoreSettings.t),
     ~info_map: Language.Statics.Map.t,
-    ~dynamics: Language.Dynamics.Map.t,
+    /* of the program that [info_map] describes */
+    ~samples: Util.Id.t => option(list(Language.Sample.t)),
+    /* whether its run is still under way */
+    ~pending: bool,
     ~stepping: option(Language.Sample.span_ref),
     option(t)
   ) =>

@@ -223,7 +223,7 @@ let retakes = z => {
     let exp =
       Web.ProbeSteps.closed_exp(
         ~info_map,
-        ~dynamics=EvaluatorState.get_probes(state),
+        ~samples=Id.Map.find(EvaluatorState.get_probes(state), _),
         span(z),
       );
     (state, exp);
@@ -254,7 +254,8 @@ let stepper = (~settings=Util.Calc.NewValue(CoreSettings.on), z: Zipper.t) => {
       Web.ProbeSteps.calculate(
         ~settings,
         ~info_map,
-        ~dynamics,
+        ~samples=Id.Map.find(dynamics, _),
+        ~pending=false,
         ~stepping=Some(span(z)),
         prev,
       )
@@ -289,7 +290,7 @@ let starts = () => {
   switch (
     Web.ProbeSteps.closed_exp(
       ~info_map,
-      ~dynamics=EvaluatorState.get_probes(s),
+      ~samples=Id.Map.find(EvaluatorState.get_probes(s), _),
       span(z),
     ),
     samples(s),
@@ -313,7 +314,7 @@ let starts = () => {
     true,
     Web.ProbeSteps.closed_exp(
       ~info_map,
-      ~dynamics=EvaluatorState.get_probes(s),
+      ~samples=Id.Map.find(EvaluatorState.get_probes(s), _),
       span(z),
     )
     == None,
@@ -428,6 +429,26 @@ let incremental = () => {
     true,
     before === first_statics(again),
   );
+};
+
+/* A run under way may still come to the sample. A finished one without it
+   leaves nothing to step. */
+let sample_gone = () => {
+  let z = parsed();
+  let (info_map, _) = statics(z);
+  let after = pending =>
+    Web.ProbeSteps.calculate(
+      ~settings=Util.Calc.OldValue(CoreSettings.on),
+      ~info_map,
+      ~samples=_ => None,
+      ~pending,
+      ~stepping=Some(span(z)),
+      Some(stepper(z, None)),
+    );
+  let steps = (ps: option(Web.ProbeSteps.t)) =>
+    Option.bind(ps, ps => ps.exp) != None;
+  check(bool, "kept while it runs", true, steps(after(true)));
+  check(bool, "gone when it is over", false, steps(after(false)));
 };
 
 /* while the run that keeps function values is under way, the drawer of
@@ -560,7 +581,8 @@ let reaches = (statics: CachedStatics.t, original: EvaluatorState.t, id) => {
            Web.ProbeSteps.calculate(
              ~settings=Util.Calc.OldValue(CoreSettings.on),
              ~info_map=statics.info_map,
-             ~dynamics,
+             ~samples=Id.Map.find(dynamics, _),
+             ~pending=false,
              ~stepping=Some(Sample.ref_of_sample(sample)),
              prev,
            )
@@ -714,6 +736,7 @@ let tests = (
     test_case("rows follow history", `Quick, history_rows),
     test_case("resize a step after stepping the list", `Quick, width),
     test_case("waiting for the sample", `Quick, waits),
+    test_case("a run without the sample", `Quick, sample_gone),
     test_case("undo", `Quick, undo),
     test_case("one line", `Quick, one_line),
     test_case("passes are incremental", `Quick, incremental),
