@@ -3406,16 +3406,32 @@ module Abstract = {
   };
 
   /* After the maker is shadowed, the diagnostic can still name the family
-     at its arguments through an alias with equal type arguments. */
+     at its arguments through an alias with equal type arguments, including
+     when a module argument is narrowed by a signature view. */
   let family_alias = e => {
     let d = e.d;
     let (form, args, view, body) = hidden_family(d);
-    let owner = t => path(d, fmt("f@<%s>(1)", t));
+    let (setup, param, arg) =
+      d.shadow
+        ? (
+          "type Key={let tag:Int} in let g:poly t -> Int -> {let tag:Int; let extra:Int}=fun _ -> {let tag=1; let extra=2} in ",
+          "Key",
+          t =>
+            fmt(
+              "(g@<%s>(1):%s)",
+              t,
+              String.equal(t, "Int") ? "Key" : "{let tag:N}",
+            ),
+        )
+        : ("", "Int", _ => "1");
+    let owner = t => path(d, fmt("f@<%s>(%s)", t, arg(t)));
     let member = (t, u) => fmt("%s.F(%s)", owner(t), args(u));
     let (a, b) = d.other_first ? ("Int", "N") : ("N", "Int");
     let source =
       fmt(
-        "type N=Int in let f:poly t -> Int -> %s=fun _ -> %s in type Alias=%s in let x:%s=%s.x in let f=0 in (x:Int)",
+        "type N=Int in %slet f:poly t -> %s -> %s=fun _ -> %s in type Alias=%s in let x:%s=%s.x in let f=0 in (x:Int)",
+        setup,
+        param,
         view(form),
         body,
         member(a, b),
@@ -4615,6 +4631,7 @@ module Abstract = {
       ~aims=[
         ("inside submodules", e => !List.is_empty(e.d.inside)),
         ("multiple parameters", e => !e.d.int_),
+        ("through a signature view", e => e.d.shadow),
       ],
       "a mismatch names a hidden family through its surviving alias",
       family_alias,
