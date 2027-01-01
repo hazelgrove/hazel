@@ -1323,6 +1323,29 @@ let quick = (name, f) => test_case(name, `Quick, f);
 let tests = (
   "SaveLeft",
   [
+    quick(
+      "history after reopening a mode on another slide or lesson",
+      with_clean_store(() => {
+        let round_trip = (mode: EditorMode.t, before, after) => {
+          open Law;
+          let steps: list(Law.step) =
+            [GoToMode(mode), GoTo(0), Edit]
+            @ before
+            @ [GoTo(1), GoToMode(Scratch), GoToMode(mode)]
+            @ after;
+          ignore(Law.holds(steps));
+        };
+        List.iter(
+          EditorMode.[Documentation, Tutorial],
+          ~f=mode => {
+            /* Save the visible version before reversing direction so it
+               cannot mask a missing write of the off-screen version. */
+            round_trip(mode, [], [Undo, Save, Redo]);
+            round_trip(mode, [Undo], [Redo, Save, Undo]);
+          },
+        );
+      }),
+    ),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),

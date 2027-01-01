@@ -54,9 +54,20 @@ module Update = {
      the edit itself, even if we visit several modes before returning. */
   let other_end = (here: Model.snapshot, edit: Model.entry) =>
     switch (edit.departed) {
-    | Some(saved) when !same_mode(saved.state, here.state) => saved
-    | Some(_)
     | None => here
+    | Some(saved) =>
+      switch (
+        Editors.Model.resume(~saved=saved.state.editors, here.state.editors)
+      ) {
+      | None => saved
+      | Some(editors) => {
+          ...here,
+          state: {
+            ...here.state,
+            editors,
+          },
+        }
+      }
     };
 
   let leave =
@@ -90,7 +101,7 @@ module Update = {
     Haz3lcore.FocusEffect.restore(x.model.target.focus);
     SampleAnchor.restore_focus();
     Editors.Store.save_left(~from=here.state.editors, state.editors);
-    if (!phys_equal(here, target)) {
+    if (!same_mode(here.state, target.state)) {
       Editors.Store.save_left(~from=target.state.editors, state.editors);
     };
     /* Keep lesson bookkeeping and sample settings in sync. The snapshot

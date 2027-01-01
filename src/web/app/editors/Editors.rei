@@ -10,6 +10,9 @@ module Model: {
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
+  /* Fill unloaded editors from a saved visit at the same history position.
+     None when the live mode differs. */
+  let resume: (~saved: t, t) => option(t);
   let mode_string: t => string;
   let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;

@@ -21,6 +21,46 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
+  /* Returning to a mode reloads only the visible slide. Keep the live
+     selection and any newly opened editors, but don't let placeholders
+     erase work that a later Undo or Redo must put back in the store.
+     Both models are at the same point in history: adding, removing or
+     renaming a slide would itself have been an edit. */
+  let resume = (~saved: t, live: t): option(t) => {
+    let slides = (before: ScratchMode.Model.t, now: ScratchMode.Model.t) => {
+      ...now,
+      scratchpads:
+        List.map2_exn(before.scratchpads, now.scratchpads, ~f=(old, slide) =>
+          slide.dormant ? old : slide
+        ),
+    };
+    switch (saved, live) {
+    | (Scratch(old), Scratch(now)) => Some(Scratch(slides(old, now)))
+    | (Documentation(old), Documentation(now)) =>
+      Some(Documentation(slides(old, now)))
+    | (Tutorial(old), Tutorial(now)) =>
+      let exercises =
+        List.map2_exn(old.exercises, now.exercises, ~f=(before, lesson) =>
+          Lazy.is_val(lesson.model) ? lesson : before
+        );
+      Some(
+        Tutorial({
+          ...now,
+          exercises,
+        }),
+      );
+    | (Exercises(_), Exercises(_))
+    | (Config(_), Config(_)) => Some(live)
+    /* Each same-mode pair is handled above. A different mode can never
+       provide the editors for the saved mode. */
+    | (
+        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
+        _,
+      ) =>
+      None
+    };
+  };
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"
