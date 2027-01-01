@@ -1248,9 +1248,9 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
       "Sub-expression synthesis agrees under abstract declarations",
       src => {
         /* Each is checked as a program of its own. A quick run takes every third. */
-        let from = String.hash(src) % 3;
+        let classes = QuickAndSlow.share(~quick=1, ~key=src, [0, 1, 2]);
         check_subexp_synthesis_agrees(
-          ~only=i => !QuickAndSlow.is_quick_run || i % 3 == from,
+          ~only=i => List.mem(classes, i % 3, ~equal=Int.equal),
           Programs.parse(src),
         );
         true;
