@@ -482,8 +482,8 @@ let form = (any: Any.t): Any.t => {
    `?a`, which are not `?`, and what joins its pieces, an operator
    (`1 === 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`), and
    the `(` of a postfix `(…)` in it. A plain `?` has a token or none. */
-let equal: Equality.equality = {
-  let hole_token = (ann: IdTagged.IdTag.t) =>
+let annotation_key = (ann: IdTagged.IdTag.t) => {
+  let hole_token =
     Option.filter(ann.lexeme, ~f=lexeme =>
       IdTagged.IdTag.is_hole_parens(ann)
       || Token.is_potential_operator(lexeme)
@@ -493,12 +493,15 @@ let equal: Equality.equality = {
     );
   /* A nullary call and a call with the unit argument both carry
      an empty tuple. Its flag is the spelling the printer keeps. */
-  let same_annotation = (a, b) =>
-    Option.equal(String.equal, hole_token(a), hole_token(b))
-    && Bool.equal(
-         Id.is_nullary_ap_flag(a.ids),
-         Id.is_nullary_ap_flag(b.ids),
-       );
+  (hole_token, Id.is_nullary_ap_flag(ann.ids));
+};
+
+let equal: Equality.equality = {
+  let same_annotation = (a, b) => {
+    let (x, nullary_x) = annotation_key(a);
+    let (y, nullary_y) = annotation_key(b);
+    Option.equal(String.equal, x, y) && Bool.equal(nullary_x, nullary_y);
+  };
   let any = (a, b) =>
     Grammar.equal_any_t(same_annotation, form(a), form(b));
   {
