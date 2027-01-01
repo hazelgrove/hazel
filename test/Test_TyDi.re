@@ -1845,6 +1845,17 @@ let applied_member_tests = (
   "TyDi.MemberContext",
   [
     tydi_loaded_test(
+      ~name="A splice checks a type application with a signature argument",
+      ~code=
+        "type Candy(a) = (b=a) in type T = (a=Int, ...Can¦({ let x : Int })) in 1",
+      ~expect=Some("dy"),
+    ),
+    tydi_loaded_test(
+      ~name="A projection can read the signature returned by an identity type",
+      ~code="type Candy(a) = a in type T = Can¦({ let x : Int })..x in 1",
+      ~expect=Some("dy"),
+    ),
+    tydi_loaded_test(
       ~name="A plain member type cannot take an argument",
       ~code=
         "module M = { type Pair = Int; type Param(a) = [a] } in let x : M.Pa¦(Int)",

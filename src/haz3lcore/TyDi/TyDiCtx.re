@@ -404,8 +404,11 @@ let type_application =
         )
           when Id.equal(Typ.rep_id(fn), child_id) =>
         let arg_ty =
-          Statics.Map.ty_of(Typ.rep_id(arg), info_map)
-          |> Option.value(~default=arg);
+          /* Only the checked argument has closed signature literals. */
+          switch (Statics.Map.lookup_typ(Typ.rep_id(arg), info_map)) {
+          | Some(info) => info.ty
+          | None => Typ.temp(Unknown(Internal))
+          };
         let step = {
           arg: arg_ty,
           slot_kinds: slot_kinds_of(arg),
