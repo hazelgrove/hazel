@@ -174,13 +174,7 @@ module Make = (F: Visitor) => {
     }
   and mod_ = (acc, m: TermBase.mod_t) => {
     let acc = F.item(acc, m);
-    let acc =
-      switch (m.annotation.checked) {
-      | Exports(entries) => list((a, (_, t)) => typ(a, t), acc, entries)
-      | Unchecked
-      | Selected
-      | SelectedAt(_) => acc
-      };
+    let acc = list((a, (_, t)) => typ(a, t), acc, Mod.exported(m));
     switch (m.term) {
     | Invalid(_)
     | EmptyHole => acc
