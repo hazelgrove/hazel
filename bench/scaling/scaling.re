@@ -949,10 +949,40 @@ let format_spaces = n => {
   work;
 };
 
+/* A single missing ) outside the edited definition must not make
+   each enclosing operand visit the whole path down to the digit. */
+let nested_edit = "nested edit beside a missing closer";
+let read_nested_edit = n => {
+  let program = s =>
+    "let y = " ++ String.make(n, '(') ++ s ++ String.make(n, ')') ++ " in (2";
+  let z =
+    EditorWork.perform(
+      EditorWork.zipper_of(program("1") ++ ")"),
+      [Destruct(Local(Left, ByChar))],
+    );
+  ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+  let measured =
+    Measured.of_segment(Zipper.zip(z), Id.Map.empty, Id.Map.empty);
+  let at = with_caret_at(point_after(~sub="1", program("1")), measured, z);
+  let edited = EditorWork.perform(at, [Insert("3")]);
+  let seg = MakeTerm.semantic_source(edited);
+  if (Printer.of_segment(~holes="", ~concave_holes="", seg) != program("13")
+      || List.length(CanonicalCompletion.for_make_term(seg).shard_records)
+      != 1) {
+    failwith("Expected the edited literal and a missing final parenthesis");
+  };
+  skip_uncounted();
+  snd(count(() => MakeTerm.from_zip_for_sem(edited, ~root=Exp)));
+};
+
 let check = (~verbose: bool, name: string) => {
   let rows =
     if (name == probe) {
       probe_rows();
+    } else if (name == nested_edit) {
+      [
+        measure_row(nested_edit, MakeTerm, [64, 128, 256], read_nested_edit),
+      ];
     } else if (name == spaces) {
       [measure_row(spaces, Format, [1000, 2000, 4000], format_spaces)];
     } else {
@@ -1089,6 +1119,7 @@ let () =
     check_read("nested module expressions", nested_members, [128, 256, 512]);
     print_endline(probe);
     print_endline(spaces);
+    print_endline(nested_edit);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)

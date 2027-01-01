@@ -53,6 +53,9 @@ let written = () => {
     let (again, _) = read(z);
     check_records(require, again, implied);
   };
+  /* The outer list is a complete operand. Only its grandchild's
+     mask changes when the missing parenthesis is written. */
+  masks(Exp, "1+[[(1]]");
   masks(Exp, "1+(2");
   masks(Exp, "(1");
   masks(Mod, "(1");
