@@ -25,38 +25,48 @@ module ToolCallHandler = AgentToolCallHandler;
 
 let add_tool_result_to_active_subtask =
     (
+      ~session_mode: AgentGlobals.Model.session_mode,
       ~tool_result: AgentToolResult.tool_result,
       ~action: CompositionActions.action,
       ~model: Model.t,
       ~chat_id: Id.t,
     )
     : Model.t => {
-  switch (action) {
-  // Only add editor and context tools to subtask tool results for now
-  // i.e. don't include workbench tool calls in the workbench view lol
-  | EditorAction(_)
-  | InsertAtProgramBoundary(_)
-  | AgentContextAction(_) =>
-    let chat_system =
-      ChatSystem.Update.update(
-        ChatSystem.Update.Action.ChatAction(
-          Chat.Update.Action.WorkbenchAction(
-            AgentWorkbench.Update.Action.UIAction(
-              AgentWorkbench.Update.Action.UIAction.AddToolResultToActiveSubtask(
-                tool_result,
+  switch (session_mode) {
+  | Converse => model
+  | Edit
+  | Plan =>
+    switch (action) {
+    // Only add editor and context tools to subtask tool results for now
+    // i.e. don't include workbench tool calls in the workbench view lol
+    | EditorAction(_)
+    | InsertAtProgramBoundary(_)
+    | AgentContextAction(_) =>
+      let chat_system =
+        ChatSystem.Update.update(
+          ChatSystem.Update.Action.ChatAction(
+            Chat.Update.Action.WorkbenchAction(
+              AgentWorkbench.Update.Action.UIAction(
+                AgentWorkbench.Update.Action.UIAction.AddToolResultToActiveSubtask(
+                  tool_result,
+                ),
               ),
             ),
+            chat_id,
           ),
-          chat_id,
-        ),
-        model.chat_system,
-      )
-      |> ChatSystem.Update.get;
-    {
-      ...model,
-      chat_system,
-    };
-  | _ => model
+          model.chat_system,
+        )
+        |> ChatSystem.Update.get;
+      {
+        ...model,
+        chat_system,
+      };
+    | LanguageServerAction(_)
+    | WorkbenchAction(_)
+    | ProbeAction(_)
+    | StaticsAction(_)
+    | SyntaxProjectorAction(_) => model
+    }
   };
 };
 
@@ -123,7 +133,9 @@ let mk_diff =
         },
       );
     };
-  | _ => None
+  | LanguageServerAction(_)
+  | WorkbenchAction(_)
+  | AgentContextAction(_) => None
   };
 };
 
@@ -246,6 +258,7 @@ let execute_one_tool_call =
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~session_mode=settings.agent_globals.session_mode,
             ~tool_result,
             ~action,
             ~model,
@@ -270,6 +283,7 @@ let execute_one_tool_call =
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~session_mode=settings.agent_globals.session_mode,
             ~tool_result,
             ~action,
             ~model,
@@ -312,6 +326,7 @@ let execute_one_tool_call =
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~session_mode=settings.agent_globals.session_mode,
             ~tool_result,
             ~action,
             ~model,

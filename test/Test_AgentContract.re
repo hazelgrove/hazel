@@ -815,34 +815,93 @@ let in_mode = session_mode => {
   },
 };
 
-/* The current mode and individual tool toggles still apply when a reply arrives. */
-let disabled_tools = () => {
-  let state = start("let x = 1 in x");
-  let fields = [("path", `String("x")), ("code", `String("2"))];
-  refusal(
-    ~settings=in_mode(Plan),
-    state,
-    "update_definition",
-    fields,
-    "disabled",
+let disabled_by_mode = QuickAndSlow.aim("refused by session mode");
+let disabled_by_toggle = QuickAndSlow.aim("refused by individual toggle");
+
+let mode_and_tool = {
+  let modes = [
+    AgentGlobals.Model.Edit,
+    AgentGlobals.Model.Plan,
+    AgentGlobals.Model.Converse,
+  ];
+  let names = List.map(AgentToolUtils.registry, ~f=fst);
+  QCheck.make(
+    QCheck.Gen.(pair(oneof_list(modes), oneof_list(names))),
+    ~print=((mode, name)) =>
+    AgentGlobals.session_mode_label(mode) ++ ":" ++ name
   );
-  let state = apply(state, "create_new_task", create("t", ["s"]));
-  refusal(
-    ~settings=in_mode(Converse),
-    state,
-    "delete_task",
-    title("t"),
-    "disabled",
-  );
-  let (agent, cell) = state;
-  let disabled = {
-    ...agent,
-    prompting: {
-      ...agent.prompting,
-      disabled_tool_names: ["update_definition"],
-    },
+};
+
+/* Every registered tool blocked by session mode or by its toggle fails at the
+   gate even with invalid arguments, without changing the editor or board. */
+let disabled_tool_gate = ((mode, name)) => {
+  let state =
+    apply(start("let x = 1 in x"), "create_new_task", create("t", ["s"]));
+  let bogus = [("bogus", `Int(1))];
+  if (!AgentSend.tool_allowed_in_mode(mode, name)) {
+    refusal(~settings=in_mode(mode), state, name, bogus, "disabled");
+    QuickAndSlow.reach(disabled_by_mode);
+  } else {
+    let (agent, cell) = state;
+    let disabled = {
+      ...agent,
+      prompting: {
+        ...agent.prompting,
+        disabled_tool_names: [name],
+      },
+    };
+    refusal(
+      ~settings=in_mode(mode),
+      (disabled, cell),
+      name,
+      bogus,
+      "disabled",
+    );
+    QuickAndSlow.reach(disabled_by_toggle);
   };
-  refusal((disabled, cell), "update_definition", fields, "disabled");
+  true;
+};
+
+/* Converse allows expand and collapse without recording them in the active step. */
+let converse_view_tools = () => {
+  let state =
+    apply(start("let x = 1 in x"), "create_new_task", create("t", ["s"]));
+  let settings = in_mode(Converse);
+  let (after_expand, expand_res) =
+    call(~settings, state, "expand", [("paths", `List([`String("x")]))]);
+  check(bool, "expand succeeds in Converse", true, expand_res.success);
+  check(
+    list(string),
+    "expand updates agent view",
+    ["x"],
+    chat(after_expand).agent_view.expanded_paths,
+  );
+  check(
+    bool,
+    "expand in Converse leaves board unchanged",
+    true,
+    phys_equal(board(state), board(after_expand)),
+  );
+  let (after_collapse, collapse_res) =
+    call(
+      ~settings,
+      after_expand,
+      "collapse",
+      [("paths", `List([`String("x")]))],
+    );
+  check(bool, "collapse succeeds in Converse", true, collapse_res.success);
+  check(
+    list(string),
+    "collapse updates agent view",
+    [],
+    chat(after_collapse).agent_view.expanded_paths,
+  );
+  check(
+    bool,
+    "collapse in Converse leaves board unchanged",
+    true,
+    phys_equal(board(state), board(after_collapse)),
+  );
 };
 
 /* Boundary insertion is an edit too. Its preview and the active step must show it. */
@@ -903,8 +962,20 @@ let tests = (
       advance(false),
     )
   @ plan_law("failed steps advance to the next pending step", advance(true))
+  @ QuickAndSlow.law(
+      ~quick=12,
+      ~count=90,
+      ~aims=[disabled_by_mode, disabled_by_toggle],
+      "disabled tools refuse before dispatch in every mode",
+      mode_and_tool,
+      disabled_tool_gate,
+    )
   @ [
-    test_case("disabled tools refuse on receipt", `Quick, disabled_tools),
+    test_case(
+      "Converse view tools leave the active step unchanged",
+      `Quick,
+      converse_view_tools,
+    ),
     test_case("preview and record boundary edits", `Quick, boundary_result),
     test_case("overlay tools reject empty targets", `Quick, empty_targets),
     test_case("refusal names the requested action", `Quick, reopen_absent),
