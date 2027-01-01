@@ -99,7 +99,8 @@ function settledZero() {
   const value = document.querySelector(bar ? ".program-value .value" : ".result");
   const status = (bar || value)?.classList;
   return status?.contains("ok") && !status.contains("running") &&
-    value?.innerText.trim() === "0";
+    // Code.view keeps the last line box with one final U+200B.
+    value?.innerText.replace(/\u200b\s*$/, "").trim() === "0";
 }
 
 async function turn(url, target, program, round) {

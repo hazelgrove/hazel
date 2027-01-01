@@ -18,7 +18,16 @@ for (const folded of [false, true]) {
       assert.ok(!settledZero());
       status.classList = classes("ok");
       assert.ok(settledZero());
-      value.innerText = "10";
+      for (const text of ["0\u200b", " 0\u200b\n"]) {
+        value.innerText = text;
+        assert.ok(settledZero());
+      }
+      for (const text of ["10", "10\u200b", "\u200b", "0\u200b0"]) {
+        value.innerText = text;
+        assert.ok(!settledZero());
+      }
+      value.innerText = "0\u200b";
+      status.classList = classes("ok", "running");
       assert.ok(!settledZero());
     } finally {
       delete global.document;
