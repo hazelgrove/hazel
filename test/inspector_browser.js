@@ -57,6 +57,22 @@ async function recursiveName(page, panel) {
   assert.equal(await panel.count(), 0);
 }
 
+// A fold's hidden errors have the same count in the bar and in details.
+async function hiddenErrors(page, panel) {
+  await scratch(page, '(1 + "s", 2 + "t")', "1");
+  await page.keyboard.press("Control+a");
+  await settle(page);
+  await page.keyboard.press("Alt+f");
+  await settle(page);
+  const count = await page.locator("#bottom-bar .hidden-errors").innerText();
+  assert.equal(count, "2 hidden errors");
+  await page.locator("#details-toggle").click();
+  await settle(page);
+  assert.equal(await panel.locator(".hidden-errors").innerText(), count);
+  await panel.getByRole("separator").press("Escape");
+  await settle(page);
+}
+
 async function searchScope(page, panel) {
   await scratch(page,
     "module Units = { module Length = { let km = 1000; let mile = 1609 } } in let n = Units.Length.km in n", "n");
@@ -93,6 +109,7 @@ async function main(url) {
     const panel = page.locator("#ci-expanded");
     await longMessage(page, panel);
     await recursiveName(page, panel);
+    await hiddenErrors(page, panel);
     await searchScope(page, panel);
     assert.deepEqual(errors, []);
   } finally {
