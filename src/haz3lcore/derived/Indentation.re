@@ -406,6 +406,12 @@ let walk_columns =
     )
     : int => {
   let col = ref(0);
+  /* A newline in a token resets the column just like a linebreak piece. */
+  let advance = text =>
+    switch (String.rsplit2(text, ~on='\n')) {
+    | Some((_, last)) => col := Token.columns(last)
+    | None => col := col^ + Token.columns(text)
+    };
   let paste = ref(paste);
   let rec go_seg = (seg: Segment.t) => List.iter(seg, ~f=go_piece)
   and go_piece = (p: Piece.t) => {
@@ -419,8 +425,7 @@ let walk_columns =
     switch (p) {
     | Secondary(w) when Secondary.is_linebreak(w) => col := 0
     | Secondary(w) when is_multiline_comment(w) =>
-      let text = on_comment(w, col^);
-      col := Token.columns(List.last_exn(String.split(text, ~on='\n')));
+      advance(on_comment(w, col^))
     | Secondary(w) => col := col^ + Secondary.columns(w)
     | Grout(_)
     | Projector(_) => col := col^ + 1
@@ -428,7 +433,7 @@ let walk_columns =
       List.iteri(
         t.shards,
         ~f=(i, shard) => {
-          col := col^ + Token.columns(Tile.token(t, shard));
+          advance(Tile.token(t, shard));
           switch (List.nth(t.children, i)) {
           | Some(child) => go_seg(child)
           | None => ()

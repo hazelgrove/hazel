@@ -283,6 +283,15 @@ let paste_tests = [
       run([Paste("(\n(\n    let y =\n    1"), Paste("))")]),
     )
   ),
+  test_case(
+    "a pasted comment starts after the last row of a string", `Quick, () =>
+    check(
+      string,
+      "both rows at column three",
+      "let x = \"a\nb\" # foo\n   bar # in x",
+      run([Paste("let x = \"a\nb\" "), Paste("# foo\nbar # in x")]),
+    )
+  ),
   test_case("comment offsets include pasted closing shards", `Quick, () =>
     check(
       string,
