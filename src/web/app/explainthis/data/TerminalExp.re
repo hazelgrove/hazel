@@ -81,7 +81,7 @@ let string_exp = (s: string): form => {
   syntactic_form: [s |> abbreviate |> Haz3lcore.Token.string_quote |> exp],
   colorings: [],
   expandable_id: None,
-  explanation: "A string literal. Any character except a double quote (`\"`) or a line break can be used.",
+  explanation: "A string literal. It can contain line breaks and any character except a double quote (`\"`).",
   examples: [],
 };
 let string_exps = (s: string): group => singleton(string_exp(s));

@@ -1610,6 +1610,12 @@ let explanation_of = (src: string, at: string): option(string) => {
 /* (name, program, sub-term, explanation) */
 let explanations = [
   (
+    "string containing a line break",
+    "\"a\nb\"",
+    "\"a\nb\"",
+    "A string literal. It can contain line breaks and any character except a double quote (`\"`).",
+  ),
+  (
     "unit value",
     "()",
     "()",
