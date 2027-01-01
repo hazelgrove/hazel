@@ -12,16 +12,7 @@ let make_term_parse = (s: string): option(Exp.t) =>
   |> Option.map(~f=z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
 
 let menhir_parse = (s: string): option(Exp.t) =>
-  switch (FastParse.parse_program(s)) {
-  | ast =>
-    Some(
-      Grammar.map_exp_annotation(
-        _ => IdTagged.IdTag.fresh(),
-        MenhirParser.Conversion.Exp.of_menhir_ast(ast),
-      ),
-    )
-  | exception _ => None
-  };
+  Option.bind(FastParse.lex_with_gaps(s), ~f=FastParse.term_of_lexed);
 
 let equal_terms =
   Equality.(
