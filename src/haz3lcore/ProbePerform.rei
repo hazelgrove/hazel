@@ -67,4 +67,9 @@ let go:
   Zipper.t;
 let refractor_kind: (Language.Id.t, Zipper.t) => option(ProjectorCore.Kind.t);
 let can_probe: (Language.Id.t, Language.Statics.Map.t) => bool;
+
+/* Body and written parameter groups for direct function definitions. */
+let static_callee:
+  (Language.Statics.Map.t, Language.Id.t) =>
+  option((Language.Id.t, list(Language.Id.t)));
 let promote_to_manual: (Id.t, Zipper.t) => Zipper.t;

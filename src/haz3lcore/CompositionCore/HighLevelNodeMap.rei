@@ -33,6 +33,9 @@ let path_to_syntax_projector_target_id_opt:
 let closest_valid_path_to_ill_path: (t, string) => string;
 let path_to_id: (t, string) => Language.Id.t;
 let path_to_node: (t, string) => node;
+let nearest_form:
+  (Zipper.t, Language.Statics.Map.t, Util.Direction.t) =>
+  option(Language.Info.t);
 let node_of_cursor:
   (t, Zipper.t, Language.Id.Map.t(Language.Statics.Info.t)) => node;
 let build:

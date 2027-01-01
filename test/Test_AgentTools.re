@@ -713,6 +713,18 @@ let update_pattern_tests = (
   "AgentTools.UpdatePattern",
   [
     test_case(
+      "update_pattern on a folded binder renames its use sites",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let ^^fold(a) = 1 in a + 1",
+            Update(Pattern, "a", "x"),
+          );
+        check_rendered("update_pat_folded", "let x = 1 in x + 1", result);
+      },
+    ),
+    test_case(
       "update_pattern with type annotation",
       `Quick,
       () => {
@@ -1249,9 +1261,162 @@ let delete_tests = (
    9. STATIC ERROR REJECTION — edits that introduce type errors
    ============================================================ */
 
+let expect_static_error = (code, action) =>
+  switch (run_agent_action(code, action)) {
+  | Error(Action.Failure.Composition_action_failure(message)) =>
+    check(
+      bool,
+      "static error",
+      true,
+      String.is_substring(message, ~substring="static error"),
+    )
+  | Error(e) => fail(Action.Failure.show(e))
+  | Ok(z) => fail("accepted " ++ render_zipper(z))
+  };
+
+/* Inserting a definition checks its continuation even when the caret
+   lands inside a nested binding. */
+let checks_continuation = ((family, header)) =>
+  test_case(
+    "update_definition checks the continuation of "
+    ++ Form.show_family(family),
+    `Quick,
+    () => {
+      let code = "let a = 1 in a";
+      let replace = (body): Action.Structural.t =>
+        Update(Definition, "a", header ++ body);
+      let tokens = text => List.map(EditingPrelude.tokens_at(text), ~f=snd);
+      check(
+        list(string),
+        "valid continuation",
+        tokens("let a = " ++ header ++ "1 + 1 in a"),
+        tokens(apply_and_render(code, replace("1 + 1"))),
+      );
+      expect_static_error(code, replace("true + 1"));
+    },
+  );
+
 let static_error_tests = (
   "AgentTools.StaticErrorRejection",
-  [
+  List.map(Test_DefForm.def_families, ~f=checks_continuation)
+  @ [
+    test_case(
+      "body replacement checks the code before a trailing theorem",
+      `Quick,
+      () => {
+        let code = "let a = 1 in a";
+        check_rendered(
+          "a new binding can shadow the original",
+          "let a = 1 in let a = 2 in a",
+          apply_and_render(code, Update(Body, "a", "let a = 2 in a")),
+        );
+        expect_composition_failure(
+          code,
+          Update(Body, "a", "true + 1; theorem t = true in a"),
+          "ill-typed first expression",
+        );
+      },
+    ),
+    test_case(
+      "a member replacement checks every inserted sibling",
+      `Quick,
+      () => {
+        let replace = (members): Action.Structural.t =>
+          Update(BindingClause, "m/x", members);
+        let code = "let m = {let x = 1; let y = 2} in m";
+        List.iter(
+          ["let x = true + 1; let z = 2", "let z = 2; let x = true + 1"],
+          ~f=members =>
+          expect_static_error(code, replace(members))
+        );
+        check_rendered(
+          "the following member can still need repair",
+          "let m = { let x = true; let z = 2; let y = x + 1} in m",
+          apply_and_render(
+            "let m = {let x = 1; let y = x + 1} in m",
+            replace("let x = true; let z = 2"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a replacement needs no named header in the new outline",
+      `Quick,
+      () => {
+        let replace = (header): Action.Structural.t =>
+          Update(BindingClause, "a", header);
+        List.iter(
+          ["1", "let b = 2 in b", "?"],
+          ~f=body => {
+            let code = "let a = 1 in " ++ body;
+            check_rendered(
+              "retains " ++ body,
+              "use Float in " ++ body,
+              apply_and_render(code, replace("use Float in")),
+            );
+            expect_static_error(code, replace("use Bool in"));
+          },
+        );
+      },
+    ),
+    test_case(
+      "a clause checks every header up to the preserved continuation",
+      `Quick,
+      () => {
+        let replace = (header): Action.Structural.t =>
+          Update(BindingClause, "a", header);
+        check_rendered(
+          "keep errors in the continuation out of the check",
+          "use Float in theorem t = true in use Bool in 1",
+          apply_and_render(
+            "let a = 1 in use Bool in 1",
+            replace("use Float in theorem t = true in"),
+          ),
+        );
+        List.iter(
+          [
+            "use Bool in theorem t = true in",
+            "theorem t = true in use Bool in",
+            "hide true + 1 in theorem t = true in",
+            "theorem t = true in hide true + 1 in",
+            "let a : Missing = 1 in theorem t = true in",
+          ],
+          ~f=header =>
+          expect_static_error("let a = 1 in 1", replace(header))
+        );
+      },
+    ),
+    test_case(
+      "a final theorem cannot hide an earlier clause's type error",
+      `Quick,
+      () => {
+        let code = "let a = 1 in a";
+        let replace = (rhs): Action.Structural.t =>
+          Update(
+            BindingClause,
+            "a",
+            "let a = " ++ rhs ++ " in theorem t = true in",
+          );
+        check_rendered(
+          "valid clauses",
+          "let a = 1 + 1 in theorem t = true in a",
+          apply_and_render(code, replace("1 + 1")),
+        );
+        check_rendered(
+          "untouched definitions and continuation stay outside the check",
+          "let b = true + 2 in let a = 1 + 1 in theorem t = true in true + 3",
+          apply_and_render(
+            "let b = true + 2 in let a = 1 in true + 3",
+            replace("1 + 1"),
+          ),
+        );
+        expect_composition_failure(
+          code,
+          replace("true + 1"),
+          "ill-typed definition before theorem",
+        );
+      },
+    ),
     test_case("update_definition rejects type mismatch", `Quick, () => {
       expect_composition_failure(
         "let a : Int = 1 in a + 1",
@@ -1524,6 +1689,213 @@ let name_list = (nodes: list(HighLevelNodeMap.node)) =>
 let high_level_node_map_tests = (
   "HighLevelNodeMap",
   [
+    /* Bindings after (or inside) non-node forms must stay in the map: the
+       walk used to stop at theorem (and in DeferredAp args / projectors). */
+    test_case(
+      "bindings after a theorem are top-level nodes",
+      `Quick,
+      () => {
+        let node_map =
+          build_node_map(
+            "theorem t = true in let a = 1 in let b = 2 in a + b",
+          );
+        let top_level_names =
+          HighLevelNodeMap.gather_top_level(node_map)
+          |> List.map(~f=HighLevelNodeMap.id_to_name(node_map))
+          |> List.sort(~compare=String.compare);
+        check(
+          list(string),
+          "top-level names",
+          ["a", "b", "t"],
+          top_level_names,
+        );
+        check(
+          bool,
+          "b resolves",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "b") != None,
+        );
+      },
+    ),
+    test_case(
+      "a leading header keeps the continuation in the outline", `Quick, () =>
+      List.iter(
+        Test_DefForm.def_families,
+        ~f=((family, header)) => {
+          let z = Move.to_start(mk_zipper(header ++ "let a = 1 in a"));
+          let nodes = HighLevelNodeMap.build(z, mk_statics(z));
+          check(
+            bool,
+            Form.show_family(family),
+            true,
+            Option.exists(nodes, ~f=m =>
+              Option.is_some(HighLevelNodeMap.path_to_id_opt(m, "a"))
+            ),
+          );
+        },
+      )
+    ),
+    test_case(
+      "bindings after use and hide are top-level nodes",
+      `Quick,
+      () => {
+        let node_map =
+          build_node_map("use Float in hide 1 in let a = 1 in a");
+        check(
+          bool,
+          "a resolves",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "a") != None,
+        );
+      },
+    ),
+    test_case(
+      "bindings in deferred-application args are nested nodes",
+      `Quick,
+      () => {
+        let node_map =
+          build_node_map(
+            "let f = fun (x, y) -> x in let g = f(_, let a = 1 in a) in g",
+          );
+        check(
+          bool,
+          "g/a resolves",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "g/a") != None,
+        );
+      },
+    ),
+    /* A fold hides its syntax, so bindings inside can't be selected for
+       editing: they stay out of the map rather than resolve and then fail. */
+    test_case(
+      "bindings inside a folded projector are not nodes",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let g = ^^fold(let a = 1 in a) in g");
+        check(
+          bool,
+          "g/a does not resolve",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "g/a") == None,
+        );
+      },
+    ),
+    /* Refractors (probe, statics) only decorate their syntax, so bindings
+       under them stay addressable and editable. */
+    test_case(
+      "bindings inside a probe refractor are nested nodes",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let g = ^^probe(let a = 1 in a) in g");
+        check(
+          bool,
+          "g/a resolves",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "g/a") != None,
+        );
+      },
+    ),
+    test_case(
+      "update_definition inside a probe refractor",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let g = ^^probe(let a = 1 in a) in g",
+            Update(Definition, "g/a", "2"),
+          );
+        check(
+          bool,
+          "a's definition is now 2: " ++ result,
+          true,
+          String.is_substring(result, ~substring="let a = 2 in"),
+        );
+      },
+    ),
+    test_case(
+      "a theorem is a node addressed by its name",
+      `Quick,
+      () => {
+        let node_map = build_node_map("theorem t = true in let a = 1 in a");
+        let id_t = HighLevelNodeMap.path_to_id(node_map, "t");
+        check(
+          string,
+          "name",
+          "t",
+          HighLevelNodeMap.id_to_name(node_map, id_t),
+        );
+      },
+    ),
+    test_case(
+      "update_definition replaces a theorem's proposition",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "theorem t = true in let a = 1 in a",
+            Update(Definition, "t", "1 == 1"),
+          );
+        check_rendered(
+          "update_theorem_def",
+          "theorem t = 1 == 1 in let a = 1 in a",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_pattern renames a theorem without changing a value",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let x = 5 in theorem t = true in x",
+            Update(Pattern, "t", "x"),
+          );
+        check_rendered(
+          "update_theorem_pat",
+          "let x = 5 in theorem x = true in x",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "delete_binding_clause removes a theorem",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "theorem t = true in let a = 1 in a",
+            Delete(BindingClause, "t"),
+          );
+        check_rendered("delete_theorem", "let a = 1 in a", result);
+      },
+    ),
+    test_case(
+      "lets inside a theorem's proposition are not nodes",
+      `Quick,
+      () => {
+        let node_map =
+          build_node_map("theorem t = (let a = true in a) in let a = 1 in a");
+        check(
+          bool,
+          "theorem t is a node",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "t") != None,
+        );
+        check(
+          bool,
+          "outer a is a node",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "a") != None,
+        );
+        check(
+          bool,
+          "inner let inside theorem proposition is not registered at t/a",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "t/a") == None,
+        );
+      },
+    ),
     test_case(
       "the outline names bindings by their paths",
       `Quick,
@@ -6634,7 +7006,10 @@ module RenameLaw = {
     let available =
       Id.Map.to_alist(ns)
       |> List.filter_map(~f=((id, node)) => {
-           let member = CompositionGo.Local.Utils.is_module_member(node);
+           let member =
+             GeneralTreeUtils.is_module_member(
+               node.HighLevelNodeMapModel.info,
+             );
            let name = HighLevelNodeMap.id_to_name(ns, id);
            Option.map(proposal(~comparison, ~member, collide, name), ~f=names =>
              (id, node, member, names)

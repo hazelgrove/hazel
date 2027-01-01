@@ -1033,30 +1033,18 @@ let step_into_sample =
   ]);
 };
 
-/* Step-into possible when: (static) the call is a named non-builtin var, or
- * (dynamic) the sample recorded a navigable fn_def_id from user code — the
- * latter covers higher-order and partial-application calls. */
-let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool => {
-  let fn_var_name =
-    switch (statics) {
-    | InfoExp({
-        user_term: { term: Ap(_, { term: Var(name), _ }, _), _ },
-        _,
-      }) =>
-      Some(name)
-    | _ => None
-    };
-  let is_builtin = name =>
-    Option.is_some(Environment.lookup(Builtins.env_init, name));
-  let static_ok = Option.exists(fn_var_name, ~f=name => !is_builtin(name));
-  /* Suppress the dynamic offer for direct builtin call sites: their fn_def_id
-     points to library code with nowhere to step. */
-  let static_fn_is_builtin = Option.exists(fn_var_name, ~f=is_builtin);
-  let dynamic_ok =
-    !static_fn_is_builtin
-    && Option.exists(sample.frame, ~f=f => Option.is_some(f.fn_def_id));
-  static_ok || dynamic_ok;
-};
+/* Primitives have no definition id. Hazel-defined builtins have one,
+   even through aliases, but their source is outside the editor. Only
+   without a recorded call do we have to rely on the written binding. */
+let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool =>
+  switch (sample.frame) {
+  | Some({ fn_def_id, _ }) =>
+    Option.exists(fn_def_id, ~f=id => !Builtins.contains_id(id))
+  | None =>
+    Option.exists(Info.var_callee(statics), ~f=((_, name)) =>
+      Option.is_some(Info.var_binding_site(Info.ctx_of(statics), name))
+    )
+  };
 
 let pin_action = (ctx: probe_ctx, sample: Sample.t) => {
   let is_pinned = show_pin(ctx, sample);
@@ -1209,18 +1197,14 @@ let sample_primary_actions =
   };
 };
 
-let get_fn_name_from_statics =
-    (statics: Language.Statics.Info.t): option(string) =>
-  switch (statics) {
-  | InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ }) =>
-    switch (fn_exp.term) {
-    | Var(name) => Some(name)
-    | Constructor(name, _) => Some(name)
-    | Fun(_) => Some({js|λ|js})
-    | BuiltinFun(name) => Some(name)
-    | _ => Some("fn")
-    }
-  | _ => None
+let callee_name = (head: Exp.t) =>
+  switch (head.term) {
+  | Var(name)
+  | Constructor(name, _)
+  | BuiltinFun(name) => name
+  | Fun(_) => {js|λ|js}
+  /* Every other expression is displayed as an unnamed computed function. */
+  | _ => "fn"
   };
 
 let get_arg_var_info =
@@ -1310,7 +1294,7 @@ let call_arg_row =
 
 let sample_call_display =
     (ctx: probe_ctx, view_seg, sample: Sample.t): list(Node.t) =>
-  switch (sample.args, get_fn_name_from_statics(ctx.statics)) {
+  switch (sample.args, Option.map(Info.callee(ctx.statics), ~f=callee_name)) {
   | (Some(arg_val), Some(fn_name)) =>
     let length = dropdown_value_width;
     let arg_var_info = get_arg_var_info(ctx.statics);
@@ -2048,7 +2032,7 @@ let key_handler =
   | D("Enter") =>
     /* Step into the indicated sample */
     switch (indicated_sample(ctx), ap_id) {
-    | (Some(sample), Some(ap_id)) =>
+    | (Some(sample), Some(ap_id)) when can_step_into(ctx.statics, sample) =>
       Many([
         Stop_propagation,
         Prevent_default,

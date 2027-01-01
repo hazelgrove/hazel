@@ -642,6 +642,23 @@ let id_of: t => Id.t =
   | InfoLabel(i) => Label.rep_id(i.user_term)
   | Secondary(s) => s.id;
 
+let callee = (info: t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Ap(_, head, _), _ }, _ }) =>
+    Some(Exp.strip_wrappers(head))
+  /* Only a value application has a callee for a call sample. */
+  | _ => None
+  };
+
+let var_callee = info => {
+  let* head = callee(info);
+  switch (head.term) {
+  | Var(name) => Some((Exp.rep_id(head), name))
+  /* Only a variable has a name and a variable use site to resolve. */
+  | _ => None
+  };
+};
+
 let marks_of: t => list(Mark.t) =
   fun
   | InfoExp({ marks, _ })
@@ -777,6 +794,13 @@ let typ_is_constructor_expected = t =>
       _,
     } =>
     false
+  };
+
+let var_binding_site = (ctx, name) =>
+  switch (Ctx.lookup_value(ctx, name)) {
+  | Some(Variable({ id, _ })) => Id.equal(id, Id.invalid) ? None : Some(id)
+  | Some(Constructor(_))
+  | None => None
   };
 
 /* The selected name, including through an unknown receiver. */

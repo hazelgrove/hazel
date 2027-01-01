@@ -239,6 +239,12 @@ let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;
 let projection_label: t => option(Label.t);
 let is_label: t => bool;
+/* The function position of a value application under transparent wrappers. */
+let callee: t => option(Exp.t);
+/* The use site and name of a called variable under transparent wrappers. */
+let var_callee: t => option((Util.Id.t, string));
+/* Resolve a written variable in the calling context, excluding builtins. */
+let var_binding_site: (Ctx.t, string) => option(Util.Id.t);
 let selection_label: t => option(Label.t);
 let get_binding_site: t => option(Util.Id.t);
 /* For a source edit, follow an implicit type binder to the annotation

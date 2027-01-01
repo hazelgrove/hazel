@@ -24,11 +24,8 @@ module Local = {
     let def_id_of_binding = (term: Info.t): option(Id.t) =>
       switch (term) {
       | InfoExp({ user_term, _ }) =>
-        switch (Exp.term_of(user_term)) {
-        | Let(_, def, _)
-        | ModuleExp(_, def, _) => Some(Exp.rep_id(def))
-        | _ => None
-        }
+        Option.bind(DefForm.parts(user_term), ~f=d => d.value)
+        |> Option.map(~f=Exp.rep_id)
       | InfoMod({ user_term, _ }) =>
         Option.bind(Mod.def(user_term), ~f=Any.is_exp)
         |> Option.map(~f=Exp.rep_id)
