@@ -43,6 +43,49 @@ let with_tail = (head: match_result, tail) =>
  * Collected during pattern matching when patterns are targeted. */
 type sample_closures = list((CallStack.t, int, int) => Sample.t);
 
+/* Each pattern entry needs a distinct value entry. If a candidate is taken,
+   try moving its current pattern to another candidate (an augmenting path). */
+let can_pair_entries = (ps, entries, ~fits) => {
+  let n = List.length(ps);
+  let candidates =
+    List.map(ps, ~f=p =>
+      List.filter_mapi(entries, ~f=(j, e) => Option.some_if(fits(p, e), j))
+    )
+    |> Array.of_list;
+  let owner = Array.create(~len=n, None);
+  List.for_alli(
+    ps,
+    ~f=(i, _) => {
+      let visited = Array.create(~len=n, false);
+      let rec place = p => {
+        let available = j => Option.is_none(owner[j]);
+        let move = j =>
+          if (visited[j]) {
+            false;
+          } else {
+            visited[j] = true;
+            Option.for_all(owner[j], ~f=place);
+          };
+        /* Prefer a free entry before displacing any earlier match. */
+        let choices = candidates[p];
+        let free = List.find(choices, ~f=available);
+        let slot =
+          switch (free) {
+          | Some(_) => free
+          | None => List.find(choices, ~f=move)
+          };
+        switch (slot) {
+        | None => false
+        | Some(j) =>
+          owner[j] = Some(p);
+          true;
+        };
+      };
+      place(i);
+    },
+  );
+};
+
 /* Core pattern matching logic - just a switch on pattern structure.
    `may_match` is asked of parts that need not go together. */
 let match_pattern =
@@ -137,25 +180,17 @@ let match_pattern =
       | (_, _) => false
       };
     /* While it is not known which entries go together, neither is the match,
-       unless some entry matches none of those it may line up with. Filling a
-       label hole only makes these fewer (TupleEntry.line_up). Each pair is
+       unless no pairing works. Filling a label hole only removes possible
+       pairs (TupleEntry.line_up). Each pair is
        asked about once, or nested tuples would take exponential time. */
     let undecided = () => {
-      let may_go_together =
-        List.map(ps, ~f=p =>
-          List.map(entries, ~f=entry =>
-            TupleEntry.may_line_up(
-              TupleEntry.term_claim(p),
-              TupleEntry.value_claim(entry),
-            )
-            && may_match(TupleEntry.value(p), TupleEntry.value(entry))
-          )
-        );
       may_be_the_value
-      || List.for_all(may_go_together, ~f=List.exists(~f=Fn.id))
-      && List.for_all(
-           List.transpose_exn(may_go_together),
-           ~f=List.exists(~f=Fn.id),
+      || can_pair_entries(ps, entries, ~fits=(p, entry) =>
+           TupleEntry.may_line_up(
+             TupleEntry.term_claim(p),
+             TupleEntry.value_claim(entry),
+           )
+           && may_match(TupleEntry.value(p), TupleEntry.value(entry))
          )
         ? IndetMatch : DoesNotMatch;
     };

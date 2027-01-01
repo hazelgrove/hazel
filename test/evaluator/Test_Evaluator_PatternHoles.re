@@ -14,7 +14,11 @@ let programs: list((string, string, option(string))) = [
     "case 1::? | ? => 1 | [2] => 2 end",
     Some("1"),
   ),
-  ("hole first", "case 5 | ? => 7 | _ => 8 end", None),
+  (
+    "two pattern entries need the same value",
+    "case (a=0, b=1, c=1) | ? => 1 | (?=0, ?=0, ?=1) => 2 end",
+    Some("1"),
+  ),
   ("hole last", "case 5 | 0 => 1 | ? => 2 end", Some("2")),
   ("only a hole", "case 5 | ? => 1 end", Some("1")),
   (
