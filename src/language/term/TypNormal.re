@@ -64,20 +64,21 @@ let forms_held = (ctx: Ctx.t): int => {
       held(Lazy.force(forms))
     );
 };
-/* The forms of a scope, for one call of [normalize]. */
-let for_one_call = (forms: normal_forms): normal_forms => {
-  let fresh = forms => {
-    ...forms,
-    applied: Hashtbl.Poly.create(),
-    applied_to_own: Hashtbl.Poly.create(),
-  };
-  {
-    ...fresh(forms),
-    in_names:
-      Option.map(forms.in_names, ~f=forms => lazy(fresh(Lazy.force(forms)))),
-  };
+/* The same change of scope or lifetime applies to arguments in display
+   names. Those arguments keep their own arguments as written. */
+let map_forms = (forms: normal_forms, ~f) => {
+  ...f(forms),
+  in_names:
+    Option.map(forms.in_names, ~f=inner => lazy(f(Lazy.force(inner)))),
 };
-
+let for_one_call = forms =>
+  map_forms(forms, ~f=forms =>
+    {
+      ...forms,
+      applied: Hashtbl.Poly.create(),
+      applied_to_own: Hashtbl.Poly.create(),
+    }
+  );
 /* A type that names nothing is the same in every scope, so it is made once for all
    (as Definition.facts). Not one that is held, or inside a recursive type, which it
    can have written out in it. */
@@ -89,7 +90,8 @@ let forms_for = (forms: normal_forms, ty: t): normal_forms =>
   && !needs_owner(ty)
     ? switch (forms.in_names, of_empty_scope^.in_names) {
       | (None, Some(in_names)) => for_one_call(Lazy.force(in_names))
-      | (_, _) => for_one_call(of_empty_scope^)
+      | (None, None)
+      | (Some(_), None | Some(_)) => for_one_call(of_empty_scope^)
       }
     : forms;
 
@@ -222,10 +224,11 @@ let normalize = (scope: Ctx.t, ty: t): t => {
     | Var(x)
         when List.mem(forms.own, x, ~equal=TyVar.equal) || !is_bound(ctx, x) =>
       return(ty)
-    | Var(x) when is_bound(scope, x) =>
+    /* Only type bindings belong here. A value can root a path, but a
+       non-module value need not even be in Ctx.normal_scope. */
+    | Var(x) when Option.is_some(Ctx.lookup_tvar(scope, x)) =>
       find_or_add_in_steps(forms.named, x, () => by_head(forms, ctx, ty))
-    /* Bound in the type itself: no name of the scope, and another one each time
-       that the program is read. */
+    /* A binder inside the type has a fresh name on each reading. */
     | Var(_) => by_head(forms, ctx, ty)
     /* Held (ill_kinded), so its names leave their scope as others do. Once: in
        `type F(a) = {let x : F}` the F that has no argument holds itself. */
@@ -258,7 +261,22 @@ let normalize = (scope: Ctx.t, ty: t): t => {
         find_or_add_in_steps(table, hash, () => by_head(forms, ctx, ty));
       | None => by_head(forms, ctx, ty)
       }
-    | _ => by_head(forms, ctx, ty)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | Deferral
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_) => by_head(forms, ctx, ty)
     }
   and out_parts = (forms, ctx, ty: t): Trampoline.t(t) =>
     map_in_steps(TypWalk.map_parts(_, ty), out(forms, ctx))
@@ -404,13 +422,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
       applied_to_own: Hashtbl.Poly.create(),
       recursive: TypWalk.under(names, forms.recursive),
     };
-    let forms = {
-      ...inside(forms),
-      in_names:
-        Option.map(forms.in_names, ~f=forms =>
-          lazy(inside(Lazy.force(forms)))
-        ),
-    };
+    let forms = map_forms(forms, ~f=inside);
     let.trampoline body = Trampoline.Next(() => out(forms, ctx, body));
     let is_used =
       List.exists(names, ~f=x =>
@@ -429,13 +441,7 @@ let normalize = (scope: Ctx.t, ty: t): t => {
         made: TypWalk.under(names, forms.made),
         recursive: TypWalk.under(names, forms.recursive),
       };
-      let forms = {
-        ...under(forms),
-        in_names:
-          Option.map(forms.in_names, ~f=forms =>
-            lazy(under(Lazy.force(forms)))
-          ),
-      };
+      let forms = map_forms(forms, ~f=under);
       let.trampoline body = Trampoline.Next(() => out(forms, inner, body));
       return((tp, body));
     };
