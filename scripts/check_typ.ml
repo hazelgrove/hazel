@@ -37,7 +37,7 @@ let expr self e =
   | Texp_ident (path, _, desc) -> (
       match Path.last path with
       | "written_term" | "unwrap_written" -> report "read" e.exp_loc
-      | "written"
+      | ("written" | "map_written")
         when Filename.basename desc.val_loc.loc_start.pos_fname = "Grammar.rei"
         ->
           report "read" e.exp_loc

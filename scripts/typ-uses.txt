@@ -21,7 +21,7 @@ src/language/builtins/BuiltinsColor.re build,read Describe color constructors
 src/language/builtins/BuiltinsHtml.re read Read HTML declarations
 src/language/builtins/BuiltinsList.re build,read Describe list primitives
 src/language/builtins/BuiltinsTupleOperations.re build Declare tuple primitives
-src/language/builtins/BuiltinsUtil.re build Construct builtin signatures
+src/language/builtins/BuiltinsUtil.re build,read Construct builtin signatures and assign stable ids throughout builtin implementations
 src/language/builtins/LabelOperations.re build Construct label types
 src/language/dynamics/DHExp.re build,match,read Walk dynamic syntax
 src/language/dynamics/transition/Ascriptions.re build,match,read Place casts and preserve annotations
@@ -53,6 +53,7 @@ src/language/statics/TypeDecl.re build,match,read Close type declarations
 src/language/term/Any.re match,read Traverse heterogeneous syntax
 src/language/term/Compare.re match,read Compare unreduced type syntax
 src/language/term/Equality.re build,match,read Compare syntax for equality
+src/language/term/Exp.re read Replace and collect annotation ids in embedded types
 src/language/term/Grammar.re build,match Define the recursive grammar
 src/language/term/IdTagged.re read Read node annotations
 src/language/term/Known.re match,read Inspect known syntax
