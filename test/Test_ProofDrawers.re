@@ -223,6 +223,78 @@ let tests = (
     ),
     test_case("a probe on a theorem", `Quick, probed),
     test_case("a proof step takes focus", `Quick, step_focus),
+    test_case(
+      "a probe drawer sharing a line with a proof stays mounted when scrolled past",
+      `Quick,
+      () => {
+        let ce = cell("theorem a = 1 == 1 in ^^probe(42)");
+        let z = ce.editor.editor.state.zipper;
+        let probe_id = fst(List.hd(z.refractors.manuals));
+        let drawer_model =
+          ProbeProj.sexp_of_probe_model({
+            active_renderer: None,
+            drawer_mode: true,
+            bare: false,
+            auto_rich: false,
+            rich_off: false,
+          })
+          |> Sexplib.Sexp.to_string;
+        let z =
+          Zipper.update_refractors(z, r =>
+            {
+              ...r,
+              manuals: [
+                (probe_id, Refractors.mk_entry(~model=drawer_model, Probe)),
+              ],
+            }
+          );
+        let ce =
+          calc({
+            ...ce,
+            editor: {
+              ...ce.editor,
+              editor: {
+                ...ce.editor.editor,
+                state: {
+                  ...ce.editor.editor.state,
+                  zipper: z,
+                },
+              },
+            },
+          });
+        let data =
+          Web.RefractorView.mk_data(
+            ~refractors=
+              CachedSyntax.refractor_entries(
+                ce.editor.editor.state.zipper.refractors,
+              ),
+            ~syntax=ce.editor.editor.syntax,
+            ~indicated=None,
+            ~statics=ce.editor.statics.info_map,
+            ~dynamics=Web.EvalResult.Model.dynamics(ce.result),
+            ~sample_focus=
+              ce.editor.editor.state.zipper.refractors.sample_focus,
+            ~editor_active=true,
+            ~visible=
+              Web.Globals.VisibleRows.{
+                first: 10,
+                last: 20,
+              },
+            ~refractor_rows=ce.editor.editor.syntax.refractor_rows,
+            (),
+          );
+        check(
+          bool,
+          "shared probe drawer stays mounted past its own row range",
+          true,
+          List.exists(
+            (d: Web.ProjectorView.Model.projector_data) =>
+              Id.equal(d.p.id, probe_id),
+            data,
+          ),
+        );
+      },
+    ),
   ]
   @ QuickAndSlow.law(
       ~quick=1,

@@ -60,6 +60,19 @@ let mk_data =
     )
     : list(ProjectorView.Model.projector_data) => {
   let { measured, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
+  /* Proofs are not viewport-culled, so keep any probe drawer sharing a
+     proof's line mounted across all scroll positions to preserve its
+     shared-line half-column placement. */
+  let proof_rows =
+    Id.Map.fold(
+      syntax.drawers.proofs,
+      ~init=Util.IntMap.empty,
+      ~f=(~key as id, ~data as _, rows) =>
+      switch (Measured.find_opt_by_id(id, measured)) {
+      | Some(m) => Util.IntMap.add(m.last.row, (), rows)
+      | None => rows
+      }
+    );
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
@@ -91,14 +104,17 @@ let mk_data =
      })
   |> Globals.VisibleRows.filter(
        visible, _, ((id, _, measurement, program_value)) =>
-       program_value
-         ? (measurement.origin.row, Int.max_value)
-         : row_range(
-             ~measured,
-             ~refractor_rows,
-             CachedSyntax.rows_key(id, term_data),
-             measurement,
-           )
+       if (program_value) {
+         (measurement.origin.row, Int.max_value);
+       } else {
+         let key = CachedSyntax.rows_key(id, term_data);
+         let has_drawer =
+           Id.Map.find(refractor_rows, key)
+           |> Option.exists(~f=rows => rows > 0);
+         has_drawer && Util.IntMap.mem(measurement.last.row, proof_rows)
+           ? (0, Int.max_value)
+           : row_range(~measured, ~refractor_rows, key, measurement);
+       }
      )
   |> List.map(~f=((id, entry, measurement, _)) => {
        let syntax_piece = CachedSyntax.refractor_syntax_piece(id, term_data);
