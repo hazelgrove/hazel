@@ -1,4 +1,6 @@
-type parameter;
+type parameter =
+  | Values(TermBase.Pat.t)
+  | Types(TermBase.TPat.t);
 let value_params: list(parameter) => list(TermBase.Pat.t);
 let desugar_module:
   (TermBase.MPat.t, TermBase.Exp.t) => (TermBase.MPat.t, TermBase.Exp.t);

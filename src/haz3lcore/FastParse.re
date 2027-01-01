@@ -159,6 +159,11 @@ let term_of_lexed = ({ toks, for_menhir, _ }: lexed) =>
     |> with_hole_tokens(toks)
   };
 
+let int_matches_print = (source, printed) =>
+  Option.exists(Token.int_value(source), ~f=i =>
+    String.equal(Language.Atom.to_literal(Int(i)), printed)
+  );
+
 /* Float literals lose their source spelling through the menhir AST (the
    printer emits e.g. "400.0" for source "400.000"). Accept spellings of the
    same float, the sign of zero included — the SOURCE token is what lands, so
@@ -238,6 +243,7 @@ let weave =
       ~materialize: materialize,
       ~loading,
       ~spans,
+      ~appended_hole,
       ~collect_refractors: bool,
       tokens: list(tok),
       seg: Segment.t,
@@ -258,7 +264,7 @@ let weave =
      printer setting) exist only because the menhir AST loses concrete
      syntax: atom spellings, optional tokens, display-flag ids. When
      provenance lands, each one deletes; if this list grows past a
-     handful, flip priorities and land provenance first. Members: float
+     handful, flip priorities and land provenance first. Members: number
      spellings, label quoting, optional leading sum +, nullary f() vs
      f(()). */
   /* The printer quotes labels only when necessary; a source label may
@@ -283,12 +289,15 @@ let weave =
   let record = Option.map(spans, ~f=SourceSpans.start);
   let consume = (~id=?, ~count=1, gap, text) => {
     idx := idx^ + count;
-    Option.iter(record, ~f=write => write(~gap, ~id?, text));
+    /* The retry's final " ?" is removed before loading and has no file span. */
+    if (!appended_hole || idx^ < Array.length(toks)) {
+      Option.iter(record, ~f=write => write(~gap, ~id?, text));
+    };
     (gap, text);
   };
   /* Returns (gap before the token, the SOURCE spelling that matched).
      The source spelling is what must land in the zipped piece: it equals
-     the segment's token except through the float-equivalence accept. */
+     the segment's token except for number spellings and label quoting. */
   let expect = (~id=?, text: string): (string, string) => {
     if (idx^ >= Array.length(toks)) {
       note(
@@ -298,6 +307,7 @@ let weave =
     };
     let t = toks[idx^];
     if (String.equal(t.text, text)
+        || int_matches_print(t.text, text)
         || float_equal_toks(t.text, text)
         || label_equal_toks(t.text, text)) {
       consume(~id?, t.gap, t.text);
@@ -409,6 +419,12 @@ let weave =
       | None =>
         switch (seg) {
         | [] => List.rev(acc)
+        /* A second prefix denotes a bad entry in the term. Only the
+           editor builds the editable grout between the two pluses. */
+        | [Tile({ form: Compound(SumSingle), sort: Typ, _ }), ..._]
+            when peek(0) == Some("+") && peek(1) == Some("+") =>
+          note("missing sum variant");
+          raise(Mismatch);
         | [Tile(pt), ...rest]
             when
               Tile.has_label(pt, ["+"])
@@ -425,11 +441,14 @@ let weave =
           /* the mirror case: the source spells the optional leading + on a
              sum the printer omitted (menhir terms lose the leading-plus id
              evidence this branch's printer reads) — land the prefix tile
-             the typing parser would make */
+             the typing parser would make. An inserted prefix may follow
+             another plus. Let the same remolding as typing settle it. */
+          if (loading) {
+            annotation := `Ambiguous;
+          };
           let plus =
             Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
           let (gap, _) = expect(~id=Piece.id(plus), "+");
-          operator();
           loop([plus, ...List.rev_append(gap_pieces(gap), acc)], seg);
         | [
             Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile),
@@ -473,10 +492,24 @@ let weave =
         ];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
-      /* As with a tile's shards, record the two ends under one ID.
-         The projector itself does not exist until after consume_trigger. */
-      let id = Option.map(spans, ~f=_ => Id.mk());
+      let id = Option.map(spans, ~f=_ => Util.Id.mk());
       let (trigger, trig_gap, inner, rest) = consume_trigger(~id?, seg);
+      /* Turning a type hole into grout removes its sort. A projector
+         built from grout alone would wrap an expression hole. Let the
+         editor mold the hole in its enclosing type before folding it. */
+      if (switch (seg) {
+          | [Tile(t), ..._] =>
+            t.sort == Sort.Typ
+            && Tile.is_explicit_hole(t)
+            && List.for_all(inner, ~f=p =>
+                 Piece.is_grout(p) || Piece.is_secondary(p)
+               )
+          | []
+          | [_, ..._] => false
+          }) {
+        note("a projected type hole needs its enclosing sort");
+        raise(Mismatch);
+      };
       switch (materialize(trigger, inner)) {
       | Some(proj) =>
         Option.iter(Option.both(spans, id), ~f=((spans, id)) =>
@@ -560,7 +593,7 @@ let weave =
           List.tl_exn(label),
           t.children,
         );
-      /* expect's float/backtick equivalence can accept a source token
+      /* expect's number/backtick equivalence can accept a source token
          that differs from the reference tile's label; the source text
          is what must land. Such mismatches arise only on single-token
          atoms, where reclassifying the source token at the tile's
@@ -623,7 +656,9 @@ let weave =
     );
     raise(Mismatch);
   };
-  (woven, refractors^);
+  /* Apply pins as their closing parentheses were read, just as in the
+     editor. When two target the same id the last one replaces the first. */
+  (woven, List.rev(refractors^));
 };
 
 /* A successful fast parse: the woven segment plus the refractor triggers
@@ -639,14 +674,20 @@ let attempt =
       ~materialize: materialize,
       ~loading,
       ~spans,
+      ~appended_hole=false,
       ~collect_refractors: bool,
       text: string,
     )
     : option(parsed) =>
-  switch (lex_with_gaps(text)) {
+  switch (lex_with_gaps(appended_hole ? text ++ " ?" : text)) {
   | None => None
   | Some({ toks, trailing_gap, _ } as lexed) =>
     switch (term_of_lexed(lexed)) {
+    /* Conversion to a term can run out of stack before the editor has
+       any tiles. Let the recovering parser read those, as below. */
+    | exception Stack_overflow =>
+      note("nested too deeply");
+      None;
     | None => None
     | Some(term) =>
       switch (ExpToSegment.read_exp_to_segment(term)) {
@@ -657,6 +698,7 @@ let attempt =
             ~materialize,
             ~loading,
             ~spans,
+            ~appended_hole,
             ~collect_refractors,
             toks,
             seg,
@@ -822,7 +864,7 @@ let parsed_of_text =
       /* keep the first attempt's bail note: the retry's failure mode
          (usually "menhir: parse error on text + ?") is less telling */
       let first_note = bail_note^;
-      switch (attempt(~materialize, text ++ " ?")) {
+      switch (attempt(~materialize, ~appended_hole=true, text)) {
       | Some(p) =>
         switch (strip_appended_hole(p.segment)) {
         | Some(segment) =>

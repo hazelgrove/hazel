@@ -22,24 +22,28 @@ let persist = (zipper: Zipper.t) => {
   };
 };
 
-/* A multi probe has no printed trigger. Compare its anchors and the
-   probes hidden by the user by piece position, ignoring automatic anchors
-   that follow the caret. Do no extra walk in the common case. */
-let multi_positions = (z: Zipper.t) => {
+/* A multi probe has no printed trigger. Even a manual trigger can
+   reattach to a different piece when a delimiter is unmatched.
+   Compare positions, ignoring automatic anchors that follow the caret. */
+let probe_positions = (z: Zipper.t) => {
   let r = z.refractors;
   let anchors =
     Id.Map.filteri(r.multis.ids, ~f=(~key, ~data as _) =>
       !List.mem(r.autoprobe_target, key, ~equal=Id.equal)
     );
-  if (Id.Map.is_empty(anchors)) {
+  let has_multi = !Id.Map.is_empty(anchors);
+  if (!has_multi && List.is_empty(r.manuals)) {
     [];
   } else {
+    let manuals = Id.Map.of_list(r.manuals);
     Zipper.unselect_and_zip(~erase_buffer=true, z)
     |> Segment.IDs.all
     |> List.filter_mapi(~f=(i, id) => {
+         let manual = Id.Map.mem(manuals, id);
          let anchor = Id.Map.mem(anchors, id);
-         let hidden = Id.Map.mem(r.multis.suppressed, id);
-         anchor || hidden ? Some((i, anchor, hidden)) : None;
+         let hidden = has_multi && Id.Map.mem(r.multis.suppressed, id);
+         manual || anchor || hidden
+           ? Some((i, manual, anchor, hidden)) : None;
        });
   };
 };
@@ -61,7 +65,7 @@ let text_and_models = (z: Zipper.t) => {
     );
   let text =
     MarkerParse.to_text(~projector_to_segment, ~refractor_seg_to_seg, z);
-  (text, (models^, multi_positions(z)));
+  (text, (models^, probe_positions(z)));
 };
 
 let changed = (~text, ~models, z) => {
@@ -70,12 +74,20 @@ let changed = (~text, ~models, z) => {
   || !Poly.equal(current_models, Lazy.force(models));
 };
 
-/* Leave untouched instructor cells to the exercise so later changes to
-   the exercise are seen. Ignore caret, selection and transient probes. */
-let persist_changed = (~original: Zipper.t, zipper: Zipper.t): option(t) => {
+let if_changed = (~equal, ~original, x) =>
+  equal(x, original) ? None : Some(x);
+
+let same_content = (original, zipper) => {
   let (text, models) = text_and_models(original);
-  changed(~text, ~models=lazy(models), zipper)
-    ? Some(persist(zipper)) : None;
+  !changed(~text, ~models=lazy(models), zipper);
+};
+
+/* A student answer follows corrections whenever the written text matches,
+   including after editing it back. Instructor cells also keep display edits. */
+let persist_changed = (~text_only=false, ~original, zipper) => {
+  let same_text = (a, b) => String.equal(to_string(a), to_string(b));
+  let equal = text_only ? same_text : same_content;
+  if_changed(~equal, ~original, zipper) |> Option.map(~f=persist);
 };
 
 /* A text-backed slide: the program text (a committed .hz file) is the
@@ -155,16 +167,7 @@ let parse_text =
     prerr_endline(slow_parse_note(~source, ~why, text));
     switch (MarkerParse.of_text(~spans?, ~root, text)) {
     | None => None
-    | Some(z) =>
-      /* reposition the caret to the start WITHOUT dropping refractors:
-         unselect_and_zip yields a bare segment, and unzip would mint a
-         fresh (empty) refractor state — losing pins built from trigger
-         text during the parse */
-      let refractors = z.refractors;
-      Some(
-        Zipper.unzip(~direction=Left, Zipper.unselect_and_zip(z))
-        |> ZipperBase.update_refractors(_, _ => refractors),
-      );
+    | Some(z) => Some(Zipper.caret_to_start(z))
     };
   };
 };

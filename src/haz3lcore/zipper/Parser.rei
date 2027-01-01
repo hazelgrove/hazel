@@ -14,9 +14,11 @@ let is_apart: (~loading: bool, ~last: string, Zipper.t, list(string)) => bool;
 /* What the pastes below leave is not settled: see Settle. */
 let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* Type the text. It is settled, also before if `was` is given: the settled code
-   that `zipper_init` was made of. */
+   that `zipper_init` was made of. Only file recovery sets `recover_quotes`:
+   an unmatched string, label or comment ends on its opening line. */
 let to_zipper:
   (
+    ~recover_quotes: bool=?,
     ~root: Sort.t,
     ~spans: ref(SourceSpans.t)=?,
     ~loading: bool=?,

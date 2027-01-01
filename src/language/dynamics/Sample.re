@@ -1,11 +1,18 @@
 open Util;
 
 /* Specifies which environment bindings to capture for a sample.
- * This could be extended to specify other aspects of capture. */
+ * [full]: keep function values too, which a stepper needs; otherwise
+ * they are elided as opaque to keep samples small. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type capture_spec = {refs: Binding.s};
+type capture_spec = {
+  refs: Binding.s,
+  full: bool,
+};
 
-let empty_capture_spec: capture_spec = { refs: [] };
+let empty_capture_spec: capture_spec = {
+  refs: [],
+  full: false,
+};
 
 /* Maps expression/pattern IDs to their capture specifications.
  * Presence in this map means "collect a sample when evaluated". */
@@ -58,16 +65,18 @@ module Env = {
   /* Selectively elide dynamic information not currently
    * being used in the live probe UI, for (putative, unbenchmarked)
    * performance purposes for worker de/serialization */
-  let elide = (env: Environment.t(Exp.t), d: DHExp.t): elided_value =>
+  let elide =
+      (~full=false, env: Environment.t(Exp.t), d: DHExp.t): elided_value =>
     switch ((d |> DHExp.strip_ascriptions).term) {
     | Fun(_)
     | FixF(_)
     | Closure(_)
-    | BuiltinFun(_) => Opaque
+    | BuiltinFun(_) when !full => Opaque
     | _ => Val(d |> DHExp.strip_ascriptions |> Substitution.in_exp(env))
     };
 
-  let mk_entry = (env: Environment.t(Exp.t), { name, id, _ }: Binding.t) =>
+  let mk_entry =
+      (~full=false, env: Environment.t(Exp.t), { name, id, _ }: Binding.t) =>
     switch (Environment.lookup(env, name)) {
     | Some(d) =>
       let binding =
@@ -77,13 +86,13 @@ module Env = {
         };
       Some({
         binding,
-        value: elide(env, d),
+        value: elide(~full, env, d),
       });
     | None => None
     };
 
-  let filter = (env: Environment.t(Exp.t), bound_in: Binding.s) =>
-    List.filter_map(~f=mk_entry(env), bound_in);
+  let filter = (~full=false, env: Environment.t(Exp.t), bound_in: Binding.s) =>
+    List.filter_map(~f=mk_entry(~full, env), bound_in);
 
   /* Remove opaque values (like function literals) from environment entries */
   let remove_opaques: list(entry) => list(entry) =
@@ -137,7 +146,7 @@ let mk =
   id: Hashtbl.hash_param(64, 256, (List.length(stack), syntax_id, stack)),
   syntax_id,
   value,
-  env: Env.filter(env, spec.refs),
+  env: Env.filter(~full=spec.full, env, spec.refs),
   call_stack: stack,
   args,
   frame,
@@ -154,7 +163,7 @@ let mk =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type sample = t;
 
-/* Two orderings: RAW (newest-first; `extend` builds, `lookup`/`fold` reverse
+/* Two orderings: RAW (newest-first, from `Log`; `lookup`/`fold` reverse
  * on read) and FINALIZED (`finalize` converts once for display). */
 module Map = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -162,22 +171,34 @@ module Map = {
 
   let empty = Id.Map.empty;
 
+  [@for_tests]
   let lookup = (id, map) => Id.Map.find(map, id) |> Option.map(~f=List.rev);
 
+  [@for_tests]
   let fold = (f, map: t, init) =>
     Id.Map.fold(map, ~init, ~f=(~key as id, ~data as samples, acc) =>
       f(id, List.rev(samples), acc)
     );
 
-  let extend = (id, report, map: t) =>
-    Id.Map.change(map, id, ~f=opt =>
-      switch (opt) {
-      | Some(a) => Some([report, ...a])
-      | None => Some([report])
-      }
-    );
-
+  [@for_tests]
   let finalize = (map: t): t => Id.Map.map(map, ~f=List.rev);
+};
+
+/* The samples as they are recorded. The evaluator joins two of these at every
+   level of a program, so joining has to cost what the smaller one holds. */
+module Log = {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type of_probe = {
+    /* In order */
+    samples: JoinList.t(sample),
+    /* Whether one of them has an empty call stack */
+    outside_calls: bool,
+  };
+
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = Id.Map.t(of_probe);
+
+  let empty: t = Id.Map.empty;
 
   /* Ascription dominance: a non-empty call_stack sample is dominated by
    * an existing empty call_stack sample for the same syntax_id. Guards
@@ -187,15 +208,56 @@ module Map = {
    * by span suppression in Evaluator.eval_3). Shared by the inline
    * minting path and the batch fold — both go through
    * ObsTrace.fold_step. */
-  let dominated = (sample: sample, map: t): bool =>
-    Option.exists(Id.Map.find(map, sample.syntax_id), ~f=existing =>
-      List.exists(
-        ~f=
-          (s: sample) =>
-            !List.is_empty(sample.call_stack) && List.is_empty(s.call_stack),
-        existing,
-      )
+  let add = (sample: sample, log: t): t => {
+    let outside_calls = List.is_empty(sample.call_stack);
+    switch (Id.Map.find(log, sample.syntax_id)) {
+    | Some({ outside_calls: true, _ }) when !outside_calls => log
+    | existing =>
+      let samples =
+        switch (existing) {
+        | None => JoinList.empty
+        | Some(previous) => previous.samples
+        };
+      Id.Map.set(
+        log,
+        ~key=sample.syntax_id,
+        ~data={
+          samples: JoinList.add_last(samples, sample),
+          outside_calls,
+        },
+      );
+    };
+  };
+
+  let append = (first: t, last: t): t =>
+    Id.Map.merge_skewed(first, last, ~combine=(~key as _, first, last) =>
+      {
+        samples: JoinList.append(first.samples, last.samples),
+        outside_calls: first.outside_calls || last.outside_calls,
+      }
     );
+
+  let shift_steps = (delta, log: t): t => {
+    let f = (s: sample): sample => {
+      ...s,
+      step_start: s.step_start + delta,
+      step_end: s.step_end + delta,
+    };
+
+    Id.Map.map(log, ~f=of_probe =>
+      {
+        ...of_probe,
+        samples: JoinList.map(of_probe.samples, ~f),
+      }
+    );
+  };
+  /* Display order, without first building the newest-first lists. */
+  let finalize = (log: t): Map.t =>
+    Id.Map.map(log, ~f=({ samples, _ }) => JoinList.to_list(samples));
+
+  /* RAW, as Map has them */
+  let to_map = (log: t): Map.t =>
+    Id.Map.map(log, ~f=({ samples, _ }) => JoinList.to_list_rev(samples));
 };
 
 /* Display mode for probe samples */
@@ -426,14 +488,7 @@ module Focus = {
      in function position (enabling step-into and pinning). Excludes constructor
      applications and applications with non-variable functions (e.g. lambdas). */
   let cur_var_ap = (info: Info.t): option(Id.t) =>
-    switch (info) {
-    | InfoExp({
-        user_term: { term: Ap(_, { term: Var(_), _ }, _), _ } as ap,
-        _,
-      }) =>
-      Some(Exp.rep_id(ap))
-    | _ => None
-    };
+    Option.map(Info.var_callee(info), ~f=_ => Info.id_of(info));
 
   let relation =
       (~trimmed: bool, ~ap_id: option(Id.t), cursor: t, sample: sample)
@@ -820,6 +875,7 @@ module Selection = {
 
   /* Select samples to display based on cursor position and window mode.
    * Pure function - offset is passed in and new offset returned. */
+  [@for_tests]
   let select =
       (
         ~mode: Window.mode,

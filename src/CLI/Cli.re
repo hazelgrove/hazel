@@ -26,13 +26,29 @@ let parse_program = (s: string) =>
   | None => failwith("Failed to parse expression: " ++ s)
   };
 
-let run_hazel = path => {
-  let program = read_input(path);
-  let parsed = parse_program(program);
-  let (infos, evaluated) = Run.evaluate(parsed);
-  let ctx = Haz3lcore.ExpToSegment.result_context(parsed, infos);
-  print_endline(Print.print(~ctx, evaluated));
-};
+let with_depth_error = (stage, f) =>
+  try(f()) {
+  | Stack_overflow =>
+    `Error((false, Language.ProgramResult.depth_message(stage)))
+  };
+
+let run_hazel = path =>
+  with_depth_error(
+    Checking,
+    () => {
+      let parsed = read_input(path) |> parse_program;
+      let (infos, elab) = Run.statics_and_elab(parsed);
+      with_depth_error(
+        Evaluation,
+        () => {
+          let evaluated = Run.evaluate_elab(elab);
+          let ctx = Haz3lcore.ExpToSegment.result_context(parsed, infos);
+          print_endline(Print.print(~ctx, evaluated));
+          `Ok();
+        },
+      );
+    },
+  );
 
 let format_hazel = (implicit_hole: string, width, path) =>
   switch (
@@ -429,7 +445,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
     /* Build probe_map - tells evaluator which expressions to record */
     let sample_map =
       Haz3lcore.CachedStatics.compute_targets(
-        ~settings=CoreSettings.on,
+        ~probe_all=CoreSettings.(probing_all(on)),
         ~term,
         ~info_map,
         ~probe_ids,
@@ -437,14 +453,14 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
 
     /* Evaluate the elaboration from the same statics run (it may carry
        probe instrumentation) to collect probe samples */
-    let sample_map = {
+    let probe_map = {
       let (_, state) =
         Evaluator.evaluate(
           ~eval_info=EvalInfo.of_targets(sample_map),
           ~env=Builtins.env_init,
           elaborated,
         );
-      EvaluatorState.get_probes(state);
+      EvaluatorState.finalized_probes(state);
     };
 
     /* Format output with probe values */
@@ -468,7 +484,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
       Haz3lcore.ProbeText.of_segment(
         ~info_map,
         ~window,
-        ~probe_map=Sample.Map.finalize(sample_map),
+        ~probe_map,
         ~refractors,
         segment,
       );
@@ -537,7 +553,7 @@ let input_arg = {
 let run_cmd = {
   let doc = "Run a Hazel program.";
   let info = Cmd.info("run", ~doc, ~exits=exits());
-  Cmd.v(info, Term.(const(run_hazel) $ input_arg));
+  Cmd.v(info, Term.ret(Term.(const(run_hazel) $ input_arg)));
 };
 
 let implicit_hole_arg = {
@@ -589,7 +605,18 @@ let analyze_cmd = {
           (),
         ),
     );
-  Cmd.v(info, Term.(const(analyze_hazel) $ warnings_arg $ input_arg));
+  let analyze_hazel = (warnings, path) =>
+    with_depth_error(
+      Checking,
+      () => {
+        analyze_hazel(warnings, path);
+        `Ok();
+      },
+    );
+  Cmd.v(
+    info,
+    Term.ret(Term.(const(analyze_hazel) $ warnings_arg $ input_arg)),
+  );
 };
 
 let probe_cmd = {
