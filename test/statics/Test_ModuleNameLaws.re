@@ -2456,6 +2456,35 @@ let visible =
   [
     [member_annotations, local_types],
     law(
+      ~paths=false,
+      "a visible module namesake does not change the cast for a hidden type",
+      d => {
+        let run = name => {
+          let member =
+            wrap(d, ~declared=true, fmt("{ module %s : {} }", name));
+          let body =
+            wrap(
+              d,
+              ~declared=false,
+              fmt("{ type T = %s; module %s = {} }", ground(d), name),
+            );
+          /* Give M its full type before applying the outer seal. A literal
+             checked against the view would pass that view down to M. */
+          let source =
+            fmt(
+              {|module A0 = { module M = %s; let x : %s.T -> Int = fun y -> %s } in
+                (A0 : { module M : %s; let x : ? }).x("hello")|},
+              body,
+              path(d, "M"),
+              d.int_ ? "y + 1" : "if y then 0 else 1",
+              member,
+            );
+          value(clean(source));
+        };
+        expect(print(d), "same cast after renaming", run("U"), run("T"));
+      },
+    ),
+    law(
       ~more=[shadow],
       "a signature checks x like a local annotation",
       annotation_program,
