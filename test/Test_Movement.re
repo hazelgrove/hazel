@@ -172,22 +172,25 @@ let select_and_return = (measured, source, start, chars, at, i, j) => {
       }
     );
   };
-  /* A nonempty character range has the same text from either end. */
-  let reversed = () =>
+  /* Changing the focus keeps the range, and a bare caret stays. */
+  let refocused = (action, anchor, focus) =>
     range(
       measured,
       source,
-      at[j],
-      at[i],
+      at[anchor],
+      at[focus],
       interval(j),
-      act(Select(ToggleFocus), selected),
+      act(Select(action), selected),
     );
+  let (left, right) = (min(i, j), max(i, j));
   shrink(j, selected)
+  && refocused(ToggleFocus, j, i)
   && (
     i == j
-    || reversed()
-    && collapse(Left, min(i, j))
-    && collapse(Right, max(i, j))
+    || refocused(SetFocus(Left), right, left)
+    && refocused(SetFocus(Right), left, right)
+    && collapse(Left, left)
+    && collapse(Right, right)
   );
 };
 
@@ -237,63 +240,62 @@ let walk_law =
     walk,
   );
 
-/* These rows pin the observed fault. When one changes, check the intended
-   range instead and include that action in the random walks. */
-let known_faults = {
+/* Setting or toggling the focus once cut the range at the nearest token. */
+let focus_keeps_the_range = {
   open Test_Editing;
-  let focus_left = Action.Select(SetFocus(Left));
   let toggle = Action.Select(ToggleFocus);
   let smart = Action.Select(Resize(Local(Right, BySmart)));
   let from_start = (input, n) =>
-    perform(mk_zipper(input), sel_r(n) @ [focus_left]);
-  let raises = (message, key, z) =>
-    switch (perform_one(key, z)) {
-    | exception (Invalid_argument(s)) =>
-      check(string, "exception", message, s)
-    | Ok(_)
-    | Error(_) => fail("exception gone, check the result of the key")
-    };
+    perform(mk_zipper(input), sel_r(n) @ [Select(SetFocus(Left))]);
   [
     test_case(
-      "Known fault: setting focus left puts the caret inside minus",
+      "Setting focus left keeps a minus in the range",
       `Quick,
       () => {
-        /* The range should still be -a. Left should land before the minus. */
         let z = from_start("¦-ab", 2);
-        check(string, "copied instead of -a", "ab", copied_text(z));
+        check(string, "copied", "-a", copied_text(z));
         let z = perform(z, [Move(Local(Left, ByChar))]);
+        check(string, "caret", "¦-ab", printer(z));
         check(
-          bool,
-          "invalid inner caret",
-          false,
-          Test_SelectionEdits.caret_is_in_a_token(z),
+          string,
+          "Delete",
+          "¦ab",
+          printer(perform(z, [Destruct(Local(Right, ByChar))])),
         );
-        raises("Grapheme.remove_nth", Destruct(Local(Right, ByChar)), z);
-        raises("Grapheme.split_nth", Insert("x"), from_start("¦-abc", 3));
+        check(
+          string,
+          "typed over",
+          "x¦c",
+          printer(perform(from_start("¦-abc", 3), [Insert("x")])),
+        );
       },
     ),
-    test_case("Known fault: toggling focus moves a bare caret", `Quick, () =>
+    test_case("Toggling focus leaves a bare caret (#3943)", `Quick, () =>
       check(
         string,
-        "should stay between a and b",
-        "¦ab",
+        "caret",
+        "a¦b",
         printer(perform(mk_zipper("a¦b"), [toggle])),
       )
     ),
     test_case(
-      "Known fault: toggling focus unrounds a smart selection",
+      "Toggling focus keeps a smart selection (#3944)",
       `Quick,
       () => {
         let z = perform(mk_zipper("a¦b "), [smart, smart]);
         check(string, "before", "ab ", copied_text(z));
-        check(
-          string,
-          "should still copy ab and space",
-          "b ",
-          copied_text(perform(z, [toggle])),
-        );
+        check(string, "after", "ab ", copied_text(perform(z, [toggle])));
       },
     ),
+  ];
+};
+
+/* These rows pin the observed fault. When one changes, check the intended
+   range instead and include that action in the random walks. */
+let known_faults = {
+  open Test_Editing;
+  let smart = Action.Select(Resize(Local(Right, BySmart)));
+  [
     test_case(
       "Known fault: shrinking by character leaves the smart anchor rounded",
       `Quick,
@@ -354,4 +356,7 @@ let comment_range =
     check(bool, "comment range", true, walk(("x#a\n a#", 1, 7)))
   );
 
-let tests = ("Move.Text", walk_law @ [comment_range, ...known_faults]);
+let tests = (
+  "Move.Text",
+  walk_law @ [comment_range, ...focus_keeps_the_range] @ known_faults,
+);
