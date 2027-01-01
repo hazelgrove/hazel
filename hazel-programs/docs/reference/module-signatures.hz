@@ -16,12 +16,14 @@ module M : {} = {} in
 
 # Type members in a signature are checked #
 module M : {
-  type T = Int;
-  let x : T
+  type M = Int;
+  let x : M
 } = {
-  type T = Int;
+  type M = Int;
   let x = 4
 } in
+# A module brings the type of its own name along: M is short for M.M #
+let four : M = M.x in
 
 # Nested module declared in a signature #
 module Outer : {
