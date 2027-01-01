@@ -1230,6 +1230,75 @@ let cold_editor_tests = {
         within_budget(name, ~what=Calls, ~budget, calls);
       },
     );
+  let nested = (name, kind, operand, budget) =>
+    test_case(
+      "Print nested " ++ name,
+      `Quick,
+      () => {
+        let (module P) = ProjectorInit.to_module(kind);
+        let model = Option.value_exn(P.init(Exp(operand())));
+        let rec nest = (n, e) =>
+          n <= 0
+            ? e
+            : nest(
+                n - 1,
+                Exp.fresh(
+                  Projector(
+                    {
+                      kind,
+                      model,
+                    },
+                    e,
+                  ),
+                ),
+              );
+        let calls_for = n => {
+          let term = nest(n, operand());
+          let printed = ref([]);
+          let calls =
+            function_calls(() =>
+              printed := QCheck_Util.editable_segment(term)
+            );
+          check(
+            int,
+            "all layers retained",
+            n,
+            List.length(MakeTerm.go(printed^).projector_list),
+          );
+          calls;
+        };
+        let c32 = calls_for(32);
+        let c64 = calls_for(64);
+        let c128 = calls_for(128);
+        Printf.printf(
+          "PERF Print nested %s: n=32:%d n=64:%d n=128:%d\n",
+          name,
+          c32,
+          c64,
+          c128,
+        );
+        /* Both kinds previously reparsed every layer, costing over
+           five million calls at depth 128. */
+        within_budget(
+          "Print 128 nested " ++ name,
+          ~what=Calls,
+          ~budget,
+          c128,
+        );
+        check(
+          bool,
+          Printf.sprintf(
+            "nested %s scale linearly: 32 (%d), 64 (%d), 128 (%d)",
+            name,
+            c32,
+            c64,
+            c128,
+          ),
+          true,
+          c64 <= c32 * 3 && c128 <= c64 * 3,
+        );
+      },
+    );
   let program = () => fresh_copy(zipper_of(let_chain(100)));
   [
     budget(
@@ -1261,59 +1330,12 @@ let cold_editor_tests = {
         () => ignore(perform(z, paste));
       },
     ),
-    test_case(
-      "Print nested folds",
-      `Quick,
-      () => {
-        let model = Refractors.mk_entry(Fold).model;
-        let rec nest = (n, e) =>
-          n <= 0
-            ? e
-            : nest(
-                n - 1,
-                Exp.fresh(
-                  Projector(
-                    {
-                      kind: Fold,
-                      model,
-                    },
-                    e,
-                  ),
-                ),
-              );
-        let calls_for = n => {
-          let term = nest(n, IdTagged.FreshGrammar.Exp.int(1));
-          function_calls(() => ignore(QCheck_Util.editable_segment(term)));
-        };
-        let c32 = calls_for(32);
-        let c64 = calls_for(64);
-        let c128 = calls_for(128);
-        Printf.printf(
-          "PERF Print nested folds: n=32:%d n=64:%d n=128:%d\n",
-          c32,
-          c64,
-          c128,
-        );
-        /* 73,786 calls on 2027-01-01 after preserving Fold from its known
-           sort instead of reparsing each operand (was 5,646,561, quadratic). */
-        within_budget(
-          "Print 128 nested folds",
-          ~what=Calls,
-          ~budget=85_000,
-          c128,
-        );
-        check(
-          bool,
-          Printf.sprintf(
-            "nested folds scale linearly: 32 (%d), 64 (%d), 128 (%d)",
-            c32,
-            c64,
-            c128,
-          ),
-          true,
-          c64 <= c32 * 3 && c128 <= c64 * 3,
-        );
-      },
+    nested("folds", Fold, () => IdTagged.FreshGrammar.Exp.int(1), 85_000),
+    nested(
+      "livelits",
+      Livelit,
+      () => Option.value_exn(Parser.to_term("^slider(3)", ~root=Exp)),
+      90_000,
     ),
   ];
 };

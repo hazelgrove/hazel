@@ -485,10 +485,52 @@ let on_any_term =
     },
   );
 
+let nested_livelit =
+  test_case(
+    "a livelit looks through a fold and parentheses",
+    `Quick,
+    () => {
+      let (module P) = ProjectorInit.to_module(Livelit);
+      let parse = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+      let model = Option.value_exn(P.init(Exp(parse("^slider(3)"))));
+      let layers = text => {
+        let term =
+          Exp.fresh(
+            Projector(
+              {
+                kind: Livelit,
+                model,
+              },
+              parse(text),
+            ),
+          );
+        let printed = MakeTerm.go(QCheck_Util.editable_segment(term));
+        List.map(printed.projector_list, ~f=id =>
+          ProjectorCore.Kind.name(
+            Id.Map.find_exn(printed.projectors, id).kind,
+          )
+        )
+        |> List.sort(~compare=String.compare);
+      };
+      check(
+        list(string),
+        "both livelits and the fold survive",
+        ["fold", "livelit", "livelit"],
+        layers("^^fold((^^livelit(^slider(3))))"),
+      );
+      check(
+        list(string),
+        "a folded number is still just a number",
+        ["fold"],
+        layers("^^fold((3))"),
+      );
+    },
+  );
+
 let tests = (
   "Projector edits",
   control_law
-  @ [on_any_term, ...reload_law]
+  @ [on_any_term, nested_livelit, ...reload_law]
   @ [
     case_(
       "single card can be changed repeatedly",

@@ -3206,20 +3206,37 @@ let labeled_segment =
 let (@) = (seg1: Segment.t, seg2: Segment.t): Segment.t =>
   concat_segment(~secondary=AutoFormat, seg1, seg2);
 
+/* LivelitProj.Shape looks through parentheses and projectors. A livelit
+   already retained inside just these wrappers has passed the check on
+   the printed application. Parsing it again at each layer is quadratic. */
+let rec checked_livelit = (seg: Segment.t) =>
+  switch (seg) {
+  | [Projector(p)] =>
+    ProjectorCore.Kind.equal(p.kind, Livelit)
+    || checked_livelit(Piece.unparenthesize(p.syntax))
+  | [Tile({ form: Compound(Parens), children: [inner], _ })] =>
+    checked_livelit(inner)
+  /* Only those transparent wrappers preserve the checked application.
+     All other syntax still needs the ordinary initialization check. */
+  | _ => false
+  };
+
 /* Elaboration can change the operand. Beside `-.` a slider's integer
    becomes a float. Check the syntax the projector will actually read. */
 let project =
     (~id, kind: ProjectorCore.Kind.t, ~model, ~any: Any.t, inner: Segment.t)
     : Segment.t => {
   let syntax = Segment.parenthesize(inner);
+  let keep = () =>
+    Some(Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model)));
   let piece =
     switch (kind) {
     /* Tables can show an error. CSV starts on [] but then loads rows.
        Folds accept every expression, pattern and type regardless of contents. */
     | Fold
     | Table
-    | Csv =>
-      Some(Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model)))
+    | Csv => keep()
+    | Livelit when checked_livelit(inner) => keep()
     /* Acceptance depends only on sort, not on the printed operand. */
     | Probe
     | Statics => ProjectorInit.init_from_str(~id, kind, syntax, any, model)
