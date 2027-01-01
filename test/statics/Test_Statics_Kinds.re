@@ -901,7 +901,7 @@ let recorded = (m: Statics.Map.t): list((string, TypKind.t)) =>
     switch ((data: Info.t)) {
     | InfoTPat({
         user_term: { term: Var(_), _ },
-        message: Some(TPatOk(TypeAlias({ name, kind }))),
+        message: Some(TPatOk(TypeAlias({ name, kind, _ }))),
         _,
       })
         when !List.mem(['R', 'S'], name.[0], ~equal=Char.equal) => [

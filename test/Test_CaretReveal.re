@@ -163,6 +163,7 @@ let render =
       Web.FontMetrics.{
         row_height: rh,
         col_width: 10.,
+        short_rows: [],
       },
     ~cells=[],
     ~editor=Lazy.force(editor),

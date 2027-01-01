@@ -221,29 +221,43 @@
   fill: var(--text-doc-6);
 }
 .highlight-code-source-a {
-  fill: var(--text-doc-1);
+  --source-fill: var(--text-doc-1);
+  --source-ink: oklch(58% 0.16 360);
 }
 
 .highlight-code-source-b {
-  fill: var(--text-doc-2);
+  --source-fill: var(--text-doc-2);
+  --source-ink: oklch(58% 0.16 240);
 }
 
 .highlight-code-source-c {
-  fill: var(--text-doc-3);
+  --source-fill: var(--text-doc-3);
+  --source-ink: oklch(58% 0.16 120);
 }
 
 .highlight-code-source-d {
-  fill: var(--text-doc-4);
+  --source-fill: var(--text-doc-4);
+  --source-ink: oklch(58% 0.16 300);
 }
 
 .highlight-code-source-e {
-  fill: var(--text-doc-5);
+  --source-fill: var(--text-doc-5);
+  --source-ink: oklch(58% 0.16 180);
 }
 
 .highlight-code-source-f {
-  fill: var(--text-doc-6);
+  --source-fill: var(--text-doc-6);
+  --source-ink: oklch(58% 0.16 60);
 }
 
 svg.shard[class*="highlight-code-source-"] {
   z-index: calc(var(--select-z) + 1);
+  overflow: visible;
+  fill: color-mix(in oklch, var(--source-fill) 45%, transparent);
+  stroke: var(--source-ink);
+  stroke-width: 1.5px;
+}
+
+svg.shard.source-faded {
+  opacity: 0.3;
 }

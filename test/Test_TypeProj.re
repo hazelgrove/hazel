@@ -8,7 +8,13 @@ open Language;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* Render a type projector on one term without editing the program to put it there. */
-let cached_offside = (~globals: Web.Globals.t, ~model, ~dynamics=?, statics) => {
+let draw_with = (~sliced, globals) =>
+  sliced
+    ? Test_ImplicitQuantificationDisplay.draw_probe_types(globals)
+    : JointProbeMarks.(render := drawn_plain);
+
+let cached_offside =
+    (~sliced=false, ~globals: Web.Globals.t, ~model, ~dynamics=?, statics) => {
   let info = {
     ...Test_TypeProjToggle.probe_info(statics),
     dynamics,
@@ -41,6 +47,7 @@ let cached_offside = (~globals: Web.Globals.t, ~model, ~dynamics=?, statics) => 
     sample_focus: Sample.Focus.init,
     elaborated: None,
   };
+  draw_with(~sliced, globals);
   let view =
     Web.ProjectorView.mk_view(
       _ => fail("unexpected projector action"),
@@ -52,8 +59,8 @@ let cached_offside = (~globals: Web.Globals.t, ~model, ~dynamics=?, statics) => 
   view.offside |> Option.value_exn |> H.unsafe_convert_exn;
 };
 
-let offside = (~globals, ~model, ~dynamics=?, statics) => {
-  let view = cached_offside(~globals, ~model, ~dynamics?, statics);
+let offside = (~sliced=?, ~globals, ~model, ~dynamics=?, statics) => {
+  let view = cached_offside(~sliced?, ~globals, ~model, ~dynamics?, statics);
   Web.ProjectorView.ViewCache.clear();
   view;
 };
@@ -144,6 +151,7 @@ module Frames = () => {
     );
   };
   let frame = (n, ~hits, ~misses, datas) => {
+    draw_with(~sliced=false, globals);
     Web.ProjectorView.ViewCache.new_frame();
     let views =
       List.mapi(datas, ~f=(i, data) =>
@@ -175,8 +183,23 @@ module Frames = () => {
   let cells = [a, b, a, mk_data(~statics_map=Id.Map.empty, ())];
 };
 
+let mode_and_type = (view: H.t): option((H.t, H.t)) =>
+  switch (H.select(view, ~selector=".statics-probe")) {
+  | [Element({ children: [mode, cell, ..._], _ })]
+      when H.has_class(cell, ~cls="type-cell") =>
+    Some((mode, cell))
+  | _ => None
+  };
+
+let shown_text = (view: H.t): string =>
+  switch (mode_and_type(view)) {
+  | Some((mode, cell)) =>
+    H.inner_text(mode) ++ Test_ContextInspector.text(cell)
+  | None => fail("expected a reading and its type cell")
+  };
+
 /* Each example picks a variable that occurs once in the requested role. */
-let shown_on = (~show_implicit_quantifiers, ~on_binder=false, x, code) => {
+let shown_on = (~show_implicit_quantifiers, ~on_binder=false, ~model, x, code) => {
   /* Lifting a tuple entry also creates a copy with a fresh id. */
   let term = AtOnce.exp(code);
   let written = Test_Evaluator_Prelude.written_ids(term);
@@ -201,10 +224,13 @@ let shown_on = (~show_implicit_quantifiers, ~on_binder=false, x, code) => {
       ~show_implicit_quantifiers,
       (),
     );
-  offside(~globals, ~model="Expected", info)
-  |> Test_ContextInspector.text
+  offside(~globals, ~model, info)
+  |> shown_text
   |> String.substr_replace_all(~pattern="\u{200B}", ~with_="");
 };
+
+let side_read = (expected: string): string =>
+  String.is_prefix(expected, ~prefix="⇒") ? "Self" : "Expected";
 
 let shows = (~show_implicit_quantifiers=true, code: string, expected: string) =>
   test_case(code, `Quick, () =>
@@ -212,7 +238,12 @@ let shows = (~show_implicit_quantifiers=true, code: string, expected: string) =>
       string,
       "shown type",
       expected,
-      shown_on(~show_implicit_quantifiers, "q", code),
+      shown_on(
+        ~show_implicit_quantifiers,
+        ~model=side_read(expected),
+        "q",
+        code,
+      ),
     )
   );
 
@@ -223,7 +254,13 @@ let shows_on_binder =
       string,
       "shown type",
       expected,
-      shown_on(~show_implicit_quantifiers, ~on_binder=true, "q", code),
+      shown_on(
+        ~show_implicit_quantifiers,
+        ~on_binder=true,
+        ~model=side_read(expected),
+        "q",
+        code,
+      ),
     )
   );
 
@@ -234,9 +271,8 @@ let globals =
   );
 
 let reading = (info, model) =>
-  switch (offside(~globals, ~model, info)) {
-  | Element({ children: [mode, cell], _ })
-      when H.has_class(cell, ~cls="type-cell") => (
+  switch (mode_and_type(offside(~globals, ~model, info))) {
+  | Some((mode, cell)) => (
       H.inner_text(mode),
       Test_CursorInspector.text_content(cell),
     )
@@ -254,6 +290,7 @@ let observe = (globals: Web.Globals.t) => {
     switch (node) {
     | Text(t) => t
     | Widget => ""
+    | Element(_) when H.has_class(node, ~cls="ci-expand") => ""
     | Element({ attributes, children, _ }) =>
       let contents =
         H.has_class(node, ~cls="empty-hole")
@@ -303,9 +340,20 @@ let at_cursor = (~globals, read, info) => {
       status(nested)
     | Element({ children, _ }) =>
       let boxes =
-        List.filter(children, ~f=child =>
+        List.filter_map(children, ~f=child =>
           H.has_class(child, ~cls="code-box-container")
+            ? Some(child)
+            : H.has_class(child, ~cls="ci-type-with-expand")
+                ? H.select_first(child, ~selector=".code-box-container")
+                : None
         );
+      let boxes =
+        switch (info) {
+        | InfoExp({ sibling_ty: Some(_), ana, _ })
+            when Typ.is_syn_switch(ana) =>
+          List.drop_last(boxes) |> Option.value(~default=[])
+        | _ => boxes
+        };
       if (List.exists(children, ~f=child =>
             H.has_class(child, ~cls="ci-note")
           )) {
@@ -340,21 +388,21 @@ let at_cursor = (~globals, read, info) => {
     | _ => fail("missing inspector status")
     };
   switch (bar) {
-  | Element({ children: [Element({ children: [_, first, ..._], _ })], _ }) =>
+  | Element({
+      children: [Element({ children: [_, first, ..._], _ }), ...rest],
+      _,
+    })
+      when List.for_all(rest, ~f=H.has_class(~cls="ci-expand")) =>
     status(first)
   /* Any other outer DOM shape means the inspector did not render. */
   | _ => fail("missing inspector")
   };
 };
 
-let readings_match = (~globals, read, info) => {
+let readings_match = (~sliced=?, ~globals, read, info) => {
   let projected = model =>
-    switch (offside(~globals, ~model, info)) {
-    | Element({ children: [mode, cell], _ })
-        when H.has_class(cell, ~cls="type-cell") => (
-        H.inner_text(mode),
-        read(cell),
-      )
+    switch (mode_and_type(offside(~sliced?, ~globals, ~model, info))) {
+    | Some((mode, cell)) => (H.inner_text(mode), read(cell))
     /* Only the mode followed by its type cell is a valid projector reading. */
     | _ => fail("missing projector type")
     };
@@ -371,14 +419,40 @@ let readings_match = (~globals, read, info) => {
          inspected,
        );
   };
-  let pair = (self, expected) =>
-    check_reading("Expected", expected) && check_reading("Self", self);
+  let pair = (self, expected) => {
+    let shown_by = side =>
+      switch (TypeProj.effective(Some(info), side)) {
+      | Expected => expected
+      | Self
+      | Dynamic => self
+      };
+    check_reading("Expected", shown_by(TypeProj.Expected))
+    && check_reading("Self", shown_by(Self));
+  };
   switch (info) {
   | InfoExp({ syn_ty, ana, _ })
   | InfoPat({ syn_ty, ana, _ }) =>
     switch (at_cursor(~globals, read, info)) {
     | [self, expected, ..._] => pair(self, expected)
-    | [only] => pair(only, only)
+    | [only] =>
+      let alone = ty =>
+        Web.CursorInspector.view_type(
+          ~globals,
+          ~ctx=
+            TypeProj.readings(info)
+            |> Option.value_map(
+                 ~default=Info.typ_ctx_of(info), ~f=(r: TypeReadings.t) =>
+                 r.ctx
+               ),
+          ty,
+        )
+        |> H.unsafe_convert_exn
+        |> read;
+      switch (TypeProj.readings(info)) {
+      | Some({ types: Self(_), _ }) => pair(only, alone(ana))
+      | Some({ types: Expected(_), _ }) => pair(alone(syn_ty), only)
+      | _ => pair(only, only)
+      };
     | [] =>
       /* An unrestricted hole, a label, or a diagnostic about other
          terms has no type in the bar. Ask its type view about the
@@ -563,6 +637,33 @@ let projector_shows_what_the_inspector_shows = ((reveal, program)) => {
     QuickAndSlow.reach(implicit);
   };
   List.for_all(infos, ~f=readings_match(~globals, read));
+};
+
+let without_brackets = (node: H.t): string => {
+  let rec read = (node: H.t) =>
+    switch (node) {
+    | Text(t) => t
+    | Widget => ""
+    | Element(_) when H.has_class(node, ~cls="empty-hole") => "?"
+    | Element({ children, _ }) => String.concat(List.map(children, ~f=read))
+    };
+  read(node)
+  |> String.filter(~f=c => !String.contains("() ", c))
+  |> String.substr_replace_all(~pattern="\u{200B}", ~with_="");
+};
+
+let slicing_view_shows_what_the_inspector_shows = ((reveal, program)) => {
+  let (map, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), program);
+  List.for_all(
+    Test_CursorInspector.infos_in(map),
+    ~f=
+      readings_match(
+        ~sliced=true,
+        ~globals=settings(reveal),
+        without_brackets,
+      ),
+  );
 };
 
 let debug_fields = (~expanded=["InfoExp"], ~inject_global, info) => {
@@ -916,7 +1017,7 @@ let tests = (
         let shown = (page: Web.History.Model.t, expected) => {
           let globals = page.current.globals;
           cached_offside(~globals, ~model="Self", info)
-          |> Test_CursorInspector.text_content
+          |> shown_text
           |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
           |> check(string, "type", expected);
         };
@@ -1021,7 +1122,13 @@ let tests = (
             )
           );
         let (glyph, ty) = reading(lit_info, "Expected");
-        check(string, "redundant literal glyph", "↔", glyph);
+        check(string, "redundant literal glyph", "⇐", glyph);
+        check(
+          string,
+          "redundant literal own glyph",
+          "⇒",
+          fst(reading(lit_info, "Self")),
+        );
         check(
           string,
           "redundant literal type",
@@ -1214,7 +1321,19 @@ let tests = (
           switch (links) {
           | [_, impl_val_link] => impl_val_link
           /* Both Test Validation and Implementation Validation render one link for A. */
-          | _ => fail("expected two binding links across validation cells")
+          | links =>
+            failf(
+              "expected two binding links across validation cells, got %d: probes %s, %s",
+              List.length(links),
+              String.concat(
+                ~sep=" | ",
+                List.map(
+                  H.select(root, ~selector=".statics-probes"),
+                  ~f=H.to_string_html,
+                ),
+              ),
+              String.concat(~sep=" | ", List.map(links, ~f=H.inner_text)),
+            )
           };
         let stopped = ref(false);
         let stop = [
@@ -1338,6 +1457,18 @@ let tests = (
       QCheck.pair(QCheck.bool, QCheck.make(~print=Fn.id, applications)),
       ((reveal, code)) =>
       projector_shows_what_the_inspector_shows((
+        reveal,
+        Programs.parse(code),
+      ))
+    )
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=300,
+      ~slow_cases=QCheck.pair(QCheck.bool, programs),
+      "slicing_view_shows_what_the_inspector_shows",
+      QCheck.pair(QCheck.bool, QCheck.make(~print=Fn.id, applications)),
+      ((reveal, code)) =>
+      slicing_view_shows_what_the_inspector_shows((
         reveal,
         Programs.parse(code),
       ))

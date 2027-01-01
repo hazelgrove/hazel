@@ -414,6 +414,7 @@ let update_probes = () =>
       Web.FontMetrics.{
         row_height: 20.,
         col_width: 10.,
+        short_rows: [],
       },
   );
 
@@ -474,6 +475,7 @@ let probes = () => {
           Web.FontMetrics.{
             row_height: 25.,
             col_width: 12.,
+            short_rows: [],
           },
       );
       layout();
@@ -698,6 +700,7 @@ let sample_step = (~remount=false, ()) => {
         Web.FontMetrics.{
           row_height: 20.,
           col_width: 10.,
+          short_rows: [],
         },
       ~editor_key,
       ~editor,

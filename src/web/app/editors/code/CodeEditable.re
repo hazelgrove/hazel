@@ -479,6 +479,9 @@ let incr_eval_overlay_for =
   );
 
 module View = {
+  let fold_at_caret: ref(unit => Ui_effect.t(unit)) =
+    ref(() => Ui_effect.Ignore);
+
   type event =
     | MakeActive;
 
@@ -569,6 +572,12 @@ module View = {
         ~shape_map=syntax.shape_map,
         ~font_metrics=globals.live.font_metrics,
         z,
+      ),
+      Highlight.joint(
+        ~font_metrics=globals.live.font_metrics,
+        ~syntax,
+        ~hue=globals.joint_highlight_class,
+        globals.joint_highlights,
       ),
       Highlight.colors(
         ~font_metrics=globals.live.font_metrics,
@@ -806,6 +815,17 @@ module View = {
         ~shown,
         model: Model.t,
       ) => {
+    let globals: Globals.t = {
+      ...globals,
+      live: {
+        ...globals.live,
+        font_metrics:
+          FontMetrics.with_short_rows(
+            model.editor.syntax.short_rows,
+            globals.live.font_metrics,
+          ),
+      },
+    };
     let selected = EditMode.is_active(edit_mode);
     let inject =
       switch (edit_mode) {
@@ -928,6 +948,11 @@ module View = {
           )
           @ [
             Arms.Refractors.all(
+              ~probe_mark=
+                JointSlicing.term_mark(
+                  model.editor.state.zipper,
+                  model.statics.info_map,
+                ),
               ~font_metrics=globals.live.font_metrics,
               ~syntax=model.editor.syntax,
               ~completion=Arms.lazy_completion(model.editor.state.zipper),
@@ -1121,6 +1146,14 @@ module View = {
             ),
           ),
         ]);
+      | { button: Left, alt: Down, sys: PC, ctrl: Down, shift: Up, _ }
+      | { button: Left, alt: Down, sys: Mac, meta: Down, shift: Up, _ } =>
+        Effect.Many([
+          Effect.Prevent_default,
+          signal(MakeActive),
+          inject(Perform(Move(Point(loc(mouse), None)))),
+          fold_at_caret^(),
+        ])
       | { button: Left, sys: PC, ctrl: Down, _ }
       | { button: Left, sys: Mac, meta: Down, _ } =>
         Effect.Many([

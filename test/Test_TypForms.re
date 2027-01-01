@@ -1100,6 +1100,7 @@ let message_tests = [
           TypeAlias({
             name: "T",
             kind,
+            definition: None,
           }),
         ),
         TPatOk(

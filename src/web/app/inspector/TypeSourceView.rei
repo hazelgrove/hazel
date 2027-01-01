@@ -1,14 +1,13 @@
-open Virtual_dom.Vdom;
-open Language;
-
 let view:
   (
     ~globals: Globals.t,
-    ~ctx: Ctx.t,
-    ~together: list(Typ.t)=?,
-    ~beside: Typ.names=?,
-    ~binder: Id.t=?,
+    ~ctx: Language.Ctx.t,
+    ~together: list(Language.Typ.t)=?,
+    ~beside: Language.Typ.names=?,
+    ~binder: Language.Id.t=?,
     ~of_constructor: bool=?,
-    Typ.t
+    ~settings: Haz3lcore.ExpToSegment.Settings.t=?,
+    ~lay_out: Haz3lcore.Base.segment => Haz3lcore.Base.segment=?,
+    Language.Typ.t
   ) =>
-  Node.t;
+  Virtual_dom.Vdom.Node.t;

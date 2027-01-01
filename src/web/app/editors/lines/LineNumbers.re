@@ -10,7 +10,11 @@ module Model = CodeWithStatics.Model;
 
 module View = {
   let view = (model: Model.t, show_relative_numbers: bool, selected: bool) => {
-    let { editor: { syntax: { measured, _ }, state: { zipper, _ }, _ }, _ }: Model.t = model;
+    let {
+      editor:
+        { syntax: { measured, short_rows, _ }, state: { zipper, _ }, _ },
+      _,
+    }: Model.t = model;
     let Point.{ row, _ } = Zipper.Caret.point(measured, zipper);
     let line_numbers = Measured.line_numbers(measured);
     /* on an empty row, the next line's number */
@@ -28,6 +32,20 @@ module View = {
             ? distance : line_number;
         string_of_int(shown) ++ "\n";
       };
+    let short = (i: int): option(float) =>
+      List.find_map(short_rows, ~f=(r: UnderlineLanes.short_row) =>
+        r.row == i ? Some(r.height) : None
+      );
+    let gap = (height: float): Node.t =>
+      Node.span(
+        ~attrs=[
+          Attr.create(
+            "style",
+            Printf.sprintf("display: block; height: %fpx;", height),
+          ),
+        ],
+        [],
+      );
     let index_to_span = (i, line_number): Node.t => {
       Node.span(
         ~attrs=
@@ -41,7 +59,13 @@ module View = {
         [
           Node.span(
             ~attrs=[Attr.classes(["code-text", "line-numbers-text"])],
-            List.mapi(line_numbers, ~f=index_to_span),
+            List.mapi(line_numbers, ~f=(i, line_number) =>
+              Option.value_map(
+                short(i),
+                ~default=index_to_span(i, line_number),
+                ~f=gap,
+              )
+            ),
           ),
         ],
       ),

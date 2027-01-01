@@ -113,13 +113,21 @@ let before_render =
 let above_locus_delta_rows =
     (~prev_rows: Id.Map.t(int), ~syntax: CachedSyntax.t, z: Zipper.t): int => {
   let { segment, shape_map, measured, refractor_rows, _ }: CachedSyntax.t = syntax;
+  let locus_row = (measured: Measured.t): int =>
+    Zipper.Caret.point(measured, z).row;
+  let locus_row_with = rows =>
+    locus_row(Measured.of_program_segment(segment, shape_map, rows));
+  let without_short = rows =>
+    List.fold(syntax.short_rows, ~init=rows, ~f=(rows, short) =>
+      Id.Map.remove(rows, short.UnderlineLanes.id)
+    );
   if (phys_equal(prev_rows, refractor_rows)) {
     0; /* the drawers that changed are in other cells */
+  } else if (List.is_empty(syntax.short_rows)) {
+    locus_row(measured) - locus_row_with(prev_rows);
   } else {
-    let locus_row = (measured: Measured.t): int =>
-      Zipper.Caret.point(measured, z).row;
-    locus_row(measured)
-    - locus_row(Measured.of_program_segment(segment, shape_map, prev_rows));
+    locus_row_with(without_short(refractor_rows))
+    - locus_row_with(without_short(prev_rows));
   };
 };
 

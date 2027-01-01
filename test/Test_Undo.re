@@ -592,17 +592,23 @@ let tests = (
       "SetModel on a syntax projector is an undo step only if it changes the model",
       `Quick,
       () => {
-        /* recalculate so the syntax cache sees the new projector */
+        let calculated =
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=true,
+            ~dynamics=false,
+          );
+        let typed = calculated(apply(mk_model(), insert("1")));
+        ProgramFolds.applied := None;
         let m1 =
-          apply(
-            apply(mk_model(), insert("1")),
-            Globals(ActiveEditor(Project(SetIndicated(Specific(Fold))))),
-          )
-          |> History.Update.calculate(
-               ~schedule_action=_ => (),
-               ~is_edited=true,
-               ~dynamics=false,
-             );
+          calculated(
+            apply(
+              typed,
+              Globals(
+                ActiveEditor(Project(SetIndicated(Specific(Fold)))),
+              ),
+            ),
+          );
         let before = Page.Update.get_editor(m1.current);
         let id = List.hd_exn(before.editor.syntax.projector_list);
         let model =

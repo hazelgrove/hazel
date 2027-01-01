@@ -1,4 +1,5 @@
 let unfold_all: Segment.t => (Segment.t, list((Id.t, Id.t)));
+let fold_region: (~sort: Sort.t, Segment.t) => option(Tile.piece);
 type span = {
   before: Segment.t,
   run: Segment.t,

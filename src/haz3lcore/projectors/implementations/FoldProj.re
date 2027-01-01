@@ -51,7 +51,10 @@ module M: Projector = {
   let elaborate_syntax = false;
 
   let placeholder = (m, _) =>
-    ProjectorCore.Shape.inline(Unicode.Width.columns_of_string(m.text));
+    ProjectorCore.Shape.inline(
+      String.equal(m.text, default.text)
+        ? 2 : Unicode.Width.columns_of_string(m.text),
+    );
   let update = (m, _, _) => {
     ...m,
     expanded: !m.expanded,
@@ -86,16 +89,39 @@ module M: Projector = {
     | 0 => []
     | n => [
         div(
-          ~attrs=[
-            Attr.classes(["fold-probes"]),
-            Attr.title(
-              Printf.sprintf(
-                "%d probe%s folded away here",
-                n,
-                n == 1 ? "" : "s",
+          ~attrs=
+            [
+              Attr.classes(["fold-probes"]),
+              Attr.title(
+                Printf.sprintf(
+                  "%d probe%s folded away here",
+                  n,
+                  n == 1 ? "" : "s",
+                ),
               ),
+            ]
+            @ (
+              switch (JointProbeMarks.folded^(info.hidden_probes)) {
+              | [] => []
+              | [first, ..._] => [
+                  Attr.on_mouseenter(_ => {
+                    JointProbeMarks.hover^(Some(first));
+                    Effect.Ignore;
+                  }),
+                  Attr.on_mouseleave(_ => {
+                    JointProbeMarks.hover^(None);
+                    Effect.Ignore;
+                  }),
+                  Attr.on_pointerdown_js_of_ocaml(evt => {
+                    Js_of_ocaml.Dom.preventDefault(evt);
+                    Effect.Many([
+                      Effect.Stop_propagation,
+                      JointProbeMarks.pin^(first),
+                    ]);
+                  }),
+                ]
+              }
             ),
-          ],
           [text(Int.to_string(n))],
         ),
       ]

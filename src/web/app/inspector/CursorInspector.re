@@ -211,13 +211,93 @@ let term_view = (~globals: Globals.t, ~status, ci) => {
 
 let code_view_settings = CodeViewable.code_view_settings;
 
+/* The bar prints on one line, and cuts off what does not fit; the panel
+   over it (expanded_view) prints the same things whole, broken over lines
+   and indented, so a big type -- a module's, a livelit's -- can be read.
+   Which one is being drawn is the globals' inspector_expanded: the bar is
+   drawn with it off (see `view`). */
+let print_settings = (globals: Globals.t) =>
+  globals.settings.inspector_expanded
+    ? {
+      ...code_view_settings,
+      inline: false,
+    }
+    : code_view_settings;
+
+/* The panel's width in columns of code: the window's (less padding, a
+   scrollbar and the words a type follows), at least 30. */
+let panel_columns = (globals: Globals.t): int =>
+  max(30, CodeViewable.window_columns(globals));
+
+/* In the panel, a term or type is laid out to the panel's width, broken
+   over lines and indented, so it scrolls down and never across. A layout
+   that fails leaves it on one line (see CodeViewable.lay_out). Layout
+   keeps each tile's id, so [extras], looked up by tile, still find their
+   tiles. */
+let lay_out = (~globals: Globals.t, seg) =>
+  globals.settings.inspector_expanded
+    ? CodeViewable.lay_out(~width=panel_columns(globals), seg) : seg;
+
+let view_segment = (~extras=?, ~globals: Globals.t, seg) =>
+  CodeViewable.view_segment(~extras?, ~globals, lay_out(~globals, seg));
+
 let view_any = (~globals, any: Any.t) =>
   any
-  |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
+  |> Haz3lcore.ExpToSegment.any_to_segment(
+       ~settings=print_settings(globals),
+     )
+  |> view_segment(~globals)
   |> code_box_container;
 
+/* Whether the full view is drawing: set by expanded_view while it draws.
+   view_type has many callers, all drawn inside a view, so the view sets
+   this rather than threading it through; false elsewhere, so the bar never
+   expands. */
+let expanding: ref(bool) = ref(false);
+
+/* The expansions the full view has shown while drawing, so that one
+   showing twice ("Picture is equal to [Shape]") shows once */
+let expansions_shown: ref(list(string)) = ref([]);
+
+/* The bar's toggle while the bar is drawn: the first type the bar prints
+   takes it, so it sits beside the type it shows whole. `view` puts it at
+   the bar's end when no type took it. */
+let bar_toggle: ref(option(Node.t)) = ref(Stdlib.Option.none);
+
+/* A type on one line, to tell whether expanding its aliases changed it */
+let type_text = (typ: Typ.t): string =>
+  typ
+  |> Haz3lcore.TypToSegment.typ_to_segment(~settings=code_view_settings)
+  |> Haz3lcore.Printer.of_segment;
+
+/* In the full view, a type that names an alias also shows what it stands
+   for, where ctx is in scope: each alias replaced by its definition, and
+   the aliases in that, and so on (Typ.normalize). Only aliases are
+   expanded: a type variable ctx binds otherwise, such as a recursive
+   alias's own name in its definition, or one it does not bind, stays as
+   it is written. None when the expansion reads as the type does, or the
+   view has shown it already. */
+let alias_expansion =
+    (~globals: Globals.t, ~ctx: Ctx.t, typ: Typ.t): option(Typ.t) =>
+  if (expanding^ && globals.settings.inspector_expanded) {
+    /* normalize does not raise: past 1000 nested expansions it gives the
+       type back unexpanded */
+    let expanded = Typ.normalize(~expand=Ctx.is_alias(ctx), ctx, typ);
+    let shown = type_text(expanded);
+    if (String.equal(shown, type_text(typ))
+        || List.mem(expansions_shown^, shown, ~equal=String.equal)) {
+      None;
+    } else {
+      expansions_shown := [shown, ...expansions_shown^];
+      Some(expanded);
+    };
+  } else {
+    None;
+  };
+
 /* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Typ.show_vars_in). Each type
+   [together] (by default just itself; see Typ.show_vars_in), and in the
+   full view, what its aliases stand for, which is read with them. Each type
    variable the program binds is a link to where it is bound.
    [~of_constructor]: for a constructor's own type
    (CodeViewable.own_typ). */
@@ -230,8 +310,44 @@ let view_type =
       typ: Typ.t,
     )
     : Node.t => {
-  TypeSourceView.view(~globals, ~ctx, ~together?, ~of_constructor, typ)
-  |> code_box_container;
+  let expansion = alias_expansion(~globals, ~ctx, typ);
+  let together =
+    switch (expansion) {
+    | None => together
+    | Some(expanded) =>
+      Some(Option.value(together, ~default=[typ]) @ [expanded])
+    };
+  let view =
+    TypeSourceView.view(
+      ~globals,
+      ~ctx,
+      ~together?,
+      ~of_constructor,
+      ~settings=print_settings(globals),
+      ~lay_out=lay_out(~globals),
+    );
+  let box = view(typ) |> code_box_container;
+  let box =
+    switch (expansion) {
+    | None => box
+    | Some(expanded) =>
+      div(
+        ~attrs=[clss(["ci-type-expanded"])],
+        [
+          box,
+          div(
+            ~attrs=[clss(["ci-alias-expansion"])],
+            [text("="), view(expanded)],
+          ),
+        ],
+      )
+    };
+  switch (bar_toggle^) {
+  | Some(toggle) =>
+    bar_toggle := None;
+    div(~attrs=[clss(["ci-type-with-expand"])], [box, toggle]);
+  | None => box
+  };
 };
 
 let source_menu_height = 260.;
@@ -406,6 +522,175 @@ let for_label_view = (label: option(LabeledTuple.label)): list(Node.t) =>
   | Some(l) => [span([text(" for label "), label_view(l)])]
   };
 
+let slot_focus: ref(option(Id.t)) = ref(None: option(Id.t));
+
+let node_slot =
+    (~globals: Globals.t, (focus, side) as n: JointLive.node)
+    : option(Node.t) => {
+  open Util.OptUtil.Syntax;
+  let* (_, m) = JointSlicing.editor^;
+  let* r = SliceMap.of_map(m);
+  let+ ty = SliceMap.view(r, n);
+  let entry = JointSlicing.entry_at(n);
+  let folds =
+    switch (entry) {
+    | Some(e) => e.folds
+    | None => []
+    };
+  let held =
+    List.map(globals.live.type_sources.held, ~f=(h: Globals.TypeSources.held) =>
+      (h.source, Globals.TypeSources.tint_name(h.tint))
+    );
+  let set = want => JointSlicing.probe^(SetStatics([(focus, side, want)]));
+  let shown =
+    SliceType.view(
+      ~globals,
+      ~shown_as={
+        typ: ty,
+        ctx: SliceMap.ctx_at(r, focus),
+        together: None,
+        of_constructor: false,
+      },
+      ~look={
+        tint: JointSlicing.tint_of(ty, held),
+        demand: JointSlicing.used_here(n),
+      },
+      ~on_click=
+        (c: SliceType.click) =>
+          c.ctrl
+            ? set(
+                switch (entry) {
+                | Some(e) => Some((e.pinned, TypFold.cycle(ty, folds, c.at)))
+                | None => Some((false, []))
+                },
+              )
+            : globals.inject_global(
+                ToggleTypeSource(JointSlicing.sources_here(n, c.at)),
+              ),
+      ~on_menu=
+        (at, x, y) =>
+          globals.inject_global(
+            OpenTypeSourceMenu(
+              x,
+              y,
+              JointSlicing.sources_here(n, at),
+              None,
+              None,
+            ),
+          ),
+      ~folds=[],
+      ty,
+    );
+  let controls =
+    switch (entry) {
+    | Some(e) => [
+        div(
+          ~attrs=[
+            clss(["pin-dot"] @ (e.pinned ? ["on"] : [])),
+            Attr.title(
+              e.pinned ? "pinned: click to unpin" : "unpinned: click to pin",
+            ),
+            Attr.on_pointerdown(_ =>
+              Effect.Many([
+                Effect.Stop_propagation,
+                set(Some((!e.pinned, e.folds))),
+              ])
+            ),
+          ],
+          [],
+        ),
+        div(
+          ~attrs=[
+            clss(["probe-x"]),
+            Attr.title("remove this probe"),
+            Attr.on_pointerdown(_ =>
+              Effect.Many([
+                Effect.Stop_propagation,
+                set(None: option((bool, list(TypFold.t)))),
+              ])
+            ),
+          ],
+          [text("×")],
+        ),
+      ]
+    | None => []
+    };
+  div(
+    ~attrs=[
+      clss(
+        ["type-slot", "slice-slot"]
+        @ (
+          switch (entry) {
+          | Some(e) => [
+              JointSlicing.side_class(e.side),
+              ...JointSlicing.is_hovered(e) ? ["probe-hovered"] : [],
+            ]
+          | None => JointSlicing.class_here()
+          }
+        ),
+      ),
+      Attr.title(
+        "click: type source · right-click: jump to it · ctrl-click: fold and slice",
+      ),
+      Attr.on_mouseenter(_ => {
+        JointSlicing.released := [];
+        JointSlicing.hovered := Option.map(entry, ~f=JointSlicing.key);
+        JointSlicing.rerender^();
+        Effect.Ignore;
+      }),
+      Attr.on_mouseleave(_ => {
+        JointSlicing.hovered := (None: option(JointLive.node));
+        JointSlicing.rerender^();
+        Effect.Ignore;
+      }),
+    ],
+    [code_box_container(shown), ...controls],
+  );
+};
+
+let slice_slot = (~globals: Globals.t, side: Slicer.side): option(Node.t) =>
+  Option.bind(slot_focus^, ~f=focus => node_slot(~globals, (focus, side)));
+
+let conflicting_view =
+    (~globals, ~view_type, tys: list(Typ.source)): list(Node.t) => {
+  let r =
+    Option.bind(JointSlicing.editor^, ~f=((_, m)) => SliceMap.of_map(m));
+  let own = (s: Typ.source) =>
+    Option.bind(r, ~f=SliceMap.view(_, (s.id, Syn)))
+    |> Option.exists(~f=ty => Equality.semantic.typ(ty, s.ty));
+  List.intersperse(
+    ~sep=text(","),
+    List.map(tys, ~f=(s: Typ.source) =>
+      (own(s) ? node_slot(~globals, (s.id, Syn)) : None)
+      |> Option.value(
+           ~default=view_type(~together=Typ.of_source(tys), s.ty),
+         )
+    ),
+  );
+};
+
+let slot_or = (~globals, side, fallback: unit => Node.t): Node.t =>
+  switch (slice_slot(~globals, side)) {
+  | Some(n) => n
+  | None => fallback()
+  };
+
+let slot_showing =
+    (~globals, side, ty: Typ.t, fallback: unit => Node.t): Node.t => {
+  let shown = {
+    open Util.OptUtil.Syntax;
+    let* focus = slot_focus^;
+    let* (_, m) = JointSlicing.editor^;
+    let* r = SliceMap.of_map(m);
+    SliceMap.view(r, (focus, side));
+  };
+  switch (shown) {
+  | Some(t) when Equality.semantic.typ(t, ty) =>
+    slot_or(~globals, side, fallback)
+  | _ => fallback()
+  };
+};
+
 let core_mark_err_view =
     (
       ~globals,
@@ -444,9 +729,13 @@ let core_mark_err_view =
       let together = [syn, ana, ...Option.to_list(lifted_ty)];
       colon_prefix(show_type_colon)
       @ [
-        view_type(~together, syn) |> code_box_container,
+        slot_showing(~globals, Syn, syn, () =>
+          view_type(~together, syn) |> code_box_container
+        ),
         text("inconsistent with expected type"),
-        view_type(~together, ana) |> code_box_container,
+        slot_or(~globals, Ana, () =>
+          view_type(~together, ana) |> code_box_container
+        ),
       ]
       @ lifted_view(
           ~view_type=view_type(~together),
@@ -487,12 +776,14 @@ let core_mark_err_view =
       expectation_view(~written_size, ~ana, ~syn)
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
+      let sources = tys;
       let tys = Typ.of_source(tys);
       [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...List.intersperse(
-             List.map(~f=ty => view_type(~together=tys, ty), tys),
-             ~sep=text(","),
+        ...conflicting_view(
+             ~globals,
+             ~view_type=(~together, ty) => view_type(~together, ty),
+             sources,
            ),
       ]
       @ hidden_label_view(~globals, ~ctx, tys);
@@ -609,33 +900,38 @@ let common_ok_view =
       switch (typ.term) {
       | Label(l) => [label_view(l)]
       | _ =>
-        colon_prefix(show_type_colon) @ [view_type(~of_constructor, typ)]
+        colon_prefix(show_type_colon)
+        @ [slot_or(~globals, Syn, () => view_type(~of_constructor, typ))]
       }
     | (_, Expected(ana)) =>
-      colon_prefix(show_type_colon) @ [view_type(ana)]
+      colon_prefix(show_type_colon)
+      @ [slot_or(~globals, Ana, () => view_type(ana))]
     | (_, Equal(syn)) =>
       switch (syn.term) {
       | Label(l) => [span([label_view(l), text(" is a valid label")])]
       | _ =>
+        let tail = (~prefix) =>
+          introduced_labels_parts(~prefix, introduced_labels)
+          @ (reordered ? [text(" after reordering by labels")] : []);
+        let nonempty = parts => List.is_empty(parts) ? [] : [span(parts)];
         colon_prefix(show_type_colon)
-        @ [view_type(syn)]
+        @ [slot_showing(~globals, Syn, syn, () => view_type(syn))]
         @ (
           switch (lifted_ty) {
-          | None => [
-              span(
-                [text("equals expected type")]
-                @ introduced_labels_parts(~prefix=" by", introduced_labels)
-                @ (reordered ? [text(" after reordering by labels")] : []),
-              ),
-            ]
+          | None =>
+            switch (slice_slot(~globals, Ana)) {
+            | None => [
+                span([text("equals expected type")] @ tail(~prefix=" by")),
+              ]
+            | Some(expected) =>
+              [text("equals expected type"), expected]
+              @ nonempty(tail(~prefix="by"))
+            }
           | Some(lifted) =>
-            let tail =
-              introduced_labels_parts(~prefix="by", introduced_labels)
-              @ (reordered ? [text(" after reordering by labels")] : []);
             [text("equals expected type lifted to"), view_type(lifted)]
-            @ (List.is_empty(tail) ? [] : [span(tail)]);
+            @ nonempty(tail(~prefix="by"))
           }
-        )
+        );
       }
     | (_, Consistent({ typ: syn, of_constructor }, ana)) =>
       let tail =
@@ -647,12 +943,14 @@ let common_ok_view =
         | _ =>
           colon_prefix(show_type_colon)
           @ [
-            view_type(~of_constructor, syn),
+            slot_showing(~globals, Syn, syn, () =>
+              view_type(~of_constructor, syn)
+            ),
             text("consistent with expected type"),
           ]
         }
       )
-      @ [view_type(ana)]
+      @ [slot_showing(~globals, Ana, ana, () => view_type(ana))]
       @ (
         switch (lifted_ty) {
         | None => []
@@ -994,9 +1292,9 @@ let exp_mark_err_view =
       };
     let additional =
       switch (Mark.highest(inner_marks)) {
-      | Some(NoMeet(PolyEq, tys)) => Some(Typ.of_source(tys))
+      | Some(NoMeet(PolyEq, tys)) => Some(tys)
       | Some(NoMeet(Id | List, tys)) =>
-        Typ.is_syn_switch(ana) ? Some(Typ.of_source(tys)) : None
+        Typ.is_syn_switch(ana) ? Some(tys) : None
       | Some(
           BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
           InvalidUseMode(_) |
@@ -1049,11 +1347,12 @@ let exp_mark_err_view =
       div_err([
         div_err([
           text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-          ...List.intersperse(
-               List.map(~f=ty => view_type(~together=tys, ty), tys),
-               ~sep=text(","),
+          ...conflicting_view(
+               ~globals,
+               ~view_type=(~together, ty) => view_type(~together, ty),
+               tys,
              )
-             @ hidden_label_view(~globals, ~ctx, tys),
+             @ hidden_label_view(~globals, ~ctx, Typ.of_source(tys)),
         ])
         |> code_box_container,
         text(". " ++ message),
@@ -1209,6 +1508,14 @@ let exp_mark_err_view =
 let exp_view = (~globals, ~show_type_colon=true, info: Info.exp) => {
   let cls = info.cls;
   let readings = Readings.exp(~with_subject=!show_type_colon, info);
+  let sibling_row =
+    switch (info.sibling_ty) {
+    | Some(agreed) when Typ.is_syn_switch(info.ana) => [
+        text("expected to be consistent with"),
+        view_type(~globals, ~ctx=info.ctx, agreed),
+      ]
+    | _ => []
+    };
   switch (readings.mark) {
   | Some(m) =>
     exp_mark_err_view(~globals, ~show_type_colon, cls, m, info, readings)
@@ -1228,7 +1535,8 @@ let exp_view = (~globals, ~show_type_colon=true, info: Info.exp) => {
           ~inferred_label=info.inferred_label,
           cls,
           readings,
-        ),
+        )
+        @ sibling_row,
       )
     }
   };
@@ -1325,15 +1633,26 @@ let typ_view = (~globals: Globals.t, info: Info.typ): Node.t => {
   };
 };
 
+/* Where an alias's definition is read: its own name is in scope there. */
+let ctx_with_alias = (ctx: Ctx.t, binder: option(TPat.t)): Ctx.t =>
+  switch (Option.bind(binder, ~f=TPat.head_of)) {
+  | Some((name, head, _)) =>
+    let (ctx, _, _) = Typ.bind_tvar(ctx, ~name, head, Abstract);
+    ctx;
+  | None => ctx
+  };
+
 let tpat_view =
     (
       ~globals: Globals.t,
       ~ctx: Ctx.t,
+      ~binder: option(TPat.t)=?,
       _: Cls.t,
       ~marks: list(Mark.t),
       ~message: option(Message.t),
     )
     : Node.t => {
+  let view_type_in = view_type(~globals);
   let view_type = view_type(~globals, ~ctx);
   let kind_view = kind => [
     text("has kind "),
@@ -1345,8 +1664,19 @@ let tpat_view =
     | Some(TPatOk(Message.Empty)) =>
       div_ok([text("Fillable with a new alias")])
     | Some(TPatOk(Message.Default)) => div_ok([])
-    | Some(TPatOk(TypeAlias({ name, kind }))) =>
-      div_ok([ContextInspector.alias_view(name), ...kind_view(kind)])
+    | Some(TPatOk(TypeAlias({ name, kind, definition }))) =>
+      div_ok(
+        [ContextInspector.alias_view(name), ...kind_view(kind)]
+        @ (
+          switch (definition) {
+          | Some(definition) when globals.settings.inspector_expanded => [
+              text("="),
+              view_type_in(~ctx=ctx_with_alias(ctx, binder), definition),
+            ]
+          | _ => []
+          }
+        ),
+      )
     | Some(TPatOk(TypeParameter({ name, kind }))) =>
       div_ok([
         ContextInspector.alias_view(name),
@@ -1553,39 +1883,73 @@ let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) =>
   );
 };
 
-let view_of_info =
-    (~globals: Globals.t, ~entry_value: option(Info.t), ci): list(Node.t) => {
-  let wrapper = status_view =>
-    [status_view]
-    @ (
-      switch (Info.warnings_of(ci)) {
-      | [_, ..._] as warnings
-          when globals.settings.core.display_warnings && !Info.is_error(ci) => [
-          warning_view(~globals, ~in_sidebar=false, warnings),
-        ]
-      | []
-      | [_, ..._] => []
-      }
-    );
-  switch (ci) {
-  | Secondary(_) => wrapper(div([]))
-  | InfoMod(_)
-  | InfoSig(_)
-  | InfoHyp(_)
-  | InfoMPat(_) => wrapper(item_view(ci))
-  | InfoLabel(info) =>
-    wrapper(
+/* What the inspector says of the item: its types, and what is wrong. The
+   bar puts it after the header (view_of_info); the panel shows it alone. */
+let status_of_info = (~globals, ~entry_value: option(Info.t), ci): Node.t => {
+  slot_focus := Some(Info.id_of(ci));
+  let draw = () =>
+    switch (ci) {
+    | Secondary(_) => div([])
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoHyp(_)
+    | InfoMPat(_) => item_view(ci)
+    | InfoLabel(info) =>
       Option.bind(entry_value, ~f=entry_view(~globals, info))
-      |> Option.value(~default=label_info_view(info)),
-    )
-  | InfoExp(ie) => wrapper(exp_view(~globals, ie))
-  | InfoPat(ip) => wrapper(pat_view(~globals, ip))
-  | InfoTyp(info) => wrapper(typ_view(~globals, info))
-  | InfoTPat({ cls, marks, message, ctx, _ }) =>
-    wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message))
-  | InfoDrv(ci) => wrapper(DrvCursorInspector.drv_view(~globals, ci))
-  };
+      |> Option.value(~default=label_info_view(info))
+    | InfoExp(ie) => exp_view(~globals, ie)
+    | InfoPat(ip) => pat_view(~globals, ip)
+    | InfoTyp(info) => typ_view(~globals, info)
+    | InfoTPat({ cls, marks, message, ctx, user_term, _ }) =>
+      tpat_view(~globals, ~ctx, ~binder=user_term, cls, ~marks, ~message)
+    | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
+    };
+  Exn.protect(~f=draw, ~finally=() => slot_focus := None);
 };
+
+let probe_error_tooltip = (shown: bool) =>
+  shown
+    ? "Stop probing this error: removes its probes."
+    : "Probe this error: probes each conflicting type, sliced up to their first inconsistency.";
+
+let probe_error_button = (ci: Info.t): list(Node.t) =>
+  Info.is_error(ci)
+    ? switch (JointSlicing.error_probes(Info.id_of(ci))) {
+      | Some(edits) =>
+        let shown = JointSlicing.error_shown(Info.id_of(ci));
+        [
+          div(
+            ~attrs=[
+              clss(["probe-error-button"] @ (shown ? ["probed"] : [])),
+              Attr.title(probe_error_tooltip(shown)),
+              Attr.on_pointerdown(_ =>
+                Effect.Many([
+                  Effect.Stop_propagation,
+                  JointSlicing.probe^(SetStatics(edits)),
+                ])
+              ),
+            ],
+            [Icons.explain_this, text("Probe error")],
+          ),
+        ];
+      | None => []
+      }
+    : [];
+
+let view_of_info =
+    (~globals, ~entry_value: option(Info.t), ci): list(Node.t) =>
+  [status_of_info(~globals, ~entry_value, ci)]
+  @ probe_error_button(ci)
+  @ (
+    switch (Info.warnings_of(ci)) {
+    | [_, ..._] as warnings
+        when globals.settings.core.display_warnings && !Info.is_error(ci) => [
+        warning_view(~globals, ~in_sidebar=false, warnings),
+      ]
+    | []
+    | [_, ..._] => []
+    }
+  );
 
 let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   switch (
@@ -1595,6 +1959,23 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   | Some(_) as info => info
   | None => cursor.inspected
   };
+
+/* The bar's toggle for the panel above it: shows the inspected item with
+   its types whole (#2674). */
+let expand_toggle = (~globals: Globals.t): Node.t => {
+  let open_ = globals.settings.inspector_expanded;
+  div(
+    ~attrs=[
+      clss(["ci-expand"] @ (open_ ? ["open"] : [])),
+      Attr.title(
+        open_
+          ? "Close the full view" : "Show the types in full, on several lines",
+      ),
+      Attr.on_click(_ => globals.inject_global(Set(InspectorExpanded))),
+    ],
+    [],
+  );
+};
 
 let hidden_errors_message = n =>
   Printf.sprintf("%d hidden error%s", n, n == 1 ? "" : "s");
@@ -1643,11 +2024,31 @@ let inspector_view =
 };
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
-  let bar_view = nodes =>
+  let toggle = expand_toggle(~globals);
+  bar_toggle := Some(toggle);
+  /* the bar prints on one line, however the panel prints */
+  let globals = {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      inspector_expanded: false,
+    },
+  };
+  /* children are built first, so a type among them has taken the toggle;
+     if none did, it goes at the bar's end */
+  let bar_view = children => {
+    let rest =
+      switch (bar_toggle^) {
+      | Some(toggle) =>
+        bar_toggle := None;
+        [toggle];
+      | None => []
+      };
     div(
       ~attrs=[Attr.id("bottom-bar")],
-      nodes @ source_menu_view(~globals),
+      children @ rest @ source_menu_view(~globals),
     );
+  };
   let err_view = err =>
     bar_view([
       div(
@@ -1663,10 +2064,9 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     | (Some(Projector(_)), None)
     | (Some(Tile(_) | Grout(_) | Secondary(_)) | None, _) => None
     };
-  if (!globals.settings.core.statics) {
-    div_empty;
-  } else {
+  let bar =
     switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+    | _ when !globals.settings.core.statics => div_empty
     | None => err_view("Whitespace or Comment")
     | Some(ci) =>
       bar_view([
@@ -1679,5 +2079,125 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
         ),
       ])
     };
-  };
+  /* with statics off no bar_view ran, so the toggle is still set: clear it,
+     or the next type printed elsewhere would take it */
+  bar_toggle := Stdlib.Option.none;
+  bar;
 };
+
+/* The panel's height once its top edge has been dragged, in pixels. Until
+   then it is as tall as what it shows, up to a limit (the CSS). Kept here,
+   not in the settings: a drag sets it many times a second. */
+let panel_height: ref(option(int)) = ref(Stdlib.Option.none);
+
+/* The document's listeners while a drag of the panel's top edge lasts.
+   Kept here, not in resize_grip: the panel redraws during and after a
+   drag, and a new grip must still find the listeners an old one added. */
+let grip_listeners: ref(list(Js_of_ocaml.Dom_html.event_listener_id)) =
+  ref([]);
+
+/* The panel's top edge: drag it to make the panel any height, up to the
+   top of the window. The drag sets the panel's style directly, as the
+   sidebar's resize handle does, and panel_height keeps it for redraws. */
+let resize_grip = (): Node.t => {
+  open Js_of_ocaml;
+  let bottom = ref(0.);
+  let stop_listening = () => {
+    List.iter(grip_listeners^, ~f=Dom_html.removeEventListener);
+    grip_listeners := [];
+  };
+  let handle_mousemove = (event: Js.t(Dom_html.mouseEvent)) => {
+    let y = Js.to_float(event##.clientY);
+    let h =
+      max(60, min(int_of_float(bottom^ -. y), int_of_float(bottom^)));
+    panel_height := Some(h);
+    switch (Util.JsUtil.get_elem_by_id_opt("ci-expanded")) {
+    | Some(elem) =>
+      elem##.style##.height := Js.string(string_of_int(h) ++ "px")
+    | None => ()
+    };
+    Js._true;
+  };
+  let handle_mouseup = _ => {
+    stop_listening();
+    Js._true;
+  };
+  let handle_mousedown = event => {
+    Dom.preventDefault(event);
+    switch (Util.JsUtil.get_elem_by_id_opt("ci-expanded")) {
+    | Some(elem) =>
+      bottom := Js.to_float(elem##getBoundingClientRect##.bottom)
+    | None => ()
+    };
+    /* a drag whose mouseup was missed (released outside the window) has
+       left its listeners: one drag listens at a time */
+    stop_listening();
+    grip_listeners :=
+      [
+        Dom_html.addEventListener(
+          Dom_html.document,
+          Dom_html.Event.mousemove,
+          Dom_html.handler(handle_mousemove),
+          Js._false,
+        ),
+        Dom_html.addEventListener(
+          Dom_html.document,
+          Dom_html.Event.mouseup,
+          Dom_html.handler(handle_mouseup),
+          Js._false,
+        ),
+      ];
+    Effect.Ignore;
+  };
+  div(
+    ~attrs=[
+      clss(["ci-expanded-grip"]),
+      Attr.title("Drag to resize"),
+      Attr.on_mousedown_js_of_ocaml(handle_mousedown),
+    ],
+    [],
+  );
+};
+
+/* The panel over the bar, while it is open: what the bar inspects, its
+   types and terms printed whole, on several lines (#2674). It follows the
+   caret, and closes from the bar's toggle. */
+let expanded_view =
+    (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)): Node.t =>
+  switch (globals.settings.inspector_expanded, globals.settings.core.statics) {
+  | (false, _) =>
+    /* a dragged height is for this opening only: a smaller window later
+       must not inherit a panel taller than it */
+    panel_height := Stdlib.Option.none;
+    div_empty;
+  | (_, false) => div_empty
+  | (true, true) =>
+    switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+    | None => div_empty
+    | Some(ci) =>
+      /* the status -- the types, and what is wrong -- not the header,
+         which the bar still shows */
+      bar_toggle := None;
+      expanding := true;
+      expansions_shown := [];
+      let status =
+        Fun.protect(
+          ~finally=() => expanding := false,
+          () => status_of_info(~globals, ~entry_value=cursor.entry_value, ci),
+        );
+      let height =
+        switch (panel_height^) {
+        | Some(h) => [
+            Attr.create("style", "height: " ++ string_of_int(h) ++ "px"),
+          ]
+        | None => []
+        };
+      div(
+        ~attrs=[Attr.id("ci-expanded"), clss(["ci-expanded"]), ...height],
+        [
+          resize_grip(),
+          div(~attrs=[clss(["ci-expanded-body"])], [status]),
+        ],
+      );
+    }
+  };

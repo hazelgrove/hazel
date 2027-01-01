@@ -35,8 +35,129 @@ let view =
   div_c("code", [span_c("code-text", code)]);
 };
 
+let shape_views =
+    (
+      ~shapes: Id.t => list(list(string)),
+      ~font_metrics: FontMetrics.t,
+      ~measured: Measured.t,
+      segment: Segment.t,
+    )
+    : list(Node.t) => {
+  let draw = (id, tips, measurement) =>
+    List.map(shapes(id), ~f=classes =>
+      ShardDec.simple(
+        {
+          font_metrics,
+          tips: ShardDec.tips_of_shapes(tips),
+          measurement,
+        },
+        ["type-shape", ...classes],
+      )
+    );
+  let rec go = (segment: Segment.t): list(Node.t) =>
+    List.concat_map(
+      segment,
+      ~f=
+        fun
+        | Piece.Tile(t) =>
+          List.concat_map(
+            Measured.find_shards(
+              ~msg="CodeViewable.shape_views",
+              t,
+              measured,
+            ),
+            ~f=((i, measurement)) =>
+            draw(t.id, Tile.shapes(Tile.shard_of(t, i)), measurement)
+          )
+          @ List.concat_map(t.children, ~f=go)
+        | Grout(g) =>
+          draw(g.id, Grout.shapes(g), Measured.find_g(g, measured))
+        | Projector(_)
+        | Secondary(_) => [],
+    );
+  go(segment);
+};
+
+let slice_view =
+    (
+      ~slice: Id.Set.t,
+      ~font_metrics: FontMetrics.t,
+      ~measured: Measured.t,
+      segment: Segment.t,
+    )
+    : list(Node.t) =>
+  if (Id.Set.is_empty(slice)) {
+    [];
+  } else {
+    let tiles =
+      shape_views(
+        ~shapes=id => Id.Set.mem(slice, id) ? [["joint-hl"]] : [],
+        ~font_metrics,
+        ~measured,
+        segment,
+      );
+    let gaps =
+      List.concat_map(
+        Highlight.joint_gaps(slice, segment), ~f=((shape_init, run)) =>
+        Highlight.of_segment(
+          ~measured,
+          ~shape_map=ProjectorCore.Shape.Map.empty,
+          ~font_metrics,
+          ~shape_init,
+          ~clss=["joint-hl", "joint-gap"],
+          run,
+        )
+      );
+    [div_c("joint-highlights", tiles @ gaps)];
+  };
+
+let view_shaped =
+    (
+      ~extras=?,
+      ~slice: Id.Set.t=Id.Set.empty,
+      ~shapes,
+      ~globals: Globals.t,
+      segment: Segment.t,
+    )
+    : Node.t => {
+  let shape_map = ProjectorCore.Shape.Map.empty;
+  let refractor_rows = Id.Map.empty;
+  let measured = Measured.of_segment(segment, shape_map, refractor_rows);
+  let font_metrics = FontMetrics.plain(globals.live.font_metrics);
+  let code =
+    Code.view(
+      ~extras?,
+      ~measured,
+      ~settings=globals.settings,
+      ~shape_map,
+      ~refractor_rows,
+      ~font_metrics,
+      ~term_data=TermData.empty,
+      ~buffer_ids=[],
+      segment,
+    );
+  div_c(
+    "code",
+    [
+      span_c(
+        "code-text shaped",
+        slice_view(~slice, ~font_metrics, ~measured, segment)
+        @ shape_views(~shapes, ~font_metrics, ~measured, segment)
+        @ code,
+      ),
+    ],
+  );
+};
+
 let view_segment =
     (~classes=?, ~extras=?, ~globals: Globals.t, segment: Segment.t) => {
+  let globals = {
+    ...globals,
+    live: {
+      ...globals.live,
+      font_metrics: FontMetrics.plain(globals.live.font_metrics),
+    },
+  };
   let shape_map = ProjectorCore.Shape.Map.empty; // assume no projectors
   let refractor_rows = Id.Map.empty; //assume no refractors
   let term_data = TermData.empty; //assume no indication/selection decoratinos
@@ -51,6 +172,28 @@ let view_segment =
     ~refractor_rows,
     segment,
   );
+};
+
+/* A segment laid out to a width, broken over lines and indented, so it
+   reads down and not across. A layout that fails (the prettifier's Failure
+   or Invalid_argument) leaves the segment as it was, on one line, rather
+   than losing the view; other exceptions, such as running out of stack or
+   memory, are not hidden. */
+let lay_out = (~width: int, segment: Segment.t): Segment.t =>
+  try(PrettySegment.prettify(~width, segment)) {
+  | Failure(_)
+  | Invalid_argument(_) => segment
+  };
+
+/* How many columns of code fit across the window: its width less a
+   panel's padding and scrollbar (64px), and a few columns for the words a
+   type follows (":", "lifted to"). Both inspectors lay types out to it. */
+let window_columns = (globals: Globals.t): int => {
+  let px = float_of_int(Js_of_ocaml.Dom_html.window##.innerWidth) -. 64.;
+  /* a zero column width (before the font is measured) would divide to
+     infinity */
+  let col_width = Float.max(1., globals.live.font_metrics.col_width);
+  int_of_float(px /. col_width) - 4;
 };
 
 /* What shows of a type. */
@@ -130,6 +273,15 @@ let names_beside = (~globals, ctx, typs: list(own_typ)): Language.Typ.names =>
     ),
   );
 
+type draw =
+  (
+    ~classes: Id.t => list(string)=?,
+    ~extras: Id.t => option(Code.extras)=?,
+    ~globals: Globals.t,
+    Segment.t
+  ) =>
+  Node.t;
+
 /* A type as it is shown where [~ctx] is in scope, among [~together], as they are
    shown. [~left_out]: the variables of a `poly` that is left out of the type.
    [~part]: what to show of the type, whose names are read in the whole. */
@@ -146,6 +298,7 @@ let view_typ_shown =
          (Id.t, option(Id.t)) => option(list(Virtual_dom.Vdom.Attr.t)),
       ~left_out: list(Language.TyVar.t),
       ~part: Language.Typ.t => Language.Typ.t,
+      ~draw: draw,
       typ: Language.Typ.t,
     )
     : Node.t => {
@@ -196,7 +349,7 @@ let view_typ_shown =
       });
     };
   let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
-  view_segment(~classes, ~extras, ~globals, segment);
+  draw(~classes, ~extras, ~globals, segment);
 };
 
 let view_typ =
@@ -215,6 +368,7 @@ let view_typ =
                                                                     ) =>
                                                                     None,
       ~of_constructor=false,
+      ~draw: draw=view_segment,
       typ: Language.Typ.t,
     )
     : Node.t => {
@@ -261,6 +415,7 @@ let view_typ =
         ~decorate,
         ~left_out,
         ~part,
+        ~draw,
         plain_typ,
       );
     | None =>
@@ -329,6 +484,7 @@ let view_linked_typ =
       ~beside=?,
       ~decorate=?,
       ~of_constructor=false,
+      ~draw=?,
       typ,
     ) => {
   open Virtual_dom.Vdom;
@@ -365,6 +521,7 @@ let view_linked_typ =
     ~link,
     ~decorate?,
     ~of_constructor,
+    ~draw?,
     typ,
   );
 };

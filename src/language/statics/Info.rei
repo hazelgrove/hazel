@@ -49,6 +49,7 @@ type exp = {
   inferred_label: option(LabeledTuple.label),
   slicer: Slicer.t,
   ana_slicer: Slicer.parent_ana,
+  sibling_ty: option(Typ.t),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type pat = {

@@ -571,6 +571,12 @@ let reload_share = () =>
     );
   });
 
+let names_besides_examples = (m: ScratchMode.Model.t): list(string) =>
+  ScratchMode.Model.scratchpad_names(m)
+  |> List.filter(~f=name =>
+       !List.Assoc.mem(SlicingExamples.all, name, ~equal=String.equal)
+     );
+
 let malformed_share = () =>
   with_link("x&name=bad&share=%E0%A4%A&y=%20+#frag", address => {
     let loaded = load_pad();
@@ -579,7 +585,7 @@ let malformed_share = () =>
       list(string),
       "no new pad",
       ["Scratchpad 1"],
-      ScratchMode.Model.scratchpad_names(loaded),
+      names_besides_examples(loaded),
     );
     check(
       string,

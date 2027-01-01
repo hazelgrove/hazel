@@ -230,6 +230,22 @@ module NegationChains = {
   ];
 };
 
+/* The ok message of the type binder named `name` */
+let tvar_binder_ok =
+    (m: Statics.Map.t, name: string): option(Message.ok_tpat) =>
+  Id.Map.fold(m, ~init=None, ~f=(~key as _, ~data as info: Info.t, acc) =>
+    switch (info) {
+    | InfoTPat({ user_term: { term: Var(n), _ }, message, _ })
+        when String.equal(TyVar.written(n), name) =>
+      switch (message) {
+      | Some(TPatOk(ok)) => Some(ok)
+      | Some(Pat(_) | Exp(_) | TypOk(_))
+      | None => None
+      }
+    | _ => acc
+    }
+  );
+
 let derive_typ_tests = [
   test_case(
     "Typ meet on polymorphic types",
@@ -1486,6 +1502,35 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
           0,
           List.length(Statics.Map.error_ids(m)),
         );
+      },
+    ),
+    /* The cursor inspector's full view prints a type alias's definition from
+       the binder's TPatOk(Alias(_, def)); other type binders stay Var. */
+    test_case(
+      "A type alias's binder carries its definition",
+      `Quick,
+      () => {
+        let s = statics(parse_exp("type T = Int in 0"));
+        switch (tvar_binder_ok(s, "T")) {
+        | Some(TypeAlias({ name: "T", definition: Some(def), _ })) =>
+          check(testable_typ, "definition", FTemp.Typ.int(), def)
+        | Some(Empty | Default | TypeParameter(_) | TypeAlias(_))
+        | None => fail("expected the alias T of Int")
+        };
+      },
+    ),
+    test_case(
+      "A rec type's binder stays a Var, without a definition",
+      `Quick,
+      () => {
+        let s =
+          statics(parse_exp("let a : rec R -> A(Int->Int) + R = in a"));
+        switch (tvar_binder_ok(s, "R")) {
+        | Some(TypeAlias({ name: "R", definition: None, _ }))
+        | Some(TypeParameter({ name: "R", _ })) => ()
+        | Some(Empty | Default | TypeParameter(_) | TypeAlias(_))
+        | None => fail("expected a binder without a definition")
+        };
       },
     ),
   ]

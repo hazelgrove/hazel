@@ -225,10 +225,115 @@ module Update = {
     | MakeActive(selection)
     | Benchmark(benchmark_action)
     | Refresh
+    | JointRefresh
+    | FoldAtCaret
     | Start
     | Save;
 
   let equal = phys_equal;
+
+  let map_active_code =
+      (
+        f: CodeEditable.Model.t => (CodeEditable.Model.t, bool),
+        editors: Editors.Model.t,
+      )
+      : (Editors.Model.t, bool) => {
+    let on_scratch = (m: ScratchMode.Model.t) => {
+      let sp = List.nth_exn(m.scratchpads, m.current);
+      switch (sp.kind) {
+      | Code({ editor, agent }) =>
+        let (code, changed) = f(editor.editor);
+        let sp = {
+          ...sp,
+          kind:
+            Code({
+              editor: {
+                ...editor,
+                editor: code,
+              },
+              agent,
+            }),
+        };
+        (
+          {
+            ...m,
+            scratchpads: ListUtil.put_nth(m.current, sp, m.scratchpads),
+          },
+          changed,
+        );
+      | Drv(_) => (m, false)
+      };
+    };
+    switch (editors) {
+    | Scratch(m) =>
+      let (m, changed) = on_scratch(m);
+      (Scratch(m), changed);
+    | Documentation(m) =>
+      let (m, changed) = on_scratch(m);
+      (Documentation(m), changed);
+    | Exercises(_)
+    | Config(_)
+    | Tutorial(_) => (editors, false)
+    };
+  };
+
+  let restatic = (~settings: Settings.t, code: CodeEditable.Model.t) => {
+    ...code,
+    statics:
+      Haz3lcore.CachedStatics.init(
+        ~settings=settings.core,
+        ~is_dynamic_term=false,
+        ~stitch=Fun.id,
+        ~root=code.editor.root,
+        code.editor.state.zipper,
+      ),
+  };
+
+  let statics_current = (code: CodeEditable.Model.t): bool =>
+    Option.exists(
+      code.statics.completion,
+      ~f=({ source, _ }: Haz3lcore.MakeTerm.completion_snapshot) =>
+      Poly.equal(
+        source,
+        Haz3lcore.MakeTerm.semantic_source(code.editor.state.zipper),
+      )
+    );
+
+  let sync_joint_folds = (model: Model.t): (Model.t, bool) => {
+    let code = get_editor(model);
+    if (!
+          ProgramFolds.needs_folding(
+            code.editor.state.zipper,
+            code.statics.info_map,
+          )) {
+      (model, false);
+    } else {
+      let sync = (code: CodeEditable.Model.t) => {
+        let unfolded = ProgramFolds.remove_all(code);
+        let code =
+          unfolded.changed
+          || JointSlicing.fold_mode^
+          && !statics_current(unfolded.model)
+            ? restatic(~settings=model.globals.settings, unfolded.model)
+            : unfolded.model;
+        let applied =
+          ProgramFolds.apply_type_slice(
+            ~info_map=code.statics.info_map,
+            code,
+          );
+        ProgramFolds.settled(applied.model.editor.state.zipper);
+        (applied.model, unfolded.changed || applied.changed);
+      };
+      let (editors, changed) = map_active_code(sync, model.editors);
+      (
+        {
+          ...model,
+          editors,
+        },
+        changed,
+      );
+    };
+  };
 
   let update_global =
       (
@@ -392,6 +497,22 @@ module Update = {
         globals: model.globals,
       }
       |> return_quiet
+    | ToggleContextUnfold(key) =>
+      let unfolded = model.globals.live.context_unfolded;
+      {
+        ...model,
+        globals: {
+          ...model.globals,
+          live: {
+            ...model.globals.live,
+            context_unfolded:
+              List.mem(unfolded, key, ~equal=String.equal)
+                ? List.filter(unfolded, ~f=k => !String.equal(k, key))
+                : [key, ...unfolded],
+          },
+        },
+      }
+      |> return_quiet;
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
       /* A file need not replace everything that is open. */
@@ -650,6 +771,31 @@ module Update = {
       Benchmark.finish();
       model |> Updated.return_quiet;
     | Refresh => model |> Updated.return_quiet(~recalculate=true)
+    | JointRefresh => model |> Updated.return_quiet
+    | FoldAtCaret =>
+      let code = get_editor(model);
+      switch (Haz3lcore.Indicated.index(code.editor.state.zipper)) {
+      | Some(id) =>
+        let fold = (code: CodeEditable.Model.t) => {
+          let folded =
+            ProgramFolds.fold_cycle(
+              ~info_map=code.statics.info_map,
+              id,
+              code,
+            );
+          (
+            restatic(~settings=model.globals.settings, folded.model),
+            folded.changed,
+          );
+        };
+        let (editors, _) = map_active_code(fold, model.editors);
+        {
+          ...model,
+          editors,
+        }
+        |> Updated.return_quiet(~recalculate=true);
+      | None => model |> Updated.return_quiet
+      };
     | Start => model |> return(~historic=false) // Triggers recalculation at the start
     | Save =>
       print_endline("Saving...");
@@ -659,7 +805,7 @@ module Update = {
   };
 
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
-    let* model =
+    let updated =
       update_model(
         ~import_log,
         ~get_log_and,
@@ -669,10 +815,19 @@ module Update = {
       );
     /* The selection is held apart from the editors it points into, so any
        edit or slide switch may strand it. */
-    let model = {
-      ...model,
-      selection:
-        Editors.Selection.clamp(~selection=model.selection, model.editors),
+    let (synced, folds_changed) =
+      sync_joint_folds({
+        ...updated.model,
+        selection:
+          Editors.Selection.clamp(
+            ~selection=updated.model.selection,
+            updated.model.editors,
+          ),
+      });
+    let* model = {
+      ...updated,
+      model: synced,
+      recalculate: updated.recalculate || folds_changed,
     };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */
@@ -1236,6 +1391,46 @@ module View = {
         { globals, editors, explain_this: explainThisModel, selection } as model: Model.t,
       ) => {
     let log_count = LogCount.get();
+    let code = Update.get_editor(model);
+    let z = code.editor.state.zipper;
+    let info_map = code.statics.info_map;
+    JointSlicing.set_cursor(Option.map(cursor.info, ~f=Language.Info.id_of));
+    JointSlicing.editor := Some((z, info_map));
+    JointSlicing.probe := (a => inject(Globals(ActiveEditor(Probe(a)))));
+    JointSlicing.rerender :=
+      (() => Ui_effect.Expert.handle(~on_exn=raise, inject(JointRefresh)));
+    CodeEditable.View.fold_at_caret := (() => inject(FoldAtCaret));
+    let held =
+      List.map(
+        globals.live.type_sources.held, ~f=(h: Globals.TypeSources.held) =>
+        (h.source, Globals.TypeSources.tint_name(h.tint))
+      );
+    JointSlicing.hold(held);
+    JointSlicing.looks(z, info_map);
+    SliceType.draw_in_probes(
+      ~globals,
+      ~held,
+      ~pick=
+        (k, at) =>
+          inject(
+            Globals(
+              ToggleTypeSource(JointSlicing.sources(z, info_map, k, at)),
+            ),
+          ),
+      ~menu=
+        (k, at, x, y) =>
+          inject(
+            Globals(
+              OpenTypeSourceMenu(
+                x,
+                y,
+                JointSlicing.sources(z, info_map, k, at),
+                None,
+                None,
+              ),
+            ),
+          ),
+    );
     let globals = {
       ...globals,
       inject_global: x => inject(Globals(x)),
@@ -1243,6 +1438,8 @@ module View = {
       export_submission: Store.export_submission(~get_log_and, model),
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
+      joint_highlights: JointSlicing.highlights(z, info_map),
+      joint_highlight_class: JointSlicing.highlight_class(z, info_map),
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
@@ -1296,9 +1493,30 @@ module View = {
         ~f=inject,
       );
 
+    let slicing_bar =
+      SlicingBar.view(
+        ~globals,
+        ~probe=a => inject(Globals(ActiveEditor(Probe(a)))),
+        ~edit=a => inject(Globals(ActiveEditor(a))),
+        ~dynamics=code.dynamics,
+        ~syntax=code.editor.syntax,
+        ~refresh=() => inject(JointRefresh),
+        ~folds_changed=
+          ProgramFolds.changed_by_hand(code.editor.syntax.segment),
+        ~reset_folds=
+          () => {
+            ProgramFolds.reset();
+            inject(JointRefresh);
+          },
+        z,
+        info_map,
+      );
     [
       top_bar(~globals, ~inject, ~editors),
-      closure_cursor_bar,
+      div(
+        ~attrs=[Attr.id("focus-bars")],
+        [slicing_bar, closure_cursor_bar],
+      ),
       div(
         ~attrs=[
           Attr.id("main"),
@@ -1312,8 +1530,13 @@ module View = {
       ),
       sidebar,
       bottom_bar,
+      CursorInspector.expanded_view(~globals, cursor),
       ContextInspector.view(~globals, cursor.info),
       HoverRuleSpec.view(~globals),
+      ...List.map(
+           ["probe-syn", "probe-ana", "probe-mixed"],
+           ~f=Highlight.joint_edge_filter,
+         ),
     ];
   };
 

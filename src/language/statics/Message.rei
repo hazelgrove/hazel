@@ -62,6 +62,7 @@ type ok_tpat =
   | TypeAlias({
       name: string,
       kind: TypKind.t,
+      definition: option(Typ.t),
     })
   | TypeParameter({
       name: string,

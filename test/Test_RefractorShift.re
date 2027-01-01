@@ -196,6 +196,7 @@ module Page = {
         ~font_metrics={
           row_height,
           col_width: 10.,
+          short_rows: [],
         },
         ~syntax=syntax_with(zipper, own),
         ~cells,

@@ -115,6 +115,7 @@ let skip_secondary: Piece.t => bool;
 let skip_secondary_and_grout: Piece.t => bool;
 let next_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let prev_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
+let padding_of: t => (t, t);
 let is_padded: t => bool;
 module IDs: {
   /* Share a renaming across segments, open ancestors and edits. */
@@ -164,3 +165,4 @@ module SecondaryCollection: {
   let collect: (~levels: levels, t) => secondary_map;
 };
 let ptr_eq: (t, t) => bool;
+let take_while_secondary: t => (t, t);

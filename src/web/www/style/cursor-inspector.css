@@ -413,7 +413,7 @@
 #page>.context-inspector {
   position: absolute;
   z-index: var(--context-inspector-z);
-  bottom: 2em;
+  bottom: var(--bottom-bar-height);
   min-width: 10em;
   max-height: 11.15em;
   overflow: auto;
@@ -435,6 +435,12 @@
 @supports (-moz-appearance: none) {
   .context-inspector {
     scroll-snap-type: y mandatory;
+  }
+  /* An unfolded entry can be taller than the box. Snapping to each entry's
+     end would carry a step down from its top past its whole body (Firefox,
+     PR #2698), so while one is unfolded the box scrolls freely. */
+  .context-inspector:has(.context-entry.unfolded) {
+    scroll-snap-type: none;
   }
 }
 
@@ -477,6 +483,141 @@
   color: var(--context-inspector-colon);
 }
 
+/* A long entry's toggle, which shows its type whole; a column of its own
+   on every entry, so the names stay in a column */
+.context-inspector .context-entry .unfold {
+  flex: none;
+  width: 1em;
+  text-align: center;
+  color: var(--text-muted);
+  user-select: none;
+}
+.context-inspector .context-entry .unfold.closed::before {
+  content: "\25B8";
+}
+.context-inspector .context-entry .unfold.open::before {
+  content: "\25BE";
+}
+.context-inspector .context-entry .unfold:not(.none):hover {
+  color: var(--text-strong);
+}
+/* An unfolded entry: its name on a row, its type laid out below it
+   (ContextInspector.unfold_columns wide), under the name */
+.context-inspector .context-entry.unfolded {
+  flex-direction: column;
+  gap: 0.1em;
+  max-width: none;
+}
+.context-inspector .context-entry.unfolded .entry-head {
+  display: flex;
+  gap: 0.5em;
+}
+.context-inspector .context-entry.unfolded .entry-typ {
+  padding-left: 1.5em;
+}
+/* while an entry is unfolded, Gamma grows to show more of it, up to the
+   cursor inspector's full view's limit */
+#page > .context-inspector:has(.context-entry.unfolded) {
+  max-height: 40vh;
+}
+/* The full view (#2674): a toggle at the bar's right end opens a panel
+   over the bar with what the bar inspects, its types printed whole, on
+   several lines. The bar stays one line, clipped as before. */
+#bottom-bar .ci-expand {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0 0.6em;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-muted);
+}
+#bottom-bar .ci-expand::before {
+  content: "\2922";
+}
+#bottom-bar .ci-expand.open::before {
+  content: "\2921";
+}
+#bottom-bar .ci-expand:hover,
+#bottom-bar .ci-expand.open {
+  color: var(--text-strong);
+  background-color: var(--surface-highlight);
+}
+#page > .ci-expanded {
+  position: absolute;
+  z-index: var(--context-inspector-z);
+  left: 0;
+  right: 0;
+  bottom: var(--bottom-bar-height);
+  /* as tall as what it shows, up to this, until its top edge is dragged
+     (which sets a height, any up to the window's top) */
+  max-height: 40vh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--menu-bkg);
+  outline: 0.6px solid var(--menu-outline);
+  box-shadow: 0px -10px 20px var(--menu-shadow);
+}
+#page > .ci-expanded[style*="height"] {
+  max-height: none;
+}
+#page > .ci-expanded .ci-expanded-grip {
+  flex: none;
+  height: 6px;
+  cursor: row-resize;
+  border-top: 2px solid var(--menu-outline);
+}
+#page > .ci-expanded .ci-expanded-grip:hover {
+  background-color: var(--surface-highlight);
+}
+/* types are laid out to the panel's width (panel_columns), so this
+   scrolls down; across only if a single token is wider than the panel */
+#page > .ci-expanded .ci-expanded-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: auto;
+  padding: 0.4em 0.8em 0.5em;
+}
+#page > .ci-expanded .ci-expanded-body > * {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5em;
+  white-space: normal;
+}
+/* The bar's toggle sits beside the type it shows whole: the first type
+   the bar prints (CursorInspector.bar_toggle). A long type is cut off
+   before the toggle is, so the toggle stays in reach. */
+#cursor-inspector .status:has(.ci-type-with-expand) {
+  min-width: 0;
+}
+#bottom-bar .ci-type-with-expand {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+#bottom-bar .ci-type-with-expand > .code-box-container {
+  min-width: 0;
+  overflow: hidden;
+}
+#bottom-bar .ci-type-with-expand .ci-expand {
+  align-self: stretch;
+  padding: 0 0.35em;
+}
+/* The full view: a type, and under it what its aliases stand for */
+#page > .ci-expanded .ci-type-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+}
+#page > .ci-expanded .ci-alias-expansion {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5em;
+  color: var(--text-muted);
+}
+
 /* A type variable shown in a type is a link to where it is bound */
 #page .binding-link,
 #page .binding-link * {
@@ -496,30 +637,71 @@
   outline: 1px solid var(--menu-outline);
 }
 
-#page .type-source-a > :not(.type-source) {
-  background-color: var(--surface-highlight-a);
-}
-
-#page .type-source-b > :not(.type-source) {
-  background-color: var(--surface-highlight-b);
-}
-
-#page .type-source-c > :not(.type-source) {
-  background-color: var(--surface-highlight-c);
-}
-
-#page .type-source-d > :not(.type-source) {
-  background-color: var(--surface-highlight-d);
-}
-
-#page .type-source-e > :not(.type-source) {
-  background-color: var(--surface-highlight-e);
-}
-
-#page .type-source-f > :not(.type-source) {
-  background-color: var(--surface-highlight-f);
-}
-
 .context-inspector .context-entry .context-entry-type {
   cursor: default;
+}
+
+.cursor-inspector .type-slot,
+#page > .ci-expanded .type-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  min-width: 0;
+}
+
+.cursor-inspector .type-slot .code-box-container,
+#page > .ci-expanded .type-slot .code-box-container {
+  min-width: 0;
+  overflow: hidden;
+}
+
+#bottom-bar .type-slot {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-template-columns: minmax(0, auto);
+  align-items: center;
+  min-width: min-content;
+}
+
+#cursor-inspector .status:has(.type-slot) {
+  min-width: min-content;
+}
+
+.type-slot .type-atom {
+  cursor: pointer;
+}
+
+.type-slot .type-atom:hover {
+  text-decoration: underline dotted;
+}
+
+#cursor-inspector .probe-error-button {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 0.35em;
+  flex: none;
+  padding: 0.15em 0.7em;
+  border-radius: 1.1em;
+  cursor: pointer;
+  white-space: nowrap;
+  font-weight: bolder;
+  background-color: var(--surface-error-strong);
+  color: var(--light-page-color);
+}
+
+#cursor-inspector .probe-error-button svg {
+  width: 0.8em;
+  height: 0.8em;
+  fill: currentColor;
+}
+
+#cursor-inspector .probe-error-button.probed {
+  background-color: var(--light-page-color);
+  color: var(--surface-error-strong);
+  box-shadow: inset 0 0 0 1.5px var(--surface-error-strong);
+}
+
+#cursor-inspector .probe-error-button:hover svg {
+  animation: jello 0.6s ease 0s 1 normal forwards;
 }

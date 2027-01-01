@@ -9,6 +9,8 @@ type t = {
   projectors: Id.Map.t(Base.projector),
   shape_map: ProjectorCore.Shape.Map.t,
   refractor_rows: Id.Map.t(int),
+  underline_lanes: UnderlineLanes.t,
+  short_rows: list(UnderlineLanes.short_row),
   cached_manuals: Refractors.RefractorList.t,
   cached_ephemerals: Refractors.Map.t,
   projector_errors: Id.Map.t(ProjectorBase.error),

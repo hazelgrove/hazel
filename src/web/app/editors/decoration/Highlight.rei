@@ -57,15 +57,6 @@ let selection_expanded:
     Haz3lcore.Zipper.t
   ) =>
   Util.WebUtil.Node.t;
-let indicated_refractor:
-  (
-    ~measured: Haz3lcore.Measured.t,
-    ~shape_map: Haz3lcore.ProjectorCore.Shape.Map.t,
-    ~font_metrics: FontMetrics.t,
-    ~kind: Haz3lcore.ProjectorCore.Kind.t,
-    Haz3lcore.Segment.t
-  ) =>
-  Util.WebUtil.Node.t;
 let color:
   (
     ~syntax: Haz3lcore.CachedSyntax.t,
@@ -108,5 +99,17 @@ let incr_eval:
     ~show_active_eval: bool=?,
     ~show_frozen: bool=?,
     Language.EvaluatorState.incr_eval
+  ) =>
+  Util.WebUtil.Node.t;
+let joint_edge_filter: string => Util.WebUtil.Node.t;
+let joint_gaps:
+  (Haz3lcore.Id.Set.t, Haz3lcore.Segment.t) =>
+  list((ShardDec.tip, Haz3lcore.Segment.t));
+let joint:
+  (
+    ~font_metrics: FontMetrics.t,
+    ~syntax: Haz3lcore.CachedSyntax.t,
+    ~hue: list(string),
+    list((Haz3lcore.Id.t, list(string)))
   ) =>
   Util.WebUtil.Node.t;

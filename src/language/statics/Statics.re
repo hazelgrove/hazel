@@ -70,6 +70,63 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
+let set_sibling_tys =
+    (ctx: Ctx.t, m: Map.t, siblings: list((Exp.t, Typ.t, Typ.t => Typ.t)))
+    : Map.t => {
+  let unknown = Unknown(Internal) |> Typ.temp;
+  let both = (a, b) =>
+    Option.bind(a, ~f=a => Option.bind(b, ~f=Typ.meet(ctx, a)));
+  let tys =
+    List.map(siblings, ~f=((_, ty, _)) => Some(TypSource.unsourced(ty)));
+  let before =
+    List.folding_map(tys, ~init=Some(unknown), ~f=(met, ty) =>
+      (both(met, ty), met)
+    );
+  let after =
+    List.rev(tys)
+    |> List.folding_map(~init=Some(unknown), ~f=(met, ty) =>
+         (both(ty, met), met)
+       )
+    |> List.rev;
+  let agreements =
+    switch (siblings) {
+    | []
+    | [_] => List.map(siblings, ~f=_ => None)
+    | _ => List.map2_exn(before, after, ~f=both)
+    };
+  List.fold2_exn(
+    siblings,
+    agreements,
+    ~init=m,
+    ~f=(m, (e, own, frame), agreed) => {
+      let rec record = (e: Exp.t, sibling_ty: Typ.t, m: Map.t): Map.t => {
+        let m =
+          switch (Map.lookup(Exp.rep_id(e), m)) {
+          | Some(Info.InfoExp(info)) =>
+            Map.add_info(
+              IdTagged.ids(info.user_term),
+              InfoExp({
+                ...info,
+                sibling_ty: Some(sibling_ty),
+              }),
+              m,
+            )
+          | _ => m
+          };
+        switch (e.term) {
+        | Parens(inner) => record(inner, sibling_ty, m)
+        | _ => m
+        };
+      };
+      switch (agreed) {
+      | Some(agreed) when Option.is_some(Typ.meet(ctx, own, agreed)) =>
+        record(e, frame(agreed), m)
+      | _ => m
+      };
+    },
+  );
+};
+
 let slice_var = (me: Id.t, binder: Id.t): Slicer.t => {
   syn: (_, q) =>
     Slicer.is_gap(q)
@@ -855,6 +912,7 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   },
   label_inference: None,
   inferred_label: None,
+  sibling_ty: None,
   slicer: Slicer.opaque,
   ana_slicer: Slicer.Made,
 };
@@ -3156,6 +3214,7 @@ and uexp_to_info_map_core =
       inferred_label,
       slicer,
       ana_slicer: Slicer.Made,
+      sibling_ty: None,
     };
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
   };
@@ -3590,10 +3649,21 @@ and uexp_to_info_map_core =
         m,
       );
     | ListLit((es, elem_ty)) =>
+      let elems = es;
       let ids = List.map(~f=Exp.rep_id, es);
       let inner_ana_ty = MatchedTyp.list_tolerant(ctx, ana);
       let anas = List.init(List.length(es), ~f=_ => inner_ana_ty);
       let ((es, es_elabs), m) = map_m_go(m, anas, es);
+      let m =
+        Typ.is_syn_switch(ana)
+          ? set_sibling_tys(
+              ctx,
+              m,
+              List.map2_exn(elems, es, ~f=(term, e: Info.exp) =>
+                (term, e.syn_ty, ty => ty)
+              ),
+            )
+          : m;
       let syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       /* As for Cons and ListConcat, keep the element type already on
          an evaluated list. Dropping one element's cast to ? must not let
@@ -3715,6 +3785,21 @@ and uexp_to_info_map_core =
       let tail_ana_ty =
         Typ.match_synswitch(ana, List(inner_elab_syn_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
+      let m =
+        Typ.is_syn_switch(ana)
+          ? set_sibling_tys(
+              ctx,
+              m,
+              [
+                (hd.user_term, hd.syn_ty, ty => ty),
+                (
+                  tl.user_term,
+                  MatchedTyp.list_tolerant(ctx, tl.syn_ty),
+                  ty => List(ty) |> Typ.temp,
+                ),
+              ],
+            )
+          : m;
       let elab_term =
         Cons(
           ascribe(ctx, Some(inner_elab_syn_ty), hd_elab, hd.elab_syn_ty),
@@ -5970,6 +6055,16 @@ and uexp_to_info_map_core =
       let (cond, cond_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e0, m);
       let (cons, cons_elab, m) = go(~ana, e1, m);
       let (alt, alt_elab, m) = go(~ana, e2, m);
+      let m =
+        Typ.is_syn_switch(ana)
+          ? set_sibling_tys(
+              ctx,
+              m,
+              List.map2_exn([e1, e2], [cons, alt], ~f=(term, e: Info.exp) =>
+                (term, e.syn_ty, ty => ty)
+              ),
+            )
+          : m;
       let (syn_if, cms_if) =
         ConstructorStaticsHelpers.syn_marks_match(
           ctx,
@@ -6021,6 +6116,16 @@ and uexp_to_info_map_core =
           },
         );
       let (es, es_elabs) = List.unzip(es_and_elabs);
+      let m =
+        Typ.is_syn_switch(ana)
+          ? set_sibling_tys(
+              ctx,
+              m,
+              List.map(es, ~f=(e: Info.exp) =>
+                (e.user_term, e.syn_ty, ty => ty)
+              ),
+            )
+          : m;
 
       let e_syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
@@ -7787,6 +7892,7 @@ and type_decl_to_info_map =
       ~only_type,
       ~at_alias_head=true,
       ~alias_kind=decl.kind,
+      ~alias_def=decl.def,
       ~ctx,
       ~ancestors,
       ~warnings=Warning.type_binding(ctx, decl.written, decl.meaning),
@@ -8708,6 +8814,7 @@ and utpat_to_info_map =
       ~pending: Written.t=ref(None),
       ~at_alias_head=false,
       ~alias_kind: option(TypKind.t)=?,
+      ~alias_def: option(Typ.t)=?,
       ~ctx,
       ~ancestors,
       ~warnings=[],
@@ -8757,6 +8864,7 @@ and utpat_to_info_map =
             ? Message.TypeAlias({
                 name,
                 kind: Option.value(alias_kind, ~default=TypKind.Type),
+                definition: alias_def,
               })
             : Message.TypeParameter({
                 name,
@@ -8791,6 +8899,7 @@ and utpat_to_info_map =
             Message.TypeAlias({
               name: TyVar.written(name),
               kind,
+              definition: alias_def,
             }),
           ),
         );

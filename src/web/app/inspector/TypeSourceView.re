@@ -113,6 +113,8 @@ let view =
       ~beside=?,
       ~binder=?,
       ~of_constructor=?,
+      ~settings=?,
+      ~lay_out=Fn.id,
       typ: Typ.t,
     )
     : Node.t => {
@@ -129,13 +131,34 @@ let view =
       | stamps => Some(source_attrs(~globals, ~definition, ~binder, stamps))
       };
     };
+  let shapes = tile =>
+    switch (
+      Id.Map.find(stamps, tile)
+      |> Option.filter(~f=_ => !globals.inert_type_sources)
+      |> Option.map(~f=Typ.valid_ids)
+      |> Option.bind(~f=held_tint(globals))
+    ) {
+    | Some(tint) => [
+        ["st-source", "pick-" ++ Globals.TypeSources.tint_name(tint)],
+      ]
+    | None => []
+    };
   CodeViewable.view_linked_typ(
     ~globals,
+    ~settings?,
     ~ctx,
     ~together?,
     ~beside?,
     ~decorate,
     ~of_constructor?,
+    ~draw=
+      (~classes as _=?, ~extras=?, ~globals, segment) =>
+        CodeViewable.view_shaped(
+          ~extras?,
+          ~shapes,
+          ~globals,
+          lay_out(segment),
+        ),
     typ,
   );
 };

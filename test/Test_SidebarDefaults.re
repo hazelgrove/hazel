@@ -812,6 +812,7 @@ let import_log_from =
     font_metrics: {
       row_height: 24.5,
       col_width: 9.6,
+      short_rows: [],
     },
     meta_down: true,
     visible_rows:
@@ -821,6 +822,7 @@ let import_log_from =
       }),
     settings_filter: "probe",
     type_sources: Globals.TypeSources.init,
+    context_unfolded: [],
   };
   let page =
     OneLessonPage.first()

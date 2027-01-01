@@ -27,6 +27,8 @@ type t = {
    * Rebuilds with unchanged contents reuse the old map, so physical
    * identity doubles as a did-anything-change signal downstream. */
   refractor_rows: Id.Map.t(int),
+  underline_lanes: UnderlineLanes.t,
+  short_rows: list(UnderlineLanes.short_row),
   /* Refractor inputs last used to compute refractor_rows/shape_map;
    * compared by physical eq in `calculate` to skip the rebuild. */
   cached_manuals: Refractors.RefractorList.t,
@@ -114,6 +116,57 @@ let mk_refractor_rows =
   );
 };
 
+let measure_with_lanes =
+    (
+      ~reuse: Id.Map.t(int) => Id.Map.t(int)=rows => rows,
+      z: Zipper.t,
+      info_map: Language.Statics.Map.t,
+      term_data: TermData.t,
+      segment: Segment.t,
+      shape_map: ProjectorCore.Shape.Map.t,
+      drawers: Id.Map.t(int),
+    )
+    : (
+        Id.Map.t(int),
+        Measured.t,
+        UnderlineLanes.t,
+        list(UnderlineLanes.short_row),
+      ) => {
+  let measured = Measured.of_program_segment(segment, shape_map, drawers);
+  let marked =
+    List.is_empty(z.refractors.manuals)
+      ? []
+      : Language.Statics.Map.error_ids(info_map)
+        @ Language.Statics.Map.warning_ids(info_map);
+  let placed =
+    UnderlineLanes.placed(~marked, z.refractors.manuals, term_data, measured);
+  let rows = UnderlineLanes.reserve(drawers, placed);
+  let entries = Id.Map.of_list(z.refractors.manuals);
+  let count = id =>
+    switch (Id.Map.find(entries, id)) {
+    | Some({ kind: Statics, model, _ }: Refractors.entry) =>
+      List.length(TypeProj.decode(model))
+    | Some(_)
+    | None => 1
+    };
+  let lanes = UnderlineLanes.lanes(~count, placed);
+  let kept = reuse(rows);
+  Id.Map.equal((==), rows, drawers)
+    ? (kept, measured, lanes, [])
+    : {
+      let measured = Measured.of_program_segment(segment, shape_map, kept);
+      let short =
+        UnderlineLanes.short_rows(
+          ~drawers,
+          ~rows,
+          placed,
+          term_data,
+          measured,
+        );
+      (kept, measured, lanes, short);
+    };
+};
+
 let mk =
     (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let segment = Zipper.unselect_and_zip(z);
@@ -128,7 +181,7 @@ let mk =
       dyn_map,
       ~elaborated,
     );
-  let refractor_rows =
+  let (refractor_rows, measured, underline_lanes, short_rows) =
     mk_refractor_rows(
       ~show_implicit_quantifiers,
       z,
@@ -136,9 +189,8 @@ let mk =
       info_map,
       dyn_map,
       ~elaborated,
-    );
-  let measured =
-    Measured.of_program_segment(segment, projector_shapes, refractor_rows);
+    )
+    |> measure_with_lanes(z, info_map, term_data, segment, projector_shapes);
   {
     old: false,
     segment,
@@ -150,6 +202,8 @@ let mk =
     projector_list,
     shape_map: projector_shapes,
     refractor_rows,
+    underline_lanes,
+    short_rows,
     cached_manuals: z.refractors.manuals,
     cached_ephemerals: z.refractors.multis.ephemerals,
     projector_errors,
@@ -195,7 +249,7 @@ let refresh_shapes =
       dyn_map,
       ~elaborated,
     );
-  let refractor_rows =
+  let (refractor_rows, measured, underline_lanes, short_rows) =
     mk_refractor_rows(
       ~show_implicit_quantifiers,
       z,
@@ -203,16 +257,24 @@ let refresh_shapes =
       info_map,
       dyn_map,
       ~elaborated,
-    );
-  let refractor_rows =
-    Id.Map.equal((==), refractor_rows, old.refractor_rows)
-      ? old.refractor_rows : refractor_rows;
-  let measured =
-    Measured.of_program_segment(old.segment, shape_map, refractor_rows);
+    )
+    |> measure_with_lanes(
+         ~reuse=
+           rows =>
+             Id.Map.equal((==), rows, old.refractor_rows)
+               ? old.refractor_rows : rows,
+         z,
+         info_map,
+         old.term_data,
+         old.segment,
+         shape_map,
+       );
   {
     ...old,
     shape_map,
     refractor_rows,
+    underline_lanes,
+    short_rows,
     projector_errors,
     measured,
     cached_manuals: z.refractors.manuals,
