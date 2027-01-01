@@ -973,7 +973,7 @@ let browser = () => {
     return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {".":190, "/":191, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const special = {".":190, "/":191, "[":219, "]":221, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
       const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
       const area = field === "chat-message-input" || field === "text-projector-input";
       const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
@@ -1053,11 +1053,11 @@ let reaches_action =
   check(list(string), name, expected, updates());
 };
 
-/* A configured command owns either shifted punctuation chord on both platforms. */
+/* A configured command owns shifted punctuation on both platforms. */
 let shifted_bindings = () =>
   on_both(sys =>
     List.iter(
-      [".", "/"],
+      [".", "/", "[", "]"],
       ~f=key => {
         let hotkey = A.S.string_of_chord([Meta, Shift], key);
         let overrides = [(A.label(Fold), Some(hotkey))];

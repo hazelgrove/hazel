@@ -420,9 +420,9 @@ module Selection = {
       | Some(_) as result => result
       | None => focus_probe_on_row(model)
       }
-    /* Shift may be needed to type the punctuation. A bound Shift
-       chord belongs to the palette before either editor alias. */
-    | Some(([Meta, Shift] as mods, ("." | "/") as name))
+    /* Shift may be needed to type punctuation. Give configured bindings
+       priority over menu, comment and indentation aliases. */
+    | Some(([Meta, Shift] as mods, ("." | "/" | "[" | "]") as name))
         when
           Keyboard.is_configured_shortcut(
             ~overrides,
