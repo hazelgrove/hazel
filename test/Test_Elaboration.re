@@ -1142,18 +1142,12 @@ in 1|},
       "Module-typed function parameter keeps the signature",
       `Quick,
       () => {
-        /* closed as statics closes it: its names resolved first */
-        let ctx = Language.Builtins.ctx_init(None);
         let s_tx =
-          Language.TypeDecl.close(
-            ctx,
-            Language.Typ.resolve_vars(
-              ctx,
-              Typ.sig_([
-                Language.Sig.fresh(SigType(TPat.var("T"), None)),
-                Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
-              ]),
-            ),
+          Test_Statics_Prelude.expected_typ(
+            Typ.sig_([
+              Language.Sig.fresh(SigType(TPat.var("T"), None)),
+              Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
+            ]),
           );
         alco_check(
           {|fun (m : { type T; let x : T }) -> m.x|},
