@@ -146,7 +146,10 @@ let mk_translation_doc =
         );
       (List.append(msg, nodes), mapping);
     | Omd.Text(_, d) => (List.append(msg, [Node.text(d)]), mapping)
-    | Omd.Code(_, d) => (List.append(msg, [code_node(d)]), mapping)
+    | Omd.Code(attrs, d) => (
+        List.append(msg, [code_node(Example.code_span_text(attrs, d))]),
+        mapping,
+      )
     | Omd.Link(_, { label, destination, _ }) =>
       let (d, mapping) = translate_inline(label, [], mapping, ~inject);
       let id = Option.value(Id.of_string(destination), ~default=Id.invalid);

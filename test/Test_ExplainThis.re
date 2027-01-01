@@ -2620,10 +2620,19 @@ let fun_and_let_invalid_pat = () =>
     )
   );
 
-let string_pattern_markdown = () =>
-  List.iter(["", "a`b", "a``b"], ~f=s =>
+let string_pattern_markdown = () => {
+  let group = Web.TerminalPat.strlit("");
+  let plain =
+    explanation_text(group.id, List.hd_exn(group.forms).id, "`a\\nb`");
+  Alcotest.(check(string))(
+    "ordinary Markdown leaves backslashes alone",
+    "a\\nb",
+    plain,
+  );
+  List.iter(["", "a`b", "a``b", "a\nb", "a\r\nb", "\n\n", "a\\n\n`b`"], ~f=s =>
     Alcotest.(check(bool))(s, true, string_pattern(s))
   );
+};
 
 let op_comparison_example_messages = () => {
   let id = Id.mk_str("c");

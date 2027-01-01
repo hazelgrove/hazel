@@ -119,13 +119,37 @@ let mk_example = str =>
 /* Int param below should be ~ width of sidebar */
 let abbreviate = Token.abbreviate(20);
 
-/* Formats a string literal as an inline Markdown code span, picking a
-   backtick fence longer than any run of backticks inside [s]. */
+/* Markdown normalizes line endings inside code spans. Escape them and
+   literal backslashes together so a pasted newline stays distinct from
+   the two characters backslash and n. Only generated string spans use
+   this spelling, since tutorials also use the Markdown renderer. */
+let string_class = "hazel-string";
+let escapeworthy_map = [('\n', 'n'), ('\r', 'r')];
+let escape_string =
+  Staged.unstage(
+    String.Escaping.escape_gen_exn(~escapeworthy_map, ~escape_char='\\'),
+  );
+let unescape_string =
+  Staged.unstage(
+    String.Escaping.unescape_gen_exn(~escapeworthy_map, ~escape_char='\\'),
+  );
+
+let code_span_text = (attrs, text) =>
+  Option.equal(
+    String.equal,
+    List.Assoc.find(attrs, "class", ~equal=String.equal),
+    Some(string_class),
+  )
+    ? unescape_string(text) : text;
+
+/* The fence must be longer than any run of backticks in the literal. */
 let code_string_lit = (s: string): string => {
   let quoted = Token.string_quote(s);
   let ticks = String.count(quoted, ~f=Char.equal('`'));
   let fence = String.make(ticks + 1, '`');
-  fence ++ quoted ++ fence;
+  let encoded = escape_string(quoted);
+  let attr = String.equal(encoded, quoted) ? "" : "{." ++ string_class ++ "}";
+  fence ++ encoded ++ fence ++ attr;
 };
 
 /* [n] placeholder pieces named after [name] (`a`, or `a1`, `a2`, … for

@@ -85,6 +85,7 @@ let space: unit => Haz3lcore.Piece.piece;
 let mk_example: string => lazy_t(Haz3lcore.Segment.t);
 let abbreviate: string => string;
 let code_string_lit: string => string;
+let code_span_text: (list((string, string)), string) => string;
 
 /* [n] placeholder type patterns (`tpat_list`) or types (`typ_list`) named
    after [name] (`a`, or `a1`, `a2`, … for more than one), separated by
