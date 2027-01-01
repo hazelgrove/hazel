@@ -20,10 +20,8 @@ let start_inside = (d, z: t) => {
   });
 };
 
-/* Smart rounding displays the anchor at the outer edge. Only a
-   visible inner anchor requires its token to stay disassembled. */
-let inner_anchor = (sel: Selection.t) =>
-  !sel.smart_rounded && sel.anchor_caret != Outer;
+/* Only a visible inner anchor requires its token to stay disassembled. */
+let inner_anchor = sel => Zipper.visible_anchor(sel) != Outer;
 
 let local = (d: Direction.t, z: t): option(t) => {
   /* An inner anchor belongs to one token. Keep it separate when growing.
