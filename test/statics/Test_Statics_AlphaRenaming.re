@@ -535,7 +535,16 @@ let rec head: typ => typ =
 let ctrs_of = t =>
   switch (head(t)) {
   | Sum(vs) => List.map(vs, ~f=fst)
-  | _ => []
+  | Int
+  | Bool
+  | Var(_)
+  | Path(_)
+  | Signature(_)
+  | Arrow(_)
+  | Poly(_)
+  | TypParamAp(_)
+  | TypAbs(_)
+  | Rec(_) => []
   };
 
 /* The constructor binders for [cs], as a sum's alias binds them. */
