@@ -85,12 +85,20 @@ let completed_text = (z: Zipper.t): string => {
      );
 };
 
-let missing_shards = (z: Zipper.t): int =>
-  Zipper.unselect_and_zip(~erase_buffer=true, z)
-  |> Segment.incomplete_tiles_deep
-  |> List.sum((module Int), ~f=t =>
-       List.length(Tile.missing_shard_indices(t))
-     );
+let missing_shards = (z: Zipper.t): int => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  /* A rule with neither case nor end has no incomplete tile yet. */
+  let wrappers =
+    List.count(
+      CanonicalCompletion.for_editor(seg).shard_records,
+      ~f=CanonicalCompletion.is_wrapper,
+    );
+  let missing =
+    List.sum((module Int), Segment.incomplete_tiles_deep(seg), ~f=t =>
+      List.length(Tile.missing_shard_indices(t))
+    );
+  missing + 2 * wrappers;
+};
 
 let show_action = (a: Action.t) =>
   switch (a) {
@@ -458,6 +466,12 @@ let curated = [
       };
       wrap(z);
       wrap(Test_Editing.perform(~settings, z, [Action.Move(End)]));
+      check(
+        list(string),
+        "case and end discharge their offers",
+        [],
+        sweep(z),
+      );
     },
   ),
   test_case(
