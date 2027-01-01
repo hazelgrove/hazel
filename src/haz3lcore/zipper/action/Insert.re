@@ -522,7 +522,8 @@ let separate_probes = (z: t) =>
       Piece.id(a) != Piece.id(b)
       && Zipper.has_manual(z, Piece.id(a))
       && Zipper.has_manual(z, Piece.id(b))
-    | _ => false
+    | (None, None | Some(_))
+    | (Some(_), None) => false
     }
   };
 
