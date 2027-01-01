@@ -2021,7 +2021,18 @@ let fast_typing_tests = {
     |> type_fast("let geo = 1 in g")
     |> refresh_statics
     |> move(Left)
-    |> step(~statics_mode=Defer, Perform(Destruct(Local(Left, ByChar))))
+    |> (
+      m => {
+        /* The following caret moves are Normal. Keep the rename's
+           debounce pending until the explicit refresh. */
+        let statics_mode =
+          CodeWithStatics.StaticsDebounce.consume(
+            ~is_edited=true, ~schedule_refresh=() =>
+            ()
+          );
+        step(~statics_mode, Perform(Destruct(Local(Left, ByChar))), m);
+      }
+    )
     |> type_fast(suffix)
     |> move(Right)
     |> type_fast("e");
