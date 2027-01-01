@@ -1024,7 +1024,8 @@ and arguments
       };
     switch (found, project) {
     | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
-    | _ => found
+    | (Some(_), _)
+    | (None, None) => found
     };
   };
   Option.all(List.mapi(entries, ~f=entry))
